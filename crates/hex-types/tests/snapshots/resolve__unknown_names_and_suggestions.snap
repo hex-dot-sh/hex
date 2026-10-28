@@ -1,0 +1,59 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let name = \\\"Ada\\\"\\n\\\n         let a = nmae\\n\\\n         let b = none\\n\\\n         let c = Nope\\n\\\n         let d = Som(1)\\n\\\n         let e = int\\n\\\n         let f = completelyUnknown\\n\\\n         let g = (count: int) => cuont\\n\")"
+---
+8:17 int -> type prelude
+
+error: cannot find value `nmae`
+ --> test.hex:2:9
+  |
+2 | let a = nmae
+  |         ^^^^ not found in this scope
+  |
+  = help: did you mean `name`?
+
+error: cannot find value `none`
+ --> test.hex:3:9
+  |
+3 | let b = none
+  |         ^^^^ not found in this scope
+  |
+  = help: constructors start with an uppercase letter: `None`
+
+error: cannot find constructor `Nope`
+ --> test.hex:4:9
+  |
+4 | let c = Nope
+  |         ^^^^ not found in this scope
+  |
+  = help: did you mean `None`?
+
+error: cannot find constructor `Som`
+ --> test.hex:5:9
+  |
+5 | let d = Som(1)
+  |         ^^^ not found in this scope
+  |
+  = help: did you mean `Some`?
+
+error: cannot find value `int`
+ --> test.hex:6:9
+  |
+6 | let e = int
+  |         ^^^ not found in this scope
+  |
+  = help: `int` is a type, not a value
+
+error: cannot find value `completelyUnknown`
+ --> test.hex:7:9
+  |
+7 | let f = completelyUnknown
+  |         ^^^^^^^^^^^^^^^^^ not found in this scope
+
+error: cannot find value `cuont`
+ --> test.hex:8:25
+  |
+8 | let g = (count: int) => cuont
+  |                         ^^^^^ not found in this scope
+  |
+  = help: did you mean `count`?

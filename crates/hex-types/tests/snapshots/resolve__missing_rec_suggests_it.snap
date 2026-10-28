@@ -1,0 +1,47 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let fib = n => if n < 2 { n } else { fib(n - 1) }\\n\\\n         let main = () => helper(1)\\n\\\n         let helper = x => x\\n\\\n         let f = () => {\\n  let a = b\\n  let b = 1\\n  let c = c + 1\\n  a\\n}\\n\")"
+---
+1:19 n -> value 1:11
+1:27 n -> value 1:11
+1:42 n -> value 1:11
+3:19 x -> value 3:14
+8:3 a -> value 5:7
+
+error: `fib` is used in its own definition
+ --> test.hex:1:38
+  |
+1 | let fib = n => if n < 2 { n } else { fib(n - 1) }
+  |     --- defined here
+  |                                      ^^^ not defined yet
+  |
+  = help: to let `fib` call itself, write `let rec fib = ...`
+
+error: `helper` is defined later in this file
+ --> test.hex:2:18
+  |
+2 | let main = () => helper(1)
+  |                  ^^^^^^ used before its definition
+3 | let helper = x => x
+  |     ------ defined here
+  |
+  = help: move `helper` above this use, or define both together with `let rec ... and ...`
+
+error: `b` is defined later in this file
+ --> test.hex:5:11
+  |
+5 |   let a = b
+  |           ^ used before its definition
+6 |   let b = 1
+  |       - defined here
+  |
+  = help: move `b` above this use, or define both together with `let rec ... and ...`
+
+error: `c` is used in its own definition
+ --> test.hex:7:11
+  |
+7 |   let c = c + 1
+  |       - defined here
+  |           ^ not defined yet
+  |
+  = help: only functions can refer to themselves, with `let rec`

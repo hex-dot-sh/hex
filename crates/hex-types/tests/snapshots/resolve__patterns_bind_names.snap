@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let (host, path) = (\\\"hex.sh\\\", \\\"/docs\\\")\\n\\\n         let f = r => {\\n  let {name, id: userId} = r\\n  name\\n}\\n\\\n         let g = x => switch x {\\n  | Some(n) if n > 0 => n\\n  | Some(_) as whole => whole\\n  \\\n         | None => 0\\n  }\\n\\\n         let h = xs => {\\n  let mut total = 0\\n  for (k, v) in xs { total = total + v }\\n  total\\n}\\n\\\n         let i = xs => switch xs { | [first, ...rest] => rest | [] => xs }\\n\")"
+---
+3:28 r -> value 2:9
+4:3 name -> value 3:8
+6:21 x -> value 6:9
+7:5 Some -> constructor prelude
+7:16 n -> value 7:10
+7:25 n -> value 7:10
+8:5 Some -> constructor prelude
+8:25 whole -> value 8:16
+9:5 None -> constructor prelude
+13:17 xs -> value 11:9
+13:22 total -> mut value 12:11
+13:30 total -> mut value 12:11
+13:38 v -> value 13:11
+14:3 total -> mut value 12:11
+16:22 xs -> value 16:9
+16:49 rest -> value 16:40
+16:62 xs -> value 16:9

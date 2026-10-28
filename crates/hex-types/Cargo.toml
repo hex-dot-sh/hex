@@ -5,3 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+hex-syntax = { path = "../hex-syntax" }
+
+[dev-dependencies]
+insta.workspace = true

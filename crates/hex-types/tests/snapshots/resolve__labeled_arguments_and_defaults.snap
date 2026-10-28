@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let greet = (~name, ~greeting=\\\"Hello\\\", ~loud=greeting) => name\\n\\\n         let a = name => greet(~name, ~greeting=name)\\n\")"
+---
+1:46 greeting -> value 1:22
+1:59 name -> value 1:15
+2:17 greet -> value 1:5
+2:24 name -> value 2:9
+2:40 name -> value 2:9

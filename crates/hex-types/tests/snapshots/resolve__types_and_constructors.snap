@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"type id = int\\n\\\n         type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)\\n\\\n         type shape = Circle({radius: float}) | Square(float)\\n\\\n         type pair<'a, 'b> = ('a, 'b)\\n\\\n         let f = (s: shape): float => switch s { | Circle({radius}) => radius | Square(x) => x }\\n\\\n         let t: tree<int> = Node(Leaf, 1, Leaf)\\n\\\n         let max = (a: 'a, b: 'a): 'a where 'a: Ord => a\\n\")"
+---
+1:11 int -> type prelude
+2:33 tree -> type 2:10
+2:38 'a -> type var 2:15
+2:43 'a -> type var 2:15
+2:47 tree -> type 2:10
+2:52 'a -> type var 2:15
+3:30 float -> type prelude
+3:47 float -> type prelude
+4:22 'a -> type var 4:11
+4:26 'b -> type var 4:15
+5:13 shape -> type 3:6
+5:21 float -> type prelude
+5:37 s -> value 5:10
+5:43 Circle -> constructor 3:14
+5:63 radius -> value 5:51
+5:72 Square -> constructor 3:40
+5:85 x -> value 5:79
+6:8 tree -> type 2:10
+6:13 int -> type prelude
+6:20 Node -> constructor 2:28
+6:25 Leaf -> constructor 2:21
+6:34 Leaf -> constructor 2:21
+7:15 'a -> type var 7:15
+7:22 'a -> type var 7:15
+7:27 'a -> type var 7:15
+7:36 'a -> type var 7:15
+7:47 a -> value 7:12

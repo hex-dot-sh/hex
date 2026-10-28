@@ -1,0 +1,10 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let a = {\\n  open Float\\n  pi\\n}\\nlet b = pi\\nopen Int\\nlet c = parse(\\\"1\\\")\\n\")"
+---
+
+error: cannot find value `pi`
+ --> test.hex:5:9
+  |
+5 | let b = pi
+  |         ^^ not found in this scope

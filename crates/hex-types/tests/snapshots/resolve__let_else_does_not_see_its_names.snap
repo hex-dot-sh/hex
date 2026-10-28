@@ -1,0 +1,16 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let f = repo => {\\n  let Some(owner) = repo else { return owner }\\n  owner\\n}\\n\")"
+---
+2:7 Some -> constructor prelude
+2:21 repo -> value 1:9
+3:3 owner -> value 2:12
+
+error: `owner` is not bound in the `else` block
+ --> test.hex:2:40
+  |
+2 |   let Some(owner) = repo else { return owner }
+  |            ----- bound only when the pattern matches
+  |                                        ^^^^^ not bound here
+  |
+  = help: the `else` block runs when the pattern does not match

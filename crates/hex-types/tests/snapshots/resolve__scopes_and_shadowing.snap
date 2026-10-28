@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let port = 8080\\n\\\n         let port = port + 1\\n\\\n         let f = (a, b) => {\\n  let a = a + b\\n  let c = {\\n    let b = a\\n    b\\n  }\\n  a + c\\n}\\n\\\n         let g = x => x\\n\\\n         let h = x => panic(\\\"no\\\")\\n\")"
+---
+2:12 port -> value 1:5
+4:11 a -> value 3:10
+4:15 b -> value 3:13
+6:13 a -> value 4:7
+7:5 b -> value 6:9
+9:3 a -> value 4:7
+9:7 c -> value 5:7
+11:14 x -> value 11:9
+12:14 panic -> value prelude

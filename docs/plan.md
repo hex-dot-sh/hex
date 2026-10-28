@@ -146,7 +146,7 @@ sumber .hex
 
 ### F3. Type checker I (PROMPTS langkah 4)
 
-- [ ] **T19: Resolusi nama.** Scope, shadowing, urutan top-level, `let rec` /
+- [x] **T19: Resolusi nama.** Scope, shadowing, urutan top-level, `let rec` /
   `and` (error yang menyarankan `rec`), prelude (`option`, `result`, `Some`,
   `None`, `Ok`, `Error`, `panic`), namespace terpisah untuk nilai, tipe,
   konstruktor dan modul. Saran "did you mean" berdasarkan jarak edit.

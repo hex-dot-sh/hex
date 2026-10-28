@@ -1,0 +1,48 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"type list = Nil | Cons(int, list)\\n\\\n         type a = b\\n\\\n         type b = int\\n\\\n         type t = 'a\\n\\\n         type s = strng\\n\\\n         let x: usr = 1\\n\\\n         type user = int\\n\")"
+---
+1:24 int -> type prelude
+3:10 int -> type prelude
+7:13 int -> type prelude
+
+error: type `list` refers to itself
+ --> test.hex:1:29
+  |
+1 | type list = Nil | Cons(int, list)
+  |      ---- defined here
+  |                             ^^^^ not defined yet
+  |
+  = help: recursive types need `rec`: `type rec list = ...`
+
+error: `b` is defined later in this file
+ --> test.hex:2:10
+  |
+2 | type a = b
+  |          ^ used before its definition
+3 | type b = int
+  |      - defined here
+  |
+  = help: move `b` above this use, or define both together with `type rec ... and ...`
+
+error: cannot find type variable `'a`
+ --> test.hex:4:10
+  |
+4 | type t = 'a
+  |          ^^ not a parameter of this type
+  |
+  = help: add it to the type's parameters, as in `type t<'a> = ...`
+
+error: cannot find type `strng`
+ --> test.hex:5:10
+  |
+5 | type s = strng
+  |          ^^^^^ not found in this scope
+  |
+  = help: did you mean `string`?
+
+error: cannot find type `usr`
+ --> test.hex:6:8
+  |
+6 | let x: usr = 1
+  |        ^^^ not found in this scope

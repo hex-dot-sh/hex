@@ -1,0 +1,16 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"let rec isEven = n => n == 0 || isOdd(n - 1)\\nand isOdd = n => n != 0 && isEven(n - 1)\\n\\\n         let rec fib = n => if n < 2 { n } else { fib(n - 1) + fib(n - 2) }\\n\")"
+---
+1:23 n -> value 1:18
+1:33 isOdd -> value 2:5
+1:39 n -> value 1:18
+2:18 n -> value 2:13
+2:28 isEven -> value 1:9
+2:35 n -> value 2:13
+3:23 n -> value 3:15
+3:31 n -> value 3:15
+3:42 fib -> value 3:9
+3:46 n -> value 3:15
+3:55 fib -> value 3:9
+3:59 n -> value 3:15
