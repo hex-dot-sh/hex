@@ -1,0 +1,16 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"let port = 8080\\n\\\n         let port: int = port\\n\\\n         let name = \\\"Hex\\\"\\n\\\n         let c = 'x'\\n\\\n         let ok = true\\n\\\n         let nothing = ()\\n\\\n         let pi = Float.pi\\n\\\n         let none = None\\n\\\n         let get = Http.Get\\n\\\n         let deep = Net.Http.defaultPort\\n\\\n         let small = 7i32\\n\\\n         let half = 0.5f32\\n\")"
+---
+(let port 8080)
+(let port : int port)
+(let name "Hex")
+(let c 'x')
+(let ok true)
+(let nothing ())
+(let pi Float.pi)
+(let none None)
+(let get Http.Get)
+(let deep Net.Http.defaultPort)
+(let small 7i32)
+(let half 0.5f32)

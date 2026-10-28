@@ -1,0 +1,46 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"let a = 1\\n\\\n         let = 2\\n\\\n         let b = 3\\n\\\n         Console.log(b)\\n\\\n         let c = 4 let d = 5\\n\\\n         type T = int\\n\\\n         module m = {}\\n\\\n         let e = 6\\n\")"
+---
+(let a 1)
+(let b 3)
+(let c 4)
+(let e 6)
+
+error: expected a value name, found `=`
+ --> test.hex:2:5
+  |
+2 | let = 2
+  |     ^ expected a value name
+
+error: expected an item, found `Console`
+ --> test.hex:4:1
+  |
+4 | Console.log(b)
+  | ^^^^^^^ expected an item
+  |
+  = help: a file holds `let`, `type`, `module`, `open` and `include` items; put other code inside a function such as `main`
+
+error: expected a new line after this item, found `let`
+ --> test.hex:5:11
+  |
+5 | let c = 4 let d = 5
+  |           ^^^ expected a new line after this item
+  |
+  = help: start the next item on its own line
+
+error: expected a type name, found `T`
+ --> test.hex:6:6
+  |
+6 | type T = int
+  |      ^ expected a type name
+  |
+  = help: type names start with a lowercase letter, as in `type user = ...`
+
+error: expected a module name, found `m`
+ --> test.hex:7:8
+  |
+7 | module m = {}
+  |        ^ expected a module name
+  |
+  = help: module names start with an uppercase letter, as in `module Vec = { ... }`

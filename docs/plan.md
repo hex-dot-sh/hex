@@ -102,7 +102,7 @@ sumber .hex
 
 ### F2. Parser, reference §4–9 (PROMPTS langkah 3)
 
-- [ ] **T09: AST dan kerangka.** Item `let`, `type`, `module X = {...}`,
+- [x] **T09: AST dan kerangka.** Item `let`, `type`, `module X = {...}`,
   `open`, `include`, `pub`, `pub(package)`, dekorator `@nama(arg)`. Pemulihan
   error ke item berikutnya. Printer AST ringkas untuk snapshot.
 - [ ] **T10: Ekspresi.** Literal, template, nama, path modul (`Float.pi`),

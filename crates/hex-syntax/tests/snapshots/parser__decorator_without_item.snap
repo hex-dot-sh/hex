@@ -1,0 +1,14 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"@deriving(json)\\nConsole.log(1)\\n@noShow pub\\nlet a = 1\\n\")"
+---
+@noShow
+(let pub a 1)
+
+error: expected an item, found `Console`
+ --> test.hex:2:1
+  |
+2 | Console.log(1)
+  | ^^^^^^^ expected an item
+  |
+  = help: a file holds `let`, `type`, `module`, `open` and `include` items; put other code inside a function such as `main`

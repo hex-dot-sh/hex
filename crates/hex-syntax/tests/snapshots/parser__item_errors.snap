@@ -1,0 +1,50 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"pub open Foo\\n\\\n         pub(crate) let x = 1\\n\\\n         opaque let y = 2\\n\\\n         let z: option<Some> = None\\n\\\n         let w =\\n\\\n         let v = 1\\n\\\n         open foo\\n\")"
+---
+(open pub Foo)
+(let v 1)
+
+error: `open` cannot be `pub`
+ --> test.hex:1:1
+  |
+1 | pub open Foo
+  | ^^^ remove this `pub`
+  |
+  = help: `open` only affects the current file, so it is never exported
+
+error: expected `package`, found `crate`
+ --> test.hex:2:5
+  |
+2 | pub(crate) let x = 1
+  |     ^^^^^ expected `package`
+  |
+  = help: the only restricted visibility is `pub(package)`
+
+error: expected `type` after `opaque`, found `let`
+ --> test.hex:3:8
+  |
+3 | opaque let y = 2
+  |        ^^^ expected `type` after `opaque`
+  |
+  = help: only types can be opaque, as in `pub opaque type id = int`
+
+error: expected `.` and a type name, found `>`
+ --> test.hex:4:19
+  |
+4 | let z: option<Some> = None
+  |                   ^ expected `.` and a type name
+  |
+  = help: type names start with a lowercase letter; uppercase names are modules or constructors
+
+error: expected an expression, found end of line
+ --> test.hex:5:8
+  |
+5 | let w =
+  |        ^ expected an expression
+
+error: expected a module name, found `foo`
+ --> test.hex:7:6
+  |
+7 | open foo
+  |      ^^^ expected a module name

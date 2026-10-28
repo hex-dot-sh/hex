@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"open Geometry\\n\\\n         include Net.Http\\n\\\n         pub module Vec = {\\n\\\n         \\x20 pub let zero = 0\\n\\\n         \\x20 module Inner = { let x = 1 }\\n\\\n         \\x20 open Float\\n\\\n         }\\n\\\n         module Empty = {}\\n\")"
+---
+(open Geometry)
+(include Net.Http)
+(module pub Vec
+  (let pub zero 0)
+  (module Inner
+    (let x 1))
+  (open Float))
+(module Empty)

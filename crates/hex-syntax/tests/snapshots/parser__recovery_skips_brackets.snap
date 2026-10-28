@@ -1,0 +1,11 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"let a = (\\n\\\n         let inside = 1\\n\\\n         )\\n\\\n         let b = 2\\n\")"
+---
+(let b 2)
+
+error: expected an expression, found `(`
+ --> test.hex:1:9
+  |
+1 | let a = (
+  |         ^ expected an expression

@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"type id = int\\n\\\n         type pair<'a, 'b> = result<'a, 'b>\\n\\\n         pub opaque type t = Shared.t<state>\\n\\\n         type table = HashMap.t<int, array<Todo.t>>\\n\")"
+---
+(type id = int)
+(type pair<'a, 'b> = result<'a, 'b>)
+(type pub opaque t = Shared.t<state>)
+(type table = HashMap.t<int, array<Todo.t>>)

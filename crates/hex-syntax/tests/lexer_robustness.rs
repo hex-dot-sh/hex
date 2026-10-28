@@ -1,8 +1,9 @@
-//! The lexer never panics, and its output is always well formed.
+//! The lexer and parser never panic, and the lexer's output is always well
+//! formed.
 
 use std::path::Path;
 
-use hex_syntax::{lex, unquote, SourceFile, Span, TokenKind};
+use hex_syntax::{lex, parse, unquote, SourceFile, Span, TokenKind};
 
 /// xorshift64*: a small, deterministic PRNG, so failures are reproducible.
 struct Rng(u64);
@@ -160,6 +161,10 @@ fn check(text: &str) {
             let span = label.span;
             assert!(span.end <= len && on_boundary(span.start) && on_boundary(span.end));
         }
+        diagnostic.render(&file);
+    }
+
+    for diagnostic in parse(&file).diagnostics {
         diagnostic.render(&file);
     }
 }
