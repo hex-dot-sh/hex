@@ -1,0 +1,28 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"count parseUser x1 Some Http Foo_bar _ _x _args __ letter selfish\\n\\\n         option<'a> result<'ok, 'err> 'T\")"
+---
+1:1       LowerIdent   count
+1:7       LowerIdent   parseUser
+1:17      LowerIdent   x1
+1:20      UpperIdent   Some
+1:25      UpperIdent   Http
+1:30      UpperIdent   Foo_bar
+1:38      Underscore   _
+1:40      LowerIdent   _x
+1:43      LowerIdent   _args
+1:49      LowerIdent   __
+1:52      LowerIdent   letter
+1:59      LowerIdent   selfish
+2:1    nl LowerIdent   option
+2:7       Lt           <
+2:8       TypeVar      'a
+2:10      Gt           >
+2:12      LowerIdent   result
+2:18      Lt           <
+2:19      TypeVar      'ok
+2:22      Comma        ,
+2:24      TypeVar      'err
+2:28      Gt           >
+2:30      TypeVar      'T
+2:32      Eof

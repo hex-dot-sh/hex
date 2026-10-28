@@ -79,7 +79,7 @@ sumber .hex
 
 ### F1. Lexer, reference §1–2 (PROMPTS langkah 2)
 
-- [ ] **T03: Token dasar.** Keyword (daftar persis §1), nama kecil dan besar,
+- [x] **T03: Token dasar.** Keyword (daftar persis §1), nama kecil dan besar,
   `_` dan `_x`, variabel tipe `'a`, operator §3 kecuali operator bitwise yang
   dihapus (D1), ditambah `=> -> ... .. ~ @ ? : ,`. Setiap token menyimpan span dan penanda "ada baris
   baru sebelumnya". Test: snapshot.

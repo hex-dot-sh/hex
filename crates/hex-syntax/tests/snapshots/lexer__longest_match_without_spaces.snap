@@ -1,0 +1,43 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"x->f(a)? {...u, id: v} a<=b!=c a+%b-%c*%d ~port=? option<option<int>>\")"
+---
+1:1       LowerIdent   x
+1:2       Arrow        ->
+1:4       LowerIdent   f
+1:5       LParen       (
+1:6       LowerIdent   a
+1:7       RParen       )
+1:8       Question     ?
+1:10      LBrace       {
+1:11      DotDotDot    ...
+1:14      LowerIdent   u
+1:15      Comma        ,
+1:17      LowerIdent   id
+1:19      Colon        :
+1:21      LowerIdent   v
+1:22      RBrace       }
+1:24      LowerIdent   a
+1:25      LtEq         <=
+1:27      LowerIdent   b
+1:28      BangEq       !=
+1:30      LowerIdent   c
+1:32      LowerIdent   a
+1:33      PlusPercent  +%
+1:35      LowerIdent   b
+1:36      MinusPercent -%
+1:38      LowerIdent   c
+1:39      StarPercent  *%
+1:41      LowerIdent   d
+1:43      Tilde        ~
+1:44      LowerIdent   port
+1:48      Eq           =
+1:49      Question     ?
+1:51      LowerIdent   option
+1:57      Lt           <
+1:58      LowerIdent   option
+1:64      Lt           <
+1:65      LowerIdent   int
+1:68      Gt           >
+1:69      Gt           >
+1:70      Eof

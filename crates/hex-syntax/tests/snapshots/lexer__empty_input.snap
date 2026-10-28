@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"\")"
+---
+1:1       Eof
