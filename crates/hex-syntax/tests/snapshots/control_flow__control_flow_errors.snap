@@ -12,6 +12,8 @@ error: expected `{` to start the `if` body, found `1`
   |
 1 | let a = if x 1 else 2
   |              ^ expected `{` to start the `if` body
+  |
+  = help: write the body in braces: `if cond { ... }`
 
 error: expected `|` to start a case, found `a`
  --> test.hex:2:20
@@ -40,6 +42,8 @@ error: expected `{` to start the loop body, found end of line
   |
 5 | let e = while x
   |                ^ expected `{` to start the loop body
+  |
+  = help: write the body in braces: `while cond { ... }`
 
 error: `let ... else` is only allowed inside functions
  --> test.hex:6:11

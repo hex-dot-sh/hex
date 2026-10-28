@@ -226,3 +226,53 @@ fn collect_hex_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         }
     }
 }
+
+#[test]
+fn deep_nesting_is_an_error_not_a_crash() {
+    let shapes = [
+        ("(", ")"),
+        ("[", "]"),
+        ("{", "}"),
+        ("-", ""),
+        ("!", ""),
+        ("x => ", ""),
+        ("f(", ")"),
+        ("if x { ", " }"),
+        ("{a: ", "}"),
+    ];
+    for (open, close) in shapes {
+        let text = format!(
+            "let a = {}1{}\n",
+            open.repeat(100_000),
+            close.repeat(100_000)
+        );
+        let file = SourceFile::new("deep.hex", text);
+        let errors: Vec<_> = parse(&file)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.message == "this is nested too deeply")
+            .collect();
+        assert_eq!(errors.len(), 1, "{open}");
+    }
+    let types = format!(
+        "type t = {}int{}\n",
+        "array<".repeat(100_000),
+        ">".repeat(100_000)
+    );
+    let patterns = format!(
+        "let f = ({}x{}) => 1\n",
+        "Some(".repeat(100_000),
+        ")".repeat(100_000)
+    );
+    for text in [types, patterns] {
+        parse(&SourceFile::new("deep.hex", text));
+    }
+}
+
+#[test]
+fn moderate_nesting_parses() {
+    let text = format!("let a = {}1{}\n", "(".repeat(200), ")".repeat(200));
+    assert!(parse(&SourceFile::new("deep.hex", text))
+        .diagnostics
+        .is_empty());
+}

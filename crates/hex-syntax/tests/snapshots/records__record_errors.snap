@@ -35,6 +35,8 @@ error: expected `,` or `}`, found `name`
 4 | let d = {id: 1 name: 2}
   |         - to close this `{`
   |                ^^^^ expected `,` or `}`
+  |
+  = help: separate the fields with `,`
 
 error: expected a field name or `}`, found end of file
  --> test.hex:5:16

@@ -401,3 +401,38 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   harus muat di satu baris. `${` yang belum ditutup di akhir baris
   dilaporkan di baris itu, tidak menelan sisa file.
 - **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D24. Urutan argumen berlabel dan posisional
+- **Konteks:** Reference §5 menulis "Labeled arguments (`~name`) can be
+  passed in any order, after the positional ones." Tetapi contoh spec sendiri
+  menaruh argumen berlabel lebih dulu: `Task.timeout(~ms=5000, () => ...)` di
+  reference §12 dan `layout(~title="Todos", [...])` di stdlib §5, yang
+  definisinya juga berlabel lebih dulu
+  (`(~title: string, children: array<Html.t>) =>`). Muncul di T18 saat
+  mem-parse blok kode spec.
+- **Opsi:** A. Seperti ReScript: argumen dan parameter berlabel boleh di
+  mana saja; posisional dicocokkan menurut urutan di antara sesamanya.
+  Kalimat di §5 dibaca sebagai "labeled ones in any order". B. Ketat sesuai
+  kalimat §5: berlabel selalu setelah posisional (parser T13 sekarang), dan
+  kedua contoh spec diperbaiki menjadi `Task.timeout(() => ..., ~ms=5000)`
+  dan `layout([...], ~title="Todos")`.
+- **Usulan:** A. Kedua contoh menunjukkan pola yang wajar: opsi pendek di
+  depan, lalu closure atau daftar anak yang panjang di belakang. Aturan B
+  memaksa opsi pendek ditulis setelah blok yang panjang.
+- **Status:** terbuka. Parser sekarang memakai B; dua blok spec itu
+  dikecualikan dari test korpus T18 sampai diputuskan.
+
+## [2026-10-28] D25. `Fs.open` memakai keyword `open`
+- **Konteks:** `open` ada di daftar keyword reference §1, tetapi stdlib §4
+  memakai `Fs.open("app.log", ~mode=Fs.Append)`. Parser menolak keyword
+  sebagai nama setelah `.`, dan stdlib tidak bisa mendeklarasikan
+  `let open = ...`. `Fs.open` tidak termasuk API M1 (D12). Muncul di T18.
+- **Opsi:** A. Ganti nama di spec menjadi `Fs.openFile`. B. `open` menjadi
+  keyword kontekstual, yang hanya berarti `open` di awal item atau
+  pernyataan; di tempat lain ia nama biasa. Daftar keyword §1 berubah.
+  C. Tambah sintaks untuk memakai keyword sebagai nama (seperti `\"open"` di
+  ReScript). Ini fitur baru di luar spec.
+- **Usulan:** A. Tidak mengubah tata bahasa, dan nama lebih jelas di sisi
+  pemanggil.
+- **Status:** terbuka (diputuskan sebelum `Fs.open` dibuat di M2). Blok
+  stdlib §4 dikecualikan dari test korpus T18 sampai diputuskan.

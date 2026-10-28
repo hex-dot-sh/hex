@@ -139,7 +139,7 @@ sumber .hex
   `impl X for t = {...}`, dekorator pada item dan field
   (`@json.key("x") name: string`). Hanya di-parse; type checker menolaknya di
   M1 (T33).
-- [ ] **T18: Pesan error dan korpus.** Snapshot sekitar 15 error parser yang
+- [x] **T18: Pesan error dan korpus.** Snapshot sekitar 15 error parser yang
   umum, lengkap dengan saran. Test yang mem-parse semua `examples/m1`,
   `examples/todo-api/src`, dan setiap blok kode `rescript` di `docs/spec/`.
   Fragmen dan sketsa dikecualikan lewat daftar eksplisit beserta alasannya.

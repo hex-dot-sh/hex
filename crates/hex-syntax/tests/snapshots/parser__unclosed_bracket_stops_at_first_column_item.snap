@@ -11,6 +11,8 @@ error: expected `,` or `)`, found `let`
   |          - to close this `(`
 2 | let b = [1, 2
   | ^^^ expected `,` or `)`
+  |
+  = help: add the missing `)`
 
 error: expected `,` or `]`, found `let`
  --> test.hex:3:1
@@ -19,3 +21,5 @@ error: expected `,` or `]`, found `let`
   |         - to close this `[`
 3 | let c = 3
   | ^^^ expected `,` or `]`
+  |
+  = help: add the missing `]`

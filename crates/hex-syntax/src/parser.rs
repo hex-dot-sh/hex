@@ -17,13 +17,31 @@ pub struct Parsed {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Parses `file` on a thread of its own with a large stack, so that the
+/// nesting limit ([`MAX_DEPTH`]) does not depend on the caller's stack.
 pub fn parse(file: &SourceFile) -> Parsed {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("hex-parse".to_string())
+            .stack_size(PARSER_STACK)
+            .spawn_scoped(scope, || parse_here(file))
+            .expect("failed to start the parser thread")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn parse_here(file: &SourceFile) -> Parsed {
     let lexed = lex(file);
+    let lex_errors = lexed.diagnostics.iter().map(|d| d.primary.span).collect();
     let mut parser = Parser {
         file,
         tokens: lexed.tokens,
         pos: 0,
         diagnostics: lexed.diagnostics,
+        lex_errors,
+        depth: 0,
+        too_deep: false,
         newlines: true,
         stmt_start: 0,
         no_record: false,
@@ -36,6 +54,14 @@ pub fn parse(file: &SourceFile) -> Parsed {
     }
 }
 
+/// How deeply expressions, patterns and types may nest: far beyond real
+/// code. A level takes about 20 KiB of stack in a debug build.
+const MAX_DEPTH: usize = 256;
+
+/// The parser thread's stack: room for [`MAX_DEPTH`] levels in a debug
+/// build, with plenty to spare.
+const PARSER_STACK: usize = 64 * 1024 * 1024;
+
 /// An error that has already been added to the diagnostics.
 struct Reported;
 
@@ -47,6 +73,12 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     diagnostics: Vec<Diagnostic>,
+    /// Where the lexer reported errors, such as a stray `&`.
+    lex_errors: Vec<Span>,
+    /// How many expressions, patterns and types enclose the current one.
+    depth: usize,
+    /// Whether "nested too deeply" was reported, so it is reported once.
+    too_deep: bool,
     /// Whether a newline ends the current expression. True at the top level
     /// and in blocks, false inside `()` and `[]` (reference §1).
     newlines: bool,
@@ -161,6 +193,26 @@ impl Parser<'_> {
         self.file.text()[start..end].contains(';')
     }
 
+    /// Runs `f` one nesting level deeper. Past [`MAX_DEPTH`] levels it
+    /// reports an error instead, so deeply nested input cannot overflow the
+    /// stack.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        if self.depth >= MAX_DEPTH {
+            if !self.too_deep {
+                self.too_deep = true;
+                let diagnostic = Diagnostic::error("this is nested too deeply", self.peek().span)
+                    .with_label(format!("more than {MAX_DEPTH} levels deep"))
+                    .with_help("split the expression into smaller parts with `let`");
+                self.report(diagnostic);
+            }
+            return Err(Reported);
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
+    }
+
     /// Where the last consumed token ends.
     fn prev_end(&self) -> u32 {
         match self.pos {
@@ -214,8 +266,20 @@ impl Parser<'_> {
             .with_label(format!("expected {expected}"))
     }
 
+    /// Adds `diagnostic`, unless it is about the current token and the
+    /// lexer already reported a character just before it: `a & b` gives one
+    /// error for `&`, not a second one for `b`.
     fn report(&mut self, diagnostic: Diagnostic) -> Reported {
-        self.diagnostics.push(diagnostic);
+        let gap = Span::new(self.prev_end(), self.peek().span.start.max(self.prev_end()));
+        let at_current = diagnostic.primary.span == self.peek().span
+            || diagnostic.primary.span == Span::empty(self.prev_end());
+        let after_lex_error = self
+            .lex_errors
+            .iter()
+            .any(|span| span.start >= gap.start && span.end <= gap.end);
+        if !(at_current && after_lex_error) {
+            self.diagnostics.push(diagnostic);
+        }
         Reported
     }
 
@@ -345,10 +409,16 @@ impl Parser<'_> {
             }
             _ => {
                 // Items start lines, so report the token itself.
-                let diagnostic = self.expected_error_with("an item", false).with_help(
+                let token = self.peek();
+                let other_language = token.kind == TokenKind::LowerIdent
+                    && matches!(self.text(token), "function" | "fun" | "fn" | "func" | "def");
+                let help = if other_language {
+                    "functions are values bound with `let`: `let add = (a, b) => a + b`"
+                } else {
                     "a file holds `let`, `type`, `module`, `open` and `include` items; \
-                         put other code inside a function such as `main`",
-                );
+                     put other code inside a function such as `main`"
+                };
+                let diagnostic = self.expected_error_with("an item", false).with_help(help);
                 return Err(self.report(diagnostic));
             }
         };
@@ -455,7 +525,15 @@ impl Parser<'_> {
                 return Ok(LetForm::Decl(name.clone(), annotation.clone()));
             }
         }
-        self.expect(TokenKind::Eq, "`=`")?;
+        if !self.at(TokenKind::Eq) {
+            let mut diagnostic = self.expected_error("`=`");
+            if self.at(TokenKind::EqEq) {
+                diagnostic =
+                    diagnostic.with_help("bind a value with `=`; `==` compares two values");
+            }
+            return Err(self.report(diagnostic));
+        }
+        self.bump();
         let value = self.expr()?;
         let else_block = match self.eat(TokenKind::Else) {
             Some(else_token) => {
@@ -508,6 +586,10 @@ impl Parser<'_> {
     /// A pattern (reference §6): alternatives joined by `|`, then an
     /// optional `as name` for the whole.
     fn pattern(&mut self) -> PResult<Pattern> {
+        self.nested(Self::pattern_inner)
+    }
+
+    fn pattern_inner(&mut self) -> PResult<Pattern> {
         let first = self.pattern_primary()?;
         let mut pattern = if self.at(TokenKind::Pipe) {
             let mut alternatives = vec![first];
@@ -1083,6 +1165,10 @@ impl Parser<'_> {
     /// return type, `=>` starts the function body, so a function type
     /// there needs parentheses.
     fn type_expr_with(&mut self, arrows: bool) -> PResult<TypeExpr> {
+        self.nested(|p| p.type_expr_inner(arrows))
+    }
+
+    fn type_expr_inner(&mut self, arrows: bool) -> PResult<TypeExpr> {
         let start = self.peek().span;
         let mut params = if self.at(TokenKind::LParen) {
             let open = self.bump();
@@ -1193,12 +1279,23 @@ impl Parser<'_> {
     /// An expression, including assignment: `=` binds loosest and groups
     /// from the right (reference §3, level 8).
     fn expr(&mut self) -> PResult<Expr> {
+        self.nested(Self::expr_inner)
+    }
+
+    fn expr_inner(&mut self) -> PResult<Expr> {
         let target = self.binary(1)?;
         if !self.at(TokenKind::Eq) {
             return Ok(target);
         }
         let eq = self.bump();
-        if !is_place(&target) {
+        if self.no_record {
+            // In the head of `if`, `while`, `switch` or `for`.
+            self.report(
+                Diagnostic::error("expected a condition, found an assignment", eq.span)
+                    .with_label("`=` assigns a value")
+                    .with_help("to compare two values, use `==`"),
+            );
+        } else if !is_place(&target) {
             self.report(
                 Diagnostic::error("cannot assign to this expression", target.span)
                     .with_label("not a variable, field or index")
@@ -1289,7 +1386,7 @@ impl Parser<'_> {
             _ => return self.postfix(),
         };
         let op_token = self.bump();
-        let operand = self.unary()?;
+        let operand = self.nested(Self::unary)?;
         Ok(Expr {
             span: op_token.span.to(operand.span),
             kind: ExprKind::Unary {
@@ -1487,6 +1584,16 @@ impl Parser<'_> {
                     break;
                 }
             }
+            // Something on the same line, as in `[1 2]`: a missing comma.
+            // On a later line, the closing bracket is more likely missing.
+            if !p.at(close) && !p.at(TokenKind::Eof) && !p.peek().newline_before {
+                let open_text = p.text(open).to_string();
+                let diagnostic = p
+                    .expected_error(&format!("`,` or {close_text}"))
+                    .with_secondary(open.span, format!("to close this `{open_text}`"))
+                    .with_help("separate the items with `,`");
+                return Err(p.report(diagnostic));
+            }
             p.close(close, &format!("`,` or {close_text}"), open)?;
             Ok(items)
         })
@@ -1641,9 +1748,18 @@ impl Parser<'_> {
             return Ok(token);
         }
         let open_text = self.text(open).to_string();
-        let diagnostic = self
+        let mut diagnostic = self
             .expected_error(expected)
             .with_secondary(open.span, format!("to close this `{open_text}`"));
+        let token = self.peek();
+        if token.kind == TokenKind::Eof || token.newline_before {
+            let close_text = match close {
+                TokenKind::RParen => ")",
+                TokenKind::RBracket => "]",
+                _ => "}",
+            };
+            diagnostic = diagnostic.with_help(format!("add the missing `{close_text}`"));
+        }
         Err(self.report(diagnostic))
     }
 
@@ -1666,7 +1782,10 @@ impl Parser<'_> {
             TokenKind::While => {
                 self.bump();
                 let cond = self.head_expr()?;
-                let body = self.block("`{` to start the loop body")?;
+                let body = self.block_with_help(
+                    "`{` to start the loop body",
+                    Some("write the body in braces: `while cond { ... }`"),
+                )?;
                 ExprKind::While {
                     cond: Box::new(cond),
                     body: Box::new(body),
@@ -1832,8 +1951,17 @@ impl Parser<'_> {
 
     /// A block, which must start at the current token.
     fn block(&mut self, expected: &str) -> PResult<Expr> {
+        self.block_with_help(expected, None)
+    }
+
+    /// A block, with `help` for the error when the `{` is missing.
+    fn block_with_help(&mut self, expected: &str, help: Option<&str>) -> PResult<Expr> {
         if !self.at(TokenKind::LBrace) {
-            return Err(self.expected(expected));
+            let mut diagnostic = self.expected_error(expected);
+            if let Some(help) = help {
+                diagnostic = diagnostic.with_help(help);
+            }
+            return Err(self.report(diagnostic));
         }
         let open = self.bump();
         let stmts = self.with_newlines(true, |p| p.block_body(open));
@@ -1848,11 +1976,17 @@ impl Parser<'_> {
     fn if_expr(&mut self) -> PResult<Expr> {
         let start = self.bump().span;
         let cond = self.head_expr()?;
-        let then_block = self.block("`{` to start the `if` body")?;
+        let then_block = self.block_with_help(
+            "`{` to start the `if` body",
+            Some("write the body in braces: `if cond { ... }`"),
+        )?;
         let else_branch = match self.eat(TokenKind::Else) {
             None => None,
             Some(_) if self.at(TokenKind::If) => Some(Box::new(self.if_expr()?)),
-            Some(_) => Some(Box::new(self.block("`{` or `if` after `else`")?)),
+            Some(_) => Some(Box::new(self.block_with_help(
+                "`{` or `if` after `else`",
+                Some("write the branch in braces: `else { ... }`"),
+            )?)),
         };
         Ok(Expr {
             kind: ExprKind::If {
@@ -1942,7 +2076,15 @@ impl Parser<'_> {
             }
             None => None,
         };
-        self.expect(TokenKind::FatArrow, "`=>`")?;
+        if !self.at(TokenKind::FatArrow) {
+            let mut diagnostic = self.expected_error("`=>`");
+            if self.at(TokenKind::Arrow) {
+                diagnostic =
+                    diagnostic.with_help("a case is written `| pattern => value`, with `=>`");
+            }
+            return Err(self.report(diagnostic));
+        }
+        self.bump();
         let body = self.expr()?;
         Ok(Arm {
             pattern,
@@ -1989,7 +2131,10 @@ impl Parser<'_> {
             }
             _ => ForIter::Each(Box::new(first)),
         };
-        let body = self.block("`{` to start the loop body")?;
+        let body = self.block_with_help(
+            "`{` to start the loop body",
+            Some("write the body in braces: `for x in xs { ... }`"),
+        )?;
         Ok(Expr {
             kind: ExprKind::For {
                 pattern,
@@ -2025,6 +2170,14 @@ impl Parser<'_> {
             if self.eat(TokenKind::Comma).is_none() {
                 break;
             }
+        }
+        let token = self.peek();
+        if !matches!(token.kind, TokenKind::RBrace | TokenKind::Eof) && !token.newline_before {
+            let diagnostic = self
+                .expected_error("`,` or `}`")
+                .with_secondary(open.span, "to close this `{`")
+                .with_help("separate the fields with `,`");
+            return Err(self.report(diagnostic));
         }
         self.close(TokenKind::RBrace, "`,` or `}`", open)?;
         Ok(Expr {
