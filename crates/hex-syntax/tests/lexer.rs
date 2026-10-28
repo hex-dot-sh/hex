@@ -5,7 +5,7 @@ use std::fmt::Write;
 use hex_syntax::{lex, SourceFile};
 
 /// One line per token: position, `nl` when a newline comes before it, kind
-/// and source text; then any diagnostics, rendered.
+/// and source text; then the comments and any diagnostics, rendered.
 fn dump(text: &str) -> String {
     let file = SourceFile::new("test.hex", text);
     let lexed = lex(&file);
@@ -20,6 +20,19 @@ fn dump(text: &str) -> String {
             file.slice(token.span)
         );
         let _ = writeln!(out, "{}", line.trim_end());
+    }
+    if !lexed.comments.is_empty() {
+        let _ = writeln!(out, "\ncomments:");
+    }
+    for comment in &lexed.comments {
+        let at = file.line_col(comment.span.start);
+        let position = format!("{}:{}", at.line, at.col);
+        let kind = format!("{:?}", comment.kind);
+        let _ = writeln!(
+            out,
+            "{position:<6}    {kind:<12} {:?}",
+            file.slice(comment.span)
+        );
     }
     for diagnostic in &lexed.diagnostics {
         let _ = write!(out, "\n{}", diagnostic.render(&file));
@@ -80,4 +93,38 @@ fn unexpected_characters() {
         "let x = a; b & c\nlet y = d ^ e\nlet héllo = 'é + 'b(\n\
          Élan ünder\nlet z = '(\n"
     ));
+}
+
+#[test]
+fn line_and_doc_comments() {
+    insta::assert_snapshot!(dump(
+        "// header\n\
+         /// Area of a shape.\n\
+         ///\n\
+         let area = s => s // trailing\r\n\
+         //// not a doc comment\n\
+         a / b //\n\
+         // last line without newline"
+    ));
+}
+
+#[test]
+fn block_comments_nest() {
+    insta::assert_snapshot!(dump(
+        "let x /* inline */ = y\n\
+         /* outer /* inner */ still outer */ z\n\
+         a /**/ b /*/ odd * / */ c\n\
+         d /* spans\n\
+         two lines */ e"
+    ));
+}
+
+#[test]
+fn unclosed_block_comment() {
+    insta::assert_snapshot!(dump("let x = y\n/* never closed\nlet z = w\n"));
+}
+
+#[test]
+fn unclosed_nested_block_comment() {
+    insta::assert_snapshot!(dump("a /* outer\n  /* inner */\n  /* still open\nb\n"));
 }

@@ -83,7 +83,7 @@ sumber .hex
   `_` dan `_x`, variabel tipe `'a`, operator §3 kecuali operator bitwise yang
   dihapus (D1), ditambah `=> -> ... .. ~ @ ? : ,`. Setiap token menyimpan span dan penanda "ada baris
   baru sebelumnya". Test: snapshot.
-- [ ] **T04: Komentar.** `//`, `/* */` bersarang, dan `///` sebagai doc comment.
+- [x] **T04: Komentar.** `//`, `/* */` bersarang, dan `///` sebagai doc comment.
   Komentar disimpan sebagai trivia untuk `hex fmt`. Error untuk komentar yang
   tidak ditutup, menunjuk awalnya.
 - [ ] **T05: Literal angka.** Desimal, `0x`, `0o`, `0b`, `_`, sufiks `i8`–`u128`

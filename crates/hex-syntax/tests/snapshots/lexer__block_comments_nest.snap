@@ -1,0 +1,22 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"let x /* inline */ = y\\n\\\n         /* outer /* inner */ still outer */ z\\n\\\n         a /**/ b /*/ odd * / */ c\\n\\\n         d /* spans\\n\\\n         two lines */ e\")"
+---
+1:1       Let          let
+1:5       LowerIdent   x
+1:20      Eq           =
+1:22      LowerIdent   y
+2:37   nl LowerIdent   z
+3:1    nl LowerIdent   a
+3:8       LowerIdent   b
+3:25      LowerIdent   c
+4:1    nl LowerIdent   d
+5:14   nl LowerIdent   e
+5:15      Eof
+
+comments:
+1:7       Block        "/* inline */"
+2:1       Block        "/* outer /* inner */ still outer */"
+3:3       Block        "/**/"
+3:10      Block        "/*/ odd * / */"
+4:3       Block        "/* spans\ntwo lines */"

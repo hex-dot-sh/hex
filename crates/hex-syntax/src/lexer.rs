@@ -2,12 +2,14 @@
 
 use crate::diagnostic::Diagnostic;
 use crate::source::{SourceFile, Span};
-use crate::token::{Token, TokenKind};
+use crate::token::{Comment, CommentKind, Token, TokenKind};
 
-/// The tokens of one file, ending with [`TokenKind::Eof`], plus any errors.
+/// The tokens of one file, ending with [`TokenKind::Eof`], its comments in
+/// source order, and any errors.
 #[derive(Debug)]
 pub struct Lexed {
     pub tokens: Vec<Token>,
+    pub comments: Vec<Comment>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -17,11 +19,13 @@ pub fn lex(file: &SourceFile) -> Lexed {
         pos: 0,
         newline_before: false,
         tokens: Vec::new(),
+        comments: Vec::new(),
         diagnostics: Vec::new(),
     };
     lexer.run();
     Lexed {
         tokens: lexer.tokens,
+        comments: lexer.comments,
         diagnostics: lexer.diagnostics,
     }
 }
@@ -31,6 +35,7 @@ struct Lexer<'a> {
     pos: usize,
     newline_before: bool,
     tokens: Vec<Token>,
+    comments: Vec<Comment>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -46,6 +51,8 @@ impl Lexer<'_> {
                 ' ' | '\t' | '\r' => self.pos += 1,
                 c if c.is_alphabetic() || c == '_' => self.name(start),
                 '\'' => self.type_var(start),
+                '/' if self.rest().starts_with("//") => self.line_comment(start),
+                '/' if self.rest().starts_with("/*") => self.block_comment(start),
                 _ => match self.punctuation() {
                     Some((kind, len)) => {
                         self.pos += len;
@@ -59,8 +66,75 @@ impl Lexer<'_> {
         self.push(TokenKind::Eof, start);
     }
 
+    fn rest(&self) -> &str {
+        &self.text[self.pos..]
+    }
+
     fn peek(&self) -> Option<char> {
-        self.text[self.pos..].chars().next()
+        self.rest().chars().next()
+    }
+
+    fn line_comment(&mut self, start: usize) {
+        let is_doc = self.rest().starts_with("///") && !self.rest().starts_with("////");
+        let line = self.rest().split('\n').next().unwrap_or_default();
+        self.pos += line.strip_suffix('\r').unwrap_or(line).len();
+        let kind = if is_doc {
+            CommentKind::Doc
+        } else {
+            CommentKind::Line
+        };
+        self.comments.push(Comment {
+            kind,
+            span: self.span(start),
+        });
+    }
+
+    /// A newline inside a block comment counts as a newline between the
+    /// tokens around it, like a line comment's does.
+    fn block_comment(&mut self, start: usize) {
+        // Start offsets of the comments that are still open, outermost first.
+        let mut open = vec![start];
+        self.pos += 2;
+        while let Some(&innermost) = open.last() {
+            let rest = self.rest();
+            let Some(next) = rest.find(['/', '*', '\n']) else {
+                self.pos = self.text.len();
+                let outermost = open[0];
+                let mut diagnostic = Diagnostic::error(
+                    "unclosed block comment",
+                    Span::new(outermost as u32, outermost as u32 + 2),
+                )
+                .with_label("this comment is never closed")
+                .with_help(
+                    "close it with `*/`; block comments nest, so every `/*` needs its own `*/`",
+                );
+                if innermost != outermost {
+                    diagnostic = diagnostic.with_secondary(
+                        Span::new(innermost as u32, innermost as u32 + 2),
+                        "this nested comment is not closed either",
+                    );
+                }
+                self.diagnostics.push(diagnostic);
+                break;
+            };
+            self.pos += next;
+            if self.rest().starts_with("/*") {
+                open.push(self.pos);
+                self.pos += 2;
+            } else if self.rest().starts_with("*/") {
+                open.pop();
+                self.pos += 2;
+            } else {
+                if self.rest().starts_with('\n') {
+                    self.newline_before = true;
+                }
+                self.pos += 1;
+            }
+        }
+        self.comments.push(Comment {
+            kind: CommentKind::Block,
+            span: self.span(start),
+        });
     }
 
     fn push(&mut self, kind: TokenKind, start: usize) {

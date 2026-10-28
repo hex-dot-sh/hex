@@ -168,3 +168,22 @@ impl TokenKind {
         })
     }
 }
+
+/// A comment, kept as trivia next to the tokens so `hex fmt` can print it
+/// back. The span covers the whole comment, delimiters included, but not the
+/// newline after a line comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub kind: CommentKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CommentKind {
+    /// `// ...`, and also `//// ...` (four or more slashes).
+    Line,
+    /// `/// ...`, attached to the next item.
+    Doc,
+    /// `/* ... */`, which can nest.
+    Block,
+}
