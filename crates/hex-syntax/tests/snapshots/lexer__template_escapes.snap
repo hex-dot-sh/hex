@@ -1,0 +1,15 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(r#\"`tab\\t \\\"q\\\" \\' \\\\ \\u{e9}` `bad \\` `\"#)"
+---
+1:1       Template         `tab\t \"q\" \' \\ \u{e9}`
+1:28      Template         `bad \` `
+1:37      Eof
+
+error: unknown escape `\``
+ --> test.hex:1:33
+  |
+1 | `tab\t \"q\" \' \\ \u{e9}` `bad \` `
+  |                                 ^^ not a valid escape
+  |
+  = help: the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`

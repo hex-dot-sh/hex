@@ -224,3 +224,55 @@ fn unquote_values() {
     assert_eq!(unquote(r"'\''"), "'");
     assert_eq!(unquote("'é'"), "é");
 }
+
+#[test]
+fn template_strings() {
+    insta::assert_snapshot!(dump(
+        "`plain` `` `total: ${total}` `${a}${b}` `x ${f(y)} and ${z} end` `$5 {not} $ {x}`"
+    ));
+}
+
+#[test]
+fn nested_templates() {
+    insta::assert_snapshot!(dump(
+        "`a ${ {x: 1}.x } b ${ \"}\" } c ${ `inner ${n} done` } d`\n\
+         `${ switch x { | _ => `${y}` } }` next"
+    ));
+}
+
+#[test]
+fn template_escapes() {
+    insta::assert_snapshot!(dump(r#"`tab\t \"q\" \' \\ \u{e9}` `bad \` `"#));
+}
+
+#[test]
+fn unclosed_templates() {
+    insta::assert_snapshot!(dump(
+        "let a = `no end\nlet b = `x ${y} still no end\nlet c = 1\nlet d = `open ${ f(x)\nlet e = 2\n"
+    ));
+}
+
+#[test]
+fn unquote_templates() {
+    use hex_syntax::{lex, unquote, SourceFile};
+    let file = SourceFile::new("t.hex", r"`a\t${x}b ${y} \u{e9}`");
+    let chunks: Vec<String> = lex(&file)
+        .tokens
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.kind,
+                hex_syntax::TokenKind::TemplateHead
+                    | hex_syntax::TokenKind::TemplateMiddle
+                    | hex_syntax::TokenKind::TemplateTail
+            )
+        })
+        .map(|t| unquote(file.slice(t.span)))
+        .collect();
+    assert_eq!(chunks, ["a\t", "b ", " é"]);
+}
+
+#[test]
+fn nested_unclosed_interpolation_reports_outermost() {
+    insta::assert_snapshot!(dump("`a ${ `b ${ c\nlet d = {}\n"));
+}

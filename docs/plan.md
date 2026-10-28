@@ -92,7 +92,7 @@ sumber .hex
 - [x] **T06: Char dan string.** Escape `\n \t \\ \" \'` dan `\u{...}` (harus
   scalar yang sah), aturan char lawan variabel tipe (D21). Error: tidak
   ditutup, escape salah, char kosong.
-- [ ] **T07: Template string.** Backtick dengan `${expr}` bersarang (kurung
+- [x] **T07: Template string.** Backtick dengan `${expr}` bersarang (kurung
   kurawal, string dan template di dalamnya) memakai tumpukan mode lexer.
   Baris baru mentah adalah error, sama dengan string biasa (D23).
   Test: snapshot; error kalau tidak ditutup.

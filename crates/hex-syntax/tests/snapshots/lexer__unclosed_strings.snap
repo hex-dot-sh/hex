@@ -26,17 +26,17 @@ error: unclosed string literal
  --> test.hex:1:9
   |
 1 | let a = "no end
-  |         ^ this string is never closed
+  |         ^ this string literal is never closed
   |
-  = help: close it with `"` on the same line; for a line break inside the string, write `\n`
+  = help: close it with `"` on the same line; for a line break, write `\n`
 
 error: unclosed string literal
  --> test.hex:2:9
   |
 2 | let b = "crlf
-  |         ^ this string is never closed
+  |         ^ this string literal is never closed
   |
-  = help: close it with `"` on the same line; for a line break inside the string, write `\n`
+  = help: close it with `"` on the same line; for a line break, write `\n`
 
 error: expected an escape after `\`
  --> test.hex:3:15
@@ -50,22 +50,22 @@ error: unclosed string literal
  --> test.hex:3:9
   |
 3 | let c = "line \
-  |         ^ this string is never closed
+  |         ^ this string literal is never closed
   |
-  = help: close it with `"` on the same line; for a line break inside the string, write `\n`
+  = help: close it with `"` on the same line; for a line break, write `\n`
 
 error: unclosed string literal
  --> test.hex:4:5
   |
 4 | next"
-  |     ^ this string is never closed
+  |     ^ this string literal is never closed
   |
-  = help: close it with `"` on the same line; for a line break inside the string, write `\n`
+  = help: close it with `"` on the same line; for a line break, write `\n`
 
 error: unclosed string literal
  --> test.hex:5:9
   |
 5 | let d = "eof
-  |         ^ this string is never closed
+  |         ^ this string literal is never closed
   |
-  = help: close it with `"` on the same line; for a line break inside the string, write `\n`
+  = help: close it with `"` on the same line; for a line break, write `\n`

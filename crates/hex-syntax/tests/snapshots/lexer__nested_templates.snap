@@ -1,0 +1,33 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"`a ${ {x: 1}.x } b ${ \\\"}\\\" } c ${ `inner ${n} done` } d`\\n\\\n         `${ switch x { | _ => `${y}` } }` next\")"
+---
+1:1       TemplateHead     `a ${
+1:7       LBrace           {
+1:8       LowerIdent       x
+1:9       Colon            :
+1:11      Int(None)        1
+1:12      RBrace           }
+1:13      Dot              .
+1:14      LowerIdent       x
+1:16      TemplateMiddle   } b ${
+1:23      String           "}"
+1:27      TemplateMiddle   } c ${
+1:34      TemplateHead     `inner ${
+1:43      LowerIdent       n
+1:44      TemplateTail     } done`
+1:52      TemplateTail     } d`
+2:1    nl TemplateHead     `${
+2:5       Switch           switch
+2:12      LowerIdent       x
+2:14      LBrace           {
+2:16      Pipe             |
+2:18      Underscore       _
+2:20      FatArrow         =>
+2:23      TemplateHead     `${
+2:26      LowerIdent       y
+2:27      TemplateTail     }`
+2:30      RBrace           }
+2:32      TemplateTail     }`
+2:35      LowerIdent       next
+2:39      Eof

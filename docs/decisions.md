@@ -397,4 +397,7 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   - Bisa dilonggarkan ke B nanti tanpa merusak program yang sudah ada
     (alasan yang sama dengan D4).
 - **Keputusan:** A, termasuk untuk template string (T07).
+- **Tafsiran di T07:** satu template string, termasuk kode di dalam `${ }`,
+  harus muat di satu baris. `${` yang belum ditutup di akhir baris
+  dilaporkan di baris itu, tidak menelan sisa file.
 - **Status:** diputuskan (Damaera, 2026-10-28)

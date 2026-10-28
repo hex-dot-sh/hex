@@ -6,10 +6,12 @@ use crate::token::{Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKin
 
 const ESCAPES_HELP: &str = r#"the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`"#;
 
-/// The value of a char or string literal token that lexed without errors:
-/// the text between its quotes, with escapes replaced.
+/// The value of a char, string or template token that lexed without
+/// errors: the text between its delimiters (quotes, backticks, `}` and
+/// `${`), with escapes replaced.
 pub fn unquote(literal: &str) -> String {
-    let inner = &literal[1..literal.len() - 1];
+    let end = if literal.ends_with("${") { 2 } else { 1 };
+    let inner = &literal[1..literal.len() - end];
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
@@ -52,6 +54,7 @@ pub fn lex(file: &SourceFile) -> Lexed {
         tokens: Vec::new(),
         comments: Vec::new(),
         diagnostics: Vec::new(),
+        interpolations: Vec::new(),
     };
     lexer.run();
     Lexed {
@@ -68,6 +71,18 @@ struct Lexer<'a> {
     tokens: Vec<Token>,
     comments: Vec<Comment>,
     diagnostics: Vec<Diagnostic>,
+    /// The `${` interpolations that are open, innermost last. While one is
+    /// open the lexer reads code; its closing `}` switches back to text.
+    interpolations: Vec<Interpolation>,
+}
+
+struct Interpolation {
+    /// Where the `${` starts.
+    start: usize,
+    /// Where the template's opening backtick is.
+    template_start: usize,
+    /// How many `{` inside the interpolation are still open.
+    braces: u32,
 }
 
 impl Lexer<'_> {
@@ -76,6 +91,8 @@ impl Lexer<'_> {
             let start = self.pos;
             match c {
                 '\n' => {
+                    // A template string stays on one line, `${ }` included (D23).
+                    self.close_interpolations();
                     self.pos += 1;
                     self.newline_before = true;
                 }
@@ -84,19 +101,51 @@ impl Lexer<'_> {
                 '0'..='9' => self.number(start),
                 '\'' => self.quote(start),
                 '"' => self.string(start),
+                '`' => self.template_part(start, start),
+                '}' if self.interpolations.last().is_some_and(|i| i.braces == 0) => {
+                    let interpolation = self.interpolations.pop().expect("checked above");
+                    self.template_part(start, interpolation.template_start);
+                }
                 '/' if self.rest().starts_with("//") => self.line_comment(start),
                 '/' if self.rest().starts_with("/*") => self.block_comment(start),
                 _ => match self.punctuation() {
                     Some((kind, len)) => {
                         self.pos += len;
+                        if let Some(interpolation) = self.interpolations.last_mut() {
+                            match kind {
+                                TokenKind::LBrace => interpolation.braces += 1,
+                                TokenKind::RBrace => interpolation.braces -= 1,
+                                _ => {}
+                            }
+                        }
                         self.push(kind, start);
                     }
                     None => self.unexpected(c, start),
                 },
             }
         }
+        self.close_interpolations();
         let start = self.pos;
         self.push(TokenKind::Eof, start);
+    }
+
+    /// Reports the interpolations still open at the end of a line or file,
+    /// outermost only, and goes back to reading code.
+    fn close_interpolations(&mut self) {
+        let Some(outermost) = self.interpolations.first() else {
+            return;
+        };
+        let at = outermost.start as u32;
+        let template = outermost.template_start as u32;
+        self.diagnostics.push(
+            Diagnostic::error("unclosed interpolation", Span::new(at, at + 2))
+                .with_label("this `${` is never closed")
+                .with_secondary(Span::new(template, template + 1), "in this template string")
+                .with_help(
+                    "close it with `}` and end the template string with a backtick, on the same line",
+                ),
+        );
+        self.interpolations.clear();
     }
 
     fn rest(&self) -> &str {
@@ -307,25 +356,77 @@ impl Lexer<'_> {
                     self.escape();
                 }
                 None | Some('\n') => {
-                    if self.text[..self.pos].ends_with('\r') {
-                        self.pos -= 1;
-                    }
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "unclosed string literal",
-                            Span::new(start as u32, start as u32 + 1),
-                        )
-                        .with_label("this string is never closed")
-                        .with_help(
-                            r#"close it with `"` on the same line; for a line break inside the string, write `\n`"#,
-                        ),
-                    );
+                    self.unclosed("string literal", "`\"`", start);
                     break;
                 }
                 Some(c) => self.pos += c.len_utf8(),
             }
         }
         self.push(TokenKind::String, start);
+    }
+
+    /// Reports a string or template that reaches the end of its line (D23)
+    /// or file. `opening` is where its opening quote or backtick is.
+    fn unclosed(&mut self, what: &str, quote: &str, opening: usize) {
+        if self.text[..self.pos].ends_with('\r') {
+            self.pos -= 1;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                format!("unclosed {what}"),
+                Span::new(opening as u32, opening as u32 + 1),
+            )
+            .with_label(format!("this {what} is never closed"))
+            .with_help(format!(
+                r"close it with {quote} on the same line; for a line break, write `\n`"
+            )),
+        );
+    }
+
+    /// The text of a template string from its opening backtick, or from the
+    /// `}` that closes an interpolation, up to the closing backtick or the
+    /// next `${`. `template_start` is where the opening backtick is.
+    fn template_part(&mut self, start: usize, template_start: usize) {
+        let head = self.text[start..].starts_with('`');
+        self.pos += 1;
+        let kind = loop {
+            match self.peek() {
+                Some('`') => {
+                    self.pos += 1;
+                    break if head {
+                        TokenKind::Template
+                    } else {
+                        TokenKind::TemplateTail
+                    };
+                }
+                Some('$') if self.rest().starts_with("${") => {
+                    self.interpolations.push(Interpolation {
+                        start: self.pos,
+                        template_start,
+                        braces: 0,
+                    });
+                    self.pos += 2;
+                    break if head {
+                        TokenKind::TemplateHead
+                    } else {
+                        TokenKind::TemplateMiddle
+                    };
+                }
+                Some('\\') => {
+                    self.escape();
+                }
+                None | Some('\n') => {
+                    self.unclosed("template string", "a backtick", template_start);
+                    break if head {
+                        TokenKind::Template
+                    } else {
+                        TokenKind::TemplateTail
+                    };
+                }
+                Some(c) => self.pos += c.len_utf8(),
+            }
+        };
+        self.push(kind, start);
     }
 
     /// Eats one escape sequence starting at its `\` (reference §2) and

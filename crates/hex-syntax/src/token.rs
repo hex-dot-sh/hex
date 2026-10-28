@@ -37,6 +37,20 @@ pub enum TokenKind {
     /// [`unquote`]: crate::lexer::unquote
     String,
 
+    // Template strings (reference §2). `` `a ${x} b ${y} c` `` lexes as
+    // TemplateHead `` `a ${ ``, `x`, TemplateMiddle `} b ${`, `y`,
+    // TemplateTail `` } c` ``. Values come from [`unquote`] as well.
+    //
+    // [`unquote`]: crate::lexer::unquote
+    /// `` `no interpolation` ``
+    Template,
+    /// `` `text${ ``
+    TemplateHead,
+    /// `}text${`
+    TemplateMiddle,
+    /// `` }text` ``
+    TemplateTail,
+
     // Keywords, in the order of reference §1.
     And,
     As,
