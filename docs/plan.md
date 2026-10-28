@@ -162,7 +162,7 @@ sumber .hex
   saja), perbandingan, `!`, `&&`, `||`. Fungsi tidak punya Eq/Ord.
   Error ambigu minta anotasi; variabel sisa diisi menurut D21. Contoh: `add`
   di §5 bertipe `('a, 'a) => 'a where 'a: Num`.
-- [ ] **T23: Tipe primitif.** Semua lebar angka, sufiks, `char`, `string`,
+- [x] **T23: Tipe primitif.** Semua lebar angka, sufiks, `char`, `string`,
   `unit`, `bool`. Cek rentang literal, dengan `-` di depan literal dihitung
   sebagai literal negatif (D21). Tidak ada konversi implisit; error menyarankan
   `Int.toFloat` dan sejenisnya.

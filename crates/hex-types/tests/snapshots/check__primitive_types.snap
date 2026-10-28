@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = 127i8\\nlet b = -128i8\\nlet c = 255u8\\nlet d = 0xffu8\\nlet e = -9223372036854775808\\n\\\n         let f = 9223372036854775807\\nlet g = 340282366920938463463374607431768211455u128\\n\\\n         let h = -170141183460469231731687303715884105728i128\\nlet i = 0b1111_1111u8\\n\\\n         let j = 1_000_000\\nlet k = 3.4e38f32\\nlet l = 1.7976931348623157e308\\nlet m = -0u8\\n\\\n         let n = 'x'\\nlet o = \\\"text\\\"\\nlet p = ()\\nlet q = false\\n\")"
+---
+a: i8
+b: i8
+c: u8
+d: u8
+e: int
+f: int
+g: u128
+h: i128
+i: u8
+j: int
+k: f32
+l: float
+m: u8
+n: char
+o: string
+p: unit
+q: bool

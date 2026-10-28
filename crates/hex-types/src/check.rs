@@ -14,11 +14,14 @@
 //! and a variable whose type is never found becomes `unit` when that
 //! satisfies them, or an error asking for an annotation (D21.9).
 //!
-//! Done so far (T20–T22): literals (D4), names, `let` and generalization,
+//! Number literals are checked against their type's range (§2), and a
+//! mismatch between number types suggests a suffix or `Int.toFloat`.
+//!
+//! Done so far (T20–T23): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
-//! indexing, pipes, annotations and operators. Still to come:
-//! records in T24–T25, patterns and `switch` in T26, loops and `return` in
-//! T28, `?` in T29, modules in T31 and labeled arguments in T32. Until
+//! indexing, pipes, annotations and operators. Still to come: records in
+//! T24–T25, patterns (with literal ranges) and `switch` in T26, loops and
+//! `return` in T28, `?` in T29, modules in T31 and labeled arguments in T32. Until
 //! then those forms have the type [`Type::Error`], and the values passed to
 //! them are poisoned (see [`Subst::poison`]), so they cause no errors.
 
@@ -27,6 +30,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+use crate::literal::{check_float, check_int};
 use crate::resolve::{DefId, Resolution};
 use crate::suggest::closest;
 use crate::types::{
@@ -63,6 +67,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         out: Checked::default(),
         type_vars: HashMap::new(),
         generic: HashSet::new(),
+        literals: HashMap::new(),
+        negated: None,
     };
     checker.prelude();
     checker.items(&module.items);
@@ -92,6 +98,17 @@ struct Checker<'a> {
     type_vars: HashMap<DefId, Type>,
     /// Variables that a `let` generalized; they never get a type.
     generic: HashSet<TyVar>,
+    /// Number literals by span, for suggesting a suffix in a mismatch.
+    literals: HashMap<Span, NumberLiteral>,
+    /// The operand of the `-` being checked, with the span of the whole
+    /// `-literal` (D21.11).
+    negated: Option<(Span, Span)>,
+}
+
+/// A number literal as written: sign and digits, without the suffix.
+struct NumberLiteral {
+    text: String,
+    float: bool,
 }
 
 impl Checker<'_> {
@@ -210,7 +227,7 @@ impl Checker<'_> {
             Err(mismatch @ (Mismatch::Types | Mismatch::Rigid { .. })) => {
                 let help = match mismatch {
                     Mismatch::Rigid { var, other } => Some(self.rigid_help(var, &other)),
-                    _ => None,
+                    _ => self.number_help(span, expected, found),
                 };
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
@@ -641,11 +658,25 @@ impl Checker<'_> {
 
     fn infer(&mut self, expr: &Expr) -> Type {
         match &expr.kind {
-            ExprKind::Int { suffix, .. } => Type::con(int_type(*suffix)),
-            ExprKind::Float { suffix, .. } => Type::con(match suffix {
-                Some(FloatSuffix::F32) => TyCon::F32,
-                None => TyCon::Float,
-            }),
+            ExprKind::Int { digits, suffix } => {
+                let (negative, span) = self.literal_span(expr.span);
+                if let Some(error) = check_int(digits, *suffix, negative, span) {
+                    self.report(error);
+                }
+                self.number_literal(span, digits, negative, false);
+                Type::con(int_type(*suffix))
+            }
+            ExprKind::Float { digits, suffix } => {
+                let (negative, span) = self.literal_span(expr.span);
+                if let Some(error) = check_float(digits, *suffix, span) {
+                    self.report(error);
+                }
+                self.number_literal(span, digits, negative, true);
+                Type::con(match suffix {
+                    Some(FloatSuffix::F32) => TyCon::F32,
+                    None => TyCon::Float,
+                })
+            }
             ExprKind::String(_) | ExprKind::Template(_) => {
                 if let ExprKind::Template(parts) = &expr.kind {
                     for part in parts {
@@ -705,6 +736,9 @@ impl Checker<'_> {
             }
             ExprKind::Function(function) => self.function(function),
             ExprKind::Unary { op, operand } => {
+                if *op == UnaryOp::Neg {
+                    self.negated = Some((operand.span, expr.span));
+                }
                 let ty = self.expr(operand);
                 match op {
                     UnaryOp::Neg => {
@@ -811,6 +845,82 @@ impl Checker<'_> {
                 self.unknown(&ty)
             }
         }
+    }
+
+    /// Whether the literal at `span` has a `-` directly before it, and the
+    /// span including that `-`.
+    fn literal_span(&mut self, span: Span) -> (bool, Span) {
+        match self.negated.take() {
+            Some((operand, whole)) if operand == span => (true, whole),
+            _ => (false, span),
+        }
+    }
+
+    fn number_literal(&mut self, span: Span, digits: &str, negative: bool, float: bool) {
+        let sign = if negative { "-" } else { "" };
+        let text = format!("{sign}{digits}");
+        self.literals.insert(span, NumberLiteral { text, float });
+    }
+
+    /// How to fix a mismatch between two number types (§2: nothing converts
+    /// implicitly): a literal can take another suffix, an `int` converts with
+    /// `Int.toFloat`.
+    fn number_help(&mut self, span: Span, expected: &Type, found: &Type) -> Option<String> {
+        let (Type::Con(want, _), Type::Con(have, _)) =
+            (self.subst.shallow(expected), self.subst.shallow(found))
+        else {
+            return None;
+        };
+        let numeric = |c: TyCon| c.is_integer() || c.is_float();
+        if !numeric(want) || !numeric(have) || want == have {
+            return None;
+        }
+        let suffix = match want {
+            TyCon::Int | TyCon::Float => "",
+            other => other.name(),
+        };
+        let name = want.name();
+        if let Some(literal) = self.literals.get(&span) {
+            let text = &literal.text;
+            let decimal = text
+                .trim_start_matches('-')
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '_');
+            let digits = match (want.is_float(), literal.float) {
+                (false, false) | (true, true) => Some(text.clone()),
+                (true, false) if decimal => Some(format!("{text}.0")),
+                (false, true) => text
+                    .strip_suffix(".0")
+                    .filter(|whole| !whole.contains(['e', 'E']))
+                    .map(str::to_string),
+                _ => None,
+            };
+            if let Some(digits) = digits {
+                let (negative, unsigned) = match digits.strip_prefix('-') {
+                    Some(rest) => (true, rest),
+                    None => (false, digits.as_str()),
+                };
+                let fits = if want.is_float() {
+                    let float_suffix = (want == TyCon::F32).then_some(FloatSuffix::F32);
+                    check_float(unsigned, float_suffix, span).is_none()
+                } else {
+                    check_int(unsigned, IntSuffix::parse(suffix), negative, span).is_none()
+                };
+                return Some(if fits {
+                    format!("for `{name}`, write `{digits}{suffix}`")
+                } else {
+                    format!("`{text}` does not fit in `{name}`")
+                });
+            }
+        }
+        if have == TyCon::Int && want == TyCon::Float {
+            return Some("convert it with `Int.toFloat`, as in `Int.toFloat(n)`".to_string());
+        }
+        Some(format!(
+            "number types never convert implicitly; change one of them so both are `{name}` \
+             or both are `{}`",
+            have.name()
+        ))
     }
 
     /// The type of a value or constructor named by `path`.

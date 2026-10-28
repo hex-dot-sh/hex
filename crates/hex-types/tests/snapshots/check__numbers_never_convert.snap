@@ -1,0 +1,116 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a: i32 = 7\\nlet b: float = 2\\nlet c: f32 = 1.5\\nlet d: int = 3.0\\nlet e: u8 = -1i32\\n\\\n         let n = 10\\nlet f: float = n\\nlet x = 2.5\\nlet g = x * 2\\nlet h: int = x\\n\\\n         let i = n + 0x10i64\\nlet j: float = 1e3f32\\nlet k: int = 1.5\\n\")"
+---
+a: i32
+b: float
+c: f32
+d: int
+e: u8
+n: int
+f: float
+x: float
+g: float
+h: int
+i: int
+j: float
+k: int
+
+error: mismatched types
+ --> test.hex:1:14
+  |
+1 | let a: i32 = 7
+  |        --- expected because of this annotation
+  |              ^ expected `i32`, found `int`
+  |
+  = help: for `i32`, write `7i32`
+
+error: mismatched types
+ --> test.hex:2:16
+  |
+2 | let b: float = 2
+  |        ----- expected because of this annotation
+  |                ^ expected `float`, found `int`
+  |
+  = help: for `float`, write `2.0`
+
+error: mismatched types
+ --> test.hex:3:14
+  |
+3 | let c: f32 = 1.5
+  |        --- expected because of this annotation
+  |              ^^^ expected `f32`, found `float`
+  |
+  = help: for `f32`, write `1.5f32`
+
+error: mismatched types
+ --> test.hex:4:14
+  |
+4 | let d: int = 3.0
+  |        --- expected because of this annotation
+  |              ^^^ expected `int`, found `float`
+  |
+  = help: for `int`, write `3`
+
+error: mismatched types
+ --> test.hex:5:13
+  |
+5 | let e: u8 = -1i32
+  |        -- expected because of this annotation
+  |             ^^^^^ expected `u8`, found `i32`
+  |
+  = help: `-1` does not fit in `u8`
+
+error: mismatched types
+ --> test.hex:7:16
+  |
+7 | let f: float = n
+  |        ----- expected because of this annotation
+  |                ^ expected `float`, found `int`
+  |
+  = help: convert it with `Int.toFloat`, as in `Int.toFloat(n)`
+
+error: mismatched types
+ --> test.hex:9:13
+  |
+9 | let g = x * 2
+  |         - both sides must have the same type as this
+  |             ^ expected `float`, found `int`
+  |
+  = help: for `float`, write `2.0`
+
+error: mismatched types
+  --> test.hex:10:14
+   |
+10 | let h: int = x
+   |        --- expected because of this annotation
+   |              ^ expected `int`, found `float`
+   |
+   = help: number types never convert implicitly; change one of them so both are `int` or both are `float`
+
+error: mismatched types
+  --> test.hex:11:13
+   |
+11 | let i = n + 0x10i64
+   |         - both sides must have the same type as this
+   |             ^^^^^^^ expected `int`, found `i64`
+   |
+   = help: for `int`, write `0x10`
+
+error: mismatched types
+  --> test.hex:12:16
+   |
+12 | let j: float = 1e3f32
+   |        ----- expected because of this annotation
+   |                ^^^^^^ expected `float`, found `f32`
+   |
+   = help: for `float`, write `1e3`
+
+error: mismatched types
+  --> test.hex:13:14
+   |
+13 | let k: int = 1.5
+   |        --- expected because of this annotation
+   |              ^^^ expected `int`, found `float`
+   |
+   = help: number types never convert implicitly; change one of them so both are `int` or both are `float`

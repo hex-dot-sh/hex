@@ -1,0 +1,94 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = 128i8\\nlet b = -129i8\\nlet c = 256u8\\nlet d = -1u32\\nlet e = 9223372036854775808\\n\\\n         let f = 0x1_0000u16\\nlet g = 999999999999999999999999999999999999999999\\n\\\n         let h = 1e39f32\\nlet i = 1e309\\nlet j = -300u8\\n\")"
+---
+a: i8
+b: i8
+c: u8
+d: u32
+e: int
+f: u16
+g: int
+h: f32
+i: float
+j: u8
+
+error: integer literal out of range for `i8`
+ --> test.hex:1:9
+  |
+1 | let a = 128i8
+  |         ^^^^^ `i8` holds values from -128 to 127
+  |
+  = help: use a wider type, such as `128i16`
+
+error: integer literal out of range for `i8`
+ --> test.hex:2:9
+  |
+2 | let b = -129i8
+  |         ^^^^^^ `i8` holds values from -128 to 127
+  |
+  = help: use a wider type, such as `-129i16`
+
+error: integer literal out of range for `u8`
+ --> test.hex:3:9
+  |
+3 | let c = 256u8
+  |         ^^^^^ `u8` holds values from 0 to 255
+  |
+  = help: use a wider type, such as `256u16`
+
+error: `u32` cannot be negative
+ --> test.hex:4:9
+  |
+4 | let d = -1u32
+  |         ^^^^^ this literal is negative
+  |
+  = help: use a signed type, such as `-1i32`
+
+error: integer literal out of range for `int`
+ --> test.hex:5:9
+  |
+5 | let e = 9223372036854775808
+  |         ^^^^^^^^^^^^^^^^^^^ `int` holds values from -9223372036854775808 to 9223372036854775807
+  |
+  = help: use a wider type, such as `9223372036854775808i128`
+
+error: integer literal out of range for `u16`
+ --> test.hex:6:9
+  |
+6 | let f = 0x1_0000u16
+  |         ^^^^^^^^^^^ `u16` holds values from 0 to 65535
+  |
+  = help: use a wider type, such as `0x1_0000u32`
+
+error: integer literal out of range for `int`
+ --> test.hex:7:9
+  |
+7 | let g = 999999999999999999999999999999999999999999
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `int` holds values from -9223372036854775808 to 9223372036854775807
+  |
+  = help: no integer type can hold this value
+
+error: float literal out of range for `f32`
+ --> test.hex:8:9
+  |
+8 | let h = 1e39f32
+  |         ^^^^^^^ the largest `f32` is about 3.4e38
+  |
+  = help: use `float`, written `1e39`
+
+error: float literal out of range for `float`
+ --> test.hex:9:9
+  |
+9 | let i = 1e309
+  |         ^^^^^ the largest `float` is about 1.8e308
+  |
+  = help: no float type can hold this value
+
+error: `u8` cannot be negative
+  --> test.hex:10:9
+   |
+10 | let j = -300u8
+   |         ^^^^^^ this literal is negative
+   |
+   = help: use a signed type, such as `-300i16`

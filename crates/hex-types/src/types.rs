@@ -80,7 +80,7 @@ impl TyCon {
         })
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         use TyCon::*;
         match self {
             Int => "int",
@@ -105,6 +105,20 @@ impl TyCon {
             Result => "result",
             Named(_) => "<named>",
         }
+    }
+}
+
+impl TyCon {
+    pub fn is_integer(self) -> bool {
+        use TyCon::*;
+        matches!(
+            self,
+            Int | I8 | I16 | I32 | I64 | I128 | U8 | U16 | U32 | U64 | U128
+        )
+    }
+
+    pub fn is_float(self) -> bool {
+        matches!(self, TyCon::Float | TyCon::F32)
     }
 }
 

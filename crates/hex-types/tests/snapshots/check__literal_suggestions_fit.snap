@@ -1,0 +1,34 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a: i8 = 300\\nlet b: u8 = -1\\nlet c: f32 = 1e39\\n\")"
+---
+a: i8
+b: u8
+c: f32
+
+error: mismatched types
+ --> test.hex:1:13
+  |
+1 | let a: i8 = 300
+  |        -- expected because of this annotation
+  |             ^^^ expected `i8`, found `int`
+  |
+  = help: `300` does not fit in `i8`
+
+error: mismatched types
+ --> test.hex:2:13
+  |
+2 | let b: u8 = -1
+  |        -- expected because of this annotation
+  |             ^^ expected `u8`, found `int`
+  |
+  = help: `-1` does not fit in `u8`
+
+error: mismatched types
+ --> test.hex:3:14
+  |
+3 | let c: f32 = 1e39
+  |        --- expected because of this annotation
+  |              ^^^^ expected `f32`, found `float`
+  |
+  = help: `1e39` does not fit in `f32`

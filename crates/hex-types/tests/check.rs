@@ -316,3 +316,37 @@ fn leftover_variables() {
          let shown = `${add}`\n"
     ));
 }
+
+#[test]
+fn primitive_types() {
+    insta::assert_snapshot!(dump(
+        "let a = 127i8\nlet b = -128i8\nlet c = 255u8\nlet d = 0xffu8\nlet e = -9223372036854775808\n\
+         let f = 9223372036854775807\nlet g = 340282366920938463463374607431768211455u128\n\
+         let h = -170141183460469231731687303715884105728i128\nlet i = 0b1111_1111u8\n\
+         let j = 1_000_000\nlet k = 3.4e38f32\nlet l = 1.7976931348623157e308\nlet m = -0u8\n\
+         let n = 'x'\nlet o = \"text\"\nlet p = ()\nlet q = false\n"
+    ));
+}
+
+#[test]
+fn literal_ranges() {
+    insta::assert_snapshot!(dump(
+        "let a = 128i8\nlet b = -129i8\nlet c = 256u8\nlet d = -1u32\nlet e = 9223372036854775808\n\
+         let f = 0x1_0000u16\nlet g = 999999999999999999999999999999999999999999\n\
+         let h = 1e39f32\nlet i = 1e309\nlet j = -300u8\n"
+    ));
+}
+
+#[test]
+fn numbers_never_convert() {
+    insta::assert_snapshot!(dump(
+        "let a: i32 = 7\nlet b: float = 2\nlet c: f32 = 1.5\nlet d: int = 3.0\nlet e: u8 = -1i32\n\
+         let n = 10\nlet f: float = n\nlet x = 2.5\nlet g = x * 2\nlet h: int = x\n\
+         let i = n + 0x10i64\nlet j: float = 1e3f32\nlet k: int = 1.5\n"
+    ));
+}
+
+#[test]
+fn literal_suggestions_fit() {
+    insta::assert_snapshot!(dump("let a: i8 = 300\nlet b: u8 = -1\nlet c: f32 = 1e39\n"));
+}
