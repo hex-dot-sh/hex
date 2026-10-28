@@ -229,6 +229,36 @@ impl Resolver {
         id
     }
 
+    /// Defines a type or constructor, which unlike a value cannot be
+    /// defined twice in one scope (D27): a later definition would hide the
+    /// earlier one from code that still uses it.
+    fn define_unique(&mut self, ns: Ns, name: &Name, kind: DefKind) -> DefId {
+        let earlier = self
+            .scope()
+            .names(ns)
+            .iter()
+            .find(|(n, _)| *n == name.text)
+            .map(|(_, id)| *id);
+        let earlier = earlier.and_then(|id| self.res.defs[id.0 as usize].span);
+        if let Some(first) = earlier {
+            let text = &name.text;
+            let (what, help) = match ns {
+                Ns::Constructor => (
+                    format!("constructor `{text}`"),
+                    "rename one of them; constructors in one module need different names",
+                ),
+                _ => (format!("type `{text}`"), "rename one of them"),
+            };
+            self.report(
+                Diagnostic::error(format!("{what} is defined twice"), name.span)
+                    .with_label("defined again here")
+                    .with_secondary(first, "first defined here")
+                    .with_help(help),
+            );
+        }
+        self.define(ns, name, kind)
+    }
+
     fn report(&mut self, diagnostic: Diagnostic) {
         self.res.diagnostics.push(diagnostic);
     }
@@ -509,7 +539,7 @@ impl Resolver {
     fn type_item(&mut self, type_item: &TypeItem) {
         if type_item.rec_ {
             for def in &type_item.defs {
-                self.define(Ns::Type, &def.name, DefKind::Type);
+                self.define_unique(Ns::Type, &def.name, DefKind::Type);
             }
         }
         for def in &type_item.defs {
@@ -541,11 +571,11 @@ impl Resolver {
         self.type_vars = TypeVars::Implicit(Vec::new());
         for def in &type_item.defs {
             if !type_item.rec_ {
-                self.define(Ns::Type, &def.name, DefKind::Type);
+                self.define_unique(Ns::Type, &def.name, DefKind::Type);
             }
             if let TypeBody::Variant(constructors) = &def.body {
                 for constructor in constructors {
-                    self.define(Ns::Constructor, &constructor.name, DefKind::Constructor);
+                    self.define_unique(Ns::Constructor, &constructor.name, DefKind::Constructor);
                 }
             }
         }

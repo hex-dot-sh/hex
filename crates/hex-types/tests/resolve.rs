@@ -190,3 +190,14 @@ fn examples_resolve_without_errors() {
         }
     }
 }
+
+#[test]
+fn duplicate_types_and_constructors() {
+    insta::assert_snapshot!(dump(
+        "type color = Red | Green\n\
+         type color = Blue\n\
+         type light = Red | Off\n\
+         type rec t = A\nand t = B\n\
+         type v = C | C\n"
+    ));
+}

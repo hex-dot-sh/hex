@@ -17,10 +17,14 @@
 //! Number literals are checked against their type's range (§2), and a
 //! mismatch between number types suggests a suffix or `Int.toFloat`.
 //!
-//! Done so far (T20–T23): literals (D4), names, `let` and generalization,
+//! Type declarations (T24) give records, variants with their constructors,
+//! and aliases, which are expanded where they are used. `x.name` finds its
+//! record type from `x`, or else from the only type with that field (§7).
+//!
+//! Done so far (T20–T24): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
-//! indexing, pipes, annotations and operators. Still to come: records in
-//! T24–T25, patterns (with literal ranges) and `switch` in T26, loops and
+//! indexing, pipes, annotations, operators, type declarations and field
+//! access. Still to come: record expressions in T25, patterns (with literal ranges) and `switch` in T26, loops and
 //! `return` in T28, `?` in T29, modules in T31 and labeled arguments in T32. Until
 //! then those forms have the type [`Type::Error`], and the values passed to
 //! them are poisoned (see [`Subst::poison`]), so they cause no errors.
@@ -34,7 +38,8 @@ use crate::literal::{check_float, check_int};
 use crate::resolve::{DefId, Resolution};
 use crate::suggest::closest;
 use crate::types::{
-    collect_vars, Mismatch, Printer, Scheme, Subst, Trait, Traits, TyCon, TyVar, Type,
+    collect_vars, substitute, CtorPayload, CtorType, DeclBody, FieldType, Mismatch, Printer,
+    Scheme, Subst, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
 };
 
 /// The `let` level of a top-level binding's value, where the type variables
@@ -57,6 +62,9 @@ pub struct Checked {
     /// The source names of type variables written in annotations, such as
     /// `'a`, for [`Printer::with_names`].
     pub var_names: HashMap<TyVar, String>,
+    /// Each type declared with `type`, and the inline record of each
+    /// constructor that has one, by id.
+    pub types: HashMap<DefId, TypeDecl>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -69,6 +77,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         generic: HashSet::new(),
         literals: HashMap::new(),
         negated: None,
+        fields: HashMap::new(),
     };
     checker.prelude();
     checker.items(&module.items);
@@ -103,6 +112,9 @@ struct Checker<'a> {
     /// The operand of the `-` being checked, with the span of the whole
     /// `-literal` (D21.11).
     negated: Option<(Span, Span)>,
+    /// The record types that declare each field name, to find the type of
+    /// `x.name` when `x`'s type is not known yet (§7).
+    fields: HashMap<String, Vec<DefId>>,
 }
 
 /// A number literal as written: sign and digits, without the suffix.
@@ -386,12 +398,9 @@ impl Checker<'_> {
                 }
                 ItemKind::Module { items, .. } => self.items(items),
                 ItemKind::Impl { items, .. } => self.items(items),
-                // Type declarations are checked in T24; traits are rejected
-                // in M1 (T33); modules come in T31.
-                ItemKind::Type(_)
-                | ItemKind::Trait { .. }
-                | ItemKind::Open(_)
-                | ItemKind::Include(_) => {}
+                ItemKind::Type(type_item) => self.type_item(type_item),
+                // Traits are rejected in M1 (T33); modules come in T31.
+                ItemKind::Trait { .. } | ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
         }
     }
@@ -571,6 +580,303 @@ impl Checker<'_> {
         Type::Error
     }
 
+    // Type declarations.
+
+    /// Declares the types of a `type` item. In a `type rec`, the
+    /// definitions can use each other, so all of them are registered before
+    /// any body is read; aliases are expanded in dependency order, and an
+    /// alias that expands into itself is an error.
+    fn type_item(&mut self, type_item: &TypeItem) {
+        let mut ids = Vec::new();
+        for def in &type_item.defs {
+            let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
+                continue;
+            };
+            let mut params = Vec::new();
+            for param in &def.params {
+                let var = self.subst.fresh();
+                let Type::Var(tv) = var else { unreachable!() };
+                self.generic.insert(tv);
+                if let Some(param_id) = self.res.bindings.get(&param.span) {
+                    self.type_vars.insert(*param_id, var);
+                }
+                params.push(tv);
+            }
+            // Records and variants are nominal, so their bodies are not
+            // needed to use their names; an alias gets its body below.
+            let body = match def.body {
+                TypeBody::Alias(_) => DeclBody::Alias(Type::Error),
+                TypeBody::Record(_) => DeclBody::Record(Vec::new()),
+                TypeBody::Variant(_) => DeclBody::Variant(Vec::new()),
+            };
+            let name = def.name.text.clone();
+            self.out.types.insert(id, TypeDecl { name, params, body });
+            ids.push((id, def));
+        }
+        for (id, def) in self.alias_order(&ids) {
+            if let TypeBody::Alias(ty) = &def.body {
+                let body = self.type_expr(ty);
+                self.set_body(id, DeclBody::Alias(body));
+            }
+        }
+        for (id, def) in &ids {
+            match &def.body {
+                TypeBody::Alias(_) => {}
+                TypeBody::Record(fields) => {
+                    let fields = self.field_types(fields);
+                    for field in &fields {
+                        self.fields.entry(field.name.clone()).or_default().push(*id);
+                    }
+                    self.set_body(*id, DeclBody::Record(fields));
+                }
+                TypeBody::Variant(constructors) => {
+                    let ctors = self.constructors(*id, constructors);
+                    self.set_body(*id, DeclBody::Variant(ctors));
+                }
+            }
+        }
+    }
+
+    fn set_body(&mut self, id: DefId, body: DeclBody) {
+        if let Some(decl) = self.out.types.get_mut(&id) {
+            decl.body = body;
+        }
+    }
+
+    /// The aliases of a group in an order where each comes after the
+    /// aliases it uses. An alias that uses itself, directly or through
+    /// others, is reported and left as `Error`.
+    fn alias_order<'d>(&mut self, group: &[(DefId, &'d TypeDef)]) -> Vec<(DefId, &'d TypeDef)> {
+        let aliases: HashMap<DefId, &TypeDef> = group
+            .iter()
+            .filter(|(_, def)| matches!(def.body, TypeBody::Alias(_)))
+            .map(|(id, def)| (*id, *def))
+            .collect();
+        let mut order = Vec::new();
+        let mut state: HashMap<DefId, bool> = HashMap::new(); // false: visiting
+        for (id, _) in group {
+            if aliases.contains_key(id) {
+                self.visit_alias(*id, &aliases, &mut state, &mut order);
+            }
+        }
+        order
+    }
+
+    fn visit_alias<'d>(
+        &mut self,
+        id: DefId,
+        aliases: &HashMap<DefId, &'d TypeDef>,
+        state: &mut HashMap<DefId, bool>,
+        order: &mut Vec<(DefId, &'d TypeDef)>,
+    ) -> bool {
+        match state.get(&id) {
+            Some(true) => return true,
+            Some(false) => return false,
+            None => {}
+        }
+        state.insert(id, false);
+        let def = aliases[&id];
+        let TypeBody::Alias(ty) = &def.body else {
+            unreachable!()
+        };
+        let mut uses = Vec::new();
+        named_in(ty, &mut uses);
+        for span in uses {
+            let Some(used) = self.res.uses.get(&span).copied() else {
+                continue;
+            };
+            if aliases.contains_key(&used) && !self.visit_alias(used, aliases, state, order) {
+                let name = &def.name.text;
+                self.report(
+                    Diagnostic::error(format!("type alias `{name}` expands into itself"), span)
+                        .with_label(format!(
+                            "using `{}` here never ends",
+                            self.res.def(used).name
+                        ))
+                        .with_secondary(def.name.span, "an alias is replaced by its definition")
+                        .with_help(format!(
+                            "use a variant, which can be recursive: \
+                             `type rec {name} = {}(...)`",
+                            capitalize(name)
+                        )),
+                );
+                // Left as `Error`, and not visited again.
+                state.insert(id, true);
+                return true;
+            }
+        }
+        state.insert(id, true);
+        order.push((id, def));
+        true
+    }
+
+    fn field_types(&mut self, fields: &[FieldDecl]) -> Vec<FieldType> {
+        let mut seen: HashMap<&str, Span> = HashMap::new();
+        let mut out = Vec::new();
+        for field in fields {
+            let name = &field.name.text;
+            if let Some(first) = seen.insert(name, field.name.span) {
+                self.report(
+                    Diagnostic::error(format!("field `{name}` is declared twice"), field.name.span)
+                        .with_label("declared again here")
+                        .with_secondary(first, "first declared here")
+                        .with_help("rename or remove one of them"),
+                );
+                continue;
+            }
+            let ty = self.type_expr(&field.ty);
+            out.push(FieldType {
+                name: name.clone(),
+                mutable: field.mutable,
+                optional: field.optional,
+                ty,
+            });
+        }
+        out
+    }
+
+    /// The constructors of the variant `type_id`, each with its scheme.
+    fn constructors(&mut self, type_id: DefId, constructors: &[ConstructorDecl]) -> Vec<CtorType> {
+        let params = self.out.types[&type_id].params.clone();
+        let args: Vec<Type> = params.iter().map(|v| Type::Var(*v)).collect();
+        let variant = Type::Con(TyCon::Named(type_id), args.clone());
+        let mut out = Vec::new();
+        for constructor in constructors {
+            let Some(id) = self.res.bindings.get(&constructor.name.span).copied() else {
+                continue;
+            };
+            let (payload, ty) = match &constructor.payload {
+                None => (CtorPayload::None, variant.clone()),
+                Some(Payload::Tuple(types)) => {
+                    let types: Vec<Type> = types.iter().map(|t| self.type_expr(t)).collect();
+                    let fun = Type::Fun(types.clone(), Box::new(variant.clone()));
+                    (CtorPayload::Tuple(types), fun)
+                }
+                Some(Payload::Record(fields)) => {
+                    let fields = self.field_types(fields);
+                    for field in &fields {
+                        self.fields.entry(field.name.clone()).or_default().push(id);
+                    }
+                    let name = constructor.name.text.clone();
+                    let body = DeclBody::Record(fields);
+                    let params = params.clone();
+                    self.out.types.insert(id, TypeDecl { name, params, body });
+                    let record = Type::Con(TyCon::Named(id), args.clone());
+                    let fun = Type::Fun(vec![record], Box::new(variant.clone()));
+                    (CtorPayload::Record, fun)
+                }
+            };
+            let scheme = Scheme {
+                vars: params.clone(),
+                bounds: Vec::new(),
+                ty,
+            };
+            self.out.def_types.insert(id, scheme);
+            let name = constructor.name.text.clone();
+            out.push(CtorType { name, id, payload });
+        }
+        out
+    }
+
+    /// The type of `value.name`, where `value` has type `ty`. When `ty` is
+    /// not known yet, the record type is the one that declares `name`, which
+    /// must be unique (§7).
+    fn field(&mut self, ty: &Type, name: &Name) -> Type {
+        let text = &name.text;
+        let (id, args) = match self.subst.shallow(ty) {
+            Type::Error => return Type::Error,
+            Type::Con(TyCon::Named(id), args)
+                if matches!(
+                    self.out.types.get(&id).map(|d| &d.body),
+                    Some(DeclBody::Record(_))
+                ) =>
+            {
+                (id, args)
+            }
+            Type::Var(var) if !self.subst.is_rigid(var) => {
+                let owners = self.fields.get(text).cloned().unwrap_or_default();
+                match owners.as_slice() {
+                    [] => {
+                        let known: Vec<&str> = self.fields.keys().map(String::as_str).collect();
+                        let help = closest(text, known).map(|s| format!("did you mean `{s}`?"));
+                        let mut diagnostic =
+                            Diagnostic::error(format!("no type has a field `{text}`"), name.span)
+                                .with_label("unknown field");
+                        if let Some(help) = help {
+                            diagnostic = diagnostic.with_help(help);
+                        }
+                        self.report(diagnostic);
+                        self.subst.poison(ty);
+                        return Type::Error;
+                    }
+                    [owner] => {
+                        let arity = self.out.types[owner].params.len();
+                        let args: Vec<Type> = (0..arity).map(|_| self.subst.fresh()).collect();
+                        let record = Type::Con(TyCon::Named(*owner), args.clone());
+                        // A fresh variable always unifies with a type.
+                        let _ = self.subst.unify(ty, &record);
+                        (*owner, args)
+                    }
+                    several => {
+                        let names: Vec<String> = several
+                            .iter()
+                            .map(|id| format!("`{}`", self.out.types[id].name))
+                            .collect();
+                        let first = self.out.types[&several[0]].name.clone();
+                        self.report(
+                            Diagnostic::error(
+                                format!("cannot tell which type has this field `{text}`"),
+                                name.span,
+                            )
+                            .with_label(format!("`{text}` is a field of {}", or_list(&names)))
+                            .with_help(format!("annotate the value's type, as in `(x: {first})`")),
+                        );
+                        self.subst.poison(ty);
+                        return Type::Error;
+                    }
+                }
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error(format!("`{shown}` has no field `{text}`"), name.span)
+                        .with_label("unknown field")
+                        .with_help(format!(
+                            "only records have fields, and `{shown}` is not one"
+                        )),
+                );
+                return Type::Error;
+            }
+        };
+        let decl = &self.out.types[&id];
+        let DeclBody::Record(fields) = &decl.body else {
+            unreachable!("checked above")
+        };
+        let Some(field) = fields.iter().find(|f| f.name == *text) else {
+            let decl_name = decl.name.clone();
+            let known: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+            let help = match closest(text, known.iter().copied()) {
+                Some(s) => format!("did you mean `{s}`?"),
+                None => format!("the fields of `{decl_name}` are {}", {
+                    let quoted: Vec<String> = known.iter().map(|f| format!("`{f}`")).collect();
+                    and_list(&quoted)
+                }),
+            };
+            self.report(
+                Diagnostic::error(format!("`{decl_name}` has no field `{text}`"), name.span)
+                    .with_label("unknown field")
+                    .with_help(help),
+            );
+            return Type::Error;
+        };
+        let ty = substitute(&field.ty, &decl.args_map(&args));
+        if field.optional {
+            Type::Con(TyCon::Option, vec![ty])
+        } else {
+            ty
+        }
+    }
+
     // Types.
 
     fn type_expr(&mut self, ty: &TypeExpr) -> Type {
@@ -590,16 +896,27 @@ impl Checker<'_> {
                     return Type::Error;
                 };
                 let def = self.res.def(*id);
-                match TyCon::builtin(&def.name).filter(|_| def.span.is_none()) {
-                    Some((con, arity)) => {
-                        if args.len() != arity {
-                            self.wrong_arity(&def.name.clone(), arity, args.len(), ty.span);
-                            return Type::Error;
-                        }
-                        Type::Con(con, args)
+                if let Some((con, arity)) = TyCon::builtin(&def.name).filter(|_| def.span.is_none())
+                {
+                    if args.len() != arity {
+                        self.wrong_arity(&def.name.clone(), arity, args.len(), ty.span);
+                        return Type::Error;
                     }
-                    // Arity of declared types is checked in T24.
-                    None => Type::Con(TyCon::Named(*id), args),
+                    return Type::Con(con, args);
+                }
+                let Some(decl) = self.out.types.get(id) else {
+                    // A prelude error type such as `fsError` (M2), or a
+                    // type whose declaration had an error.
+                    return Type::Con(TyCon::Named(*id), args);
+                };
+                if args.len() != decl.params.len() {
+                    let (name, arity) = (decl.name.clone(), decl.params.len());
+                    self.wrong_arity(&name, arity, args.len(), ty.span);
+                    return Type::Error;
+                }
+                match &decl.body {
+                    DeclBody::Alias(body) => substitute(body, &decl.args_map(&args)),
+                    _ => Type::Con(TyCon::Named(*id), args),
                 }
             }
             TypeExprKind::Tuple(elements) => {
@@ -839,10 +1156,9 @@ impl Checker<'_> {
                 }
                 Type::Error
             }
-            ExprKind::Field { value, .. } => {
-                // T25.
+            ExprKind::Field { value, name } => {
                 let ty = self.expr(value);
-                self.unknown(&ty)
+                self.field(&ty, name)
             }
         }
     }
@@ -1185,6 +1501,15 @@ impl Checker<'_> {
                 ret
             }
             Type::Error => Type::Error,
+            _ if matches!(callee.kind, ExprKind::Constructor(_)) => {
+                let name = &self.written_name(callee);
+                self.report(
+                    Diagnostic::error(format!("`{name}` takes no payload"), span)
+                        .with_label("given a payload here")
+                        .with_help(format!("write `{name}` without parentheses")),
+                );
+                Type::Error
+            }
             other => {
                 let [found] = self.show(&[&other]).try_into().expect("one");
                 self.report(
@@ -1194,6 +1519,14 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
+        }
+    }
+
+    /// The name a constructor expression is written with.
+    fn written_name(&self, callee: &Expr) -> String {
+        match &callee.kind {
+            ExprKind::Constructor(path) | ExprKind::Var(path) => path.last().text.clone(),
+            _ => String::new(),
         }
     }
 
@@ -1330,6 +1663,50 @@ fn is_value(expr: &Expr) -> bool {
                 })
         }
         _ => false,
+    }
+}
+
+/// The spans of the type names written in `ty`.
+fn named_in(ty: &TypeExpr, out: &mut Vec<Span>) {
+    match &ty.kind {
+        TypeExprKind::Var(_) => {}
+        TypeExprKind::Named { path, args } => {
+            if let [name] = path.segments.as_slice() {
+                out.push(name.span);
+            }
+            args.iter().for_each(|a| named_in(a, out));
+        }
+        TypeExprKind::Tuple(elements) => elements.iter().for_each(|e| named_in(e, out)),
+        TypeExprKind::Function { params, ret } => {
+            params.iter().for_each(|p| named_in(p, out));
+            named_in(ret, out);
+        }
+    }
+}
+
+fn capitalize(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// `a`, `a or b`, `a, b or c`.
+fn or_list(items: &[String]) -> String {
+    join_list(items, "or")
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(items: &[String]) -> String {
+    join_list(items, "and")
+}
+
+fn join_list(items: &[String], word: &str) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} {word} {last}", rest.join(", ")),
     }
 }
 

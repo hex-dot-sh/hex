@@ -454,3 +454,18 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   Tipe yang dicetak menulis `where 'a: Ord` saja.
 - **Keputusan:** A.
 - **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D27. Nama tipe dan konstruktor ganda
+- **Konteks:** Plan T24 meminta error untuk nama ganda, tetapi spec tidak
+  menyebut apakah dua `type` bernama sama, atau dua tipe dengan konstruktor
+  bernama sama, boleh ada dalam satu modul. Nilai boleh dibayangi
+  (`let port = port + 1`). Untuk field, §7 sudah menjawab: boleh dipakai
+  beberapa tipe, dan pemakaiannya perlu anotasi.
+- **Opsi:** A. Error kalau nama tipe atau nama konstruktor sudah ada di modul
+  yang sama, termasuk konstruktor yang sama di dua tipe berbeda. Tipe dan
+  konstruktor di prelude (`result`, `Error`, ...) tetap boleh dibayangi.
+  B. Seperti OCaml dan ReScript: definisi berikutnya membayangi yang lama,
+  dan ambiguitas diselesaikan lewat tipe yang diharapkan.
+- **Usulan:** A. Tidak ada aturan disambiguasi konstruktor di spec, dan
+  bayangan diam-diam membuat pesan error membingungkan.
+- **Status:** terbuka. T24 memakai usulan A (`define_unique` di resolver).

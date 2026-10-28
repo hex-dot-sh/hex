@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type point = {x: float, y: float}\\n\\\n         type user = {id: int, mut name: string, age?: int}\\n\\\n         type shape = Circle({radius: float}) | Square(float) | Empty\\n\\\n         type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)\\n\\\n         type pair<'a, 'b> = ('a, 'b)\\n\\\n         type id = int\\n\\\n         type rec expr = Num(int) | Add(exprs)\\nand exprs = array<expr>\\n\\\n         let p: pair<int, string> = (1, \\\"a\\\")\\n\\\n         let i: id = 5\\n\\\n         let n: int = i\\n\\\n         let circle = Circle\\n\\\n         let square = Square(2.0)\\n\\\n         let empty = Empty\\n\\\n         let tree = Node(Leaf, 1, Leaf)\\n\\\n         let leaf = Leaf\\n\\\n         let sum = Add([Num(1), Num(2)])\\n\\\n         let xs: exprs = [sum]\\n\\\n         let getX = (q: point) => q.x\\n\\\n         let age = (u: user) => u.age\\n\\\n         let name = u => u.name\\n\\\n         let area = p => p.x * p.y\\n\\\n         let radius = r => r.radius\\n\")"
+---
+p: (int, string)
+i: int
+n: int
+circle: Circle => shape
+square: shape
+empty: shape
+tree: tree<int>
+leaf: tree<'a>
+sum: expr
+xs: array<expr>
+getX: point => float
+age: user => option<int>
+name: user => string
+area: point => float
+radius: Circle => float

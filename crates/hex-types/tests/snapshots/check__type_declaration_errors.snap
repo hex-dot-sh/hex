@@ -1,0 +1,121 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type point = {x: float, y: float}\\n\\\n         type size = {x: float, h: float}\\n\\\n         type box<'a> = {item: 'a}\\n\\\n         type shape = Square(float) | Empty\\n\\\n         type rec loop = array<loop>\\n\\\n         type rec a = (b, int)\\nand b = option<a>\\n\\\n         type dup = {f: int, f: string}\\n\\\n         let p = (b: box) => b\\n\\\n         let q = (b: box<int, int>) => b\\n\\\n         let r = v => v.x\\n\\\n         let s = v => v.itme\\n\\\n         let t = (v: point) => v.z\\n\\\n         let u = (v: point) => v.yy\\n\\\n         let w = (n: int) => n.x\\n\\\n         let g = Square(1.0, 2.0)\\n\\\n         let h = Empty(1)\\n\\\n         let k: box<int> = Square(1.0)\\n\")"
+---
+p: _ => _
+q: _ => _
+r: _ => _
+s: _ => _
+t: point => _
+u: point => _
+w: int => _
+g: shape
+h: _
+k: box<int>
+
+error: type alias `loop` expands into itself
+ --> test.hex:5:23
+  |
+5 | type rec loop = array<loop>
+  |          ---- an alias is replaced by its definition
+  |                       ^^^^ using `loop` here never ends
+  |
+  = help: use a variant, which can be recursive: `type rec loop = Loop(...)`
+
+error: type alias `b` expands into itself
+ --> test.hex:7:16
+  |
+7 | and b = option<a>
+  |     - an alias is replaced by its definition
+  |                ^ using `a` here never ends
+  |
+  = help: use a variant, which can be recursive: `type rec b = B(...)`
+
+error: field `f` is declared twice
+ --> test.hex:8:21
+  |
+8 | type dup = {f: int, f: string}
+  |             - first declared here
+  |                     ^ declared again here
+  |
+  = help: rename or remove one of them
+
+error: `box` takes 1 type argument, but 0 were given
+ --> test.hex:9:13
+  |
+9 | let p = (b: box) => b
+  |             ^^^ wrong number of type arguments
+  |
+  = help: write `box<'a>`
+
+error: `box` takes 1 type argument, but 2 were given
+  --> test.hex:10:13
+   |
+10 | let q = (b: box<int, int>) => b
+   |             ^^^^^^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `box<'a>`
+
+error: cannot tell which type has this field `x`
+  --> test.hex:11:16
+   |
+11 | let r = v => v.x
+   |                ^ `x` is a field of `point` or `size`
+   |
+   = help: annotate the value's type, as in `(x: point)`
+
+error: no type has a field `itme`
+  --> test.hex:12:16
+   |
+12 | let s = v => v.itme
+   |                ^^^^ unknown field
+   |
+   = help: did you mean `item`?
+
+error: `point` has no field `z`
+  --> test.hex:13:25
+   |
+13 | let t = (v: point) => v.z
+   |                         ^ unknown field
+   |
+   = help: did you mean `x`?
+
+error: `point` has no field `yy`
+  --> test.hex:14:25
+   |
+14 | let u = (v: point) => v.yy
+   |                         ^^ unknown field
+   |
+   = help: did you mean `y`?
+
+error: `int` has no field `x`
+  --> test.hex:15:23
+   |
+15 | let w = (n: int) => n.x
+   |                       ^ unknown field
+   |
+   = help: only records have fields, and `int` is not one
+
+error: this function takes 1 argument, but 2 were given
+  --> test.hex:16:9
+   |
+16 | let g = Square(1.0, 2.0)
+   |         ^^^^^^^^^^^^^^^^ 2 arguments
+   |         ------ takes 1 argument
+   |
+   = help: remove the extra arguments
+
+error: `Empty` takes no payload
+  --> test.hex:17:9
+   |
+17 | let h = Empty(1)
+   |         ^^^^^^^^ given a payload here
+   |
+   = help: write `Empty` without parentheses
+
+error: mismatched types
+  --> test.hex:18:19
+   |
+18 | let k: box<int> = Square(1.0)
+   |        -------- expected because of this annotation
+   |                   ^^^^^^^^^^^ expected `box<int>`, found `shape`

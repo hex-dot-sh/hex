@@ -1,0 +1,44 @@
+---
+source: crates/hex-types/tests/resolve.rs
+expression: "dump(\"type color = Red | Green\\n\\\n         type color = Blue\\n\\\n         type light = Red | Off\\n\\\n         type rec t = A\\nand t = B\\n\\\n         type v = C | C\\n\")"
+---
+
+error: type `color` is defined twice
+ --> test.hex:2:6
+  |
+1 | type color = Red | Green
+  |      ----- first defined here
+2 | type color = Blue
+  |      ^^^^^ defined again here
+  |
+  = help: rename one of them
+
+error: constructor `Red` is defined twice
+ --> test.hex:3:14
+  |
+1 | type color = Red | Green
+  |              --- first defined here
+...
+3 | type light = Red | Off
+  |              ^^^ defined again here
+  |
+  = help: rename one of them; constructors in one module need different names
+
+error: type `t` is defined twice
+ --> test.hex:5:5
+  |
+4 | type rec t = A
+  |          - first defined here
+5 | and t = B
+  |     ^ defined again here
+  |
+  = help: rename one of them
+
+error: constructor `C` is defined twice
+ --> test.hex:6:14
+  |
+6 | type v = C | C
+  |          - first defined here
+  |              ^ defined again here
+  |
+  = help: rename one of them; constructors in one module need different names

@@ -10,4 +10,7 @@ pub mod types;
 
 pub use check::{check, Checked};
 pub use resolve::{resolve, Def, DefId, DefKind, Resolution};
-pub use types::{Printer, Scheme, Trait, Traits, TyCon, TyVar, Type};
+pub use types::{
+    CtorPayload, CtorType, DeclBody, FieldType, Printer, Scheme, Trait, Traits, TyCon, TyVar, Type,
+    TypeDecl,
+};

@@ -281,6 +281,59 @@ impl Scheme {
     }
 }
 
+/// A type declared with `type`. Its parameters are variables that only
+/// appear here and are replaced by the arguments at each use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeDecl {
+    pub name: String,
+    pub params: Vec<TyVar>,
+    pub body: DeclBody,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeclBody {
+    /// Another name for a type, expanded where it is used.
+    Alias(Type),
+    Record(Vec<FieldType>),
+    Variant(Vec<CtorType>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldType {
+    pub name: String,
+    pub mutable: bool,
+    /// `age?: int`: can be left out, and is read as `option<int>`.
+    pub optional: bool,
+    pub ty: Type,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CtorType {
+    pub name: String,
+    pub id: DefId,
+    pub payload: CtorPayload,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CtorPayload {
+    None,
+    Tuple(Vec<Type>),
+    /// An inline record, declared as its own record type under the
+    /// constructor's id, with the variant's parameters.
+    Record,
+}
+
+impl TypeDecl {
+    /// The arguments in place of the parameters.
+    pub fn args_map(&self, args: &[Type]) -> HashMap<TyVar, Type> {
+        self.params
+            .iter()
+            .copied()
+            .zip(args.iter().cloned())
+            .collect()
+    }
+}
+
 /// Why two types do not unify.
 pub enum Mismatch {
     /// Different types.
@@ -590,18 +643,19 @@ impl Subst {
                 info.origin = Some(span);
             }
         }
-        replace(&scheme.ty, &fresh)
+        substitute(&scheme.ty, &fresh)
     }
 }
 
-fn replace(ty: &Type, map: &HashMap<TyVar, Type>) -> Type {
+/// `ty` with the variables in `map` replaced.
+pub fn substitute(ty: &Type, map: &HashMap<TyVar, Type>) -> Type {
     match ty {
         Type::Var(var) => map.get(var).cloned().unwrap_or_else(|| ty.clone()),
-        Type::Con(con, args) => Type::Con(*con, args.iter().map(|t| replace(t, map)).collect()),
-        Type::Tuple(elements) => Type::Tuple(elements.iter().map(|t| replace(t, map)).collect()),
+        Type::Con(con, args) => Type::Con(*con, args.iter().map(|t| substitute(t, map)).collect()),
+        Type::Tuple(elements) => Type::Tuple(elements.iter().map(|t| substitute(t, map)).collect()),
         Type::Fun(params, ret) => Type::Fun(
-            params.iter().map(|t| replace(t, map)).collect(),
-            Box::new(replace(ret, map)),
+            params.iter().map(|t| substitute(t, map)).collect(),
+            Box::new(substitute(ret, map)),
         ),
         Type::Error => Type::Error,
     }

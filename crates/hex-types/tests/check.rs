@@ -350,3 +350,54 @@ fn numbers_never_convert() {
 fn literal_suggestions_fit() {
     insta::assert_snapshot!(dump("let a: i8 = 300\nlet b: u8 = -1\nlet c: f32 = 1e39\n"));
 }
+
+#[test]
+fn type_declarations() {
+    insta::assert_snapshot!(dump(
+        "type point = {x: float, y: float}\n\
+         type user = {id: int, mut name: string, age?: int}\n\
+         type shape = Circle({radius: float}) | Square(float) | Empty\n\
+         type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)\n\
+         type pair<'a, 'b> = ('a, 'b)\n\
+         type id = int\n\
+         type rec expr = Num(int) | Add(exprs)\nand exprs = array<expr>\n\
+         let p: pair<int, string> = (1, \"a\")\n\
+         let i: id = 5\n\
+         let n: int = i\n\
+         let circle = Circle\n\
+         let square = Square(2.0)\n\
+         let empty = Empty\n\
+         let tree = Node(Leaf, 1, Leaf)\n\
+         let leaf = Leaf\n\
+         let sum = Add([Num(1), Num(2)])\n\
+         let xs: exprs = [sum]\n\
+         let getX = (q: point) => q.x\n\
+         let age = (u: user) => u.age\n\
+         let name = u => u.name\n\
+         let area = p => p.x * p.y\n\
+         let radius = r => r.radius\n"
+    ));
+}
+
+#[test]
+fn type_declaration_errors() {
+    insta::assert_snapshot!(dump(
+        "type point = {x: float, y: float}\n\
+         type size = {x: float, h: float}\n\
+         type box<'a> = {item: 'a}\n\
+         type shape = Square(float) | Empty\n\
+         type rec loop = array<loop>\n\
+         type rec a = (b, int)\nand b = option<a>\n\
+         type dup = {f: int, f: string}\n\
+         let p = (b: box) => b\n\
+         let q = (b: box<int, int>) => b\n\
+         let r = v => v.x\n\
+         let s = v => v.itme\n\
+         let t = (v: point) => v.z\n\
+         let u = (v: point) => v.yy\n\
+         let w = (n: int) => n.x\n\
+         let g = Square(1.0, 2.0)\n\
+         let h = Empty(1)\n\
+         let k: box<int> = Square(1.0)\n"
+    ));
+}

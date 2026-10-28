@@ -169,7 +169,7 @@ sumber .hex
 
 ### F4. Type checker II (PROMPTS langkah 5)
 
-- [ ] **T24: Deklarasi tipe.** Record, varian, payload inline record,
+- [x] **T24: Deklarasi tipe.** Record, varian, payload inline record,
   parameter tipe, alias, `type rec` wajib untuk tipe rekursif (dengan saran),
   nama ganda. Field dicari ke tipe yang punya field itu; kalau lebih dari satu,
   minta anotasi (§7).
