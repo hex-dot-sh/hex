@@ -452,5 +452,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
 - **Usulan:** A. Urutan total selalu memberi kesamaan, dan tipe yang punya
   `Ord` otomatis juga punya `Eq` (keduanya hilang bersama lewat `@noEq`).
   Tipe yang dicetak menulis `where 'a: Ord` saja.
-- **Status:** terbuka. T22 memakai usulan A; kalau B dipilih, cukup mengubah
-  `Traits::insert` di `hex-types`.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
