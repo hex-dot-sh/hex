@@ -468,4 +468,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   dan ambiguitas diselesaikan lewat tipe yang diharapkan.
 - **Usulan:** A. Tidak ada aturan disambiguasi konstruktor di spec, dan
   bayangan diam-diam membuat pesan error membingungkan.
-- **Status:** terbuka. T24 memakai usulan A (`define_unique` di resolver).
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
