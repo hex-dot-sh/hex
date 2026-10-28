@@ -1,0 +1,17 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"42\\n-7\\n3.14\\n\\\"hi\\\"\\n'a'\\ntrue\\n()\\nx\\nFloat.pi\\nNone\\nNet.Http.Get\\n`plain`\\n``\")"
+---
+(let e0 42)
+(let e1 (- 7))
+(let e2 3.14)
+(let e3 "hi")
+(let e4 'a')
+(let e5 true)
+(let e6 ())
+(let e7 x)
+(let e8 Float.pi)
+(let e9 None)
+(let e10 Net.Http.Get)
+(let e11 (template "plain"))
+(let e12 (template))

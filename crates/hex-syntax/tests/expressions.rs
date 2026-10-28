@@ -1,0 +1,97 @@
+//! Snapshot tests for expressions (reference §3).
+
+use hex_syntax::print::print_module;
+use hex_syntax::{parse, SourceFile};
+
+/// Parses `let e<n> = <line>` for each line, then prints the tree and any
+/// diagnostics.
+fn dump(lines: &str) -> String {
+    let text: String = lines
+        .lines()
+        .enumerate()
+        .map(|(i, line)| format!("let e{i} = {line}\n"))
+        .collect();
+    let file = SourceFile::new("test.hex", text);
+    let parsed = parse(&file);
+    let mut out = print_module(&parsed.module);
+    for diagnostic in &parsed.diagnostics {
+        out.push('\n');
+        out.push_str(&diagnostic.render(&file));
+    }
+    out
+}
+
+#[test]
+fn literals_and_names() {
+    insta::assert_snapshot!(dump(
+        "42\n-7\n3.14\n\"hi\"\n'a'\ntrue\n()\nx\nFloat.pi\nNone\nNet.Http.Get\n`plain`\n``"
+    ));
+}
+
+#[test]
+fn templates() {
+    insta::assert_snapshot!(dump(
+        "`total: ${total}`\n`${a}${b}`\n`${a + 1} and ${f(x)->g} end`\n`outer ${`inner ${n}`}`"
+    ));
+}
+
+#[test]
+fn tuples_arrays_and_grouping() {
+    insta::assert_snapshot!(dump(
+        "(1, \"a\")\n(a, b, c,)\n(a + b) * c\n[]\n[1, 2, 3]\n[x, [y],]\n((a))"
+    ));
+}
+
+#[test]
+fn constructors_and_calls() {
+    insta::assert_snapshot!(dump(
+        "Some(x)\nOk()\nError(NotFound(id))\nf()\nf(a, b)\nf(a)(b)\nConsole.log(x)\nHttp.Get"
+    ));
+}
+
+#[test]
+fn postfix_chains() {
+    insta::assert_snapshot!(dump(
+        "u.name\nu.address.city\nitems[0]\nitems[i + 1].done\nmatrix[i][j]\nparse(s)?\nx?.y\nf(x)?[0]"
+    ));
+}
+
+#[test]
+fn pipes() {
+    insta::assert_snapshot!(dump(
+        "x->f\nx->f(a)\nx->f(a)?\nxs->Array.map(area)->Array.reduce(0.0, add)\n\
+         port->Option.getOr(443)\nx->Some\nx->f()\n-x->abs"
+    ));
+}
+
+#[test]
+fn precedence_and_associativity() {
+    insta::assert_snapshot!(dump(
+        "a + b * c\na * b + c\na - b - c\na / b / c\na + b == c * d\n\
+         a < b && c >= d || !e\na || b && c\n-a * b\n!f(x)\n- -x\n\
+         a +% b *% c -% d\na % b\na != b"
+    ));
+}
+
+#[test]
+fn operators_continue_across_lines() {
+    let file = SourceFile::new(
+        "test.hex",
+        "let a = 1 +\n  2\nlet b = 1\n  + 2\nlet c = xs\n  ->Array.map(f)\n  ->Array.length\n",
+    );
+    let parsed = parse(&file);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    insta::assert_snapshot!(print_module(&parsed.module));
+}
+
+#[test]
+fn chained_comparisons() {
+    insta::assert_snapshot!(dump("a < b < c\nx == y == z\n0 <= i < n && ok"));
+}
+
+#[test]
+fn expression_errors() {
+    insta::assert_snapshot!(dump(
+        "f(a, b\n(a,)\n[1, 2\nu.Name\nx->1\na +\n`${a b}`\n(a b)"
+    ));
+}

@@ -105,7 +105,7 @@ sumber .hex
 - [x] **T09: AST dan kerangka.** Item `let`, `type`, `module X = {...}`,
   `open`, `include`, `pub`, `pub(package)`, dekorator `@nama(arg)`. Pemulihan
   error ke item berikutnya. Printer AST ringkas untuk snapshot.
-- [ ] **T10: Ekspresi.** Literal, template, nama, path modul (`Float.pi`),
+- [x] **T10: Ekspresi.** Literal, template, nama, path modul (`Float.pi`),
   konstruktor (`Some(x)`, `Ok()`), tuple, unit, array, akses field, indeks,
   panggilan, pipe `x->f(a)` dan `x->f`, `?`, operator unary dan biner sesuai
   tabel presedensi §3 tanpa level bitwise (D1). `a < b < c` jadi error dengan saran `&&`.

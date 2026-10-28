@@ -1,0 +1,17 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"a + b * c\\na * b + c\\na - b - c\\na / b / c\\na + b == c * d\\n\\\n         a < b && c >= d || !e\\na || b && c\\n-a * b\\n!f(x)\\n- -x\\n\\\n         a +% b *% c -% d\\na % b\\na != b\")"
+---
+(let e0 (+ a (* b c)))
+(let e1 (+ (* a b) c))
+(let e2 (- (- a b) c))
+(let e3 (/ (/ a b) c))
+(let e4 (== (+ a b) (* c d)))
+(let e5 (|| (&& (< a b) (>= c d)) (! e)))
+(let e6 (|| a (&& b c)))
+(let e7 (* (- a) b))
+(let e8 (! (call f x)))
+(let e9 (- (- x)))
+(let e10 (-% (+% a (*% b c)) d))
+(let e11 (% a b))
+(let e12 (!= a b))

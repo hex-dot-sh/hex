@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"`total: ${total}`\\n`${a}${b}`\\n`${a + 1} and ${f(x)->g} end`\\n`outer ${`inner ${n}`}`\")"
+---
+(let e0 (template "total: " total))
+(let e1 (template a b))
+(let e2 (template (+ a 1) " and " (-> (call f x) g) " end"))
+(let e3 (template "outer " (template "inner " n)))

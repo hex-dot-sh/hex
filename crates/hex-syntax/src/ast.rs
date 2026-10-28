@@ -134,5 +134,122 @@ pub enum ExprKind {
     /// A value, possibly inside modules: `x`, `Float.pi`.
     Var(Path),
     /// A variant constructor, possibly inside modules: `None`, `Http.Get`.
+    /// With a payload it is the callee of a [`ExprKind::Call`]: `Some(x)`.
     Constructor(Path),
+    /// `` `total: ${n}` ``
+    Template(Vec<TemplatePart>),
+    /// `(a, b)`, with at least two elements.
+    Tuple(Vec<Expr>),
+    /// `[a, b]`
+    Array(Vec<Expr>),
+    /// `f(a, b)`, `Some(x)`, `Ok()`.
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    /// `value.name`
+    Field {
+        value: Box<Expr>,
+        name: Name,
+    },
+    /// `value[index]`
+    Index {
+        value: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// `value->func` (`args` is `None`) or `value->func(a, b)`, which call
+    /// `func(value)` and `func(value, a, b)`.
+    Pipe {
+        value: Box<Expr>,
+        func: Box<Expr>,
+        args: Option<Vec<Expr>>,
+    },
+    /// `value?`
+    Try(Box<Expr>),
+    Unary {
+        op: UnaryOp,
+        operand: Box<Expr>,
+    },
+    Binary {
+        op: BinaryOp,
+        op_span: Span,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TemplatePart {
+    Text(String),
+    Expr(Expr),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnaryOp {
+    /// `-x`
+    Neg,
+    /// `!x`
+    Not,
+}
+
+/// Binary operators of reference §3, without the removed bitwise ones (D1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinaryOp {
+    Mul,
+    Div,
+    Rem,
+    WrappingMul,
+    Add,
+    Sub,
+    WrappingAdd,
+    WrappingSub,
+    Eq,
+    NotEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    And,
+    Or,
+}
+
+impl BinaryOp {
+    pub fn as_str(self) -> &'static str {
+        use BinaryOp::*;
+        match self {
+            Mul => "*",
+            Div => "/",
+            Rem => "%",
+            WrappingMul => "*%",
+            Add => "+",
+            Sub => "-",
+            WrappingAdd => "+%",
+            WrappingSub => "-%",
+            Eq => "==",
+            NotEq => "!=",
+            Lt => "<",
+            LtEq => "<=",
+            Gt => ">",
+            GtEq => ">=",
+            And => "&&",
+            Or => "||",
+        }
+    }
+
+    /// Binding strength: higher binds tighter. Levels 3–7 of reference §3.
+    pub fn precedence(self) -> u8 {
+        use BinaryOp::*;
+        match self {
+            Mul | Div | Rem | WrappingMul => 5,
+            Add | Sub | WrappingAdd | WrappingSub => 4,
+            Eq | NotEq | Lt | LtEq | Gt | GtEq => 3,
+            And => 2,
+            Or => 1,
+        }
+    }
+
+    /// Comparisons do not chain: `a < b < c` is an error.
+    pub fn is_comparison(self) -> bool {
+        self.precedence() == 3
+    }
 }

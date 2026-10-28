@@ -1,0 +1,11 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"(1, \\\"a\\\")\\n(a, b, c,)\\n(a + b) * c\\n[]\\n[1, 2, 3]\\n[x, [y],]\\n((a))\")"
+---
+(let e0 (tuple 1 "a"))
+(let e1 (tuple a b c))
+(let e2 (* (+ a b) c))
+(let e3 (array))
+(let e4 (array 1 2 3))
+(let e5 (array x (array y)))
+(let e6 a)

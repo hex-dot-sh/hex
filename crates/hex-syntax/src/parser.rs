@@ -161,24 +161,27 @@ impl Parser<'_> {
     }
 
     /// Skips to the next token that starts an item on a new line, or to the
-    /// `}` that ends the enclosing module, without leaving any brackets.
-    fn recover(&mut self, in_module: bool) {
+    /// `}` that ends the enclosing module. Brackets opened since the failed
+    /// item began (at token `item_start`) are skipped as a whole, so a `let`
+    /// inside them is not taken for an item. One exception: in a file's top
+    /// level, an item keyword in the first column always starts an item,
+    /// so a bracket left open does not swallow the rest of the file.
+    fn recover(&mut self, in_module: bool, item_start: usize) {
         let mut depth = 0usize;
+        for token in &self.tokens[item_start..self.pos] {
+            depth = bracket_depth(depth, token.kind);
+        }
         loop {
             let token = self.peek();
+            let starts_item = token.newline_before && ITEM_STARTS.contains(&token.kind);
             match token.kind {
                 TokenKind::Eof => return,
                 TokenKind::RBrace if depth == 0 && in_module => return,
-                kind if depth == 0 && token.newline_before && ITEM_STARTS.contains(&kind) => return,
-                TokenKind::LParen
-                | TokenKind::LBracket
-                | TokenKind::LBrace
-                | TokenKind::TemplateHead => depth += 1,
-                TokenKind::RParen
-                | TokenKind::RBracket
-                | TokenKind::RBrace
-                | TokenKind::TemplateTail => depth = depth.saturating_sub(1),
-                _ => {}
+                _ if starts_item && depth == 0 => return,
+                _ if starts_item && !in_module && self.file.line_col(token.span.start).col == 1 => {
+                    return
+                }
+                kind => depth = bracket_depth(depth, kind),
             }
             self.bump();
         }
@@ -200,14 +203,14 @@ impl Parser<'_> {
                 Ok(item) => {
                     items.push(item);
                     if self.end_of_item(in_module).is_err() {
-                        self.recover(in_module);
+                        self.recover(in_module, start);
                     }
                 }
                 Err(Reported) => {
                     if self.pos == start {
                         self.bump();
                     }
-                    self.recover(in_module);
+                    self.recover(in_module, start);
                 }
             }
         }
@@ -505,9 +508,232 @@ impl Parser<'_> {
         })
     }
 
-    // Expressions. Only literals and names so far; the rest comes in T10.
+    // Expressions (reference §3). Blocks, records, functions and control
+    // flow come in T11–T14.
 
     fn expr(&mut self) -> PResult<Expr> {
+        self.binary(1)
+    }
+
+    /// Operators that bind at least as tightly as `min`, by precedence
+    /// climbing. A binary operator may end a line or start the next one; the
+    /// line continues either way (reference §1).
+    fn binary(&mut self, min: u8) -> PResult<Expr> {
+        let mut lhs = self.unary()?;
+        // The comparison already in `lhs`, to reject `a < b < c`.
+        let mut comparison: Option<(Span, Span)> = None;
+        while let Some(op) = binary_op(self.peek().kind) {
+            if op.precedence() < min {
+                break;
+            }
+            let op_token = self.bump();
+            let rhs = self.binary(op.precedence() + 1)?;
+            if op.is_comparison() {
+                if let Some((first_op, first_rhs)) = comparison {
+                    self.chained_comparison(&lhs, first_op, first_rhs, op_token.span, &rhs);
+                }
+                comparison = Some((op_token.span, rhs.span));
+            }
+            lhs = Expr {
+                span: lhs.span.to(rhs.span),
+                kind: ExprKind::Binary {
+                    op,
+                    op_span: op_token.span,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+            };
+        }
+        Ok(lhs)
+    }
+
+    /// Reports `a < b < c` and suggests `a < b && b < c`. Parsing goes on
+    /// as if the comparisons were grouped from the left.
+    fn chained_comparison(
+        &mut self,
+        lhs: &Expr,
+        first_op: Span,
+        middle: Span,
+        second_op: Span,
+        rhs: &Expr,
+    ) {
+        let ExprKind::Binary { lhs: first, .. } = &lhs.kind else {
+            return;
+        };
+        let text = |span: Span| self.file.slice(span).to_string();
+        let suggestion = format!(
+            "{} {} {} && {} {} {}",
+            text(first.span),
+            text(first_op),
+            text(middle),
+            text(middle),
+            text(second_op),
+            text(rhs.span),
+        );
+        let diagnostic = Diagnostic::error("comparisons cannot be chained", second_op)
+            .with_label("second comparison")
+            .with_secondary(first_op, "first comparison")
+            .with_help(format!("join two comparisons with `&&`: `{suggestion}`"));
+        self.report(diagnostic);
+    }
+
+    /// `-x`, `!x`, or a postfix expression.
+    fn unary(&mut self) -> PResult<Expr> {
+        let op = match self.peek().kind {
+            TokenKind::Minus => UnaryOp::Neg,
+            TokenKind::Bang => UnaryOp::Not,
+            _ => return self.postfix(),
+        };
+        let op_token = self.bump();
+        let operand = self.unary()?;
+        Ok(Expr {
+            span: op_token.span.to(operand.span),
+            kind: ExprKind::Unary {
+                op,
+                operand: Box::new(operand),
+            },
+        })
+    }
+
+    /// Calls, fields, indexing, `?` and pipes, strictly left to right
+    /// (level 1 of reference §3). Only `->` may start a new line.
+    fn postfix(&mut self) -> PResult<Expr> {
+        let mut expr = self.primary()?;
+        loop {
+            let start = expr.span;
+            let token = self.peek();
+            let same_line = !token.newline_before;
+            let kind = match token.kind {
+                TokenKind::LParen if same_line => {
+                    let args = self.call_args()?;
+                    ExprKind::Call {
+                        callee: Box::new(expr),
+                        args,
+                    }
+                }
+                TokenKind::LBracket if same_line => {
+                    let open = self.bump();
+                    let index = self.expr()?;
+                    self.close(TokenKind::RBracket, "`]`", open)?;
+                    ExprKind::Index {
+                        value: Box::new(expr),
+                        index: Box::new(index),
+                    }
+                }
+                TokenKind::Dot if same_line => {
+                    self.bump();
+                    let name = self.field_name()?;
+                    ExprKind::Field {
+                        value: Box::new(expr),
+                        name,
+                    }
+                }
+                TokenKind::Question if same_line => {
+                    self.bump();
+                    ExprKind::Try(Box::new(expr))
+                }
+                TokenKind::Arrow => {
+                    self.bump();
+                    let func = self.pipe_target()?;
+                    let args = if self.at(TokenKind::LParen) && !self.peek().newline_before {
+                        Some(self.call_args()?)
+                    } else {
+                        None
+                    };
+                    ExprKind::Pipe {
+                        value: Box::new(expr),
+                        func: Box::new(func),
+                        args,
+                    }
+                }
+                _ => return Ok(expr),
+            };
+            expr = Expr {
+                kind,
+                span: self.since(start),
+            };
+        }
+    }
+
+    fn field_name(&mut self) -> PResult<Name> {
+        let token = self.peek();
+        if token.kind == TokenKind::LowerIdent {
+            return Ok(self.bump_name());
+        }
+        let mut diagnostic = self.expected_error("a field name after `.`");
+        if token.kind == TokenKind::UpperIdent && !token.newline_before {
+            diagnostic = diagnostic.with_help(
+                "field names start with a lowercase letter; \
+                 to use a module, write its name first, as in `Float.pi`",
+            );
+        }
+        Err(self.report(diagnostic))
+    }
+
+    /// The function after `->`: `f`, `Array.map`, `Some`.
+    fn pipe_target(&mut self) -> PResult<Expr> {
+        let token = self.peek();
+        let kind = match token.kind {
+            TokenKind::LowerIdent => {
+                self.bump();
+                ExprKind::Var(Path {
+                    segments: vec![self.name(token)],
+                    span: token.span,
+                })
+            }
+            TokenKind::UpperIdent => self.upper_path(),
+            _ => {
+                let diagnostic = self
+                    .expected_error("a function name after `->`")
+                    .with_help("pipe into a named function, as in `xs->Array.map(f)`");
+                return Err(self.report(diagnostic));
+            }
+        };
+        Ok(Expr {
+            kind,
+            span: self.since(token.span),
+        })
+    }
+
+    /// `(a, b)` after a callee. The current token is the `(`.
+    fn call_args(&mut self) -> PResult<Vec<Expr>> {
+        let open = self.bump();
+        self.comma_list(TokenKind::RParen, "`)`", open)
+    }
+
+    /// Expressions separated by commas up to `close`, which is eaten. A
+    /// trailing comma is allowed.
+    fn comma_list(
+        &mut self,
+        close: TokenKind,
+        close_text: &str,
+        open: Token,
+    ) -> PResult<Vec<Expr>> {
+        let mut items = Vec::new();
+        while !self.at(close) {
+            items.push(self.expr()?);
+            if self.eat(TokenKind::Comma).is_none() {
+                break;
+            }
+        }
+        self.close(close, &format!("`,` or {close_text}"), open)?;
+        Ok(items)
+    }
+
+    /// Eats the token that closes `open`, or reports it missing and points
+    /// back at `open`.
+    fn close(&mut self, close: TokenKind, expected: &str, open: Token) -> PResult<Token> {
+        if let Some(token) = self.eat(close) {
+            return Ok(token);
+        }
+        let open_text = self.text(open).to_string();
+        let diagnostic = self
+            .expected_error(expected)
+            .with_secondary(open.span, format!("to close this `{open_text}`"));
+        Err(self.report(diagnostic))
+    }
+
+    fn primary(&mut self) -> PResult<Expr> {
         let token = self.peek();
         let kind = match token.kind {
             TokenKind::Int(suffix) => {
@@ -541,11 +767,17 @@ impl Parser<'_> {
                 self.bump();
                 ExprKind::Bool(token.kind == TokenKind::True)
             }
-            TokenKind::LParen if self.nth(1).kind == TokenKind::RParen => {
+            TokenKind::Template => {
                 self.bump();
-                self.bump();
-                ExprKind::Unit
+                let text = unquote(self.text(token));
+                let parts = if text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![TemplatePart::Text(text)]
+                };
+                ExprKind::Template(parts)
             }
+            TokenKind::TemplateHead => self.template()?,
             TokenKind::LowerIdent => {
                 self.bump();
                 ExprKind::Var(Path {
@@ -554,6 +786,11 @@ impl Parser<'_> {
                 })
             }
             TokenKind::UpperIdent => self.upper_path(),
+            TokenKind::LParen => return self.paren(),
+            TokenKind::LBracket => {
+                let open = self.bump();
+                ExprKind::Array(self.comma_list(TokenKind::RBracket, "`]`", open)?)
+            }
             _ => return Err(self.expected("an expression")),
         };
         Ok(Expr {
@@ -562,11 +799,71 @@ impl Parser<'_> {
         })
     }
 
+    /// `()`, `(e)` or `(a, b, ...)`. Parentheses around one expression only
+    /// group it; the expression's span then includes them.
+    fn paren(&mut self) -> PResult<Expr> {
+        let open = self.bump();
+        if self.eat(TokenKind::RParen).is_some() {
+            return Ok(Expr {
+                kind: ExprKind::Unit,
+                span: self.since(open.span),
+            });
+        }
+        let first = self.expr()?;
+        if self.eat(TokenKind::Comma).is_none() {
+            self.close(TokenKind::RParen, "`)`", open)?;
+            return Ok(Expr {
+                kind: first.kind,
+                span: self.since(open.span),
+            });
+        }
+        if self.at(TokenKind::RParen) {
+            let diagnostic = Diagnostic::error("a tuple needs at least two elements", first.span)
+                .with_label("only one element")
+                .with_help("remove the `,` to group the expression, or add another element");
+            self.report(diagnostic);
+        }
+        let mut elements = vec![first];
+        elements.extend(self.comma_list(TokenKind::RParen, "`)`", open)?);
+        Ok(Expr {
+            kind: ExprKind::Tuple(elements),
+            span: self.since(open.span),
+        })
+    }
+
+    /// `` `a ${x} b ${y} c` ``, from its TemplateHead token.
+    fn template(&mut self) -> PResult<ExprKind> {
+        let mut parts = Vec::new();
+        let mut text_token = self.bump();
+        loop {
+            let text = unquote(self.text(text_token));
+            if !text.is_empty() {
+                parts.push(TemplatePart::Text(text));
+            }
+            if text_token.kind == TokenKind::TemplateTail {
+                return Ok(ExprKind::Template(parts));
+            }
+            parts.push(TemplatePart::Expr(self.expr()?));
+            match self.peek().kind {
+                TokenKind::TemplateMiddle | TokenKind::TemplateTail => text_token = self.bump(),
+                // The lexer already reported an interpolation left open.
+                TokenKind::Eof => return Err(Reported),
+                _ if self.peek().newline_before => return Err(Reported),
+                _ => {
+                    let diagnostic = self
+                        .expected_error("`}` to end the interpolation")
+                        .with_help("an interpolation holds one expression, as in `${count + 1}`");
+                    return Err(self.report(diagnostic));
+                }
+            }
+        }
+    }
+
     /// `None`, `Http.Get` (constructors) or `Float.pi` (a value in a module).
     fn upper_path(&mut self) -> ExprKind {
         let start = self.peek().span;
         let mut segments = vec![self.bump_name()];
-        while self.at(TokenKind::Dot) {
+        while self.at(TokenKind::Dot) && !self.peek().newline_before {
             let next = self.nth(1);
             match next.kind {
                 TokenKind::UpperIdent => {
@@ -589,4 +886,40 @@ impl Parser<'_> {
             span: self.since(start),
         })
     }
+}
+
+/// The number of open brackets after `kind`, starting from `depth`.
+fn bracket_depth(depth: usize, kind: TokenKind) -> usize {
+    match kind {
+        TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace | TokenKind::TemplateHead => {
+            depth + 1
+        }
+        TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace | TokenKind::TemplateTail => {
+            depth.saturating_sub(1)
+        }
+        _ => depth,
+    }
+}
+
+fn binary_op(kind: TokenKind) -> Option<BinaryOp> {
+    use BinaryOp::*;
+    Some(match kind {
+        TokenKind::Star => Mul,
+        TokenKind::Slash => Div,
+        TokenKind::Percent => Rem,
+        TokenKind::StarPercent => WrappingMul,
+        TokenKind::Plus => Add,
+        TokenKind::Minus => Sub,
+        TokenKind::PlusPercent => WrappingAdd,
+        TokenKind::MinusPercent => WrappingSub,
+        TokenKind::EqEq => Eq,
+        TokenKind::BangEq => NotEq,
+        TokenKind::Lt => Lt,
+        TokenKind::LtEq => LtEq,
+        TokenKind::Gt => Gt,
+        TokenKind::GtEq => GtEq,
+        TokenKind::AndAnd => And,
+        TokenKind::OrOr => Or,
+        _ => return None,
+    })
 }

@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"Some(x)\\nOk()\\nError(NotFound(id))\\nf()\\nf(a, b)\\nf(a)(b)\\nConsole.log(x)\\nHttp.Get\")"
+---
+(let e0 (call Some x))
+(let e1 (call Ok))
+(let e2 (call Error (call NotFound id)))
+(let e3 (call f))
+(let e4 (call f a b))
+(let e5 (call (call f a) b))
+(let e6 (call Console.log x))
+(let e7 Http.Get)

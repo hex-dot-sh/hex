@@ -89,10 +89,15 @@ fn recovers_at_the_next_item() {
 fn recovery_skips_brackets() {
     insta::assert_snapshot!(dump(
         "let a = (\n\
-         let inside = 1\n\
+         \x20 let inside = 1\n\
          )\n\
          let b = 2\n"
     ));
+}
+
+#[test]
+fn unclosed_bracket_stops_at_first_column_item() {
+    insta::assert_snapshot!(dump("let a = f(x\nlet b = [1, 2\nlet c = 3\n"));
 }
 
 #[test]

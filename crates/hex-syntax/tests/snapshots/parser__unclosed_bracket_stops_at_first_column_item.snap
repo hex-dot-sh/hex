@@ -1,0 +1,19 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "dump(\"let a = f(x\\nlet b = [1, 2\\nlet c = 3\\n\")"
+---
+(let c 3)
+
+error: expected `,` or `)`, found end of line
+ --> test.hex:1:12
+  |
+1 | let a = f(x
+  |          - to close this `(`
+  |            ^ expected `,` or `)`
+
+error: expected `,` or `]`, found end of line
+ --> test.hex:2:14
+  |
+2 | let b = [1, 2
+  |         - to close this `[`
+  |              ^ expected `,` or `]`

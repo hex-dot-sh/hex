@@ -1,0 +1,7 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: print_module(&parsed.module)
+---
+(let a (+ 1 2))
+(let b (+ 1 2))
+(let c (-> (-> xs (Array.map f)) Array.length))

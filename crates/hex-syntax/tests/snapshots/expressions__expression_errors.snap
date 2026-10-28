@@ -1,0 +1,64 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"f(a, b\\n(a,)\\n[1, 2\\nu.Name\\nx->1\\na +\\n`${a b}`\\n(a b)\")"
+---
+(let e1 (tuple a))
+
+error: expected `,` or `)`, found end of line
+ --> test.hex:1:16
+  |
+1 | let e0 = f(a, b
+  |           - to close this `(`
+  |                ^ expected `,` or `)`
+
+error: a tuple needs at least two elements
+ --> test.hex:2:11
+  |
+2 | let e1 = (a,)
+  |           ^ only one element
+  |
+  = help: remove the `,` to group the expression, or add another element
+
+error: expected `,` or `]`, found end of line
+ --> test.hex:3:15
+  |
+3 | let e2 = [1, 2
+  |          - to close this `[`
+  |               ^ expected `,` or `]`
+
+error: expected a field name after `.`, found `Name`
+ --> test.hex:4:12
+  |
+4 | let e3 = u.Name
+  |            ^^^^ expected a field name after `.`
+  |
+  = help: field names start with a lowercase letter; to use a module, write its name first, as in `Float.pi`
+
+error: expected a function name after `->`, found `1`
+ --> test.hex:5:13
+  |
+5 | let e4 = x->1
+  |             ^ expected a function name after `->`
+  |
+  = help: pipe into a named function, as in `xs->Array.map(f)`
+
+error: expected an expression, found end of line
+ --> test.hex:6:13
+  |
+6 | let e5 = a +
+  |             ^ expected an expression
+
+error: expected `}` to end the interpolation, found `b`
+ --> test.hex:7:15
+  |
+7 | let e6 = `${a b}`
+  |               ^ expected `}` to end the interpolation
+  |
+  = help: an interpolation holds one expression, as in `${count + 1}`
+
+error: expected `)`, found `b`
+ --> test.hex:8:13
+  |
+8 | let e7 = (a b)
+  |          - to close this `(`
+  |             ^ expected `)`

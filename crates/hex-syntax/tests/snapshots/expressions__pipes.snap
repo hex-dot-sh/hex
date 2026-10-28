@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"x->f\\nx->f(a)\\nx->f(a)?\\nxs->Array.map(area)->Array.reduce(0.0, add)\\n\\\n         port->Option.getOr(443)\\nx->Some\\nx->f()\\n-x->abs\")"
+---
+(let e0 (-> x f))
+(let e1 (-> x (f a)))
+(let e2 (? (-> x (f a))))
+(let e3 (-> (-> xs (Array.map area)) (Array.reduce 0.0 add)))
+(let e4 (-> port (Option.getOr 443)))
+(let e5 (-> x Some))
+(let e6 (-> x (f)))
+(let e7 (- (-> x abs)))

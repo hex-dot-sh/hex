@@ -80,8 +80,8 @@ pub fn type_expr(ty: &TypeExpr) -> String {
     }
 }
 
-pub fn expr(expr: &Expr) -> String {
-    match &expr.kind {
+pub fn expr(e: &Expr) -> String {
+    match &e.kind {
         ExprKind::Int { digits, suffix } => {
             format!("{digits}{}", suffix.map_or("", |s| s.as_str()))
         }
@@ -93,5 +93,52 @@ pub fn expr(expr: &Expr) -> String {
         ExprKind::Bool(value) => value.to_string(),
         ExprKind::Unit => "()".to_string(),
         ExprKind::Var(p) | ExprKind::Constructor(p) => path(p),
+        ExprKind::Template(parts) => {
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|part| match part {
+                    TemplatePart::Text(text) => format!("{text:?}"),
+                    TemplatePart::Expr(e) => expr(e),
+                })
+                .collect();
+            list("template", parts)
+        }
+        ExprKind::Tuple(elements) => list("tuple", elements.iter().map(expr)),
+        ExprKind::Array(elements) => list("array", elements.iter().map(expr)),
+        ExprKind::Call { callee, args } => list(
+            "call",
+            std::iter::once(callee.as_ref()).chain(args).map(expr),
+        ),
+        ExprKind::Field { value, name } => format!("(. {} {})", expr(value), name.text),
+        ExprKind::Index { value, index } => format!("(index {} {})", expr(value), expr(index)),
+        ExprKind::Pipe { value, func, args } => match args {
+            None => format!("(-> {} {})", expr(value), expr(func)),
+            Some(args) => {
+                let call = list(&expr(func), args.iter().map(expr));
+                format!("(-> {} {call})", expr(value))
+            }
+        },
+        ExprKind::Try(value) => format!("(? {})", expr(value)),
+        ExprKind::Unary { op, operand } => {
+            let op = match op {
+                UnaryOp::Neg => "-",
+                UnaryOp::Not => "!",
+            };
+            format!("({op} {})", expr(operand))
+        }
+        ExprKind::Binary { op, lhs, rhs, .. } => {
+            format!("({} {} {})", op.as_str(), expr(lhs), expr(rhs))
+        }
     }
+}
+
+/// `(head a b c)`, or `(head)` with nothing after it.
+fn list(head: &str, items: impl IntoIterator<Item = String>) -> String {
+    let mut out = format!("({head}");
+    for item in items {
+        out.push(' ');
+        out.push_str(&item);
+    }
+    out.push(')');
+    out
 }
