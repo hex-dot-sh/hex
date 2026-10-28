@@ -1,0 +1,9 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: diagnostic.render(&file)
+---
+warning: unused variable `unused`
+ --> main.hex:1:5
+  |
+1 | let unused = 1
+  |     ^^^^^^

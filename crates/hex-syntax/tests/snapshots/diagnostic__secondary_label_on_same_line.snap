@@ -1,0 +1,10 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: diagnostic.render(&file)
+---
+error: mismatched types
+ --> main.hex:1:20
+  |
+1 | let total = add(1, "two")
+  |             --- arguments of this function
+  |                    ^^^^^ expected `int`, found `string`

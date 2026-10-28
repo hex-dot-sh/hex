@@ -1,0 +1,9 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: diagnostic.render(&file)
+---
+error: unknown name `x`
+ --> main.hex:1:20
+  |
+1 |     let s = "héllo" + x
+  |                       ^ not found in this scope

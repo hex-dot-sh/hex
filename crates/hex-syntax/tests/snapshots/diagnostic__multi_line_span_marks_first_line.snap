@@ -1,0 +1,9 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: diagnostic.render(&file)
+---
+error: unterminated string
+ --> main.hex:1:9
+  |
+1 | let s = "abc
+  |         ^^^^ this string

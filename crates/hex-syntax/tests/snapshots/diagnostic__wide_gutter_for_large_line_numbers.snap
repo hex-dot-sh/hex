@@ -1,0 +1,9 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: diagnostic.render(&file)
+---
+error: expected an expression
+   --> main.hex:100:11
+    |
+100 | let b = a +
+    |           ^ after this operator

@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: diagnostic.render(&file)
+---
+error: cannot assign twice
+  --> main.hex:12:9
+   |
+ 1 | let mut count = 0
+   |         ----- declared here
+...
+12 | count = count + 1
+   |         ^^^^^ assigned here

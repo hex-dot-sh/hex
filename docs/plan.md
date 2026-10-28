@@ -72,7 +72,7 @@ sumber .hex
 - [x] **T01: Repo dan workspace.** `git init` dan commit awal. `cargo build`,
   `test`, `fmt --check` dan `clippy` lolos untuk stub. Test: smoke test
   `hex --version` lewat `CARGO_BIN_EXE_hex`.
-- [ ] **T02: Sumber dan diagnostik.** `SourceFile`, `Span` (offset byte),
+- [x] **T02: Sumber dan diagnostik.** `SourceFile`, `Span` (offset byte),
   pencarian baris dan kolom, `Diagnostic` (error/warning, pesan, label utama
   dan tambahan, help), plus renderer teks dengan nomor baris dan tanda `^`.
   Test: snapshot hasil render.

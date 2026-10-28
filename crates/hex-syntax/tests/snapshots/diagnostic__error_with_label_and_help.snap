@@ -1,0 +1,11 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: diagnostic.render(&file)
+---
+error: unknown name `nmae`
+ --> main.hex:3:13
+  |
+3 | Console.log(nmae)
+  |             ^^^^ not found in this scope
+  |
+  = help: did you mean `name`?

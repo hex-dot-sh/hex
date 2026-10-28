@@ -1,0 +1,16 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: "format!(\"{}\\n{}\", eol.render(&file), eof.render(&file))"
+---
+error: expected `)`
+ --> main.hex:1:15
+  |
+1 | let x = (1 + 2
+  |         - unclosed delimiter
+  |               ^ expected `)` here
+
+error: unexpected end of file
+ --> main.hex:2:1
+  |
+2 |
+  | ^
