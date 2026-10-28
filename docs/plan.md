@@ -94,6 +94,7 @@ sumber .hex
   ditutup, escape salah, char kosong.
 - [ ] **T07: Template string.** Backtick dengan `${expr}` bersarang (kurung
   kurawal, string dan template di dalamnya) memakai tumpukan mode lexer.
+  Baris baru mentah adalah error, sama dengan string biasa (D23).
   Test: snapshot; error kalau tidak ditutup.
 - [ ] **T08: Ketahanan lexer.** Tidak pernah panic pada input acak (PRNG
   sederhana, tanpa dependency). Span token urut dan tidak tumpang tindih.

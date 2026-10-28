@@ -396,4 +396,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
     menelan sisa file.
   - Bisa dilonggarkan ke B nanti tanpa merusak program yang sudah ada
     (alasan yang sama dengan D4).
-- **Status:** terbuka. T06 memakai A sampai diputuskan.
+- **Keputusan:** A, termasuk untuk template string (T07).
+- **Status:** diputuskan (Damaera, 2026-10-28)
