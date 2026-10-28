@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = 42\\nlet b = 3.14\\nlet c = \\\"hi\\\"\\nlet d = 'x'\\nlet e = true\\nlet f = ()\\n\\\n         let g = 7i32\\nlet h = 255u8\\nlet i = 1.5f32\\nlet j = `n = ${a}`\\nlet k = -1\\n\")"
+---
+a: int
+b: float
+c: string
+d: char
+e: bool
+f: unit
+g: i32
+h: u8
+i: f32
+j: string
+k: int

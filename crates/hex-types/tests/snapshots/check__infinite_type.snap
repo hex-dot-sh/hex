@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let f = x => x(x)\\nlet g = xs => [xs, [xs]]\\n\")"
+---
+f: 'a => 'b
+g: 'a => array<'a>
+
+error: this needs a type that contains itself
+ --> test.hex:1:14
+  |
+1 | let f = x => x(x)
+  |              ^ `'a` would have to be `'a => 'b`
+  |
+  = help: a function cannot take itself as an argument, and an array cannot contain itself
+
+error: this needs a type that contains itself
+ --> test.hex:2:20
+  |
+2 | let g = xs => [xs, [xs]]
+  |                    ^^^^ `array<'a>` would have to be `'a`
+  |
+  = help: a function cannot take itself as an argument, and an array cannot contain itself

@@ -1,0 +1,189 @@
+//! Snapshot tests for type inference.
+
+use hex_syntax::ast::{ItemKind, PatternKind};
+use hex_syntax::{parse, SourceFile};
+use hex_types::{check, resolve, Printer};
+
+/// `name: type` for each top-level binding, then every error, rendered.
+fn dump(text: &str) -> String {
+    let file = SourceFile::new("test.hex", text);
+    let parsed = parse(&file);
+    if let Some(d) = parsed.diagnostics.first() {
+        panic!("parse error:\n{}", d.render(&file));
+    }
+    let res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &res);
+    let type_name = |id| res.def(id).name.clone();
+    let mut out = String::new();
+    for item in &parsed.module.items {
+        let names = match &item.kind {
+            ItemKind::Let(binding) => match &binding.pattern.kind {
+                PatternKind::Var(name) => vec![name.clone()],
+                _ => Vec::new(),
+            },
+            ItemKind::LetRec(bindings) => bindings.iter().map(|b| b.name.clone()).collect(),
+            ItemKind::LetDecl { name, .. } => vec![name.clone()],
+            _ => Vec::new(),
+        };
+        for name in names {
+            let id = res.bindings[&name.span];
+            let scheme = &checked.def_types[&id];
+            let ty = Printer::new(&type_name).print(&scheme.ty);
+            out.push_str(&format!("{}: {ty}\n", name.text));
+        }
+    }
+    for diagnostic in res.diagnostics.iter().chain(&checked.diagnostics) {
+        out.push('\n');
+        out.push_str(&diagnostic.render(&file));
+    }
+    out
+}
+
+#[test]
+fn literals() {
+    insta::assert_snapshot!(dump(
+        "let a = 42\nlet b = 3.14\nlet c = \"hi\"\nlet d = 'x'\nlet e = true\nlet f = ()\n\
+         let g = 7i32\nlet h = 255u8\nlet i = 1.5f32\nlet j = `n = ${a}`\nlet k = -1\n"
+    ));
+}
+
+#[test]
+fn tuples_arrays_and_indexing() {
+    insta::assert_snapshot!(dump(
+        "let t = (1, \"a\", true)\nlet xs = [1, 2, 3]\nlet empty = []\nlet nested = [[1], []]\n\
+         let first = xs[0]\nlet pair = (xs, t)\n"
+    ));
+}
+
+#[test]
+fn functions_and_calls() {
+    insta::assert_snapshot!(dump(
+        "let add = (a: int, b: int): int => a + b\n\
+         let three = add(1, 2)\n\
+         let inc = x => x + 1\n\
+         let four = inc(3)\n\
+         let apply = (f, x) => f(x)\n\
+         let compose = (f, g) => x => g(f(x))\n\
+         let unit = () => ()\n\
+         let piped = 3->inc\n\
+         let piped2 = 1->add(2)\n"
+    ));
+}
+
+#[test]
+fn blocks_lets_and_if() {
+    insta::assert_snapshot!(dump(
+        "let total = {\n  let base = 100\n  let tax = base * 2 / 10\n  base + tax\n}\n\
+         let sign = n => if n < 0 { \"negative\" } else if n == 0 { \"zero\" } else { \"positive\" }\n\
+         let log = (s: string) => ()\n\
+         let maybe = (b: bool) => if b { log(\"yes\") }\n\
+         let empty = {}\n\
+         let (x, y) = (1, \"two\")\n"
+    ));
+}
+
+#[test]
+fn prelude_constructors() {
+    insta::assert_snapshot!(dump(
+        "let a = Some(1)\nlet b = None\nlet c = Ok(\"x\")\nlet d = Error(42)\nlet e = Ok()\n\
+         let f = (n: int): option<int> => if n > 0 { Some(n) } else { None }\n\
+         let g = (s: string): result<int, string> => Error(s)\n\
+         let h = () => panic(\"no\")\n"
+    ));
+}
+
+#[test]
+fn recursion() {
+    insta::assert_snapshot!(dump(
+        "let rec fib = (n: int): int => if n < 2 { n } else { fib(n - 1) + fib(n - 2) }\n\
+         let rec isEven = n => n == 0 || isOdd(n - 1)\nand isOdd = n => n != 0 && isEven(n - 1)\n"
+    ));
+}
+
+#[test]
+fn annotations() {
+    insta::assert_snapshot!(dump(
+        "let a: int = 1\nlet b: array<string> = []\nlet c: (int, bool) = (1, true)\n\
+         let d: int => int = x => x\nlet e: option<'a> = None\nlet f: unit = ()\n"
+    ));
+}
+
+#[test]
+fn mismatches_point_at_both_sides() {
+    insta::assert_snapshot!(dump(
+        "let a: int = \"hello\"\n\
+         let b = if true { 1 } else { \"one\" }\n\
+         let c = [1, \"two\", 3]\n\
+         let d = 1 + \"x\"\n\
+         let add = (a: int, b: int) => a + b\n\
+         let e = add(1, \"2\")\n\
+         let f = (n: int): string => n\n\
+         let g = if 1 { 2 } else { 3 }\n\
+         let h = true && 1\n"
+    ));
+}
+
+#[test]
+fn call_errors() {
+    insta::assert_snapshot!(dump(
+        "let add = (a: int, b: int) => a + b\n\
+         let a = add(1)\n\
+         let b = add(1, 2, 3)\n\
+         let n = 5\n\
+         let c = n(1)\n\
+         let d = Some(1, 2)\n"
+    ));
+}
+
+#[test]
+fn if_without_else_must_be_unit() {
+    insta::assert_snapshot!(dump("let f = (b: bool) => {\n  if b { 1 }\n  ()\n}\n"));
+}
+
+#[test]
+fn infinite_type() {
+    insta::assert_snapshot!(dump("let f = x => x(x)\nlet g = xs => [xs, [xs]]\n"));
+}
+
+#[test]
+fn type_argument_counts() {
+    insta::assert_snapshot!(dump(
+        "let a: array = []\nlet b: int<string> = 1\nlet c: result<int> = Ok(1)\n"
+    ));
+}
+
+#[test]
+fn indexing_errors() {
+    insta::assert_snapshot!(dump("let a = 5[0]\nlet xs = [1, 2]\nlet b = xs[\"0\"]\n"));
+}
+
+#[test]
+fn no_cascade_after_unknown_name() {
+    insta::assert_snapshot!(dump(
+        "let a = unknown + 1\nlet b = a(2)\nlet c: string = a\n"
+    ));
+}
+
+#[test]
+fn examples_have_no_false_errors() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for dir in ["examples/m1", "examples/todo-api/src"] {
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "hex") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let file = SourceFile::new(path.display().to_string(), text);
+            let module = parse(&file).module;
+            let res = resolve(&module);
+            let checked = check(&module, &res);
+            let errors: Vec<String> = checked
+                .diagnostics
+                .iter()
+                .map(|d| d.render(&file))
+                .collect();
+            assert!(errors.is_empty(), "{}", errors.join("\n"));
+        }
+    }
+}

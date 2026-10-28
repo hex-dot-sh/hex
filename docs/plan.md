@@ -150,7 +150,7 @@ sumber .hex
   `and` (error yang menyarankan `rec`), prelude (`option`, `result`, `Some`,
   `None`, `Ok`, `Error`, `panic`), namespace terpisah untuk nilai, tipe,
   konstruktor dan modul. Saran "did you mean" berdasarkan jarak edit.
-- [ ] **T20: Inti HM.** Representasi tipe, unifikasi union-find, occurs check,
+- [x] **T20: Inti HM.** Representasi tipe, unifikasi union-find, occurs check,
   literal (D4), `let`, blok, `if` (D21), fungsi, panggilan dengan cek jumlah
   argumen, anotasi. Error "expected X, found Y" menunjuk kedua span.
   Helper test mencetak tipe top-level untuk snapshot.

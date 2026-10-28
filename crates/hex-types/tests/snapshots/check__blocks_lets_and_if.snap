@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let total = {\\n  let base = 100\\n  let tax = base * 2 / 10\\n  base + tax\\n}\\n\\\n         let sign = n => if n < 0 { \\\"negative\\\" } else if n == 0 { \\\"zero\\\" } else { \\\"positive\\\" }\\n\\\n         let log = (s: string) => ()\\n\\\n         let maybe = (b: bool) => if b { log(\\\"yes\\\") }\\n\\\n         let empty = {}\\n\\\n         let (x, y) = (1, \\\"two\\\")\\n\")"
+---
+total: int
+sign: int => string
+log: string => unit
+maybe: bool => unit
+empty: unit

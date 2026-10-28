@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a: array = []\\nlet b: int<string> = 1\\nlet c: result<int> = Ok(1)\\n\")"
+---
+a: _
+b: _
+c: _
+
+error: `array` takes 1 type argument, but 0 were given
+ --> test.hex:1:8
+  |
+1 | let a: array = []
+  |        ^^^^^ wrong number of type arguments
+  |
+  = help: write `array<'a>`
+
+error: `int` takes no type arguments, but 1 was given
+ --> test.hex:2:8
+  |
+2 | let b: int<string> = 1
+  |        ^^^^^^^^^^^ wrong number of type arguments
+  |
+  = help: write `int` alone
+
+error: `result` takes 2 type arguments, but 1 was given
+ --> test.hex:3:8
+  |
+3 | let c: result<int> = Ok(1)
+  |        ^^^^^^^^^^^ wrong number of type arguments
+  |
+  = help: write `result<'a, 'b>`

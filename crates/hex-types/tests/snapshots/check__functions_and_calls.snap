@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let add = (a: int, b: int): int => a + b\\n\\\n         let three = add(1, 2)\\n\\\n         let inc = x => x + 1\\n\\\n         let four = inc(3)\\n\\\n         let apply = (f, x) => f(x)\\n\\\n         let compose = (f, g) => x => g(f(x))\\n\\\n         let unit = () => ()\\n\\\n         let piped = 3->inc\\n\\\n         let piped2 = 1->add(2)\\n\")"
+---
+add: (int, int) => int
+three: int
+inc: int => int
+four: int
+apply: ('a => 'b, 'a) => 'b
+compose: ('a => 'b, 'b => 'c) => 'a => 'c
+unit: () => unit
+piped: int
+piped2: int

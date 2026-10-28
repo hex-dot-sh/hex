@@ -1,0 +1,10 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a: int = 1\\nlet b: array<string> = []\\nlet c: (int, bool) = (1, true)\\n\\\n         let d: int => int = x => x\\nlet e: option<'a> = None\\nlet f: unit = ()\\n\")"
+---
+a: int
+b: array<string>
+c: (int, bool)
+d: int => int
+e: option<'a>
+f: unit

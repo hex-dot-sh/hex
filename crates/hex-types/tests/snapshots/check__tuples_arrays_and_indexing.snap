@@ -1,0 +1,10 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let t = (1, \\\"a\\\", true)\\nlet xs = [1, 2, 3]\\nlet empty = []\\nlet nested = [[1], []]\\n\\\n         let first = xs[0]\\nlet pair = (xs, t)\\n\")"
+---
+t: (int, string, bool)
+xs: array<int>
+empty: array<'a>
+nested: array<array<int>>
+first: int
+pair: (array<int>, (int, string, bool))

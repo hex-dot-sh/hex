@@ -1,0 +1,70 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a: int = \\\"hello\\\"\\n\\\n         let b = if true { 1 } else { \\\"one\\\" }\\n\\\n         let c = [1, \\\"two\\\", 3]\\n\\\n         let d = 1 + \\\"x\\\"\\n\\\n         let add = (a: int, b: int) => a + b\\n\\\n         let e = add(1, \\\"2\\\")\\n\\\n         let f = (n: int): string => n\\n\\\n         let g = if 1 { 2 } else { 3 }\\n\\\n         let h = true && 1\\n\")"
+---
+a: int
+b: int
+c: array<int>
+d: int
+add: (int, int) => int
+e: int
+f: int => string
+g: int
+h: bool
+
+error: mismatched types
+ --> test.hex:1:14
+  |
+1 | let a: int = "hello"
+  |        --- expected because of this annotation
+  |              ^^^^^^^ expected `int`, found `string`
+
+error: mismatched types
+ --> test.hex:2:30
+  |
+2 | let b = if true { 1 } else { "one" }
+  |                   - the first branch sets the type of the `if`
+  |                              ^^^^^ expected `int`, found `string`
+
+error: mismatched types
+ --> test.hex:3:13
+  |
+3 | let c = [1, "two", 3]
+  |          - the first element sets the element type
+  |             ^^^^^ expected `int`, found `string`
+
+error: mismatched types
+ --> test.hex:4:13
+  |
+4 | let d = 1 + "x"
+  |         - both sides must have the same type as this
+  |             ^^^ expected `int`, found `string`
+
+error: mismatched types
+ --> test.hex:6:16
+  |
+6 | let e = add(1, "2")
+  |         --- the parameter's type comes from here
+  |                ^^^ expected `int`, found `string`
+
+error: mismatched types
+ --> test.hex:7:29
+  |
+7 | let f = (n: int): string => n
+  |                   ------ the return type is declared here
+  |                             ^ expected `string`, found `int`
+
+error: mismatched types
+ --> test.hex:8:12
+  |
+8 | let g = if 1 { 2 } else { 3 }
+  |            ^ expected `bool`, found `int`
+  |
+  = help: a condition must be `true` or `false`; compare with `==`, `<` and so on
+
+error: mismatched types
+ --> test.hex:9:17
+  |
+9 | let h = true && 1
+  |              -- `&&` works on `bool`
+  |                 ^ expected `bool`, found `int`

@@ -1,0 +1,12 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = Some(1)\\nlet b = None\\nlet c = Ok(\\\"x\\\")\\nlet d = Error(42)\\nlet e = Ok()\\n\\\n         let f = (n: int): option<int> => if n > 0 { Some(n) } else { None }\\n\\\n         let g = (s: string): result<int, string> => Error(s)\\n\\\n         let h = () => panic(\\\"no\\\")\\n\")"
+---
+a: option<int>
+b: option<'a>
+c: result<string, 'a>
+d: result<'a, int>
+e: result<unit, 'a>
+f: int => option<int>
+g: string => result<int, string>
+h: () => 'a

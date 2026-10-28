@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let f = (b: bool) => {\\n  if b { 1 }\\n  ()\\n}\\n\")"
+---
+f: bool => unit
+
+error: an `if` without `else` must have type `unit`
+ --> test.hex:2:10
+  |
+2 |   if b { 1 }
+  |          ^ this is `int`
+  |
+  = help: add an `else` branch that gives a value of the same type

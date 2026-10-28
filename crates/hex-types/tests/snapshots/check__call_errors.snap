@@ -1,0 +1,45 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let add = (a: int, b: int) => a + b\\n\\\n         let a = add(1)\\n\\\n         let b = add(1, 2, 3)\\n\\\n         let n = 5\\n\\\n         let c = n(1)\\n\\\n         let d = Some(1, 2)\\n\")"
+---
+add: (int, int) => int
+a: int
+b: int
+n: int
+c: _
+d: option<'a>
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:2:9
+  |
+2 | let a = add(1)
+  |         ^^^^^^ 1 argument
+  |         --- takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 2 arguments, but 3 were given
+ --> test.hex:3:9
+  |
+3 | let b = add(1, 2, 3)
+  |         ^^^^^^^^^^^^ 3 arguments
+  |         --- takes 2 arguments
+  |
+  = help: remove the extra arguments
+
+error: this is not a function
+ --> test.hex:5:9
+  |
+5 | let c = n(1)
+  |         ^ it has type `int`
+  |
+  = help: only functions and constructors with a payload can be called
+
+error: this function takes 1 argument, but 2 were given
+ --> test.hex:6:9
+  |
+6 | let d = Some(1, 2)
+  |         ^^^^^^^^^^ 2 arguments
+  |         ---- takes 1 argument
+  |
+  = help: remove the extra arguments

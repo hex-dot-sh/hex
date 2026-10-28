@@ -1,0 +1,7 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let rec fib = (n: int): int => if n < 2 { n } else { fib(n - 1) + fib(n - 2) }\\n\\\n         let rec isEven = n => n == 0 || isOdd(n - 1)\\nand isOdd = n => n != 0 && isEven(n - 1)\\n\")"
+---
+fib: int => int
+isEven: int => bool
+isOdd: int => bool

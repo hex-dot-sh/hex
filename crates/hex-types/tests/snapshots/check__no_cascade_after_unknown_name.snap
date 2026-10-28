@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = unknown + 1\\nlet b = a(2)\\nlet c: string = a\\n\")"
+---
+a: _
+b: _
+c: string
+
+error: cannot find value `unknown`
+ --> test.hex:1:9
+  |
+1 | let a = unknown + 1
+  |         ^^^^^^^ not found in this scope

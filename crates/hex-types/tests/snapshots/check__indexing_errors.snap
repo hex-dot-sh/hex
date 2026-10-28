@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = 5[0]\\nlet xs = [1, 2]\\nlet b = xs[\\\"0\\\"]\\n\")"
+---
+a: _
+xs: array<int>
+b: int
+
+error: mismatched types
+ --> test.hex:1:9
+  |
+1 | let a = 5[0]
+  |         ^ expected `array<'a>`, found `int`
+  |           - indexing needs an array
+
+error: mismatched types
+ --> test.hex:3:12
+  |
+3 | let b = xs["0"]
+  |         -- array indexes are `int`
+  |            ^^^ expected `int`, found `string`
