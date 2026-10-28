@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/patterns.rs
+expression: "cases(\"_\\nn\\nNone\\nSome(x)\\nNode(l, v, r)\\nOk()\\nHttp.Get\\nError(NotFound(id))\\nSome(_)\")"
+---
+(let f (switch x (case _ 0) (case n 0) (case None 0) (case (Some x) 0) (case (Node l v r) 0) (case (Ok) 0) (case Http.Get 0) (case (Error (NotFound id)) 0) (case (Some _) 0)))

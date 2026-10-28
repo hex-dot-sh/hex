@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/patterns.rs
+expression: "cases(\"0\\n-1\\n42i8\\n1.5\\n\\\"GET\\\"\\n'a'\\ntrue\\nfalse\\n()\\n'a'..'z'\\n1..9\\n-5..5\")"
+---
+(let f (switch x (case 0 0) (case -1 0) (case 42i8 0) (case 1.5 0) (case "GET" 0) (case 'a' 0) (case true 0) (case false 0) (case () 0) (case (.. 'a' 'z') 0) (case (.. 1 9) 0) (case (.. -5 5) 0)))

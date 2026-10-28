@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/patterns.rs
+expression: "cases(\"(0, y)\\n(Get, \\\"/\\\")\\n(a, (b, c))\\n{name, age: 18}\\n{user: {name}}\\n\\\n         []\\n[a, b]\\n[first, ...rest]\\n[...all]\\n[_, ..._]\\n(x)\")"
+---
+(let f (switch x (case (tuple 0 y) 0) (case (tuple Get "/") 0) (case (tuple a (tuple b c)) 0) (case (record name (age 18)) 0) (case (record (user (record name))) 0) (case (array) 0) (case (array a b) 0) (case (array first ...rest) 0) (case (array ...all) 0) (case (array _ ..._) 0) (case x 0)))

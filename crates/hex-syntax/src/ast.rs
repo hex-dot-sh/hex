@@ -323,7 +323,7 @@ pub enum ArgKind {
     Partial,
 }
 
-/// Patterns. Only names and `_` so far; the rest comes in T15.
+/// A pattern (reference §6), in `switch`, `let`, parameters and `for`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pattern {
     pub kind: PatternKind,
@@ -336,6 +336,65 @@ pub enum PatternKind {
     Wildcard,
     /// `x`
     Var(Name),
+    /// `0`, `-1`, `"GET"`, `'a'`, `true`.
+    Literal(Literal),
+    /// `'a'..'z'`, `1..9`: inclusive.
+    Range { start: Literal, end: Literal },
+    /// `()`
+    Unit,
+    /// `None`, `Http.Get` (`args` is `None`), `Some(x)`, `Node(l, v, r)`,
+    /// `Ok()` (`args` is empty, which means `Ok(())`, D21.4).
+    Constructor {
+        path: Path,
+        args: Option<Vec<Pattern>>,
+    },
+    /// `(0, y)`, with at least two elements.
+    Tuple(Vec<Pattern>),
+    /// `{name, age: 18}`: listed fields only; the rest are ignored.
+    Record(Vec<FieldPattern>),
+    /// `[a, b]` (`rest` is `None`) or `[first, ...rest]`.
+    Array {
+        elements: Vec<Pattern>,
+        rest: Option<Box<Pattern>>,
+    },
+    /// `A | B`
+    Or(Vec<Pattern>),
+    /// `Some(x) as whole`
+    As { pattern: Box<Pattern>, name: Name },
+}
+
+/// One field of a record pattern: `name: pattern`, or `name` alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldPattern {
+    pub name: Name,
+    /// `None` when punned: `{name}` binds the field to `name`.
+    pub pattern: Option<Pattern>,
+    pub span: Span,
+}
+
+/// A literal in a pattern. Numbers keep their source digits, as in
+/// [`ExprKind::Int`]; `negative` is set for `-1`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Literal {
+    pub kind: LiteralKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiteralKind {
+    Int {
+        negative: bool,
+        digits: String,
+        suffix: Option<IntSuffix>,
+    },
+    Float {
+        negative: bool,
+        digits: String,
+        suffix: Option<FloatSuffix>,
+    },
+    String(String),
+    Char(char),
+    Bool(bool),
 }
 
 /// One field of a record literal.

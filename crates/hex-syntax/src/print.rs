@@ -280,10 +280,62 @@ fn arg(arg: &Arg) -> String {
     }
 }
 
-pub fn pattern(pattern: &Pattern) -> String {
-    match &pattern.kind {
+pub fn pattern(p: &Pattern) -> String {
+    match &p.kind {
         PatternKind::Wildcard => "_".to_string(),
         PatternKind::Var(name) => name.text.clone(),
+        PatternKind::Literal(value) => literal(value),
+        PatternKind::Range { start, end } => format!("(.. {} {})", literal(start), literal(end)),
+        PatternKind::Unit => "()".to_string(),
+        PatternKind::Constructor {
+            path: c,
+            args: None,
+        } => path(c),
+        PatternKind::Constructor {
+            path: c,
+            args: Some(args),
+        } => list(&path(c), args.iter().map(pattern)),
+        PatternKind::Tuple(elements) => list("tuple", elements.iter().map(pattern)),
+        PatternKind::Record(fields) => list(
+            "record",
+            fields.iter().map(|field| match &field.pattern {
+                None => field.name.text.clone(),
+                Some(p) => format!("({} {})", field.name.text, pattern(p)),
+            }),
+        ),
+        PatternKind::Array { elements, rest } => {
+            let rest = rest.iter().map(|rest| format!("...{}", pattern(rest)));
+            list("array", elements.iter().map(pattern).chain(rest))
+        }
+        PatternKind::Or(alternatives) => list("|", alternatives.iter().map(pattern)),
+        PatternKind::As { pattern: p, name } => format!("(as {} {})", pattern(p), name.text),
+    }
+}
+
+fn literal(literal: &Literal) -> String {
+    let sign = |negative: &bool| if *negative { "-" } else { "" };
+    match &literal.kind {
+        LiteralKind::Int {
+            negative,
+            digits,
+            suffix,
+        } => format!(
+            "{}{digits}{}",
+            sign(negative),
+            suffix.map_or("", |s| s.as_str())
+        ),
+        LiteralKind::Float {
+            negative,
+            digits,
+            suffix,
+        } => format!(
+            "{}{digits}{}",
+            sign(negative),
+            suffix.map_or("", |s| s.as_str())
+        ),
+        LiteralKind::String(value) => format!("{value:?}"),
+        LiteralKind::Char(value) => format!("{value:?}"),
+        LiteralKind::Bool(value) => value.to_string(),
     }
 }
 

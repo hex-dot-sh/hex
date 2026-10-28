@@ -2,6 +2,7 @@
 source: crates/hex-syntax/tests/functions.rs
 expression: "dump(\"let a = (x = 1) => x\\n\\\n         let b = (1) => x\\n\\\n         let c = (x): int x\\n\\\n         let d = (x) where a: Ord => x\\n\\\n         let e = f(~a=1, 2)\\n\\\n         let g = add(..., 1)\\n\\\n         let h = _ + 1\\n\\\n         let i = (~X) => 1\\n\")"
 ---
+(let b (fn [1] x))
 (let e (call f (~a 1) 2))
 (let g (call add ... 1))
 
@@ -12,12 +13,6 @@ error: only labeled parameters can have a default
   |            ^ default value
   |
   = help: make it labeled: `~x=...`
-
-error: expected a parameter name, found `1`
- --> test.hex:2:10
-  |
-2 | let b = (1) => x
-  |          ^ expected a parameter name
 
 error: expected `=>`, found `x`
  --> test.hex:3:18

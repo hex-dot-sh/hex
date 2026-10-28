@@ -127,7 +127,7 @@ sumber .hex
   `for pola in a to b` / `downto` / koleksi, `while`, `break`, `continue`,
   `return` (dengan atau tanpa nilai, D21), `let ... else`, `let rec ... and`.
   Literal record di kepala `if`/`while`/`switch`/`for` harus dikurung (D3).
-- [ ] **T15: Pola.** Semua bentuk di tabel §6 (literal, `_`, nama,
+- [x] **T15: Pola.** Semua bentuk di tabel §6 (literal, `_`, nama,
   konstruktor, tuple, record parsial dan punning, array dengan `...rest`,
   range, or, `as`), di `switch`, `let`, parameter dan `for`.
 - [ ] **T16: Tipe dan deklarasi tipe.** Ekspresi tipe (`array<'a>`,

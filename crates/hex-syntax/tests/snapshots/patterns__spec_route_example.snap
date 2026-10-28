@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/patterns.rs
+expression: "dump(\"let route = (req: request) =>\\n  switch (req.method, req.path) {\\n  | (Get, \\\"/\\\") => Home\\n  \\\n         | (Get, path) if path->String.startsWith(\\\"/users/\\\") => UserPage(path)\\n  \\\n         | (Post | Put, _) => Write\\n  | _ => NotFound\\n  }\\n\")"
+---
+(let route (fn [(req : request)] (switch (tuple (. req method) (. req path)) (case (tuple Get "/") Home) (case (tuple Get path) (if (-> path (String.startsWith "/users/"))) (call UserPage path)) (case (tuple (| Post Put) _) Write) (case _ NotFound))))

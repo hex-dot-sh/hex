@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/patterns.rs
+expression: "cases(\"A | B\\n(Post | Put, _)\\nSome(x) as whole\\nA | B as either\\nSome(1 | 2)\\n[Some(x) as y, ...rest]\")"
+---
+(let f (switch x (case (| A B) 0) (case (tuple (| Post Put) _) 0) (case (as (Some x) whole) 0) (case (as (| A B) either) 0) (case (Some (| 1 2)) 0) (case (array (as (Some x) y) ...rest) 0)))

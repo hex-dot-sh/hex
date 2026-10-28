@@ -1,0 +1,9 @@
+---
+source: crates/hex-syntax/tests/patterns.rs
+expression: "dump(\"let (host, path) = (\\\"hex.sh\\\", \\\"/docs\\\")\\n\\\n         let {name, id} = user\\n\\\n         let f = () => {\\n  let Some(owner) = repo.owner else { return Error(NoOwner(repo.id)) }\\n  \\\n         for (k, v) in pairs { log(k) }\\n  owner\\n}\\n\\\n         let g = ((a, b), {x}: point, [first, ..._]) => a\\n\\\n         let h = (Circle({radius})) => radius\\n\")"
+---
+(let (tuple host path) (tuple "hex.sh" "/docs"))
+(let (record name id) user)
+(let f (fn [] (block (let (Some owner) (. repo owner) else (block (return (call Error (call NoOwner (. repo id)))))) (for (tuple k v) (in pairs) (block (call log k))) owner)))
+(let g (fn [(tuple a b) ((record x) : point) (array first ..._)] a))
+(let h (fn [(Circle (record radius))] radius))

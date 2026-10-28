@@ -1,0 +1,80 @@
+---
+source: crates/hex-syntax/tests/patterns.rs
+expression: "cases(\"`x`\\n\\\"a\\\"..\\\"z\\\"\\n1..'z'\\n{...u}\\n[...rest, last]\\n[...a, ...b]\\nFloat.pi\\n- x\\nSome(x) as Y\\n(a,)\")"
+---
+(let f (switch x (case (.. "a" "z") 0) (case (.. 1 'z') 0) (case (array last ...rest) 0) (case (array ...b) 0) (case (tuple a) 0)))
+
+error: a template string cannot be a pattern
+ --> test.hex:2:5
+  |
+2 |   | `x` => 0
+  |     ^^^ template string
+  |
+  = help: match a plain string such as `"GET"`, or use a guard
+
+error: a range needs two integers or two characters
+ --> test.hex:3:5
+  |
+3 |   | "a".."z" => 0
+  |     ^^^^^^^^ not a range of integers or characters
+  |
+  = help: write a range as `1..9` or `'a'..'z'`
+
+error: a range needs two integers or two characters
+ --> test.hex:4:5
+  |
+4 |   | 1..'z' => 0
+  |     ^^^^^^ not a range of integers or characters
+  |
+  = help: write a range as `1..9` or `'a'..'z'`
+
+error: `...` is not needed in a record pattern
+ --> test.hex:5:6
+  |
+5 |   | {...u} => 0
+  |      ^^^ remove this
+  |
+  = help: a record pattern ignores the fields it does not list
+
+error: the `...` rest must come last
+ --> test.hex:6:15
+  |
+6 |   | [...rest, last] => 0
+  |         ---- rest
+  |               ^^^^ after the rest
+  |
+  = help: write the rest at the end, as in `[first, ...rest]`
+
+error: an array pattern has at most one `...`
+ --> test.hex:7:12
+  |
+7 |   | [...a, ...b] => 0
+  |            ^^^^ second rest
+
+error: expected a constructor name, found `pi`
+ --> test.hex:8:11
+  |
+8 |   | Float.pi => 0
+  |           ^^ expected a constructor name
+  |
+  = help: patterns match constructors such as `Http.Get`, not values
+
+error: expected a number after `-`, found `x`
+ --> test.hex:9:7
+  |
+9 |   | - x => 0
+  |       ^ expected a number after `-`
+
+error: expected a name after `as`, found `Y`
+  --> test.hex:10:16
+   |
+10 |   | Some(x) as Y => 0
+   |                ^ expected a name after `as`
+
+error: a tuple needs at least two elements
+  --> test.hex:11:6
+   |
+11 |   | (a,) => 0
+   |      ^ only one element
+   |
+   = help: remove the `,`, or add another element

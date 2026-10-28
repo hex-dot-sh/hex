@@ -63,7 +63,7 @@ struct Parser<'a> {
 
 /// What a `let` parses into.
 enum LetForm {
-    Let(Let),
+    Let(Box<Let>),
     Rec(Vec<RecBinding>),
 }
 
@@ -304,7 +304,7 @@ impl Parser<'_> {
         let visibility = self.visibility()?;
         let kind = match self.peek().kind {
             TokenKind::Let => match self.let_binding(true)? {
-                LetForm::Let(binding) => ItemKind::Let(binding),
+                LetForm::Let(binding) => ItemKind::Let(*binding),
                 LetForm::Rec(bindings) => ItemKind::LetRec(bindings),
             },
             TokenKind::Type => ItemKind::Type(self.type_item(false)?),
@@ -461,13 +461,13 @@ impl Parser<'_> {
             }
             None => None,
         };
-        Ok(LetForm::Let(Let {
+        Ok(LetForm::Let(Box::new(Let {
             mutable: mutable.is_some(),
             pattern,
             annotation,
             value,
             else_block,
-        }))
+        })))
     }
 
     /// `f = ... and g = ...`, after `let rec`.
@@ -493,19 +493,267 @@ impl Parser<'_> {
         }
     }
 
-    /// A pattern. Only names and `_` so far; the rest comes in T15.
+    /// A pattern (reference §6): alternatives joined by `|`, then an
+    /// optional `as name` for the whole.
     fn pattern(&mut self) -> PResult<Pattern> {
+        let first = self.pattern_primary()?;
+        let mut pattern = if self.at(TokenKind::Pipe) {
+            let mut alternatives = vec![first];
+            while self.eat(TokenKind::Pipe).is_some() {
+                alternatives.push(self.pattern_primary()?);
+            }
+            let span = self.since(alternatives[0].span);
+            Pattern {
+                kind: PatternKind::Or(alternatives),
+                span,
+            }
+        } else {
+            first
+        };
+        if self.eat(TokenKind::As).is_some() {
+            let name = self.lower_name("a name after `as`")?;
+            pattern = Pattern {
+                span: pattern.span.to(name.span),
+                kind: PatternKind::As {
+                    pattern: Box::new(pattern),
+                    name,
+                },
+            };
+        }
+        Ok(pattern)
+    }
+
+    fn pattern_primary(&mut self) -> PResult<Pattern> {
         let token = self.peek();
         let kind = match token.kind {
-            TokenKind::Underscore => PatternKind::Wildcard,
-            TokenKind::LowerIdent => PatternKind::Var(self.name(token)),
+            TokenKind::Underscore => {
+                self.bump();
+                PatternKind::Wildcard
+            }
+            TokenKind::LowerIdent => {
+                self.bump();
+                PatternKind::Var(self.name(token))
+            }
+            TokenKind::Int(_)
+            | TokenKind::Float(_)
+            | TokenKind::String
+            | TokenKind::Char
+            | TokenKind::True
+            | TokenKind::False
+            | TokenKind::Minus => return self.literal_pattern(),
+            TokenKind::Template | TokenKind::TemplateHead => {
+                let diagnostic =
+                    Diagnostic::error("a template string cannot be a pattern", token.span)
+                        .with_label("template string")
+                        .with_help("match a plain string such as `\"GET\"`, or use a guard");
+                return Err(self.report(diagnostic));
+            }
+            TokenKind::UpperIdent => self.constructor_pattern()?,
+            TokenKind::LParen => return self.with_newlines(false, |p| p.paren_pattern()),
+            TokenKind::LBrace => {
+                let open = self.bump();
+                let fields =
+                    self.comma_list(TokenKind::RBrace, "`}`", open, Self::field_pattern)?;
+                PatternKind::Record(fields)
+            }
+            TokenKind::LBracket => self.with_newlines(false, |p| p.array_pattern())?,
             _ => return Err(self.expected("a pattern")),
         };
-        self.bump();
         Ok(Pattern {
             kind,
-            span: token.span,
+            span: self.since(token.span),
         })
+    }
+
+    /// A literal, or a range of two: `'a'..'z'`, `-5..5`.
+    fn literal_pattern(&mut self) -> PResult<Pattern> {
+        let start = self.literal()?;
+        if self.eat(TokenKind::DotDot).is_none() {
+            return Ok(Pattern {
+                span: start.span,
+                kind: PatternKind::Literal(start),
+            });
+        }
+        let end = self.literal()?;
+        let rangeable = |literal: &Literal| {
+            matches!(literal.kind, LiteralKind::Int { .. } | LiteralKind::Char(_))
+        };
+        let same_kind = std::mem::discriminant(&start.kind) == std::mem::discriminant(&end.kind);
+        if !(rangeable(&start) && rangeable(&end) && same_kind) {
+            self.report(
+                Diagnostic::error(
+                    "a range needs two integers or two characters",
+                    start.span.to(end.span),
+                )
+                .with_label("not a range of integers or characters")
+                .with_help("write a range as `1..9` or `'a'..'z'`"),
+            );
+        }
+        Ok(Pattern {
+            span: start.span.to(end.span),
+            kind: PatternKind::Range { start, end },
+        })
+    }
+
+    /// `42`, `-1`, `1.5`, `"GET"`, `'a'`, `true`.
+    fn literal(&mut self) -> PResult<Literal> {
+        let start = self.peek().span;
+        let negative = self.eat(TokenKind::Minus).is_some();
+        let token = self.peek();
+        let number = |text: &str, suffix_len: usize| text[..text.len() - suffix_len].to_string();
+        let kind = match token.kind {
+            TokenKind::Int(suffix) => LiteralKind::Int {
+                negative,
+                digits: number(self.text(token), suffix.map_or(0, |s| s.as_str().len())),
+                suffix,
+            },
+            TokenKind::Float(suffix) => LiteralKind::Float {
+                negative,
+                digits: number(self.text(token), suffix.map_or(0, |s| s.as_str().len())),
+                suffix,
+            },
+            _ if negative => return Err(self.expected("a number after `-`")),
+            TokenKind::String => LiteralKind::String(unquote(self.text(token))),
+            TokenKind::Char => {
+                let value = unquote(self.text(token)).chars().next();
+                LiteralKind::Char(value.unwrap_or(char::REPLACEMENT_CHARACTER))
+            }
+            TokenKind::True | TokenKind::False => LiteralKind::Bool(token.kind == TokenKind::True),
+            _ => return Err(self.expected("a literal")),
+        };
+        self.bump();
+        Ok(Literal {
+            kind,
+            span: self.since(start),
+        })
+    }
+
+    /// `None`, `Http.Get`, `Some(x)`, `Ok()`.
+    fn constructor_pattern(&mut self) -> PResult<PatternKind> {
+        let start = self.peek().span;
+        let mut segments = vec![self.bump_name()];
+        while self.at(TokenKind::Dot) && self.same_line() {
+            self.bump();
+            let token = self.peek();
+            if token.kind != TokenKind::UpperIdent {
+                let diagnostic = self
+                    .expected_error("a constructor name")
+                    .with_help("patterns match constructors such as `Http.Get`, not values");
+                return Err(self.report(diagnostic));
+            }
+            segments.push(self.bump_name());
+        }
+        let path = Path {
+            segments,
+            span: self.since(start),
+        };
+        let args = if self.at(TokenKind::LParen) && self.same_line() {
+            let open = self.bump();
+            Some(self.comma_list(TokenKind::RParen, "`)`", open, Self::pattern)?)
+        } else {
+            None
+        };
+        Ok(PatternKind::Constructor { path, args })
+    }
+
+    /// `()`, `(p)` or `(a, b, ...)`.
+    fn paren_pattern(&mut self) -> PResult<Pattern> {
+        let open = self.bump();
+        if self.eat(TokenKind::RParen).is_some() {
+            return Ok(Pattern {
+                kind: PatternKind::Unit,
+                span: self.since(open.span),
+            });
+        }
+        let first = self.pattern()?;
+        if self.eat(TokenKind::Comma).is_none() {
+            self.close(TokenKind::RParen, "`)`", open)?;
+            return Ok(Pattern {
+                kind: first.kind,
+                span: self.since(open.span),
+            });
+        }
+        let mut elements = vec![first];
+        elements.extend(self.comma_list(TokenKind::RParen, "`)`", open, Self::pattern)?);
+        if elements.len() < 2 {
+            self.report(
+                Diagnostic::error("a tuple needs at least two elements", elements[0].span)
+                    .with_label("only one element")
+                    .with_help("remove the `,`, or add another element"),
+            );
+        }
+        Ok(Pattern {
+            kind: PatternKind::Tuple(elements),
+            span: self.since(open.span),
+        })
+    }
+
+    /// `name: pattern`, or `name` alone.
+    fn field_pattern(&mut self) -> PResult<FieldPattern> {
+        if let Some(dots) = self.eat(TokenKind::DotDotDot) {
+            let diagnostic =
+                Diagnostic::error("`...` is not needed in a record pattern", dots.span)
+                    .with_label("remove this")
+                    .with_help("a record pattern ignores the fields it does not list");
+            return Err(self.report(diagnostic));
+        }
+        let name = self.field_name_in_record()?;
+        let pattern = match self.eat(TokenKind::Colon) {
+            Some(_) => Some(self.pattern()?),
+            None => None,
+        };
+        Ok(FieldPattern {
+            span: self.since(name.span),
+            name,
+            pattern,
+        })
+    }
+
+    /// `[a, b]` or `[first, ...rest]`; the rest is a name or `_`.
+    fn array_pattern(&mut self) -> PResult<PatternKind> {
+        let open = self.bump();
+        let mut elements = Vec::new();
+        let mut rest: Option<Box<Pattern>> = None;
+        while !self.at(TokenKind::RBracket) {
+            if let Some(dots) = self.eat(TokenKind::DotDotDot) {
+                let token = self.peek();
+                let kind = match token.kind {
+                    TokenKind::LowerIdent => PatternKind::Var(self.name(token)),
+                    TokenKind::Underscore => PatternKind::Wildcard,
+                    _ => return Err(self.expected("a name or `_` after `...`")),
+                };
+                self.bump();
+                if rest.is_some() {
+                    self.report(
+                        Diagnostic::error(
+                            "an array pattern has at most one `...`",
+                            self.since(dots.span),
+                        )
+                        .with_label("second rest"),
+                    );
+                }
+                rest = Some(Box::new(Pattern {
+                    kind,
+                    span: token.span,
+                }));
+            } else {
+                let element = self.pattern()?;
+                if let Some(rest) = &rest {
+                    self.report(
+                        Diagnostic::error("the `...` rest must come last", element.span)
+                            .with_label("after the rest")
+                            .with_secondary(rest.span, "rest")
+                            .with_help("write the rest at the end, as in `[first, ...rest]`"),
+                    );
+                }
+                elements.push(element);
+            }
+            if self.eat(TokenKind::Comma).is_none() {
+                break;
+            }
+        }
+        self.close(TokenKind::RBracket, "`,` or `]`", open)?;
+        Ok(PatternKind::Array { elements, rest })
     }
 
     /// `type name<'a, 'b> = definition`
@@ -1076,23 +1324,13 @@ impl Parser<'_> {
             }
         } else {
             let mutable = self.eat(TokenKind::Mut).is_some();
-            let token = self.peek();
-            let kind = match token.kind {
-                TokenKind::Underscore => PatternKind::Wildcard,
-                TokenKind::LowerIdent => PatternKind::Var(self.name(token)),
-                _ => return Err(self.expected("a parameter name")),
-            };
-            self.bump();
-            let pattern = Pattern {
-                kind,
-                span: token.span,
-            };
+            let pattern = self.pattern()?;
             let annotation = match self.eat(TokenKind::Colon) {
                 Some(_) => Some(self.type_expr()?),
                 None => None,
             };
             if let Some(eq) = self.eat(TokenKind::Eq) {
-                let name = self.text(token).to_string();
+                let name = self.file.slice(pattern.span).to_string();
                 let diagnostic =
                     Diagnostic::error("only labeled parameters can have a default", eq.span)
                         .with_label("default value")
@@ -1584,7 +1822,7 @@ impl Parser<'_> {
         let start = self.peek().span;
         let kind = match self.peek().kind {
             TokenKind::Let => match self.let_binding(false)? {
-                LetForm::Let(binding) => StmtKind::Let(binding),
+                LetForm::Let(binding) => StmtKind::Let(*binding),
                 LetForm::Rec(bindings) => StmtKind::LetRec(bindings),
             },
             TokenKind::Open => {
