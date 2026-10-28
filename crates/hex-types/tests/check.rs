@@ -401,3 +401,56 @@ fn type_declaration_errors() {
          let k: box<int> = Square(1.0)\n"
     ));
 }
+
+#[test]
+fn record_literals() {
+    insta::assert_snapshot!(dump(
+        "type user = {id: int, mut name: string, mut tags: array<string>, age?: int}\n\
+         type point = {x: float, y: float}\n\
+         type t = {id: int, title: string, done: bool}\n\
+         type create = {title: string}\n\
+         type patch = {title?: string, done?: bool}\n\
+         type box<'a> = {item: 'a}\n\
+         type shape = Circle({radius: float}) | Square(float)\n\
+         let ada = {id: 1, name: \"Ada\", tags: []}\n\
+         let linus = {id: 2, name: \"Linus\", tags: [], age: 54}\n\
+         let maybe = (a: option<int>) => {id: 3, name: \"M\", tags: [], age: ?a}\n\
+         let name = \"Grace\"\n\
+         let grace = {id: 4, name, tags: [\"x\"]}\n\
+         let copy = {...ada, id: 99}\n\
+         let todo = {id: 1, title: \"a\", done: false}\n\
+         let c: create = {title: \"x\"}\n\
+         let p: patch = {title: \"x\"}\n\
+         let b = {item: 5}\n\
+         let circle = Circle({radius: 1.0})\n\
+         let moved = (p: point) => {...p, x: p.x + 1.0}\n\
+         let make = (): point => {x: 1.0, y: 2.0}\n\
+         let picked: patch = if true { {done: true} } else { {title: \"y\"} }\n\
+         let apply = (f: patch => bool) => f({done: false})\n\
+         let viaHint = apply(q => q.done == Some(true))\n\
+         let ages = [linus, {...ada, age: ?None}]\n"
+    ));
+}
+
+#[test]
+fn record_literal_errors() {
+    insta::assert_snapshot!(dump(
+        "type user = {id: int, name: string, age?: int}\n\
+         type create = {title: string}\n\
+         type patch = {title?: string, done?: bool}\n\
+         type point = {x: float, y: float}\n\
+         let a = {id: 1}\n\
+         let b = {id: 1, name: \"a\", nmae: \"b\"}\n\
+         let c = {id: 1, name: \"a\", name: \"b\"}\n\
+         let d = {id: \"1\", name: \"a\"}\n\
+         let e = {id: 1, name: \"a\", age: ?5}\n\
+         let f = {id: 1, name: ?\"a\"}\n\
+         let g = {title: \"x\"}\n\
+         let h = {zzz: 1}\n\
+         let i = {x: 1.0}\n\
+         let base: user = {id: 1, name: \"a\"}\n\
+         let j = {...base, idd: 2}\n\
+         let k = (p: point) => {...p, x: 1}\n\
+         let l: point = {id: 1, name: \"a\"}\n"
+    ));
+}

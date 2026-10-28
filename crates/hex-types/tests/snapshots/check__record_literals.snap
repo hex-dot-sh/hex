@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type user = {id: int, mut name: string, mut tags: array<string>, age?: int}\\n\\\n         type point = {x: float, y: float}\\n\\\n         type t = {id: int, title: string, done: bool}\\n\\\n         type create = {title: string}\\n\\\n         type patch = {title?: string, done?: bool}\\n\\\n         type box<'a> = {item: 'a}\\n\\\n         type shape = Circle({radius: float}) | Square(float)\\n\\\n         let ada = {id: 1, name: \\\"Ada\\\", tags: []}\\n\\\n         let linus = {id: 2, name: \\\"Linus\\\", tags: [], age: 54}\\n\\\n         let maybe = (a: option<int>) => {id: 3, name: \\\"M\\\", tags: [], age: ?a}\\n\\\n         let name = \\\"Grace\\\"\\n\\\n         let grace = {id: 4, name, tags: [\\\"x\\\"]}\\n\\\n         let copy = {...ada, id: 99}\\n\\\n         let todo = {id: 1, title: \\\"a\\\", done: false}\\n\\\n         let c: create = {title: \\\"x\\\"}\\n\\\n         let p: patch = {title: \\\"x\\\"}\\n\\\n         let b = {item: 5}\\n\\\n         let circle = Circle({radius: 1.0})\\n\\\n         let moved = (p: point) => {...p, x: p.x + 1.0}\\n\\\n         let make = (): point => {x: 1.0, y: 2.0}\\n\\\n         let picked: patch = if true { {done: true} } else { {title: \\\"y\\\"} }\\n\\\n         let apply = (f: patch => bool) => f({done: false})\\n\\\n         let viaHint = apply(q => q.done == Some(true))\\n\\\n         let ages = [linus, {...ada, age: ?None}]\\n\")"
+---
+ada: user
+linus: user
+maybe: option<int> => user
+name: string
+grace: user
+copy: user
+todo: t
+c: create
+p: patch
+b: box<int>
+circle: shape
+moved: point => point
+make: () => point
+picked: patch
+apply: (patch => bool) => bool
+viaHint: bool
+ages: array<user>

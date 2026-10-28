@@ -1,0 +1,136 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type user = {id: int, name: string, age?: int}\\n\\\n         type create = {title: string}\\n\\\n         type patch = {title?: string, done?: bool}\\n\\\n         type point = {x: float, y: float}\\n\\\n         let a = {id: 1}\\n\\\n         let b = {id: 1, name: \\\"a\\\", nmae: \\\"b\\\"}\\n\\\n         let c = {id: 1, name: \\\"a\\\", name: \\\"b\\\"}\\n\\\n         let d = {id: \\\"1\\\", name: \\\"a\\\"}\\n\\\n         let e = {id: 1, name: \\\"a\\\", age: ?5}\\n\\\n         let f = {id: 1, name: ?\\\"a\\\"}\\n\\\n         let g = {title: \\\"x\\\"}\\n\\\n         let h = {zzz: 1}\\n\\\n         let i = {x: 1.0}\\n\\\n         let base: user = {id: 1, name: \\\"a\\\"}\\n\\\n         let j = {...base, idd: 2}\\n\\\n         let k = (p: point) => {...p, x: 1}\\n\\\n         let l: point = {id: 1, name: \\\"a\\\"}\\n\")"
+---
+a: user
+b: user
+c: user
+d: user
+e: user
+f: user
+g: _
+h: _
+i: point
+base: user
+j: user
+k: point => point
+l: point
+
+error: missing field `name` in `user`
+ --> test.hex:5:9
+  |
+5 | let a = {id: 1}
+  |         ^^^^^^^ `name` not given
+  |
+  = help: add `name` with a value, as in `name: ...`
+
+error: `user` has no field `nmae`
+ --> test.hex:6:28
+  |
+6 | let b = {id: 1, name: "a", nmae: "b"}
+  |                            ^^^^ unknown field
+  |
+  = help: did you mean `name`?
+
+error: field `name` is given twice
+ --> test.hex:7:28
+  |
+7 | let c = {id: 1, name: "a", name: "b"}
+  |                 ---- first given here
+  |                            ^^^^ given again here
+  |
+  = help: remove one of them
+
+error: mismatched types
+ --> test.hex:8:14
+  |
+1 | type user = {id: int, name: string, age?: int}
+  |              -- the field's type is declared here
+...
+8 | let d = {id: "1", name: "a"}
+  |              ^^^ expected `int`, found `string`
+
+error: mismatched types
+ --> test.hex:9:34
+  |
+1 | type user = {id: int, name: string, age?: int}
+  |                                     --- the field's type is declared here
+...
+9 | let e = {id: 1, name: "a", age: ?5}
+  |                                  ^ expected `option<int>`, found `int`
+
+error: field `name` is not optional
+  --> test.hex:10:17
+   |
+ 1 | type user = {id: int, name: string, age?: int}
+   |                       ---- declared without `?` here
+...
+10 | let f = {id: 1, name: ?"a"}
+   |                 ^^^^^^^^^^ `?` passes an `option` to an optional field
+   |
+   = help: remove the `?`, or declare it as `name?: ...`
+
+error: cannot tell which record type this is
+  --> test.hex:11:9
+   |
+11 | let g = {title: "x"}
+   |         ^^^^^^^^^^^^ this could be `create` or `patch`
+   |
+   = help: annotate it, as in `let x: create = {...}`
+
+error: no type has a field `zzz`
+  --> test.hex:12:10
+   |
+12 | let h = {zzz: 1}
+   |          ^^^ unknown field
+
+error: missing field `y` in `point`
+  --> test.hex:13:9
+   |
+13 | let i = {x: 1.0}
+   |         ^^^^^^^^ `y` not given
+   |
+   = help: add `y` with a value, as in `y: ...`
+
+error: `user` has no field `idd`
+  --> test.hex:15:19
+   |
+15 | let j = {...base, idd: 2}
+   |                   ^^^ unknown field
+   |
+   = help: did you mean `id`?
+
+error: mismatched types
+  --> test.hex:16:33
+   |
+ 4 | type point = {x: float, y: float}
+   |               - the field's type is declared here
+...
+16 | let k = (p: point) => {...p, x: 1}
+   |                                 ^ expected `float`, found `int`
+   |
+   = help: for `float`, write `1.0`
+
+error: `point` has no field `id`
+  --> test.hex:17:17
+   |
+17 | let l: point = {id: 1, name: "a"}
+   |                 ^^ unknown field
+   |
+   = help: remove it, or use a type that has a field `id`
+
+error: `point` has no field `name`
+  --> test.hex:17:24
+   |
+17 | let l: point = {id: 1, name: "a"}
+   |                        ^^^^ unknown field
+   |
+   = help: remove it, or use a type that has a field `name`
+
+error: missing fields `x` and `y` in `point`
+  --> test.hex:17:16
+   |
+17 | let l: point = {id: 1, name: "a"}
+   |                ^^^^^^^^^^^^^^^^^^ `x` and `y` not given
+   |
+   = help: add `x` with a value, as in `x: ...`

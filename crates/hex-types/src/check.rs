@@ -19,15 +19,19 @@
 //!
 //! Type declarations (T24) give records, variants with their constructors,
 //! and aliases, which are expanded where they are used. `x.name` finds its
-//! record type from `x`, or else from the only type with that field (§7).
+//! record type from `x`, or else from the only type with that field; a
+//! record literal takes its type from the context (an annotation, a
+//! parameter, a spread), or else from the type its fields fit (§7). The
+//! context also types the parameters of a function passed as an argument.
 //!
-//! Done so far (T20–T24): literals (D4), names, `let` and generalization,
+//! Done so far (T20–T25): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
-//! indexing, pipes, annotations, operators, type declarations and field
-//! access. Still to come: record expressions in T25, patterns (with literal ranges) and `switch` in T26, loops and
-//! `return` in T28, `?` in T29, modules in T31 and labeled arguments in T32. Until
-//! then those forms have the type [`Type::Error`], and the values passed to
-//! them are poisoned (see [`Subst::poison`]), so they cause no errors.
+//! indexing, pipes, annotations, operators, type declarations, records and
+//! field access. Still to come: patterns (with literal ranges) and `switch`
+//! in T26, loops and `return` in T28, `?` in T29, modules in T31 and labeled
+//! arguments in T32. Until then those forms have the type [`Type::Error`],
+//! and the values passed to them are poisoned (see [`Subst::poison`]), so
+//! they cause no errors.
 
 use std::collections::{HashMap, HashSet};
 
@@ -78,6 +82,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         literals: HashMap::new(),
         negated: None,
         fields: HashMap::new(),
+        inline_records: HashSet::new(),
+        hint: None,
     };
     checker.prelude();
     checker.items(&module.items);
@@ -115,6 +121,14 @@ struct Checker<'a> {
     /// The record types that declare each field name, to find the type of
     /// `x.name` when `x`'s type is not known yet (§7).
     fields: HashMap<String, Vec<DefId>>,
+    /// The inline records of constructors, which a record literal only gets
+    /// from its context, as in `Circle({radius: 1.0})`.
+    inline_records: HashSet<DefId>,
+    /// The type the context expects of the next expression, if known: from
+    /// an annotation, a parameter or a field. A record literal uses it to
+    /// pick its type (§7); [`Checker::infer`] takes it, so it never reaches
+    /// a subexpression by accident.
+    hint: Option<Type>,
 }
 
 /// A number literal as written: sign and digits, without the suffix.
@@ -415,9 +429,12 @@ impl Checker<'_> {
     /// value does not match it, so the error is not repeated at each use.
     fn let_binding(&mut self, binding: &Let) {
         self.subst.enter();
-        let mut value = self.expr(&binding.value);
-        if let Some(annotation) = &binding.annotation {
-            let expected = self.type_expr(annotation);
+        let expected = binding.annotation.as_ref().map(|a| (a, self.type_expr(a)));
+        let mut value = match &expected {
+            Some((_, ty)) => self.expr_hinted(&binding.value, ty),
+            None => self.expr(&binding.value),
+        };
+        if let Some((annotation, expected)) = expected {
             let origin = Origin::new(annotation.span, "expected because of this annotation");
             self.expect(&value, binding.value.span, &expected, origin);
             value = expected;
@@ -517,7 +534,7 @@ impl Checker<'_> {
             })
             .collect();
         for (binding, expected) in bindings.iter().zip(types) {
-            let value = self.expr(&binding.value);
+            let value = self.expr_hinted(&binding.value, &expected);
             let origin = binding
                 .annotation
                 .as_ref()
@@ -727,6 +744,7 @@ impl Checker<'_> {
             let ty = self.type_expr(&field.ty);
             out.push(FieldType {
                 name: name.clone(),
+                span: field.name.span,
                 mutable: field.mutable,
                 optional: field.optional,
                 ty,
@@ -757,6 +775,7 @@ impl Checker<'_> {
                     for field in &fields {
                         self.fields.entry(field.name.clone()).or_default().push(id);
                     }
+                    self.inline_records.insert(id);
                     let name = constructor.name.text.clone();
                     let body = DeclBody::Record(fields);
                     let params = params.clone();
@@ -776,6 +795,265 @@ impl Checker<'_> {
             out.push(CtorType { name, id, payload });
         }
         out
+    }
+
+    // Records.
+
+    /// A record literal `{a: 1, b}` or `{...r, a: 1}`. Its type comes from
+    /// the context, else from the spread, else from its fields (§7).
+    fn record(
+        &mut self,
+        span: Span,
+        spread: Option<&Expr>,
+        fields: &[RecordField],
+        hint: Option<Type>,
+    ) -> Type {
+        let spread_ty = spread.map(|s| (s, self.expr(s)));
+        let given: Vec<&str> = fields.iter().map(|f| f.name.text.as_str()).collect();
+        let from_context = [hint.as_ref(), spread_ty.as_ref().map(|(_, ty)| ty)]
+            .into_iter()
+            .flatten()
+            .find_map(|ty| match self.subst.shallow(ty) {
+                Type::Con(TyCon::Named(id), args) if self.is_record(id) => Some((id, args)),
+                _ => None,
+            });
+        // A type from a module (T31), or one with an error: nothing to check.
+        let context_unknown = [hint.as_ref(), spread_ty.as_ref().map(|(_, ty)| ty)]
+            .into_iter()
+            .flatten()
+            .any(|ty| self.subst.shallow(ty) == Type::Error);
+        let found = match from_context {
+            Some(found) => Some(found),
+            None if context_unknown => None,
+            None => self
+                .record_from_fields(span, fields, spread.is_some())
+                .map(|id| {
+                    let arity = self.out.types[&id].params.len();
+                    (id, (0..arity).map(|_| self.subst.fresh()).collect())
+                }),
+        };
+        let Some((id, args)) = found else {
+            // Still check the values, but learn nothing from them.
+            for field in fields {
+                let ty = self.field_value(field, None);
+                self.unknown(&ty);
+            }
+            if let Some((_, ty)) = &spread_ty {
+                self.unknown(ty);
+            }
+            return Type::Error;
+        };
+        let record = Type::Con(TyCon::Named(id), args.clone());
+        if let Some((spread, ty)) = &spread_ty {
+            let origin = Origin::new(span, "this record is built from it");
+            self.expect(ty, spread.span, &record, origin);
+        }
+        let decl = self.out.types[&id].clone();
+        let DeclBody::Record(declared) = &decl.body else {
+            unreachable!("found a record type")
+        };
+        let map = decl.args_map(&args);
+        let mut seen: HashMap<&str, Span> = HashMap::new();
+        for field in fields {
+            let text = field.name.text.as_str();
+            if let Some(first) = seen.insert(text, field.name.span) {
+                self.report(
+                    Diagnostic::error(format!("field `{text}` is given twice"), field.name.span)
+                        .with_label("given again here")
+                        .with_secondary(first, "first given here")
+                        .with_help("remove one of them"),
+                );
+            }
+            let Some(decl_field) = declared.iter().find(|f| f.name == text) else {
+                let names: Vec<&str> = declared.iter().map(|f| f.name.as_str()).collect();
+                let help = match closest(text, names) {
+                    Some(s) => format!("did you mean `{s}`?"),
+                    None => format!("remove it, or use a type that has a field `{text}`"),
+                };
+                self.report(
+                    Diagnostic::error(
+                        format!("`{}` has no field `{text}`", decl.name),
+                        field.name.span,
+                    )
+                    .with_label("unknown field")
+                    .with_help(help),
+                );
+                let ty = self.field_value(field, None);
+                self.unknown(&ty);
+                continue;
+            };
+            let declared_ty = substitute(&decl_field.ty, &map);
+            // `age: 54` stores `Some(54)`; `age: ?x` passes an option.
+            let expected = if decl_field.optional && field.optional {
+                Type::Con(TyCon::Option, vec![declared_ty])
+            } else {
+                declared_ty
+            };
+            if field.optional && !decl_field.optional {
+                self.report(
+                    Diagnostic::error(format!("field `{text}` is not optional"), field.span)
+                        .with_label("`?` passes an `option` to an optional field")
+                        .with_secondary(decl_field.span, "declared without `?` here")
+                        .with_help(format!("remove the `?`, or declare it as `{text}?: ...`")),
+                );
+            }
+            let ty = self.field_value(field, Some(&expected));
+            let value_span = field.value.as_ref().map_or(field.name.span, |v| v.span);
+            let origin = Origin::new(decl_field.span, "the field's type is declared here");
+            self.expect(&ty, value_span, &expected, origin);
+        }
+        if spread.is_none() {
+            let missing: Vec<String> = declared
+                .iter()
+                .filter(|f| !f.optional && !given.contains(&f.name.as_str()))
+                .map(|f| format!("`{}`", f.name))
+                .collect();
+            if !missing.is_empty() {
+                let plural = if missing.len() == 1 {
+                    "field"
+                } else {
+                    "fields"
+                };
+                let list = and_list(&missing);
+                let example = &missing[0];
+                self.report(
+                    Diagnostic::error(format!("missing {plural} {list} in `{}`", decl.name), span)
+                        .with_label(format!("{list} not given"))
+                        .with_help(format!(
+                            "add {example} with a value, as in `{}: ...`",
+                            example.trim_matches('`')
+                        )),
+                );
+            }
+        }
+        record
+    }
+
+    fn is_record(&self, id: DefId) -> bool {
+        matches!(
+            self.out.types.get(&id).map(|d| &d.body),
+            Some(DeclBody::Record(_))
+        )
+    }
+
+    /// The type of a field's value; `{name}` is `{name: name}`.
+    fn field_value(&mut self, field: &RecordField, expected: Option<&Type>) -> Type {
+        match &field.value {
+            Some(value) => self.maybe_hinted(value, expected),
+            None => {
+                let path = Path {
+                    segments: vec![field.name.clone()],
+                    span: field.name.span,
+                };
+                let ty = self.name(&path);
+                self.out.expr_types.insert(field.name.span, ty.clone());
+                ty
+            }
+        }
+    }
+
+    /// The record type a literal without context builds: the one that has
+    /// all its fields, preferring one that needs no other field. With
+    /// several, the literal needs an annotation (§7).
+    fn record_from_fields(
+        &mut self,
+        span: Span,
+        fields: &[RecordField],
+        has_spread: bool,
+    ) -> Option<DefId> {
+        let first = fields.first()?;
+        let text = &first.name.text;
+        let owners: Vec<DefId> = self
+            .fields
+            .get(text)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|id| !self.inline_records.contains(id))
+            .collect();
+        if owners.is_empty() {
+            let known: Vec<&str> = self.fields.keys().map(String::as_str).collect();
+            let mut diagnostic =
+                Diagnostic::error(format!("no type has a field `{text}`"), first.name.span)
+                    .with_label("unknown field");
+            if let Some(s) = closest(text, known) {
+                diagnostic = diagnostic.with_help(format!("did you mean `{s}`?"));
+            }
+            self.report(diagnostic);
+            return None;
+        }
+        let names = |id: &DefId, checker: &Self| -> Vec<(String, bool)> {
+            match &checker.out.types[id].body {
+                DeclBody::Record(fields) => fields
+                    .iter()
+                    .map(|f| (f.name.clone(), f.optional))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        };
+        let has_all = |id: &DefId, checker: &Self| {
+            let declared = names(id, checker);
+            fields
+                .iter()
+                .all(|f| declared.iter().any(|(n, _)| *n == f.name.text))
+        };
+        let complete = |id: &DefId, checker: &Self| {
+            has_spread
+                || names(id, checker)
+                    .iter()
+                    .all(|(n, optional)| *optional || fields.iter().any(|f| f.name.text == *n))
+        };
+        let with_all: Vec<DefId> = owners
+            .iter()
+            .copied()
+            .filter(|id| has_all(id, self))
+            .collect();
+        let candidates: Vec<DefId> = match with_all.as_slice() {
+            // No type has every field: take the one with the most, and let
+            // the field checks name the extra ones.
+            [] => {
+                let count = |id: &DefId| {
+                    let declared = names(id, self);
+                    fields
+                        .iter()
+                        .filter(|f| declared.iter().any(|(n, _)| *n == f.name.text))
+                        .count()
+                };
+                let best = owners
+                    .iter()
+                    .min_by_key(|id| std::cmp::Reverse(count(id)))
+                    .copied();
+                return best;
+            }
+            [one] => return Some(*one),
+            several => several.to_vec(),
+        };
+        let complete: Vec<DefId> = candidates
+            .iter()
+            .copied()
+            .filter(|id| complete(id, self))
+            .collect();
+        if let [one] = complete.as_slice() {
+            return Some(*one);
+        }
+        let shown = if complete.is_empty() {
+            &candidates
+        } else {
+            &complete
+        };
+        let names: Vec<String> = shown
+            .iter()
+            .map(|id| format!("`{}`", self.out.types[id].name))
+            .collect();
+        let first_name = self.out.types[&shown[0]].name.clone();
+        self.report(
+            Diagnostic::error("cannot tell which record type this is", span)
+                .with_label(format!("this could be {}", or_list(&names)))
+                .with_help(format!(
+                    "annotate it, as in `let x: {first_name} = {{...}}`"
+                )),
+        );
+        None
     }
 
     /// The type of `value.name`, where `value` has type `ty`. When `ty` is
@@ -968,12 +1246,31 @@ impl Checker<'_> {
     // Expressions.
 
     fn expr(&mut self, expr: &Expr) -> Type {
+        self.hint = None;
+        self.infer_expr(expr)
+    }
+
+    fn maybe_hinted(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        match expected {
+            Some(expected) => self.expr_hinted(expr, expected),
+            None => self.expr(expr),
+        }
+    }
+
+    /// Like [`Checker::expr`], with `expected` as the hint.
+    fn expr_hinted(&mut self, expr: &Expr, expected: &Type) -> Type {
+        self.hint = Some(expected.clone());
+        self.infer_expr(expr)
+    }
+
+    fn infer_expr(&mut self, expr: &Expr) -> Type {
         let ty = self.infer(expr);
         self.out.expr_types.insert(expr.span, ty.clone());
         ty
     }
 
     fn infer(&mut self, expr: &Expr) -> Type {
+        let hint = self.hint.take();
         match &expr.kind {
             ExprKind::Int { digits, suffix } => {
                 let (negative, span) = self.literal_span(expr.span);
@@ -1010,7 +1307,7 @@ impl Checker<'_> {
             ExprKind::Bool(_) => Type::bool(),
             ExprKind::Unit => Type::unit(),
             ExprKind::Var(path) | ExprKind::Constructor(path) => self.name(path),
-            ExprKind::Block(stmts) => self.block(stmts),
+            ExprKind::Block(stmts) => self.block(stmts, hint),
             ExprKind::Tuple(elements) => {
                 Type::Tuple(elements.iter().map(|e| self.expr(e)).collect())
             }
@@ -1051,7 +1348,7 @@ impl Checker<'_> {
                 self.expect(&index_ty, index.span, &int, origin);
                 element
             }
-            ExprKind::Function(function) => self.function(function),
+            ExprKind::Function(function) => self.function(function, hint),
             ExprKind::Unary { op, operand } => {
                 if *op == UnaryOp::Neg {
                     self.negated = Some((operand.span, expr.span));
@@ -1088,7 +1385,7 @@ impl Checker<'_> {
                 cond,
                 then_block,
                 else_branch,
-            } => self.if_expr(cond, then_block, else_branch.as_deref()),
+            } => self.if_expr(cond, then_block, else_branch.as_deref(), hint),
             ExprKind::Switch { value, arms } => {
                 // Patterns and exhaustiveness come in T26.
                 self.expr(value);
@@ -1143,18 +1440,7 @@ impl Checker<'_> {
                 self.unknown(&ty)
             }
             ExprKind::Record { spread, fields } => {
-                // T25.
-                if let Some(spread) = spread {
-                    let ty = self.expr(spread);
-                    self.unknown(&ty);
-                }
-                for field in fields {
-                    if let Some(value) = &field.value {
-                        let ty = self.expr(value);
-                        self.unknown(&ty);
-                    }
-                }
-                Type::Error
+                self.record(expr.span, spread.as_deref(), fields, hint)
             }
             ExprKind::Field { value, name } => {
                 let ty = self.expr(value);
@@ -1256,9 +1542,10 @@ impl Checker<'_> {
         }
     }
 
-    fn block(&mut self, stmts: &[Stmt]) -> Type {
+    fn block(&mut self, stmts: &[Stmt], hint: Option<Type>) -> Type {
         let mut ty = Type::unit();
-        for stmt in stmts {
+        let last = stmts.len().saturating_sub(1);
+        for (i, stmt) in stmts.iter().enumerate() {
             ty = match &stmt.kind {
                 StmtKind::Let(binding) => {
                     self.let_binding(binding);
@@ -1269,7 +1556,10 @@ impl Checker<'_> {
                     Type::unit()
                 }
                 StmtKind::Open(_) => Type::unit(),
-                StmtKind::Expr(e) => self.expr(e),
+                StmtKind::Expr(e) => match &hint {
+                    Some(hint) if i == last => self.expr_hinted(e, hint),
+                    _ => self.expr(e),
+                },
             };
         }
         ty
@@ -1277,7 +1567,13 @@ impl Checker<'_> {
 
     /// `if` with `else`: both branches have one type. Without `else`, the
     /// body must be `unit` (D21.7).
-    fn if_expr(&mut self, cond: &Expr, then_block: &Expr, else_branch: Option<&Expr>) -> Type {
+    fn if_expr(
+        &mut self,
+        cond: &Expr,
+        then_block: &Expr,
+        else_branch: Option<&Expr>,
+        hint: Option<Type>,
+    ) -> Type {
         let cond_ty = self.expr(cond);
         let bool = Type::bool();
         if !matches!(self.subst.shallow(&cond_ty), Type::Var(_))
@@ -1294,10 +1590,10 @@ impl Checker<'_> {
         } else {
             self.expect(&cond_ty, cond.span, &bool, None);
         }
-        let then_ty = self.expr(then_block);
+        let then_ty = self.maybe_hinted(then_block, hint.as_ref());
         match else_branch {
             Some(else_branch) => {
-                let else_ty = self.expr(else_branch);
+                let else_ty = self.maybe_hinted(else_branch, hint.as_ref());
                 let origin = Origin::new(
                     last_value_span(then_block),
                     "the first branch sets the type of the `if`",
@@ -1322,20 +1618,32 @@ impl Checker<'_> {
         }
     }
 
-    fn function(&mut self, function: &Function) -> Type {
+    /// A function. With a hint, as for `u => u.name` passed to a function
+    /// whose parameter type is known, unannotated parameters and the body
+    /// take their types from it, so the body can already use them.
+    fn function(&mut self, function: &Function, hint: Option<Type>) -> Type {
         self.bounds(function);
+        let arity = function.params.len();
+        let (param_hints, ret_hint) = match hint.map(|h| self.subst.shallow(&h)) {
+            Some(Type::Fun(params, ret)) if params.len() == arity => (params, Some(*ret)),
+            // Passed to something not typed yet (T31, T32).
+            Some(Type::Error) => (vec![Type::Error; arity], Some(Type::Error)),
+            _ => (Vec::new(), None),
+        };
         let params: Vec<Type> = function
             .params
             .iter()
-            .map(|param| match &param.kind {
+            .enumerate()
+            .map(|(i, param)| match &param.kind {
                 ParamKind::Positional {
                     pattern,
                     annotation,
                     ..
                 } => {
-                    let ty = match annotation {
-                        Some(annotation) => self.type_expr(annotation),
-                        None => self.subst.fresh(),
+                    let ty = match (annotation, param_hints.get(i)) {
+                        (Some(annotation), _) => self.type_expr(annotation),
+                        (None, Some(hint)) => hint.clone(),
+                        (None, None) => self.subst.fresh(),
                     };
                     self.pattern(pattern, &ty);
                     ty
@@ -1358,15 +1666,15 @@ impl Checker<'_> {
                 }
             })
             .collect();
-        let body = self.expr(&function.body);
-        let ret = match &function.return_type {
-            Some(annotation) => {
-                let expected = self.type_expr(annotation);
+        let expected = function.return_type.as_ref().map(|a| self.type_expr(a));
+        let body = self.maybe_hinted(&function.body, expected.as_ref().or(ret_hint.as_ref()));
+        let ret = match (&function.return_type, expected) {
+            (Some(annotation), Some(expected)) => {
                 let origin = Origin::new(annotation.span, "the return type is declared here");
                 self.expect(&body, last_value_span(&function.body), &expected, origin);
                 expected
             }
-            None => body,
+            _ => body,
         };
         Type::Fun(params, Box::new(ret))
     }
@@ -1448,16 +1756,22 @@ impl Checker<'_> {
     ) -> Type {
         let mut arg_types: Vec<(Span, Type)> = first.into_iter().collect();
         let mut supported = true;
+        let params = match self.subst.shallow(&callee_ty) {
+            Type::Fun(params, _) => params,
+            Type::Error => vec![Type::Error; args.len() + arg_types.len()],
+            _ => Vec::new(),
+        };
         for arg in args {
             match &arg.kind {
                 ArgKind::Positional(value) => {
-                    let ty = self.expr(value);
+                    let param = params.get(arg_types.len()).cloned();
+                    let ty = self.maybe_hinted(value, param.as_ref());
                     arg_types.push((value.span, ty));
                 }
                 ArgKind::Labeled { value, .. } => {
                     // Labeled arguments, `_` and `...` are typed in T32.
                     if let Some(value) = value {
-                        let ty = self.expr(value);
+                        let ty = self.expr_hinted(value, &Type::Error);
                         self.unknown(&ty);
                     }
                     supported = false;

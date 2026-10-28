@@ -301,6 +301,8 @@ pub enum DeclBody {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldType {
     pub name: String,
+    /// Where the field is declared.
+    pub span: Span,
     pub mutable: bool,
     /// `age?: int`: can be left out, and is read as `option<int>`.
     pub optional: bool,

@@ -173,7 +173,7 @@ sumber .hex
   parameter tipe, alias, `type rec` wajib untuk tipe rekursif (dengan saran),
   nama ganda. Field dicari ke tipe yang punya field itu; kalau lebih dari satu,
   minta anotasi (§7).
-- [ ] **T25: Ekspresi record.** Field kurang atau berlebih (error menyebut
+- [x] **T25: Ekspresi record.** Field kurang atau berlebih (error menyebut
   namanya), punning, spread, field opsional (`age: 54` jadi `Some(54)`, `?x`
   meneruskan option, tidak ditulis jadi `None`), membaca field `?` sebagai
   option.
