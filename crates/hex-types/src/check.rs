@@ -31,14 +31,18 @@
 //! Assignment needs a mutable place: a `let mut` variable or `mut`
 //! parameter, or a `mut` field or index reached through one (§4, §7).
 //!
-//! Done so far (T20–T27): literals (D4), names, `let` and generalization,
+//! `return` leaves the nearest function and must match its return type;
+//! `break` and `continue` need a loop in the same function; the `else` of
+//! `let ... else` must never finish (§4). `for` loops over arrays and
+//! integer ranges (D20).
+//!
+//! Done so far (T20–T28): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
 //! indexing, pipes, annotations, operators, type declarations, records,
-//! field access, patterns, `switch` and assignment. Still to come: loops and `return`
-//! in T28, `?` in T29, modules in T31 and labeled
-//! arguments in T32. Until then those forms have the type [`Type::Error`],
-//! and the values passed to them are poisoned (see [`Subst::poison`]), so
-//! they cause no errors.
+//! field access, patterns, `switch`, assignment, loops and `return`. Still
+//! to come: `?` in T29, modules in T31 and labeled arguments in T32. Until
+//! then those forms have the type [`Type::Error`], and the values passed to
+//! them are poisoned (see [`Subst::poison`]), so they cause no errors.
 
 use std::collections::{HashMap, HashSet};
 
@@ -97,6 +101,10 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         record_patterns: HashMap::new(),
         let_names: HashSet::new(),
         param_names: HashSet::new(),
+        frames: vec![Frame {
+            function: None,
+            loops: 0,
+        }],
     };
     checker.prelude();
     checker.items(&module.items);
@@ -153,6 +161,18 @@ struct Checker<'a> {
     /// `mut` when one is assigned to.
     let_names: HashSet<DefId>,
     param_names: HashSet<DefId>,
+    /// The function being checked, innermost last; the first frame is the
+    /// top level, outside any function.
+    frames: Vec<Frame>,
+}
+
+/// What `return`, `break` and `continue` refer to at some point.
+struct Frame {
+    /// The return type of the enclosing function, and what set it: its
+    /// annotation or its first `return`.
+    function: Option<(Type, Option<(Span, &'static str)>)>,
+    /// How many loops of this function enclose the code.
+    loops: usize,
 }
 
 /// A number literal as written: sign and digits, without the suffix.
@@ -473,6 +493,19 @@ impl Checker<'_> {
         }
         if let Some(else_block) = &binding.else_block {
             self.expr(else_block);
+            if !self.diverges(else_block) {
+                self.report(
+                    Diagnostic::error(
+                        "the `else` block of `let ... else` must not finish",
+                        last_value_span(else_block),
+                    )
+                    .with_label("the block can finish here")
+                    .with_help(
+                        "end it with `return`, `panic(...)`, `break` or `continue`: the \
+                         pattern's names have no value when it runs",
+                    ),
+                );
+            }
         }
         let mut names = Vec::new();
         names_in(&binding.pattern, &mut names);
@@ -1362,6 +1395,190 @@ impl Checker<'_> {
         out
     }
 
+    // Control flow.
+
+    /// `return value`, or `return` alone for `return ()` (D21.5). It
+    /// leaves the nearest function, and fits any type since it never
+    /// finishes (§4).
+    fn return_expr(&mut self, span: Span, value: Option<&Expr>) -> Type {
+        let function = self.frames.last().and_then(|f| f.function.clone());
+        let Some((ret, set_by)) = function else {
+            if let Some(value) = value {
+                self.expr(value);
+            }
+            self.report(
+                Diagnostic::error("`return` outside a function", span)
+                    .with_label("there is no function to return from")
+                    .with_help("a top-level value is its expression; remove the `return`"),
+            );
+            return self.subst.fresh();
+        };
+        let (ty, value_span) = match value {
+            Some(value) => (self.expr_hinted(value, &ret), value.span),
+            None => (Type::unit(), span),
+        };
+        let origin = set_by.and_then(|(span, label)| Origin::new(span, label));
+        self.expect(&ty, value_span, &ret, origin);
+        if set_by.is_none() {
+            if let Some(Frame {
+                function: Some((_, set_by)),
+                ..
+            }) = self.frames.last_mut()
+            {
+                *set_by = Some((span, "this `return` sets the return type"));
+            }
+        }
+        self.subst.fresh()
+    }
+
+    /// `break` or `continue`: only in a loop of the same function.
+    fn loop_jump(&mut self, expr: &Expr) {
+        if self.frames.last().is_some_and(|f| f.loops > 0) {
+            return;
+        }
+        let word = if matches!(expr.kind, ExprKind::Break) {
+            "break"
+        } else {
+            "continue"
+        };
+        let in_closure = self.frames.iter().rev().skip(1).any(|f| f.loops > 0);
+        let help = if in_closure {
+            format!("`{word}` cannot leave a loop from inside a function, such as a closure")
+        } else {
+            format!("`{word}` works only inside `for` and `while`")
+        };
+        self.report(
+            Diagnostic::error(format!("`{word}` outside a loop"), expr.span)
+                .with_label("not inside a loop")
+                .with_help(help),
+        );
+    }
+
+    fn loop_body(&mut self, body: &Expr) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.loops += 1;
+        }
+        self.expr(body);
+        if let Some(frame) = self.frames.last_mut() {
+            frame.loops -= 1;
+        }
+    }
+
+    /// `for x in 0 to 9` over integers (D20), or `for x in xs` over an
+    /// array, the only `Iterable` in M1.
+    fn for_loop(&mut self, pattern: &Pattern, iter: &ForIter, body: &Expr) -> Type {
+        let element = match iter {
+            ForIter::Range { start, end, down } => {
+                let start_ty = self.expr(start);
+                let end_ty = self.expr_hinted(end, &start_ty);
+                let word = if *down { "downto" } else { "to" };
+                let integer = Traits::of(&[Trait::Integer]);
+                let ok = match self.subst.shallow(&start_ty) {
+                    Type::Con(con, _) if !con.is_integer() => {
+                        let [shown] = self.show(&[&start_ty]).try_into().expect("one");
+                        self.report(
+                            Diagnostic::error(format!("`{word}` needs integer bounds"), start.span)
+                                .with_label(format!("this is `{shown}`"))
+                                .with_help(format!(
+                                    "count with integers, as in `for i in 0 {word} 9`"
+                                )),
+                        );
+                        false
+                    }
+                    _ => self.require(&start_ty, integer, start.span, word, start.span, None),
+                };
+                if ok {
+                    let origin = Origin::new(start.span, "the range starts with this type");
+                    self.expect(&end_ty, end.span, &start_ty, origin);
+                }
+                start_ty
+            }
+            ForIter::Each(items) => {
+                let ty = self.expr(items);
+                match self.subst.shallow(&ty) {
+                    Type::Error => Type::Error,
+                    Type::Con(TyCon::Array, args) => args[0].clone(),
+                    Type::Var(var) if !self.subst.is_rigid(var) => {
+                        let element = self.subst.fresh();
+                        let array = Type::Con(TyCon::Array, vec![element.clone()]);
+                        // A fresh variable always unifies with a type.
+                        let _ = self.subst.unify(&ty, &array);
+                        element
+                    }
+                    other => {
+                        let [shown] = self.show(&[&other]).try_into().expect("one");
+                        self.report(
+                            Diagnostic::error("`for` cannot loop over this value", items.span)
+                                .with_label(format!("this is `{shown}`"))
+                                .with_help(
+                                    "`for` loops over an array, or a range such as `0 to 9`",
+                                ),
+                        );
+                        Type::Error
+                    }
+                }
+            }
+        };
+        let errors = self.out.diagnostics.len();
+        self.pattern(pattern, &element);
+        if self.out.diagnostics.len() == errors {
+            let missing = self.refutable(pattern);
+            if !missing.is_empty() {
+                let list = and_list(&missing);
+                let verb = if missing.len() == 1 { "is" } else { "are" };
+                self.report(
+                    Diagnostic::error("this pattern might not match", pattern.span)
+                        .with_label(format!("{list} {verb} not handled"))
+                        .with_help("loop with a name, and match it with `switch` in the body"),
+                );
+            }
+        }
+        self.loop_body(body);
+        Type::unit()
+    }
+
+    /// Whether `expr` never finishes: it always reaches `return`, `break`,
+    /// `continue` or `panic`.
+    fn diverges(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Return(_) | ExprKind::Break | ExprKind::Continue => true,
+            ExprKind::Call { callee, .. } => self.is_panic(callee),
+            ExprKind::Block(stmts) => stmts.iter().any(|stmt| match &stmt.kind {
+                StmtKind::Expr(e) => self.diverges(e),
+                StmtKind::Let(binding) => self.diverges(&binding.value),
+                _ => false,
+            }),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                self.diverges(cond)
+                    || else_branch
+                        .as_ref()
+                        .is_some_and(|e| self.diverges(then_block) && self.diverges(e))
+            }
+            ExprKind::Switch { value, arms } => {
+                self.diverges(value)
+                    || (!arms.is_empty() && arms.iter().all(|arm| self.diverges(&arm.body)))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_panic(&self, callee: &Expr) -> bool {
+        let ExprKind::Var(path) = &callee.kind else {
+            return false;
+        };
+        let [name] = path.segments.as_slice() else {
+            return false;
+        };
+        self.res.uses.get(&name.span).is_some_and(|id| {
+            let def = self.res.def(*id);
+            def.span.is_none() && def.name == "panic"
+        })
+    }
+
     // Assignment.
 
     /// The definitions of the names `pattern` binds.
@@ -2091,39 +2308,29 @@ impl Checker<'_> {
             ExprKind::While { cond, body } => {
                 let ty = self.expr(cond);
                 self.expect(&ty, cond.span, &Type::bool(), None);
-                self.expr(body);
+                self.loop_body(body);
                 Type::unit()
             }
             ExprKind::For {
                 pattern,
                 iter,
                 body,
-            } => {
-                // Ranges and collections are typed in T28 (D20).
-                match iter {
-                    ForIter::Range { start, end, .. } => {
-                        self.expr(start);
-                        self.expr(end);
-                    }
-                    ForIter::Each(items) => {
-                        self.expr(items);
-                    }
-                }
-                self.bind_names_unknown(pattern);
-                self.expr(body);
-                Type::unit()
-            }
-            ExprKind::Return(value) => {
-                // Checked against the function's return type in T28.
-                if let Some(value) = value {
-                    self.expr(value);
-                }
+            } => self.for_loop(pattern, iter, body),
+            ExprKind::Return(value) => self.return_expr(expr.span, value.as_deref()),
+            ExprKind::Break | ExprKind::Continue => {
+                self.loop_jump(expr);
                 self.subst.fresh()
             }
-            ExprKind::Break | ExprKind::Continue => self.subst.fresh(),
             ExprKind::Try(value) => {
-                // T29.
                 let ty = self.expr(value);
+                if self.frames.last().is_some_and(|f| f.function.is_none()) {
+                    self.report(
+                        Diagnostic::error("`?` outside a function", expr.span)
+                            .with_label("there is no function to return the error from")
+                            .with_help("use `?` inside a function that returns `result`"),
+                    );
+                }
+                // Typed in T29.
                 self.unknown(&ty)
             }
             ExprKind::Record { spread, fields } => {
@@ -2359,16 +2566,31 @@ impl Checker<'_> {
                 }
             })
             .collect();
-        let expected = function.return_type.as_ref().map(|a| self.type_expr(a));
-        let body = self.maybe_hinted(&function.body, expected.as_ref().or(ret_hint.as_ref()));
-        let ret = match (&function.return_type, expected) {
-            (Some(annotation), Some(expected)) => {
-                let origin = Origin::new(annotation.span, "the return type is declared here");
-                self.expect(&body, last_value_span(&function.body), &expected, origin);
-                expected
-            }
-            _ => body,
+        let annotated = function
+            .return_type
+            .as_ref()
+            .map(|a| (a.span, self.type_expr(a)));
+        let (ret, set_by) = match annotated {
+            Some((span, ty)) => (ty, Some((span, "the return type is declared here"))),
+            None => (ret_hint.unwrap_or_else(|| self.subst.fresh()), None),
         };
+        self.frames.push(Frame {
+            function: Some((ret.clone(), set_by)),
+            loops: 0,
+        });
+        let body = self.expr_hinted(&function.body, &ret);
+        let frame = self.frames.pop().expect("pushed above");
+        let origin = frame
+            .function
+            .and_then(|(_, set_by)| set_by)
+            .and_then(|(span, label)| Origin::new(span, label));
+        self.expect(&body, last_value_span(&function.body), &ret, origin);
+        // A body with an error says nothing about the return type.
+        if self.subst.shallow(&body) == Type::Error {
+            if let Type::Var(_) = self.subst.shallow(&ret) {
+                self.subst.poison(&ret);
+            }
+        }
         Type::Fun(params, Box::new(ret))
     }
 

@@ -1,0 +1,122 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = return 1\\n\\\n         let b = (n: int): string => {\\n  if n > 0 { return 1 }\\n  \\\"x\\\"\\n}\\n\\\n         let c = n => {\\n  if n { return 1 }\\n  \\\"x\\\"\\n}\\n\\\n         let d = () => {\\n  break\\n}\\n\\\n         let e = (xs: array<int>) => {\\n  for x in xs {\\n    let f = () => { continue }\\n  }\\n}\\n\\\n         let g = (o: option<int>) => {\\n  let Some(v) = o else { Console.log(\\\"no\\\") }\\n  v\\n}\\n\\\n         let h = () => {\\n  for x in 1.0 to 2.0 { () }\\n}\\n\\\n         let i = () => {\\n  for x in \\\"abc\\\" { () }\\n}\\n\\\n         let j = (xs: array<option<int>>) => {\\n  for Some(x) in xs { () }\\n}\\n\\\n         let k = () => {\\n  for i in 0 to 9u8 { () }\\n}\\n\\\n         let l = (o: option<int>) => {\\n  let Some(v) = o else {\\n    if true { return 1 }\\n  }\\n  v\\n}\\n\\\n         let m = Some(1)?\\n\\\n         let n = (): int => {\\n  return\\n}\\n\")"
+---
+a: unit
+b: int => string
+c: bool => int
+d: () => 'a
+e: array<int> => unit
+g: option<int> => int
+h: () => unit
+i: () => unit
+j: array<option<int>> => unit
+k: () => unit
+l: option<int> => int
+m: _
+n: () => int
+
+error: `return` outside a function
+ --> test.hex:1:9
+  |
+1 | let a = return 1
+  |         ^^^^^^^^ there is no function to return from
+  |
+  = help: a top-level value is its expression; remove the `return`
+
+error: mismatched types
+ --> test.hex:3:21
+  |
+2 | let b = (n: int): string => {
+  |                   ------ the return type is declared here
+3 |   if n > 0 { return 1 }
+  |                     ^ expected `string`, found `int`
+
+error: mismatched types
+ --> test.hex:8:3
+  |
+7 |   if n { return 1 }
+  |          -------- this `return` sets the return type
+8 |   "x"
+  |   ^^^ expected `int`, found `string`
+
+error: `break` outside a loop
+  --> test.hex:11:3
+   |
+11 |   break
+   |   ^^^^^ not inside a loop
+   |
+   = help: `break` works only inside `for` and `while`
+
+error: `continue` outside a loop
+  --> test.hex:15:21
+   |
+15 |     let f = () => { continue }
+   |                     ^^^^^^^^ not inside a loop
+   |
+   = help: `continue` cannot leave a loop from inside a function, such as a closure
+
+error: the `else` block of `let ... else` must not finish
+  --> test.hex:19:26
+   |
+19 |   let Some(v) = o else { Console.log("no") }
+   |                          ^^^^^^^^^^^^^^^^^ the block can finish here
+   |
+   = help: end it with `return`, `panic(...)`, `break` or `continue`: the pattern's names have no value when it runs
+
+error: `to` needs integer bounds
+  --> test.hex:23:12
+   |
+23 |   for x in 1.0 to 2.0 { () }
+   |            ^^^ this is `float`
+   |
+   = help: count with integers, as in `for i in 0 to 9`
+
+error: `for` cannot loop over this value
+  --> test.hex:26:12
+   |
+26 |   for x in "abc" { () }
+   |            ^^^^^ this is `string`
+   |
+   = help: `for` loops over an array, or a range such as `0 to 9`
+
+error: this pattern might not match
+  --> test.hex:29:7
+   |
+29 |   for Some(x) in xs { () }
+   |       ^^^^^^^ `None` is not handled
+   |
+   = help: loop with a name, and match it with `switch` in the body
+
+error: mismatched types
+  --> test.hex:32:17
+   |
+32 |   for i in 0 to 9u8 { () }
+   |            - the range starts with this type
+   |                 ^^^ expected `int`, found `u8`
+   |
+   = help: for `int`, write `9`
+
+error: the `else` block of `let ... else` must not finish
+  --> test.hex:36:5
+   |
+36 |     if true { return 1 }
+   |     ^^^^^^^^^^^^^^^^^^^^ the block can finish here
+   |
+   = help: end it with `return`, `panic(...)`, `break` or `continue`: the pattern's names have no value when it runs
+
+error: `?` outside a function
+  --> test.hex:40:9
+   |
+40 | let m = Some(1)?
+   |         ^^^^^^^^ there is no function to return the error from
+   |
+   = help: use `?` inside a function that returns `result`
+
+error: mismatched types
+  --> test.hex:42:3
+   |
+41 | let n = (): int => {
+   |             --- the return type is declared here
+42 |   return
+   |   ^^^^^^ expected `int`, found `unit`

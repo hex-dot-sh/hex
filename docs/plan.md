@@ -187,7 +187,7 @@ sumber .hex
   tempatnya dibuat di sini, dipakai di T33 saat `Array.push` ada). Error
   dengan saran untuk `let` biasa, field bukan `mut` (sarankan `mut` atau
   spread), dan indeks lewat nilai immutable. Parameter `mut`, `let x = x`.
-- [ ] **T28: Divergensi.** `return` harus cocok dengan tipe kembalian; `return`
+- [x] **T28: Divergensi.** `return` harus cocok dengan tipe kembalian; `return`
   dan `?` hanya di dalam fungsi; `break`/`continue` hanya di loop; blok else
   pada `let ... else` harus tidak pernah selesai. `return`, `break`,
   `continue` dan `panic` cocok di tipe apa pun. Loop bertipe `unit`; `for`

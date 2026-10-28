@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let firstPositive = (xs: array<int>): option<int> => {\\n  for x in xs {\\n    if x > 0 { return Some(x) }\\n  }\\n  None\\n}\\n\\\n         let early = n => {\\n  if n < 0 { return \\\"negative\\\" }\\n  \\\"other\\\"\\n}\\n\\\n         let nothing = () => {\\n  return\\n}\\n\\\n         let count = () => {\\n  let mut total = 0\\n  for i in 0 to 9 { total = total + i }\\n  for i in 9u8 downto 0u8 { if i == 5u8 { break } }\\n  total\\n}\\n\\\n         let loop = () => {\\n  let mut i = 0\\n  while i < 10 {\\n    i = i + 1\\n    if i == 3 { continue }\\n  }\\n  i\\n}\\n\\\n         let pairs = xs => {\\n  let mut sum = 0\\n  for (a, b) in xs { sum = sum + a * b }\\n  sum\\n}\\n\\\n         let unwrap = (o: option<int>): int => {\\n  let Some(v) = o else { return 0 }\\n  v\\n}\\n\\\n         let orPanic = (o: option<string>) => {\\n  let Some(v) = o else {\\n    Console.log(\\\"missing\\\")\\n    panic(\\\"no value\\\")\\n  }\\n  v\\n}\\n\\\n         let branches = (o: option<int>) => {\\n  let Some(v) = o else {\\n    if true { return 1 } else { panic(\\\"x\\\") }\\n  }\\n  v\\n}\\n\\\n         let anyType = (b: bool): string => if b { \\\"yes\\\" } else { panic(\\\"no\\\") }\\n\\\n         let inner = (xs: array<int>) => xs->Array.forEach(x => {\\n  if x > 1 { return () }\\n})\\n\")"
+---
+firstPositive: array<int> => option<int>
+early: int => string
+nothing: () => unit
+count: () => int
+loop: () => int
+pairs: array<(int, int)> => int
+unwrap: option<int> => int
+orPanic: option<string> => string
+branches: option<int> => int
+anyType: bool => string
+inner: array<int> => _

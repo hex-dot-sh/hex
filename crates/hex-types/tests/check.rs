@@ -554,3 +554,39 @@ fn mutation_errors() {
          let k = () => {\n  let mut s = \"a\"\n  s = 1\n}\n"
     ));
 }
+
+#[test]
+fn divergence_and_loops() {
+    insta::assert_snapshot!(dump(
+        "let firstPositive = (xs: array<int>): option<int> => {\n  for x in xs {\n    if x > 0 { return Some(x) }\n  }\n  None\n}\n\
+         let early = n => {\n  if n < 0 { return \"negative\" }\n  \"other\"\n}\n\
+         let nothing = () => {\n  return\n}\n\
+         let count = () => {\n  let mut total = 0\n  for i in 0 to 9 { total = total + i }\n  for i in 9u8 downto 0u8 { if i == 5u8 { break } }\n  total\n}\n\
+         let loop = () => {\n  let mut i = 0\n  while i < 10 {\n    i = i + 1\n    if i == 3 { continue }\n  }\n  i\n}\n\
+         let pairs = xs => {\n  let mut sum = 0\n  for (a, b) in xs { sum = sum + a * b }\n  sum\n}\n\
+         let unwrap = (o: option<int>): int => {\n  let Some(v) = o else { return 0 }\n  v\n}\n\
+         let orPanic = (o: option<string>) => {\n  let Some(v) = o else {\n    Console.log(\"missing\")\n    panic(\"no value\")\n  }\n  v\n}\n\
+         let branches = (o: option<int>) => {\n  let Some(v) = o else {\n    if true { return 1 } else { panic(\"x\") }\n  }\n  v\n}\n\
+         let anyType = (b: bool): string => if b { \"yes\" } else { panic(\"no\") }\n\
+         let inner = (xs: array<int>) => xs->Array.forEach(x => {\n  if x > 1 { return () }\n})\n"
+    ));
+}
+
+#[test]
+fn divergence_errors() {
+    insta::assert_snapshot!(dump(
+        "let a = return 1\n\
+         let b = (n: int): string => {\n  if n > 0 { return 1 }\n  \"x\"\n}\n\
+         let c = n => {\n  if n { return 1 }\n  \"x\"\n}\n\
+         let d = () => {\n  break\n}\n\
+         let e = (xs: array<int>) => {\n  for x in xs {\n    let f = () => { continue }\n  }\n}\n\
+         let g = (o: option<int>) => {\n  let Some(v) = o else { Console.log(\"no\") }\n  v\n}\n\
+         let h = () => {\n  for x in 1.0 to 2.0 { () }\n}\n\
+         let i = () => {\n  for x in \"abc\" { () }\n}\n\
+         let j = (xs: array<option<int>>) => {\n  for Some(x) in xs { () }\n}\n\
+         let k = () => {\n  for i in 0 to 9u8 { () }\n}\n\
+         let l = (o: option<int>) => {\n  let Some(v) = o else {\n    if true { return 1 }\n  }\n  v\n}\n\
+         let m = Some(1)?\n\
+         let n = (): int => {\n  return\n}\n"
+    ));
+}
