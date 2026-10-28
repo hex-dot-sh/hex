@@ -419,8 +419,12 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
 - **Usulan:** A. Kedua contoh menunjukkan pola yang wajar: opsi pendek di
   depan, lalu closure atau daftar anak yang panjang di belakang. Aturan B
   memaksa opsi pendek ditulis setelah blok yang panjang.
-- **Status:** terbuka. Parser sekarang memakai B; dua blok spec itu
-  dikecualikan dari test korpus T18 sampai diputuskan.
+- **Keputusan:** A. Argumen berlabel tetap dikerjakan di M1 (T32, T52).
+- **Dampak ke spec:** kalimat di reference §5 perlu diubah di doc spec,
+  misalnya menjadi "Labeled arguments (`~name`) can be passed in any order,
+  before, between or after the positional ones", lalu `docs/spec/`
+  disinkronkan.
+- **Status:** diputuskan (Damaera, 2026-10-28)
 
 ## [2026-10-28] D25. `Fs.open` memakai keyword `open`
 - **Konteks:** `open` ada di daftar keyword reference §1, tetapi stdlib §4

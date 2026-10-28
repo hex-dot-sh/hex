@@ -112,20 +112,14 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
     (
         "reference.md",
         "// Task: run things at once",
-        Mode::Skip,
-        "§12 `Task.timeout(~ms=5000, ...)`: labeled argument first, D24 is open",
+        Mode::Statements,
+        "§12 Task, Shared and Channel calls at the top level",
     ),
     (
         "stdlib.md",
         "let config = Fs.readText",
         Mode::Skip,
         "§4 `Fs.open` uses the keyword `open` as a name, D25 is open",
-    ),
-    (
-        "stdlib.md",
-        "open Html",
-        Mode::Skip,
-        "§5 `layout(~title=..., [...])`: labeled argument first, D24 is open",
     ),
 ];
 

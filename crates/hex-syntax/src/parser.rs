@@ -1500,38 +1500,19 @@ impl Parser<'_> {
     }
 
     /// `(a, ~b=c, _, ...)` after a callee. The current token is the `(`.
-    /// Positional arguments come before labeled ones, and `...` comes last
-    /// (reference §5).
+    /// Labeled and positional arguments may be mixed in any order (D24);
+    /// `...` comes last.
     fn call_args(&mut self) -> PResult<Vec<Arg>> {
         let open = self.bump();
         let args = self.comma_list(TokenKind::RParen, "`)`", open, Self::arg)?;
-        let mut labeled: Option<Span> = None;
-        for (i, arg) in args.iter().enumerate() {
-            match arg.kind {
-                ArgKind::Labeled { .. } => {
-                    labeled.get_or_insert(arg.span);
-                }
-                ArgKind::Partial if i + 1 < args.len() => {
-                    self.report(
-                        Diagnostic::error("`...` must be the last argument", arg.span)
-                            .with_label("not last")
-                            .with_help("write `...` at the end, as in `add(10, ...)`"),
-                    );
-                }
-                ArgKind::Positional(_) | ArgKind::Placeholder => {
-                    if let Some(first) = labeled {
-                        self.report(
-                            Diagnostic::error(
-                                "positional arguments must come before labeled ones",
-                                arg.span,
-                            )
-                            .with_label("positional argument")
-                            .with_secondary(first, "labeled argument before it")
-                            .with_help("move this argument before the first `~` argument"),
-                        );
-                    }
-                }
-                ArgKind::Partial => {}
+        let last = args.len().saturating_sub(1);
+        for arg in &args[..last] {
+            if matches!(arg.kind, ArgKind::Partial) {
+                self.report(
+                    Diagnostic::error("`...` must be the last argument", arg.span)
+                        .with_label("not last")
+                        .with_help("write `...` at the end, as in `add(10, ...)`"),
+                );
             }
         }
         Ok(args)

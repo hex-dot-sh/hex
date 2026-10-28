@@ -28,15 +28,6 @@ error: expected a type variable such as `'a`, found `a`
 4 | let d = (x) where a: Ord => x
   |                   ^ expected a type variable such as `'a`
 
-error: positional arguments must come before labeled ones
- --> test.hex:5:17
-  |
-5 | let e = f(~a=1, 2)
-  |           ---- labeled argument before it
-  |                 ^ positional argument
-  |
-  = help: move this argument before the first `~` argument
-
 error: `...` must be the last argument
  --> test.hex:6:13
   |
