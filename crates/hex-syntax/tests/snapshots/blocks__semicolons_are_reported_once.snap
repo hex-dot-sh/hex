@@ -1,0 +1,23 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = { let x = 1; x }\\nlet b = 1; let c = 2\\n\")"
+---
+(let a (block (let x 1) x))
+(let b 1)
+(let c 2)
+
+error: unexpected character `;`
+ --> test.hex:1:20
+  |
+1 | let a = { let x = 1; x }
+  |                    ^
+  |
+  = help: Hex has no semicolons; start the next statement on a new line
+
+error: unexpected character `;`
+ --> test.hex:2:10
+  |
+2 | let b = 1; let c = 2
+  |          ^
+  |
+  = help: Hex has no semicolons; start the next statement on a new line

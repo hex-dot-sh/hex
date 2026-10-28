@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = f({\\n  let x = 1\\n  x\\n}, (\\n  2\\n))\\n\")"
+---
+(let a (call f (block (let x 1) x) 2))

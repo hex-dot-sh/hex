@@ -1,0 +1,10 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = f(\\n  x,\\n  y\\n)\\n\\\n         let b = [\\n  1,\\n  2,\\n]\\n\\\n         let c = (\\n  a\\n  + b\\n)\\n\\\n         let d = (a,\\n  b)\\n\\\n         let e = items[\\n  i\\n]\\n\\\n         let g = (f\\n  (x))\\n\")"
+---
+(let a (call f x y))
+(let b (array 1 2))
+(let c (+ a b))
+(let d (tuple a b))
+(let e (index items i))
+(let g (call f x))

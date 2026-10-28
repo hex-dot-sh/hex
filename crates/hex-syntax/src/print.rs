@@ -29,18 +29,7 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
         Visibility::Public => " pub",
     };
     let _ = match &item.kind {
-        ItemKind::Let(item) => {
-            let annotation = match &item.annotation {
-                Some(ty) => format!(" : {}", type_expr(ty)),
-                None => String::new(),
-            };
-            writeln!(
-                out,
-                "{pad}(let{vis} {}{annotation} {})",
-                item.name.text,
-                expr(&item.value)
-            )
-        }
+        ItemKind::Let(binding) => writeln!(out, "{pad}(let{vis} {})", let_body(binding)),
         ItemKind::Type(item) => {
             let opaque = if item.opaque { " opaque" } else { "" };
             let _ = write!(out, "{pad}(type{vis}{opaque} {}", item.name.text);
@@ -62,6 +51,28 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
         ItemKind::Open(p) => writeln!(out, "{pad}(open{vis} {})", path(p)),
         ItemKind::Include(p) => writeln!(out, "{pad}(include{vis} {})", path(p)),
     };
+}
+
+/// `mut x : int value`, the part of a `let` after its keyword.
+fn let_body(binding: &Let) -> String {
+    let mutable = if binding.mutable { "mut " } else { "" };
+    let annotation = match &binding.annotation {
+        Some(ty) => format!(" : {}", type_expr(ty)),
+        None => String::new(),
+    };
+    format!(
+        "{mutable}{}{annotation} {}",
+        binding.name.text,
+        expr(&binding.value)
+    )
+}
+
+fn stmt(stmt: &Stmt) -> String {
+    match &stmt.kind {
+        StmtKind::Let(binding) => format!("(let {})", let_body(binding)),
+        StmtKind::Open(p) => format!("(open {})", path(p)),
+        StmtKind::Expr(e) => expr(e),
+    }
 }
 
 fn path(path: &Path) -> String {
@@ -103,6 +114,7 @@ pub fn expr(e: &Expr) -> String {
                 .collect();
             list("template", parts)
         }
+        ExprKind::Block(stmts) => list("block", stmts.iter().map(stmt)),
         ExprKind::Tuple(elements) => list("tuple", elements.iter().map(expr)),
         ExprKind::Array(elements) => list("array", elements.iter().map(expr)),
         ExprKind::Call { callee, args } => list(

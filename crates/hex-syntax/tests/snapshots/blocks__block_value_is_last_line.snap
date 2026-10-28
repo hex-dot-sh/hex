@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let total = {\\n  let base = 100\\n  let tax = base * 2 / 10\\n  base + tax\\n}\\n\")"
+---
+(let total (block (let base 100) (let tax (/ (* base 2) 10)) (+ base tax)))

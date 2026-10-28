@@ -4,12 +4,13 @@ expression: "dump(\"f(a, b\\n(a,)\\n[1, 2\\nu.Name\\nx->1\\na +\\n`${a b}`\\n(a 
 ---
 (let e1 (tuple a))
 
-error: expected `,` or `)`, found end of line
- --> test.hex:1:16
+error: expected `,` or `)`, found `let`
+ --> test.hex:2:1
   |
 1 | let e0 = f(a, b
   |           - to close this `(`
-  |                ^ expected `,` or `)`
+2 | let e1 = (a,)
+  | ^^^ expected `,` or `)`
 
 error: a tuple needs at least two elements
  --> test.hex:2:11
@@ -19,12 +20,13 @@ error: a tuple needs at least two elements
   |
   = help: remove the `,` to group the expression, or add another element
 
-error: expected `,` or `]`, found end of line
- --> test.hex:3:15
+error: expected `,` or `]`, found `let`
+ --> test.hex:4:1
   |
 3 | let e2 = [1, 2
   |          - to close this `[`
-  |               ^ expected `,` or `]`
+4 | let e3 = u.Name
+  | ^^^ expected `,` or `]`
 
 error: expected a field name after `.`, found `Name`
  --> test.hex:4:12

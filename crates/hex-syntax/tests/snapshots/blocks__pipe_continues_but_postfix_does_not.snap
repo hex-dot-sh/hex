@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = {\\n  xs\\n    ->Array.map(f)\\n    ->Array.length\\n  f\\n  (x)\\n  g\\n  [1]\\n  !done\\n}\\n\")"
+---
+(let a (block (-> (-> xs (Array.map f)) Array.length) f x g (array 1) (! done)))

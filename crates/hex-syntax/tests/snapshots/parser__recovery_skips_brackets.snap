@@ -4,8 +4,8 @@ expression: "dump(\"let a = (\\n\\\n         \\x20 let inside = 1\\n\\\n        
 ---
 (let b 2)
 
-error: expected an expression, found end of line
- --> test.hex:1:10
+error: expected an expression, found `let`
+ --> test.hex:2:3
   |
-1 | let a = (
-  |          ^ expected an expression
+2 |   let inside = 1
+  |   ^^^ expected an expression

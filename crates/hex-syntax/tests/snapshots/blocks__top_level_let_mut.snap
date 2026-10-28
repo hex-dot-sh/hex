@@ -1,0 +1,13 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let mut counter = 0\\n\")"
+---
+(let mut counter 0)
+
+error: `let mut` is only allowed inside functions
+ --> test.hex:1:5
+  |
+1 | let mut counter = 0
+  |     ^^^ top-level values never change
+  |
+  = help: remove `mut`, or move the variable into a function

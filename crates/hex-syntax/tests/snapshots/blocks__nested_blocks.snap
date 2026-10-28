@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = {\\n  let b = {\\n    1\\n  }\\n  { b }\\n}\\n\")"
+---
+(let a (block (let b (block 1)) (block b)))

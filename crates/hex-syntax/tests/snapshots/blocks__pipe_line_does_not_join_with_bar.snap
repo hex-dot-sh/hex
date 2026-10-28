@@ -1,0 +1,11 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = {\\n  x\\n  | y\\n}\\n\")"
+---
+(let a (block x))
+
+error: expected an expression, found `|`
+ --> test.hex:3:3
+  |
+3 |   | y
+  |   ^ expected an expression

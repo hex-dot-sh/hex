@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let f = {\\n  let mut total = 0\\n  open Float\\n  let r: float = pi\\n  total\\n}\\n\")"
+---
+(let f (block (let mut total 0) (open Float) (let r : float pi) total))

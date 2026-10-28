@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = {\\n  let x = 1 +\\n    2 *\\n    3\\n  x ||\\n    y\\n}\\n\")"
+---
+(let a (block (let x (+ 1 (* 2 3))) (|| x y)))

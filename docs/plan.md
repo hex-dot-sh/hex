@@ -109,12 +109,13 @@ sumber .hex
   konstruktor (`Some(x)`, `Ok()`), tuple, unit, array, akses field, indeks,
   panggilan, pipe `x->f(a)` dan `x->f`, `?`, operator unary dan biner sesuai
   tabel presedensi §3 tanpa level bitwise (D1). `a < b < c` jadi error dengan saran `&&`.
-- [ ] **T11: Blok dan baris baru.** Pernyataan dipisah baris baru. Baris
+- [x] **T11: Blok dan baris baru.** Pernyataan dipisah baris baru. Baris
   bersambung kalau baris berakhir dengan, atau baris berikutnya diawali,
   operator biner atau `->`. Baris baru diabaikan di dalam `()` dan `[]`.
   `|` di awal baris tidak pernah menyambung karena bukan operator lagi (D1).
-  `;` menjadi error dengan saran baris baru (D2). Blok lawan record dan kepala
-  `if`/`while`/`switch`/`for` mengikuti D3. Banyak snapshot kecil.
+  `;` menjadi error dengan saran baris baru (D2). Blok lawan record mengikuti
+  D3; aturan kepala `if`/`while`/`switch`/`for` pindah ke T14, karena
+  konstruksinya baru ada di sana. Banyak snapshot kecil.
 - [ ] **T12: Record dan assignment.** `{a: 1, b}`, punning, spread
   `{...u, id: 99}`, field opsional `age: ?x`. `=` asosiatif kanan untuk
   variabel, field dan indeks.
@@ -125,6 +126,7 @@ sumber .hex
 - [ ] **T14: Kontrol alur.** `if`/`else if`/`else`, `switch` dengan guard,
   `for pola in a to b` / `downto` / koleksi, `while`, `break`, `continue`,
   `return` (dengan atau tanpa nilai, D21), `let ... else`, `let rec ... and`.
+  Literal record di kepala `if`/`while`/`switch`/`for` harus dikurung (D3).
 - [ ] **T15: Pola.** Semua bentuk di tabel §6 (literal, `_`, nama,
   konstruktor, tuple, record parsial dan punning, array dengan `...rest`,
   range, or, `as`), di `switch`, `let`, parameter dan `for`.

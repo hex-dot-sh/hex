@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = {}\\nlet b = { x }\\nlet c = {x}\\nlet d = { f(x) }\\n\")"
+---
+(let a (block))
+(let b (block x))
+(let c (block x))
+(let d (block (call f x)))

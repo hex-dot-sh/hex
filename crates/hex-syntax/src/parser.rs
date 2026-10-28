@@ -24,6 +24,8 @@ pub fn parse(file: &SourceFile) -> Parsed {
         tokens: &lexed.tokens,
         pos: 0,
         diagnostics: lexed.diagnostics,
+        newlines: true,
+        stmt_start: 0,
     };
     let items = parser.items(false);
     Parsed {
@@ -42,6 +44,12 @@ struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
     diagnostics: Vec<Diagnostic>,
+    /// Whether a newline ends the current expression. True at the top level
+    /// and in blocks, false inside `()` and `[]` (reference §1).
+    newlines: bool,
+    /// The token that starts the current statement. A token on a new line
+    /// there is reported as itself, not as "end of line".
+    stmt_start: usize,
 }
 
 /// Tokens that can start an item. After an error the parser skips ahead to
@@ -102,6 +110,29 @@ impl Parser<'_> {
         self.name(token)
     }
 
+    /// Whether the current token continues the line, so postfix forms such
+    /// as calls may apply to what came before.
+    fn same_line(&self) -> bool {
+        !self.peek().newline_before || !self.newlines
+    }
+
+    /// Runs `f` with newlines significant or not, as inside a block or
+    /// inside brackets.
+    fn with_newlines<T>(&mut self, significant: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.newlines, significant);
+        let result = f(self);
+        self.newlines = saved;
+        result
+    }
+
+    /// Whether a `;` comes right before the current token. The lexer has
+    /// reported it already (D2), so the parser treats it as a line break.
+    fn semicolon_before(&self) -> bool {
+        let start = self.prev_end() as usize;
+        let end = self.peek().span.start as usize;
+        self.file.text()[start..end].contains(';')
+    }
+
     /// Where the last consumed token ends.
     fn prev_end(&self) -> u32 {
         match self.pos {
@@ -133,7 +164,11 @@ impl Parser<'_> {
         let token = self.peek();
         let (found, span) = if token.kind == TokenKind::Eof {
             ("end of file".to_string(), Span::empty(self.prev_end()))
-        } else if token.newline_before && mid_construct {
+        } else if token.newline_before
+            && mid_construct
+            && self.newlines
+            && self.pos != self.stmt_start
+        {
             ("end of line".to_string(), Span::empty(self.prev_end()))
         } else {
             let found = match token.kind {
@@ -223,7 +258,8 @@ impl Parser<'_> {
         let token = self.peek();
         let ends = token.kind == TokenKind::Eof
             || token.newline_before
-            || (in_module && token.kind == TokenKind::RBrace);
+            || (in_module && token.kind == TokenKind::RBrace)
+            || self.semicolon_before();
         if ends {
             return Ok(());
         }
@@ -241,7 +277,7 @@ impl Parser<'_> {
         }
         let visibility = self.visibility()?;
         let kind = match self.peek().kind {
-            TokenKind::Let => ItemKind::Let(self.let_item()?),
+            TokenKind::Let => ItemKind::Let(self.let_binding(true)?),
             TokenKind::Type => ItemKind::Type(self.type_item(false)?),
             TokenKind::Opaque => {
                 self.bump();
@@ -295,7 +331,7 @@ impl Parser<'_> {
         if self.eat(TokenKind::Pub).is_none() {
             return Ok(Visibility::Private);
         }
-        if !self.at(TokenKind::LParen) || self.peek().newline_before {
+        if !self.at(TokenKind::LParen) || !self.same_line() {
             return Ok(Visibility::Public);
         }
         self.bump();
@@ -325,17 +361,9 @@ impl Parser<'_> {
                 .to(segments.last().expect("one segment").span),
             segments,
         };
-        let args = if self.at(TokenKind::LParen) && !self.peek().newline_before {
-            self.bump();
-            let mut args = Vec::new();
-            while !self.at(TokenKind::RParen) {
-                args.push(self.expr()?);
-                if self.eat(TokenKind::Comma).is_none() {
-                    break;
-                }
-            }
-            self.expect(TokenKind::RParen, "`,` or `)`")?;
-            Some(args)
+        let args = if self.at(TokenKind::LParen) && self.same_line() {
+            let open = self.bump();
+            Some(self.comma_list(TokenKind::RParen, "`)`", open)?)
         } else {
             None
         };
@@ -367,9 +395,17 @@ impl Parser<'_> {
         Err(self.report(diagnostic))
     }
 
-    /// `let name: t = value`
-    fn let_item(&mut self) -> PResult<LetItem> {
+    /// `let name: t = value` or `let mut name = value`.
+    fn let_binding(&mut self, top_level: bool) -> PResult<Let> {
         self.bump();
+        let mutable = self.eat(TokenKind::Mut);
+        if let (Some(token), true) = (mutable, top_level) {
+            self.report(
+                Diagnostic::error("`let mut` is only allowed inside functions", token.span)
+                    .with_label("top-level values never change")
+                    .with_help("remove `mut`, or move the variable into a function"),
+            );
+        }
         let name = self.binding_name("value", "let total = 0")?;
         let annotation = match self.eat(TokenKind::Colon) {
             Some(_) => Some(self.type_expr()?),
@@ -377,7 +413,8 @@ impl Parser<'_> {
         };
         self.expect(TokenKind::Eq, "`=`")?;
         let value = self.expr()?;
-        Ok(LetItem {
+        Ok(Let {
+            mutable: mutable.is_some(),
             name,
             annotation,
             value,
@@ -389,7 +426,7 @@ impl Parser<'_> {
         self.bump();
         let name = self.binding_name("type", "type user = ...")?;
         let mut params = Vec::new();
-        if self.at(TokenKind::Lt) && !self.peek().newline_before {
+        if self.at(TokenKind::Lt) && self.same_line() {
             self.bump();
             loop {
                 let param = self.expect(TokenKind::TypeVar, "a type variable such as `'a`")?;
@@ -469,7 +506,7 @@ impl Parser<'_> {
             TokenKind::LowerIdent | TokenKind::UpperIdent => {
                 let path = self.type_path()?;
                 let mut args = Vec::new();
-                if self.at(TokenKind::Lt) && !self.peek().newline_before {
+                if self.at(TokenKind::Lt) && self.same_line() {
                     self.bump();
                     loop {
                         args.push(self.type_expr()?);
@@ -602,7 +639,7 @@ impl Parser<'_> {
         loop {
             let start = expr.span;
             let token = self.peek();
-            let same_line = !token.newline_before;
+            let same_line = self.same_line();
             let kind = match token.kind {
                 TokenKind::LParen if same_line => {
                     let args = self.call_args()?;
@@ -613,8 +650,11 @@ impl Parser<'_> {
                 }
                 TokenKind::LBracket if same_line => {
                     let open = self.bump();
-                    let index = self.expr()?;
-                    self.close(TokenKind::RBracket, "`]`", open)?;
+                    let index = self.with_newlines(false, |p| {
+                        let index = p.expr()?;
+                        p.close(TokenKind::RBracket, "`]`", open)?;
+                        Ok(index)
+                    })?;
                     ExprKind::Index {
                         value: Box::new(expr),
                         index: Box::new(index),
@@ -635,7 +675,7 @@ impl Parser<'_> {
                 TokenKind::Arrow => {
                     self.bump();
                     let func = self.pipe_target()?;
-                    let args = if self.at(TokenKind::LParen) && !self.peek().newline_before {
+                    let args = if self.at(TokenKind::LParen) && self.same_line() {
                         Some(self.call_args()?)
                     } else {
                         None
@@ -709,15 +749,17 @@ impl Parser<'_> {
         close_text: &str,
         open: Token,
     ) -> PResult<Vec<Expr>> {
-        let mut items = Vec::new();
-        while !self.at(close) {
-            items.push(self.expr()?);
-            if self.eat(TokenKind::Comma).is_none() {
-                break;
+        self.with_newlines(false, |p| {
+            let mut items = Vec::new();
+            while !p.at(close) {
+                items.push(p.expr()?);
+                if p.eat(TokenKind::Comma).is_none() {
+                    break;
+                }
             }
-        }
-        self.close(close, &format!("`,` or {close_text}"), open)?;
-        Ok(items)
+            p.close(close, &format!("`,` or {close_text}"), open)?;
+            Ok(items)
+        })
     }
 
     /// Eats the token that closes `open`, or reports it missing and points
@@ -786,7 +828,10 @@ impl Parser<'_> {
                 })
             }
             TokenKind::UpperIdent => self.upper_path(),
-            TokenKind::LParen => return self.paren(),
+            TokenKind::LParen => {
+                return self.with_newlines(false, |p| p.paren());
+            }
+            TokenKind::LBrace => return self.brace(),
             TokenKind::LBracket => {
                 let open = self.bump();
                 ExprKind::Array(self.comma_list(TokenKind::RBracket, "`]`", open)?)
@@ -831,6 +876,118 @@ impl Parser<'_> {
         })
     }
 
+    /// `{`: a record if the next tokens are `...`, `name:` or `name,`, and a
+    /// block otherwise, so `{x}` is a block and `{}` is `()` (D3).
+    fn brace(&mut self) -> PResult<Expr> {
+        let next = self.nth(1);
+        let is_record = next.kind == TokenKind::DotDotDot
+            || (next.kind == TokenKind::LowerIdent
+                && matches!(self.nth(2).kind, TokenKind::Colon | TokenKind::Comma));
+        if is_record {
+            let diagnostic =
+                Diagnostic::error("record literals are not supported yet", self.peek().span)
+                    .with_label("this starts a record");
+            return Err(self.report(diagnostic));
+        }
+        let open = self.bump();
+        let stmts = self.with_newlines(true, |p| p.block_body(open));
+        Ok(Expr {
+            kind: ExprKind::Block(stmts),
+            span: self.since(open.span),
+        })
+    }
+
+    /// Statements up to the `}` that closes `open`, which is eaten. They
+    /// are separated by newlines.
+    fn block_body(&mut self, open: Token) -> Vec<Stmt> {
+        let mut stmts = Vec::new();
+        loop {
+            let token = self.peek();
+            if self.eat(TokenKind::RBrace).is_some() {
+                return stmts;
+            }
+            // An item keyword cannot start a statement, so the block was
+            // never closed. Stop here and let the item parse normally.
+            let item_keyword = token.newline_before
+                && ITEM_STARTS.contains(&token.kind)
+                && !matches!(token.kind, TokenKind::Let | TokenKind::Open);
+            if token.kind == TokenKind::Eof || item_keyword {
+                self.report(
+                    Diagnostic::error("unclosed block", open.span)
+                        .with_label("this `{` is never closed")
+                        .with_help("close the block with `}`"),
+                );
+                return stmts;
+            }
+            let start = self.pos;
+            match self.stmt() {
+                Ok(stmt) => {
+                    stmts.push(stmt);
+                    if self.end_of_stmt().is_err() {
+                        self.recover_stmt(start);
+                    }
+                }
+                Err(Reported) => {
+                    if self.pos == start {
+                        self.bump();
+                    }
+                    self.recover_stmt(start);
+                }
+            }
+        }
+    }
+
+    fn stmt(&mut self) -> PResult<Stmt> {
+        self.stmt_start = self.pos;
+        let start = self.peek().span;
+        let kind = match self.peek().kind {
+            TokenKind::Let => StmtKind::Let(self.let_binding(false)?),
+            TokenKind::Open => {
+                self.bump();
+                StmtKind::Open(self.module_path()?)
+            }
+            _ => StmtKind::Expr(self.expr()?),
+        };
+        Ok(Stmt {
+            kind,
+            span: self.since(start),
+        })
+    }
+
+    /// A statement must be followed by a new line or the `}` of its block.
+    fn end_of_stmt(&mut self) -> PResult<()> {
+        let token = self.peek();
+        let ends = matches!(token.kind, TokenKind::RBrace | TokenKind::Eof)
+            || token.newline_before
+            || self.semicolon_before();
+        if ends {
+            return Ok(());
+        }
+        let diagnostic = self
+            .expected_error("a new line after this statement")
+            .with_help("start the next statement on its own line");
+        Err(self.report(diagnostic))
+    }
+
+    /// Skips the rest of a statement that failed: to the next line, or to
+    /// the `}` of the block, skipping brackets opened since token `start`.
+    fn recover_stmt(&mut self, start: usize) {
+        let mut depth = 0usize;
+        for token in &self.tokens[start..self.pos] {
+            depth = bracket_depth(depth, token.kind);
+        }
+        loop {
+            let token = self.peek();
+            match token.kind {
+                TokenKind::Eof => return,
+                TokenKind::RBrace if depth == 0 => return,
+                _ if depth == 0 && token.newline_before => return,
+                kind => depth = bracket_depth(depth, kind),
+            }
+            self.bump();
+        }
+    }
+
     /// `` `a ${x} b ${y} c` ``, from its TemplateHead token.
     fn template(&mut self) -> PResult<ExprKind> {
         let mut parts = Vec::new();
@@ -863,7 +1020,7 @@ impl Parser<'_> {
     fn upper_path(&mut self) -> ExprKind {
         let start = self.peek().span;
         let mut segments = vec![self.bump_name()];
-        while self.at(TokenKind::Dot) && !self.peek().newline_before {
+        while self.at(TokenKind::Dot) && self.same_line() {
             let next = self.nth(1);
             match next.kind {
                 TokenKind::UpperIdent => {

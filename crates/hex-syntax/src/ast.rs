@@ -63,7 +63,7 @@ pub struct Decorator {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemKind {
-    Let(LetItem),
+    Let(Let),
     Type(TypeItem),
     /// `module Vec = { ... }`
     Module {
@@ -76,9 +76,11 @@ pub enum ItemKind {
     Include(Path),
 }
 
-/// `let name: t = value`.
+/// `let name: t = value` or `let mut name = value`, as an item or a
+/// statement.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LetItem {
+pub struct Let {
+    pub mutable: bool,
     pub name: Name,
     pub annotation: Option<TypeExpr>,
     pub value: Expr,
@@ -138,6 +140,8 @@ pub enum ExprKind {
     Constructor(Path),
     /// `` `total: ${n}` ``
     Template(Vec<TemplatePart>),
+    /// `{ stmt ... }`, whose value is its last statement; `{}` is `()`.
+    Block(Vec<Stmt>),
     /// `(a, b)`, with at least two elements.
     Tuple(Vec<Expr>),
     /// `[a, b]`
@@ -176,6 +180,20 @@ pub enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StmtKind {
+    Let(Let),
+    /// `open Float`, which lasts until the end of the block (reference §9).
+    Open(Path),
+    Expr(Expr),
 }
 
 #[derive(Clone, Debug, PartialEq)]

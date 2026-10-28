@@ -1,0 +1,13 @@
+---
+source: crates/hex-syntax/tests/blocks.rs
+expression: "dump(\"let a = {\\n  let x = 1 x\\n  x\\n}\\n\")"
+---
+(let a (block (let x 1) x))
+
+error: expected a new line after this statement, found `x`
+ --> test.hex:2:13
+  |
+2 |   let x = 1 x
+  |             ^ expected a new line after this statement
+  |
+  = help: start the next statement on its own line
