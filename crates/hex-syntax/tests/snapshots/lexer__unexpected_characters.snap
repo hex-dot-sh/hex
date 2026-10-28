@@ -2,30 +2,30 @@
 source: crates/hex-syntax/tests/lexer.rs
 expression: "dump(\"let x = a; b & c\\nlet y = d ^ e\\nlet héllo = 'é + 'b(\\n\\\n         Élan ünder\\nlet z = '(\\n\")"
 ---
-1:1       Let          let
-1:5       LowerIdent   x
-1:7       Eq           =
-1:9       LowerIdent   a
-1:12      LowerIdent   b
-1:16      LowerIdent   c
-2:1    nl Let          let
-2:5       LowerIdent   y
-2:7       Eq           =
-2:9       LowerIdent   d
-2:13      LowerIdent   e
-3:1    nl Let          let
-3:5       LowerIdent   héllo
-3:11      Eq           =
-3:13      TypeVar      'é
-3:16      Plus         +
-3:18      TypeVar      'b
-3:20      LParen       (
-4:1    nl UpperIdent   Élan
-4:6       LowerIdent   ünder
-5:1    nl Let          let
-5:5       LowerIdent   z
-5:7       Eq           =
-5:10      LParen       (
+1:1       Let              let
+1:5       LowerIdent       x
+1:7       Eq               =
+1:9       LowerIdent       a
+1:12      LowerIdent       b
+1:16      LowerIdent       c
+2:1    nl Let              let
+2:5       LowerIdent       y
+2:7       Eq               =
+2:9       LowerIdent       d
+2:13      LowerIdent       e
+3:1    nl Let              let
+3:5       LowerIdent       héllo
+3:11      Eq               =
+3:13      TypeVar          'é
+3:16      Plus             +
+3:18      TypeVar          'b
+3:20      LParen           (
+4:1    nl UpperIdent       Élan
+4:6       LowerIdent       ünder
+5:1    nl Let              let
+5:5       LowerIdent       z
+5:7       Eq               =
+5:10      LParen           (
 6:1    nl Eof
 
 error: unexpected character `;`

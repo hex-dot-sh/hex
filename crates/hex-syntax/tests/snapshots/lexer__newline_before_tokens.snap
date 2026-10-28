@@ -2,32 +2,32 @@
 source: crates/hex-syntax/tests/lexer.rs
 expression: "dump(\"let area = (s: shape): float =>\\n\\\n         \\x20 switch s {\\n\\\n         \\x20 | Rect({w, h}) => w * h\\n\\\n         \\r\\n\\\n         \\x20 }\\n\")"
 ---
-1:1       Let          let
-1:5       LowerIdent   area
-1:10      Eq           =
-1:12      LParen       (
-1:13      LowerIdent   s
-1:14      Colon        :
-1:16      LowerIdent   shape
-1:21      RParen       )
-1:22      Colon        :
-1:24      LowerIdent   float
-1:30      FatArrow     =>
-2:3    nl Switch       switch
-2:10      LowerIdent   s
-2:12      LBrace       {
-3:3    nl Pipe         |
-3:5       UpperIdent   Rect
-3:9       LParen       (
-3:10      LBrace       {
-3:11      LowerIdent   w
-3:12      Comma        ,
-3:14      LowerIdent   h
-3:15      RBrace       }
-3:16      RParen       )
-3:18      FatArrow     =>
-3:21      LowerIdent   w
-3:23      Star         *
-3:25      LowerIdent   h
-5:3    nl RBrace       }
+1:1       Let              let
+1:5       LowerIdent       area
+1:10      Eq               =
+1:12      LParen           (
+1:13      LowerIdent       s
+1:14      Colon            :
+1:16      LowerIdent       shape
+1:21      RParen           )
+1:22      Colon            :
+1:24      LowerIdent       float
+1:30      FatArrow         =>
+2:3    nl Switch           switch
+2:10      LowerIdent       s
+2:12      LBrace           {
+3:3    nl Pipe             |
+3:5       UpperIdent       Rect
+3:9       LParen           (
+3:10      LBrace           {
+3:11      LowerIdent       w
+3:12      Comma            ,
+3:14      LowerIdent       h
+3:15      RBrace           }
+3:16      RParen           )
+3:18      FatArrow         =>
+3:21      LowerIdent       w
+3:23      Star             *
+3:25      LowerIdent       h
+5:3    nl RBrace           }
 6:1    nl Eof

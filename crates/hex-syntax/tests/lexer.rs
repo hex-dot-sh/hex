@@ -16,7 +16,7 @@ fn dump(text: &str) -> String {
         let newline = if token.newline_before { "nl" } else { "" };
         let kind = format!("{:?}", token.kind);
         let line = format!(
-            "{position:<6} {newline:<2} {kind:<12} {}",
+            "{position:<6} {newline:<2} {kind:<16} {}",
             file.slice(token.span)
         );
         let _ = writeln!(out, "{}", line.trim_end());
@@ -30,7 +30,7 @@ fn dump(text: &str) -> String {
         let kind = format!("{:?}", comment.kind);
         let _ = writeln!(
             out,
-            "{position:<6}    {kind:<12} {:?}",
+            "{position:<6}    {kind:<16} {:?}",
             file.slice(comment.span)
         );
     }
@@ -127,4 +127,43 @@ fn unclosed_block_comment() {
 #[test]
 fn unclosed_nested_block_comment() {
     insta::assert_snapshot!(dump("a /* outer\n  /* inner */\n  /* still open\nb\n"));
+}
+
+#[test]
+fn integer_literals() {
+    insta::assert_snapshot!(dump(
+        "0 42 1_000_000 007 0xff 0xFF 0x_ff 0o17 0b1010 0b_1010_0101\n\
+         42i8 7i32 1i64 9i128 255u8 0xffu32 0b1u16 0o7u64 3u128\n\
+         0x1f32 0xfi8"
+    ));
+}
+
+#[test]
+fn float_literals() {
+    insta::assert_snapshot!(dump(
+        "3.14 0.5 1_000.000_1 1e9 1E9 2.5e-3 6.02e+23 1e1_0\n\
+         1.5f32 1f32 2e3f32"
+    ));
+}
+
+#[test]
+fn numbers_next_to_dots() {
+    insta::assert_snapshot!(dump("1..9 0..n a[1...] x.0 1. .5 1.e5 1.max"));
+}
+
+#[test]
+fn invalid_number_literals() {
+    insta::assert_snapshot!(dump(
+        "let a = 1.5f64\n\
+         let b = 3x\n\
+         let c = 1.5i32\n\
+         let d = 0b102\n\
+         let e = 0o98\n\
+         let f = 0x\n\
+         let g = 0b_\n\
+         let h = 0b1f32\n\
+         let i = 1e\n\
+         let k = 2.5e-\n\
+         let j = 10u\n"
+    ));
 }

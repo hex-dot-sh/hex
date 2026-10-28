@@ -1,0 +1,138 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"let a = 1.5f64\\n\\\n         let b = 3x\\n\\\n         let c = 1.5i32\\n\\\n         let d = 0b102\\n\\\n         let e = 0o98\\n\\\n         let f = 0x\\n\\\n         let g = 0b_\\n\\\n         let h = 0b1f32\\n\\\n         let i = 1e\\n\\\n         let k = 2.5e-\\n\\\n         let j = 10u\\n\")"
+---
+1:1       Let              let
+1:5       LowerIdent       a
+1:7       Eq               =
+1:9       Float(None)      1.5f64
+2:1    nl Let              let
+2:5       LowerIdent       b
+2:7       Eq               =
+2:9       Int(None)        3x
+3:1    nl Let              let
+3:5       LowerIdent       c
+3:7       Eq               =
+3:9       Float(None)      1.5i32
+4:1    nl Let              let
+4:5       LowerIdent       d
+4:7       Eq               =
+4:9       Int(None)        0b102
+5:1    nl Let              let
+5:5       LowerIdent       e
+5:7       Eq               =
+5:9       Int(None)        0o98
+6:1    nl Let              let
+6:5       LowerIdent       f
+6:7       Eq               =
+6:9       Int(None)        0x
+7:1    nl Let              let
+7:5       LowerIdent       g
+7:7       Eq               =
+7:9       Int(None)        0b_
+8:1    nl Let              let
+8:5       LowerIdent       h
+8:7       Eq               =
+8:9       Int(None)        0b1f32
+9:1    nl Let              let
+9:5       LowerIdent       i
+9:7       Eq               =
+9:9       Float(None)      1e
+10:1   nl Let              let
+10:5      LowerIdent       k
+10:7      Eq               =
+10:9      Float(None)      2.5e
+10:13     Minus            -
+11:1   nl Let              let
+11:5      LowerIdent       j
+11:7      Eq               =
+11:9      Int(None)        10u
+12:1   nl Eof
+
+error: invalid suffix `f64` on a number literal
+ --> test.hex:1:12
+  |
+1 | let a = 1.5f64
+  |            ^^^ not a type suffix
+  |
+  = help: `float` is already 64-bit, so write the literal without a suffix
+
+error: invalid suffix `x` on a number literal
+ --> test.hex:2:10
+  |
+2 | let b = 3x
+  |          ^ not a type suffix
+  |
+  = help: the suffixes are `i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64`, `u128` and `f32`
+
+error: integer suffix `i32` on a float literal
+ --> test.hex:3:12
+  |
+3 | let c = 1.5i32
+  |            ^^^ not a float suffix
+  |
+  = help: remove the suffix for a `float`, or write `f32`
+
+error: digit `2` is not valid in a binary literal
+ --> test.hex:4:13
+  |
+4 | let d = 0b102
+  |             ^ not a binary digit
+  |
+  = help: binary literals use only the digits 0 and 1
+
+error: digit `9` is not valid in an octal literal
+ --> test.hex:5:11
+  |
+5 | let e = 0o98
+  |           ^ not an octal digit
+  |
+  = help: octal literals use only the digits 0 to 7
+
+error: missing digits after `0x`
+ --> test.hex:6:9
+  |
+6 | let f = 0x
+  |         ^^ this hex literal has no digits
+  |
+  = help: write at least one digit, as in `0x0`
+
+error: missing digits after `0b`
+ --> test.hex:7:9
+  |
+7 | let g = 0b_
+  |         ^^^ this binary literal has no digits
+  |
+  = help: write at least one digit, as in `0b0`
+
+error: float suffix `f32` on a binary literal
+ --> test.hex:8:12
+  |
+8 | let h = 0b1f32
+  |            ^^^ not an integer suffix
+  |
+  = help: hex, octal and binary literals are always integers; write the value in decimal
+
+error: missing digits in the exponent
+ --> test.hex:9:10
+  |
+9 | let i = 1e
+  |          ^ expected digits after `e`
+  |
+  = help: write the exponent as in `1e9` or `2.5e-3`
+
+error: missing digits in the exponent
+  --> test.hex:10:12
+   |
+10 | let k = 2.5e-
+   |            ^ expected digits after `e`
+   |
+   = help: write the exponent as in `1e9` or `2.5e-3`
+
+error: invalid suffix `u` on a number literal
+  --> test.hex:11:11
+   |
+11 | let j = 10u
+   |           ^ not a type suffix
+   |
+   = help: the suffixes are `i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64`, `u128` and `f32`

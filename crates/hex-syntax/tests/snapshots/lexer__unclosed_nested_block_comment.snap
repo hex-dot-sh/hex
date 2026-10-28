@@ -2,11 +2,11 @@
 source: crates/hex-syntax/tests/lexer.rs
 expression: "dump(\"a /* outer\\n  /* inner */\\n  /* still open\\nb\\n\")"
 ---
-1:1       LowerIdent   a
+1:1       LowerIdent       a
 5:1    nl Eof
 
 comments:
-1:3       Block        "/* outer\n  /* inner */\n  /* still open\nb\n"
+1:3       Block            "/* outer\n  /* inner */\n  /* still open\nb\n"
 
 error: unclosed block comment
  --> test.hex:1:3

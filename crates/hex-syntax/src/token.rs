@@ -23,6 +23,12 @@ pub enum TokenKind {
     /// The wildcard `_` on its own.
     Underscore,
 
+    // Number literals (reference §2). The value is read back from the span.
+    /// `42`, `1_000`, `0xff`, `7i32`, `0xffu32`.
+    Int(Option<IntSuffix>),
+    /// `3.14`, `1e9`, `2.5e-3`, `1.5f32`, `1f32`.
+    Float(Option<FloatSuffix>),
+
     // Keywords, in the order of reference §1.
     And,
     As,
@@ -129,6 +135,46 @@ pub enum TokenKind {
 
     /// End of file. Its span is empty and sits at the end of the text.
     Eof,
+}
+
+/// The type suffix of an integer literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IntSuffix {
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    U8,
+    U16,
+    U32,
+    U64,
+    U128,
+}
+
+/// The type suffix of a float literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FloatSuffix {
+    F32,
+}
+
+impl IntSuffix {
+    pub fn parse(text: &str) -> Option<IntSuffix> {
+        use IntSuffix::*;
+        Some(match text {
+            "i8" => I8,
+            "i16" => I16,
+            "i32" => I32,
+            "i64" => I64,
+            "i128" => I128,
+            "u8" => U8,
+            "u16" => U16,
+            "u32" => U32,
+            "u64" => U64,
+            "u128" => U128,
+            _ => return None,
+        })
+    }
 }
 
 impl TokenKind {

@@ -2,32 +2,32 @@
 source: crates/hex-syntax/tests/lexer.rs
 expression: "dump(\"and as break continue downto else false for if impl in include let module\\n\\\n         mut opaque open pub rec return self switch to trait true type where while\")"
 ---
-1:1       And          and
-1:5       As           as
-1:8       Break        break
-1:14      Continue     continue
-1:23      Downto       downto
-1:30      Else         else
-1:35      False        false
-1:41      For          for
-1:45      If           if
-1:48      Impl         impl
-1:53      In           in
-1:56      Include      include
-1:64      Let          let
-1:68      Module       module
-2:1    nl Mut          mut
-2:5       Opaque       opaque
-2:12      Open         open
-2:17      Pub          pub
-2:21      Rec          rec
-2:25      Return       return
-2:32      SelfValue    self
-2:37      Switch       switch
-2:44      To           to
-2:47      Trait        trait
-2:53      True         true
-2:58      Type         type
-2:63      Where        where
-2:69      While        while
+1:1       And              and
+1:5       As               as
+1:8       Break            break
+1:14      Continue         continue
+1:23      Downto           downto
+1:30      Else             else
+1:35      False            false
+1:41      For              for
+1:45      If               if
+1:48      Impl             impl
+1:53      In               in
+1:56      Include          include
+1:64      Let              let
+1:68      Module           module
+2:1    nl Mut              mut
+2:5       Opaque           opaque
+2:12      Open             open
+2:17      Pub              pub
+2:21      Rec              rec
+2:25      Return           return
+2:32      SelfValue        self
+2:37      Switch           switch
+2:44      To               to
+2:47      Trait            trait
+2:53      True             true
+2:58      Type             type
+2:63      Where            where
+2:69      While            while
 2:74      Eof

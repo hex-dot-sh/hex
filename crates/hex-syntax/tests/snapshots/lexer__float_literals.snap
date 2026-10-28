@@ -1,0 +1,16 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"3.14 0.5 1_000.000_1 1e9 1E9 2.5e-3 6.02e+23 1e1_0\\n\\\n         1.5f32 1f32 2e3f32\")"
+---
+1:1       Float(None)      3.14
+1:6       Float(None)      0.5
+1:10      Float(None)      1_000.000_1
+1:22      Float(None)      1e9
+1:26      Float(None)      1E9
+1:30      Float(None)      2.5e-3
+1:37      Float(None)      6.02e+23
+1:46      Float(None)      1e1_0
+2:1    nl Float(Some(F32)) 1.5f32
+2:8       Float(Some(F32)) 1f32
+2:13      Float(Some(F32)) 2e3f32
+2:19      Eof

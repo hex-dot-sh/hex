@@ -86,7 +86,7 @@ sumber .hex
 - [x] **T04: Komentar.** `//`, `/* */` bersarang, dan `///` sebagai doc comment.
   Komentar disimpan sebagai trivia untuk `hex fmt`. Error untuk komentar yang
   tidak ditutup, menunjuk awalnya.
-- [ ] **T05: Literal angka.** Desimal, `0x`, `0o`, `0b`, `_`, sufiks `i8`–`u128`
+- [x] **T05: Literal angka.** Desimal, `0x`, `0o`, `0b`, `_`, sufiks `i8`–`u128`
   dan `f32`, float dengan titik dan eksponen, `1..9` sebagai int..int (D21).
   Error: sufiks salah, digit di luar basis. Rentang nilai dicek di T23.
 - [ ] **T06: Char dan string.** Escape `\n \t \\ \" \'` dan `\u{...}` (harus

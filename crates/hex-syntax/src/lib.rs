@@ -10,4 +10,4 @@ pub mod token;
 pub use diagnostic::{Diagnostic, Label, Severity};
 pub use lexer::{lex, Lexed};
 pub use source::{LineCol, SourceFile, Span};
-pub use token::{Comment, CommentKind, Token, TokenKind};
+pub use token::{Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKind};

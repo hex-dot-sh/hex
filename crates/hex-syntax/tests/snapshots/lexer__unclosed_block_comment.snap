@@ -2,14 +2,14 @@
 source: crates/hex-syntax/tests/lexer.rs
 expression: "dump(\"let x = y\\n/* never closed\\nlet z = w\\n\")"
 ---
-1:1       Let          let
-1:5       LowerIdent   x
-1:7       Eq           =
-1:9       LowerIdent   y
+1:1       Let              let
+1:5       LowerIdent       x
+1:7       Eq               =
+1:9       LowerIdent       y
 4:1    nl Eof
 
 comments:
-2:1       Block        "/* never closed\nlet z = w\n"
+2:1       Block            "/* never closed\nlet z = w\n"
 
 error: unclosed block comment
  --> test.hex:2:1
