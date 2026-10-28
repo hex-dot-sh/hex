@@ -135,7 +135,7 @@ sumber .hex
   `?`), varian (`|` di depan, payload tuple dan inline record), parameter
   `<'a>`, `type rec ... and`, `pub opaque type`, dan deklarasi `let x: t`
   tanpa badan.
-- [ ] **T17: Trait, impl dan atribut.** `trait X = {...}`,
+- [x] **T17: Trait, impl dan atribut.** `trait X = {...}`,
   `impl X for t = {...}`, dekorator pada item dan field
   (`@json.key("x") name: string`). Hanya di-parse; type checker menolaknya di
   M1 (T33).

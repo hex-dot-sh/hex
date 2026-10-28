@@ -15,13 +15,8 @@ pub fn print_module(module: &SourceModule) -> String {
 
 fn print_item(out: &mut String, item: &Item, indent: usize) {
     let pad = "  ".repeat(indent);
-    for decorator in &item.decorators {
-        let _ = write!(out, "{pad}@{}", path(&decorator.name));
-        if let Some(args) = &decorator.args {
-            let args: Vec<String> = args.iter().map(expr).collect();
-            let _ = write!(out, "({})", args.join(", "));
-        }
-        out.push('\n');
+    for d in &item.decorators {
+        let _ = writeln!(out, "{pad}{}", decorator(d));
     }
     let vis = match item.visibility {
         Visibility::Private => "",
@@ -47,11 +42,34 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
         }
         ItemKind::Module { name, items } => {
             let _ = write!(out, "{pad}(module{vis} {}", name.text);
-            for item in items {
-                out.push('\n');
-                print_item(out, item, indent + 1);
-                out.pop();
+            print_items(out, items, indent);
+            writeln!(out, ")")
+        }
+        ItemKind::Trait {
+            name,
+            params,
+            members,
+        } => {
+            let _ = write!(out, "{pad}(trait{vis} {}", name.text);
+            if !params.is_empty() {
+                let params: Vec<&str> = params.iter().map(|p| p.text.as_str()).collect();
+                let _ = write!(out, "<{}>", params.join(", "));
             }
+            print_items(out, members, indent);
+            writeln!(out, ")")
+        }
+        ItemKind::Impl {
+            trait_ref,
+            for_type,
+            items,
+        } => {
+            let mut head = path(&trait_ref.path);
+            if !trait_ref.args.is_empty() {
+                let args: Vec<String> = trait_ref.args.iter().map(type_expr).collect();
+                head.push_str(&format!("<{}>", args.join(", ")));
+            }
+            let _ = write!(out, "{pad}(impl{vis} {head} for {}", type_expr(for_type));
+            print_items(out, items, indent);
             writeln!(out, ")")
         }
         ItemKind::Open(p) => writeln!(out, "{pad}(open{vis} {})", path(p)),
@@ -101,6 +119,24 @@ fn stmt(stmt: &Stmt) -> String {
     }
 }
 
+/// The items of a module, trait or impl, one per line, indented.
+fn print_items(out: &mut String, items: &[Item], indent: usize) {
+    for item in items {
+        out.push('\n');
+        print_item(out, item, indent + 1);
+        out.pop();
+    }
+}
+
+fn decorator(decorator: &Decorator) -> String {
+    let mut out = format!("@{}", path(&decorator.name));
+    if let Some(args) = &decorator.args {
+        let args: Vec<String> = args.iter().map(expr).collect();
+        out.push_str(&format!("({})", args.join(", ")));
+    }
+    out
+}
+
 fn path(path: &Path) -> String {
     let segments: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
     segments.join(".")
@@ -138,10 +174,15 @@ fn record_type(fields: &[FieldDecl]) -> String {
     let fields: Vec<String> = fields
         .iter()
         .map(|field| {
+            let decorators: String = field
+                .decorators
+                .iter()
+                .map(|d| format!("{} ", decorator(d)))
+                .collect();
             let mutable = if field.mutable { "mut " } else { "" };
             let optional = if field.optional { "?" } else { "" };
             format!(
-                "{mutable}{}{optional}: {}",
+                "{decorators}{mutable}{}{optional}: {}",
                 field.name.text,
                 type_expr(&field.ty)
             )

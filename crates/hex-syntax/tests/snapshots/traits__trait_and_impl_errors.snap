@@ -1,0 +1,67 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"trait show = {}\\n\\\n         trait Show = {\\n  let show = x => x\\n  type t = int\\n}\\n\\\n         impl Show point = {}\\n\\\n         impl Show for point = {\\n  let show: self => string\\n  open Foo\\n}\\n\\\n         impl Show for point = {\\n  let show = x => x\\n\")"
+---
+(trait Show
+  (let show (fn [x] x))
+  (type t = int))
+(impl Show for point
+  (let show : ((self) => string))
+  (open Foo))
+(impl Show for point
+  (let show (fn [x] x)))
+
+error: expected a trait name, found `show`
+ --> test.hex:1:7
+  |
+1 | trait show = {}
+  |       ^^^^ expected a trait name
+  |
+  = help: trait names start with an uppercase letter
+
+error: a trait holds only declarations
+ --> test.hex:3:3
+  |
+3 |   let show = x => x
+  |   ^^^^^^^^^^^^^^^^^ not a declaration
+  |
+  = help: declare each operation with its type, as in `let show: self => string`; implementations go in an `impl`
+
+error: a trait holds only declarations
+ --> test.hex:4:3
+  |
+4 |   type t = int
+  |   ^^^^^^^^^^^^ not a declaration
+  |
+  = help: declare each operation with its type, as in `let show: self => string`; implementations go in an `impl`
+
+error: expected `for` and a type, found `point`
+ --> test.hex:6:11
+  |
+6 | impl Show point = {}
+  |           ^^^^^ expected `for` and a type
+
+error: an impl holds only `let` definitions
+ --> test.hex:8:3
+  |
+8 |   let show: self => string
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^ a declaration without a value
+  |
+  = help: define each operation of the trait with `let`
+
+error: an impl holds only `let` definitions
+ --> test.hex:9:3
+  |
+9 |   open Foo
+  |   ^^^^^^^^ not a `let`
+  |
+  = help: define each operation of the trait with `let`
+
+error: unclosed impl
+  --> test.hex:11:23
+   |
+11 | impl Show for point = {
+   | ------------------- in this impl
+   |                       ^ this `{` is never closed
+   |
+   = help: close the impl with `}`

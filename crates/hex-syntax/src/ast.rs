@@ -79,6 +79,19 @@ pub enum ItemKind {
         name: Name,
         items: Vec<Item>,
     },
+    /// `trait Show = { let show: self => string }`. The members are
+    /// `let name: t` declarations (reference §8).
+    Trait {
+        name: Name,
+        params: Vec<Name>,
+        members: Vec<Item>,
+    },
+    /// `impl Show for point = { let show = ... }`
+    Impl {
+        trait_ref: TraitRef,
+        for_type: TypeExpr,
+        items: Vec<Item>,
+    },
     /// `open Geometry`
     Open(Path),
     /// `include Base`
@@ -134,9 +147,10 @@ pub enum TypeBody {
     Variant(Vec<ConstructorDecl>),
 }
 
-/// A record field in a type: `mut name?: t`.
+/// A record field in a type: `@json.key("id") mut name?: t`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldDecl {
+    pub decorators: Vec<Decorator>,
     pub mutable: bool,
     pub name: Name,
     /// `age?: int` can be left out and is read as `option<int>`.
@@ -351,6 +365,14 @@ pub enum ParamDefault {
     Value(Expr),
     /// `~port=?`: the argument arrives as an `option`.
     Optional,
+}
+
+/// A trait with its type arguments: `Show`, `From<dbError>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraitRef {
+    pub path: Path,
+    pub args: Vec<TypeExpr>,
+    pub span: Span,
 }
 
 /// `where 'a: Ord`

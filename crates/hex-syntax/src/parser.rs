@@ -322,6 +322,8 @@ impl Parser<'_> {
                 ItemKind::Type(self.type_item(true)?)
             }
             TokenKind::Module => self.module_item()?,
+            TokenKind::Trait => self.trait_item()?,
+            TokenKind::Impl => self.impl_item()?,
             TokenKind::Open | TokenKind::Include => {
                 let keyword = self.bump();
                 if visibility != Visibility::Private {
@@ -788,18 +790,7 @@ impl Parser<'_> {
     /// `name<'a, 'b> = body`
     fn type_def(&mut self) -> PResult<TypeDef> {
         let name = self.binding_name("type", "type user = ...")?;
-        let mut params = Vec::new();
-        if self.at(TokenKind::Lt) && self.same_line() {
-            self.bump();
-            loop {
-                let param = self.expect(TokenKind::TypeVar, "a type variable such as `'a`")?;
-                params.push(self.name(param));
-                if self.eat(TokenKind::Comma).is_none() || self.at(TokenKind::Gt) {
-                    break;
-                }
-            }
-            self.close_angle()?;
-        }
+        let params = self.type_params()?;
         self.expect(TokenKind::Eq, "`=`")?;
         let body = match self.peek().kind {
             TokenKind::Pipe => TypeBody::Variant(self.constructors()?),
@@ -889,15 +880,20 @@ impl Parser<'_> {
         Ok(fields)
     }
 
-    /// `mut name?: t`
+    /// `@json.key("id") mut name?: t`
     fn field_decl(&mut self) -> PResult<FieldDecl> {
         let start = self.peek().span;
+        let mut decorators = Vec::new();
+        while self.at(TokenKind::At) {
+            decorators.push(self.decorator()?);
+        }
         let mutable = self.eat(TokenKind::Mut).is_some();
         let name = self.field_name_in_record()?;
         let optional = self.eat(TokenKind::Question).is_some();
         self.expect(TokenKind::Colon, "`:` and the field's type")?;
         let ty = self.type_expr()?;
         Ok(FieldDecl {
+            decorators,
             mutable,
             name,
             optional,
@@ -921,19 +917,124 @@ impl Parser<'_> {
         }
         self.bump();
         let name = self.name(token);
+        let items = self.item_body("module", name.span)?;
+        Ok(ItemKind::Module { name, items })
+    }
+
+    /// `= { items }` after the head of a module, trait or impl. A missing
+    /// `}` is reported but the items are kept.
+    fn item_body(&mut self, what: &str, head: Span) -> PResult<Vec<Item>> {
         self.expect(TokenKind::Eq, "`=`")?;
         let open = self.expect(TokenKind::LBrace, "`{`")?;
         let items = self.items(true);
         if self.eat(TokenKind::RBrace).is_none() {
-            // Keep the items: only the closing brace is missing.
             self.report(
-                Diagnostic::error("unclosed module", open.span)
+                Diagnostic::error(format!("unclosed {what}"), open.span)
                     .with_label("this `{` is never closed")
-                    .with_secondary(name.span, "in this module")
-                    .with_help("close the module with `}`"),
+                    .with_secondary(head, format!("in this {what}"))
+                    .with_help(format!("close the {what} with `}}`")),
             );
         }
-        Ok(ItemKind::Module { name, items })
+        Ok(items)
+    }
+
+    /// `trait Name<'a> = { let member: t ... }`. Members are declarations
+    /// only; v0.1 has no default methods.
+    fn trait_item(&mut self) -> PResult<ItemKind> {
+        self.bump();
+        let token = self.peek();
+        if token.kind != TokenKind::UpperIdent {
+            let mut diagnostic = self.expected_error("a trait name");
+            if token.kind == TokenKind::LowerIdent {
+                diagnostic = diagnostic.with_help("trait names start with an uppercase letter");
+            }
+            return Err(self.report(diagnostic));
+        }
+        let name = self.bump_name();
+        let params = self.type_params()?;
+        let members = self.item_body("trait", name.span)?;
+        for member in &members {
+            if !matches!(member.kind, ItemKind::LetDecl { .. }) {
+                self.report(
+                    Diagnostic::error("a trait holds only declarations", member.span)
+                        .with_label("not a declaration")
+                        .with_help(
+                            "declare each operation with its type, as in `let show: self => string`; \
+                             implementations go in an `impl`",
+                        ),
+                );
+            }
+        }
+        Ok(ItemKind::Trait {
+            name,
+            params,
+            members,
+        })
+    }
+
+    /// `impl Trait<args> for type = { let ... }`
+    fn impl_item(&mut self) -> PResult<ItemKind> {
+        let start = self.bump().span;
+        let trait_ref = self.trait_ref()?;
+        self.expect(TokenKind::For, "`for` and a type")?;
+        let for_type = self.type_expr()?;
+        let items = self.item_body("impl", start.to(for_type.span))?;
+        for item in &items {
+            if !matches!(item.kind, ItemKind::Let(_) | ItemKind::LetRec(_)) {
+                let label = match item.kind {
+                    ItemKind::LetDecl { .. } => "a declaration without a value",
+                    _ => "not a `let`",
+                };
+                self.report(
+                    Diagnostic::error("an impl holds only `let` definitions", item.span)
+                        .with_label(label)
+                        .with_help("define each operation of the trait with `let`"),
+                );
+            }
+        }
+        Ok(ItemKind::Impl {
+            trait_ref,
+            for_type,
+            items,
+        })
+    }
+
+    /// `Show`, `Http.Handler`, `From<dbError>`.
+    fn trait_ref(&mut self) -> PResult<TraitRef> {
+        let path = self.module_path()?;
+        let mut args = Vec::new();
+        if self.at(TokenKind::Lt) && self.same_line() {
+            self.bump();
+            loop {
+                args.push(self.type_expr()?);
+                if self.eat(TokenKind::Comma).is_none() || self.at(TokenKind::Gt) {
+                    break;
+                }
+            }
+            self.close_angle()?;
+        }
+        Ok(TraitRef {
+            span: self.since(path.span),
+            path,
+            args,
+        })
+    }
+
+    /// `<'a, 'b>` after a type or trait name, or nothing.
+    fn type_params(&mut self) -> PResult<Vec<Name>> {
+        let mut params = Vec::new();
+        if self.at(TokenKind::Lt) && self.same_line() {
+            self.bump();
+            loop {
+                let param = self.expect(TokenKind::TypeVar, "a type variable such as `'a`")?;
+                params.push(self.name(param));
+                if self.eat(TokenKind::Comma).is_none() || self.at(TokenKind::Gt) {
+                    break;
+                }
+            }
+            self.close_angle()?;
+        }
+        Ok(params)
     }
 
     /// The `>` that ends type arguments. The lexer reads `>=` as one token,
@@ -1018,10 +1119,25 @@ impl Parser<'_> {
         }
     }
 
-    /// `'a`, or a named type with arguments: `int`, `Map.t<'k, 'v>`.
+    /// `'a`, `self` (in a trait), or a named type with arguments: `int`,
+    /// `Map.t<'k, 'v>`.
     fn type_atom(&mut self) -> PResult<TypeExpr> {
         let token = self.peek();
         match token.kind {
+            TokenKind::SelfValue => {
+                self.bump();
+                let name = self.name(token);
+                Ok(TypeExpr {
+                    kind: TypeExprKind::Named {
+                        path: Path {
+                            segments: vec![name],
+                            span: token.span,
+                        },
+                        args: Vec::new(),
+                    },
+                    span: token.span,
+                })
+            }
             TokenKind::TypeVar => {
                 self.bump();
                 Ok(TypeExpr {

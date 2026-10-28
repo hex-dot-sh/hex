@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"trait Show = {\\n  let show: self => string\\n}\\n\\n\\\n         impl Show for point = {\\n  let show = p => `(${p.x}, ${p.y})`\\n}\\n\")"
+---
+(trait Show
+  (let show : ((self) => string)))
+(impl Show for point
+  (let show (fn [p] (template "(" (. p x) ", " (. p y) ")"))))

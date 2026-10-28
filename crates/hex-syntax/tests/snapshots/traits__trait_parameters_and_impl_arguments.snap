@@ -1,0 +1,11 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"pub trait From<'a> = {\\n  let from: 'a => self\\n}\\n\\\n         impl From<dbError> for appError = { let from = e => Database(e) }\\n\\\n         impl Show for array<'a> = {\\n  let rec show = xs => \\\"[...]\\\"\\n}\\n\\\n         trait Empty = {}\\n\")"
+---
+(trait pub From<'a>
+  (let from : (('a) => self)))
+(impl From<dbError> for appError
+  (let from (fn [e] (call Database e))))
+(impl Show for array<'a>
+  (let rec show (fn [xs] "[...]")))
+(trait Empty)

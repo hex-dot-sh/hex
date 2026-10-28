@@ -1,0 +1,11 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"@deriving(json)\\n\\\n         @json.case(\\\"snake_case\\\")\\n\\\n         type user = {\\n  userId: int,\\n  @json.key(\\\"full_name\\\") name: string,\\n  \\\n         @json.skip password?: string,\\n  @json.default(false) admin: bool,\\n  \\\n         @json.string @json.key(\\\"big\\\") mut id: i64,\\n}\\n\\\n         @deriving(from, json)\\ntype appError = Database(dbError) | Network(httpError)\\n\\\n         @noShow\\ntype secret = string\\n\")"
+---
+@deriving(json)
+@json.case("snake_case")
+(type user = {userId: int, @json.key("full_name") name: string, @json.skip password?: string, @json.default(false) admin: bool, @json.string @json.key("big") mut id: i64})
+@deriving(from, json)
+(type appError = (| Database(dbError) Network(httpError)))
+@noShow
+(type secret = string)
