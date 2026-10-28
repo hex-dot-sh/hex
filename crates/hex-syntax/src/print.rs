@@ -30,6 +30,7 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
     };
     let _ = match &item.kind {
         ItemKind::Let(binding) => writeln!(out, "{pad}(let{vis} {})", let_body(binding)),
+        ItemKind::LetRec(bindings) => writeln!(out, "{pad}(let{vis} rec {})", rec_body(bindings)),
         ItemKind::Type(item) => {
             let opaque = if item.opaque { " opaque" } else { "" };
             let _ = write!(out, "{pad}(type{vis}{opaque} {}", item.name.text);
@@ -60,16 +61,36 @@ fn let_body(binding: &Let) -> String {
         Some(ty) => format!(" : {}", type_expr(ty)),
         None => String::new(),
     };
+    let else_block = match &binding.else_block {
+        Some(block) => format!(" else {}", expr(block)),
+        None => String::new(),
+    };
     format!(
-        "{mutable}{}{annotation} {}",
-        binding.name.text,
+        "{mutable}{}{annotation} {}{else_block}",
+        pattern(&binding.pattern),
         expr(&binding.value)
     )
+}
+
+/// `f v and g : t w`, the part of a `let rec` after its keywords.
+fn rec_body(bindings: &[RecBinding]) -> String {
+    let bindings: Vec<String> = bindings
+        .iter()
+        .map(|binding| {
+            let annotation = match &binding.annotation {
+                Some(ty) => format!(" : {}", type_expr(ty)),
+                None => String::new(),
+            };
+            format!("{}{annotation} {}", binding.name.text, expr(&binding.value))
+        })
+        .collect();
+    bindings.join(" and ")
 }
 
 fn stmt(stmt: &Stmt) -> String {
     match &stmt.kind {
         StmtKind::Let(binding) => format!("(let {})", let_body(binding)),
+        StmtKind::LetRec(bindings) => format!("(let rec {})", rec_body(bindings)),
         StmtKind::Open(p) => format!("(open {})", path(p)),
         StmtKind::Expr(e) => expr(e),
     }
@@ -142,6 +163,52 @@ pub fn expr(e: &Expr) -> String {
             }
             format!("{out} {})", expr(&function.body))
         }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_branch,
+        } => {
+            let else_branch = else_branch.iter().map(|e| expr(e));
+            list(
+                "if",
+                [expr(cond), expr(then_block)]
+                    .into_iter()
+                    .chain(else_branch),
+            )
+        }
+        ExprKind::Switch { value, arms } => {
+            let arms = arms.iter().map(|arm| {
+                let guard = match &arm.guard {
+                    Some(guard) => format!(" (if {})", expr(guard)),
+                    None => String::new(),
+                };
+                format!(
+                    "(case {}{guard} {})",
+                    pattern(&arm.pattern),
+                    expr(&arm.body)
+                )
+            });
+            list("switch", std::iter::once(expr(value)).chain(arms))
+        }
+        ExprKind::For {
+            pattern: p,
+            iter,
+            body,
+        } => {
+            let iter = match iter {
+                ForIter::Range { start, end, down } => {
+                    let word = if *down { "downto" } else { "to" };
+                    format!("({word} {} {})", expr(start), expr(end))
+                }
+                ForIter::Each(items) => format!("(in {})", expr(items)),
+            };
+            format!("(for {} {iter} {})", pattern(p), expr(body))
+        }
+        ExprKind::While { cond, body } => format!("(while {} {})", expr(cond), expr(body)),
+        ExprKind::Break => "break".to_string(),
+        ExprKind::Continue => "continue".to_string(),
+        ExprKind::Return(None) => "(return)".to_string(),
+        ExprKind::Return(Some(value)) => format!("(return {})", expr(value)),
         ExprKind::Tuple(elements) => list("tuple", elements.iter().map(expr)),
         ExprKind::Array(elements) => list("array", elements.iter().map(expr)),
         ExprKind::Call { callee, args } => list(

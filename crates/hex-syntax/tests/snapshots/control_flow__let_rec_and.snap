@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let rec isEven = n => n == 0 || isOdd(n - 1)\\nand isOdd = n => n != 0 && isEven(n - 1)\\n\\\n         let rec fib = (n: int): int => if n < 2 { n } else { fib(n - 1) + fib(n - 2) }\\n\\\n         pub let rec go: int = 1\\n\\\n         let f = () => {\\n  let rec loop = i => loop(i + 1)\\n  loop(0)\\n}\\n\")"
+---
+(let rec isEven (fn [n] (|| (== n 0) (call isOdd (- n 1)))) and isOdd (fn [n] (&& (!= n 0) (call isEven (- n 1)))))
+(let rec fib (fn [(n : int)] : int (if (< n 2) (block n) (block (+ (call fib (- n 1)) (call fib (- n 2)))))))
+(let pub rec go : int 1)
+(let f (fn [] (block (let rec loop (fn [i] (call loop (+ i 1)))) (call loop 0))))

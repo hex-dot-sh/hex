@@ -26,6 +26,8 @@ pub fn parse(file: &SourceFile) -> Parsed {
         diagnostics: lexed.diagnostics,
         newlines: true,
         stmt_start: 0,
+        no_record: false,
+        no_lambda: false,
     };
     let items = parser.items(false);
     Parsed {
@@ -51,6 +53,18 @@ struct Parser<'a> {
     /// The token that starts the current statement. A token on a new line
     /// there is reported as itself, not as "end of line".
     stmt_start: usize,
+    /// In the head of `if`, `while`, `switch` and `for`, a `{` ends the
+    /// head, so a record literal there needs parentheses (D3).
+    no_record: bool,
+    /// In a `switch` guard, `x => ...` is the end of the guard, not a
+    /// function.
+    no_lambda: bool,
+}
+
+/// What a `let` parses into.
+enum LetForm {
+    Let(Let),
+    Rec(Vec<RecBinding>),
 }
 
 /// Tokens that can start an item. After an error the parser skips ahead to
@@ -117,12 +131,23 @@ impl Parser<'_> {
         !self.peek().newline_before || !self.newlines
     }
 
-    /// Runs `f` with newlines significant or not, as inside a block or
-    /// inside brackets.
+    /// Runs `f` inside brackets (newlines not significant) or a block
+    /// (significant). Head and guard restrictions do not reach inside.
     fn with_newlines<T>(&mut self, significant: bool, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = std::mem::replace(&mut self.newlines, significant);
+        let saved = (self.newlines, self.no_record, self.no_lambda);
+        self.newlines = significant;
+        self.no_record = false;
+        self.no_lambda = false;
         let result = f(self);
-        self.newlines = saved;
+        (self.newlines, self.no_record, self.no_lambda) = saved;
+        result
+    }
+
+    /// The head of `if`, `while`, `switch` or `for`, which ends at `{`.
+    fn head_expr(&mut self) -> PResult<Expr> {
+        let saved = std::mem::replace(&mut self.no_record, true);
+        let result = self.expr();
+        self.no_record = saved;
         result
     }
 
@@ -278,7 +303,10 @@ impl Parser<'_> {
         }
         let visibility = self.visibility()?;
         let kind = match self.peek().kind {
-            TokenKind::Let => ItemKind::Let(self.let_binding(true)?),
+            TokenKind::Let => match self.let_binding(true)? {
+                LetForm::Let(binding) => ItemKind::Let(binding),
+                LetForm::Rec(bindings) => ItemKind::LetRec(bindings),
+            },
             TokenKind::Type => ItemKind::Type(self.type_item(false)?),
             TokenKind::Opaque => {
                 self.bump();
@@ -397,8 +425,11 @@ impl Parser<'_> {
     }
 
     /// `let name: t = value` or `let mut name = value`.
-    fn let_binding(&mut self, top_level: bool) -> PResult<Let> {
+    fn let_binding(&mut self, top_level: bool) -> PResult<LetForm> {
         self.bump();
+        if self.eat(TokenKind::Rec).is_some() {
+            return self.let_rec().map(LetForm::Rec);
+        }
         let mutable = self.eat(TokenKind::Mut);
         if let (Some(token), true) = (mutable, top_level) {
             self.report(
@@ -407,18 +438,73 @@ impl Parser<'_> {
                     .with_help("remove `mut`, or move the variable into a function"),
             );
         }
-        let name = self.binding_name("value", "let total = 0")?;
+        let pattern = self.pattern()?;
         let annotation = match self.eat(TokenKind::Colon) {
             Some(_) => Some(self.type_expr()?),
             None => None,
         };
         self.expect(TokenKind::Eq, "`=`")?;
         let value = self.expr()?;
-        Ok(Let {
+        let else_block = match self.eat(TokenKind::Else) {
+            Some(else_token) => {
+                if top_level {
+                    self.report(
+                        Diagnostic::error(
+                            "`let ... else` is only allowed inside functions",
+                            else_token.span,
+                        )
+                        .with_label("the else block must leave a function or loop")
+                        .with_help("use `switch` to handle the other cases"),
+                    );
+                }
+                Some(Box::new(self.block("`{` after `else`")?))
+            }
+            None => None,
+        };
+        Ok(LetForm::Let(Let {
             mutable: mutable.is_some(),
-            name,
+            pattern,
             annotation,
             value,
+            else_block,
+        }))
+    }
+
+    /// `f = ... and g = ...`, after `let rec`.
+    fn let_rec(&mut self) -> PResult<Vec<RecBinding>> {
+        let mut bindings = Vec::new();
+        loop {
+            let name = self.binding_name("function", "let rec loop = ...")?;
+            let annotation = match self.eat(TokenKind::Colon) {
+                Some(_) => Some(self.type_expr()?),
+                None => None,
+            };
+            self.expect(TokenKind::Eq, "`=`")?;
+            let value = self.expr()?;
+            bindings.push(RecBinding {
+                span: self.since(name.span),
+                name,
+                annotation,
+                value,
+            });
+            if self.eat(TokenKind::And).is_none() {
+                return Ok(bindings);
+            }
+        }
+    }
+
+    /// A pattern. Only names and `_` so far; the rest comes in T15.
+    fn pattern(&mut self) -> PResult<Pattern> {
+        let token = self.peek();
+        let kind = match token.kind {
+            TokenKind::Underscore => PatternKind::Wildcard,
+            TokenKind::LowerIdent => PatternKind::Var(self.name(token)),
+            _ => return Err(self.expected("a pattern")),
+        };
+        self.bump();
+        Ok(Pattern {
+            kind,
+            span: token.span,
         })
     }
 
@@ -1041,11 +1127,57 @@ impl Parser<'_> {
     fn primary(&mut self) -> PResult<Expr> {
         let token = self.peek();
         let next = self.nth(1).kind;
+        let lambda_ok = !self.no_lambda;
         let kind = match token.kind {
-            TokenKind::LowerIdent | TokenKind::Underscore if next == TokenKind::FatArrow => {
+            TokenKind::LowerIdent | TokenKind::Underscore
+                if next == TokenKind::FatArrow && lambda_ok =>
+            {
                 return self.function();
             }
-            TokenKind::LParen if self.paren_starts_function() => return self.function(),
+            TokenKind::LParen if lambda_ok && self.paren_starts_function() => {
+                return self.function()
+            }
+            TokenKind::If => return self.if_expr(),
+            TokenKind::Switch => return self.switch_expr(),
+            TokenKind::For => return self.for_expr(),
+            TokenKind::While => {
+                self.bump();
+                let cond = self.head_expr()?;
+                let body = self.block("`{` to start the loop body")?;
+                ExprKind::While {
+                    cond: Box::new(cond),
+                    body: Box::new(body),
+                }
+            }
+            TokenKind::Break => {
+                self.bump();
+                ExprKind::Break
+            }
+            TokenKind::Continue => {
+                self.bump();
+                ExprKind::Continue
+            }
+            TokenKind::Return => {
+                self.bump();
+                let next = self.peek();
+                let ends = (next.newline_before && self.newlines)
+                    || matches!(
+                        next.kind,
+                        TokenKind::RBrace
+                            | TokenKind::RParen
+                            | TokenKind::RBracket
+                            | TokenKind::Comma
+                            | TokenKind::Pipe
+                            | TokenKind::Else
+                            | TokenKind::Eof
+                    );
+                let value = if ends {
+                    None
+                } else {
+                    Some(Box::new(self.expr()?))
+                };
+                ExprKind::Return(value)
+            }
             TokenKind::Underscore => {
                 let diagnostic = self.expected_error("an expression").with_help(
                     "`_` can stand for an argument directly inside a call, as in `f(_, x)`",
@@ -1158,13 +1290,190 @@ impl Parser<'_> {
             || (next.kind == TokenKind::LowerIdent
                 && matches!(self.nth(2).kind, TokenKind::Colon | TokenKind::Comma));
         if is_record {
-            return self.with_newlines(false, |p| p.record());
+            let restricted = self.no_record;
+            let record = self.with_newlines(false, |p| p.record())?;
+            if restricted {
+                self.report(
+                    Diagnostic::error("a record here needs parentheses", record.span)
+                        .with_label("record literal")
+                        .with_help(
+                            "a `{` ends the head of `if`, `while`, `switch` and `for`; \
+                             write `({...})`",
+                        ),
+                );
+            }
+            return Ok(record);
+        }
+        self.block("`{`")
+    }
+
+    /// A block, which must start at the current token.
+    fn block(&mut self, expected: &str) -> PResult<Expr> {
+        if !self.at(TokenKind::LBrace) {
+            return Err(self.expected(expected));
         }
         let open = self.bump();
         let stmts = self.with_newlines(true, |p| p.block_body(open));
         Ok(Expr {
             kind: ExprKind::Block(stmts),
             span: self.since(open.span),
+        })
+    }
+
+    /// `if cond { ... } else if cond { ... } else { ... }`. `else` may
+    /// start a new line.
+    fn if_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let cond = self.head_expr()?;
+        let then_block = self.block("`{` to start the `if` body")?;
+        let else_branch = match self.eat(TokenKind::Else) {
+            None => None,
+            Some(_) if self.at(TokenKind::If) => Some(Box::new(self.if_expr()?)),
+            Some(_) => Some(Box::new(self.block("`{` or `if` after `else`")?)),
+        };
+        Ok(Expr {
+            kind: ExprKind::If {
+                cond: Box::new(cond),
+                then_block: Box::new(then_block),
+                else_branch,
+            },
+            span: self.since(start),
+        })
+    }
+
+    /// `switch value { | pattern if guard => body ... }`. Each case starts
+    /// with `|`, so cases may also share a line.
+    fn switch_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let value = self.head_expr()?;
+        if !self.at(TokenKind::LBrace) {
+            let diagnostic = self
+                .expected_error("`{` to start the cases")
+                .with_help("write the cases in braces: `switch x { | A => 1 | B => 2 }`");
+            return Err(self.report(diagnostic));
+        }
+        let open = self.bump();
+        let arms = self.with_newlines(true, |p| p.arms(open));
+        Ok(Expr {
+            kind: ExprKind::Switch {
+                value: Box::new(value),
+                arms,
+            },
+            span: self.since(start),
+        })
+    }
+
+    fn arms(&mut self, open: Token) -> Vec<Arm> {
+        let mut arms = Vec::new();
+        loop {
+            if self.eat(TokenKind::RBrace).is_some() {
+                return arms;
+            }
+            if self.at(TokenKind::Eof) {
+                self.report(
+                    Diagnostic::error("unclosed switch", open.span)
+                        .with_label("this `{` is never closed")
+                        .with_help("close the cases with `}`"),
+                );
+                return arms;
+            }
+            let start = self.pos;
+            match self.arm() {
+                Ok(arm) => {
+                    arms.push(arm);
+                    let next = self.peek().kind;
+                    if !matches!(next, TokenKind::Pipe | TokenKind::RBrace | TokenKind::Eof) {
+                        let diagnostic = self
+                            .expected_error("`|` or `}` after this case")
+                            .with_help("start the next case with `|`");
+                        self.report(diagnostic);
+                        self.recover_arm(start);
+                    }
+                }
+                Err(Reported) => {
+                    if self.pos == start {
+                        self.bump();
+                    }
+                    self.recover_arm(start);
+                }
+            }
+        }
+    }
+
+    /// `| pattern if guard => body`
+    fn arm(&mut self) -> PResult<Arm> {
+        let start = self.peek().span;
+        if self.eat(TokenKind::Pipe).is_none() {
+            let diagnostic = self
+                .expected_error_with("`|` to start a case", false)
+                .with_help("each case is written `| pattern => value`");
+            return Err(self.report(diagnostic));
+        }
+        let pattern = self.pattern()?;
+        let guard = match self.eat(TokenKind::If) {
+            Some(_) => {
+                let saved = std::mem::replace(&mut self.no_lambda, true);
+                let guard = self.expr();
+                self.no_lambda = saved;
+                Some(guard?)
+            }
+            None => None,
+        };
+        self.expect(TokenKind::FatArrow, "`=>`")?;
+        let body = self.expr()?;
+        Ok(Arm {
+            pattern,
+            guard,
+            body,
+            span: self.since(start),
+        })
+    }
+
+    /// Skips the rest of a case that failed: to the next `|` or the `}`
+    /// of the switch, skipping brackets opened since token `start`.
+    fn recover_arm(&mut self, start: usize) {
+        let mut depth = 0usize;
+        for token in &self.tokens[start..self.pos] {
+            depth = bracket_depth(depth, token.kind);
+        }
+        loop {
+            let token = self.peek();
+            match token.kind {
+                TokenKind::Eof => return,
+                TokenKind::Pipe | TokenKind::RBrace if depth == 0 => return,
+                kind => depth = bracket_depth(depth, kind),
+            }
+            self.bump();
+        }
+    }
+
+    /// `for pattern in a to b { ... }`, `... downto ...`, or
+    /// `for pattern in items { ... }`.
+    fn for_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let pattern = self.pattern()?;
+        self.expect(TokenKind::In, "`in`")?;
+        let first = self.head_expr()?;
+        let iter = match self.peek().kind {
+            TokenKind::To | TokenKind::Downto => {
+                let down = self.bump().kind == TokenKind::Downto;
+                let end = self.head_expr()?;
+                ForIter::Range {
+                    start: Box::new(first),
+                    end: Box::new(end),
+                    down,
+                }
+            }
+            _ => ForIter::Each(Box::new(first)),
+        };
+        let body = self.block("`{` to start the loop body")?;
+        Ok(Expr {
+            kind: ExprKind::For {
+                pattern,
+                iter,
+                body: Box::new(body),
+            },
+            span: self.since(start),
         })
     }
 
@@ -1274,7 +1583,10 @@ impl Parser<'_> {
         self.stmt_start = self.pos;
         let start = self.peek().span;
         let kind = match self.peek().kind {
-            TokenKind::Let => StmtKind::Let(self.let_binding(false)?),
+            TokenKind::Let => match self.let_binding(false)? {
+                LetForm::Let(binding) => StmtKind::Let(binding),
+                LetForm::Rec(bindings) => StmtKind::LetRec(bindings),
+            },
             TokenKind::Open => {
                 self.bump();
                 StmtKind::Open(self.module_path()?)

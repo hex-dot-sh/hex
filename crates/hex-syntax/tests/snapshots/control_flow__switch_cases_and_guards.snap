@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let route = req =>\\n  switch req {\\n  | path if path->String.startsWith(\\\"/u/\\\") => page(path)\\n  \\\n         | x if x => y\\n  | _ => notFound\\n  }\\n\\\n         let one = switch x { | a => 1 | _ => 2 }\\n\\\n         let none = switch x {}\\n\\\n         let multi = switch x {\\n  | a =>\\n    a + 1\\n  | _ => {\\n    let y = 2\\n    y\\n  }\\n  }\\n\")"
+---
+(let route (fn [req] (switch req (case path (if (-> path (String.startsWith "/u/"))) (call page path)) (case x (if x) y) (case _ notFound))))
+(let one (switch x (case a 1) (case _ 2)))
+(let none (switch x))
+(let multi (switch x (case a (+ a 1)) (case _ (block (let y 2) y))))

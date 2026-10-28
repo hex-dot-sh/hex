@@ -123,7 +123,7 @@ sumber .hex
   tipe kembalian, `where 'a: Ord`, parameter `mut`, `~x`, `~x: t`,
   `~x=default`, `~x: option<t>=?`. Argumen: posisional, `~x=e`, `~x`
   (punning), `...` (partial), placeholder `_`.
-- [ ] **T14: Kontrol alur.** `if`/`else if`/`else`, `switch` dengan guard,
+- [x] **T14: Kontrol alur.** `if`/`else if`/`else`, `switch` dengan guard,
   `for pola in a to b` / `downto` / koleksi, `while`, `break`, `continue`,
   `return` (dengan atau tanpa nilai, D21), `let ... else`, `let rec ... and`.
   Literal record di kepala `if`/`while`/`switch`/`for` harus dikurung (D3).

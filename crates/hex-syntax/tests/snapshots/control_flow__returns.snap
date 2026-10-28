@@ -1,0 +1,7 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let f = () => {\\n  if bad { return Error(e) }\\n  if done { return }\\n  return\\n}\\n\\\n         let g = x => switch x { | a => return | _ => return 1 }\\n\\\n         let h = () => {\\n  return x->f\\n}\\n\")"
+---
+(let f (fn [] (block (if bad (block (return (call Error e)))) (if done (block (return))) (return))))
+(let g (fn [x] (switch x (case a (return)) (case _ (return 1)))))
+(let h (fn [] (block (return (-> x f)))))

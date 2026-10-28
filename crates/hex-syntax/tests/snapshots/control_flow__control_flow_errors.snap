@@ -1,0 +1,58 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let a = if x 1 else 2\\n\\\n         let b = switch x { a => 1 }\\n\\\n         let c = switch x { | a => 1 2 | b => 3 }\\n\\\n         let d = for i 0 to 9 { i }\\n\\\n         let e = while x\\n\\\n         let g = 1 else { 2 }\\n\\\n         let h = switch x {\\n  | a => 1\\n\")"
+---
+(let b (switch x))
+(let c (switch x (case a 1) (case b 3)))
+(let g 1 else (block 2))
+(let h (switch x (case a 1)))
+
+error: expected `{` to start the `if` body, found `1`
+ --> test.hex:1:14
+  |
+1 | let a = if x 1 else 2
+  |              ^ expected `{` to start the `if` body
+
+error: expected `|` to start a case, found `a`
+ --> test.hex:2:20
+  |
+2 | let b = switch x { a => 1 }
+  |                    ^ expected `|` to start a case
+  |
+  = help: each case is written `| pattern => value`
+
+error: expected `|` or `}` after this case, found `2`
+ --> test.hex:3:29
+  |
+3 | let c = switch x { | a => 1 2 | b => 3 }
+  |                             ^ expected `|` or `}` after this case
+  |
+  = help: start the next case with `|`
+
+error: expected `in`, found `0`
+ --> test.hex:4:15
+  |
+4 | let d = for i 0 to 9 { i }
+  |               ^ expected `in`
+
+error: expected `{` to start the loop body, found end of line
+ --> test.hex:5:16
+  |
+5 | let e = while x
+  |                ^ expected `{` to start the loop body
+
+error: `let ... else` is only allowed inside functions
+ --> test.hex:6:11
+  |
+6 | let g = 1 else { 2 }
+  |           ^^^^ the else block must leave a function or loop
+  |
+  = help: use `switch` to handle the other cases
+
+error: unclosed switch
+ --> test.hex:7:18
+  |
+7 | let h = switch x {
+  |                  ^ this `{` is never closed
+  |
+  = help: close the cases with `}`

@@ -1,0 +1,6 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let sign = if n < 0 { \\\"negative\\\" } else if n == 0 { \\\"zero\\\" } else { \\\"positive\\\" }\\n\\\n         let f = () => {\\n  if x { log(x) }\\n  if a {\\n    1\\n  }\\n  else {\\n    2\\n  }\\n}\\n\")"
+---
+(let sign (if (< n 0) (block "negative") (if (== n 0) (block "zero") (block "positive"))))
+(let f (fn [] (block (if x (block (call log x))) (if a (block 1) (block 2)))))

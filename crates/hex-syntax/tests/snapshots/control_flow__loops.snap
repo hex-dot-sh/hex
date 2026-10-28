@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let f = () => {\\n  for i in 0 to 9 { log(i) }\\n  for i in 9 downto 0 { log(i) }\\n  \\\n         for user in users { log(user.name) }\\n  for _ in xs->Array.reverse { break }\\n  \\\n         while Time.now() < deadline { poll() }\\n  while true { continue }\\n}\\n\")"
+---
+(let f (fn [] (block (for i (to 0 9) (block (call log i))) (for i (downto 9 0) (block (call log i))) (for user (in users) (block (call log (. user name)))) (for _ (in (-> xs Array.reverse)) (block break)) (while (< (call Time.now) deadline) (block (call poll))) (while true (block continue)))))

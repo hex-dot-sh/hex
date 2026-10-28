@@ -7,11 +7,11 @@ expression: "dump(\"let a = 1\\n\\\n         let = 2\\n\\\n         let b = 3\\n
 (let c 4)
 (let e 6)
 
-error: expected a value name, found `=`
+error: expected a pattern, found `=`
  --> test.hex:2:5
   |
 2 | let = 2
-  |     ^ expected a value name
+  |     ^ expected a pattern
 
 error: expected an item, found `Console`
  --> test.hex:4:1

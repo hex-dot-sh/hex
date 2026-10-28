@@ -5,11 +5,11 @@ expression: "dump(\"let a = {\\n  let = 1\\n  let y = (2,\\n    3 +)\\n  y\\n}\\
 (let a (block y))
 (let b 2)
 
-error: expected a value name, found `=`
+error: expected a pattern, found `=`
  --> test.hex:2:7
   |
 2 |   let = 1
-  |       ^ expected a value name
+  |       ^ expected a pattern
 
 error: expected an expression, found `)`
  --> test.hex:4:8

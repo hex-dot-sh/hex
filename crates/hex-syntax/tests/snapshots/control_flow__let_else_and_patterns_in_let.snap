@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let f = () => {\\n  let owner = repo.owner else { return Error(NoOwner(repo.id)) }\\n  \\\n         let _ = sideEffect()\\n  let x: int = 1 else {\\n    panic(\\\"no\\\")\\n  }\\n  owner\\n}\\n\")"
+---
+(let f (fn [] (block (let owner (. repo owner) else (block (return (call Error (call NoOwner (. repo id)))))) (let _ (call sideEffect)) (let x : int 1 else (block (call panic "no"))) owner)))

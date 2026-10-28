@@ -64,6 +64,8 @@ pub struct Decorator {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemKind {
     Let(Let),
+    /// `let rec f = ... and g = ...`
+    LetRec(Vec<RecBinding>),
     Type(TypeItem),
     /// `module Vec = { ... }`
     Module {
@@ -76,14 +78,25 @@ pub enum ItemKind {
     Include(Path),
 }
 
-/// `let name: t = value` or `let mut name = value`, as an item or a
-/// statement.
+/// `let pattern: t = value`, `let mut name = value`, or
+/// `let pattern = value else { ... }`, as an item or a statement.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Let {
     pub mutable: bool,
+    pub pattern: Pattern,
+    pub annotation: Option<TypeExpr>,
+    pub value: Expr,
+    /// The block of `let ... else`, run when the pattern does not match.
+    pub else_block: Option<Box<Expr>>,
+}
+
+/// One function of `let rec f = ... and g = ...`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecBinding {
     pub name: Name,
     pub annotation: Option<TypeExpr>,
     pub value: Expr,
+    pub span: Span,
 }
 
 /// `type name<'a> = definition`, optionally `opaque`.
@@ -193,6 +206,53 @@ pub enum ExprKind {
         target: Box<Expr>,
         value: Box<Expr>,
     },
+    /// `if cond { ... } else ...`, where the else branch is a block or
+    /// another `if`.
+    If {
+        cond: Box<Expr>,
+        then_block: Box<Expr>,
+        else_branch: Option<Box<Expr>>,
+    },
+    /// `switch value { | pattern if guard => body ... }`
+    Switch {
+        value: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+    /// `for pattern in ... { ... }`
+    For {
+        pattern: Pattern,
+        iter: ForIter,
+        body: Box<Expr>,
+    },
+    /// `while cond { ... }`
+    While {
+        cond: Box<Expr>,
+        body: Box<Expr>,
+    },
+    Break,
+    Continue,
+    /// `return value`, or `return` alone, which returns `()` (D21.5).
+    Return(Option<Box<Expr>>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ForIter {
+    /// `a to b` (`down` false) or `a downto b`, both inclusive.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        down: bool,
+    },
+    /// Any `Iterable`: `for user in users`.
+    Each(Box<Expr>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -298,6 +358,7 @@ pub struct Stmt {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StmtKind {
     Let(Let),
+    LetRec(Vec<RecBinding>),
     /// `open Float`, which lasts until the end of the block (reference §9).
     Open(Path),
     Expr(Expr),

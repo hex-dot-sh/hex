@@ -1,0 +1,21 @@
+---
+source: crates/hex-syntax/tests/control_flow.rs
+expression: "dump(\"let f = () => {\\n  if x == {a: 1} { y }\\n  if x == ({a: 1}) { y }\\n  \\\n         if f({a: 1}) { y }\\n  if {x} { y }\\n  for p in [{a: 1}] { p }\\n  \\\n         switch {...u} { | _ => 1 }\\n}\\n\")"
+---
+(let f (fn [] (block (if (== x (record (a 1))) (block y)) (if (== x (record (a 1))) (block y)) (if (call f (record (a 1))) (block y)) (if (block x) (block y)) (for p (in (array (record (a 1)))) (block p)) (switch (record (... u)) (case _ 1)))))
+
+error: a record here needs parentheses
+ --> test.hex:2:11
+  |
+2 |   if x == {a: 1} { y }
+  |           ^^^^^^ record literal
+  |
+  = help: a `{` ends the head of `if`, `while`, `switch` and `for`; write `({...})`
+
+error: a record here needs parentheses
+ --> test.hex:7:10
+  |
+7 |   switch {...u} { | _ => 1 }
+  |          ^^^^^^ record literal
+  |
+  = help: a `{` ends the head of `if`, `while`, `switch` and `for`; write `({...})`
