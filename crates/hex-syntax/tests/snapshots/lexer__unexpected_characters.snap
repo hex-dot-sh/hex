@@ -25,7 +25,7 @@ expression: "dump(\"let x = a; b & c\\nlet y = d ^ e\\nlet héllo = 'é + 'b(\\n
 5:1    nl Let              let
 5:5       LowerIdent       z
 5:7       Eq               =
-5:10      LParen           (
+5:9       Char             '(
 6:1    nl Eof
 
 error: unexpected character `;`
@@ -84,10 +84,10 @@ error: invalid character `ü` in a name
   |
   = help: names may only contain ASCII letters, digits and `_`
 
-error: expected a type variable name after `'`
+error: unclosed character literal
  --> test.hex:5:9
   |
 5 | let z = '(
-  |         ^ type variable names start with a letter
+  |         ^ this character literal is never closed
   |
-  = help: write a type variable like `'a` or `'err`
+  = help: close it with `'`, as in `'a'`

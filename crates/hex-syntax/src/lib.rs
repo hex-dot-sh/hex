@@ -8,6 +8,6 @@ pub mod source;
 pub mod token;
 
 pub use diagnostic::{Diagnostic, Label, Severity};
-pub use lexer::{lex, Lexed};
+pub use lexer::{lex, unquote, Lexed};
 pub use source::{LineCol, SourceFile, Span};
 pub use token::{Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKind};

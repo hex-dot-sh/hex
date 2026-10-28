@@ -383,3 +383,17 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   berikutnya ikut panic. Usulan: (a), karena sejalan dengan "a change is never
   visible through another name".
 - **Status:** terbuka (diputuskan sebelum desain runtime M2)
+
+## [2026-10-28] D23. Baris baru di dalam string
+- **Konteks:** Reference §2 tidak menyebut apakah literal `"..."` boleh berisi
+  baris baru mentah (string multi-baris). Tidak ada contoh di spec atau
+  `examples/` yang memakainya. Muncul di T06.
+- **Opsi:** A. Dilarang: baris baru mentah di dalam `"..."` adalah error, dan
+  pesannya menyarankan `\n`. B. Boleh, seperti ReScript dan Rust; baris baru
+  ikut menjadi isi string.
+- **Usulan:** A untuk M1, dan berlaku juga untuk template string (T07).
+  - String yang lupa ditutup dilaporkan di baris tempat ia dibuka, tidak
+    menelan sisa file.
+  - Bisa dilonggarkan ke B nanti tanpa merusak program yang sudah ada
+    (alasan yang sama dengan D4).
+- **Status:** terbuka. T06 memakai A sampai diputuskan.

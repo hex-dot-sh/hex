@@ -28,6 +28,14 @@ pub enum TokenKind {
     Int(Option<IntSuffix>),
     /// `3.14`, `1e9`, `2.5e-3`, `1.5f32`, `1f32`.
     Float(Option<FloatSuffix>),
+    /// `'a'`, `'\n'`, `'\u{1F600}'`. The value comes from [`unquote`].
+    ///
+    /// [`unquote`]: crate::lexer::unquote
+    Char,
+    /// `"hi"`. The value comes from [`unquote`].
+    ///
+    /// [`unquote`]: crate::lexer::unquote
+    String,
 
     // Keywords, in the order of reference §1.
     And,

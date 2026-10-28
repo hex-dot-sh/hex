@@ -1,0 +1,67 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"let a = ''\\nlet b = 'ab'\\nlet c = '12'\\nlet d = '(\\nlet e = 'a b'\\n\")"
+---
+1:1       Let              let
+1:5       LowerIdent       a
+1:7       Eq               =
+1:9       Char             ''
+2:1    nl Let              let
+2:5       LowerIdent       b
+2:7       Eq               =
+2:9       Char             'ab'
+3:1    nl Let              let
+3:5       LowerIdent       c
+3:7       Eq               =
+3:9       Char             '12'
+4:1    nl Let              let
+4:5       LowerIdent       d
+4:7       Eq               =
+4:9       Char             '(
+5:1    nl Let              let
+5:5       LowerIdent       e
+5:7       Eq               =
+5:9       TypeVar          'a
+5:12      LowerIdent       b
+5:13      Char             '
+6:1    nl Eof
+
+error: empty character literal
+ --> test.hex:1:9
+  |
+1 | let a = ''
+  |         ^^ a character literal holds exactly one character
+  |
+  = help: for a single quote, write `'\''`
+
+error: character literal holds more than one character
+ --> test.hex:2:9
+  |
+2 | let b = 'ab'
+  |         ^^^^ more than one character
+  |
+  = help: for a string, use double quotes: `"ab"`
+
+error: character literal holds more than one character
+ --> test.hex:3:9
+  |
+3 | let c = '12'
+  |         ^^^^ more than one character
+  |
+  = help: for a string, use double quotes: `"12"`
+
+error: unclosed character literal
+ --> test.hex:4:9
+  |
+4 | let d = '(
+  |         ^ this character literal is never closed
+  |
+  = help: close it with `'`, as in `'a'`
+
+error: unclosed character literal
+ --> test.hex:5:13
+  |
+5 | let e = 'a b'
+  |             ^ this character literal is never closed
+  |
+  = help: close it with `'`, as in `'a'`

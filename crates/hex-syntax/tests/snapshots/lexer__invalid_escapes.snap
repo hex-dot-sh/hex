@@ -1,0 +1,113 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(r#\"let a = \"\\q\"\nlet b = '\\r'\nlet c = \"\\u1F600\"\nlet d = \"\\u{}\"\nlet e = \"\\u{1234567}\"\nlet f = \"\\u{D800}\"\nlet g = \"\\u{110000}\"\nlet h = \"\\u{12x}\"\nlet i = \"\\u{12\"\n\"#)"
+---
+1:1       Let              let
+1:5       LowerIdent       a
+1:7       Eq               =
+1:9       String           "\q"
+2:1    nl Let              let
+2:5       LowerIdent       b
+2:7       Eq               =
+2:9       Char             '\r'
+3:1    nl Let              let
+3:5       LowerIdent       c
+3:7       Eq               =
+3:9       String           "\u1F600"
+4:1    nl Let              let
+4:5       LowerIdent       d
+4:7       Eq               =
+4:9       String           "\u{}"
+5:1    nl Let              let
+5:5       LowerIdent       e
+5:7       Eq               =
+5:9       String           "\u{1234567}"
+6:1    nl Let              let
+6:5       LowerIdent       f
+6:7       Eq               =
+6:9       String           "\u{D800}"
+7:1    nl Let              let
+7:5       LowerIdent       g
+7:7       Eq               =
+7:9       String           "\u{110000}"
+8:1    nl Let              let
+8:5       LowerIdent       h
+8:7       Eq               =
+8:9       String           "\u{12x}"
+9:1    nl Let              let
+9:5       LowerIdent       i
+9:7       Eq               =
+9:9       String           "\u{12"
+10:1   nl Eof
+
+error: unknown escape `\q`
+ --> test.hex:1:10
+  |
+1 | let a = "\q"
+  |          ^^ not a valid escape
+  |
+  = help: the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`
+
+error: unknown escape `\r`
+ --> test.hex:2:10
+  |
+2 | let b = '\r'
+  |          ^^ not a valid escape
+  |
+  = help: the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`
+
+error: expected `{` after `\u`
+ --> test.hex:3:10
+  |
+3 | let c = "\u1F600"
+  |          ^^
+  |
+  = help: write a Unicode escape as `\u{...}` with 1 to 6 hex digits, as in `\u{1F600}`
+
+error: empty Unicode escape
+ --> test.hex:4:10
+  |
+4 | let d = "\u{}"
+  |          ^^^^
+  |
+  = help: write a Unicode escape as `\u{...}` with 1 to 6 hex digits, as in `\u{1F600}`
+
+error: Unicode escape has more than 6 hex digits
+ --> test.hex:5:10
+  |
+5 | let e = "\u{1234567}"
+  |          ^^^^^^^^^^^
+  |
+  = help: write a Unicode escape as `\u{...}` with 1 to 6 hex digits, as in `\u{1F600}`
+
+error: `\u{D800}` is not a Unicode scalar value
+ --> test.hex:6:10
+  |
+6 | let f = "\u{D800}"
+  |          ^^^^^^^^
+  |
+  = help: characters are 0 to D7FF and E000 to 10FFFF; surrogates (D800 to DFFF) are not allowed
+
+error: `\u{110000}` is not a Unicode scalar value
+ --> test.hex:7:10
+  |
+7 | let g = "\u{110000}"
+  |          ^^^^^^^^^^
+  |
+  = help: characters are 0 to D7FF and E000 to 10FFFF; surrogates (D800 to DFFF) are not allowed
+
+error: unclosed Unicode escape
+ --> test.hex:8:10
+  |
+8 | let h = "\u{12x}"
+  |          ^^^^^ expected a hex digit or `}`
+  |
+  = help: write a Unicode escape as `\u{...}` with 1 to 6 hex digits, as in `\u{1F600}`
+
+error: unclosed Unicode escape
+ --> test.hex:9:10
+  |
+9 | let i = "\u{12"
+  |          ^^^^^ expected `}`
+  |
+  = help: write a Unicode escape as `\u{...}` with 1 to 6 hex digits, as in `\u{1F600}`

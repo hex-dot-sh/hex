@@ -167,3 +167,60 @@ fn invalid_number_literals() {
          let j = 10u\n"
     ));
 }
+
+#[test]
+fn string_literals() {
+    insta::assert_snapshot!(dump(
+        r#""" "hi" "GET" "a \"quoted\" word" "tab\there\n" "back\\slash" "it\'s" "\u{1F600}\u{e9}" "héllo 😀"
+"#
+    ));
+}
+
+#[test]
+fn char_literals_and_type_variables() {
+    insta::assert_snapshot!(dump(
+        r"'a' 'Z' '_' 'é' '😀' ' ' '(' '\n' '\t' '\\' '\'' '\u{1F600}' '0'
+'a'..'z' option<'a> 'err ('a, 'b) 'a'b' 'x"
+    ));
+}
+
+#[test]
+fn invalid_escapes() {
+    insta::assert_snapshot!(dump(
+        r#"let a = "\q"
+let b = '\r'
+let c = "\u1F600"
+let d = "\u{}"
+let e = "\u{1234567}"
+let f = "\u{D800}"
+let g = "\u{110000}"
+let h = "\u{12x}"
+let i = "\u{12"
+"#
+    ));
+}
+
+#[test]
+fn invalid_char_literals() {
+    insta::assert_snapshot!(dump(
+        "let a = ''\nlet b = 'ab'\nlet c = '12'\nlet d = '(\nlet e = 'a b'\n"
+    ));
+}
+
+#[test]
+fn unclosed_strings() {
+    insta::assert_snapshot!(dump(
+        "let a = \"no end\nlet b = \"crlf\r\nlet c = \"line \\\nnext\"\nlet d = \"eof"
+    ));
+}
+
+#[test]
+fn unquote_values() {
+    use hex_syntax::unquote;
+    assert_eq!(unquote(r#""""#), "");
+    assert_eq!(unquote(r#""a \"b\" \\ \' c""#), r#"a "b" \ ' c"#);
+    assert_eq!(unquote(r#""\n\t""#), "\n\t");
+    assert_eq!(unquote(r#""\u{1F600}\u{e9}x""#), "😀éx");
+    assert_eq!(unquote(r"'\''"), "'");
+    assert_eq!(unquote("'é'"), "é");
+}

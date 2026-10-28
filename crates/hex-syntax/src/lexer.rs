@@ -4,6 +4,37 @@ use crate::diagnostic::Diagnostic;
 use crate::source::{SourceFile, Span};
 use crate::token::{Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKind};
 
+const ESCAPES_HELP: &str = r#"the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`"#;
+
+/// The value of a char or string literal token that lexed without errors:
+/// the text between its quotes, with escapes replaced.
+pub fn unquote(literal: &str) -> String {
+    let inner = &literal[1..literal.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let value = match chars.next() {
+            Some('n') => '\n',
+            Some('t') => '\t',
+            Some('u') => {
+                let hex: String = chars.by_ref().skip(1).take_while(|&c| c != '}').collect();
+                u32::from_str_radix(&hex, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .unwrap_or(char::REPLACEMENT_CHARACTER)
+            }
+            Some(other) => other,
+            None => break,
+        };
+        out.push(value);
+    }
+    out
+}
+
 /// The tokens of one file, ending with [`TokenKind::Eof`], its comments in
 /// source order, and any errors.
 #[derive(Debug)]
@@ -51,7 +82,8 @@ impl Lexer<'_> {
                 ' ' | '\t' | '\r' => self.pos += 1,
                 c if c.is_alphabetic() || c == '_' => self.name(start),
                 '0'..='9' => self.number(start),
-                '\'' => self.type_var(start),
+                '\'' => self.quote(start),
+                '"' => self.string(start),
                 '/' if self.rest().starts_with("//") => self.line_comment(start),
                 '/' if self.rest().starts_with("/*") => self.block_comment(start),
                 _ => match self.punctuation() {
@@ -189,18 +221,195 @@ impl Lexer<'_> {
         self.push(kind, start);
     }
 
-    fn type_var(&mut self, start: usize) {
+    /// A `'`: a char literal such as `'a'` or `'\n'`, or a type variable
+    /// such as `'a`. A name with a closing quote right after its first
+    /// character is a char; without one it is a type variable (D21.2).
+    fn quote(&mut self, start: usize) {
         self.pos += 1;
-        if self.peek().is_some_and(|c| c.is_alphabetic() || c == '_') {
+        let mut ahead = self.rest().chars();
+        let first = ahead.next();
+        let second = ahead.next();
+        if first.is_some_and(|c| c.is_alphabetic() || c == '_') && second != Some('\'') {
             self.eat_name_chars();
-            self.push(TokenKind::TypeVar, start);
-        } else {
-            self.diagnostics.push(
-                Diagnostic::error("expected a type variable name after `'`", self.span(start))
-                    .with_label("type variable names start with a letter")
-                    .with_help("write a type variable like `'a` or `'err`"),
-            );
+            if self.peek() == Some('\'') {
+                // `'ab'`: meant as a char, but holds more than one character.
+                self.pos += 1;
+                self.too_many_chars(start);
+                self.push(TokenKind::Char, start);
+            } else {
+                self.push(TokenKind::TypeVar, start);
+            }
+            return;
         }
+
+        match self.peek() {
+            Some('\'') => {
+                self.pos += 1;
+                self.diagnostics.push(
+                    Diagnostic::error("empty character literal", self.span(start))
+                        .with_label("a character literal holds exactly one character")
+                        .with_help(r"for a single quote, write `'\''`"),
+                );
+                self.push(TokenKind::Char, start);
+                return;
+            }
+            None | Some('\n') => {}
+            Some('\\') => {
+                self.escape();
+            }
+            Some(c) => self.pos += c.len_utf8(),
+        }
+
+        if self.peek() == Some('\'') {
+            self.pos += 1;
+        } else {
+            // `'12'`: look for the closing quote on this line, as long as no
+            // space comes first, so the whole literal is reported once.
+            let line = self.rest().split('\n').next().unwrap_or_default();
+            match line.find(['\'', ' ', '\t']) {
+                Some(end) if line[end..].starts_with('\'') => {
+                    self.pos += end + 1;
+                    self.too_many_chars(start);
+                }
+                _ => self.diagnostics.push(
+                    Diagnostic::error(
+                        "unclosed character literal",
+                        Span::new(start as u32, start as u32 + 1),
+                    )
+                    .with_label("this character literal is never closed")
+                    .with_help("close it with `'`, as in `'a'`"),
+                ),
+            }
+        }
+        self.push(TokenKind::Char, start);
+    }
+
+    fn too_many_chars(&mut self, start: usize) {
+        let span = self.span(start);
+        let inner = &self.text[start + 1..self.pos - 1];
+        self.diagnostics.push(
+            Diagnostic::error("character literal holds more than one character", span)
+                .with_label("more than one character")
+                .with_help(format!("for a string, use double quotes: `\"{inner}\"`")),
+        );
+    }
+
+    /// A string literal. A raw newline ends it with an error (D23).
+    fn string(&mut self, start: usize) {
+        self.pos += 1;
+        loop {
+            match self.peek() {
+                Some('"') => {
+                    self.pos += 1;
+                    break;
+                }
+                Some('\\') => {
+                    self.escape();
+                }
+                None | Some('\n') => {
+                    if self.text[..self.pos].ends_with('\r') {
+                        self.pos -= 1;
+                    }
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "unclosed string literal",
+                            Span::new(start as u32, start as u32 + 1),
+                        )
+                        .with_label("this string is never closed")
+                        .with_help(
+                            r#"close it with `"` on the same line; for a line break inside the string, write `\n`"#,
+                        ),
+                    );
+                    break;
+                }
+                Some(c) => self.pos += c.len_utf8(),
+            }
+        }
+        self.push(TokenKind::String, start);
+    }
+
+    /// Eats one escape sequence starting at its `\` (reference §2) and
+    /// returns its value, or reports it and returns `None`.
+    fn escape(&mut self) -> Option<char> {
+        let start = self.pos;
+        self.pos += 1;
+        let c = match self.peek() {
+            None | Some('\n' | '\r') => {
+                self.diagnostics.push(
+                    Diagnostic::error(r"expected an escape after `\`", self.span(start))
+                        .with_help(ESCAPES_HELP),
+                );
+                return None;
+            }
+            Some(c) => c,
+        };
+        self.pos += c.len_utf8();
+        match c {
+            'n' => Some('\n'),
+            't' => Some('\t'),
+            '\\' => Some('\\'),
+            '"' => Some('"'),
+            '\'' => Some('\''),
+            'u' => self.unicode_escape(start),
+            _ => {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        format!(r"unknown escape `\{}`", c.escape_debug()),
+                        self.span(start),
+                    )
+                    .with_label("not a valid escape")
+                    .with_help(ESCAPES_HELP),
+                );
+                None
+            }
+        }
+    }
+
+    /// The rest of `\u{...}`, after the `\u` that starts at `start`.
+    fn unicode_escape(&mut self, start: usize) -> Option<char> {
+        let help = r"write a Unicode escape as `\u{...}` with 1 to 6 hex digits, as in `\u{1F600}`";
+        if !self.rest().starts_with('{') {
+            self.diagnostics.push(
+                Diagnostic::error(r"expected `{` after `\u`", self.span(start)).with_help(help),
+            );
+            return None;
+        }
+        self.pos += 1;
+        let digits_start = self.pos;
+        self.eat_while(|c| c.is_ascii_hexdigit());
+        let digits = &self.text[digits_start..self.pos];
+        if !self.rest().starts_with('}') {
+            let label = match self.peek() {
+                Some(c) if c != '"' && c != '\'' && c != '\n' => "expected a hex digit or `}`",
+                _ => "expected `}`",
+            };
+            self.diagnostics.push(
+                Diagnostic::error("unclosed Unicode escape", self.span(start))
+                    .with_label(label)
+                    .with_help(help),
+            );
+            return None;
+        }
+        self.pos += 1;
+        let message = if digits.is_empty() {
+            "empty Unicode escape".to_string()
+        } else if digits.len() > 6 {
+            "Unicode escape has more than 6 hex digits".to_string()
+        } else {
+            let value = u32::from_str_radix(digits, 16).expect("hex digits");
+            match char::from_u32(value) {
+                Some(c) => return Some(c),
+                None => format!(r"`\u{{{digits}}}` is not a Unicode scalar value"),
+            }
+        };
+        let help = if digits.is_empty() || digits.len() > 6 {
+            help
+        } else {
+            "characters are 0 to D7FF and E000 to 10FFFF; surrogates (D800 to DFFF) are not allowed"
+        };
+        self.diagnostics
+            .push(Diagnostic::error(message, self.span(start)).with_help(help));
+        None
     }
 
     /// A number literal (reference §2). Range checks happen in the type

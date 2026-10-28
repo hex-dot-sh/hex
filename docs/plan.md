@@ -89,7 +89,7 @@ sumber .hex
 - [x] **T05: Literal angka.** Desimal, `0x`, `0o`, `0b`, `_`, sufiks `i8`–`u128`
   dan `f32`, float dengan titik dan eksponen, `1..9` sebagai int..int (D21).
   Error: sufiks salah, digit di luar basis. Rentang nilai dicek di T23.
-- [ ] **T06: Char dan string.** Escape `\n \t \\ \" \'` dan `\u{...}` (harus
+- [x] **T06: Char dan string.** Escape `\n \t \\ \" \'` dan `\u{...}` (harus
   scalar yang sah), aturan char lawan variabel tipe (D21). Error: tidak
   ditutup, escape salah, char kosong.
 - [ ] **T07: Template string.** Backtick dengan `${expr}` bersarang (kurung

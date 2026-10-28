@@ -1,0 +1,14 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(r#\"\"\" \"hi\" \"GET\" \"a \\\"quoted\\\" word\" \"tab\\there\\n\" \"back\\\\slash\" \"it\\'s\" \"\\u{1F600}\\u{e9}\" \"héllo 😀\"\n\"#)"
+---
+1:1       String           ""
+1:4       String           "hi"
+1:9       String           "GET"
+1:15      String           "a \"quoted\" word"
+1:35      String           "tab\there\n"
+1:49      String           "back\\slash"
+1:63      String           "it\'s"
+1:71      String           "\u{1F600}\u{e9}"
+1:89      String           "héllo 😀"
+2:1    nl Eof
