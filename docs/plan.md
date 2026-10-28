@@ -119,7 +119,7 @@ sumber .hex
 - [x] **T12: Record dan assignment.** `{a: 1, b}`, punning, spread
   `{...u, id: 99}`, field opsional `age: ?x`. `=` asosiatif kanan untuk
   variabel, field dan indeks.
-- [ ] **T13: Fungsi.** `x =>`, `_ =>`, `() =>`, `(a, b) =>`, parameter bertipe,
+- [x] **T13: Fungsi.** `x =>`, `_ =>`, `() =>`, `(a, b) =>`, parameter bertipe,
   tipe kembalian, `where 'a: Ord`, parameter `mut`, `~x`, `~x: t`,
   `~x=default`, `~x: option<t>=?`. Argumen: posisional, `~x=e`, `~x`
   (punning), `...` (partial), placeholder `_`.

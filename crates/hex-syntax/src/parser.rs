@@ -21,7 +21,7 @@ pub fn parse(file: &SourceFile) -> Parsed {
     let lexed = lex(file);
     let mut parser = Parser {
         file,
-        tokens: &lexed.tokens,
+        tokens: lexed.tokens,
         pos: 0,
         diagnostics: lexed.diagnostics,
         newlines: true,
@@ -41,7 +41,8 @@ type PResult<T> = Result<T, Reported>;
 
 struct Parser<'a> {
     file: &'a SourceFile,
-    tokens: &'a [Token],
+    /// Owned so that `>=` can be split in two after a type (see `close_angle`).
+    tokens: Vec<Token>,
     pos: usize,
     diagnostics: Vec<Diagnostic>,
     /// Whether a newline ends the current expression. True at the top level
@@ -363,7 +364,7 @@ impl Parser<'_> {
         };
         let args = if self.at(TokenKind::LParen) && self.same_line() {
             let open = self.bump();
-            Some(self.comma_list(TokenKind::RParen, "`)`", open)?)
+            Some(self.comma_list(TokenKind::RParen, "`)`", open, Self::expr)?)
         } else {
             None
         };
@@ -435,7 +436,7 @@ impl Parser<'_> {
                     break;
                 }
             }
-            self.expect(TokenKind::Gt, "`,` or `>`")?;
+            self.close_angle()?;
         }
         self.expect(TokenKind::Eq, "`=`")?;
         let definition = self.type_expr()?;
@@ -477,6 +478,28 @@ impl Parser<'_> {
         Ok(ItemKind::Module { name, items })
     }
 
+    /// The `>` that ends type arguments. The lexer reads `>=` as one token,
+    /// so in `~port: option<int>=?` it is split into `>` and `=` here.
+    fn close_angle(&mut self) -> PResult<Token> {
+        let token = self.peek();
+        if token.kind == TokenKind::GtEq {
+            let gt = Span::new(token.span.start, token.span.start + 1);
+            let eq = Span::new(token.span.start + 1, token.span.end);
+            self.tokens[self.pos] = Token {
+                kind: TokenKind::Gt,
+                span: gt,
+                newline_before: token.newline_before,
+            };
+            let eq_token = Token {
+                kind: TokenKind::Eq,
+                span: eq,
+                newline_before: false,
+            };
+            self.tokens.insert(self.pos + 1, eq_token);
+        }
+        self.expect(TokenKind::Gt, "`,` or `>`")
+    }
+
     /// `Geometry`, `Net.Http`.
     fn module_path(&mut self) -> PResult<Path> {
         let first = self.expect(TokenKind::UpperIdent, "a module name")?;
@@ -514,7 +537,7 @@ impl Parser<'_> {
                             break;
                         }
                     }
-                    self.expect(TokenKind::Gt, "`,` or `>`")?;
+                    self.close_angle()?;
                 }
                 Ok(TypeExpr {
                     kind: TypeExprKind::Named { path, args },
@@ -760,30 +783,245 @@ impl Parser<'_> {
         })
     }
 
-    /// `(a, b)` after a callee. The current token is the `(`.
-    fn call_args(&mut self) -> PResult<Vec<Expr>> {
+    /// `(a, ~b=c, _, ...)` after a callee. The current token is the `(`.
+    /// Positional arguments come before labeled ones, and `...` comes last
+    /// (reference §5).
+    fn call_args(&mut self) -> PResult<Vec<Arg>> {
         let open = self.bump();
-        self.comma_list(TokenKind::RParen, "`)`", open)
+        let args = self.comma_list(TokenKind::RParen, "`)`", open, Self::arg)?;
+        let mut labeled: Option<Span> = None;
+        for (i, arg) in args.iter().enumerate() {
+            match arg.kind {
+                ArgKind::Labeled { .. } => {
+                    labeled.get_or_insert(arg.span);
+                }
+                ArgKind::Partial if i + 1 < args.len() => {
+                    self.report(
+                        Diagnostic::error("`...` must be the last argument", arg.span)
+                            .with_label("not last")
+                            .with_help("write `...` at the end, as in `add(10, ...)`"),
+                    );
+                }
+                ArgKind::Positional(_) | ArgKind::Placeholder => {
+                    if let Some(first) = labeled {
+                        self.report(
+                            Diagnostic::error(
+                                "positional arguments must come before labeled ones",
+                                arg.span,
+                            )
+                            .with_label("positional argument")
+                            .with_secondary(first, "labeled argument before it")
+                            .with_help("move this argument before the first `~` argument"),
+                        );
+                    }
+                }
+                ArgKind::Partial => {}
+            }
+        }
+        Ok(args)
     }
 
-    /// Expressions separated by commas up to `close`, which is eaten. A
-    /// trailing comma is allowed.
-    fn comma_list(
+    /// One call argument: `e`, `~name=e`, `~name`, `_` or `...`.
+    fn arg(&mut self) -> PResult<Arg> {
+        let start = self.peek().span;
+        let next = self.nth(1).kind;
+        let kind = match self.peek().kind {
+            TokenKind::Tilde => {
+                self.bump();
+                let label = self.lower_name("a label name after `~`")?;
+                let value = match self.eat(TokenKind::Eq) {
+                    Some(_) => Some(self.expr()?),
+                    None => None,
+                };
+                ArgKind::Labeled { label, value }
+            }
+            TokenKind::Underscore if matches!(next, TokenKind::Comma | TokenKind::RParen) => {
+                self.bump();
+                ArgKind::Placeholder
+            }
+            TokenKind::DotDotDot if matches!(next, TokenKind::Comma | TokenKind::RParen) => {
+                self.bump();
+                ArgKind::Partial
+            }
+            _ => ArgKind::Positional(self.expr()?),
+        };
+        Ok(Arg {
+            kind,
+            span: self.since(start),
+        })
+    }
+
+    /// Items separated by commas up to `close`, which is eaten. Newlines do
+    /// not matter inside, and a trailing comma is allowed.
+    fn comma_list<T>(
         &mut self,
         close: TokenKind,
         close_text: &str,
         open: Token,
-    ) -> PResult<Vec<Expr>> {
+        mut item: impl FnMut(&mut Self) -> PResult<T>,
+    ) -> PResult<Vec<T>> {
         self.with_newlines(false, |p| {
             let mut items = Vec::new();
             while !p.at(close) {
-                items.push(p.expr()?);
+                items.push(item(p)?);
                 if p.eat(TokenKind::Comma).is_none() {
                     break;
                 }
             }
             p.close(close, &format!("`,` or {close_text}"), open)?;
             Ok(items)
+        })
+    }
+
+    /// Whether the `(` at the current token starts a function's parameter
+    /// list: its matching `)` is followed by `=>`, a return type or `where`.
+    fn paren_starts_function(&self) -> bool {
+        let mut depth = 0usize;
+        for (i, token) in self.tokens[self.pos..].iter().enumerate() {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let after = self.tokens[self.pos + i + 1..].first();
+                        return after.is_some_and(|t| {
+                            matches!(
+                                t.kind,
+                                TokenKind::FatArrow | TokenKind::Colon | TokenKind::Where
+                            )
+                        });
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `x => body`, `_ => body`, or `(params): t where 'a: Ord => body`.
+    fn function(&mut self) -> PResult<Expr> {
+        let start = self.peek().span;
+        let params = if self.at(TokenKind::LParen) {
+            let open = self.bump();
+            self.comma_list(TokenKind::RParen, "`)`", open, Self::param)?
+        } else {
+            let token = self.bump();
+            let kind = if token.kind == TokenKind::Underscore {
+                PatternKind::Wildcard
+            } else {
+                PatternKind::Var(self.name(token))
+            };
+            vec![Param {
+                kind: ParamKind::Positional {
+                    mutable: false,
+                    pattern: Pattern {
+                        kind,
+                        span: token.span,
+                    },
+                    annotation: None,
+                },
+                span: token.span,
+            }]
+        };
+        let return_type = match self.eat(TokenKind::Colon) {
+            Some(_) => Some(self.type_expr()?),
+            None => None,
+        };
+        let mut bounds = Vec::new();
+        if self.eat(TokenKind::Where).is_some() {
+            loop {
+                bounds.push(self.bound()?);
+                if self.eat(TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+        }
+        if !self.at(TokenKind::FatArrow) {
+            let diagnostic = self
+                .expected_error("`=>`")
+                .with_help("a function is written `(params) => body`");
+            return Err(self.report(diagnostic));
+        }
+        self.bump();
+        let body = self.expr()?;
+        Ok(Expr {
+            span: start.to(body.span),
+            kind: ExprKind::Function(Box::new(Function {
+                params,
+                return_type,
+                bounds,
+                body,
+            })),
+        })
+    }
+
+    /// `'a: Ord`
+    fn bound(&mut self) -> PResult<Bound> {
+        let var = self.expect(TokenKind::TypeVar, "a type variable such as `'a`")?;
+        self.expect(TokenKind::Colon, "`:`")?;
+        let trait_name = self.module_path()?;
+        Ok(Bound {
+            span: self.since(var.span),
+            var: self.name(var),
+            trait_name,
+        })
+    }
+
+    /// One parameter: `x`, `_`, `mut v: t`, `~name`, `~name: t=default`,
+    /// `~name: t=?`.
+    fn param(&mut self) -> PResult<Param> {
+        let start = self.peek().span;
+        let kind = if self.eat(TokenKind::Tilde).is_some() {
+            let label = self.lower_name("a label name after `~`")?;
+            let annotation = match self.eat(TokenKind::Colon) {
+                Some(_) => Some(self.type_expr()?),
+                None => None,
+            };
+            let default = match self.eat(TokenKind::Eq) {
+                None => None,
+                Some(_) if self.eat(TokenKind::Question).is_some() => Some(ParamDefault::Optional),
+                Some(_) => Some(ParamDefault::Value(self.expr()?)),
+            };
+            ParamKind::Labeled {
+                label,
+                annotation,
+                default,
+            }
+        } else {
+            let mutable = self.eat(TokenKind::Mut).is_some();
+            let token = self.peek();
+            let kind = match token.kind {
+                TokenKind::Underscore => PatternKind::Wildcard,
+                TokenKind::LowerIdent => PatternKind::Var(self.name(token)),
+                _ => return Err(self.expected("a parameter name")),
+            };
+            self.bump();
+            let pattern = Pattern {
+                kind,
+                span: token.span,
+            };
+            let annotation = match self.eat(TokenKind::Colon) {
+                Some(_) => Some(self.type_expr()?),
+                None => None,
+            };
+            if let Some(eq) = self.eat(TokenKind::Eq) {
+                let name = self.text(token).to_string();
+                let diagnostic =
+                    Diagnostic::error("only labeled parameters can have a default", eq.span)
+                        .with_label("default value")
+                        .with_help(format!("make it labeled: `~{name}=...`"));
+                return Err(self.report(diagnostic));
+            }
+            ParamKind::Positional {
+                mutable,
+                pattern,
+                annotation,
+            }
+        };
+        Ok(Param {
+            kind,
+            span: self.since(start),
         })
     }
 
@@ -802,7 +1040,18 @@ impl Parser<'_> {
 
     fn primary(&mut self) -> PResult<Expr> {
         let token = self.peek();
+        let next = self.nth(1).kind;
         let kind = match token.kind {
+            TokenKind::LowerIdent | TokenKind::Underscore if next == TokenKind::FatArrow => {
+                return self.function();
+            }
+            TokenKind::LParen if self.paren_starts_function() => return self.function(),
+            TokenKind::Underscore => {
+                let diagnostic = self.expected_error("an expression").with_help(
+                    "`_` can stand for an argument directly inside a call, as in `f(_, x)`",
+                );
+                return Err(self.report(diagnostic));
+            }
             TokenKind::Int(suffix) => {
                 self.bump();
                 let text = self.text(token);
@@ -859,7 +1108,7 @@ impl Parser<'_> {
             TokenKind::LBrace => return self.brace(),
             TokenKind::LBracket => {
                 let open = self.bump();
-                ExprKind::Array(self.comma_list(TokenKind::RBracket, "`]`", open)?)
+                ExprKind::Array(self.comma_list(TokenKind::RBracket, "`]`", open, Self::expr)?)
             }
             _ => return Err(self.expected("an expression")),
         };
@@ -894,7 +1143,7 @@ impl Parser<'_> {
             self.report(diagnostic);
         }
         let mut elements = vec![first];
-        elements.extend(self.comma_list(TokenKind::RParen, "`)`", open)?);
+        elements.extend(self.comma_list(TokenKind::RParen, "`)`", open, Self::expr)?);
         Ok(Expr {
             kind: ExprKind::Tuple(elements),
             span: self.since(open.span),

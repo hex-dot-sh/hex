@@ -1,0 +1,10 @@
+---
+source: crates/hex-syntax/tests/functions.rs
+expression: "dump(\"let a = greet(~name=\\\"Ada\\\")\\n\\\n         let b = greet(~name)\\n\\\n         let c = f(1, 2, ~x=3, ~y)\\n\\\n         let d = add(10, ...)\\n\\\n         let e = items->Array.map(Tag.apply(_, New))\\n\\\n         let g = f(_)\\n\")"
+---
+(let a (call greet (~name "Ada")))
+(let b (call greet ~name))
+(let c (call f 1 2 (~x 3) ~y))
+(let d (call add 10 ...))
+(let e (-> items (Array.map (call Tag.apply _ New))))
+(let g (call f _))

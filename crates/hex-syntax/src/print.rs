@@ -127,18 +127,33 @@ pub fn expr(e: &Expr) -> String {
             list("record", spread.chain(fields))
         }
         ExprKind::Assign { target, value } => format!("(= {} {})", expr(target), expr(value)),
+        ExprKind::Function(function) => {
+            let params: Vec<String> = function.params.iter().map(param).collect();
+            let mut out = format!("(fn [{}]", params.join(" "));
+            if let Some(ty) = &function.return_type {
+                out.push_str(&format!(" : {}", type_expr(ty)));
+            }
+            for bound in &function.bounds {
+                out.push_str(&format!(
+                    " where {}: {}",
+                    bound.var.text,
+                    path(&bound.trait_name)
+                ));
+            }
+            format!("{out} {})", expr(&function.body))
+        }
         ExprKind::Tuple(elements) => list("tuple", elements.iter().map(expr)),
         ExprKind::Array(elements) => list("array", elements.iter().map(expr)),
         ExprKind::Call { callee, args } => list(
             "call",
-            std::iter::once(callee.as_ref()).chain(args).map(expr),
+            std::iter::once(expr(callee)).chain(args.iter().map(arg)),
         ),
         ExprKind::Field { value, name } => format!("(. {} {})", expr(value), name.text),
         ExprKind::Index { value, index } => format!("(index {} {})", expr(value), expr(index)),
         ExprKind::Pipe { value, func, args } => match args {
             None => format!("(-> {} {})", expr(value), expr(func)),
             Some(args) => {
-                let call = list(&expr(func), args.iter().map(expr));
+                let call = list(&expr(func), args.iter().map(arg));
                 format!("(-> {} {call})", expr(value))
             }
         },
@@ -153,6 +168,55 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Binary { op, lhs, rhs, .. } => {
             format!("({} {} {})", op.as_str(), expr(lhs), expr(rhs))
         }
+    }
+}
+
+fn param(param: &Param) -> String {
+    let annotated = |name: String, annotation: &Option<TypeExpr>| match annotation {
+        Some(ty) => format!("({name} : {})", type_expr(ty)),
+        None => name,
+    };
+    match &param.kind {
+        ParamKind::Positional {
+            mutable,
+            pattern: p,
+            annotation,
+        } => {
+            let name = format!("{}{}", if *mutable { "mut " } else { "" }, pattern(p));
+            annotated(name, annotation)
+        }
+        ParamKind::Labeled {
+            label,
+            annotation,
+            default,
+        } => {
+            let name = annotated(format!("~{}", label.text), annotation);
+            match default {
+                None => name,
+                Some(ParamDefault::Optional) => format!("({name} =?)"),
+                Some(ParamDefault::Value(value)) => format!("({name} = {})", expr(value)),
+            }
+        }
+    }
+}
+
+fn arg(arg: &Arg) -> String {
+    match &arg.kind {
+        ArgKind::Positional(value) => expr(value),
+        ArgKind::Labeled { label, value: None } => format!("~{}", label.text),
+        ArgKind::Labeled {
+            label,
+            value: Some(value),
+        } => format!("(~{} {})", label.text, expr(value)),
+        ArgKind::Placeholder => "_".to_string(),
+        ArgKind::Partial => "...".to_string(),
+    }
+}
+
+pub fn pattern(pattern: &Pattern) -> String {
+    match &pattern.kind {
+        PatternKind::Wildcard => "_".to_string(),
+        PatternKind::Var(name) => name.text.clone(),
     }
 }
 

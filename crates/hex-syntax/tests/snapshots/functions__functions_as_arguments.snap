@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/functions.rs
+expression: "dump(\"let a = items->Array.forEach(item => total = total + item.price)\\n\\\n         let b = xs->Array.reduce(0.0, (a, b) => a + b)\\n\\\n         let c = router->Http.get(\\\"/hit\\\", _ => {\\n  Ok(Http.text(\\\"ok\\\"))\\n})\\n\\\n         let d = f((x) => x, (y))\\n\")"
+---
+(let a (-> items (Array.forEach (fn [item] (= total (+ total (. item price)))))))
+(let b (-> xs (Array.reduce 0.0 (fn [a b] (+ a b)))))
+(let c (-> router (Http.get "/hit" (fn [_] (block (call Ok (call Http.text "ok")))))))
+(let d (call f (fn [x] x) y))

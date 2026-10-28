@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/functions.rs
+expression: "dump(\"let a = x => x + 1\\n\\\n         let b = _ => 0\\n\\\n         let c = () => 42\\n\\\n         let d = (a, b) => a + b\\n\\\n         let e = (w: float, h: float): float => w * h\\n\\\n         let f = (mut v: array<float>) => v\\n\\\n         let g = (_, _x) => 1\\n\\\n         let h = (a,\\n  b,\\n) => a\\n\")"
+---
+(let a (fn [x] (+ x 1)))
+(let b (fn [_] 0))
+(let c (fn [] 42))
+(let d (fn [a b] (+ a b)))
+(let e (fn [(w : float) (h : float)] : float (* w h)))
+(let f (fn [(mut v : array<float>)] v))
+(let g (fn [_ _x] 1))
+(let h (fn [a b] a))

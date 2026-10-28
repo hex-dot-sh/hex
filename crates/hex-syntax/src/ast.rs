@@ -147,14 +147,16 @@ pub enum ExprKind {
         spread: Option<Box<Expr>>,
         fields: Vec<RecordField>,
     },
+    /// `x => body` or `(params): t where 'a: Ord => body` (reference §5).
+    Function(Box<Function>),
     /// `(a, b)`, with at least two elements.
     Tuple(Vec<Expr>),
     /// `[a, b]`
     Array(Vec<Expr>),
-    /// `f(a, b)`, `Some(x)`, `Ok()`.
+    /// `f(a, b)`, `Some(x)`, `Ok()`, `greet(~name="Ada")`.
     Call {
         callee: Box<Expr>,
-        args: Vec<Expr>,
+        args: Vec<Arg>,
     },
     /// `value.name`
     Field {
@@ -171,7 +173,7 @@ pub enum ExprKind {
     Pipe {
         value: Box<Expr>,
         func: Box<Expr>,
-        args: Option<Vec<Expr>>,
+        args: Option<Vec<Arg>>,
     },
     /// `value?`
     Try(Box<Expr>),
@@ -191,6 +193,89 @@ pub enum ExprKind {
         target: Box<Expr>,
         value: Box<Expr>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Function {
+    pub params: Vec<Param>,
+    pub return_type: Option<TypeExpr>,
+    pub bounds: Vec<Bound>,
+    pub body: Expr,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub kind: ParamKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamKind {
+    /// `x`, `_`, `mut v: array<float>`.
+    Positional {
+        mutable: bool,
+        pattern: Pattern,
+        annotation: Option<TypeExpr>,
+    },
+    /// `~name`, `~name: t`, `~greeting="Hello"`, `~port: option<int>=?`.
+    Labeled {
+        label: Name,
+        annotation: Option<TypeExpr>,
+        default: Option<ParamDefault>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamDefault {
+    /// `~greeting="Hello"`
+    Value(Expr),
+    /// `~port=?`: the argument arrives as an `option`.
+    Optional,
+}
+
+/// `where 'a: Ord`
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bound {
+    pub var: Name,
+    pub trait_name: Path,
+    pub span: Span,
+}
+
+/// One argument of a call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub kind: ArgKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArgKind {
+    Positional(Expr),
+    /// `~name=value`, or `~name` alone (punning) with `value` `None`.
+    Labeled {
+        label: Name,
+        value: Option<Expr>,
+    },
+    /// `_`: the call becomes a function of the missing argument, as in
+    /// `Tag.apply(_, New)`.
+    Placeholder,
+    /// `...` as the last argument: explicit partial application.
+    Partial,
+}
+
+/// Patterns. Only names and `_` so far; the rest comes in T15.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatternKind {
+    /// `_`
+    Wildcard,
+    /// `x`
+    Var(Name),
 }
 
 /// One field of a record literal.

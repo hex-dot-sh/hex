@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/functions.rs
+expression: "dump(\"let max = (a: 'a, b: 'a): 'a where 'a: Ord => a\\n\\\n         let show = (x: 'a) where 'a: Show => x\\n\\\n         let two = (a: 'a, b: 'b) where 'a: Ord, 'b: Show => a\\n\\\n         let main = (_args: array<string>): result<unit, Error.t> => {\\n  Ok()\\n}\\n\")"
+---
+(let max (fn [(a : 'a) (b : 'a)] : 'a where 'a: Ord a))
+(let show (fn [(x : 'a)] where 'a: Show x))
+(let two (fn [(a : 'a) (b : 'b)] where 'a: Ord where 'b: Show a))
+(let main (fn [(_args : array<string>)] : result<unit, Error.t> (block (call Ok))))
