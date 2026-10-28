@@ -1,0 +1,18 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type shape = Circle({radius: float}) | Square(float) | Empty\\n\\\n         type point = {x: float, y: float}\\n\\\n         type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)\\n\\\n         let area = (s: shape) => switch s {\\n  | Circle({radius}) => radius * radius\\n  | Square(w) => w * w\\n  | Empty => 0.0\\n  }\\n\\\n         let name = n => switch n { | 0 => \\\"zero\\\" | 1 | 2 => \\\"few\\\" | 3..9 => \\\"some\\\" | _ => \\\"many\\\" }\\n\\\n         let first = xs => switch xs { | [] => None | [x, ...rest] => Some((x, rest)) }\\n\\\n         let rec size = t => switch t { | Leaf => 0 | Node(l, _, r) => size(l) + 1 + size(r) }\\n\\\n         let isOrigin = p => switch p { | {x: 0.0, y: 0.0} => true | _ => false }\\n\\\n         let both = pair => switch pair { | (true, true) => 1 | (false, _) | (_, false) => 0 }\\n\\\n         let positive = o => switch o { | Some(n) if n > 0 => n | Some(_) => 0 | None => -1 }\\n\\\n         let message = r => switch r { | Ok() => \\\"ok\\\" | Error(e) => e }\\n\\\n         let kind = c => switch c { | 'a'..'z' => \\\"lower\\\" | 'A'..'Z' => \\\"upper\\\" | _ => \\\"other\\\" }\\n\\\n         let byte = (b: u8) => switch b { | 0u8..127u8 => \\\"ascii\\\" | 128u8..255u8 => \\\"high\\\" }\\n\\\n         let whole = o => switch o { | Some(_) as all => all | None => None }\\n\\\n         let either = r => switch r { | Ok(x) | Error(x) => x }\\n\\\n         let pairs = xs => switch xs { | [] | [_] => 0 | [a, b, ...rest] => a + b }\\n\\\n         let (a, b) = (1, \\\"x\\\")\\n\\\n         let {x, y} = {x: 1.0, y: 2.0}\\n\\\n         let unwrap = (o: option<int>) => {\\n  let Some(v) = o else { panic(\\\"none\\\") }\\n  v\\n}\\n\")"
+---
+area: shape => float
+name: int => string
+first: array<'a> => option<('a, array<'a>)>
+size: tree<'a> => int
+isOrigin: point => bool
+both: ((bool, bool)) => int
+positive: option<int> => int
+message: result<unit, string> => string
+kind: char => string
+byte: u8 => string
+whole: option<'a> => option<'a>
+either: result<'a, 'a> => 'a
+pairs: array<int> => int
+unwrap: option<int> => int

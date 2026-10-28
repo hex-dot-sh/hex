@@ -1,0 +1,182 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type shape = Circle({radius: float}) | Square(float) | Empty\\n\\\n         type color = Red | Green | Blue\\n\\\n         let a = (s: shape) => switch s { | Circle(_) => 1 }\\n\\\n         let b = (c: color) => switch c { | Red => 1 | Green => 2 | Red => 3 | Blue => 4 }\\n\\\n         let c = (n: int) => switch n { | 0 => \\\"a\\\" | 1 => \\\"b\\\" }\\n\\\n         let d = (o: option<int>) => switch o { | Some(n) if n > 0 => n | None => 0 }\\n\\\n         let e = (xs: array<int>) => switch xs { | [] => 0 | [_] => 1 }\\n\\\n         let f = (p: (bool, bool)) => switch p { | (true, _) => 1 | (_, true) => 2 }\\n\\\n         let g = (s: string) => switch s { | \\\"a\\\" => 1 }\\n\\\n         let h = (s: shape) => switch s { | Square => 1 | _ => 0 }\\n\\\n         let i = (s: shape) => switch s { | Empty(x) => 1 | _ => 0 }\\n\\\n         let j = (c: color) => switch c { | \\\"red\\\" => 1 | _ => 0 }\\n\\\n         let k = (n: int) => switch n { | 9..1 => 1 | _ => 0 }\\n\\\n         let m = (o: option<int>) => {\\n  let Some(v) = o\\n  v\\n}\\n\\\n         let n = (x: int) => {\\n  let y = x else { panic(\\\"x\\\") }\\n  y\\n}\\n\\\n         let o = (Some(v)) => v\\n\\\n         let p = (r: result<int, string>) => switch r { | Ok(x) | Error(x) => 0 }\\n\\\n         let q = (n: int) => switch n { | 300u8 => 1 | _ => 0 }\\n\\\n         let r = (n: int) => switch n { | _ => 1 | 0 => 2 }\\n\\\n         let s = (c: color) => switch c { | Red => 1 | _ => 2 }\\n\\\n         let t = (b: u8) => switch b { | 0u8..100u8 => 1 | 200u8..255u8 => 2 }\\n\\\n         let u = (s: shape) => switch s { | Square(1.0) => 1 | Circle(_) | Empty => 0 }\\n\")"
+---
+a: shape => int
+b: color => int
+c: int => string
+d: option<int> => int
+e: array<int> => int
+f: ((bool, bool)) => int
+g: string => int
+h: shape => int
+i: shape => int
+j: color => int
+k: int => int
+m: option<int> => int
+n: int => int
+o: option<'a> => 'a
+p: result<int, string> => int
+q: int => int
+r: int => int
+s: color => int
+t: u8 => int
+u: shape => int
+
+error: `switch` does not handle every case
+ --> test.hex:3:30
+  |
+3 | let a = (s: shape) => switch s { | Circle(_) => 1 }
+  |                              ^ missing cases: `Square(_)` and `Empty`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+warning: unreachable case
+ --> test.hex:4:60
+  |
+4 | let b = (c: color) => switch c { | Red => 1 | Green => 2 | Red => 3 | Blue => 4 }
+  |                                                            ^^^ the cases above already match every value this matches
+  |
+  = help: remove it, or move it above the cases that cover it
+
+error: `switch` does not handle every case
+ --> test.hex:5:28
+  |
+5 | let c = (n: int) => switch n { | 0 => "a" | 1 => "b" }
+  |                            ^ missing case: `_`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: `switch` does not handle every case
+ --> test.hex:6:36
+  |
+6 | let d = (o: option<int>) => switch o { | Some(n) if n > 0 => n | None => 0 }
+  |                                    ^ missing case: `Some(_)`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: `switch` does not handle every case
+ --> test.hex:7:36
+  |
+7 | let e = (xs: array<int>) => switch xs { | [] => 0 | [_] => 1 }
+  |                                    ^^ missing case: `[_, _, ..._]`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: `switch` does not handle every case
+ --> test.hex:8:37
+  |
+8 | let f = (p: (bool, bool)) => switch p { | (true, _) => 1 | (_, true) => 2 }
+  |                                     ^ missing case: `(false, false)`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: `switch` does not handle every case
+ --> test.hex:9:31
+  |
+9 | let g = (s: string) => switch s { | "a" => 1 }
+  |                               ^ missing case: `_`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: `Square` needs its payload
+  --> test.hex:10:36
+   |
+10 | let h = (s: shape) => switch s { | Square => 1 | _ => 0 }
+   |                                    ^^^^^^ `Square` holds a value
+   |
+   = help: write `Square(_)` to ignore it
+
+error: `Empty` takes no payload
+  --> test.hex:11:36
+   |
+11 | let i = (s: shape) => switch s { | Empty(x) => 1 | _ => 0 }
+   |                                    ^^^^^^^^ given a payload here
+   |
+   = help: write `Empty` without parentheses
+
+error: mismatched types
+  --> test.hex:12:36
+   |
+12 | let j = (c: color) => switch c { | "red" => 1 | _ => 0 }
+   |                                    ^^^^^ expected `color`, found `string`
+
+error: this range is empty
+  --> test.hex:13:34
+   |
+13 | let k = (n: int) => switch n { | 9..1 => 1 | _ => 0 }
+   |                                  ^^^^ the start is after the end
+   |
+   = help: write the smaller bound first
+
+error: this pattern might not match
+  --> test.hex:15:7
+   |
+15 |   let Some(v) = o
+   |       ^^^^^^^ `None` is not handled
+   |
+   = help: handle the other cases with `let ... else { ... }`, or use a `switch`
+
+warning: this pattern always matches, so the `else` block never runs
+  --> test.hex:19:7
+   |
+19 |   let y = x else { panic("x") }
+   |       ^ matches every value
+   |                  -------------- never runs
+   |
+   = help: remove the `else` block
+
+error: this parameter pattern might not match
+  --> test.hex:22:10
+   |
+22 | let o = (Some(v)) => v
+   |          ^^^^^^^ `None` is not handled
+   |
+   = help: take the value as a name, and match it with `switch` in the body
+
+error: mismatched types
+  --> test.hex:23:64
+   |
+23 | let p = (r: result<int, string>) => switch r { | Ok(x) | Error(x) => 0 }
+   |                                                                ^ expected `int`, found `string`
+   |                                                                - every alternative must give it one type
+
+error: integer literal out of range for `u8`
+  --> test.hex:24:34
+   |
+24 | let q = (n: int) => switch n { | 300u8 => 1 | _ => 0 }
+   |                                  ^^^^^ `u8` holds values from 0 to 255
+   |
+   = help: use a wider type, such as `300u16`
+
+error: mismatched types
+  --> test.hex:24:34
+   |
+24 | let q = (n: int) => switch n { | 300u8 => 1 | _ => 0 }
+   |                                  ^^^^^ expected `int`, found `u8`
+   |
+   = help: number types never convert implicitly; change one of them so both are `int` or both are `u8`
+
+warning: unreachable case
+  --> test.hex:25:43
+   |
+25 | let r = (n: int) => switch n { | _ => 1 | 0 => 2 }
+   |                                           ^ the cases above already match every value this matches
+   |
+   = help: remove it, or move it above the cases that cover it
+
+error: `switch` does not handle every case
+  --> test.hex:27:27
+   |
+27 | let t = (b: u8) => switch b { | 0u8..100u8 => 1 | 200u8..255u8 => 2 }
+   |                           ^ missing case: `101..199`
+   |
+   = help: add a case for each, or `| _ => ...` for everything else
+
+error: `switch` does not handle every case
+  --> test.hex:28:30
+   |
+28 | let u = (s: shape) => switch s { | Square(1.0) => 1 | Circle(_) | Empty => 0 }
+   |                              ^ missing case: `Square(_)`
+   |
+   = help: add a case for each, or `| _ => ...` for everything else

@@ -177,7 +177,7 @@ sumber .hex
   namanya), punning, spread, field opsional (`age: 54` jadi `Some(54)`, `?x`
   meneruskan option, tidak ditulis jadi `None`), membaca field `?` sebagai
   option.
-- [ ] **T26: Pola dan switch.** Penentuan tipe pola. Cek exhaustive dan
+- [x] **T26: Pola dan switch.** Penentuan tipe pola. Cek exhaustive dan
   kegunaan lengan (algoritma Maranget) untuk tuple, record, array dengan rest,
   literal, range, or dan `as`. Guard tidak dihitung. Error menyebut nilai yang
   belum tertangani (`missing case: Square(_)`), dan lengan yang tak terjangkau

@@ -24,11 +24,15 @@
 //! parameter, a spread), or else from the type its fields fit (§7). The
 //! context also types the parameters of a function passed as an argument.
 //!
-//! Done so far (T20–T25): literals (D4), names, `let` and generalization,
+//! Patterns are checked against the value they match; a `switch` must
+//! handle every case and gets warnings for unreachable ones, and a `let` or
+//! parameter pattern must always match (see [`crate::exhaustive`]).
+//!
+//! Done so far (T20–T26): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
-//! indexing, pipes, annotations, operators, type declarations, records and
-//! field access. Still to come: patterns (with literal ranges) and `switch`
-//! in T26, loops and `return` in T28, `?` in T29, modules in T31 and labeled
+//! indexing, pipes, annotations, operators, type declarations, records,
+//! field access, patterns and `switch`. Still to come: loops and `return`
+//! in T28, `?` in T29, modules in T31 and labeled
 //! arguments in T32. Until then those forms have the type [`Type::Error`],
 //! and the values passed to them are poisoned (see [`Subst::poison`]), so
 //! they cause no errors.
@@ -38,7 +42,8 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
-use crate::literal::{check_float, check_int};
+use crate::exhaustive::{self, Ctor, Domain, Pat};
+use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
 use crate::resolve::{DefId, Resolution};
 use crate::suggest::closest;
 use crate::types::{
@@ -84,6 +89,9 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         fields: HashMap::new(),
         inline_records: HashSet::new(),
         hint: None,
+        in_or_alternative: false,
+        ctor_of: HashMap::new(),
+        record_patterns: HashMap::new(),
     };
     checker.prelude();
     checker.items(&module.items);
@@ -129,6 +137,13 @@ struct Checker<'a> {
     /// pick its type (§7); [`Checker::infer`] takes it, so it never reaches
     /// a subexpression by accident.
     hint: Option<Type>,
+    /// Inside the second or later alternative of an or-pattern, whose names
+    /// are the first alternative's (the resolver links them).
+    in_or_alternative: bool,
+    /// The variant type and case index of each declared constructor.
+    ctor_of: HashMap<DefId, (DefId, usize)>,
+    /// The record type of each record pattern, by span, for exhaustiveness.
+    record_patterns: HashMap<Span, DefId>,
 }
 
 /// A number literal as written: sign and digits, without the suffix.
@@ -439,8 +454,12 @@ impl Checker<'_> {
             self.expect(&value, binding.value.span, &expected, origin);
             value = expected;
         }
+        let errors = self.out.diagnostics.len();
         self.pattern(&binding.pattern, &value);
         self.subst.leave();
+        if self.out.diagnostics.len() == errors {
+            self.check_let_pattern(binding);
+        }
         if let Some(else_block) = &binding.else_block {
             self.expr(else_block);
         }
@@ -548,16 +567,22 @@ impl Checker<'_> {
         }
     }
 
-    /// Binds the names in `pattern` to parts of `ty`. Only names, `_`,
-    /// `()`, tuples and `as` so far; other patterns come in T26 and bind
-    /// their names to `Error`.
+    /// Checks `pattern` against the type `ty` of the value it matches, and
+    /// binds its names to the parts of `ty`.
     fn pattern(&mut self, pattern: &Pattern, ty: &Type) {
         match &pattern.kind {
             PatternKind::Wildcard => {}
-            PatternKind::Var(name) => self.bind_def(name.span, ty.clone()),
+            PatternKind::Var(name) => self.bind_pattern_name(name.span, ty),
             PatternKind::Unit => {
-                let origin = None;
-                self.expect(&Type::unit(), pattern.span, ty, origin);
+                self.expect(&Type::unit(), pattern.span, ty, None);
+            }
+            PatternKind::Literal(literal) => {
+                let found = self.literal_pattern(literal);
+                self.expect(&found, pattern.span, ty, None);
+            }
+            PatternKind::Range { start, end } => self.range_pattern(pattern.span, start, end, ty),
+            PatternKind::Constructor { path, args } => {
+                self.constructor_pattern(pattern.span, path, args.as_deref(), ty)
             }
             PatternKind::Tuple(elements) => {
                 let parts: Vec<Type> = elements.iter().map(|_| self.subst.fresh()).collect();
@@ -572,14 +597,542 @@ impl Checker<'_> {
                     }
                 }
             }
+            PatternKind::Record(fields) => self.record_pattern(pattern.span, fields, ty),
+            PatternKind::Array { elements, rest } => {
+                let element = self.subst.fresh();
+                let array = Type::Con(TyCon::Array, vec![element.clone()]);
+                let ok = self.expect(&array, pattern.span, ty, None);
+                let (element, array) = if ok {
+                    (element, array)
+                } else {
+                    (Type::Error, Type::Error)
+                };
+                for e in elements {
+                    self.pattern(e, &element);
+                }
+                if let Some(rest) = rest {
+                    self.pattern(rest, &array);
+                }
+            }
+            PatternKind::Or(alternatives) => {
+                let outer = self.in_or_alternative;
+                for (i, alternative) in alternatives.iter().enumerate() {
+                    self.in_or_alternative = outer || i > 0;
+                    self.pattern(alternative, ty);
+                }
+                self.in_or_alternative = outer;
+            }
             PatternKind::As {
                 pattern: inner,
                 name,
             } => {
                 self.pattern(inner, ty);
-                self.bind_def(name.span, ty.clone());
+                self.bind_pattern_name(name.span, ty);
             }
-            _ => self.bind_names_unknown(pattern),
+        }
+    }
+
+    /// Binds a name in a pattern. In a later alternative of `|`, the name is
+    /// the first alternative's, and must get the same type there.
+    fn bind_pattern_name(&mut self, span: Span, ty: &Type) {
+        if self.in_or_alternative {
+            let first = self
+                .res
+                .bindings
+                .get(&span)
+                .and_then(|id| self.out.def_types.get(id))
+                .map(|scheme| scheme.ty.clone());
+            if let Some(first) = first {
+                let origin = Origin::new(span, "every alternative must give it one type");
+                self.expect(ty, span, &first, origin);
+                return;
+            }
+        }
+        self.bind_def(span, ty.clone());
+    }
+
+    /// The type of a literal in a pattern, after checking its range.
+    fn literal_pattern(&mut self, literal: &Literal) -> Type {
+        match &literal.kind {
+            LiteralKind::Int {
+                negative,
+                digits,
+                suffix,
+            } => {
+                if let Some(error) = check_int(digits, *suffix, *negative, literal.span) {
+                    self.report(error);
+                }
+                Type::con(int_type(*suffix))
+            }
+            LiteralKind::Float { digits, suffix, .. } => {
+                if let Some(error) = check_float(digits, *suffix, literal.span) {
+                    self.report(error);
+                }
+                Type::con(match suffix {
+                    Some(FloatSuffix::F32) => TyCon::F32,
+                    None => TyCon::Float,
+                })
+            }
+            LiteralKind::String(_) => Type::con(TyCon::String),
+            LiteralKind::Char(_) => Type::con(TyCon::Char),
+            LiteralKind::Bool(_) => Type::bool(),
+        }
+    }
+
+    /// `'a'..'z'` or `1..9`: two literals of one integer or char type, in
+    /// order.
+    fn range_pattern(&mut self, span: Span, start: &Literal, end: &Literal, ty: &Type) {
+        let start_ty = self.literal_pattern(start);
+        let end_ty = self.literal_pattern(end);
+        let origin = Origin::new(start.span, "the range starts with this type");
+        if !self.expect(&end_ty, end.span, &start_ty, origin) {
+            return;
+        }
+        let ranged = match self.subst.shallow(&start_ty) {
+            Type::Con(con, _) => con.is_integer() || con == TyCon::Char,
+            _ => false,
+        };
+        if !ranged {
+            let [found] = self.show(&[&start_ty]).try_into().expect("one");
+            self.report(
+                Diagnostic::error("range patterns work only on integers and chars", span)
+                    .with_label(format!("this is a range of `{found}`"))
+                    .with_help("match the values one by one, as in `| \"a\" | \"b\" =>`"),
+            );
+            return;
+        }
+        if let (
+            Some(Pat::Ctor(Ctor::Range { lo, .. }, _)),
+            Some(Pat::Ctor(Ctor::Range { hi, .. }, _)),
+        ) = (lower_literal(start), lower_literal(end))
+        {
+            if lo > hi {
+                self.report(
+                    Diagnostic::error("this range is empty", span)
+                        .with_label("the start is after the end")
+                        .with_help("write the smaller bound first"),
+                );
+            }
+        }
+        self.expect(&start_ty, span, ty, None);
+    }
+
+    /// `None`, `Some(x)`, `Node(l, v, r)`, `Circle({radius})`.
+    fn constructor_pattern(
+        &mut self,
+        span: Span,
+        path: &Path,
+        args: Option<&[Pattern]>,
+        ty: &Type,
+    ) {
+        let unknown = |checker: &mut Self| {
+            for arg in args.into_iter().flatten() {
+                checker.bind_names_unknown(arg);
+            }
+        };
+        let [name] = path.segments.as_slice() else {
+            // A constructor in a module (T31).
+            return unknown(self);
+        };
+        let Some(scheme) = self
+            .res
+            .uses
+            .get(&name.span)
+            .and_then(|id| self.out.def_types.get(id))
+            .cloned()
+        else {
+            return unknown(self);
+        };
+        let text = &name.text;
+        let ctor_ty = self.subst.instantiate(&scheme, name.span);
+        match self.subst.shallow(&ctor_ty) {
+            Type::Fun(params, variant) => {
+                if !self.expect(&variant, span, ty, None) {
+                    return unknown(self);
+                }
+                match args {
+                    None => {
+                        self.report(
+                            Diagnostic::error(format!("`{text}` needs its payload"), span)
+                                .with_label(format!("`{text}` holds a value"))
+                                .with_help(format!("write `{text}(_)` to ignore it")),
+                        );
+                    }
+                    // `Ok()` is `Ok(())` (D21.4).
+                    Some([]) if params.len() == 1 => {
+                        self.expect(&Type::unit(), span, &params[0], None);
+                    }
+                    Some(list) if list.len() != params.len() => {
+                        let given = list.len();
+                        let fields = params.len();
+                        let plural = if fields == 1 { "value" } else { "values" };
+                        self.report(
+                            Diagnostic::error(
+                                format!(
+                                    "`{text}` holds {fields} {plural}, but the pattern has {given}"
+                                ),
+                                span,
+                            )
+                            .with_label(format!("{given} given"))
+                            .with_help(
+                                "write one pattern for each value, `_` for the ones to ignore",
+                            ),
+                        );
+                        unknown(self);
+                    }
+                    Some(list) => {
+                        for (arg, param) in list.iter().zip(&params) {
+                            self.pattern(arg, param);
+                        }
+                    }
+                }
+            }
+            variant => {
+                self.expect(&variant, span, ty, None);
+                if args.is_some() {
+                    self.report(
+                        Diagnostic::error(format!("`{text}` takes no payload"), span)
+                            .with_label("given a payload here")
+                            .with_help(format!("write `{text}` without parentheses")),
+                    );
+                    unknown(self);
+                }
+            }
+        }
+    }
+
+    /// `{name, age: 18}`: the listed fields only. The type comes from the
+    /// value, or else from the fields, as for record literals (§7).
+    fn record_pattern(&mut self, span: Span, fields: &[FieldPattern], ty: &Type) {
+        let found = match self.subst.shallow(ty) {
+            Type::Con(TyCon::Named(id), args) if self.is_record(id) => Some((id, args)),
+            Type::Var(var) if !self.subst.is_rigid(var) => {
+                let names: Vec<&Name> = fields.iter().map(|f| &f.name).collect();
+                self.record_from_fields(span, &names, true).map(|id| {
+                    let args = self.fresh_args(id);
+                    let record = Type::Con(TyCon::Named(id), args.clone());
+                    // A fresh variable always unifies with a type.
+                    let _ = self.subst.unify(ty, &record);
+                    (id, args)
+                })
+            }
+            Type::Error => None,
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("mismatched types", span).with_label(format!(
+                        "this pattern is a record, but the value is `{shown}`"
+                    )),
+                );
+                None
+            }
+        };
+        let Some((id, args)) = found else {
+            for field in fields {
+                match &field.pattern {
+                    Some(p) => self.bind_names_unknown(p),
+                    None => self.bind_def(field.name.span, Type::Error),
+                }
+            }
+            return;
+        };
+        self.record_patterns.insert(span, id);
+        let decl = self.out.types[&id].clone();
+        let DeclBody::Record(declared) = &decl.body else {
+            unreachable!("found a record type")
+        };
+        let map = decl.args_map(&args);
+        for field in fields {
+            let text = &field.name.text;
+            let field_ty = match declared.iter().find(|f| f.name == *text) {
+                Some(f) => {
+                    let t = substitute(&f.ty, &map);
+                    if f.optional {
+                        Type::Con(TyCon::Option, vec![t])
+                    } else {
+                        t
+                    }
+                }
+                None => {
+                    let names: Vec<&str> = declared.iter().map(|f| f.name.as_str()).collect();
+                    let mut diagnostic = Diagnostic::error(
+                        format!("`{}` has no field `{text}`", decl.name),
+                        field.name.span,
+                    )
+                    .with_label("unknown field");
+                    if let Some(s) = closest(text, names) {
+                        diagnostic = diagnostic.with_help(format!("did you mean `{s}`?"));
+                    }
+                    self.report(diagnostic);
+                    Type::Error
+                }
+            };
+            match &field.pattern {
+                Some(p) => self.pattern(p, &field_ty),
+                None => self.bind_pattern_name(field.name.span, &field_ty),
+            }
+        }
+    }
+
+    // Exhaustiveness.
+
+    /// `pattern` for the exhaustiveness check, or `None` when part of it
+    /// cannot be checked yet (a constructor in a module) or has an error.
+    fn lower(&self, pattern: &Pattern) -> Option<Pat> {
+        Some(match &pattern.kind {
+            PatternKind::Wildcard | PatternKind::Var(_) => Pat::Wild,
+            PatternKind::As { pattern, .. } => self.lower(pattern)?,
+            PatternKind::Unit => Pat::Ctor(Ctor::Unit, Vec::new()),
+            PatternKind::Literal(literal) => lower_literal(literal)?,
+            PatternKind::Range { start, end } => {
+                match (lower_literal(start)?, lower_literal(end)?) {
+                    (
+                        Pat::Ctor(Ctor::Range { lo, domain, .. }, _),
+                        Pat::Ctor(Ctor::Range { hi, .. }, _),
+                    ) => Pat::Ctor(Ctor::Range { lo, hi, domain }, Vec::new()),
+                    _ => return None,
+                }
+            }
+            PatternKind::Tuple(elements) => {
+                let args = elements
+                    .iter()
+                    .map(|e| self.lower(e))
+                    .collect::<Option<Vec<_>>>()?;
+                Pat::Ctor(Ctor::Tuple(args.len()), args)
+            }
+            PatternKind::Record(fields) => {
+                let id = self.record_patterns.get(&pattern.span)?;
+                let DeclBody::Record(declared) = &self.out.types.get(id)?.body else {
+                    return None;
+                };
+                let mut args = Vec::new();
+                for decl_field in declared {
+                    let listed = fields.iter().find(|f| f.name.text == decl_field.name);
+                    args.push(match listed.and_then(|f| f.pattern.as_ref()) {
+                        Some(p) => self.lower(p)?,
+                        None => Pat::Wild,
+                    });
+                }
+                let names = declared.iter().map(|f| f.name.clone()).collect();
+                Pat::Ctor(Ctor::Record(std::rc::Rc::new(names)), args)
+            }
+            PatternKind::Array { elements, rest } => {
+                let args = elements
+                    .iter()
+                    .map(|e| self.lower(e))
+                    .collect::<Option<Vec<_>>>()?;
+                match rest {
+                    None => Pat::Ctor(
+                        Ctor::Array {
+                            len: args.len(),
+                            open: false,
+                        },
+                        args,
+                    ),
+                    Some(_) => Pat::ArrayRest(args),
+                }
+            }
+            PatternKind::Or(alternatives) => Pat::Or(
+                alternatives
+                    .iter()
+                    .map(|a| self.lower(a))
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            PatternKind::Constructor { path, args } => {
+                let [name] = path.segments.as_slice() else {
+                    return None;
+                };
+                let id = self.res.uses.get(&name.span)?;
+                let (index, all) = self.variant_family(*id)?;
+                let arity = all[index].1;
+                let args = match args {
+                    Some(list) if list.len() == arity => list
+                        .iter()
+                        .map(|a| self.lower(a))
+                        .collect::<Option<Vec<_>>>()?,
+                    _ => vec![Pat::Wild; arity],
+                };
+                Pat::Ctor(Ctor::Variant { index, all }, args)
+            }
+        })
+    }
+
+    /// The case index of constructor `id`, and every case of its variant
+    /// with its number of payload patterns.
+    #[allow(clippy::type_complexity)]
+    fn variant_family(&self, id: DefId) -> Option<(usize, std::rc::Rc<Vec<(String, usize)>>)> {
+        if let Some((type_id, index)) = self.ctor_of.get(&id) {
+            let DeclBody::Variant(ctors) = &self.out.types.get(type_id)?.body else {
+                return None;
+            };
+            let all = ctors
+                .iter()
+                .map(|c| {
+                    let arity = match &c.payload {
+                        CtorPayload::None => 0,
+                        CtorPayload::Tuple(types) => types.len(),
+                        CtorPayload::Record => 1,
+                    };
+                    (c.name.clone(), arity)
+                })
+                .collect();
+            return Some((*index, std::rc::Rc::new(all)));
+        }
+        let def = self.res.def(id);
+        if def.span.is_some() {
+            return None;
+        }
+        let (all, index): (&[(&str, usize)], usize) = match def.name.as_str() {
+            "None" => (&[("None", 0), ("Some", 1)], 0),
+            "Some" => (&[("None", 0), ("Some", 1)], 1),
+            "Ok" => (&[("Ok", 1), ("Error", 1)], 0),
+            "Error" => (&[("Ok", 1), ("Error", 1)], 1),
+            _ => return None,
+        };
+        let all = all.iter().map(|(n, a)| (n.to_string(), *a)).collect();
+        Some((index, std::rc::Rc::new(all)))
+    }
+
+    /// Up to three values no row matches, as source.
+    fn missing_cases(&self, mut rows: Vec<Vec<Pat>>) -> Vec<String> {
+        let mut missing = Vec::new();
+        while missing.len() < 3 {
+            let Some(witness) = exhaustive::useful(&rows, &[Pat::Wild]) else {
+                break;
+            };
+            let shown = format!("`{}`", exhaustive::show(&witness[0]));
+            if missing.contains(&shown) {
+                break;
+            }
+            let everything_else = shown == "`_`";
+            missing.push(shown);
+            // `_` already says "everything else".
+            if everything_else {
+                break;
+            }
+            rows.push(witness.iter().map(exhaustive::widen).collect());
+        }
+        missing
+    }
+
+    /// For a `let` or a parameter: the cases `pattern` does not match.
+    fn refutable(&self, pattern: &Pattern) -> Vec<String> {
+        match self.lower(pattern) {
+            Some(pat) => self.missing_cases(vec![vec![pat]]),
+            None => Vec::new(),
+        }
+    }
+
+    /// Checks that a `let` pattern always matches, or that its `else` can
+    /// run.
+    fn check_let_pattern(&mut self, binding: &Let) {
+        let missing = self.refutable(&binding.pattern);
+        match (&binding.else_block, missing.is_empty()) {
+            (None, false) => {
+                let list = and_list(&missing);
+                let verb = if missing.len() == 1 { "is" } else { "are" };
+                self.report(
+                    Diagnostic::error("this pattern might not match", binding.pattern.span)
+                        .with_label(format!("{list} {verb} not handled"))
+                        .with_help(
+                            "handle the other cases with `let ... else { ... }`, or use a `switch`",
+                        ),
+                );
+            }
+            (Some(else_block), true) => {
+                self.report(
+                    Diagnostic::warning(
+                        "this pattern always matches, so the `else` block never runs",
+                        binding.pattern.span,
+                    )
+                    .with_label("matches every value")
+                    .with_secondary(else_block.span, "never runs")
+                    .with_help("remove the `else` block"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn check_param_pattern(&mut self, pattern: &Pattern) {
+        let missing = self.refutable(pattern);
+        if !missing.is_empty() {
+            let list = and_list(&missing);
+            let verb = if missing.len() == 1 { "is" } else { "are" };
+            self.report(
+                Diagnostic::error("this parameter pattern might not match", pattern.span)
+                    .with_label(format!("{list} {verb} not handled"))
+                    .with_help("take the value as a name, and match it with `switch` in the body"),
+            );
+        }
+    }
+
+    /// A `switch`: the arms' patterns against the value, guards as `bool`,
+    /// and bodies of one type; then exhaustiveness (guards do not count) and
+    /// unreachable arms.
+    fn switch(&mut self, value: &Expr, arms: &[Arm], hint: Option<Type>) -> Type {
+        let value_ty = self.expr(value);
+        let mut pattern_errors = false;
+        let mut result: Option<(Type, Span)> = None;
+        for arm in arms {
+            let errors = self.out.diagnostics.len();
+            self.pattern(&arm.pattern, &value_ty);
+            pattern_errors |= self.out.diagnostics.len() != errors;
+            if let Some(guard) = &arm.guard {
+                let ty = self.expr(guard);
+                let origin = Origin::new(guard.span, "a guard is a condition");
+                self.expect(&ty, guard.span, &Type::bool(), origin);
+            }
+            let ty = self.maybe_hinted(&arm.body, hint.as_ref());
+            let body_span = last_value_span(&arm.body);
+            match &result {
+                None => result = Some((ty, body_span)),
+                Some((first, first_span)) => {
+                    let origin =
+                        Origin::new(*first_span, "the first case sets the type of the `switch`");
+                    let first = first.clone();
+                    self.expect(&ty, body_span, &first, origin);
+                }
+            }
+        }
+        if !pattern_errors {
+            self.check_arms(value, arms);
+        }
+        match result {
+            Some((ty, _)) => ty,
+            None => self.subst.fresh(),
+        }
+    }
+
+    fn check_arms(&mut self, value: &Expr, arms: &[Arm]) {
+        let Some(patterns) = arms
+            .iter()
+            .map(|arm| self.lower(&arm.pattern))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let mut rows: Vec<Vec<Pat>> = Vec::new();
+        for (arm, pat) in arms.iter().zip(patterns) {
+            if exhaustive::useful(&rows, std::slice::from_ref(&pat)).is_none() {
+                self.report(
+                    Diagnostic::warning("unreachable case", arm.pattern.span)
+                        .with_label("the cases above already match every value this matches")
+                        .with_help("remove it, or move it above the cases that cover it"),
+                );
+            }
+            if arm.guard.is_none() {
+                rows.push(vec![pat]);
+            }
+        }
+        let missing = self.missing_cases(rows);
+        if !missing.is_empty() {
+            let plural = if missing.len() == 1 { "case" } else { "cases" };
+            self.report(
+                Diagnostic::error("`switch` does not handle every case", value.span)
+                    .with_label(format!("missing {plural}: {}", and_list(&missing)))
+                    .with_help("add a case for each, or `| _ => ...` for everything else"),
+            );
         }
     }
 
@@ -792,6 +1345,7 @@ impl Checker<'_> {
             };
             self.out.def_types.insert(id, scheme);
             let name = constructor.name.text.clone();
+            self.ctor_of.insert(id, (type_id, out.len()));
             out.push(CtorType { name, id, payload });
         }
         out
@@ -825,12 +1379,11 @@ impl Checker<'_> {
         let found = match from_context {
             Some(found) => Some(found),
             None if context_unknown => None,
-            None => self
-                .record_from_fields(span, fields, spread.is_some())
-                .map(|id| {
-                    let arity = self.out.types[&id].params.len();
-                    (id, (0..arity).map(|_| self.subst.fresh()).collect())
-                }),
+            None => {
+                let names: Vec<&Name> = fields.iter().map(|f| &f.name).collect();
+                self.record_from_fields(span, &names, spread.is_some())
+                    .map(|id| (id, self.fresh_args(id)))
+            }
         };
         let Some((id, args)) = found else {
             // Still check the values, but learn nothing from them.
@@ -929,6 +1482,12 @@ impl Checker<'_> {
         record
     }
 
+    /// Fresh arguments for the declared type `id`.
+    fn fresh_args(&mut self, id: DefId) -> Vec<Type> {
+        let arity = self.out.types[&id].params.len();
+        (0..arity).map(|_| self.subst.fresh()).collect()
+    }
+
     fn is_record(&self, id: DefId) -> bool {
         matches!(
             self.out.types.get(&id).map(|d| &d.body),
@@ -958,11 +1517,11 @@ impl Checker<'_> {
     fn record_from_fields(
         &mut self,
         span: Span,
-        fields: &[RecordField],
+        given: &[&Name],
         has_spread: bool,
     ) -> Option<DefId> {
-        let first = fields.first()?;
-        let text = &first.name.text;
+        let first = *given.first()?;
+        let text = &first.text;
         let owners: Vec<DefId> = self
             .fields
             .get(text)
@@ -974,7 +1533,7 @@ impl Checker<'_> {
         if owners.is_empty() {
             let known: Vec<&str> = self.fields.keys().map(String::as_str).collect();
             let mut diagnostic =
-                Diagnostic::error(format!("no type has a field `{text}`"), first.name.span)
+                Diagnostic::error(format!("no type has a field `{text}`"), first.span)
                     .with_label("unknown field");
             if let Some(s) = closest(text, known) {
                 diagnostic = diagnostic.with_help(format!("did you mean `{s}`?"));
@@ -993,15 +1552,15 @@ impl Checker<'_> {
         };
         let has_all = |id: &DefId, checker: &Self| {
             let declared = names(id, checker);
-            fields
+            given
                 .iter()
-                .all(|f| declared.iter().any(|(n, _)| *n == f.name.text))
+                .all(|f| declared.iter().any(|(n, _)| *n == f.text))
         };
         let complete = |id: &DefId, checker: &Self| {
             has_spread
                 || names(id, checker)
                     .iter()
-                    .all(|(n, optional)| *optional || fields.iter().any(|f| f.name.text == *n))
+                    .all(|(n, optional)| *optional || given.iter().any(|f| f.text == *n))
         };
         let with_all: Vec<DefId> = owners
             .iter()
@@ -1014,9 +1573,9 @@ impl Checker<'_> {
             [] => {
                 let count = |id: &DefId| {
                     let declared = names(id, self);
-                    fields
+                    given
                         .iter()
-                        .filter(|f| declared.iter().any(|(n, _)| *n == f.name.text))
+                        .filter(|f| declared.iter().any(|(n, _)| *n == f.text))
                         .count()
                 };
                 let best = owners
@@ -1386,21 +1945,7 @@ impl Checker<'_> {
                 then_block,
                 else_branch,
             } => self.if_expr(cond, then_block, else_branch.as_deref(), hint),
-            ExprKind::Switch { value, arms } => {
-                // Patterns and exhaustiveness come in T26.
-                self.expr(value);
-                let result = self.subst.fresh();
-                for arm in arms {
-                    self.bind_names_unknown(&arm.pattern);
-                    if let Some(guard) = &arm.guard {
-                        let ty = self.expr(guard);
-                        self.expect(&ty, guard.span, &Type::bool(), None);
-                    }
-                    let ty = self.expr(&arm.body);
-                    self.expect(&ty, arm.body.span, &result, None);
-                }
-                result
-            }
+            ExprKind::Switch { value, arms } => self.switch(value, arms, hint),
             ExprKind::While { cond, body } => {
                 let ty = self.expr(cond);
                 self.expect(&ty, cond.span, &Type::bool(), None);
@@ -1645,7 +2190,11 @@ impl Checker<'_> {
                         (None, Some(hint)) => hint.clone(),
                         (None, None) => self.subst.fresh(),
                     };
+                    let errors = self.out.diagnostics.len();
                     self.pattern(pattern, &ty);
+                    if self.out.diagnostics.len() == errors {
+                        self.check_param_pattern(pattern);
+                    }
                     ty
                 }
                 ParamKind::Labeled {
@@ -2035,6 +2584,39 @@ fn type_vars_in(ty: &TypeExpr, out: &mut Vec<Span>) {
             type_vars_in(ret, out);
         }
     }
+}
+
+/// A literal for the exhaustiveness check.
+fn lower_literal(literal: &Literal) -> Option<Pat> {
+    let ctor = match &literal.kind {
+        LiteralKind::Bool(b) => Ctor::Bool(*b),
+        LiteralKind::Int {
+            negative,
+            digits,
+            suffix,
+        } => {
+            let domain = int_domain(*suffix);
+            let key = domain.key(*negative, int_magnitude(digits)??);
+            Ctor::Range {
+                lo: key,
+                hi: key,
+                domain,
+            }
+        }
+        LiteralKind::Char(c) => {
+            let key = *c as i128;
+            Ctor::Range {
+                lo: key,
+                hi: key,
+                domain: Domain::char(),
+            }
+        }
+        LiteralKind::String(s) => Ctor::Str(s.clone()),
+        LiteralKind::Float {
+            negative, digits, ..
+        } => Ctor::Float(float_key(digits, *negative)?),
+    };
+    Some(Pat::Ctor(ctor, Vec::new()))
 }
 
 /// The spans of the names a pattern binds.

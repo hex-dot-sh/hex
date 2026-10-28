@@ -454,3 +454,73 @@ fn record_literal_errors() {
          let l: point = {id: 1, name: \"a\"}\n"
     ));
 }
+
+#[test]
+fn patterns_and_switch() {
+    insta::assert_snapshot!(dump(
+        "type shape = Circle({radius: float}) | Square(float) | Empty\n\
+         type point = {x: float, y: float}\n\
+         type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)\n\
+         let area = (s: shape) => switch s {\n  | Circle({radius}) => radius * radius\n  | Square(w) => w * w\n  | Empty => 0.0\n  }\n\
+         let name = n => switch n { | 0 => \"zero\" | 1 | 2 => \"few\" | 3..9 => \"some\" | _ => \"many\" }\n\
+         let first = xs => switch xs { | [] => None | [x, ...rest] => Some((x, rest)) }\n\
+         let rec size = t => switch t { | Leaf => 0 | Node(l, _, r) => size(l) + 1 + size(r) }\n\
+         let isOrigin = p => switch p { | {x: 0.0, y: 0.0} => true | _ => false }\n\
+         let both = pair => switch pair { | (true, true) => 1 | (false, _) | (_, false) => 0 }\n\
+         let positive = o => switch o { | Some(n) if n > 0 => n | Some(_) => 0 | None => -1 }\n\
+         let message = r => switch r { | Ok() => \"ok\" | Error(e) => e }\n\
+         let kind = c => switch c { | 'a'..'z' => \"lower\" | 'A'..'Z' => \"upper\" | _ => \"other\" }\n\
+         let byte = (b: u8) => switch b { | 0u8..127u8 => \"ascii\" | 128u8..255u8 => \"high\" }\n\
+         let whole = o => switch o { | Some(_) as all => all | None => None }\n\
+         let either = r => switch r { | Ok(x) | Error(x) => x }\n\
+         let pairs = xs => switch xs { | [] | [_] => 0 | [a, b, ...rest] => a + b }\n\
+         let (a, b) = (1, \"x\")\n\
+         let {x, y} = {x: 1.0, y: 2.0}\n\
+         let unwrap = (o: option<int>) => {\n  let Some(v) = o else { panic(\"none\") }\n  v\n}\n"
+    ));
+}
+
+#[test]
+fn pattern_errors() {
+    insta::assert_snapshot!(dump(
+        "type shape = Circle({radius: float}) | Square(float) | Empty\n\
+         type color = Red | Green | Blue\n\
+         let a = (s: shape) => switch s { | Circle(_) => 1 }\n\
+         let b = (c: color) => switch c { | Red => 1 | Green => 2 | Red => 3 | Blue => 4 }\n\
+         let c = (n: int) => switch n { | 0 => \"a\" | 1 => \"b\" }\n\
+         let d = (o: option<int>) => switch o { | Some(n) if n > 0 => n | None => 0 }\n\
+         let e = (xs: array<int>) => switch xs { | [] => 0 | [_] => 1 }\n\
+         let f = (p: (bool, bool)) => switch p { | (true, _) => 1 | (_, true) => 2 }\n\
+         let g = (s: string) => switch s { | \"a\" => 1 }\n\
+         let h = (s: shape) => switch s { | Square => 1 | _ => 0 }\n\
+         let i = (s: shape) => switch s { | Empty(x) => 1 | _ => 0 }\n\
+         let j = (c: color) => switch c { | \"red\" => 1 | _ => 0 }\n\
+         let k = (n: int) => switch n { | 9..1 => 1 | _ => 0 }\n\
+         let m = (o: option<int>) => {\n  let Some(v) = o\n  v\n}\n\
+         let n = (x: int) => {\n  let y = x else { panic(\"x\") }\n  y\n}\n\
+         let o = (Some(v)) => v\n\
+         let p = (r: result<int, string>) => switch r { | Ok(x) | Error(x) => 0 }\n\
+         let q = (n: int) => switch n { | 300u8 => 1 | _ => 0 }\n\
+         let r = (n: int) => switch n { | _ => 1 | 0 => 2 }\n\
+         let s = (c: color) => switch c { | Red => 1 | _ => 2 }\n\
+         let t = (b: u8) => switch b { | 0u8..100u8 => 1 | 200u8..255u8 => 2 }\n\
+         let u = (s: shape) => switch s { | Square(1.0) => 1 | Circle(_) | Empty => 0 }\n"
+    ));
+}
+
+#[test]
+fn exhaustiveness_details() {
+    insta::assert_snapshot!(dump(
+        "type flags = {on: bool, level: int}\n\
+         let a = (c: char) => switch c { | 'a'..'z' => 1 }\n\
+         let b = (x: (option<bool>, int)) => switch x { | (Some(true), _) => 1 | (None, 0) => 2 }\n\
+         let c = (n: i8) => switch n { | -128i8..-1i8 => 1 | 1i8..127i8 => 2 }\n\
+         let d = (u: u128) => switch u { | 0u128 => 1 | 1u128..340282366920938463463374607431768211455u128 => 2 }\n\
+         let e = (b: bool) => switch b { | true => 1 | false => 0 | _ => 2 }\n\
+         let f = (xs: array<int>) => switch xs { | [_, ...rest] => 1 | [] => 0 }\n\
+         let g = (o: option<option<int>>) => switch o { | Some(Some(_)) => 1 | None => 0 }\n\
+         let h = (f: flags) => switch f { | {on: true} => 1 }\n\
+         let i = (c: char) => switch c { | 'a' | 'b' => 1 | 'a'..'c' => 2 | _ => 3 }\n\
+         let j = (x: float) => switch x { | 0.0 => 1 | -0.0 => 2 | _ => 3 }\n"
+    ));
+}

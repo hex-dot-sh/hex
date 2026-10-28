@@ -3,6 +3,8 @@
 
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+use crate::exhaustive::Domain;
+
 /// An integer type: its name, width, signedness, and the suffix that
 /// writes it (none for `int`).
 struct IntType {
@@ -67,6 +69,51 @@ impl IntType {
     }
 }
 
+fn int_type(suffix: Option<IntSuffix>) -> &'static IntType {
+    let name = suffix.map_or("int", |s| s.as_str());
+    INT_TYPES
+        .iter()
+        .find(|t| t.name == name)
+        .expect("every suffix is a type")
+}
+
+/// The value of the integer literal `digits`: `None` when malformed (the
+/// lexer reported it), `Some(None)` when too large for any type.
+pub fn int_magnitude(digits: &str) -> Option<Option<u128>> {
+    let clean: String = digits.chars().filter(|c| *c != '_').collect();
+    let (radix, body) = match clean.get(..2) {
+        Some("0x") => (16, &clean[2..]),
+        Some("0o") => (8, &clean[2..]),
+        Some("0b") => (2, &clean[2..]),
+        _ => (10, clean.as_str()),
+    };
+    if body.is_empty() || !body.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    Some(u128::from_str_radix(body, radix).ok())
+}
+
+/// The values of the integer type a literal with `suffix` has.
+pub fn int_domain(suffix: Option<IntSuffix>) -> Domain {
+    let ty = int_type(suffix);
+    Domain::int(ty.bits, ty.signed)
+}
+
+/// The value of a float literal, with NaN and `-0.0` made canonical so
+/// equal values (§8) have equal keys.
+pub fn float_key(digits: &str, negative: bool) -> Option<u64> {
+    let clean: String = digits.chars().filter(|c| *c != '_').collect();
+    let value: f64 = clean.parse().ok()?;
+    let value = if negative { -value } else { value };
+    Some(if value.is_nan() {
+        f64::NAN.to_bits()
+    } else if value == 0.0 {
+        0
+    } else {
+        value.to_bits()
+    })
+}
+
 /// An error if the integer literal `digits` (as written, without its
 /// suffix) does not fit its type. `span` covers the `-` when `negative`.
 pub fn check_int(
@@ -75,21 +122,10 @@ pub fn check_int(
     negative: bool,
     span: Span,
 ) -> Option<Diagnostic> {
-    let name = suffix.map_or("int", |s| s.as_str());
-    let ty = INT_TYPES.iter().find(|t| t.name == name)?;
-    let clean: String = digits.chars().filter(|c| *c != '_').collect();
-    let (radix, body) = match clean.get(..2) {
-        Some("0x") => (16, &clean[2..]),
-        Some("0o") => (8, &clean[2..]),
-        Some("0b") => (2, &clean[2..]),
-        _ => (10, clean.as_str()),
-    };
+    let ty = int_type(suffix);
+    let name = ty.name;
     // A malformed literal was already reported by the lexer.
-    if body.is_empty() || !body.chars().all(|c| c.is_digit(radix)) {
-        return None;
-    }
-    // Too large for `u128`: no type fits.
-    let magnitude = u128::from_str_radix(body, radix).ok();
+    let magnitude = int_magnitude(digits)?;
     if magnitude.is_some_and(|m| ty.fits(negative, m)) {
         return None;
     }
