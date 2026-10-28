@@ -30,7 +30,7 @@ fn dump(text: &str) -> String {
             let scheme = &checked.def_types[&id];
             let ty = Printer::new(&type_name)
                 .with_names(checked.var_names.clone())
-                .print(&scheme.ty);
+                .print_scheme(scheme);
             out.push_str(&format!("{}: {ty}\n", name.text));
         }
     }
@@ -249,5 +249,70 @@ fn where_clauses() {
          let unused = (a: 'a): 'a where 'b: Ord => a\n\
          let typo = (a: 'a): 'a where 'a: Ordd => a\n\
          let unknown = (a: 'a): 'a where 'a: Display => a\n"
+    ));
+}
+
+#[test]
+fn operators_infer_trait_bounds() {
+    insta::assert_snapshot!(dump(
+        "let add = (a, b) => a + b\n\
+         let three = add(1, 2)\n\
+         let half = add(0.5, 0.25)\n\
+         let same = (a, b) => a == b\n\
+         let less = (a, b) => a < b\n\
+         let both = (a, b) => a < b && a != b\n\
+         let neg = x => -x\n\
+         let describe = x => `value: ${x}`\n\
+         let wrapInt = (a: int, b) => a *% b\n\
+         let maxOf = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }\n\
+         let m = maxOf(\"a\", \"b\")\n\
+         let arrays = [1, 2] == [3]\n\
+         let tuples = (1, \"a\") < (2, \"b\")\n\
+         let nested = [Some(1.5)] <= [None]\n\
+         let shown = `${(1, [true])} ${describe}`\n"
+    ));
+}
+
+#[test]
+fn operator_trait_errors() {
+    insta::assert_snapshot!(dump(
+        "let s = \"a\" + \"b\"\n\
+         let b = true * false\n\
+         let f = (x: int) => x\n\
+         let g = f == f\n\
+         let h = [Some(f)] < []\n\
+         let w = 1.5 +% 2.0\n\
+         let u = -\"x\"\n\
+         let c = \"a\" < 1\n\
+         let add = (a, b) => a + b\n\
+         let e = add(\"x\", \"y\")\n\
+         let maxOf = (a: 'a, b: 'a): 'a where 'a: Ord => a\n\
+         let k = maxOf(f, f)\n"
+    ));
+}
+
+#[test]
+fn annotation_variables_need_where() {
+    insta::assert_snapshot!(dump(
+        "let less = (a: 'a, b: 'a) => a < b\n\
+         let same = (a: 'a) => a == a\n\
+         let show = (a: 'a): string => `${a}`\n\
+         let wrap = (a: 'a, b: 'a): 'a where 'a: Num => a +% b\n\
+         let ordIsEq = (a: 'a, b: 'a) where 'a: Ord => a == b\n\
+         let sum = (a: 'n, b: 'n): 'n where 'n: Num => a + b - a * b\n"
+    ));
+}
+
+#[test]
+fn leftover_variables() {
+    insta::assert_snapshot!(dump(
+        "let id = x => x\n\
+         let compared = id(x => x == x)\n\
+         let empty = id([])\n\
+         let local = () => {\n  let xs = id([])\n  xs == xs\n}\n\
+         let added = id(x => x + x)\n\
+         let wrap = (a, b) => a +% b\n\
+         let add = (a, b) => a + b\n\
+         let shown = `${add}`\n"
     ));
 }

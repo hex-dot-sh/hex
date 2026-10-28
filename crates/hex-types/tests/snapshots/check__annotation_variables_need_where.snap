@@ -1,0 +1,45 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let less = (a: 'a, b: 'a) => a < b\\n\\\n         let same = (a: 'a) => a == a\\n\\\n         let show = (a: 'a): string => `${a}`\\n\\\n         let wrap = (a: 'a, b: 'a): 'a where 'a: Num => a +% b\\n\\\n         let ordIsEq = (a: 'a, b: 'a) where 'a: Ord => a == b\\n\\\n         let sum = (a: 'n, b: 'n): 'n where 'n: Num => a + b - a * b\\n\")"
+---
+less: ('a, 'a) => bool
+same: 'a => bool
+show: 'a => string
+wrap: ('a, 'a) => 'a where 'a: Num
+ordIsEq: ('a, 'a) => bool where 'a: Ord
+sum: ('n, 'n) => 'n where 'n: Num
+
+error: cannot use `<` on `'a`
+ --> test.hex:1:30
+  |
+1 | let less = (a: 'a, b: 'a) => a < b
+  |                              ^ `'a` might not implement `Ord`
+  |                                - `<` needs `Ord`
+  |
+  = help: add `where 'a: Ord` to the function's signature
+
+error: cannot use `==` on `'a`
+ --> test.hex:2:23
+  |
+2 | let same = (a: 'a) => a == a
+  |                       ^ `'a` might not implement `Eq`
+  |                         -- `==` needs `Eq`
+  |
+  = help: add `where 'a: Eq` to the function's signature
+
+error: cannot use `${}` on `'a`
+ --> test.hex:3:34
+  |
+3 | let show = (a: 'a): string => `${a}`
+  |                                  ^ `'a` might not implement `Show`
+  |
+  = help: add `where 'a: Show` to the function's signature
+
+error: cannot use `+%` on `'a`
+ --> test.hex:4:48
+  |
+4 | let wrap = (a: 'a, b: 'a): 'a where 'a: Num => a +% b
+  |                                                ^ `'a` might not be an integer type
+  |                                                  -- `+%` needs an integer type
+  |
+  = help: the wrapping operators `+%`, `-%` and `*%` work only on integer types; use `+`, `-` or `*` otherwise

@@ -157,7 +157,7 @@ sumber .hex
 - [x] **T21: Generalisasi.** Polimorfisme `let` dengan value restriction (D21),
   `let mut` tidak pernah digeneralisasi, variabel tipe di anotasi (D5),
   klausa `where`.
-- [ ] **T22: Trait bawaan sebagai batasan.** Eq, Ord, Show dan Num pada
+- [x] **T22: Trait bawaan sebagai batasan.** Eq, Ord, Show dan Num pada
   variabel tipe (tanpa Bits, D1). Operator aritmetika, wrapping (integer
   saja), perbandingan, `!`, `&&`, `||`. Fungsi tidak punya Eq/Ord.
   Error ambigu minta anotasi; variabel sisa diisi menurut D21. Contoh: `add`

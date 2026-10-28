@@ -440,3 +440,17 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   pemanggil.
 - **Status:** terbuka (diputuskan sebelum `Fs.open` dibuat di M2). Blok
   stdlib §4 dikecualikan dari test korpus T18 sampai diputuskan.
+
+## [2026-10-28] D26. `Ord` mencakup `Eq`
+- **Konteks:** Reference §8 memberi `Eq` untuk `==`/`!=` dan `Ord` untuk
+  `<`, `<=`, `>`, `>=`, `compare`, tetapi tidak menyebut apakah `Ord`
+  mencakup `Eq`. Ini penting untuk variabel tipe kaku (D5): dengan
+  `where 'a: Ord`, apakah `a == b` sah? Muncul di T22.
+- **Opsi:** A. `Ord` mencakup `Eq`, seperti Rust (`Ord: Eq`) dan Haskell,
+  jadi `where 'a: Ord` cukup untuk `==` dan `<`. B. Terpisah, jadi perlu
+  `where 'a: Eq, 'a: Ord`.
+- **Usulan:** A. Urutan total selalu memberi kesamaan, dan tipe yang punya
+  `Ord` otomatis juga punya `Eq` (keduanya hilang bersama lewat `@noEq`).
+  Tipe yang dicetak menulis `where 'a: Ord` saja.
+- **Status:** terbuka. T22 memakai usulan A; kalau B dipilih, cukup mengubah
+  `Traits::insert` di `hex-types`.

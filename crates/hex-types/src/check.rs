@@ -9,21 +9,29 @@
 //! type variables in annotations are rigid for the whole top-level binding
 //! (D5).
 //!
-//! Done so far (T20, T21): literals (D4), names, `let` and generalization,
+//! Operators require built-in traits of their operands (§3, §8): a type
+//! variable remembers them, generalization turns them into `where` bounds,
+//! and a variable whose type is never found becomes `unit` when that
+//! satisfies them, or an error asking for an annotation (D21.9).
+//!
+//! Done so far (T20–T22): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
-//! indexing, pipes and annotations. Trait constraints on operators come in T22,
+//! indexing, pipes, annotations and operators. Still to come:
 //! records in T24–T25, patterns and `switch` in T26, loops and `return` in
 //! T28, `?` in T29, modules in T31 and labeled arguments in T32. Until
-//! then those forms get fresh types and no errors.
+//! then those forms have the type [`Type::Error`], and the values passed to
+//! them are poisoned (see [`Subst::poison`]), so they cause no errors.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
 use crate::resolve::{DefId, Resolution};
 use crate::suggest::closest;
-use crate::types::{collect_vars, Mismatch, Printer, Scheme, Subst, TyCon, TyVar, Type};
+use crate::types::{
+    collect_vars, Mismatch, Printer, Scheme, Subst, Trait, Traits, TyCon, TyVar, Type,
+};
 
 /// The `let` level of a top-level binding's value, where the type variables
 /// of its annotations live, so that binding generalizes them.
@@ -31,6 +39,10 @@ const ITEM_LEVEL: u32 = 1;
 
 /// The traits a `where` clause can name in M1.
 const TRAITS: [&str; 5] = ["Eq", "Ord", "Hash", "Show", "Num"];
+
+/// What `unit` implements: a leftover variable that needs no more becomes
+/// `unit` (D21.9).
+const UNIT_TRAITS: [Trait; 4] = [Trait::Eq, Trait::Ord, Trait::Hash, Trait::Show];
 
 #[derive(Debug, Default)]
 pub struct Checked {
@@ -50,6 +62,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         subst: Subst::default(),
         out: Checked::default(),
         type_vars: HashMap::new(),
+        generic: HashSet::new(),
     };
     checker.prelude();
     checker.items(&module.items);
@@ -77,6 +90,8 @@ struct Checker<'a> {
     out: Checked,
     /// The rigid variable for each `'a` of the current top-level item (D5).
     type_vars: HashMap<DefId, Type>,
+    /// Variables that a `let` generalized; they never get a type.
+    generic: HashSet<TyVar>,
 }
 
 impl Checker<'_> {
@@ -98,7 +113,9 @@ impl Checker<'_> {
         ];
         for (name, vars, ty) in prelude {
             let id = self.prelude_def(name);
-            self.out.def_types.insert(id, Scheme { vars, ty });
+            self.generic.extend(&vars);
+            let bounds = Vec::new();
+            self.out.def_types.insert(id, Scheme { vars, bounds, ty });
         }
     }
 
@@ -113,6 +130,7 @@ impl Checker<'_> {
     }
 
     fn finish(mut self) -> Checked {
+        self.default_leftovers();
         let types: Vec<(Span, Type)> = self.out.expr_types.drain().collect();
         for (span, ty) in types {
             let ty = self.subst.resolve(&ty);
@@ -125,6 +143,42 @@ impl Checker<'_> {
         }
         self.out.var_names = self.subst.rigid_names().collect();
         self.out
+    }
+
+    /// Gives a type to every variable inference left open (D21.9): `unit`
+    /// when it satisfies the variable's traits, otherwise an error.
+    fn default_leftovers(&mut self) {
+        let mut reported = HashSet::new();
+        for var in self.subst.unbound() {
+            if self.generic.contains(&var) {
+                continue;
+            }
+            let traits = self.subst.traits(var);
+            let needs: Vec<Trait> = traits
+                .minimal()
+                .filter(|t| !UNIT_TRAITS.contains(t))
+                .collect();
+            let Some(first) = needs.first() else {
+                let _ = self.subst.unify(&Type::Var(var), &Type::unit());
+                continue;
+            };
+            self.subst.poison(&Type::Var(var));
+            let Some(span) = self.subst.origin(var) else {
+                continue;
+            };
+            if !reported.insert(span) {
+                continue;
+            }
+            let needs = match first {
+                Trait::Integer => "an integer type".to_string(),
+                t => format!("a type that implements `{}`", t.name()),
+            };
+            self.report(
+                Diagnostic::error("cannot tell which type this is", span)
+                    .with_label(format!("this needs {needs}, but nothing says which"))
+                    .with_help("add a type annotation, such as `(a: int)` or `let x: float = ...`"),
+            );
+        }
     }
 
     // Errors.
@@ -170,6 +224,22 @@ impl Checker<'_> {
                 self.report(diagnostic);
                 false
             }
+            Err(Mismatch::Trait { ty, missing }) => {
+                let message = self.lacks(&ty, missing);
+                let [found] = self.show(&[found]).try_into().expect("one");
+                let wants = match missing {
+                    Trait::Integer => "an integer type".to_string(),
+                    t => format!("a type that implements `{}`", t.name()),
+                };
+                let mut diagnostic = Diagnostic::error(message, span)
+                    .with_label(format!("expected {wants}, found `{found}`"));
+                if let Some(origin) = origin {
+                    diagnostic = diagnostic.with_secondary(origin.span, origin.label);
+                }
+                let help = self.trait_help(&ty, missing, None);
+                self.report(diagnostic.with_help(help));
+                false
+            }
             Err(Mismatch::Infinite) => {
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 self.report(
@@ -183,6 +253,88 @@ impl Checker<'_> {
                 false
             }
         }
+    }
+
+    /// `ty does not implement Trait`, or for an annotation variable, `'a
+    /// might not implement Trait`.
+    fn lacks(&mut self, ty: &Type, missing: Trait) -> String {
+        let [name] = self.show(&[ty]).try_into().expect("one");
+        match (missing, self.is_rigid(ty)) {
+            (Trait::Integer, false) => format!("`{name}` is not an integer type"),
+            (Trait::Integer, true) => format!("`{name}` might not be an integer type"),
+            (t, false) => format!("`{name}` does not implement `{}`", t.name()),
+            (t, true) => format!("`{name}` might not implement `{}`", t.name()),
+        }
+    }
+
+    fn is_rigid(&mut self, ty: &Type) -> bool {
+        matches!(self.subst.shallow(ty), Type::Var(var) if self.subst.is_rigid(var))
+    }
+
+    /// How to fix `ty` lacking `missing`, used by the operator `op`.
+    fn trait_help(&mut self, ty: &Type, missing: Trait, op: Option<BinaryOp>) -> String {
+        if self.is_rigid(ty) && missing != Trait::Integer {
+            let [name] = self.show(&[ty]).try_into().expect("one");
+            return format!(
+                "add `where {name}: {}` to the function's signature",
+                missing.name()
+            );
+        }
+        let ty = self.subst.shallow(ty);
+        match missing {
+            Trait::Integer => "the wrapping operators `+%`, `-%` and `*%` work only on integer \
+                               types; use `+`, `-` or `*` otherwise"
+                .to_string(),
+            Trait::Num if op == Some(BinaryOp::Add) && ty == Type::con(TyCon::String) => {
+                "there is no concatenation operator; build strings with interpolation, \
+                 as in `${a}${b}`"
+                    .to_string()
+            }
+            Trait::Num => "`Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented \
+                           by the number types, such as `int` and `float`"
+                .to_string(),
+            _ => {
+                "functions cannot be compared or hashed; compare their results instead".to_string()
+            }
+        }
+    }
+
+    /// Requires the operand of `op` at `span` to implement `traits`.
+    /// Returns whether it does.
+    fn require(
+        &mut self,
+        ty: &Type,
+        traits: Traits,
+        span: Span,
+        op: &str,
+        op_span: Span,
+        binary: Option<BinaryOp>,
+    ) -> bool {
+        let Err(Mismatch::Trait { ty: inner, missing }) = self.subst.require(ty, traits, span)
+        else {
+            return true;
+        };
+        let [outer, inner_name] = self.show(&[ty, &inner]).try_into().expect("two");
+        let label = if outer == inner_name {
+            self.lacks(&inner, missing)
+        } else if missing == Trait::Integer {
+            format!("it contains `{inner_name}`, which is not an integer type")
+        } else {
+            let t = missing.name();
+            format!("it contains `{inner_name}`, which does not implement `{t}`")
+        };
+        let needs = match missing {
+            Trait::Integer => "an integer type".to_string(),
+            t => format!("`{}`", t.name()),
+        };
+        let help = self.trait_help(&inner, missing, binary);
+        let mut diagnostic =
+            Diagnostic::error(format!("cannot use `{op}` on `{outer}`"), span).with_label(label);
+        if op_span != span {
+            diagnostic = diagnostic.with_secondary(op_span, format!("`{op}` needs {needs}"));
+        }
+        self.report(diagnostic.with_help(help));
+        false
     }
 
     /// Why an annotation variable such as `'a` cannot be `other`.
@@ -253,6 +405,8 @@ impl Checker<'_> {
         names_in(&binding.pattern, &mut names);
         if !binding.mutable && is_value(&binding.value) {
             self.generalize(&names);
+            // Also variables no name holds, as in `let _ = (a, b) => a + b`.
+            self.generalize_type(&value);
         } else if let Some(annotation) = &binding.annotation {
             self.not_generic(&value, annotation, &binding.value);
         }
@@ -265,10 +419,32 @@ impl Checker<'_> {
                 continue;
             };
             if let Some(scheme) = self.out.def_types.get(id) {
-                let scheme = self.subst.generalize(&scheme.ty.clone());
+                let scheme = self.generalize_type(&scheme.ty.clone());
                 self.out.def_types.insert(*id, scheme);
             }
         }
+    }
+
+    /// Generalizes `ty`. A variable that needs an integer type cannot be
+    /// generic, since `where` has no way to say so.
+    fn generalize_type(&mut self, ty: &Type) -> Scheme {
+        let mut scheme = self.subst.generalize(ty);
+        self.generic.extend(&scheme.vars);
+        for (var, traits) in &mut scheme.bounds {
+            if !traits.contains(Trait::Integer) {
+                continue;
+            }
+            *traits = Traits::of(&[Trait::Num]);
+            self.subst.set_traits(*var, *traits);
+            if let Some(span) = self.subst.origin(*var) {
+                self.report(
+                    Diagnostic::error("cannot tell which integer type this is", span)
+                        .with_label("the wrapping operators need a known integer type")
+                        .with_help("annotate the values with an integer type, such as `(a: int)`"),
+                );
+            }
+        }
+        scheme
     }
 
     /// A top-level binding that is not generalized cannot keep a type
@@ -331,7 +507,7 @@ impl Checker<'_> {
 
     /// Binds the names in `pattern` to parts of `ty`. Only names, `_`,
     /// `()`, tuples and `as` so far; other patterns come in T26 and bind
-    /// their names to fresh types.
+    /// their names to `Error`.
     fn pattern(&mut self, pattern: &Pattern, ty: &Type) {
         match &pattern.kind {
             PatternKind::Wildcard => {}
@@ -360,17 +536,22 @@ impl Checker<'_> {
                 self.pattern(inner, ty);
                 self.bind_def(name.span, ty.clone());
             }
-            _ => self.bind_names_fresh(pattern),
+            _ => self.bind_names_unknown(pattern),
         }
     }
 
-    fn bind_names_fresh(&mut self, pattern: &Pattern) {
+    fn bind_names_unknown(&mut self, pattern: &Pattern) {
         let mut names = Vec::new();
         names_in(pattern, &mut names);
         for span in names {
-            let ty = self.subst.fresh();
-            self.bind_def(span, ty);
+            self.bind_def(span, Type::Error);
         }
+    }
+
+    /// The type of a value used by a form typed in a later task.
+    fn unknown(&mut self, ty: &Type) -> Type {
+        self.subst.poison(ty);
+        Type::Error
     }
 
     // Types.
@@ -378,21 +559,14 @@ impl Checker<'_> {
     fn type_expr(&mut self, ty: &TypeExpr) -> Type {
         match &ty.kind {
             TypeExprKind::Var(name) => match self.res.uses.get(&name.span) {
-                Some(id) => {
-                    if let Some(var) = self.type_vars.get(id) {
-                        return var.clone();
-                    }
-                    let var = self.subst.fresh_rigid(&self.res.def(*id).name, ITEM_LEVEL);
-                    self.type_vars.insert(*id, var.clone());
-                    var
-                }
+                Some(id) => self.rigid(*id),
                 None => Type::Error,
             },
             TypeExprKind::Named { path, args } => {
                 let args: Vec<Type> = args.iter().map(|a| self.type_expr(a)).collect();
                 let [name] = path.segments.as_slice() else {
                     // A type in a module, such as `Error.t` (T31, T33).
-                    return self.subst.fresh();
+                    return Type::Error;
                 };
                 let Some(id) = self.res.uses.get(&name.span) else {
                     // `self`, or a name the resolver already reported.
@@ -419,6 +593,16 @@ impl Checker<'_> {
                 Box::new(self.type_expr(ret)),
             ),
         }
+    }
+
+    /// The variable for the annotation variable `id`, such as `'a`.
+    fn rigid(&mut self, id: DefId) -> Type {
+        if let Some(var) = self.type_vars.get(&id) {
+            return var.clone();
+        }
+        let var = self.subst.fresh_rigid(&self.res.def(id).name, ITEM_LEVEL);
+        self.type_vars.insert(id, var.clone());
+        var
     }
 
     fn wrong_arity(&mut self, name: &str, arity: usize, found: usize, span: Span) {
@@ -466,8 +650,9 @@ impl Checker<'_> {
                 if let ExprKind::Template(parts) = &expr.kind {
                     for part in parts {
                         if let TemplatePart::Expr(e) = part {
-                            // Any `Show` type (checked in T22).
-                            self.expr(e);
+                            let ty = self.expr(e);
+                            let show = Traits::of(&[Trait::Show]);
+                            self.require(&ty, show, e.span, "${}", e.span, None);
                         }
                     }
                 }
@@ -522,8 +707,12 @@ impl Checker<'_> {
             ExprKind::Unary { op, operand } => {
                 let ty = self.expr(operand);
                 match op {
-                    // Needs `Num` (T22).
-                    UnaryOp::Neg => ty,
+                    UnaryOp::Neg => {
+                        let num = Traits::of(&[Trait::Num]);
+                        let minus = Span::new(expr.span.start, expr.span.start + 1);
+                        self.require(&ty, num, operand.span, "-", minus, None);
+                        ty
+                    }
                     UnaryOp::Not => {
                         let origin = None;
                         self.expect(&ty, operand.span, &Type::bool(), origin);
@@ -554,7 +743,7 @@ impl Checker<'_> {
                 self.expr(value);
                 let result = self.subst.fresh();
                 for arm in arms {
-                    self.bind_names_fresh(&arm.pattern);
+                    self.bind_names_unknown(&arm.pattern);
                     if let Some(guard) = &arm.guard {
                         let ty = self.expr(guard);
                         self.expect(&ty, guard.span, &Type::bool(), None);
@@ -585,7 +774,7 @@ impl Checker<'_> {
                         self.expr(items);
                     }
                 }
-                self.bind_names_fresh(pattern);
+                self.bind_names_unknown(pattern);
                 self.expr(body);
                 Type::unit()
             }
@@ -599,25 +788,27 @@ impl Checker<'_> {
             ExprKind::Break | ExprKind::Continue => self.subst.fresh(),
             ExprKind::Try(value) => {
                 // T29.
-                self.expr(value);
-                self.subst.fresh()
+                let ty = self.expr(value);
+                self.unknown(&ty)
             }
             ExprKind::Record { spread, fields } => {
                 // T25.
                 if let Some(spread) = spread {
-                    self.expr(spread);
+                    let ty = self.expr(spread);
+                    self.unknown(&ty);
                 }
                 for field in fields {
                     if let Some(value) = &field.value {
-                        self.expr(value);
+                        let ty = self.expr(value);
+                        self.unknown(&ty);
                     }
                 }
-                self.subst.fresh()
+                Type::Error
             }
             ExprKind::Field { value, .. } => {
                 // T25.
-                self.expr(value);
-                self.subst.fresh()
+                let ty = self.expr(value);
+                self.unknown(&ty)
             }
         }
     }
@@ -626,16 +817,16 @@ impl Checker<'_> {
     fn name(&mut self, path: &Path) -> Type {
         let [name] = path.segments.as_slice() else {
             // In a module, such as `Float.pi` (T31, T33).
-            return self.subst.fresh();
+            return Type::Error;
         };
         let Some(id) = self.res.uses.get(&name.span) else {
             // Already reported by the resolver, or after `open` (T31).
             return Type::Error;
         };
         match self.out.def_types.get(id).cloned() {
-            Some(scheme) => self.subst.instantiate(&scheme),
+            Some(scheme) => self.subst.instantiate(&scheme, name.span),
             // A constructor of a declared type (T24).
-            None => self.subst.fresh(),
+            None => Type::Error,
         }
     }
 
@@ -706,6 +897,7 @@ impl Checker<'_> {
     }
 
     fn function(&mut self, function: &Function) -> Type {
+        self.bounds(function);
         let params: Vec<Type> = function
             .params
             .iter()
@@ -750,12 +942,11 @@ impl Checker<'_> {
             }
             None => body,
         };
-        self.bounds(function);
         Type::Fun(params, Box::new(ret))
     }
 
-    /// Checks the `where` clause: each bound names a built-in trait and a
-    /// type variable of the signature. The bounds are used in T22.
+    /// Checks the `where` clause, before the body so it can use the bounds:
+    /// each names a built-in trait and a type variable of the signature.
     fn bounds(&mut self, function: &Function) {
         if function.bounds.is_empty() {
             return;
@@ -797,7 +988,12 @@ impl Checker<'_> {
             let path = &bound.trait_name;
             let name: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
             let name = name.join(".");
-            if TRAITS.contains(&name.as_str()) {
+            if let Some(t) = Trait::from_name(&name) {
+                if let Some(id) = self.res.uses.get(&bound.var.span) {
+                    if let Type::Var(var) = self.rigid(*id) {
+                        self.subst.add_bound(var, t);
+                    }
+                }
                 continue;
             }
             let help = match closest(&name, TRAITS) {
@@ -835,15 +1031,19 @@ impl Checker<'_> {
                 ArgKind::Labeled { value, .. } => {
                     // Labeled arguments, `_` and `...` are typed in T32.
                     if let Some(value) = value {
-                        self.expr(value);
+                        let ty = self.expr(value);
+                        self.unknown(&ty);
                     }
                     supported = false;
                 }
                 ArgKind::Placeholder | ArgKind::Partial => supported = false,
             }
         }
-        if !supported {
-            return self.subst.fresh();
+        if !supported || matches!(self.subst.shallow(&callee_ty), Type::Error) {
+            for (_, ty) in &arg_types {
+                self.unknown(ty);
+            }
+            return Type::Error;
         }
         // `Ok()` is `Ok(())` (D21.4).
         if arg_types.is_empty() && matches!(callee.kind, ExprKind::Constructor(_)) {
@@ -926,8 +1126,24 @@ impl Checker<'_> {
                 Type::bool()
             }
             _ => {
-                let origin = Origin::new(lhs.span, "both sides must have the same type as this");
-                self.expect(&rhs_ty, rhs.span, &lhs_ty, origin);
+                use Trait::*;
+                let traits = match op {
+                    BinaryOp::Eq | BinaryOp::NotEq => Traits::of(&[Eq]),
+                    BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq => {
+                        Traits::of(&[Ord])
+                    }
+                    BinaryOp::WrappingAdd | BinaryOp::WrappingSub | BinaryOp::WrappingMul => {
+                        Traits::of(&[Integer])
+                    }
+                    _ => Traits::of(&[Num]),
+                };
+                // One error per operator: a wrong operand type first, then
+                // a mismatch between the sides.
+                if self.require(&lhs_ty, traits, lhs.span, op.as_str(), op_span, Some(op)) {
+                    let origin =
+                        Origin::new(lhs.span, "both sides must have the same type as this");
+                    self.expect(&rhs_ty, rhs.span, &lhs_ty, origin);
+                }
                 if op.is_comparison() {
                     Type::bool()
                 } else {

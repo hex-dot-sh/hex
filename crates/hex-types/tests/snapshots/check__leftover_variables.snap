@@ -1,0 +1,36 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let id = x => x\\n\\\n         let compared = id(x => x == x)\\n\\\n         let empty = id([])\\n\\\n         let local = () => {\\n  let xs = id([])\\n  xs == xs\\n}\\n\\\n         let added = id(x => x + x)\\n\\\n         let wrap = (a, b) => a +% b\\n\\\n         let add = (a, b) => a + b\\n\\\n         let shown = `${add}`\\n\")"
+---
+id: 'a => 'a
+compared: unit => bool
+empty: array<unit>
+local: () => bool
+added: _ => _
+wrap: ('a, 'a) => 'a where 'a: Num
+add: ('a, 'a) => 'a where 'a: Num
+shown: string
+
+error: cannot tell which integer type this is
+ --> test.hex:9:22
+  |
+9 | let wrap = (a, b) => a +% b
+  |                      ^ the wrapping operators need a known integer type
+  |
+  = help: annotate the values with an integer type, such as `(a: int)`
+
+error: cannot tell which type this is
+ --> test.hex:8:21
+  |
+8 | let added = id(x => x + x)
+  |                     ^ this needs a type that implements `Num`, but nothing says which
+  |
+  = help: add a type annotation, such as `(a: int)` or `let x: float = ...`
+
+error: cannot tell which type this is
+  --> test.hex:11:16
+   |
+11 | let shown = `${add}`
+   |                ^^^ this needs a type that implements `Num`, but nothing says which
+   |
+   = help: add a type annotation, such as `(a: int)` or `let x: float = ...`

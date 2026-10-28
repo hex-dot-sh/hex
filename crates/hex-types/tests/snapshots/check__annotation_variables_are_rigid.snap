@@ -32,14 +32,14 @@ error: mismatched types
    |
    = help: `'a` and `'b` can be different types; use one name if they must be the same
 
-error: mismatched types
-  --> test.hex:12:26
+error: cannot use `+` on `'a`
+  --> test.hex:12:22
    |
 12 | let inc = (x: 'a) => x + 1
-   |                      - both sides must have the same type as this
-   |                          ^ expected `'a`, found `int`
+   |                      ^ `'a` might not implement `Num`
+   |                        - `+` needs `Num`
    |
-   = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'a` if only `int` is meant
+   = help: add `where 'a: Num` to the function's signature
 
 error: mismatched types
   --> test.hex:13:16

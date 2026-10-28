@@ -1,0 +1,95 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let s = \\\"a\\\" + \\\"b\\\"\\n\\\n         let b = true * false\\n\\\n         let f = (x: int) => x\\n\\\n         let g = f == f\\n\\\n         let h = [Some(f)] < []\\n\\\n         let w = 1.5 +% 2.0\\n\\\n         let u = -\\\"x\\\"\\n\\\n         let c = \\\"a\\\" < 1\\n\\\n         let add = (a, b) => a + b\\n\\\n         let e = add(\\\"x\\\", \\\"y\\\")\\n\\\n         let maxOf = (a: 'a, b: 'a): 'a where 'a: Ord => a\\n\\\n         let k = maxOf(f, f)\\n\")"
+---
+s: string
+b: bool
+f: int => int
+g: bool
+h: bool
+w: float
+u: string
+c: bool
+add: ('a, 'a) => 'a where 'a: Num
+e: _
+maxOf: ('a, 'a) => 'a where 'a: Ord
+k: _
+
+error: cannot use `+` on `string`
+ --> test.hex:1:9
+  |
+1 | let s = "a" + "b"
+  |         ^^^ `string` does not implement `Num`
+  |             - `+` needs `Num`
+  |
+  = help: there is no concatenation operator; build strings with interpolation, as in `${a}${b}`
+
+error: cannot use `*` on `bool`
+ --> test.hex:2:9
+  |
+2 | let b = true * false
+  |         ^^^^ `bool` does not implement `Num`
+  |              - `*` needs `Num`
+  |
+  = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: cannot use `==` on `int => int`
+ --> test.hex:4:9
+  |
+4 | let g = f == f
+  |         ^ `int => int` does not implement `Eq`
+  |           -- `==` needs `Eq`
+  |
+  = help: functions cannot be compared or hashed; compare their results instead
+
+error: cannot use `<` on `array<option<int => int>>`
+ --> test.hex:5:9
+  |
+5 | let h = [Some(f)] < []
+  |         ^^^^^^^^^ it contains `int => int`, which does not implement `Ord`
+  |                   - `<` needs `Ord`
+  |
+  = help: functions cannot be compared or hashed; compare their results instead
+
+error: cannot use `+%` on `float`
+ --> test.hex:6:9
+  |
+6 | let w = 1.5 +% 2.0
+  |         ^^^ `float` is not an integer type
+  |             -- `+%` needs an integer type
+  |
+  = help: the wrapping operators `+%`, `-%` and `*%` work only on integer types; use `+`, `-` or `*` otherwise
+
+error: cannot use `-` on `string`
+ --> test.hex:7:10
+  |
+7 | let u = -"x"
+  |         - `-` needs `Num`
+  |          ^^^ `string` does not implement `Num`
+  |
+  = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: mismatched types
+ --> test.hex:8:15
+  |
+8 | let c = "a" < 1
+  |         --- both sides must have the same type as this
+  |               ^ expected `string`, found `int`
+
+error: `string` does not implement `Num`
+  --> test.hex:10:13
+   |
+10 | let e = add("x", "y")
+   |         --- the parameter's type comes from here
+   |             ^^^ expected a type that implements `Num`, found `string`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: `int => int` does not implement `Ord`
+  --> test.hex:12:15
+   |
+12 | let k = maxOf(f, f)
+   |         ----- the parameter's type comes from here
+   |               ^ expected a type that implements `Ord`, found `int => int`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead

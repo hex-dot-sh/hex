@@ -2,9 +2,9 @@
 source: crates/hex-types/tests/check.rs
 expression: "dump(\"let max = (a: 'a, b: 'a): 'a where 'a: Ord => a\\n\\\n         let describe = (x: 'a): string where 'a: Show => \\\"x\\\"\\n\\\n         let both = (k: 'k, v: 'v): 'v where 'k: Eq, 'v: Num => v\\n\\\n         let unused = (a: 'a): 'a where 'b: Ord => a\\n\\\n         let typo = (a: 'a): 'a where 'a: Ordd => a\\n\\\n         let unknown = (a: 'a): 'a where 'a: Display => a\\n\")"
 ---
-max: ('a, 'a) => 'a
-describe: 'a => string
-both: ('k, 'v) => 'v
+max: ('a, 'a) => 'a where 'a: Ord
+describe: 'a => string where 'a: Show
+both: ('k, 'v) => 'v where 'k: Eq, 'v: Num
 unused: 'a => 'a
 typo: 'a => 'a
 unknown: 'a => 'a

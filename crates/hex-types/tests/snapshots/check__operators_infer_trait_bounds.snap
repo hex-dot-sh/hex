@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let add = (a, b) => a + b\\n\\\n         let three = add(1, 2)\\n\\\n         let half = add(0.5, 0.25)\\n\\\n         let same = (a, b) => a == b\\n\\\n         let less = (a, b) => a < b\\n\\\n         let both = (a, b) => a < b && a != b\\n\\\n         let neg = x => -x\\n\\\n         let describe = x => `value: ${x}`\\n\\\n         let wrapInt = (a: int, b) => a *% b\\n\\\n         let maxOf = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }\\n\\\n         let m = maxOf(\\\"a\\\", \\\"b\\\")\\n\\\n         let arrays = [1, 2] == [3]\\n\\\n         let tuples = (1, \\\"a\\\") < (2, \\\"b\\\")\\n\\\n         let nested = [Some(1.5)] <= [None]\\n\\\n         let shown = `${(1, [true])} ${describe}`\\n\")"
+---
+add: ('a, 'a) => 'a where 'a: Num
+three: int
+half: float
+same: ('a, 'a) => bool where 'a: Eq
+less: ('a, 'a) => bool where 'a: Ord
+both: ('a, 'a) => bool where 'a: Ord
+neg: 'a => 'a where 'a: Num
+describe: 'a => string where 'a: Show
+wrapInt: (int, int) => int
+maxOf: ('a, 'a) => 'a where 'a: Ord
+m: string
+arrays: bool
+tuples: bool
+nested: bool
+shown: string

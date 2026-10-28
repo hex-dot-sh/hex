@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use hex_syntax::Span;
+
 use crate::resolve::DefId;
 
 /// A unification variable: an index into [`Subst`].
@@ -120,11 +122,138 @@ impl Type {
     }
 }
 
+/// A built-in trait a type variable can be required to implement (§8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Trait {
+    Eq,
+    Ord,
+    Hash,
+    Show,
+    Num,
+    /// The integer types, for the wrapping operators `+%`, `-%` and `*%`.
+    /// It cannot be written in `where`, so a generic function cannot use it.
+    Integer,
+}
+
+impl Trait {
+    const ALL: [Trait; 6] = [
+        Trait::Eq,
+        Trait::Ord,
+        Trait::Hash,
+        Trait::Show,
+        Trait::Num,
+        Trait::Integer,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Trait::Eq => "Eq",
+            Trait::Ord => "Ord",
+            Trait::Hash => "Hash",
+            Trait::Show => "Show",
+            Trait::Num => "Num",
+            Trait::Integer => "integer",
+        }
+    }
+
+    /// The trait `where` spells `name`.
+    pub fn from_name(name: &str) -> Option<Trait> {
+        Trait::ALL
+            .into_iter()
+            .find(|t| *t != Trait::Integer && t.name() == name)
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// Whether a compound type has this trait when its parts do.
+    fn structural(self) -> bool {
+        matches!(self, Trait::Eq | Trait::Ord | Trait::Hash | Trait::Show)
+    }
+}
+
+/// A set of traits, closed under `Ord` implying `Eq` and `integer`
+/// implying `Num`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Traits(u8);
+
+impl Traits {
+    pub fn of(traits: &[Trait]) -> Traits {
+        let mut set = Traits::default();
+        for t in traits {
+            set.insert(*t);
+        }
+        set
+    }
+
+    pub fn insert(&mut self, t: Trait) {
+        self.0 |= t.bit();
+        match t {
+            Trait::Ord => self.0 |= Trait::Eq.bit(),
+            Trait::Integer => self.0 |= Trait::Num.bit(),
+            _ => {}
+        }
+    }
+
+    pub fn contains(self, t: Trait) -> bool {
+        self.0 & t.bit() != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn union(self, other: Traits) -> Traits {
+        Traits(self.0 | other.0)
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Trait> {
+        Trait::ALL.into_iter().filter(move |t| self.contains(*t))
+    }
+
+    /// The traits as written in `where`: without those implied by others.
+    pub fn minimal(self) -> impl Iterator<Item = Trait> {
+        self.iter().filter(move |t| match t {
+            Trait::Eq => !self.contains(Trait::Ord),
+            Trait::Num => !self.contains(Trait::Integer),
+            _ => true,
+        })
+    }
+}
+
+/// The first trait of `wanted` that `has` lacks, preferring the ones
+/// asked for over those they imply: `<` on a function lacks `Ord`, not `Eq`.
+fn first_missing(wanted: Traits, has: Traits) -> Option<Trait> {
+    wanted
+        .minimal()
+        .chain(wanted.iter())
+        .find(|t| !has.contains(*t))
+}
+
+/// The traits a built-in or declared type has, not counting its arguments.
+fn con_traits(con: TyCon) -> Traits {
+    use Trait::*;
+    use TyCon::*;
+    match con {
+        Int | I8 | I16 | I32 | I64 | I128 | U8 | U16 | U32 | U64 | U128 => {
+            Traits::of(&[Ord, Hash, Show, Integer])
+        }
+        Float | F32 => Traits::of(&[Ord, Hash, Show, Num]),
+        // Declared types get the automatic traits structurally (§8); `@noEq`
+        // and `@noShow` come with declarations in T24.
+        Bool | Char | String | Unit | Array | Option | Result | Named(_) => {
+            Traits::of(&[Ord, Hash, Show])
+        }
+    }
+}
+
 /// A type with variables to replace by fresh ones at each use, such as
-/// `'a => option<'a>` for `Some`.
+/// `'a => option<'a>` for `Some`, and the traits those variables need.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scheme {
     pub vars: Vec<TyVar>,
+    pub bounds: Vec<(TyVar, Traits)>,
     pub ty: Type,
 }
 
@@ -132,6 +261,7 @@ impl Scheme {
     pub fn mono(ty: Type) -> Scheme {
         Scheme {
             vars: Vec::new(),
+            bounds: Vec::new(),
             ty,
         }
     }
@@ -146,6 +276,9 @@ pub enum Mismatch {
     /// A type variable from an annotation (D5), such as `'a`, would have to
     /// be `other`: a concrete type, or another annotation variable.
     Rigid { var: TyVar, other: Type },
+    /// `ty` does not implement `missing`. For an annotation variable, its
+    /// `where` clause does not list it.
+    Trait { ty: Type, missing: Trait },
 }
 
 /// What [`Subst`] knows about one variable.
@@ -158,6 +291,12 @@ struct VarInfo {
     /// The name of a variable written in an annotation, such as `'a`. It
     /// stands for one type the caller chooses, so it never binds (D5).
     rigid: Option<String>,
+    /// What the variable must implement; for an annotation variable, what
+    /// its `where` clause says it implements.
+    traits: Traits,
+    /// The code that first required a trait, for an error when the type
+    /// is never found (D21.9).
+    origin: Option<Span>,
 }
 
 /// The bindings of unification variables (a union-find with the
@@ -185,6 +324,8 @@ impl Subst {
             binding: None,
             level,
             rigid,
+            traits: Traits::default(),
+            origin: None,
         });
         Type::Var(var)
     }
@@ -214,6 +355,96 @@ impl Subst {
 
     pub fn is_rigid(&self, var: TyVar) -> bool {
         self.vars[var.0 as usize].rigid.is_some()
+    }
+
+    pub fn set_traits(&mut self, var: TyVar, traits: Traits) {
+        self.vars[var.0 as usize].traits = traits;
+    }
+
+    /// Records a `where` bound on an annotation variable.
+    pub fn add_bound(&mut self, var: TyVar, t: Trait) {
+        self.vars[var.0 as usize].traits.insert(t);
+    }
+
+    pub fn traits(&self, var: TyVar) -> Traits {
+        self.vars[var.0 as usize].traits
+    }
+
+    pub fn origin(&self, var: TyVar) -> Option<Span> {
+        self.vars[var.0 as usize].origin
+    }
+
+    /// The variables that are still unbound and not from annotations.
+    pub fn unbound(&self) -> Vec<TyVar> {
+        (0..self.vars.len())
+            .map(|i| TyVar(i as u32))
+            .filter(|var| {
+                let info = &self.vars[var.0 as usize];
+                info.binding.is_none() && info.rigid.is_none()
+            })
+            .collect()
+    }
+
+    /// Binds the open variables in `ty` to [`Type::Error`]: `ty` flows into
+    /// code whose type is unknown, so nothing more can be learned about it.
+    pub fn poison(&mut self, ty: &Type) {
+        let ty = self.resolve(ty);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        for var in vars {
+            if !self.is_rigid(var) {
+                self.vars[var.0 as usize].binding = Some(Type::Error);
+            }
+        }
+    }
+
+    /// Requires `ty` to implement every trait in `traits`. A variable
+    /// remembers them, with `origin` as the code that asked; a compound type
+    /// passes the structural ones to its parts.
+    pub fn require(&mut self, ty: &Type, traits: Traits, origin: Span) -> Result<(), Mismatch> {
+        self.satisfy(ty, traits, Some(origin))
+    }
+
+    fn satisfy(&mut self, ty: &Type, traits: Traits, origin: Option<Span>) -> Result<(), Mismatch> {
+        if traits.is_empty() {
+            return Ok(());
+        }
+        let ty = self.shallow(ty);
+        let (has, parts): (Traits, Vec<Type>) = match &ty {
+            Type::Var(var) => {
+                let info = &mut self.vars[var.0 as usize];
+                if info.rigid.is_some() {
+                    return match first_missing(traits, info.traits) {
+                        Some(missing) => Err(Mismatch::Trait { ty, missing }),
+                        None => Ok(()),
+                    };
+                }
+                info.traits = info.traits.union(traits);
+                if info.origin.is_none() {
+                    info.origin = origin;
+                }
+                return Ok(());
+            }
+            Type::Error => return Ok(()),
+            Type::Con(con, args) => (con_traits(*con), args.clone()),
+            Type::Tuple(elements) => (
+                Traits::of(&[Trait::Ord, Trait::Hash, Trait::Show]),
+                elements.clone(),
+            ),
+            // Functions can be shown (as `<function>`), never compared.
+            Type::Fun(..) => (Traits::of(&[Trait::Show]), Vec::new()),
+        };
+        if let Some(missing) = first_missing(traits, has) {
+            return Err(Mismatch::Trait { ty, missing });
+        }
+        let mut structural = Traits::default();
+        for t in traits.iter().filter(|t| t.structural()) {
+            structural.insert(t);
+        }
+        for part in &parts {
+            self.satisfy(part, structural, origin)?;
+        }
+        Ok(())
     }
 
     /// `ty` with its outermost variables followed, compressing paths.
@@ -253,12 +484,25 @@ impl Subst {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
             (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
-                let level = self.vars[var.0 as usize].level;
+                let VarInfo {
+                    level,
+                    traits,
+                    origin,
+                    ..
+                } = self.vars[var.0 as usize];
                 if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
-                self.vars[var.0 as usize].binding = Some(other.clone());
-                Ok(())
+                // After an error the variable becomes `Error`, so the same
+                // mistake is not reported again at each use.
+                let result = self.satisfy(other, traits, origin);
+                let ty = if result.is_ok() {
+                    other.clone()
+                } else {
+                    Type::Error
+                };
+                self.vars[var.0 as usize].binding = Some(ty);
+                result
             }
             (Type::Var(var), other) | (other, Type::Var(var)) => Err(Mismatch::Rigid {
                 var: *var,
@@ -314,11 +558,24 @@ impl Subst {
         let mut vars = Vec::new();
         collect_vars(&ty, &mut vars);
         vars.retain(|var| self.vars[var.0 as usize].level > self.level);
-        Scheme { vars, ty }
+        let bounds = vars
+            .iter()
+            .map(|var| (*var, self.traits(*var)))
+            .filter(|(_, traits)| !traits.is_empty())
+            .collect();
+        Scheme { vars, bounds, ty }
     }
 
-    pub fn instantiate(&mut self, scheme: &Scheme) -> Type {
+    /// A copy of the scheme's type with fresh variables, used at `span`.
+    pub fn instantiate(&mut self, scheme: &Scheme, span: Span) -> Type {
         let fresh: HashMap<TyVar, Type> = scheme.vars.iter().map(|v| (*v, self.fresh())).collect();
+        for (var, traits) in &scheme.bounds {
+            if let Some(Type::Var(new)) = fresh.get(var) {
+                let info = &mut self.vars[new.0 as usize];
+                info.traits = *traits;
+                info.origin = Some(span);
+            }
+        }
         replace(&scheme.ty, &fresh)
     }
 }
@@ -382,6 +639,26 @@ impl<'a> Printer<'a> {
             }
         }
         types.iter().map(|ty| self.write(ty)).collect()
+    }
+
+    /// Prints a scheme with its bounds: `('a, 'a) => 'a where 'a: Num`.
+    pub fn print_scheme(&mut self, scheme: &Scheme) -> String {
+        let ty = self.print(&scheme.ty);
+        let bounds: Vec<String> = scheme
+            .bounds
+            .iter()
+            .flat_map(|(var, traits)| {
+                let var = self.write(&Type::Var(*var));
+                traits
+                    .minimal()
+                    .map(move |t| format!("{var}: {}", t.name()))
+            })
+            .collect();
+        if bounds.is_empty() {
+            ty
+        } else {
+            format!("{ty} where {}", bounds.join(", "))
+        }
     }
 
     fn write(&mut self, ty: &Type) -> String {
