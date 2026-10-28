@@ -1,0 +1,28 @@
+// result, ?, return, let ... else, @deriving(from).
+type parseError = Empty | NotANumber(string) | Negative(int)
+
+let parseAge = (s: string): result<int, parseError> => {
+  let s = s->String.trim
+  if s == "" { return Error(Empty) }
+  let Some(n) = Int.parse(s) else { return Error(NotANumber(s)) }
+  if n < 0 { return Error(Negative(n)) }
+  Ok(n)
+}
+
+@deriving(from)
+type appError = BadAge(parseError)
+
+let run = (): result<unit, appError> => {
+  let age = parseAge(" 42 ")?
+  Console.log(`age: ${age}`)
+  let _ = parseAge("abc")?          // gagal di sini: kembali dengan BadAge(NotANumber("abc"))
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  switch run() {
+  | Ok() => Console.log("ok")
+  | Error(e) => Console.log(`error: ${e}`)
+  }
+  Ok()
+}

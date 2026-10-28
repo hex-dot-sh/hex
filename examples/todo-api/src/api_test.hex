@@ -1,0 +1,44 @@
+// Http.test memanggil router langsung: tanpa socket, store baru per test.
+
+let app = () => Api.routes(Store.make())
+
+let testCreateThenFetch = () => {
+  let app = app()
+  let created = Http.test(app,
+    Http.Request.post("/todos", ~body=`{"title": "Write the parser"}`))
+  Test.equal(created.status, 201)
+
+  let todo = created->Http.Response.json?->Todo.fromJson?
+  Test.equal(todo, {id: 1, title: "Write the parser", done: false})
+
+  let fetched = Http.test(app, Http.Request.get("/todos/1"))
+  Test.equal(fetched->Http.Response.json?->Todo.fromJson?, todo)
+  Ok()
+}
+
+let testPatchMarksDone = () => {
+  let app = app()
+  let _ = Http.test(app, Http.Request.post("/todos", ~body=`{"title": "Ship v0.1"}`))
+  let res = Http.test(app, Http.Request.patch("/todos/1", ~body=`{"done": true}`))
+  Test.equal(res->Http.Response.json?->Todo.fromJson?.done, true)
+  Ok()
+}
+
+let testRejectsBadInput = () => {
+  let cases = [
+    ("blank title", `{"title": "   "}`, 422),
+    ("not JSON", `{title:`, 400),
+    ("missing field", `{}`, 400),
+  ]
+  for (name, body, want) in cases {
+    Test.run(name, () => {
+      let res = Http.test(app(), Http.Request.post("/todos", ~body))
+      Test.equal(res.status, want)
+    })
+  }
+}
+
+let testDeleteMissingIs404 = () => {
+  let res = Http.test(app(), Http.Request.delete("/todos/42"))
+  Test.equal(res.status, 404)
+}

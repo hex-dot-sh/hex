@@ -1,0 +1,14 @@
+[package]
+name = "hex-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hex"
+path = "src/main.rs"
+
+[dependencies]
+hex-syntax = { path = "../hex-syntax" }
+hex-types = { path = "../hex-types" }
+hex-codegen = { path = "../hex-codegen" }

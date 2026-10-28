@@ -1,0 +1,293 @@
+# Rencana M1: bahasa inti
+
+Sumber: `CLAUDE.md`, `docs/roadmap.md` (M1) dan `docs/spec/`. M1 selesai kalau
+semua program di `examples/m1/` di-compile oleh `hex build`, jalan, dan
+keluarannya sama dengan tabel di bawah.
+
+Keputusan yang tidak tertulis di spec ada di `docs/decisions.md` dan dirujuk di
+sini sebagai D1–D21; semuanya diputuskan pada 2026-10-28. D1 (operator bitwise
+dihapus) dan D2 (tanpa titik koma) mengubah isi spec, jadi doc spec perlu
+diperbarui dan diekspor ulang supaya tetap menjadi sumber kebenaran.
+
+## Cara kerja
+
+- Satu tugas per kali, berurutan. Satu tugas = satu commit.
+- Sebelum commit: `cargo test`, `cargo fmt`, `cargo clippy -- -D warnings` lolos.
+- Test parser dan pesan error memakai snapshot (`insta`).
+- Pesan error untuk pengguna berbahasa Inggris (seperti CLI sekarang), menunjuk
+  baris dan kolom, dan memberi saran perbaikan kalau ada.
+- Fitur di luar spec tidak ditambahkan. Kalau spec ambigu: catat di
+  `docs/decisions.md`, lalu tanya.
+
+## Keluaran yang diharapkan
+
+| Program | stdout | Exit |
+| --- | --- | --- |
+| `hello.hex` | `Hello, Hex!` | 0 |
+| `fib.hex` | `fib(20) = 6765`, `fibFast(90) = 2880067194370816120` | 0 |
+| `shapes.hex` | `total area: 25.141592653589793` | 0 |
+| `mutation.hex` | `total: 10`, `[1, 2, 3] [99, 2, 3]`, `home: 1`, `sum: 30` | 0 |
+| `errors.hex` | `age: 42`, `error: BadAge(NotANumber("abc"))` | 0 |
+
+Format angka dan `Show` bergantung pada D6.
+
+## Arsitektur M1
+
+```
+sumber .hex
+  → hex-syntax   lexer (token + komentar) → parser → AST dengan span
+  → hex-types    resolusi nama dan modul → inferensi HM + batasan trait bawaan
+                 → cek exhaustive, let mut, ?, closure → AST bertipe
+  → hex-codegen  monomorfisasi → IR dengan RC eksplisit dan closure conversion
+                 → Cranelift → file objek
+  → hex-cli      `cc` menautkan objek + libhex_runtime.a → binary
+```
+
+- `hex-runtime` dibangun sebagai `staticlib` (dan `rlib` untuk test): entry
+  `main`, alokasi dengan header RC, panic, Console, Fs.
+- Stdlib ditulis sebagian besar dalam Hex di direktori baru `lib/std/*.hex`,
+  di-embed ke compiler. Fungsi yang butuh runtime ditulis sebagai deklarasi
+  `let` tanpa badan (bentuk yang sama dengan binding hasil generate di
+  reference §13), dihubungkan ke simbol runtime. Penanda ini hanya berlaku di
+  file stdlib.
+- Sengaja sederhana di M1: semua nilai non-skalar di heap, RC non-atomik,
+  argumen dimiliki callee (cocok untuk tail call), tanpa borrow inference.
+  Perceus, layout unboxed dan string inline baru di M3.
+- Test end-to-end di `crates/hex-cli/tests/`: build, jalankan, lalu snapshot
+  stdout, stderr dan exit code. Dengan `HEX_LEAK_CHECK=1` runtime melaporkan
+  alokasi yang tersisa, dan semua test e2e harus menghasilkan nol.
+
+## Dependency
+
+- Sudah ditetapkan di `CLAUDE.md`: Cranelift (`cranelift-codegen`, `-frontend`,
+  `-module`, `-object`, `-native`, `target-lexicon`) dan `insta` (dev).
+  Daftar crate persisnya saya konfirmasi dulu di T36.
+- Tidak ada dependency lain yang direncanakan: renderer diagnostik ditulis
+  sendiri, dan `hex dev` memantau file dengan polling.
+
+## Tugas
+
+### F0. Persiapan
+
+- [x] **T01: Repo dan workspace.** `git init` dan commit awal. `cargo build`,
+  `test`, `fmt --check` dan `clippy` lolos untuk stub. Test: smoke test
+  `hex --version` lewat `CARGO_BIN_EXE_hex`.
+- [ ] **T02: Sumber dan diagnostik.** `SourceFile`, `Span` (offset byte),
+  pencarian baris dan kolom, `Diagnostic` (error/warning, pesan, label utama
+  dan tambahan, help), plus renderer teks dengan nomor baris dan tanda `^`.
+  Test: snapshot hasil render.
+
+### F1. Lexer, reference §1–2 (PROMPTS langkah 2)
+
+- [ ] **T03: Token dasar.** Keyword (daftar persis §1), nama kecil dan besar,
+  `_` dan `_x`, variabel tipe `'a`, operator §3 kecuali operator bitwise yang
+  dihapus (D1), ditambah `=> -> ... .. ~ @ ? : ,`. Setiap token menyimpan span dan penanda "ada baris
+  baru sebelumnya". Test: snapshot.
+- [ ] **T04: Komentar.** `//`, `/* */` bersarang, dan `///` sebagai doc comment.
+  Komentar disimpan sebagai trivia untuk `hex fmt`. Error untuk komentar yang
+  tidak ditutup, menunjuk awalnya.
+- [ ] **T05: Literal angka.** Desimal, `0x`, `0o`, `0b`, `_`, sufiks `i8`–`u128`
+  dan `f32`, float dengan titik dan eksponen, `1..9` sebagai int..int (D21).
+  Error: sufiks salah, digit di luar basis. Rentang nilai dicek di T23.
+- [ ] **T06: Char dan string.** Escape `\n \t \\ \" \'` dan `\u{...}` (harus
+  scalar yang sah), aturan char lawan variabel tipe (D21). Error: tidak
+  ditutup, escape salah, char kosong.
+- [ ] **T07: Template string.** Backtick dengan `${expr}` bersarang (kurung
+  kurawal, string dan template di dalamnya) memakai tumpukan mode lexer.
+  Test: snapshot; error kalau tidak ditutup.
+- [ ] **T08: Ketahanan lexer.** Tidak pernah panic pada input acak (PRNG
+  sederhana, tanpa dependency). Span token urut dan tidak tumpang tindih.
+  Semua file `examples/` bisa di-lex.
+
+### F2. Parser, reference §4–9 (PROMPTS langkah 3)
+
+- [ ] **T09: AST dan kerangka.** Item `let`, `type`, `module X = {...}`,
+  `open`, `include`, `pub`, `pub(package)`, dekorator `@nama(arg)`. Pemulihan
+  error ke item berikutnya. Printer AST ringkas untuk snapshot.
+- [ ] **T10: Ekspresi.** Literal, template, nama, path modul (`Float.pi`),
+  konstruktor (`Some(x)`, `Ok()`), tuple, unit, array, akses field, indeks,
+  panggilan, pipe `x->f(a)` dan `x->f`, `?`, operator unary dan biner sesuai
+  tabel presedensi §3 tanpa level bitwise (D1). `a < b < c` jadi error dengan saran `&&`.
+- [ ] **T11: Blok dan baris baru.** Pernyataan dipisah baris baru. Baris
+  bersambung kalau baris berakhir dengan, atau baris berikutnya diawali,
+  operator biner atau `->`. Baris baru diabaikan di dalam `()` dan `[]`.
+  `|` di awal baris tidak pernah menyambung karena bukan operator lagi (D1).
+  `;` menjadi error dengan saran baris baru (D2). Blok lawan record dan kepala
+  `if`/`while`/`switch`/`for` mengikuti D3. Banyak snapshot kecil.
+- [ ] **T12: Record dan assignment.** `{a: 1, b}`, punning, spread
+  `{...u, id: 99}`, field opsional `age: ?x`. `=` asosiatif kanan untuk
+  variabel, field dan indeks.
+- [ ] **T13: Fungsi.** `x =>`, `_ =>`, `() =>`, `(a, b) =>`, parameter bertipe,
+  tipe kembalian, `where 'a: Ord`, parameter `mut`, `~x`, `~x: t`,
+  `~x=default`, `~x: option<t>=?`. Argumen: posisional, `~x=e`, `~x`
+  (punning), `...` (partial), placeholder `_`.
+- [ ] **T14: Kontrol alur.** `if`/`else if`/`else`, `switch` dengan guard,
+  `for pola in a to b` / `downto` / koleksi, `while`, `break`, `continue`,
+  `return` (dengan atau tanpa nilai, D21), `let ... else`, `let rec ... and`.
+- [ ] **T15: Pola.** Semua bentuk di tabel §6 (literal, `_`, nama,
+  konstruktor, tuple, record parsial dan punning, array dengan `...rest`,
+  range, or, `as`), di `switch`, `let`, parameter dan `for`.
+- [ ] **T16: Tipe dan deklarasi tipe.** Ekspresi tipe (`array<'a>`,
+  `Map.t<'k, 'v>`, tuple, `a => b`, `(a, b) => c`), alias, record (`mut`,
+  `?`), varian (`|` di depan, payload tuple dan inline record), parameter
+  `<'a>`, `type rec ... and`, `pub opaque type`, dan deklarasi `let x: t`
+  tanpa badan.
+- [ ] **T17: Trait, impl dan atribut.** `trait X = {...}`,
+  `impl X for t = {...}`, dekorator pada item dan field
+  (`@json.key("x") name: string`). Hanya di-parse; type checker menolaknya di
+  M1 (T33).
+- [ ] **T18: Pesan error dan korpus.** Snapshot sekitar 15 error parser yang
+  umum, lengkap dengan saran. Test yang mem-parse semua `examples/m1`,
+  `examples/todo-api/src`, dan setiap blok kode `rescript` di `docs/spec/`.
+  Fragmen dan sketsa dikecualikan lewat daftar eksplisit beserta alasannya.
+
+### F3. Type checker I (PROMPTS langkah 4)
+
+- [ ] **T19: Resolusi nama.** Scope, shadowing, urutan top-level, `let rec` /
+  `and` (error yang menyarankan `rec`), prelude (`option`, `result`, `Some`,
+  `None`, `Ok`, `Error`, `panic`), namespace terpisah untuk nilai, tipe,
+  konstruktor dan modul. Saran "did you mean" berdasarkan jarak edit.
+- [ ] **T20: Inti HM.** Representasi tipe, unifikasi union-find, occurs check,
+  literal (D4), `let`, blok, `if` (D21), fungsi, panggilan dengan cek jumlah
+  argumen, anotasi. Error "expected X, found Y" menunjuk kedua span.
+  Helper test mencetak tipe top-level untuk snapshot.
+- [ ] **T21: Generalisasi.** Polimorfisme `let` dengan value restriction (D21),
+  `let mut` tidak pernah digeneralisasi, variabel tipe di anotasi (D5),
+  klausa `where`.
+- [ ] **T22: Trait bawaan sebagai batasan.** Eq, Ord, Show dan Num pada
+  variabel tipe (tanpa Bits, D1). Operator aritmetika, wrapping (integer
+  saja), perbandingan, `!`, `&&`, `||`. Fungsi tidak punya Eq/Ord.
+  Error ambigu minta anotasi; variabel sisa diisi menurut D21. Contoh: `add`
+  di §5 bertipe `('a, 'a) => 'a where 'a: Num`.
+- [ ] **T23: Tipe primitif.** Semua lebar angka, sufiks, `char`, `string`,
+  `unit`, `bool`. Cek rentang literal, dengan `-` di depan literal dihitung
+  sebagai literal negatif (D21). Tidak ada konversi implisit; error menyarankan
+  `Int.toFloat` dan sejenisnya.
+
+### F4. Type checker II (PROMPTS langkah 5)
+
+- [ ] **T24: Deklarasi tipe.** Record, varian, payload inline record,
+  parameter tipe, alias, `type rec` wajib untuk tipe rekursif (dengan saran),
+  nama ganda. Field dicari ke tipe yang punya field itu; kalau lebih dari satu,
+  minta anotasi (§7).
+- [ ] **T25: Ekspresi record.** Field kurang atau berlebih (error menyebut
+  namanya), punning, spread, field opsional (`age: 54` jadi `Some(54)`, `?x`
+  meneruskan option, tidak ditulis jadi `None`), membaca field `?` sebagai
+  option.
+- [ ] **T26: Pola dan switch.** Penentuan tipe pola. Cek exhaustive dan
+  kegunaan lengan (algoritma Maranget) untuk tuple, record, array dengan rest,
+  literal, range, or dan `as`. Guard tidak dihitung. Error menyebut nilai yang
+  belum tertangani (`missing case: Square(_)`), dan lengan yang tak terjangkau
+  jadi warning. Pola `let` yang bisa gagal → saran `let ... else`.
+- [ ] **T27: `let mut` dan assignment.** Target yang sah: variabel `let mut`,
+  field `mut` atau indeks lewat salah satunya, juga argumen inout (D9). Error
+  dengan saran untuk `let` biasa, field bukan `mut` (sarankan `mut` atau
+  spread), dan indeks lewat nilai immutable. Parameter `mut`, `let x = x`.
+- [ ] **T28: Divergensi.** `return` harus cocok dengan tipe kembalian; `return`
+  dan `?` hanya di dalam fungsi; `break`/`continue` hanya di loop; blok else
+  pada `let ... else` harus tidak pernah selesai. `return`, `break`,
+  `continue` dan `panic` cocok di tipe apa pun. Loop bertipe `unit`; `for`
+  atas array dan range (D20).
+- [ ] **T29: `?` dan From.** `?` hanya untuk `result` (pada option → error
+  dengan saran `let ... else` atau `Option.okOr`), fungsi pembungkus harus
+  mengembalikan `result`, konversi menurut D16, nilai `result` yang dibuang
+  (D11).
+- [ ] **T30: Closure dan `let mut`.** Untuk setiap parameter fungsi,
+  disimpulkan apakah closure yang diterimanya bisa lolos (disimpan,
+  dikembalikan, ditangkap closure yang lolos, diteruskan ke parameter yang
+  lolos). Signature stdlib ditandai secara internal. Assignment ke `let mut`
+  yang ditangkap hanya boleh menurut D10, dengan pesan seperti contoh §5.
+- [ ] **T31: Modul.** `module` bersarang, banyak file (D14), `pub`,
+  `pub(package)`, `opaque` (tidak bisa dibuat atau di-match dari luar),
+  `open` (berlaku di blok), `include`, error untuk siklus.
+- [ ] **T32: Argumen berlabel dan partial.** Urutan bebas, default, `=?`
+  menjadi option, `...`, placeholder `_`, pipe dengan label.
+- [ ] **T33: Signature stdlib dan program.** `lib/std/*.hex` di-embed dan
+  dibaca type checker, sementara berisi signature M1 saja (D12); badannya
+  menyusul di T46–T50. Modul prelude tersedia tanpa import. `pub let main`
+  wajib ada dengan tipe `array<string> => result<unit, 'e>` dan `'e: Show`.
+  `trait`/`impl` buatan pengguna dan dekorator selain `deriving(from)` →
+  error "not supported yet" yang menyebut milestone-nya. Semua `examples/m1`
+  lolos cek tipe, dan AST bertipe tidak menyisakan variabel tipe.
+
+### F5. Hello, Hex (PROMPTS langkah 6)
+
+- [ ] **T34: Runtime minimal.** `staticlib` + `rlib`; `main` C memanggil
+  `hex_main(args)` (D8); stdout ber-buffer dan di-flush saat keluar;
+  `hex_panic` ke stderr dan exit 101 (D7); alokasi dengan header (rc, fungsi
+  drop); objek statis untuk literal; penghitung alokasi untuk
+  `HEX_LEAK_CHECK`. Test unit Rust.
+- [ ] **T35: IR dan lowering.** AST bertipe → IR monomorfik (satu instance per
+  tipe konkret), closure conversion, `inc`/`dec` eksplisit. Deklarasi stdlib
+  tanpa badan diturunkan jadi panggilan ke simbol runtime (`Console.log`
+  untuk string lebih dulu). Dimulai dari subset untuk hello. Test: snapshot IR.
+- [ ] **T36: Backend Cranelift (subset).** Fungsi, operasi int dan bool,
+  panggilan dengan calling convention `tail` untuk fungsi Hex, konstanta
+  string, panggilan ke runtime. File objek untuk host (x86-64 Linux, arm64
+  macOS). Daftar crate dikonfirmasi sebelum ditambahkan.
+- [ ] **T37: Linking dan `hex build`.** `cc` menautkan objek dengan
+  `libhex_runtime.a` (dicari lewat `HEX_RUNTIME_LIB`, lalu di samping
+  executable `hex`); output menurut D19. Harness e2e. **hello.hex jalan.**
+
+### F6. Semua examples/m1 (PROMPTS langkah 7)
+
+- [ ] **T38: Angka.** Semua lebar; overflow, `/` dan `%` dengan nol → panic
+  dengan lokasi; operasi wrapping; pembagian dan sisa menurut D17; konversi; `==` dan urutan
+  float menurut SameValueZero. Test e2e termasuk panic (exit 101).
+- [ ] **T39: Kontrol alur.** `if`, blok, assignment ke variabel `let mut`,
+  `while`, `for` atas range, `break`, `continue`, `return`, `let ... else`. Tail call dengan `return_call`: test
+  rekursi diri sendiri dan rekursi bersama sedalam 10⁷ tetap jalan.
+- [ ] **T40: Show dasar dan interpolasi.** Template string, `Console.log`
+  polimorfik, format int, float, bool, char, string dan unit (D6).
+  **fib.hex jalan.**
+- [ ] **T41: Nilai heap.** Tuple, record, varian (inline record, tipe
+  rekursif), assignment field `mut` dengan copy-on-write, fungsi drop per
+  tipe, `inc`/`dec` yang benar. Leak check nol di
+  semua test e2e.
+- [ ] **T42: Kompilasi pola.** Decision tree untuk `switch`, `let`, parameter
+  dan `for`; guard; literal termasuk string; range, or, `as`.
+- [ ] **T43: Show, Eq, Ord turunan.** Untuk semua tipe (D6): record menurut
+  urutan field, varian menurut urutan kasus, float menurut SameValueZero,
+  fungsi `<function>`; `compare` (D12).
+- [ ] **T44: Array.** Literal, `a[i]` dengan panic di luar batas, slice
+  `[x, ...rest]` yang berbagi buffer, `for` atas array, copy-on-write saat
+  `a[i] = v` dan operasi inout (D9) kalau rc > 1.
+- [ ] **T45: Closure.** Env ber-RC, fungsi sebagai nilai (`Array.map(area)`),
+  closure yang tidak lolos menulis `let mut` lewat pointer ke slot variabel
+  (D10).
+- [ ] **T46: Badan stdlib dalam Hex.** Fungsi di `lib/std` yang punya badan
+  dikompilasi bersama program (hanya yang dipakai, lewat monomorfisasi),
+  ditambah beberapa intrinsic untuk array dan string.
+- [ ] **T47: Int, Float, String** sesuai D12 dan D13, dengan test.
+- [ ] **T48: Array, Option, Result** sesuai D12, sebagian besar ditulis dalam
+  Hex di atas beberapa intrinsic, dengan test. **shapes.hex dan mutation.hex
+  jalan.**
+- [ ] **T49: Error dan `?`.** Lowering `?` dengan konversi From, `Error.t`
+  (`make`, `fail`, `context`, `contextWith`, `message`, `causes`, Show), dan
+  `main` yang mengembalikan Error → stderr, exit 1 (D7). **errors.hex jalan.**
+- [ ] **T50: Console.error dan Fs dasar.** `readText`, `writeText`, `fsError`
+  (D12); test memakai direktori sementara.
+- [ ] **T51: Nilai top-level dan banyak file.** Urutan inisialisasi (D15),
+  penamaan simbol per modul, test e2e dengan beberapa file.
+- [ ] **T52: Sisa fitur inti.** Codegen argumen berlabel dan opsional,
+  partial application, placeholder dan parameter `mut`.
+
+### F7. Tooling
+
+- [ ] **T53: `hex fmt`.** Komentar dipertahankan, printer kanonis (D18),
+  `return` di baris terakhir dihapus. Test: idempoten
+  (`fmt(fmt(x)) == fmt(x)`), `examples/m1` tidak berubah, snapshot untuk
+  input berantakan.
+- [ ] **T54: `hex dev`.** Build dan jalankan; pantau file di akar modul
+  dengan polling sekitar 200 ms; saat berubah, build ulang dan restart.
+  Error compile ditampilkan tanpa keluar; argumen setelah `--` diteruskan ke
+  program. Test: deteksi perubahan (unit) dan satu test integrasi dengan
+  batas waktu.
+- [ ] **T55: Rapikan CLI.** Teks usage, `--release` (D19), exit code yang
+  konsisten untuk error compile.
+
+### F8. Penutup
+
+- [ ] **T56: Penerimaan M1.** Semua `examples/m1` cocok dengan tabel di atas,
+  leak check nol, `hex fmt` idempoten, `cargo fmt` dan `clippy` bersih, dicoba
+  di Linux dan macOS. Perbarui status di `README.md`.

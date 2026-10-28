@@ -1,0 +1,12 @@
+// Rekursi, int, if sebagai ekspresi, interpolasi string.
+let rec fib = (n: int): int => if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+
+// Tail call: tidak menambah stack.
+let rec fibFast = (n: int, a: int, b: int): int =>
+  if n == 0 { a } else { fibFast(n - 1, b, a + b) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`fib(20) = ${fib(20)}`)
+  Console.log(`fibFast(90) = ${fibFast(90, 0, 1)}`)
+  Ok()
+}

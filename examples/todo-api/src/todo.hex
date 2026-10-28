@@ -1,0 +1,22 @@
+// @deriving(json) membuat Todo.toJson / Todo.fromJson untuk `t`,
+// dan Todo.createFromJson / Todo.patchFromJson untuk tipe lainnya.
+
+@deriving(json)
+pub type t = {id: int, title: string, done: bool}
+
+@deriving(json)
+pub type create = {title: string}
+
+@deriving(json)
+pub type patch = {title?: string, done?: bool}
+
+pub type invalid = EmptyTitle | TitleTooLong(int)
+
+pub let validTitle = (title: string): result<string, invalid> => {
+  let title = title->String.trim
+  switch title->String.length {
+  | 0 => Error(EmptyTitle)
+  | n if n > 200 => Error(TitleTooLong(n))
+  | _ => Ok(title)
+  }
+}

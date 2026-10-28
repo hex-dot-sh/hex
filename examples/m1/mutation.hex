@@ -1,0 +1,22 @@
+// let mut, field mut, copy-on-write, closure yang dijalankan di tempat.
+type counter = {name: string, mut hits: int}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut total = 0
+  for x in [1, 2, 3, 4] { total = total + x }
+  Console.log(`total: ${total}`)                // 10
+
+  let original = [1, 2, 3]
+  let mut copy = original
+  copy[0] = 99                                   // copy-on-write: original tidak berubah
+  Console.log(`${original} ${copy}`)             // [1, 2, 3] [99, 2, 3]
+
+  let mut c = {name: "home", hits: 0}
+  c.hits = c.hits + 1
+  Console.log(`${c.name}: ${c.hits}`)           // home: 1
+
+  let mut sum = 0
+  [10, 20]->Array.forEach(x => sum = sum + x)   // boleh: forEach tidak menyimpan closure
+  Console.log(`sum: ${sum}`)                    // 30
+  Ok()
+}

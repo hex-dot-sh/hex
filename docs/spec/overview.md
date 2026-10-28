@@ -1,0 +1,217 @@
+# Hex: Language Spec v0.1
+
+Oct 26, 2026 · @Damaera
+
+## Overview
+
+Hex (hex.sh) is a strict, functional, memory-safe language for the work people use Go and Rust for: backend services, server-rendered web apps, CLIs and infrastructure. It pairs OCaml's type system and ReScript's syntax with speed aimed between Go and Rust, without a tracing GC or lifetime annotations.
+
+Full syntax and semantics: Language reference
+
+Modules and APIs: Standard library
+
+### Goals
+
+- Runtime faster than Go and within 1.5x of Rust on service workloads (provisional; see Performance plan).
+- Memory safety and data-race freedom by default, with no tracing GC.
+- Types inferred and ownership handled automatically; no lifetime or ownership annotations.
+- Incremental debug builds within 2x of Go's compile times.
+- Single static binaries with one-command cross-compilation.
+
+### Non-goals for v1
+
+- Kernels, bare-metal and embedded targets (these need a runtime-free mode; revisit later).
+- JavaScript output; ReScript already covers that.
+- Lazy evaluation, or manual memory management.
+
+|  | Go | Rust | Hex |
+| --- | --- | --- | --- |
+| Memory safety | Tracing GC | Borrow checker | Compile-time reference counting |
+| Data races | Possible | Compile error | Compile error |
+| Null values | nil allowed | None; uses Option | None; uses option |
+| ADTs and exhaustive match | No | Yes | Yes |
+| Async model | Goroutines, uncolored | async/await, colored | Green threads, uncolored |
+| Lifetime annotations | None | Sometimes required | None |
+| Build speed | Fast | Slow | Fast debug, slower release |
+
+## Syntax and type system
+
+Syntax follows ReScript, and the type system is OCaml's core. Everything is an expression, and types are inferred inside modules.
+
+### Syntax
+
+- `let` bindings, `switch` with guards, braces for blocks, no semicolons.
+- Pipe-first `->`, labeled arguments `~port=8080`, generics written as `option<'a>`.
+- Decorators such as `@deriving(json)` and `@json.key("id")` for compile-time metadata.
+
+Source files use the `.hex` extension, and each file is a module.
+
+```rescript
+type shape =
+  | Circle({radius: float})
+  | Rect({w: float, h: float})
+
+let area = s =>
+  switch s {
+  | Circle({radius}) => Float.pi * radius * radius
+  | Rect({w, h}) => w * h
+  }
+
+let total = shapes => shapes->Array.map(area)->Array.sum
+```
+
+### Types
+
+- Hindley-Milner inference, with visibility declared inline: `pub` exports a binding, type or module, and everything else is private to its file. `pub opaque type` exports a type but hides its representation.
+- Records, variants and exhaustive pattern matching; polymorphic variants are left out of v0.1.
+- Nested modules for namespacing; functors are left out of v0.1.
+- Small Rust-style traits for operators, equality, hashing and printing, so one `+` works on both `int` and `float`.
+- No null, no subtyping, no implicit conversions.
+
+```rescript
+// user.hex: each file is a module
+pub type user = {id: int, name: string}
+pub opaque type token = string   // exported, representation hidden
+type cache = Map.t<int, user>    // private to this file
+
+pub let find = (id: int): option<user> => Db.lookup(id)
+let normalize = name => name->String.trim   // private
+```
+
+## Memory model
+
+Memory is reclaimed by compile-time reference counting with in-place reuse, following Perceus (used by Koka and Lean 4). There is no tracing GC, no pauses and no lifetime syntax.
+
+1. **Acyclic by default.** Values are immutable and evaluation is strict, so ordinary data cannot form cycles and reference counting reclaims everything.
+2. **Precise counting.** The compiler inserts increments and decrements only where ownership changes, and borrow inference removes them for parameters a function only reads.
+3. **Reuse in place.** When a value that nothing else holds is matched and rebuilt, the new value reuses its memory, so pure updates compile to mutation.
+4. **Mutable value semantics.** `let mut` variables can be reassigned and changed in place. If the data is also held elsewhere, the first write copies it, so a change is never visible through another name; later writes are free.
+5. **Stack or heap is automatic.** Escape analysis puts values that never leave their function on the stack, and `hex prof` reports unexpected heap allocations; there are no ownership annotations.
+
+Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them. Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
+
+## Errors
+
+Hex has no exceptions and no effect annotations: failure is a value of type `result`, and io needs no marking, because the runtime suspends a task whenever it waits.
+
+- There is no null and no exception: absence is `option<'a>` and failure is `result<'a, 'e>`.
+- `?` returns early with a `result`'s error, converting it through the `From` trait; `@deriving(from)` writes those conversions for wrapper error types.
+- `panic` is for bugs only: it stops the current task and is not tracked in types. In a server, that one request fails with a 500 and the rest keep running; in `main`, the program exits with status 101.
+
+```rescript
+@deriving(from)
+type loadError = ReadFailed(fsError) | ParseFailed(configError)
+
+let loadConfig = (path: string): result<config, loadError> => {
+  let text = Fs.readText(path)?     // fsError becomes loadError via From
+  Ok(Config.parse(text)?)
+}
+
+// Tests swap real files for an in-memory override
+let testLoad = () => Fs.withMemory(files, () => loadConfig("app.toml"))
+```
+
+## Concurrency
+
+Code is written in direct style, like Go, and runs on green threads. Data races cannot happen: shared data is immutable, `let mut` variables never leave their task, and data that many tasks change lives in `Shared`.
+
+- **No colored functions.** The runtime suspends a task whenever it waits on io, so there is no `async`/`await` split.
+- **Runtime.** An M:N work-stealing scheduler parks tasks on io, using io\_uring, kqueue or IOCP depending on the OS. Each task reserves 1 MB of virtual stack with a guard page; only touched pages use RAM, and an overflow panics that task alone.
+- **Structured tasks.** `Task.scope` guarantees every task finishes before the scope returns; failure and cancellation propagate to siblings.
+- **Three tools.** `Task` runs work at the same time, `Shared` holds a value many tasks read and change, and `Channel` passes values between tasks. Immutable values cross threads freely, and there are no user-visible locks.
+- **Cheap counts.** Reference counts stay non-atomic until a value is first shared across threads, then switch to atomic, as in Lean 4.
+- **Channels.** `Channel.t<'a>` is typed and bounded; a sent value is shared, never copied.
+
+```rescript
+let fetchAll = (urls: array<string>) =>
+  urls->Task.map(url => Http.fetch(url))   // all at once, results in order
+
+let hits = Shared.make(0)
+hits->Shared.update(n => n + 1)            // reads never wait
+```
+
+## Compiler, performance and tooling
+
+One command-line tool, `hex`, builds debug binaries quickly with Cranelift and optimized release binaries with LLVM.
+
+The compiler, runtime and tooling are written in Rust, which gives native access to Cranelift and LLVM. A self-hosted compiler in Hex comes only after the language stabilizes.
+
+1. Parse with a grammar derived from ReScript's.
+2. Infer types and decide where each value lives.
+3. Lower to a functional IR and insert reference counts, borrows and reuse.
+4. Compile generics by monomorphization and unboxing in every build, caching instantiations so debug rebuilds stay fast.
+5. Generate code with Cranelift (debug) or LLVM (release).
+6. Link statically with the runtime: the scheduler plus an allocator such as mimalloc.
+
+| Command | Does |
+| --- | --- |
+| `hex dev` | Run in development: on every save, rebuild with Cranelift and restart the program, so in-memory state starts fresh; browser pages served by the program reload automatically. |
+| `hex build` | Build a binary; `--release` for optimized builds, `--target` for cross builds |
+| `hex test` | Go-style tests, benchmarks, fuzzing and checked examples, run in parallel |
+| `hex prof` | Profiler in pprof format; also reports unexpected heap allocations and large copy-on-write copies |
+| `hex html-to-hex` | Turns a pasted HTML snippet into Hex Html code |
+| `hex fmt` | One canonical formatter, no options |
+| `hex add` | Package manager with a lockfile and versioned registry |
+| `hex doc` | Documentation generated from pub items and doc comments |
+| `hex lsp` | Language server for editors |
+
+The standard library ships HTTP/1.1 and HTTP/2, TLS, Elm-style HTML rendering, JSON via `@deriving(json)`, CLI parsing, logging, time and a common SQL interface. Database drivers ship as official packages. Native code is written in Rust and exposed with `#[hex::export]`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux, macOS and Windows on x86-64 and arm64.
+
+## Performance plan
+
+Hex's main runtime costs are reference counting and allocation, so the plan attacks those first and measures everything from the first prototype. Priority 1 items are built with the first compiler.
+
+| Technique | Saves | Priority | Prior art |
+| --- | --- | --- | --- |
+| Request arenas | Counting and freeing of request-scoped data | 1 | Region inference in MLKit; Go's arena experiment |
+| Borrowed parameters by default | Count updates on arguments a function only reads | 1 | Lean 4, Koka |
+| Errors compiled as return values | Stack unwinding; errors cost nothing on the success path | 1 | Rust `Result`, Swift typed throws |
+| Benchmark suite in CI | Silent regressions; tests the speed goal with data | 1 | TechEmpower, Go's benchmarks |
+| Immortal values | Counting of constants, literals and startup config | 2 | CPython 3.12 immortal objects |
+| Biased reference counting | Atomic updates on values shared across threads | 2 | CPython free-threaded build (PEP 703) |
+| Closure inlining | Closure allocation and indirect calls in `map`, `filter`, `reduce` | 2 | Rust iterators, MLton |
+| Data layout | Allocations and pointer chasing | 2 | Rust, Clojure persistent maps |
+| io\_uring batching, per-core tasks | System calls and cross-core cache traffic | 2 | Tokio, Seastar |
+| Built-in profiler (`hex prof`) | Time spent finding hot spots and unexpected large copies | 2 | Go's pprof |
+| Check elimination | Overflow and bounds checks in loops proven safe | 3 | Swift, LLVM range analysis |
+| Thread-per-core mode | Cross-core synchronization at very high throughput | 3 | Seastar, Glommio |
+
+### Request arenas
+
+Each HTTP handler runs with its own arena: everything the request allocates goes there and is freed in one step when the response is sent, with no per-object counting. Escape analysis, which the compiler already runs to choose stack or heap, finds values that outlive the request (sent on a channel, stored in a `Shared` value, put in a cache) and allocates those on the normal heap instead. Handlers need no annotations, and `Arena.scope(f)` gives the same behaviour to other request-shaped work such as queue consumers.
+
+### Data layout
+
+- Strings up to 15 bytes are stored inline, with no allocation.
+- Arrays of records store the records flat and unboxed, not as pointers.
+- `Map` and `Set` are B-trees that change in place when nothing else holds them; `option` of a pointer uses the null value and takes no extra space.
+- `array` is the only built-in sequence. Pattern matching with `[x, ...rest]` takes a slice of the same memory instead of copying, so recursive code stays fast.
+
+### Benchmarks and targets
+
+The suite runs on every commit and blocks changes that slow any benchmark by more than 5%. The targets below are provisional; the first measured results replace them.
+
+| Benchmark | Measures | Provisional target |
+| --- | --- | --- |
+| HTTP plaintext and JSON, TechEmpower-style | Runtime, scheduler, io | At least Go's throughput |
+| Single and multiple database queries | Drivers, pooling | At least Go's throughput |
+| Binary trees | Allocation and reference counting | Within 1.5x of Rust |
+| JSON parse and print | Data layout, strings | Within 1.5x of Rust |
+| Debug build of a 100,000-line project | Compiler speed | Within 2x of Go |
+
+## Open questions and next steps
+
+Four design questions remain before a prototype; the first two shape the most code.
+
+- Traits: add associated types and trait objects (dyn) after v0.1?
+- Shared mutable cells: accept leaks from cycles as Rust does, or forbid cycles statically?
+- Test fakes: should user modules get the same task-local override mechanism that stdlib io uses?
+- Name: Hex, at hex.sh. It overlaps with Elixir's Hex package manager (hex.pm); .hex files are otherwise used for Intel HEX firmware dumps. Keep both, or adjust?
+
+* [ ] Port ReScript's grammar to a Rust parser and define the Hex grammar.
+* [ ] Prototype the type checker in Rust.
+* [ ] Prototype Perceus lowering to Cranelift, with borrowed parameters by default.
+* [ ] Build the benchmark suite from the Performance plan and run it in CI from the first prototype.
+* [ ] Prototype request arenas with escape analysis.
+* [ ] Design the `Task`, `Shared` and `Channel` runtime.
+* [ ] Build the Rust bridge: the `#[hex::export]` macro and the generated Hex bindings.

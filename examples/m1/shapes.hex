@@ -1,0 +1,19 @@
+// Record, variant, switch exhaustive, Array.map, trait Num pada float.
+type shape =
+  | Circle({radius: float})
+  | Rect({w: float, h: float})
+  | Square(float)
+
+let area = (s: shape): float =>
+  switch s {
+  | Circle({radius}) => Float.pi * radius * radius
+  | Rect({w, h}) => w * h
+  | Square(side) => side * side
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let shapes = [Circle({radius: 1.0}), Rect({w: 2.0, h: 3.0}), Square(4.0)]
+  let total = shapes->Array.map(area)->Array.reduce(0.0, (a, b) => a + b)
+  Console.log(`total area: ${total}`)
+  Ok()
+}

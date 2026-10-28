@@ -1,0 +1,385 @@
+# Keputusan dan pertanyaan
+
+Dicatat saat membangun compiler. Format setiap entri:
+
+## [tanggal] Judul singkat
+- **Konteks:** bagian spec mana, dan apa yang ambigu
+- **Opsi:** A, B, ...
+- **Usulan:** opsi yang disarankan dan alasannya
+- **Status:** terbuka / diputuskan (oleh siapa)
+
+Nomor D1–D21 dirujuk dari `docs/plan.md`.
+
+---
+
+## [2026-10-28] D1. Baris yang diawali `|`
+- **Konteks:** Reference §1: baris baru tidak mengakhiri ekspresi kalau baris
+  berikutnya diawali operator biner. `|` adalah bitwise or (§3, level 8),
+  padahal lengan `switch` (§6) juga diawali `|` di baris baru. Akibatnya
+  `| Rect({w, h}) => w * h` setelah `Float.pi * radius * radius` bisa terbaca
+  sebagai `... * radius | Rect(...)`.
+- **Opsi:** A. `|` di awal baris tidak pernah menyambung baris sebelumnya;
+  bitwise or lintas baris ditulis dengan `|` di akhir baris.
+  B. Hanya di dalam badan `switch`, `|` di awal baris memulai lengan baru.
+  C. Ganti nama bitwise or (misalnya `lor` seperti ReScript); ini mengubah spec.
+- **Usulan:** A. Aturannya tidak bergantung konteks, mudah dijelaskan di pesan
+  error, dan semua contoh di spec tetap sah.
+- **Keputusan:** tidak satu pun dari opsi di atas. Operator bitwise (`&`, `|`,
+  `^`, `~`, `<<`, `>>`) dihapus dari bahasa, termasuk trait `Bits` sebagai
+  penyedia operator. Operasi bit nanti disediakan sebagai fungsi biasa (jarang
+  dipakai, bukan bagian M1). `|` hanya dipakai untuk lengan `switch`, varian
+  dan or-pattern, jadi tidak pernah menyambung baris.
+- **Dampak ke spec:** sudah diperbarui di doc spec pada 2026-10-28: reference
+  §3 (`~x` dan level 5–8 dihapus, level dinomori ulang, satu butir baru),
+  §8 (baris `Bits` dihapus), §14 (baris "Bitwise operators") dan stdlib §3
+  (`Bits` dihapus dari daftar trait). `docs/spec/` disinkronkan.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D2. Titik koma
+- **Konteks:** Reference §1 menyebut "there are no semicolons", tetapi contoh
+  di §5 menulis `_ => { total = total + 1; Ok(Http.text("ok")) }`.
+- **Opsi:** A. `;` diterima sebagai pemisah pernyataan dalam satu baris (sama
+  dengan baris baru), dan `hex fmt` mengubahnya jadi baris baru.
+  B. `;` selalu error ("Hex has no semicolons; start a new line"), dan contoh
+  §5 diperbaiki di doc spec.
+- **Usulan:** B, karena §1 menyatakannya dengan tegas. A juga masuk akal kalau
+  closure satu baris dengan dua pernyataan dianggap penting.
+- **Keputusan:** B. Tidak ada titik koma; pernyataan berikutnya harus di baris
+  baru. `;` menjadi error dengan saran memulai baris baru.
+- **Dampak ke spec:** contoh di reference §5 (`Http.get("/hit", ...)`) sudah
+  ditulis ulang tanpa `;` di doc spec pada 2026-10-28, dan `docs/spec/`
+  disinkronkan.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D3. `{`: blok atau record
+- **Konteks:** `{ ... }` bisa berupa blok (§4) atau literal record (§7). `{x}`
+  bisa berarti blok yang bernilai `x` atau record dengan satu field punning
+  (punning dipakai di `{email, name: form.name}`, §4). Kondisi `if`/`while`
+  juga langsung diikuti `{`, jadi `if x == {a: 1} {` ambigu.
+- **Opsi:** A. Parser melihat token sesudah `{`: `...`, `nama:` atau `nama,`
+  berarti record; selain itu blok. `{x}` adalah blok, record satu field ditulis
+  `{x: x}`, dan `{}` adalah blok kosong `()`. Di kepala `if`, `while`, `switch`
+  dan `for ... in`, literal record harus diberi kurung (seperti Rust).
+  B. Ditentukan dari tipe yang diharapkan. Ini bergantung konteks dan
+  mempersulit parser.
+- **Usulan:** A.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D4. Tipe literal angka tanpa sufiks
+- **Konteks:** Reference §2 menyebut `int` dan `float` sebagai tipe "default",
+  dan ada literal bersufiks (`7i32`). Tidak jelas apakah `let x: i32 = 7` sah.
+- **Opsi:** A. Literal tanpa sufiks selalu `int` atau `float`; tipe lain wajib
+  pakai sufiks. B. Seperti Rust: literal integer boleh bertipe integer apa pun
+  menurut inferensi, dengan default `int`.
+- **Usulan:** A untuk M1. Paling sederhana, sejalan dengan "nothing converts
+  implicitly", pesan error bisa menyarankan sufiks, dan nanti bisa dilonggarkan
+  ke B tanpa merusak program yang sudah ada.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D5. Variabel tipe di anotasi
+- **Konteks:** Reference §5: `let max = (a: 'a, b: 'a): 'a where 'a: Ord`.
+  Di OCaml, `'a` dalam anotasi hanya variabel unifikasi (boleh berubah jadi
+  `int`); di Rust dan TypeScript ia parameter generik yang kaku. Adanya
+  `where 'a: Ord` lebih cocok dengan model kaku.
+- **Opsi:** A. Kaku: `'a` berlaku untuk seluruh binding `let`; error kalau
+  badan fungsi memaksanya jadi tipe konkret atau memakai trait yang tidak ada
+  di `where`. B. Seperti OCaml.
+- **Usulan:** A.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D6. Format `Show`
+- **Konteks:** Spec hanya memberi contoh (`[1.0, 3.0, NaN]`, `Some("empty")`,
+  `["a", "b"]`), dan contoh M1 mengharapkan `BadAge(NotANumber("abc"))`. String
+  di dalam struktur diberi kutip, tetapi `${c.name}` dan
+  `Console.log("Hello, Hex!")` tidak. Aturan lengkapnya tidak ada.
+- **Usulan:**
+  - string dan char di tingkat atas (langsung di `${}` atau `Console.log`)
+    dicetak apa adanya; di dalam struktur dicetak sebagai literal Hex dengan
+    escape (`"abc"`, `'a'`);
+  - int dalam desimal; float dalam bentuk terpendek yang round-trip dan selalu
+    punya titik atau eksponen (`1.0`, `25.141592653589793`, `1e21`), serta
+    `NaN`, `Infinity`, `-Infinity`, `-0.0`;
+  - `true`/`false`, `()`;
+  - array `[1, 2, 3]`, tuple `(1, "a")`, record `{name: "home", hits: 1}`
+    menurut urutan deklarasi, dengan field `?` ditulis seperti literalnya
+    (`age: 54`, dan tidak muncul kalau `None`);
+  - varian `Red`, `Square(4.0)`, `Circle({radius: 1.0})`;
+  - fungsi `<function>`, tipe ber-`@noShow` `<hidden>` (§8);
+  - `Error.t`: lihat D7.
+- **Keputusan:** sesuai usulan, dengan satu perubahan: field `?` selalu
+  ditampilkan sebagai option, persis seperti saat dibaca
+  (`{id: 2, name: "Linus", tags: [], age: Some(54)}`, dan `age: None` kalau
+  kosong). Cara menampilkan `Ok(())` ikut D21 butir 4.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D7. Keluaran saat program gagal
+- **Konteks:** Reference §13: kalau `main` mengembalikan `Error`, Hex mencetak
+  error itu lewat `Show` dan keluar dengan status 1; panic keluar dengan 101.
+  Stdlib §3 menunjukkan format `Error.t` (`error: ...` lalu `caused by: ...`).
+  Stream (stdout atau stderr), awalan untuk tipe error lain, dan format pesan
+  panic tidak disebut.
+- **Usulan:** semuanya ke stderr, dan stdout di-flush lebih dulu.
+  - Error dari `main`: `error: <Show>`. Untuk `Error.t` memakai format berantai
+    di stdlib §3, satu `  caused by: ...` per baris.
+  - Panic: `panic: <pesan>` lalu `  at <file>:<baris>:<kolom>`. Panic bawaan
+    memakai pesan tetap: `integer overflow`, `division by zero`,
+    `index 5 out of bounds for array of length 3`.
+- **Keputusan:** sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D8. Isi `args` di `main`
+- **Konteks:** Reference §14 menetapkan argumen program sebagai parameter
+  `main`, tetapi tidak menyebut apakah elemen pertamanya nama program.
+- **Opsi:** A. Tanpa nama program. B. Seperti C, Go dan Rust: `args[0]` adalah
+  nama program.
+- **Usulan:** A. `Flag.parse(args)` di stdlib §6 dan `examples/todo-api`
+  langsung mengurai flag, dan `hex dev -- --port 8080` meneruskan argumen
+  setelah `--`.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D9. Fungsi yang mengubah variabel pemanggil
+- **Konteks:** Reference §4 (`items->Array.push(newItem)`) dan §7
+  (`u.tags->Array.push("admin")`) mengubah variabel `let mut` milik pemanggil.
+  Tetapi menurut §10, parameter `mut v` hanyalah salinan lokal: "the caller's
+  data never changes", jadi pemanggil harus memakai nilai kembaliannya
+  (`let buf = normalize(buf)`). Mekanisme untuk `Array.push` tidak dijelaskan.
+- **Opsi:** A. Parameter "inout" khusus stdlib: penanda internal, dan
+  argumennya harus tempat yang bisa diubah (variabel `let mut`, field `mut`,
+  atau indeks lewat salah satunya). Pengguna belum bisa menulisnya.
+  B. Sintaks inout untuk pengguna; ini fitur baru di luar spec.
+  C. `push` mengembalikan array baru; ini bertentangan dengan contoh spec.
+- **Usulan:** A untuk M1 (di M1 hanya `Array.push`). B diputuskan nanti.
+- **Keputusan:** A. Inout untuk pengguna (B) tetap pertanyaan terbuka untuk
+  milestone berikutnya.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D10. Closure yang mengubah `let mut`
+- **Konteks:** Reference §5 hanya membahas closure yang diberikan sebagai
+  argumen (`items->Array.forEach(item => total = total + item.price)`). Tidak
+  jelas apakah `let inc = () => total = total + 1` lalu `inc()` boleh, atau
+  closure seperti itu yang disimpan di record.
+- **Opsi:** A. Hanya closure yang ditulis langsung sebagai argumen ke parameter
+  yang tidak lolos boleh mengubah `let mut`; selain itu error. B. Juga closure
+  yang diikat `let`, asalkan closure itu sendiri tidak lolos (butuh analisis
+  lebih luas).
+- **Usulan:** A untuk M1. Ini cukup untuk `Array.forEach`, `Array.sort` dan
+  nanti `Shared.modify`, dan B bisa ditambahkan belakangan tanpa merusak
+  program.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D11. Membuang nilai di posisi pernyataan
+- **Konteks:** Spec tidak menyebut apakah nilai selain `unit` boleh dibuang di
+  tengah blok. Contoh M1 menulis `let _ = parseAge("abc")?`, sedangkan §12
+  memakai `hits->Shared.update(n => n + 1)`, yang mengembalikan nilai baru,
+  sebagai pernyataan.
+- **Opsi:** A. Semua nilai boleh dibuang. B. Hanya `unit`; selain itu perlu
+  `let _ =`. C. Semua boleh dibuang kecuali `result` (error: "unused result;
+  handle it with `?`, `switch` or `let _ =`"), seperti `#[must_use]` di Rust.
+- **Usulan:** C. Error tidak bisa terlupakan begitu saja, dan kedua contoh di
+  spec tetap sah.
+- **Keputusan:** C.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D12. API stdlib M1
+- **Konteks:** Roadmap M1 meminta Int, Float, String, Array, Option, Result,
+  Console dan Fs dasar, tetapi stdlib spec hanya mendaftar isi secara garis
+  besar, tanpa signature. Semua contoh M1 juga memakai `Error.t` sebagai tipe
+  error `main`, padahal `Error` tidak ada di daftar M1.
+- **Usulan:** hanya fungsi yang disebut spec atau dipakai contoh, dengan data
+  di argumen pertama:
+  - `Int`: `parse` (desimal, tanda opsional) → `option<int>`, `toFloat`,
+    `checkedAdd` → `option<int>`.
+  - `Float`: `pi`, `nan`, `sqrt`, `isNaN`, `ieeeEqual`, `parse` →
+    `option<float>`.
+  - `String`: `length` (D13), `trim`, `split`, `startsWith`, `endsWith`,
+    `chars` → `array<char>`, `slice(s, start, end)` (rentang byte; panic kalau
+    di luar batas atau tidak di batas karakter).
+  - `Array`: `length`, `get` → option, `make(n, v)`, `map`, `filter`,
+    `reduce(xs, init, f)`, `forEach`, `push` (D9), `concat`, `join(xs, sep)`,
+    `find` → option, `sort(xs)` (memakai Ord, mengembalikan array baru),
+    `sortBy(xs, cmp)`. `Array.sum` (dipakai di overview) ditunda, karena Num
+    tidak punya nilai nol.
+  - `Option`: `map`, `flatMap`, `getOr`, `okOr`. `Result`: `map`, `flatMap`,
+    `mapError`, `getOr`, `all`.
+  - `Console`: `log`, `error` (ke stderr), untuk nilai apa pun yang punya Show.
+  - `Error`: `t`, `make`, `fail`, `context`, `contextWith`, `message`,
+    `causes`.
+  - `Fs`: `readText`, `writeText`, dengan
+    `type fsError = NotFound(string) | PermissionDenied(string) | Other(string)`.
+  - `compare` (dari Ord) mengembalikan `int`: -1, 0 atau 1; `sortBy` memakai
+    bentuk yang sama.
+- **Keputusan:** sesuai usulan, termasuk `Error` di stdlib M1.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D13. Satuan `String.length`
+- **Konteks:** Reference §4 memakai `form.password->String.length < 8`, dan §2
+  menyebut `String.slice` bekerja dengan rentang byte. Satuan `length` tidak
+  disebut.
+- **Opsi:** A. Byte UTF-8 (O(1), cocok dengan `slice`). B. Jumlah karakter
+  Unicode (O(n)). C. Satuan UTF-16 seperti ReScript dan JavaScript.
+- **Usulan:** A. Jumlah karakter tetap bisa didapat dengan
+  `s->String.chars->Array.length`.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D14. Modul di M1, tanpa hex.toml
+- **Konteks:** Reference §13: program adalah paket dengan `hex.toml` dan
+  `src/main.hex`. Contoh M1 berupa satu file tanpa `hex.toml`, dan CLI stub
+  memakai `hex build <file.hex>`. Spec juga tidak menyebut apakah modul boleh
+  saling bergantung melingkar.
+- **Usulan:** di M1, direktori file yang di-build menjadi akar modul. `Foo.x`
+  dicari di `foo.hex`, dan `Net.Http` di `net/http.hex`. File `_test.hex`
+  diabaikan. Paket dengan `hex.toml` dimulai di M2 (todo-api). Ketergantungan
+  melingkar antar file menjadi error yang menyebut rantainya, seperti OCaml.
+- **Keputusan:** sesuai usulan. File lain di direktori hanya dibaca kalau
+  modulnya dipakai, jadi file-file di `examples/m1` (masing-masing punya `main`)
+  tidak saling mengganggu.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D15. Nilai top-level
+- **Konteks:** Top-level boleh berisi nilai seperti `let epsilon = 1e-9` (§9),
+  tetapi spec tidak menyebut kapan ekspresi non-fungsi di top-level dihitung.
+- **Opsi:** A. Sekali saat program mulai, sebelum `main`: per modul menurut
+  urutan ketergantungan, lalu urutan teks. Panic di tahap ini keluar dengan
+  101. B. Top-level hanya boleh berisi konstanta yang bisa dihitung saat
+  compile.
+- **Usulan:** A.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D16. `@deriving(from)` dan konversi ke `Error.t`
+- **Konteks:** Reference §8 menyebut `@deriving(from)` membuat From "for each
+  wrapped error", dan stdlib §3 menyebut "any error converts into Error.t
+  through ?, because every type implements Show". Detailnya tidak ada.
+- **Usulan:**
+  - From dibuat untuk setiap konstruktor dengan tepat satu payload; konstruktor
+    lain dilewati. Dua konstruktor dengan payload bertipe sama menjadi error
+    yang menyebut keduanya.
+  - `?` mencoba berurutan: tipe yang sama (identitas), From hasil deriving,
+    lalu `Error.t` dari tipe apa pun yang punya Show (pesannya hasil Show).
+- **Keputusan:** sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D17. Detail operasi integer
+- **Konteks:** Reference §3 menyebut `>>` sebagai "arithmetic shift right",
+  yang tidak jelas untuk tipe unsigned. Shift sejauh lebar tipe atau lebih,
+  dan tanda hasil `%`, juga tidak disebut.
+- **Usulan:** `>>` aritmetika untuk signed dan logis untuk unsigned (seperti
+  Rust). Jumlah shift negatif atau ≥ lebar tipe → panic (sejalan dengan
+  "overflow panics in every build"). `%` mengikuti `/` yang memotong ke nol,
+  jadi tandanya ikut pembilang (`-7 % 3 == -1`). `%` dengan nol dan
+  `MIN / -1` → panic.
+- **Keputusan:** bagian shift gugur karena operator bitwise dihapus (D1).
+  Bagian pembagian sesuai usulan: `/` memotong ke nol, tanda `%` ikut
+  pembilang, `%` dengan nol dan `MIN / -1` panic.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D18. Gaya `hex fmt`
+- **Konteks:** Spec hanya menyebut "one canonical formatter, no options", tanpa
+  gayanya.
+- **Usulan:** ikuti gaya kode di spec dan `examples/`: indentasi 2 spasi,
+  lengan `|` sejajar dengan `switch`, lebar baris 100, koma di akhir untuk
+  daftar multi-baris, spasi di sekitar operator biner, `return` di baris
+  terakhir dihapus (§4). Komentar di ujung baris mempertahankan jaraknya.
+  File di `examples/m1` dianggap sudah kanonis.
+- **Keputusan:** sesuai usulan, tetapi lebar baris maksimum 80. Komentar di
+  ujung baris tidak dihitung dalam lebar, karena tidak bisa dipecah. Dengan
+  aturan itu semua kode di `examples/m1` muat; beberapa baris di
+  `examples/todo-api` (83–92 kolom) akan dipecah oleh `hex fmt`.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D19. Perilaku CLI di M1
+- **Konteks:** Spec menyebut `hex build --release` (LLVM, baru di M3) dan
+  `--target`, tetapi tidak menyebut lokasi binary hasil build.
+- **Usulan:** binary ditulis ke direktori kerja dengan nama file tanpa `.hex`
+  (`hex build examples/m1/hello.hex` menghasilkan `./hello`, seperti
+  `go build`). Di M1, `--release` memakai Cranelift dengan optimasi `speed`
+  dan mencetak catatan bahwa LLVM menyusul di M3. `--target` menjadi error
+  "not supported yet". Opsi `-o` tidak ditambahkan karena tidak ada di spec.
+- **Keputusan:** sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D20. Range di luar `for`
+- **Konteks:** Reference §6 punya `for i in 0 to 9` dan menyebut "any
+  Iterable: arrays, maps, ranges", tetapi tidak jelas apakah `0 to 9` adalah
+  ekspresi biasa yang menghasilkan nilai range.
+- **Usulan:** di M1, `a to b` dan `a downto b` hanya boleh di kepala `for`.
+  Nilai range umum diputuskan bersama `Iter`, yang belum masuk M1.
+- **Keputusan:** sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D21. Tafsiran kecil lainnya
+- **Konteks:** Hal-hal kecil yang tidak ditulis di spec tetapi perlu
+  diputuskan untuk lexer, parser dan type checker. Setiap butir bisa disetujui
+  atau dikoreksi sendiri-sendiri.
+- **Usulan:**
+  1. Identifier hanya memakai huruf ASCII, angka dan `_`.
+  2. `'a'` (dengan kutip penutup) adalah char; `'a` tanpa kutip penutup adalah
+     variabel tipe.
+  3. Float harus punya angka di kedua sisi titik (`1.0`, bukan `1.` atau
+     `.5`), supaya `1..9` terbaca sebagai range. Literal `0x`, `0o` dan `0b`
+     selalu integer, jadi `0x1f32` adalah int.
+  4. `C()` untuk konstruktor berarti `C(())`, seperti `Ok()`, baik di ekspresi
+     maupun di pola.
+  5. `return` tanpa nilai berarti `return ()`.
+  6. `panic` bukan keyword (tidak ada di daftar §1), melainkan fungsi bawaan
+     bertipe `string => 'a`. Karena itu ia cocok di tipe apa pun.
+  7. `if` tanpa `else`: cabang `then` harus bertipe `unit` atau tidak pernah
+     selesai.
+  8. Generalisasi: hanya binding `let` (bukan `let mut`) yang nilainya fungsi,
+     konstruktor atau literal (value restriction seperti OCaml).
+  9. Variabel tipe yang tersisa setelah inferensi (misalnya di
+     `Console.log([])`) diisi `unit` kalau `unit` memenuhi batasannya; kalau
+     tidak (misalnya Num), error yang meminta anotasi.
+  10. `Show` untuk konstruktor dengan payload `()` ditulis tanpa isi:
+      `Ok()`, cocok dengan butir 4 (muncul dari D6).
+  11. `-` tepat di depan literal angka dihitung sebagai literal negatif saat
+      cek rentang, jadi `-9223372036854775808` sah (muncul dari D17).
+- **Keputusan:** semua butir 1–11 disetujui.
+- **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-28] D22. Pembersihan saat task panic (untuk M2)
+- **Konteks:** Reference §11 dan §12: `panic` hanya menghentikan task-nya, dan
+  `Task.isolate` mengubahnya jadi `Error`. Stdlib §1 menjanjikan "resources
+  close themselves when their last reference drops". Spec tidak menyebut apa
+  yang terjadi pada nilai ber-RC dan resource (file, socket, `Drop` Rust untuk
+  `#[hex::opaque]`) yang masih dipegang task saat panic. Kalau stack task
+  dibuang begitu saja, referensinya tidak pernah dilepas. Di M1 belum relevan,
+  karena panic langsung mengakhiri proses (D7).
+- **Opsi:** A. Unwinding dengan pembersihan, seperti Rust: setiap panggilan
+  yang bisa panic diberi landing pad yang menurunkan RC nilai yang masih hidup
+  di frame itu, lalu unwind berlanjut sampai batas task. B. Dibiarkan bocor.
+  C. Flag "panic" dicek setelah setiap panggilan, seperti `throws` di Swift.
+  D. Setiap task mencatat resource miliknya, dan catatan itu dibersihkan saat
+  task mati.
+- **Usulan:** A.
+  - Jalur normal tidak berubah; tabel unwind hanya dibaca saat panic.
+  - Saat unwind hanya penurunan RC dan drop bawaan yang jalan. Tidak ada kode
+    pengguna, karena Hex tidak punya destructor, `defer` atau `finally`.
+  - Panic di tengah unwind (misalnya `Drop` Rust yang panic) langsung
+    mengakhiri proses dengan status 101.
+  - Request arena (Performance plan, prioritas 1) membuang memori request
+    sekaligus, jadi unwind hanya mengurus nilai di luar arena dan resource.
+  - B membuat server yang punya endpoint bug kehabisan file descriptor dan
+    memori. C memperlambat setiap panggilan demi kejadian yang jarang. D tidak
+    menangani memori di luar arena, dan nilai yang dibagi antar task tidak
+    bisa dianggap milik satu task.
+  - Biaya: binary sedikit lebih besar. Cranelift punya `try_call` dengan
+    exception table dan landing pad (dipakai rustc_codegen_cranelift untuk
+    unwinding), tetapi tabel dan unwinder harus dibangun di runtime Hex, dan
+    status fitur itu perlu dicek lagi di M2. LLVM sudah lengkap. Di M3,
+    landing pad harus dirancang bersama Perceus.
+- **Sub-pertanyaan:** kalau closure di `Shared.modify` panic setelah sebagian
+  nilai diubah di tempat, task lain bisa melihat nilai setengah berubah.
+  Opsi: (a) perubahan dibatalkan dan `Shared` tetap berisi nilai lama;
+  `modify` memegang versi lama sampai closure selesai, sehingga perubahan di
+  tempat jadi copy-on-write (murah untuk `Map`/`Set`, satu salinan penuh untuk
+  array). (b) Seperti Rust: `Shared` ditandai rusak, dan setiap akses
+  berikutnya ikut panic. Usulan: (a), karena sejalan dengan "a change is never
+  visible through another name".
+- **Status:** terbuka (diputuskan sebelum desain runtime M2)

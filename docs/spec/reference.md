@@ -1,0 +1,623 @@
+# Hex Language Reference v0.1
+
+Oct 26, 2026 · @Damaera
+
+This tab defines Hex v0.1 construct by construct, from tokens up to whole programs. Choices that are still open are collected in section 14.
+
+## 1. Lexical structure
+
+Source files are UTF-8 text with the `.hex` extension. Newlines and whitespace separate tokens, and there are no semicolons.
+
+- **Comments:** `//` runs to the end of the line, `/* ... */` can nest, and `///` is a doc comment attached to the next item.
+- **Lowercase names:** values, functions, record fields and types, as in ReScript: `count`, `parseUser`, `option<'a>`.
+- **Uppercase names:** variant constructors, modules and traits: `Some`, `Http`, `Eq`, `Log`.
+- **Prefixed names:** type variables start with an apostrophe (`'a`, `'err`).
+- **Line continuation:** a newline ends an expression unless the line ends with, or the next line starts with, a binary operator or `->`.
+
+Reserved keywords:
+
+```
+and as break continue downto else false for if impl in include let module
+mut opaque open pub rec return self switch to trait true type where while
+```
+
+## 2. Primitive types and literals
+
+Hex has fixed-size numeric types, `bool`, `char`, immutable UTF-8 `string` and `unit`. Nothing converts implicitly between them.
+
+| Type | Representation | Literals | Notes |
+| --- | --- | --- | --- |
+| `unit` | 0 bytes | `()` | Value of expressions with no result |
+| `bool` | 1 byte | `true`, `false` |  |
+| `int` | 64-bit signed | `42`, `1_000_000`, `0xff`, `0o17`, `0b1010` | Default integer type |
+| `i8` `i16` `i32` `i64` `i128` | Signed, fixed width | `42i8`, `7i32` |  |
+| `u8` `u16` `u32` `u64` `u128` | Unsigned, fixed width | `255u8`, `0xffu32` |  |
+| `float` | 64-bit IEEE 754 | `3.14`, `1e9`, `2.5e-3` | Default float type |
+| `f32` | 32-bit IEEE 754 | `1.5f32` |  |
+| `char` | 32-bit Unicode scalar | `'a'`, `'\n'`, `'\u{1F600}'` |  |
+| `string` | Pointer + byte length, UTF-8 | `"hi"`, `` `total: ${n}` `` | Backtick strings interpolate any `Show` value |
+
+- **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals.
+- **Conversions:** widening is a total function (`Int.toFloat(n)`); narrowing returns `option` (`I32.fromInt(n)`).
+- **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose, and `Int.checkedAdd` returns `option`.
+- **Division:** integer `/` truncates toward zero, and dividing by zero panics. Floats follow IEEE 754, so `0.0 / 0.0` is NaN; for `==`, ordering and hashing, every NaN equals every other NaN, `0.0` equals `-0.0`, and NaN sorts after infinity (section 8).
+- **Strings:** there is no integer indexing; use `String.chars` to iterate and `String.slice` for byte ranges.
+
+## 3. Operators
+
+Operators are trait methods (section 8): `+` works on every type that implements `Num`, and both operands must have the same type. The table runs from tightest to loosest binding.
+
+| Level | Operators | Associativity | Meaning |
+| --- | --- | --- | --- |
+| 1 | `f(x)` `a.b` `a[i]` `x->f(a)` `x?` | Left | Call, field, index, pipe first (`x->f(a)` is `f(x, a)`), error propagation |
+| 2 | `-x` `!x` | Prefix | Negate, logical not |
+| 3 | `*` `/` `%` `*%` | Left | Multiply, divide, remainder, wrapping multiply |
+| 4 | `+` `-` `+%` `-%` | Left | Add, subtract, wrapping forms |
+| 5 | `==` `!=` `<` `<=` `>` `>=` | None | Structural comparison through `Eq` and `Ord` |
+| 6 | `&&` | Left | Short-circuit and |
+| 7 | `\|\|` | Left | Short-circuit or |
+| 8 | `=` | Right | Assign to a `let mut` variable, or to a `mut` field or an index through one |
+
+- Level 1 forms chain strictly left to right, so `x->f(a)?` applies `?` to the whole call. Comparisons do not chain: `a < b < c` is a syntax error.
+- There is no reference equality. `==` always compares structure, and functions cannot be compared.
+- `=` assigns to a `let mut` variable, or to a field or index through one; names bound with plain `let` are never reassigned (section 4).
+- v0.1 has no user-defined operators, but implementing `Num` gives the arithmetic operators new types. There is no concatenation operator: build strings with interpolation (`` `${a}${b}` ``) or `Array.join`, and join arrays with `Array.concat`.
+- There are no bitwise operators. Bit operations will be ordinary library functions, so `|` only appears in `switch` cases, variant declarations and or-patterns, and a line that starts with `|` never continues the line before it.
+
+## 4. Bindings and blocks
+
+`let` binds a name to a value that never changes, and a later `let` with the same name shadows the earlier one. `let mut` declares a variable that can be reassigned and changed in place (see Mutable variables below).
+
+```rescript
+let port = 8080
+let port: int = port + 1               // shadows; the annotation is optional
+let (host, path) = ("hex.sh", "/docs")  // tuple destructuring
+let {name, id} = user                   // record destructuring
+
+let total = {
+  let base = 100
+  let tax = base * 2 / 10
+  base + tax                            // last line is the block's value
+}
+
+let Some(owner) = repo.owner else { return Error(NoOwner(repo.id)) }
+
+let rec isEven = n => n == 0 || isOdd(n - 1)
+and isOdd = n => n != 0 && isEven(n - 1)
+```
+
+- A block `{ ... }` is an expression whose value is its last line; an empty block is `()`.
+- Patterns in `let` must always match. For a pattern that might not, use `let ... else`; its else block must leave the surrounding code with `return`, `panic`, `break` or `continue`, and the compiler checks that it cannot finish normally.
+- `let rec` makes a function visible in its own body, and `and` joins mutually recursive definitions.
+
+### Early return
+
+The last line of a function is its result, and `return` leaves earlier with any value. Errors are ordinary values, so returning one early needs nothing special.
+
+```rescript
+let register = (form: form): result<user, signupError> => {
+  if form.password->String.length < 8 { return Error(PasswordTooShort) }
+  let Some(email) = Email.parse(form.email) else { return Error(InvalidEmail) }
+  Ok({email, name: form.name})
+}
+
+let firstAdmin = (users: array<user>): option<user> => {
+  for u in users {
+    if u.role == Admin { return Some(u) }
+  }
+  None
+}
+```
+
+- **`return` leaves the nearest function.** Inside a closure, it leaves that closure only, as in a JavaScript arrow function.
+- **`return`, `panic`, `break` and `continue` fit wherever a value is expected,** because the code after them never runs; that is why they work in `let ... else` blocks and in any branch of an `if` or `switch`.
+- **The returned value must match the function's return type,** like any other result.
+- **`hex fmt`** removes a `return` on the last line, where it adds nothing.
+
+### Mutable variables
+
+```rescript
+let mut total = 0
+for x in scores { total = total + x }
+
+let mut items = loadItems()
+items[0] = {...items[0], done: true}
+items->Array.push(newItem)
+
+let mut u = ada
+u.age = u.age + 1        // age is a mut field; ada is unchanged
+```
+
+- **Changes never leak.** If the data is also held through another name, the first write copies it, and later writes change it in place. This is copy-on-write, as in Swift.
+- **Variables stay local.** A `let mut` variable cannot be returned as a variable or sent to another task. Closures that run on the spot can change it (section 5), and its current value can be passed anywhere.
+- **Parameters** can be mutable too: `(mut v: array<float>) => ...` (section 10).
+- `let x = x` turns a mutable variable back into an immutable one at no cost.
+
+## 5. Functions
+
+Functions are values written `(params) => body`. They are uncurried, so calling one with too few arguments is a type error unless you ask for partial application with `...`.
+
+```rescript
+let add = (a, b) => a + b                     // inferred for any 'a where 'a: Num
+let area = (w: float, h: float): float => w * h
+
+let greet = (~name, ~greeting="Hello") => `${greeting}, ${name}`
+let dial = (~host, ~port: option<int>=?) => Net.dial(host, port->Option.getOr(443))
+greet(~name="Ada")                            // "Hello, Ada"
+
+let add10 = add(10, ...)                      // explicit partial application
+let tagged = items->Array.map(Tag.apply(_, New))  // pipe placeholder
+
+let max = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }
+let read = (path: string): result<string, fsError> => Fs.readText(path)
+```
+
+- **Labeled arguments** (`~name`) can be passed in any order, after the positional ones.
+- **Optional arguments** take a default (`~greeting="Hello"`) or arrive as `option` when declared with `=?`.
+- **Signature order:** parameters, then return type, then trait bounds after `where`.
+- **Closures** capture values by reference count. A closure may change a `let mut` variable when the function it is passed to neither stores it nor runs it on another task, as with `Array.forEach`, `Array.sort` or `Shared.modify`. The compiler infers this for every function parameter, with no annotation, and `hex doc` shows it. Other closures capture the variable's value at the moment they are created.
+- **Tail calls** never grow the stack, including mutual recursion, so recursion is a safe replacement for loops.
+
+```rescript
+let mut total = 0
+items->Array.forEach(item => total = total + item.price)     // allowed: forEach runs it on the spot
+
+router->Http.get("/hit", _ => {
+  total = total + 1
+  Ok(Http.text("ok"))
+})
+// error: Http.get stores this closure and may call it after this function returns;
+// keep data that many requests change in Shared
+```
+
+## 6. Control flow
+
+`if` and `switch` are expressions: every branch must have the same type, and a `switch` that misses a case does not compile.
+
+```rescript
+let sign = if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
+
+let route = (req: request) =>
+  switch (req.method, req.path) {
+  | (Get, "/") => Home
+  | (Get, path) if path->String.startsWith("/users/") => UserPage(path)
+  | (Post | Put, _) => Write
+  | _ => NotFound
+  }
+```
+
+| Pattern | Example | Matches |
+| --- | --- | --- |
+| Literal | `0`, `"GET"`, `'a'` | That exact value |
+| Wildcard | `_` | Anything; binds nothing |
+| Name | `n` | Anything; binds it to `n` |
+| Constructor | `Some(x)`, `Node(l, v, r)` | That variant case |
+| Tuple | `(0, y)` | Tuples by position |
+| Record | `{name, age: 18}` | Records by field; unlisted fields are ignored |
+| Array | `[a, b]`, `[first, ...rest]` | Exact length, or leading elements plus the rest as a slice, with no copy |
+| Range | `'a'..'z'`, `1..9` | Inclusive range of chars or integers |
+| Or | `A \| B` | Either side; both must bind the same names |
+| Alias | `Some(x) as whole` | The pattern, and binds the whole value |
+
+- **Guards** (`if cond` after a pattern) do not count toward exhaustiveness.
+- **Missing cases** are a compile error that names an uncovered value; unreachable cases are warnings.
+- **`if` without `else`** has type `unit`.
+
+```rescript
+for i in 0 to 9 { Console.log(i) }            // inclusive
+for i in 9 downto 0 { Console.log(i) }
+for user in users { Console.log(user.name) }  // any Iterable: arrays, maps, ranges, channels
+while Time.now() < deadline { poll() }
+```
+
+Loops have type `unit`, and `break` and `continue` work in all of them. A loop usually updates `let mut` variables, does io or sends on channels.
+
+## 7. Data types
+
+Record fields are immutable unless marked `mut`. Changing a field needs both a `let mut` variable and a `mut` field, and the change is never visible through another name. Fields marked `?` are optional.
+
+```rescript
+type point = {x: float, y: float}
+type user = {id: int, mut name: string, mut tags: array<string>, age?: int}
+type shape = Circle({radius: float}) | Square(float)
+type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)
+type color = Red | Green | Rgb(int, int, int)
+type pair<'a, 'b> = ('a, 'b)
+
+let ada = {id: 1, name: "Ada", tags: []}               // age left out: None
+let linus = {id: 2, name: "Linus", tags: [], age: 54}  // stored as Some(54)
+
+let mut u = ada
+u.name = "Ada L."              // allowed: u is let mut and name is mut
+u.tags->Array.push("admin")    // allowed: tags is mut
+u.id = 99                      // error: id is not mut
+let copy = {...u, id: 99}      // allowed: spread builds a new record
+```
+
+- **Changing a field** needs a `let mut` variable and a `mut` field. Spread always works, because it builds a new record rather than changing one.
+- **Optional fields** (`age?: int`) can be left out when building a record and are read as `option<int>`. Writing `age: 54` stores `Some(54)`, and `age: ?maybeAge` passes an existing `option`.
+- **In JSON,** an optional field that is `None` is left out entirely, while a plain `option` field is sent as `null`.
+
+| Type | Literal | Notes |
+| --- | --- | --- |
+| `option<'a>` | `Some(x)`, `None` | Replaces null; `option` of a pointer type costs no extra space |
+| `result<'a, 'e>` | `Ok(x)`, `Error(e)` | Errors as values |
+| Tuple | `(1, "a")` | Fixed size, by position |
+| `array<'a>` | `[1, 2, 3]` | Contiguous; grows and changes through `let mut` |
+| `Map.t<'k, 'v>`, `Set.t<'a>` | `Map.fromArray(...)` | Persistent sorted collections |
+| `HashMap.t<'k, 'v>` | `HashMap.make()` | Changes through `let mut`; keys need `Hash` |
+
+- **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
+- **Variants** are nominal and closed; v0.1 has no polymorphic variants.
+- **Indexing:** `a[i]` panics when out of bounds, while `a->Array.get(i)` returns `option`.
+- **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
+
+## 8. Traits
+
+A trait names operations a type supports. Implementations are resolved at compile time, so a trait call costs the same as a direct call. `Eq`, `Ord`, `Hash` and `Show` are derived automatically and structurally, so most types never need an `impl`.
+
+```rescript
+trait Show = {
+  let show: self => string
+}
+
+impl Show for point = {
+  let show = p => `(${p.x}, ${p.y})`
+}
+
+let largest = (xs: array<'a>): option<'a> where 'a: Ord =>
+  xs->Array.reduce(None, (best, x) =>
+    switch best {
+    | Some(b) if b >= x => best
+    | _ => Some(x)
+    })
+
+@deriving(from, json)
+type appError = Database(dbError) | Network(httpError)
+```
+
+| Trait | Provides | Implemented |
+| --- | --- | --- |
+| `Eq` | `==`, `!=` | Automatically for all types except functions |
+| `Ord` | `<`, `<=`, `>`, `>=`, `compare` | Automatically: records by field order, variants by case order |
+| `Hash` | Keys for `HashMap` and `HashSet` | Automatically for all types except functions |
+| `Show` | `${}` interpolation, `Console.log` | Automatically; functions print as `<function>` |
+| `Num` | `+`, `-`, `*`, `/`, `%`, unary `-` | Built-in numeric types; other types by `impl` |
+| `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
+| `From<'a>` | Error conversion used by `?` | `@deriving(from)` or `impl` |
+
+- **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only.
+- **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing.
+- **Coherence:** a program has at most one implementation of a trait for a type, and an `impl` must live in the trait's module or the type's module.
+- **Left out of v0.1:** associated types, trait objects (`dyn`) and specialization.
+- **Speed:** monomorphization specializes every use, so derived comparisons run as fast as hand-written code.
+
+**Floats** follow one rule for `Eq`, `Ord` and `Hash`: every NaN equals every other NaN, `0.0` equals `-0.0` and hashes the same, and NaN sorts after infinity. This is the SameValueZero rule JavaScript's `Map` uses, so `Map`, `HashMap`, `Set` and sorting stay correct even for records that contain floats. `Float.ieeeEqual` and `Float.isNaN` give plain IEEE behaviour when it is needed.
+
+```rescript
+let labels = Map.empty()->Map.set(Float.nan, "empty")
+labels->Map.get(Float.nan)               // Some("empty")
+[3.0, Float.nan, 1.0]->Array.sort        // [1.0, 3.0, NaN]
+Float.ieeeEqual(Float.nan, Float.nan)    // false
+```
+
+### Deriving
+
+`@deriving(...)` asks the compiler to write routine code for a type, so it never has to be written by hand. `Eq`, `Ord`, `Hash` and `Show` need no annotation; the others are opt-in, because not every type should become JSON or a database row.
+
+| Annotation | Compiler writes |
+| --- | --- |
+| `@deriving(json)` | `toJson` and `fromJson` (`createFromJson` and so on for types other than `t`) |
+| `@deriving(from)` | `From` implementations for each wrapped error, so `?` converts errors |
+| `@deriving(flags)` | A command-line parser for a record (`--port 8080`) |
+| `@deriving(sql)` | Conversion between database rows and a record |
+
+`@deriving(json)` maps a type field by field with fixed rules. Every field's type must also support JSON, or compilation fails.
+
+| Hex type | JSON |
+| --- | --- |
+| `int`, `float` and other numbers | number; `i128` and `u128` as strings; NaN and infinity as `null` |
+| `string` | string |
+| `bool` | `true` or `false` |
+| `option` | The value, or `null` for `None` |
+| Optional field (`age?: int`) | Key left out when `None`; a missing key decodes as `None` |
+| `array` | array |
+| Record | object, with field names as keys |
+| Variant without payload | string: `"Loading"` |
+| Variant with payload | `{"tag": "Failed", "value": ...}` |
+
+Attributes adjust the format without a new derive:
+
+```rescript
+@deriving(json)
+@json.case("snake_case")
+type user = {
+  userId: int,                          // "user_id"
+  @json.key("full_name") name: string,  // "full_name"
+  @json.skip password?: string,         // never sent; decodes as None
+  @json.default(false) admin: bool,     // false when the key is missing
+}
+```
+
+- `@json.case` renames every key of a type: `"snake_case"`, `"camelCase"` or `"kebab-case"`.
+- `@json.key(name)` renames one field; `@json.skip` leaves an optional field out; `@json.default(value)` fills a missing key.
+- `@json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53.
+
+**Custom deriving** comes after v0.1, through compile-time reflection: a derive is ordinary Hex code that reads a type's fields while compiling, and monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
+
+```rescript
+// Sketch for a later version
+pub let toJson = (value: 'a): Json.t where 'a: Record =>
+  Json.object(
+    Type.fields<'a>()->Array.map(field => (field.name, toJson(field.get(value))))
+  )
+```
+
+## 9. Modules and visibility
+
+Every `.hex` file is a module named after the file (`http_client.hex` becomes `HttpClient`), and its items are private unless marked `pub`.
+
+```rescript
+// geometry.hex
+pub type point = {x: float, y: float}
+pub opaque type id = int        // name exported, representation hidden
+
+pub module Vec = {
+  pub let add = (a: point, b: point) => {x: a.x + b.x, y: a.y + b.y}
+}
+
+let epsilon = 1e-9              // private to geometry.hex
+
+// main.hex
+open Geometry
+let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})
+```
+
+| Marker | Visible to |
+| --- | --- |
+| none | This file only |
+| `pub(package)` | Any module in the same package |
+| `pub` | Any package that depends on this one |
+| `pub opaque type` | Type name exported; constructors and fields stay private |
+
+- Directories group modules: `src/net/http.hex` is `Net.Http`.
+- `open` brings `pub` items into scope; inside a block it lasts only for that block.
+- `include` copies another module's items into the current one.
+
+## 10. Ownership and memory
+
+Hex has no ownership annotations. The compiler tracks who holds each value: values that never leave their function live on the stack, values nothing else holds are changed in place, and anything else is copied on its first write.
+
+```rescript
+let sum = (xs: array<int>) => xs->Array.reduce(0, (a, b) => a + b)
+// sum only reads xs: no count updates, and a temporary array passed in can stay on the stack
+
+let normalize = (mut v: array<float>) => {
+  let len = v->Array.reduce(0.0, (acc, x) => acc + x * x)->Float.sqrt
+  for i in 0 to v->Array.length - 1 { v[i] = v[i] / len }
+  v
+}
+
+let buf = Array.make(1024, 1.0)
+let buf = normalize(buf)    // buf is not used again, so v is changed in place
+```
+
+- **Stack or heap is automatic.** Escape analysis puts values that never leave their function on the stack, and borrow inference skips count updates for parameters a function only reads.
+- **Mutable parameters:** `mut v` lets a function change its argument. The caller's data never changes: if the caller still holds it, the first write copies it.
+- **Uniqueness is automatic.** The compiler and runtime track when a value has a single holder and change it in place then.
+- **Finding costs:** `hex prof` reports unexpected heap allocations and large copies made by copy-on-write.
+- **Mutable variables stay local** (section 4): they cannot be returned as variables, captured to be changed later, or sent to another task.
+
+## 11. Errors
+
+Hex has no exceptions and no effect annotations. Failure is a value of type `result`, and functions that do io are written like any other function: the runtime suspends the task while it waits.
+
+Errors are typed and visible in signatures:
+
+```rescript
+type dbError = NotFound(int) | Timeout
+
+@deriving(from)
+type appError = Database(dbError) | Config(configError)
+
+let loadUser = (id: int): result<user, dbError> => {
+  let row = Db.queryOne("select * from users where id = $1", [id])?
+  let Some(user) = row->User.fromRow else { return Error(NotFound(id)) }
+  Ok(user)
+}
+
+let start = (): result<unit, appError> => {
+  let config = Config.load("app.toml")?    // configError becomes appError
+  let admin = loadUser(config.adminId)?    // dbError becomes appError
+  Console.log(`admin: ${admin.name}`)
+  Ok()
+}
+```
+
+- **`x?`** on a `result` is shorthand for `switch x { | Ok(v) => v | Error(e) => return Error(From.from(e)) }`: it gives the `Ok` value, or returns the error converted through `From`. For an `option`, use `let ... else` or `Option.okOr(err)?`.
+- **`return Error(e)`** leaves a function early with an error of its own; `return` works the same way with any value (section 4).
+- **Collections:** mapping a function that can fail gives `array<result<...>>`; `Result.all` turns it into one `result` and stops at the first error.
+- **`panic(msg)`** is for bugs. It stops only the current task and is not tracked in types: in a server, that one request fails with a 500 while the others keep running; it makes the surrounding `Task.scope` fail; and a panic in `main` exits the program with status 101.
+
+There is no `raise` and no `try`/`catch`: expected failures are `result` values, and a bug panics its task. Code that must survive bugs elsewhere, such as a job runner, runs the risky part with `Task.isolate`, which turns a panic into an `Error` (section 12).
+
+```rescript
+switch Task.isolate(() => runJob(job)) {
+| Ok(output) => save(output)
+| Error(panic) => Log.error(`job ${job.id} panicked: ${panic.message}`)
+}
+```
+
+Applications that only need to report a failure can skip defining their own error type and use the standard library's `Error.t`: any error converts into it through `?`, and `Error.context` adds what the program was doing, as in `Fs.readText(path)->Error.context("reading config")?`. The Standard library tab, section 3, covers the full module.
+
+## 12. Concurrency
+
+Concurrency uses three library modules and no special syntax: `Task` runs work at the same time, `Shared` holds a value many tasks read and change, and `Channel` passes values between tasks. The HTTP server already runs every request in its own task, so most code uses none of them.
+
+```rescript
+// Task: run things at once, wait for all of them
+let (user, orders) = Task.both(() => Db.findUser(id), () => Db.findOrders(id))
+let pages = urls->Task.map(url => Http.fetch(url))
+let page = Task.timeout(~ms=5000, () => Http.fetch(url))
+
+// Shared: one value, read and changed by many tasks
+let hits = Shared.make(0)
+hits->Shared.update(n => n + 1)
+let current = hits->Shared.get
+
+// Channel: a queue between tasks
+let (tx, rx) = Channel.bounded(100)
+Task.scope(s => {
+  s->Task.spawn(() => for i in 1 to 1000 { tx->Channel.send(i) })
+  s->Task.spawn(() => for n in rx { Console.log(n * n) })
+})
+```
+
+| Function | Does |
+| --- | --- |
+| `Task.both(f, g)` | Runs two functions at once and returns both results |
+| `Task.map(xs, f)` | Runs `f` on every item at once and returns the results in order |
+| `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms` |
+| `Task.sleep(~ms)` | Pauses the current task |
+| `Task.isolate(f)` | Runs f in its own task and returns Error(panic) if it panics, so one buggy job cannot stop the others |
+| `Task.scope(f)`, `s->Task.spawn(f)` | Advanced: start tasks by hand; all finish before the scope returns |
+| `Shared.make(v)` | Wraps a value for sharing between tasks |
+| `Shared.get(s)` | Returns the current value; never waits |
+| `Shared.update(s, f)` | Replaces the value with `f(value)` and returns the new value |
+| `Shared.modify(s, f)` | Gives `f` the value as a `mut` parameter to change in place, and returns what `f` returns |
+| `Channel.bounded(n)` | Returns a sender and a receiver with room for `n` values |
+| `Channel.send(tx, v)` | Sends, waiting while the channel is full; the value is shared, never copied |
+| `for x in rx` | Receives until the last sender is dropped |
+
+- **Reads never wait.** `get` returns an immutable snapshot, so readers and writers never block each other; updates to one `Shared` value run one at a time.
+- **In place when possible.** `modify` changes the value in place when no reader still holds an old snapshot, and copies it otherwise.
+- **Hex picks the method.** A number updates with a single atomic instruction and larger values with a short internal lock; code never sees a lock.
+- **Crossing tasks:** a task may capture immutable values, `Shared` values and channels; `let mut` variables cannot cross.
+- **Cancellation** takes effect at io calls and other suspension points.
+- **Later versions** may add Go-style `select` over several channels; `Task.timeout` covers its most common use.
+
+**Task stacks.** Each task reserves 1 MB of virtual memory for its stack, with a guard page at the end; the operating system backs only the pages a task actually touches, so an idle task costs one page (4 KB on Linux, 16 KB on Apple silicon). A stack overflow panics that task alone, and tail calls never grow the stack. A later runtime may switch to small stacks that are copied as they grow, as Go does, without any change to Hex code.
+
+## 13. Programs and packages
+
+A program is a package whose `src/main.hex` exports `main`, and `hex build` turns it into one static binary.
+
+```
+myapp/
+  hex.toml
+  src/
+    main.hex
+    net/
+      http.hex          // module Net.Http
+      http_test.hex     // tests for Net.Http
+      testdata/         // fixtures and golden files
+```
+
+```toml
+[package]
+name = "myapp"
+version = "0.1.0"
+hex = "0.1"
+
+[dependencies]
+"hex/postgres" = "2.3"
+```
+
+```rescript
+// src/main.hex
+pub let main = (args: array<string>): result<unit, appError> => {
+  let config = Config.load(args)?
+  Server.run(config)
+}
+```
+
+- If `main` returns an `Error`, Hex prints it through `Show` and exits with status 1; if `main` itself panics, the program exits with status 101.
+- Tests live in `_test.hex` files beside the code they test and run with `hex test`; the Standard library tab, section 7, gives the conventions.
+- `hex.toml` pins the language version, so new editions never silently change old code.
+
+### Native code from Rust
+
+Hex has no direct C interface and no raw pointers. Native code is written in Rust, marked with `#[hex::export]`, and `hex build` compiles it and generates safe Hex bindings. C libraries are reached through their Rust crates, such as `rusqlite` for SQLite.
+
+```rust
+// native/src/lib.rs
+use hex_ffi::export;
+
+#[export]
+pub fn slugify(title: String) -> String {
+    slug::slugify(title)
+}
+
+#[export(blocking)]
+pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
+    // uses the image crate; long-running, so it runs off the scheduler
+}
+```
+
+```toml
+# hex.toml
+[native]
+crate = "native"   # a Cargo crate, built by hex build and linked into the binary
+```
+
+```rescript
+// Generated by hex build as src/native.hex
+pub let slugify: string => string
+pub let resizeImage: (array<u8>, u32) => result<array<u8>, string>
+
+// Used like any Hex function
+let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
+```
+
+| Rust | Hex |
+| --- | --- |
+| `String`, `&str` | `string` |
+| `Vec<T>` | `array<T>` |
+| `Option<T>` | `option<T>` |
+| `Result<T, E>` | `result<T, E>` |
+| `i32`, `u8`, `f64` and other numbers | `i32`, `u8`, `float` and other numbers |
+| `#[hex::record] struct` | Record |
+| `#[hex::variant] enum` | Variant |
+| `#[hex::opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
+
+- **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
+- **`#[export(blocking)]`** runs a long call on a separate thread pool and parks the Hex task, so the scheduler never stalls.
+- **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
+- **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
+- **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain.
+- **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
+
+## 14. Provisional decisions
+
+These choices keep the reference complete, and each can change before v0.1 is frozen.
+
+| Decision | Chosen here | Main alternative |
+| --- | --- | --- |
+| Integer overflow | Panics in every build | Wrap in release builds, as Rust does |
+| `a[i]` out of bounds | Panics | Returns `option`, as in ReScript 11 |
+| Early exit | `return`, `?`, `let ... else`, `break` | No `return`; early errors written as `Error(e)?` |
+| Ad-hoc polymorphism | Small traits, without dyn or associated types | Built-in capabilities only |
+| Custom operators | None | User-defined operators |
+| Bitwise operators | None; bit operations are library functions | Bitwise operators, as in C and Rust |
+| Visibility keyword | `pub` | `public` |
+| Program arguments | Parameter of `main` | Read through `Env.args()` |
+| Test discovery | Name prefixes such as test and bench, as in Go | @test decorators |
+| Functors | Left out of v0.1 | OCaml-style functors |
+| Polymorphic variants | Left out of v0.1 | ReScript-style #tags |
+| Generics | Monomorphization in every build | Dictionary passing in debug builds |
+| Errors | result only, converted by From | A fail effect |
+| Custom deriving | Built-in derives in v0.1; compile-time reflection later | Source-rewriting macros, like Rust proc macros or ReScript PPX |
+| Sequences | array only; \[x, ...rest\] takes a slice without copying | A built-in linked list with list{} syntax |
+| Concatenation | String interpolation and functions such as Array.concat | A ++ operator, as in ReScript |
+| Mutation | let mut with copy-on-write; no unique keyword | Unique ownership checked at compile time, as in Rust |
+| Field mutability | Fields immutable unless mut; changing one also needs let mut | Every field changeable through let mut, as in Rust |
+| Ownership annotations | None; stack, heap and in-place updates are inferred, and hex prof reports surprises | local and unique modes, as in OCaml's modes and Rust |
+| Effects | None; the runtime suspends tasks on io, and stdlib io offers task-local test overrides | Typed effects with handlers, as in Koka |
+| Foreign code | Rust only, through #\[hex::export\]; no raw pointers in Hex | Direct C through @extern in unsafe modules |
+| Code generation | Native code through Cranelift and LLVM | Emit Rust source and let rustc compile it |
+| Float equality | NaN equals NaN and sorts last; 0.0 equals -0.0 (SameValueZero) | IEEE comparison, with floats excluded from Eq, Ord and Hash as in Rust |
+| Task stacks | 1 MB virtual reservation per task with a guard page; overflow panics the task | Small stacks copied as they grow, as in Go |
+| Development reload | hex dev rebuilds and restarts on every save | Hot code swapping that keeps in-memory state |
+| Expressions that never finish | No named type; return, panic, break and continue fit any expected type | A never type, as in TypeScript and Rust |
+| Catching failures | No raise or try/catch; Task.isolate turns a panic into a result | Exceptions with try/catch, as in OCaml and JavaScript |
+| Closures and let mut | Closures that run on the spot may change let mut; inferred, no annotation | Closures never change let mut variables, or an @escaping marker as in Swift |

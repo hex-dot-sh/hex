@@ -1,0 +1,43 @@
+# Roadmap
+
+Spec v0.1 adalah desain lengkap. Yang dibangun duluan sekecil mungkin,
+asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
+
+## M1 — Bahasa inti: "program CLI kecil bisa jalan"
+- Parser (sintaks ReScript-style), type checker (inferensi, record, variant,
+  switch exhaustive, option/result, `?`, `return`, `let mut`, modul, `pub`)
+- Trait bawaan otomatis: Eq, Ord, Show, Num
+- Codegen Cranelift; reference counting sederhana yang benar (belum Perceus)
+- Stdlib: Int, Float, String, Array, Option, Result, Console, Fs dasar
+- Tooling: `hex build`, `hex dev` (rebuild + restart), `hex fmt`
+- Platform: Linux dan macOS
+- Selesai kalau: semua program di `examples/m1/` jalan dan lolos test
+
+## M2 — Server: "todo API jalan" → rilis publik pertama
+- Runtime green thread, scheduler, io (io_uring/kqueue); task stack 1 MB virtual
+- Task, Shared, Channel
+- Http HTTP/1.1 (membungkus hyper), Json + @deriving(json/from), Error.t,
+  Log, Time, Env
+- `hex test`: prefix test, Test.equal, Http.test, Fs.withMemory
+- Benchmark pertama HTTP/JSON vs Go
+- Selesai kalau: `examples/todo-api/` jalan persis seperti ditulis
+
+## M3 — Cepat
+- Perceus, borrow inference, escape analysis (stack), request arena
+- LLVM untuk release, cache monomorphization
+- Benchmark di CI; target Performance plan diganti angka sungguhan
+
+## M4 — Ekosistem
+- trait/impl buatan pengguna
+- `hex add` dan registry
+- Jembatan Rust `#[hex::export]` untuk pengguna
+- LSP, `hex doc`
+
+## M5 — Web lengkap
+- Html/Attr/Htmx, Sql + hex/postgres + hex/sqlite
+- TLS, HTTP/2, cross-compile (termasuk Windows)
+- Flag, Crypto, `hex prof`, fuzz dan bench
+
+## Setelahnya
+Http.live, WebSocket, select, dyn dan associated types, custom deriving,
+stack yang disalin, mode embedded.

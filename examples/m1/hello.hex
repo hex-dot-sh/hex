@@ -1,0 +1,5 @@
+// Target pertama M1: di-compile oleh `hex build`, mencetak satu baris.
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log("Hello, Hex!")
+  Ok()
+}

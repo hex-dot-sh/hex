@@ -1,0 +1,12 @@
+// Jalankan dengan: hex dev -- --port 8080
+
+@deriving(flags)
+type options = {port: int}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let opts = Flag.parse(args, ~defaults={port: 8080})->Error.context("membaca argumen")?
+  let store = Store.make()
+  Console.log(`listening on :${opts.port}`)
+  Http.serve(Api.routes(store), ~port=opts.port)->Error.context("menjalankan server")?
+  Ok()
+}
