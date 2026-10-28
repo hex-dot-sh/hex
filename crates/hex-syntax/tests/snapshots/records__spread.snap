@@ -1,0 +1,7 @@
+---
+source: crates/hex-syntax/tests/records.rs
+expression: "dump(\"let copy = {...u, id: 99}\\nlet same = {...u}\\nlet item = {...items[0], done: true}\\n\")"
+---
+(let copy (record (... u) (id 99)))
+(let same (record (... u)))
+(let item (record (... (index items 0)) (done true)))

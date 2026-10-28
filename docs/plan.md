@@ -116,7 +116,7 @@ sumber .hex
   `;` menjadi error dengan saran baris baru (D2). Blok lawan record mengikuti
   D3; aturan kepala `if`/`while`/`switch`/`for` pindah ke T14, karena
   konstruksinya baru ada di sana. Banyak snapshot kecil.
-- [ ] **T12: Record dan assignment.** `{a: 1, b}`, punning, spread
+- [x] **T12: Record dan assignment.** `{a: 1, b}`, punning, spread
   `{...u, id: 99}`, field opsional `age: ?x`. `=` asosiatif kanan untuk
   variabel, field dan indeks.
 - [ ] **T13: Fungsi.** `x =>`, `_ =>`, `() =>`, `(a, b) =>`, parameter bertipe,

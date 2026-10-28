@@ -1,0 +1,43 @@
+---
+source: crates/hex-syntax/tests/records.rs
+expression: "dump(\"let a = {id: 1, ...u}\\n\\\n         let b = {...u, ...v}\\n\\\n         let c = {id: 1, Name: 2}\\n\\\n         let d = {id: 1 name: 2}\\n\\\n         let e = {id: 1,\\n\")"
+---
+(let a (record (id 1)))
+(let b (record (... u)))
+
+error: a spread must come first in a record
+ --> test.hex:1:17
+  |
+1 | let a = {id: 1, ...u}
+  |                 ^^^^ not first
+  |
+  = help: write one spread at the start, as in `{...u, id: 99}`
+
+error: a spread must come first in a record
+ --> test.hex:2:16
+  |
+2 | let b = {...u, ...v}
+  |                ^^^^ not first
+  |
+  = help: write one spread at the start, as in `{...u, id: 99}`
+
+error: expected a field name or `}`, found `Name`
+ --> test.hex:3:17
+  |
+3 | let c = {id: 1, Name: 2}
+  |                 ^^^^ expected a field name or `}`
+  |
+  = help: field names start with a lowercase letter
+
+error: expected `,` or `}`, found `name`
+ --> test.hex:4:16
+  |
+4 | let d = {id: 1 name: 2}
+  |         - to close this `{`
+  |                ^^^^ expected `,` or `}`
+
+error: expected a field name or `}`, found end of file
+ --> test.hex:5:16
+  |
+5 | let e = {id: 1,
+  |                ^ expected a field name or `}`

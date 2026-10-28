@@ -2,21 +2,6 @@
 source: crates/hex-syntax/tests/blocks.rs
 expression: "dump(\"let a = {x: 1}\\nlet b = {x, y}\\nlet c = {...u}\\n\")"
 ---
-
-error: record literals are not supported yet
- --> test.hex:1:9
-  |
-1 | let a = {x: 1}
-  |         ^ this starts a record
-
-error: record literals are not supported yet
- --> test.hex:2:9
-  |
-2 | let b = {x, y}
-  |         ^ this starts a record
-
-error: record literals are not supported yet
- --> test.hex:3:9
-  |
-3 | let c = {...u}
-  |         ^ this starts a record
+(let a (record (x 1)))
+(let b (record x y))
+(let c (record (... u)))

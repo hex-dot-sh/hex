@@ -1,0 +1,10 @@
+---
+source: crates/hex-syntax/tests/records.rs
+expression: "dump(\"let ada = {id: 1, name: \\\"Ada\\\", tags: []}\\n\\\n         let p = {x: 1.0, y: 0.0,}\\n\\\n         let punned = {email, name: form.name}\\n\\\n         let two = {x, y}\\n\\\n         let linus = {id: 2, age: ?maybeAge}\\n\\\n         let nested = {a: {b: 1}, c: {x}}\\n\")"
+---
+(let ada (record (id 1) (name "Ada") (tags (array))))
+(let p (record (x 1.0) (y 0.0)))
+(let punned (record email (name (. form name))))
+(let two (record x y))
+(let linus (record (id 2) (age ? maybeAge)))
+(let nested (record (a (record (b 1))) (c (block x))))

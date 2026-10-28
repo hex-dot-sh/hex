@@ -115,6 +115,18 @@ pub fn expr(e: &Expr) -> String {
             list("template", parts)
         }
         ExprKind::Block(stmts) => list("block", stmts.iter().map(stmt)),
+        ExprKind::Record { spread, fields } => {
+            let spread = spread.iter().map(|value| format!("(... {})", expr(value)));
+            let fields = fields.iter().map(|field| match &field.value {
+                None => field.name.text.clone(),
+                Some(value) => {
+                    let optional = if field.optional { "? " } else { "" };
+                    format!("({} {optional}{})", field.name.text, expr(value))
+                }
+            });
+            list("record", spread.chain(fields))
+        }
+        ExprKind::Assign { target, value } => format!("(= {} {})", expr(target), expr(value)),
         ExprKind::Tuple(elements) => list("tuple", elements.iter().map(expr)),
         ExprKind::Array(elements) => list("array", elements.iter().map(expr)),
         ExprKind::Call { callee, args } => list(

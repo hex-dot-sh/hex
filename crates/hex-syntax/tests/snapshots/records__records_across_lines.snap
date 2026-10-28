@@ -1,0 +1,6 @@
+---
+source: crates/hex-syntax/tests/records.rs
+expression: "dump(\"let user = {\\n  id: 1,\\n  name: \\\"Ada\\\",\\n  age: ?age,\\n}\\n\\\n         let config = {\\n  ...defaults,\\n  port: 8080\\n}\\n\")"
+---
+(let user (record (id 1) (name "Ada") (age ? age)))
+(let config (record (... defaults) (port 8080)))

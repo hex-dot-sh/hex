@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/records.rs
+expression: "dump(\"let f = {\\n  total = total + x\\n  u.name = \\\"Ada L.\\\"\\n  u.address.city = c\\n  \\\n         items[0] = {...items[0], done: true}\\n  grid[i][j] = 0\\n  a = b = c\\n}\\n\")"
+---
+(let f (block (= total (+ total x)) (= (. u name) "Ada L.") (= (. (. u address) city) c) (= (index items 0) (record (... (index items 0)) (done true))) (= (index (index grid i) j) 0) (= a (= b c))))

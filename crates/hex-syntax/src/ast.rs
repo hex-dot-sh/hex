@@ -142,6 +142,11 @@ pub enum ExprKind {
     Template(Vec<TemplatePart>),
     /// `{ stmt ... }`, whose value is its last statement; `{}` is `()`.
     Block(Vec<Stmt>),
+    /// `{a: 1, b}` or `{...u, id: 99}` (reference §7).
+    Record {
+        spread: Option<Box<Expr>>,
+        fields: Vec<RecordField>,
+    },
     /// `(a, b)`, with at least two elements.
     Tuple(Vec<Expr>),
     /// `[a, b]`
@@ -180,6 +185,23 @@ pub enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+    /// `target = value`, where the target is a variable, or a field or an
+    /// index reached from one (reference §3, level 8).
+    Assign {
+        target: Box<Expr>,
+        value: Box<Expr>,
+    },
+}
+
+/// One field of a record literal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordField {
+    pub name: Name,
+    /// `None` when punned: `{name}` means `{name: name}`.
+    pub value: Option<Expr>,
+    /// `age: ?x` passes an existing `option` to an optional field.
+    pub optional: bool,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]

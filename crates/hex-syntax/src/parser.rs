@@ -548,8 +548,33 @@ impl Parser<'_> {
     // Expressions (reference §3). Blocks, records, functions and control
     // flow come in T11–T14.
 
+    /// An expression, including assignment: `=` binds loosest and groups
+    /// from the right (reference §3, level 8).
     fn expr(&mut self) -> PResult<Expr> {
-        self.binary(1)
+        let target = self.binary(1)?;
+        if !self.at(TokenKind::Eq) {
+            return Ok(target);
+        }
+        let eq = self.bump();
+        if !is_place(&target) {
+            self.report(
+                Diagnostic::error("cannot assign to this expression", target.span)
+                    .with_label("not a variable, field or index")
+                    .with_secondary(eq.span, "assignment")
+                    .with_help(
+                        "`=` changes a `let mut` variable, or a field or element reached \
+                         through one; to compare values, use `==`",
+                    ),
+            );
+        }
+        let value = self.expr()?;
+        Ok(Expr {
+            span: target.span.to(value.span),
+            kind: ExprKind::Assign {
+                target: Box::new(target),
+                value: Box::new(value),
+            },
+        })
     }
 
     /// Operators that bind at least as tightly as `min`, by precedence
@@ -884,10 +909,7 @@ impl Parser<'_> {
             || (next.kind == TokenKind::LowerIdent
                 && matches!(self.nth(2).kind, TokenKind::Colon | TokenKind::Comma));
         if is_record {
-            let diagnostic =
-                Diagnostic::error("record literals are not supported yet", self.peek().span)
-                    .with_label("this starts a record");
-            return Err(self.report(diagnostic));
+            return self.with_newlines(false, |p| p.record());
         }
         let open = self.bump();
         let stmts = self.with_newlines(true, |p| p.block_body(open));
@@ -895,6 +917,68 @@ impl Parser<'_> {
             kind: ExprKind::Block(stmts),
             span: self.since(open.span),
         })
+    }
+
+    /// `{a: 1, b, age: ?x}` or `{...u, id: 99}`. Newlines do not matter
+    /// inside, and a trailing comma is allowed.
+    fn record(&mut self) -> PResult<Expr> {
+        let open = self.bump();
+        let mut spread = None;
+        let mut fields = Vec::new();
+        while !self.at(TokenKind::RBrace) {
+            if let Some(dots) = self.eat(TokenKind::DotDotDot) {
+                let value = self.expr()?;
+                let span = dots.span.to(value.span);
+                if spread.is_some() || !fields.is_empty() {
+                    self.report(
+                        Diagnostic::error("a spread must come first in a record", span)
+                            .with_label("not first")
+                            .with_help("write one spread at the start, as in `{...u, id: 99}`"),
+                    );
+                } else {
+                    spread = Some(Box::new(value));
+                }
+            } else {
+                fields.push(self.record_field()?);
+            }
+            if self.eat(TokenKind::Comma).is_none() {
+                break;
+            }
+        }
+        self.close(TokenKind::RBrace, "`,` or `}`", open)?;
+        Ok(Expr {
+            kind: ExprKind::Record { spread, fields },
+            span: self.since(open.span),
+        })
+    }
+
+    /// `name: value`, `name: ?value`, or `name` alone (punning).
+    fn record_field(&mut self) -> PResult<RecordField> {
+        let name = self.field_name_in_record()?;
+        let (value, optional) = if self.eat(TokenKind::Colon).is_some() {
+            let optional = self.eat(TokenKind::Question).is_some();
+            (Some(self.expr()?), optional)
+        } else {
+            (None, false)
+        };
+        Ok(RecordField {
+            span: self.since(name.span),
+            name,
+            value,
+            optional,
+        })
+    }
+
+    fn field_name_in_record(&mut self) -> PResult<Name> {
+        let token = self.peek();
+        if token.kind == TokenKind::LowerIdent {
+            return Ok(self.bump_name());
+        }
+        let mut diagnostic = self.expected_error("a field name or `}`");
+        if token.kind == TokenKind::UpperIdent {
+            diagnostic = diagnostic.with_help("field names start with a lowercase letter");
+        }
+        Err(self.report(diagnostic))
     }
 
     /// Statements up to the `}` that closes `open`, which is eaten. They
@@ -1042,6 +1126,16 @@ impl Parser<'_> {
             segments,
             span: self.since(start),
         })
+    }
+}
+
+/// Whether `expr` can be assigned to: a variable, or a field or index
+/// reached from one.
+fn is_place(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Var(path) => path.segments.len() == 1,
+        ExprKind::Field { value, .. } | ExprKind::Index { value, .. } => is_place(value),
+        _ => false,
     }
 }
 

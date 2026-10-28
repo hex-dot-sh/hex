@@ -1,0 +1,41 @@
+---
+source: crates/hex-syntax/tests/records.rs
+expression: "dump(\"let f = {\\n  f(x) = 1\\n  Float.pi = 3.0\\n  1 = x\\n  a + b = c\\n  x == 1\\n}\\n\")"
+---
+(let f (block (= (call f x) 1) (= Float.pi 3.0) (= 1 x) (= (+ a b) c) (== x 1)))
+
+error: cannot assign to this expression
+ --> test.hex:2:3
+  |
+2 |   f(x) = 1
+  |   ^^^^ not a variable, field or index
+  |        - assignment
+  |
+  = help: `=` changes a `let mut` variable, or a field or element reached through one; to compare values, use `==`
+
+error: cannot assign to this expression
+ --> test.hex:3:3
+  |
+3 |   Float.pi = 3.0
+  |   ^^^^^^^^ not a variable, field or index
+  |            - assignment
+  |
+  = help: `=` changes a `let mut` variable, or a field or element reached through one; to compare values, use `==`
+
+error: cannot assign to this expression
+ --> test.hex:4:3
+  |
+4 |   1 = x
+  |   ^ not a variable, field or index
+  |     - assignment
+  |
+  = help: `=` changes a `let mut` variable, or a field or element reached through one; to compare values, use `==`
+
+error: cannot assign to this expression
+ --> test.hex:5:3
+  |
+5 |   a + b = c
+  |   ^^^^^ not a variable, field or index
+  |         - assignment
+  |
+  = help: `=` changes a `let mut` variable, or a field or element reached through one; to compare values, use `==`

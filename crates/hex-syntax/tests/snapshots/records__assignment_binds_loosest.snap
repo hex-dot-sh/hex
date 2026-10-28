@@ -1,0 +1,5 @@
+---
+source: crates/hex-syntax/tests/records.rs
+expression: "dump(\"let f = {\\n  x = a || b\\n  x = xs->Array.length + 1\\n}\\n\")"
+---
+(let f (block (= x (|| a b)) (= x (+ (-> xs Array.length) 1))))
