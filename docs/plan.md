@@ -96,7 +96,7 @@ sumber .hex
   kurawal, string dan template di dalamnya) memakai tumpukan mode lexer.
   Baris baru mentah adalah error, sama dengan string biasa (D23).
   Test: snapshot; error kalau tidak ditutup.
-- [ ] **T08: Ketahanan lexer.** Tidak pernah panic pada input acak (PRNG
+- [x] **T08: Ketahanan lexer.** Tidak pernah panic pada input acak (PRNG
   sederhana, tanpa dependency). Span token urut dan tidak tumpang tindih.
   Semua file `examples/` bisa di-lex.
 

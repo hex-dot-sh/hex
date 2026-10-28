@@ -6,12 +6,15 @@ use crate::token::{Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKin
 
 const ESCAPES_HELP: &str = r#"the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`"#;
 
-/// The value of a char, string or template token that lexed without
-/// errors: the text between its delimiters (quotes, backticks, `}` and
-/// `${`), with escapes replaced.
+/// The value of a char, string or template token: the text between its
+/// delimiters (quotes, backticks, `}` and `${`), with escapes replaced.
+/// Tokens with errors still give some value, so this never panics.
 pub fn unquote(literal: &str) -> String {
-    let end = if literal.ends_with("${") { 2 } else { 1 };
-    let inner = &literal[1..literal.len() - end];
+    let inner = literal.get(1..).unwrap_or_default();
+    let inner = inner
+        .strip_suffix("${")
+        .or_else(|| inner.strip_suffix(['"', '\'', '`']))
+        .unwrap_or(inner);
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
