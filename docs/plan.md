@@ -192,7 +192,7 @@ sumber .hex
   pada `let ... else` harus tidak pernah selesai. `return`, `break`,
   `continue` dan `panic` cocok di tipe apa pun. Loop bertipe `unit`; `for`
   atas array dan range (D20).
-- [ ] **T29: `?` dan From.** `?` hanya untuk `result` (pada option → error
+- [x] **T29: `?` dan From.** `?` hanya untuk `result` (pada option → error
   dengan saran `let ... else` atau `Option.okOr`), fungsi pembungkus harus
   mengembalikan `result`, konversi menurut D16, nilai `result` yang dibuang
   (D11).

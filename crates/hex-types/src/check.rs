@@ -36,13 +36,19 @@
 //! `let ... else` must never finish (§4). `for` loops over arrays and
 //! integer ranges (D20).
 //!
-//! Done so far (T20–T28): literals (D4), names, `let` and generalization,
+//! `x?` gives the `Ok` value of a `result`, or returns its error converted
+//! into the function's error type: the same type, or through a constructor
+//! of a `@deriving(from)` variant (§11, D16). A `result` thrown away in
+//! statement position is an error (D11).
+//!
+//! Done so far (T20–T29): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
 //! indexing, pipes, annotations, operators, type declarations, records,
-//! field access, patterns, `switch`, assignment, loops and `return`. Still
-//! to come: `?` in T29, modules in T31 and labeled arguments in T32. Until
-//! then those forms have the type [`Type::Error`], and the values passed to
-//! them are poisoned (see [`Subst::poison`]), so they cause no errors.
+//! field access, patterns, `switch`, assignment, loops, `return` and `?`.
+//! Still to come: modules in T31, labeled arguments in T32, and `Error.t`
+//! with the stdlib in T33. Until then those forms have the type
+//! [`Type::Error`], and the values passed to them are poisoned (see
+//! [`Subst::poison`]), so they cause no errors.
 
 use std::collections::{HashMap, HashSet};
 
@@ -101,6 +107,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         record_patterns: HashMap::new(),
         let_names: HashSet::new(),
         param_names: HashSet::new(),
+        from_types: HashSet::new(),
         frames: vec![Frame {
             function: None,
             loops: 0,
@@ -161,6 +168,9 @@ struct Checker<'a> {
     /// `mut` when one is assigned to.
     let_names: HashSet<DefId>,
     param_names: HashSet<DefId>,
+    /// Variants with `@deriving(from)`, which `?` converts errors into
+    /// (D16).
+    from_types: HashSet<DefId>,
     /// The function being checked, innermost last; the first frame is the
     /// top level, outside any function.
     frames: Vec<Frame>,
@@ -456,7 +466,12 @@ impl Checker<'_> {
                 }
                 ItemKind::Module { items, .. } => self.items(items),
                 ItemKind::Impl { items, .. } => self.items(items),
-                ItemKind::Type(type_item) => self.type_item(type_item),
+                ItemKind::Type(type_item) => {
+                    self.type_item(type_item);
+                    if derives_from(&item.decorators) {
+                        self.derive_from(type_item);
+                    }
+                }
                 // Traits are rejected in M1 (T33); modules come in T31.
                 ItemKind::Trait { .. } | ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
@@ -1395,6 +1410,215 @@ impl Checker<'_> {
         out
     }
 
+    // Errors.
+
+    /// Registers a variant with `@deriving(from)`. Each constructor with
+    /// exactly one payload converts that payload's type; two of them with
+    /// one payload type would make `?` ambiguous (D16).
+    fn derive_from(&mut self, type_item: &TypeItem) {
+        for def in &type_item.defs {
+            let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
+                continue;
+            };
+            let TypeBody::Variant(constructors) = &def.body else {
+                continue;
+            };
+            self.from_types.insert(id);
+            let mut seen: Vec<(Type, &ConstructorDecl)> = Vec::new();
+            for constructor in constructors {
+                let Some(payload) = self.wrapped_payload(id, &constructor.name.text) else {
+                    continue;
+                };
+                let payload = self.subst.resolve(&payload);
+                // A type from a module is not known yet (T31).
+                if payload == Type::Error {
+                    continue;
+                }
+                if let Some((_, first)) = seen.iter().find(|(ty, _)| *ty == payload) {
+                    let [shown] = self.show(&[&payload]).try_into().expect("one");
+                    self.report(
+                        Diagnostic::error(
+                            format!("two constructors wrap `{shown}`"),
+                            constructor.name.span,
+                        )
+                        .with_label(format!("`{}` also wraps `{shown}`", constructor.name.text))
+                        .with_secondary(first.name.span, "first wrapped here")
+                        .with_help(
+                            "`@deriving(from)` needs one constructor per error type, so `?` \
+                             knows which to use; remove one, or wrap a different type",
+                        ),
+                    );
+                } else {
+                    seen.push((payload, constructor));
+                }
+            }
+        }
+    }
+
+    /// The payload type of a constructor of `type_id` with exactly one
+    /// payload, as declared.
+    fn wrapped_payload(&self, type_id: DefId, ctor: &str) -> Option<Type> {
+        let DeclBody::Variant(ctors) = &self.out.types.get(&type_id)?.body else {
+            return None;
+        };
+        match &ctors.iter().find(|c| c.name == ctor)?.payload {
+            CtorPayload::Tuple(types) if types.len() == 1 => Some(types[0].clone()),
+            _ => None,
+        }
+    }
+
+    /// `value?` (§11): the `Ok` value, or a return of the error, converted
+    /// into the function's error type (D16).
+    fn try_expr(&mut self, span: Span, value: &Expr) -> Type {
+        let ty = self.expr(value);
+        let Some((ret, set_by)) = self.frames.last().and_then(|f| f.function.clone()) else {
+            self.report(
+                Diagnostic::error("`?` outside a function", span)
+                    .with_label("there is no function to return the error from")
+                    .with_help("use `?` inside a function that returns `result`"),
+            );
+            return Type::Error;
+        };
+        let ok = self.subst.fresh();
+        let err = self.subst.fresh();
+        let result = Type::Con(TyCon::Result, vec![ok.clone(), err.clone()]);
+        match self.subst.shallow(&ty) {
+            Type::Error => return Type::Error,
+            Type::Con(TyCon::Option, args) => {
+                self.report(
+                    Diagnostic::error("`?` works on `result`, not `option`", span)
+                        .with_label("this is an `option`")
+                        .with_help(
+                            "use `let Some(x) = value else { return ... }`, or turn it into a \
+                             `result` with `Option.okOr(error)?`",
+                        ),
+                );
+                return args[0].clone();
+            }
+            Type::Con(TyCon::Result, _) | Type::Var(_) => {
+                let origin = Origin::new(span, "`?` needs a `result`");
+                if !self.expect(&ty, value.span, &result, origin) {
+                    return Type::Error;
+                }
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("`?` works on `result` values", span)
+                        .with_label(format!("this is `{shown}`"))
+                        .with_help("`x?` gives the `Ok` value of `x`, or returns its error"),
+                );
+                return Type::Error;
+            }
+        }
+        let target = match self.subst.shallow(&ret) {
+            Type::Error => return ok,
+            Type::Con(TyCon::Result, args) => args[1].clone(),
+            Type::Var(var) if !self.subst.is_rigid(var) => {
+                // The function's type is still being found: it returns a
+                // `result` with this error type.
+                let ok_ret = self.subst.fresh();
+                let _ = self
+                    .subst
+                    .unify(&ret, &Type::Con(TyCon::Result, vec![ok_ret, err.clone()]));
+                return ok;
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                let mut diagnostic =
+                    Diagnostic::error("`?` needs the function to return a `result`", span)
+                        .with_label("this may return an error");
+                if let Some((ret_span, _)) = set_by {
+                    diagnostic = diagnostic
+                        .with_secondary(ret_span, format!("the function returns `{shown}`"));
+                }
+                self.report(diagnostic.with_help(
+                    "return `result<..., error>` from the function, or handle the error with \
+                     `switch`",
+                ));
+                return ok;
+            }
+        };
+        self.convert_error(span, &err, &target, set_by);
+        ok
+    }
+
+    /// Whether `?` can turn an error of type `from` into `to` (D16): the
+    /// same type, or a constructor of `to` derived with `@deriving(from)`.
+    /// Conversion into `Error.t` comes with the stdlib (T33).
+    fn convert_error(
+        &mut self,
+        span: Span,
+        from: &Type,
+        to: &Type,
+        set_by: Option<(Span, &'static str)>,
+    ) {
+        if self.try_unify(from, to) {
+            return;
+        }
+        if let Type::Con(TyCon::Named(id), args) = self.subst.shallow(to) {
+            if self.from_types.contains(&id) {
+                let decl = self.out.types[&id].clone();
+                let map = decl.args_map(&args);
+                if let DeclBody::Variant(ctors) = &decl.body {
+                    for ctor in ctors {
+                        let Some(payload) = self.wrapped_payload(id, &ctor.name) else {
+                            continue;
+                        };
+                        if self.try_unify(from, &substitute(&payload, &map)) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        let [from_shown, to_shown] = self.show(&[from, to]).try_into().expect("two");
+        let help = match self.subst.shallow(to) {
+            Type::Con(TyCon::Named(id), _) if self.from_types.contains(&id) => format!(
+                "add a constructor that wraps it to `{to_shown}`, as in `| Wrapped({from_shown})`"
+            ),
+            Type::Con(TyCon::Named(_), _) => format!(
+                "add `@deriving(from)` to `{to_shown}` with a constructor that wraps \
+                 `{from_shown}`, or convert the error with `switch`"
+            ),
+            _ => "convert the error with `switch` before returning it".to_string(),
+        };
+        let mut diagnostic = Diagnostic::error(
+            format!("`?` cannot turn `{from_shown}` into `{to_shown}`"),
+            span,
+        )
+        .with_label(format!("the error here is `{from_shown}`"));
+        if let Some((ret_span, _)) = set_by {
+            diagnostic = diagnostic.with_secondary(
+                ret_span,
+                format!("the function returns errors of type `{to_shown}`"),
+            );
+        }
+        self.report(diagnostic.with_help(help));
+    }
+
+    /// Unifies `a` and `b` when they can be, and otherwise changes nothing.
+    fn try_unify(&mut self, a: &Type, b: &Type) -> bool {
+        let saved = self.subst.clone();
+        if self.subst.unify(a, b).is_ok() {
+            return true;
+        }
+        self.subst = saved;
+        false
+    }
+
+    /// A value thrown away in statement position must not be a `result`,
+    /// whose error would be lost (D11).
+    fn discarded(&mut self, ty: &Type, span: Span) {
+        if let Type::Con(TyCon::Result, _) = self.subst.shallow(ty) {
+            self.report(
+                Diagnostic::error("unused `result`", span)
+                    .with_label("this `result` is thrown away, with any error in it")
+                    .with_help("handle it with `?` or `switch`, or write `let _ = ...` to drop it"),
+            );
+        }
+    }
+
     // Control flow.
 
     /// `return value`, or `return` alone for `return ()` (D21.5). It
@@ -1458,7 +1682,8 @@ impl Checker<'_> {
         if let Some(frame) = self.frames.last_mut() {
             frame.loops += 1;
         }
-        self.expr(body);
+        let ty = self.expr(body);
+        self.discarded(&ty, last_value_span(body));
         if let Some(frame) = self.frames.last_mut() {
             frame.loops -= 1;
         }
@@ -2321,18 +2546,7 @@ impl Checker<'_> {
                 self.loop_jump(expr);
                 self.subst.fresh()
             }
-            ExprKind::Try(value) => {
-                let ty = self.expr(value);
-                if self.frames.last().is_some_and(|f| f.function.is_none()) {
-                    self.report(
-                        Diagnostic::error("`?` outside a function", expr.span)
-                            .with_label("there is no function to return the error from")
-                            .with_help("use `?` inside a function that returns `result`"),
-                    );
-                }
-                // Typed in T29.
-                self.unknown(&ty)
-            }
+            ExprKind::Try(value) => self.try_expr(expr.span, value),
             ExprKind::Record { spread, fields } => {
                 self.record(expr.span, spread.as_deref(), fields, hint)
             }
@@ -2452,7 +2666,13 @@ impl Checker<'_> {
                 StmtKind::Open(_) => Type::unit(),
                 StmtKind::Expr(e) => match &hint {
                     Some(hint) if i == last => self.expr_hinted(e, hint),
-                    _ => self.expr(e),
+                    _ => {
+                        let ty = self.expr(e);
+                        if i != last {
+                            self.discarded(&ty, e.span);
+                        }
+                        ty
+                    }
                 },
             };
         }
@@ -2950,6 +3170,18 @@ fn type_vars_in(ty: &TypeExpr, out: &mut Vec<Span>) {
             type_vars_in(ret, out);
         }
     }
+}
+
+/// Whether `@deriving(...)` lists `from`.
+fn derives_from(decorators: &[Decorator]) -> bool {
+    decorators.iter().any(|d| {
+        d.name.segments.len() == 1
+            && d.name.segments[0].text == "deriving"
+            && d.args.iter().flatten().any(|arg| {
+                matches!(&arg.kind, ExprKind::Var(path) if path.segments.len() == 1
+                    && path.segments[0].text == "from")
+            })
+    })
 }
 
 /// A literal for the exhaustiveness check.

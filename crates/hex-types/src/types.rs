@@ -351,6 +351,7 @@ pub enum Mismatch {
 }
 
 /// What [`Subst`] knows about one variable.
+#[derive(Clone)]
 struct VarInfo {
     binding: Option<Type>,
     /// How many `let`s deep the variable was made. A `let` generalizes the
@@ -370,7 +371,7 @@ struct VarInfo {
 
 /// The bindings of unification variables (a union-find with the
 /// representative's type stored at each root), and the current `let` level.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Subst {
     vars: Vec<VarInfo>,
     level: u32,

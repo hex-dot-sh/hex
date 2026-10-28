@@ -590,3 +590,41 @@ fn divergence_errors() {
          let n = (): int => {\n  return\n}\n"
     ));
 }
+
+#[test]
+fn question_mark() {
+    insta::assert_snapshot!(dump(
+        "type dbError = NotFound(int) | Timeout\n\
+         type configError = Missing(string)\n\
+         @deriving(from)\ntype appError = Database(dbError) | Config(configError) | Other\n\
+         let load = (id: int): result<string, dbError> =>\n  if id > 0 { Ok(\"ada\") } else { Error(NotFound(id)) }\n\
+         let config = (): result<int, configError> => Ok(1)\n\
+         let start = (): result<unit, appError> => {\n  let id = config()?\n  let name = load(id)?\n  Ok()\n}\n\
+         let same = (): result<string, dbError> => {\n  let name = load(1)?\n  Ok(name)\n}\n\
+         let inferred = () => {\n  let name = load(1)?\n  Ok(name)\n}\n\
+         let inner = (f: () => result<int, dbError>) => () => {\n  let n = f()?\n  Ok(n + 1)\n}\n\
+         let dropped = () => {\n  let _ = load(1)\n  ()\n}\n\
+         let generic = (r: result<int, 'e>): result<int, 'e> => {\n  let n = r?\n  Ok(n)\n}\n"
+    ));
+}
+
+#[test]
+fn question_mark_errors() {
+    insta::assert_snapshot!(dump(
+        "type dbError = NotFound(int)\n\
+         type netError = Down\n\
+         @deriving(from)\ntype appError = Database(dbError)\n\
+         type plain = Plain(dbError)\n\
+         @deriving(from)\ntype dup = A(dbError) | B(dbError)\n\
+         let load = (): result<int, dbError> => Ok(1)\n\
+         let net = (): result<int, netError> => Ok(1)\n\
+         let a = (o: option<int>): result<int, string> => {\n  let v = o?\n  Ok(v)\n}\n\
+         let b = (): int => {\n  let v = load()?\n  v\n}\n\
+         let c = (): result<int, appError> => {\n  let v = net()?\n  Ok(v)\n}\n\
+         let d = (): result<int, plain> => {\n  let v = load()?\n  Ok(v)\n}\n\
+         let e = (): result<int, string> => {\n  let v = load()?\n  Ok(v)\n}\n\
+         let f = (n: int): result<int, string> => {\n  let v = n?\n  Ok(v)\n}\n\
+         let g = () => {\n  load()\n  ()\n}\n\
+         let h = (xs: array<int>) => {\n  for x in xs { load() }\n}\n"
+    ));
+}
