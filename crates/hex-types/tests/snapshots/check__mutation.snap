@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type user = {id: int, mut name: string, mut tags: array<string>}\\n\\\n         type counter = {name: string, mut hits: int}\\n\\\n         let count = (xs: array<int>) => {\\n  let mut total = 0\\n  total = total + 1\\n  total\\n}\\n\\\n         let rename = (u: user) => {\\n  let mut u = u\\n  u.name = \\\"Ada L.\\\"\\n  u.tags[0] = \\\"admin\\\"\\n  u\\n}\\n\\\n         let bump = (mut c: counter) => {\\n  c.hits = c.hits + 1\\n  c\\n}\\n\\\n         let edit = (xs: array<int>) => {\\n  let mut ys = xs\\n  ys[0] = 99\\n  let ys = ys\\n  ys\\n}\\n\\\n         let grid = () => {\\n  let mut g = [[0, 1], [2, 3]]\\n  g[1][0] = 5\\n  g\\n}\\n\")"
+---
+count: array<int> => int
+rename: user => user
+bump: counter => counter
+edit: array<int> => array<int>
+grid: () => array<array<int>>

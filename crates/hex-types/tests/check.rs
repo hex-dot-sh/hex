@@ -524,3 +524,33 @@ fn exhaustiveness_details() {
          let j = (x: float) => switch x { | 0.0 => 1 | -0.0 => 2 | _ => 3 }\n"
     ));
 }
+
+#[test]
+fn mutation() {
+    insta::assert_snapshot!(dump(
+        "type user = {id: int, mut name: string, mut tags: array<string>}\n\
+         type counter = {name: string, mut hits: int}\n\
+         let count = (xs: array<int>) => {\n  let mut total = 0\n  total = total + 1\n  total\n}\n\
+         let rename = (u: user) => {\n  let mut u = u\n  u.name = \"Ada L.\"\n  u.tags[0] = \"admin\"\n  u\n}\n\
+         let bump = (mut c: counter) => {\n  c.hits = c.hits + 1\n  c\n}\n\
+         let edit = (xs: array<int>) => {\n  let mut ys = xs\n  ys[0] = 99\n  let ys = ys\n  ys\n}\n\
+         let grid = () => {\n  let mut g = [[0, 1], [2, 3]]\n  g[1][0] = 5\n  g\n}\n"
+    ));
+}
+
+#[test]
+fn mutation_errors() {
+    insta::assert_snapshot!(dump(
+        "type user = {id: int, mut name: string}\n\
+         type wrapper = {inner: user, mut other: user}\n\
+         let a = () => {\n  let total = 0\n  total = 1\n}\n\
+         let b = (n: int) => {\n  n = 2\n}\n\
+         let c = (u: user) => {\n  let mut u = u\n  u.id = 99\n}\n\
+         let d = (u: user) => {\n  u.name = \"x\"\n}\n\
+         let e = (xs: array<int>) => {\n  xs[0] = 1\n}\n\
+         let f = (w: wrapper) => {\n  let mut w = w\n  w.inner.name = \"x\"\n  w.other.name = \"y\"\n}\n\
+         let g = (o: option<int>) => switch o {\n  | Some(n) => {\n    n = 1\n  }\n  | None => ()\n  }\n\
+         let h = () => {\n  let mut x = 1\n  let x = x\n  x = 2\n}\n\
+         let k = () => {\n  let mut s = \"a\"\n  s = 1\n}\n"
+    ));
+}

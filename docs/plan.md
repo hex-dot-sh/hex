@@ -182,8 +182,9 @@ sumber .hex
   literal, range, or dan `as`. Guard tidak dihitung. Error menyebut nilai yang
   belum tertangani (`missing case: Square(_)`), dan lengan yang tak terjangkau
   jadi warning. Pola `let` yang bisa gagal → saran `let ... else`.
-- [ ] **T27: `let mut` dan assignment.** Target yang sah: variabel `let mut`,
-  field `mut` atau indeks lewat salah satunya, juga argumen inout (D9). Error
+- [x] **T27: `let mut` dan assignment.** Target yang sah: variabel `let mut`,
+  field `mut` atau indeks lewat salah satunya, juga argumen inout (D9; aturan
+  tempatnya dibuat di sini, dipakai di T33 saat `Array.push` ada). Error
   dengan saran untuk `let` biasa, field bukan `mut` (sarankan `mut` atau
   spread), dan indeks lewat nilai immutable. Parameter `mut`, `let x = x`.
 - [ ] **T28: Divergensi.** `return` harus cocok dengan tipe kembalian; `return`
@@ -209,6 +210,8 @@ sumber .hex
   dibaca type checker, sementara berisi signature M1 saja (D12); badannya
   menyusul di T46–T50. Modul prelude tersedia tanpa import. `pub let main`
   wajib ada dengan tipe `array<string> => result<unit, 'e>` dan `'e: Show`.
+  Parameter inout stdlib (D9) ditandai, dan argumennya dicek dengan aturan
+  tempat dari T27 (`mutable_place`).
   `trait`/`impl` buatan pengguna dan dekorator selain `deriving(from)` →
   error "not supported yet" yang menyebut milestone-nya. Semua `examples/m1`
   lolos cek tipe, dan AST bertipe tidak menyisakan variabel tipe.

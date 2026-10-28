@@ -1,0 +1,102 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type user = {id: int, mut name: string}\\n\\\n         type wrapper = {inner: user, mut other: user}\\n\\\n         let a = () => {\\n  let total = 0\\n  total = 1\\n}\\n\\\n         let b = (n: int) => {\\n  n = 2\\n}\\n\\\n         let c = (u: user) => {\\n  let mut u = u\\n  u.id = 99\\n}\\n\\\n         let d = (u: user) => {\\n  u.name = \\\"x\\\"\\n}\\n\\\n         let e = (xs: array<int>) => {\\n  xs[0] = 1\\n}\\n\\\n         let f = (w: wrapper) => {\\n  let mut w = w\\n  w.inner.name = \\\"x\\\"\\n  w.other.name = \\\"y\\\"\\n}\\n\\\n         let g = (o: option<int>) => switch o {\\n  | Some(n) => {\\n    n = 1\\n  }\\n  | None => ()\\n  }\\n\\\n         let h = () => {\\n  let mut x = 1\\n  let x = x\\n  x = 2\\n}\\n\\\n         let k = () => {\\n  let mut s = \\\"a\\\"\\n  s = 1\\n}\\n\")"
+---
+a: () => unit
+b: int => unit
+c: user => unit
+d: user => unit
+e: array<int> => unit
+f: wrapper => unit
+g: option<int> => unit
+h: () => unit
+k: () => unit
+
+error: cannot assign to `total`, which is not mutable
+ --> test.hex:5:3
+  |
+4 |   let total = 0
+  |       ----- declared here without `mut`
+5 |   total = 1
+  |   ^^^^^ cannot assign
+  |
+  = help: declare it with `let mut total = ...`
+
+error: cannot assign to `n`, which is not mutable
+ --> test.hex:8:3
+  |
+7 | let b = (n: int) => {
+  |          - declared here without `mut`
+8 |   n = 2
+  |   ^ cannot assign
+  |
+  = help: make the parameter mutable: `mut n`
+
+error: cannot change field `id`, which is not `mut`
+  --> test.hex:12:5
+   |
+ 1 | type user = {id: int, mut name: string}
+   |              -- declared here without `mut`
+...
+12 |   u.id = 99
+   |     ^^ not a `mut` field
+   |
+   = help: declare it as `mut id` in `user`, or build a new record: `{...u, id: ...}`
+
+error: cannot change `u`, which is not mutable
+  --> test.hex:15:3
+   |
+14 | let d = (u: user) => {
+   |          - declared here without `mut`
+15 |   u.name = "x"
+   |   ^^^^^^ changed here
+   |
+   = help: make the parameter mutable: `mut u`
+
+error: cannot change `xs`, which is not mutable
+  --> test.hex:18:3
+   |
+17 | let e = (xs: array<int>) => {
+   |          -- declared here without `mut`
+18 |   xs[0] = 1
+   |   ^^^^^ changed here
+   |
+   = help: make the parameter mutable: `mut xs`
+
+error: cannot change field `inner`, which is not `mut`
+  --> test.hex:22:5
+   |
+ 2 | type wrapper = {inner: user, mut other: user}
+   |                 ----- declared here without `mut`
+...
+22 |   w.inner.name = "x"
+   |     ^^^^^ not a `mut` field
+   |
+   = help: declare it as `mut inner` in `wrapper`, or build a new record: `{...w, inner: ...}`
+
+error: cannot assign to `n`, which is not mutable
+  --> test.hex:27:5
+   |
+26 |   | Some(n) => {
+   |          - declared here without `mut`
+27 |     n = 1
+   |     ^ cannot assign
+   |
+   = help: copy it into a mutable variable first: `let mut n = n`
+
+error: cannot assign to `x`, which is not mutable
+  --> test.hex:34:3
+   |
+33 |   let x = x
+   |       - declared here without `mut`
+34 |   x = 2
+   |   ^ cannot assign
+   |
+   = help: declare it with `let mut x = ...`
+
+error: mismatched types
+  --> test.hex:38:7
+   |
+38 |   s = 1
+   |   - this is what is assigned to
+   |       ^ expected `string`, found `int`

@@ -28,10 +28,13 @@
 //! handle every case and gets warnings for unreachable ones, and a `let` or
 //! parameter pattern must always match (see [`crate::exhaustive`]).
 //!
-//! Done so far (T20–T26): literals (D4), names, `let` and generalization,
+//! Assignment needs a mutable place: a `let mut` variable or `mut`
+//! parameter, or a `mut` field or index reached through one (§4, §7).
+//!
+//! Done so far (T20–T27): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
 //! indexing, pipes, annotations, operators, type declarations, records,
-//! field access, patterns and `switch`. Still to come: loops and `return`
+//! field access, patterns, `switch` and assignment. Still to come: loops and `return`
 //! in T28, `?` in T29, modules in T31 and labeled
 //! arguments in T32. Until then those forms have the type [`Type::Error`],
 //! and the values passed to them are poisoned (see [`Subst::poison`]), so
@@ -44,7 +47,7 @@ use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
 use crate::exhaustive::{self, Ctor, Domain, Pat};
 use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
-use crate::resolve::{DefId, Resolution};
+use crate::resolve::{DefId, DefKind, Resolution};
 use crate::suggest::closest;
 use crate::types::{
     collect_vars, substitute, CtorPayload, CtorType, DeclBody, FieldType, Mismatch, Printer,
@@ -92,6 +95,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         in_or_alternative: false,
         ctor_of: HashMap::new(),
         record_patterns: HashMap::new(),
+        let_names: HashSet::new(),
+        param_names: HashSet::new(),
     };
     checker.prelude();
     checker.items(&module.items);
@@ -144,6 +149,10 @@ struct Checker<'a> {
     ctor_of: HashMap<DefId, (DefId, usize)>,
     /// The record type of each record pattern, by span, for exhaustiveness.
     record_patterns: HashMap<Span, DefId>,
+    /// Names bound by a `let` and by a parameter, to suggest where to add
+    /// `mut` when one is assigned to.
+    let_names: HashSet<DefId>,
+    param_names: HashSet<DefId>,
 }
 
 /// A number literal as written: sign and digits, without the suffix.
@@ -457,6 +466,8 @@ impl Checker<'_> {
         let errors = self.out.diagnostics.len();
         self.pattern(&binding.pattern, &value);
         self.subst.leave();
+        let ids = self.ids_in(&binding.pattern);
+        self.let_names.extend(ids);
         if self.out.diagnostics.len() == errors {
             self.check_let_pattern(binding);
         }
@@ -1351,6 +1362,136 @@ impl Checker<'_> {
         out
     }
 
+    // Assignment.
+
+    /// The definitions of the names `pattern` binds.
+    fn ids_in(&self, pattern: &Pattern) -> Vec<DefId> {
+        let mut spans = Vec::new();
+        names_in(pattern, &mut spans);
+        spans
+            .iter()
+            .filter_map(|span| self.res.bindings.get(span).copied())
+            .collect()
+    }
+
+    /// Checks that `target` can be assigned to (§4, §7): a `let mut`
+    /// variable or `mut` parameter, a `mut` field, or an index, where the
+    /// field or index is reached through one of those.
+    fn assign_target(&mut self, target: &Expr) {
+        match &target.kind {
+            ExprKind::Var(_) => {
+                if let Some((name, id)) = self.immutable_var(target) {
+                    let message = format!("cannot assign to `{name}`, which is not mutable");
+                    self.not_mutable(message, target.span, "cannot assign", &name, id);
+                }
+            }
+            ExprKind::Field { .. } | ExprKind::Index { .. } => self.mutable_place(target, target),
+            // The parser reports any other target.
+            _ => {}
+        }
+    }
+
+    /// Checks that `place`, a field or index or variable, can be changed
+    /// in place: every field on the way is `mut`, and the variable at the
+    /// root is mutable. Also used for the inout arguments of the stdlib
+    /// (D9, T33).
+    fn mutable_place(&mut self, place: &Expr, whole: &Expr) {
+        match &place.kind {
+            ExprKind::Var(_) => {
+                if let Some((name, id)) = self.immutable_var(place) {
+                    let message = format!("cannot change `{name}`, which is not mutable");
+                    self.not_mutable(message, whole.span, "changed here", &name, id);
+                }
+            }
+            ExprKind::Field { value, name } => {
+                if self.immutable_field(value, name) {
+                    return;
+                }
+                self.mutable_place(value, whole);
+            }
+            ExprKind::Index { value, .. } => self.mutable_place(value, whole),
+            _ => self.report(
+                Diagnostic::error("cannot change a part of a temporary value", place.span)
+                    .with_label("this value is not stored in a variable")
+                    .with_help("store it in a `let mut` variable first, then change that"),
+            ),
+        }
+    }
+
+    /// The name and definition of the variable `expr`, when it is not
+    /// mutable.
+    fn immutable_var(&self, expr: &Expr) -> Option<(String, DefId)> {
+        let ExprKind::Var(path) = &expr.kind else {
+            return None;
+        };
+        // A value in a module (T31) is never mutable, but is not typed yet.
+        let [name] = path.segments.as_slice() else {
+            return None;
+        };
+        let id = *self.res.uses.get(&name.span)?;
+        match self.res.def(id).kind {
+            DefKind::Value { mutable: false, .. } => Some((name.text.clone(), id)),
+            _ => None,
+        }
+    }
+
+    fn not_mutable(&mut self, message: String, span: Span, label: &str, name: &str, id: DefId) {
+        let help = if self.param_names.contains(&id) {
+            format!("make the parameter mutable: `mut {name}`")
+        } else if self.let_names.contains(&id) {
+            format!("declare it with `let mut {name} = ...`")
+        } else {
+            format!("copy it into a mutable variable first: `let mut {name} = {name}`")
+        };
+        let mut diagnostic = Diagnostic::error(message, span).with_label(label);
+        if let Some(def) = self.res.def(id).span {
+            diagnostic = diagnostic.with_secondary(def, "declared here without `mut`");
+        }
+        self.report(diagnostic.with_help(help));
+    }
+
+    /// Reports `value.name` when the field is not `mut`; returns whether it
+    /// did. Fields of a type that is not known yet are not checked.
+    fn immutable_field(&mut self, value: &Expr, name: &Name) -> bool {
+        let Some(ty) = self.out.expr_types.get(&value.span).cloned() else {
+            return false;
+        };
+        let Type::Con(TyCon::Named(id), _) = self.subst.shallow(&ty) else {
+            return false;
+        };
+        let Some(TypeDecl {
+            name: type_name,
+            body: DeclBody::Record(fields),
+            ..
+        }) = self.out.types.get(&id)
+        else {
+            return false;
+        };
+        let Some(field) = fields.iter().find(|f| f.name == name.text) else {
+            return false;
+        };
+        if field.mutable {
+            return false;
+        }
+        let text = &name.text;
+        let base = match &value.kind {
+            ExprKind::Var(path) => path.last().text.clone(),
+            _ => "value".to_string(),
+        };
+        let diagnostic = Diagnostic::error(
+            format!("cannot change field `{text}`, which is not `mut`"),
+            name.span,
+        )
+        .with_label("not a `mut` field")
+        .with_secondary(field.span, "declared here without `mut`")
+        .with_help(format!(
+            "declare it as `mut {text}` in `{type_name}`, or build a new record: \
+             `{{...{base}, {text}: ...}}`"
+        ));
+        self.report(diagnostic);
+        true
+    }
+
     // Records.
 
     /// A record literal `{a: 1, b}` or `{...r, a: 1}`. Its type comes from
@@ -1935,7 +2076,8 @@ impl Checker<'_> {
             } => self.binary(*op, *op_span, lhs, rhs),
             ExprKind::Assign { target, value } => {
                 let target_ty = self.expr(target);
-                let value_ty = self.expr(value);
+                self.assign_target(target);
+                let value_ty = self.expr_hinted(value, &target_ty);
                 let origin = Origin::new(target.span, "this is what is assigned to");
                 self.expect(&value_ty, value.span, &target_ty, origin);
                 Type::unit()
@@ -2195,6 +2337,8 @@ impl Checker<'_> {
                     if self.out.diagnostics.len() == errors {
                         self.check_param_pattern(pattern);
                     }
+                    let ids = self.ids_in(pattern);
+                    self.param_names.extend(ids);
                     ty
                 }
                 ParamKind::Labeled {
