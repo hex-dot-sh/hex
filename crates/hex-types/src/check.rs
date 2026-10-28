@@ -5,9 +5,13 @@
 //! second label at whatever set the expectation: an annotation, the other
 //! branch of an `if`, a function's parameter.
 //!
-//! Done so far (T20): literals (D4), names, `let`, blocks, `if` (D21.7),
-//! functions, calls, tuples, arrays, indexing, pipes and annotations.
-//! Generalization comes in T21, trait constraints on operators in T22,
+//! A `let` whose value is a syntactic value is generalized (D21.8), and
+//! type variables in annotations are rigid for the whole top-level binding
+//! (D5).
+//!
+//! Done so far (T20, T21): literals (D4), names, `let` and generalization,
+//! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
+//! indexing, pipes and annotations. Trait constraints on operators come in T22,
 //! records in T24–T25, patterns and `switch` in T26, loops and `return` in
 //! T28, `?` in T29, modules in T31 and labeled arguments in T32. Until
 //! then those forms get fresh types and no errors.
@@ -18,7 +22,15 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
 use crate::resolve::{DefId, Resolution};
-use crate::types::{Mismatch, Printer, Scheme, Subst, TyCon, Type};
+use crate::suggest::closest;
+use crate::types::{collect_vars, Mismatch, Printer, Scheme, Subst, TyCon, TyVar, Type};
+
+/// The `let` level of a top-level binding's value, where the type variables
+/// of its annotations live, so that binding generalizes them.
+const ITEM_LEVEL: u32 = 1;
+
+/// The traits a `where` clause can name in M1.
+const TRAITS: [&str; 5] = ["Eq", "Ord", "Hash", "Show", "Num"];
 
 #[derive(Debug, Default)]
 pub struct Checked {
@@ -26,6 +38,9 @@ pub struct Checked {
     pub def_types: HashMap<DefId, Scheme>,
     /// The type of each expression, by its span.
     pub expr_types: HashMap<Span, Type>,
+    /// The source names of type variables written in annotations, such as
+    /// `'a`, for [`Printer::with_names`].
+    pub var_names: HashMap<TyVar, String>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -60,8 +75,7 @@ struct Checker<'a> {
     res: &'a Resolution,
     subst: Subst,
     out: Checked,
-    /// The variable for each `'a` of the current top-level item. They are
-    /// ordinary unification variables until T21 makes them rigid (D5).
+    /// The rigid variable for each `'a` of the current top-level item (D5).
     type_vars: HashMap<DefId, Type>,
 }
 
@@ -109,6 +123,7 @@ impl Checker<'_> {
             let ty = self.subst.resolve(&scheme.ty);
             self.out.def_types.insert(id, Scheme { ty, ..scheme });
         }
+        self.out.var_names = self.subst.rigid_names().collect();
         self.out
     }
 
@@ -123,8 +138,8 @@ impl Checker<'_> {
         let resolved: Vec<Type> = types.iter().map(|t| self.subst.resolve(t)).collect();
         let res = self.res;
         let type_name = |id: DefId| res.def(id).name.clone();
-        let mut printer = Printer::new(&type_name);
-        resolved.iter().map(|t| printer.print(t)).collect()
+        let mut printer = Printer::new(&type_name).with_names(self.subst.rigid_names());
+        printer.print_all(&resolved)
     }
 
     /// Unifies `found`, the type of the code at `span`, with `expected`, and
@@ -138,12 +153,19 @@ impl Checker<'_> {
     ) -> bool {
         match self.subst.unify(expected, found) {
             Ok(()) => true,
-            Err(Mismatch::Types) => {
+            Err(mismatch @ (Mismatch::Types | Mismatch::Rigid { .. })) => {
+                let help = match mismatch {
+                    Mismatch::Rigid { var, other } => Some(self.rigid_help(var, &other)),
+                    _ => None,
+                };
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
                     .with_label(format!("expected `{expected}`, found `{found}`"));
                 if let Some(origin) = origin {
                     diagnostic = diagnostic.with_secondary(origin.span, origin.label);
+                }
+                if let Some(help) = help {
+                    diagnostic = diagnostic.with_help(help);
                 }
                 self.report(diagnostic);
                 false
@@ -163,6 +185,23 @@ impl Checker<'_> {
         }
     }
 
+    /// Why an annotation variable such as `'a` cannot be `other`.
+    fn rigid_help(&mut self, var: TyVar, other: &Type) -> String {
+        let other_is_rigid = matches!(other, Type::Var(o) if self.subst.is_rigid(*o));
+        let [var, other] = self
+            .show(&[&Type::Var(var), other])
+            .try_into()
+            .expect("two");
+        if other_is_rigid {
+            format!("`{var}` and `{other}` can be different types; use one name if they must be the same")
+        } else {
+            format!(
+                "`{var}` stands for any type the caller chooses, so the code cannot assume \
+                 it is `{other}`; write `{other}` instead of `{var}` if only `{other}` is meant"
+            )
+        }
+    }
+
     // Items and bindings.
 
     fn items(&mut self, items: &[Item]) {
@@ -174,6 +213,7 @@ impl Checker<'_> {
                 ItemKind::LetDecl { name, annotation } => {
                     let ty = self.type_expr(annotation);
                     self.bind_def(name.span, ty);
+                    self.generalize(&[name.span]);
                 }
                 ItemKind::Module { items, .. } => self.items(items),
                 ItemKind::Impl { items, .. } => self.items(items),
@@ -196,6 +236,7 @@ impl Checker<'_> {
     /// With an annotation, the names get the annotated type even when the
     /// value does not match it, so the error is not repeated at each use.
     fn let_binding(&mut self, binding: &Let) {
+        self.subst.enter();
         let mut value = self.expr(&binding.value);
         if let Some(annotation) = &binding.annotation {
             let expected = self.type_expr(annotation);
@@ -203,15 +244,65 @@ impl Checker<'_> {
             self.expect(&value, binding.value.span, &expected, origin);
             value = expected;
         }
+        self.pattern(&binding.pattern, &value);
+        self.subst.leave();
         if let Some(else_block) = &binding.else_block {
             self.expr(else_block);
         }
-        self.pattern(&binding.pattern, &value);
+        let mut names = Vec::new();
+        names_in(&binding.pattern, &mut names);
+        if !binding.mutable && is_value(&binding.value) {
+            self.generalize(&names);
+        } else if let Some(annotation) = &binding.annotation {
+            self.not_generic(&value, annotation, &binding.value);
+        }
+    }
+
+    /// Replaces the types of the bindings at `names` by their schemes.
+    fn generalize(&mut self, names: &[Span]) {
+        for span in names {
+            let Some(id) = self.res.bindings.get(span) else {
+                continue;
+            };
+            if let Some(scheme) = self.out.def_types.get(id) {
+                let scheme = self.subst.generalize(&scheme.ty.clone());
+                self.out.def_types.insert(*id, scheme);
+            }
+        }
+    }
+
+    /// A top-level binding that is not generalized cannot keep a type
+    /// variable from its annotation: `'a` would be one fixed type, which is
+    /// not what `'a` means (D5).
+    fn not_generic(&mut self, ty: &Type, annotation: &TypeExpr, value: &Expr) {
+        if self.subst.level() != 0 {
+            return;
+        }
+        let ty = self.subst.resolve(ty);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        let Some(var) = vars.into_iter().find(|v| self.subst.is_rigid(*v)) else {
+            return;
+        };
+        let [name] = self.show(&[&Type::Var(var)]).try_into().expect("one");
+        self.report(
+            Diagnostic::error(
+                format!("this binding cannot be generic over `{name}`"),
+                annotation.span,
+            )
+            .with_label(format!("`{name}` would have to be one fixed type"))
+            .with_secondary(value.span, "this is computed once, so it has one type")
+            .with_help(format!(
+                "only functions, constructors and literals can be generic; \
+                     write a concrete type instead of `{name}`"
+            )),
+        );
     }
 
     /// Every name gets a type before any body is checked, so the bodies can
     /// call each other.
     fn let_rec(&mut self, bindings: &[RecBinding]) {
+        self.subst.enter();
         let types: Vec<Type> = bindings
             .iter()
             .map(|binding| {
@@ -230,6 +321,11 @@ impl Checker<'_> {
                 .as_ref()
                 .and_then(|a| Origin::new(a.span, "expected because of this annotation"));
             self.expect(&value, binding.value.span, &expected, origin);
+        }
+        self.subst.leave();
+        if bindings.iter().all(|binding| is_value(&binding.value)) {
+            let names: Vec<Span> = bindings.iter().map(|b| b.name.span).collect();
+            self.generalize(&names);
         }
     }
 
@@ -286,7 +382,7 @@ impl Checker<'_> {
                     if let Some(var) = self.type_vars.get(id) {
                         return var.clone();
                     }
-                    let var = self.subst.fresh();
+                    let var = self.subst.fresh_rigid(&self.res.def(*id).name, ITEM_LEVEL);
                     self.type_vars.insert(*id, var.clone());
                     var
                 }
@@ -654,7 +750,68 @@ impl Checker<'_> {
             }
             None => body,
         };
+        self.bounds(function);
         Type::Fun(params, Box::new(ret))
+    }
+
+    /// Checks the `where` clause: each bound names a built-in trait and a
+    /// type variable of the signature. The bounds are used in T22.
+    fn bounds(&mut self, function: &Function) {
+        if function.bounds.is_empty() {
+            return;
+        }
+        let mut signature = Vec::new();
+        for param in &function.params {
+            if let ParamKind::Positional {
+                annotation: Some(annotation),
+                ..
+            }
+            | ParamKind::Labeled {
+                annotation: Some(annotation),
+                ..
+            } = &param.kind
+            {
+                type_vars_in(annotation, &mut signature);
+            }
+        }
+        if let Some(ret) = &function.return_type {
+            type_vars_in(ret, &mut signature);
+        }
+        for bound in &function.bounds {
+            let var = &bound.var.text;
+            let used = signature
+                .iter()
+                .any(|span| self.res.uses.get(span) == self.res.uses.get(&bound.var.span));
+            if !used {
+                self.report(
+                    Diagnostic::error(
+                        format!("`{var}` does not appear in the function's signature"),
+                        bound.var.span,
+                    )
+                    .with_label("not used by any parameter or the return type")
+                    .with_help(format!(
+                        "use `{var}` in a parameter's type, or remove this bound"
+                    )),
+                );
+            }
+            let path = &bound.trait_name;
+            let name: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+            let name = name.join(".");
+            if TRAITS.contains(&name.as_str()) {
+                continue;
+            }
+            let help = match closest(&name, TRAITS) {
+                Some(suggestion) => format!("did you mean `{suggestion}`?"),
+                None => "the traits that can be used here are `Eq`, `Ord`, `Hash`, `Show` \
+                         and `Num`"
+                    .to_string(),
+            };
+            self.report(
+                Diagnostic::error(format!("cannot use `{name}` in `where`"), path.span)
+                    .with_label("not a built-in trait")
+                    .with_help(help),
+            );
+        }
     }
 
     /// A call `callee(args)`, or a pipe `first->callee(args)`, which passes
@@ -810,6 +967,56 @@ fn last_value_span(expr: &Expr) -> Span {
             _ => expr.span,
         },
         _ => expr.span,
+    }
+}
+
+/// Whether a `let` with this value is generalized: a syntactic value in
+/// the sense of OCaml's value restriction (D21.8). Functions, literals,
+/// names and constructors, and tuples, arrays, records and constructor
+/// calls made only of those. Arrays count because Hex data is immutable;
+/// `let mut` is never generalized.
+fn is_value(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int { .. }
+        | ExprKind::Float { .. }
+        | ExprKind::String(_)
+        | ExprKind::Template(_)
+        | ExprKind::Char(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit
+        | ExprKind::Var(_)
+        | ExprKind::Constructor(_)
+        | ExprKind::Function(_) => true,
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => matches!(operand.kind, ExprKind::Int { .. } | ExprKind::Float { .. }),
+        ExprKind::Tuple(elements) | ExprKind::Array(elements) => elements.iter().all(is_value),
+        ExprKind::Record {
+            spread: None,
+            fields,
+        } => fields.iter().all(|f| f.value.as_ref().is_none_or(is_value)),
+        ExprKind::Call { callee, args } => {
+            matches!(callee.kind, ExprKind::Constructor(_))
+                && args.iter().all(|arg| match &arg.kind {
+                    ArgKind::Positional(value) => is_value(value),
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
+/// The spans of the type variables written in `ty`.
+fn type_vars_in(ty: &TypeExpr, out: &mut Vec<Span>) {
+    match &ty.kind {
+        TypeExprKind::Var(name) => out.push(name.span),
+        TypeExprKind::Named { args, .. } => args.iter().for_each(|a| type_vars_in(a, out)),
+        TypeExprKind::Tuple(elements) => elements.iter().for_each(|e| type_vars_in(e, out)),
+        TypeExprKind::Function { params, ret } => {
+            params.iter().for_each(|p| type_vars_in(p, out));
+            type_vars_in(ret, out);
+        }
     }
 }
 

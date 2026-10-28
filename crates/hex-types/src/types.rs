@@ -143,29 +143,86 @@ pub enum Mismatch {
     Types,
     /// A variable would contain itself, as in `x => x(x)`.
     Infinite,
+    /// A type variable from an annotation (D5), such as `'a`, would have to
+    /// be `other`: a concrete type, or another annotation variable.
+    Rigid { var: TyVar, other: Type },
+}
+
+/// What [`Subst`] knows about one variable.
+struct VarInfo {
+    binding: Option<Type>,
+    /// How many `let`s deep the variable was made. A `let` generalizes the
+    /// unbound variables deeper than itself; binding a variable to a type
+    /// lowers the levels inside that type to its own.
+    level: u32,
+    /// The name of a variable written in an annotation, such as `'a`. It
+    /// stands for one type the caller chooses, so it never binds (D5).
+    rigid: Option<String>,
 }
 
 /// The bindings of unification variables (a union-find with the
-/// representative's type stored at each root).
+/// representative's type stored at each root), and the current `let` level.
 #[derive(Default)]
 pub struct Subst {
-    bindings: Vec<Option<Type>>,
+    vars: Vec<VarInfo>,
+    level: u32,
 }
 
 impl Subst {
     pub fn fresh(&mut self) -> Type {
-        let var = TyVar(self.bindings.len() as u32);
-        self.bindings.push(None);
+        self.new_var(self.level, None)
+    }
+
+    /// A variable for `'name` in an annotation, generalized by the `let` at
+    /// `level`.
+    pub fn fresh_rigid(&mut self, name: &str, level: u32) -> Type {
+        self.new_var(level, Some(name.to_string()))
+    }
+
+    fn new_var(&mut self, level: u32, rigid: Option<String>) -> Type {
+        let var = TyVar(self.vars.len() as u32);
+        self.vars.push(VarInfo {
+            binding: None,
+            level,
+            rigid,
+        });
         Type::Var(var)
+    }
+
+    /// Starts the value of a `let`: variables made from here on can be
+    /// generalized when [`Subst::leave`] is called.
+    pub fn enter(&mut self) {
+        self.level += 1;
+    }
+
+    pub fn leave(&mut self) {
+        self.level -= 1;
+    }
+
+    pub fn level(&self) -> u32 {
+        self.level
+    }
+
+    /// The names of the annotation variables, for [`Printer::with_names`].
+    pub fn rigid_names(&self) -> impl Iterator<Item = (TyVar, String)> + '_ {
+        self.vars.iter().enumerate().filter_map(|(i, info)| {
+            info.rigid
+                .as_ref()
+                .map(|name| (TyVar(i as u32), name.clone()))
+        })
+    }
+
+    pub fn is_rigid(&self, var: TyVar) -> bool {
+        self.vars[var.0 as usize].rigid.is_some()
     }
 
     /// `ty` with its outermost variables followed, compressing paths.
     pub fn shallow(&mut self, ty: &Type) -> Type {
         match ty {
-            Type::Var(var) => match self.bindings[var.0 as usize].clone() {
+            Type::Var(var) => match self.vars[var.0 as usize].binding.clone() {
                 Some(bound) => {
                     let root = self.shallow(&bound);
-                    self.bindings[var.0 as usize] = Some(root.clone());
+                    self.vars[var.0 as usize].binding = Some(root.clone());
                     root
                 }
                 None => ty.clone(),
@@ -195,13 +252,18 @@ impl Subst {
         match (&a, &b) {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
-            (Type::Var(var), other) | (other, Type::Var(var)) => {
-                if self.occurs(*var, other) {
+            (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
+                let level = self.vars[var.0 as usize].level;
+                if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
-                self.bindings[var.0 as usize] = Some(other.clone());
+                self.vars[var.0 as usize].binding = Some(other.clone());
                 Ok(())
             }
+            (Type::Var(var), other) | (other, Type::Var(var)) => Err(Mismatch::Rigid {
+                var: *var,
+                other: other.clone(),
+            }),
             (Type::Con(c1, args1), Type::Con(c2, args2))
                 if c1 == c2 && args1.len() == args2.len() =>
             {
@@ -226,16 +288,33 @@ impl Subst {
         }
     }
 
-    fn occurs(&mut self, var: TyVar, ty: &Type) -> bool {
+    /// Whether `var` occurs in `ty`. Also lowers the level of every
+    /// variable in `ty` to `level`, since `ty` is about to be reachable from
+    /// a variable at that level.
+    fn occurs(&mut self, var: TyVar, level: u32, ty: &Type) -> bool {
         match self.shallow(ty) {
-            Type::Var(other) => other == var,
-            Type::Con(_, args) => args.iter().any(|t| self.occurs(var, t)),
-            Type::Tuple(elements) => elements.iter().any(|t| self.occurs(var, t)),
+            Type::Var(other) => {
+                let info = &mut self.vars[other.0 as usize];
+                info.level = info.level.min(level);
+                other == var
+            }
+            Type::Con(_, args) => args.iter().any(|t| self.occurs(var, level, t)),
+            Type::Tuple(elements) => elements.iter().any(|t| self.occurs(var, level, t)),
             Type::Fun(params, ret) => {
-                params.iter().any(|t| self.occurs(var, t)) || self.occurs(var, &ret)
+                params.iter().any(|t| self.occurs(var, level, t)) || self.occurs(var, level, &ret)
             }
             Type::Error => false,
         }
+    }
+
+    /// The scheme of a `let` whose value had type `ty`: every unbound
+    /// variable made inside the `let` becomes a parameter.
+    pub fn generalize(&mut self, ty: &Type) -> Scheme {
+        let ty = self.resolve(ty);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        vars.retain(|var| self.vars[var.0 as usize].level > self.level);
+        Scheme { vars, ty }
     }
 
     pub fn instantiate(&mut self, scheme: &Scheme) -> Type {
@@ -258,10 +337,14 @@ fn replace(ty: &Type, map: &HashMap<TyVar, Type>) -> Type {
 }
 
 /// Writes types as in source: `int`, `array<'a>`, `(int, string) => bool`.
-/// Variables are named `'a`, `'b`, ... in the order they first appear, and
-/// one `Printer` keeps the names consistent across several types.
+/// Variables from annotations keep their names (see [`Printer::with_names`]);
+/// the others are named `'a`, `'b`, ... in the order they first appear,
+/// skipping names already taken. One `Printer` keeps the names consistent
+/// across several types.
 pub struct Printer<'a> {
     names: HashMap<TyVar, String>,
+    /// Source names for variables, used once a variable is printed.
+    hints: HashMap<TyVar, String>,
     type_name: &'a dyn Fn(DefId) -> String,
 }
 
@@ -269,19 +352,50 @@ impl<'a> Printer<'a> {
     pub fn new(type_name: &'a dyn Fn(DefId) -> String) -> Printer<'a> {
         Printer {
             names: HashMap::new(),
+            hints: HashMap::new(),
             type_name,
         }
     }
 
+    /// Gives these variables their names from the source.
+    pub fn with_names(mut self, names: impl IntoIterator<Item = (TyVar, String)>) -> Self {
+        self.hints.extend(names);
+        self
+    }
+
     /// Prints `ty`, which should already be resolved.
     pub fn print(&mut self, ty: &Type) -> String {
+        self.print_all(std::slice::from_ref(ty)).remove(0)
+    }
+
+    /// Prints several types with one naming, so `'a` means the same variable
+    /// in each.
+    pub fn print_all(&mut self, types: &[Type]) -> Vec<String> {
+        // Source names first, so no other variable takes them.
+        let mut vars = Vec::new();
+        for ty in types {
+            collect_vars(ty, &mut vars);
+        }
+        for var in vars {
+            if let Some(name) = self.hints.get(&var) {
+                self.names.insert(var, name.clone());
+            }
+        }
+        types.iter().map(|ty| self.write(ty)).collect()
+    }
+
+    fn write(&mut self, ty: &Type) -> String {
         match ty {
             Type::Var(var) => {
-                let next = self.names.len();
-                self.names
-                    .entry(*var)
-                    .or_insert_with(|| var_name(next))
-                    .clone()
+                if let Some(name) = self.names.get(var) {
+                    return name.clone();
+                }
+                let name = (0..)
+                    .map(var_name)
+                    .find(|name| !self.names.values().any(|taken| taken == name))
+                    .expect("names never run out");
+                self.names.insert(*var, name.clone());
+                name
             }
             Type::Con(con, args) => {
                 let name = match con {
@@ -291,17 +405,17 @@ impl<'a> Printer<'a> {
                 if args.is_empty() {
                     name
                 } else {
-                    let args: Vec<String> = args.iter().map(|t| self.print(t)).collect();
+                    let args: Vec<String> = args.iter().map(|t| self.write(t)).collect();
                     format!("{name}<{}>", args.join(", "))
                 }
             }
             Type::Tuple(elements) => {
-                let elements: Vec<String> = elements.iter().map(|t| self.print(t)).collect();
+                let elements: Vec<String> = elements.iter().map(|t| self.write(t)).collect();
                 format!("({})", elements.join(", "))
             }
             Type::Fun(params, ret) => {
-                let params: Vec<String> = params.iter().map(|t| self.print(t)).collect();
-                let ret = self.print(ret);
+                let params: Vec<String> = params.iter().map(|t| self.write(t)).collect();
+                let ret = self.write(ret);
                 match params.as_slice() {
                     // `a => b`, unless `a` is itself a function or a tuple.
                     [single] if !single.contains("=>") && !single.starts_with('(') => {
@@ -312,6 +426,24 @@ impl<'a> Printer<'a> {
             }
             Type::Error => "_".to_string(),
         }
+    }
+}
+
+/// The variables in `ty`, which is resolved, in order and once each.
+pub fn collect_vars(ty: &Type, out: &mut Vec<TyVar>) {
+    match ty {
+        Type::Var(var) => {
+            if !out.contains(var) {
+                out.push(*var);
+            }
+        }
+        Type::Con(_, args) => args.iter().for_each(|t| collect_vars(t, out)),
+        Type::Tuple(elements) => elements.iter().for_each(|t| collect_vars(t, out)),
+        Type::Fun(params, ret) => {
+            params.iter().for_each(|t| collect_vars(t, out));
+            collect_vars(ret, out);
+        }
+        Type::Error => {}
     }
 }
 

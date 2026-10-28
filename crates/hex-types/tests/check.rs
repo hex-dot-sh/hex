@@ -28,7 +28,9 @@ fn dump(text: &str) -> String {
         for name in names {
             let id = res.bindings[&name.span];
             let scheme = &checked.def_types[&id];
-            let ty = Printer::new(&type_name).print(&scheme.ty);
+            let ty = Printer::new(&type_name)
+                .with_names(checked.var_names.clone())
+                .print(&scheme.ty);
             out.push_str(&format!("{}: {ty}\n", name.text));
         }
     }
@@ -186,4 +188,66 @@ fn examples_have_no_false_errors() {
             assert!(errors.is_empty(), "{}", errors.join("\n"));
         }
     }
+}
+
+#[test]
+fn let_polymorphism() {
+    insta::assert_snapshot!(dump(
+        "let id = x => x\n\
+         let a = id(1)\n\
+         let b = id(\"one\")\n\
+         let pair = (x, y) => (x, y)\n\
+         let p = pair(true, id('c'))\n\
+         let none = None\n\
+         let n1: option<int> = none\n\
+         let n2: option<string> = none\n\
+         let empty = []\n\
+         let xs: array<int> = empty\n\
+         let ys: array<bool> = empty\n\
+         let wrapped = Some(x => x)\n\
+         let local = () => {\n  let id = x => x\n  (id(1), id(\"one\"))\n}\n\
+         let rec len = xs => if true { 0 } else { len(xs) + 1 }\n\
+         let lens = (len([1]), len([\"a\"]))\n"
+    ));
+}
+
+#[test]
+fn value_restriction() {
+    insta::assert_snapshot!(dump(
+        "let id = x => x\n\
+         let applied = id(None)\n\
+         let a: option<int> = applied\n\
+         let b: option<string> = applied\n\
+         let captured = y => {\n  let k = z => y\n  (k(1), k(\"a\"))\n}\n\
+         let mutable = () => {\n  let mut f = x => x\n  let one = f(1)\n  f(\"one\")\n}\n"
+    ));
+}
+
+#[test]
+fn annotation_variables_are_rigid() {
+    insta::assert_snapshot!(dump(
+        "let pick = (a: 'a, b: 'a): 'a => if true { a } else { b }\n\
+         let first = (xs: array<'a>): option<'a> => None\n\
+         let x = first([1])\n\
+         let y = first([\"s\"])\n\
+         let konst = (x: 'b, y) => x\n\
+         let nested = (x: 'a) => {\n  let inner = (y: 'a) => y\n  inner(x)\n}\n\
+         let toInt = (x: 'a): int => x\n\
+         let swap = (x: 'a, y: 'b): 'a => y\n\
+         let inc = (x: 'a) => x + 1\n\
+         let five: 'a = 5\n\
+         let computed: array<'a> = panic(\"no\")\n"
+    ));
+}
+
+#[test]
+fn where_clauses() {
+    insta::assert_snapshot!(dump(
+        "let max = (a: 'a, b: 'a): 'a where 'a: Ord => a\n\
+         let describe = (x: 'a): string where 'a: Show => \"x\"\n\
+         let both = (k: 'k, v: 'v): 'v where 'k: Eq, 'v: Num => v\n\
+         let unused = (a: 'a): 'a where 'b: Ord => a\n\
+         let typo = (a: 'a): 'a where 'a: Ordd => a\n\
+         let unknown = (a: 'a): 'a where 'a: Display => a\n"
+    ));
 }

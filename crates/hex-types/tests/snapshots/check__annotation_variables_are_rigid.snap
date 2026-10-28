@@ -1,0 +1,60 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let pick = (a: 'a, b: 'a): 'a => if true { a } else { b }\\n\\\n         let first = (xs: array<'a>): option<'a> => None\\n\\\n         let x = first([1])\\n\\\n         let y = first([\\\"s\\\"])\\n\\\n         let konst = (x: 'b, y) => x\\n\\\n         let nested = (x: 'a) => {\\n  let inner = (y: 'a) => y\\n  inner(x)\\n}\\n\\\n         let toInt = (x: 'a): int => x\\n\\\n         let swap = (x: 'a, y: 'b): 'a => y\\n\\\n         let inc = (x: 'a) => x + 1\\n\\\n         let five: 'a = 5\\n\\\n         let computed: array<'a> = panic(\\\"no\\\")\\n\")"
+---
+pick: ('a, 'a) => 'a
+first: array<'a> => option<'a>
+x: option<int>
+y: option<string>
+konst: ('b, 'a) => 'b
+nested: 'a => 'a
+toInt: 'a => int
+swap: ('a, 'b) => 'a
+inc: 'a => 'a
+five: 'a
+computed: array<'a>
+
+error: mismatched types
+  --> test.hex:10:29
+   |
+10 | let toInt = (x: 'a): int => x
+   |                      --- the return type is declared here
+   |                             ^ expected `int`, found `'a`
+   |
+   = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'a` if only `int` is meant
+
+error: mismatched types
+  --> test.hex:11:34
+   |
+11 | let swap = (x: 'a, y: 'b): 'a => y
+   |                            -- the return type is declared here
+   |                                  ^ expected `'a`, found `'b`
+   |
+   = help: `'a` and `'b` can be different types; use one name if they must be the same
+
+error: mismatched types
+  --> test.hex:12:26
+   |
+12 | let inc = (x: 'a) => x + 1
+   |                      - both sides must have the same type as this
+   |                          ^ expected `'a`, found `int`
+   |
+   = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'a` if only `int` is meant
+
+error: mismatched types
+  --> test.hex:13:16
+   |
+13 | let five: 'a = 5
+   |           -- expected because of this annotation
+   |                ^ expected `'a`, found `int`
+   |
+   = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'a` if only `int` is meant
+
+error: this binding cannot be generic over `'a`
+  --> test.hex:14:15
+   |
+14 | let computed: array<'a> = panic("no")
+   |               ^^^^^^^^^ `'a` would have to be one fixed type
+   |                           ----------- this is computed once, so it has one type
+   |
+   = help: only functions, constructors and literals can be generic; write a concrete type instead of `'a`

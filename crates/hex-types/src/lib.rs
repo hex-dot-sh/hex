@@ -9,4 +9,4 @@ pub mod types;
 
 pub use check::{check, Checked};
 pub use resolve::{resolve, Def, DefId, DefKind, Resolution};
-pub use types::{Printer, Scheme, TyCon, Type};
+pub use types::{Printer, Scheme, TyCon, TyVar, Type};

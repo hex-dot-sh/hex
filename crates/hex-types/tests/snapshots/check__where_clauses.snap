@@ -1,0 +1,34 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let max = (a: 'a, b: 'a): 'a where 'a: Ord => a\\n\\\n         let describe = (x: 'a): string where 'a: Show => \\\"x\\\"\\n\\\n         let both = (k: 'k, v: 'v): 'v where 'k: Eq, 'v: Num => v\\n\\\n         let unused = (a: 'a): 'a where 'b: Ord => a\\n\\\n         let typo = (a: 'a): 'a where 'a: Ordd => a\\n\\\n         let unknown = (a: 'a): 'a where 'a: Display => a\\n\")"
+---
+max: ('a, 'a) => 'a
+describe: 'a => string
+both: ('k, 'v) => 'v
+unused: 'a => 'a
+typo: 'a => 'a
+unknown: 'a => 'a
+
+error: `'b` does not appear in the function's signature
+ --> test.hex:4:32
+  |
+4 | let unused = (a: 'a): 'a where 'b: Ord => a
+  |                                ^^ not used by any parameter or the return type
+  |
+  = help: use `'b` in a parameter's type, or remove this bound
+
+error: cannot use `Ordd` in `where`
+ --> test.hex:5:34
+  |
+5 | let typo = (a: 'a): 'a where 'a: Ordd => a
+  |                                  ^^^^ not a built-in trait
+  |
+  = help: did you mean `Ord`?
+
+error: cannot use `Display` in `where`
+ --> test.hex:6:37
+  |
+6 | let unknown = (a: 'a): 'a where 'a: Display => a
+  |                                     ^^^^^^^ not a built-in trait
+  |
+  = help: the traits that can be used here are `Eq`, `Ord`, `Hash`, `Show` and `Num`

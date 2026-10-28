@@ -154,7 +154,7 @@ sumber .hex
   literal (D4), `let`, blok, `if` (D21), fungsi, panggilan dengan cek jumlah
   argumen, anotasi. Error "expected X, found Y" menunjuk kedua span.
   Helper test mencetak tipe top-level untuk snapshot.
-- [ ] **T21: Generalisasi.** Polimorfisme `let` dengan value restriction (D21),
+- [x] **T21: Generalisasi.** Polimorfisme `let` dengan value restriction (D21),
   `let mut` tidak pernah digeneralisasi, variabel tipe di anotasi (D5),
   klausa `where`.
 - [ ] **T22: Trait bawaan sebagai batasan.** Eq, Ord, Show dan Num pada

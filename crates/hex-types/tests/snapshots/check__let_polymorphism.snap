@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let id = x => x\\n\\\n         let a = id(1)\\n\\\n         let b = id(\\\"one\\\")\\n\\\n         let pair = (x, y) => (x, y)\\n\\\n         let p = pair(true, id('c'))\\n\\\n         let none = None\\n\\\n         let n1: option<int> = none\\n\\\n         let n2: option<string> = none\\n\\\n         let empty = []\\n\\\n         let xs: array<int> = empty\\n\\\n         let ys: array<bool> = empty\\n\\\n         let wrapped = Some(x => x)\\n\\\n         let local = () => {\\n  let id = x => x\\n  (id(1), id(\\\"one\\\"))\\n}\\n\\\n         let rec len = xs => if true { 0 } else { len(xs) + 1 }\\n\\\n         let lens = (len([1]), len([\\\"a\\\"]))\\n\")"
+---
+id: 'a => 'a
+a: int
+b: string
+pair: ('a, 'b) => ('a, 'b)
+p: (bool, char)
+none: option<'a>
+n1: option<int>
+n2: option<string>
+empty: array<'a>
+xs: array<int>
+ys: array<bool>
+wrapped: option<'a => 'a>
+local: () => (int, string)
+len: 'a => int
+lens: (int, int)
