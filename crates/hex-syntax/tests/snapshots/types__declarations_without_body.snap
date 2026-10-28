@@ -1,0 +1,7 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"pub let slugify: string => string\\n\\\n         pub let resizeImage: (array<u8>, u32) => result<array<u8>, string>\\n\\\n         let length: string => int\\n\")"
+---
+(let pub slugify : ((string) => string))
+(let pub resizeImage : ((array<u8>, u32) => result<array<u8>, string>))
+(let length : ((string) => int))

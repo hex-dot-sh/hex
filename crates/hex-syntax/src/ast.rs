@@ -66,6 +66,13 @@ pub enum ItemKind {
     Let(Let),
     /// `let rec f = ... and g = ...`
     LetRec(Vec<RecBinding>),
+    /// `let name: t` without a value. Only the standard library and
+    /// generated bindings (reference §13) may declare values this way; the
+    /// type checker rejects it elsewhere.
+    LetDecl {
+        name: Name,
+        annotation: TypeExpr,
+    },
     Type(TypeItem),
     /// `module Vec = { ... }`
     Module {
@@ -99,13 +106,59 @@ pub struct RecBinding {
     pub span: Span,
 }
 
-/// `type name<'a> = definition`, optionally `opaque`.
+/// `type name<'a> = ...`, `pub opaque type ...`, or
+/// `type rec a = ... and b = ...`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeItem {
     pub opaque: bool,
+    pub rec_: bool,
+    /// One definition, or several joined by `and` in a `type rec`.
+    pub defs: Vec<TypeDef>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeDef {
     pub name: Name,
     pub params: Vec<Name>,
-    pub definition: TypeExpr,
+    pub body: TypeBody,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeBody {
+    /// `type id = int`
+    Alias(TypeExpr),
+    /// `type user = {id: int, mut name: string, age?: int}`
+    Record(Vec<FieldDecl>),
+    /// `type shape = | Circle({radius: float}) | Square(float)`
+    Variant(Vec<ConstructorDecl>),
+}
+
+/// A record field in a type: `mut name?: t`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldDecl {
+    pub mutable: bool,
+    pub name: Name,
+    /// `age?: int` can be left out and is read as `option<int>`.
+    pub optional: bool,
+    pub ty: TypeExpr,
+    pub span: Span,
+}
+
+/// A variant case: `Leaf`, `Node(tree<'a>, 'a, tree<'a>)`,
+/// `Circle({radius: float})`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstructorDecl {
+    pub name: Name,
+    pub payload: Option<Payload>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Payload {
+    Tuple(Vec<TypeExpr>),
+    /// An inline record, the only argument: `Circle({radius: float})`.
+    Record(Vec<FieldDecl>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +173,13 @@ pub enum TypeExprKind {
     Named { path: Path, args: Vec<TypeExpr> },
     /// `'a`
     Var(Name),
+    /// `('a, 'b)`, with at least two elements.
+    Tuple(Vec<TypeExpr>),
+    /// `a => b`, `(a, b) => c`, `() => c`.
+    Function {
+        params: Vec<TypeExpr>,
+        ret: Box<TypeExpr>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

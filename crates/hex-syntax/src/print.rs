@@ -33,12 +33,17 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
         ItemKind::LetRec(bindings) => writeln!(out, "{pad}(let{vis} rec {})", rec_body(bindings)),
         ItemKind::Type(item) => {
             let opaque = if item.opaque { " opaque" } else { "" };
-            let _ = write!(out, "{pad}(type{vis}{opaque} {}", item.name.text);
-            if !item.params.is_empty() {
-                let params: Vec<&str> = item.params.iter().map(|p| p.text.as_str()).collect();
-                let _ = write!(out, "<{}>", params.join(", "));
-            }
-            writeln!(out, " = {})", type_expr(&item.definition))
+            let rec_ = if item.rec_ { " rec" } else { "" };
+            let defs: Vec<String> = item.defs.iter().map(type_def).collect();
+            writeln!(out, "{pad}(type{vis}{opaque}{rec_} {})", defs.join(" and "))
+        }
+        ItemKind::LetDecl { name, annotation } => {
+            writeln!(
+                out,
+                "{pad}(let{vis} {} : {})",
+                name.text,
+                type_expr(annotation)
+            )
         }
         ItemKind::Module { name, items } => {
             let _ = write!(out, "{pad}(module{vis} {}", name.text);
@@ -101,8 +106,60 @@ fn path(path: &Path) -> String {
     segments.join(".")
 }
 
+/// `name<'a> = body`, with records and variants written much as in
+/// source.
+fn type_def(def: &TypeDef) -> String {
+    let mut out = def.name.text.clone();
+    if !def.params.is_empty() {
+        let params: Vec<&str> = def.params.iter().map(|p| p.text.as_str()).collect();
+        out.push_str(&format!("<{}>", params.join(", ")));
+    }
+    let body = match &def.body {
+        TypeBody::Alias(ty) => type_expr(ty),
+        TypeBody::Record(fields) => record_type(fields),
+        TypeBody::Variant(constructors) => {
+            let constructors = constructors.iter().map(|c| match &c.payload {
+                None => c.name.text.clone(),
+                Some(Payload::Record(fields)) => {
+                    format!("{}({})", c.name.text, record_type(fields))
+                }
+                Some(Payload::Tuple(types)) => {
+                    let types: Vec<String> = types.iter().map(type_expr).collect();
+                    format!("{}({})", c.name.text, types.join(", "))
+                }
+            });
+            list("|", constructors)
+        }
+    };
+    format!("{out} = {body}")
+}
+
+fn record_type(fields: &[FieldDecl]) -> String {
+    let fields: Vec<String> = fields
+        .iter()
+        .map(|field| {
+            let mutable = if field.mutable { "mut " } else { "" };
+            let optional = if field.optional { "?" } else { "" };
+            format!(
+                "{mutable}{}{optional}: {}",
+                field.name.text,
+                type_expr(&field.ty)
+            )
+        })
+        .collect();
+    format!("{{{}}}", fields.join(", "))
+}
+
 pub fn type_expr(ty: &TypeExpr) -> String {
     match &ty.kind {
+        TypeExprKind::Tuple(elements) => {
+            let elements: Vec<String> = elements.iter().map(type_expr).collect();
+            format!("({})", elements.join(", "))
+        }
+        TypeExprKind::Function { params, ret } => {
+            let params: Vec<String> = params.iter().map(type_expr).collect();
+            format!("(({}) => {})", params.join(", "), type_expr(ret))
+        }
         TypeExprKind::Var(name) => name.text.clone(),
         TypeExprKind::Named { path: p, args } if args.is_empty() => path(p),
         TypeExprKind::Named { path: p, args } => {

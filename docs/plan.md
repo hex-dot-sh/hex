@@ -130,7 +130,7 @@ sumber .hex
 - [x] **T15: Pola.** Semua bentuk di tabel §6 (literal, `_`, nama,
   konstruktor, tuple, record parsial dan punning, array dengan `...rest`,
   range, or, `as`), di `switch`, `let`, parameter dan `for`.
-- [ ] **T16: Tipe dan deklarasi tipe.** Ekspresi tipe (`array<'a>`,
+- [x] **T16: Tipe dan deklarasi tipe.** Ekspresi tipe (`array<'a>`,
   `Map.t<'k, 'v>`, tuple, `a => b`, `(a, b) => c`), alias, record (`mut`,
   `?`), varian (`|` di depan, payload tuple dan inline record), parameter
   `<'a>`, `type rec ... and`, `pub opaque type`, dan deklarasi `let x: t`

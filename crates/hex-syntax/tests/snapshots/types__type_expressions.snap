@@ -1,0 +1,15 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"type a = array<'a>\\n\\\n         type b = Map.t<'k, 'v>\\n\\\n         type c = ('a, 'b)\\n\\\n         type d = int => string\\n\\\n         type e = (int, string) => bool\\n\\\n         type f = () => unit\\n\\\n         type g = int => int => int\\n\\\n         type h = (int => int) => int\\n\\\n         type i = array<(int, string) => unit>\\n\\\n         type j = (int)\\n\\\n         type k = ((int, int), bool)\\n\")"
+---
+(type a = array<'a>)
+(type b = Map.t<'k, 'v>)
+(type c = ('a, 'b))
+(type d = ((int) => string))
+(type e = ((int, string) => bool))
+(type f = (() => unit))
+(type g = ((int) => ((int) => int)))
+(type h = ((((int) => int)) => int))
+(type i = array<((int, string) => unit)>)
+(type j = int)
+(type k = ((int, int), bool))

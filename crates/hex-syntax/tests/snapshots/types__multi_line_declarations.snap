@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"type shape =\\n  | Circle({radius: float})\\n  | Rect({w: float, h: float})\\n  | Square(float)\\n\\\n         type user = {\\n  id: int,\\n  mut name: string,\\n  age?: int,\\n}\\n\\\n         type rec expr =\\n  | Num(int)\\n  | Add(expr, expr)\\nand stmt =\\n  | Expr(expr)\\n\\\n         let x = 1\\n\")"
+---
+(type shape = (| Circle({radius: float}) Rect({w: float, h: float}) Square(float)))
+(type user = {id: int, mut name: string, age?: int})
+(type rec expr = (| Num(int) Add(expr, expr)) and stmt = (| Expr(expr)))
+(let x 1)

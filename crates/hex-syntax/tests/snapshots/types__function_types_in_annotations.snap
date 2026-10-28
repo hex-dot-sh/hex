@@ -1,0 +1,9 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"let update = (store: t, id: int, f: Todo.t => Todo.t): option<Todo.t> => None\\n\\\n         let apply = (f: (int, int) => int, x: int) => f(x, x)\\n\\\n         let make = (): (int => int) => x => x\\n\\\n         let pair = (): (int, int) => (1, 2)\\n\\\n         let k: int => int = x => x\\n\")"
+---
+(let update (fn [(store : t) (id : int) (f : ((Todo.t) => Todo.t))] : option<Todo.t> None))
+(let apply (fn [(f : ((int, int) => int)) (x : int)] (call f x x)))
+(let make (fn [] : ((int) => int) (fn [x] x)))
+(let pair (fn [] : (int, int) (tuple 1 2)))
+(let k : ((int) => int) (fn [x] x))

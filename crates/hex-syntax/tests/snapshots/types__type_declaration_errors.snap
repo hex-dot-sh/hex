@@ -1,0 +1,62 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"type a = int and b = string\\n\\\n         type c = | lower\\n\\\n         type d = A()\\n\\\n         type e = A({x: int}, int)\\n\\\n         type f = {}\\n\\\n         type g = {x}\\n\\\n         type h = ()\\n\\\n         let i: int\\n\\\n         let j = (x): int => int => x\\n\")"
+---
+(type a = int and b = string)
+(type f = {})
+(let i : int)
+(let j (fn [x] : int (fn [int] x)))
+
+error: `and` joins types only in a `type rec`
+ --> test.hex:1:14
+  |
+1 | type a = int and b = string
+  |              ^^^ `and` without `rec`
+  |
+  = help: write `type rec a = ... and b = ...`
+
+error: expected a constructor name, found `lower`
+ --> test.hex:2:12
+  |
+2 | type c = | lower
+  |            ^^^^^ expected a constructor name
+  |
+  = help: constructor names start with an uppercase letter
+
+error: empty constructor payload
+ --> test.hex:3:11
+  |
+3 | type d = A()
+  |           ^^ no types inside
+  |
+  = help: leave out the parentheses for a case without payload
+
+error: expected `)`, found `int`
+ --> test.hex:4:22
+  |
+4 | type e = A({x: int}, int)
+  |                      ^^^ expected `)`
+  |
+  = help: an inline record must be the only argument
+
+error: a record type needs at least one field
+ --> test.hex:5:10
+  |
+5 | type f = {}
+  |          ^ empty record
+  |
+  = help: use `unit` for a type without data
+
+error: expected `:` and the field's type, found `}`
+ --> test.hex:6:12
+  |
+6 | type g = {x}
+  |            ^ expected `:` and the field's type
+
+error: `()` is not a type
+ --> test.hex:7:10
+  |
+7 | type h = ()
+  |          ^^ empty parentheses
+  |
+  = help: the type of `()` is `unit`; `() => t` is a function type

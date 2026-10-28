@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"type point = {x: float, y: float}\\n\\\n         type user = {id: int, mut name: string, mut tags: array<string>, age?: int}\\n\\\n         type shape = Circle({radius: float}) | Square(float)\\n\\\n         type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)\\n\\\n         type color = Red | Green | Rgb(int, int, int)\\n\\\n         type pair<'a, 'b> = ('a, 'b)\\n\\\n         pub opaque type id = int\\n\\\n         pub opaque type t = Shared.t<state>\\n\")"
+---
+(type point = {x: float, y: float})
+(type user = {id: int, mut name: string, mut tags: array<string>, age?: int})
+(type shape = (| Circle({radius: float}) Square(float)))
+(type rec tree<'a> = (| Leaf Node(tree<'a>, 'a, tree<'a>)))
+(type color = (| Red Green Rgb(int, int, int)))
+(type pair<'a, 'b> = ('a, 'b))
+(type pub opaque id = int)
+(type pub opaque t = Shared.t<state>)

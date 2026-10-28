@@ -65,6 +65,8 @@ struct Parser<'a> {
 enum LetForm {
     Let(Box<Let>),
     Rec(Vec<RecBinding>),
+    /// `let name: t` without a value, at the top level.
+    Decl(Name, TypeExpr),
 }
 
 /// Tokens that can start an item. After an error the parser skips ahead to
@@ -306,6 +308,7 @@ impl Parser<'_> {
             TokenKind::Let => match self.let_binding(true)? {
                 LetForm::Let(binding) => ItemKind::Let(*binding),
                 LetForm::Rec(bindings) => ItemKind::LetRec(bindings),
+                LetForm::Decl(name, annotation) => ItemKind::LetDecl { name, annotation },
             },
             TokenKind::Type => ItemKind::Type(self.type_item(false)?),
             TokenKind::Opaque => {
@@ -443,6 +446,13 @@ impl Parser<'_> {
             Some(_) => Some(self.type_expr()?),
             None => None,
         };
+        if let (true, None, Some(annotation), PatternKind::Var(name)) =
+            (top_level, mutable, &annotation, &pattern.kind)
+        {
+            if !self.at(TokenKind::Eq) {
+                return Ok(LetForm::Decl(name.clone(), annotation.clone()));
+            }
+        }
         self.expect(TokenKind::Eq, "`=`")?;
         let value = self.expr()?;
         let else_block = match self.eat(TokenKind::Else) {
@@ -756,9 +766,27 @@ impl Parser<'_> {
         Ok(PatternKind::Array { elements, rest })
     }
 
-    /// `type name<'a, 'b> = definition`
+    /// `type name<'a> = ...`, after `opaque` if any. `type rec` may join
+    /// several definitions with `and`, which may start a new line.
     fn type_item(&mut self, opaque: bool) -> PResult<TypeItem> {
         self.bump();
+        let rec_ = self.eat(TokenKind::Rec).is_some();
+        let mut defs = vec![self.type_def()?];
+        while let Some(and) = self.eat(TokenKind::And) {
+            if !rec_ {
+                self.report(
+                    Diagnostic::error("`and` joins types only in a `type rec`", and.span)
+                        .with_label("`and` without `rec`")
+                        .with_help("write `type rec a = ... and b = ...`"),
+                );
+            }
+            defs.push(self.type_def()?);
+        }
+        Ok(TypeItem { opaque, rec_, defs })
+    }
+
+    /// `name<'a, 'b> = body`
+    fn type_def(&mut self) -> PResult<TypeDef> {
         let name = self.binding_name("type", "type user = ...")?;
         let mut params = Vec::new();
         if self.at(TokenKind::Lt) && self.same_line() {
@@ -773,12 +801,108 @@ impl Parser<'_> {
             self.close_angle()?;
         }
         self.expect(TokenKind::Eq, "`=`")?;
-        let definition = self.type_expr()?;
-        Ok(TypeItem {
-            opaque,
+        let body = match self.peek().kind {
+            TokenKind::Pipe => TypeBody::Variant(self.constructors()?),
+            TokenKind::UpperIdent if self.nth(1).kind != TokenKind::Dot => {
+                TypeBody::Variant(self.constructors()?)
+            }
+            TokenKind::LBrace => TypeBody::Record(self.record_fields()?),
+            _ => TypeBody::Alias(self.type_expr()?),
+        };
+        Ok(TypeDef {
+            span: self.since(name.span),
             name,
             params,
-            definition,
+            body,
+        })
+    }
+
+    /// `| A | B(int) | C({x: int})`; the first `|` is optional.
+    fn constructors(&mut self) -> PResult<Vec<ConstructorDecl>> {
+        self.eat(TokenKind::Pipe);
+        let mut constructors = vec![self.constructor_decl()?];
+        while self.eat(TokenKind::Pipe).is_some() {
+            constructors.push(self.constructor_decl()?);
+        }
+        Ok(constructors)
+    }
+
+    /// `Leaf`, `Node(tree<'a>, 'a, tree<'a>)` or `Circle({radius: float})`.
+    fn constructor_decl(&mut self) -> PResult<ConstructorDecl> {
+        let token = self.peek();
+        if token.kind != TokenKind::UpperIdent {
+            let mut diagnostic = self.expected_error("a constructor name");
+            if token.kind == TokenKind::LowerIdent {
+                diagnostic =
+                    diagnostic.with_help("constructor names start with an uppercase letter");
+            }
+            return Err(self.report(diagnostic));
+        }
+        let name = self.bump_name();
+        let payload = if self.at(TokenKind::LParen) && self.same_line() {
+            let open = self.bump();
+            Some(self.with_newlines(false, |p| p.payload(open))?)
+        } else {
+            None
+        };
+        Ok(ConstructorDecl {
+            span: self.since(name.span),
+            name,
+            payload,
+        })
+    }
+
+    /// The types inside a constructor's parentheses, after `open`.
+    fn payload(&mut self, open: Token) -> PResult<Payload> {
+        if self.at(TokenKind::LBrace) {
+            let fields = self.record_fields()?;
+            self.eat(TokenKind::Comma);
+            if !self.at(TokenKind::RParen) {
+                let diagnostic = self
+                    .expected_error("`)`")
+                    .with_help("an inline record must be the only argument");
+                return Err(self.report(diagnostic));
+            }
+            self.bump();
+            return Ok(Payload::Record(fields));
+        }
+        let types = self.comma_list(TokenKind::RParen, "`)`", open, Self::type_expr)?;
+        if types.is_empty() {
+            let diagnostic = Diagnostic::error("empty constructor payload", self.since(open.span))
+                .with_label("no types inside")
+                .with_help("leave out the parentheses for a case without payload");
+            return Err(self.report(diagnostic));
+        }
+        Ok(Payload::Tuple(types))
+    }
+
+    /// `{mut name?: t, ...}` in a type.
+    fn record_fields(&mut self) -> PResult<Vec<FieldDecl>> {
+        let open = self.bump();
+        let fields = self.comma_list(TokenKind::RBrace, "`}`", open, Self::field_decl)?;
+        if fields.is_empty() {
+            let diagnostic = Diagnostic::error("a record type needs at least one field", open.span)
+                .with_label("empty record")
+                .with_help("use `unit` for a type without data");
+            self.report(diagnostic);
+        }
+        Ok(fields)
+    }
+
+    /// `mut name?: t`
+    fn field_decl(&mut self) -> PResult<FieldDecl> {
+        let start = self.peek().span;
+        let mutable = self.eat(TokenKind::Mut).is_some();
+        let name = self.field_name_in_record()?;
+        let optional = self.eat(TokenKind::Question).is_some();
+        self.expect(TokenKind::Colon, "`:` and the field's type")?;
+        let ty = self.type_expr()?;
+        Ok(FieldDecl {
+            mutable,
+            name,
+            optional,
+            ty,
+            span: self.since(start),
         })
     }
 
@@ -851,6 +975,51 @@ impl Parser<'_> {
     // Types. Only names and type variables so far; the rest comes in T16.
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
+        self.type_expr_with(true)
+    }
+
+    /// A type. With `arrows` false, a `=>` after it is left alone: in a
+    /// return type, `=>` starts the function body, so a function type
+    /// there needs parentheses.
+    fn type_expr_with(&mut self, arrows: bool) -> PResult<TypeExpr> {
+        let start = self.peek().span;
+        let mut params = if self.at(TokenKind::LParen) {
+            let open = self.bump();
+            self.comma_list(TokenKind::RParen, "`)`", open, Self::type_expr)?
+        } else {
+            vec![self.type_atom()?]
+        };
+        if arrows && self.eat(TokenKind::FatArrow).is_some() {
+            let ret = self.type_expr_with(true)?;
+            return Ok(TypeExpr {
+                span: start.to(ret.span),
+                kind: TypeExprKind::Function {
+                    params,
+                    ret: Box::new(ret),
+                },
+            });
+        }
+        let span = self.since(start);
+        match params.len() {
+            1 => Ok(TypeExpr {
+                kind: params.pop().expect("one element").kind,
+                span,
+            }),
+            0 => {
+                let diagnostic = Diagnostic::error("`()` is not a type", span)
+                    .with_label("empty parentheses")
+                    .with_help("the type of `()` is `unit`; `() => t` is a function type");
+                Err(self.report(diagnostic))
+            }
+            _ => Ok(TypeExpr {
+                kind: TypeExprKind::Tuple(params),
+                span,
+            }),
+        }
+    }
+
+    /// `'a`, or a named type with arguments: `int`, `Map.t<'k, 'v>`.
+    fn type_atom(&mut self) -> PResult<TypeExpr> {
         let token = self.peek();
         match token.kind {
             TokenKind::TypeVar => {
@@ -1259,7 +1428,7 @@ impl Parser<'_> {
             }]
         };
         let return_type = match self.eat(TokenKind::Colon) {
-            Some(_) => Some(self.type_expr()?),
+            Some(_) => Some(self.type_expr_with(false)?),
             None => None,
         };
         let mut bounds = Vec::new();
@@ -1824,6 +1993,7 @@ impl Parser<'_> {
             TokenKind::Let => match self.let_binding(false)? {
                 LetForm::Let(binding) => StmtKind::Let(*binding),
                 LetForm::Rec(bindings) => StmtKind::LetRec(bindings),
+                LetForm::Decl(..) => unreachable!("declarations are top-level only"),
             },
             TokenKind::Open => {
                 self.bump();
