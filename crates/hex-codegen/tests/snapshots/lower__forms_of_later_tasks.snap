@@ -1,11 +1,27 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let f = x => x\\n  Ok()\\n}\\n\")"
+expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let f = x => x\\n  Console.log(Some(args))\\n  \\\n         let _ = args == args\\n  Ok()\\n}\\n\")"
 ---
 error: a closure cannot be compiled yet
  --> main.hex:3:11
   |
 3 |   let f = x => x
   |           ^^^^^^ comes with T45
+  |
+  = help: the M1 compiler is still being built; see docs/plan.md
+
+error: showing an array cannot be compiled yet
+ --> main.hex:4:15
+  |
+4 |   Console.log(Some(args))
+  |               ^^^^^^^^^^ comes with T44
+  |
+  = help: the M1 compiler is still being built; see docs/plan.md
+
+error: comparing arrays cannot be compiled yet
+ --> main.hex:5:16
+  |
+5 |   let _ = args == args
+  |                ^^ comes with T44
   |
   = help: the M1 compiler is still being built; see docs/plan.md

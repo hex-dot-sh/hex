@@ -1,0 +1,484 @@
+//! Eq, Ord and Show for every type, derived structurally (§8, D6, T43).
+//!
+//! Comparing or showing a number, `bool`, `char`, `unit` or string is one
+//! instruction or runtime call. For any other type the compiler writes a
+//! function per concrete type the first time one is needed: tuples by
+//! element, records by field in declaration order, variants by case order
+//! (the tag first), then by payload. These functions call each other for
+//! the parts, so recursive types work. They only read their arguments, so
+//! they borrow them ([`Value::Borrow`]) and count no references: they read
+//! fields with [`Value::Peek`].
+//!
+//! Show of a compound value writes into a buffer from the runtime
+//! (`hex_buf_*`), where strings and chars are written as literals.
+
+use std::collections::HashMap;
+
+use hex_syntax::Span;
+use hex_types::{DefId, TyCon, Type};
+
+use super::{slots, Builder, Lowerer};
+use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
+
+/// What a derived function computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Derive {
+    /// `a == b`, as a `bool`.
+    Eq,
+    /// -1, 0 or 1, as `compare(a, b)` (D12).
+    Compare,
+    /// Adds the value's text to a buffer.
+    Show,
+}
+
+/// A part of a tuple, record or constructor payload.
+struct Part {
+    /// The field's name, for a record.
+    name: Option<String>,
+    ty: Type,
+}
+
+/// How a compound type is made, for its derived functions.
+enum Shape {
+    /// A tuple or record, with whether it is a record.
+    Product(Vec<Part>, bool),
+    /// The constructors of a variant, `option` or `result`, in order.
+    Variant(Vec<DefId>),
+    Function,
+    Array,
+}
+
+const I64: Ty = Ty::Int {
+    bits: 64,
+    signed: true,
+};
+const I32: Ty = Ty::Int {
+    bits: 32,
+    signed: true,
+};
+
+impl Lowerer<'_> {
+    /// The function computing `kind` for values of the compound type `ty`,
+    /// written the first time. It takes two objects: the values for `Eq`
+    /// and `Compare`, the value and the buffer for `Show`.
+    pub(super) fn derived(&mut self, kind: Derive, ty: &Type, at: Span) -> FuncId {
+        let ty = self.unfold(ty);
+        let key = (kind, format!("{ty:?}"));
+        if let Some(func) = self.derived.get(&key) {
+            return *func;
+        }
+        let name = match kind {
+            Derive::Eq => "eq",
+            Derive::Compare => "compare",
+            Derive::Show => "show",
+        };
+        let ret = match kind {
+            Derive::Eq => Ty::Bool,
+            Derive::Compare => I64,
+            Derive::Show => Ty::Unit,
+        };
+        let func = self.add(Function {
+            name: format!("{name}({})", self.show(&ty)),
+            export: None,
+            conv: Conv::Hex,
+            params: vec![VarId(0), VarId(1)],
+            ret,
+            vars: Vec::new(),
+            body: Vec::new(),
+        });
+        self.derived.insert(key, func);
+        self.uncounted.insert(func);
+        let mut builder = Builder {
+            cx: self,
+            subst: HashMap::new(),
+            vars: vec![Ty::Obj, Ty::Obj],
+            body: Vec::new(),
+            locals: HashMap::new(),
+            dead: false,
+            labels: 0,
+        };
+        builder.derive(kind, &ty, at);
+        let (vars, body) = (builder.vars, builder.body);
+        let target = &mut self.program.functions[func.0 as usize];
+        target.vars = vars;
+        target.body = body;
+        func
+    }
+
+    fn shape(&self, ty: &Type) -> Shape {
+        match ty {
+            Type::Tuple(types) => Shape::Product(
+                types
+                    .iter()
+                    .map(|ty| Part {
+                        name: None,
+                        ty: ty.clone(),
+                    })
+                    .collect(),
+                false,
+            ),
+            Type::Fun(..) => Shape::Function,
+            Type::Con(TyCon::Array, _) => Shape::Array,
+            _ => match self.record(ty) {
+                Some((_, fields)) => Shape::Product(
+                    fields
+                        .into_iter()
+                        .map(|f| Part {
+                            name: Some(f.name),
+                            ty: f.ty,
+                        })
+                        .collect(),
+                    true,
+                ),
+                None => Shape::Variant(self.constructors(ty)),
+            },
+        }
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Whether `a` equals `b`, two values of the concrete type `ty`.
+    pub(super) fn equal(&mut self, a: VarId, b: VarId, ty: &Type, at: Span) -> VarId {
+        match self.vars[a.0 as usize] {
+            Ty::Obj if self.is_string(ty) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_string_eq", vec![a, b]))
+            }
+            Ty::Obj => {
+                let func = self.cx.derived(Derive::Eq, ty, at);
+                self.let_(Ty::Bool, Value::Borrow(func, vec![a, b]))
+            }
+            _ => self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, a, b)),
+        }
+    }
+
+    /// -1, 0 or 1 as `a` sorts before, with or after `b`, two values of the
+    /// concrete type `ty` (D12).
+    pub(super) fn ordering(&mut self, a: VarId, b: VarId, ty: &Type, at: Span) -> VarId {
+        match self.vars[a.0 as usize] {
+            Ty::Obj if self.is_string(ty) => {
+                self.let_(I64, Value::Runtime("hex_string_compare", vec![a, b]))
+            }
+            Ty::Obj => {
+                let func = self.cx.derived(Derive::Compare, ty, at);
+                self.let_(I64, Value::Borrow(func, vec![a, b]))
+            }
+            _ => {
+                // NaN is neither less nor greater than NaN, and `0.0` than
+                // `-0.0`, so they are equal (§2).
+                let result = self.var(I64);
+                let less = self.let_(Ty::Bool, Value::Compare(CmpOp::Lt, a, b));
+                let (then, _) = self.nested(|s| s.set(result, -1));
+                let (else_, _) = self.nested(|s| {
+                    let greater = s.let_(Ty::Bool, Value::Compare(CmpOp::Gt, a, b));
+                    let (then, _) = s.nested(|s| s.set(result, 1));
+                    let (else_, _) = s.nested(|s| s.set(result, 0));
+                    s.push(Stmt::If {
+                        cond: greater,
+                        then,
+                        else_,
+                    });
+                });
+                self.push(Stmt::If {
+                    cond: less,
+                    then,
+                    else_,
+                });
+                result
+            }
+        }
+    }
+
+    /// Adds `value`, of the concrete type `ty`, to the buffer `buf` as Show
+    /// writes it inside a structure (D6).
+    pub(super) fn show_into(&mut self, value: VarId, ty: &Type, buf: VarId, at: Span) {
+        let (symbol, value) = match self.vars[value.0 as usize] {
+            Ty::Obj if self.is_string(ty) => ("hex_buf_string", value),
+            Ty::Obj if matches!(self.cx.unfold(ty), Type::Fun(..)) => {
+                return self.text(buf, "<function>");
+            }
+            Ty::Obj => {
+                let func = self.cx.derived(Derive::Show, ty, at);
+                self.let_(Ty::Unit, Value::Borrow(func, vec![value, buf]));
+                return;
+            }
+            Ty::Unit => return self.text(buf, "()"),
+            Ty::Int { bits: 128, signed } => {
+                let symbol = if signed {
+                    "hex_buf_i128"
+                } else {
+                    "hex_buf_u128"
+                };
+                (symbol, value)
+            }
+            Ty::Int { bits, signed } => {
+                // Every narrower integer is shown as a 64-bit one.
+                let wide = Ty::Int { bits: 64, signed };
+                let value = if bits == 64 {
+                    value
+                } else {
+                    self.let_(wide, Value::IntToInt(value))
+                };
+                let symbol = if signed { "hex_buf_i64" } else { "hex_buf_u64" };
+                (symbol, value)
+            }
+            Ty::F64 => ("hex_buf_f64", value),
+            Ty::F32 => ("hex_buf_f32", value),
+            Ty::Bool => ("hex_buf_bool", value),
+            Ty::Char => ("hex_buf_char", value),
+        };
+        self.let_(Ty::Unit, Value::Runtime(symbol, vec![buf, value]));
+    }
+
+    /// `value` as a string through a buffer: a compound value at the top
+    /// level, as in `${point}`.
+    pub(super) fn show_compound(&mut self, value: VarId, ty: &Type, at: Span) -> VarId {
+        if matches!(self.cx.unfold(ty), Type::Fun(..)) {
+            let id = self.cx.string("<function>");
+            return self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+        }
+        let buf = self.let_(Ty::Obj, Value::Runtime("hex_buf_new", Vec::new()));
+        self.show_into(value, ty, buf, at);
+        self.let_(Ty::Obj, Value::Runtime("hex_buf_finish", vec![buf]))
+    }
+
+    fn is_string(&self, ty: &Type) -> bool {
+        matches!(self.cx.unfold(ty), Type::Con(TyCon::String, _))
+    }
+
+    fn set(&mut self, var: VarId, n: i128) {
+        let ty = self.vars[var.0 as usize];
+        let value = self.let_(ty, Value::Const(Const::Int(n)));
+        self.push(Stmt::Assign(var, value));
+    }
+
+    fn give_back(&mut self, ty: Ty, value: Const) {
+        let var = self.let_(ty, Value::Const(value));
+        self.leave(Stmt::Return(var));
+    }
+
+    /// Adds `text` as it is to the buffer `buf`.
+    fn text(&mut self, buf: VarId, text: &str) {
+        let id = self.cx.string(text);
+        let text = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+        self.let_(Ty::Unit, Value::Runtime("hex_buf_text", vec![buf, text]));
+    }
+
+    /// The body of the function computing `kind` for `ty`, whose
+    /// parameters are variables 0 and 1.
+    fn derive(&mut self, kind: Derive, ty: &Type, at: Span) {
+        let (a, b) = (VarId(0), VarId(1));
+        match self.cx.shape(ty) {
+            Shape::Product(parts, record) => match kind {
+                Derive::Eq => self.equal_parts(a, b, &parts, at),
+                Derive::Compare => self.compare_parts(a, b, &parts, at),
+                Derive::Show => {
+                    let (open, close) = if record { ("{", "}") } else { ("(", ")") };
+                    self.show_parts(a, b, &parts, open, close, at);
+                    self.give_back(Ty::Unit, Const::Unit);
+                }
+            },
+            Shape::Variant(ctors) => self.derive_variant(kind, ty, &ctors, at),
+            Shape::Function => {
+                // Only Show: functions cannot be compared (§3).
+                self.text(b, "<function>");
+                self.give_back(Ty::Unit, Const::Unit);
+            }
+            Shape::Array => {
+                let what = match kind {
+                    Derive::Show => "showing an array",
+                    _ => "comparing arrays",
+                };
+                self.cx.unsupported(what, "T44", at);
+                self.push(Stmt::Unreachable);
+            }
+        }
+    }
+
+    fn derive_variant(&mut self, kind: Derive, ty: &Type, ctors: &[DefId], at: Span) {
+        let (a, b) = (VarId(0), VarId(1));
+        let tag = self.let_(I32, Value::Tag(a));
+        if kind != Derive::Show {
+            // Different constructors: not equal, and ordered by case.
+            let other = self.let_(I32, Value::Tag(b));
+            let same = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, other));
+            let (differ, _) = self.nested(|s| {
+                if kind == Derive::Eq {
+                    return s.give_back(Ty::Bool, Const::Bool(false));
+                }
+                let less = s.let_(Ty::Bool, Value::Compare(CmpOp::Lt, tag, other));
+                let (then, _) = s.nested(|s| s.give_back(I64, Const::Int(-1)));
+                let (else_, _) = s.nested(|s| s.give_back(I64, Const::Int(1)));
+                s.push(Stmt::If {
+                    cond: less,
+                    then,
+                    else_,
+                });
+            });
+            self.push(Stmt::If {
+                cond: same,
+                then: Vec::new(),
+                else_: differ,
+            });
+        }
+        for (i, &ctor) in ctors.iter().enumerate() {
+            let (parts, inline) = self.ctor_parts(ctor, ty);
+            let last = i == ctors.len() - 1;
+            let stored: Vec<Ty> = parts.iter().map(|p| self.cx.ty(&p.ty, at)).collect();
+            if kind != Derive::Show && stored.iter().all(|t| *t == Ty::Unit) {
+                // Nothing to compare once the tags are the same.
+                continue;
+            }
+            let body = |s: &mut Self| match kind {
+                Derive::Eq => s.equal_parts(a, b, &parts, at),
+                Derive::Compare => s.compare_parts(a, b, &parts, at),
+                Derive::Show => {
+                    let name = s.cx.res.def(ctor).name.clone();
+                    match (&parts[..], inline) {
+                        ([], _) => s.text(b, &name),
+                        // `Ok()` for a `()` payload (D21.10).
+                        ([_], false) if stored[0] == Ty::Unit => s.text(b, &format!("{name}()")),
+                        (_, true) => s.show_parts(a, b, &parts, &format!("{name}({{"), "})", at),
+                        (_, false) => s.show_parts(a, b, &parts, &format!("{name}("), ")", at),
+                    }
+                    s.give_back(Ty::Unit, Const::Unit);
+                }
+            };
+            if kind == Derive::Show && last {
+                // Every other constructor is ruled out.
+                body(self);
+                return;
+            }
+            let number = self.let_(I32, Value::Const(Const::Int(self.cx.tags[&ctor].into())));
+            let is = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, number));
+            let (then, _) = self.nested(body);
+            self.push(Stmt::If {
+                cond: is,
+                then,
+                else_: Vec::new(),
+            });
+        }
+        match kind {
+            Derive::Eq => self.give_back(Ty::Bool, Const::Bool(true)),
+            Derive::Compare => self.give_back(I64, Const::Int(0)),
+            // A variant with no constructors has no values.
+            Derive::Show => self.push(Stmt::Unreachable),
+        }
+    }
+
+    /// The parts of constructor `ctor`'s payload in a value of `ty`, and
+    /// whether they are the fields of an inline record, stored in the
+    /// variant's object itself (§7).
+    fn ctor_parts(&mut self, ctor: DefId, ty: &Type) -> (Vec<Part>, bool) {
+        let types = self.payload_types(ctor, ty);
+        if self.cx.checked.types.contains_key(&ctor) {
+            if let Some((_, fields)) = self.cx.record(&types[0]) {
+                let parts = fields
+                    .into_iter()
+                    .map(|f| Part {
+                        name: Some(f.name),
+                        ty: f.ty,
+                    })
+                    .collect();
+                return (parts, true);
+            }
+        }
+        let parts = types
+            .into_iter()
+            .map(|ty| Part { name: None, ty })
+            .collect();
+        (parts, false)
+    }
+
+    /// The parts of `a` and `b`, objects with fields `parts`, one by one:
+    /// returns `false` at the first that differs.
+    fn equal_parts(&mut self, a: VarId, b: VarId, parts: &[Part], at: Span) {
+        let (stored, slots) = self.layout(parts, at);
+        for (i, part) in parts.iter().enumerate() {
+            let x = self.peek(a, slots[i], stored[i]);
+            let y = self.peek(b, slots[i], stored[i]);
+            let same = self.equal(x, y, &part.ty, at);
+            if i == parts.len() - 1 {
+                // A tail call for the last part: long lists need no stack.
+                self.leave(Stmt::Return(same));
+                return;
+            }
+            let (differ, _) = self.nested(|s| s.give_back(Ty::Bool, Const::Bool(false)));
+            self.push(Stmt::If {
+                cond: same,
+                then: Vec::new(),
+                else_: differ,
+            });
+        }
+        self.give_back(Ty::Bool, Const::Bool(true));
+    }
+
+    /// The parts of `a` and `b` in order: the first that differs decides.
+    fn compare_parts(&mut self, a: VarId, b: VarId, parts: &[Part], at: Span) {
+        let (stored, slots) = self.layout(parts, at);
+        for (i, part) in parts.iter().enumerate() {
+            let x = self.peek(a, slots[i], stored[i]);
+            let y = self.peek(b, slots[i], stored[i]);
+            let order = self.ordering(x, y, &part.ty, at);
+            if i == parts.len() - 1 {
+                self.leave(Stmt::Return(order));
+                return;
+            }
+            let zero = self.let_(I64, Value::Const(Const::Int(0)));
+            let differ = self.let_(Ty::Bool, Value::Compare(CmpOp::Ne, order, zero));
+            let (then, _) = self.nested(|s| {
+                s.leave(Stmt::Return(order));
+            });
+            self.push(Stmt::If {
+                cond: differ,
+                then,
+                else_: Vec::new(),
+            });
+        }
+        self.give_back(I64, Const::Int(0));
+    }
+
+    /// `open`, the parts of `object` separated by `, ` (with their names,
+    /// for a record), then `close`.
+    fn show_parts(
+        &mut self,
+        object: VarId,
+        buf: VarId,
+        parts: &[Part],
+        open: &str,
+        close: &str,
+        at: Span,
+    ) {
+        let (stored, slots) = self.layout(parts, at);
+        let mut pending = open.to_string();
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                pending.push_str(", ");
+            }
+            if let Some(name) = &part.name {
+                pending.push_str(name);
+                pending.push_str(": ");
+            }
+            self.text(buf, &pending);
+            pending.clear();
+            let value = self.peek(object, slots[i], stored[i]);
+            self.show_into(value, &part.ty, buf, at);
+        }
+        pending.push_str(close);
+        self.text(buf, &pending);
+    }
+
+    /// The part at `slot` of `object`, borrowed, or `()` for a `unit`.
+    fn peek(&mut self, object: VarId, slot: Option<u32>, stored: Ty) -> VarId {
+        match slot {
+            Some(slot) => self.let_(stored, Value::Peek(object, slot)),
+            None => self.unit(),
+        }
+    }
+
+    /// How each part is stored, and its slot.
+    fn layout(&mut self, parts: &[Part], at: Span) -> (Vec<Ty>, Vec<Option<u32>>) {
+        let stored: Vec<Ty> = parts.iter().map(|p| self.cx.ty(&p.ty, at)).collect();
+        let slots = slots(&stored);
+        (stored, slots)
+    }
+}

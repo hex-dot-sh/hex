@@ -26,6 +26,7 @@ use crate::ir::{
 use crate::rc;
 use patterns::Case;
 
+mod derive;
 mod patterns;
 
 /// Lowers the program whose main file is `root`, parsed as `module`, with
@@ -50,6 +51,7 @@ pub fn lower(
         queue: VecDeque::new(),
         strings: HashMap::new(),
         drops: HashMap::new(),
+        derived: HashMap::new(),
         uncounted: HashSet::new(),
         diagnostics: Vec::new(),
     };
@@ -109,7 +111,10 @@ struct Lowerer<'a> {
     strings: HashMap<String, StrId>,
     /// The drop function for each list of field types.
     drops: HashMap<Vec<Ty>, FuncId>,
-    /// Functions that count references themselves: drop functions.
+    /// The derived Eq, Ord and Show functions, by kind and type.
+    derived: HashMap<(derive::Derive, String), FuncId>,
+    /// Functions that count references themselves: drop functions and
+    /// derived functions, which only borrow.
     uncounted: HashSet<FuncId>,
     diagnostics: Vec<Diagnostic>,
 }
@@ -976,13 +981,24 @@ impl Builder<'_, '_> {
             });
             return result;
         }
-        if cmp.is_some() && self.ty_at(lhs.span) == Ty::Obj {
-            self.cx
-                .unsupported("comparing strings and compound values", "T43", op_span);
-            return self.unit();
-        }
         let a = self.expr(lhs);
         let b = self.expr(rhs);
+        if let (Some(op), Ty::Obj) = (cmp, self.vars[a.0 as usize]) {
+            // Strings and compound values compare structurally (§8).
+            let ty = self.type_at(lhs.span);
+            return match op {
+                CmpOp::Eq => self.equal(a, b, &ty, op_span),
+                CmpOp::Ne => {
+                    let same = self.equal(a, b, &ty, op_span);
+                    self.let_(Ty::Bool, Value::Not(same))
+                }
+                _ => {
+                    let order = self.ordering(a, b, &ty, op_span);
+                    let zero = self.let_(order_ty(), Value::Const(Const::Int(0)));
+                    self.let_(Ty::Bool, Value::Compare(op, order, zero))
+                }
+            };
+        }
         match (arith, cmp) {
             (Some(op), _) => {
                 let ty = self.ty_at(expr.span);
@@ -1031,15 +1047,13 @@ impl Builder<'_, '_> {
     }
 
     /// `value` as a string, as Show writes it at the top level: a string
-    /// or char as it is (D6). Records, variants and arrays come with T43.
+    /// or char as it is, anything else as inside a structure (D6).
     fn show(&mut self, value: VarId, ty: &Type, span: Span) -> Option<VarId> {
         let symbol = match self.vars[value.0 as usize] {
-            Ty::Obj if matches!(ty, Type::Con(TyCon::String, _)) => return Some(value),
-            Ty::Obj => {
-                self.cx
-                    .unsupported("showing records, variants and arrays", "T43", span);
-                return None;
+            Ty::Obj if matches!(self.cx.unfold(ty), Type::Con(TyCon::String, _)) => {
+                return Some(value)
             }
+            Ty::Obj => return Some(self.show_compound(value, ty, span)),
             Ty::Int { bits: 128, signed } => {
                 let symbol = if signed {
                     "hex_show_i128"
@@ -1308,6 +1322,12 @@ impl Builder<'_, '_> {
         }
         if self.cx.res.stdlib_files.contains(&def.file) {
             let module = self.cx.res.file_modules[def.file as usize].clone();
+            // `compare(a, b)` from Ord (D12).
+            if (module.as_str(), def.name.as_str()) == ("", "compare") {
+                let (a, b) = (self.expr(values[0]), self.expr(values[1]));
+                let ty = self.type_at(values[0].span);
+                return self.ordering(a, b, &ty, expr.span);
+            }
             // Conversions are single instructions (§2).
             if (module.as_str(), def.name.as_str()) == ("Int", "toFloat") {
                 let value = self.expr(values[0]);
@@ -1335,6 +1355,14 @@ impl Builder<'_, '_> {
         }
         self.cx.unsupported("calling this", "T45", callee.span);
         self.unit()
+    }
+}
+
+/// How `compare` gives its result: an `int`.
+fn order_ty() -> Ty {
+    Ty::Int {
+        bits: 64,
+        signed: true,
     }
 }
 

@@ -1,0 +1,267 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"type rec list = Nil | Cons(int, list)\\n\\\n         type shape = Circle({radius: float}) | Square(float) | Empty\\n\\\n         type pair = {name: string, age?: int}\\n\\\n         let same = (a: list, b: list) => a == b\\n\\\n         let before = (a: shape, b: shape) => a < b\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let _ = same(Cons(1, Nil), Nil)\\n  let _ = before(Square(1.0), Empty)\\n  \\\n         let _ = compare(1.5, 2.0)\\n  let _ = \\\"a\\\" != \\\"b\\\"\\n  \\\n         Console.log({name: \\\"Ada\\\", age: 36})\\n  Console.log(Circle({radius: 1.0}))\\n  Ok()\\n}\\n\")"
+---
+str0 = "a"
+str1 = "b"
+str2 = "Ada"
+str3 = "{name: "
+str4 = ", age: "
+str5 = "None"
+str6 = "Some("
+str7 = ")"
+str8 = "}"
+str9 = "Circle({radius: "
+str10 = "})"
+str11 = "Square("
+str12 = "Empty"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: i64 = 1
+  v2: obj = construct #0()
+  v3: obj = construct #1(v1, v2) drop drop(i64, obj)
+  v4: obj = construct #0()
+  v5: bool = call Main.same(v3, v4)
+  v6: f64 = 1.0
+  v7: obj = construct #1(v6)
+  v8: obj = construct #2()
+  v9: bool = call Main.before(v7, v8)
+  v10: f64 = 1.5
+  v11: f64 = 2.0
+  v13: bool = lt v10, v11
+  if v13 {
+    v14: i64 = -1
+    v12 = v14
+  } else {
+    v15: bool = gt v10, v11
+    if v15 {
+      v16: i64 = 1
+      v12 = v16
+    } else {
+      v17: i64 = 0
+      v12 = v17
+    }
+  }
+  v18: obj = str0
+  v19: obj = str1
+  v20: bool = runtime hex_string_eq(v18, v19)
+  dec v18
+  dec v19
+  v21: bool = not v20
+  v22: obj = str2
+  v23: i64 = 36
+  v24: obj = construct #1(v23)
+  v25: obj = construct #0(v22, v24) drop drop(obj, obj)
+  v26: obj = runtime hex_buf_new()
+  v27: unit = borrow call show(pair)(v25, v26)
+  dec v25
+  v28: obj = runtime hex_buf_finish(v26)
+  dec v26
+  v29: unit = runtime hex_console_log_string(v28)
+  dec v28
+  v30: f64 = 1.0
+  v31: obj = construct #0(v30)
+  v32: obj = runtime hex_buf_new()
+  v33: unit = borrow call show(shape)(v31, v32)
+  dec v31
+  v34: obj = runtime hex_buf_finish(v32)
+  dec v32
+  v35: unit = runtime hex_console_log_string(v34)
+  dec v34
+  v36: obj = construct #0()
+  return v36
+}
+
+fn Main.same(v0: obj, v1: obj) -> bool {
+  v2: bool = borrow call eq(list)(v0, v1)
+  dec v0
+  dec v1
+  return v2
+}
+
+extern fn drop(i64, obj)(v0: obj) -> unit {
+  dec v0.1
+  v1: unit = ()
+  return v1
+}
+
+fn Main.before(v0: obj, v1: obj) -> bool {
+  v2: i64 = borrow call compare(shape)(v0, v1)
+  dec v0
+  dec v1
+  v3: i64 = 0
+  v4: bool = lt v2, v3
+  return v4
+}
+
+extern fn drop(obj, obj)(v0: obj) -> unit {
+  dec v0.0
+  dec v0.1
+  v1: unit = ()
+  return v1
+}
+
+fn show(pair)(v0: obj, v1: obj) -> unit {
+  v2: obj = str3
+  v3: unit = runtime hex_buf_text(v1, v2)
+  v4: obj = peek v0.0
+  v5: unit = runtime hex_buf_string(v1, v4)
+  v6: obj = str4
+  v7: unit = runtime hex_buf_text(v1, v6)
+  v8: obj = peek v0.1
+  v9: unit = borrow call show(option<int>)(v8, v1)
+  v10: obj = str8
+  v11: unit = runtime hex_buf_text(v1, v10)
+  v12: unit = ()
+  return v12
+}
+
+fn show(option<int>)(v0: obj, v1: obj) -> unit {
+  v2: i32 = tag v0
+  v3: i32 = 0
+  v4: bool = eq v2, v3
+  if v4 {
+    v5: obj = str5
+    v6: unit = runtime hex_buf_text(v1, v5)
+    v7: unit = ()
+    return v7
+  }
+  v9: obj = str6
+  v10: unit = runtime hex_buf_text(v1, v9)
+  v11: i64 = peek v0.0
+  v12: unit = runtime hex_buf_i64(v1, v11)
+  v13: obj = str7
+  v14: unit = runtime hex_buf_text(v1, v13)
+  v15: unit = ()
+  return v15
+}
+
+fn show(shape)(v0: obj, v1: obj) -> unit {
+  v2: i32 = tag v0
+  v3: i32 = 0
+  v4: bool = eq v2, v3
+  if v4 {
+    v5: obj = str9
+    v6: unit = runtime hex_buf_text(v1, v5)
+    v7: f64 = peek v0.0
+    v8: unit = runtime hex_buf_f64(v1, v7)
+    v9: obj = str10
+    v10: unit = runtime hex_buf_text(v1, v9)
+    v11: unit = ()
+    return v11
+  }
+  v13: i32 = 1
+  v14: bool = eq v2, v13
+  if v14 {
+    v15: obj = str11
+    v16: unit = runtime hex_buf_text(v1, v15)
+    v17: f64 = peek v0.0
+    v18: unit = runtime hex_buf_f64(v1, v17)
+    v19: obj = str7
+    v20: unit = runtime hex_buf_text(v1, v19)
+    v21: unit = ()
+    return v21
+  }
+  v23: obj = str12
+  v24: unit = runtime hex_buf_text(v1, v23)
+  v25: unit = ()
+  return v25
+}
+
+fn eq(list)(v0: obj, v1: obj) -> bool {
+  v2: i32 = tag v0
+  v3: i32 = tag v1
+  v4: bool = eq v2, v3
+  if v4 {
+  } else {
+    v5: bool = false
+    return v5
+  }
+  v7: i32 = 1
+  v8: bool = eq v2, v7
+  if v8 {
+    v9: i64 = peek v0.0
+    v10: i64 = peek v1.0
+    v11: bool = eq v9, v10
+    if v11 {
+    } else {
+      v12: bool = false
+      return v12
+    }
+    v14: obj = peek v0.1
+    v15: obj = peek v1.1
+    v16: bool = borrow call eq(list)(v14, v15)
+    return v16
+  }
+  v18: bool = true
+  return v18
+}
+
+fn compare(shape)(v0: obj, v1: obj) -> i64 {
+  v2: i32 = tag v0
+  v3: i32 = tag v1
+  v4: bool = eq v2, v3
+  if v4 {
+  } else {
+    v5: bool = lt v2, v3
+    if v5 {
+      v6: i64 = -1
+      return v6
+    } else {
+      v8: i64 = 1
+      return v8
+    }
+  }
+  v10: i32 = 0
+  v11: bool = eq v2, v10
+  if v11 {
+    v12: f64 = peek v0.0
+    v13: f64 = peek v1.0
+    v15: bool = lt v12, v13
+    if v15 {
+      v16: i64 = -1
+      v14 = v16
+    } else {
+      v17: bool = gt v12, v13
+      if v17 {
+        v18: i64 = 1
+        v14 = v18
+      } else {
+        v19: i64 = 0
+        v14 = v19
+      }
+    }
+    return v14
+  }
+  v21: i32 = 1
+  v22: bool = eq v2, v21
+  if v22 {
+    v23: f64 = peek v0.0
+    v24: f64 = peek v1.0
+    v26: bool = lt v23, v24
+    if v26 {
+      v27: i64 = -1
+      v25 = v27
+    } else {
+      v28: bool = gt v23, v24
+      if v28 {
+        v29: i64 = 1
+        v25 = v29
+      } else {
+        v30: i64 = 0
+        v25 = v30
+      }
+    }
+    return v25
+  }
+  v32: i64 = 0
+  return v32
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

@@ -280,12 +280,21 @@ sumber .hex
   tiap kasus ditaruh sekali setelah blok berlabel (IR baru: `Block`, `Exit`,
   `Unreachable`), dan daun pohon keluar ke sana. Pola array dan `for` atas
   array menyusul di T44.
-- [ ] **T43: Show, Eq, Ord turunan.** Untuk semua tipe (D6): record menurut
+- [x] **T43: Show, Eq, Ord turunan.** Untuk semua tipe (D6): record menurut
   urutan field, varian menurut urutan kasus, float menurut SameValueZero,
   fungsi `<function>`; `compare` (D12).
+  Skalar dan string langsung (instruksi atau runtime). Tipe lain mendapat
+  fungsi `eq`, `compare` dan `show` per tipe konkret yang saling memanggil,
+  jadi tipe rekursif jalan; bagian terakhir dibandingkan lewat tail call.
+  Fungsi itu meminjam argumennya (IR baru: `borrow call`, dan `peek` untuk
+  membaca field tanpa referensi baru). Show menulis ke buffer runtime
+  (`hex_buf_*`); string dan char di dalam struktur ditulis sebagai literal.
+  Sekalian diperbaiki di pass RC: `return` dini tidak lagi menambah `inc`
+  yang bocor.
 - [ ] **T44: Array.** Literal, `a[i]` dengan panic di luar batas, slice
   `[x, ...rest]` yang berbagi buffer, `for` atas array, copy-on-write saat
-  `a[i] = v` dan operasi inout (D9) kalau rc > 1.
+  `a[i] = v` dan operasi inout (D9) kalau rc > 1. Show, Eq dan Ord untuk
+  array (sisa T43).
 - [ ] **T45: Closure.** Env ber-RC, fungsi sebagai nilai (`Array.map(area)`),
   closure yang tidak lolos menulis `let mut` lewat pointer ke slot variabel
   (D10).

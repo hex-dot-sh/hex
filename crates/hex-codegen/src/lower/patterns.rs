@@ -628,7 +628,7 @@ impl Builder<'_, '_> {
 
 impl super::Lowerer<'_> {
     /// Every constructor of the variant type `ty`, in order.
-    fn constructors(&self, ty: &Type) -> Vec<DefId> {
+    pub(super) fn constructors(&self, ty: &Type) -> Vec<DefId> {
         match self.unfold(ty) {
             Type::Con(TyCon::Option, _) => self.prelude_ctors(&["None", "Some"]),
             Type::Con(TyCon::Result, _) => self.prelude_ctors(&["Ok", "Error"]),

@@ -32,6 +32,17 @@ pub unsafe extern "C" fn hex_string_eq(a: *const Header, b: *const Header) -> bo
     std::ptr::eq(a, b) || bytes(a) == bytes(b)
 }
 
+/// -1, 0 or 1 as `a` sorts before, with or after `b`: byte by byte, which
+/// for UTF-8 is the order of the characters.
+///
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_compare(a: *const Header, b: *const Header) -> i64 {
+    bytes(a).cmp(bytes(b)) as i64
+}
+
 /// The bytes of the string `object`, which the caller keeps alive.
 ///
 /// # Safety
@@ -72,6 +83,9 @@ mod tests {
             assert!(hex_string_eq(a, b));
             assert!(hex_string_eq(a, a));
             assert!(!hex_string_eq(a, c));
+            assert_eq!(hex_string_compare(a, b), 0);
+            assert_eq!(hex_string_compare(c, a), -1);
+            assert_eq!(hex_string_compare(a, c), 1);
             hex_dec(a);
             hex_dec(b);
             hex_dec(c);

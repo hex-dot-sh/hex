@@ -44,7 +44,8 @@ fn instances_and_reference_counts() {
 fn forms_of_later_tasks() {
     insta::assert_snapshot!(ir(
         "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let point = (1, 2)\n  let f = x => x\n  Ok()\n}\n"
+         let point = (1, 2)\n  let f = x => x\n  Console.log(Some(args))\n  \
+         let _ = args == args\n  Ok()\n}\n"
     ));
 }
 
@@ -101,5 +102,20 @@ fn switch_as_a_decision_tree() {
          | _ => \"large\"\n  }\n  label\n}\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          let _ = route(Get, \"/\")\n  let _ = size(3)\n  let Some(x) = Some(1) else { return Ok() }\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
+fn derived_eq_ord_and_show() {
+    insta::assert_snapshot!(ir(
+        "type rec list = Nil | Cons(int, list)\n\
+         type shape = Circle({radius: float}) | Square(float) | Empty\n\
+         type pair = {name: string, age?: int}\n\
+         let same = (a: list, b: list) => a == b\n\
+         let before = (a: shape, b: shape) => a < b\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let _ = same(Cons(1, Nil), Nil)\n  let _ = before(Square(1.0), Empty)\n  \
+         let _ = compare(1.5, 2.0)\n  let _ = \"a\" != \"b\"\n  \
+         Console.log({name: \"Ada\", age: 36})\n  Console.log(Circle({radius: 1.0}))\n  Ok()\n}\n"
     ));
 }

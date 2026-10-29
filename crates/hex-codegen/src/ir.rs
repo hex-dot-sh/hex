@@ -138,6 +138,9 @@ pub enum Value {
     Const(Const),
     /// A call to a Hex function, which takes over every argument.
     Call(FuncId, Vec<VarId>),
+    /// A call to a derived Eq, Ord or Show function (T43), which borrows
+    /// every argument.
+    Borrow(FuncId, Vec<VarId>),
     /// A call to a runtime function, which borrows every argument; an
     /// object it returns is new.
     Runtime(&'static str, Vec<VarId>),
@@ -170,6 +173,9 @@ pub enum Value {
     /// The field that starts at 8-byte slot `slot` of a variant object's
     /// fields, borrowing the object; an object field gets a new reference.
     Field(VarId, u32),
+    /// The same field without a new reference, for a function that counts
+    /// none, as the derived ones do: valid while the object is.
+    Peek(VarId, u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,7 +218,9 @@ impl Value {
         match self {
             Value::Const(_) => Vec::new(),
             Value::Call(_, args) => args.iter().map(|v| (*v, true)).collect(),
-            Value::Runtime(_, args) => args.iter().map(|v| (*v, false)).collect(),
+            Value::Runtime(_, args) | Value::Borrow(_, args) => {
+                args.iter().map(|v| (*v, false)).collect()
+            }
             Value::Construct { fields, .. } => fields.iter().map(|v| (*v, true)).collect(),
             Value::Tag(var) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
@@ -220,7 +228,8 @@ impl Value {
             | Value::Not(v)
             | Value::IntToFloat(v)
             | Value::IntToInt(v)
-            | Value::Field(v, _) => {
+            | Value::Field(v, _)
+            | Value::Peek(v, _) => {
                 vec![(*v, false)]
             }
         }
@@ -281,6 +290,9 @@ fn block(
                     Value::Const(Const::Float(x)) => write!(line, "{x:?}"),
                     Value::Const(Const::Bool(b)) => write!(line, "{b}"),
                     Value::Call(id, args) => write!(line, "call {}({})", name(id), list(args)),
+                    Value::Borrow(id, args) => {
+                        write!(line, "borrow call {}({})", name(id), list(args))
+                    }
                     Value::Runtime(symbol, args) => {
                         write!(line, "runtime {symbol}({})", list(args))
                     }
@@ -315,6 +327,7 @@ fn block(
                     Value::IntToFloat(v) => write!(line, "int_to_float {}", var(v)),
                     Value::IntToInt(v) => write!(line, "int_to_int {}", var(v)),
                     Value::Field(v, slot) => write!(line, "field {}.{slot}", var(v)),
+                    Value::Peek(v, slot) => write!(line, "peek {}.{slot}", var(v)),
                 };
             }
             Stmt::Assign(v, value) => line = format!("{} = {}", var(v), var(value)),

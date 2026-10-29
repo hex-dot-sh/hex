@@ -607,8 +607,10 @@ impl Emit<'_> {
         while index < stmts.len() && !self.done {
             // `let r = call f(..); return r` between Hex functions is a
             // tail call, which never grows the stack (§5).
-            if let (Stmt::Let(r, Value::Call(callee, args)), Some(Stmt::Return(ret))) =
-                (&stmts[index], stmts.get(index + 1))
+            if let (
+                Stmt::Let(r, Value::Call(callee, args) | Value::Borrow(callee, args)),
+                Some(Stmt::Return(ret)),
+            ) = (&stmts[index], stmts.get(index + 1))
             {
                 let callee_conv = self.program.functions[callee.0 as usize].conv;
                 if r == ret && self.function.conv == Conv::Hex && callee_conv == Conv::Hex {
@@ -779,7 +781,7 @@ impl Emit<'_> {
                     Some(b.ins().symbol_value(t, gv))
                 }
             },
-            Value::Call(callee, args) => {
+            Value::Call(callee, args) | Value::Borrow(callee, args) => {
                 let f = self
                     .backend
                     .module
@@ -835,12 +837,12 @@ impl Emit<'_> {
                 let object = self.get(b, *object).expect("an object");
                 Some(b.ins().load(types::I32, flags, object, TAG_OFFSET))
             }
-            Value::Field(object, slot) => {
+            Value::Field(object, slot) | Value::Peek(object, slot) => {
                 let object = self.get(b, *object).expect("an object");
                 let t = clif_type(ty, pointer)?;
                 let offset = FIELDS_OFFSET + 8 * *slot as i32;
                 let field = b.ins().load(t, flags, object, offset);
-                if ty == Ty::Obj {
+                if ty == Ty::Obj && matches!(value, Value::Field(..)) {
                     // The variable owns a new reference (see `Value::Field`).
                     self.call_runtime(b, "hex_inc", &[field]);
                 }

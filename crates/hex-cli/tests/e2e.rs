@@ -751,3 +751,85 @@ fn pattern_matching() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn derived_show_eq_and_ord() {
+    // Show, Eq and Ord for strings, tuples, records with optional fields,
+    // variants with inline records, recursive types, and through a generic
+    // function; comparing lists a million long needs no stack (§8, D6, D12).
+    let run = run(
+        "derived",
+        r#"type color = Red | Green | Blue
+type shape = Circle({radius: float, label: string}) | Square(float) | Rect(float, float)
+type rec tree = Leaf | Node(tree, int, tree)
+type user = {id: int, name: string, age?: int, tags: (string, char)}
+type rec list = Nil | Cons(int, list)
+
+let rec build = (n: int, acc: list) => switch n {
+| 0 => acc
+| _ => build(n - 1, Cons(n, acc))
+}
+
+let max = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Red)
+  Console.log(Some("empty"))
+  Console.log(Circle({radius: 1.0, label: "say \"hi\"\n"}))
+  Console.log(Rect(2.0, 0.5))
+  Console.log(Node(Leaf, 1, Node(Leaf, 2, Leaf)))
+  let ada = {id: 1, name: "Ada", tags: ("x", '\'')}
+  Console.log(ada)
+  Console.log({...ada, age: 36})
+  Console.log((1, "a", 'c', true, ()))
+  Console.log(Ok())
+  Console.log(Error(3))
+  Console.log(Some(Some(-0.0)))
+  Console.log((0.0 / 0.0, 255u8, -5i16, 7i128))
+  Console.log(`shape: ${Square(2.0)}, ${"plain"}`)
+  Console.log(`${"abc" == "abc"} ${"abc" != "abd"} ${Red == Red} ${Red == Blue}`)
+  Console.log(`${ada == {...ada, id: 1}} ${ada == {...ada, age: 1}} ${Some(0.0 / 0.0) == Some(0.0 / 0.0)} ${(0.0, 1) == (-0.0, 1)}`)
+  let c = Circle({radius: 1.0, label: "x"})
+  Console.log(`${c == Circle({radius: 1.0, label: "x"})} ${c == Circle({radius: 1.0, label: "y"})} ${Square(1.0) != Rect(1.0, 1.0)}`)
+  Console.log(`${Red < Green} ${Blue >= Green} ${"apple" < "banana"} ${"b" > "abc"} ${"" < "a"}`)
+  Console.log(`${compare(1, 2)} ${compare(2, 2)} ${compare(3, 2)} ${compare(0.0 / 0.0, 1.0 / 0.0)} ${compare("b", "a")}`)
+  let ok: result<int, string> = Ok(1)
+  Console.log(`${compare((1, "b"), (1, "a"))} ${compare(None, Some(0))} ${compare(ok, Error("x"))} ${compare(ada, {...ada, age: 1})}`)
+  Console.log(`${max("pear", "apple")} ${max(Square(2.0), Circle({radius: 9.0, label: ""}))}`)
+  Console.log(`${compare(Node(Leaf, 1, Leaf), Node(Leaf, 2, Leaf))} ${Node(Leaf, 1, Leaf) <= Node(Leaf, 1, Leaf)}`)
+  let long = build(1000000, Nil)
+  Console.log(`${long == build(1000000, Nil)} ${compare(long, build(999999, Nil))}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"Red
+Some("empty")
+Circle({radius: 1.0, label: "say \"hi\"\n"})
+Rect(2.0, 0.5)
+Node(Leaf, 1, Node(Leaf, 2, Leaf))
+{id: 1, name: "Ada", age: None, tags: ("x", '\'')}
+{id: 1, name: "Ada", age: Some(36), tags: ("x", '\'')}
+(1, "a", 'c', true, ())
+Ok()
+Error(3)
+Some(Some(-0.0))
+(NaN, 255, -5, 7)
+shape: Square(2.0), plain
+true true true false
+true false true true
+true false true
+true true true true true
+-1 0 1 1 1
+1 -1 -1 -1
+pear Square(2.0)
+-1 true
+true 1
+"#
+    );
+    assert_eq!(run.status, 0);
+}

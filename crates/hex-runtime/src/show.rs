@@ -4,8 +4,14 @@
 //! Floats use the shortest form that reads back as the same number, always
 //! with a point or an exponent: `1.0`, `0.1`, `1e21`, `-0.0`, `NaN`,
 //! `Infinity`.
+//!
+//! Derived Show for compound values (T43) writes into a buffer, an object
+//! made by [`hex_buf_new`]: the compiler's functions add the text of each
+//! part with the `hex_buf_*` functions, then [`hex_buf_finish`] copies it
+//! into a string. Inside a structure, strings and chars are written as Hex
+//! literals: `"a\n"`, `'x'`.
 
-use crate::object::Header;
+use crate::object::{hex_alloc, Header, HEADER_SIZE};
 use crate::string::{bytes, hex_string_new};
 
 fn string(text: &str) -> *mut Header {
@@ -81,6 +87,154 @@ pub unsafe extern "C" fn hex_string_concat(a: *const Header, b: *const Header) -
     hex_string_new(joined.as_ptr(), joined.len() as u64)
 }
 
+/// A new, empty buffer.
+#[no_mangle]
+pub extern "C" fn hex_buf_new() -> *mut Header {
+    unsafe {
+        let object = hex_alloc((HEADER_SIZE + 8) as u64, Some(drop_buf));
+        let text = Box::into_raw(Box::<Vec<u8>>::default());
+        ((object as *mut u8).add(HEADER_SIZE) as *mut *mut Vec<u8>).write(text);
+        object
+    }
+}
+
+/// The text in the buffer `object`, which the caller keeps alive.
+unsafe fn buf<'a>(object: *const Header) -> &'a mut Vec<u8> {
+    &mut *((object as *const u8).add(HEADER_SIZE) as *const *mut Vec<u8>).read()
+}
+
+unsafe extern "C" fn drop_buf(object: *mut Header) {
+    drop(Box::from_raw(buf(object)));
+}
+
+/// A new string with the buffer's text; borrows the buffer.
+///
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_finish(object: *const Header) -> *mut Header {
+    let text = buf(object);
+    hex_string_new(text.as_ptr(), text.len() as u64)
+}
+
+/// Adds the string `text` as it is: the punctuation and names around the
+/// parts.
+///
+/// # Safety
+///
+/// `object` must be a live buffer and `text` a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_text(object: *const Header, text: *const Header) {
+    buf(object).extend_from_slice(bytes(text));
+}
+
+/// Adds the string `text` as a Hex literal: `"say \"hi\""`.
+///
+/// # Safety
+///
+/// `object` must be a live buffer and `text` a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_string(object: *const Header, text: *const Header) {
+    let text = std::str::from_utf8_unchecked(bytes(text));
+    let out = buf(object);
+    out.push(b'"');
+    for c in text.chars() {
+        escape(out, c, '"');
+    }
+    out.push(b'"');
+}
+
+/// Adds the char `c` as a Hex literal: `'a'`, `'\n'`.
+///
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_char(object: *const Header, c: u32) {
+    let c = char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER);
+    let out = buf(object);
+    out.push(b'\'');
+    escape(out, c, '\'');
+    out.push(b'\'');
+}
+
+/// `c` as it is written in a literal closed by `quote` (§2): with the
+/// escapes `\n`, `\t`, `\\`, the quote's own escape, and `\u{...}` for
+/// any other control character.
+fn escape(out: &mut Vec<u8>, c: char, quote: char) {
+    let text = match c {
+        '\n' => "\\n".to_string(),
+        '\t' => "\\t".to_string(),
+        '\\' => "\\\\".to_string(),
+        _ if c == quote => format!("\\{c}"),
+        _ if c.is_control() => format!("\\u{{{:X}}}", c as u32),
+        _ => c.to_string(),
+    };
+    out.extend_from_slice(text.as_bytes());
+}
+
+/// Adds `text` to the buffer `object`.
+unsafe fn add(object: *const Header, text: &str) {
+    buf(object).extend_from_slice(text.as_bytes());
+}
+
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_i64(object: *const Header, n: i64) {
+    add(object, &n.to_string());
+}
+
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_u64(object: *const Header, n: u64) {
+    add(object, &n.to_string());
+}
+
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_i128(object: *const Header, n: i128) {
+    add(object, &n.to_string());
+}
+
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_u128(object: *const Header, n: u128) {
+    add(object, &n.to_string());
+}
+
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_f64(object: *const Header, x: f64) {
+    add(object, &float_text(format!("{x:?}")));
+}
+
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_f32(object: *const Header, x: f32) {
+    add(object, &float_text(format!("{x:?}")));
+}
+
+/// # Safety
+///
+/// `object` must be a live buffer.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_bool(object: *const Header, b: bool) {
+    add(object, if b { "true" } else { "false" });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +267,41 @@ mod tests {
         assert_eq!(text(unsafe { hex_string_concat(a, b) }), "1false");
         unsafe {
             hex_dec(a);
+            hex_dec(b);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_buffer_writes_literals() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let b = hex_buf_new();
+            let add_text = |text: &str| {
+                let s = string(text);
+                hex_buf_text(b, s);
+                hex_dec(s);
+            };
+            add_text("Some(");
+            let quoted = string("say \"hi\"\n\\ it's \u{7}é");
+            hex_buf_string(b, quoted);
+            hex_dec(quoted);
+            add_text(", ");
+            hex_buf_char(b, '\'' as u32);
+            add_text(", ");
+            hex_buf_char(b, '"' as u32);
+            add_text(", ");
+            hex_buf_i64(b, -1);
+            add_text(", ");
+            hex_buf_f64(b, f64::INFINITY);
+            add_text(", ");
+            hex_buf_bool(b, true);
+            add_text(")");
+            assert_eq!(
+                text(hex_buf_finish(b)),
+                r#"Some("say \"hi\"\n\\ it's \u{7}é", '\'', '"', -1, Infinity, true)"#
+            );
             hex_dec(b);
         }
         assert_eq!(live_objects(), live);

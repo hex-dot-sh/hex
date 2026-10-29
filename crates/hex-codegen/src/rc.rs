@@ -139,12 +139,17 @@ fn insert_block(
     loops: &[Target],
     is_obj: &dyn Fn(&VarId) -> bool,
 ) -> Vec<Stmt> {
-    // What is live after each statement.
+    // What is live after each statement: for a jump, what is live where
+    // it goes, not after it in this block.
     let mut after = vec![Live::new(); stmts.len()];
     let mut live = out.clone();
     for (i, stmt) in stmts.iter().enumerate().rev() {
-        after[i] = live.clone();
-        live = live_before(stmt, &live, loops);
+        after[i] = match stmt {
+            Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unreachable => Live::new(),
+            Stmt::Break | Stmt::Continue | Stmt::Exit(_) => target(stmt, loops),
+            _ => live.clone(),
+        };
+        live = live_before(stmt, &after[i], loops);
     }
 
     let mut body = Vec::new();
@@ -300,6 +305,32 @@ mod tests {
           v3: unit = call f(v1)
           v4: unit = runtime log(v1)
           dec v1
+          return v2
+        }
+        ");
+    }
+
+    #[test]
+    fn returning_early_takes_the_reference() {
+        // `if c { return v1 }` then a later use of `v1`: the `return`
+        // passes on the variable's own reference, with no `inc`.
+        let v = VarId;
+        let body = vec![
+            Stmt::If {
+                cond: v(0),
+                then: vec![Stmt::Return(v(1))],
+                else_: Vec::new(),
+            },
+            Stmt::Let(v(2), Value::Call(FuncId(0), vec![v(1)])),
+            Stmt::Return(v(2)),
+        ];
+        let vars = vec![Ty::Bool, Ty::Obj, Ty::Obj];
+        insta::assert_snapshot!(show(function(vec![v(0), v(1)], vars, body)), @r"
+        fn f(v0: bool, v1: obj) -> unit {
+          if v0 {
+            return v1
+          }
+          v2: obj = call f(v1)
           return v2
         }
         ");
