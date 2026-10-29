@@ -543,5 +543,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
      `main.hex`).
   6. Modul bersarang hanya terlihat setelah definisinya, dan tidak bisa
      merujuk dirinya sendiri, seperti `let`.
-- **Status:** terbuka (diimplementasikan sesuai usulan di T31, menunggu
-  persetujuan)
+- **Keputusan:** sesuai usulan, butir 1–6.
+- **Status:** diputuskan (Damaera, 2026-10-29)
