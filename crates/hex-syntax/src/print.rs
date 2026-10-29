@@ -170,10 +170,14 @@ fn type_def(def: &TypeDef) -> String {
     format!("{out} = {body}")
 }
 
-fn record_type(fields: &[FieldDecl]) -> String {
-    let fields: Vec<String> = fields
+fn record_type(entries: &[RecordEntry]) -> String {
+    let fields: Vec<String> = entries
         .iter()
-        .map(|field| {
+        .map(|entry| {
+            let field = match entry {
+                RecordEntry::Field(field) => field,
+                RecordEntry::Spread(spread) => return format!("...{}", type_expr(&spread.ty)),
+            };
             let decorators: String = field
                 .decorators
                 .iter()

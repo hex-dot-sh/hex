@@ -1,0 +1,28 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type user = {id: int, mut name: string, age?: int}\\n\\\n         type admin = {...user, perms: array<string>}\\n\\\n         type page<'a> = {items: array<'a>, total: int}\\n\\\n         type next<'a> = {...page<'a>, next: int}\\n\\\n         type stamped = {at: int, ...admin}\\n\\\n         type rec a = {...b, x: int}\\nand b = {y: int}\\n\\\n         type event = Signup({...user, at: int}) | Quit\\n\\\n         let ada: admin = {id: 1, name: \\\"Ada\\\", perms: []}\\n\\\n         let rename = (a: admin) => {\\n  let mut a = a\\n  a.name = \\\"Grace\\\"\\n  a\\n}\\n\\\n         let n: next<string> = {items: [\\\"x\\\"], total: 1, next: 2}\\n\\\n         let s = {at: 3, id: 1, name: \\\"Ada\\\", perms: [\\\"root\\\"]}\\n\\\n         let both = {x: 1, y: 2}\\n\\\n         let e = Signup({id: 1, name: \\\"Ada\\\", at: 0})\\n\\\n         let notUser: user = ada\\n\\\n         let plain = {id: 1, name: \\\"Ada\\\"}\\n\\\n         let unclear = r => r.perms\\n\")"
+---
+ada: admin
+rename: admin => admin
+n: next<string>
+s: stamped
+both: a
+e: event
+notUser: user
+plain: user
+unclear: _ => _
+
+error: mismatched types
+  --> test.hex:19:21
+   |
+19 | let notUser: user = ada
+   |              ---- expected because of this annotation
+   |                     ^^^ expected `user`, found `admin`
+
+error: cannot tell which type has this field `perms`
+  --> test.hex:21:22
+   |
+21 | let unclear = r => r.perms
+   |                      ^^^^^ `perms` is a field of `admin` or `stamped`
+   |
+   = help: annotate the value's type, as in `(x: admin)`

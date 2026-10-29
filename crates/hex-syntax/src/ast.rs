@@ -141,10 +141,27 @@ pub struct TypeDef {
 pub enum TypeBody {
     /// `type id = int`
     Alias(TypeExpr),
-    /// `type user = {id: int, mut name: string, age?: int}`
-    Record(Vec<FieldDecl>),
+    /// `type user = {id: int, mut name: string, age?: int}`, or with type
+    /// spread: `type admin = {...user, perms: array<string>}`.
+    Record(Vec<RecordEntry>),
     /// `type shape = | Circle({radius: float}) | Square(float)`
     Variant(Vec<ConstructorDecl>),
+}
+
+/// One entry of a record type: a field, or `...user`, which copies the
+/// fields of another record type (D28).
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecordEntry {
+    Field(FieldDecl),
+    Spread(TypeSpread),
+}
+
+/// `...user` or `...page<'a>` in a record type.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeSpread {
+    pub ty: TypeExpr,
+    /// The whole spread, `...` included.
+    pub span: Span,
 }
 
 /// A record field in a type: `@json.key("id") mut name?: t`.
@@ -172,7 +189,7 @@ pub struct ConstructorDecl {
 pub enum Payload {
     Tuple(Vec<TypeExpr>),
     /// An inline record, the only argument: `Circle({radius: float})`.
-    Record(Vec<FieldDecl>),
+    Record(Vec<RecordEntry>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

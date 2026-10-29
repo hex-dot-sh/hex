@@ -948,10 +948,10 @@ impl Parser<'_> {
         Ok(Payload::Tuple(types))
     }
 
-    /// `{mut name?: t, ...}` in a type.
-    fn record_fields(&mut self) -> PResult<Vec<FieldDecl>> {
+    /// `{mut name?: t, ...other}` in a type.
+    fn record_fields(&mut self) -> PResult<Vec<RecordEntry>> {
         let open = self.bump();
-        let fields = self.comma_list(TokenKind::RBrace, "`}`", open, Self::field_decl)?;
+        let fields = self.comma_list(TokenKind::RBrace, "`}`", open, Self::record_entry)?;
         if fields.is_empty() {
             let diagnostic = Diagnostic::error("a record type needs at least one field", open.span)
                 .with_label("empty record")
@@ -961,26 +961,41 @@ impl Parser<'_> {
         Ok(fields)
     }
 
-    /// `@json.key("id") mut name?: t`
-    fn field_decl(&mut self) -> PResult<FieldDecl> {
+    /// `@json.key("id") mut name?: t`, or `...user` (D28).
+    fn record_entry(&mut self) -> PResult<RecordEntry> {
         let start = self.peek().span;
+        if self.eat(TokenKind::DotDotDot).is_some() {
+            let ty = self.type_expr()?;
+            let span = self.since(start);
+            return Ok(RecordEntry::Spread(TypeSpread { ty, span }));
+        }
         let mut decorators = Vec::new();
         while self.at(TokenKind::At) {
             decorators.push(self.decorator()?);
         }
-        let mutable = self.eat(TokenKind::Mut).is_some();
+        let mutable = self.eat(TokenKind::Mut);
+        if self.at(TokenKind::DotDotDot) {
+            let diagnostic = Diagnostic::error(
+                "a type spread cannot have `mut` or attributes",
+                self.since(start),
+            )
+            .with_label("before `...`")
+            .with_help("the copied fields keep their own `mut`, `?` and attributes");
+            return Err(self.report(diagnostic));
+        }
+        let mutable = mutable.is_some();
         let name = self.field_name_in_record()?;
         let optional = self.eat(TokenKind::Question).is_some();
         self.expect(TokenKind::Colon, "`:` and the field's type")?;
         let ty = self.type_expr()?;
-        Ok(FieldDecl {
+        Ok(RecordEntry::Field(FieldDecl {
             decorators,
             mutable,
             name,
             optional,
             ty,
             span: self.since(start),
-        })
+        }))
     }
 
     /// `module Name = { items }`

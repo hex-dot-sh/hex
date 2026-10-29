@@ -206,3 +206,17 @@ fn closures_across_files() {
         )],
     ));
 }
+
+#[test]
+fn spreading_types_from_other_files() {
+    insta::assert_snapshot!(program(
+        "type admin = {...Users.user, perms: array<string>}\n\
+         type secret = {...Users.token, note: string}\n\
+         let ada: admin = {id: 1, name: \"Ada\", perms: []}\n",
+        &[(
+            "users.hex",
+            "pub type user = {id: int, @json.key(\"full_name\") name: string}\n\
+             pub opaque type token = {value: string}\n",
+        )],
+    ));
+}

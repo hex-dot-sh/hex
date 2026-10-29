@@ -299,6 +299,8 @@ struct Resolver<'a> {
     next_base: u32,
     /// The constructors of `opaque` types.
     opaque_constructors: HashSet<DefId>,
+    /// Set while resolving the type of a type spread (D28).
+    spreading: bool,
 }
 
 /// Built-in names (D21.6 for `panic`), including the error types that the
@@ -353,6 +355,7 @@ impl<'a> Resolver<'a> {
             stack: Vec::new(),
             next_base,
             opaque_constructors: HashSet::new(),
+            spreading: false,
         }
     }
 
@@ -791,6 +794,12 @@ impl<'a> Resolver<'a> {
                         "to let `{name}` call itself, write `let rec {name} = ...`"
                     ))
             }
+            (Ns::Type, true) if self.spreading => {
+                Diagnostic::error(format!("type `{name}` spreads itself"), span)
+                    .with_label(format!("copies the fields of `{name}` into `{name}`"))
+                    .with_secondary(later.span, "defined here")
+                    .with_help("a record cannot include its own fields; remove this spread")
+            }
             (Ns::Type, true) => Diagnostic::error(format!("type `{name}` refers to itself"), span)
                 .with_label("not defined yet")
                 .with_secondary(later.span, "defined here")
@@ -1123,9 +1132,16 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn field_types(&mut self, fields: &[FieldDecl]) {
-        for field in fields {
-            self.type_expr(&field.ty);
+    fn field_types(&mut self, entries: &[RecordEntry]) {
+        for entry in entries {
+            match entry {
+                RecordEntry::Field(field) => self.type_expr(&field.ty),
+                RecordEntry::Spread(spread) => {
+                    self.spreading = true;
+                    self.type_expr(&spread.ty);
+                    self.spreading = false;
+                }
+            }
         }
     }
 

@@ -206,7 +206,7 @@ sumber .hex
   `open` (berlaku di blok), `include`, error untuk siklus. Detail di D29.
   Nama dari `@deriving(json)` (`toJson`, `createFromJson`, ...) sudah ada
   tetapi bertipe `Error` sampai JSON dikerjakan di M2.
-- [ ] **T31a: Type spread (D28).** Parser: `...t` di deklarasi record
+- [x] **T31a: Type spread (D28).** Parser: `...t` di deklarasi record
   (`type admin = {...user, perms: array<string>}`), boleh lebih dari satu dan
   di posisi mana pun, dengan argumen tipe (`...page<'a>`). Checker: ekspansi
   saat deklarasi dibaca; `mut`, `?` dan atribut field ikut, `@deriving`

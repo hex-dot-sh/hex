@@ -1,0 +1,14 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"type admin = {...Users.user, perms: array<string>}\\n\\\n         type secret = {...Users.token, note: string}\\n\\\n         let ada: admin = {id: 1, name: \\\"Ada\\\", perms: []}\\n\",\n&[(\"users.hex\",\n\"pub type user = {id: int, @json.key(\\\"full_name\\\") name: string}\\n\\\n             pub opaque type token = {value: string}\\n\",)],)"
+---
+loaded: [users.hex]
+ada: admin
+
+error: cannot spread the opaque type `Users.token`
+ --> main.hex:2:16
+  |
+2 | type secret = {...Users.token, note: string}
+  |                ^^^^^^^^^^^^^^ its fields are private
+  |
+  = help: only `users.hex` can see the fields of `Users.token`; list the fields you need instead

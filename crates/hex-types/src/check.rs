@@ -18,7 +18,8 @@
 //! mismatch between number types suggests a suffix or `Int.toFloat`.
 //!
 //! Type declarations (T24) give records, variants with their constructors,
-//! and aliases, which are expanded where they are used. `x.name` finds its
+//! and aliases, which are expanded where they are used. A type spread
+//! copies the fields of another record type into a new nominal one (D28). `x.name` finds its
 //! record type from `x`, or else from the only type with that field; a
 //! record literal takes its type from the context (an annotation, a
 //! parameter, a spread), or else from the type its fields fit (§7). The
@@ -122,6 +123,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         let_names: HashSet::new(),
         param_names: HashSet::new(),
         from_types: HashSet::new(),
+        pending: HashMap::new(),
+        visiting: Vec::new(),
         frames: vec![Frame {
             function: None,
             loops: 0,
@@ -200,6 +203,12 @@ struct Checker<'a> {
     /// Variants with `@deriving(from)`, which `?` converts errors into
     /// (D16).
     from_types: HashSet<DefId>,
+    /// The records and variants of the `type` item being declared whose
+    /// bodies are not read yet; a type spread reads its source first.
+    pending: HashMap<DefId, TypeDef>,
+    /// The bodies being read, outermost first, each with the spread that
+    /// led to it, to report a spread that goes round (D28).
+    visiting: Vec<(DefId, Option<Span>)>,
     /// The function being checked, innermost last; the first frame is the
     /// top level, outside any function.
     frames: Vec<Frame>,
@@ -1302,22 +1311,38 @@ impl Checker<'_> {
                 self.set_body(id, DeclBody::Alias(body));
             }
         }
-        for (id, def) in &ids {
-            match &def.body {
-                TypeBody::Alias(_) => {}
-                TypeBody::Record(fields) => {
-                    let fields = self.field_types(fields);
-                    for field in &fields {
-                        self.fields.entry(field.name.clone()).or_default().push(*id);
-                    }
-                    self.set_body(*id, DeclBody::Record(fields));
+        self.pending = ids
+            .iter()
+            .filter(|(_, def)| !matches!(def.body, TypeBody::Alias(_)))
+            .map(|(id, def)| (*id, (*def).clone()))
+            .collect();
+        for (id, _) in &ids {
+            self.declare_body(*id, None);
+        }
+    }
+
+    /// Reads the body of the record or variant `id` if it is still
+    /// pending; `spread` is the type spread that needs it first.
+    fn declare_body(&mut self, id: DefId, spread: Option<Span>) {
+        let Some(def) = self.pending.remove(&id) else {
+            return;
+        };
+        self.visiting.push((id, spread));
+        match &def.body {
+            TypeBody::Alias(_) => {}
+            TypeBody::Record(entries) => {
+                let fields = self.field_types(entries);
+                for field in &fields {
+                    self.fields.entry(field.name.clone()).or_default().push(id);
                 }
-                TypeBody::Variant(constructors) => {
-                    let ctors = self.constructors(*id, constructors);
-                    self.set_body(*id, DeclBody::Variant(ctors));
-                }
+                self.set_body(id, DeclBody::Record(fields));
+            }
+            TypeBody::Variant(constructors) => {
+                let ctors = self.constructors(id, constructors);
+                self.set_body(id, DeclBody::Variant(ctors));
             }
         }
+        self.visiting.pop();
     }
 
     fn set_body(&mut self, id: DefId, body: DeclBody) {
@@ -1393,30 +1418,187 @@ impl Checker<'_> {
         true
     }
 
-    fn field_types(&mut self, fields: &[FieldDecl]) -> Vec<FieldType> {
-        let mut seen: HashMap<&str, Span> = HashMap::new();
+    /// The fields of a record type, with those of each type spread in its
+    /// place (D28). A field may appear only once.
+    fn field_types(&mut self, entries: &[RecordEntry]) -> Vec<FieldType> {
+        // Where each field came from: its name, or the spread that copied it.
+        let mut seen: HashMap<String, (Span, bool)> = HashMap::new();
         let mut out = Vec::new();
-        for field in fields {
-            let name = &field.name.text;
-            if let Some(first) = seen.insert(name, field.name.span) {
-                self.report(
-                    Diagnostic::error(format!("field `{name}` is declared twice"), field.name.span)
-                        .with_label("declared again here")
-                        .with_secondary(first, "first declared here")
-                        .with_help("rename or remove one of them"),
-                );
-                continue;
+        for entry in entries {
+            let (fields, at, spread) = match entry {
+                RecordEntry::Field(field) => {
+                    let ty = self.type_expr(&field.ty);
+                    let field = FieldType {
+                        name: field.name.text.clone(),
+                        span: field.name.span,
+                        mutable: field.mutable,
+                        optional: field.optional,
+                        ty,
+                        attributes: field.decorators.clone(),
+                    };
+                    let at = field.span;
+                    (vec![field], at, false)
+                }
+                RecordEntry::Spread(spread) => match self.spread_fields(spread) {
+                    Some(fields) => (fields, spread.span, true),
+                    None => continue,
+                },
+            };
+            // The fields declared before, with where each first came from.
+            let mut twice: Vec<(String, Span, bool)> = Vec::new();
+            for field in fields {
+                if let Some(&(first, first_spread)) = seen.get(&field.name) {
+                    twice.push((field.name, first, first_spread));
+                    continue;
+                }
+                seen.insert(field.name.clone(), (at, spread));
+                out.push(field);
             }
-            let ty = self.type_expr(&field.ty);
-            out.push(FieldType {
-                name: name.clone(),
-                span: field.name.span,
-                mutable: field.mutable,
-                optional: field.optional,
-                ty,
-            });
+            if let Some((name, first, first_spread)) = twice.first().cloned() {
+                let names: Vec<String> = twice.iter().map(|(n, ..)| format!("`{n}`")).collect();
+                let message = match names.as_slice() {
+                    [one] => format!("field {one} is declared twice"),
+                    _ => format!("fields {} are declared twice", and_list(&names)),
+                };
+                let label = if spread {
+                    format!("this spread brings {} again", and_list(&names))
+                } else {
+                    "declared again here".to_string()
+                };
+                let secondary = if first_spread && twice.len() > 1 {
+                    "they first come from this spread".to_string()
+                } else if first_spread {
+                    format!("`{name}` comes from this spread")
+                } else {
+                    "first declared here".to_string()
+                };
+                let help = if spread || first_spread {
+                    "a field can appear only once, and a spread never replaces one; \
+                     rename the field, or list the fields you need instead of spreading"
+                } else {
+                    "rename or remove one of them"
+                };
+                self.report(
+                    Diagnostic::error(message, at)
+                        .with_label(label)
+                        .with_secondary(first, secondary)
+                        .with_help(help),
+                );
+            }
         }
         out
+    }
+
+    /// The fields that `...source` copies, or `None` after an error.
+    fn spread_fields(&mut self, spread: &TypeSpread) -> Option<Vec<FieldType>> {
+        let mut ty = self.type_expr(&spread.ty);
+        loop {
+            let (id, args) = match self.subst.shallow(&ty) {
+                Type::Error => return None,
+                Type::Con(TyCon::Named(id), args) if self.out.types.contains_key(&id) => (id, args),
+                other => {
+                    let label = match &spread.ty.kind {
+                        TypeExprKind::Var(name) => {
+                            format!("`{}` is a type variable, not a record type", name.text)
+                        }
+                        _ => {
+                            let [shown] = self.show(&[&other]).try_into().expect("one");
+                            format!("`{shown}` is not a record type")
+                        }
+                    };
+                    self.not_spreadable(spread, &label);
+                    return None;
+                }
+            };
+            if self.visiting.iter().any(|(v, _)| *v == id) {
+                self.spread_cycle(id, spread.span);
+                return None;
+            }
+            self.declare_body(id, Some(spread.span));
+            let decl = self.out.types[&id].clone();
+            let def = self.res.def(id);
+            if decl.opaque && def.file != self.file {
+                let [shown] = self
+                    .show(&[&Type::Con(TyCon::Named(id), Vec::new())])
+                    .try_into()
+                    .expect("one");
+                let file = &self.res.file_names[def.file as usize];
+                self.report(
+                    Diagnostic::error(format!("cannot spread the opaque type `{shown}`"), spread.span)
+                        .with_label("its fields are private")
+                        .with_help(format!(
+                            "only `{file}` can see the fields of `{shown}`; list the fields you need instead"
+                        )),
+                );
+                return None;
+            }
+            let map = decl.args_map(&args);
+            match &decl.body {
+                DeclBody::Record(fields) => {
+                    let fields = fields
+                        .iter()
+                        .map(|f| FieldType {
+                            ty: substitute(&f.ty, &map),
+                            ..f.clone()
+                        })
+                        .collect();
+                    return Some(fields);
+                }
+                // An opaque alias in its own file stands for its body.
+                DeclBody::Alias(body) => ty = substitute(body, &map),
+                DeclBody::Variant(_) => {
+                    let name = &decl.name;
+                    self.not_spreadable(spread, &format!("`{name}` is a variant"));
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn not_spreadable(&mut self, spread: &TypeSpread, label: &str) {
+        self.report(
+            Diagnostic::error("only record types can be spread", spread.span)
+                .with_label(label)
+                .with_help("a type spread copies the fields of a record type into this one"),
+        );
+    }
+
+    /// Reports the spread at `span`, which needs the fields of `id` while
+    /// they are being read.
+    fn spread_cycle(&mut self, id: DefId, span: Span) {
+        let start = self
+            .visiting
+            .iter()
+            .position(|(v, _)| *v == id)
+            .expect("visiting");
+        let chain: Vec<(DefId, Option<Span>)> = self.visiting[start..].to_vec();
+        let names: Vec<String> = chain
+            .iter()
+            .map(|(v, _)| format!("`{}`", self.res.def(*v).name))
+            .collect();
+        let (message, label, help) = match names.as_slice() {
+            [one] => (
+                format!("type {one} spreads itself"),
+                format!("copies the fields of {one} into {one}"),
+                "a record cannot include its own fields; remove this spread",
+            ),
+            _ => (
+                format!("types {} spread each other", and_list(&names)),
+                "this spread closes the cycle".to_string(),
+                "a record cannot include its own fields; remove one of the spreads",
+            ),
+        };
+        let mut diagnostic = Diagnostic::error(message, span)
+            .with_label(label)
+            .with_help(help);
+        for (v, at) in chain.iter().skip(1) {
+            if let Some(at) = at {
+                let name = self.res.def(*v).name.clone();
+                diagnostic =
+                    diagnostic.with_secondary(*at, format!("needs the fields of `{name}`"));
+            }
+        }
+        self.report(diagnostic);
     }
 
     /// The constructors of the variant `type_id`, each with its scheme.

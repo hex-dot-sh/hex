@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"type a = {mut ...user}\\n\")"
+---
+
+error: a type spread cannot have `mut` or attributes
+ --> test.hex:1:11
+  |
+1 | type a = {mut ...user}
+  |           ^^^ before `...`
+  |
+  = help: the copied fields keep their own `mut`, `?` and attributes

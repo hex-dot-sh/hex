@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use hex_syntax::ast::Decorator;
 use hex_syntax::Span;
 
 use crate::resolve::DefId;
@@ -283,7 +284,7 @@ impl Scheme {
 
 /// A type declared with `type`. Its parameters are variables that only
 /// appear here and are replaced by the arguments at each use.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TypeDecl {
     pub name: String,
     pub params: Vec<TyVar>,
@@ -293,7 +294,7 @@ pub struct TypeDecl {
     pub opaque: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DeclBody {
     /// Another name for a type, expanded where it is used.
     Alias(Type),
@@ -301,15 +302,19 @@ pub enum DeclBody {
     Variant(Vec<CtorType>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FieldType {
     pub name: String,
-    /// Where the field is declared.
+    /// Where the field is declared; for a field copied by a type spread,
+    /// in the type it comes from (D28).
     pub span: Span,
     pub mutable: bool,
     /// `age?: int`: can be left out, and is read as `option<int>`.
     pub optional: bool,
     pub ty: Type,
+    /// Field attributes such as `@json.key("id")`, which a type spread
+    /// copies too.
+    pub attributes: Vec<Decorator>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -89,3 +89,19 @@ fn type_declaration_errors() {
          let j = (x): int => int => x\n"
     ));
 }
+
+#[test]
+fn type_spread() {
+    insta::assert_snapshot!(dump(
+        "type admin = {...user, perms: array<string>}\n\
+         type both = {...a, x: int, ...Geometry.point}\n\
+         type next<'a> = {...page<'a>, next: int}\n\
+         type event = Signup({...user, at: int}) | Quit\n"
+    ));
+}
+
+#[test]
+fn type_spread_errors() {
+    insta::assert_snapshot!(dump("type a = {mut ...user}\n"));
+    insta::assert_snapshot!(dump("type b = {@json.skip ...user}\n"));
+}

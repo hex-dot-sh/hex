@@ -1,0 +1,8 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"type admin = {...user, perms: array<string>}\\n\\\n         type both = {...a, x: int, ...Geometry.point}\\n\\\n         type next<'a> = {...page<'a>, next: int}\\n\\\n         type event = Signup({...user, at: int}) | Quit\\n\")"
+---
+(type admin = {...user, perms: array<string>})
+(type both = {...a, x: int, ...Geometry.point})
+(type next<'a> = {...page<'a>, next: int})
+(type event = (| Signup({...user, at: int}) Quit))

@@ -738,3 +738,77 @@ fn closures_changing_let_mut() {
          let called = () => {\n  let mut n = 0\n  (() => n = n + 1)()\n  n\n}\n"
     ));
 }
+
+#[test]
+fn type_spread() {
+    insta::assert_snapshot!(dump(
+        "type user = {id: int, mut name: string, age?: int}\n\
+         type admin = {...user, perms: array<string>}\n\
+         type page<'a> = {items: array<'a>, total: int}\n\
+         type next<'a> = {...page<'a>, next: int}\n\
+         type stamped = {at: int, ...admin}\n\
+         type rec a = {...b, x: int}\nand b = {y: int}\n\
+         type event = Signup({...user, at: int}) | Quit\n\
+         let ada: admin = {id: 1, name: \"Ada\", perms: []}\n\
+         let rename = (a: admin) => {\n  let mut a = a\n  a.name = \"Grace\"\n  a\n}\n\
+         let n: next<string> = {items: [\"x\"], total: 1, next: 2}\n\
+         let s = {at: 3, id: 1, name: \"Ada\", perms: [\"root\"]}\n\
+         let both = {x: 1, y: 2}\n\
+         let e = Signup({id: 1, name: \"Ada\", at: 0})\n\
+         let notUser: user = ada\n\
+         let plain = {id: 1, name: \"Ada\"}\n\
+         let unclear = r => r.perms\n"
+    ));
+}
+
+#[test]
+fn type_spread_errors() {
+    insta::assert_snapshot!(dump(
+        "type user = {id: int, name: string}\n\
+         type shape = Circle(float) | Square(float)\n\
+         type pair = (int, int)\n\
+         type a = {...user, id: string}\n\
+         type b = {name: string, ...user}\n\
+         type c = {...user, ...user}\n\
+         type d = {...shape}\n\
+         type e = {...pair}\n\
+         type f<'x> = {...'x}\n\
+         type g = {...user<int>}\n\
+         type h = {...h, x: int}\n\
+         type rec i = {...j}\nand j = {...k, y: int}\nand k = {...i}\n\
+         type rec l = {...l}\n"
+    ));
+}
+
+#[test]
+fn type_spread_copies_field_details() {
+    let file = SourceFile::new(
+        "test.hex",
+        "type user = {mut id: int, @json.key(\"full_name\") name?: string}\n\
+         type admin = {...user, perms: array<string>}\n",
+    );
+    let parsed = parse(&file);
+    let res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &res);
+    assert!(checked.diagnostics.is_empty());
+    let admin = checked
+        .types
+        .values()
+        .find(|decl| decl.name == "admin")
+        .unwrap();
+    let hex_types::DeclBody::Record(fields) = &admin.body else {
+        panic!("admin is a record");
+    };
+    let summary: Vec<(&str, bool, bool, usize)> = fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.mutable, f.optional, f.attributes.len()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("id", true, false, 0),
+            ("name", false, true, 1),
+            ("perms", false, false, 0)
+        ]
+    );
+}
