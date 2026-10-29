@@ -13,7 +13,7 @@ fn ir(text: &str) -> String {
     let checked = check(&parsed.module, &res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
-    match lower(&parsed.module, &res, &checked) {
+    match lower(&file, &parsed.module, &res, &checked) {
         Ok(program) => program.to_string(),
         Err(diagnostics) => diagnostics
             .iter()
@@ -45,5 +45,17 @@ fn forms_of_later_tasks() {
     insta::assert_snapshot!(ir(
         "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
          Console.log(`${1 + 2}`)\n  let f = x => x\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
+fn numbers_and_comparisons() {
+    insta::assert_snapshot!(ir(
+        "let ints = (a: int, b: u8) => {\n  let x = -a + 2 * a / 3 % 4\n  let y = b +% 1u8 -% 2u8 *% 3u8\n  \
+         let small = -128i8\n  x < a\n}\n\
+         let floats = (x: int) => {\n  let f = Int.toFloat(x) / -1.5 % 2.0\n  let neg = -f\n  f == neg\n}\n\
+         let others = (x: int, a: int) => {\n  let _ = !(x != a)\n  let _ = () == ()\n  'a' < 'b'\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let _ = ints(1, 2u8)\n  let _ = floats(3)\n  let _ = others(4, 5)\n  Ok()\n}\n"
     ));
 }

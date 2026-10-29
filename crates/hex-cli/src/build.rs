@@ -100,10 +100,11 @@ pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
         return Err(failed(path, errors));
     }
 
-    let program = hex_codegen::lower(&parsed.module, &res, &checked).map_err(|diagnostics| {
-        let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
-        failed(path, errors)
-    })?;
+    let program =
+        hex_codegen::lower(&file, &parsed.module, &res, &checked).map_err(|diagnostics| {
+            let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
+            failed(path, errors)
+        })?;
     let object = backend::object(&program, &stem, opt).map_err(fail)?;
 
     let runtime = runtime_lib().map_err(fail)?;

@@ -10,6 +10,7 @@
 pub mod array;
 pub mod entry;
 pub mod io;
+pub mod num;
 pub mod object;
 pub mod panic;
 pub mod string;

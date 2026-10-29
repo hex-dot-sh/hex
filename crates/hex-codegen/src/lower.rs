@@ -15,23 +15,31 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use hex_syntax::ast::*;
-use hex_syntax::{Diagnostic, Span};
+use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::types::substitute;
 use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type};
 
-use crate::ir::{Const, Conv, FuncId, Function, Program, Stmt, StrId, Ty, Value, VarId};
+use crate::ir::{
+    ArithOp, CmpOp, Const, Conv, FuncId, Function, LocId, Location, Program, Stmt, StrId, Ty,
+    Value, VarId,
+};
 use crate::rc;
 
-/// Lowers the program whose main file is `module`, with the files it
-/// loaded in `res`.
+/// Lowers the program whose main file is `root`, parsed as `module`, with
+/// the files it loaded in `res`.
 pub fn lower(
+    root: &SourceFile,
     module: &SourceModule,
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
+    let files = std::iter::once(root)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
     let mut lowerer = Lowerer {
         res,
         checked,
+        files,
         program: Program::default(),
         bodies: HashMap::new(),
         tags: HashMap::new(),
@@ -84,6 +92,8 @@ pub fn lower(
 struct Lowerer<'a> {
     res: &'a Resolution,
     checked: &'a Checked,
+    /// The program's files, to find where a panic happens.
+    files: Vec<&'a SourceFile>,
     program: Program,
     /// The function bound by each top-level `let`, with its qualified name.
     bodies: HashMap<DefId, (&'a hex_syntax::ast::Function, String)>,
@@ -297,6 +307,24 @@ impl<'a> Lowerer<'a> {
         Some(func)
     }
 
+    /// The location of `span`, for a panic message (D7).
+    fn loc(&mut self, span: Span) -> LocId {
+        let file = self
+            .files
+            .iter()
+            .find(|f| f.contains(span.start))
+            .unwrap_or(&self.files[0]);
+        let at = file.line_col(span.start);
+        let location = Location {
+            file: file.name().to_string(),
+            line: at.line,
+            col: at.col,
+        };
+        let id = LocId(self.program.locations.len() as u32);
+        self.program.locations.push(location);
+        id
+    }
+
     fn string(&mut self, text: &str) -> StrId {
         if let Some(id) = self.strings.get(text) {
             return *id;
@@ -475,6 +503,13 @@ impl Builder<'_, '_> {
                 self.let_(ty, Value::Const(Const::Float(value)))
             }
             ExprKind::Bool(b) => self.let_(Ty::Bool, Value::Const(Const::Bool(*b))),
+            ExprKind::Unary { op, operand } => self.unary(expr, *op, operand),
+            ExprKind::Binary {
+                op,
+                op_span,
+                lhs,
+                rhs,
+            } => self.binary(expr, *op, *op_span, lhs, rhs),
             ExprKind::Char(c) => self.let_(Ty::Char, Value::Const(Const::Char(*c))),
             ExprKind::Unit => self.unit(),
             ExprKind::Block(stmts) => self.block(stmts),
@@ -493,7 +528,6 @@ impl Builder<'_, '_> {
             }
             other => {
                 let (what, task) = match other {
-                    ExprKind::Binary { .. } | ExprKind::Unary { .. } => ("an operator", "T38"),
                     ExprKind::If { .. }
                     | ExprKind::While { .. }
                     | ExprKind::For { .. }
@@ -513,6 +547,82 @@ impl Builder<'_, '_> {
                 self.cx.unsupported(what, task, expr.span);
                 self.unit()
             }
+        }
+    }
+
+    /// `-x` and `!x`. A minus before a number literal is part of it, so
+    /// `-128i8` is not a negated `128i8`, which does not fit (D21.11).
+    fn unary(&mut self, expr: &Expr, op: UnaryOp, operand: &Expr) -> VarId {
+        let ty = self.ty_at(expr.span);
+        match (op, &operand.kind) {
+            (UnaryOp::Neg, ExprKind::Int { digits, .. }) => self.let_(
+                ty,
+                Value::Const(Const::Int(int_value(digits).wrapping_neg())),
+            ),
+            (UnaryOp::Neg, ExprKind::Float { digits, .. }) => {
+                let value: f64 = digits.replace('_', "").parse().unwrap_or(f64::NAN);
+                self.let_(ty, Value::Const(Const::Float(-value)))
+            }
+            (UnaryOp::Neg, _) => {
+                let value = self.expr(operand);
+                let at = self.cx.loc(expr.span);
+                self.let_(ty, Value::Neg(value, at))
+            }
+            (UnaryOp::Not, _) => {
+                let value = self.expr(operand);
+                self.let_(Ty::Bool, Value::Not(value))
+            }
+        }
+    }
+
+    /// Arithmetic and comparisons; `&&` and `||` come with control flow.
+    fn binary(
+        &mut self,
+        expr: &Expr,
+        op: BinaryOp,
+        op_span: Span,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) -> VarId {
+        let arith = match op {
+            BinaryOp::Add => Some(ArithOp::Add),
+            BinaryOp::Sub => Some(ArithOp::Sub),
+            BinaryOp::Mul => Some(ArithOp::Mul),
+            BinaryOp::Div => Some(ArithOp::Div),
+            BinaryOp::Rem => Some(ArithOp::Rem),
+            BinaryOp::WrappingAdd => Some(ArithOp::WrappingAdd),
+            BinaryOp::WrappingSub => Some(ArithOp::WrappingSub),
+            BinaryOp::WrappingMul => Some(ArithOp::WrappingMul),
+            _ => None,
+        };
+        let cmp = match op {
+            BinaryOp::Eq => Some(CmpOp::Eq),
+            BinaryOp::NotEq => Some(CmpOp::Ne),
+            BinaryOp::Lt => Some(CmpOp::Lt),
+            BinaryOp::LtEq => Some(CmpOp::Le),
+            BinaryOp::Gt => Some(CmpOp::Gt),
+            BinaryOp::GtEq => Some(CmpOp::Ge),
+            _ => None,
+        };
+        if arith.is_none() && cmp.is_none() {
+            self.cx.unsupported("`&&` and `||`", "T39", op_span);
+            return self.unit();
+        }
+        if cmp.is_some() && self.ty_at(lhs.span) == Ty::Obj {
+            self.cx
+                .unsupported("comparing strings and compound values", "T43", op_span);
+            return self.unit();
+        }
+        let a = self.expr(lhs);
+        let b = self.expr(rhs);
+        match (arith, cmp) {
+            (Some(op), _) => {
+                let ty = self.ty_at(expr.span);
+                let at = self.cx.loc(op_span);
+                self.let_(ty, Value::Arith(op, a, b, at))
+            }
+            (_, Some(op)) => self.let_(Ty::Bool, Value::Compare(op, a, b)),
+            _ => unreachable!("checked above"),
         }
     }
 
@@ -625,6 +735,11 @@ impl Builder<'_, '_> {
         if self.cx.res.stdlib_files.contains(&def.file) {
             let module = self.cx.res.file_modules[def.file as usize].clone();
             let arg_types: Vec<Type> = values.iter().map(|v| self.type_at(v.span)).collect();
+            // Conversions are single instructions (§2).
+            if (module.as_str(), def.name.as_str()) == ("Int", "toFloat") {
+                let value = self.expr(values[0]);
+                return self.let_(ret, Value::IntToFloat(value));
+            }
             if let Some(symbol) = runtime_symbol(&module, &def.name, &arg_types) {
                 let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
                 return self.let_(ret, Value::Runtime(symbol, args));

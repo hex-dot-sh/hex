@@ -253,12 +253,15 @@ sumber .hex
 
 ### F6. Semua examples/m1 (PROMPTS langkah 7)
 
-- [ ] **T38: Angka.** Semua lebar; overflow, `/` dan `%` dengan nol → panic
+- [x] **T38: Angka.** Semua lebar; overflow, `/` dan `%` dengan nol → panic
   dengan lokasi; operasi wrapping; pembagian dan sisa menurut D17; konversi; `==` dan urutan
   float menurut SameValueZero. Test e2e termasuk panic (exit 101).
+  Hasil perbandingan, float dan `Int.toFloat` belum bisa diamati tanpa `if`
+  atau Show; test e2e-nya menyusul di T39.
 - [ ] **T39: Kontrol alur.** `if`, blok, assignment ke variabel `let mut`,
   `while`, `for` atas range, `break`, `continue`, `return`, `let ... else`. Tail call dengan `return_call`: test
-  rekursi diri sendiri dan rekursi bersama sedalam 10⁷ tetap jalan.
+  rekursi diri sendiri dan rekursi bersama sedalam 10⁷ tetap jalan. Juga `&&`/`||` dan test e2e
+  untuk perbandingan dan float dari T38.
 - [ ] **T40: Show dasar dan interpolasi.** Template string, `Console.log`
   polimorfik, format int, float, bool, char, string dan unit (D6).
   **fib.hex jalan.**

@@ -1,0 +1,67 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"let ints = (a: int, b: u8) => {\\n  let x = -a + 2 * a / 3 % 4\\n  let y = b +% 1u8 -% 2u8 *% 3u8\\n  \\\n         let small = -128i8\\n  x < a\\n}\\n\\\n         let floats = (x: int) => {\\n  let f = Int.toFloat(x) / -1.5 % 2.0\\n  let neg = -f\\n  f == neg\\n}\\n\\\n         let others = (x: int, a: int) => {\\n  let _ = !(x != a)\\n  let _ = () == ()\\n  'a' < 'b'\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let _ = ints(1, 2u8)\\n  let _ = floats(3)\\n  let _ = others(4, 5)\\n  Ok()\\n}\\n\")"
+---
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: i64 = 1
+  v2: u8 = 2
+  v3: bool = call Main.ints(v1, v2)
+  v4: i64 = 3
+  v5: bool = call Main.floats(v4)
+  v6: i64 = 4
+  v7: i64 = 5
+  v8: bool = call Main.others(v6, v7)
+  v9: obj = construct #0()
+  return v9
+}
+
+fn Main.ints(v0: i64, v1: u8) -> bool {
+  v2: i64 = neg v0 at 2:11
+  v3: i64 = 2
+  v4: i64 = mul v3, v0 at 2:18
+  v5: i64 = 3
+  v6: i64 = div v4, v5 at 2:22
+  v7: i64 = 4
+  v8: i64 = rem v6, v7 at 2:26
+  v9: i64 = add v2, v8 at 2:14
+  v10: u8 = 1
+  v11: u8 = wrappingadd v1, v10
+  v12: u8 = 2
+  v13: u8 = 3
+  v14: u8 = wrappingmul v12, v13
+  v15: u8 = wrappingsub v11, v14
+  v16: i8 = -128
+  v17: bool = lt v9, v0
+  return v17
+}
+
+fn Main.floats(v0: i64) -> bool {
+  v1: f64 = int_to_float v0
+  v2: f64 = -1.5
+  v3: f64 = div v1, v2 at 8:26
+  v4: f64 = 2.0
+  v5: f64 = rem v3, v4 at 8:33
+  v6: f64 = neg v5 at 9:13
+  v7: bool = eq v5, v6
+  return v7
+}
+
+fn Main.others(v0: i64, v1: i64) -> bool {
+  v2: bool = ne v0, v1
+  v3: bool = not v2
+  v4: unit = ()
+  v5: unit = ()
+  v6: bool = eq v4, v5
+  v7: char = 'a'
+  v8: char = 'b'
+  v9: bool = lt v7, v8
+  return v9
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

@@ -95,7 +95,7 @@ mod tests {
         insert(&mut f);
         Program {
             functions: vec![f],
-            strings: Vec::new(),
+            ..Program::default()
         }
         .to_string()
     }

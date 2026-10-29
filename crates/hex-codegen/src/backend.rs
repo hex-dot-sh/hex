@@ -12,8 +12,10 @@
 
 use std::collections::HashMap;
 
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    types, AbiParam, InstBuilder, MemFlagsData, Signature, Type as ClifType, UserFuncName,
+    types, AbiParam, InstBuilder, MemFlagsData, Signature, TrapCode, Type as ClifType,
+    UserFuncName, Value as ClifValue,
 };
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
@@ -23,7 +25,7 @@ use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Mod
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, STATIC_RC};
 
-use crate::ir::{Const, Conv, Program, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, CmpOp, Const, Conv, Location, Program, Stmt, Ty, Value, VarId};
 
 /// Where the tag of a variant object is.
 const TAG_OFFSET: i32 = HEADER_SIZE as i32;
@@ -50,6 +52,7 @@ pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String
         functions: Vec::new(),
         strings: Vec::new(),
         runtime: HashMap::new(),
+        bytes: HashMap::new(),
     };
     backend.declare(program)?;
     for (index, function) in program.functions.iter().enumerate() {
@@ -93,6 +96,8 @@ struct Backend {
     strings: Vec<DataId>,
     /// The runtime functions declared so far, by symbol.
     runtime: HashMap<&'static str, ClifFunc>,
+    /// Read-only bytes for panic messages and file names.
+    bytes: HashMap<String, DataId>,
 }
 
 /// The Cranelift type of a value, or `None` for `unit`.
@@ -207,6 +212,196 @@ impl Backend {
         Ok(id)
     }
 
+    /// `x op y` on numbers of type `ty`; integer operations panic at `at`
+    /// on overflow and division by zero (§2, D17).
+    #[allow(clippy::too_many_arguments)]
+    fn arith(
+        &mut self,
+        b: &mut FunctionBuilder,
+        runtime: &HashMap<&'static str, ClifFunc>,
+        op: ArithOp,
+        ty: Ty,
+        x: ClifValue,
+        y: ClifValue,
+        at: &Location,
+    ) -> ClifValue {
+        let signed = match ty {
+            Ty::F32 | Ty::F64 => return self.float_arith(b, runtime, op, ty, x, y),
+            Ty::Int { signed, .. } => signed,
+            _ => false,
+        };
+        let t = b.func.dfg.value_type(x);
+        let overflow = "integer overflow";
+        match op {
+            ArithOp::WrappingAdd => b.ins().iadd(x, y),
+            ArithOp::WrappingSub => b.ins().isub(x, y),
+            ArithOp::WrappingMul => b.ins().imul(x, y),
+            ArithOp::Mul if t == types::I128 => {
+                // Cranelift checks multiplication only up to 64 bits.
+                let symbol = if signed {
+                    "hex_i128_mul_overflows"
+                } else {
+                    "hex_u128_mul_overflows"
+                };
+                let f = self.module.declare_func_in_func(runtime[symbol], b.func);
+                let call = b.ins().call(f, &[x, y]);
+                let of = b.inst_results(call)[0];
+                self.panic_if(b, runtime, of, overflow, at);
+                b.ins().imul(x, y)
+            }
+            ArithOp::Add | ArithOp::Sub | ArithOp::Mul => {
+                let (result, of) = match (op, signed) {
+                    (ArithOp::Add, true) => b.ins().sadd_overflow(x, y),
+                    (ArithOp::Add, false) => b.ins().uadd_overflow(x, y),
+                    (ArithOp::Sub, true) => b.ins().ssub_overflow(x, y),
+                    (ArithOp::Sub, false) => b.ins().usub_overflow(x, y),
+                    (_, true) => b.ins().smul_overflow(x, y),
+                    (_, false) => b.ins().umul_overflow(x, y),
+                };
+                self.panic_if(b, runtime, of, overflow, at);
+                result
+            }
+            ArithOp::Div | ArithOp::Rem => {
+                let zero = b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                self.panic_if(b, runtime, zero, "division by zero", at);
+                if t == types::I128 {
+                    return self.wide_divide(b, runtime, op, signed, x, y, at);
+                }
+                if !signed {
+                    return match op {
+                        ArithOp::Div => b.ins().udiv(x, y),
+                        _ => b.ins().urem(x, y),
+                    };
+                }
+                let minus_one = b.ins().icmp_imm_s(IntCC::Equal, y, -1);
+                if op == ArithOp::Div {
+                    // `MIN / -1` does not fit (D17).
+                    let bits = t.bits();
+                    let min = int_const(b, t, i128::MIN >> (128 - bits));
+                    let is_min = b.ins().icmp(IntCC::Equal, x, min);
+                    let both = b.ins().band(is_min, minus_one);
+                    self.panic_if(b, runtime, both, overflow, at);
+                    b.ins().sdiv(x, y)
+                } else {
+                    // `x % -1` is 0, and must not trap for `MIN`.
+                    let one = int_const(b, t, 1);
+                    let y = b.ins().select(minus_one, one, y);
+                    b.ins().srem(x, y)
+                }
+            }
+        }
+    }
+
+    /// `/` and `%` on 128-bit integers, through the runtime, after the
+    /// check for zero.
+    #[allow(clippy::too_many_arguments)]
+    fn wide_divide(
+        &mut self,
+        b: &mut FunctionBuilder,
+        runtime: &HashMap<&'static str, ClifFunc>,
+        op: ArithOp,
+        signed: bool,
+        x: ClifValue,
+        y: ClifValue,
+        at: &Location,
+    ) -> ClifValue {
+        if signed && op == ArithOp::Div {
+            let min = int_const(b, types::I128, i128::MIN);
+            let is_min = b.ins().icmp(IntCC::Equal, x, min);
+            let minus_one = b.ins().icmp_imm_s(IntCC::Equal, y, -1);
+            let both = b.ins().band(is_min, minus_one);
+            self.panic_if(b, runtime, both, "integer overflow", at);
+        }
+        let symbol = match (op, signed) {
+            (ArithOp::Div, true) => "hex_i128_div",
+            (ArithOp::Div, false) => "hex_u128_div",
+            (_, true) => "hex_i128_rem",
+            (_, false) => "hex_u128_rem",
+        };
+        let f = self.module.declare_func_in_func(runtime[symbol], b.func);
+        let call = b.ins().call(f, &[x, y]);
+        b.inst_results(call)[0]
+    }
+
+    fn float_arith(
+        &mut self,
+        b: &mut FunctionBuilder,
+        runtime: &HashMap<&'static str, ClifFunc>,
+        op: ArithOp,
+        ty: Ty,
+        x: ClifValue,
+        y: ClifValue,
+    ) -> ClifValue {
+        match op {
+            ArithOp::Add | ArithOp::WrappingAdd => b.ins().fadd(x, y),
+            ArithOp::Sub | ArithOp::WrappingSub => b.ins().fsub(x, y),
+            ArithOp::Mul | ArithOp::WrappingMul => b.ins().fmul(x, y),
+            ArithOp::Div => b.ins().fdiv(x, y),
+            ArithOp::Rem => {
+                let symbol = if ty == Ty::F32 {
+                    "hex_f32_rem"
+                } else {
+                    "hex_float_rem"
+                };
+                let f = self.module.declare_func_in_func(runtime[symbol], b.func);
+                let call = b.ins().call(f, &[x, y]);
+                b.inst_results(call)[0]
+            }
+        }
+    }
+
+    /// Panics with `message` at `at` when `condition` is true.
+    fn panic_if(
+        &mut self,
+        b: &mut FunctionBuilder,
+        runtime: &HashMap<&'static str, ClifFunc>,
+        condition: ClifValue,
+        message: &str,
+        at: &Location,
+    ) {
+        let pointer = self.pointer();
+        let panic = b.create_block();
+        let next = b.create_block();
+        b.ins().brif(condition, panic, &[], next, &[]);
+        b.switch_to_block(panic);
+        b.set_cold_block(panic);
+        b.seal_block(panic);
+        let mut args = Vec::new();
+        for text in [message, at.file.as_str()] {
+            let data = self.bytes(text);
+            let gv = self.module.declare_data_in_func(data, b.func);
+            args.push(b.ins().symbol_value(pointer, gv));
+            args.push(b.ins().iconst(types::I64, text.len() as i64));
+        }
+        args.push(b.ins().iconst(types::I32, i64::from(at.line)));
+        args.push(b.ins().iconst(types::I32, i64::from(at.col)));
+        let f = self
+            .module
+            .declare_func_in_func(runtime["hex_panic"], b.func);
+        b.ins().call(f, &args);
+        // `hex_panic` never returns.
+        b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        b.switch_to_block(next);
+        b.seal_block(next);
+    }
+
+    /// Read-only bytes of `text`, defined the first time.
+    fn bytes(&mut self, text: &str) -> DataId {
+        if let Some(id) = self.bytes.get(text) {
+            return *id;
+        }
+        let name = format!("hx_bytes{}", self.bytes.len());
+        let id = self
+            .module
+            .declare_data(&name, Linkage::Local, false, false)
+            .expect("names are unique");
+        let mut data = DataDescription::new();
+        data.define(text.as_bytes().to_vec().into_boxed_slice());
+        self.module.define_data(id, &data).expect("defined once");
+        self.bytes.insert(text.to_string(), id);
+        id
+    }
+
     /// The C `main`: `hex_start(argc, argv, hex_main)`, which runs the
     /// program (see `hex-runtime`).
     fn c_main(&mut self, entry: usize) -> Result<(), String> {
@@ -264,9 +459,32 @@ impl Backend {
 
         // Runtime functions this body calls, declared before building.
         let obj = [Ty::Obj];
+        let i32_ = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        let u64_ = Ty::Int {
+            bits: 64,
+            signed: false,
+        };
         let mut needed: Vec<(&'static str, Vec<Ty>, Ty)> = vec![
             ("hex_inc", obj.to_vec(), Ty::Unit),
             ("hex_dec", obj.to_vec(), Ty::Unit),
+            // The pointers to bytes are passed as `obj`, which has the
+            // pointer's size.
+            (
+                "hex_panic",
+                vec![Ty::Obj, u64_, Ty::Obj, u64_, i32_, i32_],
+                Ty::Unit,
+            ),
+            ("hex_float_rem", vec![Ty::F64, Ty::F64], Ty::F64),
+            ("hex_i128_div", vec![I128; 2], I128),
+            ("hex_i128_rem", vec![I128; 2], I128),
+            ("hex_u128_div", vec![U128; 2], U128),
+            ("hex_u128_rem", vec![U128; 2], U128),
+            ("hex_i128_mul_overflows", vec![I128; 2], Ty::Bool),
+            ("hex_u128_mul_overflows", vec![U128; 2], Ty::Bool),
+            ("hex_f32_rem", vec![Ty::F32, Ty::F32], Ty::F32),
             (
                 "hex_alloc",
                 vec![
@@ -388,6 +606,44 @@ impl Backend {
                             let object = get(&values, object).expect("an object");
                             Some(b.ins().load(types::I32, flags, object, TAG_OFFSET))
                         }
+                        Value::Arith(op, x, y, at) => {
+                            let x = get(&values, x).expect("a number");
+                            let y = get(&values, y).expect("a number");
+                            let at = &program.locations[at.0 as usize];
+                            Some(self.arith(&mut b, &runtime, *op, ty, x, y, at))
+                        }
+                        Value::Neg(x, at) => {
+                            let x = get(&values, x).expect("a number");
+                            let at = &program.locations[at.0 as usize];
+                            Some(match ty {
+                                Ty::F32 | Ty::F64 => b.ins().fneg(x),
+                                _ => {
+                                    let t = clif_type(ty, pointer).expect("a number");
+                                    let zero = int_const(&mut b, t, 0);
+                                    self.arith(&mut b, &runtime, ArithOp::Sub, ty, zero, x, at)
+                                }
+                            })
+                        }
+                        Value::Not(x) => {
+                            let x = get(&values, x).expect("a bool");
+                            Some(b.ins().icmp_imm_s(IntCC::Equal, x, 0))
+                        }
+                        Value::Compare(op, x, y) => {
+                            let operand = function.vars[x.0 as usize];
+                            let (x, y) = (get(&values, x), get(&values, y));
+                            Some(compare(&mut b, *op, operand, x, y))
+                        }
+                        Value::IntToFloat(x) => {
+                            let signed =
+                                matches!(function.vars[x.0 as usize], Ty::Int { signed: true, .. });
+                            let x = get(&values, x).expect("an integer");
+                            let t = clif_type(ty, pointer).expect("a float");
+                            Some(if signed {
+                                b.ins().fcvt_from_sint(t, x)
+                            } else {
+                                b.ins().fcvt_from_uint(t, x)
+                            })
+                        }
                     };
                     if let Some(v) = result {
                         values.insert(*var, v);
@@ -421,6 +677,92 @@ impl Backend {
         self.module
             .define_function(self.functions[index], &mut context)
             .map_err(|e| format!("{e:?}"))
+    }
+}
+
+const I128: Ty = Ty::Int {
+    bits: 128,
+    signed: true,
+};
+const U128: Ty = Ty::Int {
+    bits: 128,
+    signed: false,
+};
+
+/// An integer constant of type `t`, including 128-bit ones.
+fn int_const(b: &mut FunctionBuilder, t: ClifType, value: i128) -> ClifValue {
+    if t == types::I128 {
+        let low = b.ins().iconst(types::I64, value as i64);
+        let high = b.ins().iconst(types::I64, (value >> 64) as i64);
+        b.ins().iconcat(low, high)
+    } else {
+        b.ins().iconst(t, value as i64)
+    }
+}
+
+/// `x op y`, as a `bool`, for operands of type `ty`; `unit` operands have
+/// no value.
+fn compare(
+    b: &mut FunctionBuilder,
+    op: CmpOp,
+    ty: Ty,
+    x: Option<ClifValue>,
+    y: Option<ClifValue>,
+) -> ClifValue {
+    let (Some(x), Some(y)) = (x, y) else {
+        // `()` equals `()`.
+        let equal = matches!(op, CmpOp::Eq | CmpOp::Le | CmpOp::Ge);
+        return b.ins().iconst(types::I8, i64::from(equal));
+    };
+    if matches!(ty, Ty::F32 | Ty::F64) {
+        return float_compare(b, op, x, y);
+    }
+    let signed = matches!(ty, Ty::Int { signed: true, .. });
+    let cc = match (op, signed) {
+        (CmpOp::Eq, _) => IntCC::Equal,
+        (CmpOp::Ne, _) => IntCC::NotEqual,
+        (CmpOp::Lt, true) => IntCC::SignedLessThan,
+        (CmpOp::Le, true) => IntCC::SignedLessThanOrEqual,
+        (CmpOp::Gt, true) => IntCC::SignedGreaterThan,
+        (CmpOp::Ge, true) => IntCC::SignedGreaterThanOrEqual,
+        (CmpOp::Lt, false) => IntCC::UnsignedLessThan,
+        (CmpOp::Le, false) => IntCC::UnsignedLessThanOrEqual,
+        (CmpOp::Gt, false) => IntCC::UnsignedGreaterThan,
+        (CmpOp::Ge, false) => IntCC::UnsignedGreaterThanOrEqual,
+    };
+    b.ins().icmp(cc, x, y)
+}
+
+/// Floats compare as `==` and ordering do in Hex (§2): NaN equals NaN and
+/// is greater than everything else, and `0.0` equals `-0.0`.
+fn float_compare(b: &mut FunctionBuilder, op: CmpOp, x: ClifValue, y: ClifValue) -> ClifValue {
+    let nan_x = b.ins().fcmp(FloatCC::Unordered, x, x);
+    let nan_y = b.ins().fcmp(FloatCC::Unordered, y, y);
+    let equal = {
+        let ieee = b.ins().fcmp(FloatCC::Equal, x, y);
+        let both = b.ins().band(nan_x, nan_y);
+        b.ins().bor(ieee, both)
+    };
+    // `a < b` with NaN last.
+    let less = |b: &mut FunctionBuilder, a, c, nan_a, nan_c| {
+        let ieee = b.ins().fcmp(FloatCC::LessThan, a, c);
+        let not_nan_a = b.ins().icmp_imm_s(IntCC::Equal, nan_a, 0);
+        let only_c = b.ins().band(nan_c, not_nan_a);
+        b.ins().bor(ieee, only_c)
+    };
+    match op {
+        CmpOp::Eq => equal,
+        CmpOp::Ne => b.ins().icmp_imm_s(IntCC::Equal, equal, 0),
+        CmpOp::Lt => less(b, x, y, nan_x, nan_y),
+        CmpOp::Gt => less(b, y, x, nan_y, nan_x),
+        CmpOp::Le => {
+            let lt = less(b, x, y, nan_x, nan_y);
+            b.ins().bor(lt, equal)
+        }
+        CmpOp::Ge => {
+            let gt = less(b, y, x, nan_y, nan_x);
+            b.ins().bor(gt, equal)
+        }
     }
 }
 

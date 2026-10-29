@@ -188,3 +188,172 @@ fn command_line_errors() {
         assert!(stderr.contains(message), "{args:?}: {stderr}");
     }
 }
+
+/// A program whose `main` runs `body`.
+fn program(body: &str) -> String {
+    format!(
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{body}\n  Ok()\n}}\n"
+    )
+}
+
+/// Checks that the integer expression `expr` equals `expected`, both of
+/// type `ty`: `1 / (expr - expected)` divides by zero exactly then, which
+/// panics at the outer `/` on line 2, so nothing else can be taken for
+/// success. Numbers cannot be printed before Show (T40).
+fn equals(name: &str, expr: &str, expected: &str, ty: &str) {
+    let source = program(&format!("  let _ = 1{ty} / (({expr}) - ({expected}))"));
+    let col = 13 + ty.len();
+    let run = run(name, &source, &[]);
+    assert_eq!(run.status, 101, "{expr} == {expected}: {}", run.stderr);
+    assert!(
+        run.stderr.starts_with("panic: division by zero\n")
+            && run
+                .stderr
+                .trim_end()
+                .ends_with(&format!("{name}.hex:2:{col}")),
+        "{expr} == {expected}: {}",
+        run.stderr
+    );
+}
+
+/// Checks that `body` panics with `message` at `col` of its last line.
+fn panics(name: &str, body: &str, message: &str, col: u32) {
+    let line = 1 + body.lines().count();
+    let run = run(name, &program(body), &[]);
+    assert_eq!(run.status, 101, "{body}: {}", run.stderr);
+    assert_eq!(run.stdout, "");
+    let expected = format!("panic: {message}\n  at ");
+    assert!(run.stderr.starts_with(&expected), "{body}: {}", run.stderr);
+    assert!(
+        run.stderr
+            .trim_end()
+            .ends_with(&format!("{name}.hex:{line}:{col}")),
+        "{body}: {}",
+        run.stderr
+    );
+}
+
+#[test]
+fn integer_division_truncates_toward_zero() {
+    equals("div_neg", "-7 / 2", "-3", "");
+    equals("rem_neg", "-7 % 3", "-1", "");
+    equals("rem_neg_divisor", "7 % -3", "1", "");
+    equals("rem_min", "(-9223372036854775807 - 1) % -1", "0", "");
+    equals("div_u8", "200u8 / 3u8", "66u8", "u8");
+    equals("rem_u32", "4000000000u32 % 7u32", "3u32", "u32");
+}
+
+#[test]
+fn every_width_computes() {
+    equals("min_literal", "-128i8 + 1i8", "-127i8", "i8");
+    equals("mul_i16", "-181i16 * 181i16", "-32761i16", "i16");
+    equals(
+        "sub_i32",
+        "-2147483647i32 - 1i32",
+        "-2147483647i32 - 1i32",
+        "i32",
+    );
+    equals("mul_u16", "255u16 * 257u16", "65535u16", "u16");
+    equals(
+        "add_u64",
+        "18446744073709551614u64 + 1u64",
+        "18446744073709551615u64",
+        "u64",
+    );
+    equals(
+        "add_i128",
+        "170141183460469231731687303715884105726i128 + 1i128",
+        "170141183460469231731687303715884105727i128",
+        "i128",
+    );
+    equals(
+        "div_i128",
+        "-170141183460469231731687303715884105727i128 / 10i128",
+        "-17014118346046923173168730371588410572i128",
+        "i128",
+    );
+    equals(
+        "rem_u128",
+        "340282366920938463463374607431768211455u128 % 1000u128",
+        "455u128",
+        "u128",
+    );
+    equals(
+        "mul_u128",
+        "18446744073709551616u128 * 3u128",
+        "55340232221128654848u128",
+        "u128",
+    );
+}
+
+#[test]
+fn wrapping_operators_never_panic() {
+    equals("wrap_add", "255u8 +% 1u8", "0u8", "u8");
+    equals("wrap_sub", "0u8 -% 1u8", "255u8", "u8");
+    equals("wrap_mul", "16i8 *% 16i8", "0i8", "i8");
+    equals(
+        "wrap_i64",
+        "9223372036854775807 +% 1",
+        "-9223372036854775807 - 1",
+        "",
+    );
+}
+
+#[test]
+fn overflow_panics_with_its_location() {
+    panics(
+        "overflow_i8",
+        "  let _ = 127i8 + 1i8",
+        "integer overflow",
+        17,
+    );
+    panics("sub_u8", "  let _ = 0u8 - 1u8", "integer overflow", 15);
+    panics(
+        "mul_int",
+        "  let _ = 4611686018427387904 * 2",
+        "integer overflow",
+        31,
+    );
+    panics(
+        "overflow_u64",
+        "  let _ = 18446744073709551615u64 + 1u64",
+        "integer overflow",
+        35,
+    );
+    panics(
+        "overflow_i128",
+        "  let _ = 170141183460469231731687303715884105727i128 + 1i128",
+        "integer overflow",
+        55,
+    );
+    panics(
+        "overflow_mul_i128",
+        "  let _ = 18446744073709551616i128 * 9223372036854775808i128",
+        "integer overflow",
+        36,
+    );
+    panics(
+        "min_div",
+        "  let _ = (-9223372036854775807 - 1) / -1",
+        "integer overflow",
+        38,
+    );
+    panics(
+        "neg_min",
+        "  let _ = -(-9223372036854775807 - 1)",
+        "integer overflow",
+        11,
+    );
+    panics(
+        "neg_u8",
+        "  let one = 1u8\n  let _ = -one",
+        "integer overflow",
+        11,
+    );
+}
+
+#[test]
+fn division_by_zero_panics() {
+    panics("div_zero", "  let _ = 1 / 0", "division by zero", 13);
+    panics("rem_zero", "  let _ = 5u8 % 0u8", "division by zero", 15);
+}

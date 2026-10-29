@@ -17,6 +17,18 @@ pub struct VarId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StrId(pub u32);
 
+/// An index into [`Program::locations`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LocId(pub u32);
+
+/// Where in the source a panic happens (D7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Location {
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
+}
+
 /// How a value is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -42,6 +54,8 @@ pub struct Program {
     pub functions: Vec<Function>,
     /// The string literals, stored as static objects.
     pub strings: Vec<String>,
+    /// The places that can panic.
+    pub locations: Vec<Location>,
 }
 
 #[derive(Debug)]
@@ -101,6 +115,42 @@ pub enum Value {
     },
     /// The constructor tag of a variant object, as an `i32`; borrows it.
     Tag(VarId),
+    /// Arithmetic on two numbers of the same type. Integer `+`, `-`, `*`
+    /// panic at `at` on overflow, `/` and `%` also when dividing by zero
+    /// (D17); the wrapping forms never panic.
+    Arith(ArithOp, VarId, VarId, LocId),
+    /// `-x`; for integers it panics at `at` on overflow, as `-MIN` does.
+    Neg(VarId, LocId),
+    /// `!x` on a `bool`.
+    Not(VarId),
+    /// A comparison of two numbers, `bool`s, `char`s or units, giving a
+    /// `bool`. Floats compare with NaN equal to NaN and greater than every
+    /// other value, and `0.0` equal to `-0.0` (§2).
+    Compare(CmpOp, VarId, VarId),
+    /// An integer converted to the float type of the variable.
+    IntToFloat(VarId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArithOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    WrappingAdd,
+    WrappingSub,
+    WrappingMul,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +174,8 @@ impl Value {
             Value::Runtime(_, args) => args.iter().map(|v| (*v, false)).collect(),
             Value::Construct { fields, .. } => fields.iter().map(|v| (*v, true)).collect(),
             Value::Tag(var) => vec![(*var, false)],
+            Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
+            Value::Neg(v, _) | Value::Not(v) | Value::IntToFloat(v) => vec![(*v, false)],
         }
     }
 }
@@ -154,6 +206,17 @@ impl fmt::Display for Program {
             write!(f, "{}", Show(self, function))?;
         }
         Ok(())
+    }
+}
+
+/// ` at line:col` for an operation that can panic.
+fn location(program: &Program, at: LocId, op: ArithOp) -> String {
+    match op {
+        ArithOp::WrappingAdd | ArithOp::WrappingSub | ArithOp::WrappingMul => String::new(),
+        _ => {
+            let at = &program.locations[at.0 as usize];
+            format!(" at {}:{}", at.line, at.col)
+        }
     }
 }
 
@@ -208,6 +271,27 @@ impl fmt::Display for Show<'_> {
                             }
                         }
                         Value::Tag(v) => write!(line, "tag {}", var(v)),
+                        Value::Arith(op, a, b, at) => write!(
+                            line,
+                            "{} {}, {}{}",
+                            format!("{op:?}").to_lowercase(),
+                            var(a),
+                            var(b),
+                            location(program, *at, *op)
+                        ),
+                        Value::Neg(v, at) => {
+                            let at = &program.locations[at.0 as usize];
+                            write!(line, "neg {} at {}:{}", var(v), at.line, at.col)
+                        }
+                        Value::Not(v) => write!(line, "not {}", var(v)),
+                        Value::Compare(op, a, b) => write!(
+                            line,
+                            "{} {}, {}",
+                            format!("{op:?}").to_lowercase(),
+                            var(a),
+                            var(b)
+                        ),
+                        Value::IntToFloat(v) => write!(line, "int_to_float {}", var(v)),
                     };
                 }
                 Stmt::Inc(v) => line = format!("inc {}", var(v)),
