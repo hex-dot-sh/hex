@@ -708,3 +708,22 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   - Folder induk yang tidak ada saat `writeText` menjadi `NotFound(path)`.
 - **Keputusan:** sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D36. Buffer stdout untuk program yang berjalan lama
+- **Konteks:** Runtime menahan stdout dalam buffer 8 KB dan baru menulisnya
+  saat program selesai, saat panic, atau sebelum ada tulisan ke stderr (T38,
+  D7). Untuk program M1 yang langsung selesai, ini cepat dan benar. Tetapi
+  `hex dev` (T54) dibuat untuk program yang berjalan terus, seperti server di
+  M2: `Console.log` dari program seperti itu baru muncul setelah 8 KB
+  terkumpul. Spec tidak menyebut kapan stdout ditulis. Muncul di T54.
+- **Opsi:**
+  - A. Seperti stdio C: per baris kalau stdout adalah terminal, buffer 8 KB
+    kalau stdout pipe atau file. Di `hex dev` di terminal, log langsung
+    muncul.
+  - B. Selalu per baris. Paling sederhana, tetapi lebih lambat untuk program
+    yang mencetak banyak ke file atau pipe.
+  - C. Tetap seperti sekarang, dan baru dibahas lagi bersama `Http` di M2.
+- **Usulan:** A. Untuk tahu apakah stdout terminal, runtime butuh
+  `isatty`; tanpa crate `libc` itu bisa lewat `std::io::IsTerminal` dari
+  library standar Rust, jadi tanpa dependency baru.
+- **Status:** terbuka

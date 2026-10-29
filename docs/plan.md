@@ -424,11 +424,23 @@ sumber .hex
     tidak disentuh, dan exit code-nya 1.
   - Di `lib/std` tiga signature di atas 80 kolom akan dipecah; file stdlib
     belum diformat di commit ini.
-- [ ] **T54: `hex dev`.** Build dan jalankan; pantau file di akar modul
+- [x] **T54: `hex dev`.** Build dan jalankan; pantau file di akar modul
   dengan polling sekitar 200 ms; saat berubah, build ulang dan restart.
   Error compile ditampilkan tanpa keluar; argumen setelah `--` diteruskan ke
   program. Test: deteksi perubahan (unit) dan satu test integrasi dengan
   batas waktu.
+  Catatan:
+  - Yang dipantau: semua `.hex` di bawah direktori file yang di-build,
+    termasuk subdirektori modul, melewati direktori tersembunyi dan
+    `target`. Perubahan dikenali dari waktu ubah dan ukuran file. Setelah
+    perubahan, `hex dev` menunggu satu putaran polling yang tenang sebelum
+    build ulang.
+  - Binary dibuat di direktori sementara, bukan di direktori kerja.
+  - Program yang masih berjalan dihentikan (kill) sebelum build ulang.
+    Program yang selesai sendiri dilaporkan dengan status keluarnya.
+  - Reload halaman browser dari spec menunggu `Http` (M2).
+  - Stdout program yang berjalan lama tertahan di buffer runtime: D36,
+    masih terbuka.
 - [ ] **T55: Rapikan CLI.** Teks usage, `--release` (D19), exit code yang
   konsisten untuk error compile.
 

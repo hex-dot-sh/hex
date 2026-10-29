@@ -1,0 +1,207 @@
+//! `hex dev`: builds and runs a program, and on every save rebuilds and
+//! restarts it, so its state in memory starts fresh (overview, T54).
+//!
+//! The files watched are the `.hex` files under the module root, the
+//! directory of the file built (D15), polled about every 200 ms; hidden
+//! directories and `target` are skipped. A change stops the running program,
+//! rebuilds, and starts it again; when the build fails, its errors are
+//! printed and `hex dev` waits for the next change. Arguments after `--` go
+//! to the program. The binary is built into a temporary directory, not the
+//! working directory.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode};
+use std::time::{Duration, SystemTime};
+
+use hex_codegen::backend::Opt;
+
+/// How often the files are looked at.
+const POLL: Duration = Duration::from_millis(200);
+
+/// What the watched files looked like: each one's last change and size.
+pub type Snapshot = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
+
+/// The `.hex` files under `root`, as they are now.
+pub fn snapshot(root: &Path) -> Snapshot {
+    let mut files = Snapshot::new();
+    walk(root, &mut files);
+    files
+}
+
+fn walk(dir: &Path, files: &mut Snapshot) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            if !name.starts_with('.') && name != "target" {
+                walk(&path, files);
+            }
+        } else if path.extension().is_some_and(|e| e == "hex") {
+            files.insert(path, (meta.modified().ok(), meta.len()));
+        }
+    }
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    let (ours, program_args) = match args.iter().position(|a| a == "--") {
+        Some(i) => (&args[..i], &args[i + 1..]),
+        None => (args, &[][..]),
+    };
+    if let Some(option) = ours.iter().find(|a| a.starts_with('-')) {
+        return usage(&format!("unknown option `{option}`"));
+    }
+    let [file] = ours else {
+        return usage("give one file to run, as in `hex dev main.hex`");
+    };
+    let path = PathBuf::from(file);
+    if !path.is_file() {
+        return usage(&format!("`{file}` is not a file"));
+    }
+    let root = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let out = std::env::temp_dir().join(format!("hex-dev-{}", std::process::id()));
+    if let Err(e) = std::fs::create_dir_all(&out) {
+        eprintln!("hex dev: cannot create `{}`: {e}", out.display());
+        return ExitCode::from(1);
+    }
+    eprintln!(
+        "hex dev: watching `{}`; press Ctrl-C to stop",
+        root.display()
+    );
+    let mut dev = Dev {
+        path,
+        out,
+        args: program_args.to_vec(),
+        child: None,
+    };
+    let mut seen = snapshot(&root);
+    dev.restart();
+    loop {
+        std::thread::sleep(POLL);
+        dev.check_exit();
+        let now = snapshot(&root);
+        if now == seen {
+            continue;
+        }
+        // An editor may save in several writes: wait until the files are
+        // still for one poll.
+        seen = now;
+        loop {
+            std::thread::sleep(POLL);
+            let now = snapshot(&root);
+            if now == seen {
+                break;
+            }
+            seen = now;
+        }
+        eprintln!("hex dev: change detected; rebuilding");
+        dev.restart();
+    }
+}
+
+fn usage(message: &str) -> ExitCode {
+    eprintln!("hex dev: {message}");
+    eprintln!("usage: hex dev <file.hex> [-- program arguments...]");
+    ExitCode::from(2)
+}
+
+/// The program being developed, and its running process.
+struct Dev {
+    path: PathBuf,
+    out: PathBuf,
+    args: Vec<String>,
+    child: Option<Child>,
+}
+
+impl Dev {
+    /// Stops the program if it runs, rebuilds it, and starts it again.
+    fn restart(&mut self) {
+        self.stop();
+        let binary = match crate::build::build_into(&self.path, Opt::None, &self.out) {
+            Ok(binary) => binary,
+            Err(_) => {
+                eprintln!("hex dev: the build failed; waiting for a change");
+                return;
+            }
+        };
+        match Command::new(&binary).args(&self.args).spawn() {
+            Ok(child) => self.child = Some(child),
+            Err(e) => eprintln!("hex dev: cannot start `{}`: {e}", binary.display()),
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// Reports the program's exit, once.
+    fn check_exit(&mut self) {
+        let Some(child) = &mut self.child else {
+            return;
+        };
+        if let Ok(Some(status)) = child.try_wait() {
+            let code = status
+                .code()
+                .map_or("a signal".to_string(), |c| format!("status {c}"));
+            eprintln!("hex dev: the program exited with {code}; waiting for a change");
+            self.child = None;
+        }
+    }
+}
+
+impl Drop for Dev {
+    fn drop(&mut self) {
+        self.stop();
+        let _ = std::fs::remove_dir_all(&self.out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_to_hex_files_are_seen() {
+        let dir = std::env::temp_dir().join(format!("hex-dev-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("net")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("main.hex"), "let a = 1\n").unwrap();
+        std::fs::write(dir.join("net/http.hex"), "let b = 1\n").unwrap();
+
+        let first = snapshot(&dir);
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert_eq!(snapshot(&dir), first, "nothing changed");
+
+        // Files that are not watched.
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::fs::write(dir.join(".git/x.hex"), "x").unwrap();
+        std::fs::write(dir.join("target/y.hex"), "x").unwrap();
+        assert_eq!(snapshot(&dir), first);
+
+        // A module in a subdirectory changes, a file is added, one removed.
+        std::fs::write(dir.join("net/http.hex"), "let b = 22\n").unwrap();
+        let changed = snapshot(&dir);
+        assert_ne!(changed, first);
+        std::fs::write(dir.join("util.hex"), "let c = 1\n").unwrap();
+        let added = snapshot(&dir);
+        assert_eq!(added.len(), 3);
+        std::fs::remove_file(dir.join("util.hex")).unwrap();
+        assert_eq!(snapshot(&dir), changed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

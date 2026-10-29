@@ -57,6 +57,11 @@ fn usage(message: &str) -> ExitCode {
 /// Builds `path` into a binary in the working directory; on failure, the
 /// errors are printed and the exit status returned.
 pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
+    build_into(path, opt, Path::new(""))
+}
+
+/// Builds `path` into a binary in the directory `dir`.
+pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
     let fail = |message: String| {
         eprintln!("error: {message}");
         COMPILE_ERROR
@@ -111,7 +116,7 @@ pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
     let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
     std::fs::write(&object_path, object)
         .map_err(|e| fail(format!("cannot write `{}`: {e}", object_path.display())))?;
-    let output = PathBuf::from(&stem);
+    let output = dir.join(&stem);
     let linked = link(&object_path, &runtime, &output);
     let _ = std::fs::remove_file(&object_path);
     linked.map_err(fail)?;

@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 
 mod build;
+mod dev;
 mod fmt;
 
 const USAGE: &str = "\
@@ -10,7 +11,7 @@ hex - the Hex language toolchain
 
 Usage:
   hex build [--release] <file.hex>   Build a binary
-  hex dev <file.hex>                 Rebuild and restart on every save
+  hex dev <file.hex> [-- args...]    Run, and rebuild and restart on every save
   hex fmt [files or directories...]  Format source files in place
   hex --version                      Print the version
 ";
@@ -24,13 +25,7 @@ fn main() -> ExitCode {
         }
         Some("build") => build::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
-        Some("dev") => {
-            eprintln!(
-                "hex: `{}` is not implemented yet (see docs/roadmap.md, M1)",
-                args[0]
-            );
-            ExitCode::from(2)
-        }
+        Some("dev") => dev::run(&args[1..]),
         _ => {
             print!("{USAGE}");
             ExitCode::SUCCESS
