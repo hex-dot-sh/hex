@@ -386,7 +386,6 @@ impl Builder<'_, '_> {
             self.cx.unsupported("this closure", "T45", span);
             return self.unit();
         };
-        let param_types: Vec<Type> = param_types.into_iter().map(|p| p.ty).collect();
         let ret_type = *ret;
         let ret = self.cx.ty(&ret_type, span);
 
@@ -558,10 +557,7 @@ impl Builder<'_, '_> {
             let Type::Fun(params, ret) = self.cx.unfold(&used) else {
                 return self.unit();
             };
-            let params: Vec<Ty> = params
-                .iter()
-                .map(|p| self.cx.ty(&p.ty, expr.span))
-                .collect();
+            let params = self.cx.param_tys(&params, expr.span);
             let ret = self.cx.ty(&ret, expr.span);
             let code = self.cx.function_code(func, &params, ret);
             let address = self.let_(U64, Value::FuncAddr(code));
@@ -576,8 +572,8 @@ impl Builder<'_, '_> {
             } => self
                 .cx
                 .unsupported("this top-level value", "a later milestone", expr.span),
-            // A local that an earlier error left unbound, such as a labeled
-            // parameter: that error is the one to read.
+            // A local that an earlier error left unbound: that error is the
+            // one to read.
             _ if !self.cx.diagnostics.is_empty() => {}
             _ => self
                 .cx

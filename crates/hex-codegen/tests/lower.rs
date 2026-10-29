@@ -41,11 +41,14 @@ fn instances_and_reference_counts() {
 }
 
 #[test]
-fn forms_of_later_tasks() {
-    insta::assert_snapshot!(ir("let limit = 10\n\
-         let greet = (~name: string) => name\n\
-         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let _ = limit\n  let _ = greet(~name=\"a\")\n  Ok()\n}\n"));
+fn labels_and_partial_application() {
+    // Parameters are taken positional first, then by label; an optional one
+    // arrives as an `option`, and its default is computed in the function.
+    insta::assert_snapshot!(ir("let greet = (~name: string, ~greeting=\"Hello\", n: int) => (greeting, name, n)\n\
+         let add = (a: int, b: int) => a + b\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let _ = greet(1, ~name=\"a\")\n  let _ = greet(~greeting=\"b\", ~name=\"c\", 2)\n  \
+         let add10 = add(10, ...)\n  let _ = add10(1)\n  let first = add(_, 2)\n  let _ = first(3)\n  Ok()\n}\n"));
 }
 
 #[test]

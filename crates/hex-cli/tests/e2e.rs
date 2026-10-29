@@ -1131,6 +1131,86 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn labels_defaults_and_partial_application() {
+    // Labeled arguments in any order, defaults and `=?`, `...` and `_`
+    // on functions, closures, constructors and the stdlib, labels given in
+    // another order than declared, a recursive function with a default in
+    // tail position, and a `mut` parameter the caller does not see change.
+    let run = run(
+        "labels",
+        r#"type tag = New | Old
+
+let greet = (~name: string, ~greeting="Hello") => `${greeting}, ${name}`
+let dial = (~host: string, ~port: option<int>=?) => {
+  let p = switch port { | Some(p) => p | None => 443 }
+  `${host}:${p}`
+}
+let add = (a: int, b: int) => a + b
+let box = (x: int, ~label: string, ~suffix="!") => `${label}${x}${suffix}`
+let span = (~from: int, ~upto=from + 10) => upto - from
+let apply = (name: string, t: tag) => switch t { | New => `new ${name}` | Old => `old ${name}` }
+let call = f => f(~b=3, ~a=10)
+let rec sum = (~from: int, ~acc=0) => if from == 0 { acc } else { sum(~from=from - 1, ~acc=acc + from) }
+let normalize = (mut v: array<int>, ~extra: int) => {
+  v[0] = 100
+  [extra]->Array.forEach(n => v->Array.push(n))
+  v
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let name = "Cy"
+  Console.log(`${greet(~name="Ada")} ${greet(~greeting="Hi", ~name="Bob")} ${greet(~name)}`)
+  Console.log(`${dial(~host="example.com")} ${dial(~port=8080, ~host="local")}`)
+  let add10 = add(10, ...)
+  Console.log(add10(5))
+  Console.log(["a", "b"]->Array.map(apply(_, New)))
+  Console.log("x"->apply(_, Old))
+  let labeled = box(4, ...)
+  Console.log(`${box(3, ~label="n=")} ${labeled(~label="m=", ~suffix="?")} ${labeled(~label="k=")}`)
+  Console.log([1, 2]->Array.map(box(_, ~label="z=")))
+  Console.log(`${span(~from=5)} ${span(~upto=7, ~from=5)}`)
+  let g = greet
+  Console.log(g(~name="Dee"))
+  Console.log(call((~a: int, ~b: int) => a - b))
+  Console.log(sum(~from=1000000))
+  let some = Some(_)
+  let log = Console.log(_)
+  log(some("hole"))
+  let join = Array.join(_, "-")
+  Console.log(join(["p", "q"]))
+  let later = greet(...)
+  Console.log(later(~name="Eve"))
+  let orig = [1, 2, 3]
+  let changed = normalize(orig, ~extra=7)
+  Console.log(`${orig} ${changed}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Hello, Ada Hi, Bob Hello, Cy\n\
+         example.com:443 local:8080\n\
+         15\n\
+         [\"new a\", \"new b\"]\n\
+         old x\n\
+         n=3! m=4? k=4!\n\
+         [\"z=1!\", \"z=2!\"]\n\
+         10 2\n\
+         Hello, Dee\n\
+         7\n\
+         500000500000\n\
+         Some(\"hole\")\n\
+         p-q\n\
+         Hello, Eve\n\
+         [1, 2, 3] [100, 2, 3, 7]\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn stdlib_bodies_and_values() {
     // Stdlib functions written in Hex, compiled with the program, and
     // stdlib functions of any kind used as values (T46).

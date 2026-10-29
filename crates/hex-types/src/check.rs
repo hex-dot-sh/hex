@@ -905,9 +905,12 @@ impl Checker<'_> {
         let types: Vec<Type> = bindings
             .iter()
             .map(|binding| {
-                let ty = match &binding.annotation {
-                    Some(annotation) => self.type_expr(annotation),
-                    None => self.subst.fresh(),
+                let ty = match (&binding.annotation, &binding.value.kind) {
+                    (Some(annotation), _) => self.type_expr(annotation),
+                    // Its labels, and which are optional, are known before
+                    // its body calls it.
+                    (None, ExprKind::Function(function)) => self.shape(function),
+                    (None, _) => self.subst.fresh(),
                 };
                 self.bind_def(binding.name.span, ty.clone());
                 ty
@@ -926,6 +929,24 @@ impl Checker<'_> {
             let names: Vec<Span> = bindings.iter().map(|b| b.name.span).collect();
             self.generalize(&names);
         }
+    }
+
+    /// The type of `function` with every type unknown: a function with
+    /// its labeled parameters, the optional ones marked.
+    fn shape(&mut self, function: &Function) -> Type {
+        let params = function
+            .params
+            .iter()
+            .map(|param| match &param.kind {
+                ParamKind::Positional { .. } => Param::positional(self.subst.fresh()),
+                ParamKind::Labeled { label, default, .. } => Param {
+                    label: Some(label.text.clone()),
+                    optional: default.is_some(),
+                    ty: self.subst.fresh(),
+                },
+            })
+            .collect();
+        Type::Fun(params, Box::new(self.subst.fresh()))
     }
 
     /// Checks `pattern` against the type `ty` of the value it matches, and

@@ -891,6 +891,16 @@ fn partial_application_and_placeholders() {
 }
 
 #[test]
+fn recursion_with_optional_labels() {
+    // The recursive call is checked before the function's own parameters,
+    // which already say that `~acc` is optional.
+    insta::assert_snapshot!(dump(
+        "let rec count = (~from: int, ~acc=0) => if from == 0 { acc } else { count(~from=from - 1) }\n\
+         let rec walk = (n, ~seen: option<int>=?) => switch seen {\n| Some(_) => n\n| None => walk(n, ~seen=n)\n}\n"
+    ));
+}
+
+#[test]
 fn labeled_argument_errors() {
     insta::assert_snapshot!(dump(
         "let greet = (~name: string, ~greeting=\"Hello\") => `${greeting}, ${name}`\n\

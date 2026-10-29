@@ -1,0 +1,6 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let rec count = (~from: int, ~acc=0) => if from == 0 { acc } else { count(~from=from - 1) }\\n\\\n         let rec walk = (n, ~seen: option<int>=?) => switch seen {\\n| Some(_) => n\\n| None => walk(n, ~seen=n)\\n}\\n\")"
+---
+count: (~from: int, ~acc?: int) => int
+walk: (int, ~seen?: int) => int

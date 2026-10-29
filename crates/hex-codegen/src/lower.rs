@@ -27,6 +27,7 @@ use crate::rc;
 use patterns::Case;
 
 mod arrays;
+mod calls;
 mod closures;
 mod derive;
 mod errors;
@@ -256,7 +257,7 @@ impl<'a> Lowerer<'a> {
         while let Some((func, id, subst)) = self.queue.pop_front() {
             let (function, _) = self.bodies[&id];
             let (param_types, ret) = match substitute(&self.checked.def_types[&id].ty, &subst) {
-                Type::Fun(params, ret) => (params.into_iter().map(|p| p.ty).collect(), *ret),
+                Type::Fun(params, ret) => (params, *ret),
                 _ => (Vec::new(), Type::Error),
             };
             let name = self.program.functions[func.0 as usize].name.clone();
@@ -619,31 +620,6 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn ty_at(&mut self, span: Span) -> Ty {
         let ty = self.type_at(span);
         self.cx.ty(&ty, span)
-    }
-
-    /// The parameters, of the types `types`. A pattern in a parameter takes
-    /// it apart at the start of the body.
-    fn params(&mut self, function: &hex_syntax::ast::Function, types: &[Type]) -> Vec<VarId> {
-        let mut params = Vec::new();
-        let mut patterns = Vec::new();
-        for (param, ty) in function.params.iter().zip(types) {
-            match &param.kind {
-                ParamKind::Positional { pattern, .. } => {
-                    let storage = self.cx.ty(ty, pattern.span);
-                    let var = self.var(storage);
-                    patterns.push((pattern, var, ty));
-                    params.push(var);
-                }
-                ParamKind::Labeled { label, .. } => {
-                    self.cx
-                        .unsupported("a labeled parameter", "T52", label.span);
-                }
-            }
-        }
-        for (pattern, var, ty) in patterns {
-            self.bind_pattern(pattern, var, ty);
-        }
-        params
     }
 
     /// Binds the names in `pattern`, which always matches, to the parts of
@@ -1468,18 +1444,14 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// `callee(args)`, or `piped->callee(args)`.
     fn call(&mut self, expr: &Expr, callee: &Expr, piped: Option<&Expr>, args: &[Arg]) -> VarId {
-        let mut values: Vec<&Expr> = piped.into_iter().collect();
-        for arg in args {
-            match &arg.kind {
-                ArgKind::Positional(value) => values.push(value),
-                ArgKind::Labeled { label, .. } => {
-                    self.cx.unsupported("a labeled argument", "T52", label.span);
-                }
-                ArgKind::Placeholder | ArgKind::Partial => {
-                    self.cx.unsupported("partial application", "T52", arg.span);
-                }
-            }
+        if let Some(value) = self.call_with_labels(expr, callee, piped, args) {
+            return value;
         }
+        let mut values: Vec<&Expr> = piped.into_iter().collect();
+        values.extend(args.iter().filter_map(|arg| match &arg.kind {
+            ArgKind::Positional(value) => Some(value),
+            _ => None,
+        }));
         let path = match &callee.kind {
             ExprKind::Constructor(path) => return self.construct(expr, path, &values),
             ExprKind::Var(path) => path,
@@ -1552,9 +1524,10 @@ fn bind(general: &Type, concrete: &Type, subst: &mut HashMap<TyVar, Type>) {
                 bind(x, y, subst);
             }
         }
+        // Labeled parameters are the same in any order.
         (Type::Fun(ps, r), Type::Fun(qs, s)) => {
-            for (p, q) in ps.iter().zip(qs) {
-                bind(&p.ty, &q.ty, subst);
+            for (p, q) in calls::canonical(ps).into_iter().zip(calls::canonical(qs)) {
+                bind(&ps[p].ty, &qs[q].ty, subst);
             }
             bind(r, s, subst);
         }

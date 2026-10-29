@@ -386,8 +386,18 @@ sumber .hex
   pemakaian seperti nilai lokal. Nama fungsi dan global memakai nama modul
   (`Util.name`), dan simbolnya diberi nomor, jadi nama yang sama di modul
   lain tidak bentrok.
-- [ ] **T52: Sisa fitur inti.** Codegen argumen berlabel dan opsional,
+- [x] **T52: Sisa fitur inti.** Codegen argumen berlabel dan opsional,
   partial application, placeholder dan parameter `mut`.
+  Catatan: fungsi mengambil parameternya dalam satu urutan tetap, yaitu
+  posisional dulu lalu berlabel diurutkan menurut label, karena tipe fungsi
+  yang hanya beda urutan label adalah tipe yang sama. Parameter opsional
+  (default maupun `=?`) dioper sebagai `option`; default dihitung di dalam
+  fungsi pada setiap panggilan yang tidak memberinya. `f(a, ...)` dan
+  `f(_, b)` menjadi closure yang menyimpan fungsi dan argumen yang sudah
+  dihitung di tempat panggilan. Checker: `let rec` tanpa anotasi kini
+  mengenal label dan parameter opsionalnya sebelum memeriksa badannya, jadi
+  panggilan rekursif boleh melewatkan argumen opsional. Parameter `mut`
+  sudah jalan sejak T45; di sini diuji bersama label.
 
 ### F7. Tooling
 
