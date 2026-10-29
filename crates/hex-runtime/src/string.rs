@@ -22,6 +22,16 @@ pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Head
     object
 }
 
+/// The length of `object` in bytes (`String.length`, D13).
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_length(object: *const Header) -> i64 {
+    bytes(object).len() as i64
+}
+
 /// Whether two strings have the same bytes.
 ///
 /// # Safety
@@ -67,6 +77,7 @@ mod tests {
             let text = "héllo";
             let s = hex_string_new(text.as_ptr(), text.len() as u64);
             assert_eq!(bytes(s), text.as_bytes());
+            assert_eq!(hex_string_length(s), 6);
             assert_eq!((*s).size, (STRING_DATA + text.len()) as u64);
             hex_dec(s);
         }

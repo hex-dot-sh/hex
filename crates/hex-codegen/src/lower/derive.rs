@@ -13,7 +13,7 @@
 //! Show of a compound value writes into a buffer from the runtime
 //! (`hex_buf_*`), where strings and chars are written as literals.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use hex_syntax::Span;
 use hex_types::{DefId, TyCon, Type};
@@ -90,18 +90,8 @@ impl Lowerer<'_> {
         });
         self.derived.insert(key, func);
         self.uncounted.insert(func);
-        let mut builder = Builder {
-            cx: self,
-            name: String::new(),
-            subst: HashMap::new(),
-            vars: vec![Ty::Obj, Ty::Obj],
-            body: Vec::new(),
-            locals: HashMap::new(),
-            boxes: HashSet::new(),
-            lazy: HashMap::new(),
-            dead: false,
-            labels: 0,
-        };
+        let mut builder = Builder::new(self, String::new(), HashMap::new());
+        builder.vars = vec![Ty::Obj, Ty::Obj];
         builder.derive(kind, &ty, at);
         let (vars, body) = (builder.vars, builder.body);
         let target = &mut self.program.functions[func.0 as usize];

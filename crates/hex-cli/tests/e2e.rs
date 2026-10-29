@@ -483,6 +483,19 @@ fn fib_runs() {
 }
 
 #[test]
+fn mutation_runs() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
+    let dir = workdir("mutation");
+    let run = run_file(&dir, &examples.join("mutation.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "total: 10\n[1, 2, 3] [99, 2, 3]\nhome: 1\nsum: 30\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn show_and_templates() {
     let run = run(
         "show",
@@ -1093,6 +1106,35 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(
         run.stdout,
         "1 6\n330\n13\n42 {name: \"inc\", run: <function>}\n1000000\n()\nd\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn stdlib_bodies_and_values() {
+    // Stdlib functions written in Hex, compiled with the program, and
+    // stdlib functions of any kind used as values (T46).
+    let run = run(
+        "stdlib",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  ["a", "b"]->Array.forEach(Console.log)
+  Console.log(Array.map([1, 2, 3], Int.toFloat))
+  Console.log(Array.map([[1], [2, 3]], Array.length))
+  let words = Array.map(["x", "yz"], w => `<${w}>`)
+  Console.log(Array.join(words, ", "))
+  Console.log(Array.map(words, String.length))
+  let cmp = compare
+  Console.log(cmp(2, 1))
+  Console.log(Array.reduce([1, 2, 3], 0, (a, b) => a + b))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "a\nb\n[1.0, 2.0, 3.0]\n[1, 2]\n<x>, <yz>\n[3, 4]\n1\n6\n"
     );
     assert_eq!(run.status, 0);
 }

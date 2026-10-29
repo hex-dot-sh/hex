@@ -103,6 +103,30 @@ pub extern "C" fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Head
     unsafe { owning(len, len, size as usize, objects) }
 }
 
+/// A new, empty array with room for `cap` elements, so pushing them does
+/// not grow it (`Array.withCapacity`, T46); a negative `cap` is 0.
+#[no_mangle]
+pub extern "C" fn hex_array_with_capacity(cap: i64, size: u64, objects: bool) -> *mut Header {
+    unsafe { owning(0, cap.max(0) as u64, size as usize, objects) }
+}
+
+/// The strings of `object` with `sep` between them (`Array.join`, D12).
+///
+/// # Safety
+///
+/// `object` must be a live array of strings, and `sep` a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Header) -> *mut Header {
+    let mut text = Vec::new();
+    for index in 0..len(object) {
+        if index > 0 {
+            text.extend_from_slice(crate::string::bytes(sep));
+        }
+        text.extend_from_slice(crate::string::bytes(object_at(object, index)));
+    }
+    hex_string_new(text.as_ptr(), text.len() as u64)
+}
+
 /// Whether `object` can be changed in place: it owns its buffer and this
 /// is the only reference to it.
 ///
@@ -323,6 +347,29 @@ mod tests {
             assert_eq!(hex_array_push_slot(units), 1);
             hex_dec(array);
             hex_dec(units);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn join_and_capacity() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let array = of_objects(&strings(&["a", "bc", ""]));
+            let sep = hex_string_new(", ".as_ptr(), 2);
+            let joined = hex_array_join(array, sep);
+            assert_eq!(bytes(joined), b"a, bc, ");
+            let empty = hex_array_with_capacity(10, 8, true);
+            assert_eq!(len(empty), 0);
+            let index = hex_array_push_slot(empty);
+            assert_eq!((index, field::<u64>(empty, CAP).read()), (0, 10));
+            field::<u64>(empty, LEN).write(0);
+            let nothing = hex_array_join(empty, sep);
+            assert_eq!(bytes(nothing), b"");
+            for object in [array, sep, joined, empty, nothing] {
+                hex_dec(object);
+            }
         }
         assert_eq!(live_objects(), live);
     }

@@ -1,12 +1,12 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let log = Console.log\\n  let _ = Ok(1)?\\n  Ok()\\n}\\n\")"
+expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let _ = String.trim(\\\"a\\\")\\n  let _ = Ok(1)?\\n  Ok()\\n}\\n\")"
 ---
-error: this function as a value cannot be compiled yet
- --> main.hex:3:13
+error: `String.trim` cannot be compiled yet
+ --> main.hex:3:11
   |
-3 |   let log = Console.log
-  |             ^^^^^^^^^^^ comes with T46
+3 |   let _ = String.trim("a")
+  |           ^^^^^^^^^^^ comes with T47–T50
   |
   = help: the M1 compiler is still being built; see docs/plan.md
 

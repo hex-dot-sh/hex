@@ -14,9 +14,9 @@
 //! closures that change it share. Reading or changing the variable goes
 //! through the box; a closure that only reads it captures its value.
 //!
-//! A local function with a generic type (`let pair = x => (x, x)`) is
-//! lowered where it is used, once per use, with that use's types; a local
-//! `let rec` function calls itself through its own closure.
+//! A local binding with a generic type (`let pair = x => (x, x)`, `let cmp
+//! = compare`) is lowered where it is used, once per use, with that use's
+//! types; a local `let rec` function calls itself through its own closure.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -34,12 +34,12 @@ const U64: Ty = Ty::Int {
     signed: false,
 };
 
-/// A local function with a generic type, lowered where it is used.
+/// A local binding with a generic type, lowered where it is used. Only
+/// values with no effects are generic (D21.8): functions, constructors,
+/// literals, so computing one again at each use changes nothing.
 #[derive(Clone)]
 pub(super) struct Lazy {
-    pub function: Rc<hex_syntax::ast::Function>,
-    /// Where the function is written, which gives its type.
-    pub span: Span,
+    pub value: Rc<Expr>,
     /// Its own name, for a `let rec` function.
     pub itself: Option<DefId>,
 }
@@ -418,19 +418,9 @@ impl Builder<'_, '_> {
             vars: Vec::new(),
             body: Vec::new(),
         });
-        let mut inner = Builder {
-            cx: &mut *self.cx,
-            name,
-            subst,
-            vars: vec![Ty::Obj],
-            body: Vec::new(),
-            locals: HashMap::new(),
-            boxes: HashSet::new(),
-            lazy: self.lazy.clone(),
-            dead: false,
-            labels: 0,
-        };
-        let env = VarId(0);
+        let mut inner = Builder::new(self.cx, name, subst);
+        inner.lazy = self.lazy.clone();
+        let env = inner.var(Ty::Obj);
         let mut stored = vec![U64];
         stored.extend(captured.iter().map(|(_, ty, _)| *ty));
         let slots = slots(&stored);
@@ -490,7 +480,7 @@ impl Builder<'_, '_> {
                 ids.push(id);
             } else if let Some(lazy) = self.lazy.get(&id) {
                 let lazy = lazy.clone();
-                self.captures(&lazy.function.body, lazy.itself, ids, seen);
+                self.captures(&lazy.value, lazy.itself, ids, seen);
             }
         }
     }
@@ -530,17 +520,12 @@ impl Builder<'_, '_> {
             };
         }
         if let Some(lazy) = self.lazy.get(&id).cloned() {
-            // A local generic function: lowered here with this use's types.
+            // A local generic binding: lowered here with this use's types.
             let mut subst = self.subst.clone();
             let scheme = self.cx.checked.def_types[&id].ty.clone();
             bind(&scheme, &self.type_at(expr.span), &mut subst);
             let mut uses = Vec::new();
-            self.captures(
-                &lazy.function.body,
-                lazy.itself,
-                &mut uses,
-                &mut HashSet::new(),
-            );
+            self.captures(&lazy.value, lazy.itself, &mut uses, &mut HashSet::new());
             if let Some(id) = uses.iter().find(|id| self.mutable(**id)) {
                 let name = self.cx.res.def(*id).name.clone();
                 self.cx.unsupported(
@@ -550,7 +535,13 @@ impl Builder<'_, '_> {
                 );
                 return self.unit();
             }
-            return self.closure(lazy.span, &lazy.function, lazy.itself, subst);
+            if let ExprKind::Function(function) = &lazy.value.kind {
+                return self.closure(lazy.value.span, function, lazy.itself, subst);
+            }
+            let outer = std::mem::replace(&mut self.subst, subst);
+            let value = self.expr(&lazy.value);
+            self.subst = outer;
+            return value;
         }
         if self.cx.bodies.contains_key(&id) {
             let scheme = self.cx.checked.def_types[&id].clone();
@@ -570,8 +561,11 @@ impl Builder<'_, '_> {
             let address = self.let_(U64, Value::FuncAddr(code));
             return self.construct_fields(0, vec![address]);
         }
+        if self.cx.res.stdlib_files.contains(&self.cx.res.def(id).file) {
+            return self.intrinsic_value(expr, id);
+        }
         self.cx
-            .unsupported("this function as a value", "T46", expr.span);
+            .unsupported("this function as a value", "a later milestone", expr.span);
         self.unit()
     }
 

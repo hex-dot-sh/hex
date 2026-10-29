@@ -690,4 +690,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   itu, bukan pointer ke slot stack seperti tertulis di plan T45. Box
   memakai IR yang sudah ada (field dan store), dan escape analysis di M3
   bisa memindahkannya ke stack.
-- **Status:** usulan A sudah diimplementasikan di T45; menunggu keputusan.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-29)

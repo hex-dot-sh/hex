@@ -29,6 +29,7 @@ use patterns::Case;
 mod arrays;
 mod closures;
 mod derive;
+mod intrinsics;
 mod patterns;
 
 /// Lowers the program whose main file is `root`, parsed as `module`, with
@@ -244,18 +245,7 @@ impl<'a> Lowerer<'a> {
                 _ => Vec::new(),
             };
             let name = self.program.functions[func.0 as usize].name.clone();
-            let mut builder = Builder {
-                cx: self,
-                name,
-                subst,
-                vars: Vec::new(),
-                body: Vec::new(),
-                locals: HashMap::new(),
-                boxes: HashSet::new(),
-                lazy: HashMap::new(),
-                dead: false,
-                labels: 0,
-            };
+            let mut builder = Builder::new(self, name, subst);
             let params = builder.params(function, &param_types);
             builder.tail(&function.body);
             let (vars, body) = (builder.vars, builder.body);
@@ -524,7 +514,24 @@ struct Builder<'a, 'b> {
     labels: u32,
 }
 
-impl Builder<'_, '_> {
+impl<'a, 'b> Builder<'a, 'b> {
+    /// A builder for the body of the function `name`, with the type
+    /// arguments `subst`.
+    fn new(cx: &'b mut Lowerer<'a>, name: String, subst: HashMap<TyVar, Type>) -> Self {
+        Builder {
+            cx,
+            name,
+            subst,
+            vars: Vec::new(),
+            body: Vec::new(),
+            locals: HashMap::new(),
+            boxes: HashSet::new(),
+            lazy: HashMap::new(),
+            dead: false,
+            labels: 0,
+        }
+    }
+
     fn var(&mut self, ty: Ty) -> VarId {
         self.vars.push(ty);
         VarId(self.vars.len() as u32 - 1)
@@ -1314,14 +1321,11 @@ impl Builder<'_, '_> {
     }
 
     fn let_binding(&mut self, binding: &Let) {
-        if let (PatternKind::Var(name), ExprKind::Function(function)) =
-            (&binding.pattern.kind, &binding.value.kind)
-        {
+        if let PatternKind::Var(name) = &binding.pattern.kind {
             if let Some(&id) = self.cx.res.bindings.get(&name.span) {
                 if self.generic(id) {
                     let lazy = closures::Lazy {
-                        function: std::rc::Rc::new((**function).clone()),
-                        span: binding.value.span,
+                        value: std::rc::Rc::new(binding.value.clone()),
                         itself: None,
                     };
                     self.lazy.insert(id, lazy);
@@ -1382,8 +1386,7 @@ impl Builder<'_, '_> {
         };
         if self.generic(id) {
             let lazy = closures::Lazy {
-                function: std::rc::Rc::new((**function).clone()),
-                span: binding.value.span,
+                value: std::rc::Rc::new(binding.value.clone()),
                 itself: Some(id),
             };
             self.lazy.insert(id, lazy);
@@ -1519,45 +1522,21 @@ impl Builder<'_, '_> {
         }
         if self.cx.res.stdlib_files.contains(&def.file) {
             let module = self.cx.res.file_modules[def.file as usize].clone();
-            // `compare(a, b)` from Ord (D12).
-            if (module.as_str(), def.name.as_str()) == ("", "compare") {
-                let (a, b) = (self.expr(values[0]), self.expr(values[1]));
-                let ty = self.type_at(values[0].span);
-                return self.ordering(a, b, &ty, expr.span);
-            }
-            // The parts of `Array` that work on the layout (T44).
-            match (module.as_str(), def.name.as_str(), &values[..]) {
-                ("Array", "length", [array]) => {
-                    let array = self.expr(array);
-                    return self.let_(ret, Value::Length(array));
-                }
-                ("Array", "push", [place, value]) => return self.push_element(place, value),
-                _ => {}
-            }
-            // Conversions are single instructions (§2).
-            if (module.as_str(), def.name.as_str()) == ("Int", "toFloat") {
-                let value = self.expr(values[0]);
-                return self.let_(ret, Value::IntToFloat(value));
-            }
-            // Any value with Show, as text (D12).
-            if let ("Console", "log" | "error", [arg]) =
-                (module.as_str(), def.name.as_str(), &values[..])
+            let name = def.name.clone();
+            if let (("Array", "push"), [place, value]) =
+                ((module.as_str(), name.as_str()), &values[..])
             {
-                let symbol = if def.name == "log" {
-                    "hex_console_log_string"
-                } else {
-                    "hex_console_error_string"
-                };
-                let value = self.expr(arg);
-                let ty = self.type_at(arg.span);
-                let Some(text) = self.show(value, &ty, arg.span) else {
-                    return self.unit();
-                };
-                return self.let_(ret, Value::Runtime(symbol, vec![text]));
+                return self.push_element(place, value);
             }
-            let name = format!("`{module}.{}`", def.name);
-            self.cx.unsupported(&name, "T46–T50", callee.span);
-            return self.unit();
+            let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
+            let types: Vec<Type> = values.iter().map(|v| self.type_at(v.span)).collect();
+            let ret = self.type_at(expr.span);
+            let lowered = self.intrinsic((&module, &name), &args, &types, &ret, expr.span);
+            return lowered.unwrap_or_else(|| {
+                self.cx
+                    .unsupported(&format!("`{module}.{name}`"), "T47–T50", callee.span);
+                self.unit()
+            });
         }
         self.call_value(expr, callee, &values)
     }

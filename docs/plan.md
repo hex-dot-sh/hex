@@ -315,11 +315,23 @@ sumber .hex
   pemakaian; `let rec` lokal memanggil dirinya lewat closure-nya sendiri.
   Variabel `let mut` yang diubah closure disimpan di box (objek satu field)
   yang dipakai bersama, bukan pointer ke slot; closure yang hanya membaca
-  menyalin nilainya (D34, menunggu keputusan). `let rec` lokal yang saling
+  menyalin nilainya (D34). `let rec` lokal yang saling
   memanggil belum didukung.
-- [ ] **T46: Badan stdlib dalam Hex.** Fungsi di `lib/std` yang punya badan
+- [x] **T46: Badan stdlib dalam Hex.** Fungsi di `lib/std` yang punya badan
   dikompilasi bersama program (hanya yang dipakai, lewat monomorfisasi),
   ditambah beberapa intrinsic untuk array dan string.
+  File stdlib sudah dimuat dan dicek seperti modul biasa, jadi fungsi
+  berbadan langsung masuk lewat instance per tipe. Deklarasi tanpa badan
+  di-lower di `lower/intrinsics.rs` atas argumen yang sudah dihitung: tabel
+  `RUNTIME` (modul, nama, simbol runtime) untuk yang cukup satu panggilan,
+  plus intrinsic compiler (`compare`, `Int.toFloat`, `Console.*`,
+  `Array.length`, `Array.withCapacity` privat). Karena itu fungsi stdlib apa
+  pun bisa dipakai sebagai nilai (`xs->Array.forEach(Console.log)`), kecuali
+  `Array.push` (inout). Binding lokal generik (D21.8) di-lower per pemakaian.
+  Sebagai contoh dan untuk menguji: `Array.map`, `reduce`, `forEach` sudah
+  ditulis dalam Hex, `Array.join` dan `String.length` lewat runtime.
+  **mutation.hex jalan** (lebih awal dari T48); shapes.hex menunggu
+  `Float.pi` (T47).
 - [ ] **T47: Int, Float, String** sesuai D12 dan D13, dengan test.
 - [ ] **T48: Array, Option, Result** sesuai D12, sebagian besar ditulis dalam
   Hex di atas beberapa intrinsic, dengan test. **shapes.hex dan mutation.hex

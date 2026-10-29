@@ -2,15 +2,27 @@
 // spot, so they may change `let mut` variables (§5, D10).
 
 pub let length: array<'a> => int
-pub let get: (array<'a>, int) => option<'a>
-pub let make: (int, 'a) => array<'a>
-pub let map: (array<'a>, 'a => 'b) => array<'b>
-pub let filter: (array<'a>, 'a => bool) => array<'a>
-pub let reduce: (array<'a>, 'b, ('b, 'a) => 'b) => 'b
-pub let forEach: (array<'a>, 'a => unit) => unit
 // Changes the caller's array in place (D9).
 @inout(0)
 pub let push: (array<'a>, 'a) => unit
+// An empty array with room for `n` elements, for the functions below.
+let withCapacity: int => array<'a>
+pub let get: (array<'a>, int) => option<'a>
+pub let make: (int, 'a) => array<'a>
+pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> => {
+  let mut out = withCapacity(length(xs))
+  for x in xs { out->push(f(x)) }
+  out
+}
+pub let filter: (array<'a>, 'a => bool) => array<'a>
+pub let reduce = (xs: array<'a>, init: 'b, f: ('b, 'a) => 'b): 'b => {
+  let mut acc = init
+  for x in xs { acc = f(acc, x) }
+  acc
+}
+pub let forEach = (xs: array<'a>, f: 'a => unit): unit => {
+  for x in xs { f(x) }
+}
 pub let concat: (array<'a>, array<'a>) => array<'a>
 pub let join: (array<string>, string) => string
 pub let find: (array<'a>, 'a => bool) => option<'a>
