@@ -545,3 +545,58 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
      merujuk dirinya sendiri, seperti `let`.
 - **Keputusan:** sesuai usulan, butir 1–6.
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D30. Preemption untuk task yang sibuk menghitung (untuk M2)
+- **Konteks:** Overview (Concurrency) dan reference §12: scheduler M:N
+  "parks tasks on io", dan "cancellation takes effect at io calls and other
+  suspension points". Spec tidak menyebut apakah task yang menghitung tanpa io
+  (loop panjang, rekursi lewat tail call) tetap digilir. Kalau tidak, satu task
+  bisa menguasai satu thread scheduler: task lain di thread itu tertunda, dan
+  `Task.timeout` serta pembatalan tidak pernah sampai ke task tersebut.
+- **Opsi:** A. Kooperatif murni: task hanya berganti di io dan titik suspensi
+  lain. B. Compiler menyisipkan pengecekan murah di setiap putaran loop dan di
+  awal setiap fungsi (termasuk tail call): penghitung jatah per task, seperti
+  "reductions" di BEAM. Kalau jatahnya habis, task menyerah ke scheduler, dan
+  pembatalan ikut dicek di titik itu. C. Preemption lewat sinyal OS, seperti
+  Go sejak 1.14: thread bisa diinterupsi di titik mana pun.
+- **Usulan:** B.
+  - Titik pergantian selalu di tempat yang diketahui compiler, jadi keadaan
+    RC dan nilai yang masih hidup selalu konsisten. C bisa menginterupsi di
+    tengah urutan `inc`/`dec`.
+  - Biayanya satu pengurangan dan satu cabang per putaran loop atau panggilan.
+    Untuk loop pendek yang terbukti terbatas, pengecekan bisa dihapus
+    (check elimination, Performance plan, prioritas 3).
+  - Titik yang sama dipakai untuk `Task.timeout` dan pembatalan, sehingga
+    "other suspension points" punya arti yang jelas.
+  - A tidak cocok untuk server: satu request yang menghitung lama menahan
+    request lain di thread yang sama.
+- **Dampak ke M1:** tidak ada, karena M1 belum punya task.
+- **Keputusan:** B, sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D31. Kapan nilai dilepas
+- **Konteks:** Reference §12: `for x in rx` "receives until the last sender is
+  dropped". Stdlib §1: file dan koneksi "close when their last reference
+  drops". Spec tidak menyebut apakah referensi dilepas setelah penggunaan
+  terakhirnya atau di akhir blok yang memuatnya. Beberapa contoh di spec
+  bergantung pada jawabannya:
+  - §12: `tx` dibuat di luar `Task.scope`. Penerima hanya berhenti kalau `tx`
+    dilepas setelah penggunaan terakhirnya; kalau baru di akhir blok, program
+    menunggu selamanya.
+  - §10: `let buf = normalize(buf)` dengan komentar "buf is not used again,
+    so v is changed in place". Kalau `buf` yang lama baru dilepas di akhir
+    blok, rc-nya 2 dan array itu disalin.
+- **Opsi:** A. Dilepas setelah penggunaan terakhir, seperti Perceus (Koka,
+  Lean 4) dan Swift. B. Dilepas di akhir blok, seperti `Drop` di Rust dan RAII
+  di C++.
+- **Usulan:** A, dan berlaku sejak M1.
+  - Reference counting sederhana di T35 sudah melepas nilai setelah
+    penggunaan terakhirnya, sehingga perilakunya tidak berubah saat Perceus
+    masuk di M3 (kapan file ditutup, kapan channel berakhir, kapan
+    copy-on-write tidak perlu menyalin).
+  - Hex tidak punya destructor buatan pengguna, jadi satu-satunya efek yang
+    terlihat adalah kapan resource bawaan ditutup dan kapan channel berakhir.
+  - Konsekuensi untuk M2: `Task.scope` melepas closure-nya sebelum menunggu
+    task anak, supaya contoh §12 selesai.
+- **Keputusan:** A, sesuai usulan, berlaku sejak M1.
+- **Status:** diputuskan (Damaera, 2026-10-29)

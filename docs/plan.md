@@ -236,7 +236,8 @@ sumber .hex
   drop); objek statis untuk literal; penghitung alokasi untuk
   `HEX_LEAK_CHECK`. Test unit Rust.
 - [ ] **T35: IR dan lowering.** AST bertipe → IR monomorfik (satu instance per
-  tipe konkret), closure conversion, `inc`/`dec` eksplisit. Deklarasi stdlib
+  tipe konkret), closure conversion, `inc`/`dec` eksplisit; nilai dilepas
+  setelah penggunaan terakhirnya, bukan di akhir blok (D31). Deklarasi stdlib
   tanpa badan diturunkan jadi panggilan ke simbol runtime (`Console.log`
   untuk string lebih dulu). Dimulai dari subset untuk hello. Test: snapshot IR.
 - [ ] **T36: Backend Cranelift (subset).** Fungsi, operasi int dan bool,
