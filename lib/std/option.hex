@@ -1,6 +1,25 @@
 // Option (D12).
 
-pub let map: (option<'a>, 'a => 'b) => option<'b>
-pub let flatMap: (option<'a>, 'a => option<'b>) => option<'b>
-pub let getOr: (option<'a>, 'a) => 'a
-pub let okOr: (option<'a>, 'e) => result<'a, 'e>
+pub let map = (o: option<'a>, f: 'a => 'b): option<'b> =>
+  switch o {
+  | Some(x) => Some(f(x))
+  | None => None
+  }
+
+pub let flatMap = (o: option<'a>, f: 'a => option<'b>): option<'b> =>
+  switch o {
+  | Some(x) => f(x)
+  | None => None
+  }
+
+pub let getOr = (o: option<'a>, fallback: 'a): 'a =>
+  switch o {
+  | Some(x) => x
+  | None => fallback
+  }
+
+pub let okOr = (o: option<'a>, error: 'e): result<'a, 'e> =>
+  switch o {
+  | Some(x) => Ok(x)
+  | None => Error(error)
+  }

@@ -344,9 +344,15 @@ sumber .hex
   §8) dan memecah per karakter kalau pemisahnya kosong. `Float.parse`
   menerima angka desimal dan `NaN`/`Infinity`/`-Infinity` seperti Show
   (D6), bukan `inf`/`nan`. **shapes.hex jalan.**
-- [ ] **T48: Array, Option, Result** sesuai D12, sebagian besar ditulis dalam
+- [x] **T48: Array, Option, Result** sesuai D12, sebagian besar ditulis dalam
   Hex di atas beberapa intrinsic, dengan test. **shapes.hex dan mutation.hex
   jalan.**
+  Semua fungsi ditulis dalam Hex; intrinsic-nya hanya `length`, `push`,
+  `withCapacity` (privat) dan `join` dari T46. `sortBy` adalah merge sort
+  bottom-up yang stabil (elemen yang sama tetap berurutan), dan `sort`
+  memakai `compare`, jadi NaN paling akhir (§8). `get` memberi `None` di
+  luar indeks, `make` dengan `n` tidak positif memberi array kosong.
+  shapes.hex dan mutation.hex sudah jalan sejak T46–T47.
 - [ ] **T49: Error dan `?`.** Lowering `?` dengan konversi From, `Error.t`
   (`make`, `fail`, `context`, `contextWith`, `message`, `causes`, Show), dan
   `main` yang mengembalikan Error → stderr, exit 1 (D7). **errors.hex jalan.**

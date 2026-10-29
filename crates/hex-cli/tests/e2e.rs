@@ -1203,3 +1203,54 @@ fn slicing_a_string_wrongly_panics_at_the_call() {
     let message = "slice 3..1 starts after it ends";
     panics("slice_backwards", &body("3, 1"), message, 11);
 }
+
+#[test]
+fn array_option_and_result() {
+    // The M1 functions of `Array`, `Option` and `Result` (D12), written in
+    // Hex; `sortBy` is stable, and `sort` puts NaN last (§8).
+    let run = run(
+        "collections",
+        r#"type user = {name: string, age: int}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let xs = [5, 3, 8, 1]
+  Console.log(`${xs->Array.get(0)} ${xs->Array.get(4)} ${xs->Array.get(-1)} ${Array.make(3, "x")} ${Array.make(0, 1)} ${Array.make(-2, 1)}`)
+  Console.log(`${xs->Array.filter(x => x > 2)} ${Array.concat(xs, [9])} ${xs->Array.find(x => x > 4)} ${xs->Array.find(x => x > 9)}`)
+  Console.log(`${xs->Array.sort} ${xs} ${[3.0, Float.nan, 1.0, -0.0]->Array.sort} ${["pear", "apple", "fig"]->Array.sort} ${[]->Array.sort}`)
+  let users = [{name: "b", age: 30}, {name: "a", age: 20}, {name: "c", age: 30}, {name: "d", age: 20}]
+  Console.log(users->Array.sortBy((u, v) => compare(u.age, v.age))->Array.map(u => u.name)->Array.join(""))
+  Console.log(xs->Array.sortBy((a, b) => b - a))
+  let mut big = []
+  for i in 1 to 100000 { big->Array.push((i * 7919) % 100003) }
+  let sorted = Array.sort(big)
+  let mut ok = true
+  for i in 1 to Array.length(sorted) - 1 { if sorted[i - 1] > sorted[i] { ok = false } }
+  Console.log(`${ok} ${Array.length(sorted)}`)
+  Console.log(`${Some(2)->Option.map(x => x * 10)} ${None->Option.map(x => x * 10)} ${Some(2)->Option.flatMap(x => if x > 1 { Some(x) } else { None })} ${None->Option.getOr(7)} ${Some(1)->Option.okOr("missing")} ${None->Option.okOr("missing")}`)
+  let good: result<int, string> = Ok(2)
+  let bad: result<int, string> = Error("no")
+  Console.log(`${good->Result.map(x => x + 1)} ${bad->Result.map(x => x + 1)} ${good->Result.flatMap(x => Error(`got ${x}`))} ${bad->Result.mapError(String.length)} ${bad->Result.getOr(0)}`)
+  Console.log(`${Result.all([good, Ok(3)])} ${Result.all([good, bad, Error("later")])} ${Result.all([])}`)
+  Console.log(["1", "2", "x"]->Array.map(Int.parse))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"Some(5) None None ["x", "x", "x"] [] []
+[5, 3, 8] [5, 3, 8, 1, 9] Some(5) None
+[1, 3, 5, 8] [5, 3, 8, 1] [-0.0, 1.0, 3.0, NaN] ["apple", "fig", "pear"] []
+adbc
+[8, 5, 3, 1]
+true 100000
+Some(20) None Some(2) 7 Ok(1) Error("missing")
+Ok(3) Error("no") Error("got 2") Error(2) 0
+Ok([2, 3]) Error("no") Ok([])
+[Some(1), Some(2), None]
+"#
+    );
+    assert_eq!(run.status, 0);
+}

@@ -1,8 +1,37 @@
 // Result (D12).
 
-pub let map: (result<'a, 'e>, 'a => 'b) => result<'b, 'e>
-pub let flatMap: (result<'a, 'e>, 'a => result<'b, 'e>) => result<'b, 'e>
-pub let mapError: (result<'a, 'e>, 'e => 'f) => result<'a, 'f>
-pub let getOr: (result<'a, 'e>, 'a) => 'a
+pub let map = (r: result<'a, 'e>, f: 'a => 'b): result<'b, 'e> =>
+  switch r {
+  | Ok(x) => Ok(f(x))
+  | Error(e) => Error(e)
+  }
+
+pub let flatMap = (r: result<'a, 'e>, f: 'a => result<'b, 'e>): result<'b, 'e> =>
+  switch r {
+  | Ok(x) => f(x)
+  | Error(e) => Error(e)
+  }
+
+pub let mapError = (r: result<'a, 'e>, f: 'e => 'f): result<'a, 'f> =>
+  switch r {
+  | Ok(x) => Ok(x)
+  | Error(e) => Error(f(e))
+  }
+
+pub let getOr = (r: result<'a, 'e>, fallback: 'a): 'a =>
+  switch r {
+  | Ok(x) => x
+  | Error(_) => fallback
+  }
+
 // The first error, or every value.
-pub let all: array<result<'a, 'e>> => result<array<'a>, 'e>
+pub let all = (rs: array<result<'a, 'e>>): result<array<'a>, 'e> => {
+  let mut values = []
+  for r in rs {
+    switch r {
+    | Ok(x) => values->Array.push(x)
+    | Error(e) => return Error(e)
+    }
+  }
+  Ok(values)
+}
