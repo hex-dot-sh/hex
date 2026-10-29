@@ -439,8 +439,8 @@ sumber .hex
   - Program yang masih berjalan dihentikan (kill) sebelum build ulang.
     Program yang selesai sendiri dilaporkan dengan status keluarnya.
   - Reload halaman browser dari spec menunggu `Http` (M2).
-  - Stdout program yang berjalan lama tertahan di buffer runtime: D36,
-    masih terbuka.
+  - Stdout program yang berjalan lama dulu tertahan di buffer runtime.
+    Diselesaikan oleh D36 (A): ke terminal, stdout ditulis per baris.
 - [ ] **T55: Rapikan CLI.** Teks usage, `--release` (D19), exit code yang
   konsisten untuk error compile.
 

@@ -726,4 +726,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
 - **Usulan:** A. Untuk tahu apakah stdout terminal, runtime butuh
   `isatty`; tanpa crate `libc` itu bisa lewat `std::io::IsTerminal` dari
   library standar Rust, jadi tanpa dependency baru.
-- **Status:** terbuka
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-29)

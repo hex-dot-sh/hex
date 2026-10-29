@@ -1,11 +1,13 @@
 //! Console output. Standard output is buffered and flushed when the program
 //! ends, when it panics, and before anything goes to standard error, so the
-//! two keep their order in a terminal (D7).
+//! two keep their order in a terminal (D7). To a terminal it is also
+//! written at the end of every line, so the output of a program that runs
+//! for long, as under `hex dev`, shows as it comes (D36).
 //!
 //! Like every runtime function, these borrow their object arguments: the
 //! caller keeps its reference.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::sync::Mutex;
 
 use crate::object::Header;
@@ -18,12 +20,18 @@ const BUFFER: usize = 8 * 1024;
 struct Buffered<W: Write> {
     bytes: Vec<u8>,
     out: W,
+    /// Whether every line is written when it ends; found on the first
+    /// write for standard output.
+    lines: Option<bool>,
 }
 
 impl<W: Write> Buffered<W> {
     fn write(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
-        if self.bytes.len() >= BUFFER {
+        let lines = *self
+            .lines
+            .get_or_insert_with(|| std::io::stdout().is_terminal());
+        if self.bytes.len() >= BUFFER || (lines && bytes.contains(&b'\n')) {
             self.flush();
         }
     }
@@ -53,6 +61,7 @@ impl Write for Stdout {
 static STDOUT: Mutex<Buffered<Stdout>> = Mutex::new(Buffered {
     bytes: Vec::new(),
     out: Stdout,
+    lines: None,
 });
 
 fn stdout() -> std::sync::MutexGuard<'static, Buffered<Stdout>> {
@@ -112,6 +121,7 @@ mod tests {
         let mut buffered = Buffered {
             bytes: Vec::new(),
             out: Vec::new(),
+            lines: Some(false),
         };
         buffered.write(b"hello\n");
         assert!(buffered.out.is_empty());
@@ -120,5 +130,18 @@ mod tests {
         buffered.write(&vec![b'x'; BUFFER]);
         assert_eq!(buffered.out.len(), 6 + BUFFER);
         assert!(buffered.bytes.is_empty());
+    }
+
+    #[test]
+    fn writes_each_line_to_a_terminal() {
+        let mut buffered = Buffered {
+            bytes: Vec::new(),
+            out: Vec::new(),
+            lines: Some(true),
+        };
+        buffered.write(b"hello");
+        assert!(buffered.out.is_empty());
+        buffered.write(b"\n");
+        assert_eq!(buffered.out, b"hello\n");
     }
 }

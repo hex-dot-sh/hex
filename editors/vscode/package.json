@@ -1,0 +1,28 @@
+{
+  "name": "hex-language",
+  "displayName": "Hex",
+  "description": "Syntax highlighting for the Hex language",
+  "version": "0.1.0",
+  "publisher": "hex",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "hex",
+        "aliases": ["Hex", "hex"],
+        "extensions": [".hex"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "hex",
+        "scopeName": "source.hex",
+        "path": "./syntaxes/hex.tmLanguage.json"
+      }
+    ]
+  }
+}
