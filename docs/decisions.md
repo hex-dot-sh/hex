@@ -706,4 +706,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   - File yang bukan UTF-8 menjadi `Other("<path>: the file is not UTF-8
     text")`.
   - Folder induk yang tidak ada saat `writeText` menjadi `NotFound(path)`.
-- **Status:** usulan sudah diimplementasikan di T50; menunggu keputusan.
+- **Keputusan:** sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-29)

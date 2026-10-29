@@ -47,7 +47,8 @@ impl Lowerer<'_> {
     }
 
     /// `hex_main`, which the runtime calls with the program's arguments:
-    /// runs `main` and returns the tag of its `result` as the exit status,
+    /// computes the top-level values, runs `main` and returns the tag of
+    /// its `result` as the exit status,
     /// 0 for `Ok` and 1 for `Error`, after writing an error to stderr as
     /// `error: <Show>` (D7).
     pub(super) fn entry(&mut self, main: FuncId, main_id: DefId) {
@@ -67,8 +68,12 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
         });
+        let init = self.init_function();
         let mut b = Builder::new(self, "hex_main".to_string(), HashMap::new());
         let args = b.var(Ty::Obj);
+        if let Some(init) = init {
+            b.let_(Ty::Unit, Value::Call(init, Vec::new()));
+        }
         let result = b.let_(Ty::Obj, Value::Call(main, vec![args]));
         let status = b.let_(I32, Value::Tag(result));
         let one = b.let_(I32, Value::Const(Const::Int(1)));
@@ -95,6 +100,7 @@ impl Lowerer<'_> {
             then: report,
             else_: Vec::new(),
         });
+        b.release_values();
         b.leave(Stmt::Return(status));
         let (vars, body) = (b.vars, b.body);
         let target = &mut self.program.functions[func.0 as usize];

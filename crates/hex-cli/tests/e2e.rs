@@ -1397,3 +1397,81 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     assert_eq!(run.status, 1);
     assert_eq!(written.unwrap(), "hello!");
 }
+
+#[test]
+fn top_level_values_across_files() {
+    // Values are computed before `main`, a module after the modules it
+    // uses, and each file in order (D15); two modules may use one name.
+    let dir = workdir("values");
+    std::fs::write(
+        dir.join("config.hex"),
+        r#"let _ = Console.log("init config")
+pub let port = 8080
+pub let name = "app"
+pub let hosts = ["a", "b"]
+pub let empty = []
+pub let label = (s: string) => `${name}:${s}`
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("util.hex"),
+        r#"let _ = Console.log("init util")
+pub let name = "util"
+pub let banner = `${Config.name} on ${Config.port}`
+pub let (lo, hi) = (1, Config.port + 1)
+pub let tagged = Config.hosts->Array.map(Config.label)
+"#,
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"let _ = Console.log("init app")
+let greeting = Util.banner
+let twice = greeting->String.length * 2
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`${greeting} ${twice} ${Util.name} ${Config.name}`)
+  Console.log(`${Util.lo} ${Util.hi} ${Util.tagged}`)
+  let names: array<string> = Config.empty
+  let counts: array<int> = Config.empty
+  Console.log(`${Array.length(names)} ${Array.length(counts)} ${Config.label("x")}`)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "init config\ninit util\ninit app\napp on 8080 22 util app\n\
+         1 8081 [\"app:a\", \"app:b\"]\n0 0 app:x\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_panic_before_main_exits_with_101() {
+    let run = run(
+        "init_panic",
+        "let xs = [1, 2]\nlet third = xs[2]\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(third)\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(run.stdout, "");
+    assert!(
+        run.stderr
+            .starts_with("panic: index 2 out of bounds for array of length 2\n  at "),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.trim_end().ends_with("init_panic.hex:2:13"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 101);
+}

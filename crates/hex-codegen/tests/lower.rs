@@ -166,3 +166,14 @@ fn try_and_conversions() {
          pub let main = (_args: array<string>): result<unit, string> => {\n  \
          let _ = b()\n  let _ = Error(\"no\")?\n  Ok()\n}\n"));
 }
+
+#[test]
+fn top_level_values() {
+    // A global per value, set by `init` in order and released at the end;
+    // a generic value is lowered where it is used.
+    insta::assert_snapshot!(ir("let base = 40\n\
+         let (a, b) = (base + 1, \"two\")\n\
+         let none = []\n\
+         pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         let _ = a\n  let _ = b\n  let ints: array<int> = none\n  Ok()\n}\n"));
+}

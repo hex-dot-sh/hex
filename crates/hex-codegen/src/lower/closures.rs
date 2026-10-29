@@ -545,6 +545,10 @@ impl Builder<'_, '_> {
             self.subst = outer;
             return value;
         }
+        if let Some(&global) = self.cx.globals.get(&id) {
+            let stored = self.ty_at(expr.span);
+            return self.let_(stored, Value::Global(global));
+        }
         if self.cx.bodies.contains_key(&id) {
             let scheme = self.cx.checked.def_types[&id].clone();
             let used = self.type_at(expr.span);
@@ -569,7 +573,9 @@ impl Builder<'_, '_> {
         match self.cx.res.def(id).kind {
             DefKind::Value {
                 top_level: true, ..
-            } => self.cx.unsupported("a top-level value", "T51", expr.span),
+            } => self
+                .cx
+                .unsupported("this top-level value", "a later milestone", expr.span),
             // A local that an earlier error left unbound, such as a labeled
             // parameter: that error is the one to read.
             _ if !self.cx.diagnostics.is_empty() => {}

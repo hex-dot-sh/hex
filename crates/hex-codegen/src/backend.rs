@@ -26,7 +26,7 @@ use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Mod
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, STATIC_RC};
 
-use crate::ir::{ArithOp, CmpOp, Const, Conv, Location, Program, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId};
 
 /// Where the tag of a variant object is.
 const TAG_OFFSET: i32 = HEADER_SIZE as i32;
@@ -56,6 +56,7 @@ pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String
         module: ObjectModule::new(builder),
         functions: Vec::new(),
         strings: Vec::new(),
+        globals: Vec::new(),
         runtime: HashMap::new(),
         bytes: HashMap::new(),
     };
@@ -99,6 +100,8 @@ struct Backend {
     functions: Vec<ClifFunc>,
     /// The data object of each string literal.
     strings: Vec<DataId>,
+    /// The storage of each top-level value; `None` for a `unit`.
+    globals: Vec<Option<DataId>>,
     /// The runtime functions declared so far, by symbol.
     runtime: HashMap<&'static str, ClifFunc>,
     /// Read-only bytes for panic messages and file names.
@@ -205,6 +208,27 @@ impl Backend {
                 .define_data(id, &data)
                 .map_err(|e| e.to_string())?;
             self.strings.push(id);
+        }
+        for (index, (name, ty)) in program.globals.iter().enumerate() {
+            if *ty == Ty::Unit {
+                self.globals.push(None);
+                continue;
+            }
+            let clean: String = name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect();
+            let id = self
+                .module
+                .declare_data(&format!("hg{index}_{clean}"), Linkage::Local, true, false)
+                .map_err(|e| e.to_string())?;
+            let mut data = DataDescription::new();
+            data.define_zeroinit(slot_size(*ty) as usize);
+            data.set_align(16);
+            self.module
+                .define_data(id, &data)
+                .map_err(|e| e.to_string())?;
+            self.globals.push(Some(id));
         }
         Ok(())
     }
@@ -609,6 +633,13 @@ impl Emit<'_> {
         }
     }
 
+    /// The address of the top-level value `g`, or `None` for a `unit`.
+    fn global(&mut self, b: &mut FunctionBuilder, g: GlobalId) -> Option<ClifValue> {
+        let data = self.backend.globals[g.0 as usize]?;
+        let gv = self.backend.module.declare_data_in_func(data, b.func);
+        Some(b.ins().symbol_value(self.backend.pointer(), gv))
+    }
+
     /// What calling the closure in `closure` with `args`, giving a `ret`,
     /// needs: the code's address, its signature, and the arguments with
     /// the closure first.
@@ -740,6 +771,17 @@ impl Emit<'_> {
                     b.ins().store(flags, value, at, 0);
                 }
             }
+            Stmt::SetGlobal(g, var) => {
+                if let (Some(at), Some(value)) = (self.global(b, *g), self.get(b, *var)) {
+                    b.ins().store(flags, value, at, 0);
+                }
+            }
+            Stmt::DecGlobal(g) => {
+                if let Some(at) = self.global(b, *g) {
+                    let object = b.ins().load(pointer, flags, at, 0);
+                    self.call_runtime(b, "hex_dec", &[object]);
+                }
+            }
             Stmt::Return(var) => {
                 let result: Vec<_> = self.get(b, *var).into_iter().collect();
                 b.ins().return_(&result);
@@ -860,6 +902,16 @@ impl Emit<'_> {
                 let (code, signature, values) = self.closure_call(b, *closure, args, ty);
                 let call = b.ins().call_indirect(signature, code, &values);
                 b.inst_results(call).first().copied()
+            }
+            Value::Global(g) => {
+                let at = self.global(b, *g)?;
+                let t = clif_type(ty, pointer)?;
+                let value = b.ins().load(t, flags, at, 0);
+                if ty == Ty::Obj {
+                    // The variable owns a new reference (see `Value::Global`).
+                    self.call_runtime(b, "hex_inc", &[value]);
+                }
+                Some(value)
             }
             Value::FuncAddr(id) => {
                 let f = self

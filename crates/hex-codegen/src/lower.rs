@@ -20,8 +20,8 @@ use hex_types::types::substitute;
 use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
 
 use crate::ir::{
-    ArithOp, CmpOp, Const, Conv, FuncId, Function, LocId, Location, Program, Stmt, StrId, Ty,
-    Value, VarId,
+    ArithOp, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId, Location, Program, Stmt, StrId,
+    Ty, Value, VarId,
 };
 use crate::rc;
 use patterns::Case;
@@ -32,6 +32,7 @@ mod derive;
 mod errors;
 mod intrinsics;
 mod patterns;
+mod values;
 
 /// Lowers the program whose main file is `root`, parsed as `module`, with
 /// the files it loaded in `res`.
@@ -58,6 +59,9 @@ pub fn lower(
         derived: HashMap::new(),
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
+        values: Vec::new(),
+        globals: HashMap::new(),
+        top_lazy: HashMap::new(),
         uncounted: HashSet::new(),
         diagnostics: Vec::new(),
     };
@@ -67,6 +71,7 @@ pub fn lower(
     lowerer.index(&module.items, &res.file_modules[0]);
     lowerer.index_tags();
     lowerer.find_boxed();
+    lowerer.prepare_values();
 
     let main = module.items.iter().find_map(|item| match &item.kind {
         ItemKind::Let(Let {
@@ -126,6 +131,13 @@ struct Lowerer<'a> {
     wrappers: HashMap<String, FuncId>,
     /// The variables that live in a box, because a closure changes them.
     boxed: HashSet<DefId>,
+    /// The top-level values that are not functions, in the order they are
+    /// computed (D15), with their module.
+    values: Vec<(&'a Let, String)>,
+    /// The global of each top-level value.
+    globals: HashMap<DefId, GlobalId>,
+    /// The top-level values with a generic type, lowered where used.
+    top_lazy: HashMap<DefId, closures::Lazy>,
     /// Functions that count references themselves: drop functions and
     /// derived functions, which only borrow.
     uncounted: HashSet<FuncId>,
@@ -172,6 +184,7 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 ItemKind::Module { name, items } => self.index(items, &qualify(&name.text)),
+                ItemKind::Let(binding) => self.values.push((binding, module.to_string())),
                 _ => {}
             }
         }
@@ -495,6 +508,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// A builder for the body of the function `name`, with the type
     /// arguments `subst`.
     fn new(cx: &'b mut Lowerer<'a>, name: String, subst: HashMap<TyVar, Type>) -> Self {
+        let lazy = cx.top_lazy.clone();
         Builder {
             cx,
             name,
@@ -504,7 +518,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             body: Vec::new(),
             locals: HashMap::new(),
             boxes: HashSet::new(),
-            lazy: HashMap::new(),
+            lazy,
             dead: false,
             labels: 0,
         }

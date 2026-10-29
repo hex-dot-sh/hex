@@ -2,14 +2,6 @@
 source: crates/hex-codegen/tests/lower.rs
 expression: "ir(\"let limit = 10\\n\\\n         let greet = (~name: string) => name\\n\\\n         pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let _ = limit\\n  let _ = greet(~name=\\\"a\\\")\\n  Ok()\\n}\\n\")"
 ---
-error: a top-level value cannot be compiled yet
- --> main.hex:4:11
-  |
-4 |   let _ = limit
-  |           ^^^^^ comes with T51
-  |
-  = help: the M1 compiler is still being built; see docs/plan.md
-
 error: a labeled argument cannot be compiled yet
  --> main.hex:5:18
   |

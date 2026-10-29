@@ -21,6 +21,10 @@ pub struct VarId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StrId(pub u32);
 
+/// An index into [`Program::globals`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GlobalId(pub u32);
+
 /// An index into [`Program::locations`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LocId(pub u32);
@@ -60,6 +64,9 @@ pub struct Program {
     pub strings: Vec<String>,
     /// The places that can panic.
     pub locations: Vec<Location>,
+    /// The top-level values (T51, D15): their names and how they are
+    /// stored. Each starts as zero; the program's start sets it.
+    pub globals: Vec<(String, Ty)>,
 }
 
 #[derive(Debug)]
@@ -140,6 +147,11 @@ pub enum Stmt {
     Return(VarId),
     /// `panic(message)` at a location (D7): never returns.
     Panic(VarId, LocId),
+    /// Sets a top-level value, which takes over the variable.
+    SetGlobal(GlobalId, VarId),
+    /// Releases the reference a top-level object holds, as the program
+    /// ends.
+    DecGlobal(GlobalId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +192,8 @@ pub enum Value {
     /// `bool`. Floats compare with NaN equal to NaN and greater than every
     /// other value, and `0.0` equal to `-0.0` (§2).
     Compare(CmpOp, VarId, VarId),
+    /// A top-level value; an object gets a new reference.
+    Global(GlobalId),
     /// An integer converted to the float type of the variable.
     IntToFloat(VarId),
     /// An integer converted to the integer type of the variable: extended
@@ -238,7 +252,7 @@ impl Value {
     /// reference (`true`) or borrows it.
     pub fn uses(&self) -> Vec<(VarId, bool)> {
         match self {
-            Value::Const(_) | Value::FuncAddr(_) => Vec::new(),
+            Value::Const(_) | Value::FuncAddr(_) | Value::Global(_) => Vec::new(),
             Value::CallClosure(f, args) => {
                 std::iter::once(f).chain(args).map(|v| (*v, true)).collect()
             }
@@ -282,8 +296,12 @@ impl fmt::Display for Program {
         for (i, s) in self.strings.iter().enumerate() {
             writeln!(f, "str{i} = {s:?}")?;
         }
+        for (i, (name, ty)) in self.globals.iter().enumerate() {
+            writeln!(f, "g{i}: {ty} = {name}")?;
+        }
+        let header = !self.strings.is_empty() || !self.globals.is_empty();
         for (i, function) in self.functions.iter().enumerate() {
-            if i > 0 || !self.strings.is_empty() {
+            if i > 0 || header {
                 writeln!(f)?;
             }
             write!(f, "{}", Show(self, function))?;
@@ -321,6 +339,7 @@ fn block(
                         write!(line, "call closure {}({})", var(f), list(args))
                     }
                     Value::FuncAddr(id) => write!(line, "addr {}", name(id)),
+                    Value::Global(g) => write!(line, "global g{}", g.0),
                     Value::Borrow(id, args) => {
                         write!(line, "borrow call {}({})", name(id), list(args))
                     }
@@ -374,6 +393,8 @@ fn block(
                 line = format!("store {}[{}] = {}", var(a), var(i), var(value))
             }
             Stmt::Return(v) => line = format!("return {}", var(v)),
+            Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
+            Stmt::DecGlobal(g) => line = format!("dec g{}", g.0),
             Stmt::Break => line = "break".to_string(),
             Stmt::Exit(label) => line = format!("exit b{label}"),
             Stmt::Unreachable => line = "unreachable".to_string(),

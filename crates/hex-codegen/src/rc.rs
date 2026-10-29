@@ -66,7 +66,7 @@ pub fn insert(function: &mut Function) {
 fn uses(stmt: &Stmt) -> Vec<(VarId, bool)> {
     match stmt {
         Stmt::Let(_, value) => value.uses(),
-        Stmt::Assign(_, v) | Stmt::Return(v) => vec![(*v, true)],
+        Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) => vec![(*v, true)],
         Stmt::Panic(v, _) | Stmt::DecField(v, _) => vec![(*v, false)],
         Stmt::Store(object, _, v) => vec![(*object, false), (*v, true)],
         Stmt::DecElement(array, i) => vec![(*array, false), (*i, false)],
@@ -111,7 +111,9 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::DecField(..)
         | Stmt::Store(..)
         | Stmt::DecElement(..)
-        | Stmt::StoreElement(..) => {}
+        | Stmt::StoreElement(..)
+        | Stmt::SetGlobal(..)
+        | Stmt::DecGlobal(_) => {}
     }
     live.extend(uses(stmt).into_iter().map(|(v, _)| v));
     live

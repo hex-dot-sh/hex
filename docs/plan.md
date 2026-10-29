@@ -371,12 +371,21 @@ sumber .hex
   `Fs.readText`/`writeText` ditulis dalam Hex di atas fungsi runtime privat
   `read`, `write`, `status` dan `problem`: runtime mencatat hasil panggilan
   terakhir (seperti errno), lalu Hex membentuk `result` dan `fsError`, jadi
-  runtime tidak membuat nilai Hex selain string. Isi `fsError` di D35
-  (menunggu keputusan). `Console.error` sudah ada sejak T40. Pesan untuk
-  nilai top-level kini menunjuk T51, dan error lanjutan dari parameter
-  berlabel tidak dilaporkan dua kali.
-- [ ] **T51: Nilai top-level dan banyak file.** Urutan inisialisasi (D15),
+  runtime tidak membuat nilai Hex selain string. Isi `fsError` di D35.
+  `Console.error` sudah ada sejak T40. Pesan untuk nilai top-level kini
+  menunjuk T51, dan error lanjutan dari parameter berlabel tidak
+  dilaporkan dua kali.
+- [x] **T51: Nilai top-level dan banyak file.** Urutan inisialisasi (D15),
   penamaan simbol per modul, test e2e dengan beberapa file.
+  Setiap nilai top-level non-generik disimpan di global (IR baru: `global`,
+  `set`, `dec gN`). Fungsi `init` menghitung semuanya sebelum `main`,
+  modul demi modul dalam urutan resolver memuatnya (dependensi lebih dulu,
+  file utama terakhir), lalu urutan teks; `hex_main` melepas global objek
+  di akhir, jadi leak check tetap nol. `init` tidak dibuat kalau tidak ada
+  yang dihitung. Nilai top-level generik (`let empty = []`) di-lower per
+  pemakaian seperti nilai lokal. Nama fungsi dan global memakai nama modul
+  (`Util.name`), dan simbolnya diberi nomor, jadi nama yang sama di modul
+  lain tidak bentrok.
 - [ ] **T52: Sisa fitur inti.** Codegen argumen berlabel dan opsional,
   partial application, placeholder dan parameter `mut`.
 

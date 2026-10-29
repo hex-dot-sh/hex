@@ -1,0 +1,70 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"let base = 40\\n\\\n         let (a, b) = (base + 1, \\\"two\\\")\\n\\\n         let none = []\\n\\\n         pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let _ = a\\n  let _ = b\\n  let ints: array<int> = none\\n  Ok()\\n}\\n\")"
+---
+str0 = "two"
+str1 = "error: "
+g0: i64 = Main.base
+g1: i64 = Main.a
+g2: obj = Main.b
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: i64 = global g1
+  v2: obj = global g2
+  dec v2
+  v3: u64 = 0
+  v4: u64 = 8
+  v5: bool = false
+  v6: obj = runtime hex_array_new(v3, v4, v5)
+  v7 = v6
+  dec v7
+  v8: obj = construct #0()
+  return v8
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: unit = call init()
+  v2: obj = call Main.main(v0)
+  v3: i32 = tag v2
+  v4: i32 = 1
+  v5: bool = eq v3, v4
+  if v5 {
+    v6: obj = field v2.0
+    dec v2
+    v7: obj = str1
+    v8: obj = runtime hex_string_concat(v7, v6)
+    dec v7
+    dec v6
+    v9: unit = runtime hex_console_error_string(v8)
+    dec v8
+  } else {
+    dec v2
+  }
+  dec g2
+  return v3
+}
+
+fn init() -> unit {
+  v0: i64 = 40
+  set g0 = v0
+  v1: i64 = 1
+  v2: i64 = add v0, v1 at 2:20
+  v3: obj = str0
+  v4: obj = construct #0(v2, v3) drop drop(i64, obj)
+  v5: i64 = field v4.0
+  v6: obj = field v4.1
+  dec v4
+  v7 = v5
+  v8 = v6
+  set g1 = v7
+  set g2 = v8
+  v10: unit = ()
+  return v10
+}
+
+extern fn drop(i64, obj)(v0: obj) -> unit {
+  dec v0.1
+  v1: unit = ()
+  return v1
+}
