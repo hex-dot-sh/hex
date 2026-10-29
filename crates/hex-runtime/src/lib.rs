@@ -1,3 +1,15 @@
 //! Runtime linked into every Hex binary.
-//! M1: reference counting helpers, panic (exit status 101), Console output.
+//! M1: objects with reference counts, strings and arrays, buffered Console
+//! output, panic (exit status 101, D7), and the C `main` that calls the
+//! program's `hex_main` (D8).
 //! M2: green-thread scheduler, Task, Shared, Channel.
+//!
+//! Every function the compiled code calls is `extern "C"` and starts with
+//! `hex_`. M1 runs on one thread, so reference counts are not atomic yet.
+
+pub mod array;
+mod entry;
+pub mod io;
+pub mod object;
+pub mod panic;
+pub mod string;

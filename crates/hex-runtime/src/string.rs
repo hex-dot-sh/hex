@@ -1,0 +1,54 @@
+//! Strings: immutable UTF-8 bytes in an object (§2, D13).
+//!
+//! Layout: the [`Header`], the length in bytes as a `u64`, then the bytes.
+//! A literal is a static object of the same layout in the program's data.
+
+use crate::object::{hex_alloc, Header, HEADER_SIZE};
+
+/// Where the bytes of a string start.
+pub const STRING_DATA: usize = HEADER_SIZE + 8;
+
+/// A new string with a copy of `len` bytes at `bytes`, which must be UTF-8.
+///
+/// # Safety
+///
+/// `bytes` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header {
+    let object = hex_alloc((STRING_DATA as u64) + len, None);
+    let base = object as *mut u8;
+    (base.add(HEADER_SIZE) as *mut u64).write(len);
+    std::ptr::copy_nonoverlapping(bytes, base.add(STRING_DATA), len as usize);
+    object
+}
+
+/// The bytes of the string `object`, which the caller keeps alive.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+pub unsafe fn bytes<'a>(object: *const Header) -> &'a [u8] {
+    let base = object as *const u8;
+    let len = (base.add(HEADER_SIZE) as *const u64).read();
+    std::slice::from_raw_parts(base.add(STRING_DATA), len as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::{hex_dec, live_objects, test_lock};
+
+    #[test]
+    fn copies_the_bytes() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let text = "héllo";
+            let s = hex_string_new(text.as_ptr(), text.len() as u64);
+            assert_eq!(bytes(s), text.as_bytes());
+            assert_eq!((*s).size, (STRING_DATA + text.len()) as u64);
+            hex_dec(s);
+        }
+        assert_eq!(live_objects(), live);
+    }
+}

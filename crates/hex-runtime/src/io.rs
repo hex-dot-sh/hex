@@ -1,0 +1,124 @@
+//! Console output. Standard output is buffered and flushed when the program
+//! ends, when it panics, and before anything goes to standard error, so the
+//! two keep their order in a terminal (D7).
+//!
+//! Like every runtime function, these borrow their object arguments: the
+//! caller keeps its reference.
+
+use std::io::Write;
+use std::sync::Mutex;
+
+use crate::object::Header;
+use crate::string;
+
+/// Standard output is written once this much is buffered.
+const BUFFER: usize = 8 * 1024;
+
+/// Bytes collected for a writer, written in large pieces.
+struct Buffered<W: Write> {
+    bytes: Vec<u8>,
+    out: W,
+}
+
+impl<W: Write> Buffered<W> {
+    fn write(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+        if self.bytes.len() >= BUFFER {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        // Output that cannot be written (a closed pipe) is dropped, as
+        // there is nowhere to report it.
+        let _ = self.out.write_all(&self.bytes);
+        let _ = self.out.flush();
+        self.bytes.clear();
+    }
+}
+
+/// The process's standard output, without Rust's own line buffering.
+struct Stdout;
+
+impl Write for Stdout {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        std::io::stdout().lock().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stdout().lock().flush()
+    }
+}
+
+static STDOUT: Mutex<Buffered<Stdout>> = Mutex::new(Buffered {
+    bytes: Vec::new(),
+    out: Stdout,
+});
+
+fn stdout() -> std::sync::MutexGuard<'static, Buffered<Stdout>> {
+    STDOUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Adds `bytes` to standard output.
+pub fn write_stdout(bytes: &[u8]) {
+    stdout().write(bytes);
+}
+
+/// Writes what standard output has buffered.
+pub fn flush_stdout() {
+    stdout().flush();
+}
+
+/// Writes `bytes` to standard error, after standard output.
+pub fn write_stderr(bytes: &[u8]) {
+    flush_stdout();
+    let mut err = std::io::stderr();
+    let _ = err.write_all(bytes);
+    let _ = err.flush();
+}
+
+/// `Console.log` for a string: the text and a line break (D12).
+///
+/// # Safety
+///
+/// `text` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
+    let mut out = stdout();
+    out.write(string::bytes(text));
+    out.write(b"\n");
+}
+
+/// `Console.error` for a string, to standard error.
+///
+/// # Safety
+///
+/// `text` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_console_error_string(text: *const Header) {
+    let bytes = string::bytes(text);
+    let mut line = Vec::with_capacity(bytes.len() + 1);
+    line.extend_from_slice(bytes);
+    line.push(b'\n');
+    write_stderr(&line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_only_in_large_pieces_or_on_flush() {
+        let mut buffered = Buffered {
+            bytes: Vec::new(),
+            out: Vec::new(),
+        };
+        buffered.write(b"hello\n");
+        assert!(buffered.out.is_empty());
+        buffered.flush();
+        assert_eq!(buffered.out, b"hello\n");
+        buffered.write(&vec![b'x'; BUFFER]);
+        assert_eq!(buffered.out.len(), 6 + BUFFER);
+        assert!(buffered.bytes.is_empty());
+    }
+}

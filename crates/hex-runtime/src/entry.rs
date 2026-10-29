@@ -1,0 +1,117 @@
+//! The C `main` of a Hex program (feature `entry`).
+//!
+//! It passes the arguments after the program name to `hex_main` as an
+//! `array<string>` (D8). The compiler writes `hex_main`: it takes over the
+//! array, runs the program's `main`, prints its error if it returns one
+//! (D7), and returns the exit status, 0 or 1. Then standard output is
+//! flushed.
+//!
+//! With `HEX_LEAK_CHECK` set to anything but `0`, objects still allocated
+//! at the end are reported on standard error, and a program that would
+//! have exited with 0 exits with 1, so tests can find missing releases.
+
+use crate::array;
+use crate::object::{live_objects, Header};
+use crate::string::hex_string_new;
+
+/// The arguments after the program name, as an `array<string>`.
+///
+/// # Safety
+///
+/// `argv` must hold `argc` C strings.
+pub unsafe fn program_args(argc: i32, argv: *const *const std::ffi::c_char) -> *mut Header {
+    let items: Vec<*mut Header> = (1..argc.max(1) as usize)
+        .map(|i| {
+            let arg = std::ffi::CStr::from_ptr(*argv.add(i)).to_bytes();
+            hex_string_new(arg.as_ptr(), arg.len() as u64)
+        })
+        .collect();
+    array::of_objects(&items)
+}
+
+/// Flushes standard output and runs the leak check; returns the final exit
+/// status.
+pub fn finish(status: i32, leak_check: bool) -> i32 {
+    crate::io::flush_stdout();
+    match leak_report(live_objects(), leak_check) {
+        Some(report) => {
+            crate::io::write_stderr(report.as_bytes());
+            if status == 0 {
+                1
+            } else {
+                status
+            }
+        }
+        None => status,
+    }
+}
+
+fn leak_report(live: i64, leak_check: bool) -> Option<String> {
+    (leak_check && live != 0).then(|| {
+        let objects = if live == 1 {
+            "object was"
+        } else {
+            "objects were"
+        };
+        format!("leak check: {live} {objects} never freed\n")
+    })
+}
+
+#[cfg(all(feature = "entry", not(test)))]
+mod c_main {
+    use super::*;
+
+    extern "C" {
+        fn hex_main(args: *mut Header) -> i32;
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn main(argc: i32, argv: *const *const std::ffi::c_char) -> i32 {
+        let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
+        let args = program_args(argc, argv);
+        let status = hex_main(args);
+        finish(status, leak_check)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::{hex_dec, test_lock};
+    use std::ffi::CString;
+
+    #[test]
+    fn arguments_leave_out_the_program_name() {
+        let _lock = test_lock();
+        let live = live_objects();
+        let args: Vec<CString> = ["./hello", "--port", "8080"]
+            .iter()
+            .map(|a| CString::new(*a).unwrap())
+            .collect();
+        let argv: Vec<*const std::ffi::c_char> = args.iter().map(|a| a.as_ptr()).collect();
+        unsafe {
+            let array = program_args(3, argv.as_ptr());
+            assert_eq!(array::len(array), 2);
+            assert_eq!(crate::string::bytes(array::object_at(array, 0)), b"--port");
+            assert_eq!(crate::string::bytes(array::object_at(array, 1)), b"8080");
+            hex_dec(array);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn finish_keeps_the_status_without_a_leak_check() {
+        assert_eq!(finish(0, false), 0);
+        assert_eq!(finish(1, false), 1);
+    }
+
+    #[test]
+    fn leak_report_only_when_asked_and_leaking() {
+        assert_eq!(leak_report(0, true), None);
+        assert_eq!(leak_report(3, false), None);
+        assert_eq!(
+            leak_report(1, true).as_deref(),
+            Some("leak check: 1 object was never freed\n")
+        );
+    }
+}

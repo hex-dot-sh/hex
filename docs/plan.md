@@ -231,7 +231,7 @@ sumber .hex
 
 ### F5. Hello, Hex (PROMPTS langkah 6)
 
-- [ ] **T34: Runtime minimal.** `staticlib` + `rlib`; `main` C memanggil
+- [x] **T34: Runtime minimal.** `staticlib` + `rlib`; `main` C memanggil
   `hex_main(args)` (D8); stdout ber-buffer dan di-flush saat keluar;
   `hex_panic` ke stderr dan exit 101 (D7); alokasi dengan header (rc, fungsi
   drop); objek statis untuk literal; penghitung alokasi untuk
