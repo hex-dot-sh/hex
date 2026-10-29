@@ -1,0 +1,56 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: "fmt(r#\"\ntype shape=|Circle({radius:float})|Rect({w:float,h:float,})\ntype  point = { x : float , mut y:float }\nlet   area=(s:shape):float=>switch s {|Circle({radius})=>Float.pi*radius*radius\n|Rect({w,h})=>w*h}\nlet add = (a,b) => {\n    return a+b\n}\nlet pick = (flag: bool, a: string, b: string) => if flag {a} else {b}\n\n\n\nlet main=(_args:array<string>):result<unit,Error.t> =>{\n  let mut total=0\n  for x in [1,2,3] {total=total+x}\n  [10,20]->Array.forEach((x)=>{ total = total+x })\n  let names = [\"alpha\", \"beta\", \"gamma\", \"delta\", \"epsilon\", \"zeta\", \"eta\", \"theta\"]\n  let long = someFunction(firstArgument, secondArgument, thirdArgument, fourthOne)\n  let chained = names->Array.map(n => n)->Array.filter(n => n != \"beta\")->Array.sortBy(compare)\n  let ok = total > 3 && total < 100 || total == 1000 && names->Array.length > 2 && true\n  if (total > 3) { Console.log(`total ${total + 1}`) } else if total < 0 {\n    Console.log(\"negative\") } else { Console.log(\"small\") }\n  let p = {x: 1.0, y: (2.0)}\n  let q = (a + b) * c - (d - e) - -f\n  Ok()\n}\n\"#)"
+---
+type shape = Circle({radius: float}) | Rect({w: float, h: float})
+type point = {x: float, mut y: float}
+let area = (s: shape): float =>
+  switch s {
+  | Circle({radius}) => Float.pi * radius * radius
+  | Rect({w, h}) => w * h
+  }
+let add = (a, b) => {
+  a + b
+}
+let pick = (flag: bool, a: string, b: string) => if flag { a } else { b }
+
+let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut total = 0
+  for x in [1, 2, 3] { total = total + x }
+  [10, 20]->Array.forEach(x => {
+    total = total + x
+  })
+  let names = [
+    "alpha",
+    "beta",
+    "gamma",
+    "delta",
+    "epsilon",
+    "zeta",
+    "eta",
+    "theta",
+  ]
+  let long = someFunction(
+    firstArgument,
+    secondArgument,
+    thirdArgument,
+    fourthOne,
+  )
+  let chained =
+    names
+    ->Array.map(n => n)
+    ->Array.filter(n => n != "beta")
+    ->Array.sortBy(compare)
+  let ok =
+    total > 3 && total < 100 || total == 1000 && names->Array.length > 2 && true
+  if total > 3 {
+    Console.log(`total ${total + 1}`)
+  } else if total < 0 {
+    Console.log("negative")
+  } else {
+    Console.log("small")
+  }
+  let p = {x: 1.0, y: 2.0}
+  let q = (a + b) * c - (d - e) - -f
+  Ok()
+}

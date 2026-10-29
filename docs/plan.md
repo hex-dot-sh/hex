@@ -401,10 +401,29 @@ sumber .hex
 
 ### F7. Tooling
 
-- [ ] **T53: `hex fmt`.** Komentar dipertahankan, printer kanonis (D18),
+- [x] **T53: `hex fmt`.** Komentar dipertahankan, printer kanonis (D18),
   `return` di baris terakhir dihapus. Test: idempoten
   (`fmt(fmt(x)) == fmt(x)`), `examples/m1` tidak berubah, snapshot untuk
   input berantakan.
+  Catatan: printer gaya Wadler/Prettier di `hex-syntax/src/format`.
+  - Komentar ditempel di batas item, statement, case, dan elemen daftar.
+    Komentar di ujung baris menjaga jaraknya; komentar di tengah ekspresi
+    pindah ke baris sendiri setelahnya.
+  - Blok berisi satu statement boleh satu baris kalau muat. Badan fungsi
+    berupa blok selalu dipecah. `switch` sebagai badan fungsi turun ke baris
+    berikutnya, seperti di `shapes.hex`.
+  - Rantai `->` yang pecah: satu `->` per baris, sejajar dengan awal rantai,
+    seperti `examples/todo-api`. Closure sebagai argumen terakhir boleh
+    tetap di baris pemanggilnya.
+  - `return x` di baris terakhir badan fungsi menjadi `x`; `return` tanpa
+    nilai dibiarkan.
+  - Sebelum menulis, hasilnya di-parse ulang dan dibandingkan: AST harus
+    sama dan jumlah komentar tidak berkurang; kalau tidak, file dibiarkan.
+  - `hex fmt` tanpa argumen memformat semua `.hex` di direktori kerja,
+    melewati direktori tersembunyi dan `target`. File dengan error sintaks
+    tidak disentuh, dan exit code-nya 1.
+  - Di `lib/std` tiga signature di atas 80 kolom akan dipecah; file stdlib
+    belum diformat di commit ini.
 - [ ] **T54: `hex dev`.** Build dan jalankan; pantau file di akar modul
   dengan polling sekitar 200 ms; saat berubah, build ulang dan restart.
   Error compile ditampilkan tanpa keluar; argumen setelah `--` diteruskan ke

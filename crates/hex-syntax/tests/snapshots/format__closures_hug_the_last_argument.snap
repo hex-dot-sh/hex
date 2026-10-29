@@ -1,0 +1,22 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: "fmt(r#\"let main = () => {\n  items->Array.forEach(item => {\n    Console.log(item)\n    Console.log(item)\n  })\n  let updated = store->Store.update(id, todo => {...todo, title: title->Option.getOr(todo.title), done: true})\n  run(1, x => x + 1)\n  let total = shapes->Array.map(area)->Array.reduce(0.0, (a, b) => a + b)->Float.round->Float.toString\n}\n\"#)"
+---
+let main = () => {
+  items->Array.forEach(item => {
+    Console.log(item)
+    Console.log(item)
+  })
+  let updated = store->Store.update(id, todo => {
+    ...todo,
+    title: title->Option.getOr(todo.title),
+    done: true,
+  })
+  run(1, x => x + 1)
+  let total =
+    shapes
+    ->Array.map(area)
+    ->Array.reduce(0.0, (a, b) => a + b)
+    ->Float.round
+    ->Float.toString
+}

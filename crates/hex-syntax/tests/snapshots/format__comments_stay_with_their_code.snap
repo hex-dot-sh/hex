@@ -1,0 +1,30 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: "fmt(r#\"// The file's first comment.\n\n/// Adds two numbers.\nlet add = (a: int, b: int) => a + b    // same line, kept apart\n\n\n// After two blank lines.\ntype color =\n  | Red // warm\n  | Blue\nlet main = () => {\n  // first statement\n  let xs = [\n    1, // one\n    2,\n  ]\n  let y = f(xs /* inside */) // after the call\n  let z = g(/* first */ 1, 2)\n\n  switch xs {\n  // before a case\n  | [] => 0 // empty\n  | _ => 1\n  }\n  // at the end of the block\n}\n// at the end of the file\n\"#)"
+---
+// The file's first comment.
+
+/// Adds two numbers.
+let add = (a: int, b: int) => a + b    // same line, kept apart
+
+// After two blank lines.
+type color =
+  | Red // warm
+  | Blue
+let main = () => {
+  // first statement
+  let xs = [
+    1, // one
+    2,
+  ]
+  let y = f(xs /* inside */) // after the call
+  let z = g(/* first */ 1, 2)
+
+  switch xs {
+  // before a case
+  | [] => 0 // empty
+  | _ => 1
+  }
+  // at the end of the block
+}
+// at the end of the file

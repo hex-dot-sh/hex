@@ -1,0 +1,220 @@
+//! `hex fmt` (T53, D18): the examples are already in their layout, the
+//! formatter changes nothing the second time, and messy input comes out in
+//! one layout.
+
+use std::path::{Path, PathBuf};
+
+use hex_syntax::format::{format, FormatError};
+use hex_syntax::{parse, SourceFile};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fmt(text: &str) -> String {
+    match format(&SourceFile::new("test.hex", text)) {
+        Ok(out) => out,
+        Err(e) => panic!("not formatted: {e:?}"),
+    }
+}
+
+/// The `.hex` files in `dir`, relative to the repository.
+fn hex_files(dir: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(dir))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "hex"))
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn the_m1_examples_do_not_change() {
+    let files = hex_files("examples/m1");
+    assert_eq!(files.len(), 5, "{files:?}");
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(fmt(&text), text, "{}", path.display());
+    }
+}
+
+/// Formats `text` twice and checks that the second time changes nothing.
+fn idempotent(name: &str, text: &str) {
+    let once = match format(&SourceFile::new(name, text)) {
+        Ok(out) => out,
+        Err(e) => panic!("{name} not formatted: {e:?}"),
+    };
+    let twice = fmt(&once);
+    assert_eq!(twice, once, "{name} changed the second time");
+    for (i, line) in once.lines().enumerate() {
+        // Comments at the end of a line do not count (D18).
+        let code = line.split("//").next().unwrap_or(line);
+        let long_text = line.contains('"') || line.contains('`');
+        assert!(
+            code.trim_end().chars().count() <= 80 || long_text,
+            "{name}:{}: longer than 80 columns:\n{line}",
+            i + 1
+        );
+    }
+}
+
+#[test]
+fn formatting_twice_changes_nothing() {
+    let mut count = 0;
+    for dir in ["examples/m1", "examples/todo-api/src", "lib/std"] {
+        for path in hex_files(dir) {
+            let text = std::fs::read_to_string(&path).unwrap();
+            idempotent(&path.display().to_string(), &text);
+            count += 1;
+        }
+    }
+    // Every `rescript` block of the spec that parses as a file of its own.
+    for name in ["overview.md", "reference.md", "stdlib.md"] {
+        let spec = std::fs::read_to_string(root().join("docs/spec").join(name)).unwrap();
+        for (i, block) in spec.split("```rescript\n").skip(1).enumerate() {
+            let code = block.split("```").next().unwrap_or("");
+            let file = SourceFile::new("block.hex", code);
+            if !parse(&file).diagnostics.is_empty() {
+                continue;
+            }
+            idempotent(&format!("{name} block {}", i + 1), code);
+            count += 1;
+        }
+    }
+    assert!(count >= 30, "only {count} files");
+}
+
+#[test]
+fn messy_input() {
+    insta::assert_snapshot!(fmt(r#"
+type shape=|Circle({radius:float})|Rect({w:float,h:float,})
+type  point = { x : float , mut y:float }
+let   area=(s:shape):float=>switch s {|Circle({radius})=>Float.pi*radius*radius
+|Rect({w,h})=>w*h}
+let add = (a,b) => {
+    return a+b
+}
+let pick = (flag: bool, a: string, b: string) => if flag {a} else {b}
+
+
+
+let main=(_args:array<string>):result<unit,Error.t> =>{
+  let mut total=0
+  for x in [1,2,3] {total=total+x}
+  [10,20]->Array.forEach((x)=>{ total = total+x })
+  let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+  let long = someFunction(firstArgument, secondArgument, thirdArgument, fourthOne)
+  let chained = names->Array.map(n => n)->Array.filter(n => n != "beta")->Array.sortBy(compare)
+  let ok = total > 3 && total < 100 || total == 1000 && names->Array.length > 2 && true
+  if (total > 3) { Console.log(`total ${total + 1}`) } else if total < 0 {
+    Console.log("negative") } else { Console.log("small") }
+  let p = {x: 1.0, y: (2.0)}
+  let q = (a + b) * c - (d - e) - -f
+  Ok()
+}
+"#));
+}
+
+#[test]
+fn comments_stay_with_their_code() {
+    insta::assert_snapshot!(fmt(r#"// The file's first comment.
+
+/// Adds two numbers.
+let add = (a: int, b: int) => a + b    // same line, kept apart
+
+
+// After two blank lines.
+type color =
+  | Red // warm
+  | Blue
+let main = () => {
+  // first statement
+  let xs = [
+    1, // one
+    2,
+  ]
+  let y = f(xs /* inside */) // after the call
+  let z = g(/* first */ 1, 2)
+
+  switch xs {
+  // before a case
+  | [] => 0 // empty
+  | _ => 1
+  }
+  // at the end of the block
+}
+// at the end of the file
+"#));
+}
+
+#[test]
+fn closures_hug_the_last_argument() {
+    insta::assert_snapshot!(fmt(r#"let main = () => {
+  items->Array.forEach(item => {
+    Console.log(item)
+    Console.log(item)
+  })
+  let updated = store->Store.update(id, todo => {...todo, title: title->Option.getOr(todo.title), done: true})
+  run(1, x => x + 1)
+  let total = shapes->Array.map(area)->Array.reduce(0.0, (a, b) => a + b)->Float.round->Float.toString
+}
+"#));
+}
+
+#[test]
+fn parentheses_only_where_needed() {
+    let cases = [
+        ("let a = (1 + 2) * 3\n", "let a = (1 + 2) * 3\n"),
+        ("let a = 1 + (2 * 3)\n", "let a = 1 + 2 * 3\n"),
+        ("let a = a - (b - c)\n", "let a = a - (b - c)\n"),
+        ("let a = (a - b) - c\n", "let a = a - b - c\n"),
+        ("let a = (a < b) == c\n", "let a = (a < b) == c\n"),
+        ("let a = -(-x)\n", "let a = -(-x)\n"),
+        ("let a = (x => x)(1)\n", "let a = (x => x)(1)\n"),
+        ("let a = (x->f)(1)\n", "let a = (x->f)(1)\n"),
+        ("let a = (f(x))\n", "let a = f(x)\n"),
+        (
+            "let a = if ({x: 1}).x > 0 { 1 } else { 2 }\n",
+            "let a = if ({x: 1}).x > 0 { 1 } else { 2 }\n",
+        ),
+        ("let a = !(x->f)\n", "let a = !x->f\n"),
+        ("let f = (x) => x\n", "let f = x => x\n"),
+        (
+            "let f = (g: (int => int)): (int => int) => g\n",
+            "let f = (g: int => int): (int => int) => g\n",
+        ),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(fmt(input), expected, "for {input:?}");
+    }
+}
+
+#[test]
+fn return_on_the_last_line_goes() {
+    assert_eq!(
+        fmt("let f = (x: int) => {\n  if x > 0 { return 1 }\n  return x\n}\n"),
+        "let f = (x: int) => {\n  if x > 0 { return 1 }\n  x\n}\n"
+    );
+    // A bare `return` stays: without it the block would end in a value.
+    assert_eq!(
+        fmt("let f = () => {\n  g()\n  return\n}\n"),
+        "let f = () => {\n  g()\n  return\n}\n"
+    );
+}
+
+#[test]
+fn literals_keep_their_spelling() {
+    let text = "let a = (1_000, 0xff, 7i32, 1.5e3, \"tab\\t\\u{e9}\", 'x', '\\n')\n";
+    assert_eq!(fmt(text), text);
+    let template = "let t = `a ${ x + 1 } b ${y}`\n";
+    assert_eq!(fmt(template), "let t = `a ${x + 1} b ${y}`\n");
+}
+
+#[test]
+fn a_file_with_errors_is_not_formatted() {
+    let Err(FormatError::Syntax(errors)) = format(&SourceFile::new("bad.hex", "let = 1\n")) else {
+        panic!("formatted a file with errors");
+    };
+    assert!(!errors.is_empty());
+}
