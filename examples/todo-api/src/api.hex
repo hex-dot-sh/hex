@@ -27,7 +27,7 @@ let idParam = (req: Http.request): result<int, error> => {
   raw->Int.parse->Option.okOr(BadId(raw))
 }
 
-pub let routes = (store: Store.t): Http.router =>
+pub let routes = (store: Store.t): Http.router<error> =>
   Http.router(~onError=toResponse)
   ->Http.use(Http.Middleware.logger)
 

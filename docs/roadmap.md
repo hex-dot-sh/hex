@@ -14,10 +14,12 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - Selesai kalau: semua program di `examples/m1/` jalan dan lolos test
 
 ## M2 — Server: "todo API jalan" → rilis publik pertama
-- Runtime green thread, scheduler, io (io_uring/kqueue); task stack 1 MB virtual
+- Runtime green thread, scheduler, io lewat mio (epoll/kqueue, D43); task
+  stack 1 MB virtual
 - Task, Shared, Channel
-- Http HTTP/1.1 (membungkus hyper), Json + @deriving(json/from), Error.t,
-  Log, Time, Env
+- Server Http HTTP/1.1 di atas httparse (D38; klien di M5, D44),
+  Json + @deriving(json/from), Error.t, Log, Time, Env
+- HashMap dan HashSet (D40); subset Flag + @deriving(flags) (D39)
 - `hex test`: prefix test, Test.equal, Http.test, Fs.withMemory
 - Benchmark pertama HTTP/JSON vs Go
 - Selesai kalau: `examples/todo-api/` jalan persis seperti ditulis
@@ -36,7 +38,7 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 ## M5 — Web lengkap
 - Html/Attr/Htmx, Sql + hex/postgres + hex/sqlite
 - TLS, HTTP/2, cross-compile (termasuk Windows)
-- Flag, Crypto, `hex prof`, fuzz dan bench
+- Klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 
 ## Setelahnya
 Http.live, WebSocket, select, dyn dan associated types, custom deriving,

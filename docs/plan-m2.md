@@ -1,0 +1,241 @@
+# Rencana M2: server
+
+**Status: aktif** (disetujui 2026-10-29). Rencana M1 ada di `docs/plan-m1.md`;
+T56 selesai di macOS saja (D37). Keputusan D22 dan D38–D50 sudah diambil.
+
+Sumber: `CLAUDE.md`, `docs/roadmap.md` (M2), `docs/spec/` dan
+`examples/todo-api/`. M2 selesai kalau `examples/todo-api/` jalan persis
+seperti ditulis: `hex build` dan `hex dev` jalan di direktori paket, server
+menjawab semua permintaan di tabel di bawah, dan `hex test` lolos, di macOS
+dan Linux.
+
+Penomoran tugas melanjutkan M1 (T57 dan seterusnya).
+
+## Cara kerja
+
+Sama dengan M1, ditambah dua aturan:
+
+- Satu tugas per kali, berurutan. Satu tugas = satu commit.
+- Sebelum commit: `cargo test`, `cargo fmt`, `cargo clippy -- -D warnings` lolos.
+- Test parser dan pesan error memakai snapshot (`insta`).
+- Pesan error untuk pengguna berbahasa Inggris, menunjuk baris dan kolom, dan
+  memberi saran perbaikan kalau ada.
+- Fitur di luar spec tidak ditambahkan. Kalau spec ambigu: catat di
+  `docs/decisions.md`, lalu tanya.
+- Kode runtime yang memakai `unsafe` (stack, pergantian konteks, syscall)
+  diberi komentar `SAFETY:` dan diuji dengan test Rust di `hex-runtime`.
+- Mulai F2, setiap tugas runtime diuji di macOS dan di Linux lewat Docker
+  sebelum commit (D47).
+
+## Keluaran yang diharapkan
+
+`hex dev -- --port 8080` di `examples/todo-api/` mencetak `listening on :8080`.
+Lalu, berurutan pada server yang sama:
+
+| Permintaan | Status | Body |
+| --- | --- | --- |
+| `POST /todos` `{"title": "Write the parser"}` | 201 | `{"id":1,"title":"Write the parser","done":false}` |
+| `GET /todos` | 200 | `[{"id":1,"title":"Write the parser","done":false}]` |
+| `GET /todos/1` | 200 | `{"id":1,"title":"Write the parser","done":false}` |
+| `PATCH /todos/1` `{"done": true}` | 200 | `{"id":1,"title":"Write the parser","done":true}` |
+| `GET /todos/abc` | 400 | `{"error":"\"abc\" is not a todo id"}` |
+| `GET /todos/42` | 404 | `{"error":"no todo with id 42"}` |
+| `POST /todos` `{"title": "   "}` | 422 | `{"error":"title must not be empty"}` |
+| `POST /todos` `{title:` | 400 | `{"error":"request body is not valid JSON"}` |
+| `POST /todos` `{}` | 400 | `{"error":"unexpected JSON: missing field \"title\" at $"}` |
+| `DELETE /todos/1` | 204 | kosong |
+| `DELETE /todos/1` | 404 | `{"error":"no todo with id 1"}` |
+| `GET /tidak-ada` | 404 | `not found` (teks polos) |
+| `PUT /todos/1` | 405 | `method not allowed`, header `allow` |
+
+- Setiap permintaan menghasilkan satu baris log di stderr, misalnya
+  `time=... level=INFO msg="request" method=GET path=/todos status=200
+  duration=1.24ms`.
+- SIGTERM: server berhenti dengan rapi, `main` mengembalikan `Ok()`, exit 0.
+- `hex test` di `examples/todo-api/`: mencetak
+  `ok    todo-api  4 tests (3 subtests)  ...`, exit 0.
+- Format JSON, teks `decodeError`, log dan `hex test` mengikuti D48.
+
+## Keputusan
+
+Sudah diputuskan:
+
+| | Isi | Dipakai di |
+| --- | --- | --- |
+| D22 | Unwinding dengan landing pad; panic di `Shared.modify` membatalkan perubahan | T63, T69, T70 |
+| D38 | Server HTTP/1.1 sendiri di atas `httparse`; HTTP/2 diputuskan di M5 | T73 |
+| D39 | Subset `Flag` dan `@deriving(flags)` masuk M2 | T59 |
+| D40 | `HashMap`, `HashSet` dan `Hash` turunan masuk M2 | T58 |
+| D41 | Scheduler M:N; RC atomik hanya untuk nilai yang ditandai "dibagi" | T64, T65 |
+| D42 | Fungsi `test...` tanpa anotasi: tipe error yang belum terikat menjadi `Error.t` | T76 |
+| D43 | Pergantian konteks dengan assembly sendiri, `libc`, io lewat `mio`; io_uring dihapus dari rencana | T62, T66 |
+| D44 | Klien HTTP ditunda ke M5 | T73 |
+| D45 | Paket dengan `hex.toml`, akar modul `src/` | T57 |
+| D46 | Overflow stack: cek stack pointer di awal fungsi, lalu panic biasa | T63 |
+| D47 | Linux diuji lewat Docker lokal | T56a dan seterusnya |
+| D48 | Teks dan format: JSON, `Show` tipe stdlib baru, jawaban HTTP bawaan dan batasnya, log, `hex test`, nama flag | T59, T60, T72–T76 |
+| D49 | API stdlib M2, termasuk `Map` sederhana untuk `Fs.withMemory`; `Test.equal` yang gagal menghentikan test; `Channel.sender`/`Channel.receiver` | T58 dan seterusnya |
+| D50 | `Http.router<'e>`; `api.hex` memakai `: Http.router<error>` | T74 |
+
+Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
+memakainya, jadi bisa tetap terbuka selama M2.
+
+D43 mengubah teks overview (Concurrency dan Performance plan). Doc spec perlu
+diperbarui dan diekspor ulang ke `docs/spec/`.
+
+## Arsitektur M2
+
+```
+hex-cli      hex build / dev / test di direktori paket (hex.toml)
+hex-types    signature stdlib M2, @deriving(json, flags), aturan tangkapan task
+hex-codegen  titik jatah (D30), landing pad (D22), cek batas stack (D46)
+hex-runtime
+  task       stack 1 MB virtual + guard page, pergantian konteks (asm)
+  sched      M:N work-stealing, satu thread per core, main sebagai task
+  io         mio (epoll / kqueue), timer, pool thread untuk Fs
+  rc         penanda "dibagi" dan RC atomik untuk nilai yang dibagi (D41)
+  http       parser dan koneksi HTTP/1.1 (D38), satu task per request
+lib/std      Task, Shared, Channel, Json, Http, Log, Time, Env, Test, HashMap, Flag
+```
+
+- Kode yang menunggu io ditulis biasa. Fungsi runtime mencoba syscall
+  non-blocking; kalau belum siap, ia mendaftarkan socket ke `mio`, memarkir
+  task, dan mencoba lagi saat task dibangunkan.
+- `Fs` dari M1 tetap blocking, tetapi dijalankan di pool thread terpisah agar
+  scheduler tidak macet (seperti `#[export(blocking)]` di reference §13).
+- Request arena, Perceus dan borrow inference tetap di M3. M2 hanya perlu
+  benar dan bebas leak, belum cepat.
+
+## Dependency
+
+Disetujui lewat D38 dan D43:
+
+- `libc`: `mmap`/`mprotect` untuk stack, sinyal (SIGTERM, SIGINT). Sudah ada
+  di `Cargo.lock` sebagai dependency tidak langsung.
+- `mio`: socket non-blocking dan notifikasi kejadian (epoll, kqueue, IOCP).
+- `httparse`: parser request HTTP/1.1.
+- Untuk benchmark saja (bukan dependency Cargo): Go, dan `wrk` atau `oha`.
+
+## Tugas
+
+### F0. Sisa M1
+
+- [ ] **T56a: Penerimaan M1 di Linux** (D37, D47). Image Docker Linux aarch64
+  dengan Rust dan `cc`; jalankan `cargo test` dan pemeriksaan T56. Perbaiki
+  perbedaan ELF/Mach-O, ABI dan pesan error `Fs`. Skrip untuk menjalankannya
+  lagi disimpan di repo, karena dipakai setiap tugas runtime. x86-64 lewat
+  emulasi kalau waktunya masih wajar.
+
+### F1. Paket dan modul tanpa runtime
+
+- [ ] **T57: Paket dengan `hex.toml`** (D45). Parser kecil untuk `[package]`
+  (`name`, `version`, `hex`). Akar modul `src/`, `main` di `src/main.hex`.
+  `hex build`, `hex dev` dan (nanti) `hex test` tanpa argumen di direktori
+  paket. Versi `hex` yang tidak dikenal dan `[dependencies]` menjadi error
+  yang jelas. Test: snapshot error, build paket kecil di
+  `crates/hex-cli/tests/`.
+- [ ] **T58: `Hash`, `HashMap` dan `Map`** (D40, D49). Codegen `Hash`
+  turunan untuk semua tipe yang punya `Eq`. Float mengikuti `Eq`-nya
+  (SameValueZero): `0.0` dan `-0.0` sama hash-nya, begitu juga semua NaN.
+  `HashMap` dan `HashSet` dengan API dari D49, ditulis sebagian besar dalam
+  Hex, berubah di tempat lewat `let mut` dan field `mut` (D9). `Map` persisten
+  sebagai array terurut. Test: e2e, leak check, perilaku copy-on-write.
+- [ ] **T59: `Flag` dan `@deriving(flags)`** (subset D39). `Flag.parse(args,
+  ~defaults)` untuk record; error dengan pesan yang menyebut flag-nya.
+  Test: snapshot pesan error, e2e dengan `main.hex` todo-api tanpa server.
+- [ ] **T60: `Json`.** `Json.t`, `parse`, `print` (format D48), konstruktor
+  (`object`, `array`, `string`, ...), `Json.decodeError`. Angka mengikuti
+  tabel deriving di reference §8 (`i128`/`u128` sebagai string, NaN sebagai
+  `null`). Test: korpus JSONTestSuite yang relevan, fuzz parse/print.
+- [ ] **T61: `@deriving(json)`.** `toJson`/`fromJson`, dan
+  `createFromJson`/`patchFromJson` untuk tipe selain `t`. Field opsional,
+  varian dengan dan tanpa payload, `@json.case`, `@json.key`, `@json.skip`,
+  `@json.default`, `@json.string`. Error compile kalau tipe field tidak
+  mendukung JSON. Test: snapshot error, round-trip, `todo.hex`.
+
+### F2. Runtime green thread
+
+- [ ] **T62: Stack dan pergantian konteks** (D43). Stack 1 MB virtual dengan
+  guard page, pergantian konteks dalam assembly untuk x86-64 dan aarch64,
+  spawn dan yield di satu thread. Test: test Rust di `hex-runtime`, ribuan
+  task idle.
+- [ ] **T63: Task di codegen.** `main` berjalan sebagai task. Titik jatah di
+  header loop dan awal fungsi (D30), cek batas stack (D46), panic hanya
+  menghentikan task-nya dengan landing pad dan pelepasan RC (D22). Di `main`,
+  panic tetap keluar dengan 101 (D7). Test: e2e panic di task, leak check
+  setelah panic, loop panjang tidak menahan task lain, rekursi tanpa batas.
+- [ ] **T64: Scheduler M:N** (D41). Satu thread per core, antrean per thread,
+  work stealing, parkir dan bangunkan. Console aman dipakai dari banyak thread
+  (D36 tetap berlaku). Test: stress test Rust, e2e banyak task.
+- [ ] **T65: RC lintas thread** (D41). Nilai diberi penanda saat dibagi
+  (`Shared.make`, `Channel.send`, tangkapan task); inc/dec memeriksa penanda.
+  Test: stress test, leak check, ThreadSanitizer di Linux.
+- [ ] **T66: io dan timer** (D43). Socket non-blocking lewat `mio`, timer
+  untuk `Task.sleep` dan timeout, pool thread untuk `Fs` blocking. Test: test
+  Rust di macOS dan Linux, e2e `Task.sleep`.
+
+### F3. Task, Shared, Channel
+
+- [ ] **T67: Aturan tangkapan task di type checker.** Closure yang dijalankan
+  task lain hanya boleh menangkap nilai immutable, `Shared` dan channel;
+  `let mut` tidak boleh menyeberang (reference §12). Pesan error menunjuk
+  variabelnya dan menyarankan `Shared`. Test: snapshot error.
+- [ ] **T68: `Task`.** `scope`/`spawn`, `both`, `map` (hasil berurutan),
+  kegagalan dan pembatalan merambat ke saudara, `Task.scope` melepas
+  closure-nya sebelum menunggu (D31). Test: e2e contoh reference §12.
+- [ ] **T69: `Task.timeout`, `sleep`, `isolate`.** Pembatalan di io dan titik
+  jatah. `isolate` mengubah panic menjadi `Error(panic)` dengan
+  `panic.message`. Test: e2e, leak check setelah pembatalan.
+- [ ] **T70: `Shared`.** `make`, `get` (snapshot, tidak pernah menunggu),
+  `update`, `modify` dengan parameter `mut`; angka lewat instruksi atomik,
+  nilai besar lewat lock internal singkat; panic di `modify` membatalkan
+  perubahan (D22). Test: stress test, `store.hex` dari todo-api.
+- [ ] **T71: `Channel`.** `bounded(n)`, `send` menunggu saat penuh,
+  `for x in rx` berakhir saat sender terakhir dilepas (D31). Test: e2e
+  contoh reference §12.
+
+### F4. Stdlib server
+
+- [ ] **T72: `Log`, `Time`, `Duration`, `Env`** dengan API dari D49: level dan
+  field log dalam format D48, `Time.now`, `Time.since`,
+  `Duration.seconds`, `Env.get`. Test: e2e, snapshot format log.
+
+### F5. Http
+
+- [ ] **T73: Server HTTP/1.1** (D38, tanpa klien: D44). Listener, satu task
+  per koneksi, keep-alive, chunked, batas ukuran header dan body, timeout
+  header dan body, shutdown rapi saat SIGTERM. Test: test socket mentah untuk
+  kasus sulit (request smuggling, header terpotong), fuzz parser.
+- [ ] **T74: Router.** `Http.router<'e>(~onError)` (D50), `get`/`post`/`patch`/
+  `delete`, pola `:param`, `Http.param`, `Http.use`,
+  `Http.Middleware.logger`, 404 dan 405 (D48). Setiap request di task-nya
+  sendiri; panic menjadi 500; `Error` yang tidak dipetakan dicatat dengan
+  rantai lengkapnya dan menjadi 500 polos (stdlib §3). Test: e2e.
+- [ ] **T75: Request dan response.** `Http.json(~status)`, `text`,
+  `noContent`, `Http.Request.json`, `Http.Response.json`, `httpError`.
+  `Http.serve(app, ~port)`. Test: e2e `api.hex` dan `main.hex` dengan klien
+  HTTP dari test Rust.
+
+### F6. `hex test`
+
+- [ ] **T76: `hex test`.** Menemukan `_test.hex` dan fungsi berawalan `test`
+  (`() => unit` atau `() => result<unit, 'e>`, D42), test melihat item privat
+  modulnya, berjalan paralel sebagai task, `-run`. `Test.equal` dengan diff,
+  `Test.run` untuk subtest, `Test.error` dan `Test.fatal`. Gagal kalau
+  pengecekan gagal, `Error` dikembalikan, atau panic. Test: snapshot keluaran
+  lolos dan gagal.
+- [ ] **T77: Override per task.** Mekanisme override task-local untuk io
+  stdlib (stdlib §7), `Fs.withMemory` (mengembalikan hasil dan file akhir),
+  `Http.test(app, req)` tanpa socket, dan pembangun
+  `Http.Request.get`/`post`/`patch`/`delete`. Test: `api_test.hex` lolos,
+  test paralel tidak melihat override satu sama lain.
+
+### F7. Penutup
+
+- [ ] **T78: Benchmark pertama.** HTTP plaintext dan JSON gaya TechEmpower,
+  Hex lawan Go `net/http`, skrip di `bench/` dan hasilnya di
+  `docs/bench/m2.md`. Ini pengukuran, bukan syarat lulus: target di
+  Performance plan baru diganti angka sungguhan di M3.
+- [ ] **T79: Penerimaan M2.** Semua baris tabel keluaran cocok, `hex test`
+  lolos, leak check nol (termasuk setelah panic dan pembatalan), di macOS dan
+  Linux. Perbarui `README.md` dan bagian milestone di `CLAUDE.md` menjadi M3.

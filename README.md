@@ -5,8 +5,8 @@ tanpa garbage collector. Situs: hex.sh
 
 Status: **M1 (bahasa inti) selesai di macOS**. Program CLI kecil bisa
 di-build dan jalan: semua program di `examples/m1/` keluar persis seperti
-tabel di `docs/plan.md`, tanpa objek yang bocor. Linux belum diuji (D37).
-Berikutnya M2 (server dan `examples/todo-api/`); lihat `docs/roadmap.md`.
+tabel di `docs/plan-m1.md`, tanpa objek yang bocor. Linux belum diuji (D37).
+Sekarang M2 (server dan `examples/todo-api/`); lihat `docs/plan-m2.md`.
 
 Yang ada di M1:
 - **Bahasa:** sintaks reference §1–9, type checker dengan inferensi, record,
@@ -45,6 +45,7 @@ dilepas dan keluar dengan status 1.
 ## Dokumen
 - `docs/spec/`        spec bahasa (sumber kebenaran)
 - `docs/roadmap.md`   milestone M1–M5
-- `docs/plan.md`      daftar tugas M1 (dibuat oleh Claude Code)
+- `docs/plan-m1.md`   daftar tugas M1 (dibuat oleh Claude Code)
+- `docs/plan-m2.md`   daftar tugas M2
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
 - `PROMPTS.md`        prompt awal untuk Claude Code

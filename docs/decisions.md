@@ -8,7 +8,7 @@ Dicatat saat membangun compiler. Format setiap entri:
 - **Usulan:** opsi yang disarankan dan alasannya
 - **Status:** terbuka / diputuskan (oleh siapa)
 
-Nomor D1–D21 dirujuk dari `docs/plan.md`.
+Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 
 ---
 
@@ -382,7 +382,8 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   array). (b) Seperti Rust: `Shared` ditandai rusak, dan setiap akses
   berikutnya ikut panic. Usulan: (a), karena sejalan dengan "a change is never
   visible through another name".
-- **Status:** terbuka (diputuskan sebelum desain runtime M2)
+- **Keputusan:** A, dan (a) untuk `Shared.modify`.
+- **Status:** diputuskan (Damaera, 2026-10-29)
 
 ## [2026-10-28] D23. Baris baru di dalam string
 - **Konteks:** Reference §2 tidak menyebut apakah literal `"..."` boleh berisi
@@ -739,4 +740,316 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   Yang paling mungkin berbeda: format object (ELF vs Mach-O), ABI aarch64
   Apple vs Linux, x86_64, dan pesan error sistem di `Fs`. Uji Linux
   dilakukan nanti, misalnya di CI.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D38. Library HTTP/1.1 untuk server (M2)
+- **Konteks:** Roadmap M2: "Http HTTP/1.1 (membungkus hyper)". Spec tidak
+  menyebut library; stdlib §5 hanya meminta HTTP/1.1 dan HTTP/2. hyper
+  berbasis `Future`/`Waker`, sedangkan runtime Hex memakai green thread
+  stackful (reference §12), jadi hyper butuh jembatan async ke green thread.
+- **Opsi:** A. Bungkus hyper. B. Lapisan HTTP/1.1 sendiri di atas `httparse`,
+  ditulis gaya blocking di atas green thread (seperti may-minihttp). C. B
+  untuk HTTP/1.1, dan HTTP/2 diputuskan di M5.
+- **Usulan:** C. Lebih cocok dengan runtime, dan dependency-nya kecil
+  (`httparse` juga dipakai hyper). Kebenaran protokol jadi tanggungan kita,
+  jadi parser diuji dengan korpus kasus sulit (request smuggling, header
+  terpotong) dan fuzzing.
+- **Keputusan:** C. Roadmap M2 diperbarui.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D39. `Flag` dan `@deriving(flags)` di M2
+- **Konteks:** `examples/todo-api/src/main.hex` memakai `@deriving(flags)` dan
+  `Flag.parse(args, ~defaults=...)`, padahal roadmap dan D33 menaruh keduanya
+  di M5. M2 selesai kalau todo-api jalan persis seperti ditulis.
+- **Opsi:** A. Subset ke M2. B. Ubah `main.hex` agar mengurai `args` sendiri.
+- **Usulan:** A. Subset: field `int`, `float`, `bool`, `string` dan `option`;
+  `--name value` dan `--name=value`; `~defaults`. Sisanya tetap M5.
+- **Keputusan:** A. Roadmap M2 dan pesan "planned for" di type checker
+  diperbarui.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D40. `HashMap` dan `HashSet` di M2
+- **Konteks:** `examples/todo-api/src/store.hex` memakai `HashMap`. Modulnya ada
+  di core (stdlib §3), tetapi tidak disebut di roadmap M1 maupun M2. Trait
+  `Hash` sudah dikenal type checker, tetapi belum punya codegen.
+- **Opsi:** A. Masuk M2 dengan API minimal. B. Ubah `store.hex` memakai `Map`,
+  yang juga belum ada.
+- **Usulan:** A. `HashMap` dan `HashSet`: `make`, `get`, `set`, `remove`,
+  `values`, `keys`, `length`, berubah di tempat lewat `let mut` (D9). `Hash`
+  turunan mengikuti `Eq` (SameValueZero untuk float). Daftar persisnya masuk
+  API stdlib M2.
+- **Keputusan:** A. Roadmap M2 diperbarui.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D41. Thread scheduler dan reference count (M2)
+- **Konteks:** Overview (Concurrency): scheduler M:N work-stealing, dan
+  "reference counts stay non-atomic until a value is first shared across
+  threads, then switch to atomic, as in Lean 4".
+- **Opsi:** A. M:N sejak M2, dengan penanda "dibagi" dan RC atomik untuk nilai
+  yang ditandai. B. M:N dengan RC yang selalu atomik. C. Satu thread scheduler
+  di M2, multi-thread di M3.
+- **Usulan:** A. B dan C harus dibongkar di M3, dan C membuat benchmark lawan
+  Go di M2 tidak berarti. Nilai ditandai saat dibagi (`Shared.make`,
+  `Channel.send`, tangkapan task). Jalur yang terlewat menjadi crash yang sulit
+  dilacak, jadi dijaga dengan stress test dan ThreadSanitizer.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D42. Tipe error fungsi test tanpa anotasi
+- **Konteks:** Stdlib §7: fungsi test bertipe `() => unit` atau
+  `() => result<unit, 'e>`. `testCreateThenFetch` di
+  `examples/todo-api/src/api_test.hex` tidak diberi anotasi dan memakai `?`
+  pada `httpError` lalu `Json.decodeError`. Di M1, `?` pertama menetapkan tipe
+  error fungsi yang belum dianotasi, jadi `?` kedua gagal.
+- **Opsi:** A. Untuk fungsi berawalan `test` saja: kalau tipe kembaliannya
+  tidak dianotasi dan tipe errornya belum terikat, tipe errornya `Error.t`
+  (konversi D16). B. Wajib anotasi; ubah contoh.
+- **Usulan:** A. Contoh tetap seperti ditulis, dan fungsi biasa tidak berubah.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D43. Pergantian task dan lapisan io (M2)
+- **Konteks:** Overview (Concurrency): scheduler "parks tasks on io, using
+  io_uring, kqueue or IOCP depending on the OS". Roadmap M2: "io
+  (io_uring/kqueue)". Library standar Rust hanya punya io blocking, tanpa API
+  notifikasi kejadian (epoll, kqueue, IOCP), tanpa `mmap`/`mprotect` untuk
+  stack dengan guard page, dan tanpa penanganan sinyal.
+- **Opsi:**
+  - Pergantian konteks: A. assembly sendiri untuk x86-64 dan aarch64.
+    B. crate `corosensei`.
+  - Syscall: A. crate `libc`. B. crate `rustix`. Keduanya sudah ada di
+    `Cargo.lock` sebagai dependency tidak langsung.
+  - io: A. crate `mio` (epoll di Linux, kqueue di macOS, IOCP di Windows) saja.
+    B. poller sendiri untuk kqueue dan io_uring.
+- **Usulan:** assembly sendiri, `libc` dan `mio`.
+  - Unwinding (D22) dan cek batas stack (D46) harus tahu persis bentuk stack
+    task; kodenya kecil, jadi lebih murah ditulis sendiri.
+  - `mio` dipakai tokio; kecepatan epoll sudah cukup untuk server jaringan.
+    io_uring sering tidak tersedia (profil seccomp default Docker
+    memblokirnya), jadi epoll tetap dibutuhkan sebagai cadangan. File tetap
+    lewat pool thread, karena epoll tidak bisa menunggu file.
+  - Windows (M5) mendapat IOCP dari `mio` tanpa kode tambahan.
+- **Keputusan:** sesuai usulan; io_uring dihapus dari rencana. Kalau benchmark
+  kelak menunjukkan io_uring perlu, dibahas sebagai keputusan baru.
+- **Perubahan spec:** overview (Concurrency, butir Runtime): "using io_uring,
+  kqueue or IOCP depending on the OS" menjadi "using the operating system's
+  event API (epoll, kqueue or IOCP)". Overview (Performance plan): baris
+  "io\_uring batching, per-core tasks" menjadi "Per-core tasks", kolom Saves
+  "Cross-core cache traffic". Doc spec perlu diperbarui dan diekspor ulang;
+  roadmap M2 diperbarui di repo.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D44. Klien HTTP ditunda ke M5
+- **Konteks:** Stdlib §5: `Http` berisi klien dan server. Roadmap M2 hanya
+  menyebut "Http HTTP/1.1". `examples/todo-api` hanya memakai server.
+- **Opsi:** A. M2 hanya server; klien (`Http.fetch`, `Http.withMock`) di M5
+  bersama TLS. B. Klien HTTP/1.1 tanpa TLS di M2.
+- **Usulan:** A. Klien tanpa https kurang berguna.
+- **Keputusan:** A. Roadmap M2 dan M5 diperbarui.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D45. Paket dengan `hex.toml` di M2
+- **Konteks:** Reference §13: program adalah paket dengan `hex.toml` dan
+  `src/main.hex`. D14 menunda paket ke M2.
+- **Usulan:** akar modul `src/`; `hex build`, `hex dev` dan `hex test` tanpa
+  argumen di direktori yang punya `hex.toml`; versi `hex` yang tidak dikenal
+  menjadi error; `[dependencies]` menjadi error "planned for M4"; `hex.toml`
+  diurai parser kecil buatan sendiri, tanpa crate `toml`. Cara M1 (`hex build
+  file.hex`, D14) tetap jalan.
+- **Keputusan:** sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D46. Overflow stack task
+- **Konteks:** Reference §12: "a stack overflow panics that task alone".
+  Overflow terjadi di tengah kode apa pun, sedangkan unwinding (D22) hanya
+  bisa dimulai di titik panggilan.
+- **Opsi:** A. Di awal fungsi, bandingkan stack pointer dengan batas stack
+  task, lalu panggil panic runtime, seperti Go. B. Guard page dan handler
+  sinyal: tanpa biaya cek, tetapi panic harus dimulai dari handler sinyal di
+  instruksi sembarang (Rust sendiri mematikan proses di kasus ini).
+- **Usulan:** A, dengan guard page tetap ada sebagai cadangan yang mematikan
+  proses dengan pesan jelas. `stack_limit` di Cranelift menghasilkan trap
+  (sinyal), jadi di T63 dicek apakah bisa dipakai atau cek ditulis sendiri.
+  Di M3 cek ini bisa digabung dengan cek jatah D30.
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D47. Pengujian Linux
+- **Konteks:** D37: M1 diterima di macOS saja. Runtime M2 menambah kode yang
+  berbeda per OS, dan codegen sudah berbeda (ELF vs Mach-O, ABI aarch64).
+- **Opsi:** A. CI GitHub Actions. B. Docker lokal. C. Mesin Linux lain.
+- **Keputusan:** B. Disk dikosongkan dulu oleh Damaera. Tugas pertama M2
+  menjalankan pemeriksaan T56 di Linux (aarch64 lewat Docker), lalu setiap
+  tugas runtime diuji di macOS dan Linux sebelum commit.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D48. Teks dan format di M2 (K6)
+- **Konteks:** `examples/todo-api` dan stdlib §5–§7 menampilkan keluaran yang
+  formatnya tidak disebut spec: JSON di body response, teks `Json.decodeError`
+  di `unexpected JSON: ${e}`, jawaban untuk rute yang tidak ada, baris log dari
+  `Http.Middleware.logger` (stdlib §9 menanyakan format log default), keluaran
+  `hex test`, dan `Show` untuk tipe stdlib baru.
+- **Usulan:**
+  1. **`Json.print`:** rapat, tanpa spasi; key menurut urutan field atau urutan
+     sisipan. Escape hanya `\"`, `\\`, `\n`, `\r`, `\t`, `\b`, `\f`, dan
+     karakter kontrol lain sebagai `\u00XX`; selain itu UTF-8 apa adanya, dan
+     `/` tidak di-escape. int desimal; float seperti D6 (`1.0`, `1e21`), dengan
+     NaN dan tak hingga sebagai `null` (reference §8).
+  2. **`Json.parse`:** RFC 8259 ketat: tanpa koma di akhir, tanpa komentar.
+     Kedalaman paling banyak 128. Key ganda: yang terakhir menang, seperti
+     JavaScript. Angka tanpa pecahan dan eksponen yang muat di `int` menjadi
+     int, selain itu float. `fromJson` mengabaikan key yang tidak dikenal,
+     menolak `1.0` untuk field `int`, dan menerima `1` untuk field `float`.
+  3. **`Json.decodeError`** punya `Show` khusus yang mudah dibaca, seperti
+     `Error.t` (D7), dengan path gaya `$`, `$.title`, `$.items[2].id`:
+     `missing field "title" at $`, `expected string at $.title, found number`,
+     `unknown variant "Foo" at $.status`,
+     `invalid JSON at line 1, column 2: expected value`. Body untuk `POST
+     /todos {}` di todo-api menjadi
+     `{"error":"unexpected JSON: missing field \"title\" at $"}`.
+  4. **`httpError`, `flagError`, `taskError`:** `Show` biasa menurut D6.
+  5. **HTTP:** `Http.json` memberi `content-type: application/json`,
+     `Http.text` memberi `text/plain; charset=utf-8`. Server menambah `date`
+     dan `content-length`, tanpa header `server`. Jawaban bawaan berupa teks
+     polos: 404 `not found`, 405 `method not allowed` dengan header `allow`,
+     400 `bad request` (request HTTP rusak), 408 `request timeout`,
+     413 `payload too large`, 500 `internal server error` (panic dan `Error`
+     tanpa `~onError`). Batas bawaan: header 16 KB, body 1 MB, header harus
+     lengkap dalam 10 detik, body dalam 30 detik, koneksi keep-alive yang diam
+     ditutup setelah 60 detik. Saat SIGTERM atau SIGINT, server berhenti
+     menerima koneksi dan menunggu request yang sedang jalan paling lama 10
+     detik.
+  6. **Log:** satu format teks di M2, gaya `slog` Go, ke stderr:
+     `time=2026-10-29T10:15:02.123Z level=INFO msg="request" method=GET
+     path=/todos status=200 duration=1.24ms`. Nilai yang berisi spasi atau `"`
+     diberi kutip dengan escape seperti JSON. Format JSON dan pertanyaan stdlib
+     §9 dibahas lagi saat `Log` dilengkapi.
+  7. **`Show` tipe stdlib baru:** `Duration` seperti Go (`350µs`, `1.24ms`,
+     `2.5s`, `1m30s`, `0s`); `Time.t` sebagai RFC 3339 UTC dengan milidetik;
+     `Json.t` sebagai hasil `Json.print`; `Map` dan `HashMap` sebagai
+     `Map.fromArray([(1, "a"), (2, "b")])` dan
+     `HashMap.fromArray([(1, "a")])`; `Http.request` dan `Shared`, `Channel`,
+     `Task.scope` sebagai `<Http.request>` dan seterusnya.
+  8. **`hex test`:** seperti `go test`. Hanya kegagalan yang dicetak, lalu satu
+     baris ringkasan; `-v` mencetak setiap test. Exit 0 kalau semua lolos,
+     1 kalau ada yang gagal.
+     ```
+     --- FAIL: testRejectsBadInput/not JSON
+         src/api_test.hex:32:7: Test.equal
+           got:  422
+           want: 400
+     FAIL  todo-api  1 of 4 tests failed (3 subtests)  0.04s
+     ok    todo-api  4 tests (3 subtests)  0.04s
+     ```
+     Argumen pertama `Test.equal` adalah `got`, yang kedua `want`, sesuai
+     pemakaian di todo-api. Kalau baris `Show`-nya panjang, baris ketiga diberi
+     tanda `^` di kolom pertama yang berbeda. Panic di test dicetak seperti D7
+     di bawah nama test-nya.
+  9. **`Flag`:** field camelCase menjadi flag kebab-case (`maxConn` →
+     `--max-conn`); `bool` dengan `--verbose` atau `--verbose=false`. `--help`
+     belum ada di M2 dan menjadi `UnknownFlag("--help")`.
+- **Keputusan:** sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D49. API stdlib M2 (K7)
+- **Konteks:** Seperti D12 untuk M1: stdlib spec hanya mendaftar isi modul
+  secara garis besar. D39, D40 dan D44 sudah menentukan cakupannya.
+- **Usulan:** hanya fungsi yang disebut spec atau dipakai contoh, data di
+  argumen pertama. Tipe error modul baru ada di prelude, seperti `fsError`
+  (D33).
+  - **`Task`:** `both(f, g)` → tuple; `map(xs, f)` → array berurutan;
+    `timeout(~ms, f)` → `result<'a, taskError>` dengan
+    `type taskError = Timeout`; `sleep(~ms)`; `isolate(f)` →
+    `result<'a, Task.panic>` dengan `Task.panic = {message: string}`;
+    `scope(f: Task.scope => 'a)` → `'a`; `spawn(s, f: () => unit)`. Panic di
+    task anak membatalkan saudaranya, lalu panic itu diteruskan ke pemanggil
+    `scope`, `both` atau `map`. Task yang dibatalkan berhenti di titik
+    suspensi berikutnya dan di-unwind seperti panic, tanpa pesan.
+  - **`Shared`:** `Shared.t<'a>`; `make`, `get`, `update(s, f)` → nilai baru,
+    `modify(s, f: (mut 'a) => 'b)` → `'b` (reference §12, D22).
+  - **`Channel`:** `bounded(n)` → `(Channel.sender<'a>,
+    Channel.receiver<'a>)`; `send(tx, v)`; `for x in rx`. Satu receiver boleh
+    dipakai beberapa task, dan setiap nilai diterima satu task.
+  - **`HashMap`, `HashSet`** (D40): `make`, `fromArray`, `get` → option,
+    `set` → unit dan `remove` → bool (keduanya mengubah `let mut`, D9), `keys`,
+    `values`, `length`; `HashSet`: `make`, `fromArray`, `add`, `has`,
+    `remove`, `toArray`, `length`. Urutan iterasi adalah urutan sisipan, jadi
+    keluaran `Show` dan `values` sama di setiap run. Hash memakai kunci acak
+    per proses, untuk melawan serangan hash flooding. `Eq` tidak bergantung
+    pada urutan.
+  - **`Map`** (dibutuhkan `Fs.withMemory` di stdlib §7 dan contoh reference
+    §8): `Map.t<'k, 'v>` dengan key `Ord`; `empty`, `fromArray`, `get`, `set`,
+    `remove`, `keys`, `values`, `toArray`, `length`. Persisten: `set`
+    mengembalikan map baru. Di M2 berupa array terurut; B-tree di M3 (Data
+    layout).
+  - **`Json`:** `Json.t` opaque di M2 (pola pada JSON belum ada); `parse` →
+    `result<Json.t, Json.decodeError>`; `print`; `null`, `bool`, `int`,
+    `float`, `string`, `array(xs, f)` (seperti todo-api), `object(pairs)`.
+    `type decodeError = Syntax({line: int, column: int, message: string}) |
+    MissingField({path: string, field: string}) | WrongType({path: string,
+    expected: string, found: string}) | UnknownVariant({path: string,
+    tag: string})`.
+  - **`Http`** (server saja, D44): `Http.router<'e>` (D50);
+    `router(~onError=?)`; `get`, `post`, `patch`, `delete`; `use(r,
+    middleware)` dengan `Http.middleware = (Http.request, Http.request =>
+    Http.response) => Http.response`; `Middleware.logger`; `param(req, name)`
+    → string (sudah di-percent-decode; panic kalau nama tidak ada di pola
+    rute); `json(body, ~status=?)`, `text(s, ~status=?)`, `noContent()`;
+    `Request.json(req)` dan `Response.json(res)` →
+    `result<Json.t, httpError>`; `serve(r, ~port)` →
+    `result<unit, httpError>`, mendengarkan di semua alamat; `test(r, req)` →
+    response; `Request.get(path)`, `Request.post(path, ~body=?)`,
+    `Request.patch` dan `Request.delete` untuk test. `Http.request` opaque;
+    `Http.response = {status: int, headers: array<(string, string)>,
+    body: string}`. `type httpError = InvalidJson(string) |
+    BodyTooLarge(int) | ReadTimeout | ConnectionClosed |
+    Bind({port: int, message: string}) | Io(string)`. Rute statis menang atas
+    `:param`, lalu urutan pendaftaran; rute ganda panic saat router dibuat.
+  - **`Log`:** `info`, `warn`, `error`, masing-masing `(msg,
+    ~fields: array<(string, string)>=?)`. Level debug dan pengaturan level
+    belum ada.
+  - **`Time`, `Duration`:** `Time.now()` → `Time.t` yang membawa jam dinding
+    dan jam monotonic, seperti Go; `Time.since(t)` → `Duration.t`, dan
+    perbandingan `Time.t` (reference §6, `Time.now() < deadline`) memakai jam
+    monotonic. `Duration.seconds(n)`, `Duration.milliseconds(n)`. `Instant`
+    tidak dibuat terpisah di M2.
+  - **`Env`:** `get(name)` → `option<string>`.
+  - **`Flag`** (D39): `parse(args, ~defaults=?)` → `result<'a, flagError>`
+    untuk tipe ber-`@deriving(flags)`. `type flagError = UnknownFlag(string)
+    | MissingFlag(string) | MissingValue(string) | InvalidValue({flag:
+    string, value: string, expected: string}) |
+    UnexpectedArgument(string)`.
+  - **`Test`:** `equal(got, want)`; `run(name, f: () => unit)`; `error(msg)`
+    mencatat kegagalan dan lanjut; `fatal(msg)` menghentikan test.
+  - **`Fs`:** `withMemory(files: Map.t<string, string>, f)` → `('a,
+    Map.t<string, string>)`, untuk `readText` dan `writeText`.
+- **Pertanyaan:**
+  1. `Test.equal` yang gagal: lanjut seperti `Test.error`, atau berhenti
+     seperti `Test.fatal`? Usulan: berhenti. Di `testCreateThenFetch`, status
+     yang salah membuat `?` berikutnya gagal dengan pesan yang membingungkan.
+  2. `Channel.send` kalau semua receiver sudah dilepas: nilai dibuang, atau
+     panic? Usulan: dibuang. Di dalam `Task.scope`, receiver yang gagal sudah
+     membatalkan pengirimnya.
+  3. Overview menyebut `Channel.t<'a>`; usulan di atas memakai
+     `Channel.sender<'a>` dan `Channel.receiver<'a>`. Usulan: dua tipe,
+     karena `bounded` mengembalikan dua nilai yang perannya berbeda.
+- **Keputusan:** sesuai usulan, termasuk ketiga pertanyaan: `Test.equal` yang
+  gagal menghentikan test, `Channel.send` tanpa receiver membuang nilainya, dan
+  channel memakai `Channel.sender<'a>` dan `Channel.receiver<'a>`.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D50. Tipe `Http.router` dan `~onError`
+- **Konteks:** `Http.router(~onError=toResponse)` menerima fungsi untuk satu
+  tipe error tertentu, dan setiap handler mengembalikan `result<response,
+  'e>` dengan `'e` yang sama. Supaya type checker bisa memastikannya, router
+  harus membawa `'e`: `Http.router<'e>`. Tetapi `examples/todo-api/src/api.hex`
+  menulis `pub let routes = (store: Store.t): Http.router =>` tanpa parameter
+  tipe, dan Hex tidak punya tipe yang menyembunyikan parameternya (tanpa dyn,
+  reference §14).
+- **Opsi:** A. `Http.router<'e>`, dan contoh diubah menjadi
+  `: Http.router<error>`. B. Anotasi boleh menghilangkan parameter tipe, yang
+  lalu diinferensi. Ini fitur baru di luar spec. C. Router tidak generik:
+  `~onError` menerima `Error.t`. Contoh tidak bisa lagi `switch` pada `error`.
+- **Usulan:** A. Satu baris contoh berubah, tanpa fitur baru.
+- **Keputusan:** A. `examples/todo-api/src/api.hex` diubah.
 - **Status:** diputuskan (Damaera, 2026-10-29)

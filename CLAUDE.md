@@ -22,17 +22,20 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Float: NaN == NaN dan diurutkan paling akhir; 0.0 == -0.0 (SameValueZero).
 - Generik: monomorphization. Debug lewat Cranelift, release lewat LLVM.
 
-## Milestone sekarang: M1 (bahasa inti)
-Lihat `docs/roadmap.md`. Ringkasnya:
-- Lexer dan parser untuk sintaks di reference section 1–9
-- Type checker: inferensi, record, variant, switch exhaustive,
-  option/result, `?`, `return`, `let mut`, modul dan `pub`,
-  trait bawaan (Eq, Ord, Show, Num) secara otomatis
-- Codegen lewat Cranelift; reference counting sederhana (belum Perceus)
-- Stdlib kecil: Int, Float, String, Array, Option, Result, Console, Fs dasar
-- CLI: `hex build`, `hex dev` (rebuild + restart saat save), `hex fmt`
-- BELUM dikerjakan di M1: Task/Shared/Channel, Http, LLVM, trait/impl
-  buatan pengguna, jembatan Rust untuk pengguna
+## Milestone sekarang: M2 (server)
+M1 (bahasa inti) selesai; Linux belum diuji (D37). Lihat `docs/roadmap.md`
+dan `docs/plan-m2.md`. Ringkasnya:
+- Paket dengan `hex.toml` (D45); `Hash`, `HashMap`, `Map` sederhana;
+  subset `Flag` dan `@deriving(flags)` (D39); `Json` dan `@deriving(json)`
+- Runtime green thread: stack 1 MB dengan guard page, scheduler M:N,
+  RC atomik hanya untuk nilai yang dibagi (D41), io lewat `mio` (D43),
+  unwinding saat panic (D22), cek batas stack (D46)
+- `Task`, `Shared`, `Channel`; `Log`, `Time`, `Duration`, `Env`
+- Server HTTP/1.1 di atas `httparse` (D38), router, `Http.test`
+- `hex test`, `Test.equal`, `Fs.withMemory`; benchmark pertama lawan Go
+- Setiap tugas runtime diuji di macOS dan Linux (Docker, D47)
+- BELUM dikerjakan di M2: klien HTTP dan TLS (M5), io_uring (dihapus, D43),
+  Perceus dan LLVM (M3), trait/impl buatan pengguna (M4)
 
 ## Struktur
 Cargo workspace di `crates/`:
@@ -46,7 +49,7 @@ Program contoh untuk test ada di `examples/m1/` (target M1) dan
 `examples/todo-api/` (target M2).
 
 ## Aturan kerja
-- Kerjakan satu tugas kecil per kali, sesuai `docs/plan.md`.
+- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m2.md`.
 - Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan
