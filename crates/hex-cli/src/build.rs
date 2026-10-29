@@ -12,12 +12,28 @@ use hex_codegen::backend::{self, Opt};
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::{check, check_main, resolve_program, DirLoader};
 
-/// The exit status after errors in the program.
-const COMPILE_ERROR: u8 = 1;
-/// The exit status after a wrong command line.
-const USAGE_ERROR: u8 = 2;
+use crate::cli::{self, FAILED};
+
+const USAGE: &str = "hex build [--release] <file.hex>";
+
+pub const HELP: &str = "\
+hex build - build a binary
+
+Usage: hex build [--release] <file.hex>
+
+Checks the file and the modules it uses, compiles it, and links it with
+the runtime. The binary goes to the working directory, named after the
+file: `hex build app.hex` writes `./app`. Modules are found next to the
+file.
+
+Options:
+  --release   Optimize the build; in M1 with Cranelift, LLVM comes in M3
+";
 
 pub fn run(args: &[String]) -> ExitCode {
+    if cli::wants_help(args) {
+        return cli::help(HELP);
+    }
     let mut release = false;
     let mut files = Vec::new();
     for arg in args {
@@ -49,9 +65,7 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 fn usage(message: &str) -> ExitCode {
-    eprintln!("hex build: {message}");
-    eprintln!("usage: hex build [--release] <file.hex>");
-    ExitCode::from(USAGE_ERROR)
+    cli::usage_error("build", message, USAGE)
 }
 
 /// Builds `path` into a binary in the working directory; on failure, the
@@ -63,14 +77,19 @@ pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
 /// Builds `path` into a binary in the directory `dir`.
 pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
     let fail = |message: String| {
-        eprintln!("error: {message}");
-        COMPILE_ERROR
+        eprintln!("hex: {message}");
+        FAILED
     };
     if path.extension().is_none_or(|ext| ext != "hex") {
         return Err(fail(format!("`{}` is not a `.hex` file", path.display())));
     }
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| fail(format!("cannot read `{}`: {e}", path.display())))?;
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        fail(format!(
+            "cannot read `{}`: {}",
+            path.display(),
+            cli::io_text(&e)
+        ))
+    })?;
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -114,8 +133,13 @@ pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
 
     let runtime = runtime_lib().map_err(fail)?;
     let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
-    std::fs::write(&object_path, object)
-        .map_err(|e| fail(format!("cannot write `{}`: {e}", object_path.display())))?;
+    std::fs::write(&object_path, object).map_err(|e| {
+        fail(format!(
+            "cannot write `{}`: {}",
+            object_path.display(),
+            cli::io_text(&e)
+        ))
+    })?;
     let output = dir.join(&stem);
     let linked = link(&object_path, &runtime, &output);
     let _ = std::fs::remove_file(&object_path);
@@ -141,7 +165,7 @@ fn failed(path: &Path, errors: usize) -> u8 {
         "hex: could not build `{}` ({errors} {plural})",
         path.display()
     );
-    COMPILE_ERROR
+    FAILED
 }
 
 /// `libhex_runtime.a`: from `HEX_RUNTIME_LIB`, or next to `hex`.

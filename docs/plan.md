@@ -441,8 +441,20 @@ sumber .hex
   - Reload halaman browser dari spec menunggu `Http` (M2).
   - Stdout program yang berjalan lama dulu tertahan di buffer runtime.
     Diselesaikan oleh D36 (A): ke terminal, stdout ditulis per baris.
-- [ ] **T55: Rapikan CLI.** Teks usage, `--release` (D19), exit code yang
+- [x] **T55: Rapikan CLI.** Teks usage, `--release` (D19), exit code yang
   konsisten untuk error compile.
+  Catatan:
+  - Exit code sama untuk semua perintah: 0 berhasil; 1 untuk error di
+    program atau build/format yang gagal; 2 untuk command line yang salah
+    (`crates/hex-cli/src/cli.rs`). Perintah tidak dikenal kini exit 2;
+    sebelumnya mencetak usage dengan 0.
+  - `hex help <perintah>` dan `hex <perintah> --help`/`-h` menampilkan
+    bantuan per perintah ke stdout dengan exit 0. Error command line
+    menyebut `run hex <perintah> --help`.
+  - Pesan error alat diawali `hex:` atau `hex <perintah>:`, tanpa
+    `(os error N)` dari Rust.
+  - `--release` sudah ada sejak T37 (D19); kini diuji: build jalan dan
+    mencetak catatan LLVM.
 
 ### F8. Penutup
 

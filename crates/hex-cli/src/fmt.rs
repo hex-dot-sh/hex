@@ -12,14 +12,29 @@ use std::process::ExitCode;
 use hex_syntax::format::{format, FormatError};
 use hex_syntax::SourceFile;
 
-/// The exit status when some file could not be formatted.
-const FAILED: u8 = 1;
+use crate::cli::{self, FAILED};
+
+pub const HELP: &str = "\
+hex fmt - format source files in place
+
+Usage: hex fmt [files or directories...]
+
+Gives every file the one layout of Hex; there are no options. A directory
+means all its `.hex` files, skipping hidden directories and `target`;
+without arguments, the working directory. A file that does not parse is
+left as it is, and its errors are shown.
+";
 
 pub fn run(args: &[String]) -> ExitCode {
+    if cli::wants_help(args) {
+        return cli::help(HELP);
+    }
     if let Some(option) = args.iter().find(|a| a.starts_with('-')) {
-        eprintln!("hex fmt: unknown option `{option}`; `hex fmt` has no options");
-        eprintln!("usage: hex fmt [files or directories...]");
-        return ExitCode::from(2);
+        return cli::usage_error(
+            "fmt",
+            &format!("unknown option `{option}`; `hex fmt` has no options"),
+            "hex fmt [files or directories...]",
+        );
     }
     let roots: Vec<PathBuf> = if args.is_empty() {
         vec![PathBuf::from(".")]
@@ -71,13 +86,12 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
 fn format_file(path: &Path) -> Result<(), String> {
     let shown = path.display();
     let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("hex fmt: cannot read `{shown}`: {e}\n"))?;
+        .map_err(|e| format!("hex fmt: cannot read `{shown}`: {}\n", cli::io_text(&e)))?;
     let file = SourceFile::new(shown.to_string(), text);
     match format(&file) {
         Ok(out) if out == file.text() => Ok(()),
-        Ok(out) => {
-            std::fs::write(path, out).map_err(|e| format!("hex fmt: cannot write `{shown}`: {e}\n"))
-        }
+        Ok(out) => std::fs::write(path, out)
+            .map_err(|e| format!("hex fmt: cannot write `{shown}`: {}\n", cli::io_text(&e))),
         Err(FormatError::Syntax(diagnostics)) => {
             let mut message = String::new();
             for d in &diagnostics {

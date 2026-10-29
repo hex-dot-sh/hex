@@ -1,8 +1,13 @@
 //! The `hex` command. M1 commands: build, dev, fmt.
+//!
+//! Every command exits with 0 when it worked, 1 when the program has errors
+//! or the work could not be done, and 2 for a wrong command line
+//! ([`cli`]).
 
 use std::process::ExitCode;
 
 mod build;
+mod cli;
 mod dev;
 mod fmt;
 
@@ -13,7 +18,11 @@ Usage:
   hex build [--release] <file.hex>   Build a binary
   hex dev <file.hex> [-- args...]    Run, and rebuild and restart on every save
   hex fmt [files or directories...]  Format source files in place
+  hex help [command]                 Show this help, or a command's
   hex --version                      Print the version
+
+Exit status: 0 when it worked, 1 for errors in the program or a build or
+format that failed, 2 for a wrong command line.
 ";
 
 fn main() -> ExitCode {
@@ -26,9 +35,19 @@ fn main() -> ExitCode {
         Some("build") => build::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
-        _ => {
-            print!("{USAGE}");
-            ExitCode::SUCCESS
-        }
+        None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
+            None => cli::help(USAGE),
+            Some("build") => cli::help(build::HELP),
+            Some("dev") => cli::help(dev::HELP),
+            Some("fmt") => cli::help(fmt::HELP),
+            _ => unknown(&args[1]),
+        },
+        Some(command) => unknown(command),
     }
+}
+
+fn unknown(command: &str) -> ExitCode {
+    eprintln!("hex: unknown command `{command}`");
+    eprint!("{USAGE}");
+    ExitCode::from(cli::USAGE)
 }

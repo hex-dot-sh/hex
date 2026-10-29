@@ -16,6 +16,22 @@ use std::time::{Duration, SystemTime};
 
 use hex_codegen::backend::Opt;
 
+use crate::cli;
+
+const USAGE: &str = "hex dev <file.hex> [-- program arguments...]";
+
+pub const HELP: &str = "\
+hex dev - run a program, and rebuild and restart it on every save
+
+Usage: hex dev <file.hex> [-- program arguments...]
+
+Builds the program and runs it with the arguments after `--`. The `.hex`
+files next to the file and in its subdirectories are watched; when one
+changes, the program is stopped, rebuilt and started again, so its state
+in memory starts fresh. When the build fails, its errors are shown and
+`hex dev` waits for the next change. Stop it with Ctrl-C.
+";
+
 /// How often the files are looked at.
 const POLL: Duration = Duration::from_millis(200);
 
@@ -51,6 +67,9 @@ fn walk(dir: &Path, files: &mut Snapshot) {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    if cli::wants_help(args) {
+        return cli::help(HELP);
+    }
     let (ours, program_args) = match args.iter().position(|a| a == "--") {
         Some(i) => (&args[..i], &args[i + 1..]),
         None => (args, &[][..]),
@@ -71,8 +90,12 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let out = std::env::temp_dir().join(format!("hex-dev-{}", std::process::id()));
     if let Err(e) = std::fs::create_dir_all(&out) {
-        eprintln!("hex dev: cannot create `{}`: {e}", out.display());
-        return ExitCode::from(1);
+        eprintln!(
+            "hex dev: cannot create `{}`: {}",
+            out.display(),
+            cli::io_text(&e)
+        );
+        return ExitCode::from(cli::FAILED);
     }
     eprintln!(
         "hex dev: watching `{}`; press Ctrl-C to stop",
@@ -110,9 +133,7 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 fn usage(message: &str) -> ExitCode {
-    eprintln!("hex dev: {message}");
-    eprintln!("usage: hex dev <file.hex> [-- program arguments...]");
-    ExitCode::from(2)
+    cli::usage_error("dev", message, USAGE)
 }
 
 /// The program being developed, and its running process.
@@ -136,7 +157,11 @@ impl Dev {
         };
         match Command::new(&binary).args(&self.args).spawn() {
             Ok(child) => self.child = Some(child),
-            Err(e) => eprintln!("hex dev: cannot start `{}`: {e}", binary.display()),
+            Err(e) => eprintln!(
+                "hex dev: cannot start `{}`: {}",
+                binary.display(),
+                cli::io_text(&e)
+            ),
         }
     }
 

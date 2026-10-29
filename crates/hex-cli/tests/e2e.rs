@@ -178,6 +178,12 @@ fn command_line_errors() {
             "`--target` is not supported yet",
         ),
         (vec!["build", "--fast", "a.hex"], "unknown option"),
+        (vec!["build", "a.hex", "b.hex"], "give one file"),
+        (vec!["dev"], "give one file"),
+        (vec!["dev", "--watch", "a.hex"], "unknown option"),
+        (vec!["fmt", "--check"], "`hex fmt` has no options"),
+        (vec!["bogus"], "unknown command `bogus`"),
+        (vec!["help", "bogus"], "unknown command `bogus`"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(&args)
@@ -187,6 +193,61 @@ fn command_line_errors() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(stderr.contains(message), "{args:?}: {stderr}");
     }
+}
+
+#[test]
+fn help_for_hex_and_each_command() {
+    for (args, first) in [
+        (vec![], "hex - the Hex language toolchain"),
+        (vec!["help"], "hex - the Hex language toolchain"),
+        (vec!["--help"], "hex - the Hex language toolchain"),
+        (vec!["help", "build"], "hex build - build a binary"),
+        (vec!["build", "--help"], "hex build - build a binary"),
+        (vec!["dev", "-h"], "hex dev - run a program"),
+        (vec!["fmt", "--help"], "hex fmt - format source files"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(&args)
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&output);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {stderr}");
+        assert!(stdout.starts_with(first), "{args:?}: {stdout}");
+    }
+}
+
+#[test]
+fn a_missing_file_fails_with_one() {
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build", "missing.hex"])
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr,
+        "hex: cannot read `missing.hex`: No such file or directory\n"
+    );
+}
+
+#[test]
+fn release_builds_note_that_llvm_comes_later() {
+    runtime();
+    let dir = workdir("release");
+    let file = dir.join("fast.hex");
+    std::fs::write(&file, program("  Console.log(\"optimized\")")).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build", "--release"])
+        .arg(&file)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "{stderr}");
+    assert!(stderr.contains("LLVM comes in M3"), "{stderr}");
+    let output = Command::new(dir.join("fast")).output().unwrap();
+    assert_eq!(text(&output).0, "optimized\n");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A program whose `main` runs `body`.
