@@ -227,10 +227,10 @@ impl<'a> Lowerer<'a> {
                 vars: Vec::new(),
                 body: Vec::new(),
                 locals: HashMap::new(),
+                dead: false,
             };
             let params = builder.params(function);
-            let result = builder.expr(&function.body);
-            builder.body.push(Stmt::Return(result));
+            builder.tail(&function.body);
             let (vars, body) = (builder.vars, builder.body);
             let target = &mut self.program.functions[func.0 as usize];
             target.params = params;
@@ -407,6 +407,9 @@ struct Builder<'a, 'b> {
     body: Vec<Stmt>,
     /// The variable of each local binding.
     locals: HashMap<DefId, VarId>,
+    /// Set after a `return`, `break`, `continue` or `panic`: the code after
+    /// it in the same block never runs, so it is left out.
+    dead: bool,
 }
 
 impl Builder<'_, '_> {
@@ -417,8 +420,70 @@ impl Builder<'_, '_> {
 
     fn let_(&mut self, ty: Ty, value: Value) -> VarId {
         let var = self.var(ty);
-        self.body.push(Stmt::Let(var, value));
+        self.push(Stmt::Let(var, value));
         var
+    }
+
+    fn push(&mut self, stmt: Stmt) {
+        if !self.dead {
+            self.body.push(stmt);
+        }
+    }
+
+    /// Pushes a statement that leaves the block: `return`, `break`,
+    /// `continue`, `panic`. Gives a variable for the expression's value,
+    /// which no code reads.
+    fn leave(&mut self, stmt: Stmt) -> VarId {
+        self.push(stmt);
+        self.dead = true;
+        self.var(Ty::Unit)
+    }
+
+    /// The statements `f` emits, in a block of their own, and whether they
+    /// leave it.
+    fn nested(&mut self, f: impl FnOnce(&mut Self)) -> (Vec<Stmt>, bool) {
+        let outer = std::mem::take(&mut self.body);
+        let outer_dead = std::mem::replace(&mut self.dead, false);
+        f(self);
+        let dead = std::mem::replace(&mut self.dead, outer_dead);
+        let body = std::mem::replace(&mut self.body, outer);
+        (body, dead)
+    }
+
+    /// An expression whose value the function returns: a call here is a
+    /// tail call, also in the branches of an `if` (§5).
+    fn tail(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                let cond = self.expr(cond);
+                let (then, _) = self.nested(|s| s.tail(then_block));
+                let (else_, _) = self.nested(|s| match else_branch {
+                    Some(e) => s.tail(e),
+                    None => {
+                        let unit = s.unit();
+                        s.leave(Stmt::Return(unit));
+                    }
+                });
+                self.push(Stmt::If { cond, then, else_ });
+                self.dead = true;
+            }
+            ExprKind::Block(stmts) if matches!(stmts.last(), Some(s) if matches!(s.kind, StmtKind::Expr(_))) =>
+            {
+                let (last, init) = stmts.split_last().expect("not empty");
+                self.stmts(init);
+                if let StmtKind::Expr(e) = &last.kind {
+                    self.tail(e);
+                }
+            }
+            _ => {
+                let value = self.expr(expr);
+                self.leave(Stmt::Return(value));
+            }
+        }
     }
 
     fn unit(&mut self) -> VarId {
@@ -526,15 +591,84 @@ impl Builder<'_, '_> {
             ExprKind::Pipe { value, func, args } => {
                 self.call(expr, func, Some(value), args.as_deref().unwrap_or_default())
             }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                let cond = self.expr(cond);
+                let ty = self.ty_at(expr.span);
+                let result = self.var(ty);
+                let (then, then_leaves) = self.nested(|s| {
+                    let value = s.expr(then_block);
+                    s.push(Stmt::Assign(result, value));
+                });
+                let (else_, else_leaves) = self.nested(|s| {
+                    let value = match else_branch {
+                        Some(e) => s.expr(e),
+                        None => s.unit(),
+                    };
+                    s.push(Stmt::Assign(result, value));
+                });
+                self.push(Stmt::If { cond, then, else_ });
+                self.dead = self.dead || (then_leaves && else_leaves);
+                result
+            }
+            ExprKind::While { cond, body } => {
+                let (body, _) = self.nested(|s| {
+                    let cond = s.expr(cond);
+                    let stop = s.let_(Ty::Bool, Value::Not(cond));
+                    let (then, _) = s.nested(|s| {
+                        s.leave(Stmt::Break);
+                    });
+                    s.push(Stmt::If {
+                        cond: stop,
+                        then,
+                        else_: Vec::new(),
+                    });
+                    s.expr(body);
+                });
+                self.push(Stmt::Loop {
+                    body,
+                    step: Vec::new(),
+                });
+                self.unit()
+            }
+            ExprKind::For {
+                pattern,
+                iter: ForIter::Range { start, end, down },
+                body,
+            } => self.range_loop(pattern, start, end, *down, body),
+            ExprKind::Break => self.leave(Stmt::Break),
+            ExprKind::Continue => self.leave(Stmt::Continue),
+            ExprKind::Return(value) => {
+                let value = match value {
+                    Some(v) => self.expr(v),
+                    None => self.unit(),
+                };
+                self.leave(Stmt::Return(value))
+            }
+            ExprKind::Assign { target, value } => {
+                let local = match &target.kind {
+                    ExprKind::Var(path) => self.cx.res.uses.get(&path.last().span).copied(),
+                    _ => None,
+                };
+                match local.and_then(|id| self.locals.get(&id).copied()) {
+                    Some(var) => {
+                        let value = self.expr(value);
+                        self.push(Stmt::Assign(var, value));
+                    }
+                    None => self.cx.unsupported(
+                        "assigning to a field or an index",
+                        "T41 and T44",
+                        target.span,
+                    ),
+                }
+                self.unit()
+            }
             other => {
                 let (what, task) = match other {
-                    ExprKind::If { .. }
-                    | ExprKind::While { .. }
-                    | ExprKind::For { .. }
-                    | ExprKind::Break
-                    | ExprKind::Continue
-                    | ExprKind::Return(_)
-                    | ExprKind::Assign { .. } => ("this control flow", "T39"),
+                    ExprKind::For { .. } => ("a `for` over an array", "T44"),
                     ExprKind::Template(_) => ("a template string", "T40"),
                     ExprKind::Tuple(_) | ExprKind::Record { .. } | ExprKind::Field { .. } => {
                         ("a record or tuple", "T41")
@@ -605,8 +739,34 @@ impl Builder<'_, '_> {
             _ => None,
         };
         if arith.is_none() && cmp.is_none() {
-            self.cx.unsupported("`&&` and `||`", "T39", op_span);
-            return self.unit();
+            // `a && b` is `if a { b } else { false }`, `a || b` is
+            // `if a { true } else { b }`.
+            let a = self.expr(lhs);
+            let result = self.var(Ty::Bool);
+            let and = op == BinaryOp::And;
+            let (evaluate, constant) = (
+                self.nested(|s| {
+                    let b = s.expr(rhs);
+                    s.push(Stmt::Assign(result, b));
+                })
+                .0,
+                self.nested(|s| {
+                    let c = s.let_(Ty::Bool, Value::Const(Const::Bool(!and)));
+                    s.push(Stmt::Assign(result, c));
+                })
+                .0,
+            );
+            let (then, else_) = if and {
+                (evaluate, constant)
+            } else {
+                (constant, evaluate)
+            };
+            self.push(Stmt::If {
+                cond: a,
+                then,
+                else_,
+            });
+            return result;
         }
         if cmp.is_some() && self.ty_at(lhs.span) == Ty::Obj {
             self.cx
@@ -626,7 +786,72 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn block(&mut self, stmts: &[hex_syntax::ast::Stmt]) -> VarId {
+    /// `for x in start to end` (or `downto`): the bounds are read once, and
+    /// the counter stops at `end` without going past it, so it never
+    /// overflows (D20).
+    fn range_loop(
+        &mut self,
+        pattern: &Pattern,
+        start: &Expr,
+        end: &Expr,
+        down: bool,
+        body: &Expr,
+    ) -> VarId {
+        let start = self.expr(start);
+        let end = self.expr(end);
+        let ty = self.vars[start.0 as usize];
+        let counter = self.var(ty);
+        self.push(Stmt::Assign(counter, start));
+        let order = if down { CmpOp::Ge } else { CmpOp::Le };
+        let any = self.let_(Ty::Bool, Value::Compare(order, start, end));
+        match &pattern.kind {
+            PatternKind::Var(name) => {
+                if let Some(id) = self.cx.res.bindings.get(&name.span) {
+                    self.locals.insert(*id, counter);
+                }
+            }
+            PatternKind::Wildcard => {}
+            _ => self
+                .cx
+                .unsupported("a pattern in `for`", "T42", pattern.span),
+        }
+        let at = self.cx.loc(pattern.span);
+        let (then, _) = self.nested(|s| {
+            let (body, _) = s.nested(|s| {
+                s.expr(body);
+            });
+            let (step, _) = s.nested(|s| {
+                let last = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, counter, end));
+                let (stop, _) = s.nested(|s| {
+                    s.leave(Stmt::Break);
+                });
+                s.push(Stmt::If {
+                    cond: last,
+                    then: stop,
+                    else_: Vec::new(),
+                });
+                let one = s.let_(ty, Value::Const(Const::Int(1)));
+                let op = if down {
+                    ArithOp::WrappingSub
+                } else {
+                    ArithOp::WrappingAdd
+                };
+                let next = s.let_(ty, Value::Arith(op, counter, one, at));
+                s.push(Stmt::Assign(counter, next));
+            });
+            s.push(Stmt::Loop { body, step });
+        });
+        self.push(Stmt::If {
+            cond: any,
+            then,
+            else_: Vec::new(),
+        });
+        self.unit()
+    }
+
+    /// The statements of a block, and the value of the last one if it is
+    /// an expression.
+    fn stmts(&mut self, stmts: &[hex_syntax::ast::Stmt]) -> Option<VarId> {
         let mut result = None;
         for stmt in stmts {
             result = match &stmt.kind {
@@ -642,22 +867,36 @@ impl Builder<'_, '_> {
                 StmtKind::Open(_) => None,
             };
         }
-        match result {
+        result
+    }
+
+    fn block(&mut self, stmts: &[hex_syntax::ast::Stmt]) -> VarId {
+        match self.stmts(stmts) {
             Some(var) => var,
             None => self.unit(),
         }
     }
 
     fn let_binding(&mut self, binding: &Let) {
-        if binding.mutable || binding.else_block.is_some() {
-            self.cx
-                .unsupported("`let mut` and `let ... else`", "T39", binding.pattern.span);
-        }
         let value = self.expr(&binding.value);
+        if let Some(else_block) = &binding.else_block {
+            return self.let_else(binding, value, else_block);
+        }
         match &binding.pattern.kind {
             PatternKind::Var(name) => {
+                // A variable of its own when the value may be another
+                // variable that changes later: `let b = a` with `let mut a`.
+                let fresh = binding.mutable || matches!(binding.value.kind, ExprKind::Var(_));
+                let var = if fresh {
+                    let ty = self.vars[value.0 as usize];
+                    let var = self.var(ty);
+                    self.push(Stmt::Assign(var, value));
+                    var
+                } else {
+                    value
+                };
                 if let Some(id) = self.cx.res.bindings.get(&name.span) {
-                    self.locals.insert(*id, value);
+                    self.locals.insert(*id, var);
                 }
             }
             PatternKind::Wildcard => {}
@@ -665,6 +904,79 @@ impl Builder<'_, '_> {
                 .cx
                 .unsupported("a pattern in `let`", "T42", binding.pattern.span),
         }
+    }
+
+    /// `let C(x, _) = value else { ... }`: other patterns come with T42.
+    fn let_else(&mut self, binding: &Let, value: VarId, else_block: &Expr) {
+        let PatternKind::Constructor { path, args } = &binding.pattern.kind else {
+            return self.cx.unsupported(
+                "this pattern in `let ... else`",
+                "T42",
+                binding.pattern.span,
+            );
+        };
+        let Some(&ctor) = self.cx.res.uses.get(&path.last().span) else {
+            return;
+        };
+        let Some(&tag) = self.cx.tags.get(&ctor) else {
+            return self.cx.unsupported("this constructor", "T41", path.span);
+        };
+        let i32_ = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        let actual = self.let_(i32_, Value::Tag(value));
+        let wanted = self.let_(i32_, Value::Const(Const::Int(i128::from(tag))));
+        let matches = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, actual, wanted));
+        let fails = self.let_(Ty::Bool, Value::Not(matches));
+        let (then, _) = self.nested(|s| {
+            s.expr(else_block);
+        });
+        self.push(Stmt::If {
+            cond: fails,
+            then,
+            else_: Vec::new(),
+        });
+        // The payload's fields, as the constructor stores them.
+        let fields = self.payload_types(ctor, binding.value.span);
+        let mut slot = 0;
+        for (arg, ty) in args.iter().flatten().zip(fields) {
+            if ty == Ty::Unit {
+                continue;
+            }
+            match &arg.kind {
+                PatternKind::Var(name) => {
+                    let field = self.let_(ty, Value::Field(value, slot));
+                    if let Some(id) = self.cx.res.bindings.get(&name.span) {
+                        self.locals.insert(*id, field);
+                    }
+                }
+                PatternKind::Wildcard => {}
+                _ => self.cx.unsupported("a nested pattern", "T42", arg.span),
+            }
+            slot += match ty {
+                Ty::Int { bits: 128, .. } => 2,
+                _ => 1,
+            };
+        }
+    }
+
+    /// The storage of each payload value of constructor `ctor`, for a
+    /// value of the type at `span`.
+    fn payload_types(&mut self, ctor: DefId, span: Span) -> Vec<Ty> {
+        let scheme = self.cx.checked.def_types[&ctor].clone();
+        let Type::Fun(params, ret) = &scheme.ty else {
+            return Vec::new();
+        };
+        let mut subst = HashMap::new();
+        bind(ret, &self.type_at(span), &mut subst);
+        params
+            .iter()
+            .map(|p| {
+                let ty = substitute(&p.ty, &subst);
+                self.cx.ty(&ty, span)
+            })
+            .collect()
     }
 
     /// A constructor with its payload: `Ok()`, `Some(x)`, `None`.
@@ -720,8 +1032,14 @@ impl Builder<'_, '_> {
             self.cx.unsupported("this function", "T46", callee.span);
             return self.unit();
         };
-        let ret = self.ty_at(expr.span);
         let def = self.cx.res.def(id);
+        if def.span.is_none() && def.name == "panic" {
+            // `panic(message)` never returns (D21.6).
+            let message = self.expr(values[0]);
+            let at = self.cx.loc(expr.span);
+            return self.leave(Stmt::Panic(message, at));
+        }
+        let ret = self.ty_at(expr.span);
         if self.cx.bodies.contains_key(&id) {
             // The callee's type at this call gives its type arguments.
             let scheme = self.cx.checked.def_types[&id].clone();

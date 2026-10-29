@@ -1,48 +1,168 @@
 //! Explicit reference counting (D31): a reference is released right after
 //! its last use, not at the end of its block.
 //!
-//! Every variable of type `obj` owns one reference. A statement either
+//! Every variable of type `obj` owns one reference while it is live, that
+//! is, while a later statement may still use it. A statement either
 //! consumes a variable, taking over its reference (calls to Hex functions,
-//! constructors, `return`), or borrows it (runtime calls, `tag`). So:
+//! constructors, assignment, `return`), or borrows it (runtime calls,
+//! `tag`, `field`). So:
 //!
-//! - a consuming use that is not the variable's last gets an `inc` before
-//!   it, as the variable still needs its own reference;
-//! - a last use that only borrows gets a `dec` right after it;
-//! - a variable never used gets a `dec` right where it is defined, or at
-//!   the start of the function for a parameter.
+//! - a consuming use of a variable that stays live gets an `inc` first;
+//! - a borrowing use after which the variable is dead gets a `dec` after;
+//! - a variable dead right where it is defined gets a `dec` there;
+//! - a branch of an `if` starts by releasing what is live before the `if`
+//!   but not in that branch, and a function starts by releasing the
+//!   parameters it never uses.
 //!
+//! Liveness is computed backward over the structured statements, round
+//! loops until nothing changes. A `break`, `continue` or `return` needs no
+//! release of its own: whatever is live before it is live where it goes.
 //! M1 counts every reference; Perceus (M3) will remove pairs that cancel.
 
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 
 use crate::ir::{Function, Stmt, Ty, VarId};
 
+type Live = BTreeSet<VarId>;
+
+/// Where `break` and `continue` go: the variables live there.
+#[derive(Clone)]
+struct Loop {
+    exit: Live,
+    next: Live,
+}
+
 /// Adds `inc` and `dec` to a function that has none.
 pub fn insert(function: &mut Function) {
-    let is_obj = |v: &VarId| function.vars[v.0 as usize] == Ty::Obj;
-    let uses = |stmt: &Stmt| -> Vec<(VarId, bool)> {
-        match stmt {
-            Stmt::Let(_, value) => value.uses(),
-            Stmt::Return(v) => vec![(*v, true)],
-            Stmt::Inc(_) | Stmt::Dec(_) | Stmt::DecField(..) => Vec::new(),
+    let vars = function.vars.clone();
+    let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
+    let body = std::mem::take(&mut function.body);
+    let live = live_in(&body, &Live::new(), &[]);
+    let mut out: Vec<Stmt> = function
+        .params
+        .iter()
+        .filter(|p| is_obj(p) && !live.contains(p))
+        .map(|p| Stmt::Dec(*p))
+        .collect();
+    out.extend(insert_block(&body, &Live::new(), &[], &is_obj));
+    function.body = out;
+}
+
+/// The variables a statement uses, each with whether it takes over the
+/// reference.
+fn uses(stmt: &Stmt) -> Vec<(VarId, bool)> {
+    match stmt {
+        Stmt::Let(_, value) => value.uses(),
+        Stmt::Assign(_, v) | Stmt::Return(v) => vec![(*v, true)],
+        Stmt::Panic(v, _) => vec![(*v, false)],
+        Stmt::If { cond, .. } => vec![(*cond, false)],
+        _ => Vec::new(),
+    }
+}
+
+/// The variables live before `stmts`, when `out` are live after them.
+fn live_in(stmts: &[Stmt], out: &Live, loops: &[Loop]) -> Live {
+    let mut live = out.clone();
+    for stmt in stmts.iter().rev() {
+        live = live_before(stmt, &live, loops);
+    }
+    live
+}
+
+fn live_before(stmt: &Stmt, after: &Live, loops: &[Loop]) -> Live {
+    let mut live = after.clone();
+    match stmt {
+        Stmt::Let(x, _) | Stmt::Assign(x, _) => {
+            live.remove(x);
         }
-    };
-    let mut last: HashMap<VarId, usize> = HashMap::new();
-    for (i, stmt) in function.body.iter().enumerate() {
-        for (v, _) in uses(stmt) {
-            last.insert(v, i);
+        Stmt::If { then, else_, .. } => {
+            live = live_in(then, after, loops);
+            live.extend(live_in(else_, after, loops));
         }
+        Stmt::Loop { body, step } => live = loop_head(body, step, after, loops).0,
+        Stmt::Break => live = loops.last().expect("in a loop").exit.clone(),
+        Stmt::Continue => live = loops.last().expect("in a loop").next.clone(),
+        Stmt::Return(_) | Stmt::Panic(..) => live.clear(),
+        Stmt::Inc(_) | Stmt::Dec(_) | Stmt::DecField(..) => {}
+    }
+    live.extend(uses(stmt).into_iter().map(|(v, _)| v));
+    live
+}
+
+/// The variables live at the start of a loop, and before its `step`.
+fn loop_head(body: &[Stmt], step: &[Stmt], exit: &Live, loops: &[Loop]) -> (Live, Live) {
+    let mut head = Live::new();
+    loop {
+        let mut inner = loops.to_vec();
+        inner.push(Loop {
+            exit: exit.clone(),
+            next: Live::new(),
+        });
+        let next = live_in(step, &head, &inner);
+        inner.last_mut().expect("pushed").next = next.clone();
+        let start = live_in(body, &next, &inner);
+        if start == head {
+            return (head, next);
+        }
+        head.extend(start);
+    }
+}
+
+fn insert_block(
+    stmts: &[Stmt],
+    out: &Live,
+    loops: &[Loop],
+    is_obj: &dyn Fn(&VarId) -> bool,
+) -> Vec<Stmt> {
+    // What is live after each statement.
+    let mut after = vec![Live::new(); stmts.len()];
+    let mut live = out.clone();
+    for (i, stmt) in stmts.iter().enumerate().rev() {
+        after[i] = live.clone();
+        live = live_before(stmt, &live, loops);
     }
 
     let mut body = Vec::new();
-    for p in function.params.iter().filter(|p| is_obj(p)) {
-        if !last.contains_key(p) {
-            body.push(Stmt::Dec(*p));
+    for (i, stmt) in stmts.iter().enumerate() {
+        let after = &after[i];
+        match stmt {
+            Stmt::If { cond, then, else_ } => {
+                let before = live_before(stmt, after, loops);
+                let branch = |stmts: &[Stmt]| {
+                    let start = live_in(stmts, after, loops);
+                    let mut out: Vec<Stmt> = before
+                        .iter()
+                        .filter(|v| is_obj(v) && !start.contains(v) && *v != cond)
+                        .map(|v| Stmt::Dec(*v))
+                        .collect();
+                    out.extend(insert_block(stmts, after, loops, is_obj));
+                    out
+                };
+                body.push(Stmt::If {
+                    cond: *cond,
+                    then: branch(then),
+                    else_: branch(else_),
+                });
+                continue;
+            }
+            Stmt::Loop { body: inner, step } => {
+                let (_, next) = loop_head(inner, step, after, loops);
+                let mut nested = loops.to_vec();
+                nested.push(Loop {
+                    exit: after.clone(),
+                    next: next.clone(),
+                });
+                let (head, _) = loop_head(inner, step, after, loops);
+                body.push(Stmt::Loop {
+                    body: insert_block(inner, &next, &nested, is_obj),
+                    step: insert_block(step, &head, &nested, is_obj),
+                });
+                continue;
+            }
+            _ => {}
         }
-    }
-    for (i, stmt) in function.body.iter().enumerate() {
         let used: Vec<(VarId, bool)> = uses(stmt).into_iter().filter(|(v, _)| is_obj(v)).collect();
-        let mut after = Vec::new();
+        let mut released = Vec::new();
         let mut seen: Vec<VarId> = Vec::new();
         for (v, _) in &used {
             if seen.contains(v) {
@@ -50,27 +170,27 @@ pub fn insert(function: &mut Function) {
             }
             seen.push(*v);
             let consumed = used.iter().filter(|(u, c)| u == v && *c).count();
-            let is_last = last[v] == i;
+            let stays = after.contains(v);
             // The last use may take over the variable's own reference.
-            let incs = if is_last {
-                consumed.saturating_sub(1)
-            } else {
+            let incs = if stays {
                 consumed
+            } else {
+                consumed.saturating_sub(1)
             };
             body.extend(std::iter::repeat_n(Stmt::Inc(*v), incs));
-            if is_last && consumed == 0 {
-                after.push(Stmt::Dec(*v));
+            if !stays && consumed == 0 && !matches!(stmt, Stmt::Panic(..)) {
+                released.push(Stmt::Dec(*v));
             }
         }
         body.push(stmt.clone());
-        if let Stmt::Let(v, _) = stmt {
-            if is_obj(v) && !last.contains_key(v) {
-                after.push(Stmt::Dec(*v));
+        if let Stmt::Let(x, _) | Stmt::Assign(x, _) = stmt {
+            if is_obj(x) && !after.contains(x) {
+                released.push(Stmt::Dec(*x));
             }
         }
-        body.extend(after);
+        body.extend(released);
     }
-    function.body = body;
+    body
 }
 
 #[cfg(test)]

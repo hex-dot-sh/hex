@@ -357,3 +357,115 @@ fn division_by_zero_panics() {
     panics("div_zero", "  let _ = 1 / 0", "division by zero", 13);
     panics("rem_zero", "  let _ = 5u8 % 0u8", "division by zero", 15);
 }
+
+#[test]
+fn control_flow() {
+    let run = run(
+        "flow",
+        "let classify = (n: int) => if n < 0 { \"negative\" } else if n == 0 { \"zero\" } else { \"positive\" }\n\
+         let firstWord = (o: option<string>) => {\n  let Some(w) = o else { return \"nothing\" }\n  w\n}\n\
+         let boom = (): bool => panic(\"evaluated\")\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(classify(-5))\n  Console.log(classify(0))\n  Console.log(classify(7))\n  \
+         let mut total = 0\n  for i in 1 to 10 { total = total + i }\n  \
+         if total == 55 { Console.log(\"sum 55\") }\n  \
+         let mut down = 0\n  for i in 3 downto 1 { down = down * 10 + i }\n  \
+         if down == 321 { Console.log(\"downto 321\") }\n  \
+         for i in 5 to 1 { Console.log(\"never\") }\n  \
+         let mut n = 0\n  let mut odd = 0\n  while true {\n    n = n + 1\n    if n > 9 { break }\n    \
+         if n % 2 == 0 { continue }\n    odd = odd + 1\n  }\n  \
+         if odd == 5 { Console.log(\"five odd\") }\n  \
+         let mut word = \"before\"\n  if total > 50 { word = \"after\" }\n  Console.log(word)\n  \
+         let kept = word\n  word = \"changed\"\n  Console.log(kept)\n  \
+         Console.log(firstWord(Some(\"hello\")))\n  Console.log(firstWord(None))\n  \
+         if false && boom() { Console.log(\"wrong\") }\n  if true || boom() { Console.log(\"short\") }\n  \
+         Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        "negative\nzero\npositive\nsum 55\ndownto 321\nfive odd\nafter\nafter\nhello\nnothing\nshort\n"
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn comparisons_and_floats() {
+    // Each check prints its name only when it fails.
+    let checks = [
+        ("nan_eq", "0.0 / 0.0 == 0.0 / 0.0"),
+        ("zero_eq", "0.0 == -0.0"),
+        ("nan_last", "0.0 / 0.0 > 1.0 / 0.0"),
+        ("nan_not_less", "!(0.0 / 0.0 < 1.0)"),
+        ("less_than_nan", "1.0 < 0.0 / 0.0"),
+        ("zero_not_less", "!(-0.0 < 0.0)"),
+        ("le_nan", "0.0 / 0.0 <= 0.0 / 0.0"),
+        ("ne", "1.5 != 2.5"),
+        ("to_float", "Int.toFloat(3) == 3.0"),
+        ("rem", "7.5 % 2.0 == 1.5"),
+        ("rem_neg", "-7.5 % 2.0 == -1.5"),
+        ("f32", "1.5f32 * 2.0f32 >= 3.0f32"),
+        ("f32_rem", "7.5f32 % 2.0f32 == 1.5f32"),
+        ("neg", "-(2.0) < 0.0"),
+        ("unsigned", "200u8 > 100u8"),
+        ("signed", "-1i8 < 0i8"),
+        (
+            "wide",
+            "-170141183460469231731687303715884105727i128 < 1i128",
+        ),
+        ("char", "'a' < 'b'"),
+        ("bool", "false < true"),
+        ("unit", "() == ()"),
+        ("not", "!(1 >= 2)"),
+    ];
+    let body: String = checks
+        .iter()
+        .map(|(name, check)| format!("  if !({check}) {{ Console.log(\"{name}\") }}\n"))
+        .collect();
+    let run = run(
+        "compare",
+        &program(&format!("{body}  Console.log(\"done\")")),
+        &[],
+    );
+    assert_eq!(run.stdout, "done\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn panic_stops_the_program() {
+    let run = run(
+        "user_panic",
+        &program("  Console.log(\"first\")\n  panic(\"no value\")\n  Console.log(\"never\")"),
+        &[],
+    );
+    // Standard output is flushed first (D7).
+    assert_eq!(run.stdout, "first\n");
+    assert!(
+        run.stderr.starts_with("panic: no value\n  at "),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.trim_end().ends_with("user_panic.hex:3:3"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 101);
+}
+
+#[test]
+fn tail_calls_never_grow_the_stack() {
+    let run = run(
+        "tail",
+        "let rec count = (n: int, acc: int): int => if n == 0 { acc } else { count(n - 1, acc + 1) }\n\
+         let rec even = (n: int): bool => if n == 0 { true } else { odd(n - 1) }\n\
+         and odd = (n: int): bool => if n == 0 { false } else { even(n - 1) }\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         if count(10000000, 0) == 10000000 { Console.log(\"counted\") }\n  \
+         if even(10000000) { Console.log(\"even\") }\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(run.stdout, "counted\neven\n");
+    assert_eq!(run.status, 0);
+}

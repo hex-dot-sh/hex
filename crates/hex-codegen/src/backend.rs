@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::Block;
 use cranelift_codegen::ir::{
     types, AbiParam, InstBuilder, MemFlagsData, Signature, TrapCode, Type as ClifType,
     UserFuncName, Value as ClifValue,
@@ -20,7 +21,7 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, STATIC_RC};
@@ -477,6 +478,11 @@ impl Backend {
                 vec![Ty::Obj, u64_, Ty::Obj, u64_, i32_, i32_],
                 Ty::Unit,
             ),
+            (
+                "hex_panic_string",
+                vec![Ty::Obj, Ty::Obj, u64_, i32_, i32_],
+                Ty::Unit,
+            ),
             ("hex_float_rem", vec![Ty::F64, Ty::F64], Ty::F64),
             ("hex_i128_div", vec![I128; 2], I128),
             ("hex_i128_rem", vec![I128; 2], I128),
@@ -485,24 +491,9 @@ impl Backend {
             ("hex_i128_mul_overflows", vec![I128; 2], Ty::Bool),
             ("hex_u128_mul_overflows", vec![U128; 2], Ty::Bool),
             ("hex_f32_rem", vec![Ty::F32, Ty::F32], Ty::F32),
-            (
-                "hex_alloc",
-                vec![
-                    Ty::Int {
-                        bits: 64,
-                        signed: false,
-                    },
-                    Ty::Obj,
-                ],
-                Ty::Obj,
-            ),
+            ("hex_alloc", vec![u64_, Ty::Obj], Ty::Obj),
         ];
-        for stmt in &function.body {
-            if let Stmt::Let(var, Value::Runtime(symbol, args)) = stmt {
-                let tys = args.iter().map(|a| function.vars[a.0 as usize]).collect();
-                needed.push((symbol, tys, function.vars[var.0 as usize]));
-            }
-        }
+        collect_runtime(&function.body, function, &mut needed);
         let mut runtime = HashMap::new();
         for (symbol, params, ret) in needed {
             runtime.insert(symbol, self.runtime(symbol, &params, ret)?);
@@ -513,170 +504,354 @@ impl Backend {
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
-        b.seal_block(entry);
-
-        let mut values: HashMap<VarId, cranelift_codegen::ir::Value> = HashMap::new();
+        let vars: Vec<Option<Variable>> = function
+            .vars
+            .iter()
+            .map(|ty| clif_type(*ty, pointer).map(|t| b.declare_var(t)))
+            .collect();
         let block_params = b.block_params(entry).to_vec();
         let mut next = block_params.into_iter();
         for p in &function.params {
-            if clif_type(function.vars[p.0 as usize], pointer).is_some() {
-                values.insert(*p, next.next().expect("a parameter per value"));
+            if let Some(var) = vars[p.0 as usize] {
+                b.def_var(var, next.next().expect("a parameter per value"));
             }
         }
-        let get = |values: &HashMap<VarId, cranelift_codegen::ir::Value>, var: &VarId| {
-            values.get(var).copied()
+        let mut emit = Emit {
+            backend: self,
+            program,
+            function,
+            vars,
+            runtime,
+            loops: Vec::new(),
+            done: false,
         };
-        let func_ref = |b: &mut FunctionBuilder, module: &mut ObjectModule, id: ClifFunc| {
-            module.declare_func_in_func(id, b.func)
-        };
-        let flags = MemFlagsData::trusted();
-
-        for stmt in &function.body {
-            match stmt {
-                Stmt::Let(var, value) => {
-                    let ty = function.vars[var.0 as usize];
-                    let result = match value {
-                        Value::Const(c) => match (c, clif_type(ty, pointer)) {
-                            (Const::Unit, _) | (_, None) => None,
-                            (Const::Int(n), Some(t)) if t == types::I128 => {
-                                let low = b.ins().iconst(types::I64, *n as i64);
-                                let high = b.ins().iconst(types::I64, (*n >> 64) as i64);
-                                Some(b.ins().iconcat(low, high))
-                            }
-                            (Const::Int(n), Some(t)) => Some(b.ins().iconst(t, *n as i64)),
-                            (Const::Float(x), Some(types::F32)) => {
-                                Some(b.ins().f32const(*x as f32))
-                            }
-                            (Const::Float(x), Some(_)) => Some(b.ins().f64const(*x)),
-                            (Const::Bool(v), Some(t)) => Some(b.ins().iconst(t, i64::from(*v))),
-                            (Const::Char(c), Some(t)) => Some(b.ins().iconst(t, *c as i64)),
-                            (Const::Str(id), Some(t)) => {
-                                let data = self.strings[id.0 as usize];
-                                let gv = self.module.declare_data_in_func(data, b.func);
-                                Some(b.ins().symbol_value(t, gv))
-                            }
-                        },
-                        Value::Call(callee, args) => {
-                            let callee = self.functions[callee.0 as usize];
-                            let f = func_ref(&mut b, &mut self.module, callee);
-                            let args: Vec<_> =
-                                args.iter().filter_map(|a| get(&values, a)).collect();
-                            let call = b.ins().call(f, &args);
-                            b.inst_results(call).first().copied()
-                        }
-                        Value::Runtime(symbol, args) => {
-                            let f = func_ref(&mut b, &mut self.module, runtime[symbol]);
-                            let args: Vec<_> =
-                                args.iter().filter_map(|a| get(&values, a)).collect();
-                            let call = b.ins().call(f, &args);
-                            b.inst_results(call).first().copied()
-                        }
-                        Value::Construct { tag, fields, drop } => {
-                            let tys: Vec<Ty> =
-                                fields.iter().map(|f| function.vars[f.0 as usize]).collect();
-                            let size =
-                                FIELDS_OFFSET + tys.iter().map(|t| slot_size(*t)).sum::<i32>();
-                            let size = b.ins().iconst(types::I64, i64::from(size));
-                            let drop = match drop {
-                                Some(id) => {
-                                    let f = func_ref(
-                                        &mut b,
-                                        &mut self.module,
-                                        self.functions[id.0 as usize],
-                                    );
-                                    b.ins().func_addr(pointer, f)
-                                }
-                                None => b.ins().iconst(pointer, 0),
-                            };
-                            let alloc = func_ref(&mut b, &mut self.module, runtime["hex_alloc"]);
-                            let call = b.ins().call(alloc, &[size, drop]);
-                            let object = b.inst_results(call)[0];
-                            let tag = b.ins().iconst(types::I64, i64::from(*tag));
-                            b.ins().store(flags, tag, object, TAG_OFFSET);
-                            let mut offset = FIELDS_OFFSET;
-                            for (field, ty) in fields.iter().zip(&tys) {
-                                if let Some(v) = get(&values, field) {
-                                    b.ins().store(flags, v, object, offset);
-                                }
-                                offset += slot_size(*ty);
-                            }
-                            Some(object)
-                        }
-                        Value::Tag(object) => {
-                            let object = get(&values, object).expect("an object");
-                            Some(b.ins().load(types::I32, flags, object, TAG_OFFSET))
-                        }
-                        Value::Arith(op, x, y, at) => {
-                            let x = get(&values, x).expect("a number");
-                            let y = get(&values, y).expect("a number");
-                            let at = &program.locations[at.0 as usize];
-                            Some(self.arith(&mut b, &runtime, *op, ty, x, y, at))
-                        }
-                        Value::Neg(x, at) => {
-                            let x = get(&values, x).expect("a number");
-                            let at = &program.locations[at.0 as usize];
-                            Some(match ty {
-                                Ty::F32 | Ty::F64 => b.ins().fneg(x),
-                                _ => {
-                                    let t = clif_type(ty, pointer).expect("a number");
-                                    let zero = int_const(&mut b, t, 0);
-                                    self.arith(&mut b, &runtime, ArithOp::Sub, ty, zero, x, at)
-                                }
-                            })
-                        }
-                        Value::Not(x) => {
-                            let x = get(&values, x).expect("a bool");
-                            Some(b.ins().icmp_imm_s(IntCC::Equal, x, 0))
-                        }
-                        Value::Compare(op, x, y) => {
-                            let operand = function.vars[x.0 as usize];
-                            let (x, y) = (get(&values, x), get(&values, y));
-                            Some(compare(&mut b, *op, operand, x, y))
-                        }
-                        Value::IntToFloat(x) => {
-                            let signed =
-                                matches!(function.vars[x.0 as usize], Ty::Int { signed: true, .. });
-                            let x = get(&values, x).expect("an integer");
-                            let t = clif_type(ty, pointer).expect("a float");
-                            Some(if signed {
-                                b.ins().fcvt_from_sint(t, x)
-                            } else {
-                                b.ins().fcvt_from_uint(t, x)
-                            })
-                        }
-                    };
-                    if let Some(v) = result {
-                        values.insert(*var, v);
-                    }
-                }
-                Stmt::Inc(var) | Stmt::Dec(var) => {
-                    let symbol = if matches!(stmt, Stmt::Inc(_)) {
-                        "hex_inc"
-                    } else {
-                        "hex_dec"
-                    };
-                    let f = func_ref(&mut b, &mut self.module, runtime[symbol]);
-                    let object = get(&values, var).expect("an object");
-                    b.ins().call(f, &[object]);
-                }
-                Stmt::DecField(var, index) => {
-                    let object = get(&values, var).expect("an object");
-                    let offset = FIELDS_OFFSET + 8 * *index as i32;
-                    // `index` counts 8-byte slots (see `Stmt::DecField`).
-                    let field = b.ins().load(pointer, flags, object, offset);
-                    let f = func_ref(&mut b, &mut self.module, runtime["hex_dec"]);
-                    b.ins().call(f, &[field]);
-                }
-                Stmt::Return(var) => {
-                    let result: Vec<_> = get(&values, var).into_iter().collect();
-                    b.ins().return_(&result);
-                }
-            }
+        emit.block(&mut b, &function.body);
+        if !emit.done {
+            // Only unreachable code ends without a terminator.
+            b.ins().trap(TrapCode::INTEGER_OVERFLOW);
         }
+        b.seal_all_blocks();
         b.finalize(self.module.target_config());
         self.module
             .define_function(self.functions[index], &mut context)
             .map_err(|e| format!("{e:?}"))
+    }
+}
+
+/// The runtime functions a function's statements call, with their types.
+fn collect_runtime(
+    stmts: &[Stmt],
+    function: &crate::ir::Function,
+    needed: &mut Vec<(&'static str, Vec<Ty>, Ty)>,
+) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let(var, Value::Runtime(symbol, args)) => {
+                let tys = args.iter().map(|a| function.vars[a.0 as usize]).collect();
+                needed.push((symbol, tys, function.vars[var.0 as usize]));
+            }
+            Stmt::If { then, else_, .. } => {
+                collect_runtime(then, function, needed);
+                collect_runtime(else_, function, needed);
+            }
+            Stmt::Loop { body, step } => {
+                collect_runtime(body, function, needed);
+                collect_runtime(step, function, needed);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Emits the statements of one function.
+struct Emit<'a> {
+    backend: &'a mut Backend,
+    program: &'a Program,
+    function: &'a crate::ir::Function,
+    /// The Cranelift variable of each IR variable; `None` for `unit`.
+    vars: Vec<Option<Variable>>,
+    runtime: HashMap<&'static str, ClifFunc>,
+    /// For each loop around the current statement: where `break` and
+    /// `continue` go.
+    loops: Vec<(Block, Block)>,
+    /// Whether the current block has its terminator, so the code after it
+    /// cannot run.
+    done: bool,
+}
+
+impl Emit<'_> {
+    fn get(&self, b: &mut FunctionBuilder, var: VarId) -> Option<ClifValue> {
+        self.vars[var.0 as usize].map(|v| b.use_var(v))
+    }
+
+    fn set(&self, b: &mut FunctionBuilder, var: VarId, value: Option<ClifValue>) {
+        if let (Some(v), Some(value)) = (self.vars[var.0 as usize], value) {
+            b.def_var(v, value);
+        }
+    }
+
+    fn call_runtime(&mut self, b: &mut FunctionBuilder, symbol: &str, args: &[ClifValue]) {
+        let f = self
+            .backend
+            .module
+            .declare_func_in_func(self.runtime[symbol], b.func);
+        b.ins().call(f, args);
+    }
+
+    fn block(&mut self, b: &mut FunctionBuilder, stmts: &[Stmt]) {
+        let mut index = 0;
+        while index < stmts.len() && !self.done {
+            // `let r = call f(..); return r` between Hex functions is a
+            // tail call, which never grows the stack (§5).
+            if let (Stmt::Let(r, Value::Call(callee, args)), Some(Stmt::Return(ret))) =
+                (&stmts[index], stmts.get(index + 1))
+            {
+                let callee_conv = self.program.functions[callee.0 as usize].conv;
+                if r == ret && self.function.conv == Conv::Hex && callee_conv == Conv::Hex {
+                    let f = self
+                        .backend
+                        .module
+                        .declare_func_in_func(self.backend.functions[callee.0 as usize], b.func);
+                    let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
+                    b.ins().return_call(f, &args);
+                    self.done = true;
+                    return;
+                }
+            }
+            self.stmt(b, &stmts[index]);
+            index += 1;
+        }
+    }
+
+    fn stmt(&mut self, b: &mut FunctionBuilder, stmt: &Stmt) {
+        let pointer = self.backend.pointer();
+        let flags = MemFlagsData::trusted();
+        match stmt {
+            Stmt::Let(var, value) => {
+                let ty = self.function.vars[var.0 as usize];
+                let result = self.value(b, value, ty);
+                self.set(b, *var, result);
+            }
+            Stmt::Assign(var, value) => {
+                let value = self.get(b, *value);
+                self.set(b, *var, value);
+            }
+            Stmt::Inc(var) | Stmt::Dec(var) => {
+                let symbol = if matches!(stmt, Stmt::Inc(_)) {
+                    "hex_inc"
+                } else {
+                    "hex_dec"
+                };
+                let object = self.get(b, *var).expect("an object");
+                self.call_runtime(b, symbol, &[object]);
+            }
+            Stmt::DecField(var, index) => {
+                let object = self.get(b, *var).expect("an object");
+                // `index` counts 8-byte slots (see `Stmt::DecField`).
+                let offset = FIELDS_OFFSET + 8 * *index as i32;
+                let field = b.ins().load(pointer, flags, object, offset);
+                self.call_runtime(b, "hex_dec", &[field]);
+            }
+            Stmt::Return(var) => {
+                let result: Vec<_> = self.get(b, *var).into_iter().collect();
+                b.ins().return_(&result);
+                self.done = true;
+            }
+            Stmt::Panic(message, at) => {
+                let at = self.program.locations[at.0 as usize].clone();
+                let message = self.get(b, *message).expect("a string");
+                let file = self.backend.bytes(&at.file);
+                let gv = self.backend.module.declare_data_in_func(file, b.func);
+                let file = b.ins().symbol_value(pointer, gv);
+                let len = b.ins().iconst(types::I64, at.file.len() as i64);
+                let line = b.ins().iconst(types::I32, i64::from(at.line));
+                let col = b.ins().iconst(types::I32, i64::from(at.col));
+                self.call_runtime(b, "hex_panic_string", &[message, file, len, line, col]);
+                b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+                self.done = true;
+            }
+            Stmt::If { cond, then, else_ } => {
+                let cond = self.get(b, *cond).expect("a bool");
+                let (then_block, else_block) = (b.create_block(), b.create_block());
+                b.ins().brif(cond, then_block, &[], else_block, &[]);
+                // Made only if a branch gets to the end.
+                let mut merge = None;
+                for (block, stmts) in [(then_block, then), (else_block, else_)] {
+                    b.switch_to_block(block);
+                    self.done = false;
+                    self.block(b, stmts);
+                    if !self.done {
+                        let target = *merge.get_or_insert_with(|| b.create_block());
+                        b.ins().jump(target, &[]);
+                    }
+                }
+                match merge {
+                    Some(merge) => {
+                        b.switch_to_block(merge);
+                        self.done = false;
+                    }
+                    None => self.done = true,
+                }
+            }
+            Stmt::Loop { body, step } => {
+                let (head, next, exit) = (b.create_block(), b.create_block(), b.create_block());
+                b.ins().jump(head, &[]);
+                b.switch_to_block(head);
+                self.loops.push((exit, next));
+                self.done = false;
+                self.block(b, body);
+                if !self.done {
+                    b.ins().jump(next, &[]);
+                }
+                b.switch_to_block(next);
+                self.done = false;
+                self.block(b, step);
+                if !self.done {
+                    b.ins().jump(head, &[]);
+                }
+                self.loops.pop();
+                b.switch_to_block(exit);
+                self.done = false;
+            }
+            Stmt::Break | Stmt::Continue => {
+                let (exit, next) = *self.loops.last().expect("in a loop");
+                let target = if matches!(stmt, Stmt::Break) {
+                    exit
+                } else {
+                    next
+                };
+                b.ins().jump(target, &[]);
+                self.done = true;
+            }
+        }
+    }
+
+    fn value(&mut self, b: &mut FunctionBuilder, value: &Value, ty: Ty) -> Option<ClifValue> {
+        let pointer = self.backend.pointer();
+        let flags = MemFlagsData::trusted();
+        match value {
+            Value::Const(c) => match (c, clif_type(ty, pointer)) {
+                (Const::Unit, _) | (_, None) => None,
+                (Const::Int(n), Some(t)) => Some(int_const(b, t, *n)),
+                (Const::Float(x), Some(types::F32)) => Some(b.ins().f32const(*x as f32)),
+                (Const::Float(x), Some(_)) => Some(b.ins().f64const(*x)),
+                (Const::Bool(v), Some(t)) => Some(b.ins().iconst(t, i64::from(*v))),
+                (Const::Char(c), Some(t)) => Some(b.ins().iconst(t, *c as i64)),
+                (Const::Str(id), Some(t)) => {
+                    let data = self.backend.strings[id.0 as usize];
+                    let gv = self.backend.module.declare_data_in_func(data, b.func);
+                    Some(b.ins().symbol_value(t, gv))
+                }
+            },
+            Value::Call(callee, args) => {
+                let f = self
+                    .backend
+                    .module
+                    .declare_func_in_func(self.backend.functions[callee.0 as usize], b.func);
+                let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
+                let call = b.ins().call(f, &args);
+                b.inst_results(call).first().copied()
+            }
+            Value::Runtime(symbol, args) => {
+                let f = self
+                    .backend
+                    .module
+                    .declare_func_in_func(self.runtime[symbol], b.func);
+                let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
+                let call = b.ins().call(f, &args);
+                b.inst_results(call).first().copied()
+            }
+            Value::Construct { tag, fields, drop } => {
+                let tys: Vec<Ty> = fields
+                    .iter()
+                    .map(|f| self.function.vars[f.0 as usize])
+                    .collect();
+                let size = FIELDS_OFFSET + tys.iter().map(|t| slot_size(*t)).sum::<i32>();
+                let size = b.ins().iconst(types::I64, i64::from(size));
+                let drop = match drop {
+                    Some(id) => {
+                        let f = self
+                            .backend
+                            .module
+                            .declare_func_in_func(self.backend.functions[id.0 as usize], b.func);
+                        b.ins().func_addr(pointer, f)
+                    }
+                    None => b.ins().iconst(pointer, 0),
+                };
+                let alloc = self
+                    .backend
+                    .module
+                    .declare_func_in_func(self.runtime["hex_alloc"], b.func);
+                let call = b.ins().call(alloc, &[size, drop]);
+                let object = b.inst_results(call)[0];
+                let tag = b.ins().iconst(types::I64, i64::from(*tag));
+                b.ins().store(flags, tag, object, TAG_OFFSET);
+                let mut offset = FIELDS_OFFSET;
+                for (field, ty) in fields.iter().zip(&tys) {
+                    if let Some(v) = self.get(b, *field) {
+                        b.ins().store(flags, v, object, offset);
+                    }
+                    offset += slot_size(*ty);
+                }
+                Some(object)
+            }
+            Value::Tag(object) => {
+                let object = self.get(b, *object).expect("an object");
+                Some(b.ins().load(types::I32, flags, object, TAG_OFFSET))
+            }
+            Value::Field(object, slot) => {
+                let object = self.get(b, *object).expect("an object");
+                let t = clif_type(ty, pointer)?;
+                let offset = FIELDS_OFFSET + 8 * *slot as i32;
+                let field = b.ins().load(t, flags, object, offset);
+                if ty == Ty::Obj {
+                    // The variable owns a new reference (see `Value::Field`).
+                    self.call_runtime(b, "hex_inc", &[field]);
+                }
+                Some(field)
+            }
+            Value::Arith(op, x, y, at) => {
+                let x = self.get(b, *x).expect("a number");
+                let y = self.get(b, *y).expect("a number");
+                let at = self.program.locations[at.0 as usize].clone();
+                Some(self.backend.arith(b, &self.runtime, *op, ty, x, y, &at))
+            }
+            Value::Neg(x, at) => {
+                let x = self.get(b, *x).expect("a number");
+                let at = self.program.locations[at.0 as usize].clone();
+                Some(match ty {
+                    Ty::F32 | Ty::F64 => b.ins().fneg(x),
+                    _ => {
+                        let t = clif_type(ty, pointer).expect("a number");
+                        let zero = int_const(b, t, 0);
+                        self.backend
+                            .arith(b, &self.runtime, ArithOp::Sub, ty, zero, x, &at)
+                    }
+                })
+            }
+            Value::Not(x) => {
+                let x = self.get(b, *x).expect("a bool");
+                Some(b.ins().icmp_imm_s(IntCC::Equal, x, 0))
+            }
+            Value::Compare(op, x, y) => {
+                let operand = self.function.vars[x.0 as usize];
+                let (x, y) = (self.get(b, *x), self.get(b, *y));
+                Some(compare(b, *op, operand, x, y))
+            }
+            Value::IntToFloat(x) => {
+                let signed = matches!(
+                    self.function.vars[x.0 as usize],
+                    Ty::Int { signed: true, .. }
+                );
+                let x = self.get(b, *x).expect("an integer");
+                let t = clif_type(ty, pointer).expect("a float");
+                Some(if signed {
+                    b.ins().fcvt_from_sint(t, x)
+                } else {
+                    b.ins().fcvt_from_uint(t, x)
+                })
+            }
+        }
     }
 }
 

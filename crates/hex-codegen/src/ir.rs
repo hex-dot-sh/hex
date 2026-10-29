@@ -1,5 +1,8 @@
-//! The IR: monomorphic functions over machine-level values, as a list of
-//! statements where every intermediate value has a name (T35).
+//! The IR: monomorphic functions over machine-level values, as nested
+//! lists of statements where every intermediate value has a name (T35).
+//! Control flow is structured: `if`, loops with `break` and `continue`, and
+//! `return` (T39). A variable may be assigned again, which `let mut`
+//! needs; every path assigns it before it is used.
 //!
 //! Values of type [`Ty::Obj`] are pointers to reference-counted objects
 //! (see `hex-runtime`). After [`crate::rc::insert`], every reference is
@@ -94,8 +97,26 @@ pub enum Stmt {
     /// Removes the reference held by the field of an object that starts at
     /// 8-byte slot `index` of its fields, in a drop function.
     DecField(VarId, u32),
+    /// `var = other`: the variable takes over `other`'s reference.
+    Assign(VarId, VarId),
+    /// Runs `then` if the `bool` is true, else `else_`.
+    If {
+        cond: VarId,
+        then: Vec<Stmt>,
+        else_: Vec<Stmt>,
+    },
+    /// Runs `body` then `step` again and again, until a `break`.
+    /// `continue` in `body` goes on with `step`, which is how a `for` loop
+    /// still counts.
+    Loop { body: Vec<Stmt>, step: Vec<Stmt> },
+    /// Leaves the innermost loop.
+    Break,
+    /// Goes on with the `step` of the innermost loop.
+    Continue,
     /// Returns the variable, which the caller then owns.
     Return(VarId),
+    /// `panic(message)` at a location (D7): never returns.
+    Panic(VarId, LocId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +150,9 @@ pub enum Value {
     Compare(CmpOp, VarId, VarId),
     /// An integer converted to the float type of the variable.
     IntToFloat(VarId),
+    /// The field that starts at 8-byte slot `slot` of a variant object's
+    /// fields, borrowing the object; an object field gets a new reference.
+    Field(VarId, u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +199,9 @@ impl Value {
             Value::Construct { fields, .. } => fields.iter().map(|v| (*v, true)).collect(),
             Value::Tag(var) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
-            Value::Neg(v, _) | Value::Not(v) | Value::IntToFloat(v) => vec![(*v, false)],
+            Value::Neg(v, _) | Value::Not(v) | Value::IntToFloat(v) | Value::Field(v, _) => {
+                vec![(*v, false)]
+            }
         }
     }
 }
@@ -207,6 +233,103 @@ impl fmt::Display for Program {
         }
         Ok(())
     }
+}
+
+/// The statements of a block, indented `depth` levels.
+fn block(
+    f: &mut fmt::Formatter<'_>,
+    program: &Program,
+    function: &Function,
+    stmts: &[Stmt],
+    depth: usize,
+) -> fmt::Result {
+    let pad = "  ".repeat(depth);
+    let var = |v: &VarId| format!("v{}", v.0);
+    let name = |id: &FuncId| program.functions[id.0 as usize].name.clone();
+    let list = |vars: &[VarId]| vars.iter().map(var).collect::<Vec<_>>().join(", ");
+    for stmt in stmts {
+        let mut line = String::new();
+        match stmt {
+            Stmt::Let(v, value) => {
+                let _ = write!(line, "{}: {} = ", var(v), function.vars[v.0 as usize]);
+                let _ = match value {
+                    Value::Const(Const::Str(s)) => write!(line, "str{}", s.0),
+                    Value::Const(Const::Char(c)) => write!(line, "{c:?}"),
+                    Value::Const(Const::Unit) => write!(line, "()"),
+                    Value::Const(Const::Int(n)) => write!(line, "{n}"),
+                    Value::Const(Const::Float(x)) => write!(line, "{x:?}"),
+                    Value::Const(Const::Bool(b)) => write!(line, "{b}"),
+                    Value::Call(id, args) => write!(line, "call {}({})", name(id), list(args)),
+                    Value::Runtime(symbol, args) => {
+                        write!(line, "runtime {symbol}({})", list(args))
+                    }
+                    Value::Construct { tag, fields, drop } => {
+                        let _ = write!(line, "construct #{tag}({})", list(fields));
+                        match drop {
+                            Some(id) => write!(line, " drop {}", name(id)),
+                            None => Ok(()),
+                        }
+                    }
+                    Value::Tag(v) => write!(line, "tag {}", var(v)),
+                    Value::Arith(op, a, b, at) => write!(
+                        line,
+                        "{} {}, {}{}",
+                        format!("{op:?}").to_lowercase(),
+                        var(a),
+                        var(b),
+                        location(program, *at, *op)
+                    ),
+                    Value::Neg(v, at) => {
+                        let at = &program.locations[at.0 as usize];
+                        write!(line, "neg {} at {}:{}", var(v), at.line, at.col)
+                    }
+                    Value::Not(v) => write!(line, "not {}", var(v)),
+                    Value::Compare(op, a, b) => write!(
+                        line,
+                        "{} {}, {}",
+                        format!("{op:?}").to_lowercase(),
+                        var(a),
+                        var(b)
+                    ),
+                    Value::IntToFloat(v) => write!(line, "int_to_float {}", var(v)),
+                    Value::Field(v, slot) => write!(line, "field {}.{slot}", var(v)),
+                };
+            }
+            Stmt::Assign(v, value) => line = format!("{} = {}", var(v), var(value)),
+            Stmt::Inc(v) => line = format!("inc {}", var(v)),
+            Stmt::Dec(v) => line = format!("dec {}", var(v)),
+            Stmt::DecField(v, i) => line = format!("dec {}.{i}", var(v)),
+            Stmt::Return(v) => line = format!("return {}", var(v)),
+            Stmt::Break => line = "break".to_string(),
+            Stmt::Continue => line = "continue".to_string(),
+            Stmt::Panic(v, at) => {
+                let at = &program.locations[at.0 as usize];
+                line = format!("panic {} at {}:{}", var(v), at.line, at.col);
+            }
+            Stmt::If { cond, then, else_ } => {
+                writeln!(f, "{pad}if {} {{", var(cond))?;
+                block(f, program, function, then, depth + 1)?;
+                if !else_.is_empty() {
+                    writeln!(f, "{pad}}} else {{")?;
+                    block(f, program, function, else_, depth + 1)?;
+                }
+                writeln!(f, "{pad}}}")?;
+                continue;
+            }
+            Stmt::Loop { body, step } => {
+                writeln!(f, "{pad}loop {{")?;
+                block(f, program, function, body, depth + 1)?;
+                if !step.is_empty() {
+                    writeln!(f, "{pad}}} step {{")?;
+                    block(f, program, function, step, depth + 1)?;
+                }
+                writeln!(f, "{pad}}}")?;
+                continue;
+            }
+        }
+        writeln!(f, "{pad}{line}")?;
+    }
+    Ok(())
 }
 
 /// ` at line:col` for an operation that can panic.
@@ -245,62 +368,7 @@ impl fmt::Display for Show<'_> {
             params.join(", "),
             function.ret
         )?;
-        let name = |id: &FuncId| program.functions[id.0 as usize].name.clone();
-        let list = |vars: &[VarId]| vars.iter().map(var).collect::<Vec<_>>().join(", ");
-        for stmt in &function.body {
-            let mut line = String::new();
-            match stmt {
-                Stmt::Let(v, value) => {
-                    let _ = write!(line, "{}: {} = ", var(v), function.vars[v.0 as usize]);
-                    let _ = match value {
-                        Value::Const(Const::Str(s)) => write!(line, "str{}", s.0),
-                        Value::Const(Const::Char(c)) => write!(line, "{c:?}"),
-                        Value::Const(Const::Unit) => write!(line, "()"),
-                        Value::Const(Const::Int(n)) => write!(line, "{n}"),
-                        Value::Const(Const::Float(x)) => write!(line, "{x:?}"),
-                        Value::Const(Const::Bool(b)) => write!(line, "{b}"),
-                        Value::Call(id, args) => write!(line, "call {}({})", name(id), list(args)),
-                        Value::Runtime(symbol, args) => {
-                            write!(line, "runtime {symbol}({})", list(args))
-                        }
-                        Value::Construct { tag, fields, drop } => {
-                            let _ = write!(line, "construct #{tag}({})", list(fields));
-                            match drop {
-                                Some(id) => write!(line, " drop {}", name(id)),
-                                None => Ok(()),
-                            }
-                        }
-                        Value::Tag(v) => write!(line, "tag {}", var(v)),
-                        Value::Arith(op, a, b, at) => write!(
-                            line,
-                            "{} {}, {}{}",
-                            format!("{op:?}").to_lowercase(),
-                            var(a),
-                            var(b),
-                            location(program, *at, *op)
-                        ),
-                        Value::Neg(v, at) => {
-                            let at = &program.locations[at.0 as usize];
-                            write!(line, "neg {} at {}:{}", var(v), at.line, at.col)
-                        }
-                        Value::Not(v) => write!(line, "not {}", var(v)),
-                        Value::Compare(op, a, b) => write!(
-                            line,
-                            "{} {}, {}",
-                            format!("{op:?}").to_lowercase(),
-                            var(a),
-                            var(b)
-                        ),
-                        Value::IntToFloat(v) => write!(line, "int_to_float {}", var(v)),
-                    };
-                }
-                Stmt::Inc(v) => line = format!("inc {}", var(v)),
-                Stmt::Dec(v) => line = format!("dec {}", var(v)),
-                Stmt::DecField(v, i) => line = format!("dec {}.{i}", var(v)),
-                Stmt::Return(v) => line = format!("return {}", var(v)),
-            }
-            writeln!(f, "  {line}")?;
-        }
+        block(f, program, function, &function.body, 1)?;
         writeln!(f, "}}")
     }
 }

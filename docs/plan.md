@@ -258,7 +258,7 @@ sumber .hex
   float menurut SameValueZero. Test e2e termasuk panic (exit 101).
   Hasil perbandingan, float dan `Int.toFloat` belum bisa diamati tanpa `if`
   atau Show; test e2e-nya menyusul di T39.
-- [ ] **T39: Kontrol alur.** `if`, blok, assignment ke variabel `let mut`,
+- [x] **T39: Kontrol alur.** `if`, blok, assignment ke variabel `let mut`,
   `while`, `for` atas range, `break`, `continue`, `return`, `let ... else`. Tail call dengan `return_call`: test
   rekursi diri sendiri dan rekursi bersama sedalam 10⁷ tetap jalan. Juga `&&`/`||` dan test e2e
   untuk perbandingan dan float dari T38.

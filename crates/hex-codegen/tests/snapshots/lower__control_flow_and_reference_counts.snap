@@ -1,0 +1,134 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"let pick = (flag: bool, a: string, b: string) => if flag { a } else { b }\\n\\\n         let rec count = (n: int, acc: int): int => if n == 0 { acc } else { count(n - 1, acc + 1) }\\n\\\n         let first = (o: option<string>) => {\\n  let Some(s) = o else { return \\\"none\\\" }\\n  s\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let mut label = \\\"start\\\"\\n  let mut i = 0\\n  while i < 3 {\\n    i = i + 1\\n    \\\n         if i == 2 { continue }\\n    label = pick(i > 1 && i < 3, \\\"x\\\", label)\\n  }\\n  \\\n         for j in 1 to 3 { Console.log(label) }\\n  let _ = count(3, 0)\\n  \\\n         let _ = first(Some(\\\"y\\\"))\\n  Ok()\\n}\\n\")"
+---
+str0 = "start"
+str1 = "x"
+str2 = "y"
+str3 = "none"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = str0
+  v2 = v1
+  v3: i64 = 0
+  v4 = v3
+  loop {
+    v5: i64 = 3
+    v6: bool = lt v4, v5
+    v7: bool = not v6
+    if v7 {
+      break
+    }
+    v9: i64 = 1
+    v10: i64 = add v4, v9 at 11:11
+    v4 = v10
+    v11: unit = ()
+    v12: i64 = 2
+    v13: bool = eq v4, v12
+    if v13 {
+      continue
+    } else {
+      v16: unit = ()
+      v14 = v16
+    }
+    v17: i64 = 1
+    v18: bool = gt v4, v17
+    if v18 {
+      v20: i64 = 3
+      v21: bool = lt v4, v20
+      v19 = v21
+    } else {
+      v22: bool = false
+      v19 = v22
+    }
+    v23: obj = str1
+    v24: obj = call Main.pick(v19, v23, v2)
+    v2 = v24
+    v25: unit = ()
+  }
+  v26: unit = ()
+  v27: i64 = 1
+  v28: i64 = 3
+  v29 = v27
+  v30: bool = le v27, v28
+  if v30 {
+    loop {
+      v31: unit = runtime hex_console_log_string(v2)
+    } step {
+      v32: bool = eq v29, v28
+      if v32 {
+        dec v2
+        break
+      }
+      v34: i64 = 1
+      v35: i64 = wrappingadd v29, v34
+      v29 = v35
+    }
+  } else {
+    dec v2
+  }
+  v36: unit = ()
+  v37: i64 = 3
+  v38: i64 = 0
+  v39: i64 = call Main.count(v37, v38)
+  v40: obj = str2
+  v41: obj = construct #1(v40) drop drop(obj)
+  v42: obj = call Main.first(v41)
+  dec v42
+  v43: obj = construct #0()
+  return v43
+}
+
+fn Main.pick(v0: bool, v1: obj, v2: obj) -> obj {
+  if v0 {
+    dec v2
+    return v1
+  } else {
+    dec v1
+    return v2
+  }
+}
+
+fn Main.count(v0: i64, v1: i64) -> i64 {
+  v2: i64 = 0
+  v3: bool = eq v0, v2
+  if v3 {
+    return v1
+  } else {
+    v5: i64 = 1
+    v6: i64 = sub v0, v5 at 2:77
+    v7: i64 = 1
+    v8: i64 = add v1, v7 at 2:86
+    v9: i64 = call Main.count(v6, v8)
+    return v9
+  }
+}
+
+fn Main.first(v0: obj) -> obj {
+  v1: i32 = tag v0
+  v2: i32 = 1
+  v3: bool = eq v1, v2
+  v4: bool = not v3
+  if v4 {
+    dec v0
+    v5: obj = str3
+    return v5
+  }
+  v7: obj = field v0.0
+  dec v0
+  return v7
+}
+
+extern fn drop(obj)(v0: obj) -> unit {
+  dec v0.0
+  v1: unit = ()
+  return v1
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

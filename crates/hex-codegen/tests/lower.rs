@@ -59,3 +59,17 @@ fn numbers_and_comparisons() {
          let _ = ints(1, 2u8)\n  let _ = floats(3)\n  let _ = others(4, 5)\n  Ok()\n}\n"
     ));
 }
+
+#[test]
+fn control_flow_and_reference_counts() {
+    insta::assert_snapshot!(ir(
+        "let pick = (flag: bool, a: string, b: string) => if flag { a } else { b }\n\
+         let rec count = (n: int, acc: int): int => if n == 0 { acc } else { count(n - 1, acc + 1) }\n\
+         let first = (o: option<string>) => {\n  let Some(s) = o else { return \"none\" }\n  s\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let mut label = \"start\"\n  let mut i = 0\n  while i < 3 {\n    i = i + 1\n    \
+         if i == 2 { continue }\n    label = pick(i > 1 && i < 3, \"x\", label)\n  }\n  \
+         for j in 1 to 3 { Console.log(label) }\n  let _ = count(3, 0)\n  \
+         let _ = first(Some(\"y\"))\n  Ok()\n}\n"
+    ));
+}
