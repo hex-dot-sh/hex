@@ -515,7 +515,7 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   M1 sebagai T31a (sesudah T31, karena aturan `opaque` butuh modul).
 - **Dampak ke spec:** `docs/spec/reference.md` diperbarui pada 2026-10-29:
   §7 (contoh `type admin` dan butir "Type spread") dan §14 (baris "Record
-  extension"). Doc spec perlu diperbarui dengan isi yang sama.
+  extension"). Doc spec diperbarui dengan isi yang sama pada 2026-10-29.
 - **Status:** diputuskan (Damaera, 2026-10-29)
 
 ## [2026-10-29] D29. Detail modul di M1
