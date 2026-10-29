@@ -631,5 +631,5 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
      parameter tanpa anotasi) adalah error yang meminta anotasi.
   7. Sintaks tipe fungsi di anotasi belum bisa menulis parameter berlabel;
      spec tidak menyebutnya dan stdlib M1 (D12) tidak membutuhkannya.
-- **Status:** terbuka (diimplementasikan sesuai usulan di T32, menunggu
-  persetujuan)
+- **Keputusan:** sesuai usulan, butir 1–7.
+- **Status:** diputuskan (Damaera, 2026-10-29)
