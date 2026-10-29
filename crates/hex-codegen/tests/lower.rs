@@ -44,7 +44,7 @@ fn instances_and_reference_counts() {
 fn forms_of_later_tasks() {
     insta::assert_snapshot!(ir(
         "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let point = (1, 2)\n  let _ = String.trim(\"a\")\n  let _ = Ok(1)?\n  Ok()\n}\n"
+         let point = (1, 2)\n  let _ = Fs.readText(\"a\")\n  let _ = Ok(1)?\n  Ok()\n}\n"
     ));
 }
 

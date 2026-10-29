@@ -3,6 +3,9 @@
 // In bytes (D13).
 pub let length: string => int
 pub let trim: string => string
+// The parts between the separators, empty ones included, so joining them
+// with the separator gives the text back; an empty separator splits into
+// characters.
 pub let split: (string, string) => array<string>
 pub let startsWith: (string, string) => bool
 pub let endsWith: (string, string) => bool

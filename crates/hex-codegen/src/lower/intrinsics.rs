@@ -7,7 +7,8 @@
 //! (D33) and lowered here, on arguments already computed, so the same code
 //! serves a call and a function value (`xs->Array.forEach(Console.log)`).
 //! `Array.push` changes a place (D9), so it is lowered from its argument
-//! expressions instead (see `Builder::push_element`).
+//! expressions instead (see `Builder::push_element`). A few declarations
+//! are constants (`Float.pi`).
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
@@ -22,7 +23,24 @@ use crate::ir::{Const, Conv, Function, Stmt, Ty, Value, VarId};
 /// function, which borrows its arguments and returns a new object.
 const RUNTIME: &[(&str, &str, &str)] = &[
     ("Array", "join", "hex_array_join"),
+    ("Int", "isDecimal", "hex_int_is_decimal"),
+    ("Int", "fromDecimal", "hex_int_from_decimal"),
+    ("Float", "sqrt", "hex_float_sqrt"),
+    ("Float", "ieeeEqual", "hex_float_ieee_equal"),
+    ("Float", "isDecimal", "hex_float_is_decimal"),
+    ("Float", "fromDecimal", "hex_float_from_decimal"),
     ("String", "length", "hex_string_length"),
+    ("String", "trim", "hex_string_trim"),
+    ("String", "split", "hex_string_split"),
+    ("String", "startsWith", "hex_string_starts_with"),
+    ("String", "endsWith", "hex_string_ends_with"),
+    ("String", "chars", "hex_string_chars"),
+];
+
+/// The declarations that are values, not functions.
+const CONSTANTS: &[(&str, &str, f64)] = &[
+    ("Float", "pi", std::f64::consts::PI),
+    ("Float", "nan", f64::NAN),
 ];
 
 impl Builder<'_, '_> {
@@ -54,6 +72,25 @@ impl Builder<'_, '_> {
                 self.let_(stored, Value::Runtime(symbol, vec![text]))
             }
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
+            // The bytes from `start` to `end`; panics here, at the call,
+            // when they are not a part of the string (D12).
+            (("String", "slice"), [text, start, end]) => {
+                let args = vec![*text, *start, *end];
+                let ok = Value::Runtime("hex_string_slice_ok", args.clone());
+                let ok = self.let_(Ty::Bool, ok);
+                let at = self.cx.loc(span);
+                let (refused, _) = self.nested(|s| {
+                    let message = Value::Runtime("hex_string_slice_message", args.clone());
+                    let message = s.let_(Ty::Obj, message);
+                    s.leave(Stmt::Panic(message, at));
+                });
+                self.push(Stmt::If {
+                    cond: ok,
+                    then: Vec::new(),
+                    else_: refused,
+                });
+                self.let_(Ty::Obj, Value::Runtime("hex_string_slice", args))
+            }
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;
@@ -76,8 +113,8 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The bodiless stdlib declaration `id`, used as a function value at
-    /// `expr`: a closure whose code lowers it on its parameters.
+    /// The bodiless stdlib declaration `id` used as a value at `expr`: a
+    /// constant, or a closure whose code lowers it on its parameters.
     pub(super) fn intrinsic_value(&mut self, expr: &Expr, id: DefId) -> VarId {
         let def = self.cx.res.def(id);
         let module = self.cx.res.file_modules[def.file as usize].clone();
@@ -87,10 +124,15 @@ impl Builder<'_, '_> {
         } else {
             format!("`{module}.{name}`")
         };
+        if let Some((_, _, value)) = CONSTANTS
+            .iter()
+            .find(|(m, n, _)| (*m, *n) == (module.as_str(), name.as_str()))
+        {
+            return self.let_(Ty::F64, Value::Const(Const::Float(*value)));
+        }
         let used = self.type_at(expr.span);
         let Type::Fun(params, ret) = self.cx.unfold(&used) else {
-            self.cx
-                .unsupported(&format!("{shown} as a value"), "T47–T50", expr.span);
+            self.cx.unsupported(&shown, "T47–T50", expr.span);
             return self.unit();
         };
         if self.cx.res.inout.contains_key(&id) {

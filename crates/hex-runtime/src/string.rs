@@ -53,6 +53,152 @@ pub unsafe extern "C" fn hex_string_compare(a: *const Header, b: *const Header) 
     bytes(a).cmp(bytes(b)) as i64
 }
 
+unsafe fn text<'a>(object: *const Header) -> &'a str {
+    std::str::from_utf8_unchecked(bytes(object))
+}
+
+fn string(text: &str) -> *mut Header {
+    unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
+}
+
+/// `object` without the whitespace at either end (`String.trim`).
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_trim(object: *const Header) -> *mut Header {
+    string(text(object).trim())
+}
+
+/// The parts of `object` between the places `sep` occurs, empty ones
+/// included, so joining them with `sep` gives `object` back
+/// (`String.split`, stdlib §8). An empty `sep` splits into characters.
+///
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_split(
+    object: *const Header,
+    sep: *const Header,
+) -> *mut Header {
+    let (whole, sep) = (text(object), text(sep));
+    let parts: Vec<*mut Header> = if sep.is_empty() {
+        whole
+            .chars()
+            .map(|c| string(c.encode_utf8(&mut [0; 4])))
+            .collect()
+    } else {
+        whole.split(sep).map(string).collect()
+    };
+    crate::array::of_objects(&parts)
+}
+
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_starts_with(
+    object: *const Header,
+    prefix: *const Header,
+) -> bool {
+    bytes(object).starts_with(bytes(prefix))
+}
+
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_ends_with(
+    object: *const Header,
+    suffix: *const Header,
+) -> bool {
+    bytes(object).ends_with(bytes(suffix))
+}
+
+/// The characters of `object`, as an `array<char>` (`String.chars`).
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_chars(object: *const Header) -> *mut Header {
+    let chars: Vec<u32> = text(object).chars().map(u32::from).collect();
+    let array = crate::array::hex_array_new(chars.len() as u64, 4, false);
+    if !chars.is_empty() {
+        std::ptr::copy_nonoverlapping(
+            chars.as_ptr(),
+            crate::array::data(array) as *mut u32,
+            chars.len(),
+        );
+    }
+    array
+}
+
+/// Why `String.slice(object, start, end)` cannot be taken, if it cannot:
+/// the range is outside the string, backwards, or cuts a character.
+unsafe fn slice_problem(object: *const Header, start: i64, end: i64) -> Option<String> {
+    let whole = text(object);
+    let len = whole.len() as i64;
+    if start < 0 || end > len {
+        return Some(format!(
+            "slice {start}..{end} out of bounds for string of length {len}"
+        ));
+    }
+    if start > end {
+        return Some(format!("slice {start}..{end} starts after it ends"));
+    }
+    for at in [start, end] {
+        if !whole.is_char_boundary(at as usize) {
+            return Some(format!(
+                "slice {start}..{end} cuts the character at byte {at}"
+            ));
+        }
+    }
+    None
+}
+
+/// Whether `String.slice(object, start, end)` can be taken.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_slice_ok(object: *const Header, start: i64, end: i64) -> bool {
+    slice_problem(object, start, end).is_none()
+}
+
+/// The panic message for a slice that [`hex_string_slice_ok`] refused.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_slice_message(
+    object: *const Header,
+    start: i64,
+    end: i64,
+) -> *mut Header {
+    string(&slice_problem(object, start, end).unwrap_or_default())
+}
+
+/// The bytes from `start` to `end` of `object`, a range that
+/// [`hex_string_slice_ok`] accepted.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_slice(
+    object: *const Header,
+    start: i64,
+    end: i64,
+) -> *mut Header {
+    let part = &bytes(object)[start as usize..end as usize];
+    hex_string_new(part.as_ptr(), part.len() as u64)
+}
+
 /// The bytes of the string `object`, which the caller keeps alive.
 ///
 /// # Safety
@@ -80,6 +226,76 @@ mod tests {
             assert_eq!(hex_string_length(s), 6);
             assert_eq!((*s).size, (STRING_DATA + text.len()) as u64);
             hex_dec(s);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    fn owned(object: *mut Header) -> String {
+        let s = unsafe { text(object) }.to_string();
+        unsafe { hex_dec(object) };
+        s
+    }
+
+    fn strings_of(array: *mut Header) -> Vec<String> {
+        let parts = (0..unsafe { crate::array::len(array) })
+            .map(|i| unsafe { text(crate::array::object_at(array, i)) }.to_string())
+            .collect();
+        unsafe { hex_dec(array) };
+        parts
+    }
+
+    #[test]
+    fn the_string_module() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let s = string("  héllo, wörld \n");
+            let comma = string(",");
+            let empty = string("");
+            assert_eq!(owned(hex_string_trim(s)), "héllo, wörld");
+            assert_eq!(
+                strings_of(hex_string_split(s, comma)),
+                ["  héllo", " wörld \n"]
+            );
+            assert_eq!(strings_of(hex_string_split(comma, comma)), ["", ""]);
+            assert_eq!(strings_of(hex_string_split(empty, comma)), [""]);
+            let he = string("hé");
+            assert_eq!(strings_of(hex_string_split(he, empty)), ["h", "é"]);
+            let prefix = string("  h");
+            assert!(hex_string_starts_with(s, prefix));
+            hex_dec(prefix);
+            assert!(hex_string_ends_with(s, empty));
+            assert!(!hex_string_ends_with(comma, s));
+            let chars = hex_string_chars(he);
+            assert_eq!(crate::array::len(chars), 2);
+            assert_eq!(
+                (crate::array::data(chars) as *const u32).add(1).read(),
+                'é' as u32
+            );
+            hex_dec(chars);
+            // "hé" is `h`, then `é` in two bytes.
+            assert!(hex_string_slice_ok(he, 0, 1));
+            assert_eq!(owned(hex_string_slice(he, 1, 3)), "é");
+            assert!(!hex_string_slice_ok(he, 0, 2));
+            assert_eq!(
+                owned(hex_string_slice_message(he, 0, 2)),
+                "slice 0..2 cuts the character at byte 2"
+            );
+            assert_eq!(
+                owned(hex_string_slice_message(he, 1, 9)),
+                "slice 1..9 out of bounds for string of length 3"
+            );
+            assert_eq!(
+                owned(hex_string_slice_message(he, 2, 1)),
+                "slice 2..1 starts after it ends"
+            );
+            assert_eq!(
+                owned(hex_string_slice_message(he, -1, 1)),
+                "slice -1..1 out of bounds for string of length 3"
+            );
+            for object in [s, comma, empty, he] {
+                hex_dec(object);
+            }
         }
         assert_eq!(live_objects(), live);
     }

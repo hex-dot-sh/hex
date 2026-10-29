@@ -53,7 +53,7 @@ unsafe fn objects(object: *const Header) -> bool {
     field::<u32>(object, OBJECTS).read() != 0
 }
 
-unsafe fn data(object: *const Header) -> *mut u8 {
+pub(crate) unsafe fn data(object: *const Header) -> *mut u8 {
     field::<*mut u8>(object, DATA).read()
 }
 

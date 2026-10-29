@@ -483,6 +483,16 @@ fn fib_runs() {
 }
 
 #[test]
+fn shapes_runs() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
+    let dir = workdir("shapes");
+    let run = run_file(&dir, &examples.join("shapes.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "total area: 25.141592653589793\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn mutation_runs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
     let dir = workdir("mutation");
@@ -1137,4 +1147,59 @@ fn stdlib_bodies_and_values() {
         "a\nb\n[1.0, 2.0, 3.0]\n[1, 2]\n<x>, <yz>\n[3, 4]\n1\n6\n"
     );
     assert_eq!(run.status, 0);
+}
+
+#[test]
+fn int_float_and_string() {
+    // The M1 functions of `Int`, `Float` and `String` (D12, D13).
+    let run = run(
+        "numbers_strings",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log([Int.parse("42"), Int.parse("-7"), Int.parse("+3"), Int.parse(""), Int.parse("1_000"), Int.parse("9223372036854775808")])
+  Console.log(`${Int.toFloat(3)} ${Int.checkedAdd(1, 2)} ${Int.checkedAdd(9223372036854775807, 1)} ${Int.checkedAdd(-9223372036854775807, -1)} ${Int.checkedAdd(-9223372036854775807, -2)}`)
+  Console.log(`${Float.pi} ${Float.nan} ${Float.sqrt(2.0)} ${Float.isNaN(Float.nan)} ${Float.isNaN(1.0)}`)
+  Console.log(`${Float.ieeeEqual(Float.nan, Float.nan)} ${Float.nan == Float.nan} ${Float.ieeeEqual(0.0, -0.0)}`)
+  Console.log([Float.parse("1.5"), Float.parse("-2e3"), Float.parse("Infinity"), Float.parse("inf"), Float.parse("x")])
+  let s = "  héllo, wörld  "
+  Console.log(`[${String.trim(s)}] ${String.length("héllo")} ${s->String.trim->String.length}`)
+  Console.log("a,b,,c"->String.split(","))
+  Console.log("héllo"->String.split(""))
+  Console.log(`${"hex.toml"->String.endsWith(".toml")} ${"hex"->String.startsWith("he")} ${"hex"->String.startsWith("hex!")}`)
+  Console.log("héllo"->String.chars)
+  Console.log(`${"héllo"->String.slice(0, 1)}|${"héllo"->String.slice(1, 3)}|${"héllo"->String.slice(6, 6)}`)
+  Console.log(Array.map(["1", "x", "3"], Int.parse))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"[Some(42), Some(-7), Some(3), None, None, None]
+3.0 Some(3) None Some(-9223372036854775808) None
+3.141592653589793 NaN 1.4142135623730951 true false
+false true true
+[Some(1.5), Some(-2000.0), Some(Infinity), None, None]
+[héllo, wörld] 6 14
+["a", "b", "", "c"]
+["h", "é", "l", "l", "o"]
+true true false
+['h', 'é', 'l', 'l', 'o']
+h|é|
+[Some(1), None, Some(3)]
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn slicing_a_string_wrongly_panics_at_the_call() {
+    let body = |range: &str| format!("  let s = \"héllo\"\n  let _ = s->String.slice({range})");
+    let message = "slice 0..2 cuts the character at byte 2";
+    panics("slice_inside", &body("0, 2"), message, 11);
+    let message = "slice 2..9 out of bounds for string of length 6";
+    panics("slice_past", &body("2, 9"), message, 11);
+    let message = "slice 3..1 starts after it ends";
+    panics("slice_backwards", &body("3, 1"), message, 11);
 }

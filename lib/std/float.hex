@@ -3,7 +3,14 @@
 pub let pi: float
 pub let nan: float
 pub let sqrt: float => float
-pub let isNaN: float => bool
 // IEEE 754 equality, where NaN is not equal to itself (unlike `==`).
 pub let ieeeEqual: (float, float) => bool
-pub let parse: string => option<float>
+pub let isNaN = (x: float): bool => !ieeeEqual(x, x)
+
+// Whether the text is a decimal number, or `NaN`, `Infinity` or
+// `-Infinity` as Show writes them (D6); and the value of such a text.
+let isDecimal: string => bool
+let fromDecimal: string => float
+
+pub let parse = (text: string): option<float> =>
+  if isDecimal(text) { Some(fromDecimal(text)) } else { None }

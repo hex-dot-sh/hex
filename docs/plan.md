@@ -332,7 +332,18 @@ sumber .hex
   ditulis dalam Hex, `Array.join` dan `String.length` lewat runtime.
   **mutation.hex jalan** (lebih awal dari T48); shapes.hex menunggu
   `Float.pi` (T47).
-- [ ] **T47: Int, Float, String** sesuai D12 dan D13, dengan test.
+- [x] **T47: Int, Float, String** sesuai D12 dan D13, dengan test.
+  `Int.parse`, `Int.checkedAdd`, `Float.isNaN` dan `Float.parse` ditulis
+  dalam Hex di atas fungsi runtime privat (cek teks, lalu nilainya, jadi
+  runtime tidak membuat `option`). `Float.pi`/`nan` adalah konstanta
+  compiler. Sisanya lewat tabel runtime. `String.slice` adalah intrinsic
+  supaya panic-nya menunjuk ke pemanggil, seperti `a[i]`; pesannya
+  `slice 2..9 out of bounds for string of length 6`, `slice 3..1 starts
+  after it ends`, `slice 0..2 cuts the character at byte 2`. `split`
+  menyimpan bagian kosong (split lalu join mengembalikan teks asal, stdlib
+  §8) dan memecah per karakter kalau pemisahnya kosong. `Float.parse`
+  menerima angka desimal dan `NaN`/`Infinity`/`-Infinity` seperti Show
+  (D6), bukan `inf`/`nan`. **shapes.hex jalan.**
 - [ ] **T48: Array, Option, Result** sesuai D12, sebagian besar ditulis dalam
   Hex di atas beberapa intrinsic, dengan test. **shapes.hex dan mutation.hex
   jalan.**
