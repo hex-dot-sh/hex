@@ -1,6 +1,6 @@
 //! Closures and `let mut` (§4, §5, D10).
 //!
-//! For every function bound to a name, each positional parameter is either
+//! For every function bound to a name, each parameter is either
 //! only used on the spot, or may keep what it receives: it is stored,
 //! returned, captured by a closure that may run later, or passed to a
 //! parameter that keeps it. The stdlib is marked by hand (see
@@ -12,8 +12,8 @@
 //! spot (D10, option A). Any other closure captures the variable's value,
 //! so changing it is an error that says what keeps the closure.
 //!
-//! Calls into stdlib modules not typed yet (T33) and labeled arguments
-//! (T32) are taken as used on the spot, so they cause no errors.
+//! Calls into stdlib modules not typed yet (T33) are taken as used on the
+//! spot, so they cause no errors.
 
 use std::collections::{HashMap, HashSet};
 
@@ -59,8 +59,9 @@ const STDLIB_MODULES: &[&str] = &[
 /// The result of [`analyze`].
 #[derive(Debug, Default)]
 pub struct Closures {
-    /// For each function bound to a name, whether each positional
-    /// parameter may keep a closure passed to it; `hex doc` shows this.
+    /// For each function bound to a name, whether each parameter, in
+    /// declaration order, may keep a closure passed to it; `hex doc` shows
+    /// this.
     pub keeps: HashMap<DefId, Vec<bool>>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -93,7 +94,10 @@ pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
     let keeps = walker
         .params
         .iter()
-        .map(|(id, params)| (*id, params.iter().map(|p| p.kept.is_some()).collect()))
+        .map(|(id, params)| {
+            let kept = params.iter().map(|p| p.kept.is_some()).collect();
+            (*id, kept)
+        })
         .collect();
     Closures {
         keeps,
@@ -101,9 +105,11 @@ pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
     }
 }
 
-/// A positional parameter of a named function.
-#[derive(Clone, Copy, Debug)]
+/// A parameter of a named function.
+#[derive(Clone, Debug)]
 struct Param {
+    /// `Some` for a labeled parameter.
+    label: Option<String>,
     /// `None` when the parameter is a pattern other than a name.
     id: Option<DefId>,
     /// Where it is first kept, if anywhere.
@@ -167,6 +173,13 @@ const KEPT: Usage = Usage::Passed(Runs::Later(Reason::Kept));
 /// Only read, never kept: an operand, condition, index or interpolated
 /// value, or a statement whose value is thrown away.
 const READ: Usage = Usage::Passed(Runs::Here);
+
+/// The parameter an argument goes to.
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Positional(usize),
+    Labeled(&'a str),
+}
 
 /// What a call calls, to tell when it runs its closure arguments.
 enum Callee {
@@ -261,24 +274,29 @@ impl Walker<'_> {
         self.closures.push(Closure { span, runs });
         let mut params = Vec::new();
         for param in &function.params {
-            let ParamKind::Positional { pattern, .. } = &param.kind else {
-                continue;
+            let (label, id) = match &param.kind {
+                ParamKind::Positional { pattern, .. } => {
+                    self.bind(pattern);
+                    let id = match &pattern.kind {
+                        PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
+                        _ => None,
+                    };
+                    (None, id)
+                }
+                ParamKind::Labeled { label, default, .. } => {
+                    if let Some(ParamDefault::Value(value)) = default {
+                        self.expr(value, KEPT);
+                    }
+                    self.bind_name(label);
+                    let id = self.res.bindings.get(&label.span).copied();
+                    (Some(label.text.clone()), id)
+                }
             };
-            self.bind(pattern);
-            let id = match &pattern.kind {
-                PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
-                _ => None,
-            };
-            params.push(Param { id, kept: None });
-        }
-        for param in &function.params {
-            if let ParamKind::Labeled {
-                default: Some(ParamDefault::Value(value)),
-                ..
-            } = &param.kind
-            {
-                self.expr(value, KEPT);
-            }
+            params.push(Param {
+                label,
+                id,
+                kept: None,
+            });
         }
         if let Some(named) = named {
             if !self.params.contains_key(&named) {
@@ -448,16 +466,27 @@ impl Walker<'_> {
         for (index, value) in positional.enumerate() {
             let runs = match partial {
                 Some(span) => Runs::Later(Reason::Partial(span)),
-                None => self.runs(&kind, index),
+                None => self.runs(&kind, Target::Positional(index)),
             };
             self.expr(value, Usage::Passed(runs));
         }
         for arg in args {
-            if let ArgKind::Labeled {
-                value: Some(value), ..
-            } = &arg.kind
-            {
-                self.expr(value, Usage::Passed(Runs::Unknown));
+            let ArgKind::Labeled { label, value } = &arg.kind else {
+                continue;
+            };
+            let runs = match partial {
+                Some(span) => Runs::Later(Reason::Partial(span)),
+                None => self.runs(&kind, Target::Labeled(&label.text)),
+            };
+            match value {
+                Some(value) => self.expr(value, Usage::Passed(runs)),
+                // `~name` passes the variable `name`.
+                None => {
+                    if let Some(&id) = self.res.uses.get(&label.span) {
+                        let kept = matches!(runs, Runs::Later(_));
+                        self.used(id, label.span, kept);
+                    }
+                }
             }
         }
     }
@@ -500,12 +529,20 @@ impl Walker<'_> {
         }
     }
 
-    /// When `callee` runs a closure passed as its positional argument
-    /// `index`.
-    fn runs(&self, callee: &Callee, index: usize) -> Runs {
+    /// When `callee` runs a closure passed as the argument `target`.
+    fn runs(&self, callee: &Callee, target: Target) -> Runs {
         match callee {
             Callee::Named { id, name, span } => {
-                let Some(param) = self.params[id].get(index) else {
+                let params = &self.params[id];
+                let param = match target {
+                    Target::Positional(index) => {
+                        params.iter().filter(|p| p.label.is_none()).nth(index)
+                    }
+                    Target::Labeled(label) => {
+                        params.iter().find(|p| p.label.as_deref() == Some(label))
+                    }
+                };
+                let Some(param) = param else {
                     return Runs::Here;
                 };
                 if param.kept.is_none() {
@@ -522,6 +559,10 @@ impl Walker<'_> {
                 })
             }
             Callee::Stdlib { name, span } => {
+                // No stdlib function keeps a closure passed by label.
+                let Target::Positional(index) = target else {
+                    return Runs::Here;
+                };
                 let marks = STDLIB
                     .iter()
                     .find(|(n, _)| n == name)

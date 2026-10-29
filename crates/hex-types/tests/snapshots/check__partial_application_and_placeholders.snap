@@ -1,0 +1,17 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let add = (a, b) => a + b\\n\\\n         let add10 = add(10, ...)\\n\\\n         let a = add10(5)\\n\\\n         let greet = (~name: string, ~greeting=\\\"Hello\\\") => `${greeting}, ${name}`\\n\\\n         let later = greet(...)\\n\\\n         let named = greet(~name=\\\"Ada\\\", ...)\\n\\\n         let b = named(~greeting=\\\"Hi\\\")\\n\\\n         let tag = (x: int, label: string) => (x, label)\\n\\\n         let apply = (f: int => (int, string)) => f(1)\\n\\\n         let c = apply(tag(_, \\\"t\\\"))\\n\\\n         let d = \\\"t\\\"->tag(1, _)\\n\\\n         let thunk = add(1, 2, ...)\\n\\\n         let e = thunk()\\n\")"
+---
+add: ('a, 'a) => 'a where 'a: Num
+add10: int => int
+a: int
+greet: (~name: string, ~greeting?: string) => string
+later: (~name: string, ~greeting?: string) => string
+named: (~greeting?: string) => string
+b: string
+tag: (int, string) => (int, string)
+apply: (int => (int, string)) => (int, string)
+c: (int, string)
+d: (int, string)
+thunk: () => int
+e: int

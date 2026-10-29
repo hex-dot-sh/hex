@@ -214,8 +214,8 @@ sumber .hex
   dideklarasikan, tipe `opaque` dari modul lain, spread berputar. Tidak ada
   subtipe. Pesan field ambigu (§7) menyebut tipe kandidat. Codegen tidak
   berubah.
-- [ ] **T32: Argumen berlabel dan partial.** Urutan bebas, default, `=?`
-  menjadi option, `...`, placeholder `_`, pipe dengan label.
+- [x] **T32: Argumen berlabel dan partial.** Urutan bebas, default, `=?`
+  menjadi option, `...`, placeholder `_`, pipe dengan label. Detail di D32.
 - [ ] **T33: Signature stdlib dan program.** `lib/std/*.hex` di-embed dan
   dibaca type checker, sementara berisi signature M1 saja (D12); badannya
   menyusul di T46–T50. Modul prelude tersedia tanpa import. `pub let main`

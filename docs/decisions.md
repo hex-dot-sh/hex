@@ -603,3 +603,33 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
     task anak, supaya contoh §12 selesai.
 - **Keputusan:** A, sesuai usulan, berlaku sejak M1.
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D32. Detail argumen berlabel dan partial
+- **Konteks:** Reference §5 dan D24 memberi aturan dasar argumen berlabel,
+  `...` dan `_`, tetapi beberapa hal tidak disebut. Muncul di T32.
+- **Usulan:**
+  1. Anotasi parameter `=?` adalah tipe di dalam fungsi, seperti contoh
+     `~port: option<int>=?` di §5; pemanggil memberi `int`. Anotasi yang bukan
+     `option` adalah error yang menyarankan `option<int>` atau default. Belum
+     ada cara meneruskan `option` yang sudah ada (seperti `age: ?x` di
+     record); bisa ditambahkan nanti.
+  2. Di tipe yang dicetak, parameter dengan default dan `=?` sama-sama
+     ditulis seperti field opsional: `(~name: string, ~greeting?: string) =>
+     string`.
+  3. Tanpa `...`, parameter opsional yang tidak diberi memakai default-nya.
+     Dengan `...`, semua parameter yang belum diberi, termasuk yang opsional,
+     tetap terbuka di fungsi baru. `f(1, 2, ...)` yang lengkap menghasilkan
+     `() => ...`.
+  4. Satu `_` per panggilan, dan `_` tidak bisa digabung dengan `...`. Di
+     pipe, nilai yang di-pipe masuk ke tempat `_`, seperti ReScript:
+     `"t"->tag(1, _)` adalah `tag(1, "t")`.
+  5. Dua tipe fungsi cocok kalau parameter posisionalnya cocok berurutan, dan
+     parameter berlabelnya cocok menurut label (urutan bebas), dengan
+     opsionalitas yang sama. Fungsi tidak otomatis kehilangan parameter
+     opsional saat diberikan sebagai nilai.
+  6. `...` atau `_` pada fungsi yang tipenya belum diketahui (misalnya
+     parameter tanpa anotasi) adalah error yang meminta anotasi.
+  7. Sintaks tipe fungsi di anotasi belum bisa menulis parameter berlabel;
+     spec tidak menyebutnya dan stdlib M1 (D12) tidak membutuhkannya.
+- **Status:** terbuka (diimplementasikan sesuai usulan di T32, menunggu
+  persetujuan)

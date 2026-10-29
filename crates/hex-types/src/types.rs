@@ -18,11 +18,71 @@ pub enum Type {
     Con(TyCon, Vec<Type>),
     /// `(a, b)`, with at least two elements.
     Tuple(Vec<Type>),
-    /// `(a, b) => c`
-    Fun(Vec<Type>, Box<Type>),
+    /// `(a, b) => c`, `(~name: string, ~greeting?: string) => string`.
+    Fun(Vec<Param>, Box<Type>),
     /// The type of an expression that already has an error. It unifies
     /// with everything, so one mistake gives one message.
     Error,
+}
+
+/// A parameter of a function type: positional, or labeled (`~name`),
+/// which a call may leave out when it is `optional` (§5, T32).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Param {
+    pub label: Option<String>,
+    /// Declared with a default (`~greeting="Hello"`) or `=?`.
+    pub optional: bool,
+    /// The type a caller passes. Inside a function, a `=?` parameter is an
+    /// `option` of it.
+    pub ty: Type,
+}
+
+impl Param {
+    pub fn positional(ty: Type) -> Param {
+        Param {
+            label: None,
+            optional: false,
+            ty,
+        }
+    }
+
+    /// The same parameter with `f` applied to its type.
+    pub fn map(&self, f: impl FnOnce(&Type) -> Type) -> Param {
+        Param {
+            label: self.label.clone(),
+            optional: self.optional,
+            ty: f(&self.ty),
+        }
+    }
+}
+
+/// The positional parameters of `params`.
+pub fn positional(params: &[Param]) -> impl Iterator<Item = &Param> {
+    params.iter().filter(|p| p.label.is_none())
+}
+
+/// Pairs the parameters of two function types: positional ones in order,
+/// labeled ones by label. `None` when they differ in number, labels or
+/// which are optional.
+fn pair_params<'p>(a: &'p [Param], b: &'p [Param]) -> Option<Vec<(&'p Type, &'p Type)>> {
+    if a.len() != b.len() {
+        return None;
+    }
+    let mut pairs: Vec<(&Type, &Type)> = positional(a)
+        .map(|p| &p.ty)
+        .zip(positional(b).map(|p| &p.ty))
+        .collect();
+    if pairs.len() != positional(a).count() || pairs.len() != positional(b).count() {
+        return None;
+    }
+    for p in a.iter().filter(|p| p.label.is_some()) {
+        let q = b.iter().find(|q| q.label == p.label)?;
+        if q.optional != p.optional {
+            return None;
+        }
+        pairs.push((&p.ty, &q.ty));
+    }
+    Some(pairs)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -567,7 +627,7 @@ impl Subst {
                 Type::Tuple(elements.iter().map(|t| self.resolve(t)).collect())
             }
             Type::Fun(params, ret) => Type::Fun(
-                params.iter().map(|t| self.resolve(t)).collect(),
+                params.iter().map(|p| p.map(|t| self.resolve(t))).collect(),
                 Box::new(self.resolve(&ret)),
             ),
             other => other,
@@ -619,8 +679,8 @@ impl Subst {
                 }
                 Ok(())
             }
-            (Type::Fun(p1, r1), Type::Fun(p2, r2)) if p1.len() == p2.len() => {
-                for (x, y) in p1.iter().zip(p2) {
+            (Type::Fun(p1, r1), Type::Fun(p2, r2)) if pair_params(p1, p2).is_some() => {
+                for (x, y) in pair_params(p1, p2).expect("checked") {
                     self.unify(x, y)?;
                 }
                 self.unify(r1, r2)
@@ -646,7 +706,8 @@ impl Subst {
             Type::Con(_, args) => args.iter().any(|t| self.occurs(var, level, t)),
             Type::Tuple(elements) => elements.iter().any(|t| self.occurs(var, level, t)),
             Type::Fun(params, ret) => {
-                params.iter().any(|t| self.occurs(var, level, t)) || self.occurs(var, level, &ret)
+                params.iter().any(|p| self.occurs(var, level, &p.ty))
+                    || self.occurs(var, level, &ret)
             }
             Type::Error => false,
         }
@@ -688,7 +749,10 @@ pub fn substitute(ty: &Type, map: &HashMap<TyVar, Type>) -> Type {
         Type::Con(con, args) => Type::Con(*con, args.iter().map(|t| substitute(t, map)).collect()),
         Type::Tuple(elements) => Type::Tuple(elements.iter().map(|t| substitute(t, map)).collect()),
         Type::Fun(params, ret) => Type::Fun(
-            params.iter().map(|t| substitute(t, map)).collect(),
+            params
+                .iter()
+                .map(|p| p.map(|t| substitute(t, map)))
+                .collect(),
             Box::new(substitute(ret, map)),
         ),
         Type::Error => Type::Error,
@@ -793,11 +857,23 @@ impl<'a> Printer<'a> {
                 format!("({})", elements.join(", "))
             }
             Type::Fun(params, ret) => {
-                let params: Vec<String> = params.iter().map(|t| self.write(t)).collect();
+                let labeled = params.iter().any(|p| p.label.is_some());
+                let params: Vec<String> = params
+                    .iter()
+                    .map(|p| {
+                        let ty = self.write(&p.ty);
+                        match &p.label {
+                            // Like an optional record field: `~port?: int`.
+                            Some(label) if p.optional => format!("~{label}?: {ty}"),
+                            Some(label) => format!("~{label}: {ty}"),
+                            None => ty,
+                        }
+                    })
+                    .collect();
                 let ret = self.write(ret);
                 match params.as_slice() {
                     // `a => b`, unless `a` is itself a function or a tuple.
-                    [single] if !single.contains("=>") && !single.starts_with('(') => {
+                    [single] if !labeled && !single.contains("=>") && !single.starts_with('(') => {
                         format!("{single} => {ret}")
                     }
                     _ => format!("({}) => {ret}", params.join(", ")),
@@ -819,7 +895,7 @@ pub fn collect_vars(ty: &Type, out: &mut Vec<TyVar>) {
         Type::Con(_, args) => args.iter().for_each(|t| collect_vars(t, out)),
         Type::Tuple(elements) => elements.iter().for_each(|t| collect_vars(t, out)),
         Type::Fun(params, ret) => {
-            params.iter().for_each(|t| collect_vars(t, out));
+            params.iter().for_each(|p| collect_vars(&p.ty, out));
             collect_vars(ret, out);
         }
         Type::Error => {}

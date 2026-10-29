@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let greet = (~name, ~greeting=\\\"Hello\\\") => `${greeting}, ${name}`\\n\\\n         let a = greet(~name=\\\"Ada\\\")\\n\\\n         let b = greet(~greeting=\\\"Hi\\\", ~name=\\\"Grace\\\")\\n\\\n         let dial = (~host: string, ~port: option<int>=?) => switch port {\\n| Some(p) => p\\n| None => 443\\n}\\n\\\n         let c = dial(~host=\\\"x\\\")\\n\\\n         let d = dial(~port=80, ~host=\\\"x\\\")\\n\\\n         let layout = (~title: string, children: array<string>) => (title, children)\\n\\\n         let e = layout(~title=\\\"T\\\", [\\\"a\\\"])\\n\\\n         let f = layout([\\\"a\\\"], ~title=\\\"T\\\")\\n\\\n         let g = [\\\"a\\\"]->layout(~title=\\\"T\\\")\\n\\\n         let name = \\\"Ada\\\"\\n\\\n         let h = greet(~name)\\n\\\n         let sum = (~x, ~y) => x + y\\n\\\n         let i = sum(~y=1, ~x=2)\\n\\\n         let callX = f => f(~x=1)\\n\\\n         let j = callX((~x) => x * 2)\\n\\\n         let k = callX(sum(~y=3, ...))\\n\")"
+---
+greet: (~name: 'a, ~greeting?: string) => string where 'a: Show
+a: string
+b: string
+dial: (~host: string, ~port?: int) => int
+c: int
+d: int
+layout: (~title: string, array<string>) => (string, array<string>)
+e: (string, array<string>)
+f: (string, array<string>)
+g: (string, array<string>)
+name: string
+h: string
+sum: (~x: 'a, ~y: 'a) => 'a where 'a: Num
+i: int
+callX: ((~x: int) => 'a) => 'a
+j: int
+k: int

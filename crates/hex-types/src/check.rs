@@ -50,15 +50,19 @@
 //! the files it uses. An `opaque` alias is a type of its own outside its
 //! file, and the fields of an `opaque` record are private to it (§9, D29).
 //!
-//! Done so far (T20–T31): literals (D4), names, `let` and generalization,
+//! Calls match positional arguments in order and labeled ones by label;
+//! `...` and `_` make new functions of the missing arguments (§5, D24,
+//! D32).
+//!
+//! Done so far (T20–T32): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
 //! indexing, pipes, annotations, operators, type declarations, records,
 //! field access, patterns, `switch`, assignment, loops, `return`, `?`,
-//! closures that change `let mut`, and modules.
-//! Still to come: labeled arguments in T32, and the stdlib with `Error.t` in
-//! T33. Until then those forms have the type [`Type::Error`], and the values
-//! passed to them are poisoned (see [`Subst::poison`]), so they cause no
-//! errors.
+//! closures that change `let mut`, modules, labeled arguments and partial
+//! application.
+//! Still to come: the stdlib with `Error.t` in T33. Until then names in
+//! stdlib modules have the type [`Type::Error`], and the values passed to
+//! them are poisoned (see [`Subst::poison`]), so they cause no errors.
 
 use std::collections::{HashMap, HashSet};
 
@@ -71,8 +75,8 @@ use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitud
 use crate::resolve::{DefId, DefKind, Resolution};
 use crate::suggest::closest;
 use crate::types::{
-    collect_vars, substitute, CtorPayload, CtorType, DeclBody, FieldType, Mismatch, Printer,
-    Scheme, Subst, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
+    collect_vars, positional, substitute, CtorPayload, CtorType, DeclBody, FieldType, Mismatch,
+    Param, Printer, Scheme, Subst, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
 };
 
 /// The `let` level of a top-level binding's value, where the type variables
@@ -146,6 +150,13 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     checked.keeps = closures.keeps;
     checked.diagnostics.extend(closures.diagnostics);
     checked
+}
+
+/// A positional argument of a call: a value, or the `_` a new function
+/// takes.
+enum Slot {
+    Given(Span, Type),
+    Hole,
 }
 
 /// Where an expected type came from, for the second label of an error.
@@ -238,7 +249,12 @@ impl Checker<'_> {
         let Type::Var(ve) = e else { unreachable!() };
         let option = Type::Con(TyCon::Option, vec![a.clone()]);
         let result = Type::Con(TyCon::Result, vec![a.clone(), e.clone()]);
-        let fun = |param: &Type, ret: &Type| Type::Fun(vec![param.clone()], Box::new(ret.clone()));
+        let fun = |param: &Type, ret: &Type| {
+            Type::Fun(
+                vec![Param::positional(param.clone())],
+                Box::new(ret.clone()),
+            )
+        };
         let prelude = [
             ("Some", vec![va], fun(&a, &option)),
             ("None", vec![va], option.clone()),
@@ -851,6 +867,7 @@ impl Checker<'_> {
         let ctor_ty = self.subst.instantiate(&scheme, name.span);
         match self.subst.shallow(&ctor_ty) {
             Type::Fun(params, variant) => {
+                let params: Vec<Type> = params.into_iter().map(|p| p.ty).collect();
                 if !self.expect(&variant, span, ty, None) {
                     return unknown(self);
                 }
@@ -1615,7 +1632,8 @@ impl Checker<'_> {
                 None => (CtorPayload::None, variant.clone()),
                 Some(Payload::Tuple(types)) => {
                     let types: Vec<Type> = types.iter().map(|t| self.type_expr(t)).collect();
-                    let fun = Type::Fun(types.clone(), Box::new(variant.clone()));
+                    let params = types.iter().cloned().map(Param::positional).collect();
+                    let fun = Type::Fun(params, Box::new(variant.clone()));
                     (CtorPayload::Tuple(types), fun)
                 }
                 Some(Payload::Record(fields)) => {
@@ -1635,7 +1653,8 @@ impl Checker<'_> {
                     };
                     self.out.types.insert(id, decl);
                     let record = Type::Con(TyCon::Named(id), args.clone());
-                    let fun = Type::Fun(vec![record], Box::new(variant.clone()));
+                    let param = Param::positional(record);
+                    let fun = Type::Fun(vec![param], Box::new(variant.clone()));
                     (CtorPayload::Record, fun)
                 }
             };
@@ -2618,7 +2637,10 @@ impl Checker<'_> {
                 Type::Tuple(elements.iter().map(|e| self.type_expr(e)).collect())
             }
             TypeExprKind::Function { params, ret } => Type::Fun(
-                params.iter().map(|p| self.type_expr(p)).collect(),
+                params
+                    .iter()
+                    .map(|p| Param::positional(self.type_expr(p)))
+                    .collect(),
                 Box::new(self.type_expr(ret)),
             ),
         }
@@ -3010,26 +3032,41 @@ impl Checker<'_> {
     /// take their types from it, so the body can already use them.
     fn function(&mut self, function: &Function, hint: Option<Type>) -> Type {
         self.bounds(function);
-        let arity = function.params.len();
         let (param_hints, ret_hint) = match hint.map(|h| self.subst.shallow(&h)) {
-            Some(Type::Fun(params, ret)) if params.len() == arity => (params, Some(*ret)),
-            // Passed to something not typed yet (T32, T33).
-            Some(Type::Error) => (vec![Type::Error; arity], Some(Type::Error)),
-            _ => (Vec::new(), None),
+            Some(Type::Fun(params, ret)) => (Some(params), Some(*ret)),
+            // Passed to something not typed yet (T33).
+            Some(Type::Error) => (None, Some(Type::Error)),
+            _ => (None, None),
         };
-        let params: Vec<Type> = function
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, param)| match &param.kind {
+        let poisoned = ret_hint == Some(Type::Error) && param_hints.is_none();
+        let mut index = 0;
+        let mut params = Vec::new();
+        for param in &function.params {
+            // The parameter of the hint in the same place: by position, or
+            // by label.
+            let hint = match &param.kind {
+                _ if poisoned => Some(Type::Error),
+                ParamKind::Positional { .. } => {
+                    index += 1;
+                    param_hints
+                        .as_ref()
+                        .and_then(|h| positional(h).nth(index - 1))
+                        .map(|p| p.ty.clone())
+                }
+                ParamKind::Labeled { label, .. } => param_hints
+                    .as_ref()
+                    .and_then(|h| h.iter().find(|p| p.label.as_ref() == Some(&label.text)))
+                    .map(|p| p.ty.clone()),
+            };
+            let param = match &param.kind {
                 ParamKind::Positional {
                     pattern,
                     annotation,
                     ..
                 } => {
-                    let ty = match (annotation, param_hints.get(i)) {
+                    let ty = match (annotation, hint) {
                         (Some(annotation), _) => self.type_expr(annotation),
-                        (None, Some(hint)) => hint.clone(),
+                        (None, Some(hint)) => hint,
                         (None, None) => self.subst.fresh(),
                     };
                     let errors = self.out.diagnostics.len();
@@ -3039,26 +3076,16 @@ impl Checker<'_> {
                     }
                     let ids = self.ids_in(pattern);
                     self.param_names.extend(ids);
-                    ty
+                    Param::positional(ty)
                 }
                 ParamKind::Labeled {
                     label,
                     annotation,
                     default,
-                } => {
-                    // Labeled parameters are typed in T32.
-                    if let Some(ParamDefault::Value(value)) = default {
-                        self.expr(value);
-                    }
-                    let ty = match annotation {
-                        Some(annotation) => self.type_expr(annotation),
-                        None => self.subst.fresh(),
-                    };
-                    self.bind_def(label.span, ty.clone());
-                    ty
-                }
-            })
-            .collect();
+                } => self.labeled_param(label, annotation.as_ref(), default.as_ref(), hint),
+            };
+            params.push(param);
+        }
         let annotated = function
             .return_type
             .as_ref()
@@ -3085,6 +3112,74 @@ impl Checker<'_> {
             }
         }
         Type::Fun(params, Box::new(ret))
+    }
+
+    /// `~name`, `~name: t`, `~greeting="Hello"` or `~port: option<int>=?`
+    /// (§5): a call may leave out the last two, and inside the function a
+    /// `=?` parameter is an `option` of what the caller passes.
+    fn labeled_param(
+        &mut self,
+        label: &Name,
+        annotation: Option<&TypeExpr>,
+        default: Option<&ParamDefault>,
+        hint: Option<Type>,
+    ) -> Param {
+        let annotated = annotation.map(|a| (a.span, self.type_expr(a)));
+        let (ty, inside) = match default {
+            Some(ParamDefault::Optional) => {
+                let ty = match &annotated {
+                    Some((span, annotated)) => match self.subst.shallow(annotated) {
+                        Type::Con(TyCon::Option, args) => args[0].clone(),
+                        Type::Error => Type::Error,
+                        other => {
+                            let [shown] = self.show(&[&other]).try_into().expect("one");
+                            let text = &label.text;
+                            self.report(
+                                Diagnostic::error(
+                                    format!("`~{text}=?` arrives as an `option`"),
+                                    *span,
+                                )
+                                .with_label(format!("`{shown}` is not an `option`"))
+                                .with_help(format!(
+                                    "write `~{text}: option<{shown}>=?`, or give a default: \
+                                     `~{text}: {shown}=...`"
+                                )),
+                            );
+                            Type::Error
+                        }
+                    },
+                    None => hint.unwrap_or_else(|| self.subst.fresh()),
+                };
+                let inside = Type::Con(TyCon::Option, vec![ty.clone()]);
+                (ty, inside)
+            }
+            Some(ParamDefault::Value(value)) => {
+                let ty = match (annotated, hint) {
+                    (Some((_, ty)), _) => ty,
+                    (None, Some(hint)) => hint,
+                    (None, None) => self.subst.fresh(),
+                };
+                let found = self.expr_hinted(value, &ty);
+                let origin = annotation
+                    .and_then(|a| Origin::new(a.span, "the parameter's type is declared here"));
+                self.expect(&found, value.span, &ty, origin);
+                (ty.clone(), ty)
+            }
+            None => {
+                let ty = match (annotated, hint) {
+                    (Some((_, ty)), _) => ty,
+                    (None, Some(hint)) => hint,
+                    (None, None) => self.subst.fresh(),
+                };
+                (ty.clone(), ty)
+            }
+        };
+        self.bind_def(label.span, inside);
+        Param {
+            label: Some(label.text.clone()),
+            optional: default.is_some(),
+            ty,
+        }
     }
 
     /// Checks the `where` clause, before the body so it can use the bounds:
@@ -3152,8 +3247,12 @@ impl Checker<'_> {
         }
     }
 
-    /// A call `callee(args)`, or a pipe `first->callee(args)`, which passes
-    /// `first` as the first argument.
+    /// A call `callee(args)`, or `first->callee(args)` (§5). Positional
+    /// arguments go to the positional parameters in order, and labeled
+    /// ones to their parameters in any order (D24). `...` last leaves the
+    /// parameters not given to a new function; `_` makes a function of the
+    /// one argument it stands for, except in a pipe, where the piped value
+    /// goes there.
     fn call(
         &mut self,
         span: Span,
@@ -3162,67 +3261,148 @@ impl Checker<'_> {
         first: Option<(Span, Type)>,
         args: &[Arg],
     ) -> Type {
-        let mut arg_types: Vec<(Span, Type)> = first.into_iter().collect();
-        let mut supported = true;
-        let params = match self.subst.shallow(&callee_ty) {
-            Type::Fun(params, _) => params,
-            Type::Error => vec![Type::Error; args.len() + arg_types.len()],
-            _ => Vec::new(),
+        let partial = args
+            .iter()
+            .find(|a| matches!(a.kind, ArgKind::Partial))
+            .map(|a| a.span);
+        let holes: Vec<Span> = args
+            .iter()
+            .filter(|a| matches!(a.kind, ArgKind::Placeholder))
+            .map(|a| a.span)
+            .collect();
+        let fun = self.subst.shallow(&callee_ty);
+        let params = match &fun {
+            Type::Fun(params, _) => Some(params.clone()),
+            _ => None,
         };
+        let hint_error = matches!(fun, Type::Error);
+        let positional_params: Vec<Param> = params
+            .as_deref()
+            .map(|p| positional(p).cloned().collect())
+            .unwrap_or_default();
+
+        // The positional arguments in order, typed with their parameter's
+        // type as a hint.
+        let piped_into_hole = first.is_some() && !holes.is_empty();
+        let mut slots: Vec<Slot> = Vec::new();
+        let mut piped = first;
+        if !piped_into_hole {
+            if let Some((at, ty)) = piped.take() {
+                slots.push(Slot::Given(at, ty));
+            }
+        }
         for arg in args {
-            match &arg.kind {
+            let slot = match &arg.kind {
                 ArgKind::Positional(value) => {
-                    let param = params.get(arg_types.len()).cloned();
-                    let ty = self.maybe_hinted(value, param.as_ref());
-                    arg_types.push((value.span, ty));
+                    let hint = if hint_error {
+                        Some(Type::Error)
+                    } else {
+                        positional_params.get(slots.len()).map(|p| p.ty.clone())
+                    };
+                    let ty = self.maybe_hinted(value, hint.as_ref());
+                    Slot::Given(value.span, ty)
                 }
-                ArgKind::Labeled { value, .. } => {
-                    // Labeled arguments, `_` and `...` are typed in T32.
-                    if let Some(value) = value {
-                        let ty = self.expr_hinted(value, &Type::Error);
-                        self.unknown(&ty);
-                    }
-                    supported = false;
-                }
-                ArgKind::Placeholder | ArgKind::Partial => supported = false,
-            }
+                ArgKind::Placeholder => match piped.take() {
+                    Some((at, ty)) => Slot::Given(at, ty),
+                    None => Slot::Hole,
+                },
+                ArgKind::Labeled { .. } | ArgKind::Partial => continue,
+            };
+            slots.push(slot);
         }
-        if !supported || matches!(self.subst.shallow(&callee_ty), Type::Error) {
-            for (_, ty) in &arg_types {
-                self.unknown(ty);
-            }
-            return Type::Error;
+        let mut labeled: Vec<(&Name, Span, Type)> = Vec::new();
+        for arg in args {
+            let ArgKind::Labeled { label, value } = &arg.kind else {
+                continue;
+            };
+            let hint = if hint_error {
+                Some(Type::Error)
+            } else {
+                params.as_deref().and_then(|p| {
+                    p.iter()
+                        .find(|p| p.label.as_ref() == Some(&label.text))
+                        .map(|p| p.ty.clone())
+                })
+            };
+            let (at, ty) = match value {
+                Some(value) => (value.span, self.maybe_hinted(value, hint.as_ref())),
+                // `~name` passes the variable `name`.
+                None => {
+                    let path = Path {
+                        segments: vec![label.clone()],
+                        span: label.span,
+                    };
+                    let ty = self.name(&path);
+                    self.out.expr_types.insert(label.span, ty.clone());
+                    (label.span, ty)
+                }
+            };
+            labeled.push((label, at, ty));
         }
-        // `Ok()` is `Ok(())` (D21.4).
-        if arg_types.is_empty() && matches!(callee.kind, ExprKind::Constructor(_)) {
-            if let Type::Fun(params, _) = self.subst.shallow(&callee_ty) {
-                if params.len() == 1 {
-                    arg_types.push((span, Type::unit()));
+
+        let give_up = |checker: &mut Self, slots: &[Slot], labeled: &[(&Name, Span, Type)]| {
+            for slot in slots {
+                if let Slot::Given(_, ty) = slot {
+                    checker.unknown(ty);
                 }
             }
+            for (_, _, ty) in labeled {
+                checker.unknown(ty);
+            }
+            Type::Error
+        };
+        if let [_, second, ..] = holes.as_slice() {
+            self.report(
+                Diagnostic::error("only one `_` is allowed in a call", *second)
+                    .with_label("a second `_`")
+                    .with_help("write the function out instead, as in `(a, b) => f(a, b)`"),
+            );
+            return give_up(self, &slots, &labeled);
         }
-        match self.subst.shallow(&callee_ty) {
-            Type::Fun(params, ret) => {
-                if params.len() != arg_types.len() {
-                    self.wrong_arg_count(span, callee, params.len(), arg_types.len());
-                    return *ret;
-                }
-                for ((arg_span, arg_ty), param) in arg_types.iter().zip(&params) {
-                    let origin = Origin::new(callee.span, "the parameter's type comes from here");
-                    self.expect(arg_ty, *arg_span, param, origin);
-                }
-                *ret
-            }
+        if let (Some(at), Some(hole)) = (partial, holes.first()) {
+            self.report(
+                Diagnostic::error("`_` and `...` cannot be used together", at)
+                    .with_label("`...` here")
+                    .with_secondary(*hole, "`_` here")
+                    .with_help(
+                        "`_` makes a function of one argument, and `...` a function of all the \
+                         missing ones; keep one of them",
+                    ),
+            );
+            return give_up(self, &slots, &labeled);
+        }
+
+        let (params, ret) = match fun {
+            Type::Fun(params, ret) => (params, *ret),
+            Type::Error => return give_up(self, &slots, &labeled),
             Type::Var(_) => {
+                if partial.is_some() || slots.iter().any(|s| matches!(s, Slot::Hole)) {
+                    let at = partial.or(holes.first().copied()).unwrap_or(span);
+                    self.report(
+                        Diagnostic::error("cannot tell which arguments this function takes", at)
+                            .with_label("needs the function's parameters")
+                            .with_secondary(callee.span, "the type of this is not known yet")
+                            .with_help("annotate its type, as in `(f: (int, int) => int)`"),
+                    );
+                    return give_up(self, &slots, &labeled);
+                }
                 let ret = self.subst.fresh();
-                let fun = Type::Fun(
-                    arg_types.iter().map(|(_, t)| t.clone()).collect(),
-                    Box::new(ret.clone()),
-                );
+                let mut params: Vec<Param> = slots
+                    .iter()
+                    .map(|slot| match slot {
+                        Slot::Given(_, ty) => Param::positional(ty.clone()),
+                        Slot::Hole => unreachable!("checked above"),
+                    })
+                    .collect();
+                params.extend(labeled.iter().map(|(label, _, ty)| Param {
+                    label: Some(label.text.clone()),
+                    optional: false,
+                    ty: ty.clone(),
+                }));
+                let fun = Type::Fun(params, Box::new(ret.clone()));
                 self.expect(&callee_ty, callee.span, &fun, None);
-                ret
+                return ret;
             }
-            Type::Error => Type::Error,
             _ if matches!(callee.kind, ExprKind::Constructor(_)) => {
                 let name = &self.written_name(callee);
                 self.report(
@@ -3230,7 +3410,7 @@ impl Checker<'_> {
                         .with_label("given a payload here")
                         .with_help(format!("write `{name}` without parentheses")),
                 );
-                Type::Error
+                return give_up(self, &slots, &labeled);
             }
             other => {
                 let [found] = self.show(&[&other]).try_into().expect("one");
@@ -3239,9 +3419,140 @@ impl Checker<'_> {
                         .with_label(format!("it has type `{found}`"))
                         .with_help("only functions and constructors with a payload can be called"),
                 );
-                Type::Error
+                return give_up(self, &slots, &labeled);
+            }
+        };
+
+        // `Ok()` is `Ok(())` (D21.4).
+        if slots.is_empty()
+            && labeled.is_empty()
+            && matches!(callee.kind, ExprKind::Constructor(_))
+            && params.len() == 1
+        {
+            slots.push(Slot::Given(span, Type::unit()));
+        }
+        let positional_params: Vec<&Param> = positional(&params).collect();
+        if slots.len() > positional_params.len() {
+            self.wrong_arg_count(span, callee, &params, slots.len());
+            give_up(self, &slots, &labeled);
+            return ret;
+        }
+        let origin = || Origin::new(callee.span, "the parameter's type comes from here");
+        let mut hole = None;
+        for (slot, param) in slots.iter().zip(&positional_params) {
+            match slot {
+                Slot::Given(at, ty) => {
+                    self.expect(ty, *at, &param.ty, origin());
+                }
+                Slot::Hole => hole = Some(param.ty.clone()),
             }
         }
+        let mut given: Vec<(&str, Span)> = Vec::new();
+        // Labels a misspelled one was taken for, not reported as missing.
+        let mut meant: Vec<String> = Vec::new();
+        for (label, at, ty) in &labeled {
+            let text = label.text.as_str();
+            if let Some((_, first)) = given.iter().find(|(l, _)| *l == text) {
+                self.report(
+                    Diagnostic::error(format!("`~{text}` is given twice"), label.span)
+                        .with_label("given again here")
+                        .with_secondary(*first, "first given here")
+                        .with_help("remove one of them"),
+                );
+                self.unknown(ty);
+                continue;
+            }
+            given.push((text, label.span));
+            match params.iter().find(|p| p.label.as_deref() == Some(text)) {
+                Some(param) => {
+                    self.expect(ty, *at, &param.ty, origin());
+                }
+                None => {
+                    meant.extend(self.unknown_label(callee, label, &params));
+                    self.unknown(ty);
+                }
+            }
+        }
+
+        // The parameters no argument went to, in declaration order.
+        let mut index = 0;
+        let missing: Vec<Param> = params
+            .iter()
+            .filter(|p| match &p.label {
+                None => {
+                    index += 1;
+                    index > slots.len()
+                }
+                Some(label) => !given.iter().any(|(l, _)| l == label),
+            })
+            .cloned()
+            .collect();
+        if partial.is_some() {
+            // The optional parameters stay open too.
+            return Type::Fun(missing, Box::new(ret));
+        }
+        if missing.iter().any(|p| p.label.is_none()) {
+            self.wrong_arg_count(span, callee, &params, slots.len());
+            return ret;
+        }
+        let required: Vec<String> = missing
+            .iter()
+            .filter(|p| !p.optional)
+            .filter_map(|p| p.label.as_ref())
+            .filter(|l| !meant.contains(l))
+            .map(|l| format!("`~{l}`"))
+            .collect();
+        if !required.is_empty() {
+            let (message, label) = match required.as_slice() {
+                [one] => (
+                    format!("missing the labeled argument {one}"),
+                    format!("{one} is not given"),
+                ),
+                _ => (
+                    format!("missing the labeled arguments {}", and_list(&required)),
+                    format!("{} are not given", and_list(&required)),
+                ),
+            };
+            let first = required[0].trim_matches('`').to_string();
+            self.report(
+                Diagnostic::error(message, span)
+                    .with_label(label)
+                    .with_help(format!(
+                        "pass `{first}=...`, or write `...` last for partial application"
+                    )),
+            );
+        }
+        match hole {
+            Some(ty) => Type::Fun(vec![Param::positional(ty)], Box::new(ret)),
+            None => ret,
+        }
+    }
+
+    /// Reports a label `callee` does not take; returns the label it
+    /// suggests instead, if any.
+    fn unknown_label(&mut self, callee: &Expr, label: &Name, params: &[Param]) -> Option<String> {
+        let text = &label.text;
+        let labels: Vec<&str> = params.iter().filter_map(|p| p.label.as_deref()).collect();
+        let name = match self.written_name(callee) {
+            name if name.is_empty() => "this function".to_string(),
+            name => format!("`{name}`"),
+        };
+        let mut diagnostic =
+            Diagnostic::error(format!("{name} has no parameter `~{text}`"), label.span)
+                .with_label("unknown label");
+        let near = closest(text, labels.iter().copied()).map(str::to_string);
+        diagnostic = match (&near, labels.as_slice()) {
+            (Some(near), _) => diagnostic.with_help(format!("did you mean `~{near}`?")),
+            (None, []) => diagnostic.with_help(format!(
+                "{name} takes no labeled arguments; pass the value without `~{text}=`"
+            )),
+            (None, labels) => {
+                let labels: Vec<String> = labels.iter().map(|l| format!("`~{l}`")).collect();
+                diagnostic.with_help(format!("its labeled parameters are {}", and_list(&labels)))
+            }
+        };
+        self.report(diagnostic);
+        near
     }
 
     /// The name a constructor expression is written with.
@@ -3252,7 +3563,12 @@ impl Checker<'_> {
         }
     }
 
-    fn wrong_arg_count(&mut self, span: Span, callee: &Expr, expected: usize, found: usize) {
+    fn wrong_arg_count(&mut self, span: Span, callee: &Expr, params: &[Param], found: usize) {
+        let expected = positional(params).count();
+        let labels: Vec<String> = params
+            .iter()
+            .filter_map(|p| p.label.as_ref().map(|l| format!("`~{l}=...`")))
+            .collect();
         let plural = |n: usize| if n == 1 { "argument" } else { "arguments" };
         self.report(
             Diagnostic::error(
@@ -3270,8 +3586,14 @@ impl Checker<'_> {
             )
             .with_help(if found < expected {
                 "pass the missing arguments, or write `...` last for partial application"
+                    .to_string()
+            } else if !labels.is_empty() {
+                format!(
+                    "its other parameters are labeled: pass {}",
+                    and_list(&labels)
+                )
             } else {
-                "remove the extra arguments"
+                "remove the extra arguments".to_string()
             }),
         );
     }

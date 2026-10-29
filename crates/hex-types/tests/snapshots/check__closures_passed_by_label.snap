@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"let onEvent = (~handler: () => unit) => [handler]\\n\\\n         let each = (xs: array<int>, ~f: int => unit) => xs->Array.forEach(f)\\n\\\n         let count = (xs: array<int>) => {\\n  let mut n = 0\\n  \\\n         xs->each(~f=x => n = n + x)\\n  \\\n         let _ = onEvent(~handler=() => n = 0)\\n  n\\n}\\n\")"
+---
+onEvent(~handler: kept)
+each(xs: here, ~f: here)
+count(xs: here)
+
+error: `onEvent` may keep this closure and call it after this function returns
+ --> test.hex:6:34
+  |
+1 | let onEvent = (~handler: () => unit) => [handler]
+  |                                          ------- `onEvent` keeps `handler` here
+...
+4 |   let mut n = 0
+  |           - declared outside the closure
+...
+6 |   let _ = onEvent(~handler=() => n = 0)
+  |           ------- the closure is passed here
+  |                                  ^ so it cannot change `n` here
+  |
+  = help: change `n` outside the closure, or have the closure return the new value

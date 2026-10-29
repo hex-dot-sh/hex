@@ -1,0 +1,137 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let greet = (~name: string, ~greeting=\\\"Hello\\\") => `${greeting}, ${name}`\\n\\\n         let add = (a: int, b: int) => a + b\\n\\\n         let layout = (~title: string, children: array<string>) => title\\n\\\n         let dial = (~host: string, ~port: option<int>=?) => host\\n\\\n         let a = greet(~nmae=\\\"x\\\")\\n\\\n         let b = greet()\\n\\\n         let c = greet(~name=\\\"a\\\", ~name=\\\"b\\\")\\n\\\n         let d = add(~a=1, 2)\\n\\\n         let e = layout(\\\"t\\\", [\\\"a\\\"])\\n\\\n         let f = add(_, _)\\n\\\n         let g = add(_, ...)\\n\\\n         let h = x => x(1, ...)\\n\\\n         let i = dial(~host=\\\"x\\\", ~port=Some(80))\\n\\\n         let j = (~port: int=?) => port\\n\\\n         let k = (~n: int=\\\"x\\\") => n\\n\\\n         let l = add(1)\\n\\\n         let callX = (f) => f(~x=1)\\n\\\n         let m = callX((~y) => y)\\n\")"
+---
+greet: (~name: string, ~greeting?: string) => string
+add: (int, int) => int
+layout: (~title: string, array<string>) => string
+dial: (~host: string, ~port?: int) => string
+a: string
+b: string
+c: string
+d: int
+e: string
+f: _
+g: _
+h: 'a => _
+i: string
+j: (~port?: _) => option<_>
+k: (~n?: int) => int
+l: int
+callX: ((~x: int) => 'a) => 'a
+m: unit
+
+error: `greet` has no parameter `~nmae`
+ --> test.hex:5:16
+  |
+5 | let a = greet(~nmae="x")
+  |                ^^^^ unknown label
+  |
+  = help: did you mean `~name`?
+
+error: missing the labeled argument `~name`
+ --> test.hex:6:9
+  |
+6 | let b = greet()
+  |         ^^^^^^^ `~name` is not given
+  |
+  = help: pass `~name=...`, or write `...` last for partial application
+
+error: `~name` is given twice
+ --> test.hex:7:27
+  |
+7 | let c = greet(~name="a", ~name="b")
+  |                ---- first given here
+  |                           ^^^^ given again here
+  |
+  = help: remove one of them
+
+error: `add` has no parameter `~a`
+ --> test.hex:8:14
+  |
+8 | let d = add(~a=1, 2)
+  |              ^ unknown label
+  |
+  = help: `add` takes no labeled arguments; pass the value without `~a=`
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:8:9
+  |
+8 | let d = add(~a=1, 2)
+  |         ^^^^^^^^^^^^ 1 argument
+  |         --- takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 1 argument, but 2 were given
+ --> test.hex:9:9
+  |
+9 | let e = layout("t", ["a"])
+  |         ^^^^^^^^^^^^^^^^^^ 2 arguments
+  |         ------ takes 1 argument
+  |
+  = help: its other parameters are labeled: pass `~title=...`
+
+error: only one `_` is allowed in a call
+  --> test.hex:10:16
+   |
+10 | let f = add(_, _)
+   |                ^ a second `_`
+   |
+   = help: write the function out instead, as in `(a, b) => f(a, b)`
+
+error: `_` and `...` cannot be used together
+  --> test.hex:11:16
+   |
+11 | let g = add(_, ...)
+   |             - `_` here
+   |                ^^^ `...` here
+   |
+   = help: `_` makes a function of one argument, and `...` a function of all the missing ones; keep one of them
+
+error: cannot tell which arguments this function takes
+  --> test.hex:12:19
+   |
+12 | let h = x => x(1, ...)
+   |              - the type of this is not known yet
+   |                   ^^^ needs the function's parameters
+   |
+   = help: annotate its type, as in `(f: (int, int) => int)`
+
+error: mismatched types
+  --> test.hex:13:31
+   |
+13 | let i = dial(~host="x", ~port=Some(80))
+   |         ---- the parameter's type comes from here
+   |                               ^^^^^^^^ expected `int`, found `option<int>`
+
+error: `~port=?` arrives as an `option`
+  --> test.hex:14:17
+   |
+14 | let j = (~port: int=?) => port
+   |                 ^^^ `int` is not an `option`
+   |
+   = help: write `~port: option<int>=?`, or give a default: `~port: int=...`
+
+error: mismatched types
+  --> test.hex:15:18
+   |
+15 | let k = (~n: int="x") => n
+   |              --- the parameter's type is declared here
+   |                  ^^^ expected `int`, found `string`
+
+error: this function takes 2 arguments, but 1 was given
+  --> test.hex:16:9
+   |
+16 | let l = add(1)
+   |         ^^^^^^ 1 argument
+   |         --- takes 2 arguments
+   |
+   = help: pass the missing arguments, or write `...` last for partial application
+
+error: mismatched types
+  --> test.hex:18:15
+   |
+18 | let m = callX((~y) => y)
+   |         ----- the parameter's type comes from here
+   |               ^^^^^^^^^ expected `(~x: int) => 'a`, found `(~y: 'a) => 'a`

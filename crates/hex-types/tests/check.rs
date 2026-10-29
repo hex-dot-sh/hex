@@ -637,8 +637,8 @@ fn question_mark_errors() {
     ));
 }
 
-/// For each top-level function, whether each positional parameter keeps a
-/// closure passed to it (§5), then every error, rendered.
+/// For each top-level function, whether each parameter keeps a closure
+/// passed to it (§5), then every error, rendered.
 fn keeps(text: &str) -> String {
     let file = SourceFile::new("test.hex", text);
     let parsed = parse(&file);
@@ -667,12 +667,12 @@ fn keeps(text: &str) -> String {
             let params: Vec<String> = function
                 .params
                 .iter()
-                .filter_map(|param| match &param.kind {
+                .map(|param| match &param.kind {
                     ParamKind::Positional { pattern, .. } => match &pattern.kind {
-                        PatternKind::Var(name) => Some(name.text.clone()),
-                        _ => Some("_".to_string()),
+                        PatternKind::Var(name) => name.text.clone(),
+                        _ => "_".to_string(),
                     },
-                    ParamKind::Labeled { .. } => None,
+                    ParamKind::Labeled { label, .. } => format!("~{}", label.text),
                 })
                 .zip(flags)
                 .map(|(param, kept)| format!("{param}: {}", if *kept { "kept" } else { "here" }))
@@ -811,4 +811,81 @@ fn type_spread_copies_field_details() {
             ("perms", false, false, 0)
         ]
     );
+}
+
+#[test]
+fn labeled_arguments() {
+    insta::assert_snapshot!(dump(
+        "let greet = (~name, ~greeting=\"Hello\") => `${greeting}, ${name}`\n\
+         let a = greet(~name=\"Ada\")\n\
+         let b = greet(~greeting=\"Hi\", ~name=\"Grace\")\n\
+         let dial = (~host: string, ~port: option<int>=?) => switch port {\n| Some(p) => p\n| None => 443\n}\n\
+         let c = dial(~host=\"x\")\n\
+         let d = dial(~port=80, ~host=\"x\")\n\
+         let layout = (~title: string, children: array<string>) => (title, children)\n\
+         let e = layout(~title=\"T\", [\"a\"])\n\
+         let f = layout([\"a\"], ~title=\"T\")\n\
+         let g = [\"a\"]->layout(~title=\"T\")\n\
+         let name = \"Ada\"\n\
+         let h = greet(~name)\n\
+         let sum = (~x, ~y) => x + y\n\
+         let i = sum(~y=1, ~x=2)\n\
+         let callX = f => f(~x=1)\n\
+         let j = callX((~x) => x * 2)\n\
+         let k = callX(sum(~y=3, ...))\n"
+    ));
+}
+
+#[test]
+fn partial_application_and_placeholders() {
+    insta::assert_snapshot!(dump(
+        "let add = (a, b) => a + b\n\
+         let add10 = add(10, ...)\n\
+         let a = add10(5)\n\
+         let greet = (~name: string, ~greeting=\"Hello\") => `${greeting}, ${name}`\n\
+         let later = greet(...)\n\
+         let named = greet(~name=\"Ada\", ...)\n\
+         let b = named(~greeting=\"Hi\")\n\
+         let tag = (x: int, label: string) => (x, label)\n\
+         let apply = (f: int => (int, string)) => f(1)\n\
+         let c = apply(tag(_, \"t\"))\n\
+         let d = \"t\"->tag(1, _)\n\
+         let thunk = add(1, 2, ...)\n\
+         let e = thunk()\n"
+    ));
+}
+
+#[test]
+fn labeled_argument_errors() {
+    insta::assert_snapshot!(dump(
+        "let greet = (~name: string, ~greeting=\"Hello\") => `${greeting}, ${name}`\n\
+         let add = (a: int, b: int) => a + b\n\
+         let layout = (~title: string, children: array<string>) => title\n\
+         let dial = (~host: string, ~port: option<int>=?) => host\n\
+         let a = greet(~nmae=\"x\")\n\
+         let b = greet()\n\
+         let c = greet(~name=\"a\", ~name=\"b\")\n\
+         let d = add(~a=1, 2)\n\
+         let e = layout(\"t\", [\"a\"])\n\
+         let f = add(_, _)\n\
+         let g = add(_, ...)\n\
+         let h = x => x(1, ...)\n\
+         let i = dial(~host=\"x\", ~port=Some(80))\n\
+         let j = (~port: int=?) => port\n\
+         let k = (~n: int=\"x\") => n\n\
+         let l = add(1)\n\
+         let callX = (f) => f(~x=1)\n\
+         let m = callX((~y) => y)\n"
+    ));
+}
+
+#[test]
+fn closures_passed_by_label() {
+    insta::assert_snapshot!(keeps(
+        "let onEvent = (~handler: () => unit) => [handler]\n\
+         let each = (xs: array<int>, ~f: int => unit) => xs->Array.forEach(f)\n\
+         let count = (xs: array<int>) => {\n  let mut n = 0\n  \
+         xs->each(~f=x => n = n + x)\n  \
+         let _ = onEvent(~handler=() => n = 0)\n  n\n}\n"
+    ));
 }
