@@ -513,6 +513,9 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
     checker (ekspansi saat deklarasi dibaca); codegen tidak berubah.
 - **Keputusan:** A dengan aturan di atas, tanpa subtipe. Dikerjakan di sisa
   M1 sebagai T31a (sesudah T31, karena aturan `opaque` butuh modul).
+  Diimplementasikan di T31a sesuai aturan di atas; spread juga berlaku di
+  inline record (`Signup({...user, at: int})`), karena keduanya deklarasi
+  record dengan parser yang sama.
 - **Dampak ke spec:** `docs/spec/reference.md` diperbarui pada 2026-10-29:
   §7 (contoh `type admin` dan butir "Type spread") dan §14 (baris "Record
   extension"). Doc spec diperbarui dengan isi yang sama pada 2026-10-29.
