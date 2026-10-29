@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type myError = Bad(int)\\n\\\n         let load = (): result<int, myError> => Ok(1)\\n\\\n         let run = (): result<int, Error.t> => {\\n  let n = load()?\\n  let _ = Fs.readText(\\\"x\\\")?\\n  Ok(n)\\n}\\n\\\n         let inferred = (): result<string, Error.t> => {\\n  let text = Fs.readText(\\\"x\\\")->Error.context(\\\"reading x\\\")?\\n  Ok(text)\\n}\\n\\\n         let failing = (n: int): result<int, Error.t> => {\\n  if n < 0 { Error.fail(\\\"negative\\\")? }\\n  Ok(n)\\n}\\n\\\n         let noShow = (r: result<int, int => int>): result<int, Error.t> => {\\n  let v = r?\\n  Ok(v)\\n}\\n\")"
+---
+load: () => result<int, myError>
+run: () => result<int, Error.t>
+inferred: () => result<string, Error.t>
+failing: int => result<int, Error.t>
+noShow: (result<int, int => int>) => result<int, Error.t>

@@ -54,15 +54,15 @@
 //! `...` and `_` make new functions of the missing arguments (§5, D24,
 //! D32).
 //!
-//! Done so far (T20–T32): literals (D4), names, `let` and generalization,
-//! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
-//! indexing, pipes, annotations, operators, type declarations, records,
-//! field access, patterns, `switch`, assignment, loops, `return`, `?`,
-//! closures that change `let mut`, modules, labeled arguments and partial
-//! application.
-//! Still to come: the stdlib with `Error.t` in T33. Until then names in
-//! stdlib modules have the type [`Type::Error`], and the values passed to
-//! them are poisoned (see [`Subst::poison`]), so they cause no errors.
+//! The stdlib's signatures are read like other files (see
+//! [`crate::stdlib`]); `?` also converts any error into `Error.t` (D16),
+//! and the arguments a stdlib function changes in place must be places
+//! that can change (D9). Features of later milestones are reported as not
+//! supported yet, and [`check_main`] checks a program's `main` (D33).
+//!
+//! Stdlib modules without signatures yet (Http, Json, ...) have the type
+//! [`Type::Error`], and the values passed to them are poisoned (see
+//! [`Subst::poison`]), so they cause no errors until their milestone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -102,9 +102,12 @@ pub struct Checked {
     /// Each type declared with `type`, and the inline record of each
     /// constructor that has one, by id.
     pub types: HashMap<DefId, TypeDecl>,
-    /// For each function bound to a name, whether each positional
-    /// parameter may keep a closure passed to it (§5, see [`crate::escape`]).
+    /// For each function bound to a name, whether each parameter may keep
+    /// a closure passed to it (§5, see [`crate::escape`]).
     pub keeps: HashMap<DefId, Vec<bool>>,
+    /// The variables of generic definitions, the only ones left in
+    /// `expr_types` and `def_types`; monomorphization replaces them.
+    pub generic: HashSet<TyVar>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -157,6 +160,86 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
 enum Slot {
     Given(Span, Type),
     Hole,
+}
+
+/// Checks the `main` of a program's main file (§13, D8): `pub`, with type
+/// `array<string> => result<unit, 'e>` where `'e: Show`.
+pub fn check_main(module: &SourceModule, res: &Resolution, checked: &Checked) -> Vec<Diagnostic> {
+    let example = "pub let main = (args: array<string>): result<unit, Error.t> => { ... Ok() }";
+    let main = module.items.iter().rev().find_map(|item| match &item.kind {
+        ItemKind::Let(Let {
+            pattern:
+                Pattern {
+                    kind: PatternKind::Var(name),
+                    ..
+                },
+            ..
+        }) if name.text == "main" => Some((item, name)),
+        _ => None,
+    });
+    let Some((item, name)) = main else {
+        let start = module.items.first().map_or(0, |i| i.span.start);
+        return vec![
+            Diagnostic::error("this program has no `main`", Span::empty(start))
+                .with_label("the program starts at `main`")
+                .with_help(format!("add `{example}`")),
+        ];
+    };
+    let mut out = Vec::new();
+    if item.visibility == Visibility::Private {
+        out.push(
+            Diagnostic::error("`main` must be `pub`", name.span)
+                .with_label("not `pub`")
+                .with_help("write `pub let main = ...`"),
+        );
+    }
+    let Some(scheme) = res
+        .bindings
+        .get(&name.span)
+        .and_then(|id| checked.def_types.get(id))
+    else {
+        return out;
+    };
+    let unit_or_error = |ty: &Type| matches!(ty, Type::Error) || *ty == Type::unit();
+    let fits = match &scheme.ty {
+        Type::Error => true,
+        Type::Fun(params, ret) => {
+            let args_ok = match params.as_slice() {
+                [param] if param.label.is_none() => match &param.ty {
+                    Type::Con(TyCon::Array, args) => {
+                        matches!(args[0], Type::Con(TyCon::String, _) | Type::Error)
+                    }
+                    Type::Error => true,
+                    _ => false,
+                },
+                _ => false,
+            };
+            let ret_ok = match ret.as_ref() {
+                // Every type implements Show in M1, functions as
+                // `<function>`, so any error type will do.
+                Type::Con(TyCon::Result, args) => unit_or_error(&args[0]),
+                Type::Error => true,
+                _ => false,
+            };
+            args_ok && ret_ok
+        }
+        _ => false,
+    };
+    if !fits {
+        let type_name = |id: DefId| res.def(id).name.clone();
+        let shown = Printer::new(&type_name)
+            .with_names(checked.var_names.clone())
+            .print(&scheme.ty);
+        out.push(
+            Diagnostic::error("`main` has the wrong type", name.span)
+                .with_label(format!("it has type `{shown}`"))
+                .with_help(format!(
+                    "`main` takes the program's arguments and returns `result<unit, 'e>`, \
+                     where the error can be shown: `{example}`"
+                )),
+        );
+    }
+    out
 }
 
 /// Where an expected type came from, for the second label of an error.
@@ -293,6 +376,7 @@ impl Checker<'_> {
             self.out.def_types.insert(id, Scheme { ty, ..scheme });
         }
         self.out.var_names = self.subst.rigid_names().collect();
+        self.out.generic = std::mem::take(&mut self.generic);
         self.out
     }
 
@@ -517,29 +601,183 @@ impl Checker<'_> {
     // Items and bindings.
 
     fn items(&mut self, items: &[Item]) {
+        let stdlib = self.res.stdlib_files.contains(&self.file);
         for item in items {
             self.type_vars.clear();
+            if !stdlib {
+                self.decorators(&item.decorators);
+            }
             match &item.kind {
                 ItemKind::Let(binding) => self.let_binding(binding),
                 ItemKind::LetRec(bindings) => self.let_rec(bindings),
-                ItemKind::LetDecl { name, annotation } => {
+                ItemKind::LetDecl {
+                    name,
+                    annotation,
+                    bounds,
+                } => {
+                    if !stdlib {
+                        let text = &name.text;
+                        self.report(
+                            Diagnostic::error(format!("`{text}` has no value"), name.span)
+                                .with_label("declared without `=`")
+                                .with_help(format!(
+                                    "only the standard library declares values without a body; \
+                                     write `let {text}: ... = value`"
+                                )),
+                        );
+                    }
                     let ty = self.type_expr(annotation);
+                    for bound in bounds {
+                        let name = bound.trait_name.last().text.as_str();
+                        let (Some(t), Some(id)) =
+                            (Trait::from_name(name), self.res.uses.get(&bound.var.span))
+                        else {
+                            continue;
+                        };
+                        if let Type::Var(var) = self.rigid(*id) {
+                            self.subst.add_bound(var, t);
+                        }
+                    }
                     self.bind_def(name.span, ty);
                     self.generalize(&[name.span]);
                 }
                 ItemKind::Module { items, .. } => self.items(items),
-                ItemKind::Impl { items, .. } => self.items(items),
                 ItemKind::Type(type_item) => {
+                    if !stdlib {
+                        self.field_decorators(type_item);
+                    }
                     self.type_item(type_item);
                     if derives_from(&item.decorators) {
                         self.derive_from(type_item);
                     }
                 }
-                // Traits are rejected in M1 (T33); the resolver handles
-                // `open` and `include`.
-                ItemKind::Trait { .. } | ItemKind::Open(_) | ItemKind::Include(_) => {}
+                ItemKind::Trait { name, .. } => self.not_yet(
+                    "traits declared in a program",
+                    name.span,
+                    "M4",
+                    "use the built-in traits Eq, Ord, Hash, Show and Num",
+                ),
+                ItemKind::Impl { trait_ref, .. } => self.not_yet(
+                    "`impl` blocks in a program",
+                    trait_ref.span,
+                    "M4",
+                    "Eq, Ord, Hash and Show come automatically; write a plain function instead",
+                ),
+                // The resolver handles `open` and `include`.
+                ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
         }
+    }
+
+    /// Reports a feature of the spec that comes in a later milestone.
+    fn not_yet(&mut self, what: &str, span: Span, milestone: &str, help: &str) {
+        self.report(
+            Diagnostic::error(format!("{what} are not supported yet"), span)
+                .with_label(format!("planned for {milestone}"))
+                .with_help(help),
+        );
+    }
+
+    /// Checks the decorators of an item: M1 has only `@deriving(from)`.
+    fn decorators(&mut self, decorators: &[Decorator]) {
+        for decorator in decorators {
+            let name: Vec<&str> = decorator
+                .name
+                .segments
+                .iter()
+                .map(|n| n.text.as_str())
+                .collect();
+            let name = name.join(".");
+            if name != "deriving" {
+                self.unsupported_decorator(&name, decorator.span);
+                continue;
+            }
+            for arg in decorator.args.iter().flatten() {
+                let ExprKind::Var(path) = &arg.kind else {
+                    continue;
+                };
+                let derive = path.last().text.as_str();
+                let milestone = match derive {
+                    "from" => continue,
+                    "json" => "M2",
+                    "flags" | "sql" => "M5",
+                    "eq" | "ord" | "hash" | "show" | "Eq" | "Ord" | "Hash" | "Show" => {
+                        self.report(
+                            Diagnostic::error(format!("`{derive}` needs no deriving"), arg.span)
+                                .with_label("automatic")
+                                .with_help(
+                                    "Eq, Ord, Hash and Show come with every type (§8); remove it",
+                                ),
+                        );
+                        continue;
+                    }
+                    _ => {
+                        self.report(
+                            Diagnostic::error(format!("cannot derive `{derive}`"), arg.span)
+                                .with_label("unknown deriving")
+                                .with_help("Hex derives `from`, `json`, `flags` and `sql` (§8)"),
+                        );
+                        continue;
+                    }
+                };
+                self.report(
+                    Diagnostic::error(
+                        format!("`@deriving({derive})` is not supported yet"),
+                        arg.span,
+                    )
+                    .with_label(format!("planned for {milestone}"))
+                    .with_help("only `@deriving(from)` works in M1; remove this for now"),
+                );
+            }
+        }
+    }
+
+    /// The attributes of record fields, such as `@json.key("id")`.
+    fn field_decorators(&mut self, type_item: &TypeItem) {
+        let mut entries = Vec::new();
+        for def in &type_item.defs {
+            match &def.body {
+                TypeBody::Record(fields) => entries.extend(fields),
+                TypeBody::Variant(constructors) => {
+                    for constructor in constructors {
+                        if let Some(Payload::Record(fields)) = &constructor.payload {
+                            entries.extend(fields);
+                        }
+                    }
+                }
+                TypeBody::Alias(_) => {}
+            }
+        }
+        for entry in entries {
+            if let RecordEntry::Field(field) = entry {
+                for decorator in &field.decorators {
+                    let name: Vec<&str> = decorator
+                        .name
+                        .segments
+                        .iter()
+                        .map(|n| n.text.as_str())
+                        .collect();
+                    self.unsupported_decorator(&name.join("."), decorator.span);
+                }
+            }
+        }
+    }
+
+    fn unsupported_decorator(&mut self, name: &str, span: Span) {
+        let milestone = match name {
+            _ if name.starts_with("json.") => Some("M2"),
+            "noShow" | "noEq" => Some("a later milestone"),
+            _ => None,
+        };
+        let diagnostic = match milestone {
+            Some(milestone) => Diagnostic::error(format!("`@{name}` is not supported yet"), span)
+                .with_label(format!("planned for {milestone}"))
+                .with_help("remove it for now"),
+            None => Diagnostic::error(format!("unknown attribute `@{name}`"), span)
+                .with_label("not an attribute Hex knows")
+                .with_help("M1 has only `@deriving(from)`"),
+        };
+        self.report(diagnostic);
     }
 
     fn bind_def(&mut self, span: Span, ty: Type) {
@@ -1832,6 +2070,18 @@ impl Checker<'_> {
                     }
                 }
             }
+            // Any error with Show converts into `Error.t` (D16).
+            if Some(id) == self.res.error_type {
+                let saved = self.subst.clone();
+                if self
+                    .subst
+                    .require(from, Traits::of(&[Trait::Show]), span)
+                    .is_ok()
+                {
+                    return;
+                }
+                self.subst = saved;
+            }
         }
         let [from_shown, to_shown] = self.show(&[from, to]).try_into().expect("two");
         let help = match self.subst.shallow(to) {
@@ -2771,7 +3021,7 @@ impl Checker<'_> {
                 let value_ty = self.expr(value);
                 let func_ty = self.expr(func);
                 let args = args.as_deref().unwrap_or_default();
-                self.call(expr.span, func, func_ty, Some((value.span, value_ty)), args)
+                self.call(expr.span, func, func_ty, Some((value, value_ty)), args)
             }
             ExprKind::Index { value, index } => {
                 let value_ty = self.expr(value);
@@ -3258,7 +3508,7 @@ impl Checker<'_> {
         span: Span,
         callee: &Expr,
         callee_ty: Type,
-        first: Option<(Span, Type)>,
+        first: Option<(&Expr, Type)>,
         args: &[Arg],
     ) -> Type {
         let partial = args
@@ -3285,14 +3535,17 @@ impl Checker<'_> {
         // type as a hint.
         let piped_into_hole = first.is_some() && !holes.is_empty();
         let mut slots: Vec<Slot> = Vec::new();
+        // The expression of each slot, for the inout check (D9).
+        let mut slot_exprs: Vec<Option<&Expr>> = Vec::new();
         let mut piped = first;
         if !piped_into_hole {
-            if let Some((at, ty)) = piped.take() {
-                slots.push(Slot::Given(at, ty));
+            if let Some((value, ty)) = piped.take() {
+                slots.push(Slot::Given(value.span, ty));
+                slot_exprs.push(Some(value));
             }
         }
         for arg in args {
-            let slot = match &arg.kind {
+            let (slot, value) = match &arg.kind {
                 ArgKind::Positional(value) => {
                     let hint = if hint_error {
                         Some(Type::Error)
@@ -3300,16 +3553,18 @@ impl Checker<'_> {
                         positional_params.get(slots.len()).map(|p| p.ty.clone())
                     };
                     let ty = self.maybe_hinted(value, hint.as_ref());
-                    Slot::Given(value.span, ty)
+                    (Slot::Given(value.span, ty), Some(value))
                 }
                 ArgKind::Placeholder => match piped.take() {
-                    Some((at, ty)) => Slot::Given(at, ty),
-                    None => Slot::Hole,
+                    Some((value, ty)) => (Slot::Given(value.span, ty), Some(value)),
+                    None => (Slot::Hole, None),
                 },
                 ArgKind::Labeled { .. } | ArgKind::Partial => continue,
             };
             slots.push(slot);
+            slot_exprs.push(value);
         }
+        self.inout_args(callee, &slot_exprs);
         let mut labeled: Vec<(&Name, Span, Type)> = Vec::new();
         for arg in args {
             let ArgKind::Labeled { label, value } = &arg.kind else {
@@ -3530,6 +3785,27 @@ impl Checker<'_> {
 
     /// Reports a label `callee` does not take; returns the label it
     /// suggests instead, if any.
+    /// Checks that the arguments a stdlib function changes in place, such
+    /// as the array of `Array.push`, are places that can change (D9).
+    fn inout_args(&mut self, callee: &Expr, args: &[Option<&Expr>]) {
+        let ExprKind::Var(path) = &callee.kind else {
+            return;
+        };
+        let Some(indices) = self
+            .res
+            .uses
+            .get(&path.last().span)
+            .and_then(|id| self.res.inout.get(id))
+        else {
+            return;
+        };
+        for index in indices.clone() {
+            if let Some(Some(arg)) = args.get(index) {
+                self.mutable_place(arg, arg);
+            }
+        }
+    }
+
     fn unknown_label(&mut self, callee: &Expr, label: &Name, params: &[Param]) -> Option<String> {
         let text = &label.text;
         let labels: Vec<&str> = params.iter().filter_map(|p| p.label.as_deref()).collect();

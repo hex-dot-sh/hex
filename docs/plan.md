@@ -216,7 +216,7 @@ sumber .hex
   berubah.
 - [x] **T32: Argumen berlabel dan partial.** Urutan bebas, default, `=?`
   menjadi option, `...`, placeholder `_`, pipe dengan label. Detail di D32.
-- [ ] **T33: Signature stdlib dan program.** `lib/std/*.hex` di-embed dan
+- [x] **T33: Signature stdlib dan program.** `lib/std/*.hex` di-embed dan
   dibaca type checker, sementara berisi signature M1 saja (D12); badannya
   menyusul di T46–T50. Modul prelude tersedia tanpa import. `pub let main`
   wajib ada dengan tipe `array<string> => result<unit, 'e>` dan `'e: Show`.
@@ -226,7 +226,8 @@ sumber .hex
   (`escape::STDLIB`) dipindah ke dekat signature-nya.
   `trait`/`impl` buatan pengguna dan dekorator selain `deriving(from)` →
   error "not supported yet" yang menyebut milestone-nya. Semua `examples/m1`
-  lolos cek tipe, dan AST bertipe tidak menyisakan variabel tipe.
+  lolos cek tipe, dan AST bertipe tidak menyisakan variabel tipe. Detail di D33.
+  `examples/todo-api` dicek lagi di M2 (lihat pertanyaan di D33).
 
 ### F5. Hello, Hex (PROMPTS langkah 6)
 

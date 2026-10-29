@@ -32,10 +32,18 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
             let defs: Vec<String> = item.defs.iter().map(type_def).collect();
             writeln!(out, "{pad}(type{vis}{opaque}{rec_} {})", defs.join(" and "))
         }
-        ItemKind::LetDecl { name, annotation } => {
+        ItemKind::LetDecl {
+            name,
+            annotation,
+            bounds,
+        } => {
+            let bounds: String = bounds
+                .iter()
+                .map(|b| format!(" where {}: {}", b.var.text, path(&b.trait_name)))
+                .collect();
             writeln!(
                 out,
-                "{pad}(let{vis} {} : {})",
+                "{pad}(let{vis} {} : {}{bounds})",
                 name.text,
                 type_expr(annotation)
             )

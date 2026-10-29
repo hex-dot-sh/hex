@@ -97,8 +97,8 @@ struct Parser<'a> {
 enum LetForm {
     Let(Box<Let>),
     Rec(Vec<RecBinding>),
-    /// `let name: t` without a value, at the top level.
-    Decl(Name, TypeExpr),
+    /// `let name: t where 'a: Ord` without a value, at the top level.
+    Decl(Name, TypeExpr, Vec<Bound>),
 }
 
 /// Tokens that can start an item. After an error the parser skips ahead to
@@ -371,7 +371,11 @@ impl Parser<'_> {
             TokenKind::Let => match self.let_binding(true)? {
                 LetForm::Let(binding) => ItemKind::Let(*binding),
                 LetForm::Rec(bindings) => ItemKind::LetRec(bindings),
-                LetForm::Decl(name, annotation) => ItemKind::LetDecl { name, annotation },
+                LetForm::Decl(name, annotation, bounds) => ItemKind::LetDecl {
+                    name,
+                    annotation,
+                    bounds,
+                },
             },
             TokenKind::Type => ItemKind::Type(self.type_item(false)?),
             TokenKind::Opaque => {
@@ -521,7 +525,8 @@ impl Parser<'_> {
             (top_level, mutable, &annotation, &pattern.kind)
         {
             if !self.at(TokenKind::Eq) {
-                return Ok(LetForm::Decl(name.clone(), annotation.clone()));
+                let bounds = self.where_clause()?;
+                return Ok(LetForm::Decl(name.clone(), annotation.clone(), bounds));
             }
         }
         if !self.at(TokenKind::Eq) {
@@ -1649,15 +1654,7 @@ impl Parser<'_> {
             Some(_) => Some(self.type_expr_with(false)?),
             None => None,
         };
-        let mut bounds = Vec::new();
-        if self.eat(TokenKind::Where).is_some() {
-            loop {
-                bounds.push(self.bound()?);
-                if self.eat(TokenKind::Comma).is_none() {
-                    break;
-                }
-            }
-        }
+        let bounds = self.where_clause()?;
         if !self.at(TokenKind::FatArrow) {
             let diagnostic = self
                 .expected_error("`=>`")
@@ -1675,6 +1672,20 @@ impl Parser<'_> {
                 body,
             })),
         })
+    }
+
+    /// `where 'a: Ord, 'b: Show`, or nothing.
+    fn where_clause(&mut self) -> PResult<Vec<Bound>> {
+        let mut bounds = Vec::new();
+        if self.eat(TokenKind::Where).is_some() {
+            loop {
+                bounds.push(self.bound()?);
+                if self.eat(TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+        }
+        Ok(bounds)
     }
 
     /// `'a: Ord`

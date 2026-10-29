@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "main_errors(\"pub let main = (n: int) => n\\n\")"
+---
+error: `main` has the wrong type
+ --> main.hex:1:9
+  |
+1 | pub let main = (n: int) => n
+  |         ^^^^ it has type `int => int`
+  |
+  = help: `main` takes the program's arguments and returns `result<unit, 'e>`, where the error can be shown: `pub let main = (args: array<string>): result<unit, Error.t> => { ... Ok() }`

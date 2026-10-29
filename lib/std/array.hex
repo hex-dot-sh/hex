@@ -1,0 +1,20 @@
+// Array (D12). Every function here runs the closures it is given on the
+// spot, so they may change `let mut` variables (§5, D10).
+
+pub let length: array<'a> => int
+pub let get: (array<'a>, int) => option<'a>
+pub let make: (int, 'a) => array<'a>
+pub let map: (array<'a>, 'a => 'b) => array<'b>
+pub let filter: (array<'a>, 'a => bool) => array<'a>
+pub let reduce: (array<'a>, 'b, ('b, 'a) => 'b) => 'b
+pub let forEach: (array<'a>, 'a => unit) => unit
+// Changes the caller's array in place (D9).
+@inout(0)
+pub let push: (array<'a>, 'a) => unit
+pub let concat: (array<'a>, array<'a>) => array<'a>
+pub let join: (array<string>, string) => string
+pub let find: (array<'a>, 'a => bool) => option<'a>
+// A new, sorted array.
+pub let sort: array<'a> => array<'a> where 'a: Ord
+// With `compare`'s convention: negative, zero or positive.
+pub let sortBy: (array<'a>, ('a, 'a) => int) => array<'a>

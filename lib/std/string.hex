@@ -1,0 +1,12 @@
+// String: immutable UTF-8 text (D12, D13).
+
+// In bytes (D13).
+pub let length: string => int
+pub let trim: string => string
+pub let split: (string, string) => array<string>
+pub let startsWith: (string, string) => bool
+pub let endsWith: (string, string) => bool
+pub let chars: string => array<char>
+// The bytes from `start` to `end`; panics outside the string or inside a
+// character.
+pub let slice: (string, int, int) => string

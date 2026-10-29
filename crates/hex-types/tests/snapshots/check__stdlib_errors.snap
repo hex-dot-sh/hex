@@ -1,0 +1,73 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = Int.parse(42)\\n\\\n         let b = Array.lenght([1])\\n\\\n         let c = [(x: int) => x]->Array.sort\\n\\\n         let d = Console.log(x => x)\\n\\\n         let e = () => {\\n  let xs = [1]\\n  xs->Array.push(2)\\n}\\n\\\n         let f = () => [1]->Array.push(2)\\n\\\n         let g = () => {\\n  let mut ys = [1]\\n  let add = () => ys->Array.push(1)\\n  ys\\n}\\n\\\n         let h: int\\n\")"
+---
+a: option<int>
+b: _
+c: array<_>
+d: unit
+e: () => unit
+f: () => unit
+g: () => array<int>
+h: int
+
+error: `Array` has no value `lenght`
+ --> test.hex:2:15
+  |
+2 | let b = Array.lenght([1])
+  |               ^^^^^^ not found in `Array`
+  |
+  = help: did you mean `Array.length`?
+
+error: mismatched types
+ --> test.hex:1:19
+  |
+1 | let a = Int.parse(42)
+  |         --------- the parameter's type comes from here
+  |                   ^^ expected `string`, found `int`
+
+error: `int => int` does not implement `Ord`
+ --> test.hex:3:9
+  |
+3 | let c = [(x: int) => x]->Array.sort
+  |         ^^^^^^^^^^^^^^^ expected a type that implements `Ord`, found `array<int => int>`
+  |                          ---------- the parameter's type comes from here
+  |
+  = help: functions cannot be compared or hashed; compare their results instead
+
+error: cannot change `xs`, which is not mutable
+ --> test.hex:7:3
+  |
+6 |   let xs = [1]
+  |       -- declared here without `mut`
+7 |   xs->Array.push(2)
+  |   ^^ changed here
+  |
+  = help: declare it with `let mut xs = ...`
+
+error: cannot change a part of a temporary value
+ --> test.hex:9:15
+  |
+9 | let f = () => [1]->Array.push(2)
+  |               ^^^ this value is not stored in a variable
+  |
+  = help: store it in a `let mut` variable first, then change that
+
+error: `h` has no value
+  --> test.hex:15:5
+   |
+15 | let h: int
+   |     ^ declared without `=`
+   |
+   = help: only the standard library declares values without a body; write `let h: ... = value`
+
+error: a closure stored in `add` cannot change `ys`
+  --> test.hex:12:19
+   |
+11 |   let mut ys = [1]
+   |           -- declared outside the closure
+12 |   let add = () => ys->Array.push(1)
+   |       --- the closure is stored here
+   |                   ^^ changed here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `ys`; have `add` return the new value instead

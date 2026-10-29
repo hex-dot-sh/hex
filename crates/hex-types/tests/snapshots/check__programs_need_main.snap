@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "main_errors(\"let run = () => ()\\n\")"
+---
+error: this program has no `main`
+ --> main.hex:1:1
+  |
+1 | let run = () => ()
+  | ^ the program starts at `main`
+  |
+  = help: add `pub let main = (args: array<string>): result<unit, Error.t> => { ... Ok() }`

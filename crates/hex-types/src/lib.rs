@@ -8,12 +8,15 @@ mod exhaustive;
 mod literal;
 pub mod loader;
 pub mod resolve;
+pub mod stdlib;
 mod suggest;
 pub mod types;
 
-pub use check::{check, Checked};
+pub use check::{check, check_main, Checked};
 pub use loader::{DirLoader, Loader, MemoryLoader, NoFiles};
-pub use resolve::{resolve, resolve_program, Def, DefId, DefKind, LoadedFile, Members, Resolution};
+pub use resolve::{
+    resolve, resolve_program, ClosureMark, Def, DefId, DefKind, LoadedFile, Members, Resolution,
+};
 pub use types::{
     CtorPayload, CtorType, DeclBody, FieldType, Printer, Scheme, Trait, Traits, TyCon, TyVar, Type,
     TypeDecl,

@@ -1,0 +1,77 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\\n         impl Show for int = {\\n  let show = (n: int) => \\\"n\\\"\\n}\\n\\\n         @deriving(json)\\ntype a = {x: int}\\n\\\n         @deriving(from, sql, eq, nope)\\ntype b = Wrap(string)\\n\\\n         type c = {@json.key(\\\"id\\\") x: int}\\n\\\n         @noShow\\ntype d = {secret: string}\\n\\\n         @memo\\nlet e = 1\\n\")"
+---
+e: int
+
+error: traits declared in a program are not supported yet
+ --> test.hex:1:7
+  |
+1 | trait Describe = {
+  |       ^^^^^^^^ planned for M4
+  |
+  = help: use the built-in traits Eq, Ord, Hash, Show and Num
+
+error: `impl` blocks in a program are not supported yet
+ --> test.hex:4:6
+  |
+4 | impl Show for int = {
+  |      ^^^^ planned for M4
+  |
+  = help: Eq, Ord, Hash and Show come automatically; write a plain function instead
+
+error: `@deriving(json)` is not supported yet
+ --> test.hex:7:11
+  |
+7 | @deriving(json)
+  |           ^^^^ planned for M2
+  |
+  = help: only `@deriving(from)` works in M1; remove this for now
+
+error: `@deriving(sql)` is not supported yet
+ --> test.hex:9:17
+  |
+9 | @deriving(from, sql, eq, nope)
+  |                 ^^^ planned for M5
+  |
+  = help: only `@deriving(from)` works in M1; remove this for now
+
+error: `eq` needs no deriving
+ --> test.hex:9:22
+  |
+9 | @deriving(from, sql, eq, nope)
+  |                      ^^ automatic
+  |
+  = help: Eq, Ord, Hash and Show come with every type (§8); remove it
+
+error: cannot derive `nope`
+ --> test.hex:9:26
+  |
+9 | @deriving(from, sql, eq, nope)
+  |                          ^^^^ unknown deriving
+  |
+  = help: Hex derives `from`, `json`, `flags` and `sql` (§8)
+
+error: `@json.key` is not supported yet
+  --> test.hex:11:11
+   |
+11 | type c = {@json.key("id") x: int}
+   |           ^^^^^^^^^^^^^^^ planned for M2
+   |
+   = help: remove it for now
+
+error: `@noShow` is not supported yet
+  --> test.hex:12:1
+   |
+12 | @noShow
+   | ^^^^^^^ planned for a later milestone
+   |
+   = help: remove it for now
+
+error: unknown attribute `@memo`
+  --> test.hex:14:1
+   |
+14 | @memo
+   | ^^^^^ not an attribute Hex knows
+   |
+   = help: M1 has only `@deriving(from)`

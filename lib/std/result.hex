@@ -1,0 +1,8 @@
+// Result (D12).
+
+pub let map: (result<'a, 'e>, 'a => 'b) => result<'b, 'e>
+pub let flatMap: (result<'a, 'e>, 'a => result<'b, 'e>) => result<'b, 'e>
+pub let mapError: (result<'a, 'e>, 'e => 'f) => result<'a, 'f>
+pub let getOr: (result<'a, 'e>, 'a) => 'a
+// The first error, or every value.
+pub let all: array<result<'a, 'e>> => result<array<'a>, 'e>

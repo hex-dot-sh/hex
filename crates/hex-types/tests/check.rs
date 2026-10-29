@@ -2,7 +2,8 @@
 
 use hex_syntax::ast::{ExprKind, ItemKind, ParamKind, PatternKind};
 use hex_syntax::{parse, SourceFile};
-use hex_types::{check, resolve, resolve_program, DirLoader, Printer};
+use hex_types::types::collect_vars;
+use hex_types::{check, check_main, resolve, resolve_program, DirLoader, Printer};
 
 /// `name: type` for each top-level binding, then every error, rendered.
 fn dump(text: &str) -> String {
@@ -13,7 +14,14 @@ fn dump(text: &str) -> String {
     }
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
-    let type_name = |id| res.def(id).name.clone();
+    // A type from a stdlib module is shown with it: `Error.t`.
+    let type_name = |id| {
+        let def = res.def(id);
+        match res.file_modules.get(def.file as usize) {
+            Some(module) if def.file != 0 && !module.is_empty() => format!("{module}.{}", def.name),
+            _ => def.name.clone(),
+        }
+    };
     let mut out = String::new();
     for item in &parsed.module.items {
         let names = match &item.kind {
@@ -34,9 +42,12 @@ fn dump(text: &str) -> String {
             out.push_str(&format!("{}: {ty}\n", name.text));
         }
     }
+    let files: Vec<&SourceFile> = std::iter::once(&file)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
     for diagnostic in res.diagnostics.iter().chain(&checked.diagnostics) {
         out.push('\n');
-        out.push_str(&diagnostic.render(&file));
+        out.push_str(&diagnostic.render_files(&files));
     }
     out
 }
@@ -167,9 +178,11 @@ fn no_cascade_after_unknown_name() {
 }
 
 #[test]
-fn examples_have_no_false_errors() {
+fn m1_examples_check() {
+    // `examples/todo-api` is the target of M2: it needs Http, Json and
+    // `@deriving(json)`, so it is checked from M2 on.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for dir in ["examples/m1", "examples/todo-api/src"] {
+    for dir in ["examples/m1"] {
         for entry in std::fs::read_dir(root.join(dir)).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|ext| ext != "hex") {
@@ -187,13 +200,28 @@ fn examples_have_no_false_errors() {
             let files: Vec<&SourceFile> = std::iter::once(&file)
                 .chain(res.files.iter().map(|f| &f.file))
                 .collect();
+            let main = check_main(&module, &res, &checked);
             let errors: Vec<String> = res
                 .diagnostics
                 .iter()
                 .chain(&checked.diagnostics)
+                .chain(&main)
                 .map(|d| d.render_files(&files))
                 .collect();
             assert!(errors.is_empty(), "{}", errors.join("\n"));
+            // Every type is known, except in generic functions (T33).
+            for (span, ty) in &checked.expr_types {
+                let mut vars = Vec::new();
+                collect_vars(ty, &mut vars);
+                let left = vars.iter().find(|v| !checked.generic.contains(v));
+                assert!(
+                    left.is_none(),
+                    "{}: a type variable is left at {:?} in `{}`",
+                    path.display(),
+                    span,
+                    file.slice(*span)
+                );
+            }
         }
     }
 }
@@ -680,9 +708,12 @@ fn keeps(text: &str) -> String {
             out.push_str(&format!("{}({})\n", name.text, params.join(", ")));
         }
     }
+    let files: Vec<&SourceFile> = std::iter::once(&file)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
     for diagnostic in res.diagnostics.iter().chain(&checked.diagnostics) {
         out.push('\n');
-        out.push_str(&diagnostic.render(&file));
+        out.push_str(&diagnostic.render_files(&files));
     }
     out
 }
@@ -790,7 +821,11 @@ fn type_spread_copies_field_details() {
     let parsed = parse(&file);
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
-    assert!(checked.diagnostics.is_empty());
+    // `@json.key` comes in M2; the attribute is still copied.
+    assert!(checked
+        .diagnostics
+        .iter()
+        .all(|d| d.message == "`@json.key` is not supported yet"));
     let admin = checked
         .types
         .values()
@@ -888,4 +923,98 @@ fn closures_passed_by_label() {
          xs->each(~f=x => n = n + x)\n  \
          let _ = onEvent(~handler=() => n = 0)\n  n\n}\n"
     ));
+}
+
+#[test]
+fn stdlib_signatures() {
+    insta::assert_snapshot!(dump(
+        "let a = Int.parse(\"42\")\n\
+         let b = [3, 1, 2]->Array.sort\n\
+         let c = [1, 2]->Array.map(x => x * 2)->Array.reduce(0, (acc, x) => acc + x)\n\
+         let d = \"a,b\"->String.split(\",\")->Array.join(\"-\")\n\
+         let e = Some(1)->Option.map(x => x + 1)->Option.getOr(0)\n\
+         let f = (r: result<int, string>) => r->Result.mapError(String.length)\n\
+         let g = Fs.readText(\"x.txt\")\n\
+         let h = compare(\"a\", \"b\")\n\
+         let i = Float.sqrt(Float.pi)\n\
+         let j = Error.make(\"boom\")->Error.message\n\
+         let k = switch Fs.readText(\"x\") {\n| Ok(t) => t\n| Error(NotFound(p) | PermissionDenied(p)) => p\n| Error(Other(m)) => m\n}\n\
+         let grow = (n: int) => {\n  let mut xs = []\n  for i in 1 to n { xs->Array.push(i) }\n  [0]->Array.forEach(x => xs->Array.push(x))\n  xs\n}\n\
+         let show = () => Console.log([])\n"
+    ));
+}
+
+#[test]
+fn stdlib_errors() {
+    insta::assert_snapshot!(dump(
+        "let a = Int.parse(42)\n\
+         let b = Array.lenght([1])\n\
+         let c = [(x: int) => x]->Array.sort\n\
+         let d = Console.log(x => x)\n\
+         let e = () => {\n  let xs = [1]\n  xs->Array.push(2)\n}\n\
+         let f = () => [1]->Array.push(2)\n\
+         let g = () => {\n  let mut ys = [1]\n  let add = () => ys->Array.push(1)\n  ys\n}\n\
+         let h: int\n"
+    ));
+}
+
+#[test]
+fn question_mark_into_error_t() {
+    insta::assert_snapshot!(dump(
+        "type myError = Bad(int)\n\
+         let load = (): result<int, myError> => Ok(1)\n\
+         let run = (): result<int, Error.t> => {\n  let n = load()?\n  let _ = Fs.readText(\"x\")?\n  Ok(n)\n}\n\
+         let inferred = (): result<string, Error.t> => {\n  let text = Fs.readText(\"x\")->Error.context(\"reading x\")?\n  Ok(text)\n}\n\
+         let failing = (n: int): result<int, Error.t> => {\n  if n < 0 { Error.fail(\"negative\")? }\n  Ok(n)\n}\n\
+         let noShow = (r: result<int, int => int>): result<int, Error.t> => {\n  let v = r?\n  Ok(v)\n}\n"
+    ));
+}
+
+#[test]
+fn not_supported_yet() {
+    insta::assert_snapshot!(dump(
+        "trait Describe = {\n  let describe: self => string\n}\n\
+         impl Show for int = {\n  let show = (n: int) => \"n\"\n}\n\
+         @deriving(json)\ntype a = {x: int}\n\
+         @deriving(from, sql, eq, nope)\ntype b = Wrap(string)\n\
+         type c = {@json.key(\"id\") x: int}\n\
+         @noShow\ntype d = {secret: string}\n\
+         @memo\nlet e = 1\n"
+    ));
+}
+
+/// The errors of `check_main` for a main file.
+fn main_errors(text: &str) -> String {
+    let file = SourceFile::new("main.hex", text);
+    let parsed = parse(&file);
+    let res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &res);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    check_main(&parsed.module, &res, &checked)
+        .iter()
+        .map(|d| d.render(&file))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn programs_need_main() {
+    insta::assert_snapshot!(main_errors("let run = () => ()\n"));
+    insta::assert_snapshot!(main_errors(
+        "let main = (args: array<string>): result<unit, Error.t> => Ok()\n"
+    ));
+    insta::assert_snapshot!(main_errors("pub let main = (n: int) => n\n"));
+    insta::assert_snapshot!(main_errors(
+        "pub let main = (args: array<string>, flags: int): result<unit, Error.t> => Ok()\n"
+    ));
+    assert_eq!(
+        main_errors("pub let main = (args: array<string>) => Ok()\n"),
+        ""
+    );
+    assert_eq!(
+        main_errors(
+            "type e = Bad\npub let main = (_args: array<string>): result<unit, e> => Error(Bad)\n"
+        ),
+        ""
+    );
 }

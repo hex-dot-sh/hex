@@ -1,0 +1,9 @@
+// Float: the 64-bit `float` (D12).
+
+pub let pi: float
+pub let nan: float
+pub let sqrt: float => float
+pub let isNaN: float => bool
+// IEEE 754 equality, where NaN is not equal to itself (unlike `==`).
+pub let ieeeEqual: (float, float) => bool
+pub let parse: string => option<float>

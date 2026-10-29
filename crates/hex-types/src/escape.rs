@@ -20,40 +20,28 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
-use crate::resolve::{DefId, DefKind, Resolution};
+use crate::resolve::{ClosureMark, DefId, DefKind, Resolution, STDLIB_MODULES};
 
-/// What a stdlib function does with a closure parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mark {
-    /// Stores it and may call it after the call returns: `Http.get`.
-    Stores,
-    /// Runs it on another task: `Task.spawn`.
-    Task,
-}
-
-/// The stdlib parameters that keep a closure, by positional index (the
-/// piped value is index 0). Every other parameter of these modules runs its
-/// closure on the spot, as `Array.forEach`, `Array.sort` and
+/// The closure parameters of stdlib modules whose signatures come after
+/// M1, by positional index (the piped value is index 0). The others are
+/// marked in their signatures (see [`crate::stdlib`]); every parameter not
+/// marked runs its closure on the spot, as `Array.forEach`, `Array.sort` and
 /// `Shared.modify` do (§5).
-const STDLIB: &[(&str, &[(usize, Mark)])] = &[
-    ("Http.get", &[(2, Mark::Stores)]),
-    ("Http.post", &[(2, Mark::Stores)]),
-    ("Http.put", &[(2, Mark::Stores)]),
-    ("Http.patch", &[(2, Mark::Stores)]),
-    ("Http.delete", &[(2, Mark::Stores)]),
-    ("Http.use", &[(1, Mark::Stores)]),
-    ("Task.both", &[(0, Mark::Task), (1, Mark::Task)]),
-    ("Task.map", &[(1, Mark::Task)]),
-    ("Task.timeout", &[(0, Mark::Task)]),
-    ("Task.isolate", &[(0, Mark::Task)]),
-    ("Task.spawn", &[(1, Mark::Task)]),
-];
-
-/// The stdlib modules whose closure parameters are all listed in
-/// [`STDLIB`].
-const STDLIB_MODULES: &[&str] = &[
-    "Int", "Float", "String", "Array", "Option", "Result", "Console", "Fs", "Error", "Http",
-    "Task", "Shared", "Channel",
+const LATER_MODULES: &[(&str, &[(usize, ClosureMark)])] = &[
+    ("Http.get", &[(2, ClosureMark::Stores)]),
+    ("Http.post", &[(2, ClosureMark::Stores)]),
+    ("Http.put", &[(2, ClosureMark::Stores)]),
+    ("Http.patch", &[(2, ClosureMark::Stores)]),
+    ("Http.delete", &[(2, ClosureMark::Stores)]),
+    ("Http.use", &[(1, ClosureMark::Stores)]),
+    (
+        "Task.both",
+        &[(0, ClosureMark::OnTask), (1, ClosureMark::OnTask)],
+    ),
+    ("Task.map", &[(1, ClosureMark::OnTask)]),
+    ("Task.timeout", &[(0, ClosureMark::OnTask)]),
+    ("Task.isolate", &[(0, ClosureMark::OnTask)]),
+    ("Task.spawn", &[(1, ClosureMark::OnTask)]),
 ];
 
 /// The result of [`analyze`].
@@ -129,9 +117,9 @@ enum Runs {
 
 #[derive(Clone, Debug)]
 enum Reason {
-    /// A stdlib function marked [`Mark::Stores`], at its name.
+    /// A stdlib function marked [`ClosureMark::Stores`], at its name.
     Stores(String, Span),
-    /// A stdlib function marked [`Mark::Task`].
+    /// A stdlib function marked [`ClosureMark::OnTask`].
     Task(String, Span),
     /// A function of this module whose parameter keeps it.
     Keeps {
@@ -183,9 +171,20 @@ enum Target<'a> {
 
 /// What a call calls, to tell when it runs its closure arguments.
 enum Callee {
-    Named { id: DefId, name: String, span: Span },
-    Stdlib { name: String, span: Span },
-    Opaque { name: String, span: Span },
+    Named {
+        id: DefId,
+        name: String,
+        span: Span,
+    },
+    Stdlib {
+        name: String,
+        span: Span,
+        marks: Vec<(usize, ClosureMark)>,
+    },
+    Opaque {
+        name: String,
+        span: Span,
+    },
     Constructor,
     Here,
     Unknown,
@@ -463,7 +462,23 @@ impl Walker<'_> {
                 ArgKind::Positional(value) => Some(value),
                 _ => None,
             }));
+        // The arguments a stdlib function changes in place (D9), which a
+        // closure may change only as it may assign them.
+        let inout = match &callee.kind {
+            ExprKind::Var(path) => self
+                .res
+                .uses
+                .get(&path.last().span)
+                .and_then(|id| self.res.inout.get(id))
+                .cloned()
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         for (index, value) in positional.enumerate() {
+            if inout.contains(&index) {
+                self.assign(value);
+                continue;
+            }
             let runs = match partial {
                 Some(span) => Runs::Later(Reason::Partial(span)),
                 None => self.runs(&kind, Target::Positional(index)),
@@ -506,7 +521,11 @@ impl Walker<'_> {
         let span = path.span;
         if let Some(&id) = self.res.uses.get(&path.last().span) {
             let name = name.join(".");
-            return if self.params.contains_key(&id) {
+            let def = self.res.def(id);
+            return if self.res.stdlib_files.contains(&def.file) {
+                let marks = self.res.closure_marks.get(&id).cloned().unwrap_or_default();
+                Callee::Stdlib { name, span, marks }
+            } else if self.params.contains_key(&id) {
                 Callee::Named { id, name, span }
             } else if self.res.def(id).span.is_none() {
                 // The prelude: `panic`.
@@ -521,10 +540,14 @@ impl Walker<'_> {
             };
         }
         match name.as_slice() {
-            [module, _] if STDLIB_MODULES.contains(module) => Callee::Stdlib {
-                name: name.join("."),
-                span,
-            },
+            [module, _] if STDLIB_MODULES.contains(module) => {
+                let name = name.join(".");
+                let marks = LATER_MODULES
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map_or(Vec::new(), |(_, marks)| marks.to_vec());
+                Callee::Stdlib { name, span, marks }
+            }
             _ => Callee::Unknown,
         }
     }
@@ -558,18 +581,18 @@ impl Walker<'_> {
                     param,
                 })
             }
-            Callee::Stdlib { name, span } => {
+            Callee::Stdlib { name, span, marks } => {
                 // No stdlib function keeps a closure passed by label.
                 let Target::Positional(index) = target else {
                     return Runs::Here;
                 };
-                let marks = STDLIB
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .map_or(&[][..], |(_, marks)| marks);
                 match marks.iter().find(|(i, _)| *i == index) {
-                    Some((_, Mark::Stores)) => Runs::Later(Reason::Stores(name.clone(), *span)),
-                    Some((_, Mark::Task)) => Runs::Later(Reason::Task(name.clone(), *span)),
+                    Some((_, ClosureMark::Stores)) => {
+                        Runs::Later(Reason::Stores(name.clone(), *span))
+                    }
+                    Some((_, ClosureMark::OnTask)) => {
+                        Runs::Later(Reason::Task(name.clone(), *span))
+                    }
                     None => Runs::Here,
                 }
             }

@@ -1,0 +1,14 @@
+// Error: application errors, a message with a chain of causes (stdlib §3).
+// Any error with Show converts into `t` through `?` (D16).
+
+pub opaque type t = {message: string, causes: array<string>}
+
+pub let make: string => t
+// `Error(Error.make(message))`, usually followed by `?`.
+pub let fail: string => result<'a, t>
+pub let context: (result<'a, 'e>, string) => result<'a, t> where 'e: Show
+pub let contextWith: (result<'a, 'e>, () => string) => result<'a, t> where 'e: Show
+// The outermost description.
+pub let message: t => string
+// The chain of causes, outermost first.
+pub let causes: t => array<string>

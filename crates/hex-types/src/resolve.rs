@@ -21,6 +21,7 @@ use hex_syntax::ast::*;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
 use crate::loader::{module_name, Loader, NoFiles};
+use crate::stdlib;
 use crate::suggest::closest;
 
 /// The modules of the standard library (stdlib §3–6). Until T33 reads
@@ -86,8 +87,18 @@ pub struct Resolution {
     /// The name of each file by id; 0 is the file given to [`resolve`].
     pub file_names: Vec<String>,
     /// The module name of each file by id, such as `Geometry`; empty for a
-    /// file resolved alone.
+    /// file resolved alone and for the prelude.
     pub file_modules: Vec<String>,
+    /// The files of the stdlib (T33), by id.
+    pub stdlib_files: HashSet<u32>,
+    /// The parameters of stdlib functions that change the caller's
+    /// variable, by index (D9).
+    pub inout: HashMap<DefId, Vec<usize>>,
+    /// The closure parameters of stdlib functions that keep the closure or
+    /// run it on another task, by index (§5).
+    pub closure_marks: HashMap<DefId, Vec<(usize, ClosureMark)>>,
+    /// `Error.t`, once the program uses the `Error` module (D16).
+    pub error_type: Option<DefId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -95,6 +106,15 @@ impl Resolution {
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.0 as usize]
     }
+}
+
+/// What a stdlib function does with a closure it is given (§5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClosureMark {
+    /// Keeps it, and may call it after the call returns: `@stores(i)`.
+    Stores,
+    /// Runs it on another task: `@onTask(i)`.
+    OnTask,
 }
 
 /// A file read for a module.
@@ -140,7 +160,9 @@ impl Members {
 /// it or in the stdlib.
 pub fn resolve(module: &SourceModule) -> Resolution {
     let mut loader = NoFiles;
-    let mut resolver = Resolver::new(&mut loader, "this file".to_string(), 1);
+    // Stdlib files start after the last item of this one.
+    let end = module.items.iter().map(|i| i.span.end).max().unwrap_or(0);
+    let mut resolver = Resolver::new(&mut loader, "this file".to_string(), end + 1);
     resolver.res.file_modules.push(String::new());
     resolver.prelude();
     resolver.items(&module.items, true);
@@ -327,7 +349,6 @@ const PRELUDE_TYPES: &[&str] = &[
     "array",
     "option",
     "result",
-    "fsError",
     "processError",
     "timeError",
     "netError",
@@ -382,6 +403,14 @@ impl<'a> Resolver<'a> {
         }
         self.file = file;
         self.visibility = Visibility::Private;
+        // The stdlib's prelude file: its items join the prelude scope.
+        let (file_name, text) = stdlib::PRELUDE;
+        let def = self.load(&[], None, file_name.to_string(), text.to_string(), true);
+        let members = self.res.modules[&def].clone();
+        let scope = &mut self.scopes[0];
+        scope.values.extend(members.values);
+        scope.types.extend(members.types);
+        scope.constructors.extend(members.constructors);
     }
 
     fn scope(&mut self) -> &mut Scope {
@@ -646,29 +675,62 @@ impl<'a> Resolver<'a> {
             }
             return state;
         }
-        let Some((file_name, text)) = self.loader.file(path) else {
-            let state = if self.loader.dir(path) {
-                FileState::Dir
-            } else {
-                FileState::Missing
-            };
-            self.file_state.insert(path.to_vec(), state);
-            return state;
+        // A file of the program comes first, then a directory, then the
+        // stdlib (D29).
+        let (file_name, text, stdlib) = match self.loader.file(path) {
+            Some((file_name, text)) => (file_name, text, false),
+            None if self.loader.dir(path) => {
+                self.file_state.insert(path.to_vec(), FileState::Dir);
+                return FileState::Dir;
+            }
+            None => match path {
+                [name] => match stdlib::module(name) {
+                    Some((file_name, text)) => (file_name.to_string(), text.to_string(), true),
+                    None => {
+                        self.file_state.insert(path.to_vec(), FileState::Missing);
+                        return FileState::Missing;
+                    }
+                },
+                _ => {
+                    self.file_state.insert(path.to_vec(), FileState::Missing);
+                    return FileState::Missing;
+                }
+            },
         };
+        let def = self.load(path, Some(at), file_name, text, stdlib);
+        FileState::Done(def)
+    }
+
+    /// Reads and resolves the file of the module at `path`, named at `at`;
+    /// the prelude has an empty path. Returns the module's definition.
+    fn load(
+        &mut self,
+        path: &[String],
+        at: Option<Span>,
+        file_name: String,
+        text: String,
+        stdlib: bool,
+    ) -> DefId {
         let id = self.res.file_names.len() as u32;
         let file = SourceFile::with_base(file_name.clone(), text, self.next_base);
         self.next_base = file.full_span().end + 1;
         self.res.file_names.push(file_name);
         self.res.file_modules.push(path.join("."));
+        if stdlib {
+            self.res.stdlib_files.insert(id);
+        }
 
         // The module of a file is public: its items say what others see.
         let outer_file = std::mem::replace(&mut self.file, id);
         let outer_visibility = std::mem::replace(&mut self.visibility, Visibility::Public);
-        let def = self.new_def(path.last().expect("a path"), DefKind::Module, None);
+        let name = path.last().map_or("Prelude", String::as_str);
+        let def = self.new_def(name, DefKind::Module, None);
         self.visibility = Visibility::Private;
-        self.file_state
-            .insert(path.to_vec(), FileState::Loading(def));
-        self.stack.push((path.to_vec(), Some(at)));
+        if !path.is_empty() {
+            self.file_state
+                .insert(path.to_vec(), FileState::Loading(def));
+            self.stack.push((path.to_vec(), at));
+        }
 
         let parsed = parse(&file);
         self.res.diagnostics.extend(parsed.diagnostics);
@@ -682,7 +744,9 @@ impl<'a> Resolver<'a> {
         self.file = outer_file;
         self.visibility = outer_visibility;
 
-        self.stack.pop();
+        if stdlib && path == ["Error"] {
+            self.res.error_type = members.get(Ns::Type, "t");
+        }
         self.res.modules.insert(def, members);
         self.res.files.push(LoadedFile {
             id,
@@ -691,8 +755,11 @@ impl<'a> Resolver<'a> {
             module: parsed.module,
             def,
         });
-        self.file_state.insert(path.to_vec(), FileState::Done(def));
-        FileState::Done(def)
+        if !path.is_empty() {
+            self.stack.pop();
+            self.file_state.insert(path.to_vec(), FileState::Done(def));
+        }
+        def
     }
 
     /// Reports that naming `path` at `at` closes a cycle of files.
@@ -937,9 +1004,16 @@ impl<'a> Resolver<'a> {
         match &item.kind {
             ItemKind::Let(binding) => self.let_binding(binding, top_level),
             ItemKind::LetRec(bindings) => self.let_rec(bindings, top_level),
-            ItemKind::LetDecl { name, annotation } => {
+            ItemKind::LetDecl {
+                name,
+                annotation,
+                bounds,
+            } => {
                 self.type_expr(annotation);
-                self.define(
+                for bound in bounds {
+                    self.type_var(&bound.var);
+                }
+                let id = self.define(
                     Ns::Value,
                     name,
                     DefKind::Value {
@@ -947,6 +1021,9 @@ impl<'a> Resolver<'a> {
                         top_level,
                     },
                 );
+                if self.res.stdlib_files.contains(&self.file) {
+                    self.stdlib_marks(item, id);
+                }
             }
             ItemKind::Type(type_item) => {
                 self.type_item(type_item);
@@ -1007,6 +1084,38 @@ impl<'a> Resolver<'a> {
                 };
                 let id = self.new_def(&name, kind, None);
                 self.scope().values.push((name, id));
+            }
+        }
+    }
+
+    /// The internal attributes of a stdlib declaration: `@inout(0)`,
+    /// `@stores(2)`, `@onTask(0, 1)` (see [`crate::stdlib`]).
+    fn stdlib_marks(&mut self, item: &Item, id: DefId) {
+        for decorator in &item.decorators {
+            let [name] = decorator.name.segments.as_slice() else {
+                continue;
+            };
+            let indices: Vec<usize> = decorator
+                .args
+                .iter()
+                .flatten()
+                .filter_map(|arg| match &arg.kind {
+                    ExprKind::Int { digits, .. } => digits.parse().ok(),
+                    _ => None,
+                })
+                .collect();
+            match name.text.as_str() {
+                "inout" => self.res.inout.entry(id).or_default().extend(indices),
+                "stores" | "onTask" => {
+                    let mark = if name.text == "stores" {
+                        ClosureMark::Stores
+                    } else {
+                        ClosureMark::OnTask
+                    };
+                    let marks = self.res.closure_marks.entry(id).or_default();
+                    marks.extend(indices.into_iter().map(|i| (i, mark)));
+                }
+                _ => {}
             }
         }
     }

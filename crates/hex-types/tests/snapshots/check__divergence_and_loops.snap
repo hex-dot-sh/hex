@@ -12,4 +12,4 @@ unwrap: option<int> => int
 orPanic: option<string> => string
 branches: option<int> => int
 anyType: bool => string
-inner: array<int> => _
+inner: array<int> => unit

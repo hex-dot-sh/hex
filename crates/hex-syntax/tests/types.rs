@@ -71,7 +71,8 @@ fn declarations_without_body() {
     insta::assert_snapshot!(dump(
         "pub let slugify: string => string\n\
          pub let resizeImage: (array<u8>, u32) => result<array<u8>, string>\n\
-         let length: string => int\n"
+         let length: string => int\n\
+         pub let sort: array<'a> => array<'a> where 'a: Ord\n"
     ));
 }
 

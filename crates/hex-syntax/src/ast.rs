@@ -72,6 +72,8 @@ pub enum ItemKind {
     LetDecl {
         name: Name,
         annotation: TypeExpr,
+        /// `where 'a: Ord` after the type.
+        bounds: Vec<Bound>,
     },
     Type(TypeItem),
     /// `module Vec = { ... }`

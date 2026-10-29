@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "main_errors(\"let main = (args: array<string>): result<unit, Error.t> => Ok()\\n\")"
+---
+error: `main` must be `pub`
+ --> main.hex:1:5
+  |
+1 | let main = (args: array<string>): result<unit, Error.t> => Ok()
+  |     ^^^^ not `pub`
+  |
+  = help: write `pub let main = ...`

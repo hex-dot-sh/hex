@@ -1,0 +1,7 @@
+// Available in every file without a module name (T33).
+// `panic` (D21.6) and the error types of later milestones are built in.
+
+pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
+
+// -1, 0 or 1 (D12).
+pub let compare: ('a, 'a) => int where 'a: Ord

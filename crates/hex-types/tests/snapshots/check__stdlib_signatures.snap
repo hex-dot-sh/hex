@@ -1,0 +1,17 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = Int.parse(\\\"42\\\")\\n\\\n         let b = [3, 1, 2]->Array.sort\\n\\\n         let c = [1, 2]->Array.map(x => x * 2)->Array.reduce(0, (acc, x) => acc + x)\\n\\\n         let d = \\\"a,b\\\"->String.split(\\\",\\\")->Array.join(\\\"-\\\")\\n\\\n         let e = Some(1)->Option.map(x => x + 1)->Option.getOr(0)\\n\\\n         let f = (r: result<int, string>) => r->Result.mapError(String.length)\\n\\\n         let g = Fs.readText(\\\"x.txt\\\")\\n\\\n         let h = compare(\\\"a\\\", \\\"b\\\")\\n\\\n         let i = Float.sqrt(Float.pi)\\n\\\n         let j = Error.make(\\\"boom\\\")->Error.message\\n\\\n         let k = switch Fs.readText(\\\"x\\\") {\\n| Ok(t) => t\\n| Error(NotFound(p) | PermissionDenied(p)) => p\\n| Error(Other(m)) => m\\n}\\n\\\n         let grow = (n: int) => {\\n  let mut xs = []\\n  for i in 1 to n { xs->Array.push(i) }\\n  [0]->Array.forEach(x => xs->Array.push(x))\\n  xs\\n}\\n\\\n         let show = () => Console.log([])\\n\")"
+---
+a: option<int>
+b: array<int>
+c: int
+d: string
+e: int
+f: result<int, string> => result<int, int>
+g: result<string, fsError>
+h: int
+i: float
+j: string
+k: string
+grow: int => array<int>
+show: () => unit

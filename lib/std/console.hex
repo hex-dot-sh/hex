@@ -1,0 +1,5 @@
+// Console (D12): any value with Show, on its own line.
+
+pub let log: 'a => unit where 'a: Show
+// To stderr.
+pub let error: 'a => unit where 'a: Show

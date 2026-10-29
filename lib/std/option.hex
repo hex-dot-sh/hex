@@ -1,0 +1,6 @@
+// Option (D12).
+
+pub let map: (option<'a>, 'a => 'b) => option<'b>
+pub let flatMap: (option<'a>, 'a => option<'b>) => option<'b>
+pub let getOr: (option<'a>, 'a) => 'a
+pub let okOr: (option<'a>, 'e) => result<'a, 'e>

@@ -633,3 +633,36 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
      spec tidak menyebutnya dan stdlib M1 (D12) tidak membutuhkannya.
 - **Keputusan:** sesuai usulan, butir 1–7.
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D33. Detail stdlib M1 dan program
+- **Konteks:** T33 membaca signature stdlib dari `lib/std/*.hex`. D12 memberi
+  daftar fungsinya, tetapi beberapa hal tidak disebut. Muncul di T33.
+- **Usulan:**
+  1. File stdlib berisi `let name: type`, boleh dengan `where 'a: Ord`, dan
+     atribut internal yang hanya sah di stdlib: `@inout(i)` (D9),
+     `@stores(i)` dan `@onTask(i)` (§5). Di program pengguna, `let` tanpa
+     nilai adalah error.
+  2. `std/prelude.hex` dibaca sebelum setiap file. Isinya
+     `type fsError = NotFound(string) | PermissionDenied(string) |
+     Other(string)` (D12) dan `compare: ('a, 'a) => int where 'a: Ord`.
+     Konstruktor `NotFound` dan lainnya ada di scope dan boleh dibayangi
+     (D27).
+  3. `Error.t` dideklarasikan sebagai record opaque `{message, causes}`.
+     Isinya hanya terlihat di `std/error.hex`.
+  4. Di M1 setiap tipe punya Show, termasuk fungsi (`<function>`), jadi syarat
+     `'e: Show` di `main` dan konversi `?` ke `Error.t` (D16) selalu
+     terpenuhi sampai `@noShow` ada.
+  5. Milestone di pesan "not supported yet": `trait`/`impl` M4,
+     `@deriving(json)` dan `@json.*` M2, `@deriving(flags)` dan
+     `@deriving(sql)` M5, `@noShow`/`@noEq` "a later milestone" (tidak ada di
+     roadmap).
+  6. Modul stdlib yang belum punya signature (Http, Task, Json, ...) tetap
+     tidak dicek sampai milestone-nya.
+- **Pertanyaan terbuka:** `examples/todo-api` (target M2) memakai dua hal di
+  luar D12: `Int.compare(a.id, b.id)`, padahal M1 hanya punya `compare` di
+  prelude; dan `Array.sort(byId)` dengan comparator, padahal D12 memberi
+  `sort(xs)` (memakai Ord) dan `sortBy(xs, cmp)`. Opsi: A. Ubah contoh menjadi
+  `compare(a.id, b.id)` dan `Array.sortBy(byId)`. B. Tambah `Int.compare` dan
+  ubah `sort` agar menerima comparator. Usulan: A, karena tidak menambah API.
+- **Status:** terbuka (butir 1–6 diimplementasikan sesuai usulan di T33,
+  menunggu persetujuan; pertanyaan todo-api belum diputuskan)

@@ -1,0 +1,67 @@
+//! The signatures of the standard library (T33, D12), embedded in the
+//! compiler. Each module is a file of `let name: type` declarations, read
+//! like a user's module file the first time a program names it; their
+//! bodies come with the runtime (T46–T50).
+//!
+//! Only these files may declare values without a body, and they mark some
+//! parameters with internal attributes: `@inout(i)` for a parameter that
+//! changes the caller's variable (D9), and `@stores(i)` or `@onTask(i)` for
+//! a closure parameter that is kept or run on another task (§5, D10).
+
+/// Read before every file: its items need no module name.
+pub const PRELUDE: (&str, &str) = (
+    "std/prelude.hex",
+    include_str!("../../../lib/std/prelude.hex"),
+);
+
+const MODULES: &[(&str, &str, &str)] = &[
+    (
+        "Int",
+        "std/int.hex",
+        include_str!("../../../lib/std/int.hex"),
+    ),
+    (
+        "Float",
+        "std/float.hex",
+        include_str!("../../../lib/std/float.hex"),
+    ),
+    (
+        "String",
+        "std/string.hex",
+        include_str!("../../../lib/std/string.hex"),
+    ),
+    (
+        "Array",
+        "std/array.hex",
+        include_str!("../../../lib/std/array.hex"),
+    ),
+    (
+        "Option",
+        "std/option.hex",
+        include_str!("../../../lib/std/option.hex"),
+    ),
+    (
+        "Result",
+        "std/result.hex",
+        include_str!("../../../lib/std/result.hex"),
+    ),
+    (
+        "Console",
+        "std/console.hex",
+        include_str!("../../../lib/std/console.hex"),
+    ),
+    (
+        "Error",
+        "std/error.hex",
+        include_str!("../../../lib/std/error.hex"),
+    ),
+    ("Fs", "std/fs.hex", include_str!("../../../lib/std/fs.hex")),
+];
+
+/// The file name and text of the stdlib module `name`, if M1 has it.
+pub fn module(name: &str) -> Option<(&'static str, &'static str)> {
+    MODULES
+        .iter()
+        .find(|(module, ..)| *module == name)
+        .map(|(_, file, text)| (*file, *text))
+}

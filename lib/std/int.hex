@@ -1,0 +1,7 @@
+// Int: the 64-bit signed integer `int` (D12).
+
+// Decimal digits with an optional sign; `None` for anything else.
+pub let parse: string => option<int>
+pub let toFloat: int => float
+// `None` when the sum does not fit in an `int`.
+pub let checkedAdd: (int, int) => option<int>

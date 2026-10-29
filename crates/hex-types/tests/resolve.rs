@@ -14,7 +14,12 @@ fn dump(text: &str) -> String {
         panic!("parse error:\n{}", d.render(&file));
     }
     let res = resolve(&parsed.module);
-    let mut uses: Vec<_> = res.uses.iter().collect();
+    // Only the names in this file, not in the stdlib files it loads.
+    let mut uses: Vec<_> = res
+        .uses
+        .iter()
+        .filter(|(span, _)| file.contains(span.start))
+        .collect();
     uses.sort_by_key(|(span, _)| span.start);
     let mut out = String::new();
     for (span, id) in uses {
@@ -29,9 +34,19 @@ fn dump(text: &str) -> String {
             DefKind::Module => "module",
         };
         let place = match def.span {
-            Some(def_span) => {
+            Some(def_span) if file.contains(def_span.start) => {
                 let d = file.line_col(def_span.start);
                 format!("{}:{}", d.line, d.col)
+            }
+            // A definition in a loaded file, such as the stdlib.
+            Some(def_span) => {
+                let other = res
+                    .files
+                    .iter()
+                    .find(|f| f.file.contains(def_span.start))
+                    .expect("a loaded file");
+                let d = other.file.line_col(def_span.start);
+                format!("{}:{}:{}", other.file.name(), d.line, d.col)
             }
             None => "prelude".to_string(),
         };
@@ -42,9 +57,12 @@ fn dump(text: &str) -> String {
             file.slice(*span)
         ));
     }
+    let files: Vec<&SourceFile> = std::iter::once(&file)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
     for diagnostic in &res.diagnostics {
         out.push('\n');
-        out.push_str(&diagnostic.render(&file));
+        out.push_str(&diagnostic.render_files(&files));
     }
     out
 }
@@ -176,7 +194,8 @@ fn labeled_arguments_and_defaults() {
 #[test]
 fn examples_resolve_without_errors() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for dir in ["examples/m1", "examples/todo-api/src"] {
+    // `examples/todo-api` is the target of M2 (see `check.rs`).
+    for dir in ["examples/m1"] {
         for entry in std::fs::read_dir(root.join(dir)).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|ext| ext != "hex") {
