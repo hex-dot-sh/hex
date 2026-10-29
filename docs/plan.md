@@ -227,7 +227,7 @@ sumber .hex
   `trait`/`impl` buatan pengguna dan dekorator selain `deriving(from)` →
   error "not supported yet" yang menyebut milestone-nya. Semua `examples/m1`
   lolos cek tipe, dan AST bertipe tidak menyisakan variabel tipe. Detail di D33.
-  `examples/todo-api` dicek lagi di M2 (lihat pertanyaan di D33).
+  `examples/todo-api` dicek lagi di M2.
 
 ### F5. Hello, Hex (PROMPTS langkah 6)
 

@@ -664,5 +664,6 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   `sort(xs)` (memakai Ord) dan `sortBy(xs, cmp)`. Opsi: A. Ubah contoh menjadi
   `compare(a.id, b.id)` dan `Array.sortBy(byId)`. B. Tambah `Int.compare` dan
   ubah `sort` agar menerima comparator. Usulan: A, karena tidak menambah API.
-- **Status:** terbuka (butir 1–6 diimplementasikan sesuai usulan di T33,
-  menunggu persetujuan; pertanyaan todo-api belum diputuskan)
+- **Keputusan:** butir 1–6 sesuai usulan; untuk todo-api opsi A
+  (`store.hex` memakai `compare` dan `Array.sortBy`).
+- **Status:** diputuskan (Damaera, 2026-10-29)

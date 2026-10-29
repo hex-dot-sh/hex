@@ -4,13 +4,13 @@ type state = {mut nextId: int, mut items: HashMap.t<int, Todo.t>}
 
 pub opaque type t = Shared.t<state>
 
-let byId = (a: Todo.t, b: Todo.t) => Int.compare(a.id, b.id)
+let byId = (a: Todo.t, b: Todo.t) => compare(a.id, b.id)
 
 pub let make = (): t => Shared.make({nextId: 1, items: HashMap.make()})
 
 // Membaca mengambil snapshot dan tidak pernah menunggu.
 pub let all = (store: t): array<Todo.t> =>
-  Shared.get(store).items->HashMap.values->Array.sort(byId)
+  Shared.get(store).items->HashMap.values->Array.sortBy(byId)
 
 pub let get = (store: t, id: int): option<Todo.t> =>
   Shared.get(store).items->HashMap.get(id)
