@@ -1,4 +1,33 @@
-// Fs (D12): files as text. `fsError` is in the prelude.
+// Fs (D12): files as text. `fsError` is in the prelude; `NotFound` and
+// `PermissionDenied` hold the path, `Other` the path and what went wrong
+// (D35).
 
-pub let readText: string => result<string, fsError>
-pub let writeText: (string, string) => result<unit, fsError>
+// The text of a file, or "" when it cannot be read.
+let read: string => string
+// Writes a file, created or replaced.
+let write: (string, string) => unit
+// How the last `read` or `write` went: 0 when it worked, then 1 for
+// `NotFound`, 2 for `PermissionDenied` and 3 for `Other`, whose
+// description is `problem()`.
+let status: () => int
+let problem: () => string
+
+// The error the last `read` or `write` of `path` met.
+let failure = (path: string): fsError =>
+  switch status() {
+  | 1 => NotFound(path)
+  | 2 => PermissionDenied(path)
+  | _ => Other(problem())
+  }
+
+// The text of a UTF-8 file (D13).
+pub let readText = (path: string): result<string, fsError> => {
+  let text = read(path)
+  if status() == 0 { Ok(text) } else { Error(failure(path)) }
+}
+
+// Writes `text` to the file at `path`, created or replaced.
+pub let writeText = (path: string, text: string): result<unit, fsError> => {
+  write(path, text)
+  if status() == 0 { Ok() } else { Error(failure(path)) }
+}

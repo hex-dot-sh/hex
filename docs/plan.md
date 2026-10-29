@@ -366,8 +366,15 @@ sumber .hex
   per sebab), jadi di dalam struktur ia tampil lebih dari satu baris.
   `hex_main` sekarang dibangun lewat `Builder` dan menulis
   `error: <Show>` ke stderr. **errors.hex jalan.**
-- [ ] **T50: Console.error dan Fs dasar.** `readText`, `writeText`, `fsError`
+- [x] **T50: Console.error dan Fs dasar.** `readText`, `writeText`, `fsError`
   (D12); test memakai direktori sementara.
+  `Fs.readText`/`writeText` ditulis dalam Hex di atas fungsi runtime privat
+  `read`, `write`, `status` dan `problem`: runtime mencatat hasil panggilan
+  terakhir (seperti errno), lalu Hex membentuk `result` dan `fsError`, jadi
+  runtime tidak membuat nilai Hex selain string. Isi `fsError` di D35
+  (menunggu keputusan). `Console.error` sudah ada sejak T40. Pesan untuk
+  nilai top-level kini menunjuk T51, dan error lanjutan dari parameter
+  berlabel tidak dilaporkan dua kali.
 - [ ] **T51: Nilai top-level dan banyak file.** Urutan inisialisasi (D15),
   penamaan simbol per modul, test e2e dengan beberapa file.
 - [ ] **T52: Sisa fitur inti.** Codegen argumen berlabel dan opsional,

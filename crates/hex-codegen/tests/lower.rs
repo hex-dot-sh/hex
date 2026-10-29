@@ -42,10 +42,10 @@ fn instances_and_reference_counts() {
 
 #[test]
 fn forms_of_later_tasks() {
-    insta::assert_snapshot!(ir(
-        "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let point = (1, 2)\n  let _ = Fs.readText(\"a\")\n  Ok()\n}\n"
-    ));
+    insta::assert_snapshot!(ir("let limit = 10\n\
+         let greet = (~name: string) => name\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let _ = limit\n  let _ = greet(~name=\"a\")\n  Ok()\n}\n"));
 }
 
 #[test]

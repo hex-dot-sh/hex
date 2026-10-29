@@ -1331,3 +1331,69 @@ before failing
     );
     assert_eq!(run.status, 1);
 }
+
+#[test]
+fn files_as_text() {
+    // `Fs.readText` and `Fs.writeText` in a temporary directory, each
+    // `fsError`, `?` into `Error.t`, and `Console.error` (D12, D35).
+    let files = workdir("fs_files");
+    std::fs::write(files.join("in.txt"), "hello\n").unwrap();
+    let locked = files.join("locked.txt");
+    std::fs::write(&locked, "secret").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // Root can read it anyway.
+    let denied = std::fs::read(&locked).is_err();
+    let dir = files.to_str().unwrap();
+    let run = run(
+        "files",
+        r#"let copy = (dir: string): result<string, Error.t> => {
+  let text = Fs.readText(`${dir}/in.txt`)->Error.context("reading the input")?
+  Fs.writeText(`${dir}/out.txt`, `${String.trim(text)}!`)?
+  Ok(Fs.readText(`${dir}/out.txt`)?)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  Console.log(copy(dir))
+  Console.log(Fs.readText(`${dir}/missing.txt`))
+  Console.log(Fs.readText(`${dir}/locked.txt`))
+  Console.log(Fs.writeText(`${dir}/no/such/dir.txt`, "x"))
+  switch Fs.readText(dir) {
+  | Error(Other(problem)) => Console.log(`other: ${problem->String.startsWith(dir)}`)
+  | other => Console.log(other)
+  }
+  Console.error("to stderr")
+  Fs.readText(`${dir}/missing.txt`)->Error.context("loading settings")?
+  Ok()
+}
+"#,
+        &[dir],
+    );
+    let written = std::fs::read_to_string(files.join("out.txt"));
+    let _ = std::fs::remove_dir_all(&files);
+
+    let locked_line = if denied {
+        format!("Error(PermissionDenied(\"{dir}/locked.txt\"))")
+    } else {
+        "Ok(\"secret\")".to_string()
+    };
+    assert_eq!(
+        run.stdout,
+        format!(
+            "Ok(\"hello!\")\nError(NotFound(\"{dir}/missing.txt\"))\n{locked_line}\n\
+             Error(NotFound(\"{dir}/no/such/dir.txt\"))\nother: true\n"
+        )
+    );
+    assert_eq!(
+        run.stderr,
+        format!(
+            "to stderr\nerror: loading settings\n  caused by: NotFound(\"{dir}/missing.txt\")\n"
+        )
+    );
+    assert_eq!(run.status, 1);
+    assert_eq!(written.unwrap(), "hello!");
+}

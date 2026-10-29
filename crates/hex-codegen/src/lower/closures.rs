@@ -566,8 +566,17 @@ impl Builder<'_, '_> {
         if self.cx.res.stdlib_files.contains(&self.cx.res.def(id).file) {
             return self.intrinsic_value(expr, id);
         }
-        self.cx
-            .unsupported("this function as a value", "a later milestone", expr.span);
+        match self.cx.res.def(id).kind {
+            DefKind::Value {
+                top_level: true, ..
+            } => self.cx.unsupported("a top-level value", "T51", expr.span),
+            // A local that an earlier error left unbound, such as a labeled
+            // parameter: that error is the one to read.
+            _ if !self.cx.diagnostics.is_empty() => {}
+            _ => self
+                .cx
+                .unsupported("this value", "a later milestone", expr.span),
+        }
         self.unit()
     }
 

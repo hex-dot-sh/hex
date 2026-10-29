@@ -1,11 +1,27 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let _ = Fs.readText(\\\"a\\\")\\n  Ok()\\n}\\n\")"
+expression: "ir(\"let limit = 10\\n\\\n         let greet = (~name: string) => name\\n\\\n         pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let _ = limit\\n  let _ = greet(~name=\\\"a\\\")\\n  Ok()\\n}\\n\")"
 ---
-error: `Fs.readText` cannot be compiled yet
- --> main.hex:3:11
+error: a top-level value cannot be compiled yet
+ --> main.hex:4:11
   |
-3 |   let _ = Fs.readText("a")
-  |           ^^^^^^^^^^^ comes with T47–T50
+4 |   let _ = limit
+  |           ^^^^^ comes with T51
+  |
+  = help: the M1 compiler is still being built; see docs/plan.md
+
+error: a labeled argument cannot be compiled yet
+ --> main.hex:5:18
+  |
+5 |   let _ = greet(~name="a")
+  |                  ^^^^ comes with T52
+  |
+  = help: the M1 compiler is still being built; see docs/plan.md
+
+error: a labeled parameter cannot be compiled yet
+ --> main.hex:2:15
+  |
+2 | let greet = (~name: string) => name
+  |               ^^^^ comes with T52
   |
   = help: the M1 compiler is still being built; see docs/plan.md

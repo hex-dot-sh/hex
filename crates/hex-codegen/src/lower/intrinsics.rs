@@ -35,6 +35,10 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("String", "startsWith", "hex_string_starts_with"),
     ("String", "endsWith", "hex_string_ends_with"),
     ("String", "chars", "hex_string_chars"),
+    ("Fs", "read", "hex_fs_read"),
+    ("Fs", "write", "hex_fs_write"),
+    ("Fs", "status", "hex_fs_status"),
+    ("Fs", "problem", "hex_fs_problem"),
 ];
 
 /// The declarations that are values, not functions.

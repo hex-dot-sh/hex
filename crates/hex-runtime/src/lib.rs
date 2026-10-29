@@ -1,7 +1,8 @@
 //! Runtime linked into every Hex binary.
 //! M1: objects with reference counts, strings and arrays, buffered Console
-//! output, panic (exit status 101, D7), and `hex_start`, which the C `main`
-//! the compiler writes calls with the program's `hex_main` (D8).
+//! output, files as text, panic (exit status 101, D7), and `hex_start`,
+//! which the C `main` the compiler writes calls with the program's
+//! `hex_main` (D8).
 //! M2: green-thread scheduler, Task, Shared, Channel.
 //!
 //! Every function the compiled code calls is `extern "C"` and starts with
@@ -9,6 +10,7 @@
 
 pub mod array;
 pub mod entry;
+pub mod fs;
 pub mod io;
 pub mod num;
 pub mod object;

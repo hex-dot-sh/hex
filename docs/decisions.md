@@ -692,3 +692,18 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   bisa memindahkannya ke stack.
 - **Keputusan:** A.
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D35. Isi `fsError`
+- **Konteks:** D12 menetapkan `type fsError = NotFound(string) |
+  PermissionDenied(string) | Other(string)`, tetapi tidak menyebut isi
+  string-nya. Juga tidak disebut apa yang terjadi kalau isi file bukan UTF-8
+  (D13: string selalu UTF-8). Muncul di T50.
+- **Usulan:**
+  - `NotFound` dan `PermissionDenied` berisi path seperti yang diberikan
+    pemanggil, supaya bisa dicocokkan dan pesannya jelas tanpa teks sistem.
+  - `Other` berisi path lalu deskripsi sistem, misalnya
+    `"logs: Is a directory"`, tanpa kode OS.
+  - File yang bukan UTF-8 menjadi `Other("<path>: the file is not UTF-8
+    text")`.
+  - Folder induk yang tidak ada saat `writeText` menjadi `NotFound(path)`.
+- **Status:** usulan sudah diimplementasikan di T50; menunggu keputusan.
