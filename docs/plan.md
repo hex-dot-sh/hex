@@ -245,9 +245,11 @@ sumber .hex
   panggilan dengan calling convention `tail` untuk fungsi Hex, konstanta
   string, panggilan ke runtime. File objek untuk host (x86-64 Linux, arm64
   macOS). Daftar crate dikonfirmasi sebelum ditambahkan.
-- [ ] **T37: Linking dan `hex build`.** `cc` menautkan objek dengan
+- [x] **T37: Linking dan `hex build`.** `cc` menautkan objek dengan
   `libhex_runtime.a` (dicari lewat `HEX_RUNTIME_LIB`, lalu di samping
   executable `hex`); output menurut D19. Harness e2e. **hello.hex jalan.**
+  `main` C kini ditulis backend dan memanggil `hex_start(argc, argv,
+  hex_main)` di runtime, jadi runtime tidak punya `main` sendiri.
 
 ### F6. Semua examples/m1 (PROMPTS langkah 7)
 

@@ -1,0 +1,186 @@
+//! `hex build`: from a `.hex` file to a binary (T37, D19).
+//!
+//! The file and the modules it uses are checked, compiled to an object file
+//! with Cranelift, and linked by `cc` with `libhex_runtime.a`, found
+//! through `HEX_RUNTIME_LIB` or next to the `hex` executable. The binary is
+//! written to the working directory, named after the file without `.hex`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use hex_codegen::backend::{self, Opt};
+use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
+use hex_types::{check, check_main, resolve_program, DirLoader};
+
+/// The exit status after errors in the program.
+const COMPILE_ERROR: u8 = 1;
+/// The exit status after a wrong command line.
+const USAGE_ERROR: u8 = 2;
+
+pub fn run(args: &[String]) -> ExitCode {
+    let mut release = false;
+    let mut files = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--release" => release = true,
+            "--target" => {
+                return usage("`--target` is not supported yet; M1 builds for this machine");
+            }
+            _ if arg.starts_with("--target=") => {
+                return usage("`--target` is not supported yet; M1 builds for this machine");
+            }
+            _ if arg.starts_with('-') => return usage(&format!("unknown option `{arg}`")),
+            _ => files.push(arg),
+        }
+    }
+    let [file] = files.as_slice() else {
+        return usage("give one file to build, as in `hex build hello.hex`");
+    };
+    if release {
+        eprintln!("note: `--release` optimizes with Cranelift in M1; LLVM comes in M3");
+    }
+    match build(
+        Path::new(file),
+        if release { Opt::Speed } else { Opt::None },
+    ) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(status) => ExitCode::from(status),
+    }
+}
+
+fn usage(message: &str) -> ExitCode {
+    eprintln!("hex build: {message}");
+    eprintln!("usage: hex build [--release] <file.hex>");
+    ExitCode::from(USAGE_ERROR)
+}
+
+/// Builds `path` into a binary in the working directory; on failure, the
+/// errors are printed and the exit status returned.
+pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
+    let fail = |message: String| {
+        eprintln!("error: {message}");
+        COMPILE_ERROR
+    };
+    if path.extension().is_none_or(|ext| ext != "hex") {
+        return Err(fail(format!("`{}` is not a `.hex` file", path.display())));
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| fail(format!("cannot read `{}`: {e}", path.display())))?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("main")
+        .to_string();
+
+    let file = SourceFile::new(path.display().to_string(), text);
+    let parsed = parse(&file);
+    let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut loader = DirLoader {
+        root: if root.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            root
+        },
+    };
+    let res = resolve_program(&file, &parsed.module, &mut loader);
+    let checked = check(&parsed.module, &res);
+    let main = check_main(&parsed.module, &res, &checked);
+    let files: Vec<&SourceFile> = std::iter::once(&file)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
+    let diagnostics: Vec<&Diagnostic> = parsed
+        .diagnostics
+        .iter()
+        .chain(&res.diagnostics)
+        .chain(&checked.diagnostics)
+        .chain(&main)
+        .collect();
+    let errors = report(&diagnostics, &files);
+    if errors > 0 {
+        return Err(failed(path, errors));
+    }
+
+    let program = hex_codegen::lower(&parsed.module, &res, &checked).map_err(|diagnostics| {
+        let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
+        failed(path, errors)
+    })?;
+    let object = backend::object(&program, &stem, opt).map_err(fail)?;
+
+    let runtime = runtime_lib().map_err(fail)?;
+    let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
+    std::fs::write(&object_path, object)
+        .map_err(|e| fail(format!("cannot write `{}`: {e}", object_path.display())))?;
+    let output = PathBuf::from(&stem);
+    let linked = link(&object_path, &runtime, &output);
+    let _ = std::fs::remove_file(&object_path);
+    linked.map_err(fail)?;
+    Ok(output)
+}
+
+/// Prints the diagnostics; returns how many are errors.
+fn report(diagnostics: &[&Diagnostic], files: &[&SourceFile]) -> usize {
+    for diagnostic in diagnostics {
+        eprint!("{}", diagnostic.render_files(files));
+        eprintln!();
+    }
+    diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .count()
+}
+
+fn failed(path: &Path, errors: usize) -> u8 {
+    let plural = if errors == 1 { "error" } else { "errors" };
+    eprintln!(
+        "hex: could not build `{}` ({errors} {plural})",
+        path.display()
+    );
+    COMPILE_ERROR
+}
+
+/// `libhex_runtime.a`: from `HEX_RUNTIME_LIB`, or next to `hex`.
+fn runtime_lib() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("HEX_RUNTIME_LIB") {
+        let path = PathBuf::from(path);
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "HEX_RUNTIME_LIB is `{}`, which is not a file",
+                path.display()
+            ))
+        };
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("libhex_runtime.a")));
+    match beside {
+        Some(path) if path.is_file() => Ok(path),
+        _ => Err(
+            "cannot find `libhex_runtime.a`; put it next to the `hex` executable, \
+                  or set HEX_RUNTIME_LIB to its path"
+                .to_string(),
+        ),
+    }
+}
+
+/// Links the program's object with the runtime into `output` with `cc`.
+fn link(object: &Path, runtime: &Path, output: &Path) -> Result<(), String> {
+    let mut cc = Command::new("cc");
+    cc.arg(object).arg(runtime).arg("-o").arg(output);
+    // What the Rust standard library in the runtime needs.
+    if cfg!(target_os = "linux") {
+        cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);
+    }
+    let result = cc
+        .output()
+        .map_err(|e| format!("cannot run `cc` to link the program: {e}; install a C compiler"))?;
+    if result.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "linking failed:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        ))
+    }
+}

@@ -1,8 +1,10 @@
-//! The C `main` of a Hex program (feature `entry`).
+//! The start of a Hex program. The compiler writes the C `main`, which
+//! calls [`hex_start`] with the program's `hex_main`; the runtime has no
+//! `main` of its own, so Rust code can link it too.
 //!
-//! It passes the arguments after the program name to `hex_main` as an
-//! `array<string>` (D8). The compiler writes `hex_main`: it takes over the
-//! array, runs the program's `main`, prints its error if it returns one
+//! `hex_start` passes the arguments after the program name to `hex_main` as
+//! an `array<string>` (D8). The compiler writes `hex_main`: it takes over
+//! the array, runs the program's `main`, prints its error if it returns one
 //! (D7), and returns the exit status, 0 or 1. Then standard output is
 //! flushed.
 //!
@@ -57,21 +59,25 @@ fn leak_report(live: i64, leak_check: bool) -> Option<String> {
     })
 }
 
-#[cfg(all(feature = "entry", not(test)))]
-mod c_main {
-    use super::*;
+/// The program's entry point, written by the compiler.
+pub type Main = unsafe extern "C" fn(args: *mut Header) -> i32;
 
-    extern "C" {
-        fn hex_main(args: *mut Header) -> i32;
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn main(argc: i32, argv: *const *const std::ffi::c_char) -> i32 {
-        let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
-        let args = program_args(argc, argv);
-        let status = hex_main(args);
-        finish(status, leak_check)
-    }
+/// Runs a Hex program from the C `main`; returns the exit status.
+///
+/// # Safety
+///
+/// `argv` must hold `argc` C strings, and `main` must be the program's
+/// `hex_main`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_start(
+    argc: i32,
+    argv: *const *const std::ffi::c_char,
+    main: Main,
+) -> i32 {
+    let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
+    let args = program_args(argc, argv);
+    let status = main(args);
+    finish(status, leak_check)
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 
 use std::process::ExitCode;
 
+mod build;
+
 const USAGE: &str = "\
 hex - the Hex language toolchain
 
@@ -19,7 +21,8 @@ fn main() -> ExitCode {
             println!("hex {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some("build") | Some("dev") | Some("fmt") => {
+        Some("build") => build::run(&args[1..]),
+        Some("dev") | Some("fmt") => {
             eprintln!(
                 "hex: `{}` is not implemented yet (see docs/roadmap.md, M1)",
                 args[0]

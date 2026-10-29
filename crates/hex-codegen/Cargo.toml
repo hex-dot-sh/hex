@@ -7,8 +7,8 @@ license.workspace = true
 [dependencies]
 hex-syntax = { path = "../hex-syntax" }
 hex-types = { path = "../hex-types" }
-# Only the object layout; the program links the staticlib (T37).
-hex-runtime = { path = "../hex-runtime", default-features = false }
+# The object layout; programs link the staticlib (T37).
+hex-runtime = { path = "../hex-runtime" }
 cranelift-codegen = "0.137"
 cranelift-frontend = "0.137"
 cranelift-module = "0.137"

@@ -57,6 +57,13 @@ pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String
             .define(program, index)
             .map_err(|e| format!("cannot compile `{}`: {e}", function.name))?;
     }
+    if let Some(entry) = program
+        .functions
+        .iter()
+        .position(|f| f.export == Some("hex_main"))
+    {
+        backend.c_main(entry)?;
+    }
     let product = backend.module.finish();
     product.emit().map_err(|e| e.to_string())
 }
@@ -198,6 +205,49 @@ impl Backend {
             .map_err(|e| e.to_string())?;
         self.runtime.insert(symbol, id);
         Ok(id)
+    }
+
+    /// The C `main`: `hex_start(argc, argv, hex_main)`, which runs the
+    /// program (see `hex-runtime`).
+    fn c_main(&mut self, entry: usize) -> Result<(), String> {
+        let pointer = self.pointer();
+        let call_conv = self.module.isa().default_call_conv();
+        let mut signature = Signature::new(call_conv);
+        signature.params.push(AbiParam::new(types::I32));
+        signature.params.push(AbiParam::new(pointer));
+        signature.returns.push(AbiParam::new(types::I32));
+        let main = self
+            .module
+            .declare_function("main", Linkage::Export, &signature)
+            .map_err(|e| e.to_string())?;
+        let mut start = signature.clone();
+        start.params.push(AbiParam::new(pointer));
+        let start = self
+            .module
+            .declare_function("hex_start", Linkage::Import, &start)
+            .map_err(|e| e.to_string())?;
+
+        let mut context = Context::new();
+        context.func.signature = signature;
+        let mut builder_context = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = b.create_block();
+        b.append_block_params_for_function_params(block);
+        b.switch_to_block(block);
+        b.seal_block(block);
+        let (argc, argv) = (b.block_params(block)[0], b.block_params(block)[1]);
+        let hex_main = self
+            .module
+            .declare_func_in_func(self.functions[entry], b.func);
+        let hex_main = b.ins().func_addr(pointer, hex_main);
+        let start = self.module.declare_func_in_func(start, b.func);
+        let call = b.ins().call(start, &[argc, argv, hex_main]);
+        let status = b.inst_results(call)[0];
+        b.ins().return_(&[status]);
+        b.finalize(self.module.target_config());
+        self.module
+            .define_function(main, &mut context)
+            .map_err(|e| format!("{e:?}"))
     }
 
     fn define(&mut self, program: &Program, index: usize) -> Result<(), String> {
