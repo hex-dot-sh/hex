@@ -22,6 +22,16 @@ pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Head
     object
 }
 
+/// Whether two strings have the same bytes.
+///
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_eq(a: *const Header, b: *const Header) -> bool {
+    std::ptr::eq(a, b) || bytes(a) == bytes(b)
+}
+
 /// The bytes of the string `object`, which the caller keeps alive.
 ///
 /// # Safety
@@ -50,5 +60,21 @@ mod tests {
             hex_dec(s);
         }
         assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn equal_bytes_are_equal_strings() {
+        let _lock = test_lock();
+        unsafe {
+            let a = hex_string_new("GET".as_ptr(), 3);
+            let b = hex_string_new("GET".as_ptr(), 3);
+            let c = hex_string_new("GE".as_ptr(), 2);
+            assert!(hex_string_eq(a, b));
+            assert!(hex_string_eq(a, a));
+            assert!(!hex_string_eq(a, c));
+            hex_dec(a);
+            hex_dec(b);
+            hex_dec(c);
+        }
     }
 }

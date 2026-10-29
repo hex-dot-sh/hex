@@ -629,3 +629,125 @@ fn mut_fields_and_parameters() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn pattern_matching() {
+    // Constructors, tuples, records, literals with strings and floats,
+    // ranges, or-patterns, `as`, guards, `let ... else`, and a `switch`
+    // in tail position a million calls deep.
+    let run = run(
+        "patterns",
+        "type method = Get | Post | Put | Delete\n\
+         type route = Home | UserPage(string) | Write | NotFound\n\
+         type shape = Circle({radius: float, label: string}) | Square(float) | Rect(float, float)\n\
+         type rec tree = Leaf | Node(tree, int, tree)\n\
+         \n\
+         let routeName = (r: route) => switch r {\n\
+         | Home => \"home\"\n\
+         | UserPage(p) => `user ${p}`\n\
+         | Write => \"write\"\n\
+         | NotFound => \"404\"\n\
+         }\n\
+         \n\
+         let isUser = (p: string) => switch p {\n\
+         | \"/users/ada\" | \"/users/linus\" => true\n\
+         | _ => false\n\
+         }\n\
+         \n\
+         let route = (m: method, path: string) =>\n\
+           switch (m, path) {\n\
+           | (Get, \"/\") => Home\n\
+           | (Get, p) if isUser(p) => UserPage(p)\n\
+           | (Post | Put, _) => Write\n\
+           | _ => NotFound\n\
+           }\n\
+         \n\
+         let classify = (c: char) => switch c {\n\
+         | 'a'..'z' => \"lower\"\n\
+         | 'A'..'Z' => \"upper\"\n\
+         | '0'..'9' | '_' => \"digitish\"\n\
+         | _ => \"other\"\n\
+         }\n\
+         \n\
+         let size = (n: int) => switch n {\n\
+         | 0 => \"zero\"\n\
+         | 1..9 => \"small\"\n\
+         | -1 => \"minus one\"\n\
+         | n if n < 0 => \"negative\"\n\
+         | _ => \"large\"\n\
+         }\n\
+         \n\
+         let area = (s: shape) => switch s {\n\
+         | Circle({radius, label: \"unit\"}) => radius\n\
+         | Circle({radius}) => 3.0 * radius * radius\n\
+         | Square(w) => w * w\n\
+         | Rect(w, h) as whole => w * h\n\
+         }\n\
+         \n\
+         let rec total = (t: tree) => switch t {\n\
+         | Leaf => 0\n\
+         | Node(l, v, r) => total(l) + v + total(r)\n\
+         }\n\
+         \n\
+         let rec count = (n: int, acc: int) => switch n {\n\
+         | 0 => acc\n\
+         | _ => count(n - 1, acc + 1)\n\
+         }\n\
+         \n\
+         let describe = (o: option<(int, string)>) => switch o {\n\
+         | Some((0, s)) => `zero ${s}`\n\
+         | Some((n, \"x\")) => `x ${n}`\n\
+         | Some(pair) as whole => {\n\
+             let (n, s) = pair\n\
+             `${n}:${s}`\n\
+           }\n\
+         | None => \"none\"\n\
+         }\n\
+         \n\
+         let check = (x: result<int, string>) => {\n\
+           let Ok(n) = x else { return -1 }\n\
+           n\n\
+         }\n\
+         \n\
+         let flag = (b: bool, f: float) => switch (b, f) {\n\
+         | (true, 0.0) => \"true zero\"\n\
+         | (true, _) => \"true\"\n\
+         | (false, -1.5) => \"false minus\"\n\
+         | (false, _) => \"false\"\n\
+         }\n\
+         \n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n\
+           Console.log(routeName(route(Get, \"/\")))\n\
+           Console.log(routeName(route(Get, \"/users/ada\")))\n\
+           Console.log(routeName(route(Get, \"/other\")))\n\
+           Console.log(routeName(route(Put, \"/x\")))\n\
+           Console.log(routeName(route(Delete, \"/x\")))\n\
+           Console.log(`${classify('q')} ${classify('Q')} ${classify('5')} ${classify('_')} ${classify('!')}`)\n\
+           Console.log(`${size(0)} ${size(5)} ${size(-1)} ${size(-7)} ${size(100)}`)\n\
+           Console.log(`${area(Circle({radius: 2.0, label: \"unit\"}))} ${area(Circle({radius: 1.0, label: \"c\"}))} ${area(Square(3.0))} ${area(Rect(2.0, 5.0))}`)\n\
+           Console.log(total(Node(Node(Leaf, 1, Leaf), 2, Node(Leaf, 3, Leaf))))\n\
+           Console.log(count(1000000, 0))\n\
+           Console.log(`${describe(Some((0, \"a\")))} ${describe(Some((5, \"x\")))} ${describe(Some((7, \"y\")))} ${describe(None)}`)\n\
+           Console.log(`${check(Ok(3))} ${check(Error(\"no\"))}`)\n\
+           Console.log(`${flag(true, -0.0)} ${flag(true, 2.0)} ${flag(false, -1.5)} ${flag(false, 1.0)}`)\n\
+           let mut hits = 0\n\
+           for i in 1 to 20 {\n\
+             switch i % 3 {\n\
+             | 0 => hits = hits + 1\n\
+             | _ => continue\n\
+             }\n\
+           }\n\
+           Console.log(hits)\n\
+           Ok()\n\
+         }\n",
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        "home\nuser /users/ada\n404\nwrite\n404\nlower upper digitish digitish other\n\
+         zero small minus one negative large\n2.0 3.0 9.0 10.0\n6\n1000000\n\
+         zero a x 5 7:y none\n3 -1\ntrue zero true false minus false\n6\n"
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0);
+}

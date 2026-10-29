@@ -1,7 +1,8 @@
 //! The IR: monomorphic functions over machine-level values, as nested
 //! lists of statements where every intermediate value has a name (T35).
-//! Control flow is structured: `if`, loops with `break` and `continue`, and
-//! `return` (T39). A variable may be assigned again, which `let mut`
+//! Control flow is structured: `if`, loops with `break` and `continue`,
+//! `return` (T39), and blocks that can be left early, which `switch` uses
+//! (T42). A variable may be assigned again, which `let mut`
 //! needs; every path assigns it before it is used.
 //!
 //! Values of type [`Ty::Obj`] are pointers to reference-counted objects
@@ -114,6 +115,14 @@ pub enum Stmt {
     /// `continue` in `body` goes on with `step`, which is how a `for` loop
     /// still counts.
     Loop { body: Vec<Stmt>, step: Vec<Stmt> },
+    /// Runs `body`; an [`Stmt::Exit`] with the same label leaves it early.
+    /// Labels are unique in a function.
+    Block { label: u32, body: Vec<Stmt> },
+    /// Leaves the enclosing block with this label.
+    Exit(u32),
+    /// A place no run of the program reaches, such as a `switch` matching
+    /// no case after type checking said one always matches.
+    Unreachable,
     /// Leaves the innermost loop.
     Break,
     /// Goes on with the `step` of the innermost loop.
@@ -315,6 +324,14 @@ fn block(
             Stmt::Store(v, i, value) => line = format!("store {}.{i} = {}", var(v), var(value)),
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::Break => line = "break".to_string(),
+            Stmt::Exit(label) => line = format!("exit b{label}"),
+            Stmt::Unreachable => line = "unreachable".to_string(),
+            Stmt::Block { label, body } => {
+                writeln!(f, "{pad}b{label}: {{")?;
+                block(f, program, function, body, depth + 1)?;
+                writeln!(f, "{pad}}}")?;
+                continue;
+            }
             Stmt::Continue => line = "continue".to_string(),
             Stmt::Panic(v, at) => {
                 let at = &program.locations[at.0 as usize];

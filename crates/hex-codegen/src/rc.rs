@@ -15,8 +15,9 @@
 //!   parameters it never uses.
 //!
 //! Liveness is computed backward over the structured statements, round
-//! loops until nothing changes. A `break`, `continue` or `return` needs no
-//! release of its own: whatever is live before it is live where it goes.
+//! loops until nothing changes. A `break`, `continue`, `exit` or `return`
+//! needs no release of its own: whatever is live before it is live where
+//! it goes.
 //! M1 counts every reference; Perceus (M3) will remove pairs that cancel.
 
 use std::collections::BTreeSet;
@@ -25,11 +26,23 @@ use crate::ir::{Function, Stmt, Ty, VarId};
 
 type Live = BTreeSet<VarId>;
 
-/// Where `break` and `continue` go: the variables live there.
+/// Where a jump goes, with the variables live there: `break` and
+/// `continue` in a loop, `exit` from a block.
 #[derive(Clone)]
-struct Loop {
-    exit: Live,
-    next: Live,
+enum Target {
+    Loop { exit: Live, next: Live },
+    Block { label: u32, exit: Live },
+}
+
+/// What is live where `stmt`, a `break`, `continue` or `exit`, goes.
+fn target(stmt: &Stmt, loops: &[Target]) -> Live {
+    let found = loops.iter().rev().find_map(|l| match (stmt, l) {
+        (Stmt::Break, Target::Loop { exit, .. }) => Some(exit),
+        (Stmt::Continue, Target::Loop { next, .. }) => Some(next),
+        (Stmt::Exit(wanted), Target::Block { label, exit }) if label == wanted => Some(exit),
+        _ => None,
+    });
+    found.expect("a jump inside its target").clone()
 }
 
 /// Adds `inc` and `dec` to a function that has none.
@@ -62,7 +75,7 @@ fn uses(stmt: &Stmt) -> Vec<(VarId, bool)> {
 }
 
 /// The variables live before `stmts`, when `out` are live after them.
-fn live_in(stmts: &[Stmt], out: &Live, loops: &[Loop]) -> Live {
+fn live_in(stmts: &[Stmt], out: &Live, loops: &[Target]) -> Live {
     let mut live = out.clone();
     for stmt in stmts.iter().rev() {
         live = live_before(stmt, &live, loops);
@@ -70,7 +83,7 @@ fn live_in(stmts: &[Stmt], out: &Live, loops: &[Loop]) -> Live {
     live
 }
 
-fn live_before(stmt: &Stmt, after: &Live, loops: &[Loop]) -> Live {
+fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
     let mut live = after.clone();
     match stmt {
         Stmt::Let(x, _) | Stmt::Assign(x, _) => {
@@ -81,9 +94,16 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Loop]) -> Live {
             live.extend(live_in(else_, after, loops));
         }
         Stmt::Loop { body, step } => live = loop_head(body, step, after, loops).0,
-        Stmt::Break => live = loops.last().expect("in a loop").exit.clone(),
-        Stmt::Continue => live = loops.last().expect("in a loop").next.clone(),
-        Stmt::Return(_) | Stmt::Panic(..) => live.clear(),
+        Stmt::Block { label, body } => {
+            let mut inner = loops.to_vec();
+            inner.push(Target::Block {
+                label: *label,
+                exit: after.clone(),
+            });
+            live = live_in(body, after, &inner);
+        }
+        Stmt::Break | Stmt::Continue | Stmt::Exit(_) => live = target(stmt, loops),
+        Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unreachable => live.clear(),
         Stmt::Inc(_) | Stmt::Dec(_) | Stmt::DecField(..) | Stmt::Store(..) => {}
     }
     live.extend(uses(stmt).into_iter().map(|(v, _)| v));
@@ -91,16 +111,20 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Loop]) -> Live {
 }
 
 /// The variables live at the start of a loop, and before its `step`.
-fn loop_head(body: &[Stmt], step: &[Stmt], exit: &Live, loops: &[Loop]) -> (Live, Live) {
+fn loop_head(body: &[Stmt], step: &[Stmt], exit: &Live, loops: &[Target]) -> (Live, Live) {
     let mut head = Live::new();
     loop {
         let mut inner = loops.to_vec();
-        inner.push(Loop {
+        inner.push(Target::Loop {
             exit: exit.clone(),
             next: Live::new(),
         });
         let next = live_in(step, &head, &inner);
-        inner.last_mut().expect("pushed").next = next.clone();
+        inner.pop();
+        inner.push(Target::Loop {
+            exit: exit.clone(),
+            next: next.clone(),
+        });
         let start = live_in(body, &next, &inner);
         if start == head {
             return (head, next);
@@ -112,7 +136,7 @@ fn loop_head(body: &[Stmt], step: &[Stmt], exit: &Live, loops: &[Loop]) -> (Live
 fn insert_block(
     stmts: &[Stmt],
     out: &Live,
-    loops: &[Loop],
+    loops: &[Target],
     is_obj: &dyn Fn(&VarId) -> bool,
 ) -> Vec<Stmt> {
     // What is live after each statement.
@@ -149,7 +173,7 @@ fn insert_block(
             Stmt::Loop { body: inner, step } => {
                 let (_, next) = loop_head(inner, step, after, loops);
                 let mut nested = loops.to_vec();
-                nested.push(Loop {
+                nested.push(Target::Loop {
                     exit: after.clone(),
                     next: next.clone(),
                 });
@@ -157,6 +181,18 @@ fn insert_block(
                 body.push(Stmt::Loop {
                     body: insert_block(inner, &next, &nested, is_obj),
                     step: insert_block(step, &head, &nested, is_obj),
+                });
+                continue;
+            }
+            Stmt::Block { label, body: inner } => {
+                let mut nested = loops.to_vec();
+                nested.push(Target::Block {
+                    label: *label,
+                    exit: after.clone(),
+                });
+                body.push(Stmt::Block {
+                    label: *label,
+                    body: insert_block(inner, after, &nested, is_obj),
                 });
                 continue;
             }

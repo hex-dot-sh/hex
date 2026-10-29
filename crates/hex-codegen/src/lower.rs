@@ -24,6 +24,9 @@ use crate::ir::{
     Value, VarId,
 };
 use crate::rc;
+use patterns::Case;
+
+mod patterns;
 
 /// Lowers the program whose main file is `root`, parsed as `module`, with
 /// the files it loaded in `res`.
@@ -232,6 +235,7 @@ impl<'a> Lowerer<'a> {
                 body: Vec::new(),
                 locals: HashMap::new(),
                 dead: false,
+                labels: 0,
             };
             let params = builder.params(function, &param_types);
             builder.tail(&function.body);
@@ -471,6 +475,8 @@ struct Builder<'a, 'b> {
     /// Set after a `return`, `break`, `continue` or `panic`: the code after
     /// it in the same block never runs, so it is left out.
     dead: bool,
+    /// How many block labels are taken.
+    labels: u32,
 }
 
 impl Builder<'_, '_> {
@@ -531,6 +537,9 @@ impl Builder<'_, '_> {
                 });
                 self.push(Stmt::If { cond, then, else_ });
                 self.dead = true;
+            }
+            ExprKind::Switch { value, arms } => {
+                self.switch(expr, value, arms, true);
             }
             ExprKind::Block(stmts) if matches!(stmts.last(), Some(s) if matches!(s.kind, StmtKind::Expr(_))) =>
             {
@@ -593,39 +602,19 @@ impl Builder<'_, '_> {
         params
     }
 
-    /// Binds the names in an irrefutable `pattern` to the parts of `value`,
-    /// of type `ty`. Patterns that can fail come with T42.
+    /// Binds the names in `pattern`, which always matches, to the parts of
+    /// `value`, of type `ty`.
     fn bind_pattern(&mut self, pattern: &Pattern, value: VarId, ty: &Type) {
         match &pattern.kind {
             PatternKind::Var(name) => self.bind_name(name, value),
             PatternKind::Wildcard | PatternKind::Unit => {}
-            PatternKind::Tuple(patterns) => {
-                let Type::Tuple(types) = self.cx.unfold(ty) else {
-                    return;
+            _ => {
+                let case = Case {
+                    pattern,
+                    guard: None,
                 };
-                let storage: Vec<Ty> = types.iter().map(|t| self.cx.ty(t, pattern.span)).collect();
-                for (i, slot) in slots(&storage).into_iter().enumerate() {
-                    let part = self.field(value, slot, storage[i]);
-                    self.bind_pattern(&patterns[i], part, &types[i]);
-                }
+                self.match_cases(value, ty, &[case], &mut |_, _| {}, None);
             }
-            PatternKind::Record(fields) => {
-                for field in fields {
-                    let Some((slot, storage, field_ty)) =
-                        self.field_of(ty, &field.name.text, field.span)
-                    else {
-                        continue;
-                    };
-                    let part = self.field(value, slot, storage);
-                    match &field.pattern {
-                        Some(p) => self.bind_pattern(p, part, &field_ty),
-                        None => self.bind_name(&field.name, part),
-                    }
-                }
-            }
-            _ => self
-                .cx
-                .unsupported("a pattern that can fail to match", "T42", pattern.span),
         }
     }
 
@@ -754,6 +743,7 @@ impl Builder<'_, '_> {
                 self.assign(target, value);
                 self.unit()
             }
+            ExprKind::Switch { value, arms } => self.switch(expr, value, arms, false),
             ExprKind::Tuple(elements) => {
                 let parts = elements.iter().map(|e| self.expr(e)).collect();
                 self.construct_fields(0, parts)
@@ -770,7 +760,6 @@ impl Builder<'_, '_> {
             other => {
                 let (what, task) = match other {
                     ExprKind::For { .. } => ("a `for` over an array", "T44"),
-                    ExprKind::Switch { .. } => ("`switch`", "T42"),
                     ExprKind::Array(_) | ExprKind::Index { .. } => ("an array", "T44"),
                     ExprKind::Function(_) => ("a closure", "T45"),
                     _ => ("`?`", "T49"),
@@ -1094,6 +1083,7 @@ impl Builder<'_, '_> {
         down: bool,
         body: &Expr,
     ) -> VarId {
+        let start_span = start.span;
         let start = self.expr(start);
         let end = self.expr(end);
         let ty = self.vars[start.0 as usize];
@@ -1101,20 +1091,11 @@ impl Builder<'_, '_> {
         self.push(Stmt::Assign(counter, start));
         let order = if down { CmpOp::Ge } else { CmpOp::Le };
         let any = self.let_(Ty::Bool, Value::Compare(order, start, end));
-        match &pattern.kind {
-            PatternKind::Var(name) => {
-                if let Some(id) = self.cx.res.bindings.get(&name.span) {
-                    self.locals.insert(*id, counter);
-                }
-            }
-            PatternKind::Wildcard => {}
-            _ => self
-                .cx
-                .unsupported("a pattern in `for`", "T42", pattern.span),
-        }
+        let counter_ty = self.type_at(start_span);
         let at = self.cx.loc(pattern.span);
         let (then, _) = self.nested(|s| {
             let (body, _) = s.nested(|s| {
+                s.bind_pattern(pattern, counter, &counter_ty);
                 s.expr(body);
             });
             let (step, _) = s.nested(|s| {
@@ -1201,69 +1182,52 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `let C(x, _) = value else { ... }`: other patterns come with T42.
+    /// `let pattern = value else { ... }`: the names are bound after it.
     fn let_else(&mut self, binding: &Let, value: VarId, else_block: &Expr) {
-        let PatternKind::Constructor { path, args } = &binding.pattern.kind else {
-            return self.cx.unsupported(
-                "this pattern in `let ... else`",
-                "T42",
-                binding.pattern.span,
-            );
+        let ty = self.type_at(binding.value.span);
+        let case = Case {
+            pattern: &binding.pattern,
+            guard: None,
         };
-        let Some(&ctor) = self.cx.res.uses.get(&path.last().span) else {
-            return;
-        };
-        let Some(&tag) = self.cx.tags.get(&ctor) else {
-            return self.cx.unsupported("this constructor", "T41", path.span);
-        };
-        let i32_ = Ty::Int {
-            bits: 32,
-            signed: true,
-        };
-        let actual = self.let_(i32_, Value::Tag(value));
-        let wanted = self.let_(i32_, Value::Const(Const::Int(i128::from(tag))));
-        let matches = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, actual, wanted));
-        let fails = self.let_(Ty::Bool, Value::Not(matches));
-        let (then, _) = self.nested(|s| {
+        let mut otherwise = |s: &mut Self| {
             s.expr(else_block);
-        });
-        self.push(Stmt::If {
-            cond: fails,
-            then,
-            else_: Vec::new(),
-        });
-        let types = self.payload_types(ctor, binding.value.span);
-        let args = args.as_deref().unwrap_or_default();
-        if self.cx.checked.types.contains_key(&ctor) {
-            // An inline record is the variant's object itself.
-            if let (Some(arg), Some(ty)) = (args.first(), types.first()) {
-                let record = self.var(Ty::Obj);
-                self.push(Stmt::Assign(record, value));
-                self.bind_pattern(arg, record, ty);
-            }
-            return;
-        }
-        // The payload's fields, as the constructor stores them.
-        let storage: Vec<Ty> = types
-            .iter()
-            .map(|t| self.cx.ty(t, binding.value.span))
-            .collect();
-        for (i, (arg, slot)) in args.iter().zip(slots(&storage)).enumerate() {
-            let part = self.field(value, slot, storage[i]);
-            self.bind_pattern(arg, part, &types[i]);
-        }
+        };
+        self.match_cases(value, &ty, &[case], &mut |_, _| {}, Some(&mut otherwise));
     }
 
-    /// The type of each payload value of constructor `ctor`, for a value
-    /// of the type at `span`.
-    fn payload_types(&mut self, ctor: DefId, span: Span) -> Vec<Type> {
-        let scheme = self.cx.checked.def_types[&ctor].clone();
-        let Type::Fun(params, ret) = &scheme.ty else {
-            return Vec::new();
+    /// `switch value { | pattern if guard => body ... }`; in tail position
+    /// each body is too (§5).
+    fn switch(&mut self, expr: &Expr, value: &Expr, arms: &[Arm], tail: bool) -> VarId {
+        let scrutinee = self.expr(value);
+        let ty = self.type_at(value.span);
+        let cases: Vec<Case> = arms
+            .iter()
+            .map(|arm| Case {
+                pattern: &arm.pattern,
+                guard: arm.guard.as_ref(),
+            })
+            .collect();
+        let result_ty = if tail {
+            Ty::Unit
+        } else {
+            self.ty_at(expr.span)
         };
-        let mut subst = HashMap::new();
-        bind(ret, &self.type_at(span), &mut subst);
-        params.iter().map(|p| substitute(&p.ty, &subst)).collect()
+        let result = self.var(result_ty);
+        self.match_cases(
+            scrutinee,
+            &ty,
+            &cases,
+            &mut |s, i| {
+                if tail {
+                    s.tail(&arms[i].body);
+                } else {
+                    let value = s.expr(&arms[i].body);
+                    s.push(Stmt::Assign(result, value));
+                }
+            },
+            None,
+        );
+        result
     }
 
     /// A constructor with its payload: `Ok()`, `Some(x)`, `None`,

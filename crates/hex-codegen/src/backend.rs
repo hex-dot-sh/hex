@@ -523,6 +523,7 @@ impl Backend {
             vars,
             runtime,
             loops: Vec::new(),
+            exits: Vec::new(),
             done: false,
         };
         emit.block(&mut b, &function.body);
@@ -558,6 +559,7 @@ fn collect_runtime(
                 collect_runtime(body, function, needed);
                 collect_runtime(step, function, needed);
             }
+            Stmt::Block { body, .. } => collect_runtime(body, function, needed),
             _ => {}
         }
     }
@@ -574,6 +576,8 @@ struct Emit<'a> {
     /// For each loop around the current statement: where `break` and
     /// `continue` go.
     loops: Vec<(Block, Block)>,
+    /// Where `exit` goes for each block around the current statement.
+    exits: Vec<(u32, Block)>,
     /// Whether the current block has its terminator, so the code after it
     /// cannot run.
     done: bool,
@@ -719,6 +723,31 @@ impl Emit<'_> {
                 self.loops.pop();
                 b.switch_to_block(exit);
                 self.done = false;
+            }
+            Stmt::Block { label, body } => {
+                let after = b.create_block();
+                self.exits.push((*label, after));
+                self.block(b, body);
+                if !self.done {
+                    b.ins().jump(after, &[]);
+                }
+                self.exits.pop();
+                b.switch_to_block(after);
+                self.done = false;
+            }
+            Stmt::Exit(label) => {
+                let (_, target) = *self
+                    .exits
+                    .iter()
+                    .rev()
+                    .find(|(l, _)| l == label)
+                    .expect("inside the block");
+                b.ins().jump(target, &[]);
+                self.done = true;
+            }
+            Stmt::Unreachable => {
+                b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+                self.done = true;
             }
             Stmt::Break | Stmt::Continue => {
                 let (exit, next) = *self.loops.last().expect("in a loop");

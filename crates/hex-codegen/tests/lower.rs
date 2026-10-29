@@ -84,3 +84,22 @@ fn records_and_copy_on_write() {
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          let (_, o) = build(\"London\")\n  let _ = o.id\n  Ok()\n}\n"));
 }
+
+#[test]
+fn switch_as_a_decision_tree() {
+    insta::assert_snapshot!(ir(
+        "type method = Get | Post | Put\n\
+         type route = Home | Page(string) | Write | Missing\n\
+         let ok = (p: string) => switch p { | \"/a\" | \"/b\" => true | _ => false }\n\
+         let route = (m: method, path: string) => switch (m, path) {\n\
+         | (Get, \"/\") => Home\n\
+         | (Get, p) if p->ok => Page(p)\n\
+         | (Post | Put, _) => Write\n\
+         | _ => Missing\n\
+         }\n\
+         let size = (n: int) => {\n  let label = switch n {\n  | 0 => \"zero\"\n  | 1..9 => \"small\"\n  \
+         | _ => \"large\"\n  }\n  label\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let _ = route(Get, \"/\")\n  let _ = size(3)\n  let Some(x) = Some(1) else { return Ok() }\n  Ok()\n}\n"
+    ));
+}

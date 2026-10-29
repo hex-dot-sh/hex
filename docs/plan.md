@@ -274,8 +274,12 @@ sumber .hex
   objek bersarang tanpa rekursi, jadi list panjang tidak menghabiskan stack.
   Pola yang tidak bisa gagal (tuple, record) di `let` dan parameter sudah
   jalan; pola yang bisa gagal tetap di T42.
-- [ ] **T42: Kompilasi pola.** Decision tree untuk `switch`, `let`, parameter
+- [x] **T42: Kompilasi pola.** Decision tree untuk `switch`, `let`, parameter
   dan `for`; guard; literal termasuk string; range, or, `as`.
+  Matriks pola ala Maranget; tag dan field dibaca sekali per jalur. Badan
+  tiap kasus ditaruh sekali setelah blok berlabel (IR baru: `Block`, `Exit`,
+  `Unreachable`), dan daun pohon keluar ke sana. Pola array dan `for` atas
+  array menyusul di T44.
 - [ ] **T43: Show, Eq, Ord turunan.** Untuk semua tipe (D6): record menurut
   urutan field, varian menurut urutan kasus, float menurut SameValueZero,
   fungsi `<function>`; `compare` (D12).

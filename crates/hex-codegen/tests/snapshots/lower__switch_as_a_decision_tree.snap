@@ -1,0 +1,174 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"type method = Get | Post | Put\\n\\\n         type route = Home | Page(string) | Write | Missing\\n\\\n         let ok = (p: string) => switch p { | \\\"/a\\\" | \\\"/b\\\" => true | _ => false }\\n\\\n         let route = (m: method, path: string) => switch (m, path) {\\n\\\n         | (Get, \\\"/\\\") => Home\\n\\\n         | (Get, p) if p->ok => Page(p)\\n\\\n         | (Post | Put, _) => Write\\n\\\n         | _ => Missing\\n\\\n         }\\n\\\n         let size = (n: int) => {\\n  let label = switch n {\\n  | 0 => \\\"zero\\\"\\n  | 1..9 => \\\"small\\\"\\n  \\\n         | _ => \\\"large\\\"\\n  }\\n  label\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let _ = route(Get, \\\"/\\\")\\n  let _ = size(3)\\n  let Some(x) = Some(1) else { return Ok() }\\n  Ok()\\n}\\n\")"
+---
+str0 = "/"
+str1 = "zero"
+str2 = "small"
+str3 = "large"
+str4 = "/a"
+str5 = "/b"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = construct #0()
+  v2: obj = str0
+  v3: obj = call Main.route(v1, v2)
+  dec v3
+  v4: i64 = 3
+  v5: obj = call Main.size(v4)
+  dec v5
+  v6: i64 = 1
+  v7: obj = construct #1(v6)
+  b0: {
+    v8: i32 = tag v7
+    v9: i32 = 1
+    v10: bool = eq v8, v9
+    if v10 {
+      v11: i64 = field v7.0
+      dec v7
+      v12 = v11
+      exit b0
+    } else {
+      dec v7
+    }
+    v15: obj = construct #0()
+    return v15
+  }
+  v17: obj = construct #0()
+  return v17
+}
+
+fn Main.route(v0: obj, v1: obj) -> obj {
+  v2: obj = construct #0(v0, v1) drop drop(obj, obj)
+  b3: {
+    b2: {
+      b1: {
+        v4: obj = field v2.0
+        v5: obj = field v2.1
+        dec v2
+        v6: i32 = tag v4
+        dec v4
+        v7: i32 = 0
+        v8: bool = eq v6, v7
+        if v8 {
+          v9: obj = str0
+          v10: bool = runtime hex_string_eq(v5, v9)
+          dec v9
+          if v10 {
+            dec v5
+          } else {
+            v12 = v5
+            inc v12
+            v13: bool = call Main.ok(v12)
+            if v13 {
+              exit b1
+            } else {
+              dec v12
+              exit b3
+            }
+          }
+        } else {
+          dec v5
+          v16: i32 = 1
+          v17: bool = eq v6, v16
+          if v17 {
+            exit b2
+          } else {
+            exit b2
+          }
+        }
+        v20: obj = construct #0()
+        return v20
+      }
+      v22: obj = construct #1(v12) drop drop(obj)
+      return v22
+    }
+    v24: obj = construct #2()
+    return v24
+  }
+  v26: obj = construct #3()
+  return v26
+}
+
+fn Main.size(v0: i64) -> obj {
+  b3: {
+    b2: {
+      b1: {
+        v2: i64 = 0
+        v3: bool = eq v0, v2
+        if v3 {
+        } else {
+          v5: i64 = 1
+          v6: i64 = 9
+          v7: bool = ge v0, v5
+          if v7 {
+            v9: bool = le v0, v6
+            v8 = v9
+          } else {
+            v10: bool = false
+            v8 = v10
+          }
+          if v8 {
+            exit b1
+          } else {
+            exit b2
+          }
+        }
+        v13: obj = str1
+        v1 = v13
+        exit b3
+      }
+      v15: obj = str2
+      v1 = v15
+      exit b3
+    }
+    v17: obj = str3
+    v1 = v17
+  }
+  return v1
+}
+
+extern fn drop(obj, obj)(v0: obj) -> unit {
+  dec v0.0
+  dec v0.1
+  v1: unit = ()
+  return v1
+}
+
+fn Main.ok(v0: obj) -> bool {
+  b1: {
+    v2: obj = str4
+    v3: bool = runtime hex_string_eq(v0, v2)
+    dec v2
+    if v3 {
+      dec v0
+    } else {
+      v5: obj = str5
+      v6: bool = runtime hex_string_eq(v0, v5)
+      dec v0
+      dec v5
+      if v6 {
+      } else {
+        exit b1
+      }
+    }
+    v9: bool = true
+    return v9
+  }
+  v11: bool = false
+  return v11
+}
+
+extern fn drop(obj)(v0: obj) -> unit {
+  dec v0.0
+  v1: unit = ()
+  return v1
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}
