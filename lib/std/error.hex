@@ -3,12 +3,43 @@
 
 pub opaque type t = {message: string, causes: array<string>}
 
-pub let make: string => t
+// Any error as a `t`: itself, or a `t` whose message is its Show (D16).
+let from: 'e => t where 'e: Show
+
+pub let make = (message: string): t => {message, causes: []}
+
 // `Error(Error.make(message))`, usually followed by `?`.
-pub let fail: string => result<'a, t>
-pub let context: (result<'a, 'e>, string) => result<'a, t> where 'e: Show
-pub let contextWith: (result<'a, 'e>, () => string) => result<'a, t> where 'e: Show
+pub let fail = (message: string): result<'a, t> => Error(make(message))
+
+// `error` as the first cause of a new error with `message`.
+let wrap = (error: t, message: string): t => {
+  let mut causes = [error.message]
+  for cause in error.causes { causes->Array.push(cause) }
+  {message, causes}
+}
+
+pub let context = (r: result<'a, 'e>, message: string): result<'a, t> where 'e: Show =>
+  switch r {
+  | Ok(x) => Ok(x)
+  | Error(e) => Error(wrap(from(e), message))
+  }
+
+pub let contextWith = (r: result<'a, 'e>, describe: () => string): result<'a, t> where 'e: Show =>
+  switch r {
+  | Ok(x) => Ok(x)
+  | Error(e) => Error(wrap(from(e), describe()))
+  }
+
 // The outermost description.
-pub let message: t => string
+pub let message = (error: t): string => error.message
+
 // The chain of causes, outermost first.
-pub let causes: t => array<string>
+pub let causes = (error: t): array<string> => error.causes
+
+// Show for `t`: the message, then one `  caused by: ...` line per cause, as
+// `main` prints it after `error: ` (stdlib §3, D7).
+let text = (error: t): string => {
+  let mut lines = [error.message]
+  for cause in error.causes { lines->Array.push(`  caused by: ${cause}`) }
+  Array.join(lines, "\n")
+}

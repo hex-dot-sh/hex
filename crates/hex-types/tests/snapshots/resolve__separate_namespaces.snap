@@ -4,6 +4,6 @@ expression: "dump(\"type user = {name: string}\\n\\\n         let user = {name: 
 ---
 1:20 string -> type prelude
 3:9 Error -> constructor prelude
-4:15 make -> value std/error.hex:6:9
+4:15 make -> value std/error.hex:9:9
 5:14 t -> type std/error.hex:4:17
 5:18 m -> value 4:5

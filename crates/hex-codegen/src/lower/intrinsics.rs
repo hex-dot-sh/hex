@@ -72,6 +72,8 @@ impl Builder<'_, '_> {
                 self.let_(stored, Value::Runtime(symbol, vec![text]))
             }
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
+            // Any error as an `Error.t` (D16), for `Error.context`.
+            (("Error", "from"), [error]) => self.as_error_value(*error, &types[0], span),
             // The bytes from `start` to `end`; panics here, at the call,
             // when they are not a part of the string (D12).
             (("String", "slice"), [text, start, end]) => {

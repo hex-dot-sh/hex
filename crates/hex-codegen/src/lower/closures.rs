@@ -387,7 +387,8 @@ impl Builder<'_, '_> {
             return self.unit();
         };
         let param_types: Vec<Type> = param_types.into_iter().map(|p| p.ty).collect();
-        let ret = self.cx.ty(&ret, span);
+        let ret_type = *ret;
+        let ret = self.cx.ty(&ret_type, span);
 
         // The values to capture, in the order they are first used.
         let mut ids = Vec::new();
@@ -420,6 +421,7 @@ impl Builder<'_, '_> {
         });
         let mut inner = Builder::new(self.cx, name, subst);
         inner.lazy = self.lazy.clone();
+        inner.ret = ret_type;
         let env = inner.var(Ty::Obj);
         let mut stored = vec![U64];
         stored.extend(captured.iter().map(|(_, ty, _)| *ty));

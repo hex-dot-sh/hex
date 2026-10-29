@@ -1,19 +1,11 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let _ = Fs.readText(\\\"a\\\")\\n  let _ = Ok(1)?\\n  Ok()\\n}\\n\")"
+expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let _ = Fs.readText(\\\"a\\\")\\n  Ok()\\n}\\n\")"
 ---
 error: `Fs.readText` cannot be compiled yet
  --> main.hex:3:11
   |
 3 |   let _ = Fs.readText("a")
   |           ^^^^^^^^^^^ comes with T47–T50
-  |
-  = help: the M1 compiler is still being built; see docs/plan.md
-
-error: `?` cannot be compiled yet
- --> main.hex:4:11
-  |
-4 |   let _ = Ok(1)?
-  |           ^^^^^^ comes with T49
   |
   = help: the M1 compiler is still being built; see docs/plan.md

@@ -44,7 +44,7 @@ fn instances_and_reference_counts() {
 fn forms_of_later_tasks() {
     insta::assert_snapshot!(ir(
         "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let point = (1, 2)\n  let _ = Fs.readText(\"a\")\n  let _ = Ok(1)?\n  Ok()\n}\n"
+         let point = (1, 2)\n  let _ = Fs.readText(\"a\")\n  Ok()\n}\n"
     ));
 }
 
@@ -152,4 +152,17 @@ fn only_the_stdlib_used() {
          let lengths = Array.map([\"a\"], String.length)\n  \
          lengths->Array.forEach(Console.log)\n  Ok()\n}\n"
     ));
+}
+
+#[test]
+fn try_and_conversions() {
+    // `?` with no conversion, through `@deriving(from)`, and into
+    // `Error.t`; `main` reports an error.
+    insta::assert_snapshot!(ir("type inner = Bad(int)\n\
+         @deriving(from)\n\
+         type outer = Wrapped(inner)\n\
+         let a = (): result<int, inner> => Error(Bad(1))\n\
+         let b = (): result<int, outer> => {\n  let n = a()?\n  Ok(n)\n}\n\
+         pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         let _ = b()\n  let _ = Error(\"no\")?\n  Ok()\n}\n"));
 }

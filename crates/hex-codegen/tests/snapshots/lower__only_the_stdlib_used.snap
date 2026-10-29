@@ -2,11 +2,14 @@
 source: crates/hex-codegen/tests/lower.rs
 expression: "ir(\"pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let lengths = Array.map([\\\"a\\\"], String.length)\\n  \\\n         lengths->Array.forEach(Console.log)\\n  Ok()\\n}\\n\")"
 ---
-str0 = "a"
+str0 = "error: "
+str1 = "a"
+str2 = "  caused by: "
+str3 = "\n"
 
 fn Main.main(v0: obj) -> obj {
   dec v0
-  v1: obj = str0
+  v1: obj = str1
   v2: u64 = 1
   v3: u64 = 8
   v4: bool = true
@@ -21,6 +24,76 @@ fn Main.main(v0: obj) -> obj {
   v12: unit = call Array.forEach<int>(v9, v11)
   v13: obj = construct #0()
   return v13
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  v3: i32 = 1
+  v4: bool = eq v2, v3
+  if v4 {
+    v5: obj = field v1.0
+    dec v1
+    v6: obj = call Error.text(v5)
+    v7: obj = str0
+    v8: obj = runtime hex_string_concat(v7, v6)
+    dec v7
+    dec v6
+    v9: unit = runtime hex_console_error_string(v8)
+    dec v8
+  } else {
+    dec v1
+  }
+  return v2
+}
+
+fn Error.text(v0: obj) -> obj {
+  v1: obj = field v0.0
+  v2: u64 = 1
+  v3: u64 = 8
+  v4: bool = true
+  v5: obj = runtime hex_array_new(v2, v3, v4)
+  v6: i64 = 0
+  store v5[v6] = v1
+  v7 = v5
+  v8: obj = field v0.1
+  dec v0
+  v9 = v8
+  v10: i64 = length v9
+  v12: i64 = 0
+  v11 = v12
+  loop {
+    v13: bool = ge v11, v10
+    if v13 {
+      dec v9
+      break
+    }
+    v15: obj = element v9[v11]
+    v16: obj = str2
+    v17: obj = runtime hex_string_concat(v16, v15)
+    dec v16
+    dec v15
+    v18: bool = runtime hex_array_is_unique(v7)
+    if v18 {
+    } else {
+      v19: obj = runtime hex_array_copy(v7)
+      dec v7
+      v7 = v19
+    }
+    v20: i64 = runtime hex_array_push_slot(v7)
+    store v7[v20] = v17
+    v21: unit = ()
+  } step {
+    v22: i64 = 1
+    v23: i64 = wrappingadd v11, v22
+    v11 = v23
+  }
+  v24: unit = ()
+  v25: obj = str3
+  v26: obj = runtime hex_array_join(v7, v25)
+  dec v7
+  dec v25
+  return v26
 }
 
 fn Array.map<string, int>(v0: obj, v1: obj) -> obj {
@@ -99,11 +172,4 @@ fn Console.log.value(v0: obj, v1: i64) -> unit {
   v3: unit = runtime hex_console_log_string(v2)
   dec v2
   return v3
-}
-
-export fn hex_main(v0: obj) -> i32 {
-  v1: obj = call Main.main(v0)
-  v2: i32 = tag v1
-  dec v1
-  return v2
 }

@@ -29,6 +29,7 @@ use patterns::Case;
 mod arrays;
 mod closures;
 mod derive;
+mod errors;
 mod intrinsics;
 mod patterns;
 
@@ -84,9 +85,10 @@ pub fn lower(
             Span::empty(0),
         )]);
     };
+    let main_id = main;
     let main = lowerer.instance(main, HashMap::new(), Span::empty(0));
+    lowerer.entry(main, main_id);
     lowerer.drain();
-    lowerer.entry(main);
 
     if !lowerer.diagnostics.is_empty() {
         return Err(lowerer.diagnostics);
@@ -240,12 +242,13 @@ impl<'a> Lowerer<'a> {
     fn drain(&mut self) {
         while let Some((func, id, subst)) = self.queue.pop_front() {
             let (function, _) = self.bodies[&id];
-            let param_types = match substitute(&self.checked.def_types[&id].ty, &subst) {
-                Type::Fun(params, _) => params.into_iter().map(|p| p.ty).collect(),
-                _ => Vec::new(),
+            let (param_types, ret) = match substitute(&self.checked.def_types[&id].ty, &subst) {
+                Type::Fun(params, ret) => (params.into_iter().map(|p| p.ty).collect(), *ret),
+                _ => (Vec::new(), Type::Error),
             };
             let name = self.program.functions[func.0 as usize].name.clone();
             let mut builder = Builder::new(self, name, subst);
+            builder.ret = ret;
             let params = builder.params(function, &param_types);
             builder.tail(&function.body);
             let (vars, body) = (builder.vars, builder.body);
@@ -254,34 +257,6 @@ impl<'a> Lowerer<'a> {
             target.vars = vars;
             target.body = body;
         }
-    }
-
-    /// `hex_main`: runs `main`, and returns the tag of its `result`.
-    fn entry(&mut self, main: FuncId) {
-        let (args, result, status) = (VarId(0), VarId(1), VarId(2));
-        self.add(Function {
-            name: "hex_main".to_string(),
-            export: Some("hex_main"),
-            conv: Conv::C,
-            params: vec![args],
-            ret: Ty::Int {
-                bits: 32,
-                signed: true,
-            },
-            vars: vec![
-                Ty::Obj,
-                Ty::Obj,
-                Ty::Int {
-                    bits: 32,
-                    signed: true,
-                },
-            ],
-            body: vec![
-                Stmt::Let(result, Value::Call(main, vec![args])),
-                Stmt::Let(status, Value::Tag(result)),
-                Stmt::Return(status),
-            ],
-        });
     }
 
     /// The drop function for an object with fields of types `fields`, if
@@ -497,6 +472,8 @@ struct Builder<'a, 'b> {
     cx: &'b mut Lowerer<'a>,
     /// The function's name, which its closures' names start with.
     name: String,
+    /// The function's return type, which `?` converts errors to.
+    ret: Type,
     /// The concrete type of each type variable of the function.
     subst: HashMap<TyVar, Type>,
     vars: Vec<Ty>,
@@ -521,6 +498,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         Builder {
             cx,
             name,
+            ret: Type::Error,
             subst,
             vars: Vec::new(),
             body: Vec::new(),
@@ -829,10 +807,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     None => self.unit(),
                 }
             }
-            _ => {
-                self.cx.unsupported("`?`", "T49", expr.span);
-                self.unit()
-            }
+            ExprKind::Try(value) => self.try_(expr, value),
         }
     }
 
@@ -1204,6 +1179,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             Ty::Obj if matches!(self.cx.unfold(ty), Type::Con(TyCon::String, _)) => {
                 return Some(value)
             }
+            Ty::Obj if self.cx.is_error_t(ty) => return Some(self.show_error_t(value, span)),
             Ty::Obj => return Some(self.show_compound(value, ty, span)),
             Ty::Int { bits: 128, signed } => {
                 let symbol = if signed {

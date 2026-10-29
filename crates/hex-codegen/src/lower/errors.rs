@@ -1,0 +1,202 @@
+//! Errors (T49): `?`, the conversions it makes (D16), `Error.t` and what
+//! happens when `main` returns an error (D7).
+//!
+//! `x?` reads the tag of `x`: `Ok` gives its value, `Error` returns from
+//! the function with the error converted to the function's error type.
+//! The conversion is the first that fits, as type checking chose it: none
+//! for the same type, the constructor `@deriving(from)` made for a type
+//! that wraps it, or `Error.t`. An error that is already an `Error.t` stays
+//! as it is; any other becomes `Error.make` of its Show.
+//!
+//! `Error.t` is written in Hex in `lib/std/error.hex`; its Show is the
+//! chain of stdlib §3, built there by the private function `text`.
+
+use std::collections::HashMap;
+
+use hex_syntax::ast::Expr;
+use hex_syntax::Span;
+use hex_types::{DefId, TyCon, Type};
+
+use super::{Builder, Lowerer};
+use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
+
+const I32: Ty = Ty::Int {
+    bits: 32,
+    signed: true,
+};
+
+impl Lowerer<'_> {
+    /// Whether `ty` is `Error.t`.
+    pub(super) fn is_error_t(&self, ty: &Type) -> bool {
+        match self.unfold(ty) {
+            Type::Con(TyCon::Named(id), _) => Some(id) == self.res.error_type,
+            _ => false,
+        }
+    }
+
+    /// The instance of the function `name` of `lib/std/error.hex`.
+    fn error_function(&mut self, name: &str, at: Span) -> Option<FuncId> {
+        let id = (0..self.res.defs.len() as u32).map(DefId).find(|id| {
+            let def = self.res.def(*id);
+            def.name == name
+                && self.res.stdlib_files.contains(&def.file)
+                && self.res.file_modules[def.file as usize] == "Error"
+                && self.bodies.contains_key(id)
+        })?;
+        Some(self.instance(id, HashMap::new(), at))
+    }
+
+    /// `hex_main`, which the runtime calls with the program's arguments:
+    /// runs `main` and returns the tag of its `result` as the exit status,
+    /// 0 for `Ok` and 1 for `Error`, after writing an error to stderr as
+    /// `error: <Show>` (D7).
+    pub(super) fn entry(&mut self, main: FuncId, main_id: DefId) {
+        let error_type = match &self.checked.def_types[&main_id].ty {
+            Type::Fun(_, ret) => match self.unfold(ret) {
+                Type::Con(TyCon::Result, args) => args[1].clone(),
+                _ => Type::Error,
+            },
+            _ => Type::Error,
+        };
+        let func = self.add(Function {
+            name: "hex_main".to_string(),
+            export: Some("hex_main"),
+            conv: Conv::C,
+            params: Vec::new(),
+            ret: I32,
+            vars: Vec::new(),
+            body: Vec::new(),
+        });
+        let mut b = Builder::new(self, "hex_main".to_string(), HashMap::new());
+        let args = b.var(Ty::Obj);
+        let result = b.let_(Ty::Obj, Value::Call(main, vec![args]));
+        let status = b.let_(I32, Value::Tag(result));
+        let one = b.let_(I32, Value::Const(Const::Int(1)));
+        let failed = b.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, one));
+        let (report, _) = b.nested(|s| {
+            let stored = s.cx.ty(&error_type, Span::empty(0));
+            let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
+            let Some(text) = s.show(error, &error_type, Span::empty(0)) else {
+                return;
+            };
+            let id = s.cx.string("error: ");
+            let prefix = s.let_(Ty::Obj, Value::Const(Const::Str(id)));
+            let line = s.let_(
+                Ty::Obj,
+                Value::Runtime("hex_string_concat", vec![prefix, text]),
+            );
+            s.let_(
+                Ty::Unit,
+                Value::Runtime("hex_console_error_string", vec![line]),
+            );
+        });
+        b.push(Stmt::If {
+            cond: failed,
+            then: report,
+            else_: Vec::new(),
+        });
+        b.leave(Stmt::Return(status));
+        let (vars, body) = (b.vars, b.body);
+        let target = &mut self.program.functions[func.0 as usize];
+        target.params = vec![args];
+        target.vars = vars;
+        target.body = body;
+    }
+}
+
+impl Builder<'_, '_> {
+    /// `value?` at `expr` (§10, D16).
+    pub(super) fn try_(&mut self, expr: &Expr, value: &Expr) -> VarId {
+        let result = self.expr(value);
+        let (ok_type, from) = match self.cx.unfold(&self.type_at(value.span)) {
+            Type::Con(TyCon::Result, args) => (args[0].clone(), args[1].clone()),
+            _ => (Type::Error, Type::Error),
+        };
+        let to = match self.cx.unfold(&self.ret) {
+            Type::Con(TyCon::Result, args) => args[1].clone(),
+            _ => Type::Error,
+        };
+        let tag = self.let_(I32, Value::Tag(result));
+        let zero = self.let_(I32, Value::Const(Const::Int(0)));
+        let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
+        let (failed, _) = self.nested(|s| {
+            let stored = s.cx.ty(&from, value.span);
+            let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
+            let converted = s.convert_error(error, &from, &to, expr.span);
+            let returned = s.construct_fields(1, vec![converted]);
+            s.leave(Stmt::Return(returned));
+        });
+        self.push(Stmt::If {
+            cond: ok,
+            then: Vec::new(),
+            else_: failed,
+        });
+        let stored = self.cx.ty(&ok_type, expr.span);
+        self.field(result, (stored != Ty::Unit).then_some(0), stored)
+    }
+
+    /// `error`, of type `from`, as an error of type `to` (D16).
+    fn convert_error(&mut self, error: VarId, from: &Type, to: &Type, at: Span) -> VarId {
+        let same = |s: &Self, a: &Type, b: &Type| {
+            format!("{:?}", s.cx.unfold(a)) == format!("{:?}", s.cx.unfold(b))
+        };
+        if same(self, from, to) {
+            return error;
+        }
+        if self.cx.is_error_t(to) {
+            return self.as_error_value(error, from, at);
+        }
+        // The constructor `@deriving(from)` made: the one whose only
+        // payload is the error's type.
+        for ctor in self.cx.constructors(to) {
+            let payload = self.payload_types(ctor, to);
+            if let [only] = &payload[..] {
+                if same(self, only, from) {
+                    let tag = self.cx.tags[&ctor];
+                    return self.construct_fields(tag, vec![error]);
+                }
+            }
+        }
+        self.cx
+            .unsupported("this conversion of an error", "a later milestone", at);
+        error
+    }
+
+    /// `error`, of type `from`, as an `Error.t`: itself, or an `Error.t`
+    /// whose message is its Show (D16).
+    pub(super) fn as_error_value(&mut self, error: VarId, from: &Type, at: Span) -> VarId {
+        if self.cx.is_error_t(from) {
+            return error;
+        }
+        let Some(text) = self.show(error, from, at) else {
+            return error;
+        };
+        let Some(make) = self.cx.error_function("make", at) else {
+            self.cx.unsupported("`Error.make`", "T49", at);
+            return error;
+        };
+        self.let_(Ty::Obj, Value::Call(make, vec![text]))
+    }
+
+    /// The Show of the `Error.t` in `value` at the top level: its chain of
+    /// causes (stdlib §3).
+    pub(super) fn show_error_t(&mut self, value: VarId, at: Span) -> VarId {
+        match self.cx.error_function("text", at) {
+            Some(text) => self.let_(Ty::Obj, Value::Call(text, vec![value])),
+            None => value,
+        }
+    }
+
+    /// Adds the Show of the `Error.t` in `value` to the buffer `buf`, in a
+    /// derived function, which borrows `value` and counts by hand.
+    pub(super) fn show_error_t_into(&mut self, value: VarId, buf: VarId, at: Span) {
+        let Some(text) = self.cx.error_function("text", at) else {
+            return;
+        };
+        // The call takes a reference of its own.
+        self.push(Stmt::Inc(value));
+        let shown = self.let_(Ty::Obj, Value::Call(text, vec![value]));
+        self.let_(Ty::Unit, Value::Runtime("hex_buf_text", vec![buf, shown]));
+        self.push(Stmt::Dec(shown));
+    }
+}

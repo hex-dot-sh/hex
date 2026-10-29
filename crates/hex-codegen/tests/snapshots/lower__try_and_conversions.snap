@@ -1,0 +1,80 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"type inner = Bad(int)\\n\\\n         @deriving(from)\\n\\\n         type outer = Wrapped(inner)\\n\\\n         let a = (): result<int, inner> => Error(Bad(1))\\n\\\n         let b = (): result<int, outer> => {\\n  let n = a()?\\n  Ok(n)\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let _ = b()\\n  let _ = Error(\\\"no\\\")?\\n  Ok()\\n}\\n\")"
+---
+str0 = "error: "
+str1 = "no"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = call Main.b()
+  dec v1
+  v2: obj = str1
+  v3: obj = construct #1(v2) drop drop(obj)
+  v4: i32 = tag v3
+  v5: i32 = 0
+  v6: bool = eq v4, v5
+  if v6 {
+    dec v3
+  } else {
+    v7: obj = field v3.0
+    dec v3
+    v8: obj = construct #1(v7) drop drop(obj)
+    return v8
+  }
+  v10: unit = ()
+  v11: obj = construct #0()
+  return v11
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  v3: i32 = 1
+  v4: bool = eq v2, v3
+  if v4 {
+    v5: obj = field v1.0
+    dec v1
+    v6: obj = str0
+    v7: obj = runtime hex_string_concat(v6, v5)
+    dec v6
+    dec v5
+    v8: unit = runtime hex_console_error_string(v7)
+    dec v7
+  } else {
+    dec v1
+  }
+  return v2
+}
+
+fn Main.b() -> obj {
+  v0: obj = call Main.a()
+  v1: i32 = tag v0
+  v2: i32 = 0
+  v3: bool = eq v1, v2
+  if v3 {
+  } else {
+    v4: obj = field v0.0
+    dec v0
+    v5: obj = construct #0(v4) drop drop(obj)
+    v6: obj = construct #1(v5) drop drop(obj)
+    return v6
+  }
+  v8: i64 = field v0.0
+  dec v0
+  v9: obj = construct #0(v8)
+  return v9
+}
+
+extern fn drop(obj)(v0: obj) -> unit {
+  dec v0.0
+  v1: unit = ()
+  return v1
+}
+
+fn Main.a() -> obj {
+  v0: i64 = 1
+  v1: obj = construct #0(v0)
+  v2: obj = construct #1(v1) drop drop(obj)
+  return v2
+}

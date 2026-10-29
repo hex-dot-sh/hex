@@ -191,6 +191,7 @@ impl Builder<'_, '_> {
             Ty::Obj if matches!(self.cx.unfold(ty), Type::Fun(..)) => {
                 return self.text(buf, "<function>");
             }
+            Ty::Obj if self.cx.is_error_t(ty) => return self.show_error_t_into(value, buf, at),
             Ty::Obj => {
                 let func = self.cx.derived(Derive::Show, ty, at);
                 self.let_(Ty::Unit, Value::Borrow(func, vec![value, buf]));

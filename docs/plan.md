@@ -353,9 +353,19 @@ sumber .hex
   memakai `compare`, jadi NaN paling akhir (§8). `get` memberi `None` di
   luar indeks, `make` dengan `n` tidak positif memberi array kosong.
   shapes.hex dan mutation.hex sudah jalan sejak T46–T47.
-- [ ] **T49: Error dan `?`.** Lowering `?` dengan konversi From, `Error.t`
+- [x] **T49: Error dan `?`.** Lowering `?` dengan konversi From, `Error.t`
   (`make`, `fail`, `context`, `contextWith`, `message`, `causes`, Show), dan
   `main` yang mengembalikan Error → stderr, exit 1 (D7). **errors.hex jalan.**
+  `?` membaca tag; untuk `Error`, konversinya dihitung ulang dari tipe
+  konkret dengan urutan D16 (sama, konstruktor `@deriving(from)` yang
+  payload tunggalnya bertipe error itu, lalu `Error.t`). Error yang sudah
+  `Error.t` tidak dibungkus lagi; yang lain menjadi `Error.make(Show)`.
+  `Error.t` ditulis dalam Hex di `lib/std/error.hex`, dengan intrinsic
+  privat `from` (konversi yang sama, untuk `context`/`contextWith`). Show
+  `Error.t` adalah rantai stdlib §3 (pesan, lalu satu `  caused by: ...`
+  per sebab), jadi di dalam struktur ia tampil lebih dari satu baris.
+  `hex_main` sekarang dibangun lewat `Builder` dan menulis
+  `error: <Show>` ke stderr. **errors.hex jalan.**
 - [ ] **T50: Console.error dan Fs dasar.** `readText`, `writeText`, `fsError`
   (D12); test memakai direktori sementara.
 - [ ] **T51: Nilai top-level dan banyak file.** Urutan inisialisasi (D15),

@@ -483,6 +483,16 @@ fn fib_runs() {
 }
 
 #[test]
+fn errors_runs() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
+    let dir = workdir("errors");
+    let run = run_file(&dir, &examples.join("errors.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "age: 42\nerror: BadAge(NotANumber(\"abc\"))\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn shapes_runs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
     let dir = workdir("shapes");
@@ -1253,4 +1263,71 @@ Ok([2, 3]) Error("no") Ok([])
 "#
     );
     assert_eq!(run.status, 0);
+}
+
+#[test]
+fn error_chains_and_main_failing() {
+    // `?` into `Error.t` through context, contextWith and fail; `main`
+    // returning an error writes it to stderr and exits with 1 (D7, D16).
+    let run = run(
+        "error_chain",
+        r#"type config = {port: int}
+type parseError = InvalidPort(int)
+
+let parse = (text: string): result<config, parseError> => {
+  let port = Int.parse(text)->Option.getOr(0)
+  if port <= 0 { return Error(InvalidPort(port)) }
+  Ok({port: port})
+}
+
+let load = (text: string): result<config, Error.t> => {
+  let config = parse(text)->Error.context("parsing config")?
+  if config.port > 9000 { Error.fail(`port ${config.port} is too high`)? }
+  Ok(config)
+}
+
+let start = (text: string): result<int, Error.t> => {
+  let config = load(text)->Error.contextWith(() => "starting server")?
+  Ok(config.port)
+}
+
+let plain = (): result<int, Error.t> => {
+  let n = Error("boom")?
+  Ok(n)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  Console.log(start("8080"))
+  switch start("x") {
+  | Ok(_) => ()
+  | Error(e) => Console.log(`${Error.message(e)} / ${Error.causes(e)}`)
+  }
+  Console.log(start("9999"))
+  Console.log(plain())
+  Console.log(Error.make("one"))
+  Console.log("before failing")
+  let _ = start("3")
+  start(Array.get(args, 0)->Option.getOr("-1"))?
+  Console.log("not reached")
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        r#"Ok(8080)
+starting server / ["parsing config", "InvalidPort(0)"]
+Error(starting server
+  caused by: port 9999 is too high)
+Error(boom)
+one
+before failing
+"#
+    );
+    assert_eq!(
+        run.stderr,
+        "error: starting server\n  caused by: parsing config\n  caused by: InvalidPort(-1)\n"
+    );
+    assert_eq!(run.status, 1);
 }
