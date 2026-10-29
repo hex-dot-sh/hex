@@ -728,3 +728,15 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   library standar Rust, jadi tanpa dependency baru.
 - **Keputusan:** A.
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D37. Penerimaan M1 hanya di macOS
+- **Konteks:** T56 meminta M1 dicoba di Linux dan macOS, dan roadmap M1
+  menyebut platform Linux dan macOS. Pemeriksaan di Linux lewat Docker
+  dihentikan karena disk mesin pengembangan hampir penuh.
+- **Keputusan:** M1 diterima dengan pemeriksaan di macOS (aarch64) saja.
+  Linux belum teruji. Kode untuk Linux sudah ada, yaitu flag link
+  `-lpthread -ldl -lm -lrt -lutil` (T37), tetapi belum pernah dijalankan.
+  Yang paling mungkin berbeda: format object (ELF vs Mach-O), ABI aarch64
+  Apple vs Linux, x86_64, dan pesan error sistem di `Fs`. Uji Linux
+  dilakukan nanti, misalnya di CI.
+- **Status:** diputuskan (Damaera, 2026-10-29)

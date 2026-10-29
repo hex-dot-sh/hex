@@ -458,6 +458,17 @@ sumber .hex
 
 ### F8. Penutup
 
-- [ ] **T56: Penerimaan M1.** Semua `examples/m1` cocok dengan tabel di atas,
+- [x] **T56: Penerimaan M1.** Semua `examples/m1` cocok dengan tabel di atas,
   leak check nol, `hex fmt` idempoten, `cargo fmt` dan `clippy` bersih, dicoba
   di Linux dan macOS. Perbarui status di `README.md`.
+  Catatan, hasil di macOS 26.6 (aarch64, Rust 1.99.1):
+  - Kelima `examples/m1` keluar persis seperti tabel dengan exit 0 dan
+    `HEX_LEAK_CHECK=1` tanpa kebocoran, baik build biasa maupun
+    `--release`.
+  - `hex fmt` tidak mengubah `examples/m1` dan idempoten untuk contoh,
+    stdlib, dan kode spec.
+  - `cargo fmt --check` dan `cargo clippy --all-targets -- -D warnings`
+    bersih; 315 test lolos.
+  - Linux belum diuji: dihentikan karena disk penuh, dan diputuskan
+    menyusul (D37).
+  - `README.md` diperbarui.
