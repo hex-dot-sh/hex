@@ -241,7 +241,7 @@ sumber .hex
   setelah penggunaan terakhirnya, bukan di akhir blok (D31). Deklarasi stdlib
   tanpa badan diturunkan jadi panggilan ke simbol runtime (`Console.log`
   untuk string lebih dulu). Dimulai dari subset untuk hello. Test: snapshot IR.
-- [ ] **T36: Backend Cranelift (subset).** Fungsi, operasi int dan bool,
+- [x] **T36: Backend Cranelift (subset).** Fungsi, operasi int dan bool,
   panggilan dengan calling convention `tail` untuk fungsi Hex, konstanta
   string, panggilan ke runtime. File objek untuk host (x86-64 Linux, arm64
   macOS). Daftar crate dikonfirmasi sebelum ditambahkan.

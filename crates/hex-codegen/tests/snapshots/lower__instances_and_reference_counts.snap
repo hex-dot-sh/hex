@@ -45,7 +45,7 @@ fn Main.id<int>(v0: i64) -> i64 {
   return v0
 }
 
-fn drop(obj)(v0: obj) -> unit {
+extern fn drop(obj)(v0: obj) -> unit {
   dec v0.0
   v1: unit = ()
   return v1

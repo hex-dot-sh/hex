@@ -8,7 +8,7 @@
 //! `hex_`. M1 runs on one thread, so reference counts are not atomic yet.
 
 pub mod array;
-mod entry;
+pub mod entry;
 pub mod io;
 pub mod object;
 pub mod panic;

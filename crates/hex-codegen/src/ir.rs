@@ -51,11 +51,22 @@ pub struct Function {
     pub name: String,
     /// The C symbol of a function the runtime calls, such as `hex_main`.
     pub export: Option<&'static str>,
+    pub conv: Conv,
     pub params: Vec<VarId>,
     pub ret: Ty,
     /// The type of each variable, by index.
     pub vars: Vec<Ty>,
     pub body: Vec<Stmt>,
+}
+
+/// How a function is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conv {
+    /// Hex code, which allows tail calls (§5).
+    Hex,
+    /// The platform's C convention, for functions the runtime calls:
+    /// `hex_main` and drop functions.
+    C,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,8 +77,8 @@ pub enum Stmt {
     Inc(VarId),
     /// Removes the variable's reference.
     Dec(VarId),
-    /// Removes the reference held by field `index` of an object, in a drop
-    /// function.
+    /// Removes the reference held by the field of an object that starts at
+    /// 8-byte slot `index` of its fields, in a drop function.
     DecField(VarId, u32),
     /// Returns the variable, which the caller then owns.
     Return(VarId),
@@ -161,6 +172,7 @@ impl fmt::Display for Show<'_> {
         match function.export {
             Some(symbol) if symbol == function.name => write!(f, "export ")?,
             Some(symbol) => write!(f, "export {symbol:?} ")?,
+            None if function.conv == Conv::C => write!(f, "extern ")?,
             None => {}
         }
         writeln!(

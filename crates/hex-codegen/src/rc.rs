@@ -82,6 +82,7 @@ mod tests {
         Function {
             name: "f".to_string(),
             export: None,
+            conv: crate::ir::Conv::Hex,
             params,
             ret: Ty::Unit,
             vars,

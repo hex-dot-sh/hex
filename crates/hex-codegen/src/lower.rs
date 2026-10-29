@@ -19,7 +19,7 @@ use hex_syntax::{Diagnostic, Span};
 use hex_types::types::substitute;
 use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type};
 
-use crate::ir::{Const, FuncId, Function, Program, Stmt, StrId, Ty, Value, VarId};
+use crate::ir::{Const, Conv, FuncId, Function, Program, Stmt, StrId, Ty, Value, VarId};
 use crate::rc;
 
 /// Lowers the program whose main file is `module`, with the files it
@@ -192,6 +192,7 @@ impl<'a> Lowerer<'a> {
         let func = self.add(Function {
             name,
             export: None,
+            conv: Conv::Hex,
             params: Vec::new(),
             ret,
             vars: Vec::new(),
@@ -234,6 +235,7 @@ impl<'a> Lowerer<'a> {
         self.add(Function {
             name: "hex_main".to_string(),
             export: Some("hex_main"),
+            conv: Conv::C,
             params: vec![args],
             ret: Ty::Int {
                 bits: 32,
@@ -266,18 +268,25 @@ impl<'a> Lowerer<'a> {
         }
         let object = VarId(0);
         let unit = VarId(1);
-        let mut body: Vec<Stmt> = fields
-            .iter()
-            .enumerate()
-            .filter(|(_, ty)| **ty == Ty::Obj)
-            .map(|(i, _)| Stmt::DecField(object, i as u32))
-            .collect();
+        // Fields take one 8-byte slot each, two for 128-bit integers.
+        let mut body = Vec::new();
+        let mut slot = 0;
+        for ty in fields {
+            if *ty == Ty::Obj {
+                body.push(Stmt::DecField(object, slot));
+            }
+            slot += match ty {
+                Ty::Int { bits: 128, .. } => 2,
+                _ => 1,
+            };
+        }
         body.push(Stmt::Let(unit, Value::Const(Const::Unit)));
         body.push(Stmt::Return(unit));
         let shown: Vec<String> = fields.iter().map(Ty::to_string).collect();
         let func = self.add(Function {
             name: format!("drop({})", shown.join(", ")),
             export: None,
+            conv: Conv::C,
             params: vec![object],
             ret: Ty::Unit,
             vars: vec![Ty::Obj, Ty::Unit],

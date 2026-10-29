@@ -7,6 +7,13 @@ license.workspace = true
 [dependencies]
 hex-syntax = { path = "../hex-syntax" }
 hex-types = { path = "../hex-types" }
+# Only the object layout; the program links the staticlib (T37).
+hex-runtime = { path = "../hex-runtime", default-features = false }
+cranelift-codegen = "0.137"
+cranelift-frontend = "0.137"
+cranelift-module = "0.137"
+cranelift-object = "0.137"
+cranelift-native = "0.137"
 
 [dev-dependencies]
 insta.workspace = true

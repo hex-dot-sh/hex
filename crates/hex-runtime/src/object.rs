@@ -69,9 +69,12 @@ pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Head
 /// `object` must be a live object.
 #[no_mangle]
 pub unsafe extern "C" fn hex_inc(object: *mut Header) {
-    // A static object's count is already the largest, so it stays.
+    // A static object may be in read-only memory: never write its count.
     let header = &mut *object;
-    header.rc = header.rc.saturating_add(1);
+    match header.rc {
+        STATIC_RC => {}
+        rc => header.rc = rc + 1,
+    }
 }
 
 /// Removes a reference to `object`, releasing it when it was the last.
