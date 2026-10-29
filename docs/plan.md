@@ -305,9 +305,18 @@ sumber .hex
   leksikografis, yang lebih pendek dulu kalau prefiks. `Array.length` dan
   `Array.push` sudah jalan di sini karena bergantung pada layout; fungsi
   `Array` lainnya tetap di T48.
-- [ ] **T45: Closure.** Env ber-RC, fungsi sebagai nilai (`Array.map(area)`),
+- [x] **T45: Closure.** Env ber-RC, fungsi sebagai nilai (`Array.map(area)`),
   closure yang tidak lolos menulis `let mut` lewat pointer ke slot variabel
   (D10).
+  Closure adalah objek `[alamat kode, nilai yang ditangkap...]`; kodenya
+  menerima closure itu lalu argumennya (IR baru: `addr`, `call closure`,
+  dengan tail call). Fungsi bernama dan konstruktor sebagai nilai mendapat
+  closure kecil yang memanggilnya. Fungsi lokal generik di-lower per
+  pemakaian; `let rec` lokal memanggil dirinya lewat closure-nya sendiri.
+  Variabel `let mut` yang diubah closure disimpan di box (objek satu field)
+  yang dipakai bersama, bukan pointer ke slot; closure yang hanya membaca
+  menyalin nilainya (D34, menunggu keputusan). `let rec` lokal yang saling
+  memanggil belum didukung.
 - [ ] **T46: Badan stdlib dalam Hex.** Fungsi di `lib/std` yang punya badan
   dikompilasi bersama program (hanya yang dipakai, lewat monomorfisasi),
   ditambah beberapa intrinsic untuk array dan string.

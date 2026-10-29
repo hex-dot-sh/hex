@@ -150,6 +150,12 @@ pub enum Value {
     /// A call to a derived Eq, Ord or Show function (T43), which borrows
     /// every argument.
     Borrow(FuncId, Vec<VarId>),
+    /// A call to the closure in the first variable (T45): its code, the
+    /// address at field slot 0, gets the closure and then the arguments.
+    /// Takes over the closure and every argument.
+    CallClosure(VarId, Vec<VarId>),
+    /// The address of a Hex function, as a `u64`: the code of a closure.
+    FuncAddr(FuncId),
     /// A call to a runtime function, which borrows every argument; an
     /// object it returns is new.
     Runtime(&'static str, Vec<VarId>),
@@ -232,7 +238,10 @@ impl Value {
     /// reference (`true`) or borrows it.
     pub fn uses(&self) -> Vec<(VarId, bool)> {
         match self {
-            Value::Const(_) => Vec::new(),
+            Value::Const(_) | Value::FuncAddr(_) => Vec::new(),
+            Value::CallClosure(f, args) => {
+                std::iter::once(f).chain(args).map(|v| (*v, true)).collect()
+            }
             Value::Call(_, args) => args.iter().map(|v| (*v, true)).collect(),
             Value::Runtime(_, args) | Value::Borrow(_, args) => {
                 args.iter().map(|v| (*v, false)).collect()
@@ -308,6 +317,10 @@ fn block(
                     Value::Const(Const::Float(x)) => write!(line, "{x:?}"),
                     Value::Const(Const::Bool(b)) => write!(line, "{b}"),
                     Value::Call(id, args) => write!(line, "call {}({})", name(id), list(args)),
+                    Value::CallClosure(f, args) => {
+                        write!(line, "call closure {}({})", var(f), list(args))
+                    }
+                    Value::FuncAddr(id) => write!(line, "addr {}", name(id)),
                     Value::Borrow(id, args) => {
                         write!(line, "borrow call {}({})", name(id), list(args))
                     }

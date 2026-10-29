@@ -958,3 +958,141 @@ fn indexing_outside_an_array_panics() {
         3,
     );
 }
+
+#[test]
+fn closures_and_function_values() {
+    // Closures with captured values, named functions and constructors as
+    // values, a local `let rec`, a generic local function, and closures
+    // that change `let mut` variables on the spot (§5, D10).
+    let run = run(
+        "closures",
+        r#"type shape = Circle({radius: float}) | Square(float)
+
+let area = (s: shape): float => switch s {
+| Circle({radius}) => 3.0 * radius * radius
+| Square(side) => side * side
+}
+
+let map = (xs: array<'a>, f: 'a => 'b): array<'b> => {
+  let mut out = []
+  for x in xs { out->Array.push(f(x)) }
+  out
+}
+
+let each = (xs: array<'a>, f: 'a => unit) => {
+  for x in xs { f(x) }
+}
+
+let rec fold = (xs: array<'a>, acc: 'b, f: ('b, 'a) => 'b): 'b => switch xs {
+| [] => acc
+| [x, ...rest] => fold(rest, f(acc, x), f)
+}
+
+let adder = (n: int) => (x: int) => x + n
+
+let twice = (f: int => int) => x => f(f(x))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let shapes = [Circle({radius: 1.0}), Square(4.0)]
+  Console.log(map(shapes, area))
+  let total = fold(map(shapes, area), 0.0, (a, b) => a + b)
+  Console.log(`total area: ${total}`)
+  let add3 = adder(3)
+  Console.log(`${add3(4)} ${twice(add3)(10)} ${twice(x => x * x)(3)}`)
+  Console.log(map([1.0, 2.0], Square))
+  Console.log(map(["a", "b"], Some))
+  let prefix = "item"
+  let label = (i: int) => `${prefix} ${i}`
+  Console.log(map([1, 2], label))
+  let mut sum = 0
+  each([10, 20], x => sum = sum + x)
+  Console.log(`sum: ${sum}`)
+  let mut names = []
+  each(["x", "y"], n => names->Array.push(n))
+  Console.log(names)
+  let rec countdown = (n: int): array<int> => if n == 0 { [] } else {
+    let mut rest = countdown(n - 1)
+    rest->Array.push(n)
+    rest
+  }
+  Console.log(countdown(3))
+  let pair = x => (x, x)
+  Console.log(`${pair(1)} ${pair("a")}`)
+  let f = area
+  Console.log(f(Square(2.0)))
+  Console.log(area)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"[3.0, 16.0]
+total area: 19.0
+7 16 81
+[Square(1.0), Square(2.0)]
+[Some("a"), Some("b")]
+["item 1", "item 2"]
+sum: 30
+["x", "y"]
+[1, 2, 3]
+(1, 1) ("a", "a")
+4.0
+<function>
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn closures_sharing_let_mut() {
+    // A closure that only reads a variable another one changes copies it
+    // (D34); nested closures, `mut` parameters, closures in records, and a
+    // million closures each calling the next in tail position.
+    let run = run(
+        "shared",
+        r#"type ops = {name: string, run: int => int}
+
+let each = (xs: array<'a>, f: 'a => unit) => {
+  for x in xs { f(x) }
+}
+
+let rec go = (n: int, k: int => int): int => if n == 0 { k(0) } else { go(n - 1, x => k(x + 1)) }
+
+let count = (mut n: int) => {
+  each([1, 2], x => n = n + x)
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut n = 1
+  let before = () => n
+  each([5], x => n = n + x)
+  Console.log(`${before()} ${n}`)
+  let mut total = 0
+  each([1, 2], x => each([10, 100], y => total = total + x * y))
+  Console.log(total)
+  Console.log(count(10))
+  let r = {name: "inc", run: x => x + 1}
+  Console.log(`${r.run(41)} ${r}`)
+  Console.log(go(1000000, x => x))
+  let mut u = ()
+  each([1], _ => u = ())
+  Console.log(u)
+  let mut c = {name: "c", run: x => x}
+  each([1], _ => c = {...c, name: "d"})
+  Console.log(c.name)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "1 6\n330\n13\n42 {name: \"inc\", run: <function>}\n1000000\n()\nd\n"
+    );
+    assert_eq!(run.status, 0);
+}

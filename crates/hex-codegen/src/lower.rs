@@ -27,6 +27,7 @@ use crate::rc;
 use patterns::Case;
 
 mod arrays;
+mod closures;
 mod derive;
 mod patterns;
 
@@ -53,6 +54,8 @@ pub fn lower(
         strings: HashMap::new(),
         drops: HashMap::new(),
         derived: HashMap::new(),
+        wrappers: HashMap::new(),
+        boxed: HashSet::new(),
         uncounted: HashSet::new(),
         diagnostics: Vec::new(),
     };
@@ -61,6 +64,7 @@ pub fn lower(
     }
     lowerer.index(&module.items, &res.file_modules[0]);
     lowerer.index_tags();
+    lowerer.find_boxed();
 
     let main = module.items.iter().find_map(|item| match &item.kind {
         ItemKind::Let(Let {
@@ -114,6 +118,11 @@ struct Lowerer<'a> {
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord and Show functions, by kind and type.
     derived: HashMap<(derive::Derive, String), FuncId>,
+    /// The code of the closures for named functions and constructors used
+    /// as values.
+    wrappers: HashMap<String, FuncId>,
+    /// The variables that live in a box, because a closure changes them.
+    boxed: HashSet<DefId>,
     /// Functions that count references themselves: drop functions and
     /// derived functions, which only borrow.
     uncounted: HashSet<FuncId>,
@@ -234,12 +243,16 @@ impl<'a> Lowerer<'a> {
                 Type::Fun(params, _) => params.into_iter().map(|p| p.ty).collect(),
                 _ => Vec::new(),
             };
+            let name = self.program.functions[func.0 as usize].name.clone();
             let mut builder = Builder {
                 cx: self,
+                name,
                 subst,
                 vars: Vec::new(),
                 body: Vec::new(),
                 locals: HashMap::new(),
+                boxes: HashSet::new(),
+                lazy: HashMap::new(),
                 dead: false,
                 labels: 0,
             };
@@ -315,13 +328,23 @@ impl<'a> Lowerer<'a> {
         Some(func)
     }
 
-    /// The location of `span`, for a panic message (D7).
-    fn loc(&mut self, span: Span) -> LocId {
-        let file = self
-            .files
+    /// The file `span` is in.
+    fn file_of(&self, span: Span) -> &'a SourceFile {
+        self.files
             .iter()
             .find(|f| f.contains(span.start))
-            .unwrap_or(&self.files[0]);
+            .unwrap_or(&self.files[0])
+    }
+
+    /// The line and column where `span` starts.
+    fn line_col(&self, span: Span) -> (u32, u32) {
+        let at = self.file_of(span).line_col(span.start);
+        (at.line, at.col)
+    }
+
+    /// The location of `span`, for a panic message (D7).
+    fn loc(&mut self, span: Span) -> LocId {
+        let file = self.file_of(span);
         let at = file.line_col(span.start);
         let location = Location {
             file: file.name().to_string(),
@@ -482,12 +505,18 @@ fn slots(tys: &[Ty]) -> Vec<Option<u32>> {
 /// Lowers the body of one function instance.
 struct Builder<'a, 'b> {
     cx: &'b mut Lowerer<'a>,
+    /// The function's name, which its closures' names start with.
+    name: String,
     /// The concrete type of each type variable of the function.
     subst: HashMap<TyVar, Type>,
     vars: Vec<Ty>,
     body: Vec<Stmt>,
     /// The variable of each local binding.
     locals: HashMap<DefId, VarId>,
+    /// The locals whose variable holds their box (see `closures`).
+    boxes: HashSet<DefId>,
+    /// The local generic functions, lowered where they are used.
+    lazy: HashMap<DefId, closures::Lazy>,
     /// Set after a `return`, `break`, `continue` or `panic`: the code after
     /// it in the same block never runs, so it is left out.
     dead: bool,
@@ -635,8 +664,8 @@ impl Builder<'_, '_> {
     }
 
     fn bind_name(&mut self, name: &Name, var: VarId) {
-        if let Some(id) = self.cx.res.bindings.get(&name.span) {
-            self.locals.insert(*id, var);
+        if let Some(&id) = self.cx.res.bindings.get(&name.span) {
+            self.bind_local(id, var);
         }
     }
 
@@ -684,14 +713,27 @@ impl Builder<'_, '_> {
             ExprKind::Unit => self.unit(),
             ExprKind::Block(stmts) => self.block(stmts),
             ExprKind::Var(path) => match self.cx.res.uses.get(&path.last().span) {
-                Some(id) if self.locals.contains_key(id) => self.locals[id],
-                _ => {
+                Some(&id) => self.value_of(expr, id),
+                None => {
                     self.cx
-                        .unsupported("a function used as a value", "T45", expr.span);
+                        .unsupported("this function as a value", "T46", expr.span);
                     self.unit()
                 }
             },
-            ExprKind::Constructor(path) => self.construct(expr, path, &[]),
+            ExprKind::Constructor(path) => {
+                let ctor = self.cx.res.uses.get(&path.last().span).copied();
+                let tag = ctor.and_then(|c| self.cx.tags.get(&c).copied());
+                match (ctor, tag) {
+                    (Some(ctor), Some(tag)) if matches!(self.type_at(expr.span), Type::Fun(..)) => {
+                        self.constructor_value(expr, ctor, tag)
+                    }
+                    _ => self.construct(expr, path, &[]),
+                }
+            }
+            ExprKind::Function(function) => {
+                let subst = self.subst.clone();
+                self.closure(expr.span, function, None, subst)
+            }
             ExprKind::Call { callee, args } => self.call(expr, callee, None, args),
             ExprKind::Pipe { value, func, args } => {
                 self.call(expr, func, Some(value), args.as_deref().unwrap_or_default())
@@ -780,12 +822,8 @@ impl Builder<'_, '_> {
                     None => self.unit(),
                 }
             }
-            other => {
-                let (what, task) = match other {
-                    ExprKind::Function(_) => ("a closure", "T45"),
-                    _ => ("`?`", "T49"),
-                };
-                self.cx.unsupported(what, task, expr.span);
+            _ => {
+                self.cx.unsupported("`?`", "T49", expr.span);
                 self.unit()
             }
         }
@@ -897,13 +935,15 @@ impl Builder<'_, '_> {
             ExprKind::Var(path) => self.cx.res.uses.get(&path.last().span).copied(),
             _ => None,
         };
-        let Some(var) = local.and_then(|id| self.locals.get(&id).copied()) else {
-            // A variable of an enclosing function, changed by a closure.
-            self.cx
-                .unsupported("changing this variable", "T45", root.span);
-            return None;
-        };
+        let id = local?;
+        let var = *self.locals.get(&id)?;
         let mut steps = Vec::new();
+        if self.boxes.contains(&id) {
+            // The variable is the box's field. A box is shared on purpose,
+            // so it is never copied: no record or array type is given.
+            let stored = self.box_type(id);
+            steps.push((Step::Field(slots(&[stored])[0], stored), Type::Error));
+        }
         for part in parts.into_iter().rev() {
             let step = match &part.kind {
                 ExprKind::Field { value, name } => {
@@ -1256,8 +1296,8 @@ impl Builder<'_, '_> {
                     None
                 }
                 StmtKind::Expr(e) => Some(self.expr(e)),
-                StmtKind::LetRec(_) => {
-                    self.cx.unsupported("a local function", "T45", stmt.span);
+                StmtKind::LetRec(bindings) => {
+                    self.local_rec(bindings, stmt.span);
                     None
                 }
                 StmtKind::Open(_) => None,
@@ -1274,6 +1314,21 @@ impl Builder<'_, '_> {
     }
 
     fn let_binding(&mut self, binding: &Let) {
+        if let (PatternKind::Var(name), ExprKind::Function(function)) =
+            (&binding.pattern.kind, &binding.value.kind)
+        {
+            if let Some(&id) = self.cx.res.bindings.get(&name.span) {
+                if self.generic(id) {
+                    let lazy = closures::Lazy {
+                        function: std::rc::Rc::new((**function).clone()),
+                        span: binding.value.span,
+                        itself: None,
+                    };
+                    self.lazy.insert(id, lazy);
+                    return;
+                }
+            }
+        }
         let value = self.expr(&binding.value);
         if let Some(else_block) = &binding.else_block {
             return self.let_else(binding, value, else_block);
@@ -1298,6 +1353,45 @@ impl Builder<'_, '_> {
                 self.bind_pattern(&binding.pattern, value, &ty);
             }
         }
+    }
+
+    /// Whether the binding `id` has a generic type, with variables of its
+    /// own.
+    fn generic(&self, id: DefId) -> bool {
+        self.cx
+            .checked
+            .def_types
+            .get(&id)
+            .is_some_and(|scheme| !scheme.vars.is_empty())
+    }
+
+    /// A local `let rec f = ...`, which calls itself through its closure.
+    fn local_rec(&mut self, bindings: &[RecBinding], span: Span) {
+        let [binding] = bindings else {
+            return self.cx.unsupported(
+                "mutually recursive local functions",
+                "a later milestone",
+                span,
+            );
+        };
+        let ExprKind::Function(function) = &binding.value.kind else {
+            return;
+        };
+        let Some(&id) = self.cx.res.bindings.get(&binding.name.span) else {
+            return;
+        };
+        if self.generic(id) {
+            let lazy = closures::Lazy {
+                function: std::rc::Rc::new((**function).clone()),
+                span: binding.value.span,
+                itself: Some(id),
+            };
+            self.lazy.insert(id, lazy);
+            return;
+        }
+        let subst = self.subst.clone();
+        let closure = self.closure(binding.value.span, function, Some(id), subst);
+        self.locals.insert(id, closure);
     }
 
     /// `let pattern = value else { ... }`: the names are bound after it.
@@ -1396,16 +1490,15 @@ impl Builder<'_, '_> {
         let path = match &callee.kind {
             ExprKind::Constructor(path) => return self.construct(expr, path, &values),
             ExprKind::Var(path) => path,
-            _ => {
-                self.cx
-                    .unsupported("calling a function value", "T45", callee.span);
-                return self.unit();
-            }
+            _ => return self.call_value(expr, callee, &values),
         };
         let Some(&id) = self.cx.res.uses.get(&path.last().span) else {
             self.cx.unsupported("this function", "T46", callee.span);
             return self.unit();
         };
+        if self.locals.contains_key(&id) || self.lazy.contains_key(&id) {
+            return self.call_value(expr, callee, &values);
+        }
         let def = self.cx.res.def(id);
         if def.span.is_none() && def.name == "panic" {
             // `panic(message)` never returns (D21.6).
@@ -1466,8 +1559,7 @@ impl Builder<'_, '_> {
             self.cx.unsupported(&name, "T46–T50", callee.span);
             return self.unit();
         }
-        self.cx.unsupported("calling this", "T45", callee.span);
-        self.unit()
+        self.call_value(expr, callee, &values)
     }
 }
 

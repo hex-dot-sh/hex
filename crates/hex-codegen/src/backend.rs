@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::Block;
 use cranelift_codegen::ir::{
-    types, AbiParam, InstBuilder, MemFlagsData, Signature, TrapCode, Type as ClifType,
+    types, AbiParam, InstBuilder, MemFlagsData, SigRef, Signature, TrapCode, Type as ClifType,
     UserFuncName, Value as ClifValue,
 };
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
@@ -609,6 +609,30 @@ impl Emit<'_> {
         }
     }
 
+    /// What calling the closure in `closure` with `args`, giving a `ret`,
+    /// needs: the code's address, its signature, and the arguments with
+    /// the closure first.
+    fn closure_call(
+        &mut self,
+        b: &mut FunctionBuilder,
+        closure: VarId,
+        args: &[VarId],
+        ret: Ty,
+    ) -> (ClifValue, SigRef, Vec<ClifValue>) {
+        let pointer = self.backend.pointer();
+        let mut params = vec![Ty::Obj];
+        params.extend(args.iter().map(|a| self.function.vars[a.0 as usize]));
+        let signature = self.backend.signature(&params, ret, Conv::Hex);
+        let signature = b.import_signature(signature);
+        let closure = self.get(b, closure).expect("a closure");
+        let code = b
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), closure, FIELDS_OFFSET);
+        let mut values = vec![closure];
+        values.extend(args.iter().filter_map(|a| self.get(b, *a)));
+        (code, signature, values)
+    }
+
     /// The address of element `index` of `array`, whose elements are
     /// stored as `ty`.
     fn element(&self, b: &mut FunctionBuilder, array: VarId, index: VarId, ty: Ty) -> ClifValue {
@@ -648,6 +672,17 @@ impl Emit<'_> {
                         .declare_func_in_func(self.backend.functions[callee.0 as usize], b.func);
                     let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
                     b.ins().return_call(f, &args);
+                    self.done = true;
+                    return;
+                }
+            }
+            if let (Stmt::Let(r, Value::CallClosure(closure, args)), Some(Stmt::Return(ret))) =
+                (&stmts[index], stmts.get(index + 1))
+            {
+                if r == ret && self.function.conv == Conv::Hex {
+                    let ty = self.function.vars[r.0 as usize];
+                    let (code, signature, args) = self.closure_call(b, *closure, args, ty);
+                    b.ins().return_call_indirect(signature, code, &args);
                     self.done = true;
                     return;
                 }
@@ -821,6 +856,18 @@ impl Emit<'_> {
                     Some(b.ins().symbol_value(t, gv))
                 }
             },
+            Value::CallClosure(closure, args) => {
+                let (code, signature, values) = self.closure_call(b, *closure, args, ty);
+                let call = b.ins().call_indirect(signature, code, &values);
+                b.inst_results(call).first().copied()
+            }
+            Value::FuncAddr(id) => {
+                let f = self
+                    .backend
+                    .module
+                    .declare_func_in_func(self.backend.functions[id.0 as usize], b.func);
+                Some(b.ins().func_addr(pointer, f))
+            }
             Value::Call(callee, args) | Value::Borrow(callee, args) => {
                 let f = self
                     .backend

@@ -1,0 +1,106 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"let apply = (f: int => int, x: int) => f(x)\\n\\\n         let each = (xs: array<int>, f: int => unit) => {\\n  for x in xs { f(x) }\\n}\\n\\\n         let inc = (x: int) => x + 1\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let step = 2\\n  let _ = apply(x => x * step, 3)\\n  let _ = apply(inc, 3)\\n  \\\n         let mut total = 0\\n  each([1], x => total = total + x)\\n  let _ = total\\n  Ok()\\n}\\n\")"
+---
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: i64 = 2
+  v2: u64 = addr Main.main.closure@8:17
+  v3: obj = construct #0(v2, v1)
+  v4: i64 = 3
+  v5: i64 = call Main.apply(v3, v4)
+  v6: u64 = addr Main.inc.value
+  v7: obj = construct #0(v6)
+  v8: i64 = 3
+  v9: i64 = call Main.apply(v7, v8)
+  v10: i64 = 0
+  v11 = v10
+  v12: obj = construct #0(v11)
+  v13: i64 = 1
+  v14: u64 = 1
+  v15: u64 = 8
+  v16: bool = false
+  v17: obj = runtime hex_array_new(v14, v15, v16)
+  v18: i64 = 0
+  store v17[v18] = v13
+  v19: u64 = addr Main.main.closure@11:13
+  inc v12
+  v20: obj = construct #0(v19, v12) drop drop(u64, obj)
+  v21: unit = call Main.each(v17, v20)
+  v22: i64 = field v12.0
+  dec v12
+  v23: obj = construct #0()
+  return v23
+}
+
+fn Main.apply(v0: obj, v1: i64) -> i64 {
+  v2: i64 = call closure v0(v1)
+  return v2
+}
+
+fn Main.main.closure@8:17(v0: obj, v2: i64) -> i64 {
+  v1: i64 = field v0.1
+  dec v0
+  v3: i64 = mul v2, v1 at 8:24
+  return v3
+}
+
+fn Main.inc(v0: i64) -> i64 {
+  v1: i64 = 1
+  v2: i64 = add v0, v1 at 5:25
+  return v2
+}
+
+fn Main.inc.value(v0: obj, v1: i64) -> i64 {
+  dec v0
+  v2: i64 = call Main.inc(v1)
+  return v2
+}
+
+fn Main.each(v0: obj, v1: obj) -> unit {
+  v2 = v0
+  v3: i64 = length v2
+  v5: i64 = 0
+  v4 = v5
+  loop {
+    v6: bool = ge v4, v3
+    if v6 {
+      dec v1
+      dec v2
+      break
+    }
+    v8: i64 = element v2[v4]
+    inc v1
+    v9: unit = call closure v1(v8)
+  } step {
+    v10: i64 = 1
+    v11: i64 = wrappingadd v4, v10
+    v4 = v11
+  }
+  v12: unit = ()
+  return v12
+}
+
+fn Main.main.closure@11:13(v0: obj, v2: i64) -> unit {
+  v1: obj = field v0.1
+  dec v0
+  v3: i64 = field v1.0
+  v4: i64 = add v3, v2 at 11:32
+  store v1.0 = v4
+  dec v1
+  v5: unit = ()
+  return v5
+}
+
+extern fn drop(u64, obj)(v0: obj) -> unit {
+  dec v0.1
+  v1: unit = ()
+  return v1
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

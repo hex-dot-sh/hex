@@ -667,3 +667,27 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
 - **Keputusan:** butir 1–6 sesuai usulan; untuk todo-api opsi A
   (`store.hex` memakai `compare` dan `Array.sortBy`).
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D34. Closure yang hanya membaca `let mut` yang diubah closure lain
+- **Konteks:** D10 (opsi A) mengizinkan closure yang ditulis langsung sebagai
+  argumen ke parameter "on the spot" mengubah `let mut`. Reference §5:
+  "Other closures capture the variable's value at the moment they are
+  created." Tidak jelas apa yang dilihat closure yang hanya *membaca*
+  variabel itu, sementara variabel tersebut diubah closure lain. Contoh:
+  `let before = () => n`, lalu `each([5], x => n = n + x)`, lalu `before()`.
+  Muncul di T45.
+- **Opsi:** A. Hanya closure yang mengubah variabel (langsung atau lewat
+  closure di dalamnya) yang berbagi variabel itu. Closure lain menyalin
+  nilainya saat dibuat, jadi `before()` memberi nilai lama. B. Setiap closure
+  yang ditulis di posisi on-the-spot juga berbagi, walaupun hanya membaca.
+  Closure lain tetap menyalin.
+- **Usulan:** A. Aturannya sederhana, tidak bergantung pada parameter
+  fungsi yang dipanggil, dan sesuai kalimat §5 untuk semua closure yang
+  tidak mengubah. Perbedaannya hanya terlihat kalau satu panggilan menerima
+  closure yang mengubah dan closure lain yang membaca, dan ini jarang.
+- **Catatan implementasi:** variabel yang diubah closure disimpan di "box"
+  (objek ber-RC dengan satu field) yang dipakai bersama fungsi dan closure
+  itu, bukan pointer ke slot stack seperti tertulis di plan T45. Box
+  memakai IR yang sudah ada (field dan store), dan escape analysis di M3
+  bisa memindahkannya ke stack.
+- **Status:** usulan A sudah diimplementasikan di T45; menunggu keputusan.

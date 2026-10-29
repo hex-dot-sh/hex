@@ -1,11 +1,19 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let f = x => x\\n  Ok()\\n}\\n\")"
+expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let log = Console.log\\n  let _ = Ok(1)?\\n  Ok()\\n}\\n\")"
 ---
-error: a closure cannot be compiled yet
- --> main.hex:3:11
+error: this function as a value cannot be compiled yet
+ --> main.hex:3:13
   |
-3 |   let f = x => x
-  |           ^^^^^^ comes with T45
+3 |   let log = Console.log
+  |             ^^^^^^^^^^^ comes with T46
+  |
+  = help: the M1 compiler is still being built; see docs/plan.md
+
+error: `?` cannot be compiled yet
+ --> main.hex:4:11
+  |
+4 |   let _ = Ok(1)?
+  |           ^^^^^^ comes with T49
   |
   = help: the M1 compiler is still being built; see docs/plan.md

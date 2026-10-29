@@ -44,7 +44,7 @@ fn instances_and_reference_counts() {
 fn forms_of_later_tasks() {
     insta::assert_snapshot!(ir(
         "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let point = (1, 2)\n  let f = x => x\n  Ok()\n}\n"
+         let point = (1, 2)\n  let log = Console.log\n  let _ = Ok(1)?\n  Ok()\n}\n"
     ));
 }
 
@@ -128,5 +128,17 @@ fn arrays_and_places() {
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          let xs = [\"a\", \"b\"]\n  let mut n = 0\n  for x in xs { n = n + 1 }\n  \
          let _ = first(xs)\n  let _ = tag({name: \"ada\", tags: []}, xs[1])\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
+fn closures_and_boxes() {
+    insta::assert_snapshot!(ir(
+        "let apply = (f: int => int, x: int) => f(x)\n\
+         let each = (xs: array<int>, f: int => unit) => {\n  for x in xs { f(x) }\n}\n\
+         let inc = (x: int) => x + 1\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let step = 2\n  let _ = apply(x => x * step, 3)\n  let _ = apply(inc, 3)\n  \
+         let mut total = 0\n  each([1], x => total = total + x)\n  let _ = total\n  Ok()\n}\n"
     ));
 }
