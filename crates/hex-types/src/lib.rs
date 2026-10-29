@@ -3,6 +3,7 @@
 //! Spec: docs/spec/reference.md, sections 4–11.
 
 pub mod check;
+mod escape;
 mod exhaustive;
 mod literal;
 pub mod resolve;

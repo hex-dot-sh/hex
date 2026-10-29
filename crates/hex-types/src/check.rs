@@ -41,10 +41,15 @@
 //! of a `@deriving(from)` variant (§11, D16). A `result` thrown away in
 //! statement position is an error (D11).
 //!
-//! Done so far (T20–T29): literals (D4), names, `let` and generalization,
+//! A closure may change a `let mut` variable declared outside it only when
+//! passed straight to a parameter that runs it on the spot (D10); see
+//! [`crate::escape`].
+//!
+//! Done so far (T20–T30): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
 //! indexing, pipes, annotations, operators, type declarations, records,
-//! field access, patterns, `switch`, assignment, loops, `return` and `?`.
+//! field access, patterns, `switch`, assignment, loops, `return`, `?` and
+//! closures that change `let mut`.
 //! Still to come: modules in T31, labeled arguments in T32, and `Error.t`
 //! with the stdlib in T33. Until then those forms have the type
 //! [`Type::Error`], and the values passed to them are poisoned (see
@@ -55,6 +60,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
 use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
 use crate::resolve::{DefId, DefKind, Resolution};
@@ -87,6 +93,9 @@ pub struct Checked {
     /// Each type declared with `type`, and the inline record of each
     /// constructor that has one, by id.
     pub types: HashMap<DefId, TypeDecl>,
+    /// For each function bound to a name, whether each positional
+    /// parameter may keep a closure passed to it (§5, see [`crate::escape`]).
+    pub keeps: HashMap<DefId, Vec<bool>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -115,7 +124,11 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     };
     checker.prelude();
     checker.items(&module.items);
-    checker.finish()
+    let closures = escape::analyze(module, res);
+    let mut checked = checker.finish();
+    checked.keeps = closures.keeps;
+    checked.diagnostics.extend(closures.diagnostics);
+    checked
 }
 
 /// Where an expected type came from, for the second label of an error.

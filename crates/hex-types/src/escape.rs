@@ -1,0 +1,741 @@
+//! Closures and `let mut` (§4, §5, D10).
+//!
+//! For every function bound to a name, each positional parameter is either
+//! only used on the spot, or may keep what it receives: it is stored,
+//! returned, captured by a closure that may run later, or passed to a
+//! parameter that keeps it. The stdlib is marked by hand (see
+//! [`STDLIB`]). Recursion is handled by starting from "nothing is kept" and
+//! walking the module again until nothing changes.
+//!
+//! A closure may change a `let mut` variable declared outside it only when
+//! it is written directly as an argument to a parameter that is used on the
+//! spot (D10, option A). Any other closure captures the variable's value,
+//! so changing it is an error that says what keeps the closure.
+//!
+//! Calls into modules not typed yet (T31) and labeled arguments (T32) are
+//! taken as used on the spot, so they cause no errors.
+
+use std::collections::{HashMap, HashSet};
+
+use hex_syntax::ast::*;
+use hex_syntax::{Diagnostic, Span};
+
+use crate::resolve::{DefId, DefKind, Resolution};
+
+/// What a stdlib function does with a closure parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// Stores it and may call it after the call returns: `Http.get`.
+    Stores,
+    /// Runs it on another task: `Task.spawn`.
+    Task,
+}
+
+/// The stdlib parameters that keep a closure, by positional index (the
+/// piped value is index 0). Every other parameter of these modules runs its
+/// closure on the spot, as `Array.forEach`, `Array.sort` and
+/// `Shared.modify` do (§5).
+const STDLIB: &[(&str, &[(usize, Mark)])] = &[
+    ("Http.get", &[(2, Mark::Stores)]),
+    ("Http.post", &[(2, Mark::Stores)]),
+    ("Http.put", &[(2, Mark::Stores)]),
+    ("Http.patch", &[(2, Mark::Stores)]),
+    ("Http.delete", &[(2, Mark::Stores)]),
+    ("Http.use", &[(1, Mark::Stores)]),
+    ("Task.both", &[(0, Mark::Task), (1, Mark::Task)]),
+    ("Task.map", &[(1, Mark::Task)]),
+    ("Task.timeout", &[(0, Mark::Task)]),
+    ("Task.isolate", &[(0, Mark::Task)]),
+    ("Task.spawn", &[(1, Mark::Task)]),
+];
+
+/// The stdlib modules whose closure parameters are all listed in
+/// [`STDLIB`].
+const STDLIB_MODULES: &[&str] = &[
+    "Int", "Float", "String", "Array", "Option", "Result", "Console", "Fs", "Error", "Http",
+    "Task", "Shared", "Channel",
+];
+
+/// The result of [`analyze`].
+#[derive(Debug, Default)]
+pub struct Closures {
+    /// For each function bound to a name, whether each positional
+    /// parameter may keep a closure passed to it; `hex doc` shows this.
+    pub keeps: HashMap<DefId, Vec<bool>>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
+    let mut walker = Walker {
+        res,
+        params: HashMap::new(),
+        param_of: HashMap::new(),
+        depth: HashMap::new(),
+        closures: Vec::new(),
+        registering: true,
+        changed: false,
+        reported: HashSet::new(),
+        diagnostics: Vec::new(),
+    };
+    // The first walk finds every named function, so calls to one defined
+    // later (`let rec`) are known; the others run until nothing changes.
+    walker.items(&module.items);
+    walker.registering = false;
+    loop {
+        walker.changed = false;
+        walker.reported.clear();
+        walker.diagnostics.clear();
+        walker.items(&module.items);
+        if !walker.changed {
+            break;
+        }
+    }
+    let keeps = walker
+        .params
+        .iter()
+        .map(|(id, params)| (*id, params.iter().map(|p| p.kept.is_some()).collect()))
+        .collect();
+    Closures {
+        keeps,
+        diagnostics: walker.diagnostics,
+    }
+}
+
+/// A positional parameter of a named function.
+#[derive(Clone, Copy, Debug)]
+struct Param {
+    /// `None` when the parameter is a pattern other than a name.
+    id: Option<DefId>,
+    /// Where it is first kept, if anywhere.
+    kept: Option<Span>,
+}
+
+/// When a closure passed somewhere runs.
+#[derive(Clone, Debug)]
+enum Runs {
+    /// Before the call returns, on the same task.
+    Here,
+    /// Maybe later, or on another task.
+    Later(Reason),
+    /// Not known until modules (T31) and labeled arguments (T32) are typed.
+    Unknown,
+}
+
+#[derive(Clone, Debug)]
+enum Reason {
+    /// A stdlib function marked [`Mark::Stores`], at its name.
+    Stores(String, Span),
+    /// A stdlib function marked [`Mark::Task`].
+    Task(String, Span),
+    /// A function of this module whose parameter keeps it.
+    Keeps {
+        callee: String,
+        span: Span,
+        param: Option<(String, Span)>,
+    },
+    /// A function that is a parameter or another value, not a named
+    /// function.
+    Opaque(String, Span),
+    /// Partial application, at the `...` or `_`.
+    Partial(Span),
+    /// Bound with `let`, at the name.
+    Bound(String, Span),
+    /// Returned, or stored in a record, array, tuple or constructor.
+    Kept,
+    /// Called where it is written: `(() => ...)()`. It runs on the spot,
+    /// but D10 allows only closures passed as an argument.
+    Called,
+}
+
+#[derive(Debug)]
+struct Closure {
+    span: Span,
+    runs: Runs,
+}
+
+/// How an expression's value is used.
+#[derive(Clone, Debug)]
+enum Usage {
+    /// It is the function being called.
+    Called,
+    /// It is passed to a parameter, or kept in some other way.
+    Passed(Runs),
+}
+
+const KEPT: Usage = Usage::Passed(Runs::Later(Reason::Kept));
+
+/// Only read, never kept: an operand, condition, index or interpolated
+/// value, or a statement whose value is thrown away.
+const READ: Usage = Usage::Passed(Runs::Here);
+
+/// What a call calls, to tell when it runs its closure arguments.
+enum Callee {
+    Named { id: DefId, name: String, span: Span },
+    Stdlib { name: String, span: Span },
+    Opaque { name: String, span: Span },
+    Constructor,
+    Here,
+    Unknown,
+}
+
+struct Walker<'a> {
+    res: &'a Resolution,
+    /// The positional parameters of each function bound to a name.
+    params: HashMap<DefId, Vec<Param>>,
+    /// The function and index of each of those parameters.
+    param_of: HashMap<DefId, (DefId, usize)>,
+    /// How many closures enclose each binding.
+    depth: HashMap<DefId, usize>,
+    /// The closures around the current expression, outermost first.
+    closures: Vec<Closure>,
+    /// Set during the first walk, which only finds named functions.
+    registering: bool,
+    changed: bool,
+    /// Each closure and variable already reported.
+    reported: HashSet<(Span, DefId)>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl Walker<'_> {
+    fn items(&mut self, items: &[Item]) {
+        for item in items {
+            match &item.kind {
+                ItemKind::Let(binding) => self.let_binding(binding),
+                ItemKind::LetRec(bindings) => self.let_rec(bindings),
+                ItemKind::Module { items, .. } | ItemKind::Impl { items, .. } => self.items(items),
+                ItemKind::LetDecl { .. }
+                | ItemKind::Type(_)
+                | ItemKind::Trait { .. }
+                | ItemKind::Open(_)
+                | ItemKind::Include(_) => {}
+            }
+        }
+    }
+
+    fn let_binding(&mut self, binding: &Let) {
+        match (&binding.pattern.kind, &binding.value.kind) {
+            (PatternKind::Var(name), ExprKind::Function(function)) if !binding.mutable => {
+                let id = self.res.bindings.get(&name.span).copied();
+                let runs = Runs::Later(Reason::Bound(name.text.clone(), name.span));
+                self.function(function, binding.value.span, runs, id);
+            }
+            (PatternKind::Var(name), _) => {
+                let runs = Runs::Later(Reason::Bound(name.text.clone(), name.span));
+                self.expr(&binding.value, Usage::Passed(runs));
+            }
+            _ => self.expr(&binding.value, KEPT),
+        }
+        self.bind(&binding.pattern);
+        if let Some(block) = &binding.else_block {
+            self.expr(block, KEPT);
+        }
+    }
+
+    fn let_rec(&mut self, bindings: &[RecBinding]) {
+        for binding in bindings {
+            self.bind_name(&binding.name);
+        }
+        for binding in bindings {
+            let name = &binding.name;
+            let runs = Runs::Later(Reason::Bound(name.text.clone(), name.span));
+            match &binding.value.kind {
+                ExprKind::Function(function) => {
+                    let id = self.res.bindings.get(&name.span).copied();
+                    self.function(function, binding.value.span, runs, id);
+                }
+                _ => self.expr(&binding.value, Usage::Passed(runs)),
+            }
+        }
+    }
+
+    /// A function literal; `named` is the definition it is bound to.
+    fn function(&mut self, function: &Function, span: Span, runs: Runs, named: Option<DefId>) {
+        self.closures.push(Closure { span, runs });
+        let mut params = Vec::new();
+        for param in &function.params {
+            let ParamKind::Positional { pattern, .. } = &param.kind else {
+                continue;
+            };
+            self.bind(pattern);
+            let id = match &pattern.kind {
+                PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
+                _ => None,
+            };
+            params.push(Param { id, kept: None });
+        }
+        for param in &function.params {
+            if let ParamKind::Labeled {
+                default: Some(ParamDefault::Value(value)),
+                ..
+            } = &param.kind
+            {
+                self.expr(value, KEPT);
+            }
+        }
+        if let Some(named) = named {
+            if !self.params.contains_key(&named) {
+                for (index, param) in params.iter().enumerate() {
+                    if let Some(id) = param.id {
+                        self.param_of.insert(id, (named, index));
+                    }
+                }
+                self.params.insert(named, params);
+            }
+        }
+        // The body's value is returned, so a parameter there is kept.
+        self.expr(&function.body, KEPT);
+        self.closures.pop();
+    }
+
+    fn expr(&mut self, expr: &Expr, usage: Usage) {
+        match &expr.kind {
+            ExprKind::Int { .. }
+            | ExprKind::Float { .. }
+            | ExprKind::String(_)
+            | ExprKind::Char(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Unit
+            | ExprKind::Constructor(_)
+            | ExprKind::Break
+            | ExprKind::Continue => {}
+            ExprKind::Var(path) => {
+                if let Some(id) = self.local(path) {
+                    let kept = match usage {
+                        Usage::Called | Usage::Passed(Runs::Here | Runs::Unknown) => false,
+                        Usage::Passed(Runs::Later(_)) => true,
+                    };
+                    self.used(id, expr.span, kept);
+                }
+            }
+            ExprKind::Function(function) => {
+                let runs = match usage {
+                    Usage::Called => Runs::Later(Reason::Called),
+                    Usage::Passed(runs) => runs,
+                };
+                self.function(function, expr.span, runs, None);
+            }
+            ExprKind::Template(parts) => {
+                for part in parts {
+                    if let TemplatePart::Expr(e) = part {
+                        self.expr(e, READ);
+                    }
+                }
+            }
+            ExprKind::Block(stmts) => self.block(stmts),
+            ExprKind::Record { spread, fields } => {
+                if let Some(spread) = spread {
+                    self.expr(spread, KEPT);
+                }
+                for field in fields {
+                    match &field.value {
+                        Some(value) => self.expr(value, KEPT),
+                        None => {
+                            if let Some(&id) = self.res.uses.get(&field.name.span) {
+                                self.used(id, field.name.span, true);
+                            }
+                        }
+                    }
+                }
+            }
+            ExprKind::Tuple(elements) | ExprKind::Array(elements) => {
+                for element in elements {
+                    self.expr(element, KEPT);
+                }
+            }
+            ExprKind::Call { callee, args } => self.call(callee, None, args),
+            ExprKind::Pipe { value, func, args } => {
+                self.call(func, Some(value), args.as_deref().unwrap_or_default())
+            }
+            ExprKind::Field { value, .. } => self.expr(value, READ),
+            ExprKind::Index { value, index } => {
+                self.expr(value, READ);
+                self.expr(index, READ);
+            }
+            ExprKind::Try(value) | ExprKind::Unary { operand: value, .. } => self.expr(value, READ),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs, READ);
+                self.expr(rhs, READ);
+            }
+            ExprKind::Assign { target, value } => {
+                self.assign(target);
+                self.expr(value, KEPT);
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                self.expr(cond, READ);
+                self.expr(then_block, KEPT);
+                if let Some(else_branch) = else_branch {
+                    self.expr(else_branch, KEPT);
+                }
+            }
+            ExprKind::Switch { value, arms } => {
+                self.expr(value, KEPT);
+                for arm in arms {
+                    self.bind(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard, READ);
+                    }
+                    self.expr(&arm.body, KEPT);
+                }
+            }
+            ExprKind::For {
+                pattern,
+                iter,
+                body,
+            } => {
+                match iter {
+                    ForIter::Range { start, end, .. } => {
+                        self.expr(start, READ);
+                        self.expr(end, READ);
+                    }
+                    ForIter::Each(values) => self.expr(values, KEPT),
+                }
+                self.bind(pattern);
+                self.expr(body, READ);
+            }
+            ExprKind::While { cond, body } => {
+                self.expr(cond, READ);
+                self.expr(body, READ);
+            }
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(value, KEPT);
+                }
+            }
+        }
+    }
+
+    fn block(&mut self, stmts: &[Stmt]) {
+        for (index, stmt) in stmts.iter().enumerate() {
+            match &stmt.kind {
+                StmtKind::Let(binding) => self.let_binding(binding),
+                StmtKind::LetRec(bindings) => self.let_rec(bindings),
+                StmtKind::Open(_) => {}
+                // The last statement is the block's value.
+                StmtKind::Expr(expr) if index + 1 == stmts.len() => self.expr(expr, KEPT),
+                StmtKind::Expr(expr) => self.expr(expr, READ),
+            }
+        }
+    }
+
+    /// `callee(args)`, or `piped->callee(args)` with `piped` first.
+    fn call(&mut self, callee: &Expr, piped: Option<&Expr>, args: &[Arg]) {
+        let partial = args.iter().find_map(|arg| match arg.kind {
+            ArgKind::Placeholder | ArgKind::Partial => Some(arg.span),
+            _ => None,
+        });
+        let kind = self.callee(callee);
+        if !matches!(callee.kind, ExprKind::Constructor(_)) {
+            self.expr(callee, Usage::Called);
+        }
+        let positional = piped
+            .into_iter()
+            .chain(args.iter().filter_map(|arg| match &arg.kind {
+                ArgKind::Positional(value) => Some(value),
+                _ => None,
+            }));
+        for (index, value) in positional.enumerate() {
+            let runs = match partial {
+                Some(span) => Runs::Later(Reason::Partial(span)),
+                None => self.runs(&kind, index),
+            };
+            self.expr(value, Usage::Passed(runs));
+        }
+        for arg in args {
+            if let ArgKind::Labeled {
+                value: Some(value), ..
+            } = &arg.kind
+            {
+                self.expr(value, Usage::Passed(Runs::Unknown));
+            }
+        }
+    }
+
+    fn callee(&self, callee: &Expr) -> Callee {
+        let path = match &callee.kind {
+            ExprKind::Var(path) => path,
+            ExprKind::Constructor(_) => return Callee::Constructor,
+            _ => {
+                return Callee::Opaque {
+                    name: "this function".to_string(),
+                    span: callee.span,
+                }
+            }
+        };
+        let name: Vec<&str> = path.segments.iter().map(|n| n.text.as_str()).collect();
+        let span = path.span;
+        if let [segment] = path.segments.as_slice() {
+            let Some(&id) = self.res.uses.get(&segment.span) else {
+                return Callee::Unknown;
+            };
+            let name = segment.text.clone();
+            return if self.params.contains_key(&id) {
+                Callee::Named { id, name, span }
+            } else if self.res.def(id).span.is_none() {
+                // The prelude: `panic`.
+                Callee::Here
+            } else if matches!(self.res.def(id).kind, DefKind::Value { .. }) {
+                Callee::Opaque {
+                    name: format!("`{name}`"),
+                    span,
+                }
+            } else {
+                Callee::Unknown
+            };
+        }
+        match name.as_slice() {
+            [module, _] if STDLIB_MODULES.contains(module) => Callee::Stdlib {
+                name: name.join("."),
+                span,
+            },
+            _ => Callee::Unknown,
+        }
+    }
+
+    /// When `callee` runs a closure passed as its positional argument
+    /// `index`.
+    fn runs(&self, callee: &Callee, index: usize) -> Runs {
+        match callee {
+            Callee::Named { id, name, span } => {
+                let Some(param) = self.params[id].get(index) else {
+                    return Runs::Here;
+                };
+                if param.kept.is_none() {
+                    return Runs::Here;
+                }
+                let param = param.id.and_then(|id| {
+                    let def = self.res.def(id);
+                    Some((def.name.clone(), param.kept?))
+                });
+                Runs::Later(Reason::Keeps {
+                    callee: name.clone(),
+                    span: *span,
+                    param,
+                })
+            }
+            Callee::Stdlib { name, span } => {
+                let marks = STDLIB
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map_or(&[][..], |(_, marks)| marks);
+                match marks.iter().find(|(i, _)| *i == index) {
+                    Some((_, Mark::Stores)) => Runs::Later(Reason::Stores(name.clone(), *span)),
+                    Some((_, Mark::Task)) => Runs::Later(Reason::Task(name.clone(), *span)),
+                    None => Runs::Here,
+                }
+            }
+            Callee::Opaque { name, span } => Runs::Later(Reason::Opaque(name.clone(), *span)),
+            Callee::Constructor => Runs::Later(Reason::Kept),
+            Callee::Here => Runs::Here,
+            Callee::Unknown => Runs::Unknown,
+        }
+    }
+
+    /// The definition of a name that is not in a module.
+    fn local(&self, path: &Path) -> Option<DefId> {
+        let [name] = path.segments.as_slice() else {
+            return None;
+        };
+        self.res.uses.get(&name.span).copied()
+    }
+
+    /// A use of `id` at `span`; `kept` when the value goes somewhere that
+    /// keeps it.
+    fn used(&mut self, id: DefId, span: Span, kept: bool) {
+        if self.registering {
+            return;
+        }
+        let Some(&(function, index)) = self.param_of.get(&id) else {
+            return;
+        };
+        if !kept && self.crossed(id).is_none() {
+            return;
+        }
+        let param = &mut self.params.get_mut(&function).expect("registered")[index];
+        if param.kept.is_none() {
+            param.kept = Some(span);
+            self.changed = true;
+        }
+    }
+
+    /// The outermost closure between the binding of `id` and here that may
+    /// run later.
+    fn crossed(&self, id: DefId) -> Option<&Closure> {
+        let depth = *self.depth.get(&id)?;
+        self.closures
+            .get(depth..)?
+            .iter()
+            .find(|c| matches!(c.runs, Runs::Later(_)))
+    }
+
+    /// Checks that the variable changed by `target` may be changed here.
+    fn assign(&mut self, target: &Expr) {
+        let mut root = target;
+        loop {
+            match &root.kind {
+                ExprKind::Field { value, .. } => root = value,
+                ExprKind::Index { value, index } => {
+                    self.expr(index, READ);
+                    root = value;
+                }
+                _ => break,
+            }
+        }
+        let ExprKind::Var(path) = &root.kind else {
+            return self.expr(root, KEPT);
+        };
+        let Some(id) = self.local(path) else {
+            return;
+        };
+        if self.registering
+            || !matches!(self.res.def(id).kind, DefKind::Value { mutable: true, .. })
+        {
+            return;
+        }
+        let Some(closure) = self.crossed(id) else {
+            return;
+        };
+        let Runs::Later(reason) = &closure.runs else {
+            unreachable!("crossed only finds closures that run later");
+        };
+        let key = (closure.span, id);
+        let diagnostic = changed_in_closure(self.res, id, root.span, closure.span, reason);
+        if self.reported.insert(key) {
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn bind(&mut self, pattern: &Pattern) {
+        match &pattern.kind {
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Range { .. }
+            | PatternKind::Unit => {}
+            PatternKind::Var(name) => self.bind_name(name),
+            PatternKind::Constructor { args, .. } => {
+                for arg in args.iter().flatten() {
+                    self.bind(arg);
+                }
+            }
+            PatternKind::Tuple(elements) | PatternKind::Or(elements) => {
+                for element in elements {
+                    self.bind(element);
+                }
+            }
+            PatternKind::Record(fields) => {
+                for field in fields {
+                    match &field.pattern {
+                        Some(pattern) => self.bind(pattern),
+                        None => self.bind_name(&field.name),
+                    }
+                }
+            }
+            PatternKind::Array { elements, rest } => {
+                for element in elements.iter().chain(rest.as_deref()) {
+                    self.bind(element);
+                }
+            }
+            PatternKind::As { pattern, name } => {
+                self.bind(pattern);
+                self.bind_name(name);
+            }
+        }
+    }
+
+    fn bind_name(&mut self, name: &Name) {
+        if let Some(&id) = self.res.bindings.get(&name.span) {
+            self.depth.insert(id, self.closures.len());
+        }
+    }
+}
+
+/// The error for changing the `let mut` variable `id` at `span` inside the
+/// closure at `closure`, which may run later for `reason`.
+fn changed_in_closure(
+    res: &Resolution,
+    id: DefId,
+    span: Span,
+    closure: Span,
+    reason: &Reason,
+) -> Diagnostic {
+    let name = &res.def(id).name;
+    let on_the_spot = format!(
+        "only a closure passed straight to a function that runs it on the spot, \
+         such as `Array.forEach`, may change `{name}`"
+    );
+    let (message, secondary, help) = match reason {
+        Reason::Stores(callee, at) => (
+            format!("`{callee}` stores this closure and may call it after this function returns"),
+            Some((*at, "the closure is passed here".to_string())),
+            "keep data that many requests change in `Shared`".to_string(),
+        ),
+        Reason::Task(callee, at) => (
+            format!("`{callee}` runs this closure on another task"),
+            Some((*at, "the closure is passed here".to_string())),
+            format!(
+                "a `let mut` variable cannot cross tasks; return the result instead of \
+                 changing `{name}`, or keep data that many tasks change in `Shared`"
+            ),
+        ),
+        Reason::Keeps {
+            callee, span: at, ..
+        } => (
+            format!("`{callee}` may keep this closure and call it after this function returns"),
+            Some((*at, "the closure is passed here".to_string())),
+            format!(
+                "change `{name}` outside the closure, or have the closure return the new value"
+            ),
+        ),
+        Reason::Opaque(callee, at) => (
+            format!("cannot tell whether {callee} runs this closure on the spot"),
+            Some((*at, "its body is not known here".to_string())),
+            format!(
+                "{on_the_spot}; Hex knows this only for a function declared as \
+                 `let name = (...) => ...`"
+            ),
+        ),
+        Reason::Partial(at) => (
+            "partial application keeps this closure in the new function".to_string(),
+            Some((*at, "the new function is made here".to_string())),
+            format!("pass every argument, or change `{name}` outside the closure"),
+        ),
+        Reason::Bound(binding, at) => (
+            format!("a closure stored in `{binding}` cannot change `{name}`"),
+            Some((*at, "the closure is stored here".to_string())),
+            format!("{on_the_spot}; have `{binding}` return the new value instead"),
+        ),
+        Reason::Kept => (
+            format!("a closure kept as a value cannot change `{name}`"),
+            Some((closure, "this closure is kept".to_string())),
+            on_the_spot,
+        ),
+        Reason::Called => (
+            format!("a closure called where it is written cannot change `{name}`"),
+            Some((closure, "this closure".to_string())),
+            format!("change `{name}` without a closure"),
+        ),
+    };
+    let label = match reason {
+        Reason::Bound(..) | Reason::Kept | Reason::Called => "changed here".to_string(),
+        _ => format!("so it cannot change `{name}` here"),
+    };
+    let mut diagnostic = Diagnostic::error(message, span).with_label(label);
+    if let Some((at, label)) = secondary {
+        diagnostic = diagnostic.with_secondary(at, label);
+    }
+    if let Reason::Keeps {
+        callee,
+        param: Some((param, kept)),
+        ..
+    } = reason
+    {
+        diagnostic = diagnostic.with_secondary(*kept, format!("`{callee}` keeps `{param}` here"));
+    }
+    if let Some(def) = res.def(id).span {
+        diagnostic = diagnostic.with_secondary(def, "declared outside the closure");
+    }
+    diagnostic.with_help(help)
+}

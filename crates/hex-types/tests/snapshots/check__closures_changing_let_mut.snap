@@ -1,0 +1,144 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"let ok = (items: array<int>) => {\\n  let mut total = 0\\n  \\\n         items->Array.forEach(item => total = total + item)\\n  \\\n         items->Array.forEach(x => items->Array.forEach(y => total = total + x * y))\\n  \\\n         let f = () => {\\n    let mut own = 0\\n    own = own + 1\\n    own\\n  }\\n  \\\n         let get = () => total + 1\\n  total + f() + get()\\n}\\n\\\n         let byHttp = router => {\\n  let mut total = 0\\n  \\\n         router->Http.get(\\\"/hit\\\", _ => {\\n    total = total + 1\\n    Ok(Http.text(\\\"ok\\\"))\\n  })\\n}\\n\\\n         let byTask = s => {\\n  let mut n = 0\\n  s->Task.spawn(() => n = n + 1)\\n  n\\n}\\n\\\n         let register = f => [f]\\n\\\n         let byUser = () => {\\n  let mut n = 0\\n  let _ = register(() => n = n + 1)\\n  n\\n}\\n\\\n         let byParam = run => {\\n  let mut n = 0\\n  run(() => n = n + 1)\\n  n\\n}\\n\\\n         let byLet = () => {\\n  let mut n = 0\\n  let inc = () => n = n + 1\\n  inc()\\n  n\\n}\\n\\\n         let byValue = () => {\\n  let mut n = 0\\n  let fs = [() => n = n + 1]\\n  n\\n}\\n\\\n         let twice = (f, x) => {\\n  f()\\n  f()\\n  x\\n}\\n\\\n         let byPartial = () => {\\n  let mut n = 0\\n  let g = twice(() => n = n + 1, ...)\\n  n\\n}\\n\\\n         let nested = () => {\\n  let mut n = 0\\n  \\\n         let inc = () => [1]->Array.forEach(x => n = n + x)\\n  n\\n}\\n\\\n         let places = () => {\\n  let mut xs = [1, 2]\\n  let f = () => {\\n    xs[0] = 5\\n    xs[1] = 6\\n  }\\n  xs\\n}\\n\\\n         let mutParam = (mut v: array<int>) => {\\n  let keep = () => v[0] = 1\\n  v\\n}\\n\\\n         let called = () => {\\n  let mut n = 0\\n  (() => n = n + 1)()\\n  n\\n}\\n\")"
+---
+ok(items: here)
+byHttp(router: here)
+byTask(s: here)
+register(f: kept)
+byUser()
+byParam(run: here)
+byLet()
+byValue()
+twice(f: here, x: kept)
+byPartial()
+nested()
+places()
+mutParam(v: kept)
+called()
+
+error: `Http.get` stores this closure and may call it after this function returns
+  --> test.hex:16:5
+   |
+14 |   let mut total = 0
+   |           ----- declared outside the closure
+15 |   router->Http.get("/hit", _ => {
+   |           -------- the closure is passed here
+16 |     total = total + 1
+   |     ^^^^^ so it cannot change `total` here
+   |
+   = help: keep data that many requests change in `Shared`
+
+error: `Task.spawn` runs this closure on another task
+  --> test.hex:22:23
+   |
+21 |   let mut n = 0
+   |           - declared outside the closure
+22 |   s->Task.spawn(() => n = n + 1)
+   |      ---------- the closure is passed here
+   |                       ^ so it cannot change `n` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `n`, or keep data that many tasks change in `Shared`
+
+error: `register` may keep this closure and call it after this function returns
+  --> test.hex:28:26
+   |
+25 | let register = f => [f]
+   |                      - `register` keeps `f` here
+...
+27 |   let mut n = 0
+   |           - declared outside the closure
+28 |   let _ = register(() => n = n + 1)
+   |           -------- the closure is passed here
+   |                          ^ so it cannot change `n` here
+   |
+   = help: change `n` outside the closure, or have the closure return the new value
+
+error: cannot tell whether `run` runs this closure on the spot
+  --> test.hex:33:13
+   |
+32 |   let mut n = 0
+   |           - declared outside the closure
+33 |   run(() => n = n + 1)
+   |   --- its body is not known here
+   |             ^ so it cannot change `n` here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; Hex knows this only for a function declared as `let name = (...) => ...`
+
+error: a closure stored in `inc` cannot change `n`
+  --> test.hex:38:19
+   |
+37 |   let mut n = 0
+   |           - declared outside the closure
+38 |   let inc = () => n = n + 1
+   |       --- the closure is stored here
+   |                   ^ changed here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; have `inc` return the new value instead
+
+error: a closure kept as a value cannot change `n`
+  --> test.hex:44:19
+   |
+43 |   let mut n = 0
+   |           - declared outside the closure
+44 |   let fs = [() => n = n + 1]
+   |             --------------- this closure is kept
+   |                   ^ changed here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`
+
+error: partial application keeps this closure in the new function
+  --> test.hex:54:23
+   |
+53 |   let mut n = 0
+   |           - declared outside the closure
+54 |   let g = twice(() => n = n + 1, ...)
+   |                       ^ so it cannot change `n` here
+   |                                  --- the new function is made here
+   |
+   = help: pass every argument, or change `n` outside the closure
+
+error: a closure stored in `inc` cannot change `n`
+  --> test.hex:59:43
+   |
+58 |   let mut n = 0
+   |           - declared outside the closure
+59 |   let inc = () => [1]->Array.forEach(x => n = n + x)
+   |       --- the closure is stored here
+   |                                           ^ changed here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; have `inc` return the new value instead
+
+error: a closure stored in `f` cannot change `xs`
+  --> test.hex:65:5
+   |
+63 |   let mut xs = [1, 2]
+   |           -- declared outside the closure
+64 |   let f = () => {
+   |       - the closure is stored here
+65 |     xs[0] = 5
+   |     ^^ changed here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `xs`; have `f` return the new value instead
+
+error: a closure stored in `keep` cannot change `v`
+  --> test.hex:71:20
+   |
+70 | let mutParam = (mut v: array<int>) => {
+   |                     - declared outside the closure
+71 |   let keep = () => v[0] = 1
+   |       ---- the closure is stored here
+   |                    ^ changed here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `v`; have `keep` return the new value instead
+
+error: a closure called where it is written cannot change `n`
+  --> test.hex:76:10
+   |
+75 |   let mut n = 0
+   |           - declared outside the closure
+76 |   (() => n = n + 1)()
+   |   ----------------- this closure
+   |          ^ changed here
+   |
+   = help: change `n` without a closure

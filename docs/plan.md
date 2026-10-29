@@ -196,7 +196,7 @@ sumber .hex
   dengan saran `let ... else` atau `Option.okOr`), fungsi pembungkus harus
   mengembalikan `result`, konversi menurut D16, nilai `result` yang dibuang
   (D11).
-- [ ] **T30: Closure dan `let mut`.** Untuk setiap parameter fungsi,
+- [x] **T30: Closure dan `let mut`.** Untuk setiap parameter fungsi,
   disimpulkan apakah closure yang diterimanya bisa lolos (disimpan,
   dikembalikan, ditangkap closure yang lolos, diteruskan ke parameter yang
   lolos). Signature stdlib ditandai secara internal. Assignment ke `let mut`
@@ -211,7 +211,9 @@ sumber .hex
   menyusul di T46–T50. Modul prelude tersedia tanpa import. `pub let main`
   wajib ada dengan tipe `array<string> => result<unit, 'e>` dan `'e: Show`.
   Parameter inout stdlib (D9) ditandai, dan argumennya dicek dengan aturan
-  tempat dari T27 (`mutable_place`).
+  tempat dari T27 (`mutable_place`); di dalam closure, argumen inout juga
+  dicek dengan aturan D10 dari T30 seperti assignment. Tanda closure stdlib
+  (`escape::STDLIB`) dipindah ke dekat signature-nya.
   `trait`/`impl` buatan pengguna dan dekorator selain `deriving(from)` →
   error "not supported yet" yang menyebut milestone-nya. Semua `examples/m1`
   lolos cek tipe, dan AST bertipe tidak menyisakan variabel tipe.

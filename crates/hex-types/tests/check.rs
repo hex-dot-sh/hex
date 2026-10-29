@@ -1,6 +1,6 @@
 //! Snapshot tests for type inference.
 
-use hex_syntax::ast::{ItemKind, PatternKind};
+use hex_syntax::ast::{ExprKind, ItemKind, ParamKind, PatternKind};
 use hex_syntax::{parse, SourceFile};
 use hex_types::{check, resolve, Printer};
 
@@ -626,5 +626,107 @@ fn question_mark_errors() {
          let f = (n: int): result<int, string> => {\n  let v = n?\n  Ok(v)\n}\n\
          let g = () => {\n  load()\n  ()\n}\n\
          let h = (xs: array<int>) => {\n  for x in xs { load() }\n}\n"
+    ));
+}
+
+/// For each top-level function, whether each positional parameter keeps a
+/// closure passed to it (§5), then every error, rendered.
+fn keeps(text: &str) -> String {
+    let file = SourceFile::new("test.hex", text);
+    let parsed = parse(&file);
+    if let Some(d) = parsed.diagnostics.first() {
+        panic!("parse error:\n{}", d.render(&file));
+    }
+    let res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &res);
+    let mut out = String::new();
+    for item in &parsed.module.items {
+        let bindings: Vec<_> = match &item.kind {
+            ItemKind::Let(binding) => match &binding.pattern.kind {
+                PatternKind::Var(name) => vec![(name, &binding.value)],
+                _ => Vec::new(),
+            },
+            ItemKind::LetRec(bindings) => bindings.iter().map(|b| (&b.name, &b.value)).collect(),
+            _ => Vec::new(),
+        };
+        for (name, value) in bindings {
+            let ExprKind::Function(function) = &value.kind else {
+                continue;
+            };
+            let Some(flags) = checked.keeps.get(&res.bindings[&name.span]) else {
+                continue;
+            };
+            let params: Vec<String> = function
+                .params
+                .iter()
+                .filter_map(|param| match &param.kind {
+                    ParamKind::Positional { pattern, .. } => match &pattern.kind {
+                        PatternKind::Var(name) => Some(name.text.clone()),
+                        _ => Some("_".to_string()),
+                    },
+                    ParamKind::Labeled { .. } => None,
+                })
+                .zip(flags)
+                .map(|(param, kept)| format!("{param}: {}", if *kept { "kept" } else { "here" }))
+                .collect();
+            out.push_str(&format!("{}({})\n", name.text, params.join(", ")));
+        }
+    }
+    for diagnostic in res.diagnostics.iter().chain(&checked.diagnostics) {
+        out.push('\n');
+        out.push_str(&diagnostic.render(&file));
+    }
+    out
+}
+
+#[test]
+fn closure_parameters() {
+    insta::assert_snapshot!(keeps(
+        "let each = (xs: array<int>, f) => xs->Array.forEach(f)\n\
+         let store = f => [f]\n\
+         let ret = f => f\n\
+         let later = f => () => f()\n\
+         let now = f => {\n  f()\n  f()\n}\n\
+         let wrapped = f => [1, 2]->Array.forEach(x => f(x))\n\
+         let deferred = f => {\n  let g = () => f()\n  g\n}\n\
+         let pass = f => store(f)\n\
+         let passHere = f => now(f)\n\
+         let rec repeat = (f, n) => if n > 0 {\n  f()\n  repeat(f, n - 1)\n}\n\
+         let rec ping = (f, n) => if n > 0 { pong(f, n - 1) }\n\
+         and pong = (f, n) => ping(f, n)\n\
+         let rec a = f => b(f)\n\
+         and b = f => [f]\n\
+         let serve = (router, f) => router->Http.get(\"/\", f)\n\
+         let spawn = (s, f) => s->Task.spawn(f)\n\
+         let both = (f, g) => Task.both(f, g)\n\
+         let indirect = (h, f) => h(f)\n\
+         let partial = f => store(f, ...)\n\
+         let other = f => Db.run(f)\n"
+    ));
+}
+
+#[test]
+fn closures_changing_let_mut() {
+    insta::assert_snapshot!(keeps(
+        "let ok = (items: array<int>) => {\n  let mut total = 0\n  \
+         items->Array.forEach(item => total = total + item)\n  \
+         items->Array.forEach(x => items->Array.forEach(y => total = total + x * y))\n  \
+         let f = () => {\n    let mut own = 0\n    own = own + 1\n    own\n  }\n  \
+         let get = () => total + 1\n  total + f() + get()\n}\n\
+         let byHttp = router => {\n  let mut total = 0\n  \
+         router->Http.get(\"/hit\", _ => {\n    total = total + 1\n    Ok(Http.text(\"ok\"))\n  })\n}\n\
+         let byTask = s => {\n  let mut n = 0\n  s->Task.spawn(() => n = n + 1)\n  n\n}\n\
+         let register = f => [f]\n\
+         let byUser = () => {\n  let mut n = 0\n  let _ = register(() => n = n + 1)\n  n\n}\n\
+         let byParam = run => {\n  let mut n = 0\n  run(() => n = n + 1)\n  n\n}\n\
+         let byLet = () => {\n  let mut n = 0\n  let inc = () => n = n + 1\n  inc()\n  n\n}\n\
+         let byValue = () => {\n  let mut n = 0\n  let fs = [() => n = n + 1]\n  n\n}\n\
+         let twice = (f, x) => {\n  f()\n  f()\n  x\n}\n\
+         let byPartial = () => {\n  let mut n = 0\n  let g = twice(() => n = n + 1, ...)\n  n\n}\n\
+         let nested = () => {\n  let mut n = 0\n  \
+         let inc = () => [1]->Array.forEach(x => n = n + x)\n  n\n}\n\
+         let places = () => {\n  let mut xs = [1, 2]\n  let f = () => {\n    xs[0] = 5\n    xs[1] = 6\n  }\n  xs\n}\n\
+         let mutParam = (mut v: array<int>) => {\n  let keep = () => v[0] = 1\n  v\n}\n\
+         let called = () => {\n  let mut n = 0\n  (() => n = n + 1)()\n  n\n}\n"
     ));
 }

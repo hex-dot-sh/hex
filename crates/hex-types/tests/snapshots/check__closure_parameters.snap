@@ -1,0 +1,24 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"let each = (xs: array<int>, f) => xs->Array.forEach(f)\\n\\\n         let store = f => [f]\\n\\\n         let ret = f => f\\n\\\n         let later = f => () => f()\\n\\\n         let now = f => {\\n  f()\\n  f()\\n}\\n\\\n         let wrapped = f => [1, 2]->Array.forEach(x => f(x))\\n\\\n         let deferred = f => {\\n  let g = () => f()\\n  g\\n}\\n\\\n         let pass = f => store(f)\\n\\\n         let passHere = f => now(f)\\n\\\n         let rec repeat = (f, n) => if n > 0 {\\n  f()\\n  repeat(f, n - 1)\\n}\\n\\\n         let rec ping = (f, n) => if n > 0 { pong(f, n - 1) }\\n\\\n         and pong = (f, n) => ping(f, n)\\n\\\n         let rec a = f => b(f)\\n\\\n         and b = f => [f]\\n\\\n         let serve = (router, f) => router->Http.get(\\\"/\\\", f)\\n\\\n         let spawn = (s, f) => s->Task.spawn(f)\\n\\\n         let both = (f, g) => Task.both(f, g)\\n\\\n         let indirect = (h, f) => h(f)\\n\\\n         let partial = f => store(f, ...)\\n\\\n         let other = f => Db.run(f)\\n\")"
+---
+each(xs: here, f: here)
+store(f: kept)
+ret(f: kept)
+later(f: kept)
+now(f: here)
+wrapped(f: here)
+deferred(f: kept)
+pass(f: kept)
+passHere(f: here)
+repeat(f: here, n: here)
+ping(f: here, n: here)
+pong(f: here, n: here)
+a(f: kept)
+b(f: kept)
+serve(router: here, f: kept)
+spawn(s: here, f: kept)
+both(f: kept, g: kept)
+indirect(h: here, f: kept)
+partial(f: kept)
+other(f: here)
