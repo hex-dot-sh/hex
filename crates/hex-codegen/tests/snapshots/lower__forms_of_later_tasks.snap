@@ -1,12 +1,12 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         Console.log(`${1 + 2}`)\\n  let f = x => x\\n  Ok()\\n}\\n\")"
+expression: "ir(\"pub let main = (args: array<string>): result<unit, Error.t> => {\\n  \\\n         let point = (1, 2)\\n  let f = x => x\\n  Ok()\\n}\\n\")"
 ---
-error: a template string cannot be compiled yet
+error: a record or tuple cannot be compiled yet
  --> main.hex:2:15
   |
-2 |   Console.log(`${1 + 2}`)
-  |               ^^^^^^^^^^ comes with T40
+2 |   let point = (1, 2)
+  |               ^^^^^^ comes with T41
   |
   = help: the M1 compiler is still being built; see docs/plan.md
 

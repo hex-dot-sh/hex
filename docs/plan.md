@@ -262,7 +262,7 @@ sumber .hex
   `while`, `for` atas range, `break`, `continue`, `return`, `let ... else`. Tail call dengan `return_call`: test
   rekursi diri sendiri dan rekursi bersama sedalam 10⁷ tetap jalan. Juga `&&`/`||` dan test e2e
   untuk perbandingan dan float dari T38.
-- [ ] **T40: Show dasar dan interpolasi.** Template string, `Console.log`
+- [x] **T40: Show dasar dan interpolasi.** Template string, `Console.log`
   polimorfik, format int, float, bool, char, string dan unit (D6).
   **fib.hex jalan.**
 - [ ] **T41: Nilai heap.** Tuple, record, varian (inline record, tipe

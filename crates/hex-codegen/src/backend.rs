@@ -838,6 +838,19 @@ impl Emit<'_> {
                 let (x, y) = (self.get(b, *x), self.get(b, *y));
                 Some(compare(b, *op, operand, x, y))
             }
+            Value::IntToInt(x) => {
+                let from = self.function.vars[x.0 as usize];
+                let x = self.get(b, *x).expect("an integer");
+                let (from_t, to_t) = (b.func.dfg.value_type(x), clif_type(ty, pointer)?);
+                Some(match from_t.bits().cmp(&to_t.bits()) {
+                    std::cmp::Ordering::Equal => x,
+                    std::cmp::Ordering::Greater => b.ins().ireduce(to_t, x),
+                    std::cmp::Ordering::Less if matches!(from, Ty::Int { signed: true, .. }) => {
+                        b.ins().sextend(to_t, x)
+                    }
+                    std::cmp::Ordering::Less => b.ins().uextend(to_t, x),
+                })
+            }
             Value::IntToFloat(x) => {
                 let signed = matches!(
                     self.function.vars[x.0 as usize],

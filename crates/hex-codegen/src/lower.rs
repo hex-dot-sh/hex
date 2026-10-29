@@ -387,17 +387,6 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// The runtime function that stands for a stdlib declaration with these
-/// argument types, if there is one yet.
-fn runtime_symbol(module: &str, name: &str, args: &[Type]) -> Option<&'static str> {
-    let string = Type::Con(TyCon::String, Vec::new());
-    match (module, name, args) {
-        ("Console", "log", [arg]) if *arg == string => Some("hex_console_log_string"),
-        ("Console", "error", [arg]) if *arg == string => Some("hex_console_error_string"),
-        _ => None,
-    }
-}
-
 /// Lowers the body of one function instance.
 struct Builder<'a, 'b> {
     cx: &'b mut Lowerer<'a>,
@@ -591,6 +580,7 @@ impl Builder<'_, '_> {
             ExprKind::Pipe { value, func, args } => {
                 self.call(expr, func, Some(value), args.as_deref().unwrap_or_default())
             }
+            ExprKind::Template(parts) => self.template(parts),
             ExprKind::If {
                 cond,
                 then_block,
@@ -669,7 +659,6 @@ impl Builder<'_, '_> {
             other => {
                 let (what, task) = match other {
                     ExprKind::For { .. } => ("a `for` over an array", "T44"),
-                    ExprKind::Template(_) => ("a template string", "T40"),
                     ExprKind::Tuple(_) | ExprKind::Record { .. } | ExprKind::Field { .. } => {
                         ("a record or tuple", "T41")
                     }
@@ -784,6 +773,84 @@ impl Builder<'_, '_> {
             (_, Some(op)) => self.let_(Ty::Bool, Value::Compare(op, a, b)),
             _ => unreachable!("checked above"),
         }
+    }
+
+    /// `` `total: ${n}` ``: each part as text, joined from left to right.
+    fn template(&mut self, parts: &[TemplatePart]) -> VarId {
+        let mut joined: Option<VarId> = None;
+        for part in parts {
+            let text = match part {
+                TemplatePart::Text(text) if text.is_empty() => continue,
+                TemplatePart::Text(text) => {
+                    let id = self.cx.string(text);
+                    self.let_(Ty::Obj, Value::Const(Const::Str(id)))
+                }
+                TemplatePart::Expr(e) => {
+                    let value = self.expr(e);
+                    let ty = self.type_at(e.span);
+                    match self.show(value, &ty, e.span) {
+                        Some(text) => text,
+                        None => continue,
+                    }
+                }
+            };
+            joined = Some(match joined {
+                None => text,
+                Some(before) => self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_string_concat", vec![before, text]),
+                ),
+            });
+        }
+        match joined {
+            Some(text) => text,
+            None => {
+                let id = self.cx.string("");
+                self.let_(Ty::Obj, Value::Const(Const::Str(id)))
+            }
+        }
+    }
+
+    /// `value` as a string, as Show writes it at the top level: a string
+    /// or char as it is (D6). Records, variants and arrays come with T43.
+    fn show(&mut self, value: VarId, ty: &Type, span: Span) -> Option<VarId> {
+        let symbol = match self.vars[value.0 as usize] {
+            Ty::Obj if matches!(ty, Type::Con(TyCon::String, _)) => return Some(value),
+            Ty::Obj => {
+                self.cx
+                    .unsupported("showing records, variants and arrays", "T43", span);
+                return None;
+            }
+            Ty::Int { bits: 128, signed } => {
+                let symbol = if signed {
+                    "hex_show_i128"
+                } else {
+                    "hex_show_u128"
+                };
+                return Some(self.let_(Ty::Obj, Value::Runtime(symbol, vec![value])));
+            }
+            Ty::Int { bits, signed } => {
+                // Every narrower integer is shown as a 64-bit one.
+                let wide = Ty::Int { bits: 64, signed };
+                let value = if bits == 64 {
+                    value
+                } else {
+                    self.let_(wide, Value::IntToInt(value))
+                };
+                let symbol = if signed {
+                    "hex_show_i64"
+                } else {
+                    "hex_show_u64"
+                };
+                return Some(self.let_(Ty::Obj, Value::Runtime(symbol, vec![value])));
+            }
+            Ty::F64 => "hex_show_f64",
+            Ty::F32 => "hex_show_f32",
+            Ty::Bool => "hex_show_bool",
+            Ty::Char => "hex_show_char",
+            Ty::Unit => return Some(self.let_(Ty::Obj, Value::Runtime("hex_show_unit", vec![]))),
+        };
+        Some(self.let_(Ty::Obj, Value::Runtime(symbol, vec![value])))
     }
 
     /// `for x in start to end` (or `downto`): the bounds are read once, and
@@ -1052,15 +1119,26 @@ impl Builder<'_, '_> {
         }
         if self.cx.res.stdlib_files.contains(&def.file) {
             let module = self.cx.res.file_modules[def.file as usize].clone();
-            let arg_types: Vec<Type> = values.iter().map(|v| self.type_at(v.span)).collect();
             // Conversions are single instructions (§2).
             if (module.as_str(), def.name.as_str()) == ("Int", "toFloat") {
                 let value = self.expr(values[0]);
                 return self.let_(ret, Value::IntToFloat(value));
             }
-            if let Some(symbol) = runtime_symbol(&module, &def.name, &arg_types) {
-                let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
-                return self.let_(ret, Value::Runtime(symbol, args));
+            // Any value with Show, as text (D12).
+            if let ("Console", "log" | "error", [arg]) =
+                (module.as_str(), def.name.as_str(), &values[..])
+            {
+                let symbol = if def.name == "log" {
+                    "hex_console_log_string"
+                } else {
+                    "hex_console_error_string"
+                };
+                let value = self.expr(arg);
+                let ty = self.type_at(arg.span);
+                let Some(text) = self.show(value, &ty, arg.span) else {
+                    return self.unit();
+                };
+                return self.let_(ret, Value::Runtime(symbol, vec![text]));
             }
             let name = format!("`{module}.{}`", def.name);
             self.cx.unsupported(&name, "T46–T50", callee.span);

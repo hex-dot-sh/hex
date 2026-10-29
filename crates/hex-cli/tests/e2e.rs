@@ -469,3 +469,41 @@ fn tail_calls_never_grow_the_stack() {
     assert_eq!(run.stdout, "counted\neven\n");
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn fib_runs() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
+    let dir = workdir("fib");
+    let run = run_file(&dir, &examples.join("fib.hex"), &[]);
+    assert_eq!(
+        run.stdout,
+        "fib(20) = 6765\nfibFast(90) = 2880067194370816120\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn show_and_templates() {
+    let run = run(
+        "show",
+        "let label = (n: int) => `n=${n}`\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(42)\n  Console.log(-7i8)\n  Console.log(255u8)\n  \
+         Console.log(18446744073709551615u64)\n  \
+         Console.log(-170141183460469231731687303715884105727i128 - 1i128)\n  \
+         Console.log(1.0)\n  Console.log(0.1 + 0.2)\n  Console.log(1e21)\n  Console.log(-0.0)\n  \
+         Console.log(0.0 / 0.0)\n  Console.log(-1.0 / 0.0)\n  Console.log(1.5f32)\n  \
+         Console.log(true)\n  Console.log('é')\n  Console.log(())\n  Console.log(\"plain\")\n  \
+         let name = \"Hex\"\n  Console.log(`hi ${name}, ${label(3)} and ${'x'}${false}!`)\n  \
+         Console.log(``)\n  Console.log(`${1}${2}${3}`)\n  Console.error(404)\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        "42\n-7\n255\n18446744073709551615\n-170141183460469231731687303715884105728\n\
+         1.0\n0.30000000000000004\n1e21\n-0.0\nNaN\n-Infinity\n1.5\ntrue\né\n()\nplain\n\
+         hi Hex, n=3 and xfalse!\n\n123\n"
+    );
+    assert_eq!(run.stderr, "404\n");
+    assert_eq!(run.status, 0);
+}

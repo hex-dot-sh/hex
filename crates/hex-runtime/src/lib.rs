@@ -13,4 +13,5 @@ pub mod io;
 pub mod num;
 pub mod object;
 pub mod panic;
+pub mod show;
 pub mod string;

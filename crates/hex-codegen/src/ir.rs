@@ -150,6 +150,9 @@ pub enum Value {
     Compare(CmpOp, VarId, VarId),
     /// An integer converted to the float type of the variable.
     IntToFloat(VarId),
+    /// An integer converted to the integer type of the variable: extended
+    /// by the source's sign, or cut down.
+    IntToInt(VarId),
     /// The field that starts at 8-byte slot `slot` of a variant object's
     /// fields, borrowing the object; an object field gets a new reference.
     Field(VarId, u32),
@@ -199,7 +202,11 @@ impl Value {
             Value::Construct { fields, .. } => fields.iter().map(|v| (*v, true)).collect(),
             Value::Tag(var) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
-            Value::Neg(v, _) | Value::Not(v) | Value::IntToFloat(v) | Value::Field(v, _) => {
+            Value::Neg(v, _)
+            | Value::Not(v)
+            | Value::IntToFloat(v)
+            | Value::IntToInt(v)
+            | Value::Field(v, _) => {
                 vec![(*v, false)]
             }
         }
@@ -292,6 +299,7 @@ fn block(
                         var(b)
                     ),
                     Value::IntToFloat(v) => write!(line, "int_to_float {}", var(v)),
+                    Value::IntToInt(v) => write!(line, "int_to_int {}", var(v)),
                     Value::Field(v, slot) => write!(line, "field {}.{slot}", var(v)),
                 };
             }
