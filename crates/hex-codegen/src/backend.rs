@@ -652,6 +652,13 @@ impl Emit<'_> {
                 let field = b.ins().load(pointer, flags, object, offset);
                 self.call_runtime(b, "hex_dec", &[field]);
             }
+            Stmt::Store(object, index, value) => {
+                let object = self.get(b, *object).expect("an object");
+                if let Some(value) = self.get(b, *value) {
+                    let offset = FIELDS_OFFSET + 8 * *index as i32;
+                    b.ins().store(flags, value, object, offset);
+                }
+            }
             Stmt::Return(var) => {
                 let result: Vec<_> = self.get(b, *var).into_iter().collect();
                 b.ins().return_(&result);

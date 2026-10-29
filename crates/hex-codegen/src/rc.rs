@@ -4,8 +4,8 @@
 //! Every variable of type `obj` owns one reference while it is live, that
 //! is, while a later statement may still use it. A statement either
 //! consumes a variable, taking over its reference (calls to Hex functions,
-//! constructors, assignment, `return`), or borrows it (runtime calls,
-//! `tag`, `field`). So:
+//! constructors, assignment, `return`, `store`), or borrows it (runtime
+//! calls, `tag`, `field`). So:
 //!
 //! - a consuming use of a variable that stays live gets an `inc` first;
 //! - a borrowing use after which the variable is dead gets a `dec` after;
@@ -54,7 +54,8 @@ fn uses(stmt: &Stmt) -> Vec<(VarId, bool)> {
     match stmt {
         Stmt::Let(_, value) => value.uses(),
         Stmt::Assign(_, v) | Stmt::Return(v) => vec![(*v, true)],
-        Stmt::Panic(v, _) => vec![(*v, false)],
+        Stmt::Panic(v, _) | Stmt::DecField(v, _) => vec![(*v, false)],
+        Stmt::Store(object, _, v) => vec![(*object, false), (*v, true)],
         Stmt::If { cond, .. } => vec![(*cond, false)],
         _ => Vec::new(),
     }
@@ -83,7 +84,7 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Loop]) -> Live {
         Stmt::Break => live = loops.last().expect("in a loop").exit.clone(),
         Stmt::Continue => live = loops.last().expect("in a loop").next.clone(),
         Stmt::Return(_) | Stmt::Panic(..) => live.clear(),
-        Stmt::Inc(_) | Stmt::Dec(_) | Stmt::DecField(..) => {}
+        Stmt::Inc(_) | Stmt::Dec(_) | Stmt::DecField(..) | Stmt::Store(..) => {}
     }
     live.extend(uses(stmt).into_iter().map(|(v, _)| v));
     live

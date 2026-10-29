@@ -1,0 +1,96 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"type inner = {mut city: string, zip: int}\\n\\\n         type outer = {id: int, mut home: inner, age?: int}\\n\\\n         let rename = (o: outer) => {\\n  let mut u = o\\n  u.home.city = \\\"Paris\\\"\\n  u\\n}\\n\\\n         let build = (city: string) => {\\n  let o = {id: 1, home: {city, zip: 2}}\\n  \\\n         let p = {...o, age: 3}\\n  (p.home.zip, rename(o))\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let (_, o) = build(\\\"London\\\")\\n  let _ = o.id\\n  Ok()\\n}\\n\")"
+---
+str0 = "London"
+str1 = "Paris"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = str0
+  v2: obj = call Main.build(v1)
+  v3: i64 = field v2.0
+  v4: obj = field v2.1
+  dec v2
+  v5: i64 = field v4.0
+  dec v4
+  v6: obj = construct #0()
+  return v6
+}
+
+fn Main.build(v0: obj) -> obj {
+  v1: i64 = 1
+  v2: i64 = 2
+  v3: obj = construct #0(v0, v2) drop drop(obj, i64)
+  v4: obj = construct #0()
+  v5: obj = construct #0(v1, v3, v4) drop drop(i64, obj, obj)
+  v6: i64 = 3
+  v7: i64 = field v5.0
+  v8: obj = field v5.1
+  v9: obj = construct #1(v6)
+  v10: obj = construct #0(v7, v8, v9) drop drop(i64, obj, obj)
+  v11: obj = field v10.1
+  dec v10
+  v12: i64 = field v11.1
+  dec v11
+  v13: obj = call Main.rename(v5)
+  v14: obj = construct #0(v12, v13) drop drop(i64, obj)
+  return v14
+}
+
+extern fn drop(obj, i64)(v0: obj) -> unit {
+  dec v0.0
+  v1: unit = ()
+  return v1
+}
+
+extern fn drop(i64, obj, obj)(v0: obj) -> unit {
+  dec v0.1
+  dec v0.2
+  v1: unit = ()
+  return v1
+}
+
+fn Main.rename(v0: obj) -> obj {
+  v1 = v0
+  v2: obj = str1
+  v3: bool = runtime hex_is_unique(v1)
+  if v3 {
+  } else {
+    v4: i64 = field v1.0
+    v5: obj = field v1.1
+    v6: obj = field v1.2
+    dec v1
+    v7: obj = construct #0(v4, v5, v6) drop drop(i64, obj, obj)
+    v1 = v7
+  }
+  v8: obj = field v1.1
+  dec v1.1
+  v9: bool = runtime hex_is_unique(v8)
+  if v9 {
+  } else {
+    v10: obj = field v8.0
+    v11: i64 = field v8.1
+    dec v8
+    v12: obj = construct #0(v10, v11) drop drop(obj, i64)
+    v8 = v12
+  }
+  dec v8.0
+  store v8.0 = v2
+  store v1.1 = v8
+  v13: unit = ()
+  return v1
+}
+
+extern fn drop(i64, obj)(v0: obj) -> unit {
+  dec v0.1
+  v1: unit = ()
+  return v1
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

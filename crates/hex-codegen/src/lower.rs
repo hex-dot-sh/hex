@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::types::substitute;
-use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type};
+use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
 
 use crate::ir::{
     ArithOp, CmpOp, Const, Conv, FuncId, Function, LocId, Location, Program, Stmt, StrId, Ty,
@@ -221,6 +221,10 @@ impl<'a> Lowerer<'a> {
     fn drain(&mut self) {
         while let Some((func, id, subst)) = self.queue.pop_front() {
             let (function, _) = self.bodies[&id];
+            let param_types = match substitute(&self.checked.def_types[&id].ty, &subst) {
+                Type::Fun(params, _) => params.into_iter().map(|p| p.ty).collect(),
+                _ => Vec::new(),
+            };
             let mut builder = Builder {
                 cx: self,
                 subst,
@@ -229,7 +233,7 @@ impl<'a> Lowerer<'a> {
                 locals: HashMap::new(),
                 dead: false,
             };
-            let params = builder.params(function);
+            let params = builder.params(function, &param_types);
             builder.tail(&function.body);
             let (vars, body) = (builder.vars, builder.body);
             let target = &mut self.program.functions[func.0 as usize];
@@ -278,17 +282,11 @@ impl<'a> Lowerer<'a> {
         }
         let object = VarId(0);
         let unit = VarId(1);
-        // Fields take one 8-byte slot each, two for 128-bit integers.
         let mut body = Vec::new();
-        let mut slot = 0;
-        for ty in fields {
-            if *ty == Ty::Obj {
+        for (ty, slot) in fields.iter().zip(slots(fields)) {
+            if let (Ty::Obj, Some(slot)) = (ty, slot) {
                 body.push(Stmt::DecField(object, slot));
             }
-            slot += match ty {
-                Ty::Int { bits: 128, .. } => 2,
-                _ => 1,
-            };
         }
         body.push(Stmt::Let(unit, Value::Const(Const::Unit)));
         body.push(Stmt::Return(unit));
@@ -338,7 +336,7 @@ impl<'a> Lowerer<'a> {
     /// How a value of the concrete type `ty` is stored.
     fn ty(&mut self, ty: &Type, at: Span) -> Ty {
         let int = |bits, signed| Ty::Int { bits, signed };
-        match ty {
+        match &self.unfold(ty) {
             Type::Con(con, _) => match con {
                 TyCon::Int | TyCon::I64 => int(64, true),
                 TyCon::I8 => int(8, true),
@@ -372,6 +370,53 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// `ty` with the aliases at its top expanded: an `opaque` alias is
+    /// still one outside its file (D29), but stored as what it stands for.
+    fn unfold(&self, ty: &Type) -> Type {
+        let mut ty = ty.clone();
+        while let Type::Con(TyCon::Named(id), args) = &ty {
+            match self.checked.types.get(id) {
+                Some(TypeDecl {
+                    body: DeclBody::Alias(target),
+                    ..
+                }) => ty = substitute(target, &self.checked.types[id].args_map(args)),
+                _ => break,
+            }
+        }
+        ty
+    }
+
+    /// The tag and fields of the record type `ty`, in declaration order.
+    /// An inline record is stored as its variant's object (§7), so it has
+    /// its constructor's tag; any other record has tag 0.
+    fn record(&self, ty: &Type) -> Option<(u32, Vec<FieldInfo>)> {
+        let Type::Con(TyCon::Named(id), args) = self.unfold(ty) else {
+            return None;
+        };
+        let decl = self.checked.types.get(&id)?;
+        let DeclBody::Record(fields) = &decl.body else {
+            return None;
+        };
+        let map = decl.args_map(&args);
+        let fields = fields
+            .iter()
+            .map(|f| {
+                let ty = substitute(&f.ty, &map);
+                FieldInfo {
+                    name: f.name.clone(),
+                    optional: f.optional,
+                    // An optional field is stored as an `option`.
+                    ty: if f.optional {
+                        Type::Con(TyCon::Option, vec![ty])
+                    } else {
+                        ty
+                    },
+                }
+            })
+            .collect();
+        Some((self.tags.get(&id).copied().unwrap_or(0), fields))
+    }
+
     fn show(&self, ty: &Type) -> String {
         let res = self.res;
         let type_name = |id: DefId| res.def(id).name.clone();
@@ -385,6 +430,33 @@ impl<'a> Lowerer<'a> {
                 .with_help("the M1 compiler is still being built; see docs/plan.md"),
         );
     }
+}
+
+/// A field of a record type, at a concrete type.
+struct FieldInfo {
+    name: String,
+    optional: bool,
+    /// The type it is stored as: `option<t>` for an optional field.
+    ty: Type,
+}
+
+/// Where each field starts, in 8-byte slots, for fields stored as `tys`:
+/// one slot each, two for a 128-bit integer, none for a `unit`.
+fn slots(tys: &[Ty]) -> Vec<Option<u32>> {
+    let mut next = 0;
+    tys.iter()
+        .map(|ty| match ty {
+            Ty::Unit => None,
+            Ty::Int { bits: 128, .. } => {
+                next += 2;
+                Some(next - 2)
+            }
+            _ => {
+                next += 1;
+                Some(next - 1)
+            }
+        })
+        .collect()
 }
 
 /// Lowers the body of one function instance.
@@ -496,27 +568,17 @@ impl Builder<'_, '_> {
         self.cx.ty(&ty, span)
     }
 
-    fn params(&mut self, function: &hex_syntax::ast::Function) -> Vec<VarId> {
+    /// The parameters, of the types `types`. A pattern in a parameter takes
+    /// it apart at the start of the body.
+    fn params(&mut self, function: &hex_syntax::ast::Function, types: &[Type]) -> Vec<VarId> {
         let mut params = Vec::new();
-        for param in &function.params {
+        let mut patterns = Vec::new();
+        for (param, ty) in function.params.iter().zip(types) {
             match &param.kind {
                 ParamKind::Positional { pattern, .. } => {
-                    let ty = match &pattern.kind {
-                        PatternKind::Var(name) => self.binding_ty(name.span),
-                        _ => self.ty_at(pattern.span),
-                    };
-                    let var = self.var(ty);
-                    match &pattern.kind {
-                        PatternKind::Var(name) => {
-                            if let Some(id) = self.cx.res.bindings.get(&name.span) {
-                                self.locals.insert(*id, var);
-                            }
-                        }
-                        PatternKind::Wildcard => {}
-                        _ => self
-                            .cx
-                            .unsupported("a pattern in a parameter", "T42", pattern.span),
-                    }
+                    let storage = self.cx.ty(ty, pattern.span);
+                    let var = self.var(storage);
+                    patterns.push((pattern, var, ty));
                     params.push(var);
                 }
                 ParamKind::Labeled { label, .. } => {
@@ -525,20 +587,69 @@ impl Builder<'_, '_> {
                 }
             }
         }
+        for (pattern, var, ty) in patterns {
+            self.bind_pattern(pattern, var, ty);
+        }
         params
     }
 
-    /// The storage of the binding whose name is at `span`.
-    fn binding_ty(&mut self, span: Span) -> Ty {
-        let ty = self
-            .cx
-            .res
-            .bindings
-            .get(&span)
-            .and_then(|id| self.cx.checked.def_types.get(id))
-            .map(|scheme| substitute(&scheme.ty, &self.subst))
-            .unwrap_or(Type::Error);
-        self.cx.ty(&ty, span)
+    /// Binds the names in an irrefutable `pattern` to the parts of `value`,
+    /// of type `ty`. Patterns that can fail come with T42.
+    fn bind_pattern(&mut self, pattern: &Pattern, value: VarId, ty: &Type) {
+        match &pattern.kind {
+            PatternKind::Var(name) => self.bind_name(name, value),
+            PatternKind::Wildcard | PatternKind::Unit => {}
+            PatternKind::Tuple(patterns) => {
+                let Type::Tuple(types) = self.cx.unfold(ty) else {
+                    return;
+                };
+                let storage: Vec<Ty> = types.iter().map(|t| self.cx.ty(t, pattern.span)).collect();
+                for (i, slot) in slots(&storage).into_iter().enumerate() {
+                    let part = self.field(value, slot, storage[i]);
+                    self.bind_pattern(&patterns[i], part, &types[i]);
+                }
+            }
+            PatternKind::Record(fields) => {
+                for field in fields {
+                    let Some((slot, storage, field_ty)) =
+                        self.field_of(ty, &field.name.text, field.span)
+                    else {
+                        continue;
+                    };
+                    let part = self.field(value, slot, storage);
+                    match &field.pattern {
+                        Some(p) => self.bind_pattern(p, part, &field_ty),
+                        None => self.bind_name(&field.name, part),
+                    }
+                }
+            }
+            _ => self
+                .cx
+                .unsupported("a pattern that can fail to match", "T42", pattern.span),
+        }
+    }
+
+    fn bind_name(&mut self, name: &Name, var: VarId) {
+        if let Some(id) = self.cx.res.bindings.get(&name.span) {
+            self.locals.insert(*id, var);
+        }
+    }
+
+    /// The field at `slot` of an object, or `()` for a `unit` field, which
+    /// takes no room.
+    fn field(&mut self, object: VarId, slot: Option<u32>, storage: Ty) -> VarId {
+        match slot {
+            Some(slot) => self.let_(storage, Value::Field(object, slot)),
+            None => self.unit(),
+        }
+    }
+
+    /// The slot, storage and type of field `name` of the record type `ty`.
+    fn field_of(&mut self, ty: &Type, name: &str, at: Span) -> Option<(Option<u32>, Ty, Type)> {
+        let (_, fields) = self.cx.record(ty)?;
+        let storage: Vec<Ty> = fields.iter().map(|f| self.cx.ty(&f.ty, at)).collect();
+        let i = fields.iter().position(|f| f.name == name)?;
+        Some((slots(&storage)[i], storage[i], fields[i].ty.clone()))
     }
 
     fn expr(&mut self, expr: &Expr) -> VarId {
@@ -639,29 +750,26 @@ impl Builder<'_, '_> {
                 self.leave(Stmt::Return(value))
             }
             ExprKind::Assign { target, value } => {
-                let local = match &target.kind {
-                    ExprKind::Var(path) => self.cx.res.uses.get(&path.last().span).copied(),
-                    _ => None,
-                };
-                match local.and_then(|id| self.locals.get(&id).copied()) {
-                    Some(var) => {
-                        let value = self.expr(value);
-                        self.push(Stmt::Assign(var, value));
-                    }
-                    None => self.cx.unsupported(
-                        "assigning to a field or an index",
-                        "T41 and T44",
-                        target.span,
-                    ),
-                }
+                let value = self.expr(value);
+                self.assign(target, value);
                 self.unit()
+            }
+            ExprKind::Tuple(elements) => {
+                let parts = elements.iter().map(|e| self.expr(e)).collect();
+                self.construct_fields(0, parts)
+            }
+            ExprKind::Record { spread, fields } => self.record(expr, spread.as_deref(), fields),
+            ExprKind::Field { value, name } => {
+                let object = self.expr(value);
+                let ty = self.type_at(value.span);
+                match self.field_of(&ty, &name.text, name.span) {
+                    Some((slot, storage, _)) => self.field(object, slot, storage),
+                    None => self.unit(),
+                }
             }
             other => {
                 let (what, task) = match other {
                     ExprKind::For { .. } => ("a `for` over an array", "T44"),
-                    ExprKind::Tuple(_) | ExprKind::Record { .. } | ExprKind::Field { .. } => {
-                        ("a record or tuple", "T41")
-                    }
                     ExprKind::Switch { .. } => ("`switch`", "T42"),
                     ExprKind::Array(_) | ExprKind::Index { .. } => ("an array", "T44"),
                     ExprKind::Function(_) => ("a closure", "T45"),
@@ -671,6 +779,128 @@ impl Builder<'_, '_> {
                 self.unit()
             }
         }
+    }
+
+    /// `{a: 1, b}` or `{...base, a: 1}`: the spread, then the given values
+    /// in the order written, then the record with its fields in the order
+    /// declared. A field not given is the spread's, or `None` (§7).
+    fn record(&mut self, expr: &Expr, spread: Option<&Expr>, fields: &[RecordField]) -> VarId {
+        let ty = self.type_at(expr.span);
+        let Some((tag, declared)) = self.cx.record(&ty) else {
+            self.cx.unsupported("this record", "T41", expr.span);
+            return self.unit();
+        };
+        let base = spread.map(|s| self.expr(s));
+        let mut given = HashMap::new();
+        for field in fields {
+            let value = match &field.value {
+                Some(value) => self.expr(value),
+                // `{name}` is `{name: name}`.
+                None => self.expr(&Expr {
+                    kind: ExprKind::Var(Path {
+                        segments: vec![field.name.clone()],
+                        span: field.name.span,
+                    }),
+                    span: field.name.span,
+                }),
+            };
+            given.insert(field.name.text.as_str(), (value, field.optional));
+        }
+        let storage: Vec<Ty> = declared
+            .iter()
+            .map(|f| self.cx.ty(&f.ty, expr.span))
+            .collect();
+        let slots = slots(&storage);
+        let mut parts = Vec::new();
+        for (i, decl) in declared.iter().enumerate() {
+            let part = match (given.remove(decl.name.as_str()), base) {
+                // `age: 54` stores `Some(54)`; `age: ?x` stores `x`.
+                (Some((value, false)), _) if decl.optional => self.construct_fields(1, vec![value]),
+                (Some((value, _)), _) => value,
+                (None, Some(base)) => self.field(base, slots[i], storage[i]),
+                (None, None) => self.construct_fields(0, Vec::new()),
+            };
+            parts.push(part);
+        }
+        self.construct_fields(tag, parts)
+    }
+
+    /// `x = value`, or `x.a.b = value` with copy-on-write (§4): each object
+    /// on the way is copied unless this is its only reference, then changed
+    /// in place. An object taken out of its parent's field is put back at
+    /// the end, so it is still the only reference while it is changed.
+    fn assign(&mut self, target: &Expr, value: VarId) {
+        let mut names = Vec::new();
+        let mut root = target;
+        while let ExprKind::Field { value, name } = &root.kind {
+            names.push((name, value.span));
+            root = value;
+        }
+        names.reverse();
+        let local = match &root.kind {
+            ExprKind::Var(path) => self.cx.res.uses.get(&path.last().span).copied(),
+            _ => None,
+        };
+        let Some(var) = local.and_then(|id| self.locals.get(&id).copied()) else {
+            return self
+                .cx
+                .unsupported("assigning to an index", "T44", target.span);
+        };
+        let Some(((last, last_parent), path)) = names.split_last() else {
+            return self.push(Stmt::Assign(var, value));
+        };
+        let mut object = var;
+        let mut parents = Vec::new();
+        for (name, parent) in path {
+            let ty = self.type_at(*parent);
+            self.make_unique(object, &ty);
+            let Some((Some(slot), storage, _)) = self.field_of(&ty, &name.text, name.span) else {
+                return;
+            };
+            let child = self.let_(storage, Value::Field(object, slot));
+            self.push(Stmt::DecField(object, slot));
+            parents.push((object, slot));
+            object = child;
+        }
+        let ty = self.type_at(*last_parent);
+        self.make_unique(object, &ty);
+        if let Some((Some(slot), storage, _)) = self.field_of(&ty, &last.text, last.span) {
+            if storage == Ty::Obj {
+                self.push(Stmt::DecField(object, slot));
+            }
+            self.push(Stmt::Store(object, slot, value));
+        }
+        for (parent, slot) in parents.into_iter().rev() {
+            self.push(Stmt::Store(parent, slot, object));
+            object = parent;
+        }
+    }
+
+    /// Replaces the record in `var`, of type `ty`, with a copy of it unless
+    /// `var` holds its only reference.
+    fn make_unique(&mut self, var: VarId, ty: &Type) {
+        let Some((tag, fields)) = self.cx.record(ty) else {
+            return;
+        };
+        let unique = self.let_(Ty::Bool, Value::Runtime("hex_is_unique", vec![var]));
+        let (else_, _) = self.nested(|s| {
+            let storage: Vec<Ty> = fields
+                .iter()
+                .map(|f| s.cx.ty(&f.ty, Span::empty(0)))
+                .collect();
+            let parts = slots(&storage)
+                .into_iter()
+                .zip(&storage)
+                .map(|(slot, t)| s.field(var, slot, *t))
+                .collect();
+            let copy = s.construct_fields(tag, parts);
+            s.push(Stmt::Assign(var, copy));
+        });
+        self.push(Stmt::If {
+            cond: unique,
+            then: Vec::new(),
+            else_,
+        });
     }
 
     /// `-x` and `!x`. A minus before a number literal is part of it, so
@@ -962,14 +1192,12 @@ impl Builder<'_, '_> {
                 } else {
                     value
                 };
-                if let Some(id) = self.cx.res.bindings.get(&name.span) {
-                    self.locals.insert(*id, var);
-                }
+                self.bind_name(name, var);
             }
-            PatternKind::Wildcard => {}
-            _ => self
-                .cx
-                .unsupported("a pattern in `let`", "T42", binding.pattern.span),
+            _ => {
+                let ty = self.type_at(binding.value.span);
+                self.bind_pattern(&binding.pattern, value, &ty);
+            }
         }
     }
 
@@ -1004,69 +1232,66 @@ impl Builder<'_, '_> {
             then,
             else_: Vec::new(),
         });
+        let types = self.payload_types(ctor, binding.value.span);
+        let args = args.as_deref().unwrap_or_default();
+        if self.cx.checked.types.contains_key(&ctor) {
+            // An inline record is the variant's object itself.
+            if let (Some(arg), Some(ty)) = (args.first(), types.first()) {
+                let record = self.var(Ty::Obj);
+                self.push(Stmt::Assign(record, value));
+                self.bind_pattern(arg, record, ty);
+            }
+            return;
+        }
         // The payload's fields, as the constructor stores them.
-        let fields = self.payload_types(ctor, binding.value.span);
-        let mut slot = 0;
-        for (arg, ty) in args.iter().flatten().zip(fields) {
-            if ty == Ty::Unit {
-                continue;
-            }
-            match &arg.kind {
-                PatternKind::Var(name) => {
-                    let field = self.let_(ty, Value::Field(value, slot));
-                    if let Some(id) = self.cx.res.bindings.get(&name.span) {
-                        self.locals.insert(*id, field);
-                    }
-                }
-                PatternKind::Wildcard => {}
-                _ => self.cx.unsupported("a nested pattern", "T42", arg.span),
-            }
-            slot += match ty {
-                Ty::Int { bits: 128, .. } => 2,
-                _ => 1,
-            };
+        let storage: Vec<Ty> = types
+            .iter()
+            .map(|t| self.cx.ty(t, binding.value.span))
+            .collect();
+        for (i, (arg, slot)) in args.iter().zip(slots(&storage)).enumerate() {
+            let part = self.field(value, slot, storage[i]);
+            self.bind_pattern(arg, part, &types[i]);
         }
     }
 
-    /// The storage of each payload value of constructor `ctor`, for a
-    /// value of the type at `span`.
-    fn payload_types(&mut self, ctor: DefId, span: Span) -> Vec<Ty> {
+    /// The type of each payload value of constructor `ctor`, for a value
+    /// of the type at `span`.
+    fn payload_types(&mut self, ctor: DefId, span: Span) -> Vec<Type> {
         let scheme = self.cx.checked.def_types[&ctor].clone();
         let Type::Fun(params, ret) = &scheme.ty else {
             return Vec::new();
         };
         let mut subst = HashMap::new();
         bind(ret, &self.type_at(span), &mut subst);
-        params
-            .iter()
-            .map(|p| {
-                let ty = substitute(&p.ty, &subst);
-                self.cx.ty(&ty, span)
-            })
-            .collect()
+        params.iter().map(|p| substitute(&p.ty, &subst)).collect()
     }
 
-    /// A constructor with its payload: `Ok()`, `Some(x)`, `None`.
+    /// A constructor with its payload: `Ok()`, `Some(x)`, `None`,
+    /// `Circle({radius: 1.0})`.
     fn construct(&mut self, expr: &Expr, path: &Path, args: &[&Expr]) -> VarId {
-        let Some(tag) = self
-            .cx
-            .res
-            .uses
-            .get(&path.last().span)
-            .and_then(|id| self.cx.tags.get(id))
-            .copied()
-        else {
-            self.cx.unsupported("this constructor", "T41", expr.span);
+        let Some(&ctor) = self.cx.res.uses.get(&path.last().span) else {
             return self.unit();
         };
-        let mut fields = Vec::new();
-        for arg in args {
-            let var = self.expr(arg);
-            // A `unit` payload takes no room: `Ok()`.
-            if self.vars[var.0 as usize] != Ty::Unit {
-                fields.push(var);
-            }
+        let Some(&tag) = self.cx.tags.get(&ctor) else {
+            self.cx.unsupported("this constructor", "T46", expr.span);
+            return self.unit();
+        };
+        if let (true, [record]) = (self.cx.checked.types.contains_key(&ctor), args) {
+            // An inline record is built with the constructor's tag, as the
+            // variant's object (see `Lowerer::record`).
+            return self.expr(record);
         }
+        let parts = args.iter().map(|arg| self.expr(arg)).collect();
+        self.construct_fields(tag, parts)
+    }
+
+    /// A new object with tag `tag` holding `parts`; a `unit` takes no
+    /// room: `Ok()`.
+    fn construct_fields(&mut self, tag: u32, parts: Vec<VarId>) -> VarId {
+        let fields: Vec<VarId> = parts
+            .into_iter()
+            .filter(|v| self.vars[v.0 as usize] != Ty::Unit)
+            .collect();
         let tys: Vec<Ty> = fields.iter().map(|v| self.vars[v.0 as usize]).collect();
         let drop = self.cx.drop_for(&tys);
         self.let_(Ty::Obj, Value::Construct { tag, fields, drop })

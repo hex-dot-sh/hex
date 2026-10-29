@@ -507,3 +507,125 @@ fn show_and_templates() {
     assert_eq!(run.stderr, "404\n");
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn heap_values() {
+    // Tuples, records with optional fields and spread, `mut` fields changed
+    // with copy-on-write, inline records, and a recursive type a million
+    // long, freed without a deep recursion. The leak check finds anything
+    // not released.
+    let run = run(
+        "heap",
+        "type address = {mut city: string, zip: int}\n\
+         type user = {id: int, mut name: string, mut home: address, age?: int, mut score: i128}\n\
+         type box<'a> = {value: 'a, note: string}\n\
+         type shape = Circle({radius: float, label: string}) | Square(float) | Empty\n\
+         type rec chain = End | Link(int, chain)\n\
+         \n\
+         let swap = ((a, b): (int, string)) => (b, a)\n\
+         let first = ({value}: box<string>) => value\n\
+         let ageOf = (u: user) => {\n\
+           let Some(n) = u.age else { return -1 }\n\
+           n\n\
+         }\n\
+         let radius = (s: shape) => {\n\
+           let Circle({radius, label}) = s else { return 0.0 }\n\
+           Console.log(label)\n\
+           radius\n\
+         }\n\
+         let rec build = (n: int, acc: chain) => if n == 0 { acc } else { build(n - 1, Link(n, acc)) }\n\
+         let rec sum = (c: chain, total: int) => {\n\
+           let Link(n, rest) = c else { return total }\n\
+           sum(rest, total + n)\n\
+         }\n\
+         \n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n\
+           let (word, n) = swap((7, \"seven\"))\n\
+           Console.log(`${word} ${n}`)\n\
+           let nested = ((\"a\", ()), 2i128, \"b\")\n\
+           let ((inner, _), wide, last) = nested\n\
+           Console.log(`${inner}${wide}${last}`)\n\
+         \n\
+           let home = {city: \"London\", zip: 1}\n\
+           let ada = {id: 1, name: \"Ada\", home, score: 10i128}\n\
+           let linus = {...ada, id: 2, name: \"Linus\", age: 54}\n\
+           let maybe = Some(30)\n\
+           let grace = {...ada, age: ?maybe}\n\
+           Console.log(`${ageOf(ada)} ${ageOf(linus)} ${ageOf(grace)} ${linus.home.city}`)\n\
+         \n\
+           let mut u = ada\n\
+           u.name = \"Ada L.\"\n\
+           u.home.city = \"Paris\"\n\
+           u.score = u.score + 1i128\n\
+           Console.log(`${ada.name} ${ada.home.city} ${ada.score} / ${u.name} ${u.home.city} ${u.score}`)\n\
+           Console.log(`${home.city} ${linus.home.city}`)\n\
+         \n\
+           let mut counter = {id: 0, name: \"c\", home: {city: \"x\", zip: 0}, score: 0i128}\n\
+           for i in 1 to 1000 {\n\
+             counter.score = counter.score + 1i128\n\
+             counter.home.city = `city ${i}`\n\
+           }\n\
+           Console.log(`${counter.score} ${counter.home.city}`)\n\
+         \n\
+           let b = {value: \"boxed\", note: \"n\"}\n\
+           Console.log(first(b))\n\
+           let shapes = (Circle({radius: 2.0, label: \"circle\"}), Square(1.0), Empty)\n\
+           let (c, s, e) = shapes\n\
+           Console.log(`${radius(c)} ${radius(s)} ${radius(e)}`)\n\
+         \n\
+           let long = build(1000000, End)\n\
+           Console.log(sum(long, 0))\n\
+           Ok()\n\
+         }\n",
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        "seven 7\na2b\n-1 54 30 London\nAda London 10 / Ada L. Paris 11\nLondon London\n\
+         1000 city 1000\nboxed\ncircle\n2.0 0.0 0.0\n500000500000\n"
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn mut_fields_and_parameters() {
+    // `mut` parameters, `unit` and 128-bit fields, a whole record field
+    // replaced, and a copy that keeps an earlier value unchanged.
+    let run = run(
+        "mutfields",
+        "type cell<'a> = {mut value: 'a, mut nothing: unit, tag: string}\n\
+         type pt = {mut x: i128, mut y: float}\n\
+         let bump = (mut c: cell<int>) => {\n\
+           c.value = c.value + 1\n\
+           c.nothing = ()\n\
+           c\n\
+         }\n\
+         let move = (mut p: pt) => {\n\
+           p.x = p.x * 2i128\n\
+           p.y = p.y / 2.0\n\
+           p\n\
+         }\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n\
+           let a = {value: 1, nothing: (), tag: \"a\"}\n\
+           let b = bump(a)\n\
+           let c = bump(bump(b))\n\
+           Console.log(`${a.value} ${b.value} ${c.value} ${c.tag}`)\n\
+           let mut d = {value: {x: 1i128, y: 1.0}, nothing: (), tag: \"d\"}\n\
+           let before = d\n\
+           d.value = move(d.value)\n\
+           d.value.x = d.value.x + 1i128\n\
+           Console.log(`${before.value.x} ${d.value.x} ${d.value.y}`)\n\
+           let mut s = {value: \"s\", nothing: (), tag: \"t\"}\n\
+           s.value = `${s.value}!`\n\
+           let t = s\n\
+           s.value = \"changed\"\n\
+           Console.log(`${s.value} ${t.value}`)\n\
+           Ok()\n\
+         }\n",
+        &[],
+    );
+    assert_eq!(run.stdout, "1 2 4 a\n1 3 0.5\nchanged s!\n");
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0);
+}

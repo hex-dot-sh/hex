@@ -73,3 +73,14 @@ fn control_flow_and_reference_counts() {
          let _ = first(Some(\"y\"))\n  Ok()\n}\n"
     ));
 }
+
+#[test]
+fn records_and_copy_on_write() {
+    insta::assert_snapshot!(ir("type inner = {mut city: string, zip: int}\n\
+         type outer = {id: int, mut home: inner, age?: int}\n\
+         let rename = (o: outer) => {\n  let mut u = o\n  u.home.city = \"Paris\"\n  u\n}\n\
+         let build = (city: string) => {\n  let o = {id: 1, home: {city, zip: 2}}\n  \
+         let p = {...o, age: 3}\n  (p.home.zip, rename(o))\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let (_, o) = build(\"London\")\n  let _ = o.id\n  Ok()\n}\n"));
+}

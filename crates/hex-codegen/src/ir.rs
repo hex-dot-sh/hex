@@ -95,8 +95,13 @@ pub enum Stmt {
     /// Removes the variable's reference.
     Dec(VarId),
     /// Removes the reference held by the field of an object that starts at
-    /// 8-byte slot `index` of its fields, in a drop function.
+    /// 8-byte slot `index` of its fields: in a drop function, or before the
+    /// field is replaced with [`Stmt::Store`]. Borrows the object.
     DecField(VarId, u32),
+    /// Writes a value into the field at 8-byte slot `index` of an object,
+    /// which borrows the object and takes over the value. What the field
+    /// held is not released: a [`Stmt::DecField`] comes first.
+    Store(VarId, u32, VarId),
     /// `var = other`: the variable takes over `other`'s reference.
     Assign(VarId, VarId),
     /// Runs `then` if the `bool` is true, else `else_`.
@@ -307,6 +312,7 @@ fn block(
             Stmt::Inc(v) => line = format!("inc {}", var(v)),
             Stmt::Dec(v) => line = format!("dec {}", var(v)),
             Stmt::DecField(v, i) => line = format!("dec {}.{i}", var(v)),
+            Stmt::Store(v, i, value) => line = format!("store {}.{i} = {}", var(v), var(value)),
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::Break => line = "break".to_string(),
             Stmt::Continue => line = "continue".to_string(),

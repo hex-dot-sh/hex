@@ -265,10 +265,15 @@ sumber .hex
 - [x] **T40: Show dasar dan interpolasi.** Template string, `Console.log`
   polimorfik, format int, float, bool, char, string dan unit (D6).
   **fib.hex jalan.**
-- [ ] **T41: Nilai heap.** Tuple, record, varian (inline record, tipe
+- [x] **T41: Nilai heap.** Tuple, record, varian (inline record, tipe
   rekursif), assignment field `mut` dengan copy-on-write, fungsi drop per
   tipe, `inc`/`dec` yang benar. Leak check nol di
   semua test e2e.
+  Inline record disimpan sebagai objek variannya sendiri (dengan tag
+  konstruktor). Fungsi drop dibagi per daftar tipe field. `hex_dec` melepas
+  objek bersarang tanpa rekursi, jadi list panjang tidak menghabiskan stack.
+  Pola yang tidak bisa gagal (tuple, record) di `let` dan parameter sudah
+  jalan; pola yang bisa gagal tetap di T42.
 - [ ] **T42: Kompilasi pola.** Decision tree untuk `switch`, `let`, parameter
   dan `for`; guard; literal termasuk string; range, or, `as`.
 - [ ] **T43: Show, Eq, Ord turunan.** Untuk semua tipe (D6): record menurut

@@ -6,6 +6,7 @@
 //! count; they are never counted or freed.
 
 use std::alloc::{alloc, dealloc, Layout};
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Releases what an object holds, such as the elements of an array, just
@@ -89,14 +90,41 @@ pub unsafe extern "C" fn hex_dec(object: *mut Header) {
         return;
     }
     header.rc -= 1;
-    if header.rc == 0 {
-        if let Some(drop) = header.drop {
-            drop(object);
-        }
-        let size = header.size;
-        dealloc(object as *mut u8, layout(size));
-        LIVE.fetch_sub(1, Ordering::Relaxed);
+    if header.rc != 0 {
+        return;
     }
+    // A drop function releases the fields, which may release theirs: a
+    // long list would nest as deep as it is long. So an object released
+    // while another one is being dropped waits in `PENDING`, and the
+    // outermost call frees them one by one.
+    if DROPPING.with(|dropping| dropping.replace(true)) {
+        PENDING.with(|pending| pending.borrow_mut().push(object));
+        return;
+    }
+    let mut next = Some(object);
+    while let Some(object) = next {
+        free(object);
+        next = PENDING.with(|pending| pending.borrow_mut().pop());
+    }
+    DROPPING.with(|dropping| dropping.set(false));
+}
+
+thread_local! {
+    /// Whether this thread is in [`hex_dec`]'s loop.
+    static DROPPING: Cell<bool> = const { Cell::new(false) };
+    /// Objects whose count reached zero, still to be freed.
+    static PENDING: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs the drop function of an object whose count is zero, then frees it.
+unsafe fn free(object: *mut Header) {
+    let header = &*object;
+    if let Some(drop) = header.drop {
+        drop(object);
+    }
+    let size = header.size;
+    dealloc(object as *mut u8, layout(size));
+    LIVE.fetch_sub(1, Ordering::Relaxed);
 }
 
 /// Whether `object` has no other reference, so it can be changed in place
@@ -159,6 +187,31 @@ mod tests {
             assert_eq!(DROPPED.load(Ordering::Relaxed), before);
             hex_dec(object);
             assert_eq!(DROPPED.load(Ordering::Relaxed), before + 1);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    /// An object holding the next one, as a list's nodes do.
+    unsafe extern "C" fn drop_next(object: *mut Header) {
+        let next = *(payload(object) as *const *mut Header);
+        if !next.is_null() {
+            hex_dec(next);
+        }
+    }
+
+    #[test]
+    fn long_chains_are_freed_without_deep_recursion() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let mut head: *mut Header = std::ptr::null_mut();
+            for _ in 0..1_000_000 {
+                let node = hex_alloc(HEADER_SIZE as u64 + 8, Some(drop_next));
+                *(payload(node) as *mut *mut Header) = head;
+                head = node;
+            }
+            assert_eq!(live_objects(), live + 1_000_000);
+            hex_dec(head);
         }
         assert_eq!(live_objects(), live);
     }
