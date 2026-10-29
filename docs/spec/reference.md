@@ -219,6 +219,7 @@ Record fields are immutable unless marked `mut`. Changing a field needs both a `
 ```rescript
 type point = {x: float, y: float}
 type user = {id: int, mut name: string, mut tags: array<string>, age?: int}
+type admin = {...user, perms: array<string>}         // user's fields, then perms
 type shape = Circle({radius: float}) | Square(float)
 type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)
 type color = Red | Green | Rgb(int, int, int)
@@ -248,6 +249,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 | `HashMap.t<'k, 'v>` | `HashMap.make()` | Changes through `let mut`; keys need `Hash` |
 
 - **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
+- **Type spread:** `{...user, perms: array<string>}` copies the fields of another record type, with their `mut`, `?` and field attributes, into a new type. The new type is still nominal: an `admin` is not a `user`, and converting one into the other is an ordinary function. A field may appear only once, and an `opaque` type from another module cannot be spread.
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
 - **Indexing:** `a[i]` panics when out of bounds, while `a->Array.get(i)` returns `option`.
 - **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
@@ -604,6 +606,7 @@ These choices keep the reference complete, and each can change before v0.1 is fr
 | Test discovery | Name prefixes such as test and bench, as in Go | @test decorators |
 | Functors | Left out of v0.1 | OCaml-style functors |
 | Polymorphic variants | Left out of v0.1 | ReScript-style #tags |
+| Record extension | Type spread copies fields into a new nominal type; no subtyping | Structural subtyping, as in TypeScript extends |
 | Generics | Monomorphization in every build | Dictionary passing in debug builds |
 | Errors | result only, converted by From | A fail effect |
 | Custom deriving | Built-in derives in v0.1; compile-time reflection later | Source-rewriting macros, like Rust proc macros or ReScript PPX |

@@ -204,6 +204,14 @@ sumber .hex
 - [ ] **T31: Modul.** `module` bersarang, banyak file (D14), `pub`,
   `pub(package)`, `opaque` (tidak bisa dibuat atau di-match dari luar),
   `open` (berlaku di blok), `include`, error untuk siklus.
+- [ ] **T31a: Type spread (D28).** Parser: `...t` di deklarasi record
+  (`type admin = {...user, perms: array<string>}`), boleh lebih dari satu dan
+  di posisi mana pun, dengan argumen tipe (`...page<'a>`). Checker: ekspansi
+  saat deklarasi dibaca; `mut`, `?` dan atribut field ikut, `@deriving`
+  tidak. Error: sumber bukan record, field ganda, variabel tipe yang tidak
+  dideklarasikan, tipe `opaque` dari modul lain, spread berputar. Tidak ada
+  subtipe. Pesan field ambigu (§7) menyebut tipe kandidat. Codegen tidak
+  berubah.
 - [ ] **T32: Argumen berlabel dan partial.** Urutan bebas, default, `=?`
   menjadi option, `...`, placeholder `_`, pipe dengan label.
 - [ ] **T33: Signature stdlib dan program.** `lib/std/*.hex` di-embed dan

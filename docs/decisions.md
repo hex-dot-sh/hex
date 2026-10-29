@@ -470,3 +470,78 @@ Nomor D1–D21 dirujuk dari `docs/plan.md`.
   bayangan diam-diam membuat pesan error membingungkan.
 - **Keputusan:** A.
 - **Status:** diputuskan (Damaera, 2026-10-28)
+
+## [2026-10-29] D28. Memperluas tipe record (type spread)
+- **Konteks:** Di TypeScript, `interface B extends A` dan `A & {...}` sangat
+  sering dipakai. Spec hanya punya spread nilai (`{...u, id: 99}`, reference
+  §7) dan record nominal; belum ada cara menurunkan tipe record dari tipe
+  lain. `extends` di TS sebenarnya mengerjakan tiga hal: (1) memakai ulang
+  deklarasi field, (2) subtipe (`B` boleh dipakai di tempat `A`), (3) fungsi
+  atas "apa saja yang punya field X". Ini fitur baru di luar spec.
+- **Opsi:**
+  A. Type spread seperti ReScript 11, hanya untuk (1):
+  `type admin = {...user, perms: array<string>}`. Field disalin saat
+  deklarasi; `admin` tipe nominal baru tanpa hubungan dengan `user`.
+  B. A ditambah subtipe atau konversi implisit untuk (2).
+  C. Tidak ada fitur baru; pakai komposisi `{user: user, perms: ...}`.
+- **Usulan:** A, dengan aturan:
+  - Spread boleh lebih dari satu dan di posisi mana pun:
+    `{...a, ...b, x: int}`. Sumbernya harus tipe record (bukan varian, alias
+    tuple atau variabel tipe).
+  - Nama field yang sama dua kali (dari spread mana pun atau field biasa)
+    adalah error; tidak ada menimpa field atau mengganti tipenya.
+  - Tipe generik disebar dengan argumennya (`{...page<'a>, next: int}`), dan
+    variabel tipenya harus dideklarasikan di tipe baru.
+  - Modifier `mut` dan `?` serta atribut field (`@json.key`, `@json.skip`,
+    ...) ikut tersalin. `@deriving` dan atribut tingkat tipe tidak ikut;
+    masing-masing tipe memilih sendiri.
+  - Menyebar tipe `opaque` dari modul lain adalah error, karena membuka
+    fieldnya. Tipe `pub` biasa boleh.
+  - Tipe yang menyebar dirinya sendiri, langsung atau berputar, adalah
+    error, juga dengan `type rec`.
+  - Tidak ada subtipe dan tidak ada konversi implisit (B ditolak): record
+    disimpan unboxed sehingga offset field bisa berbeda, subtipe membuat satu
+    fungsi harus menerima banyak layout (bertabrakan dengan monomorphization),
+    dan subtipe ditambah inferensi menghasilkan error yang buruk. Konversi
+    ditulis sebagai fungsi biasa. Coercion eksplisit `(a :> user)` yang
+    menyalin field bisa dipertimbangkan nanti sebagai keputusan terpisah.
+  - (3) ditangani lewat trait buatan pengguna setelah M1, bukan lewat record.
+  - Karena lebih banyak tipe berbagi nama field, aturan "tipe ditebak dari
+    field yang dipakai" (§7) lebih sering ambigu. Pesan error untuk kasus
+    itu harus menyebut tipe-tipe kandidat dan menyarankan anotasi.
+  - Implementasinya hanya di parser (sintaks spread di deklarasi tipe) dan
+    checker (ekspansi saat deklarasi dibaca); codegen tidak berubah.
+- **Keputusan:** A dengan aturan di atas, tanpa subtipe. Dikerjakan di sisa
+  M1 sebagai T31a (sesudah T31, karena aturan `opaque` butuh modul).
+- **Dampak ke spec:** `docs/spec/reference.md` diperbarui pada 2026-10-29:
+  §7 (contoh `type admin` dan butir "Type spread") dan §14 (baris "Record
+  extension"). Doc spec perlu diperbarui dengan isi yang sama.
+- **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-10-29] D29. Detail modul di M1
+- **Konteks:** Reference §9 dan D14 memberi garis besar modul, tetapi
+  beberapa hal tidak disebut. Muncul di T31.
+- **Usulan:**
+  1. Item tanpa `pub`, termasuk di dalam `module` bersarang, terlihat di
+     seluruh file yang sama (tabel §9: "This file only"). Dari file lain hanya
+     item `pub` dan `pub(package)` yang terlihat; keduanya sama di M1 karena
+     baru ada satu paket.
+  2. `open M` membawa semua item `M` yang terlihat dari tempat itu: di file
+     yang sama semuanya, dari file lain yang `pub`. `include M` sama, dan
+     itemnya juga menjadi anggota modul yang meng-include dengan visibilitas
+     aslinya.
+  3. Nama modul `A` dicari berurutan: modul bersarang atau hasil `open` di
+     scope, lalu file `a.hex` atau direktori `a/` (D14), lalu modul stdlib.
+     File pengguna menutupi modul stdlib yang bernama sama.
+  4. `opaque type t = ...` yang berupa alias: di luar file, `t` adalah tipe
+     baru yang tidak cocok dengan representasinya. Di dalam file keduanya
+     saling cocok. Fungsi publik memberi `t` ke luar kalau anotasinya
+     menyebut `t`, seperti `make` di §9.
+  5. Siklus antar file dilaporkan di rujukan yang menutup siklus, dengan
+     rantainya. Ketergantungan dihitung dari rujukan yang benar-benar dipakai.
+     File juga tidak bisa merujuk dirinya sendiri lewat namanya (`Main.x` di
+     `main.hex`).
+  6. Modul bersarang hanya terlihat setelah definisinya, dan tidak bisa
+     merujuk dirinya sendiri, seperti `let`.
+- **Status:** terbuka (diimplementasikan sesuai usulan di T31, menunggu
+  persetujuan)
