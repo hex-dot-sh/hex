@@ -1,0 +1,165 @@
+//! Arrays (§7, T44): literals, `a[i]`, `for` over an array, and the parts
+//! of `Array` that work on the layout itself (`length`, `push`).
+//!
+//! An array is an object pointing to its elements, each stored at its
+//! natural size; `[x, ...rest]` takes `rest` as a slice of the same buffer
+//! (see `hex-runtime`'s `array` module). Changing an array goes through a
+//! place (see `Builder::assign`), which copies it first unless it owns its
+//! buffer and nothing else refers to it.
+
+use hex_syntax::ast::{Expr, Pattern};
+use hex_syntax::Span;
+use hex_types::{TyCon, Type};
+
+use super::{Builder, Lowerer};
+use crate::backend::element_size;
+use crate::ir::{ArithOp, CmpOp, Const, Stmt, Ty, Value, VarId};
+
+pub(super) const I64: Ty = Ty::Int {
+    bits: 64,
+    signed: true,
+};
+pub(super) const U64: Ty = Ty::Int {
+    bits: 64,
+    signed: false,
+};
+
+impl Lowerer<'_> {
+    /// The element type of the array type `ty`, or `None` for any other
+    /// type.
+    pub(super) fn element_type(&self, ty: &Type) -> Option<Type> {
+        match self.unfold(ty) {
+            Type::Con(TyCon::Array, args) => args.into_iter().next(),
+            _ => None,
+        }
+    }
+}
+
+impl Builder<'_, '_> {
+    /// `[a, b, c]`: the elements in order, then a new array holding them.
+    pub(super) fn array(&mut self, expr: &Expr, elements: &[Expr]) -> VarId {
+        let ty = self.type_at(expr.span);
+        let element = self.cx.element_type(&ty).unwrap_or(Type::Error);
+        let stored = self.cx.ty(&element, expr.span);
+        let values: Vec<VarId> = elements.iter().map(|e| self.expr(e)).collect();
+        let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
+        let size = element_size(stored);
+        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
+        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        let array = self.let_(
+            Ty::Obj,
+            Value::Runtime("hex_array_new", vec![len, size, objects]),
+        );
+        if stored != Ty::Unit {
+            for (i, value) in values.into_iter().enumerate() {
+                let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
+                self.push(Stmt::StoreElement(array, index, value));
+            }
+        }
+        array
+    }
+
+    /// `value[index]`, which panics when the index is outside the array
+    /// (§7, D7).
+    pub(super) fn index(&mut self, expr: &Expr, value: &Expr, index: &Expr) -> VarId {
+        let array = self.expr(value);
+        let index = self.expr(index);
+        self.check_bounds(array, index, expr.span);
+        let ty = self.ty_at(expr.span);
+        self.let_(ty, Value::Element(array, index))
+    }
+
+    /// Panics at `span` unless `index`, an `int`, is an index of `array`.
+    pub(super) fn check_bounds(&mut self, array: VarId, index: VarId, span: Span) {
+        let len = self.let_(U64, Value::Length(array));
+        // A negative index is a large unsigned one, so one test covers both
+        // ends.
+        let unsigned = self.let_(U64, Value::IntToInt(index));
+        let inside = self.let_(Ty::Bool, Value::Compare(CmpOp::Lt, unsigned, len));
+        let at = self.cx.loc(span);
+        let (outside, _) = self.nested(|s| {
+            let message = s.let_(
+                Ty::Obj,
+                Value::Runtime("hex_index_message", vec![index, len]),
+            );
+            s.leave(Stmt::Panic(message, at));
+        });
+        self.push(Stmt::If {
+            cond: inside,
+            then: Vec::new(),
+            else_: outside,
+        });
+    }
+
+    /// `for pattern in items { body }` over an array: the elements in
+    /// order, of the array `items` had when the loop started.
+    pub(super) fn each_loop(&mut self, pattern: &Pattern, items: &Expr, body: &Expr) -> VarId {
+        let ty = self.type_at(items.span);
+        let Some(element) = self.cx.element_type(&ty) else {
+            self.cx
+                .unsupported("a `for` over this value", "a later milestone", items.span);
+            return self.unit();
+        };
+        let value = self.expr(items);
+        // A variable of its own, which assigning to `items` in the body does
+        // not change.
+        let array = self.var(Ty::Obj);
+        self.push(Stmt::Assign(array, value));
+        let len = self.let_(I64, Value::Length(array));
+        let i = self.var(I64);
+        let zero = self.let_(I64, Value::Const(Const::Int(0)));
+        self.push(Stmt::Assign(i, zero));
+        let stored = self.cx.ty(&element, items.span);
+        let at = self.cx.loc(pattern.span);
+        let (body, _) = self.nested(|s| {
+            let done = s.let_(Ty::Bool, Value::Compare(CmpOp::Ge, i, len));
+            let (stop, _) = s.nested(|s| {
+                s.leave(Stmt::Break);
+            });
+            s.push(Stmt::If {
+                cond: done,
+                then: stop,
+                else_: Vec::new(),
+            });
+            let item = s.let_(stored, Value::Element(array, i));
+            s.bind_pattern(pattern, item, &element);
+            s.expr(body);
+        });
+        let (step, _) = self.nested(|s| {
+            let one = s.let_(I64, Value::Const(Const::Int(1)));
+            let next = s.let_(I64, Value::Arith(ArithOp::WrappingAdd, i, one, at));
+            s.push(Stmt::Assign(i, next));
+        });
+        self.push(Stmt::Loop { body, step });
+        self.unit()
+    }
+
+    /// Replaces the array in `var` with a copy unless it can be changed in
+    /// place.
+    pub(super) fn make_array_unique(&mut self, var: VarId) {
+        let unique = self.let_(Ty::Bool, Value::Runtime("hex_array_is_unique", vec![var]));
+        let (else_, _) = self.nested(|s| {
+            let copy = s.let_(Ty::Obj, Value::Runtime("hex_array_copy", vec![var]));
+            s.push(Stmt::Assign(var, copy));
+        });
+        self.push(Stmt::If {
+            cond: unique,
+            then: Vec::new(),
+            else_,
+        });
+    }
+
+    /// `Array.push(place, value)`: the place's array, made unique, gets
+    /// one more element (D9).
+    pub(super) fn push_element(&mut self, place: &Expr, value: &Expr) -> VarId {
+        let value = self.expr(value);
+        self.modify(place, &mut |s, array, _| {
+            s.make_array_unique(array);
+            let index = s.let_(I64, Value::Runtime("hex_array_push_slot", vec![array]));
+            if s.vars[value.0 as usize] != Ty::Unit {
+                s.push(Stmt::StoreElement(array, index, value));
+            }
+        });
+        self.unit()
+    }
+}

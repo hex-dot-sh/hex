@@ -833,3 +833,128 @@ true 1
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn arrays() {
+    // Literals, indexing, `for`, copy-on-write through `let mut`, fields,
+    // nested arrays and `mut` parameters, `Array.push` (D9), patterns with
+    // slices, and Show, Eq and Ord (§7).
+    let run = run(
+        "arrays",
+        r#"type user = {name: string, mut tags: array<string>}
+
+let rec sum = (xs: array<int>) => switch xs {
+| [] => 0
+| [x, ...rest] => x + sum(rest)
+}
+
+let describe = (xs: array<string>) => switch xs {
+| [] => "empty"
+| [one] => `one ${one}`
+| [a, b] => `two ${a} ${b}`
+| [first, ..._] => `many from ${first}`
+}
+
+let normalize = (mut v: array<float>) => {
+  for i in 0 to Array.length(v) - 1 { v[i] = v[i] * 2.0 }
+  v
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mut total = 0
+  for x in [1, 2, 3, 4] { total = total + x }
+  Console.log(`total: ${total}`)
+  let original = [1, 2, 3]
+  let mut copy = original
+  copy[0] = 99
+  Console.log(`${original} ${copy}`)
+  Console.log(sum([5, 6, 7]))
+  Console.log(`${describe([])} | ${describe(["a"])} | ${describe(["a", "b"])} | ${describe(["x", "y", "z"])}`)
+  let mut u = {name: "ada", tags: ["x"]}
+  let before = u
+  u.tags->Array.push("admin")
+  u.tags[0] = "first"
+  Console.log(`${before} ${u}`)
+  let mut grid = [[1, 2], [3, 4]]
+  let old = grid
+  grid[1][0] = 30
+  Console.log(`${old} ${grid} ${grid == old} ${compare(grid, old)} ${[1, 2] < [1, 2, 0]} ${["b"] > ["a", "z"]}`)
+  let buf = [1.0, 2.5]
+  let doubled = normalize(buf)
+  Console.log(`${buf} ${doubled}`)
+  let mut many = []
+  for i in 1 to 10 { many->Array.push(i * i) }
+  Console.log(`${many} ${Array.length(many)} ${Array.length(args)}`)
+  Console.log([Some('a'), None])
+  Console.log([(), ()])
+  let bytes = [1u8, 255u8]
+  Console.log(`${bytes} ${bytes[1]}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"total: 10
+[1, 2, 3] [99, 2, 3]
+18
+empty | one a | two a b | many from x
+{name: "ada", tags: ["x"]} {name: "ada", tags: ["first", "admin"]}
+[[1, 2], [3, 4]] [[1, 2], [30, 4]] false 1 true true
+[1.0, 2.5] [2.0, 5.0]
+[1, 4, 9, 16, 25, 36, 49, 64, 81, 100] 10 0
+[Some('a'), None]
+[(), ()]
+[1, 255] 255
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn slices_walk_long_arrays() {
+    // A million slices of one buffer, each in a tail call; changing the
+    // array after copies it once.
+    let run = run(
+        "slices",
+        r#"let rec count = (xs: array<string>, acc: int) => switch xs {
+| [] => acc
+| [_, ...rest] => count(rest, acc + 1)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut many = []
+  for i in 1 to 1000000 { many->Array.push(`${i}`) }
+  Console.log(count(many, 0))
+  let copy = many
+  many[0] = "zero"
+  Console.log(`${many[0]} ${copy[0]} ${many == copy} ${compare(copy, many)}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "1000000\nzero 1 false -1\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn indexing_outside_an_array_panics() {
+    let message = "index 3 out of bounds for array of length 3";
+    panics(
+        "index_past",
+        "  let xs = [1, 2, 3]\n  let _ = xs[3]",
+        message,
+        11,
+    );
+    let message = "index -1 out of bounds for array of length 0";
+    panics(
+        "index_negative",
+        "  let mut xs: array<int> = []\n  xs[-1] = 5",
+        message,
+        3,
+    );
+}

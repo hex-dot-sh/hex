@@ -34,6 +34,10 @@ const TAG_OFFSET: i32 = HEADER_SIZE as i32;
 /// Where the fields of a variant object start.
 const FIELDS_OFFSET: i32 = TAG_OFFSET + 8;
 
+/// Where an array's length and the address of its elements are.
+const ARRAY_LEN: i32 = hex_runtime::array::LEN as i32;
+const ARRAY_DATA: i32 = hex_runtime::array::DATA as i32;
+
 /// How much to optimize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opt {
@@ -114,6 +118,17 @@ fn clif_type(ty: Ty, pointer: ClifType) -> Option<ClifType> {
         Ty::Unit => return None,
         Ty::Obj => pointer,
     })
+}
+
+/// The size of an array element stored as `ty`: its natural size (§7).
+pub(crate) fn element_size(ty: Ty) -> u32 {
+    match ty {
+        Ty::Int { bits, .. } => u32::from(bits) / 8,
+        Ty::Bool => 1,
+        Ty::Char | Ty::F32 => 4,
+        Ty::F64 | Ty::Obj => 8,
+        Ty::Unit => 0,
+    }
 }
 
 /// The size of a field slot in an object.
@@ -594,6 +609,19 @@ impl Emit<'_> {
         }
     }
 
+    /// The address of element `index` of `array`, whose elements are
+    /// stored as `ty`.
+    fn element(&self, b: &mut FunctionBuilder, array: VarId, index: VarId, ty: Ty) -> ClifValue {
+        let pointer = self.backend.pointer();
+        let array = self.get(b, array).expect("an array");
+        let index = self.get(b, index).expect("an index");
+        let data = b
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), array, ARRAY_DATA);
+        let offset = b.ins().imul_imm_s(index, i64::from(element_size(ty)));
+        b.ins().iadd(data, offset)
+    }
+
     fn call_runtime(&mut self, b: &mut FunctionBuilder, symbol: &str, args: &[ClifValue]) {
         let f = self
             .backend
@@ -663,6 +691,18 @@ impl Emit<'_> {
                 if let Some(value) = self.get(b, *value) {
                     let offset = FIELDS_OFFSET + 8 * *index as i32;
                     b.ins().store(flags, value, object, offset);
+                }
+            }
+            Stmt::DecElement(array, index) => {
+                let at = self.element(b, *array, *index, Ty::Obj);
+                let element = b.ins().load(pointer, flags, at, 0);
+                self.call_runtime(b, "hex_dec", &[element]);
+            }
+            Stmt::StoreElement(array, index, value) => {
+                let ty = self.function.vars[value.0 as usize];
+                if let Some(value) = self.get(b, *value) {
+                    let at = self.element(b, *array, *index, ty);
+                    b.ins().store(flags, value, at, 0);
                 }
             }
             Stmt::Return(var) => {
@@ -836,6 +876,20 @@ impl Emit<'_> {
             Value::Tag(object) => {
                 let object = self.get(b, *object).expect("an object");
                 Some(b.ins().load(types::I32, flags, object, TAG_OFFSET))
+            }
+            Value::Length(array) => {
+                let array = self.get(b, *array).expect("an array");
+                Some(b.ins().load(types::I64, flags, array, ARRAY_LEN))
+            }
+            Value::Element(array, index) | Value::PeekElement(array, index) => {
+                let t = clif_type(ty, pointer)?;
+                let at = self.element(b, *array, *index, ty);
+                let element = b.ins().load(t, flags, at, 0);
+                if ty == Ty::Obj && matches!(value, Value::Element(..)) {
+                    // The variable owns a new reference (see `Value::Element`).
+                    self.call_runtime(b, "hex_inc", &[element]);
+                }
+                Some(element)
             }
             Value::Field(object, slot) | Value::Peek(object, slot) => {
                 let object = self.get(b, *object).expect("an object");

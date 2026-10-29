@@ -4,7 +4,8 @@
 //! instruction or runtime call. For any other type the compiler writes a
 //! function per concrete type the first time one is needed: tuples by
 //! element, records by field in declaration order, variants by case order
-//! (the tag first), then by payload. These functions call each other for
+//! (the tag first), then by payload, arrays element by element (an array
+//! that is a prefix of another sorts first, as a string does). These functions call each other for
 //! the parts, so recursive types work. They only read their arguments, so
 //! they borrow them ([`Value::Borrow`]) and count no references: they read
 //! fields with [`Value::Peek`].
@@ -18,7 +19,7 @@ use hex_syntax::Span;
 use hex_types::{DefId, TyCon, Type};
 
 use super::{slots, Builder, Lowerer};
-use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 /// What a derived function computes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,7 +46,8 @@ enum Shape {
     /// The constructors of a variant, `option` or `result`, in order.
     Variant(Vec<DefId>),
     Function,
-    Array,
+    /// An array, with its element type.
+    Array(Type),
 }
 
 const I64: Ty = Ty::Int {
@@ -118,7 +120,7 @@ impl Lowerer<'_> {
                 false,
             ),
             Type::Fun(..) => Shape::Function,
-            Type::Con(TyCon::Array, _) => Shape::Array,
+            Type::Con(TyCon::Array, args) => Shape::Array(args[0].clone()),
             _ => match self.record(ty) {
                 Some((_, fields)) => Shape::Product(
                     fields
@@ -283,15 +285,112 @@ impl Builder<'_, '_> {
                 self.text(b, "<function>");
                 self.give_back(Ty::Unit, Const::Unit);
             }
-            Shape::Array => {
-                let what = match kind {
-                    Derive::Show => "showing an array",
-                    _ => "comparing arrays",
-                };
-                self.cx.unsupported(what, "T44", at);
-                self.push(Stmt::Unreachable);
+            Shape::Array(element) => self.derive_array(kind, &element, at),
+        }
+    }
+
+    fn derive_array(&mut self, kind: Derive, element: &Type, at: Span) {
+        let (a, b) = (VarId(0), VarId(1));
+        let stored = self.cx.ty(element, at);
+        let len = self.let_(I64, Value::Length(a));
+        match kind {
+            Derive::Eq => {
+                let other = self.let_(I64, Value::Length(b));
+                let same = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, len, other));
+                let (differ, _) = self.nested(|s| s.give_back(Ty::Bool, Const::Bool(false)));
+                self.push(Stmt::If {
+                    cond: same,
+                    then: Vec::new(),
+                    else_: differ,
+                });
+                self.each_index(len, at, |s, i| {
+                    let x = s.let_(stored, Value::PeekElement(a, i));
+                    let y = s.let_(stored, Value::PeekElement(b, i));
+                    let same = s.equal(x, y, element, at);
+                    let (differ, _) = s.nested(|s| s.give_back(Ty::Bool, Const::Bool(false)));
+                    s.push(Stmt::If {
+                        cond: same,
+                        then: Vec::new(),
+                        else_: differ,
+                    });
+                });
+                self.give_back(Ty::Bool, Const::Bool(true));
+            }
+            Derive::Compare => {
+                let other = self.let_(I64, Value::Length(b));
+                let shorter = self.var(I64);
+                let less = self.let_(Ty::Bool, Value::Compare(CmpOp::Lt, len, other));
+                let (then, _) = self.nested(|s| s.push(Stmt::Assign(shorter, len)));
+                let (else_, _) = self.nested(|s| s.push(Stmt::Assign(shorter, other)));
+                self.push(Stmt::If {
+                    cond: less,
+                    then,
+                    else_,
+                });
+                self.each_index(shorter, at, |s, i| {
+                    let x = s.let_(stored, Value::PeekElement(a, i));
+                    let y = s.let_(stored, Value::PeekElement(b, i));
+                    let order = s.ordering(x, y, element, at);
+                    let zero = s.let_(I64, Value::Const(Const::Int(0)));
+                    let differ = s.let_(Ty::Bool, Value::Compare(CmpOp::Ne, order, zero));
+                    let (then, _) = s.nested(|s| {
+                        s.leave(Stmt::Return(order));
+                    });
+                    s.push(Stmt::If {
+                        cond: differ,
+                        then,
+                        else_: Vec::new(),
+                    });
+                });
+                // Equal up to the shorter one's length: the shorter first.
+                let int = Type::Con(TyCon::Int, Vec::new());
+                let order = self.ordering(len, other, &int, at);
+                self.leave(Stmt::Return(order));
+            }
+            Derive::Show => {
+                self.text(b, "[");
+                self.each_index(len, at, |s, i| {
+                    let zero = s.let_(I64, Value::Const(Const::Int(0)));
+                    let later = s.let_(Ty::Bool, Value::Compare(CmpOp::Gt, i, zero));
+                    let (comma, _) = s.nested(|s| s.text(b, ", "));
+                    s.push(Stmt::If {
+                        cond: later,
+                        then: comma,
+                        else_: Vec::new(),
+                    });
+                    let x = s.let_(stored, Value::PeekElement(a, i));
+                    s.show_into(x, element, b, at);
+                });
+                self.text(b, "]");
+                self.give_back(Ty::Unit, Const::Unit);
             }
         }
+    }
+
+    /// A loop running `body` with each index from 0 below `len`.
+    fn each_index(&mut self, len: VarId, at: Span, body: impl FnOnce(&mut Self, VarId)) {
+        let i = self.var(I64);
+        let zero = self.let_(I64, Value::Const(Const::Int(0)));
+        self.push(Stmt::Assign(i, zero));
+        let at = self.cx.loc(at);
+        let (inner, _) = self.nested(|s| {
+            let done = s.let_(Ty::Bool, Value::Compare(CmpOp::Ge, i, len));
+            let (stop, _) = s.nested(|s| {
+                s.leave(Stmt::Break);
+            });
+            s.push(Stmt::If {
+                cond: done,
+                then: stop,
+                else_: Vec::new(),
+            });
+            body(s, i);
+        });
+        let (step, _) = self.nested(|s| {
+            let one = s.let_(I64, Value::Const(Const::Int(1)));
+            let next = s.let_(I64, Value::Arith(ArithOp::WrappingAdd, i, one, at));
+            s.push(Stmt::Assign(i, next));
+        });
+        self.push(Stmt::Loop { body: inner, step });
     }
 
     fn derive_variant(&mut self, kind: Derive, ty: &Type, ctors: &[DefId], at: Span) {

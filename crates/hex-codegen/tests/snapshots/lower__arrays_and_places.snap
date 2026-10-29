@@ -1,0 +1,190 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"type user = {name: string, mut tags: array<string>}\\n\\\n         let first = (xs: array<string>) => switch xs {\\n| [] => \\\"none\\\"\\n| [x] => x\\n| [x, ..._] => x\\n}\\n\\\n         let tag = (mut u: user, s: string) => {\\n  u.tags->Array.push(s)\\n  u.tags[0] = s\\n  u\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let xs = [\\\"a\\\", \\\"b\\\"]\\n  let mut n = 0\\n  for x in xs { n = n + 1 }\\n  \\\n         let _ = first(xs)\\n  let _ = tag({name: \\\"ada\\\", tags: []}, xs[1])\\n  Ok()\\n}\\n\")"
+---
+str0 = "a"
+str1 = "b"
+str2 = "ada"
+str3 = "none"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = str0
+  v2: obj = str1
+  v3: u64 = 2
+  v4: u64 = 8
+  v5: bool = true
+  v6: obj = runtime hex_array_new(v3, v4, v5)
+  v7: i64 = 0
+  store v6[v7] = v1
+  v8: i64 = 1
+  store v6[v8] = v2
+  v9: i64 = 0
+  v10 = v9
+  inc v6
+  v11 = v6
+  v12: i64 = length v11
+  v14: i64 = 0
+  v13 = v14
+  loop {
+    v15: bool = ge v13, v12
+    if v15 {
+      dec v11
+      break
+    }
+    v17: obj = element v11[v13]
+    dec v17
+    v18: i64 = 1
+    v19: i64 = add v10, v18 at 15:23
+    v10 = v19
+    v20: unit = ()
+  } step {
+    v21: i64 = 1
+    v22: i64 = wrappingadd v13, v21
+    v13 = v22
+  }
+  v23: unit = ()
+  inc v6
+  v24: obj = call Main.first(v6)
+  dec v24
+  v25: obj = str2
+  v26: u64 = 0
+  v27: u64 = 8
+  v28: bool = true
+  v29: obj = runtime hex_array_new(v26, v27, v28)
+  v30: obj = construct #0(v25, v29) drop drop(obj, obj)
+  v31: i64 = 1
+  v32: u64 = length v6
+  v33: u64 = int_to_int v31
+  v34: bool = lt v33, v32
+  if v34 {
+  } else {
+    dec v6
+    dec v30
+    v35: obj = runtime hex_index_message(v31, v32)
+    panic v35 at 17:40
+  }
+  v37: obj = element v6[v31]
+  dec v6
+  v38: obj = call Main.tag(v30, v37)
+  dec v38
+  v39: obj = construct #0()
+  return v39
+}
+
+fn Main.first(v0: obj) -> obj {
+  b2: {
+    b1: {
+      v2: i64 = length v0
+      v3: i64 = 0
+      v4: bool = eq v2, v3
+      if v4 {
+        dec v0
+      } else {
+        v6: i64 = length v0
+        v7: i64 = 1
+        v8: bool = eq v6, v7
+        if v8 {
+          v9: i64 = 0
+          v10: obj = element v0[v9]
+          dec v0
+          v11 = v10
+          exit b1
+        } else {
+          v13: i64 = length v0
+          v14: i64 = 1
+          v15: bool = ge v13, v14
+          if v15 {
+            v16: i64 = 0
+            v17: obj = element v0[v16]
+            dec v0
+            v18 = v17
+            exit b2
+          } else {
+            dec v0
+            unreachable
+          }
+        }
+      }
+      v21: obj = str3
+      return v21
+    }
+    return v11
+  }
+  return v18
+}
+
+fn Main.tag(v0: obj, v1: obj) -> obj {
+  v2: bool = runtime hex_is_unique(v0)
+  if v2 {
+  } else {
+    v3: obj = field v0.0
+    v4: obj = field v0.1
+    dec v0
+    v5: obj = construct #0(v3, v4) drop drop(obj, obj)
+    v0 = v5
+  }
+  v6: obj = field v0.1
+  dec v0.1
+  v7: bool = runtime hex_array_is_unique(v6)
+  if v7 {
+  } else {
+    v8: obj = runtime hex_array_copy(v6)
+    dec v6
+    v6 = v8
+  }
+  v9: i64 = runtime hex_array_push_slot(v6)
+  inc v1
+  store v6[v9] = v1
+  store v0.1 = v6
+  v10: unit = ()
+  v11: i64 = 0
+  v12: bool = runtime hex_is_unique(v0)
+  if v12 {
+  } else {
+    v13: obj = field v0.0
+    v14: obj = field v0.1
+    dec v0
+    v15: obj = construct #0(v13, v14) drop drop(obj, obj)
+    v0 = v15
+  }
+  v16: obj = field v0.1
+  dec v0.1
+  v17: bool = runtime hex_array_is_unique(v16)
+  if v17 {
+  } else {
+    v18: obj = runtime hex_array_copy(v16)
+    dec v16
+    v16 = v18
+  }
+  v19: u64 = length v16
+  v20: u64 = int_to_int v11
+  v21: bool = lt v20, v19
+  if v21 {
+  } else {
+    dec v0
+    dec v1
+    dec v16
+    v22: obj = runtime hex_index_message(v11, v19)
+    panic v22 at 9:3
+  }
+  dec v16[v11]
+  store v16[v11] = v1
+  store v0.1 = v16
+  v24: unit = ()
+  return v0
+}
+
+extern fn drop(obj, obj)(v0: obj) -> unit {
+  dec v0.0
+  dec v0.1
+  v1: unit = ()
+  return v1
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

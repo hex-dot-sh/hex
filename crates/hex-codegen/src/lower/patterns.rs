@@ -180,10 +180,8 @@ impl Builder<'_, '_> {
             PatternKind::Literal(_) | PatternKind::Range { .. } => {
                 self.literal(occs, rows, column, head, exits)
             }
-            _ => {
-                self.cx.unsupported("an array pattern", "T44", head.span);
-                self.leave(Stmt::Unreachable);
-            }
+            PatternKind::Array { .. } => self.array_pattern(occs, rows, column, head, exits),
+            _ => unreachable!("cleaned rows hold only `Any` and patterns that test"),
         }
     }
 
@@ -543,6 +541,120 @@ impl Builder<'_, '_> {
         self.dead = true;
     }
 
+    /// An array pattern in `column`, as in the first row: a test of the
+    /// length, `len == n` or, with a rest, `len >= n`. When it passes, the
+    /// elements, and the rest as a slice, become columns of their own; the
+    /// array stays too, for the rows with other array patterns that may
+    /// still match. When it fails, the rows that need it to pass go.
+    fn array_pattern<'p>(
+        &mut self,
+        occs: Vec<Occ>,
+        rows: Vec<Row<'p>>,
+        column: usize,
+        head: &'p Pattern,
+        exits: &mut Exits<'p>,
+    ) {
+        let occ = occs[column].clone();
+        let (count, rest) = array_shape(Pat::Ast(head)).expect("an array pattern");
+        let element = self.cx.element_type(&occ.ty).unwrap_or(Type::Error);
+        let stored = self.cx.ty(&element, head.span);
+        let i64_ = Ty::Int {
+            bits: 64,
+            signed: true,
+        };
+        let len = self.let_(i64_, Value::Length(occ.var));
+        let wanted = self.let_(i64_, Value::Const(Const::Int(count as i128)));
+        let op = if rest { CmpOp::Ge } else { CmpOp::Eq };
+        let cond = self.let_(Ty::Bool, Value::Compare(op, len, wanted));
+
+        // Whether a row with `shape` can match when the test passes, and
+        // when it fails.
+        let when_passed = |shape: (usize, bool)| match (rest, shape) {
+            (false, (n, false)) => n == count,
+            (false, (n, true)) => n <= count,
+            (true, (n, false)) => n >= count,
+            (true, (_, true)) => true,
+        };
+        let when_failed = |shape: (usize, bool)| match (rest, shape) {
+            (false, (n, false)) => n != count,
+            (false, (_, true)) => true,
+            (true, (n, _)) => n < count,
+        };
+        let mut then_rows = Vec::new();
+        let mut else_rows = Vec::new();
+        for row in rows {
+            match array_shape(row.pats[column]) {
+                None => {
+                    then_rows.push(row.clone());
+                    else_rows.push(row);
+                }
+                Some(shape) => {
+                    if when_passed(shape) {
+                        then_rows.push(row.clone());
+                    }
+                    if when_failed(shape) {
+                        else_rows.push(row);
+                    }
+                }
+            }
+        }
+
+        // Part 0 is the array itself, then the elements, then the rest.
+        let same = |pat: Pat| array_shape(pat) == Some((count, rest));
+        let sub = |pat: Pat<'p>, part: usize| -> Pat<'p> {
+            let Pat::Ast(Pattern {
+                kind: PatternKind::Array { elements, rest },
+                ..
+            }) = pat
+            else {
+                return Pat::Any;
+            };
+            if !same(pat) {
+                return if part == 0 { pat } else { Pat::Any };
+            }
+            match (part, rest) {
+                (0, _) => Pat::Any,
+                (i, _) if i <= elements.len() => Pat::Ast(&elements[i - 1]),
+                (_, Some(rest)) => Pat::Ast(rest),
+                _ => Pat::Any,
+            }
+        };
+        let arity = 1 + count + usize::from(rest);
+        let (then, _) = self.nested(|s| {
+            s.expand(
+                occs.clone(),
+                then_rows,
+                column,
+                arity,
+                &sub,
+                |s, part| match part {
+                    0 => occ.clone(),
+                    i if i <= count => {
+                        let index = s.let_(i64_, Value::Const(Const::Int(i as i128 - 1)));
+                        Occ {
+                            var: s.let_(stored, Value::Element(occ.var, index)),
+                            ty: element.clone(),
+                        }
+                    }
+                    _ => {
+                        let start = s.let_(i64_, Value::Const(Const::Int(count as i128)));
+                        Occ {
+                            var: s.let_(
+                                Ty::Obj,
+                                Value::Runtime("hex_array_slice", vec![occ.var, start]),
+                            ),
+                            ty: occ.ty.clone(),
+                        }
+                    }
+                },
+                exits,
+            )
+        });
+        let (else_, _) = self.nested(|s| s.compile(occs, else_rows, exits));
+        self.push(Stmt::If { cond, then, else_ });
+        self.dead = true;
+    }
+
     /// Whether `value` matches the literal or range `pattern`, as a `bool`.
     fn test(&mut self, value: VarId, pattern: &Pattern) -> VarId {
         let ty = self.vars[value.0 as usize];
@@ -663,6 +775,18 @@ fn tests(pat: Pat) -> bool {
         Pat::Any => false,
         Pat::Ast(p) => !matches!(p.kind, PatternKind::Wildcard | PatternKind::Unit),
         Pat::Bind(_) => true,
+    }
+}
+
+/// The number of elements an array pattern lists, and whether it has a
+/// rest; `None` for any other cell.
+fn array_shape(pat: Pat) -> Option<(usize, bool)> {
+    match pat {
+        Pat::Ast(Pattern {
+            kind: PatternKind::Array { elements, rest },
+            ..
+        }) => Some((elements.len(), rest.is_some())),
+        _ => None,
     }
 }
 

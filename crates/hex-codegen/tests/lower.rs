@@ -44,8 +44,7 @@ fn instances_and_reference_counts() {
 fn forms_of_later_tasks() {
     insta::assert_snapshot!(ir(
         "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let point = (1, 2)\n  let f = x => x\n  Console.log(Some(args))\n  \
-         let _ = args == args\n  Ok()\n}\n"
+         let point = (1, 2)\n  let f = x => x\n  Ok()\n}\n"
     ));
 }
 
@@ -117,5 +116,17 @@ fn derived_eq_ord_and_show() {
          let _ = same(Cons(1, Nil), Nil)\n  let _ = before(Square(1.0), Empty)\n  \
          let _ = compare(1.5, 2.0)\n  let _ = \"a\" != \"b\"\n  \
          Console.log({name: \"Ada\", age: 36})\n  Console.log(Circle({radius: 1.0}))\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
+fn arrays_and_places() {
+    insta::assert_snapshot!(ir(
+        "type user = {name: string, mut tags: array<string>}\n\
+         let first = (xs: array<string>) => switch xs {\n| [] => \"none\"\n| [x] => x\n| [x, ..._] => x\n}\n\
+         let tag = (mut u: user, s: string) => {\n  u.tags->Array.push(s)\n  u.tags[0] = s\n  u\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let xs = [\"a\", \"b\"]\n  let mut n = 0\n  for x in xs { n = n + 1 }\n  \
+         let _ = first(xs)\n  let _ = tag({name: \"ada\", tags: []}, xs[1])\n  Ok()\n}\n"
     ));
 }

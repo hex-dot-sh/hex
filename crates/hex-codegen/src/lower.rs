@@ -26,6 +26,7 @@ use crate::ir::{
 use crate::rc;
 use patterns::Case;
 
+mod arrays;
 mod derive;
 mod patterns;
 
@@ -449,6 +450,16 @@ struct FieldInfo {
     ty: Type,
 }
 
+/// One step into a place (see `Builder::assign`).
+enum Step {
+    /// A field of a record: its slot, or `None` for a `unit` field, and how
+    /// it is stored.
+    Field(Option<u32>, Ty),
+    /// An element of an array: the index, where the indexing is written,
+    /// and how the element is stored.
+    Index(VarId, Span, Ty),
+}
+
 /// Where each field starts, in 8-byte slots, for fields stored as `tys`:
 /// one slot each, two for a 128-bit integer, none for a `unit`.
 fn slots(tys: &[Ty]) -> Vec<Option<u32>> {
@@ -734,6 +745,13 @@ impl Builder<'_, '_> {
                 iter: ForIter::Range { start, end, down },
                 body,
             } => self.range_loop(pattern, start, end, *down, body),
+            ExprKind::For {
+                pattern,
+                iter: ForIter::Each(items),
+                body,
+            } => self.each_loop(pattern, items, body),
+            ExprKind::Array(elements) => self.array(expr, elements),
+            ExprKind::Index { value, index } => self.index(expr, value, index),
             ExprKind::Break => self.leave(Stmt::Break),
             ExprKind::Continue => self.leave(Stmt::Continue),
             ExprKind::Return(value) => {
@@ -764,8 +782,6 @@ impl Builder<'_, '_> {
             }
             other => {
                 let (what, task) = match other {
-                    ExprKind::For { .. } => ("a `for` over an array", "T44"),
-                    ExprKind::Array(_) | ExprKind::Index { .. } => ("an array", "T44"),
                     ExprKind::Function(_) => ("a closure", "T45"),
                     _ => ("`?`", "T49"),
                 };
@@ -819,60 +835,148 @@ impl Builder<'_, '_> {
         self.construct_fields(tag, parts)
     }
 
-    /// `x = value`, or `x.a.b = value` with copy-on-write (§4): each object
-    /// on the way is copied unless this is its only reference, then changed
-    /// in place. An object taken out of its parent's field is put back at
-    /// the end, so it is still the only reference while it is changed.
+    /// `x = value`, or `x.a[i].b = value` with copy-on-write (§4, §7): each
+    /// record or array on the way is copied unless this is its only
+    /// reference, then changed in place. A part taken out of its parent is
+    /// put back at the end, so it is still the only reference while it is
+    /// changed.
     fn assign(&mut self, target: &Expr, value: VarId) {
-        let mut names = Vec::new();
+        let Some((root, mut steps)) = self.place(target) else {
+            return;
+        };
+        let Some((last, ty)) = steps.pop() else {
+            return self.push(Stmt::Assign(root, value));
+        };
+        let (object, taken) = self.take_all(root, steps);
+        self.make_unique(object, &ty);
+        match last {
+            Step::Field(Some(slot), stored) => {
+                if stored == Ty::Obj {
+                    self.push(Stmt::DecField(object, slot));
+                }
+                self.push(Stmt::Store(object, slot, value));
+            }
+            Step::Field(None, _) => {}
+            Step::Index(index, span, stored) => {
+                self.check_bounds(object, index, span);
+                if stored == Ty::Obj {
+                    self.push(Stmt::DecElement(object, index));
+                }
+                if stored != Ty::Unit {
+                    self.push(Stmt::StoreElement(object, index, value));
+                }
+            }
+        }
+        self.put_back(object, taken);
+    }
+
+    /// Runs `change` on the value at the place `target`, as an inout
+    /// argument (D9): the parts on the way are taken out as in `assign`,
+    /// and `change` gets the variable holding the value, and its type.
+    fn modify(&mut self, target: &Expr, change: &mut dyn FnMut(&mut Self, VarId, &Type)) {
+        let Some((root, steps)) = self.place(target) else {
+            return;
+        };
+        let (object, taken) = self.take_all(root, steps);
+        let ty = self.type_at(target.span);
+        change(self, object, &ty);
+        self.put_back(object, taken);
+    }
+
+    /// The variable at the root of the place `target`, such as `u` in
+    /// `u.tags[i]`, and the steps from it, each with the type of the value
+    /// it starts from. The indexes are computed here, left to right.
+    fn place(&mut self, target: &Expr) -> Option<(VarId, Vec<(Step, Type)>)> {
+        let mut parts = Vec::new();
         let mut root = target;
-        while let ExprKind::Field { value, name } = &root.kind {
-            names.push((name, value.span));
+        while let ExprKind::Field { value, .. } | ExprKind::Index { value, .. } = &root.kind {
+            parts.push(root);
             root = value;
         }
-        names.reverse();
         let local = match &root.kind {
             ExprKind::Var(path) => self.cx.res.uses.get(&path.last().span).copied(),
             _ => None,
         };
         let Some(var) = local.and_then(|id| self.locals.get(&id).copied()) else {
-            return self
-                .cx
-                .unsupported("assigning to an index", "T44", target.span);
+            // A variable of an enclosing function, changed by a closure.
+            self.cx
+                .unsupported("changing this variable", "T45", root.span);
+            return None;
         };
-        let Some(((last, last_parent), path)) = names.split_last() else {
-            return self.push(Stmt::Assign(var, value));
-        };
-        let mut object = var;
-        let mut parents = Vec::new();
-        for (name, parent) in path {
-            let ty = self.type_at(*parent);
-            self.make_unique(object, &ty);
-            let Some((Some(slot), storage, _)) = self.field_of(&ty, &name.text, name.span) else {
-                return;
+        let mut steps = Vec::new();
+        for part in parts.into_iter().rev() {
+            let step = match &part.kind {
+                ExprKind::Field { value, name } => {
+                    let ty = self.type_at(value.span);
+                    let (slot, stored, _) = self.field_of(&ty, &name.text, name.span)?;
+                    (Step::Field(slot, stored), ty)
+                }
+                ExprKind::Index { value, index } => {
+                    let ty = self.type_at(value.span);
+                    let index = self.expr(index);
+                    let stored = self.ty_at(part.span);
+                    (Step::Index(index, part.span, stored), ty)
+                }
+                _ => unreachable!("only fields and indexes are collected"),
             };
-            let child = self.let_(storage, Value::Field(object, slot));
-            self.push(Stmt::DecField(object, slot));
-            parents.push((object, slot));
-            object = child;
+            steps.push(step);
         }
-        let ty = self.type_at(*last_parent);
-        self.make_unique(object, &ty);
-        if let Some((Some(slot), storage, _)) = self.field_of(&ty, &last.text, last.span) {
-            if storage == Ty::Obj {
-                self.push(Stmt::DecField(object, slot));
+        Some((var, steps))
+    }
+
+    /// Takes the part at each step out of the value before it, made unique
+    /// first, starting from `root`: the last part, and the parents with
+    /// their steps, to put back with [`Self::put_back`].
+    fn take_all(&mut self, root: VarId, steps: Vec<(Step, Type)>) -> (VarId, Vec<(VarId, Step)>) {
+        let mut object = root;
+        let mut taken = Vec::new();
+        for (step, ty) in steps {
+            self.make_unique(object, &ty);
+            // A part with more steps after it is a record or an array.
+            let part = match step {
+                Step::Field(Some(slot), stored) => {
+                    let part = self.let_(stored, Value::Field(object, slot));
+                    self.push(Stmt::DecField(object, slot));
+                    part
+                }
+                Step::Field(None, _) => self.unit(),
+                Step::Index(index, span, stored) => {
+                    self.check_bounds(object, index, span);
+                    let part = self.let_(stored, Value::Element(object, index));
+                    self.push(Stmt::DecElement(object, index));
+                    part
+                }
+            };
+            taken.push((object, step));
+            object = part;
+        }
+        (object, taken)
+    }
+
+    /// Puts the parts [`Self::take_all`] took back where they were.
+    fn put_back(&mut self, mut object: VarId, taken: Vec<(VarId, Step)>) {
+        for (parent, step) in taken.into_iter().rev() {
+            match step {
+                Step::Field(Some(slot), _) => self.push(Stmt::Store(parent, slot, object)),
+                Step::Field(None, _) => {}
+                Step::Index(index, _, _) => self.push(Stmt::StoreElement(parent, index, object)),
             }
-            self.push(Stmt::Store(object, slot, value));
-        }
-        for (parent, slot) in parents.into_iter().rev() {
-            self.push(Stmt::Store(parent, slot, object));
             object = parent;
         }
     }
 
+    /// Replaces the record or array in `var`, of type `ty`, with a copy of
+    /// it unless it can be changed in place.
+    fn make_unique(&mut self, var: VarId, ty: &Type) {
+        if self.cx.element_type(ty).is_some() {
+            return self.make_array_unique(var);
+        }
+        self.make_record_unique(var, ty);
+    }
+
     /// Replaces the record in `var`, of type `ty`, with a copy of it unless
     /// `var` holds its only reference.
-    fn make_unique(&mut self, var: VarId, ty: &Type) {
+    fn make_record_unique(&mut self, var: VarId, ty: &Type) {
         let Some((tag, fields)) = self.cx.record(ty) else {
             return;
         };
@@ -1327,6 +1431,15 @@ impl Builder<'_, '_> {
                 let (a, b) = (self.expr(values[0]), self.expr(values[1]));
                 let ty = self.type_at(values[0].span);
                 return self.ordering(a, b, &ty, expr.span);
+            }
+            // The parts of `Array` that work on the layout (T44).
+            match (module.as_str(), def.name.as_str(), &values[..]) {
+                ("Array", "length", [array]) => {
+                    let array = self.expr(array);
+                    return self.let_(ret, Value::Length(array));
+                }
+                ("Array", "push", [place, value]) => return self.push_element(place, value),
+                _ => {}
             }
             // Conversions are single instructions (§2).
             if (module.as_str(), def.name.as_str()) == ("Int", "toFloat") {

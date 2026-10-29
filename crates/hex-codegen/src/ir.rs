@@ -99,6 +99,15 @@ pub enum Stmt {
     /// 8-byte slot `index` of its fields: in a drop function, or before the
     /// field is replaced with [`Stmt::Store`]. Borrows the object.
     DecField(VarId, u32),
+    /// Removes the reference held by element `index` (an `i64`) of an
+    /// array of objects, before it is replaced with
+    /// [`Stmt::StoreElement`]. Borrows the array.
+    DecElement(VarId, VarId),
+    /// Writes a value into element `index` of an array, which borrows the
+    /// array and takes over the value. What the element held is not
+    /// released: a [`Stmt::DecElement`] comes first. The index is in
+    /// bounds.
+    StoreElement(VarId, VarId, VarId),
     /// Writes a value into the field at 8-byte slot `index` of an object,
     /// which borrows the object and takes over the value. What the field
     /// held is not released: a [`Stmt::DecField`] comes first.
@@ -176,6 +185,13 @@ pub enum Value {
     /// The same field without a new reference, for a function that counts
     /// none, as the derived ones do: valid while the object is.
     Peek(VarId, u32),
+    /// The length of an array, borrowing it.
+    Length(VarId),
+    /// Element `index` (an `i64` in bounds) of an array, borrowing it; an
+    /// object gets a new reference.
+    Element(VarId, VarId),
+    /// The same element without a new reference, as [`Value::Peek`].
+    PeekElement(VarId, VarId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,9 +245,11 @@ impl Value {
             | Value::IntToFloat(v)
             | Value::IntToInt(v)
             | Value::Field(v, _)
-            | Value::Peek(v, _) => {
+            | Value::Peek(v, _)
+            | Value::Length(v) => {
                 vec![(*v, false)]
             }
+            Value::Element(a, i) | Value::PeekElement(a, i) => vec![(*a, false), (*i, false)],
         }
     }
 }
@@ -328,6 +346,9 @@ fn block(
                     Value::IntToInt(v) => write!(line, "int_to_int {}", var(v)),
                     Value::Field(v, slot) => write!(line, "field {}.{slot}", var(v)),
                     Value::Peek(v, slot) => write!(line, "peek {}.{slot}", var(v)),
+                    Value::Length(v) => write!(line, "length {}", var(v)),
+                    Value::Element(a, i) => write!(line, "element {}[{}]", var(a), var(i)),
+                    Value::PeekElement(a, i) => write!(line, "peek {}[{}]", var(a), var(i)),
                 };
             }
             Stmt::Assign(v, value) => line = format!("{} = {}", var(v), var(value)),
@@ -335,6 +356,10 @@ fn block(
             Stmt::Dec(v) => line = format!("dec {}", var(v)),
             Stmt::DecField(v, i) => line = format!("dec {}.{i}", var(v)),
             Stmt::Store(v, i, value) => line = format!("store {}.{i} = {}", var(v), var(value)),
+            Stmt::DecElement(a, i) => line = format!("dec {}[{}]", var(a), var(i)),
+            Stmt::StoreElement(a, i, value) => {
+                line = format!("store {}[{}] = {}", var(a), var(i), var(value))
+            }
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::Break => line = "break".to_string(),
             Stmt::Exit(label) => line = format!("exit b{label}"),

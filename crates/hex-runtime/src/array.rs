@@ -1,14 +1,40 @@
-//! Arrays: the elements stored inline after a small header.
+//! Arrays (§7, T44): a small object that points to its elements.
 //!
-//! Layout: the [`Header`], the length and the capacity as `u64`s, then
-//! `capacity` elements of the element type's size. The compiler gives each
-//! element type its own drop function; this module has the one for arrays
-//! of objects, such as the `array<string>` passed to `main` (D8).
+//! Layout: the [`Header`], then the length and the capacity as `u64`s, the
+//! address of the first element, the owner, and the size of an element and
+//! whether elements are objects, as `u32`s. Elements are stored one after
+//! the other at their natural size (an `u8` takes one byte, an object a
+//! pointer), in a buffer of their own.
+//!
+//! An array owns its buffer, or is a slice of another array's (`[x,
+//! ...rest]` takes one without copying, §6): then the owner is that array,
+//! which the slice keeps alive, and the capacity is 0. An array is changed
+//! in place only when it owns its buffer and nothing else refers to it
+//! ([`hex_array_is_unique`]); otherwise the compiler copies it first. So a
+//! buffer only grows while one array sees it, and the object itself never
+//! moves.
 
-use crate::object::{hex_alloc, hex_dec, Header, HEADER_SIZE};
+use std::alloc::{alloc_zeroed, dealloc, Layout};
 
-/// Where the elements of an array start.
-pub const ARRAY_DATA: usize = HEADER_SIZE + 16;
+use crate::object::{hex_alloc, hex_dec, hex_inc, Header, HEADER_SIZE};
+use crate::string::hex_string_new;
+
+/// Where the length is, which compiled code reads.
+pub const LEN: usize = HEADER_SIZE;
+const CAP: usize = HEADER_SIZE + 8;
+/// Where the address of the first element is, which compiled code reads.
+pub const DATA: usize = HEADER_SIZE + 16;
+const OWNER: usize = HEADER_SIZE + 24;
+const SIZE: usize = HEADER_SIZE + 32;
+const OBJECTS: usize = HEADER_SIZE + 36;
+const ARRAY_SIZE: usize = HEADER_SIZE + 40;
+
+/// The alignment of a buffer, enough for any element.
+const BUFFER_ALIGN: usize = 16;
+
+unsafe fn field<T>(object: *const Header, offset: usize) -> *mut T {
+    (object as *mut u8).add(offset) as *mut T
+}
 
 /// The length of the array `object`.
 ///
@@ -16,20 +42,160 @@ pub const ARRAY_DATA: usize = HEADER_SIZE + 16;
 ///
 /// `object` must be a live array.
 pub unsafe fn len(object: *const Header) -> u64 {
-    ((object as *const u8).add(HEADER_SIZE) as *const u64).read()
+    field::<u64>(object, LEN).read()
+}
+
+unsafe fn size(object: *const Header) -> usize {
+    field::<u32>(object, SIZE).read() as usize
+}
+
+unsafe fn objects(object: *const Header) -> bool {
+    field::<u32>(object, OBJECTS).read() != 0
+}
+
+unsafe fn data(object: *const Header) -> *mut u8 {
+    field::<*mut u8>(object, DATA).read()
+}
+
+unsafe fn owner(object: *const Header) -> *mut Header {
+    field::<*mut Header>(object, OWNER).read()
+}
+
+fn buffer_layout(cap: u64, size: usize) -> Layout {
+    Layout::from_size_align(cap as usize * size, BUFFER_ALIGN).expect("arrays fit in memory")
+}
+
+/// A zeroed buffer for `cap` elements of `size` bytes; null when that is
+/// no bytes at all.
+unsafe fn buffer(cap: u64, size: usize) -> *mut u8 {
+    let layout = buffer_layout(cap, size);
+    if layout.size() == 0 {
+        return std::ptr::null_mut();
+    }
+    let data = alloc_zeroed(layout);
+    if data.is_null() {
+        crate::panic::panic_message("out of memory", None);
+    }
+    data
+}
+
+/// A new array that owns a buffer of `cap` zeroed elements, `len` of them
+/// in use.
+unsafe fn owning(len: u64, cap: u64, size: usize, objects: bool) -> *mut Header {
+    let drop = if objects {
+        hex_drop_object_array
+    } else {
+        hex_drop_array
+    };
+    let object = hex_alloc(ARRAY_SIZE as u64, Some(drop));
+    field::<u64>(object, LEN).write(len);
+    field::<u64>(object, CAP).write(cap);
+    field::<*mut u8>(object, DATA).write(buffer(cap, size));
+    field::<u32>(object, SIZE).write(size as u32);
+    field::<u32>(object, OBJECTS).write(u32::from(objects));
+    object
+}
+
+/// A new array of `len` zeroed elements of `size` bytes, which the
+/// compiler fills; `objects` tells whether the elements are objects.
+#[no_mangle]
+pub extern "C" fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header {
+    unsafe { owning(len, len, size as usize, objects) }
+}
+
+/// Whether `object` can be changed in place: it owns its buffer and this
+/// is the only reference to it.
+///
+/// # Safety
+///
+/// `object` must be a live array.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_is_unique(object: *const Header) -> bool {
+    (*object).rc == 1 && owner(object).is_null()
+}
+
+/// A new array with the same elements as `object`, in a buffer of its own.
+///
+/// # Safety
+///
+/// `object` must be a live array.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_copy(object: *const Header) -> *mut Header {
+    let (count, size) = (len(object), size(object));
+    let copy = owning(count, count, size, objects(object));
+    if count > 0 && size > 0 {
+        std::ptr::copy_nonoverlapping(data(object), data(copy), count as usize * size);
+    }
+    if objects(object) {
+        for index in 0..count {
+            hex_inc(object_at(copy, index));
+        }
+    }
+    copy
+}
+
+/// The elements of `object` from `start` on, sharing its buffer.
+///
+/// # Safety
+///
+/// `object` must be a live array, and `start` at most its length.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_slice(object: *const Header, start: u64) -> *mut Header {
+    let size = size(object);
+    let slice = owning(len(object) - start, 0, size, objects(object));
+    field::<*mut u8>(slice, DATA).write(data(object).wrapping_add(start as usize * size));
+    // A slice of a slice keeps the buffer's owner itself.
+    let parent = match owner(object) {
+        parent if parent.is_null() => object as *mut Header,
+        parent => parent,
+    };
+    hex_inc(parent);
+    field::<*mut Header>(slice, OWNER).write(parent);
+    slice
+}
+
+/// Makes room for one more element at the end of `object`, which must be
+/// unique, and returns its index; the compiler then stores the element.
+///
+/// # Safety
+///
+/// `object` must be a live array for which [`hex_array_is_unique`] holds.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_push_slot(object: *mut Header) -> u64 {
+    let (count, cap, size) = (len(object), field::<u64>(object, CAP).read(), size(object));
+    if count == cap {
+        let bigger = (cap * 2).max(4);
+        let old = data(object);
+        let new = buffer(bigger, size);
+        if count > 0 && size > 0 {
+            std::ptr::copy_nonoverlapping(old, new, count as usize * size);
+        }
+        if !old.is_null() {
+            dealloc(old, buffer_layout(cap, size));
+        }
+        field::<*mut u8>(object, DATA).write(new);
+        field::<u64>(object, CAP).write(bigger);
+    }
+    field::<u64>(object, LEN).write(count + 1);
+    count
+}
+
+/// The panic message for `index` outside an array of length `len` (D7).
+#[no_mangle]
+pub extern "C" fn hex_index_message(index: i64, len: u64) -> *mut Header {
+    let text = format!("index {index} out of bounds for array of length {len}");
+    unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 
 /// A new array of objects that takes over the references in `items`.
 pub fn of_objects(items: &[*mut Header]) -> *mut Header {
-    let size = ARRAY_DATA + std::mem::size_of_val(items);
+    let size = std::mem::size_of::<*mut Header>();
     unsafe {
-        let object = hex_alloc(size as u64, Some(hex_drop_object_array));
-        let base = object as *mut u8;
-        let count = items.len() as u64;
-        (base.add(HEADER_SIZE) as *mut u64).write(count);
-        (base.add(HEADER_SIZE + 8) as *mut u64).write(count);
-        let data = base.add(ARRAY_DATA) as *mut *mut Header;
-        std::ptr::copy_nonoverlapping(items.as_ptr(), data, items.len());
+        let object = owning(items.len() as u64, items.len() as u64, size, true);
+        let elements = data(object) as *mut *mut Header;
+        if !items.is_empty() {
+            std::ptr::copy_nonoverlapping(items.as_ptr(), elements, items.len());
+        }
         object
     }
 }
@@ -41,21 +207,51 @@ pub fn of_objects(items: &[*mut Header]) -> *mut Header {
 /// `object` must be a live array of objects, and `index` less than its
 /// length.
 pub unsafe fn object_at(object: *const Header, index: u64) -> *mut Header {
-    let data = (object as *const u8).add(ARRAY_DATA) as *const *mut Header;
-    data.add(index as usize).read()
+    (data(object) as *const *mut Header)
+        .add(index as usize)
+        .read()
 }
 
-/// The drop function of an array whose elements are objects: releases
-/// each element.
+/// Releases a slice's owner, or frees the buffer an array owns.
+unsafe fn release(object: *mut Header) {
+    let parent = owner(object);
+    if !parent.is_null() {
+        hex_dec(parent);
+        return;
+    }
+    let old = data(object);
+    if !old.is_null() {
+        dealloc(
+            old,
+            buffer_layout(field::<u64>(object, CAP).read(), size(object)),
+        );
+    }
+}
+
+/// The drop function of an array whose elements are not objects.
+///
+/// # Safety
+///
+/// `object` must be an array that is being freed.
+#[no_mangle]
+pub unsafe extern "C" fn hex_drop_array(object: *mut Header) {
+    release(object);
+}
+
+/// The drop function of an array whose elements are objects: an array
+/// that owns its buffer releases each element first.
 ///
 /// # Safety
 ///
 /// `object` must be an array of objects that is being freed.
 #[no_mangle]
 pub unsafe extern "C" fn hex_drop_object_array(object: *mut Header) {
-    for index in 0..len(object) {
-        hex_dec(object_at(object, index));
+    if owner(object).is_null() {
+        for index in 0..len(object) {
+            hex_dec(object_at(object, index));
+        }
     }
+    release(object);
 }
 
 #[cfg(test)]
@@ -64,21 +260,81 @@ mod tests {
     use crate::object::{live_objects, test_lock};
     use crate::string::{bytes, hex_string_new};
 
+    fn strings(texts: &[&str]) -> Vec<*mut Header> {
+        texts
+            .iter()
+            .map(|s| unsafe { hex_string_new(s.as_ptr(), s.len() as u64) })
+            .collect()
+    }
+
     #[test]
     fn releases_its_elements() {
         let _lock = test_lock();
         let live = live_objects();
         unsafe {
-            let items: Vec<*mut Header> = ["a", "bc"]
-                .iter()
-                .map(|s| hex_string_new(s.as_ptr(), s.len() as u64))
-                .collect();
-            let array = of_objects(&items);
+            let array = of_objects(&strings(&["a", "bc"]));
             assert_eq!(len(array), 2);
             assert_eq!(bytes(object_at(array, 1)), b"bc");
             assert_eq!(live_objects(), live + 3);
             hex_dec(array);
         }
         assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn slices_share_the_buffer() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let array = of_objects(&strings(&["a", "b", "c"]));
+            let rest = hex_array_slice(array, 1);
+            let last = hex_array_slice(rest, 1);
+            assert_eq!((len(rest), len(last)), (2, 1));
+            assert_eq!(bytes(object_at(last, 0)), b"c");
+            assert_eq!(owner(last), array);
+            assert!(!hex_array_is_unique(rest));
+            // The owner lives on until its last slice goes.
+            hex_dec(array);
+            hex_dec(rest);
+            assert_eq!(bytes(object_at(last, 0)), b"c");
+            let copy = hex_array_copy(last);
+            assert!(hex_array_is_unique(copy));
+            hex_dec(last);
+            assert_eq!(bytes(object_at(copy, 0)), b"c");
+            hex_dec(copy);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn push_grows_the_buffer() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let array = hex_array_new(0, 2, false);
+            for n in 0..100u16 {
+                let index = hex_array_push_slot(array);
+                (data(array) as *mut u16).add(index as usize).write(n * 3);
+            }
+            assert_eq!(len(array), 100);
+            assert_eq!((data(array) as *const u16).add(99).read(), 297);
+            let units = hex_array_new(0, 0, false);
+            assert_eq!(hex_array_push_slot(units), 0);
+            assert_eq!(hex_array_push_slot(units), 1);
+            hex_dec(array);
+            hex_dec(units);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn index_messages_follow_d7() {
+        let _lock = test_lock();
+        let text = hex_index_message(5, 3);
+        assert_eq!(
+            unsafe { bytes(text) },
+            b"index 5 out of bounds for array of length 3"
+        );
+        unsafe { hex_dec(text) };
     }
 }

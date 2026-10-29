@@ -69,6 +69,8 @@ fn uses(stmt: &Stmt) -> Vec<(VarId, bool)> {
         Stmt::Assign(_, v) | Stmt::Return(v) => vec![(*v, true)],
         Stmt::Panic(v, _) | Stmt::DecField(v, _) => vec![(*v, false)],
         Stmt::Store(object, _, v) => vec![(*object, false), (*v, true)],
+        Stmt::DecElement(array, i) => vec![(*array, false), (*i, false)],
+        Stmt::StoreElement(array, i, v) => vec![(*array, false), (*i, false), (*v, true)],
         Stmt::If { cond, .. } => vec![(*cond, false)],
         _ => Vec::new(),
     }
@@ -104,7 +106,12 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         }
         Stmt::Break | Stmt::Continue | Stmt::Exit(_) => live = target(stmt, loops),
         Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unreachable => live.clear(),
-        Stmt::Inc(_) | Stmt::Dec(_) | Stmt::DecField(..) | Stmt::Store(..) => {}
+        Stmt::Inc(_)
+        | Stmt::Dec(_)
+        | Stmt::DecField(..)
+        | Stmt::Store(..)
+        | Stmt::DecElement(..)
+        | Stmt::StoreElement(..) => {}
     }
     live.extend(uses(stmt).into_iter().map(|(v, _)| v));
     live

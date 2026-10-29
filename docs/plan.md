@@ -291,10 +291,20 @@ sumber .hex
   (`hex_buf_*`); string dan char di dalam struktur ditulis sebagai literal.
   Sekalian diperbaiki di pass RC: `return` dini tidak lagi menambah `inc`
   yang bocor.
-- [ ] **T44: Array.** Literal, `a[i]` dengan panic di luar batas, slice
+- [x] **T44: Array.** Literal, `a[i]` dengan panic di luar batas, slice
   `[x, ...rest]` yang berbagi buffer, `for` atas array, copy-on-write saat
   `a[i] = v` dan operasi inout (D9) kalau rc > 1. Show, Eq dan Ord untuk
   array (sisa T43).
+  Objek array menunjuk ke buffer elemen (ukuran alami tiap elemen); slice
+  menunjuk ke buffer pemiliknya dan menahan pemilik itu. Array diubah di
+  tempat hanya kalau ia pemilik buffer dan rc-nya 1, jadi objeknya tidak
+  pernah pindah saat tumbuh. IR baru: `length`, `element`/`peek` dengan
+  indeks, `store a[i]`, `dec a[i]`. Assignment dan argumen inout memakai
+  jalur tempat yang sama (field dan indeks, misalnya `u.tags[0] = x`).
+  Pola array diuji lewat panjangnya, seperti literal. Array diurutkan
+  leksikografis, yang lebih pendek dulu kalau prefiks. `Array.length` dan
+  `Array.push` sudah jalan di sini karena bergantung pada layout; fungsi
+  `Array` lainnya tetap di T48.
 - [ ] **T45: Closure.** Env ber-RC, fungsi sebagai nilai (`Array.map(area)`),
   closure yang tidak lolos menulis `let mut` lewat pointer ke slot variabel
   (D10).
