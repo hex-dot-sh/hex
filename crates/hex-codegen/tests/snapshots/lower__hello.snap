@@ -1,0 +1,21 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(&std::fs::read_to_string(path).unwrap())"
+---
+str0 = "Hello, Hex!"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = str0
+  v2: unit = runtime hex_console_log_string(v1)
+  dec v1
+  v3: obj = construct #0()
+  return v3
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

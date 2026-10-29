@@ -1,0 +1,65 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"let id = x => x\\n\\\n         let greet = (name: string) => Console.log(name)\\n\\\n         let twice = (s: string) => {\\n  greet(s)\\n  greet(s)\\n}\\n\\\n         let pick = (a: string, b: string) => a\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         let hi = id(\\\"hi\\\")\\n  twice(hi)\\n  let _ = pick(\\\"a\\\", \\\"b\\\")\\n  \\\n         let n = id(42)\\n  let o = Some(\\\"x\\\")\\n  Ok()\\n}\\n\")"
+---
+str0 = "hi"
+str1 = "a"
+str2 = "b"
+str3 = "x"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = str0
+  v2: obj = call Main.id<string>(v1)
+  v3: unit = call Main.twice(v2)
+  v4: obj = str1
+  v5: obj = str2
+  v6: obj = call Main.pick(v4, v5)
+  dec v6
+  v7: i64 = 42
+  v8: i64 = call Main.id<int>(v7)
+  v9: obj = str3
+  v10: obj = construct #1(v9) drop drop(obj)
+  dec v10
+  v11: obj = construct #0()
+  return v11
+}
+
+fn Main.id<string>(v0: obj) -> obj {
+  return v0
+}
+
+fn Main.twice(v0: obj) -> unit {
+  inc v0
+  v1: unit = call Main.greet(v0)
+  v2: unit = call Main.greet(v0)
+  return v2
+}
+
+fn Main.pick(v0: obj, v1: obj) -> obj {
+  dec v1
+  return v0
+}
+
+fn Main.id<int>(v0: i64) -> i64 {
+  return v0
+}
+
+fn drop(obj)(v0: obj) -> unit {
+  dec v0.0
+  v1: unit = ()
+  return v1
+}
+
+fn Main.greet(v0: obj) -> unit {
+  v1: unit = runtime hex_console_log_string(v0)
+  dec v0
+  return v1
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  dec v1
+  return v2
+}

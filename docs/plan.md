@@ -236,7 +236,7 @@ sumber .hex
   `hex_panic` ke stderr dan exit 101 (D7); alokasi dengan header (rc, fungsi
   drop); objek statis untuk literal; penghitung alokasi untuk
   `HEX_LEAK_CHECK`. Test unit Rust.
-- [ ] **T35: IR dan lowering.** AST bertipe → IR monomorfik (satu instance per
+- [x] **T35: IR dan lowering.** AST bertipe → IR monomorfik (satu instance per
   tipe konkret), closure conversion, `inc`/`dec` eksplisit; nilai dilepas
   setelah penggunaan terakhirnya, bukan di akhir blok (D31). Deklarasi stdlib
   tanpa badan diturunkan jadi panggilan ke simbol runtime (`Console.log`
