@@ -12,3 +12,4 @@ path = "src/main.rs"
 hex-syntax = { path = "../hex-syntax" }
 hex-types = { path = "../hex-types" }
 hex-codegen = { path = "../hex-codegen" }
+hex-lsp = { path = "../hex-lsp" }

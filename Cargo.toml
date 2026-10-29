@@ -6,6 +6,7 @@ members = [
     "crates/hex-codegen",
     "crates/hex-runtime",
     "crates/hex-cli",
+    "crates/hex-lsp",
 ]
 
 [workspace.package]

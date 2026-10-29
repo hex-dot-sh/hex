@@ -182,6 +182,7 @@ fn command_line_errors() {
         (vec!["dev"], "give one file"),
         (vec!["dev", "--watch", "a.hex"], "unknown option"),
         (vec!["fmt", "--check"], "`hex fmt` has no options"),
+        (vec!["lsp", "now"], "unexpected argument"),
         (vec!["bogus"], "unknown command `bogus`"),
         (vec!["help", "bogus"], "unknown command `bogus`"),
     ] {
@@ -205,6 +206,8 @@ fn help_for_hex_and_each_command() {
         (vec!["build", "--help"], "hex build - build a binary"),
         (vec!["dev", "-h"], "hex dev - run a program"),
         (vec!["fmt", "--help"], "hex fmt - format source files"),
+        (vec!["lsp", "--help"], "hex lsp - language server"),
+        (vec!["help", "lsp"], "hex lsp - language server"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(&args)

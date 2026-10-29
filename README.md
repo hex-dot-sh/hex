@@ -16,7 +16,8 @@ Yang ada di M1:
 - **Codegen dan stdlib:** codegen Cranelift dengan reference counting
   sederhana. Stdlib: `Int`, `Float`, `String`, `Array`, `Option`, `Result`,
   `Error`, `Console` dan `Fs` dasar.
-- **Tooling:** `hex build`, `hex dev` dan `hex fmt`.
+- **Tooling:** `hex build`, `hex dev`, `hex fmt`, dan `hex lsp` untuk editor
+  (hover tipe, lompat ke definisi, referensi, simbol, diagnostik, format).
 
 Yang belum ada di M1: `Task`/`Shared`/`Channel`, `Http`, LLVM untuk
 `--release`, trait dan `impl` buatan pengguna.
@@ -36,6 +37,7 @@ program, `hex build` memanggil `cc`, jadi perlu C compiler.
 ./hello
 ./target/debug/hex dev examples/m1/fib.hex        # build ulang setiap kali disimpan
 ./target/debug/hex fmt examples/                  # format di tempat
+./target/debug/hex lsp                            # language server, untuk editor
 ./target/debug/hex help                           # semua perintah
 ```
 

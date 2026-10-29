@@ -1,0 +1,624 @@
+//! Queries an editor asks after one check: the type at a cursor, where a
+//! name is defined, where it is used, and the outline of the file.
+//!
+//! A cursor is a byte offset into the file that was analyzed. Spans of
+//! other files in the same program sit past that file (see
+//! [`SourceFile::with_base`]), so an offset in the analyzed file only
+//! matches spans in it. The answer for a definition may point at another
+//! file of the program.
+
+use hex_syntax::ast::*;
+use hex_syntax::{parse, Diagnostic, SourceFile, Span};
+
+use crate::check::{check, check_main, Checked};
+use crate::loader::Loader;
+use crate::resolve::{resolve_program, DefId, DefKind, Resolution, PRELUDE_FILE};
+use crate::types::{DeclBody, Printer, Scheme, TyCon, Type};
+
+/// One check of a file and the modules it uses, plus the messages an
+/// editor draws.
+pub struct Analysis {
+    pub file: SourceFile,
+    pub module: SourceModule,
+    pub resolution: Resolution,
+    pub checked: Checked,
+    /// Parse, name resolution, and type checking. A file with no `main` is
+    /// not an error here: an open file is often a module. A `main` that is
+    /// present is still checked.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// A span in one file of an [`Analysis`]. File 0 is the file that was
+/// analyzed; other ids index [`Resolution::file_names`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceLoc {
+    pub file: u32,
+    pub span: Span,
+}
+
+/// The type an editor shows for a hover, already printed as in source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hover {
+    pub span: Span,
+    pub text: String,
+}
+
+/// One row of a file's outline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    /// The whole declaration.
+    pub span: Span,
+    /// The name the cursor jumps to.
+    pub selection: Span,
+    pub children: Vec<Symbol>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SymbolKind {
+    Function,
+    Constant,
+    Variable,
+    Type,
+    Record,
+    Variant,
+    Constructor,
+    Field,
+    Module,
+    Trait,
+    Impl,
+}
+
+impl SymbolKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            SymbolKind::Function => "function",
+            SymbolKind::Constant => "constant",
+            SymbolKind::Variable => "variable",
+            SymbolKind::Type => "type",
+            SymbolKind::Record => "record",
+            SymbolKind::Variant => "variant",
+            SymbolKind::Constructor => "constructor",
+            SymbolKind::Field => "field",
+            SymbolKind::Module => "module",
+            SymbolKind::Trait => "trait",
+            SymbolKind::Impl => "impl",
+        }
+    }
+}
+
+/// Checks `file` the way `hex build` loads a program: `loader` supplies the
+/// modules the file names.
+pub fn analyze(file: SourceFile, loader: &mut dyn Loader) -> Analysis {
+    let parsed = parse(&file);
+    let resolution = resolve_program(&file, &parsed.module, loader);
+    let checked = check(&parsed.module, &resolution);
+    let mut diagnostics = parsed.diagnostics;
+    diagnostics.extend(resolution.diagnostics.iter().cloned());
+    diagnostics.extend(checked.diagnostics.iter().cloned());
+    diagnostics.extend(
+        check_main(&parsed.module, &resolution, &checked)
+            .into_iter()
+            .filter(|d| d.message != "this program has no `main`"),
+    );
+    Analysis {
+        file,
+        module: parsed.module,
+        resolution,
+        checked,
+        diagnostics,
+    }
+}
+
+impl Analysis {
+    /// The source of file `id`, or `None` for the prelude's nameless defs.
+    pub fn source(&self, id: u32) -> Option<&SourceFile> {
+        if id == 0 {
+            return Some(&self.file);
+        }
+        self.resolution
+            .files
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| &f.file)
+    }
+
+    pub fn file_name(&self, id: u32) -> Option<&str> {
+        self.resolution
+            .file_names
+            .get(id as usize)
+            .map(String::as_str)
+    }
+
+    /// Which file holds `offset`, counting the end of the file.
+    pub fn file_of(&self, offset: u32) -> Option<u32> {
+        if self.file.contains(offset) {
+            return Some(0);
+        }
+        self.resolution
+            .files
+            .iter()
+            .find(|f| f.file.contains(offset))
+            .map(|f| f.id)
+    }
+}
+
+/// The type at `offset`: the scheme on a binding, the instantiated type on
+/// a use, and the type of the smallest expression otherwise.
+pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
+    let (span, hit) = at_offset(analysis, offset, true)?;
+    let text = hover_text(analysis, span, hit)?;
+    Some(Hover { span, text })
+}
+
+/// Where the name at `offset` is bound. `None` when the cursor is not on a
+/// name, or the definition has no source (a file module, or the prelude).
+pub fn definition(analysis: &Analysis, offset: u32) -> Option<SourceLoc> {
+    let (_, id, _) = name_at(analysis, offset)?;
+    loc_of_def(analysis, id)
+}
+
+/// Where the type of the name or expression at `offset` is declared.
+/// A constructor goes to its variant; a value goes to the user type in its
+/// type. Built-in types have no declaration.
+pub fn type_definition(analysis: &Analysis, offset: u32) -> Option<SourceLoc> {
+    if let Some((span, id, binding)) = name_at(analysis, offset) {
+        let def = analysis.resolution.def(id);
+        return match def.kind {
+            DefKind::Type | DefKind::TypeVar => loc_of_def(analysis, id),
+            DefKind::Constructor => {
+                constructor_type(analysis, id).and_then(|id| loc_of_def(analysis, id))
+            }
+            DefKind::Value { .. } => value_ty(analysis, span, id, binding)
+                .as_ref()
+                .and_then(nominal)
+                .and_then(|id| loc_of_def(analysis, id)),
+            DefKind::Module => None,
+        };
+    }
+    let (span, Hit::Expr) = at_offset(analysis, offset, true)? else {
+        return None;
+    };
+    let ty = analysis.checked.expr_types.get(&span)?;
+    nominal(ty).and_then(|id| loc_of_def(analysis, id))
+}
+
+/// Every use of the name at `offset`. The binding is included when
+/// `include_declaration` is set. Empty when the cursor is not on a name.
+pub fn references(analysis: &Analysis, offset: u32, include_declaration: bool) -> Vec<SourceLoc> {
+    let Some((_, id, _)) = name_at(analysis, offset) else {
+        return Vec::new();
+    };
+    let mut locs = Vec::new();
+    for (&span, &def) in &analysis.resolution.uses {
+        if def == id {
+            if let Some(loc) = loc_of_span(analysis, span) {
+                locs.push(loc);
+            }
+        }
+    }
+    if include_declaration {
+        for (&span, &def) in &analysis.resolution.bindings {
+            if def == id {
+                if let Some(loc) = loc_of_span(analysis, span) {
+                    locs.push(loc);
+                }
+            }
+        }
+    }
+    locs.sort_by_key(|loc| (loc.file, loc.span.start, loc.span.end));
+    locs.dedup();
+    locs
+}
+
+/// The outline of the analyzed file: its items, and the fields and
+/// constructors of its types. Locals inside a function are not listed.
+pub fn document_symbols(analysis: &Analysis) -> Vec<Symbol> {
+    item_symbols(&analysis.file, &analysis.module.items)
+}
+
+#[derive(Clone, Copy)]
+enum Hit {
+    Binding(DefId),
+    Use(DefId),
+    Expr,
+}
+
+/// The smallest span covering `offset`. On a tie the binding wins, then an
+/// expression, then a use, so a generic name keeps its scheme and a use
+/// shows the instantiated type. `names_only` ignores expressions.
+fn at_offset(analysis: &Analysis, offset: u32, expressions: bool) -> Option<(Span, Hit)> {
+    let mut inside: Option<(Span, Hit)> = None;
+    let mut edge: Option<(Span, Hit)> = None;
+    let mut offer = |span: Span, hit: Hit| {
+        if span.is_empty() {
+            return;
+        }
+        if span.start <= offset && offset < span.end {
+            if prefer(span, hit, inside) {
+                inside = Some((span, hit));
+            }
+        } else if span.end == offset && prefer(span, hit, edge) {
+            edge = Some((span, hit));
+        }
+    };
+    for (&span, &id) in &analysis.resolution.bindings {
+        offer(span, Hit::Binding(id));
+    }
+    if expressions {
+        for &span in analysis.checked.expr_types.keys() {
+            offer(span, Hit::Expr);
+        }
+    }
+    for (&span, &id) in &analysis.resolution.uses {
+        offer(span, Hit::Use(id));
+    }
+    if inside.is_some() {
+        return inside;
+    }
+    // A cursor on `(` of `id(1)` sits at the end of `id` and inside the
+    // call. The call owns that spot; the name's end is only a fallback
+    // when nothing else covers the offset, such as the space after `n`.
+    if !expressions
+        && analysis
+            .checked
+            .expr_types
+            .keys()
+            .any(|span| !span.is_empty() && span.start < offset && offset < span.end)
+    {
+        return None;
+    }
+    edge
+}
+
+/// The name at `offset`, and whether it is the binding rather than a use.
+fn name_at(analysis: &Analysis, offset: u32) -> Option<(Span, DefId, bool)> {
+    match at_offset(analysis, offset, false)? {
+        (span, Hit::Binding(id)) => Some((span, id, true)),
+        (span, Hit::Use(id)) => Some((span, id, false)),
+        (_, Hit::Expr) => None,
+    }
+}
+
+/// Whether `span` should replace `current`: a shorter span is a tighter
+/// hit, and an equal span prefers a binding over an expression over a use.
+fn prefer(span: Span, hit: Hit, current: Option<(Span, Hit)>) -> bool {
+    let Some((prev, prev_hit)) = current else {
+        return true;
+    };
+    match span.len().cmp(&prev.len()) {
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Greater => false,
+        std::cmp::Ordering::Equal => match hit_rank(hit).cmp(&hit_rank(prev_hit)) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Greater => false,
+            std::cmp::Ordering::Equal => span.start > prev.start,
+        },
+    }
+}
+
+fn hit_rank(hit: Hit) -> u8 {
+    match hit {
+        Hit::Binding(_) => 0,
+        Hit::Expr => 1,
+        Hit::Use(_) => 2,
+    }
+}
+
+fn hover_text(analysis: &Analysis, span: Span, hit: Hit) -> Option<String> {
+    match hit {
+        Hit::Binding(id) => describe(analysis, span, id, true),
+        Hit::Use(id) => describe(analysis, span, id, false),
+        Hit::Expr => analysis
+            .checked
+            .expr_types
+            .get(&span)
+            .map(|ty| print_type(analysis, ty)),
+    }
+}
+
+/// `scheme` for a binding. A use of a value prints the instantiated type
+/// when the expression has one.
+fn describe(analysis: &Analysis, span: Span, id: DefId, binding: bool) -> Option<String> {
+    let def = analysis.resolution.def(id);
+    match def.kind {
+        DefKind::Value { .. } | DefKind::Constructor => {
+            if !binding {
+                if let Some(ty) = analysis.checked.expr_types.get(&span) {
+                    return Some(print_type(analysis, ty));
+                }
+            }
+            analysis
+                .checked
+                .def_types
+                .get(&id)
+                .map(|scheme| print_scheme(analysis, scheme))
+        }
+        DefKind::Type => Some(declared_type(analysis, id)),
+        DefKind::TypeVar => Some(def.name.clone()),
+        DefKind::Module => Some(format!("module {}", def.name)),
+    }
+}
+
+/// The type of a value: its scheme on a binding, the instantiated type on a
+/// use when that expression was typed.
+fn value_ty(analysis: &Analysis, span: Span, id: DefId, binding: bool) -> Option<Type> {
+    if !binding {
+        if let Some(ty) = analysis.checked.expr_types.get(&span) {
+            return Some(ty.clone());
+        }
+    }
+    analysis
+        .checked
+        .def_types
+        .get(&id)
+        .map(|scheme| scheme.ty.clone())
+}
+
+fn declared_type(analysis: &Analysis, id: DefId) -> String {
+    match analysis.checked.types.get(&id) {
+        Some(decl) => {
+            let args = decl.params.iter().copied().map(Type::Var).collect();
+            print_type(analysis, &Type::Con(TyCon::Named(id), args))
+        }
+        None => analysis.resolution.def(id).name.clone(),
+    }
+}
+
+fn print_type(analysis: &Analysis, ty: &Type) -> String {
+    let type_name = |id: DefId| type_label(analysis, id);
+    Printer::new(&type_name)
+        .with_names(analysis.checked.var_names.clone())
+        .print(ty)
+}
+
+fn print_scheme(analysis: &Analysis, scheme: &Scheme) -> String {
+    let type_name = |id: DefId| type_label(analysis, id);
+    Printer::new(&type_name)
+        .with_names(analysis.checked.var_names.clone())
+        .print_scheme(scheme)
+}
+
+fn type_label(analysis: &Analysis, id: DefId) -> String {
+    let def = analysis.resolution.def(id);
+    match analysis.resolution.file_modules.get(def.file as usize) {
+        Some(module) if def.file != 0 && !module.is_empty() => format!("{module}.{}", def.name),
+        _ => def.name.clone(),
+    }
+}
+
+fn loc_of_def(analysis: &Analysis, id: DefId) -> Option<SourceLoc> {
+    let def = analysis.resolution.def(id);
+    if def.file == PRELUDE_FILE {
+        return None;
+    }
+    let span = def.span?;
+    Some(SourceLoc {
+        file: def.file,
+        span,
+    })
+}
+
+fn loc_of_span(analysis: &Analysis, span: Span) -> Option<SourceLoc> {
+    Some(SourceLoc {
+        file: analysis.file_of(span.start)?,
+        span,
+    })
+}
+
+/// The variant a constructor belongs to.
+fn constructor_type(analysis: &Analysis, ctor: DefId) -> Option<DefId> {
+    analysis
+        .checked
+        .types
+        .iter()
+        .find_map(|(&id, decl)| match &decl.body {
+            DeclBody::Variant(ctors) if ctors.iter().any(|c| c.id == ctor) => Some(id),
+            _ => None,
+        })
+}
+
+/// The first user-declared type in `ty`. `array<point>` is `point`; `int`
+/// has none.
+fn nominal(ty: &Type) -> Option<DefId> {
+    match ty {
+        Type::Con(TyCon::Named(id), _) => Some(*id),
+        Type::Con(_, args) => args.iter().find_map(nominal),
+        Type::Tuple(elements) => elements.iter().find_map(nominal),
+        Type::Fun(params, ret) => params
+            .iter()
+            .map(|p| &p.ty)
+            .chain(std::iter::once(ret.as_ref()))
+            .find_map(nominal),
+        Type::Var(_) | Type::Error => None,
+    }
+}
+
+fn item_symbols(file: &SourceFile, items: &[Item]) -> Vec<Symbol> {
+    items
+        .iter()
+        .flat_map(|item| item_symbol(file, item))
+        .collect()
+}
+
+fn item_symbol(file: &SourceFile, item: &Item) -> Vec<Symbol> {
+    match &item.kind {
+        ItemKind::Let(binding) => {
+            let kind = value_kind(binding.mutable, is_function(&binding.value));
+            bound_names(&binding.pattern)
+                .into_iter()
+                .map(|name| leaf(name.text, kind, item.span, name.span))
+                .collect()
+        }
+        ItemKind::LetRec(bindings) => bindings
+            .iter()
+            .map(|binding| {
+                leaf(
+                    binding.name.text.clone(),
+                    SymbolKind::Function,
+                    binding.span,
+                    binding.name.span,
+                )
+            })
+            .collect(),
+        ItemKind::LetDecl {
+            name, annotation, ..
+        } => {
+            let kind = value_kind(false, is_fn_type(annotation));
+            vec![leaf(name.text.clone(), kind, item.span, name.span)]
+        }
+        ItemKind::Type(ty) => ty.defs.iter().map(type_symbol).collect(),
+        ItemKind::Module { name, items } => vec![Symbol {
+            name: name.text.clone(),
+            kind: SymbolKind::Module,
+            span: item.span,
+            selection: name.span,
+            children: item_symbols(file, items),
+        }],
+        ItemKind::Trait { name, members, .. } => vec![Symbol {
+            name: name.text.clone(),
+            kind: SymbolKind::Trait,
+            span: item.span,
+            selection: name.span,
+            children: item_symbols(file, members),
+        }],
+        ItemKind::Impl {
+            trait_ref,
+            for_type,
+            items,
+        } => vec![Symbol {
+            name: format!(
+                "{} for {}",
+                file.slice(trait_ref.span),
+                file.slice(for_type.span)
+            ),
+            kind: SymbolKind::Impl,
+            span: item.span,
+            selection: trait_ref.span,
+            children: item_symbols(file, items),
+        }],
+        ItemKind::Open(_) | ItemKind::Include(_) => Vec::new(),
+    }
+}
+
+fn type_symbol(def: &TypeDef) -> Symbol {
+    let (kind, children) = match &def.body {
+        TypeBody::Alias(_) => (SymbolKind::Type, Vec::new()),
+        TypeBody::Record(entries) => (SymbolKind::Record, record_fields(entries)),
+        TypeBody::Variant(ctors) => (
+            SymbolKind::Variant,
+            ctors.iter().map(constructor_symbol).collect(),
+        ),
+    };
+    Symbol {
+        name: def.name.text.clone(),
+        kind,
+        span: def.span,
+        selection: def.name.span,
+        children,
+    }
+}
+
+fn record_fields(entries: &[RecordEntry]) -> Vec<Symbol> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            RecordEntry::Field(field) => Some(leaf(
+                field.name.text.clone(),
+                SymbolKind::Field,
+                field.span,
+                field.name.span,
+            )),
+            RecordEntry::Spread(_) => None,
+        })
+        .collect()
+}
+
+fn constructor_symbol(ctor: &ConstructorDecl) -> Symbol {
+    let children = match &ctor.payload {
+        Some(Payload::Record(entries)) => record_fields(entries),
+        _ => Vec::new(),
+    };
+    Symbol {
+        name: ctor.name.text.clone(),
+        kind: SymbolKind::Constructor,
+        span: ctor.span,
+        selection: ctor.name.span,
+        children,
+    }
+}
+
+fn leaf(name: String, kind: SymbolKind, span: Span, selection: Span) -> Symbol {
+    Symbol {
+        name,
+        kind,
+        span,
+        selection,
+        children: Vec::new(),
+    }
+}
+
+fn value_kind(mutable: bool, function: bool) -> SymbolKind {
+    if function {
+        SymbolKind::Function
+    } else if mutable {
+        SymbolKind::Variable
+    } else {
+        SymbolKind::Constant
+    }
+}
+
+fn is_function(expr: &Expr) -> bool {
+    matches!(expr.kind, ExprKind::Function(_))
+}
+
+fn is_fn_type(ty: &TypeExpr) -> bool {
+    matches!(ty.kind, TypeExprKind::Function { .. })
+}
+
+fn bound_names(pattern: &Pattern) -> Vec<Name> {
+    let mut names = Vec::new();
+    collect_names(pattern, &mut names);
+    names
+}
+
+fn collect_names(pattern: &Pattern, names: &mut Vec<Name>) {
+    match &pattern.kind {
+        PatternKind::Var(name) => names.push(name.clone()),
+        PatternKind::Constructor {
+            args: Some(args), ..
+        } => {
+            args.iter().for_each(|arg| collect_names(arg, names));
+        }
+        PatternKind::Tuple(elements) => elements.iter().for_each(|p| collect_names(p, names)),
+        PatternKind::Record(fields) => {
+            for field in fields {
+                match &field.pattern {
+                    Some(pattern) => collect_names(pattern, names),
+                    None => names.push(field.name.clone()),
+                }
+            }
+        }
+        PatternKind::Array { elements, rest } => {
+            elements.iter().for_each(|p| collect_names(p, names));
+            if let Some(rest) = rest {
+                collect_names(rest, names);
+            }
+        }
+        PatternKind::Or(alts) => {
+            if let Some(first) = alts.first() {
+                collect_names(first, names);
+            }
+        }
+        PatternKind::As { pattern, name } => {
+            collect_names(pattern, names);
+            names.push(name.clone());
+        }
+        PatternKind::Wildcard
+        | PatternKind::Literal(_)
+        | PatternKind::Range { .. }
+        | PatternKind::Unit
+        | PatternKind::Constructor { args: None, .. } => {}
+    }
+}

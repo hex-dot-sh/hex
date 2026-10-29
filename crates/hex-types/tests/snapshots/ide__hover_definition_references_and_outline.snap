@@ -1,0 +1,93 @@
+---
+source: crates/hex-types/tests/ide.rs
+expression: "dump(\"\\\nlet id = x => x\n    ^bind\n         ^param\nlet n = id(1)\n        ^use\n           ^call\ntype shape =\n     ^ty\n  | Circle({radius: float})\n  | Square(float)\nlet area = (s: shape): float =>\n            ^s\n  switch s {\n  | Circle({radius}) => radius * radius\n  | Square(side) => side * side\n  }\nlet total = area(Circle({radius: 1.0}))\n            ^area\n                 ^ctor\nlet bump = () => {\n  let mut count = 0\n          ^mut\n  count\n}\nlet bad: string = 1\nlet (left, right) = (1, 2)\n     ^left\n\",)"
+---
+@4 bind
+  hover: 'a => 'a
+  def: test.hex:1:5-1:7
+  type: -
+  refs:
+    test.hex:1:5-1:7
+    test.hex:2:9-2:11
+@9 param
+  hover: 'a
+  def: test.hex:1:10-1:11
+  type: -
+  refs:
+    test.hex:1:10-1:11
+    test.hex:1:15-1:16
+@24 use
+  hover: int => int
+  def: test.hex:1:5-1:7
+  type: -
+  refs:
+    test.hex:1:5-1:7
+    test.hex:2:9-2:11
+@27 call
+  hover: int
+  def: -
+  type: -
+  refs: -
+@35 ty
+  hover: shape
+  def: test.hex:3:6-3:11
+  type: test.hex:3:6-3:11
+  refs:
+    test.hex:3:6-3:11
+    test.hex:6:16-6:21
+@101 s
+  hover: shape
+  def: test.hex:6:13-6:14
+  type: test.hex:3:6-3:11
+  refs:
+    test.hex:6:13-6:14
+    test.hex:7:10-7:11
+@222 area
+  hover: shape => float
+  def: test.hex:6:5-6:9
+  type: test.hex:3:6-3:11
+  refs:
+    test.hex:6:5-6:9
+    test.hex:11:13-11:17
+@227 ctor
+  hover: Circle => shape
+  def: test.hex:4:5-4:11
+  type: test.hex:3:6-3:11
+  refs:
+    test.hex:4:5-4:11
+    test.hex:8:5-8:11
+    test.hex:11:18-11:24
+@279 mut
+  hover: int
+  def: test.hex:13:11-13:16
+  type: -
+  refs:
+    test.hex:13:11-13:16
+    test.hex:14:3-14:8
+@324 left
+  hover: int
+  def: test.hex:17:6-17:10
+  type: -
+  refs:
+    test.hex:17:6-17:10
+diagnostics:
+error: mismatched types
+  --> test.hex:16:19
+   |
+16 | let bad: string = 1
+   |          ------ expected because of this annotation
+   |                   ^ expected `string`, found `int`
+
+symbols:
+function id 1:5 id
+constant n 2:5 n
+variant shape 3:6 shape
+  constructor Circle 4:5 Circle
+    field radius 4:13 radius
+  constructor Square 5:5 Square
+function area 6:5 area
+constant total 11:5 total
+function bump 12:5 bump
+constant bad 16:5 bad
+constant left 17:6 left
+constant right 17:12 right

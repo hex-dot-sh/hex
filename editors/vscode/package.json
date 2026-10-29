@@ -1,13 +1,15 @@
 {
-  "name": "hex-language",
+  "name": "hex",
   "displayName": "Hex",
-  "description": "Syntax highlighting for the Hex language",
-  "version": "0.1.0",
+  "description": "Hex language support: types on hover, go to definition, references, outline and formatting.",
+  "version": "0.0.1",
   "publisher": "hex",
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.85.0"
   },
   "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:hex"],
+  "main": "./out/extension.js",
   "contributes": {
     "languages": [
       {
@@ -23,6 +25,27 @@
         "scopeName": "source.hex",
         "path": "./syntaxes/hex.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Hex",
+      "properties": {
+        "hex.serverPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the Hex compiler. Empty uses `target/debug/hex` in this repo (resolving the extension symlink), then `target/release/hex`, then `hex` on `PATH`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0"
   }
 }

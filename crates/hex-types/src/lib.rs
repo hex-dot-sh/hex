@@ -5,6 +5,7 @@
 pub mod check;
 mod escape;
 mod exhaustive;
+pub mod ide;
 mod literal;
 pub mod loader;
 pub mod resolve;
@@ -13,6 +14,10 @@ mod suggest;
 pub mod types;
 
 pub use check::{check, check_main, Checked};
+pub use ide::{
+    analyze, definition, document_symbols, hover, references, type_definition, Analysis, Hover,
+    SourceLoc, Symbol, SymbolKind,
+};
 pub use loader::{DirLoader, Loader, MemoryLoader, NoFiles};
 pub use resolve::{
     resolve, resolve_program, ClosureMark, Def, DefId, DefKind, LoadedFile, Members, Resolution,

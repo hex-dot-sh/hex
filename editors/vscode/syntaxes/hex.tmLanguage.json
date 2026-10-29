@@ -1,5 +1,4 @@
 {
-  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "Hex",
   "scopeName": "source.hex",
   "patterns": [
@@ -7,232 +6,116 @@
     { "include": "#template" },
     { "include": "#string" },
     { "include": "#char" },
-    { "include": "#type-variable" },
+    { "include": "#typevar" },
     { "include": "#number" },
     { "include": "#attribute" },
-    { "include": "#labeled-argument" },
     { "include": "#keyword" },
-    { "include": "#builtin-type" },
+    { "include": "#type" },
     { "include": "#constructor" },
-    { "include": "#operator" },
-    { "include": "#punctuation" }
+    { "include": "#operator" }
   ],
   "repository": {
     "comment": {
       "patterns": [
-        { "include": "#comment-line-plain" },
-        { "include": "#comment-doc" },
-        { "include": "#comment-line" },
-        { "include": "#comment-block" }
+        {
+          "name": "comment.line.documentation.hex",
+          "match": "///.*$"
+        },
+        {
+          "name": "comment.line.double-slash.hex",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.hex",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [{ "include": "#comment" }]
+        }
       ]
-    },
-    "comment-line-plain": {
-      "match": "////.*",
-      "name": "comment.line.double-slash.hex"
-    },
-    "comment-doc": {
-      "match": "///.*",
-      "name": "comment.line.documentation.hex"
-    },
-    "comment-line": {
-      "match": "//.*",
-      "name": "comment.line.double-slash.hex"
-    },
-    "comment-block": {
-      "begin": "/\\*",
-      "beginCaptures": {
-        "0": { "name": "punctuation.definition.comment.begin.hex" }
-      },
-      "end": "\\*/",
-      "endCaptures": {
-        "0": { "name": "punctuation.definition.comment.end.hex" }
-      },
-      "name": "comment.block.hex",
-      "patterns": [{ "include": "#comment-block" }]
-    },
-    "escape": {
-      "match": "\\\\(?:[nt\\\\\"']|u\\{[0-9A-Fa-f]+\\})",
-      "name": "constant.character.escape.hex"
-    },
-    "string": {
-      "begin": "\"",
-      "beginCaptures": {
-        "0": { "name": "punctuation.definition.string.begin.hex" }
-      },
-      "end": "\"",
-      "endCaptures": {
-        "0": { "name": "punctuation.definition.string.end.hex" }
-      },
-      "name": "string.quoted.double.hex",
-      "patterns": [{ "include": "#escape" }]
     },
     "template": {
+      "name": "string.quoted.other.hex",
       "begin": "`",
-      "beginCaptures": {
-        "0": { "name": "punctuation.definition.string.template.begin.hex" }
-      },
       "end": "`",
-      "endCaptures": {
-        "0": { "name": "punctuation.definition.string.template.end.hex" }
-      },
-      "name": "string.template.hex",
       "patterns": [
-        { "include": "#template-expression" },
-        { "include": "#escape" }
+        { "include": "#escape" },
+        {
+          "name": "meta.interpolation.hex",
+          "begin": "\\$\\{",
+          "end": "\\}",
+          "patterns": [{ "include": "$self" }]
+        }
       ]
     },
-    "template-expression": {
-      "begin": "\\$\\{",
-      "beginCaptures": {
-        "0": { "name": "punctuation.definition.template-expression.begin.hex" }
-      },
-      "end": "\\}",
-      "endCaptures": {
-        "0": { "name": "punctuation.definition.template-expression.end.hex" }
-      },
-      "name": "meta.template.expression.hex",
-      "contentName": "source.hex.embedded",
-      "patterns": [
-        { "include": "#brace" },
-        { "include": "$self" }
-      ]
+    "string": {
+      "name": "string.quoted.double.hex",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "include": "#escape" }]
     },
-    "brace": {
-      "begin": "\\{",
-      "beginCaptures": {
-        "0": { "name": "punctuation.section.block.begin.hex" }
-      },
-      "end": "\\}",
-      "endCaptures": {
-        "0": { "name": "punctuation.section.block.end.hex" }
-      },
-      "patterns": [
-        { "include": "#brace" },
-        { "include": "$self" }
-      ]
+    "escape": {
+      "name": "constant.character.escape.hex",
+      "match": "\\\\(?:[\\\\\"'`nrt]|u\\{[0-9a-fA-F]+\\})"
     },
     "char": {
-      "match": "'(?:[^'\\\\]|\\\\(?:[nt\\\\\"']|u\\{[0-9A-Fa-f]+\\}))'",
-      "name": "string.quoted.single.hex"
+      "name": "string.quoted.single.hex",
+      "match": "'(?:\\\\.|[^'\\\\])'"
     },
-    "type-variable": {
-      "match": "'[A-Za-z_][A-Za-z0-9_]*",
-      "name": "variable.other.type.hex"
+    "typevar": {
+      "name": "variable.other.type.hex",
+      "match": "'[a-zA-Z][a-zA-Z0-9_]*"
     },
     "number": {
       "patterns": [
         {
-          "match": "\\b(0x[0-9A-Fa-f][0-9A-Fa-f_]*)(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)?\\b",
-          "captures": {
-            "1": { "name": "constant.numeric.integer.hexadecimal.hex" },
-            "2": { "name": "keyword.other.unit.suffix.hex" }
-          }
+          "name": "constant.numeric.hex.hex",
+          "match": "\\b0[xX][0-9a-fA-F][0-9a-fA-F_]*"
         },
         {
-          "match": "\\b(0o[0-7][0-7_]*)(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)?\\b",
-          "captures": {
-            "1": { "name": "constant.numeric.integer.octal.hex" },
-            "2": { "name": "keyword.other.unit.suffix.hex" }
-          }
+          "name": "constant.numeric.float.hex",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?(?:f32)?\\b"
         },
         {
-          "match": "\\b(0b[01][01_]*)(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)?\\b",
-          "captures": {
-            "1": { "name": "constant.numeric.integer.binary.hex" },
-            "2": { "name": "keyword.other.unit.suffix.hex" }
-          }
-        },
-        {
-          "match": "\\b([0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?)(f32)?\\b",
-          "captures": {
-            "1": { "name": "constant.numeric.float.hex" },
-            "2": { "name": "keyword.other.unit.suffix.hex" }
-          }
-        },
-        {
-          "match": "\\b([0-9][0-9_]*[eE][+-]?[0-9][0-9_]*)(f32)?\\b",
-          "captures": {
-            "1": { "name": "constant.numeric.float.hex" },
-            "2": { "name": "keyword.other.unit.suffix.hex" }
-          }
-        },
-        {
-          "match": "\\b([0-9][0-9_]*)(f32)\\b",
-          "captures": {
-            "1": { "name": "constant.numeric.float.hex" },
-            "2": { "name": "keyword.other.unit.suffix.hex" }
-          }
-        },
-        {
-          "match": "\\b([0-9][0-9_]*)(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)?\\b",
-          "captures": {
-            "1": { "name": "constant.numeric.integer.hex" },
-            "2": { "name": "keyword.other.unit.suffix.hex" }
-          }
+          "name": "constant.numeric.integer.hex",
+          "match": "\\b[0-9][0-9_]*(?:i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)?\\b"
         }
       ]
     },
     "attribute": {
-      "match": "(@)([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
-      "captures": {
-        "1": { "name": "punctuation.definition.attribute.hex" },
-        "2": { "name": "storage.modifier.attribute.hex" }
-      }
-    },
-    "labeled-argument": {
-      "match": "(~)([A-Za-z_][A-Za-z0-9_]*)",
-      "captures": {
-        "1": { "name": "keyword.operator.tilde.hex" },
-        "2": { "name": "variable.parameter.hex" }
-      }
+      "name": "entity.name.function.decorator.hex",
+      "match": "@[a-zA-Z][a-zA-Z0-9_]*"
     },
     "keyword": {
       "patterns": [
         {
-          "match": "(?<![A-Za-z0-9_.])(?:true|false)(?![A-Za-z0-9_])",
-          "name": "constant.language.boolean.hex"
+          "name": "constant.language.hex",
+          "match": "\\b(?:true|false)\\b"
         },
         {
-          "match": "(?<![A-Za-z0-9_.])self(?![A-Za-z0-9_])",
-          "name": "variable.language.self.hex"
+          "name": "variable.language.hex",
+          "match": "\\bself\\b"
         },
         {
-          "match": "(?<![A-Za-z0-9_.])(?:if|else|switch|for|while|return|break|continue|in|to|downto)(?![A-Za-z0-9_])",
-          "name": "keyword.control.hex"
+          "name": "keyword.control.hex",
+          "match": "\\b(?:break|continue|else|for|if|return|switch|while)\\b"
         },
         {
-          "match": "(?<![A-Za-z0-9_.])(?:let|mut|rec|pub|type|module|open|include|opaque|trait|impl|where|and|as)(?![A-Za-z0-9_])",
-          "name": "keyword.other.hex"
+          "name": "keyword.other.hex",
+          "match": "\\b(?:and|as|downto|impl|in|include|let|module|mut|opaque|open|pub|rec|to|trait|type|where)\\b"
         }
       ]
     },
-    "builtin-type": {
-      "match": "(?<![A-Za-z0-9_.])(?:int|i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|float|f32|string|bool|char|unit|option|result|array)(?![A-Za-z0-9_])",
-      "name": "support.type.hex"
+    "type": {
+      "name": "support.type.hex",
+      "match": "\\b(?:bool|char|float|int|string|unit|array|option|result|f32|i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)\\b"
     },
     "constructor": {
-      "match": "(?<![A-Za-z0-9_.])[A-Z][A-Za-z0-9_]*(?![A-Za-z0-9_])",
-      "name": "entity.name.type.hex"
+      "name": "entity.name.type.hex",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
     },
     "operator": {
-      "match": "->|=>|\\.\\.\\.|\\.\\.|\\*%|\\+%|-%|==|!=|<=|>=|&&|\\|\\||[+\\-*/%<>=!?|]",
-      "name": "keyword.operator.hex"
-    },
-    "punctuation": {
-      "patterns": [
-        {
-          "match": "\\.",
-          "name": "punctuation.accessor.dot.hex"
-        },
-        {
-          "match": ":",
-          "name": "punctuation.separator.type.hex"
-        },
-        {
-          "match": ",",
-          "name": "punctuation.separator.comma.hex"
-        }
-      ]
+      "name": "keyword.operator.hex",
+      "match": "=>|->|\\|>|\\?|==|!=|<=|>=|&&|\\|\\||[-+*/%<>!]=?|\\.\\."
     }
   }
 }
