@@ -201,9 +201,11 @@ sumber .hex
   dikembalikan, ditangkap closure yang lolos, diteruskan ke parameter yang
   lolos). Signature stdlib ditandai secara internal. Assignment ke `let mut`
   yang ditangkap hanya boleh menurut D10, dengan pesan seperti contoh §5.
-- [ ] **T31: Modul.** `module` bersarang, banyak file (D14), `pub`,
+- [x] **T31: Modul.** `module` bersarang, banyak file (D14), `pub`,
   `pub(package)`, `opaque` (tidak bisa dibuat atau di-match dari luar),
-  `open` (berlaku di blok), `include`, error untuk siklus.
+  `open` (berlaku di blok), `include`, error untuk siklus. Detail di D29.
+  Nama dari `@deriving(json)` (`toJson`, `createFromJson`, ...) sudah ada
+  tetapi bertipe `Error` sampai JSON dikerjakan di M2.
 - [ ] **T31a: Type spread (D28).** Parser: `...t` di deklarasi record
   (`type admin = {...user, perms: array<string>}`), boleh lebih dari satu dan
   di posisi mana pun, dengan argumen tipe (`...page<'a>`). Checker: ekspansi

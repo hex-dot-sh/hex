@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let x = Ping.ping\\n\",\n&[(\"ping.hex\", \"pub let ping = Pong.pong\\n\"),\n(\"pong.hex\", \"pub let pong = Main.x\\n\"),],)"
+---
+loaded: [pong.hex, ping.hex]
+x: _
+
+error: modules `Main`, `Ping` and `Pong` use each other in a cycle
+ --> pong.hex:1:16
+  |
+1 | pub let pong = Main.x
+  |                ^^^^ `Pong` uses `Main` here
+ ::: main.hex:1:9
+  |
+1 | let x = Ping.ping
+  |         ---- `Main` uses `Ping` here
+ ::: ping.hex:1:16
+  |
+1 | pub let ping = Pong.pong
+  |                ---- `Ping` uses `Pong` here
+  |
+  = help: a module is checked after the modules it uses, so they cannot form a cycle; move what they share into another module

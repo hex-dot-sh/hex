@@ -2,7 +2,7 @@
 
 use hex_syntax::ast::{ExprKind, ItemKind, ParamKind, PatternKind};
 use hex_syntax::{parse, SourceFile};
-use hex_types::{check, resolve, Printer};
+use hex_types::{check, resolve, resolve_program, DirLoader, Printer};
 
 /// `name: type` for each top-level binding, then every error, rendered.
 fn dump(text: &str) -> String {
@@ -178,12 +178,20 @@ fn examples_have_no_false_errors() {
             let text = std::fs::read_to_string(&path).unwrap();
             let file = SourceFile::new(path.display().to_string(), text);
             let module = parse(&file).module;
-            let res = resolve(&module);
+            // Each file is a main file, loading the modules it uses (D14).
+            let mut loader = DirLoader {
+                root: path.parent().unwrap().to_path_buf(),
+            };
+            let res = resolve_program(&file, &module, &mut loader);
             let checked = check(&module, &res);
-            let errors: Vec<String> = checked
+            let files: Vec<&SourceFile> = std::iter::once(&file)
+                .chain(res.files.iter().map(|f| &f.file))
+                .collect();
+            let errors: Vec<String> = res
                 .diagnostics
                 .iter()
-                .map(|d| d.render(&file))
+                .chain(&checked.diagnostics)
+                .map(|d| d.render_files(&files))
                 .collect();
             assert!(errors.is_empty(), "{}", errors.join("\n"));
         }
@@ -701,7 +709,7 @@ fn closure_parameters() {
          let both = (f, g) => Task.both(f, g)\n\
          let indirect = (h, f) => h(f)\n\
          let partial = f => store(f, ...)\n\
-         let other = f => Db.run(f)\n"
+         let other = f => Json.decode(f)\n"
     ));
 }
 

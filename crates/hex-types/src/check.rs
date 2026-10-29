@@ -45,15 +45,19 @@
 //! passed straight to a parameter that runs it on the spot (D10); see
 //! [`crate::escape`].
 //!
-//! Done so far (T20–T30): literals (D4), names, `let` and generalization,
+//! The files of the modules a program uses are checked first, each after
+//! the files it uses. An `opaque` alias is a type of its own outside its
+//! file, and the fields of an `opaque` record are private to it (§9, D29).
+//!
+//! Done so far (T20–T31): literals (D4), names, `let` and generalization,
 //! blocks, `if` (D21.7), functions and `where`, calls, tuples, arrays,
 //! indexing, pipes, annotations, operators, type declarations, records,
-//! field access, patterns, `switch`, assignment, loops, `return`, `?` and
-//! closures that change `let mut`.
-//! Still to come: modules in T31, labeled arguments in T32, and `Error.t`
-//! with the stdlib in T33. Until then those forms have the type
-//! [`Type::Error`], and the values passed to them are poisoned (see
-//! [`Subst::poison`]), so they cause no errors.
+//! field access, patterns, `switch`, assignment, loops, `return`, `?`,
+//! closures that change `let mut`, and modules.
+//! Still to come: labeled arguments in T32, and the stdlib with `Error.t` in
+//! T33. Until then those forms have the type [`Type::Error`], and the values
+//! passed to them are poisoned (see [`Subst::poison`]), so they cause no
+//! errors.
 
 use std::collections::{HashMap, HashSet};
 
@@ -102,6 +106,7 @@ pub struct Checked {
 pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     let mut checker = Checker {
         res,
+        file: 0,
         subst: Subst::default(),
         out: Checked::default(),
         type_vars: HashMap::new(),
@@ -123,6 +128,15 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         }],
     };
     checker.prelude();
+    // Each file after the files it uses (D14); `opaque` aliases match their
+    // representation only in their own file (D29).
+    for loaded in &res.files {
+        checker.file = loaded.id;
+        checker.subst.transparent.clear();
+        checker.items(&loaded.module.items);
+    }
+    checker.file = 0;
+    checker.subst.transparent.clear();
     checker.items(&module.items);
     let closures = escape::analyze(module, res);
     let mut checked = checker.finish();
@@ -148,6 +162,8 @@ impl Origin {
 
 struct Checker<'a> {
     res: &'a Resolution,
+    /// The file being checked, as in [`crate::Def::file`].
+    file: u32,
     subst: Subst,
     out: Checked,
     /// The rigid variable for each `'a` of the current top-level item (D5).
@@ -300,8 +316,17 @@ impl Checker<'_> {
     /// Prints types for a message, naming variables consistently.
     fn show(&mut self, types: &[&Type]) -> Vec<String> {
         let resolved: Vec<Type> = types.iter().map(|t| self.subst.resolve(t)).collect();
-        let res = self.res;
-        let type_name = |id: DefId| res.def(id).name.clone();
+        let (res, file) = (self.res, self.file);
+        // A type from another file is shown with its module: `Store.t`.
+        let type_name = |id: DefId| {
+            let def = res.def(id);
+            match res.file_modules.get(def.file as usize) {
+                Some(module) if def.file != file && !module.is_empty() => {
+                    format!("{module}.{}", def.name)
+                }
+                _ => def.name.clone(),
+            }
+        };
         let mut printer = Printer::new(&type_name).with_names(self.subst.rigid_names());
         printer.print_all(&resolved)
     }
@@ -485,7 +510,8 @@ impl Checker<'_> {
                         self.derive_from(type_item);
                     }
                 }
-                // Traits are rejected in M1 (T33); modules come in T31.
+                // Traits are rejected in M1 (T33); the resolver handles
+                // `open` and `include`.
                 ItemKind::Trait { .. } | ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
         }
@@ -802,10 +828,7 @@ impl Checker<'_> {
                 checker.bind_names_unknown(arg);
             }
         };
-        let [name] = path.segments.as_slice() else {
-            // A constructor in a module (T31).
-            return unknown(self);
-        };
+        let name = path.last();
         let Some(scheme) = self
             .res
             .uses
@@ -908,6 +931,15 @@ impl Checker<'_> {
             }
             return;
         };
+        if self.hidden_fields(id, span) {
+            for field in fields {
+                match &field.pattern {
+                    Some(p) => self.bind_names_unknown(p),
+                    None => self.bind_def(field.name.span, Type::Error),
+                }
+            }
+            return;
+        }
         self.record_patterns.insert(span, id);
         let decl = self.out.types[&id].clone();
         let DeclBody::Record(declared) = &decl.body else {
@@ -1011,10 +1043,7 @@ impl Checker<'_> {
                     .collect::<Option<Vec<_>>>()?,
             ),
             PatternKind::Constructor { path, args } => {
-                let [name] = path.segments.as_slice() else {
-                    return None;
-                };
-                let id = self.res.uses.get(&name.span)?;
+                let id = self.res.uses.get(&path.last().span)?;
                 let (index, all) = self.variant_family(*id)?;
                 let arity = all[index].1;
                 let args = match args {
@@ -1252,12 +1281,24 @@ impl Checker<'_> {
                 TypeBody::Variant(_) => DeclBody::Variant(Vec::new()),
             };
             let name = def.name.text.clone();
-            self.out.types.insert(id, TypeDecl { name, params, body });
+            let opaque = type_item.opaque;
+            let decl = TypeDecl {
+                name,
+                params,
+                body,
+                opaque,
+            };
+            self.out.types.insert(id, decl);
             ids.push((id, def));
         }
         for (id, def) in self.alias_order(&ids) {
             if let TypeBody::Alias(ty) = &def.body {
                 let body = self.type_expr(ty);
+                if type_item.opaque {
+                    let params = self.out.types[&id].params.clone();
+                    let entry = (params, body.clone());
+                    self.subst.transparent.insert(TyCon::Named(id), entry);
+                }
                 self.set_body(id, DeclBody::Alias(body));
             }
         }
@@ -1404,7 +1445,13 @@ impl Checker<'_> {
                     let name = constructor.name.text.clone();
                     let body = DeclBody::Record(fields);
                     let params = params.clone();
-                    self.out.types.insert(id, TypeDecl { name, params, body });
+                    let decl = TypeDecl {
+                        name,
+                        params,
+                        body,
+                        opaque: false,
+                    };
+                    self.out.types.insert(id, decl);
                     let record = Type::Con(TyCon::Named(id), args.clone());
                     let fun = Type::Fun(vec![record], Box::new(variant.clone()));
                     (CtorPayload::Record, fun)
@@ -1443,7 +1490,7 @@ impl Checker<'_> {
                     continue;
                 };
                 let payload = self.subst.resolve(&payload);
-                // A type from a module is not known yet (T31).
+                // A type from the stdlib is not known yet (T33).
                 if payload == Type::Error {
                     continue;
                 }
@@ -1879,10 +1926,7 @@ impl Checker<'_> {
         let ExprKind::Var(path) = &expr.kind else {
             return None;
         };
-        // A value in a module (T31) is never mutable, but is not typed yet.
-        let [name] = path.segments.as_slice() else {
-            return None;
-        };
+        let name = path.last();
         let id = *self.res.uses.get(&name.span)?;
         match self.res.def(id).kind {
             DefKind::Value { mutable: false, .. } => Some((name.text.clone(), id)),
@@ -1967,7 +2011,8 @@ impl Checker<'_> {
                 Type::Con(TyCon::Named(id), args) if self.is_record(id) => Some((id, args)),
                 _ => None,
             });
-        // A type from a module (T31), or one with an error: nothing to check.
+        // A type from the stdlib (T33), or one with an error: nothing to
+        // check.
         let context_unknown = [hint.as_ref(), spread_ty.as_ref().map(|(_, ty)| ty)]
             .into_iter()
             .flatten()
@@ -1993,6 +2038,13 @@ impl Checker<'_> {
             return Type::Error;
         };
         let record = Type::Con(TyCon::Named(id), args.clone());
+        if self.hidden_fields(id, span) {
+            for field in fields {
+                let ty = self.field_value(field, None);
+                self.unknown(&ty);
+            }
+            return record;
+        }
         if let Some((spread, ty)) = &spread_ty {
             let origin = Origin::new(span, "this record is built from it");
             self.expect(ty, spread.span, &record, origin);
@@ -2082,6 +2134,31 @@ impl Checker<'_> {
     fn fresh_args(&mut self, id: DefId) -> Vec<Type> {
         let arity = self.out.types[&id].params.len();
         (0..arity).map(|_| self.subst.fresh()).collect()
+    }
+
+    /// Reports a use at `span` of the fields of `id` when it is an
+    /// `opaque` record of another file (§9); returns whether it did.
+    fn hidden_fields(&mut self, id: DefId, span: Span) -> bool {
+        let def = self.res.def(id);
+        if def.file == self.file || !self.out.types.get(&id).is_some_and(|d| d.opaque) {
+            return false;
+        }
+        let [shown] = self
+            .show(&[&Type::Con(TyCon::Named(id), Vec::new())])
+            .try_into()
+            .expect("one");
+        let shown = shown.split('<').next().unwrap_or_default().to_string();
+        let file = &self.res.file_names[def.file as usize];
+        let module = &self.res.file_modules[def.file as usize];
+        self.report(
+            Diagnostic::error(
+                format!("the fields of `{shown}` are private to `{file}`"),
+                span,
+            )
+            .with_label(format!("`{shown}` is an opaque type"))
+            .with_help(format!("use the functions of `{module}` instead")),
+        );
+        true
     }
 
     fn is_record(&self, id: DefId) -> bool {
@@ -2281,6 +2358,9 @@ impl Checker<'_> {
                 return Type::Error;
             }
         };
+        if self.hidden_fields(id, name.span) {
+            return Type::Error;
+        }
         let decl = &self.out.types[&id];
         let DeclBody::Record(fields) = &decl.body else {
             unreachable!("checked above")
@@ -2320,12 +2400,9 @@ impl Checker<'_> {
             },
             TypeExprKind::Named { path, args } => {
                 let args: Vec<Type> = args.iter().map(|a| self.type_expr(a)).collect();
-                let [name] = path.segments.as_slice() else {
-                    // A type in a module, such as `Error.t` (T31, T33).
-                    return Type::Error;
-                };
-                let Some(id) = self.res.uses.get(&name.span) else {
-                    // `self`, or a name the resolver already reported.
+                let Some(id) = self.res.uses.get(&path.last().span) else {
+                    // `self`, a type in the stdlib such as `Error.t` (T33),
+                    // or a name the resolver already reported.
                     return Type::Error;
                 };
                 let def = self.res.def(*id);
@@ -2348,7 +2425,10 @@ impl Checker<'_> {
                     return Type::Error;
                 }
                 match &decl.body {
-                    DeclBody::Alias(body) => substitute(body, &decl.args_map(&args)),
+                    // An opaque alias stays a type of its own (D29).
+                    DeclBody::Alias(body) if !decl.opaque => {
+                        substitute(body, &decl.args_map(&args))
+                    }
                     _ => Type::Con(TyCon::Named(*id), args),
                 }
             }
@@ -2648,12 +2728,10 @@ impl Checker<'_> {
 
     /// The type of a value or constructor named by `path`.
     fn name(&mut self, path: &Path) -> Type {
-        let [name] = path.segments.as_slice() else {
-            // In a module, such as `Float.pi` (T31, T33).
-            return Type::Error;
-        };
+        let name = path.last();
         let Some(id) = self.res.uses.get(&name.span) else {
-            // Already reported by the resolver, or after `open` (T31).
+            // In a stdlib module, such as `Float.pi` (T33), or already
+            // reported by the resolver.
             return Type::Error;
         };
         match self.out.def_types.get(id).cloned() {
@@ -2753,7 +2831,7 @@ impl Checker<'_> {
         let arity = function.params.len();
         let (param_hints, ret_hint) = match hint.map(|h| self.subst.shallow(&h)) {
             Some(Type::Fun(params, ret)) if params.len() == arity => (params, Some(*ret)),
-            // Passed to something not typed yet (T31, T32).
+            // Passed to something not typed yet (T32, T33).
             Some(Type::Error) => (vec![Type::Error; arity], Some(Type::Error)),
             _ => (Vec::new(), None),
         };
@@ -3133,9 +3211,7 @@ fn named_in(ty: &TypeExpr, out: &mut Vec<Span>) {
     match &ty.kind {
         TypeExprKind::Var(_) => {}
         TypeExprKind::Named { path, args } => {
-            if let [name] = path.segments.as_slice() {
-                out.push(name.span);
-            }
+            out.push(path.last().span);
             args.iter().for_each(|a| named_in(a, out));
         }
         TypeExprKind::Tuple(elements) => elements.iter().for_each(|e| named_in(e, out)),

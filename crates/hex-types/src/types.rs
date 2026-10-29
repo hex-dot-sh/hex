@@ -288,6 +288,9 @@ pub struct TypeDecl {
     pub name: String,
     pub params: Vec<TyVar>,
     pub body: DeclBody,
+    /// Declared `opaque`: outside its file, an alias is a new type and a
+    /// record's fields are private (§9, D29).
+    pub opaque: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -375,9 +378,24 @@ struct VarInfo {
 pub struct Subst {
     vars: Vec<VarInfo>,
     level: u32,
+    /// The `opaque` aliases of the file being checked, with their parameters
+    /// and body: there, and only there, they match their representation
+    /// (D29).
+    pub transparent: HashMap<TyCon, (Vec<TyVar>, Type)>,
 }
 
 impl Subst {
+    /// The representation of `ty` if it is an `opaque` alias that is
+    /// transparent here.
+    fn unfold(&self, ty: &Type) -> Option<Type> {
+        let Type::Con(con, args) = ty else {
+            return None;
+        };
+        let (params, body) = self.transparent.get(con)?;
+        let map = params.iter().copied().zip(args.iter().cloned()).collect();
+        Some(substitute(body, &map))
+    }
+
     pub fn fresh(&mut self) -> Type {
         self.new_var(self.level, None)
     }
@@ -496,6 +514,10 @@ impl Subst {
                 return Ok(());
             }
             Type::Error => return Ok(()),
+            Type::Con(..) if self.unfold(&ty).is_some() => {
+                let body = self.unfold(&ty).expect("checked");
+                return self.satisfy(&body, traits, origin);
+            }
             Type::Con(con, args) => (con_traits(*con), args.clone()),
             Type::Tuple(elements) => (
                 Traits::of(&[Trait::Ord, Trait::Hash, Trait::Show]),
@@ -598,7 +620,11 @@ impl Subst {
                 }
                 self.unify(r1, r2)
             }
-            _ => Err(Mismatch::Types),
+            _ => match (self.unfold(&a), self.unfold(&b)) {
+                (Some(a), _) => self.unify(&a, &b),
+                (None, Some(b)) => self.unify(&a, &b),
+                (None, None) => Err(Mismatch::Types),
+            },
         }
     }
 

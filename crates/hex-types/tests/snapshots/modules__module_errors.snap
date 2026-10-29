@@ -1,0 +1,144 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let a = Geometry.epsilon\\n\\\n         let b = Geometry.Vec.scale\\n\\\n         let c = Geometry.Vec.ad\\n\\\n         let d = Geomtry.close\\n\\\n         let e = Shapes.area\\n\\\n         let f: Geometry.id = 1\\n\\\n         let g = Geometry.next(5)\\n\\\n         let h = Store.Empty\\n\\\n         let i = (s: Store.t) => s.count\\n\\\n         let j = (b: Store.box) => switch b {\\n| Store.Box(n) => n\\n}\\n\\\n         let k: Store.t = {count: 1}\\n\\\n         let l = Net.port\\n\\\n         let m = Net\\n\\\n         let n = {\\n  open Store\\n  count\\n}\\n\\\n         let o = count\\n\",\n&[(\"geometry.hex\", GEOMETRY),\n(\"store.hex\",\n\"pub opaque type t = {count: int}\\n\\\n                 pub opaque type box = Box(int) | Empty\\n\\\n                 pub let count = 0\\n\\\n                 pub let make = (): t => {count: 0}\\n\\\n                 pub let size = (s: t) => s.count\\n\",),\n(\"net/http.hex\", \"pub let port = 8080\\n\"),],)"
+---
+loaded: [geometry.hex, store.hex]
+a: _
+b: _
+c: _
+d: _
+e: _
+f: Geometry.id
+g: Geometry.id
+h: _
+i: Store.t => _
+j: Store.box => _
+k: Store.t
+l: _
+m: _
+n: int
+o: _
+
+error: value `epsilon` is private to `geometry.hex`
+  --> main.hex:1:18
+   |
+ 1 | let a = Geometry.epsilon
+   |                  ^^^^^^^ private
+  ::: geometry.hex:11:5
+   |
+11 | let epsilon = 1e-9
+   |     ------- defined here without `pub`
+   |
+   = help: to use it from other files, mark it `pub let`
+
+error: value `scale` is private to `geometry.hex`
+ --> main.hex:2:22
+  |
+2 | let b = Geometry.Vec.scale
+  |                      ^^^^^ private
+ ::: geometry.hex:8:7
+  |
+8 |   let scale = (a: point, k: float) => {x: a.x * k, y: a.y * k}
+  |       ----- defined here without `pub`
+  |
+  = help: to use it from other files, mark it `pub let`
+
+error: `Geometry.Vec` has no value `ad`
+ --> main.hex:3:22
+  |
+3 | let c = Geometry.Vec.ad
+  |                      ^^ not found in `Geometry.Vec`
+  |
+  = help: did you mean `Geometry.Vec.add`?
+
+error: cannot find module `Geomtry`
+ --> main.hex:4:9
+  |
+4 | let d = Geomtry.close
+  |         ^^^^^^^ not found
+  |
+  = help: define it with `module Geomtry = { ... }`, or create `geomtry.hex` next to `main.hex`
+
+error: cannot find module `Shapes`
+ --> main.hex:5:9
+  |
+5 | let e = Shapes.area
+  |         ^^^^^^ not found
+  |
+  = help: did you mean `Shared`?
+
+error: constructor `Empty` is private to `store.hex`
+ --> main.hex:8:15
+  |
+8 | let h = Store.Empty
+  |               ^^^^^ private
+ ::: store.hex:2:34
+  |
+2 | pub opaque type box = Box(int) | Empty
+  |                                  ----- its type is `opaque`
+  |
+  = help: only `store.hex` can build or match `Empty`; use the functions of its module
+
+error: constructor `Box` is private to `store.hex`
+  --> main.hex:11:9
+   |
+11 | | Store.Box(n) => n
+   |         ^^^ private
+  ::: store.hex:2:23
+   |
+ 2 | pub opaque type box = Box(int) | Empty
+   |                       --- its type is `opaque`
+   |
+   = help: only `store.hex` can build or match `Box`; use the functions of its module
+
+error: `Net` is a directory of modules
+  --> main.hex:14:9
+   |
+14 | let l = Net.port
+   |         ^^^ not a module
+   |
+   = help: name one of the modules in it, such as `Net.Name`
+
+error: cannot find constructor `Net`
+  --> main.hex:15:9
+   |
+15 | let m = Net
+   |         ^^^ not found in this scope
+   |
+   = help: `Net` is a module, not a constructor; name one of its items, as in `Net.x`
+
+error: cannot find value `count`
+  --> main.hex:20:9
+   |
+20 | let o = count
+   |         ^^^^^ not found in this scope
+
+error: mismatched types
+ --> main.hex:6:22
+  |
+6 | let f: Geometry.id = 1
+  |        ----------- expected because of this annotation
+  |                      ^ expected `Geometry.id`, found `int`
+
+error: mismatched types
+ --> main.hex:7:23
+  |
+7 | let g = Geometry.next(5)
+  |         ------------- the parameter's type comes from here
+  |                       ^ expected `Geometry.id`, found `int`
+
+error: the fields of `Store.t` are private to `store.hex`
+ --> main.hex:9:27
+  |
+9 | let i = (s: Store.t) => s.count
+  |                           ^^^^^ `Store.t` is an opaque type
+  |
+  = help: use the functions of `Store` instead
+
+error: the fields of `Store.t` are private to `store.hex`
+  --> main.hex:13:18
+   |
+13 | let k: Store.t = {count: 1}
+   |                  ^^^^^^^^^^ `Store.t` is an opaque type
+   |
+   = help: use the functions of `Store` instead

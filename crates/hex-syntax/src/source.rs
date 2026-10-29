@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-/// A half-open byte range `start..end` into a [`SourceFile`].
+/// A half-open byte range `start..end` into a [`SourceFile`]. Offsets
+/// include the file's base (see [`SourceFile::with_base`]), so spans from
+/// different files of one program never collide.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Span {
     pub start: u32,
@@ -48,17 +50,29 @@ pub struct LineCol {
 }
 
 /// The text of one source file, with an index of where each line starts.
+#[derive(Clone, Debug)]
 pub struct SourceFile {
     name: String,
     text: String,
+    /// The offset of the first byte, which every span in this file adds.
+    base: u32,
     line_starts: Vec<u32>,
 }
 
 impl SourceFile {
     pub fn new(name: impl Into<String>, text: impl Into<String>) -> SourceFile {
+        SourceFile::with_base(name, text, 0)
+    }
+
+    /// A file whose offsets start at `base`, for the second and later files
+    /// of a program.
+    pub fn with_base(name: impl Into<String>, text: impl Into<String>, base: u32) -> SourceFile {
         let text = text.into();
         assert!(
-            u32::try_from(text.len()).is_ok(),
+            u32::try_from(text.len())
+                .ok()
+                .and_then(|len| base.checked_add(len))
+                .is_some(),
             "source files larger than 4 GiB are not supported"
         );
         let line_starts = std::iter::once(0)
@@ -67,6 +81,7 @@ impl SourceFile {
         SourceFile {
             name: name.into(),
             text,
+            base,
             line_starts,
         }
     }
@@ -87,14 +102,23 @@ impl SourceFile {
         self.text.is_empty()
     }
 
+    pub fn base(&self) -> u32 {
+        self.base
+    }
+
     /// The span that covers the whole file.
     pub fn full_span(&self) -> Span {
-        Span::new(0, self.len())
+        Span::new(self.base, self.base + self.len())
+    }
+
+    /// Whether `offset` is in this file, including its end.
+    pub fn contains(&self, offset: u32) -> bool {
+        self.base <= offset && offset <= self.base + self.len()
     }
 
     /// The text covered by `span`.
     pub fn slice(&self, span: Span) -> &str {
-        &self.text[span.start as usize..span.end as usize]
+        &self.text[(span.start - self.base) as usize..(span.end - self.base) as usize]
     }
 
     /// Number of lines. A trailing newline starts a final, empty line.
@@ -105,7 +129,7 @@ impl SourceFile {
     /// The line and column of a byte offset. `offset` may equal the file
     /// length (end of file) and must lie on a character boundary.
     pub fn line_col(&self, offset: u32) -> LineCol {
-        let offset = offset.min(self.len());
+        let offset = offset.saturating_sub(self.base).min(self.len());
         debug_assert!(self.text.is_char_boundary(offset as usize));
         let line = self.line_starts.partition_point(|&start| start <= offset) - 1;
         let line_start = self.line_starts[line] as usize;
@@ -129,7 +153,7 @@ impl SourceFile {
         } else {
             end
         };
-        Span::new(start, end)
+        Span::new(self.base + start, self.base + end)
     }
 
     /// The text of 1-based `line`, without its line ending.

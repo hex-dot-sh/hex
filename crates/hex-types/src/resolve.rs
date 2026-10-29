@@ -7,15 +7,35 @@
 //! itself and its partners when written `let rec ... and` or
 //! `type rec ... and` (reference §4, §7).
 //!
-//! Names reached through a module (`Float.pi`) or brought in by `open` and
-//! `include` are left for module resolution (T31) and are not reported here.
+//! Modules (§9, D14, D29): `module` items, and files that are loaded the
+//! first time another file names their module, each resolved before the
+//! file that uses it; a cycle between files is an error. Items without
+//! `pub` are visible only in their own file, and the constructors and fields
+//! of an `opaque` type too. `open` brings a module's items into scope until
+//! the end of the block or module, and `include` also makes them members.
+//! Names in stdlib modules (`Float.pi`) are left for T33 and not reported.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hex_syntax::ast::*;
-use hex_syntax::{Diagnostic, Span};
+use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
+use crate::loader::{module_name, Loader, NoFiles};
 use crate::suggest::closest;
+
+/// The modules of the standard library (stdlib §3–6). Until T33 reads
+/// their signatures, names in them are not checked.
+pub const STDLIB_MODULES: &[&str] = &[
+    "Int", "Float", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32",
+    "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "List", "Map", "Set",
+    "HashMap", "HashSet", "Iter", "Error", "Fs", "Path", "Env", "Process", "Time", "Duration",
+    "Console", "Log", "Net", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Json", "Toml",
+    "Encoding", "Regex", "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared",
+    "Channel", "Arena",
+];
+
+/// The file id of the prelude's definitions.
+pub const PRELUDE_FILE: u32 = u32::MAX;
 
 /// Index of a definition in [`Resolution::defs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,8 +45,13 @@ pub struct DefId(pub u32);
 pub struct Def {
     pub name: String,
     pub kind: DefKind,
-    /// Where the name is bound, or `None` for the prelude.
+    /// Where the name is bound, or `None` for the prelude and for the
+    /// module of a file.
     pub span: Option<Span>,
+    /// The file it is in: an index into [`Resolution::file_names`], or
+    /// [`PRELUDE_FILE`].
+    pub file: u32,
+    pub visibility: Visibility,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +78,16 @@ pub struct Resolution {
     pub uses: HashMap<Span, DefId>,
     /// The definition each binding creates, by the span of the bound name.
     pub bindings: HashMap<Span, DefId>,
+    /// The members of each module, by the module's definition.
+    pub modules: HashMap<DefId, Members>,
+    /// The files loaded for the modules the program uses, each after the
+    /// files it uses, so they can be checked in this order (D14).
+    pub files: Vec<LoadedFile>,
+    /// The name of each file by id; 0 is the file given to [`resolve`].
+    pub file_names: Vec<String>,
+    /// The module name of each file by id, such as `Geometry`; empty for a
+    /// file resolved alone.
+    pub file_modules: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -62,13 +97,74 @@ impl Resolution {
     }
 }
 
+/// A file read for a module.
+#[derive(Debug)]
+pub struct LoadedFile {
+    /// The file id, as in [`Def::file`].
+    pub id: u32,
+    /// The module path, such as `["Net", "Http"]`.
+    pub path: Vec<String>,
+    pub file: SourceFile,
+    pub module: SourceModule,
+    /// The module's definition.
+    pub def: DefId,
+}
+
+/// The items of a module, in order; a later item with the same name hides
+/// an earlier one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Members {
+    pub values: Vec<(String, DefId)>,
+    pub types: Vec<(String, DefId)>,
+    pub constructors: Vec<(String, DefId)>,
+    pub modules: Vec<(String, DefId)>,
+}
+
+impl Members {
+    fn get(&self, ns: Ns, name: &str) -> Option<DefId> {
+        let names = match ns {
+            Ns::Value => &self.values,
+            Ns::Type => &self.types,
+            Ns::Constructor => &self.constructors,
+            Ns::Module => &self.modules,
+        };
+        names
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, id)| *id)
+    }
+}
+
+/// Resolves one file on its own: every module it names must be nested in
+/// it or in the stdlib.
 pub fn resolve(module: &SourceModule) -> Resolution {
-    let mut resolver = Resolver {
-        res: Resolution::default(),
-        scopes: Vec::new(),
-        type_vars: TypeVars::Implicit(Vec::new()),
-    };
+    let mut loader = NoFiles;
+    let mut resolver = Resolver::new(&mut loader, "this file".to_string(), 1);
+    resolver.res.file_modules.push(String::new());
     resolver.prelude();
+    resolver.items(&module.items, true);
+    resolver.res
+}
+
+/// Resolves the program whose main file is `root`, loading the files of
+/// the modules it uses through `loader`, which looks next to `root` (D14).
+pub fn resolve_program(
+    root: &SourceFile,
+    module: &SourceModule,
+    loader: &mut dyn Loader,
+) -> Resolution {
+    let base = root.full_span().end + 1;
+    let mut resolver = Resolver::new(loader, root.name().to_string(), base);
+    let name = module_name(root.name());
+    resolver.res.file_modules.push(name.clone());
+    resolver.prelude();
+    // The main file is a module too, so a file it uses cannot use it back.
+    let root_def = resolver.new_def(&name, DefKind::Module, None);
+    resolver
+        .file_state
+        .insert(vec![name.clone()], FileState::Loading(root_def));
+    resolver.stack.push((vec![name], None));
     resolver.items(&module.items, true);
     resolver.res
 }
@@ -78,6 +174,7 @@ enum Ns {
     Value,
     Type,
     Constructor,
+    Module,
 }
 
 impl Ns {
@@ -86,8 +183,20 @@ impl Ns {
             Ns::Value => "value",
             Ns::Type => "type",
             Ns::Constructor => "constructor",
+            Ns::Module => "module",
         }
     }
+}
+
+/// What a module name in the root directory is (D14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileState {
+    /// Being resolved: a use now closes a cycle.
+    Loading(DefId),
+    Done(DefId),
+    /// A directory of modules, such as `net/` for `Net.Http`.
+    Dir,
+    Missing,
 }
 
 /// A name defined further down a file or block, for "defined later" errors.
@@ -110,8 +219,13 @@ struct Scope {
     values: Vec<(String, DefId)>,
     types: Vec<(String, DefId)>,
     constructors: Vec<(String, DefId)>,
+    modules: Vec<(String, DefId)>,
     later: Vec<Later>,
-    /// An `open` or `include` here may bring in names this pass cannot see.
+    /// The names brought in by `open`, which are not members of the module
+    /// this scope belongs to.
+    opened_names: HashSet<DefId>,
+    /// An `open` of a stdlib module here brings in names that are not known
+    /// until T33.
     opened: bool,
 }
 
@@ -121,6 +235,33 @@ impl Scope {
             Ns::Value => &mut self.values,
             Ns::Type => &mut self.types,
             Ns::Constructor => &mut self.constructors,
+            Ns::Module => &mut self.modules,
+        }
+    }
+
+    fn get(&self, ns: Ns) -> &Vec<(String, DefId)> {
+        match ns {
+            Ns::Value => &self.values,
+            Ns::Type => &self.types,
+            Ns::Constructor => &self.constructors,
+            Ns::Module => &self.modules,
+        }
+    }
+
+    /// The names defined or included here, without those `open` brought.
+    fn members(&self) -> Members {
+        let own = |names: &Vec<(String, DefId)>| {
+            names
+                .iter()
+                .filter(|(_, id)| !self.opened_names.contains(id))
+                .cloned()
+                .collect()
+        };
+        Members {
+            values: own(&self.values),
+            types: own(&self.types),
+            constructors: own(&self.constructors),
+            modules: own(&self.modules),
         }
     }
 }
@@ -140,10 +281,24 @@ struct Binder {
     names: Vec<(String, DefId, Span)>,
 }
 
-struct Resolver {
+struct Resolver<'a> {
     res: Resolution,
     scopes: Vec<Scope>,
     type_vars: TypeVars,
+    loader: &'a mut dyn Loader,
+    /// The file being resolved.
+    file: u32,
+    /// The visibility of the item being resolved, for its definitions.
+    visibility: Visibility,
+    /// What each module path in the root directory turned out to be.
+    file_state: HashMap<Vec<String>, FileState>,
+    /// The files being resolved, outermost first, with where each was
+    /// named.
+    stack: Vec<(Vec<String>, Option<Span>)>,
+    /// Where the next loaded file starts, so spans never collide.
+    next_base: u32,
+    /// The constructors of `opaque` types.
+    opaque_constructors: HashSet<DefId>,
 }
 
 /// Built-in names (D21.6 for `panic`), including the error types that the
@@ -181,8 +336,29 @@ const PRELUDE_TYPES: &[&str] = &[
 const PRELUDE_CONSTRUCTORS: &[&str] = &["Some", "None", "Ok", "Error"];
 const PRELUDE_VALUES: &[&str] = &["panic"];
 
-impl Resolver {
+impl<'a> Resolver<'a> {
+    fn new(loader: &'a mut dyn Loader, file_name: String, next_base: u32) -> Resolver<'a> {
+        let res = Resolution {
+            file_names: vec![file_name],
+            ..Resolution::default()
+        };
+        Resolver {
+            res,
+            scopes: Vec::new(),
+            type_vars: TypeVars::Implicit(Vec::new()),
+            loader,
+            file: 0,
+            visibility: Visibility::Private,
+            file_state: HashMap::new(),
+            stack: Vec::new(),
+            next_base,
+            opaque_constructors: HashSet::new(),
+        }
+    }
+
     fn prelude(&mut self) {
+        let file = std::mem::replace(&mut self.file, PRELUDE_FILE);
+        self.visibility = Visibility::Public;
         self.scopes.push(Scope::default());
         for (names, ns, kind) in [
             (PRELUDE_TYPES, Ns::Type, DefKind::Type),
@@ -201,6 +377,8 @@ impl Resolver {
                 self.scope().names(ns).push((name.to_string(), id));
             }
         }
+        self.file = file;
+        self.visibility = Visibility::Private;
     }
 
     fn scope(&mut self) -> &mut Scope {
@@ -215,6 +393,8 @@ impl Resolver {
             name: name.to_string(),
             kind,
             span,
+            file: self.file,
+            visibility: self.visibility,
         });
         if let Some(span) = span {
             self.res.bindings.insert(span, id);
@@ -267,12 +447,8 @@ impl Resolver {
 
     fn find(&self, ns: Ns, name: &str) -> Option<DefId> {
         self.scopes.iter().rev().find_map(|scope| {
-            let names = match ns {
-                Ns::Value => &scope.values,
-                Ns::Type => &scope.types,
-                Ns::Constructor => &scope.constructors,
-            };
-            names
+            scope
+                .get(ns)
                 .iter()
                 .rev()
                 .find(|(n, _)| n == name)
@@ -288,6 +464,279 @@ impl Resolver {
             }
             None => self.unresolved(ns, name, span),
         }
+    }
+
+    /// Resolves a use of `path`, which may go through modules.
+    fn use_path(&mut self, ns: Ns, path: &Path) {
+        let Some((name, modules)) = path.segments.split_last() else {
+            return;
+        };
+        if modules.is_empty() {
+            return self.use_name(ns, &name.text, name.span);
+        }
+        if let Some(module) = self.module(modules) {
+            self.member(module, modules, ns, name);
+        }
+    }
+
+    /// The module that `segments` names, or `None` when it is in the stdlib
+    /// (not known until T33) or an error was reported.
+    fn module(&mut self, segments: &[Name]) -> Option<DefId> {
+        let first = segments.first()?;
+        let (mut module, consumed) = match self.find(Ns::Module, &first.text) {
+            Some(id) => (id, 1),
+            None => self.root_module(segments)?,
+        };
+        for (index, name) in segments.iter().enumerate().skip(consumed) {
+            module = self.member(module, &segments[..index], Ns::Module, name)?;
+        }
+        Some(module)
+    }
+
+    /// The file module, or module in a directory, that `segments` starts
+    /// with (D14), and how many segments name it.
+    fn root_module(&mut self, segments: &[Name]) -> Option<(DefId, usize)> {
+        let (first, mut rest) = segments.split_first()?;
+        let mut path = vec![first.text.clone()];
+        let mut at = first.span;
+        loop {
+            match self.file_module(&path, at) {
+                FileState::Loading(_) => return None,
+                FileState::Done(id) => return Some((id, path.len())),
+                FileState::Dir => {
+                    let Some((next, more)) = rest.split_first() else {
+                        let text = path.join(".");
+                        self.report(
+                            Diagnostic::error(format!("`{text}` is a directory of modules"), at)
+                                .with_label("not a module")
+                                .with_help(format!(
+                                    "name one of the modules in it, such as `{text}.Name`"
+                                )),
+                        );
+                        return None;
+                    };
+                    path.push(next.text.clone());
+                    at = next.span;
+                    rest = more;
+                }
+                FileState::Missing if path.len() == 1 => {
+                    if STDLIB_MODULES.contains(&first.text.as_str()) {
+                        return None;
+                    }
+                    let diagnostic = self.no_module(first);
+                    self.report(diagnostic);
+                    return None;
+                }
+                FileState::Missing => {
+                    let text = path.join(".");
+                    let file = crate::loader::module_file(&path);
+                    self.report(
+                        Diagnostic::error(format!("cannot find module `{text}`"), at)
+                            .with_label("not found")
+                            .with_help(format!("there is no file `{file}.hex`")),
+                    );
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn no_module(&self, name: &Name) -> Diagnostic {
+        let text = &name.text;
+        let file = crate::loader::module_file(std::slice::from_ref(text));
+        let mut candidates: Vec<&str> = STDLIB_MODULES.to_vec();
+        for scope in &self.scopes {
+            candidates.extend(scope.modules.iter().map(|(n, _)| n.as_str()));
+        }
+        let help = match closest(text, candidates) {
+            Some(c) => format!("did you mean `{c}`?"),
+            None => format!(
+                "define it with `module {text} = {{ ... }}`, or create `{file}.hex` next to `{}`",
+                self.res.file_names[0]
+            ),
+        };
+        Diagnostic::error(format!("cannot find module `{text}`"), name.span)
+            .with_label("not found")
+            .with_help(help)
+    }
+
+    /// The member `name` of `module`, which `path` named.
+    fn member(&mut self, module: DefId, path: &[Name], ns: Ns, name: &Name) -> Option<DefId> {
+        let members = self.res.modules.get(&module).cloned().unwrap_or_default();
+        let module_text: Vec<&str> = path.iter().map(|n| n.text.as_str()).collect();
+        let module_text = module_text.join(".");
+        let Some(id) = members.get(ns, &name.text) else {
+            let word = ns.word();
+            let text = &name.text;
+            let mut diagnostic =
+                Diagnostic::error(format!("`{module_text}` has no {word} `{text}`"), name.span)
+                    .with_label(format!("not found in `{module_text}`"));
+            let candidates: Vec<&str> = match ns {
+                Ns::Value => &members.values,
+                Ns::Type => &members.types,
+                Ns::Constructor => &members.constructors,
+                Ns::Module => &members.modules,
+            }
+            .iter()
+            .filter(|(_, id)| self.visible(*id))
+            .map(|(n, _)| n.as_str())
+            .collect();
+            if let Some(c) = closest(text, candidates) {
+                diagnostic = diagnostic.with_help(format!("did you mean `{module_text}.{c}`?"));
+            }
+            self.report(diagnostic);
+            return None;
+        };
+        if !self.visible(id) {
+            let diagnostic = self.private(id, ns, name);
+            self.report(diagnostic);
+            return None;
+        }
+        self.res.uses.insert(name.span, id);
+        Some(id)
+    }
+
+    /// Whether the current file may use `id` (§9, D29).
+    fn visible(&self, id: DefId) -> bool {
+        let def = self.res.def(id);
+        def.file == self.file || def.visibility != Visibility::Private
+    }
+
+    fn private(&self, id: DefId, ns: Ns, name: &Name) -> Diagnostic {
+        let def = self.res.def(id);
+        let file = &self.res.file_names[def.file as usize];
+        let text = &name.text;
+        let word = ns.word();
+        let (secondary, help) = if self.opaque_constructors.contains(&id) {
+            (
+                "its type is `opaque`",
+                format!(
+                    "only `{file}` can build or match `{text}`; use the functions of its module"
+                ),
+            )
+        } else {
+            let keyword = match ns {
+                Ns::Value => "pub let",
+                Ns::Type | Ns::Constructor => "pub type",
+                Ns::Module => "pub module",
+            };
+            (
+                "defined here without `pub`",
+                format!("to use it from other files, mark it `{keyword}`"),
+            )
+        };
+        let mut diagnostic =
+            Diagnostic::error(format!("{word} `{text}` is private to `{file}`"), name.span)
+                .with_label("private");
+        if let Some(span) = def.span {
+            diagnostic = diagnostic.with_secondary(span, secondary);
+        }
+        diagnostic.with_help(help)
+    }
+
+    /// What the module path `path` is in the root directory, loading and
+    /// resolving its file the first time. `at` is where it is named.
+    fn file_module(&mut self, path: &[String], at: Span) -> FileState {
+        if let Some(&state) = self.file_state.get(path) {
+            if let FileState::Loading(_) = state {
+                self.cycle(path, at);
+            }
+            return state;
+        }
+        let Some((file_name, text)) = self.loader.file(path) else {
+            let state = if self.loader.dir(path) {
+                FileState::Dir
+            } else {
+                FileState::Missing
+            };
+            self.file_state.insert(path.to_vec(), state);
+            return state;
+        };
+        let id = self.res.file_names.len() as u32;
+        let file = SourceFile::with_base(file_name.clone(), text, self.next_base);
+        self.next_base = file.full_span().end + 1;
+        self.res.file_names.push(file_name);
+        self.res.file_modules.push(path.join("."));
+
+        // The module of a file is public: its items say what others see.
+        let outer_file = std::mem::replace(&mut self.file, id);
+        let outer_visibility = std::mem::replace(&mut self.visibility, Visibility::Public);
+        let def = self.new_def(path.last().expect("a path"), DefKind::Module, None);
+        self.visibility = Visibility::Private;
+        self.file_state
+            .insert(path.to_vec(), FileState::Loading(def));
+        self.stack.push((path.to_vec(), Some(at)));
+
+        let parsed = parse(&file);
+        self.res.diagnostics.extend(parsed.diagnostics);
+        // A file sees only the prelude, not the scopes of the file using it.
+        let outer_scopes = self.scopes.split_off(1);
+        let outer_type_vars =
+            std::mem::replace(&mut self.type_vars, TypeVars::Implicit(Vec::new()));
+        let members = self.items(&parsed.module.items, true);
+        self.scopes.extend(outer_scopes);
+        self.type_vars = outer_type_vars;
+        self.file = outer_file;
+        self.visibility = outer_visibility;
+
+        self.stack.pop();
+        self.res.modules.insert(def, members);
+        self.res.files.push(LoadedFile {
+            id,
+            path: path.to_vec(),
+            file,
+            module: parsed.module,
+            def,
+        });
+        self.file_state.insert(path.to_vec(), FileState::Done(def));
+        FileState::Done(def)
+    }
+
+    /// Reports that naming `path` at `at` closes a cycle of files.
+    fn cycle(&mut self, path: &[String], at: Span) {
+        let Some(start) = self.stack.iter().position(|(p, _)| p == path) else {
+            return;
+        };
+        let chain: Vec<(String, Option<Span>)> = self.stack[start..]
+            .iter()
+            .map(|(p, span)| (p.join("."), *span))
+            .collect();
+        let names: Vec<String> = chain.iter().map(|(n, _)| format!("`{n}`")).collect();
+        let current = &chain.last().expect("the current file").0;
+        let target = path.join(".");
+        if chain.len() == 1 {
+            let file = &self.res.file_names[self.file as usize];
+            self.report(
+                Diagnostic::error(format!("`{target}` is this file's own module"), at)
+                    .with_label(format!("`{file}` is `{target}`"))
+                    .with_help(format!("refer to its items without `{target}.`")),
+            );
+            return;
+        }
+        let message = match names.as_slice() {
+            [a, b] => format!("modules {a} and {b} use each other"),
+            [init @ .., last] => {
+                format!(
+                    "modules {} and {last} use each other in a cycle",
+                    init.join(", ")
+                )
+            }
+            [] => unreachable!("the chain has the current file"),
+        };
+        let mut diagnostic = Diagnostic::error(message, at)
+            .with_label(format!("`{current}` uses `{target}` here"))
+            .with_help(
+                "a module is checked after the modules it uses, so they cannot form a cycle; \
+                 move what they share into another module",
+            );
+        for window in chain.windows(2) {
+            let ((user, _), (used, span)) = (&window[0], &window[1]);
+            if let Some(span) = span {
+                diagnostic =
+                    diagnostic.with_secondary(*span, format!("`{user}` uses `{used}` here"));
+            }
+        }
+        self.report(diagnostic);
     }
 
     fn unresolved(&mut self, ns: Ns, name: &str, span: Span) {
@@ -361,6 +810,7 @@ impl Resolver {
                     Ns::Constructor => {
                         format!("move the type that defines `{name}` above this use")
                     }
+                    Ns::Module => format!("move module `{name}` above this use"),
                 };
                 Diagnostic::error(format!("`{name}` is defined later in this file"), span)
                     .with_label("used before its definition")
@@ -391,21 +841,31 @@ impl Resolver {
             }
             _ => {}
         }
+        let file_module = matches!(
+            self.file_state.get(&vec![name.to_string()]),
+            Some(FileState::Done(_) | FileState::Dir)
+        );
+        if ns != Ns::Module
+            && (file_module
+                || self.find(Ns::Module, name).is_some()
+                || STDLIB_MODULES.contains(&name))
+        {
+            let word = ns.word();
+            return Some(format!(
+                "`{name}` is a module, not a {word}; name one of its items, as in `{name}.x`"
+            ));
+        }
         let mut candidates: Vec<&str> = Vec::new();
         for scope in &self.scopes {
-            let names = match ns {
-                Ns::Value => &scope.values,
-                Ns::Type => &scope.types,
-                Ns::Constructor => &scope.constructors,
-            };
-            candidates.extend(names.iter().map(|(n, _)| n.as_str()));
+            candidates.extend(scope.get(ns).iter().map(|(n, _)| n.as_str()));
         }
         closest(name, candidates).map(|c| format!("did you mean `{c}`?"))
     }
 
     // Items.
 
-    fn items(&mut self, items: &[Item], top_level: bool) {
+    /// The items of a file or `module`, which are its members.
+    fn items(&mut self, items: &[Item], top_level: bool) -> Members {
         self.scopes.push(Scope::default());
         for item in items {
             self.collect_later(item);
@@ -413,7 +873,7 @@ impl Resolver {
         for item in items {
             self.item(item, top_level);
         }
-        self.scopes.pop();
+        self.scopes.pop().expect("pushed above").members()
     }
 
     /// Records the names `item` defines, so that a use above it can say
@@ -464,6 +924,7 @@ impl Resolver {
     fn item(&mut self, item: &Item, top_level: bool) {
         // Each top-level item gets its own implicit type variables (D5).
         self.type_vars = TypeVars::Implicit(Vec::new());
+        let outer = std::mem::replace(&mut self.visibility, item.visibility);
         match &item.kind {
             ItemKind::Let(binding) => self.let_binding(binding, top_level),
             ItemKind::LetRec(bindings) => self.let_rec(bindings, top_level),
@@ -478,10 +939,15 @@ impl Resolver {
                     },
                 );
             }
-            ItemKind::Type(type_item) => self.type_item(type_item),
+            ItemKind::Type(type_item) => {
+                self.type_item(type_item);
+                self.derived_values(item, type_item);
+            }
             ItemKind::Module { name, items } => {
-                self.define_module(name);
-                self.items(items, top_level);
+                let id = self.new_def(&name.text, DefKind::Module, Some(name.span));
+                let members = self.items(items, top_level);
+                self.res.modules.insert(id, members);
+                self.scope().modules.push((name.text.clone(), id));
             }
             // Traits are only parsed in M1 (T33 rejects them); their members
             // use `self`, which needs trait resolution.
@@ -492,13 +958,76 @@ impl Resolver {
                 self.type_expr(for_type);
                 self.items(items, top_level);
             }
-            ItemKind::Open(_) | ItemKind::Include(_) => self.scope().opened = true,
+            ItemKind::Open(path) => self.open(path, false),
+            ItemKind::Include(path) => self.open(path, true),
+        }
+        self.visibility = outer;
+    }
+
+    /// The functions `@deriving(json)` writes (§8): `toJson` and `fromJson`
+    /// for a type `t`, `createToJson` and `createFromJson` for `create`.
+    /// Their types come with JSON in M2; until then they are not checked.
+    fn derived_values(&mut self, item: &Item, type_item: &TypeItem) {
+        let json = item.decorators.iter().any(|d| {
+            matches!(d.name.segments.as_slice(), [n] if n.text == "deriving")
+                && d.args.iter().flatten().any(|arg| {
+                    matches!(&arg.kind, ExprKind::Var(path)
+                        if matches!(path.segments.as_slice(), [n] if n.text == "json"))
+                })
+        });
+        if !json {
+            return;
+        }
+        for def in &type_item.defs {
+            let prefix = if def.name.text == "t" {
+                ""
+            } else {
+                &def.name.text
+            };
+            for suffix in ["ToJson", "FromJson"] {
+                let name = if prefix.is_empty() {
+                    let mut s = suffix.to_string();
+                    s[..1].make_ascii_lowercase();
+                    s
+                } else {
+                    format!("{prefix}{suffix}")
+                };
+                let kind = DefKind::Value {
+                    mutable: false,
+                    top_level: true,
+                };
+                let id = self.new_def(&name, kind, None);
+                self.scope().values.push((name, id));
+            }
         }
     }
 
-    fn define_module(&mut self, name: &Name) {
-        // Modules have their own namespace, used by module resolution (T31).
-        self.new_def(&name.text, DefKind::Module, Some(name.span));
+    /// `open path`, or `include path` when `include` is set.
+    fn open(&mut self, path: &Path, include: bool) {
+        let Some(module) = self.module(&path.segments) else {
+            // A stdlib module, or one already reported.
+            self.scope().opened = true;
+            return;
+        };
+        let members = self.res.modules.get(&module).cloned().unwrap_or_default();
+        for ns in [Ns::Value, Ns::Type, Ns::Constructor, Ns::Module] {
+            let names: Vec<(String, DefId)> = match ns {
+                Ns::Value => members.values.clone(),
+                Ns::Type => members.types.clone(),
+                Ns::Constructor => members.constructors.clone(),
+                Ns::Module => members.modules.clone(),
+            };
+            for (name, id) in names {
+                if !self.visible(id) {
+                    continue;
+                }
+                let scope = self.scope();
+                scope.names(ns).push((name, id));
+                if !include {
+                    scope.opened_names.insert(id);
+                }
+            }
+        }
     }
 
     /// `let pattern = value else { ... }`: the value and the else block
@@ -574,9 +1103,22 @@ impl Resolver {
                 self.define_unique(Ns::Type, &def.name, DefKind::Type);
             }
             if let TypeBody::Variant(constructors) = &def.body {
-                for constructor in constructors {
-                    self.define_unique(Ns::Constructor, &constructor.name, DefKind::Constructor);
+                // The constructors of an opaque type stay in its file (§9).
+                let outer = self.visibility;
+                if type_item.opaque {
+                    self.visibility = Visibility::Private;
                 }
+                for constructor in constructors {
+                    let id = self.define_unique(
+                        Ns::Constructor,
+                        &constructor.name,
+                        DefKind::Constructor,
+                    );
+                    if type_item.opaque {
+                        self.opaque_constructors.insert(id);
+                    }
+                }
+                self.visibility = outer;
             }
         }
     }
@@ -593,10 +1135,8 @@ impl Resolver {
         match &ty.kind {
             TypeExprKind::Var(name) => self.type_var(name),
             TypeExprKind::Named { path, args } => {
-                if let [name] = path.segments.as_slice() {
-                    if name.text != "self" {
-                        self.use_name(Ns::Type, &name.text, name.span);
-                    }
+                if !matches!(path.segments.as_slice(), [name] if name.text == "self") {
+                    self.use_path(Ns::Type, path);
                 }
                 args.iter().for_each(|arg| self.type_expr(arg));
             }
@@ -651,16 +1191,8 @@ impl Resolver {
             | ExprKind::Unit
             | ExprKind::Break
             | ExprKind::Continue => {}
-            ExprKind::Var(path) => {
-                if let [name] = path.segments.as_slice() {
-                    self.use_name(Ns::Value, &name.text, name.span);
-                }
-            }
-            ExprKind::Constructor(path) => {
-                if let [name] = path.segments.as_slice() {
-                    self.use_name(Ns::Constructor, &name.text, name.span);
-                }
-            }
+            ExprKind::Var(path) => self.use_path(Ns::Value, path),
+            ExprKind::Constructor(path) => self.use_path(Ns::Constructor, path),
             ExprKind::Template(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(e) = part {
@@ -813,7 +1345,7 @@ impl Resolver {
             match &stmt.kind {
                 StmtKind::Let(binding) => self.let_binding(binding, false),
                 StmtKind::LetRec(bindings) => self.let_rec(bindings, false),
-                StmtKind::Open(_) => self.scope().opened = true,
+                StmtKind::Open(path) => self.open(path, false),
                 StmtKind::Expr(e) => self.expr(e),
             }
         }
@@ -909,9 +1441,7 @@ impl Resolver {
             | PatternKind::Unit => {}
             PatternKind::Var(name) => self.bind_name(name, mutable, top_level, binder),
             PatternKind::Constructor { path, args } => {
-                if let [name] = path.segments.as_slice() {
-                    self.use_name(Ns::Constructor, &name.text, name.span);
-                }
+                self.use_path(Ns::Constructor, path);
                 for arg in args.iter().flatten() {
                     self.pattern(arg, mutable, top_level, binder);
                 }

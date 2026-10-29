@@ -1,0 +1,14 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let n = Counter.make()->Counter.increment->Counter.value\\n\\\n         let bad: int = Counter.make()\\n\",\n&[(\"counter.hex\",\n\"pub opaque type t = int\\n\\\n             pub let make = (): t => 0\\n\\\n             pub let increment = (c: t): t => c + 1\\n\\\n             pub let value = (c: t): int => c\\n\\\n             let same: t = 41\\n\\\n             let plain: int = same\\n\",)],)"
+---
+loaded: [counter.hex]
+n: int
+bad: int
+
+error: mismatched types
+ --> main.hex:2:16
+  |
+2 | let bad: int = Counter.make()
+  |          --- expected because of this annotation
+  |                ^^^^^^^^^^^^^^ expected `int`, found `Counter.t`

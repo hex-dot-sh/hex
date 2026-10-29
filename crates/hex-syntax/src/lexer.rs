@@ -60,11 +60,19 @@ pub fn lex(file: &SourceFile) -> Lexed {
         interpolations: Vec::new(),
     };
     lexer.run();
-    Lexed {
+    let mut lexed = Lexed {
         tokens: lexer.tokens,
         comments: lexer.comments,
         diagnostics: lexer.diagnostics,
+    };
+    let base = file.base();
+    if base != 0 {
+        let shift = |span: &mut Span| *span = Span::new(span.start + base, span.end + base);
+        lexed.tokens.iter_mut().for_each(|t| shift(&mut t.span));
+        lexed.comments.iter_mut().for_each(|c| shift(&mut c.span));
+        lexed.diagnostics.iter_mut().for_each(|d| d.shift(base));
     }
+    lexed
 }
 
 struct Lexer<'a> {

@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let x = ApiTest.run\\nlet y = HttpClient.get\\n\",\n&[(\"api_test.hex\", \"pub let run = 1\\n\"),\n(\"http_client.hex\", \"pub let get = \\\"GET\\\"\\n\"),],)"
+---
+loaded: [http_client.hex]
+x: _
+y: string
+
+error: cannot find module `ApiTest`
+ --> main.hex:1:9
+  |
+1 | let x = ApiTest.run
+  |         ^^^^^^^ not found
+  |
+  = help: define it with `module ApiTest = { ... }`, or create `api_test.hex` next to `main.hex`

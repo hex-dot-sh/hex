@@ -1,0 +1,208 @@
+//! Snapshot tests for modules (§9, D14, D29): nested modules, files loaded
+//! on demand, visibility, `opaque`, `open`, `include` and cycles.
+
+use hex_syntax::ast::{ItemKind, PatternKind};
+use hex_syntax::{parse, SourceFile};
+use hex_types::{check, resolve_program, MemoryLoader, Printer};
+
+/// Checks `main.hex` with the other files next to it, then prints
+/// `name: type` for each top-level binding of `main.hex` and every error.
+fn program(main: &str, files: &[(&str, &str)]) -> String {
+    let root = SourceFile::new("main.hex", main);
+    let parsed = parse(&root);
+    if let Some(d) = parsed.diagnostics.first() {
+        panic!("parse error:\n{}", d.render(&root));
+    }
+    let mut loader = MemoryLoader::default();
+    for (name, text) in files {
+        loader.files.insert(name.to_string(), text.to_string());
+    }
+    let res = resolve_program(&root, &parsed.module, &mut loader);
+    let checked = check(&parsed.module, &res);
+    let type_name = |id| {
+        let def = res.def(id);
+        match res.file_modules.get(def.file as usize) {
+            Some(module) if def.file != 0 && !module.is_empty() => format!("{module}.{}", def.name),
+            _ => def.name.clone(),
+        }
+    };
+    let mut out = String::new();
+    let loaded: Vec<&str> = res.files.iter().map(|f| f.file.name()).collect();
+    out.push_str(&format!("loaded: [{}]\n", loaded.join(", ")));
+    for item in &parsed.module.items {
+        let names = match &item.kind {
+            ItemKind::Let(binding) => match &binding.pattern.kind {
+                PatternKind::Var(name) => vec![name.clone()],
+                _ => Vec::new(),
+            },
+            ItemKind::LetRec(bindings) => bindings.iter().map(|b| b.name.clone()).collect(),
+            _ => Vec::new(),
+        };
+        for name in names {
+            let id = res.bindings[&name.span];
+            let ty = Printer::new(&type_name)
+                .with_names(checked.var_names.clone())
+                .print_scheme(&checked.def_types[&id]);
+            out.push_str(&format!("{}: {ty}\n", name.text));
+        }
+    }
+    let files: Vec<&SourceFile> = std::iter::once(&root)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
+    for diagnostic in res.diagnostics.iter().chain(&checked.diagnostics) {
+        out.push('\n');
+        out.push_str(&diagnostic.render_files(&files));
+    }
+    out
+}
+
+const GEOMETRY: &str = "pub type point = {x: float, y: float}\n\
+     pub opaque type id = int\n\
+     pub let makeId = (n: int): id => n + 1\n\
+     pub let next = (i: id): id => i + 1\n\
+     pub let show = (i: id): string => `#${i}`\n\
+     pub module Vec = {\n  pub let add = (a: point, b: point) => {x: a.x + b.x, y: a.y + b.y}\n  \
+     let scale = (a: point, k: float) => {x: a.x * k, y: a.y * k}\n  \
+     pub let double = (a: point) => scale(a, 2.0)\n}\n\
+     let epsilon = 1e-9\n\
+     pub let close = (a: float, b: float) => Vec.scale({x: a - b, y: 0.0}, 1.0).x < epsilon\n";
+
+#[test]
+fn modules_across_files() {
+    insta::assert_snapshot!(program(
+        "open Geometry\n\
+         let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})\n\
+         let q: Geometry.point = Geometry.Vec.double(p)\n\
+         let i = Geometry.makeId(1)->Geometry.next\n\
+         let label = Geometry.show(i)\n\
+         let near = close(1.0, 1.0)\n\
+         let first = Net.Http.port\n\
+         let total = Float.pi\n\
+         let json = (User.toJson, User.fromJson, User.createFromJson)\n",
+        &[
+            ("geometry.hex", GEOMETRY),
+            (
+                "user.hex",
+                "@deriving(json)\npub type t = {name: string}\n\
+                 @deriving(json)\npub type create = {name: string}\n",
+            ),
+            ("net/http.hex", "pub let port = 8080\n"),
+            ("unused.hex", "let broken: int = \"never read\"\n"),
+        ],
+    ));
+}
+
+#[test]
+fn nested_modules_open_and_include() {
+    insta::assert_snapshot!(program(
+        "module Shapes = {\n  pub type shape = Circle(float) | Square(float)\n  \
+         let pi = 3.14\n  \
+         pub let area = (s: shape) => switch s {\n  | Circle(r) => pi * r * r\n  | Square(w) => w * w\n  }\n}\n\
+         let a = Shapes.area(Shapes.Circle(1.0))\n\
+         let hidden = Shapes.pi\n\
+         let local = {\n  open Shapes\n  area(Square(2.0))\n}\n\
+         module More = {\n  include Shapes\n  pub let perimeter = (s: shape) => switch s {\n  | Circle(r) => 2.0 * r\n  | Square(w) => 4.0 * w\n  }\n}\n\
+         let b = More.area(More.Square(1.0)) + More.perimeter(Shapes.Circle(1.0))\n\
+         let kind = (s: Shapes.shape) => switch s {\n| Shapes.Circle(_) => \"circle\"\n| Shapes.Square(_) => \"square\"\n}\n",
+        &[],
+    ));
+}
+
+#[test]
+fn module_errors() {
+    insta::assert_snapshot!(program(
+        "let a = Geometry.epsilon\n\
+         let b = Geometry.Vec.scale\n\
+         let c = Geometry.Vec.ad\n\
+         let d = Geomtry.close\n\
+         let e = Shapes.area\n\
+         let f: Geometry.id = 1\n\
+         let g = Geometry.next(5)\n\
+         let h = Store.Empty\n\
+         let i = (s: Store.t) => s.count\n\
+         let j = (b: Store.box) => switch b {\n| Store.Box(n) => n\n}\n\
+         let k: Store.t = {count: 1}\n\
+         let l = Net.port\n\
+         let m = Net\n\
+         let n = {\n  open Store\n  count\n}\n\
+         let o = count\n",
+        &[
+            ("geometry.hex", GEOMETRY),
+            (
+                "store.hex",
+                "pub opaque type t = {count: int}\n\
+                 pub opaque type box = Box(int) | Empty\n\
+                 pub let count = 0\n\
+                 pub let make = (): t => {count: 0}\n\
+                 pub let size = (s: t) => s.count\n",
+            ),
+            ("net/http.hex", "pub let port = 8080\n"),
+        ],
+    ));
+}
+
+#[test]
+fn opaque_types_inside_their_file() {
+    insta::assert_snapshot!(program(
+        "let n = Counter.make()->Counter.increment->Counter.value\n\
+         let bad: int = Counter.make()\n",
+        &[(
+            "counter.hex",
+            "pub opaque type t = int\n\
+             pub let make = (): t => 0\n\
+             pub let increment = (c: t): t => c + 1\n\
+             pub let value = (c: t): int => c\n\
+             let same: t = 41\n\
+             let plain: int = same\n",
+        )],
+    ));
+}
+
+#[test]
+fn cycles_between_files() {
+    insta::assert_snapshot!(program(
+        "let x = A.a\nlet y = Main.y\n",
+        &[
+            ("a.hex", "pub let a = B.b + 1\n"),
+            ("b.hex", "pub let b = C.c + 1\n"),
+            ("c.hex", "pub let c = A.a + 1\n"),
+        ],
+    ));
+}
+
+#[test]
+fn two_files_using_each_other() {
+    insta::assert_snapshot!(program(
+        "let x = Ping.ping\n",
+        &[
+            ("ping.hex", "pub let ping = Pong.pong\n"),
+            ("pong.hex", "pub let pong = Main.x\n"),
+        ],
+    ));
+}
+
+#[test]
+fn test_files_are_not_modules() {
+    insta::assert_snapshot!(program(
+        "let x = ApiTest.run\nlet y = HttpClient.get\n",
+        &[
+            ("api_test.hex", "pub let run = 1\n"),
+            ("http_client.hex", "pub let get = \"GET\"\n"),
+        ],
+    ));
+}
+
+#[test]
+fn closures_across_files() {
+    insta::assert_snapshot!(program(
+        "let sum = (xs: array<int>) => {\n  let mut total = 0\n  \
+         xs->Lib.each(x => total = total + x)\n  \
+         Lib.register(() => total = 0)\n  total\n}\n",
+        &[(
+            "lib.hex",
+            "pub let each = (xs: array<int>, f: int => unit) => xs->Array.forEach(f)\n\
+             let handlers = (f: () => unit) => [f]\n\
+             pub let register = (f: () => unit) => {\n  let _ = handlers(f)\n  ()\n}\n",
+        )],
+    ));
+}

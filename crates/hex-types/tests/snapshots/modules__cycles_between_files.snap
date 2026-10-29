@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let x = A.a\\nlet y = Main.y\\n\",\n&[(\"a.hex\", \"pub let a = B.b + 1\\n\"), (\"b.hex\", \"pub let b = C.c + 1\\n\"),\n(\"c.hex\", \"pub let c = A.a + 1\\n\"),],)"
+---
+loaded: [c.hex, b.hex, a.hex]
+x: _
+y: _
+
+error: modules `A`, `B` and `C` use each other in a cycle
+ --> c.hex:1:13
+  |
+1 | pub let c = A.a + 1
+  |             ^ `C` uses `A` here
+ ::: a.hex:1:13
+  |
+1 | pub let a = B.b + 1
+  |             - `A` uses `B` here
+ ::: b.hex:1:13
+  |
+1 | pub let b = C.c + 1
+  |             - `B` uses `C` here
+  |
+  = help: a module is checked after the modules it uses, so they cannot form a cycle; move what they share into another module
+
+error: `Main` is this file's own module
+ --> main.hex:2:9
+  |
+2 | let y = Main.y
+  |         ^^^^ `main.hex` is `Main`
+  |
+  = help: refer to its items without `Main.`

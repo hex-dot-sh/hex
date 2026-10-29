@@ -98,3 +98,37 @@ fn wide_gutter_for_large_line_numbers() {
         .with_label("after this operator");
     insta::assert_snapshot!(diagnostic.render(&file));
 }
+
+#[test]
+fn labels_in_another_file() {
+    let main = SourceFile::new("main.hex", "let p = Geometry.epsilon\n");
+    let geometry = SourceFile::with_base(
+        "geometry.hex",
+        "pub let origin = 0.0\nlet epsilon = 1e-9\n",
+        main.len() + 1,
+    );
+    let local = find(&geometry, "epsilon", 0);
+    let def = Span::new(local.start + geometry.base(), local.end + geometry.base());
+    let diagnostic = Diagnostic::error(
+        "`epsilon` is private to `geometry.hex`",
+        find(&main, "epsilon", 0),
+    )
+    .with_label("private")
+    .with_secondary(def, "defined here without `pub`")
+    .with_help("mark it `pub` to use it from other files");
+    insta::assert_snapshot!(diagnostic.render_files(&[&main, &geometry]));
+}
+
+#[test]
+fn spans_of_a_file_with_a_base() {
+    let file = SourceFile::with_base("b.hex", "let x = 1\nlet y = x\n", 100);
+    let parsed = hex_syntax::parse(&file);
+    assert!(parsed.diagnostics.is_empty());
+    let span = parsed.module.items[1].span;
+    assert_eq!(span, Span::new(110, 119));
+    assert_eq!(file.slice(span), "let y = x");
+    assert_eq!(file.line_col(span.start).line, 2);
+    let error = hex_syntax::parse(&SourceFile::with_base("c.hex", "let = 1\n", 100));
+    let rendered = error.diagnostics[0].render(&SourceFile::with_base("c.hex", "let = 1\n", 100));
+    assert!(rendered.contains("c.hex:1:5"), "{rendered}");
+}

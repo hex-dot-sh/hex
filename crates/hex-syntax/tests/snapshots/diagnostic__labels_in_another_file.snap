@@ -1,0 +1,15 @@
+---
+source: crates/hex-syntax/tests/diagnostic.rs
+expression: "diagnostic.render_files(&[&main, &geometry])"
+---
+error: `epsilon` is private to `geometry.hex`
+ --> main.hex:1:18
+  |
+1 | let p = Geometry.epsilon
+  |                  ^^^^^^^ private
+ ::: geometry.hex:2:5
+  |
+2 | let epsilon = 1e-9
+  |     ------- defined here without `pub`
+  |
+  = help: mark it `pub` to use it from other files

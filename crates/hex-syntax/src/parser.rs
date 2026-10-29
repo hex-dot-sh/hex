@@ -188,9 +188,8 @@ impl Parser<'_> {
     /// Whether a `;` comes right before the current token. The lexer has
     /// reported it already (D2), so the parser treats it as a line break.
     fn semicolon_before(&self) -> bool {
-        let start = self.prev_end() as usize;
-        let end = self.peek().span.start as usize;
-        self.file.text()[start..end].contains(';')
+        let between = Span::new(self.prev_end(), self.peek().span.start);
+        self.file.slice(between).contains(';')
     }
 
     /// Runs `f` one nesting level deeper. Past [`MAX_DEPTH`] levels it

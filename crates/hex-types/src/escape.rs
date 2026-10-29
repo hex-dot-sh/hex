@@ -12,8 +12,8 @@
 //! spot (D10, option A). Any other closure captures the variable's value,
 //! so changing it is an error that says what keeps the closure.
 //!
-//! Calls into modules not typed yet (T31) and labeled arguments (T32) are
-//! taken as used on the spot, so they cause no errors.
+//! Calls into stdlib modules not typed yet (T33) and labeled arguments
+//! (T32) are taken as used on the spot, so they cause no errors.
 
 use std::collections::{HashMap, HashSet};
 
@@ -79,13 +79,13 @@ pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
     };
     // The first walk finds every named function, so calls to one defined
     // later (`let rec`) are known; the others run until nothing changes.
-    walker.items(&module.items);
+    walker.program(module);
     walker.registering = false;
     loop {
         walker.changed = false;
         walker.reported.clear();
         walker.diagnostics.clear();
-        walker.items(&module.items);
+        walker.program(module);
         if !walker.changed {
             break;
         }
@@ -197,6 +197,14 @@ struct Walker<'a> {
 }
 
 impl Walker<'_> {
+    /// The files of the modules `module` uses, then `module`.
+    fn program(&mut self, module: &SourceModule) {
+        for loaded in &self.res.files {
+            self.items(&loaded.module.items);
+        }
+        self.items(&module.items);
+    }
+
     fn items(&mut self, items: &[Item]) {
         for item in items {
             match &item.kind {
@@ -467,11 +475,8 @@ impl Walker<'_> {
         };
         let name: Vec<&str> = path.segments.iter().map(|n| n.text.as_str()).collect();
         let span = path.span;
-        if let [segment] = path.segments.as_slice() {
-            let Some(&id) = self.res.uses.get(&segment.span) else {
-                return Callee::Unknown;
-            };
-            let name = segment.text.clone();
+        if let Some(&id) = self.res.uses.get(&path.last().span) {
+            let name = name.join(".");
             return if self.params.contains_key(&id) {
                 Callee::Named { id, name, span }
             } else if self.res.def(id).span.is_none() {
@@ -534,12 +539,9 @@ impl Walker<'_> {
         }
     }
 
-    /// The definition of a name that is not in a module.
+    /// The definition of a name, possibly in a module.
     fn local(&self, path: &Path) -> Option<DefId> {
-        let [name] = path.segments.as_slice() else {
-            return None;
-        };
-        self.res.uses.get(&name.span).copied()
+        self.res.uses.get(&path.last().span).copied()
     }
 
     /// A use of `id` at `span`; `kept` when the value goes somewhere that
