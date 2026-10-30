@@ -23,7 +23,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Generik: monomorphization. Debug lewat Cranelift, release lewat LLVM.
 
 ## Milestone sekarang: M2 (server)
-M1 (bahasa inti) selesai; Linux belum diuji (D37). Lihat `docs/roadmap.md`
+M1 (bahasa inti) selesai di macOS dan Linux (T56a). Lihat `docs/roadmap.md`
 dan `docs/plan-m2.md`. Ringkasnya:
 - Paket dengan `hex.toml` (D45); `Hash`, `HashMap`, `Map` sederhana;
   subset `Flag` dan `@deriving(flags)` (D39); `Json` dan `@deriving(json)`

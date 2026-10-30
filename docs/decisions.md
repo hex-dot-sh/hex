@@ -740,7 +740,8 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   Yang paling mungkin berbeda: format object (ELF vs Mach-O), ABI aarch64
   Apple vs Linux, x86_64, dan pesan error sistem di `Fs`. Uji Linux
   dilakukan nanti, misalnya di CI.
-- **Status:** diputuskan (Damaera, 2026-10-29)
+- **Status:** diputuskan (Damaera, 2026-10-29). Ditindaklanjuti oleh T56a:
+  Linux aarch64 dan x86-64 lolos.
 
 ## [2026-10-29] D38. Library HTTP/1.1 untuk server (M2)
 - **Konteks:** Roadmap M2: "Http HTTP/1.1 (membungkus hyper)". Spec tidak

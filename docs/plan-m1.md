@@ -469,6 +469,6 @@ sumber .hex
     stdlib, dan kode spec.
   - `cargo fmt --check` dan `cargo clippy --all-targets -- -D warnings`
     bersih; 315 test lolos.
-  - Linux belum diuji: dihentikan karena disk penuh, dan diputuskan
-    menyusul (D37).
+  - Linux menyusul di T56a (`docs/plan-m2.md`): lolos di aarch64 dan
+    x86-64.
   - `README.md` diperbarui.

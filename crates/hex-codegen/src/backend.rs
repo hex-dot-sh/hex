@@ -89,6 +89,13 @@ fn host_isa(opt: Opt) -> Result<OwnedTargetIsa, String> {
     flags
         .set("preserve_frame_pointers", "true")
         .map_err(|e| e.to_string())?;
+    // Rust's `extern "C"` passes `i128` the way LLVM does. On x86-64,
+    // Cranelift panics on an `i128` argument or return unless this is set
+    // (T56a). Calls between Hex functions use the `tail` convention and
+    // are unaffected.
+    flags
+        .set("enable_llvm_abi_extensions", "true")
+        .map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder().map_err(|e| e.to_string())?;
     isa.finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())

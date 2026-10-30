@@ -1,7 +1,8 @@
 # Rencana M2: server
 
-**Status: aktif** (disetujui 2026-10-29). Rencana M1 ada di `docs/plan-m1.md`;
-T56 selesai di macOS saja (D37). Keputusan D22 dan D38–D50 sudah diambil.
+**Status: aktif** (disetujui 2026-10-29). Rencana M1 ada di `docs/plan-m1.md`.
+T56 selesai di macOS (D37); T56a menambah Linux. Keputusan D22 dan D38–D50
+sudah diambil.
 
 Sumber: `CLAUDE.md`, `docs/roadmap.md` (M2), `docs/spec/` dan
 `examples/todo-api/`. M2 selesai kalau `examples/todo-api/` jalan persis
@@ -120,11 +121,24 @@ Disetujui lewat D38 dan D43:
 
 ### F0. Sisa M1
 
-- [ ] **T56a: Penerimaan M1 di Linux** (D37, D47). Image Docker Linux aarch64
+- [x] **T56a: Penerimaan M1 di Linux** (D37, D47). Image Docker Linux aarch64
   dengan Rust dan `cc`; jalankan `cargo test` dan pemeriksaan T56. Perbaiki
   perbedaan ELF/Mach-O, ABI dan pesan error `Fs`. Skrip untuk menjalankannya
   lagi disimpan di repo, karena dipakai setiap tugas runtime. x86-64 lewat
   emulasi kalau waktunya masih wajar.
+  Catatan (Rust 1.99.1, Debian bookworm, gcc 12.2):
+  - `scripts/linux.sh` membangun image `scripts/linux.Dockerfile` dan
+    menjalankan pemeriksaan di bawah. Tanpa argumen: aarch64. Perintah lain
+    diteruskan ke container, misalnya `scripts/linux.sh cargo test -p
+    hex-runtime`. x86-64: `scripts/linux.sh --platform linux/amd64`.
+  - aarch64 dan x86-64: `cargo fmt --check`, `cargo clippy --all-targets
+    -- -D warnings`, dan `cargo test` lolos. Kelima `examples/m1` keluar
+    seperti tabel M1, exit 0, `HEX_LEAK_CHECK=1` tanpa kebocoran, debug
+    dan `--release`.
+  - Objek ELF tertaut, dan pesan `Fs` sama dengan macOS. Di x86-64 Cranelift
+    panik pada argumen atau hasil `i128` dengan konvensi C, sampai
+    `enable_llvm_abi_extensions` diaktifkan agar cocok dengan `extern "C"`
+    di runtime (`hex_show_i128` dan operasi `i128`).
 
 ### F1. Paket dan modul tanpa runtime
 

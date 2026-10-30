@@ -3,9 +3,10 @@
 Bahasa pemrograman dengan sintaks ReScript, di-compile ke binary native,
 tanpa garbage collector. Situs: hex.sh
 
-Status: **M1 (bahasa inti) selesai di macOS**. Program CLI kecil bisa
-di-build dan jalan: semua program di `examples/m1/` keluar persis seperti
-tabel di `docs/plan-m1.md`, tanpa objek yang bocor. Linux belum diuji (D37).
+Status: **M1 (bahasa inti) selesai di macOS dan Linux** (aarch64 dan
+x86-64). Program CLI kecil bisa di-build dan jalan: semua program di
+`examples/m1/` keluar persis seperti tabel di `docs/plan-m1.md`, tanpa
+objek yang bocor. Linux diuji lewat Docker (`scripts/linux.sh`, T56a).
 Sekarang M2 (server dan `examples/todo-api/`); lihat `docs/plan-m2.md`.
 
 Yang ada di M1:
