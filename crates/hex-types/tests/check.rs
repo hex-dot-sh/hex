@@ -936,6 +936,37 @@ fn closures_passed_by_label() {
 }
 
 #[test]
+fn hash_map_signatures() {
+    insta::assert_snapshot!(dump(
+        "let m = HashMap.fromArray([(1, \"a\")])\n\
+         let got = m->HashMap.get(1)\n\
+         let keys = m->HashMap.keys\n\
+         let fill = () => {\n  \
+         let mut map = HashMap.make()\n  \
+         map->HashMap.set(1, \"a\")\n  \
+         map\n}\n\
+         let set = HashSet.fromArray([1, 1, 2])\n\
+         let has = set->HashSet.has(1)\n\
+         let map = Map.fromArray([(2, \"b\"), (1, \"a\")])\n\
+         let value = map->Map.get(1)\n\
+         let h = hash((1, \"a\"))\n\
+         let put = (mut map: HashMap.t<'k, 'v>, key: 'k, value: 'v): unit where 'k: Hash, 'k: Eq => {\n  \
+         map->HashMap.set(key, value)\n}\n"
+    ));
+}
+
+#[test]
+fn hash_map_errors() {
+    insta::assert_snapshot!(dump(
+        "let fixed = HashMap.fromArray([(1, \"a\")])\n\
+         let rejected = () => fixed->HashMap.set(2, \"b\")\n\
+         let hashed = (f: int => int) => HashMap.fromArray([(f, 1)])\n\
+         let ordered = (f: int => int) => Map.fromArray([(f, 1)])\n\
+         let missing = HashMap.lenght\n"
+    ));
+}
+
+#[test]
 fn stdlib_signatures() {
     insta::assert_snapshot!(dump(
         "let a = Int.parse(\"42\")\n\

@@ -1,0 +1,14 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let m = HashMap.fromArray([(1, \\\"a\\\")])\\n\\\n         let got = m->HashMap.get(1)\\n\\\n         let keys = m->HashMap.keys\\n\\\n         let fill = () => {\\n  \\\n         let mut map = HashMap.make()\\n  \\\n         map->HashMap.set(1, \\\"a\\\")\\n  \\\n         map\\n}\\n\\\n         let set = HashSet.fromArray([1, 1, 2])\\n\\\n         let has = set->HashSet.has(1)\\n\\\n         let map = Map.fromArray([(2, \\\"b\\\"), (1, \\\"a\\\")])\\n\\\n         let value = map->Map.get(1)\\n\\\n         let h = hash((1, \\\"a\\\"))\\n\\\n         let put = (mut map: HashMap.t<'k, 'v>, key: 'k, value: 'v): unit where 'k: Hash, 'k: Eq => {\\n  \\\n         map->HashMap.set(key, value)\\n}\\n\")"
+---
+m: HashMap.t<int, string>
+got: option<string>
+keys: array<int>
+fill: () => HashMap.t<int, string>
+set: HashSet.t<int>
+has: bool
+map: Map.t<int, string>
+value: option<string>
+h: int
+put: (HashMap.t<'k, 'v>, 'k, 'v) => unit where 'k: Eq, 'k: Hash

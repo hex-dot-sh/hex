@@ -29,6 +29,7 @@ use patterns::Case;
 mod arrays;
 mod calls;
 mod closures;
+mod collections;
 mod derive;
 mod errors;
 mod intrinsics;
@@ -125,7 +126,7 @@ struct Lowerer<'a> {
     strings: HashMap<String, StrId>,
     /// The drop function for each list of field types.
     drops: HashMap<Vec<Ty>, FuncId>,
-    /// The derived Eq, Ord and Show functions, by kind and type.
+    /// The derived Eq, Ord, Show and Hash functions, by kind and type.
     derived: HashMap<(derive::Derive, String), FuncId>,
     /// The code of the closures for named functions and constructors used
     /// as values.
@@ -1165,6 +1166,9 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// `value` as a string, as Show writes it at the top level: a string
     /// or char as it is, anything else as inside a structure (D6).
     fn show(&mut self, value: VarId, ty: &Type, span: Span) -> Option<VarId> {
+        if let Some(text) = self.collection_text(value, ty, span, false) {
+            return Some(text);
+        }
         let symbol = match self.vars[value.0 as usize] {
             Ty::Obj if matches!(self.cx.unfold(ty), Type::Con(TyCon::String, _)) => {
                 return Some(value)
@@ -1489,6 +1493,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ((module.as_str(), name.as_str()), &values[..])
             {
                 return self.push_element(place, value);
+            }
+            if let Some(value) = self.collection_inout(&module, &name, &values, expr.span) {
+                return value;
             }
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             let types: Vec<Type> = values.iter().map(|v| self.type_at(v.span)).collect();

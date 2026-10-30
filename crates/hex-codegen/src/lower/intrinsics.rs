@@ -63,6 +63,8 @@ impl Builder<'_, '_> {
         Some(match ((module, name), args) {
             // `compare(a, b)` from Ord (D12).
             (("", "compare"), [a, b]) => self.ordering(*a, *b, &types[0], span),
+            // `hash(value)` from Hash (D40, T58).
+            (("", "hash"), [value]) => self.hash_value(*value, &types[0], span),
             // Conversions are single instructions (§2).
             (("Int", "toFloat"), [n]) => self.let_(stored, Value::IntToFloat(*n)),
             // Any value with Show, as text (D12).

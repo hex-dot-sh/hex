@@ -1,4 +1,5 @@
-//! Eq, Ord and Show for every type, derived structurally (§8, D6, T43).
+//! Eq, Ord, Show and Hash for every type, derived structurally (§8, D6,
+//! D40, T43, T58).
 //!
 //! Comparing or showing a number, `bool`, `char`, `unit` or string is one
 //! instruction or runtime call. For any other type the compiler writes a
@@ -16,6 +17,7 @@
 use std::collections::HashMap;
 
 use hex_syntax::Span;
+use hex_types::types::Param;
 use hex_types::{DefId, TyCon, Type};
 
 use super::{slots, Builder, Lowerer};
@@ -30,6 +32,8 @@ pub(super) enum Derive {
     Compare,
     /// Adds the value's text to a buffer.
     Show,
+    /// `hash(value)`, as a non-negative `int` (D40).
+    Hash,
 }
 
 /// A part of a tuple, record or constructor payload.
@@ -62,7 +66,8 @@ const I32: Ty = Ty::Int {
 impl Lowerer<'_> {
     /// The function computing `kind` for values of the compound type `ty`,
     /// written the first time. It takes two objects: the values for `Eq`
-    /// and `Compare`, the value and the buffer for `Show`.
+    /// and `Compare`, the value and the buffer for `Show`. `Hash` takes
+    /// the value and returns an `int`.
     pub(super) fn derived(&mut self, kind: Derive, ty: &Type, at: Span) -> FuncId {
         let ty = self.unfold(ty);
         let key = (kind, format!("{ty:?}"));
@@ -73,17 +78,23 @@ impl Lowerer<'_> {
             Derive::Eq => "eq",
             Derive::Compare => "compare",
             Derive::Show => "show",
+            Derive::Hash => "hash",
         };
         let ret = match kind {
             Derive::Eq => Ty::Bool,
-            Derive::Compare => I64,
+            Derive::Compare | Derive::Hash => I64,
             Derive::Show => Ty::Unit,
+        };
+        let params = if kind == Derive::Hash {
+            vec![VarId(0)]
+        } else {
+            vec![VarId(0), VarId(1)]
         };
         let func = self.add(Function {
             name: format!("{name}({})", self.show(&ty)),
             export: None,
             conv: Conv::Hex,
-            params: vec![VarId(0), VarId(1)],
+            params,
             ret,
             vars: Vec::new(),
             body: Vec::new(),
@@ -91,7 +102,11 @@ impl Lowerer<'_> {
         self.derived.insert(key, func);
         self.uncounted.insert(func);
         let mut builder = Builder::new(self, String::new(), HashMap::new());
-        builder.vars = vec![Ty::Obj, Ty::Obj];
+        builder.vars = if kind == Derive::Hash {
+            vec![Ty::Obj]
+        } else {
+            vec![Ty::Obj, Ty::Obj]
+        };
         builder.derive(kind, &ty, at);
         let (vars, body) = (builder.vars, builder.body);
         let target = &mut self.program.functions[func.0 as usize];
@@ -186,6 +201,11 @@ impl Builder<'_, '_> {
     /// Adds `value`, of the concrete type `ty`, to the buffer `buf` as Show
     /// writes it inside a structure (D6).
     pub(super) fn show_into(&mut self, value: VarId, ty: &Type, buf: VarId, at: Span) {
+        if let Some(shown) = self.collection_text(value, ty, at, true) {
+            self.let_(Ty::Unit, Value::Runtime("hex_buf_text", vec![buf, shown]));
+            self.push(Stmt::Dec(shown));
+            return;
+        }
         let (symbol, value) = match self.vars[value.0 as usize] {
             Ty::Obj if self.is_string(ty) => ("hex_buf_string", value),
             Ty::Obj if matches!(self.cx.unfold(ty), Type::Fun(..)) => {
@@ -260,8 +280,14 @@ impl Builder<'_, '_> {
     }
 
     /// The body of the function computing `kind` for `ty`, whose
-    /// parameters are variables 0 and 1.
+    /// parameters are variables 0 and 1. `Hash` takes only variable 0.
     fn derive(&mut self, kind: Derive, ty: &Type, at: Span) {
+        if kind != Derive::Show && self.cx.is_hash_map(ty) {
+            return self.derive_hash_map(kind, ty, at);
+        }
+        if kind == Derive::Hash {
+            return self.derive_hash(ty, at);
+        }
         let (a, b) = (VarId(0), VarId(1));
         match self.cx.shape(ty) {
             Shape::Product(parts, record) => match kind {
@@ -272,6 +298,7 @@ impl Builder<'_, '_> {
                     self.show_parts(a, b, &parts, open, close, at);
                     self.give_back(Ty::Unit, Const::Unit);
                 }
+                Derive::Hash => unreachable!("hash has its own lowering"),
             },
             Shape::Variant(ctors) => self.derive_variant(kind, ty, &ctors, at),
             Shape::Function => {
@@ -358,6 +385,7 @@ impl Builder<'_, '_> {
                 self.text(b, "]");
                 self.give_back(Ty::Unit, Const::Unit);
             }
+            Derive::Hash => unreachable!("hash has its own lowering"),
         }
     }
 
@@ -435,6 +463,7 @@ impl Builder<'_, '_> {
                     }
                     s.give_back(Ty::Unit, Const::Unit);
                 }
+                Derive::Hash => unreachable!("hash has its own lowering"),
             };
             if kind == Derive::Show && last {
                 // Every other constructor is ruled out.
@@ -455,6 +484,7 @@ impl Builder<'_, '_> {
             Derive::Compare => self.give_back(I64, Const::Int(0)),
             // A variant with no constructors has no values.
             Derive::Show => self.push(Stmt::Unreachable),
+            Derive::Hash => unreachable!("hash has its own lowering"),
         }
     }
 
@@ -573,5 +603,187 @@ impl Builder<'_, '_> {
         let stored: Vec<Ty> = parts.iter().map(|p| self.cx.ty(&p.ty, at)).collect();
         let slots = slots(&stored);
         (stored, slots)
+    }
+
+    /// `hash(value)` for a value of type `ty` (D40). The result is never
+    /// negative. Equal values, including NaN and `0.0` with `-0.0`, hash
+    /// the same.
+    pub(super) fn hash_value(&mut self, value: VarId, ty: &Type, at: Span) -> VarId {
+        if self.cx.is_hash_map(ty) {
+            let func = self.cx.derived(Derive::Hash, ty, at);
+            return self.let_(I64, Value::Borrow(func, vec![value]));
+        }
+        match self.vars[value.0 as usize] {
+            Ty::Obj if self.is_string(ty) => {
+                self.let_(I64, Value::Runtime("hex_hash_string", vec![value]))
+            }
+            Ty::Obj if matches!(self.cx.unfold(ty), Type::Fun(..)) => self.hash_const(0),
+            Ty::Obj => {
+                let func = self.cx.derived(Derive::Hash, ty, at);
+                self.let_(I64, Value::Borrow(func, vec![value]))
+            }
+            Ty::F64 => self.let_(I64, Value::Runtime("hex_hash_f64", vec![value])),
+            Ty::F32 => self.let_(I64, Value::Runtime("hex_hash_f32", vec![value])),
+            Ty::Bool => {
+                let n = self.var(I64);
+                let zero = self.let_(I64, Value::Const(Const::Int(0)));
+                self.push(Stmt::Assign(n, zero));
+                let one = self.let_(I64, Value::Const(Const::Int(1)));
+                let (then, _) = self.nested(|s| {
+                    s.push(Stmt::Assign(n, one));
+                });
+                self.push(Stmt::If {
+                    cond: value,
+                    then,
+                    else_: Vec::new(),
+                });
+                self.hash_bits(n)
+            }
+            Ty::Char => {
+                let wide = self.let_(I64, Value::IntToInt(value));
+                self.hash_bits(wide)
+            }
+            Ty::Unit => self.hash_const(0),
+            Ty::Int { bits: 128, signed } => {
+                let symbol = if signed {
+                    "hex_hash_i128"
+                } else {
+                    "hex_hash_u128"
+                };
+                self.let_(I64, Value::Runtime(symbol, vec![value]))
+            }
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            } => self.hash_bits(value),
+            Ty::Int { .. } => {
+                let wide = self.let_(I64, Value::IntToInt(value));
+                self.hash_bits(wide)
+            }
+        }
+    }
+
+    fn hash_bits(&mut self, value: VarId) -> VarId {
+        self.let_(I64, Value::Runtime("hex_hash_i64", vec![value]))
+    }
+
+    fn hash_const(&mut self, n: i64) -> VarId {
+        let value = self.let_(I64, Value::Const(Const::Int(i128::from(n))));
+        self.hash_bits(value)
+    }
+
+    /// Eq, Ord or Hash of a `HashMap`, including a `HashSet`. The body
+    /// calls the Hex helper, which owns the references it is given.
+    fn derive_hash_map(&mut self, kind: Derive, ty: &Type, at: Span) {
+        let a = VarId(0);
+        let (name, ret_ty, ret) = match kind {
+            Derive::Eq => ("same", Ty::Bool, Type::bool()),
+            Derive::Compare => ("order", I64, Type::con(TyCon::Int)),
+            Derive::Hash => ("hashOf", I64, Type::con(TyCon::Int)),
+            Derive::Show => unreachable!("Show of a map is its `text`"),
+        };
+        let params = if kind == Derive::Hash {
+            vec![Param::positional(ty.clone())]
+        } else {
+            vec![Param::positional(ty.clone()), Param::positional(ty.clone())]
+        };
+        let concrete = Type::Fun(params, Box::new(ret));
+        let Some(func) = self.cx.stdlib_instance("HashMap", name, &concrete, at) else {
+            self.cx.unsupported(&format!("`HashMap.{name}`"), "T58", at);
+            let done = self.hash_const(0);
+            self.leave(Stmt::Return(done));
+            return;
+        };
+        self.push(Stmt::Inc(a));
+        let args = if kind == Derive::Hash {
+            vec![a]
+        } else {
+            self.push(Stmt::Inc(VarId(1)));
+            vec![a, VarId(1)]
+        };
+        let result = self.let_(ret_ty, Value::Call(func, args));
+        // `hashOf` adds with `+%`, which can be negative. Table indexes use
+        // `hash % n`, so the sign bit has to be clear.
+        let result = if kind == Derive::Hash {
+            self.let_(I64, Value::Runtime("hex_hash_finish", vec![result]))
+        } else {
+            result
+        };
+        self.leave(Stmt::Return(result));
+    }
+
+    fn derive_hash(&mut self, ty: &Type, at: Span) {
+        let object = VarId(0);
+        match self.cx.shape(ty) {
+            Shape::Product(parts, _) => self.hash_product(object, &parts, at),
+            Shape::Variant(ctors) => self.hash_variant(ty, &ctors, at),
+            Shape::Function => {
+                let done = self.hash_const(0);
+                self.leave(Stmt::Return(done));
+            }
+            Shape::Array(element) => self.hash_array(object, &element, at),
+        }
+    }
+
+    fn hash_product(&mut self, object: VarId, parts: &[Part], at: Span) {
+        let count = self.let_(I64, Value::Const(Const::Int(parts.len() as i128)));
+        let start = self.hash_bits(count);
+        let acc = self.var(I64);
+        self.push(Stmt::Assign(acc, start));
+        self.mix_parts(acc, object, parts, at);
+        let done = self.let_(I64, Value::Runtime("hex_hash_finish", vec![acc]));
+        self.leave(Stmt::Return(done));
+    }
+
+    fn hash_array(&mut self, array: VarId, element: &Type, at: Span) {
+        let stored = self.cx.ty(element, at);
+        let len = self.let_(I64, Value::Length(array));
+        let start = self.hash_bits(len);
+        let acc = self.var(I64);
+        self.push(Stmt::Assign(acc, start));
+        self.each_index(len, at, |s, i| {
+            let value = s.let_(stored, Value::PeekElement(array, i));
+            let hashed = s.hash_value(value, element, at);
+            let mixed = s.let_(I64, Value::Runtime("hex_hash_mix", vec![acc, hashed]));
+            s.push(Stmt::Assign(acc, mixed));
+        });
+        let done = self.let_(I64, Value::Runtime("hex_hash_finish", vec![acc]));
+        self.leave(Stmt::Return(done));
+    }
+
+    fn hash_variant(&mut self, ty: &Type, ctors: &[DefId], at: Span) {
+        let object = VarId(0);
+        let tag = self.let_(I32, Value::Tag(object));
+        let wide = self.let_(I64, Value::IntToInt(tag));
+        let tag_hash = self.hash_bits(wide);
+        for &ctor in ctors {
+            let (parts, _) = self.ctor_parts(ctor, ty);
+            let number = self.let_(I32, Value::Const(Const::Int(self.cx.tags[&ctor].into())));
+            let is = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, number));
+            let (then, _) = self.nested(|s| {
+                let acc = s.var(I64);
+                s.push(Stmt::Assign(acc, tag_hash));
+                s.mix_parts(acc, object, &parts, at);
+                let done = s.let_(I64, Value::Runtime("hex_hash_finish", vec![acc]));
+                s.leave(Stmt::Return(done));
+            });
+            self.push(Stmt::If {
+                cond: is,
+                then,
+                else_: Vec::new(),
+            });
+        }
+        self.leave(Stmt::Return(tag_hash));
+    }
+
+    /// Mixes the hash of each part of `object` into `acc`.
+    fn mix_parts(&mut self, acc: VarId, object: VarId, parts: &[Part], at: Span) {
+        let (stored, slots) = self.layout(parts, at);
+        for (i, part) in parts.iter().enumerate() {
+            let value = self.peek(object, slots[i], stored[i]);
+            let hashed = self.hash_value(value, &part.ty, at);
+            let mixed = self.let_(I64, Value::Runtime("hex_hash_mix", vec![acc, hashed]));
+            self.push(Stmt::Assign(acc, mixed));
+        }
     }
 }

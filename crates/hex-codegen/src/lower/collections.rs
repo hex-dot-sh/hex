@@ -1,0 +1,212 @@
+//! `HashMap` and `HashSet` change the caller's place (D9, T58).
+//!
+//! `set`, `remove` and `add` are declared without a body. The functions
+//! that do the work (`update`, `without`, `included`, `excluded`) return
+//! the collection, and the call writes that value back, so a shared one is
+//! copied first (D9). Show of `Map`, `HashMap` and `HashSet` is the
+//! `fromArray` text from D48, written by `text` in each module.
+
+use hex_syntax::ast::Expr;
+use hex_syntax::Span;
+use hex_types::types::Param;
+use hex_types::{TyCon, Type};
+
+use super::{bind, Builder, Lowerer};
+use crate::ir::{Const, Stmt, Ty, Value, VarId};
+
+impl Lowerer<'_> {
+    /// The instance of `module.name` at the concrete type `concrete`.
+    pub(super) fn stdlib_instance(
+        &mut self,
+        module: &str,
+        name: &str,
+        concrete: &Type,
+        at: Span,
+    ) -> Option<crate::ir::FuncId> {
+        let id = self.bodies.iter().find_map(|(id, _)| {
+            let def = self.res.def(*id);
+            let same = def.name == name
+                && self
+                    .res
+                    .file_modules
+                    .get(def.file as usize)
+                    .is_some_and(|m| m == module);
+            same.then_some(*id)
+        })?;
+        let scheme = self.checked.def_types.get(&id)?.clone();
+        let mut subst = std::collections::HashMap::new();
+        bind(&scheme.ty, concrete, &mut subst);
+        Some(self.instance(id, subst, at))
+    }
+
+    /// Whether `ty` is a `HashMap`, unfolding `HashSet` which is one.
+    pub(super) fn is_hash_map(&self, ty: &Type) -> bool {
+        let ty = self.unfold(ty);
+        let Type::Con(TyCon::Named(id), _) = ty else {
+            return false;
+        };
+        let Some(decl) = self.checked.types.get(&id) else {
+            return false;
+        };
+        decl.name == "t"
+            && self
+                .res
+                .file_modules
+                .get(self.res.def(id).file as usize)
+                .is_some_and(|module| module == "HashMap")
+    }
+
+    /// `HashMap`, `HashSet` or `Map`, before an alias is expanded, so Show
+    /// can tell a set from the map it is stored as.
+    pub(super) fn show_module(&self, ty: &Type) -> Option<String> {
+        let Type::Con(TyCon::Named(id), _) = ty else {
+            return None;
+        };
+        let decl = self.checked.types.get(id)?;
+        if decl.name != "t" {
+            return None;
+        }
+        let module = self.res.file_modules.get(self.res.def(*id).file as usize)?;
+        match module.as_str() {
+            "HashMap" | "HashSet" | "Map" => Some(module.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn fun(params: Vec<Type>, ret: Type) -> Type {
+    Type::Fun(
+        params.into_iter().map(Param::positional).collect(),
+        Box::new(ret),
+    )
+}
+
+impl Builder<'_, '_> {
+    /// `HashMap.set` / `remove` and `HashSet.add` / `remove`: `Some` when
+    /// `(module, name)` is one of them.
+    pub(super) fn collection_inout(
+        &mut self,
+        module: &str,
+        name: &str,
+        values: &[&Expr],
+        span: Span,
+    ) -> Option<VarId> {
+        Some(match (module, name, values) {
+            ("HashMap", "set", [place, key, value]) => {
+                self.write_map("HashMap", "update", place, &[key, value], span)
+            }
+            ("HashMap", "remove", [place, key]) => {
+                self.flag_map("HashMap", "without", place, key, span)
+            }
+            ("HashSet", "add", [place, value]) => {
+                self.write_map("HashSet", "included", place, &[value], span)
+            }
+            ("HashSet", "remove", [place, value]) => {
+                self.flag_map("HashSet", "excluded", place, value, span)
+            }
+            ("HashMap", "set" | "remove", _) | ("HashSet", "add" | "remove", _) => {
+                self.cx
+                    .unsupported(&format!("`{module}.{name}`"), "T58", span);
+                self.unit()
+            }
+            _ => return None,
+        })
+    }
+
+    /// The collection `module.text` would show `value` as. `borrow` means
+    /// `value` is not an owned reference (a field of a derived Show).
+    pub(super) fn collection_text(
+        &mut self,
+        value: VarId,
+        ty: &Type,
+        at: Span,
+        borrow: bool,
+    ) -> Option<VarId> {
+        let module = self.cx.show_module(ty)?;
+        let concrete = fun(vec![ty.clone()], Type::con(TyCon::String));
+        let func = self.cx.stdlib_instance(&module, "text", &concrete, at)?;
+        if borrow {
+            self.push(Stmt::Inc(value));
+        }
+        Some(self.let_(Ty::Obj, Value::Call(func, vec![value])))
+    }
+
+    /// Calls `helper`, which returns the collection, and stores it back.
+    fn write_map(
+        &mut self,
+        module: &str,
+        helper: &str,
+        place: &Expr,
+        args: &[&Expr],
+        span: Span,
+    ) -> VarId {
+        let map_ty = self.helper_map(module, place);
+        let mut params = vec![map_ty.clone()];
+        let mut computed = Vec::new();
+        for arg in args {
+            params.push(self.type_at(arg.span));
+            computed.push(self.expr(arg));
+        }
+        let concrete = fun(params, map_ty);
+        let Some(func) = self.cx.stdlib_instance(module, helper, &concrete, span) else {
+            self.cx
+                .unsupported(&format!("`{module}.{helper}`"), "T58", span);
+            return self.unit();
+        };
+        self.modify(place, &mut |s, var, _| {
+            let mut call = vec![var];
+            call.extend(computed.iter().copied());
+            let updated = s.let_(Ty::Obj, Value::Call(func, call));
+            s.push(Stmt::Assign(var, updated));
+        });
+        self.unit()
+    }
+
+    /// Calls `helper`, which returns `(collection, bool)`, stores the
+    /// collection back and gives the bool.
+    fn flag_map(
+        &mut self,
+        module: &str,
+        helper: &str,
+        place: &Expr,
+        arg: &Expr,
+        span: Span,
+    ) -> VarId {
+        let map_ty = self.helper_map(module, place);
+        let arg_ty = self.type_at(arg.span);
+        let arg = self.expr(arg);
+        let concrete = fun(
+            vec![map_ty.clone(), arg_ty],
+            Type::Tuple(vec![map_ty, Type::bool()]),
+        );
+        let flag = self.var(Ty::Bool);
+        let no = self.let_(Ty::Bool, Value::Const(Const::Bool(false)));
+        self.push(Stmt::Assign(flag, no));
+        let Some(func) = self.cx.stdlib_instance(module, helper, &concrete, span) else {
+            self.cx
+                .unsupported(&format!("`{module}.{helper}`"), "T58", span);
+            return flag;
+        };
+        self.modify(place, &mut |s, var, _| {
+            let pair = s.let_(Ty::Obj, Value::Call(func, vec![var, arg]));
+            // `Field` keeps its own reference, so dropping the pair leaves
+            // the collection alive for the caller.
+            let map = s.field(pair, Some(0), Ty::Obj);
+            let bit = s.field(pair, Some(1), Ty::Bool);
+            s.push(Stmt::Assign(var, map));
+            s.push(Stmt::Assign(flag, bit));
+        });
+        flag
+    }
+
+    /// The type `helper` is checked against. `HashMap` helpers see through
+    /// `HashSet`, which is a `HashMap` of `()`.
+    fn helper_map(&mut self, module: &str, place: &Expr) -> Type {
+        let ty = self.type_at(place.span);
+        if module == "HashMap" {
+            self.cx.unfold(&ty)
+        } else {
+            ty
+        }
+    }
+}

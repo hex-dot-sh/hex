@@ -1619,3 +1619,126 @@ fn a_panic_before_main_exits_with_101() {
     );
     assert_eq!(run.status, 101);
 }
+
+#[test]
+fn hash_map_set_and_map() {
+    // Derived Hash (SameValueZero), HashMap and HashSet changed in place,
+    // Map persistent, Show in insertion or key order, and copy-on-write
+    // when a collection is shared (D9, D40, D48, D49, T58).
+    let run = run(
+        "hashmap",
+        r#"type point = {x: int, y: int}
+type box = {n: float}
+type holder = {name: string, mut items: HashMap.t<string, int>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`${hash(0.0) == hash(-0.0)} ${hash(0.0 / 0.0) == hash(0.0 / 0.0)} ${hash(1) == hash(1)} ${hash(1) != hash(2)}`)
+  Console.log(`${hash(1) >= 0} ${hash(-5) >= 0} ${hash("a") == hash("a")} ${hash([1, 2]) == hash([1, 2])} ${hash([1, 2]) != hash([2, 1])}`)
+  Console.log(`${hash(1i128) == hash(1i128)} ${hash(1u128) >= 0} ${hash({x: 1, y: 2}) == hash({x: 1, y: 2})} ${hash({x: 1, y: 2}) != hash({x: 2, y: 1})}`)
+  let empty: HashMap.t<int, int> = HashMap.make()
+  let noSet: HashSet.t<int> = HashSet.make()
+  let noMap: Map.t<int, int> = Map.empty()
+  Console.log(empty)
+  Console.log(noSet)
+  Console.log(noMap)
+  let mut m = HashMap.fromArray([(2, "b"), (1, "a")])
+  Console.log(m)
+  m->HashMap.set(1, "z")
+  Console.log(m)
+  Console.log(`${m->HashMap.get(1)} ${m->HashMap.get(3)} ${m->HashMap.length} ${m->HashMap.keys} ${m->HashMap.values}`)
+  Console.log(`${m->HashMap.remove(2)} ${m} ${m->HashMap.remove(2)}`)
+  let mut grown = HashMap.make()
+  for i in 1 to 20 { grown->HashMap.set(i, i * 10) }
+  let mut found = 0
+  for i in 1 to 20 {
+    if grown->HashMap.get(i) == Some(i * 10) { found = found + 1 }
+  }
+  for i in 1 to 10 { let _ = grown->HashMap.remove(i) }
+  grown->HashMap.set(10, 7)
+  Console.log(`${found} ${grown->HashMap.length} ${grown->HashMap.get(10)} ${grown->HashMap.get(11)} ${grown->HashMap.get(1)}`)
+  let mut floats = HashMap.make()
+  floats->HashMap.set(-0.0, "neg")
+  floats->HashMap.set(0.0, "pos")
+  floats->HashMap.set(0.0 / 0.0, "nan")
+  floats->HashMap.set(0.0 / 0.0, "nan2")
+  Console.log(`${floats->HashMap.get(0.0)} ${floats->HashMap.get(0.0 / 0.0)} ${floats->HashMap.length}`)
+  let a = HashMap.fromArray([(1, "a"), (2, "b")])
+  let b = HashMap.fromArray([(2, "b"), (1, "a")])
+  let c = HashMap.fromArray([(1, "a")])
+  Console.log(`${a == b} ${a == c} ${compare(a, b)} ${compare(c, a)} ${compare(a, HashMap.fromArray([(1, "c"), (2, "b")]))}`)
+  let mut cow = HashMap.fromArray([("x", 1)])
+  let saved = cow
+  cow->HashMap.set("y", 2)
+  Console.log(`${saved} ${cow}`)
+  let mut xs = [HashMap.make()]
+  xs[0]->HashMap.set(1, "a")
+  let shared = xs[0]
+  xs[0]->HashMap.set(2, "b")
+  Console.log(`${shared} ${xs[0]}`)
+  let mut boxes = HashMap.make()
+  boxes->HashMap.set({n: 0.0}, "z")
+  boxes->HashMap.set({n: -0.0}, "zz")
+  boxes->HashMap.set({n: 0.0 / 0.0}, "nan")
+  Console.log(`${boxes->HashMap.get({n: 0.0})} ${boxes->HashMap.get({n: 0.0 / 0.0})} ${boxes->HashMap.length}`)
+  let left = HashMap.fromArray([(1, "a"), (2, "b")])
+  let right = HashMap.fromArray([(2, "b"), (1, "a")])
+  let mut outer = HashMap.make()
+  outer->HashMap.set(left, "yes")
+  let mut key = HashMap.fromArray([(1, "a")])
+  outer->HashMap.set(key, "one")
+  key->HashMap.set(3, "c")
+  Console.log(`${outer->HashMap.get(right)} ${outer->HashMap.get(HashMap.fromArray([(1, "a")]))} ${outer->HashMap.get(key)}`)
+  let mut set = HashSet.fromArray([1, 2, 2, 3])
+  set->HashSet.add(3)
+  set->HashSet.add(4)
+  Console.log(`${set} ${set->HashSet.has(2)} ${set->HashSet.remove(2)} ${set} ${set->HashSet.has(2)} ${HashSet.length(set)}`)
+  Console.log(`${HashSet.fromArray([3, 1]) == HashSet.fromArray([1, 3, 3])}`)
+  let map = Map.fromArray([(5, "e"), (1, "a"), (3, "c"), (3, "c2"), (4, "d")])
+  let map2 = map->Map.set(2, "b")
+  let map3 = map->Map.remove(5)
+  let map4 = map->Map.remove(9)
+  Console.log(map)
+  Console.log(map2)
+  Console.log(`${map3} ${map == map4} ${map->Map.get(3)} ${map->Map.get(2)} ${map2->Map.get(2)} ${map->Map.keys} ${map->Map.values} ${map->Map.length}`)
+  Console.log(`${map < map2} ${compare(Map.fromArray([(1, "a")]), Map.fromArray([(1, "b")]))}`)
+  let mut holder = {name: "a", items: HashMap.fromArray([("x", 1)])}
+  let old = holder
+  holder.items->HashMap.set("y", 2)
+  Console.log(`${old} ${holder}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+true true true true
+true true true true true
+true true true true
+HashMap.fromArray([])
+HashSet.fromArray([])
+Map.fromArray([])
+HashMap.fromArray([(2, \"b\"), (1, \"a\")])
+HashMap.fromArray([(2, \"b\"), (1, \"z\")])
+Some(\"z\") None 2 [2, 1] [\"b\", \"z\"]
+true HashMap.fromArray([(1, \"z\")]) false
+20 11 Some(7) Some(110) None
+Some(\"pos\") Some(\"nan2\") 2
+true false 0 -1 -1
+HashMap.fromArray([(\"x\", 1)]) HashMap.fromArray([(\"x\", 1), (\"y\", 2)])
+HashMap.fromArray([(1, \"a\")]) HashMap.fromArray([(1, \"a\"), (2, \"b\")])
+Some(\"zz\") Some(\"nan\") 2
+Some(\"yes\") Some(\"one\") None
+HashSet.fromArray([1, 2, 3, 4]) true true HashSet.fromArray([1, 3, 4]) false 3
+true
+Map.fromArray([(1, \"a\"), (3, \"c2\"), (4, \"d\"), (5, \"e\")])
+Map.fromArray([(1, \"a\"), (2, \"b\"), (3, \"c2\"), (4, \"d\"), (5, \"e\")])
+Map.fromArray([(1, \"a\"), (3, \"c2\"), (4, \"d\")]) true Some(\"c2\") None Some(\"b\") [1, 3, 4, 5] [\"a\", \"c2\", \"d\", \"e\"] 4
+false -1
+{name: \"a\", items: HashMap.fromArray([(\"x\", 1)])} {name: \"a\", items: HashMap.fromArray([(\"x\", 1), (\"y\", 2)])}
+"
+    );
+    assert_eq!(run.status, 0);
+}

@@ -450,6 +450,16 @@ pub struct Subst {
 }
 
 impl Subst {
+    /// `ty` with the transparent `opaque` aliases of this file expanded
+    /// (D29). Outside that file an alias stays a type of its own.
+    pub fn represent(&mut self, ty: &Type) -> Type {
+        let mut ty = self.shallow(ty);
+        while let Some(body) = self.unfold(&ty) {
+            ty = self.shallow(&body);
+        }
+        ty
+    }
+
     /// The representation of `ty` if it is an `opaque` alias that is
     /// transparent here.
     fn unfold(&self, ty: &Type) -> Option<Type> {

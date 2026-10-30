@@ -2252,7 +2252,9 @@ impl Checker<'_> {
             }
             ForIter::Each(items) => {
                 let ty = self.expr(items);
-                match self.subst.shallow(&ty) {
+                // An `opaque` alias is its representation in its own file,
+                // so `for x in map` works for `opaque type t = array<...>`.
+                match self.subst.represent(&ty) {
                     Type::Error => Type::Error,
                     Type::Con(TyCon::Array, args) => args[0].clone(),
                     Type::Var(var) if !self.subst.is_rigid(var) => {

@@ -1,4 +1,4 @@
-//! The signatures of the standard library (T33, D12), embedded in the
+//! The signatures of the standard library (T33, D12, T58), embedded in the
 //! compiler. Each module is a file of `let name: type` declarations, read
 //! like a user's module file the first time a program names it; their
 //! bodies come with the runtime (T46–T50).
@@ -56,9 +56,24 @@ const MODULES: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/std/error.hex"),
     ),
     ("Fs", "std/fs.hex", include_str!("../../../lib/std/fs.hex")),
+    (
+        "HashMap",
+        "std/hashmap.hex",
+        include_str!("../../../lib/std/hashmap.hex"),
+    ),
+    (
+        "HashSet",
+        "std/hashset.hex",
+        include_str!("../../../lib/std/hashset.hex"),
+    ),
+    (
+        "Map",
+        "std/map.hex",
+        include_str!("../../../lib/std/map.hex"),
+    ),
 ];
 
-/// The file name and text of the stdlib module `name`, if M1 has it.
+/// The file name and text of the stdlib module `name`, if it ships.
 pub fn module(name: &str) -> Option<(&'static str, &'static str)> {
     MODULES
         .iter()

@@ -151,12 +151,21 @@ Disetujui lewat D38 dan D43:
   Catatan: binary paket memakai `name` (`./todo-api` untuk paket
   `todo-api`, supaya `src/main.hex` tidak menjadi `./main`). `hex build
   file.hex` tidak membaca `hex.toml`.
-- [ ] **T58: `Hash`, `HashMap` dan `Map`** (D40, D49). Codegen `Hash`
+- [x] **T58: `Hash`, `HashMap` dan `Map`** (D40, D49). Codegen `Hash`
   turunan untuk semua tipe yang punya `Eq`. Float mengikuti `Eq`-nya
   (SameValueZero): `0.0` dan `-0.0` sama hash-nya, begitu juga semua NaN.
   `HashMap` dan `HashSet` dengan API dari D49, ditulis sebagian besar dalam
   Hex, berubah di tempat lewat `let mut` dan field `mut` (D9). `Map` persisten
   sebagai array terurut. Test: e2e, leak check, perilaku copy-on-write.
+  Catatan: `hash` di prelude memakai kunci acak per proses. `HashMap.set`,
+  `HashMap.remove`, `HashSet.add` dan `HashSet.remove` ditulis tanpa badan;
+  compiler memanggil `update`, `without`, `included` dan `excluded`, lalu
+  menulis hasilnya kembali ke tempat pemanggil, jadi nilai yang dibagi
+  disalin dulu. Urutan `keys`, `values`, `toArray` dan `Show` adalah urutan
+  sisipan. `Eq` tidak bergantung pada urutan. `Show` mengikuti D48
+  (`HashMap.fromArray(...)`, `HashSet.fromArray(...)`,
+  `Map.fromArray(...)`). `Map` adalah array terurut; `for` pada alias
+  `opaque` di file sendiri melihat representasinya (D29).
 - [ ] **T59: `Flag` dan `@deriving(flags)`** (subset D39). `Flag.parse(args,
   ~defaults)` untuk record; error dengan pesan yang menyebut flag-nya.
   Test: snapshot pesan error, e2e dengan `main.hex` todo-api tanpa server.

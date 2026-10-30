@@ -1,0 +1,201 @@
+// HashMap (D40, D49, T58). Open addressing, changed in place through
+// `let mut` (D9). `slots` holds `-1` (empty), `-2` (a tombstone) or an
+// index into `entries`, which stays in insertion order.
+//
+// `set` and `remove` are declarations. The compiler calls `update` and
+// `without`, which return the map, and writes that back to the caller's
+// place. `same`, `order`, `hashOf` and `text` are the derived Eq, Ord,
+// Hash and Show (D48, D49): equality ignores insertion order, Show does not.
+
+type entry<'k, 'v> = {key: 'k, mut value: 'v}
+
+pub opaque type t<'k, 'v> = {
+  mut slots: array<int>,
+  mut entries: array<entry<'k, 'v>>,
+  mut used: int,
+  mut count: int,
+}
+
+pub let make = (): t<'k, 'v> => {slots: [], entries: [], used: 0, count: 0}
+
+// `slot` is where `key` lives, or where it should be inserted. `index` is
+// its place in `entries`, or `-1` when it is absent.
+let locate = (map: t<'k, 'v>, key: 'k): (int, int) where 'k: Hash, 'k: Eq => {
+  let n = Array.length(map.slots)
+  if n == 0 { return (-1, -1) }
+  let mut i = hash(key) % n
+  let mut steps = 0
+  let mut tomb = -1
+  while steps < n {
+    let at = map.slots[i]
+    if at == -1 {
+      let slot = if tomb >= 0 { tomb } else { i }
+      return (slot, -1)
+    }
+    if at == -2 {
+      if tomb < 0 { tomb = i }
+    } else if map.entries[at].key == key {
+      return (i, at)
+    }
+    i = i + 1
+    if i == n { i = 0 }
+    steps = steps + 1
+  }
+  (tomb, -1)
+}
+
+// Rebuilds `slots` so tombstones disappear. `size` is at least 8 and
+// larger than the number of entries, so a free slot always remains.
+let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> where 'k: Hash => {
+  let mut size = cap
+  if size <= map.count { size = map.count * 2 }
+  if size < 8 { size = 8 }
+  let mut slots = Array.make(size, -1)
+  let mut i = 0
+  for entry in map.entries {
+    let mut slot = hash(entry.key) % size
+    while slots[slot] != -1 {
+      slot = slot + 1
+      if slot == size { slot = 0 }
+    }
+    slots[slot] = i
+    i = i + 1
+  }
+  map.slots = slots
+  map.used = map.count
+  map
+}
+
+// Grows when the table is empty or more than about 70% full.
+let ensure = (mut map: t<'k, 'v>): t<'k, 'v> where 'k: Hash => {
+  let cap = Array.length(map.slots)
+  if cap != 0 && map.used * 10 < cap * 7 { return map }
+  let next = if cap == 0 {
+    8
+  } else if map.count * 2 >= cap {
+    cap * 2
+  } else {
+    cap
+  }
+  rehash(map, next)
+}
+
+let update = (
+  mut map: t<'k, 'v>,
+  key: 'k,
+  value: 'v,
+): t<'k, 'v> where 'k: Hash, 'k: Eq => {
+  map = ensure(map)
+  let (slot, index) = locate(map, key)
+  if index >= 0 {
+    map.entries[index].value = value
+    return map
+  }
+  let at = Array.length(map.entries)
+  map.entries->Array.push({key, value})
+  let previous = map.slots[slot]
+  map.slots[slot] = at
+  map.count = map.count + 1
+  if previous == -1 { map.used = map.used + 1 }
+  map
+}
+
+let without = (
+  mut map: t<'k, 'v>,
+  key: 'k,
+): (t<'k, 'v>, bool) where 'k: Hash, 'k: Eq => {
+  let (slot, index) = locate(map, key)
+  if index < 0 { return (map, false) }
+  map.slots[slot] = -2
+  map.count = map.count - 1
+  let mut next = []
+  let mut i = 0
+  for entry in map.entries {
+    if i != index { next->Array.push(entry) }
+    i = i + 1
+  }
+  let n = Array.length(map.slots)
+  let mut s = 0
+  while s < n {
+    let at = map.slots[s]
+    if at > index { map.slots[s] = at - 1 }
+    s = s + 1
+  }
+  map.entries = next
+  (map, true)
+}
+
+pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq => {
+  let (_, index) = locate(map, key)
+  if index < 0 { None } else { Some(map.entries[index].value) }
+}
+
+@inout(0)
+pub let set: (t<'k, 'v>, 'k, 'v) => unit where 'k: Hash, 'k: Eq
+
+@inout(0)
+pub let remove: (t<'k, 'v>, 'k) => bool where 'k: Hash, 'k: Eq
+
+pub let keys = (map: t<'k, 'v>): array<'k> =>
+  map.entries->Array.map(entry => entry.key)
+
+pub let values = (map: t<'k, 'v>): array<'v> =>
+  map.entries->Array.map(entry => entry.value)
+
+pub let length = (map: t<'k, 'v>): int => map.count
+
+pub let fromArray = (
+  pairs: array<('k, 'v)>,
+): t<'k, 'v> where 'k: Hash, 'k: Eq => {
+  let mut map = make()
+  for pair in pairs {
+    let (key, value) = pair
+    map->set(key, value)
+  }
+  map
+}
+
+let pairs = (map: t<'k, 'v>): array<('k, 'v)> =>
+  map.entries->Array.map(entry => (entry.key, entry.value))
+
+// Order does not matter (D49): the same keys and values, whatever the
+// insertion order.
+let same = (
+  a: t<'k, 'v>,
+  b: t<'k, 'v>,
+): bool where 'k: Hash, 'k: Eq, 'v: Eq => {
+  if a.count != b.count { return false }
+  for entry in a.entries {
+    switch get(b, entry.key) {
+    | Some(value) if value == entry.value => ()
+    | _ => return false
+    }
+  }
+  true
+}
+
+let byKey = (left: ('k, 'v), right: ('k, 'v)): int where 'k: Ord => {
+  let (lk, _) = left
+  let (rk, _) = right
+  compare(lk, rk)
+}
+
+// Sorted by key, so it agrees with `same`: equal maps compare as 0.
+let order = (a: t<'k, 'v>, b: t<'k, 'v>): int where 'k: Ord, 'v: Ord =>
+  compare(pairs(a)->Array.sortBy(byKey), pairs(b)->Array.sortBy(byKey))
+
+// Adding each entry's hash is independent of insertion order, like `same`.
+let hashOf = (map: t<'k, 'v>): int where 'k: Hash, 'v: Hash => {
+  let mut acc = 0
+  for entry in map.entries {
+    acc = acc +% hash(entry.key) *% 31 +% hash(entry.value)
+  }
+  acc +% map.count
+}
+
+let showPairs = (xs: array<('k, 'v)>): string where 'k: Show, 'v: Show =>
+  `${xs}`
+
+// `HashMap.fromArray([(1, "a")])`, in insertion order (D48).
+let text = (map: t<'k, 'v>): string where 'k: Show, 'v: Show =>
+  `HashMap.fromArray(${showPairs(pairs(map))})`

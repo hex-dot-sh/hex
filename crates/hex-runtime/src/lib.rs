@@ -11,6 +11,7 @@
 pub mod array;
 pub mod entry;
 pub mod fs;
+pub mod hash;
 pub mod io;
 pub mod num;
 pub mod object;

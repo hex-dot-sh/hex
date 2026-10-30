@@ -1,0 +1,114 @@
+// Map (D49, T58). A persistent sorted array of pairs. `set` and `remove`
+// return a new map; the one passed in is left as it was. B-tree comes in
+// M3. Show is `Map.fromArray([(1, "a")])` (D48).
+
+pub opaque type t<'k, 'v> = array<('k, 'v)>
+
+pub let empty = (): t<'k, 'v> => []
+
+pub let length = (map: t<'k, 'v>): int => Array.length(map)
+
+pub let toArray = (map: t<'k, 'v>): array<('k, 'v)> => map
+
+pub let keys = (map: t<'k, 'v>): array<'k> => {
+  let mut out = []
+  for pair in map {
+    let (key, _) = pair
+    out->Array.push(key)
+  }
+  out
+}
+
+pub let values = (map: t<'k, 'v>): array<'v> => {
+  let mut out = []
+  for pair in map {
+    let (_, value) = pair
+    out->Array.push(value)
+  }
+  out
+}
+
+// Where `key` is, or the index at which it would be inserted.
+let search = (map: t<'k, 'v>, key: 'k): (bool, int) where 'k: Ord => {
+  let mut lo = 0
+  let mut hi = Array.length(map)
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    let (at, _) = map[mid]
+    if at < key {
+      lo = mid + 1
+    } else if at > key {
+      hi = mid
+    } else {
+      return (true, mid)
+    }
+  }
+  (false, lo)
+}
+
+pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Ord => {
+  let (found, index) = search(map, key)
+  if found {
+    let (_, value) = map[index]
+    Some(value)
+  } else {
+    None
+  }
+}
+
+// `replace` overwrites the element at `index`; otherwise `value` is
+// inserted before it. `index == length` appends.
+let edit = (
+  map: t<'k, 'v>,
+  index: int,
+  value: ('k, 'v),
+  replace: bool,
+): t<'k, 'v> => {
+  let mut out = []
+  let mut i = 0
+  let n = Array.length(map)
+  while i < n {
+    if i == index {
+      out->Array.push(value)
+      if !replace { out->Array.push(map[i]) }
+    } else {
+      out->Array.push(map[i])
+    }
+    i = i + 1
+  }
+  if index == n { out->Array.push(value) }
+  out
+}
+
+pub let set = (map: t<'k, 'v>, key: 'k, value: 'v): t<'k, 'v> where 'k: Ord => {
+  let (found, index) = search(map, key)
+  edit(map, index, (key, value), found)
+}
+
+pub let remove = (map: t<'k, 'v>, key: 'k): t<'k, 'v> where 'k: Ord => {
+  let (found, index) = search(map, key)
+  if !found { return map }
+  let mut out = []
+  let mut i = 0
+  for pair in map {
+    if i != index { out->Array.push(pair) }
+    i = i + 1
+  }
+  out
+}
+
+// A later pair with the same key replaces the earlier one.
+pub let fromArray = (pairs: array<('k, 'v)>): t<'k, 'v> where 'k: Ord => {
+  let mut map = empty()
+  for pair in pairs {
+    let (key, value) = pair
+    map = map->set(key, value)
+  }
+  map
+}
+
+let showPairs = (xs: array<('k, 'v)>): string where 'k: Show, 'v: Show =>
+  `${xs}`
+
+let text = (map: t<'k, 'v>): string where 'k: Show, 'v: Show =>
+  `Map.fromArray(${showPairs(map)})`
