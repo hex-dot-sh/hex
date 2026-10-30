@@ -140,7 +140,7 @@ pub let keys = (map: t<'k, 'v>): array<'k> =>
   map.entries->Array.map(entry => entry.key)
 
 pub let values = (map: t<'k, 'v>): array<'v> =>
-  map.entries->Array.map(entry => entry.value)
+  map.entries->Array.map((entry: entry<'k, 'v>) => entry.value)
 
 pub let length = (map: t<'k, 'v>): int => map.count
 
@@ -156,7 +156,7 @@ pub let fromArray = (
 }
 
 let pairs = (map: t<'k, 'v>): array<('k, 'v)> =>
-  map.entries->Array.map(entry => (entry.key, entry.value))
+  map.entries->Array.map((entry: entry<'k, 'v>) => (entry.key, entry.value))
 
 // Order does not matter (D49): the same keys and values, whatever the
 // insertion order.

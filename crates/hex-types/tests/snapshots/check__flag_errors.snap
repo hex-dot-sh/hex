@@ -1,0 +1,46 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"@deriving(flags)\\ntype nope = Port(int)\\n\\\n         @deriving(flags)\\ntype box<'a> = {port: int}\\n\\\n         type point = {x: int, y: int}\\n\\\n         @deriving(flags)\\ntype host = {name: point}\\n\\\n         let plain = Flag.parse([], ~defaults={x: 1, y: 2})\\n\\\n         let unknown = Flag.parse([])\\n\")"
+---
+plain: result<point, flagError>
+unknown: result<unit, flagError>
+
+error: `@deriving(flags)` needs a record
+ --> test.hex:2:6
+  |
+2 | type nope = Port(int)
+  |      ^^^^ `nope` is not a record
+  |
+  = help: declare a record, as in `type options = {port: int}`
+
+error: `@deriving(flags)` does not allow type parameters
+ --> test.hex:4:6
+  |
+4 | type box<'a> = {port: int}
+  |      ^^^ `box` has type parameters
+  |
+  = help: write a concrete record, as in `type options = {port: int}`
+
+error: field `name` cannot be a flag
+ --> test.hex:7:14
+  |
+7 | type host = {name: point}
+  |              ^^^^ `point` is not `int`, `float`, `bool`, `string`, or `option` of those
+  |
+  = help: change `name` to one of those types
+
+error: `point` has no `@deriving(flags)`
+ --> test.hex:8:13
+  |
+8 | let plain = Flag.parse([], ~defaults={x: 1, y: 2})
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Flag.parse only reads a record derived with `@deriving(flags)`
+  |
+  = help: add `@deriving(flags)` above `type point`, or parse a record that has it
+
+error: Flag.parse needs a record type
+ --> test.hex:9:15
+  |
+9 | let unknown = Flag.parse([])
+  |               ^^^^^^^^^^^^^^ the record type is not known yet
+  |
+  = help: pass `~defaults={...}`, or annotate the result: `let opts: options = Flag.parse(args)?`

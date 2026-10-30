@@ -1742,3 +1742,94 @@ false -1
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn flags_parse_without_a_server() {
+    // The flag part of `examples/todo-api/src/main.hex`, plus the D39/D48
+    // forms: `--name value`, `--name=value`, kebab-case, bool, and errors
+    // that name the flag (T59).
+    let run = run(
+        "flags",
+        r#"@deriving(flags)
+type options = {
+  port: int,
+  verbose: bool,
+  name: string,
+  rate: float,
+  config: option<string>,
+  maxConn: int,
+}
+
+@deriving(flags)
+type server = {port: int}
+
+@deriving(flags)
+type toggle = {verbose: bool}
+
+let defaults = {
+  port: 8080,
+  verbose: false,
+  name: "hex",
+  rate: 1.5,
+  config: None,
+  maxConn: 4,
+}
+
+let show = (o: options): string =>
+  `${o.port} ${o.verbose} ${o.name} ${o.rate} ${o.config} ${o.maxConn}`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let serverDefaults: server = {port: 8080}
+  let opts = Flag.parse(["--port", "9090"], ~defaults=serverDefaults)->Error.context("membaca argumen")?
+  Console.log(`listening on :${opts.port}`)
+  Console.log(Flag.parse(["--help"], ~defaults=serverDefaults)->Error.context("membaca argumen"))
+  let again = Flag.parse(["--port", "1", "--port=2"], ~defaults)?
+  Console.log(again.port)
+  let base = Flag.parse([], ~defaults)?
+  Console.log(show(base))
+  let full = Flag.parse(
+    ["--port", "9", "--verbose", "--name=Ada", "--rate=2.5", "--config", "file", "--max-conn", "8"],
+    ~defaults,
+  )?
+  Console.log(show(full))
+  let quiet = Flag.parse(["--verbose=false"], ~defaults={...defaults, verbose: true})?
+  Console.log(quiet.verbose)
+  Console.log(Flag.parse(["--help"], ~defaults))
+  Console.log(Flag.parse(["--port"], ~defaults))
+  Console.log(Flag.parse(["--port", "abc"], ~defaults))
+  Console.log(Flag.parse(["hello"], ~defaults))
+  Console.log(Flag.parse(["-p"], ~defaults))
+  Console.log(Flag.parse(["--port", "--verbose"], ~defaults))
+  let bare: result<options, flagError> = Flag.parse([])
+  Console.log(bare)
+  let off: result<toggle, flagError> = Flag.parse([])
+  let on: result<toggle, flagError> = Flag.parse(["--verbose"])
+  Console.log(`${off} ${on}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+listening on :9090
+Error(membaca argumen
+  caused by: UnknownFlag(\"--help\"))
+2
+8080 false hex 1.5 None 4
+9 true Ada 2.5 Some(\"file\") 8
+false
+Error(UnknownFlag(\"--help\"))
+Error(MissingValue(\"--port\"))
+Error(InvalidValue({flag: \"--port\", value: \"abc\", expected: \"int\"}))
+Error(UnexpectedArgument(\"hello\"))
+Error(UnknownFlag(\"-p\"))
+Error(MissingValue(\"--port\"))
+Error(MissingFlag(\"--port\"))
+Ok({verbose: false}) Ok({verbose: true})
+"
+    );
+    assert_eq!(run.status, 0);
+}

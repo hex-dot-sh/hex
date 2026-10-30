@@ -65,6 +65,10 @@ impl Builder<'_, '_> {
             (("", "compare"), [a, b]) => self.ordering(*a, *b, &types[0], span),
             // `hash(value)` from Hash (D40, T58).
             (("", "hash"), [value]) => self.hash_value(*value, &types[0], span),
+            // `Flag.read`, the body of `Flag.parse` (D39, T59).
+            (("Flag", "read"), [args, defaults]) => {
+                self.flag_read(*args, *defaults, &types[1], span)
+            }
             // Conversions are single instructions (§2).
             (("Int", "toFloat"), [n]) => self.let_(stored, Value::IntToFloat(*n)),
             // Any value with Show, as text (D12).

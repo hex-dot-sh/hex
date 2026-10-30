@@ -23,6 +23,6 @@ pub use resolve::{
     resolve, resolve_program, ClosureMark, Def, DefId, DefKind, LoadedFile, Members, Resolution,
 };
 pub use types::{
-    CtorPayload, CtorType, DeclBody, FieldType, Printer, Scheme, Trait, Traits, TyCon, TyVar, Type,
-    TypeDecl,
+    flag_name, CtorPayload, CtorType, DeclBody, FieldType, Printer, Scheme, Trait, Traits, TyCon,
+    TyVar, Type, TypeDecl,
 };

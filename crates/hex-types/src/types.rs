@@ -393,6 +393,22 @@ pub enum CtorPayload {
     Record,
 }
 
+/// The flag name of a record field: `maxConn` becomes `max-conn` (D48).
+pub fn flag_name(field: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in field.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('-');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 impl TypeDecl {
     /// The arguments in place of the parameters.
     pub fn args_map(&self, args: &[Type]) -> HashMap<TyVar, Type> {

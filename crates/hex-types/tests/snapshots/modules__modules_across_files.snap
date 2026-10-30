@@ -18,7 +18,7 @@ error: `@deriving(json)` is not supported yet
 1 | @deriving(json)
   |           ^^^^ planned for M2
   |
-  = help: only `@deriving(from)` works in M1; remove this for now
+  = help: `@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and `sql` in M5
 
 error: `@deriving(json)` is not supported yet
  --> user.hex:3:11
@@ -26,4 +26,4 @@ error: `@deriving(json)` is not supported yet
 3 | @deriving(json)
   |           ^^^^ planned for M2
   |
-  = help: only `@deriving(from)` works in M1; remove this for now
+  = help: `@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and `sql` in M5

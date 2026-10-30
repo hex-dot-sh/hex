@@ -1012,6 +1012,18 @@ fn question_mark_into_error_t() {
 }
 
 #[test]
+fn flag_errors() {
+    insta::assert_snapshot!(dump(
+        "@deriving(flags)\ntype nope = Port(int)\n\
+         @deriving(flags)\ntype box<'a> = {port: int}\n\
+         type point = {x: int, y: int}\n\
+         @deriving(flags)\ntype host = {name: point}\n\
+         let plain = Flag.parse([], ~defaults={x: 1, y: 2})\n\
+         let unknown = Flag.parse([])\n"
+    ));
+}
+
+#[test]
 fn not_supported_yet() {
     insta::assert_snapshot!(dump(
         "trait Describe = {\n  let describe: self => string\n}\n\

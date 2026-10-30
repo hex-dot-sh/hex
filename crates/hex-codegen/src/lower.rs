@@ -32,6 +32,7 @@ mod closures;
 mod collections;
 mod derive;
 mod errors;
+mod flags;
 mod intrinsics;
 mod patterns;
 mod values;
@@ -59,6 +60,7 @@ pub fn lower(
         strings: HashMap::new(),
         drops: HashMap::new(),
         derived: HashMap::new(),
+        flag_parsers: HashMap::new(),
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
         values: Vec::new(),
@@ -128,6 +130,8 @@ struct Lowerer<'a> {
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
     derived: HashMap<(derive::Derive, String), FuncId>,
+    /// The generated `Flag.parse` for each `@deriving(flags)` record.
+    flag_parsers: HashMap<DefId, FuncId>,
     /// The code of the closures for named functions and constructors used
     /// as values.
     wrappers: HashMap<String, FuncId>,

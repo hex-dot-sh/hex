@@ -75,8 +75,8 @@ use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitud
 use crate::resolve::{DefId, DefKind, Resolution};
 use crate::suggest::closest;
 use crate::types::{
-    collect_vars, positional, substitute, CtorPayload, CtorType, DeclBody, FieldType, Mismatch,
-    Param, Printer, Scheme, Subst, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
+    collect_vars, flag_name, positional, substitute, CtorPayload, CtorType, DeclBody, FieldType,
+    Mismatch, Param, Printer, Scheme, Subst, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
 };
 
 /// The `let` level of a top-level binding's value, where the type variables
@@ -108,6 +108,8 @@ pub struct Checked {
     /// The variables of generic definitions, the only ones left in
     /// `expr_types` and `def_types`; monomorphization replaces them.
     pub generic: HashSet<TyVar>,
+    /// Records with `@deriving(flags)` (D39, T59).
+    pub flags: HashSet<DefId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -130,6 +132,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         let_names: HashSet::new(),
         param_names: HashSet::new(),
         from_types: HashSet::new(),
+        flag_calls: Vec::new(),
         pending: HashMap::new(),
         visiting: Vec::new(),
         frames: vec![Frame {
@@ -297,6 +300,8 @@ struct Checker<'a> {
     /// Variants with `@deriving(from)`, which `?` converts errors into
     /// (D16).
     from_types: HashSet<DefId>,
+    /// Calls of `Flag.parse`, checked once their record type is known.
+    flag_calls: Vec<Span>,
     /// The records and variants of the `type` item being declared whose
     /// bodies are not read yet; a type spread reads its source first.
     pending: HashMap<DefId, TypeDef>,
@@ -364,6 +369,7 @@ impl Checker<'_> {
     }
 
     fn finish(mut self) -> Checked {
+        self.check_flag_calls();
         self.default_leftovers();
         let types: Vec<(Span, Type)> = self.out.expr_types.drain().collect();
         for (span, ty) in types {
@@ -650,6 +656,9 @@ impl Checker<'_> {
                     if derives_from(&item.decorators) {
                         self.derive_from(type_item);
                     }
+                    if derives_flags(&item.decorators) {
+                        self.check_flags(type_item);
+                    }
                 }
                 ItemKind::Trait { name, .. } => self.not_yet(
                     "traits declared in a program",
@@ -678,7 +687,8 @@ impl Checker<'_> {
         );
     }
 
-    /// Checks the decorators of an item: M1 has only `@deriving(from)`.
+    /// Checks the decorators of an item. `@deriving(from)` and
+    /// `@deriving(flags)` work; `json` is M2 and `sql` is M5.
     fn decorators(&mut self, decorators: &[Decorator]) {
         for decorator in decorators {
             let name: Vec<&str> = decorator
@@ -698,9 +708,9 @@ impl Checker<'_> {
                 };
                 let derive = path.last().text.as_str();
                 let milestone = match derive {
-                    "from" => continue,
+                    "from" | "flags" => continue,
                     "json" => "M2",
-                    "flags" | "sql" => "M5",
+                    "sql" => "M5",
                     "eq" | "ord" | "hash" | "show" | "Eq" | "Ord" | "Hash" | "Show" => {
                         self.report(
                             Diagnostic::error(format!("`{derive}` needs no deriving"), arg.span)
@@ -726,7 +736,10 @@ impl Checker<'_> {
                         arg.span,
                     )
                     .with_label(format!("planned for {milestone}"))
-                    .with_help("only `@deriving(from)` works in M1; remove this for now"),
+                    .with_help(
+                        "`@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and \
+                         `sql` in M5",
+                    ),
                 );
             }
         }
@@ -775,7 +788,7 @@ impl Checker<'_> {
                 .with_help("remove it for now"),
             None => Diagnostic::error(format!("unknown attribute `@{name}`"), span)
                 .with_label("not an attribute Hex knows")
-                .with_help("M1 has only `@deriving(from)`"),
+                .with_help("Hex has `@deriving(from)` and `@deriving(flags)`"),
         };
         self.report(diagnostic);
     }
@@ -3802,7 +3815,165 @@ impl Checker<'_> {
         }
         match hole {
             Some(ty) => Type::Fun(vec![Param::positional(ty)], Box::new(ret)),
-            None => ret,
+            None => {
+                if self.is_flag_parse(callee) {
+                    self.flag_calls.push(span);
+                }
+                ret
+            }
+        }
+    }
+
+    /// Whether `callee` is `Flag.parse`.
+    fn is_flag_parse(&self, callee: &Expr) -> bool {
+        let ExprKind::Var(path) = &callee.kind else {
+            return false;
+        };
+        let Some(id) = self.res.uses.get(&path.last().span) else {
+            return false;
+        };
+        let def = self.res.def(*id);
+        def.name == "parse"
+            && self
+                .res
+                .file_modules
+                .get(def.file as usize)
+                .is_some_and(|module| module == "Flag")
+    }
+
+    /// `Flag.parse` only accepts a record with `@deriving(flags)` (D39).
+    fn check_flag_calls(&mut self) {
+        let spans = std::mem::take(&mut self.flag_calls);
+        for span in spans {
+            let Some(ty) = self.out.expr_types.get(&span).cloned() else {
+                continue;
+            };
+            let ty = self.subst.resolve(&ty);
+            let record = match &ty {
+                Type::Con(TyCon::Result, args) if !args.is_empty() => self.subst.resolve(&args[0]),
+                other => other.clone(),
+            };
+            self.require_flags(&record, span);
+        }
+    }
+
+    fn require_flags(&mut self, ty: &Type, span: Span) {
+        let ty = self.subst.shallow(ty);
+        if let Type::Var(var) = ty {
+            if self.subst.is_rigid(var) || self.generic.contains(&var) {
+                return;
+            }
+            self.report(
+                Diagnostic::error("Flag.parse needs a record type", span)
+                    .with_label("the record type is not known yet")
+                    .with_help(
+                        "pass `~defaults={...}`, or annotate the result: \
+                         `let opts: options = Flag.parse(args)?`",
+                    ),
+            );
+            return;
+        }
+        let Type::Con(TyCon::Named(id), _) = ty else {
+            let [shown] = self.show(&[&ty]).try_into().expect("one");
+            self.report(
+                Diagnostic::error(format!("Flag.parse cannot read `{shown}`"), span)
+                    .with_label("not a record")
+                    .with_help("derive flags for a record, as in `type options = {port: int}`"),
+            );
+            return;
+        };
+        if self.out.flags.contains(&id) {
+            return;
+        }
+        let name = self.res.def(id).name.clone();
+        let kind = match self.out.types.get(&id).map(|d| &d.body) {
+            Some(DeclBody::Record(_)) => "has no `@deriving(flags)`",
+            _ => "is not a record with `@deriving(flags)`",
+        };
+        self.report(
+            Diagnostic::error(format!("`{name}` {kind}"), span)
+                .with_label("Flag.parse only reads a record derived with `@deriving(flags)`")
+                .with_help(format!(
+                    "add `@deriving(flags)` above `type {name}`, or parse a record that has it"
+                )),
+        );
+    }
+
+    /// Checks `@deriving(flags)`: a concrete record whose fields are `int`,
+    /// `float`, `bool`, `string`, or `option` of those (D39).
+    fn check_flags(&mut self, type_item: &TypeItem) {
+        for def in &type_item.defs {
+            let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
+                continue;
+            };
+            let Some(decl) = self.out.types.get(&id).cloned() else {
+                continue;
+            };
+            if !decl.params.is_empty() {
+                self.report(
+                    Diagnostic::error(
+                        "`@deriving(flags)` does not allow type parameters",
+                        def.name.span,
+                    )
+                    .with_label(format!("`{}` has type parameters", decl.name))
+                    .with_help("write a concrete record, as in `type options = {port: int}`"),
+                );
+                continue;
+            }
+            let DeclBody::Record(fields) = &decl.body else {
+                self.report(
+                    Diagnostic::error("`@deriving(flags)` needs a record", def.name.span)
+                        .with_label(format!("`{}` is not a record", decl.name))
+                        .with_help("declare a record, as in `type options = {port: int}`"),
+                );
+                continue;
+            };
+            let mut ok = true;
+            let mut used: Vec<(String, Span, String)> = Vec::new();
+            for field in fields {
+                if !flag_type_ok(&field.ty, field.optional) {
+                    ok = false;
+                    let stored = if field.optional {
+                        Type::Con(TyCon::Option, vec![field.ty.clone()])
+                    } else {
+                        field.ty.clone()
+                    };
+                    let [shown] = self.show(&[&stored]).try_into().expect("one");
+                    self.report(
+                        Diagnostic::error(
+                            format!("field `{}` cannot be a flag", field.name),
+                            field.span,
+                        )
+                        .with_label(format!(
+                            "`{shown}` is not `int`, `float`, `bool`, `string`, or `option` of \
+                             those"
+                        ))
+                        .with_help(format!("change `{}` to one of those types", field.name)),
+                    );
+                }
+                let flag = flag_name(&field.name);
+                if let Some((first, previous)) = used.iter().find_map(|(name, span, previous)| {
+                    (*name == flag).then_some((*span, previous.clone()))
+                }) {
+                    ok = false;
+                    self.report(
+                        Diagnostic::error(
+                            format!(
+                                "`{previous}` and `{}` both use the flag `--{flag}`",
+                                field.name
+                            ),
+                            field.span,
+                        )
+                        .with_label("this flag is already used")
+                        .with_secondary(first, format!("`{previous}` uses `--{flag}` too"))
+                        .with_help("rename one of the fields"),
+                    );
+                }
+                used.push((flag, field.span, field.name.clone()));
+            }
+            if ok {
+                self.out.flags.insert(id);
+            }
         }
     }
 
@@ -4062,6 +4233,36 @@ fn type_vars_in(ty: &TypeExpr, out: &mut Vec<Span>) {
             type_vars_in(ret, out);
         }
     }
+}
+
+/// Whether a flag field may have type `ty`. An optional field (`name?: t`)
+/// passes `t` with `optional`; a plain `option<t>` passes the whole type.
+fn flag_type_ok(ty: &Type, optional: bool) -> bool {
+    let scalar = |ty: &Type| {
+        matches!(
+            ty,
+            Type::Con(TyCon::Int | TyCon::Float | TyCon::Bool | TyCon::String, _)
+        )
+    };
+    if optional {
+        return scalar(ty);
+    }
+    match ty {
+        Type::Con(TyCon::Option, args) => args.first().is_some_and(scalar),
+        other => scalar(other),
+    }
+}
+
+/// Whether `@deriving(...)` lists `flags`.
+fn derives_flags(decorators: &[Decorator]) -> bool {
+    decorators.iter().any(|d| {
+        d.name.segments.len() == 1
+            && d.name.segments[0].text == "deriving"
+            && d.args.iter().flatten().any(|arg| {
+                matches!(&arg.kind, ExprKind::Var(path) if path.segments.len() == 1
+                    && path.segments[0].text == "flags")
+            })
+    })
 }
 
 /// Whether `@deriving(...)` lists `from`.

@@ -166,9 +166,15 @@ Disetujui lewat D38 dan D43:
   (`HashMap.fromArray(...)`, `HashSet.fromArray(...)`,
   `Map.fromArray(...)`). `Map` adalah array terurut; `for` pada alias
   `opaque` di file sendiri melihat representasinya (D29).
-- [ ] **T59: `Flag` dan `@deriving(flags)`** (subset D39). `Flag.parse(args,
+- [x] **T59: `Flag` dan `@deriving(flags)`** (subset D39). `Flag.parse(args,
   ~defaults)` untuk record; error dengan pesan yang menyebut flag-nya.
   Test: snapshot pesan error, e2e dengan `main.hex` todo-api tanpa server.
+  Catatan: field yang diterima `int`, `float`, `bool`, `string`, dan
+  `option` dari itu (termasuk field opsional). `maxConn` menjadi
+  `--max-conn`. `bool` lewat `--verbose` atau `--verbose=false`. `--help`
+  adalah `UnknownFlag`. Parser-nya dihasilkan compiler; `Flag.pieces`
+  hanya memecah argumen. `~defaults` boleh ditinggal, dan flag wajib yang
+  tidak ada menjadi `MissingFlag`.
 - [ ] **T60: `Json`.** `Json.t`, `parse`, `print` (format D48), konstruktor
   (`object`, `array`, `string`, ...), `Json.decodeError`. Angka mengikuti
   tabel deriving di reference §8 (`i128`/`u128` sebagai string, NaN sebagai

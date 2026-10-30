@@ -3,6 +3,14 @@
 
 pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
 
+// `Flag.parse` (D39, D49). Show is the ordinary variant text (D48).
+pub type flagError =
+  | UnknownFlag(string)
+  | MissingFlag(string)
+  | MissingValue(string)
+  | InvalidValue({flag: string, value: string, expected: string})
+  | UnexpectedArgument(string)
+
 // -1, 0 or 1 (D12).
 pub let compare: ('a, 'a) => int where 'a: Ord
 

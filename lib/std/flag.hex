@@ -1,0 +1,48 @@
+// Flag (D39, D48, D49, T59). `parse` reads a record derived with
+// `@deriving(flags)`. The compiler writes the parser; `pieces` only
+// splits each argument into a name and, when `=` is present, a value.
+
+type piece = Argument(string) | Bare(string) | WithValue(string, string)
+
+// The text after the first `=`, so `--config=a=b` keeps `a=b`.
+let valueAfter = (parts: array<string>): string => {
+  let mut out = ""
+  let mut i = 1
+  let n = Array.length(parts)
+  while i < n {
+    if i > 1 { out = `${out}=` }
+    out = `${out}${parts[i]}`
+    i = i + 1
+  }
+  out
+}
+
+let classify = (arg: string): piece => {
+  // `--` alone, and anything that is not a long flag, stay arguments.
+  if !arg->String.startsWith("--") || String.length(arg) == 2 {
+    return Argument(arg)
+  }
+  let body = arg->String.slice(2, String.length(arg))
+  let parts = body->String.split("=")
+  if parts[0] == "" { return Argument(arg) }
+  if Array.length(parts) == 1 {
+    Bare(parts[0])
+  } else {
+    WithValue(parts[0], valueAfter(parts))
+  }
+}
+
+let pieces = (args: array<string>): array<piece> => args->Array.map(classify)
+
+// Named here so the parser can call them; mentioning `Int` and `Float`
+// also loads those modules.
+let intValue = (text: string): option<int> => Int.parse(text)
+let floatValue = (text: string): option<float> => Float.parse(text)
+
+// `~defaults` may be left out. Inside, it is `None` then (D49).
+let read: (array<string>, option<'a>) => result<'a, flagError>
+
+pub let parse = (
+  args: array<string>,
+  ~defaults: option<'a>=?,
+): result<'a, flagError> => read(args, defaults)

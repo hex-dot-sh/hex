@@ -71,6 +71,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/map.hex",
         include_str!("../../../lib/std/map.hex"),
     ),
+    (
+        "Flag",
+        "std/flag.hex",
+        include_str!("../../../lib/std/flag.hex"),
+    ),
 ];
 
 /// The file name and text of the stdlib module `name`, if it ships.

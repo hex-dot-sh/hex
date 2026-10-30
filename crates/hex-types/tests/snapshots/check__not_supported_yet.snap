@@ -26,7 +26,7 @@ error: `@deriving(json)` is not supported yet
 7 | @deriving(json)
   |           ^^^^ planned for M2
   |
-  = help: only `@deriving(from)` works in M1; remove this for now
+  = help: `@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and `sql` in M5
 
 error: `@deriving(sql)` is not supported yet
  --> test.hex:9:17
@@ -34,7 +34,7 @@ error: `@deriving(sql)` is not supported yet
 9 | @deriving(from, sql, eq, nope)
   |                 ^^^ planned for M5
   |
-  = help: only `@deriving(from)` works in M1; remove this for now
+  = help: `@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and `sql` in M5
 
 error: `eq` needs no deriving
  --> test.hex:9:22
@@ -74,4 +74,4 @@ error: unknown attribute `@memo`
 14 | @memo
    | ^^^^^ not an attribute Hex knows
    |
-   = help: M1 has only `@deriving(from)`
+   = help: Hex has `@deriving(from)` and `@deriving(flags)`
