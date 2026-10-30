@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-deps-table\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\\n[dependencies.foo]\\n\")"
+---
+error: dependencies are planned for M4
+ --> hex.toml:6:1
+  |
+6 | [dependencies.foo]
+  | ^^^^^^^^^^^^^^^^^^
+  |
+  = help: remove this section; a package cannot depend on others yet
+
+hex: could not read `hex.toml` (1 error)

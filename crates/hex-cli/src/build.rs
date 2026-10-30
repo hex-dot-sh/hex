@@ -1,9 +1,10 @@
-//! `hex build`: from a `.hex` file to a binary (T37, D19).
+//! `hex build`: from a `.hex` file, or a package, to a binary (T37, D19, T57).
 //!
-//! The file and the modules it uses are checked, compiled to an object file
-//! with Cranelift, and linked by `cc` with `libhex_runtime.a`, found
+//! The program and the modules it uses are checked, compiled to an object
+//! file with Cranelift, and linked by `cc` with `libhex_runtime.a`, found
 //! through `HEX_RUNTIME_LIB` or next to the `hex` executable. The binary is
-//! written to the working directory, named after the file without `.hex`.
+//! written to the working directory. A file is named after itself
+//! (`app.hex` writes `./app`); a package is named after `[package].name`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -13,18 +14,23 @@ use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::{check, check_main, resolve_program, DirLoader};
 
 use crate::cli::{self, FAILED};
+use crate::package;
 
-const USAGE: &str = "hex build [--release] <file.hex>";
+const USAGE: &str = "hex build [--release] [<file.hex>]";
 
 pub const HELP: &str = "\
 hex build - build a binary
 
-Usage: hex build [--release] <file.hex>
+Usage: hex build [--release] [<file.hex>]
 
-Checks the file and the modules it uses, compiles it, and links it with
-the runtime. The binary goes to the working directory, named after the
-file: `hex build app.hex` writes `./app`. Modules are found next to the
-file.
+Checks the program and the modules it uses, compiles it, and links it with
+the runtime. With a file, the binary goes to the working directory, named
+after the file: `hex build app.hex` writes `./app`. Modules are found next
+to the file.
+
+With no file, in a directory that has `hex.toml`, the program is
+`src/main.hex` and modules are found in `src/`. The binary is named after
+the package, so package `todo-api` writes `./todo-api`.
 
 Options:
   --release   Optimize the build; in M1 with Cranelift, LLVM comes in M3
@@ -49,16 +55,30 @@ pub fn run(args: &[String]) -> ExitCode {
             _ => files.push(arg),
         }
     }
-    let [file] = files.as_slice() else {
-        return usage("give one file to build, as in `hex build hello.hex`");
+    let target = match files.as_slice() {
+        [] => match package::load(Path::new(".")) {
+            Ok(Some(pkg)) => (pkg.main, Some(pkg.name)),
+            Ok(None) => {
+                return usage(
+                    "give one file to build, as in `hex build hello.hex`, \
+                     or run it in a directory with `hex.toml`",
+                );
+            }
+            Err(status) => return ExitCode::from(status),
+        },
+        [file] => (PathBuf::from(file), None),
+        _ => return usage("give one file to build, as in `hex build hello.hex`"),
     };
     if release {
         eprintln!("note: `--release` optimizes with Cranelift in M1; LLVM comes in M3");
     }
-    match build(
-        Path::new(file),
-        if release { Opt::Speed } else { Opt::None },
-    ) {
+    let opt = if release { Opt::Speed } else { Opt::None };
+    let (path, name) = target;
+    let built = match name {
+        Some(name) => build_named(&path, opt, Path::new(""), &name),
+        None => build(&path, opt),
+    };
+    match built {
         Ok(_) => ExitCode::SUCCESS,
         Err(status) => ExitCode::from(status),
     }
@@ -74,8 +94,18 @@ pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
     build_into(path, opt, Path::new(""))
 }
 
-/// Builds `path` into a binary in the directory `dir`.
+/// Builds `path` into a binary in the directory `dir`, named after the file.
 pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
+    compile(path, opt, dir, None)
+}
+
+/// Builds `path` into `dir`, naming the binary `name` (a package build).
+pub(crate) fn build_named(path: &Path, opt: Opt, dir: &Path, name: &str) -> Result<PathBuf, u8> {
+    compile(path, opt, dir, Some(name))
+}
+
+/// Builds `path` into a binary in the directory `dir`.
+fn compile(path: &Path, opt: Opt, dir: &Path, name: Option<&str>) -> Result<PathBuf, u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
         FAILED
@@ -90,11 +120,14 @@ pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
             cli::io_text(&e)
         ))
     })?;
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("main")
-        .to_string();
+    let stem = match name {
+        Some(name) => name.to_string(),
+        None => path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("main")
+            .to_string(),
+    };
 
     let file = SourceFile::new(path.display().to_string(), text);
     let parsed = parse(&file);

@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-authors\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\nauthors = \\\"hex\\\"\\n\")"
+---
+error: unknown package field `authors`
+ --> hex.toml:5:1
+  |
+5 | authors = "hex"
+  | ^^^^^^^
+  |
+  = help: `[package]` has `name`, `version` and `hex`
+
+hex: could not read `hex.toml` (1 error)

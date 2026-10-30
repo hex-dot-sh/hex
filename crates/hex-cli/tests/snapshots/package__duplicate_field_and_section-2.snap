@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-dup-section\",\n\"[package]\\n\\\n         name = \\\"demo\\\"\\n\\\n         version = \\\"0.1.0\\\"\\n\\\n         hex = \\\"0.1\\\"\\n\\\n         \\n\\\n         [package]\\n\\\n         name = \\\"other\\\"\\n\\\n         version = \\\"0.1.0\\\"\\n\\\n         hex = \\\"0.1\\\"\\n\")"
+---
+error: duplicate section `[package]`
+ --> hex.toml:6:1
+  |
+6 | [package]
+  | ^^^^^^^^^
+  |
+  = help: keep a single `[package]` section
+
+hex: could not read `hex.toml` (1 error)

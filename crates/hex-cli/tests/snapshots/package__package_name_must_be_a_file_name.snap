@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-name\",\n\"[package]\\nname = \\\"a/b\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\")"
+---
+error: `a/b` is not a valid package name
+ --> hex.toml:2:8
+  |
+2 | name = "a/b"
+  |        ^^^^^
+  |
+  = help: the name is the binary's file name: letters, digits, '-' and '_', starting with a letter or digit, as in "todo-api"
+
+hex: could not read `hex.toml` (1 error)

@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-escape\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"\\\\u{0.1}\\\"\\n\")"
+---
+error: unknown escape in this string
+ --> hex.toml:4:8
+  |
+4 | hex = "\u{0.1}"
+  |        ^^
+  |
+  = help: the escapes are `\\`, `\"`, `\n`, `\t` and `\r`
+
+hex: could not read `hex.toml` (1 error)

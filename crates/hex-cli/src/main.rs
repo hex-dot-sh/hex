@@ -1,4 +1,5 @@
-//! The `hex` command. M1 commands: build, dev, fmt, plus `lsp` for editors.
+//! The `hex` command: build, dev, fmt, and `lsp` for editors. `build` and
+//! `dev` also run in a package directory (D45).
 //!
 //! Every command exits with 0 when it worked, 1 when the program has errors
 //! or the work could not be done, and 2 for a wrong command line
@@ -11,13 +12,14 @@ mod cli;
 mod dev;
 mod fmt;
 mod lsp;
+mod package;
 
 const USAGE: &str = "\
 hex - the Hex language toolchain
 
 Usage:
-  hex build [--release] <file.hex>   Build a binary
-  hex dev <file.hex> [-- args...]    Run, and rebuild and restart on every save
+  hex build [--release] [<file.hex>]  Build a binary
+  hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex fmt [files or directories...]  Format source files in place
   hex lsp                            Language server for editors
   hex help [command]                 Show this help, or a command's

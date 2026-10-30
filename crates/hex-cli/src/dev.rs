@@ -2,12 +2,12 @@
 //! restarts it, so its state in memory starts fresh (overview, T54).
 //!
 //! The files watched are the `.hex` files under the module root, the
-//! directory of the file built (D15), polled about every 200 ms; hidden
-//! directories and `target` are skipped. A change stops the running program,
-//! rebuilds, and starts it again; when the build fails, its errors are
-//! printed and `hex dev` waits for the next change. Arguments after `--` go
-//! to the program. The binary is built into a temporary directory, not the
-//! working directory.
+//! directory of the file built (D14), polled about every 200 ms; hidden
+//! directories and `target` are skipped. For a package that directory is
+//! `src/` (D45). A change stops the running program, rebuilds, and starts
+//! it again; when the build fails, its errors are printed and `hex dev`
+//! waits for the next change. Arguments after `--` go to the program. The
+//! binary is built into a temporary directory, not the working directory.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,19 +17,23 @@ use std::time::{Duration, SystemTime};
 use hex_codegen::backend::Opt;
 
 use crate::cli;
+use crate::package;
 
-const USAGE: &str = "hex dev <file.hex> [-- program arguments...]";
+const USAGE: &str = "hex dev [<file.hex>] [-- program arguments...]";
 
 pub const HELP: &str = "\
 hex dev - run a program, and rebuild and restart it on every save
 
-Usage: hex dev <file.hex> [-- program arguments...]
+Usage: hex dev [<file.hex>] [-- program arguments...]
 
 Builds the program and runs it with the arguments after `--`. The `.hex`
-files next to the file and in its subdirectories are watched; when one
+files next to the program and in its subdirectories are watched; when one
 changes, the program is stopped, rebuilt and started again, so its state
 in memory starts fresh. When the build fails, its errors are shown and
 `hex dev` waits for the next change. Stop it with Ctrl-C.
+
+With no file, in a directory that has `hex.toml`, the program is
+`src/main.hex`.
 ";
 
 /// How often the files are looked at.
@@ -77,13 +81,26 @@ pub fn run(args: &[String]) -> ExitCode {
     if let Some(option) = ours.iter().find(|a| a.starts_with('-')) {
         return usage(&format!("unknown option `{option}`"));
     }
-    let [file] = ours else {
-        return usage("give one file to run, as in `hex dev main.hex`");
+    let (path, name) = match ours {
+        [] => match package::load(Path::new(".")) {
+            Ok(Some(pkg)) => (pkg.main, Some(pkg.name)),
+            Ok(None) => {
+                return usage(
+                    "give one file to run, as in `hex dev main.hex`, \
+                     or run it in a directory with `hex.toml`",
+                );
+            }
+            Err(status) => return ExitCode::from(status),
+        },
+        [file] => {
+            let path = PathBuf::from(file);
+            if !path.is_file() {
+                return usage(&format!("`{file}` is not a file"));
+            }
+            (path, None)
+        }
+        _ => return usage("give one file to run, as in `hex dev main.hex`"),
     };
-    let path = PathBuf::from(file);
-    if !path.is_file() {
-        return usage(&format!("`{file}` is not a file"));
-    }
     let root = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
@@ -103,6 +120,7 @@ pub fn run(args: &[String]) -> ExitCode {
     );
     let mut dev = Dev {
         path,
+        name,
         out,
         args: program_args.to_vec(),
         child: None,
@@ -139,6 +157,9 @@ fn usage(message: &str) -> ExitCode {
 /// The program being developed, and its running process.
 struct Dev {
     path: PathBuf,
+    /// Set for a package, whose binary is `[package].name`. A file build is
+    /// named after the file.
+    name: Option<String>,
     out: PathBuf,
     args: Vec<String>,
     child: Option<Child>,
@@ -148,7 +169,11 @@ impl Dev {
     /// Stops the program if it runs, rebuilds it, and starts it again.
     fn restart(&mut self) {
         self.stop();
-        let binary = match crate::build::build_into(&self.path, Opt::None, &self.out) {
+        let binary = match &self.name {
+            Some(name) => crate::build::build_named(&self.path, Opt::None, &self.out, name),
+            None => crate::build::build_into(&self.path, Opt::None, &self.out),
+        };
+        let binary = match binary {
             Ok(binary) => binary,
             Err(_) => {
                 eprintln!("hex dev: the build failed; waiting for a change");

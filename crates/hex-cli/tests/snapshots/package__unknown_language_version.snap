@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-version\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.2\\\"\\n\")"
+---
+error: unknown Hex language version `0.2`
+ --> hex.toml:4:7
+  |
+4 | hex = "0.2"
+  |       ^^^^^
+  |
+  = help: this compiler supports `hex = "0.1"`
+
+hex: could not read `hex.toml` (1 error)

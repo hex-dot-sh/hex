@@ -349,6 +349,7 @@ dependencies = [
  "hex-lsp",
  "hex-syntax",
  "hex-types",
+ "insta",
 ]
 
 [[package]]

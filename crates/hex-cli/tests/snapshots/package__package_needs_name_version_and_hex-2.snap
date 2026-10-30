@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-missing-hex\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\n\")"
+---
+error: package is missing `hex`
+ --> hex.toml:1:1
+  |
+1 | [package]
+  | ^^^^^^^^^
+  |
+  = help: add `hex = "0.1"`
+
+hex: could not read `hex.toml` (1 error)

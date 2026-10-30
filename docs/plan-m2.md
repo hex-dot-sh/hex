@@ -142,12 +142,15 @@ Disetujui lewat D38 dan D43:
 
 ### F1. Paket dan modul tanpa runtime
 
-- [ ] **T57: Paket dengan `hex.toml`** (D45). Parser kecil untuk `[package]`
+- [x] **T57: Paket dengan `hex.toml`** (D45). Parser kecil untuk `[package]`
   (`name`, `version`, `hex`). Akar modul `src/`, `main` di `src/main.hex`.
   `hex build`, `hex dev` dan (nanti) `hex test` tanpa argumen di direktori
   paket. Versi `hex` yang tidak dikenal dan `[dependencies]` menjadi error
   yang jelas. Test: snapshot error, build paket kecil di
   `crates/hex-cli/tests/`.
+  Catatan: binary paket memakai `name` (`./todo-api` untuk paket
+  `todo-api`, supaya `src/main.hex` tidak menjadi `./main`). `hex build
+  file.hex` tidak membaca `hex.toml`.
 - [ ] **T58: `Hash`, `HashMap` dan `Map`** (D40, D49). Codegen `Hash`
   turunan untuk semua tipe yang punya `Eq`. Float mengikuti `Eq`-nya
   (SameValueZero): `0.0` dan `-0.0` sama hash-nya, begitu juga semua NaN.

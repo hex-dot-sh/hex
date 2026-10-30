@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-missing\", \"[package]\\n\")"
+---
+error: package is missing `name`, `version` and `hex`
+ --> hex.toml:1:1
+  |
+1 | [package]
+  | ^^^^^^^^^
+  |
+  = help: add `name = "myapp"`, `version = "0.1.0"` and `hex = "0.1"`
+
+hex: could not read `hex.toml` (1 error)

@@ -1,0 +1,455 @@
+//! Packages: `hex.toml`, `hex build` and `hex dev` with no file (T57, D45).
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Once;
+use std::time::{Duration, Instant};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let path = std::env::temp_dir().join(format!("hex-pkg-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn runtime() {
+    static BUILD: Once = Once::new();
+    BUILD.call_once(|| {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "hex-runtime"])
+            .status()
+            .expect("cargo runs");
+        assert!(status.success(), "building the runtime failed");
+    });
+}
+
+fn program(body: &str) -> String {
+    format!(
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{body}\n  Ok()\n}}\n"
+    )
+}
+
+/// `hex build` with no file. The manifest is the only input, so this does
+/// not compile a program.
+fn manifest_output(name: &str, toml: &str) -> (i32, String) {
+    let dir = TempDir::new(name);
+    std::fs::write(dir.path().join("hex.toml"), toml).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir.path())
+        .output()
+        .expect("hex runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stdout.is_empty(),
+        "status {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    (output.status.code().unwrap_or(-1), stderr)
+}
+
+fn manifest_error(name: &str, toml: &str) -> String {
+    let (status, stderr) = manifest_output(name, toml);
+    assert_eq!(status, 1, "{stderr}");
+    stderr
+}
+
+#[test]
+fn valid_manifests_name_the_package() {
+    let missing = |name: &str, package: &str, toml: &str| {
+        assert_eq!(
+            manifest_error(name, toml),
+            format!(
+                "hex: package `{package}` has no `src/main.hex`; add it, with `pub let main`\n"
+            )
+        );
+    };
+    missing(
+        "demo",
+        "demo",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    );
+    missing(
+        "myapp",
+        "myapp",
+        "# comment\n\n[package]\nhex = \"0.1\" # edition\n\nversion = \"0.1.0\"\nname = \"myapp\"\n",
+    );
+    missing(
+        "spaced",
+        "spaced",
+        "[ package ]\n  name   =   \"spaced\"\n  version=\"0.1.0\"\n  hex = \"0.1\"\n",
+    );
+    missing(
+        "crlf",
+        "crlf",
+        "[package]\r\nname = \"crlf\"\r\nversion = \"0.1.0\"\r\nhex = \"0.1\"\r\n",
+    );
+    missing(
+        "quoted",
+        "quoted",
+        "[package]\n\"name\" = \"quoted\"\n\"version\" = \"0.1.0\"\n\"hex\" = \"0.1\"\n",
+    );
+    let todo = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/todo-api/hex.toml"),
+    )
+    .unwrap();
+    missing("todo", "todo-api", &todo);
+}
+
+#[test]
+fn unknown_language_version() {
+    insta::assert_snapshot!(manifest_error(
+        "e-version",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.2\"\n"
+    ));
+}
+
+#[test]
+fn dependencies_are_planned_for_m4() {
+    insta::assert_snapshot!(manifest_error(
+        "e-deps",
+        "[package]\n\
+         name = \"myapp\"\n\
+         version = \"0.1.0\"\n\
+         hex = \"0.1\"\n\
+         \n\
+         [dependencies]\n\
+         \"hex/postgres\" = \"2.3\"\n"
+    ));
+}
+
+#[test]
+fn dependencies_table_is_rejected_too() {
+    insta::assert_snapshot!(manifest_error(
+        "e-deps-table",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[dependencies.foo]\n"
+    ));
+}
+
+#[test]
+fn empty_manifest_has_no_package_section() {
+    insta::assert_snapshot!(manifest_error("e-empty", ""));
+}
+
+#[test]
+fn package_needs_name_version_and_hex() {
+    insta::assert_snapshot!(manifest_error("e-missing", "[package]\n"));
+    insta::assert_snapshot!(manifest_error(
+        "e-missing-hex",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"
+    ));
+}
+
+#[test]
+fn unknown_section_and_field() {
+    insta::assert_snapshot!(manifest_error(
+        "e-native",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n"
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-authors",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\nauthors = \"hex\"\n"
+    ));
+}
+
+#[test]
+fn duplicate_field_and_section() {
+    insta::assert_snapshot!(manifest_error(
+        "e-dup-field",
+        "[package]\nname = \"demo\"\nname = \"other\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n"
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-dup-section",
+        "[package]\n\
+         name = \"demo\"\n\
+         version = \"0.1.0\"\n\
+         hex = \"0.1\"\n\
+         \n\
+         [package]\n\
+         name = \"other\"\n\
+         version = \"0.1.0\"\n\
+         hex = \"0.1\"\n"
+    ));
+}
+
+#[test]
+fn package_name_must_be_a_file_name() {
+    insta::assert_snapshot!(manifest_error(
+        "e-name",
+        "[package]\nname = \"a/b\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n"
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-name-empty",
+        "[package]\nname = \"\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n"
+    ));
+}
+
+#[test]
+fn values_are_strings() {
+    insta::assert_snapshot!(manifest_error(
+        "e-unquoted",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = 0.1\n"
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-unclosed",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\n"
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-escape",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"\\u{0.1}\"\n"
+    ));
+}
+
+#[test]
+fn field_before_the_package_section() {
+    insta::assert_snapshot!(manifest_error(
+        "e-before",
+        "name = \"demo\"\n\n[package]\nversion = \"0.1.0\"\nhex = \"0.1\"\n"
+    ));
+}
+
+#[test]
+fn every_problem_is_reported() {
+    insta::assert_snapshot!(manifest_error(
+        "e-all",
+        "[package]\n\
+         name = \"a/b\"\n\
+         version = \"\"\n\
+         hex = \"9\"\n\
+         \n\
+         [dependencies]\n\
+         \"hex/postgres\" = \"2.3\"\n\
+         \n\
+         [native]\n\
+         crate = \"native\"\n"
+    ));
+}
+
+#[test]
+fn package_builds_from_src_and_a_file_argument_stays_a_file() {
+    runtime();
+    let dir = TempDir::new("build");
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("hex.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    // A module at the package root must not win over `src/`.
+    std::fs::write(
+        dir.path().join("greet.hex"),
+        "pub let hi = \"from the package root\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/greet.hex"),
+        "pub let hi = \"from src\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/main.hex"),
+        program("  Console.log(Greet.hi)"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.hex"),
+        program("  Console.log(\"from the file\")"),
+    )
+    .unwrap();
+
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    assert!(
+        dir.path().join("demo").is_file(),
+        "binary is named after the package"
+    );
+    assert!(!dir.path().join("main").exists());
+    let ran = Command::new(dir.path().join("demo"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "from src\n");
+
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build", "app.hex"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let ran = Command::new(dir.path().join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "from the file\n");
+}
+
+#[test]
+fn file_argument_ignores_a_broken_manifest() {
+    runtime();
+    let dir = TempDir::new("file-wins");
+    std::fs::write(
+        dir.path().join("hex.toml"),
+        "[dependencies]\n\"hex/postgres\" = \"2.3\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.hex"),
+        program("  Console.log(\"file wins\")"),
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build", "app.hex"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.path().join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "file wins\n");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn lines(read: impl std::io::Read + Send + 'static) -> Receiver<String> {
+    let (send, receive) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(read).lines() {
+            let Ok(line) = line else { return };
+            if send.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    receive
+}
+
+fn wait_for(lines: &Receiver<String>, text: &str) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match lines.recv_timeout(left) {
+            Ok(line) if line.contains(text) => return seen,
+            Ok(line) => seen.push(line),
+            Err(_) => panic!("no line with {text:?} in time; saw {seen:#?}"),
+        }
+    }
+}
+
+fn assert_quiet(lines: &Receiver<String>, text: &str) {
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        match lines.recv_timeout(left) {
+            Ok(line) if line.contains(text) => panic!("unexpected {line:?}; earlier {seen:#?}"),
+            Ok(line) => seen.push(line),
+            Err(_) => return,
+        }
+    }
+}
+
+fn dev_program(message: &str) -> String {
+    format!(
+        "pub let main = (args: array<string>): result<unit, Error.t> => {{\n  \
+         Console.log(`{message} ${{args}}`)\n  Ok()\n}}\n"
+    )
+}
+
+#[test]
+fn dev_runs_a_package_and_watches_src() {
+    runtime();
+    let dir = TempDir::new("dev");
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(
+        dir.path().join("hex.toml"),
+        "[package]\nname = \"watch\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    let main = src.join("main.hex");
+    std::fs::write(&main, dev_program("first")).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["dev", "--", "--port", "9"])
+        .current_dir(dir.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("hex runs");
+    let stdout = lines(child.stdout.take().unwrap());
+    let stderr = lines(child.stderr.take().unwrap());
+    let _running = Running(child);
+
+    wait_for(&stdout, r#"first ["--port", "9"]"#);
+    let startup = wait_for(&stderr, "exited with status 0");
+    assert!(
+        startup
+            .iter()
+            .any(|line| line.contains("watching") && line.contains("/src")),
+        "{startup:#?}"
+    );
+
+    // A file outside `src/` is not part of the program.
+    std::fs::write(dir.path().join("extra.hex"), "let unused = 1\n").unwrap();
+    assert_quiet(&stderr, "change detected");
+
+    std::fs::write(&main, dev_program("second, longer")).unwrap();
+    wait_for(&stderr, "change detected");
+    wait_for(&stdout, r#"second, longer ["--port", "9"]"#);
+    assert!(!dir.path().join("watch").exists());
+}

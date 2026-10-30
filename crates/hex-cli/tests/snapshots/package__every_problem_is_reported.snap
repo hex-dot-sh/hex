@@ -1,0 +1,45 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-all\",\n\"[package]\\n\\\n         name = \\\"a/b\\\"\\n\\\n         version = \\\"\\\"\\n\\\n         hex = \\\"9\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"hex/postgres\\\" = \\\"2.3\\\"\\n\\\n         \\n\\\n         [native]\\n\\\n         crate = \\\"native\\\"\\n\")"
+---
+error: `a/b` is not a valid package name
+ --> hex.toml:2:8
+  |
+2 | name = "a/b"
+  |        ^^^^^
+  |
+  = help: the name is the binary's file name: letters, digits, '-' and '_', starting with a letter or digit, as in "todo-api"
+
+error: version must not be empty
+ --> hex.toml:3:11
+  |
+3 | version = ""
+  |           ^^
+  |
+  = help: write `version = "0.1.0"`
+
+error: unknown Hex language version `9`
+ --> hex.toml:4:7
+  |
+4 | hex = "9"
+  |       ^^^
+  |
+  = help: this compiler supports `hex = "0.1"`
+
+error: dependencies are planned for M4
+ --> hex.toml:6:1
+  |
+6 | [dependencies]
+  | ^^^^^^^^^^^^^^
+  |
+  = help: remove this section; a package cannot depend on others yet
+
+error: unknown section `[native]`
+ --> hex.toml:9:1
+  |
+9 | [native]
+  | ^^^^^^^^
+  |
+  = help: remove it; `hex.toml` only needs `[package]`
+
+hex: could not read `hex.toml` (5 errors)

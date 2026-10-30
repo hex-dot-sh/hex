@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-name-empty\",\n\"[package]\\nname = \\\"\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\")"
+---
+error: package name must not be empty
+ --> hex.toml:2:8
+  |
+2 | name = ""
+  |        ^^
+  |
+  = help: write `name = "myapp"`
+
+hex: could not read `hex.toml` (1 error)
