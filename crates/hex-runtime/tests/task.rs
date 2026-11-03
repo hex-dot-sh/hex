@@ -7,7 +7,10 @@ use std::hint::black_box;
 use std::process::Command;
 use std::rc::Rc;
 
-use hex_runtime::task::{spawn, yield_now, Local, Stack, STACK_SIZE};
+use hex_runtime::task::{
+    header_of, hex_preempt, spawn, yield_now, Local, Stack, BUDGET, STACK_ALIGN, STACK_FLOOR,
+    STACK_SIZE,
+};
 
 #[test]
 fn stack_has_a_guard_page_below_one_megabyte() {
@@ -20,6 +23,55 @@ fn stack_has_a_guard_page_below_one_megabyte() {
         stack.top().sub(1).write(2);
         assert_eq!(stack.limit().read() + stack.top().sub(1).read(), 3);
     }
+}
+
+#[test]
+fn the_region_is_aligned_so_code_finds_its_header() {
+    // Compiled code finds the header and the stack's floor from its stack
+    // pointer alone (D30, D46, T63).
+    let stack = Stack::new(STACK_SIZE).unwrap();
+    assert_eq!(stack.limit() as usize % STACK_ALIGN, STACK_FLOOR);
+    assert_eq!(header_of(stack.top() as usize - 1), stack.header());
+    assert_eq!(header_of(stack.limit() as usize), stack.header());
+    // SAFETY: the header of a live stack.
+    assert_eq!(unsafe { (*stack.header()).budget }, BUDGET);
+}
+
+#[test]
+fn preempt_refills_the_budget_and_lets_others_run() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut local = Local::new();
+    let busy = log.clone();
+    local
+        .spawn(move || {
+            let marker = 0u8;
+            let header = header_of(&marker as *const u8 as usize);
+            for round in 0..3 {
+                // What compiled code does when the budget runs out.
+                // SAFETY: the header of this task's own region.
+                unsafe { (*header).budget = -1 };
+                hex_preempt();
+                // SAFETY: as above.
+                let budget = unsafe { (*header).budget };
+                busy.borrow_mut()
+                    .push(format!("busy{round}:{}", budget == BUDGET));
+            }
+        })
+        .unwrap();
+    let other = log.clone();
+    local
+        .spawn(move || {
+            for round in 0..3 {
+                other.borrow_mut().push(format!("other{round}"));
+                yield_now();
+            }
+        })
+        .unwrap();
+    local.run();
+    assert_eq!(
+        log.borrow().join(" "),
+        "other0 busy0:true other1 busy1:true other2 busy2:true"
+    );
 }
 
 #[test]

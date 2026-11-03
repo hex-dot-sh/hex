@@ -63,7 +63,7 @@ Sudah diputuskan:
 
 | | Isi | Dipakai di |
 | --- | --- | --- |
-| D22 | Unwinding dengan landing pad; panic di `Shared.modify` membatalkan perubahan | T63, T69, T70 |
+| D22 | Unwinding dengan landing pad; panic di `Shared.modify` membatalkan perubahan | T67a, T69, T70 |
 | D38 | Server HTTP/1.1 sendiri di atas `httparse`; HTTP/2 diputuskan di M5 | T73 |
 | D39 | Subset `Flag` dan `@deriving(flags)` masuk M2 | T59 |
 | D40 | `HashMap`, `HashSet` dan `Hash` turunan masuk M2 | T58 |
@@ -72,7 +72,7 @@ Sudah diputuskan:
 | D43 | Pergantian konteks dengan assembly sendiri, `libc`, io lewat `mio`; io_uring dihapus dari rencana | T62, T66 |
 | D44 | Klien HTTP ditunda ke M5 | T73 |
 | D45 | Paket dengan `hex.toml`, akar modul `src/` | T57 |
-| D46 | Overflow stack: cek stack pointer di awal fungsi, lalu panic biasa | T63 |
+| D46 | Overflow stack: cek stack pointer di awal fungsi, lalu panic biasa | T63, T67a |
 | D47 | Linux diuji lewat Docker lokal | T56a dan seterusnya |
 | D48 | Teks dan format: JSON, `Show` tipe stdlib baru, jawaban HTTP bawaan dan batasnya, log, `hex test`, nama flag | T59, T60, T72–T76 |
 | D49 | API stdlib M2, termasuk `Map` sederhana untuk `Fs.withMemory`; `Test.equal` yang gagal menghentikan test; `Channel.sender`/`Channel.receiver` | T58 dan seterusnya |
@@ -227,11 +227,19 @@ Disetujui lewat D38 dan D43:
   melewati trampoline. Test di `tests/task.rs`, termasuk 5000 task dan
   overflow yang mengenai guard page (proses anak mati karena SIGSEGV/SIGBUS);
   lolos di macOS aarch64 dan Linux aarch64 serta x86-64 (Docker).
-- [ ] **T63: Task di codegen.** `main` berjalan sebagai task. Titik jatah di
-  header loop dan awal fungsi (D30), cek batas stack (D46), panic hanya
-  menghentikan task-nya dengan landing pad dan pelepasan RC (D22). Di `main`,
-  panic tetap keluar dengan 101 (D7). Test: e2e panic di task, leak check
-  setelah panic, loop panjang tidak menahan task lain, rekursi tanpa batas.
+- [x] **T63: Task di codegen.** `main` berjalan sebagai task. Titik jatah di
+  header loop dan awal fungsi (D30), cek batas stack (D46). Test: rekursi
+  dalam muat, rekursi tanpa batas menjadi `panic: stack overflow` (exit 101).
+  Catatan: region tiap task sejajar 2 MB: header task (jatah), guard page
+  64 KB, lalu stack 1 MB (`task.rs`). Kode hasil compile mencari header dan
+  batas stack dari stack pointer saja (`sp & ~(2 MB - 1)`), tanpa
+  thread-local, jadi tetap benar saat task berpindah thread di T64. Fungsi
+  yang masuk dengan sisa stack kurang dari 64 KB memanggil
+  `hex_stack_overflow`; jatah 20 000 habis memanggil `hex_preempt`. Pesan
+  `stack overflow` belum menyebut lokasi. Unwinding (D22) dipisah menjadi
+  T67a, karena panic di task selain `main` baru bisa terjadi lewat
+  `Task.spawn`; panic di `main` tetap keluar dengan 101 (D7). Test "loop
+  panjang tidak menahan task lain" pindah ke T68.
 - [ ] **T64: Scheduler M:N** (D41). Satu thread per core, antrean per thread,
   work stealing, parkir dan bangunkan. Console aman dipakai dari banyak thread
   (D36 tetap berlaku). Test: stress test Rust, e2e banyak task.
@@ -248,9 +256,16 @@ Disetujui lewat D38 dan D43:
   task lain hanya boleh menangkap nilai immutable, `Shared` dan channel;
   `let mut` tidak boleh menyeberang (reference §12). Pesan error menunjuk
   variabelnya dan menyarankan `Shared`. Test: snapshot error.
+- [ ] **T67a: Unwinding saat panic** (D22). Panic hanya menghentikan task-nya:
+  landing pad (`try_call` di Cranelift, atau tabel sendiri) menurunkan RC
+  nilai yang masih hidup sampai batas task, lalu task berakhir. Panic di
+  `main` tetap keluar dengan 101 (D7). Status `try_call` di Cranelift 0.137
+  dicek dulu (D22). Test: leak check setelah panic di task, panic saat
+  unwinding mengakhiri proses dengan 101.
 - [ ] **T68: `Task`.** `scope`/`spawn`, `both`, `map` (hasil berurutan),
   kegagalan dan pembatalan merambat ke saudara, `Task.scope` melepas
-  closure-nya sebelum menunggu (D31). Test: e2e contoh reference §12.
+  closure-nya sebelum menunggu (D31). Test: e2e contoh reference §12; loop
+  panjang tanpa io tidak menahan task lain (titik jatah T63).
 - [ ] **T69: `Task.timeout`, `sleep`, `isolate`.** Pembatalan di io dan titik
   jatah. `isolate` mengubah panic menjadi `Error(panic)` dengan
   `panic.message`. Test: e2e, leak check setelah pembatalan.

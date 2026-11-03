@@ -2275,3 +2275,27 @@ Error(expected bool at $.done, found string)
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn main_runs_as_a_task_with_a_checked_stack() {
+    // T63: `main` runs on a task stack of 1 MB. Every function checks the
+    // room left (D46) and counts down the task's budget, as every loop
+    // round does (D30). Deep recursion fits; endless recursion panics.
+    let source = "let rec deep = (n: int): int => if n == 0 { 0 } else { deep(n - 1) + 1 }\n\
+                  let rec endless = (n: int): int => endless(n + 1) + 1\n\
+                  pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                  Console.log(deep(10000))\n  \
+                  let mut total = 0\n  \
+                  for i in 1 to 1000000 { total = total + i }\n  \
+                  Console.log(total)\n  \
+                  if Array.length(args) > 0 { Console.log(endless(0)) }\n  \
+                  Ok()\n}\n";
+    let run_ok = run("stackok", source, &[]);
+    assert_eq!(run_ok.stdout, "10000\n500000500000\n");
+    assert_eq!(run_ok.stderr, "");
+    assert_eq!(run_ok.status, 0);
+    let overflow = run("stackoverflow", source, &["x"]);
+    assert_eq!(overflow.stdout, "10000\n500000500000\n");
+    assert_eq!(overflow.stderr, "panic: stack overflow\n");
+    assert_eq!(overflow.status, 101);
+}

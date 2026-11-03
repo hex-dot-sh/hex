@@ -2,9 +2,12 @@
 //!
 //! Each task runs on its own stack: 1 MB of virtual memory with a guard
 //! page below it, so the system backs only the pages the task touches and
-//! running off the end faults instead of writing over other memory. D46
-//! adds a check against [`Stack::limit`] at the start of every function, so
-//! a deep recursion panics before it reaches the guard page.
+//! running off the end faults instead of writing over other memory. The
+//! stack sits in a region aligned to [`STACK_ALIGN`] that starts with the
+//! task's [`TaskHeader`], so compiled code finds both from its stack
+//! pointer: every function checks it still has [`RED_ZONE`] bytes (D46),
+//! and every function entry and loop round counts down the task's budget
+//! (D30).
 //!
 //! Switching saves the callee-saved registers on the current stack, stores
 //! the stack pointer, and loads the other task's (`hex_switch`, written in
@@ -25,79 +28,143 @@ use std::ptr;
 /// The stack each task reserves (reference §12).
 pub const STACK_SIZE: usize = 1 << 20;
 
-/// A task's stack: `size` usable bytes above one guard page that may not
-/// be read or written.
+/// Every task's region starts at a multiple of this, so compiled code finds
+/// the region from its stack pointer alone (`sp & !(STACK_ALIGN - 1)`),
+/// with no thread-local state, on whatever thread runs the task (T63).
+pub const STACK_ALIGN: usize = 2 << 20;
+
+/// The region, from its start: the [`TaskHeader`], a guard page, then the
+/// stack. Each part is 64 KB, a multiple of every page size Hex runs on, so
+/// the compiler can use these offsets as constants.
+pub const HEADER_SPACE: usize = 64 << 10;
+pub const GUARD_SIZE: usize = 64 << 10;
+/// The lowest usable byte of a stack, from the start of its region.
+pub const STACK_FLOOR: usize = HEADER_SPACE + GUARD_SIZE;
+
+/// The room a function may still need when it starts (D46): its frame and
+/// the runtime functions it calls. A function entered with less panics with
+/// `stack overflow` instead of reaching the guard page.
+pub const RED_ZONE: usize = 64 << 10;
+
+/// A stack pointer whose offset in its region is below this has overflowed.
+pub const STACK_CHECK: usize = STACK_FLOOR + RED_ZONE;
+
+/// The function entries and loop rounds a task runs before it lets others
+/// run (D30), like reductions in BEAM.
+pub const BUDGET: i64 = 20_000;
+
+/// What compiled code reads and writes at the start of a task's region.
+#[repr(C)]
+pub struct TaskHeader {
+    /// Counts down at every function entry and loop round; below zero the
+    /// code calls [`hex_preempt`].
+    pub budget: i64,
+}
+
+/// The header of the task whose stack holds `address`.
+pub fn header_of(address: usize) -> *mut TaskHeader {
+    (address & !(STACK_ALIGN - 1)) as *mut TaskHeader
+}
+
+/// A task's region: the header, a guard page that may not be read or
+/// written, and `size` usable bytes of stack above it.
 pub struct Stack {
-    /// The start of the mapping: the guard page.
+    /// The start of the region, a multiple of [`STACK_ALIGN`].
     base: *mut u8,
-    /// The whole mapping, guard page included.
-    len: usize,
-    guard: usize,
+    size: usize,
 }
 
 impl Stack {
-    /// Reserves `size` bytes, rounded up to whole pages, and a guard page.
+    /// Reserves a region with `size` bytes of stack, at most
+    /// `STACK_ALIGN - STACK_FLOOR`, rounded up to whole pages.
     pub fn new(size: usize) -> io::Result<Stack> {
         let page = page_size();
         let size = size.div_ceil(page) * page;
-        let len = size + page;
+        assert!(size <= STACK_ALIGN - STACK_FLOOR, "a stack fits its region");
         // MAP_NORESERVE: Linux would otherwise count the whole megabyte
         // against overcommit for every task, though few pages are used.
         #[cfg(target_os = "linux")]
-        let flags = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE | libc::MAP_STACK;
+        let flags = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
         #[cfg(not(target_os = "linux"))]
         let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
+        // Twice the alignment, so an aligned region fits inside; the rest is
+        // given back below.
+        let reserved = 2 * STACK_ALIGN;
         // SAFETY: a fresh anonymous mapping; no existing memory is touched.
-        let base = unsafe {
+        let start = unsafe {
             libc::mmap(
                 ptr::null_mut(),
-                len,
+                reserved,
                 libc::PROT_READ | libc::PROT_WRITE,
                 flags,
                 -1,
                 0,
             )
         };
-        if base == libc::MAP_FAILED {
+        if start == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         }
-        let base = base.cast::<u8>();
-        // SAFETY: the first page of the mapping made above.
-        if unsafe { libc::mprotect(base.cast(), page, libc::PROT_NONE) } != 0 {
-            let error = io::Error::last_os_error();
-            // SAFETY: the mapping made above, not used by anyone else.
-            unsafe { libc::munmap(base.cast(), len) };
-            return Err(error);
+        let start = start as usize;
+        let base = (start + STACK_ALIGN - 1) & !(STACK_ALIGN - 1);
+        let end = base + STACK_ALIGN;
+        // SAFETY: the parts of the mapping above that lie outside the
+        // aligned region; nothing uses them.
+        unsafe {
+            if base > start {
+                libc::munmap(start as *mut libc::c_void, base - start);
+            }
+            if start + reserved > end {
+                libc::munmap(end as *mut libc::c_void, start + reserved - end);
+            }
         }
-        Ok(Stack {
-            base,
-            len,
-            guard: page,
-        })
+        let stack = Stack {
+            base: base as *mut u8,
+            size,
+        };
+        // SAFETY: the guard page lies inside the region kept above.
+        let guarded = unsafe {
+            libc::mprotect(
+                (base + HEADER_SPACE) as *mut libc::c_void,
+                GUARD_SIZE,
+                libc::PROT_NONE,
+            )
+        };
+        if guarded != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the header is at the start of the region, readable and
+        // writable.
+        unsafe { stack.header().write(TaskHeader { budget: BUDGET }) };
+        Ok(stack)
+    }
+
+    /// The header at the start of the region.
+    pub fn header(&self) -> *mut TaskHeader {
+        self.base.cast()
     }
 
     /// One past the highest usable byte: stacks grow down from here.
     pub fn top(&self) -> *mut u8 {
-        // SAFETY: the end of the mapping, which is one allocation.
-        unsafe { self.base.add(self.len) }
+        // SAFETY: inside the region.
+        unsafe { self.limit().add(self.size) }
     }
 
     /// The lowest usable byte, just above the guard page.
     pub fn limit(&self) -> *mut u8 {
-        // SAFETY: inside the mapping.
-        unsafe { self.base.add(self.guard) }
+        // SAFETY: inside the region.
+        unsafe { self.base.add(STACK_FLOOR) }
     }
 
     /// The usable bytes.
     pub fn size(&self) -> usize {
-        self.len - self.guard
+        self.size
     }
 }
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        // SAFETY: the mapping `new` made; no task runs on it any more.
-        unsafe { libc::munmap(self.base.cast(), self.len) };
+        // SAFETY: the region `new` kept; no task runs on it any more.
+        unsafe { libc::munmap(self.base.cast(), STACK_ALIGN) };
     }
 }
 
@@ -399,4 +466,41 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
         switch(&mut unused, *running.scheduler);
     }
     std::process::abort()
+}
+
+/// Called by compiled code when the running task's budget is spent (D30):
+/// refills it and lets the other tasks run.
+#[no_mangle]
+pub extern "C" fn hex_preempt() {
+    if RUNNING.with(Cell::get).is_none() {
+        return;
+    }
+    let marker = 0u8;
+    let header = header_of(&marker as *const u8 as usize);
+    // SAFETY: a task is running, and this function runs on its stack, so
+    // `header` is the start of that task's region.
+    unsafe { (*header).budget = BUDGET };
+    yield_now();
+}
+
+/// Called by compiled code when a function starts with less than
+/// [`RED_ZONE`] bytes of stack left (D46).
+#[no_mangle]
+pub extern "C" fn hex_stack_overflow() -> ! {
+    crate::panic::panic_message("stack overflow", None)
+}
+
+/// Runs `main` as a task on a stack of its own, and returns what it
+/// returns (T63).
+pub fn run_main(main: impl FnOnce() -> i32 + 'static) -> i32 {
+    let status = std::rc::Rc::new(Cell::new(1));
+    let out = status.clone();
+    let mut local = Local::new();
+    if let Err(error) = local.spawn(move || out.set(main())) {
+        let text = format!("hex: cannot make the stack of `main`: {error}\n");
+        crate::io::write_stderr(text.as_bytes());
+        return 1;
+    }
+    local.run();
+    status.get()
 }

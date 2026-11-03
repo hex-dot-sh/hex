@@ -6,7 +6,7 @@
 //! an `array<string>` (D8). The compiler writes `hex_main`: it takes over
 //! the array, runs the program's `main`, prints its error if it returns one
 //! (D7), and returns the exit status, 0 or 1. Then standard output is
-//! flushed.
+//! flushed. `main` runs as a task, on a stack of its own (T63).
 //!
 //! With `HEX_LEAK_CHECK` set to anything but `0`, objects still allocated
 //! at the end are reported on standard error, and a program that would
@@ -76,7 +76,8 @@ pub unsafe extern "C" fn hex_start(
 ) -> i32 {
     let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
     let args = program_args(argc, argv);
-    let status = main(args);
+    // SAFETY: `main` is the program's `hex_main`, which takes over `args`.
+    let status = crate::task::run_main(move || unsafe { main(args) });
     finish(status, leak_check)
 }
 

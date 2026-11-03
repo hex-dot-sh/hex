@@ -1,6 +1,9 @@
 //! The Cranelift backend (T36): an object file for the host, x86-64 Linux
 //! or arm64 macOS, which `hex build` links with `libhex_runtime.a` (T37).
 //!
+//! Every function starts by checking its task's stack and budget, and every
+//! loop round by counting down the budget (D30, D46, T63).
+//!
 //! Hex functions use Cranelift's `tail` calling convention, so tail calls
 //! never grow the stack (§5, T39); `hex_main`, the drop functions and the
 //! runtime use the platform's C convention. `unit` values take no register
@@ -25,6 +28,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, STATIC_RC};
+use hex_runtime::task;
 
 use crate::ir::{ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId};
 
@@ -538,6 +542,8 @@ impl Backend {
             ("hex_u128_mul_overflows", vec![U128; 2], Ty::Bool),
             ("hex_f32_rem", vec![Ty::F32, Ty::F32], Ty::F32),
             ("hex_alloc", vec![u64_, Ty::Obj], Ty::Obj),
+            ("hex_preempt", Vec::new(), Ty::Unit),
+            ("hex_stack_overflow", Vec::new(), Ty::Unit),
         ];
         collect_runtime(&function.body, function, &mut needed);
         let mut runtime = HashMap::new();
@@ -572,6 +578,8 @@ impl Backend {
             exits: Vec::new(),
             done: false,
         };
+        emit.stack_check(&mut b);
+        emit.budget_check(&mut b);
         emit.block(&mut b, &function.body);
         if !emit.done {
             // Only unreachable code ends without a terminator.
@@ -630,6 +638,47 @@ struct Emit<'a> {
 }
 
 impl Emit<'_> {
+    /// At the start of a function: panics with `stack overflow` when less
+    /// than `RED_ZONE` bytes of the task's stack are left (D46, T63). The
+    /// stack's region is aligned, so the offset of the stack pointer in it
+    /// tells how much is left.
+    fn stack_check(&mut self, b: &mut FunctionBuilder) {
+        let pointer = self.backend.pointer();
+        let sp = b.ins().get_stack_pointer(pointer);
+        let offset = b.ins().band_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
+        let low = b
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedLessThan, offset, task::STACK_CHECK as i64);
+        let (overflow, next) = (b.create_block(), b.create_block());
+        b.ins().brif(low, overflow, &[], next, &[]);
+        b.switch_to_block(overflow);
+        b.set_cold_block(overflow);
+        self.call_runtime(b, "hex_stack_overflow", &[]);
+        b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        b.switch_to_block(next);
+    }
+
+    /// At the start of a function and of every loop round: counts down the
+    /// task's budget in the header at the start of its region, and lets
+    /// other tasks run when it is spent (D30, T63).
+    fn budget_check(&mut self, b: &mut FunctionBuilder) {
+        let pointer = self.backend.pointer();
+        let flags = MemFlagsData::trusted();
+        let sp = b.ins().get_stack_pointer(pointer);
+        let header = b.ins().band_imm_s(sp, !(task::STACK_ALIGN as i64 - 1));
+        let budget = b.ins().load(types::I64, flags, header, 0);
+        let left = b.ins().iadd_imm_s(budget, -1);
+        b.ins().store(flags, left, header, 0);
+        let spent = b.ins().icmp_imm_s(IntCC::SignedLessThan, left, 0);
+        let (preempt, next) = (b.create_block(), b.create_block());
+        b.ins().brif(spent, preempt, &[], next, &[]);
+        b.switch_to_block(preempt);
+        b.set_cold_block(preempt);
+        self.call_runtime(b, "hex_preempt", &[]);
+        b.ins().jump(next, &[]);
+        b.switch_to_block(next);
+    }
+
     fn get(&self, b: &mut FunctionBuilder, var: VarId) -> Option<ClifValue> {
         self.vars[var.0 as usize].map(|v| b.use_var(v))
     }
@@ -834,6 +883,7 @@ impl Emit<'_> {
                 let (head, next, exit) = (b.create_block(), b.create_block(), b.create_block());
                 b.ins().jump(head, &[]);
                 b.switch_to_block(head);
+                self.budget_check(b);
                 self.loops.push((exit, next));
                 self.done = false;
                 self.block(b, body);
