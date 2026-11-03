@@ -166,8 +166,15 @@ fn Main.main.closure@11:13(v0: obj, v2: i64) -> unit {
   return v5
 }
 
-extern fn drop(u64, obj)(v0: obj) -> unit {
-  dec v0.1
-  v1: unit = ()
-  return v1
+extern fn drop(u64, obj)(v0: obj, v1: u64) -> unit {
+  v4: u64 = 0
+  v3: bool = eq v1, v4
+  if v3 {
+    dec v0.1
+  } else {
+    v5: obj = peek v0.1
+    v6: unit = runtime hex_share(v5)
+  }
+  v2: unit = ()
+  return v2
 }

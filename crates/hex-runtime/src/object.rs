@@ -4,14 +4,26 @@
 //!
 //! Literals are objects in the program's data, with [`STATIC_RC`] as their
 //! count; they are never counted or freed.
+//!
+//! Counts are plain until an object is shared between tasks, which may run
+//! on different threads (D41, T65): [`hex_share`] then sets [`SHARED`] in
+//! the count of the object and of everything it holds, and from then on
+//! its count changes atomically. A shared object is never unique, so
+//! copy-on-write always copies it instead of changing it in place, as in
+//! Lean 4: what another thread can see never changes.
 
 use std::alloc::{alloc, dealloc, Layout};
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{fence, AtomicI64, AtomicU64, Ordering};
 
-/// Releases what an object holds, such as the elements of an array, just
-/// before the object itself is freed.
-pub type DropFn = unsafe extern "C" fn(*mut Header);
+/// Called with [`RELEASE`] to release what an object holds, such as the
+/// elements of an array, just before the object itself is freed; with
+/// [`SHARE`] to pass [`hex_share`] to each object it holds.
+pub type DropFn = unsafe extern "C" fn(*mut Header, u64);
+
+/// What a [`DropFn`] does.
+pub const RELEASE: u64 = 0;
+pub const SHARE: u64 = 1;
 
 /// The start of every heap object.
 #[repr(C)]
@@ -33,6 +45,21 @@ pub const ALIGN: usize = 8;
 
 /// The count of an object in the program's data, which is never freed.
 pub const STATIC_RC: u64 = u64::MAX;
+
+/// Set in the count of a shared object: the bits below it are the count,
+/// changed atomically.
+pub const SHARED: u64 = 1 << 62;
+
+/// The count of `object`, read atomically: another thread may be changing
+/// it if the object is shared.
+///
+/// # Safety
+///
+/// `object` must be a live object.
+pub unsafe fn count_word(object: *const Header) -> &'static AtomicU64 {
+    // SAFETY: `rc` is the first field, a `u64`, as an `AtomicU64` is.
+    unsafe { &*(object as *const AtomicU64) }
+}
 
 /// Objects allocated and not yet freed, for `HEX_LEAK_CHECK` (see
 /// [`crate::entry`]).
@@ -70,11 +97,16 @@ pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Head
 /// `object` must be a live object.
 #[no_mangle]
 pub unsafe extern "C" fn hex_inc(object: *mut Header) {
-    // A static object may be in read-only memory: never write its count.
-    let header = &mut *object;
-    match header.rc {
-        STATIC_RC => {}
-        rc => header.rc = rc + 1,
+    let count = count_word(object);
+    let rc = count.load(Ordering::Relaxed);
+    if rc == STATIC_RC {
+        // It may be in read-only memory: never write its count.
+    } else if rc & SHARED != 0 {
+        // A new reference comes from an existing one, so no ordering is
+        // needed, as in `Arc::clone`.
+        count.fetch_add(1, Ordering::Relaxed);
+    } else {
+        count.store(rc + 1, Ordering::Relaxed);
     }
 }
 
@@ -85,12 +117,20 @@ pub unsafe extern "C" fn hex_inc(object: *mut Header) {
 /// `object` must be a live object, and the caller must own the reference.
 #[no_mangle]
 pub unsafe extern "C" fn hex_dec(object: *mut Header) {
-    let header = &mut *object;
-    if header.rc == STATIC_RC {
+    let count = count_word(object);
+    let rc = count.load(Ordering::Relaxed);
+    if rc == STATIC_RC {
         return;
     }
-    header.rc -= 1;
-    if header.rc != 0 {
+    if rc & SHARED != 0 {
+        // As in `Arc::drop`: whoever releases the last reference sees
+        // every other thread's use of the object.
+        if count.fetch_sub(1, Ordering::Release) != SHARED + 1 {
+            return;
+        }
+        fence(Ordering::Acquire);
+    } else if rc > 1 {
+        count.store(rc - 1, Ordering::Relaxed);
         return;
     }
     // A drop function releases the fields, which may release theirs: a
@@ -114,13 +154,17 @@ thread_local! {
     static DROPPING: Cell<bool> = const { Cell::new(false) };
     /// Objects whose count reached zero, still to be freed.
     static PENDING: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
+    /// Whether this thread is in [`hex_share`]'s loop.
+    static SHARING: Cell<bool> = const { Cell::new(false) };
+    /// Objects still to mark as shared.
+    static TO_SHARE: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Runs the drop function of an object whose count is zero, then frees it.
 unsafe fn free(object: *mut Header) {
     let header = &*object;
     if let Some(drop) = header.drop {
-        drop(object);
+        drop(object, RELEASE);
     }
     let size = header.size;
     dealloc(object as *mut u8, layout(size));
@@ -135,7 +179,49 @@ unsafe fn free(object: *mut Header) {
 /// `object` must be a live object.
 #[no_mangle]
 pub unsafe extern "C" fn hex_is_unique(object: *const Header) -> bool {
-    (*object).rc == 1
+    // A shared object never is: its count has `SHARED` set.
+    count_word(object).load(Ordering::Acquire) == 1
+}
+
+/// Marks `object` and every object it holds as shared, so their counts
+/// change atomically from now on (D41). Objects already shared, and the
+/// objects they hold, are not visited again.
+///
+/// # Safety
+///
+/// `object` must be a live object that no other thread can reach yet.
+#[no_mangle]
+pub unsafe extern "C" fn hex_share(object: *mut Header) {
+    // A drop function shares an object's fields by calling this again; as
+    // in `hex_dec`, those wait in `TO_SHARE`, so long lists need no deep
+    // recursion.
+    if SHARING.with(|sharing| sharing.replace(true)) {
+        TO_SHARE.with(|queue| queue.borrow_mut().push(object));
+        return;
+    }
+    let mut next = Some(object);
+    while let Some(object) = next {
+        let count = count_word(object);
+        let rc = count.load(Ordering::Relaxed);
+        if rc != STATIC_RC && rc & SHARED == 0 {
+            count.store(rc | SHARED, Ordering::Relaxed);
+            if let Some(drop) = (*object).drop {
+                drop(object, SHARE);
+            }
+        }
+        next = TO_SHARE.with(|queue| queue.borrow_mut().pop());
+    }
+    SHARING.with(|sharing| sharing.set(false));
+}
+
+/// Whether `object` is shared.
+///
+/// # Safety
+///
+/// `object` must be a live object.
+pub unsafe fn is_shared(object: *const Header) -> bool {
+    let rc = count_word(object).load(Ordering::Relaxed);
+    rc != STATIC_RC && rc & SHARED != 0
 }
 
 /// The value of `object`, right after its header.
@@ -161,8 +247,10 @@ mod tests {
 
     static DROPPED: AtomicUsize = AtomicUsize::new(0);
 
-    unsafe extern "C" fn count_drop(_: *mut Header) {
-        DROPPED.fetch_add(1, Ordering::Relaxed);
+    unsafe extern "C" fn count_drop(_: *mut Header, mode: u64) {
+        if mode == RELEASE {
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     #[test]
@@ -192,10 +280,14 @@ mod tests {
     }
 
     /// An object holding the next one, as a list's nodes do.
-    unsafe extern "C" fn drop_next(object: *mut Header) {
+    unsafe extern "C" fn drop_next(object: *mut Header, mode: u64) {
         let next = *(payload(object) as *const *mut Header);
         if !next.is_null() {
-            hex_dec(next);
+            if mode == SHARE {
+                hex_share(next);
+            } else {
+                hex_dec(next);
+            }
         }
     }
 
@@ -217,6 +309,30 @@ mod tests {
     }
 
     #[test]
+    fn sharing_marks_everything_reachable() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let mut head: *mut Header = std::ptr::null_mut();
+            let mut nodes = Vec::new();
+            for _ in 0..100_000 {
+                let node = hex_alloc(HEADER_SIZE as u64 + 8, Some(drop_next));
+                *(payload(node) as *mut *mut Header) = head;
+                head = node;
+                nodes.push(node);
+            }
+            hex_share(head);
+            assert!(nodes.iter().all(|n| is_shared(*n)));
+            assert!(!hex_is_unique(head), "a shared object is never unique");
+            hex_inc(head);
+            assert_eq!(count_word(head).load(Ordering::Relaxed), SHARED + 2);
+            hex_dec(head);
+            hex_dec(head);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
     fn static_objects_are_never_counted() {
         let mut object = Header {
             rc: STATIC_RC,
@@ -228,6 +344,7 @@ mod tests {
             hex_inc(&mut object);
             hex_dec(&mut object);
             hex_dec(&mut object);
+            hex_share(&mut object);
         }
         assert_eq!(object.rc, STATIC_RC);
         assert_eq!(DROPPED.load(Ordering::Relaxed), before);

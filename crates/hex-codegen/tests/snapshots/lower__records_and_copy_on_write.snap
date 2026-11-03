@@ -111,17 +111,33 @@ fn Main.build(v0: obj) -> obj {
   return v14
 }
 
-extern fn drop(obj, i64)(v0: obj) -> unit {
-  dec v0.0
-  v1: unit = ()
-  return v1
+extern fn drop(obj, i64)(v0: obj, v1: u64) -> unit {
+  v4: u64 = 0
+  v3: bool = eq v1, v4
+  if v3 {
+    dec v0.0
+  } else {
+    v5: obj = peek v0.0
+    v6: unit = runtime hex_share(v5)
+  }
+  v2: unit = ()
+  return v2
 }
 
-extern fn drop(i64, obj, obj)(v0: obj) -> unit {
-  dec v0.1
-  dec v0.2
-  v1: unit = ()
-  return v1
+extern fn drop(i64, obj, obj)(v0: obj, v1: u64) -> unit {
+  v4: u64 = 0
+  v3: bool = eq v1, v4
+  if v3 {
+    dec v0.1
+    dec v0.2
+  } else {
+    v5: obj = peek v0.1
+    v6: unit = runtime hex_share(v5)
+    v7: obj = peek v0.2
+    v8: unit = runtime hex_share(v7)
+  }
+  v2: unit = ()
+  return v2
 }
 
 fn Main.rename(v0: obj) -> obj {
@@ -155,8 +171,15 @@ fn Main.rename(v0: obj) -> obj {
   return v1
 }
 
-extern fn drop(i64, obj)(v0: obj) -> unit {
-  dec v0.1
-  v1: unit = ()
-  return v1
+extern fn drop(i64, obj)(v0: obj, v1: u64) -> unit {
+  v4: u64 = 0
+  v3: bool = eq v1, v4
+  if v3 {
+    dec v0.1
+  } else {
+    v5: obj = peek v0.1
+    v6: unit = runtime hex_share(v5)
+  }
+  v2: unit = ()
+  return v2
 }

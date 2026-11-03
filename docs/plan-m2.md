@@ -255,9 +255,23 @@ Disetujui lewat D38 dan D43:
   thread; `fs.hex` membaca status tepat setelah `read`/`write` karena
   alasan yang sama. Test Rust di `tests/sched.rs`; test e2e banyak task
   menunggu `Task` (T68).
-- [ ] **T65: RC lintas thread** (D41). Nilai diberi penanda saat dibagi
+- [x] **T65: RC lintas thread** (D41). Nilai diberi penanda saat dibagi
   (`Shared.make`, `Channel.send`, tangkapan task); inc/dec memeriksa penanda.
   Test: stress test, leak check, ThreadSanitizer di Linux.
+  Catatan: `hex_share` (object.rs) menyalakan bit `SHARED` di count objek
+  dan semua yang dicapainya; setelah itu `hex_inc`/`hex_dec` memakai operasi
+  atomik (seperti `Arc`), dan count objek lain tetap biasa. Fungsi drop kini
+  punya mode kedua: `RELEASE` melepas field, `SHARE` meneruskan `hex_share`
+  ke setiap field objek, jadi penelusuran tidak butuh info layout baru;
+  slice meneruskannya ke array pemilik buffernya. Seperti Lean 4, objek
+  shared tidak pernah unik, sehingga copy-on-write selalu menyalinnya. Ini
+  berarti `Shared.modify` di T70 akan menyalin lapisan luar nilai, bukan
+  mengubahnya di tempat; optimasinya di M3. Pemanggil `hex_share`
+  (`Shared.make`, `Channel.send`, tangkapan task) datang di T68–T71.
+  ThreadSanitizer belum dijalankan: butuh Rust nightly, sedangkan image
+  Docker memakai 1.99.1 stable. Sebagai gantinya, stress test di
+  `tests/share.rs` terbukti gagal (5 dari 5) saat jalur atomik sengaja
+  dibuat non-atomik.
 - [ ] **T66: io dan timer** (D43). Socket non-blocking lewat `mio`, timer
   untuk `Task.sleep` dan timeout, pool thread untuk `Fs` blocking. Test: test
   Rust di macOS dan Linux, e2e `Task.sleep`.

@@ -292,24 +292,47 @@ impl<'a> Lowerer<'a> {
         if let Some(func) = self.drops.get(fields) {
             return Some(*func);
         }
-        let object = VarId(0);
-        let unit = VarId(1);
-        let mut body = Vec::new();
+        // `mode` is `hex_runtime::object::RELEASE`, to release the fields
+        // as the object is freed, or `SHARE`, to share them (D41, T65).
+        let (object, mode, unit, release) = (VarId(0), VarId(1), VarId(2), VarId(3));
+        let mode_ty = Ty::Int {
+            bits: 64,
+            signed: false,
+        };
+        let mut vars = vec![Ty::Obj, mode_ty, Ty::Unit, Ty::Bool, mode_ty];
+        let mut released = Vec::new();
+        let mut shared = Vec::new();
         for (ty, slot) in fields.iter().zip(slots(fields)) {
             if let (Ty::Obj, Some(slot)) = (ty, slot) {
-                body.push(Stmt::DecField(object, slot));
+                released.push(Stmt::DecField(object, slot));
+                let field = VarId(vars.len() as u32);
+                vars.push(Ty::Obj);
+                shared.push(Stmt::Let(field, Value::Peek(object, slot)));
+                let done = VarId(vars.len() as u32);
+                vars.push(Ty::Unit);
+                shared.push(Stmt::Let(done, Value::Runtime("hex_share", vec![field])));
             }
         }
-        body.push(Stmt::Let(unit, Value::Const(Const::Unit)));
-        body.push(Stmt::Return(unit));
+        let zero = VarId(4);
+        let body = vec![
+            Stmt::Let(zero, Value::Const(Const::Int(0))),
+            Stmt::Let(release, Value::Compare(CmpOp::Eq, mode, zero)),
+            Stmt::If {
+                cond: release,
+                then: released,
+                else_: shared,
+            },
+            Stmt::Let(unit, Value::Const(Const::Unit)),
+            Stmt::Return(unit),
+        ];
         let shown: Vec<String> = fields.iter().map(Ty::to_string).collect();
         let func = self.add(Function {
             name: format!("drop({})", shown.join(", ")),
             export: None,
             conv: Conv::C,
-            params: vec![object],
+            params: vec![object, mode],
             ret: Ty::Unit,
-            vars: vec![Ty::Obj, Ty::Unit],
+            vars,
             body,
         });
         self.drops.insert(fields.to_vec(), func);

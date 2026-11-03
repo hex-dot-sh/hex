@@ -135,7 +135,7 @@ pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Heade
 /// `object` must be a live array.
 #[no_mangle]
 pub unsafe extern "C" fn hex_array_is_unique(object: *const Header) -> bool {
-    (*object).rc == 1 && owner(object).is_null()
+    crate::object::hex_is_unique(object) && owner(object).is_null()
 }
 
 /// A new array with the same elements as `object`, in a buffer of its own.
@@ -258,8 +258,20 @@ unsafe fn release(object: *mut Header) {
 ///
 /// `object` must be an array that is being freed.
 #[no_mangle]
-pub unsafe extern "C" fn hex_drop_array(object: *mut Header) {
+pub unsafe extern "C" fn hex_drop_array(object: *mut Header, mode: u64) {
+    if mode == crate::object::SHARE {
+        share_owner(object);
+        return;
+    }
     release(object);
+}
+
+/// Shares the array a slice's buffer belongs to.
+unsafe fn share_owner(object: *mut Header) {
+    let parent = owner(object);
+    if !parent.is_null() {
+        crate::object::hex_share(parent);
+    }
 }
 
 /// The drop function of an array whose elements are objects: an array
@@ -269,7 +281,17 @@ pub unsafe extern "C" fn hex_drop_array(object: *mut Header) {
 ///
 /// `object` must be an array of objects that is being freed.
 #[no_mangle]
-pub unsafe extern "C" fn hex_drop_object_array(object: *mut Header) {
+pub unsafe extern "C" fn hex_drop_object_array(object: *mut Header, mode: u64) {
+    if mode == crate::object::SHARE {
+        // A slice's elements belong to its owner.
+        if owner(object).is_null() {
+            for index in 0..len(object) {
+                crate::object::hex_share(object_at(object, index));
+            }
+        }
+        share_owner(object);
+        return;
+    }
     if owner(object).is_null() {
         for index in 0..len(object) {
             hex_dec(object_at(object, index));

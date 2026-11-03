@@ -103,8 +103,11 @@ unsafe fn buf<'a>(object: *const Header) -> &'a mut Vec<u8> {
     &mut *((object as *const u8).add(HEADER_SIZE) as *const *mut Vec<u8>).read()
 }
 
-unsafe extern "C" fn drop_buf(object: *mut Header) {
-    drop(Box::from_raw(buf(object)));
+unsafe extern "C" fn drop_buf(object: *mut Header, mode: u64) {
+    // A buffer holds no objects to share.
+    if mode == crate::object::RELEASE {
+        drop(Box::from_raw(buf(object)));
+    }
 }
 
 /// A new string with the buffer's text; borrows the buffer.
