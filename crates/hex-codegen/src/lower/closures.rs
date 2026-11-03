@@ -282,7 +282,7 @@ impl Lowerer<'_> {
 
     /// The code of a closure for the function instance `func`, with
     /// parameters stored as `params`: it calls `func` with them.
-    fn function_code(&mut self, func: FuncId, params: &[Ty], ret: Ty) -> FuncId {
+    pub(super) fn function_code(&mut self, func: FuncId, params: &[Ty], ret: Ty) -> FuncId {
         let key = format!("function {}", func.0);
         if let Some(code) = self.wrappers.get(&key) {
             return *code;
@@ -560,6 +560,21 @@ impl Builder<'_, '_> {
             let params = self.cx.param_tys(&params, expr.span);
             let ret = self.cx.ty(&ret, expr.span);
             let code = self.cx.function_code(func, &params, ret);
+            let address = self.let_(U64, Value::FuncAddr(code));
+            return self.construct_fields(0, vec![address]);
+        }
+        if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
+            // `Json.array(todos, Todo.toJson)`: the derived function's code.
+            let func = self.cx.json_function(ty, writes, expr.span);
+            let param = if writes {
+                self.cx.ty(
+                    &Type::Con(hex_types::TyCon::Named(ty), Vec::new()),
+                    expr.span,
+                )
+            } else {
+                Ty::Obj
+            };
+            let code = self.cx.function_code(func, &[param], Ty::Obj);
             let address = self.let_(U64, Value::FuncAddr(code));
             return self.construct_fields(0, vec![address]);
         }

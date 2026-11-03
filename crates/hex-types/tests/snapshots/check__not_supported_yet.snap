@@ -20,21 +20,13 @@ error: `impl` blocks in a program are not supported yet
   |
   = help: Eq, Ord, Hash and Show come automatically; write a plain function instead
 
-error: `@deriving(json)` is not supported yet
- --> test.hex:7:11
-  |
-7 | @deriving(json)
-  |           ^^^^ planned for M2
-  |
-  = help: `@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and `sql` in M5
-
 error: `@deriving(sql)` is not supported yet
  --> test.hex:9:17
   |
 9 | @deriving(from, sql, eq, nope)
   |                 ^^^ planned for M5
   |
-  = help: `@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and `sql` in M5
+  = help: `@deriving(from)`, `flags` and `json` work; `sql` comes in M5
 
 error: `eq` needs no deriving
  --> test.hex:9:22
@@ -52,13 +44,13 @@ error: cannot derive `nope`
   |
   = help: Hex derives `from`, `json`, `flags` and `sql` (§8)
 
-error: `@json.key` is not supported yet
+error: `@json.key` needs `@deriving(json)`
   --> test.hex:11:11
    |
 11 | type c = {@json.key("id") x: int}
-   |           ^^^^^^^^^^^^^^^ planned for M2
+   |           ^^^^^^^^^^^^^^^ this type does not derive JSON
    |
-   = help: remove it for now
+   = help: add `@deriving(json)` above the type, or remove the attribute
 
 error: `@noShow` is not supported yet
   --> test.hex:12:1
@@ -74,4 +66,4 @@ error: unknown attribute `@memo`
 14 | @memo
    | ^^^^^ not an attribute Hex knows
    |
-   = help: Hex has `@deriving(from)` and `@deriving(flags)`
+   = help: Hex has `@deriving(from)`, `@deriving(flags)` and `@deriving(json)`

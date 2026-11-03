@@ -1,0 +1,148 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type plain = {x: int}\\n\\\n         @deriving(json)\\n@json.case(\\\"shout\\\")\\n\\\n         type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, \\\n         @json.default(\\\"x\\\") d: int, @json.default(1) o?: int, @json.string w: string, \\\n         @json.nope q: int, @json.key(1) k: int}\\n\\\n         @deriving(json)\\ntype same = {a: int, @json.key(\\\"a\\\") b: int}\\n\\\n         @deriving(json)\\ntype box<'a> = {value: 'a}\\n\\\n         @deriving(json)\\ntype id = int\\n\\\n         @deriving(json)\\ntype shape = Circle(plain) | Square({side: plain})\\n\\\n         type loose = {@json.key(\\\"x\\\") y: int}\\n\\\n         let missing = plainToJson\\n\")"
+---
+missing: _
+
+error: cannot find value `plainToJson`
+  --> test.hex:14:15
+   |
+14 | let missing = plainToJson
+   |               ^^^^^^^^^^^ not found in this scope
+
+error: `@json.case` needs a case name
+ --> test.hex:3:1
+  |
+3 | @json.case("shout")
+  | ^^^^^^^^^^^^^^^^^^^ expected one string
+  |
+  = help: write `@json.case("snake_case")`, `"camelCase"` or `"kebab-case"`
+
+error: field `p` cannot be converted to JSON
+ --> test.hex:4:13
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |             ^ `plain` has no JSON form
+  |
+  = help: add `@deriving(json)` above `type plain`
+
+error: field `f` cannot be converted to JSON
+ --> test.hex:4:23
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                       ^ `int => int` has no JSON form
+  |
+  = help: use `int`, `float`, `bool`, `string`, `option`, `array`, `Json.t`, or a type with `@deriving(json)`
+
+error: field `n` cannot be converted to JSON
+ --> test.hex:4:38
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                      ^ `i32` has no JSON form
+  |
+  = help: `@deriving(json)` reads `int` and `float` numbers in M2 (D55); use one of those
+
+error: field `pair` cannot be converted to JSON
+ --> test.hex:4:46
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                              ^^^^ `(int, int)` has no JSON form
+  |
+  = help: use `int`, `float`, `bool`, `string`, `option`, `array`, `Json.t`, or a type with `@deriving(json)`
+
+error: `@json.skip` needs an optional field
+ --> test.hex:4:64
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                                                ^^^^^^^^^^ `s` must always have a value
+  |
+  = help: write `s?: ...`, so a skipped field reads as `None`
+
+error: `@json.default` needs a literal of the field's type
+ --> test.hex:4:83
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                                                                   ^^^^^^^^^^^^^^^^^^ expected one `int` literal
+  |
+  = help: write a literal such as `@json.default(false)` or `@json.default(0)`
+
+error: `@json.default` is for a field that is not optional
+ --> test.hex:4:110
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                                                                                              ^^^^^^^^^^^^^^^^ an optional field is already `None` when its key is missing
+  |
+  = help: remove `@json.default`, or make the field required
+
+error: `@json.string` is for a number field
+ --> test.hex:4:136
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                                                                                                                        ^^^^^^^^^^^^ `w` is not an `int` or a `float`
+  |
+  = help: remove it; only numbers are sent as strings
+
+error: unknown attribute `@json.nope`
+ --> test.hex:4:160
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                                                                                                                                                ^^^^^^^^^^ not a JSON attribute
+  |
+  = help: the field attributes are `@json.key`, `@json.skip`, `@json.default` and `@json.string`
+
+error: `@json.key` needs the key
+ --> test.hex:4:179
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, @json.default("x") d: int, @json.default(1) o?: int, @json.string w: string, @json.nope q: int, @json.key(1) k: int}
+  |                                                                                                                                                                                   ^^^^^^^^^^^^ expected one string
+  |
+  = help: write `@json.key("full_name")`
+
+error: `a` and `b` both use the JSON key `a`
+ --> test.hex:6:37
+  |
+6 | type same = {a: int, @json.key("a") b: int}
+  |              - `a` uses `a` too
+  |                                     ^ this key is already used
+  |
+  = help: give one of them another key with `@json.key("...")`
+
+error: `@deriving(json)` does not allow type parameters
+ --> test.hex:8:6
+  |
+8 | type box<'a> = {value: 'a}
+  |      ^^^ `box` has type parameters
+  |
+  = help: derive JSON for a concrete type, as in `type todo = {id: int}`
+
+error: `@deriving(json)` needs a record or a variant
+  --> test.hex:10:6
+   |
+10 | type id = int
+   |      ^^ `id` is another name for a type
+   |
+   = help: derive JSON for the type it names instead
+
+error: the payload of `Circle` cannot be converted to JSON
+  --> test.hex:12:21
+   |
+12 | type shape = Circle(plain) | Square({side: plain})
+   |                     ^^^^^ `plain` has no JSON form
+   |
+   = help: add `@deriving(json)` above `type plain`
+
+error: field `side` cannot be converted to JSON
+  --> test.hex:12:38
+   |
+12 | type shape = Circle(plain) | Square({side: plain})
+   |                                      ^^^^ `plain` has no JSON form
+   |
+   = help: add `@deriving(json)` above `type plain`
+
+error: `@json.key` needs `@deriving(json)`
+  --> test.hex:13:15
+   |
+13 | type loose = {@json.key("x") y: int}
+   |               ^^^^^^^^^^^^^^ this type does not derive JSON
+   |
+   = help: add `@deriving(json)` above the type, or remove the attribute

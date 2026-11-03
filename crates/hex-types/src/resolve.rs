@@ -99,6 +99,12 @@ pub struct Resolution {
     pub closure_marks: HashMap<DefId, Vec<(usize, ClosureMark)>>,
     /// `Error.t`, once the program uses the `Error` module (D16).
     pub error_type: Option<DefId>,
+    /// The functions `@deriving(json)` writes, with the span of their
+    /// type's name and whether they write JSON (`toJson`) or read it
+    /// (`fromJson`).
+    pub json_values: HashMap<DefId, (Span, bool)>,
+    /// The `Json` module, once a type derives `json` (T61).
+    pub json_module: Option<DefId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -141,7 +147,7 @@ pub struct Members {
 }
 
 impl Members {
-    fn get(&self, ns: Ns, name: &str) -> Option<DefId> {
+    pub(crate) fn get(&self, ns: Ns, name: &str) -> Option<DefId> {
         let names = match ns {
             Ns::Value => &self.values,
             Ns::Type => &self.types,
@@ -192,7 +198,7 @@ pub fn resolve_program(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ns {
+pub(crate) enum Ns {
     Value,
     Type,
     Constructor,
@@ -1052,17 +1058,24 @@ impl<'a> Resolver<'a> {
 
     /// The functions `@deriving(json)` writes (§8): `toJson` and `fromJson`
     /// for a type `t`, `createToJson` and `createFromJson` for `create`.
-    /// Their types come with JSON in M2; until then they are not checked.
+    /// The checker gives them their types (T61). Deriving loads `Json`, so
+    /// their types can name `Json.t`.
     fn derived_values(&mut self, item: &Item, type_item: &TypeItem) {
-        let json = item.decorators.iter().any(|d| {
-            matches!(d.name.segments.as_slice(), [n] if n.text == "deriving")
-                && d.args.iter().flatten().any(|arg| {
-                    matches!(&arg.kind, ExprKind::Var(path)
+        let json = item.decorators.iter().find_map(|d| {
+            let derives = matches!(d.name.segments.as_slice(), [n] if n.text == "deriving");
+            d.args.iter().flatten().find(|arg| {
+                derives
+                    && matches!(&arg.kind, ExprKind::Var(path)
                         if matches!(path.segments.as_slice(), [n] if n.text == "json"))
-                })
+            })
         });
-        if !json {
+        let Some(json) = json else {
             return;
+        };
+        if self.res.json_module.is_none() {
+            if let FileState::Done(def) = self.file_module(&["Json".to_string()], json.span) {
+                self.res.json_module = Some(def);
+            }
         }
         for def in &type_item.defs {
             let prefix = if def.name.text == "t" {
@@ -1070,7 +1083,7 @@ impl<'a> Resolver<'a> {
             } else {
                 &def.name.text
             };
-            for suffix in ["ToJson", "FromJson"] {
+            for (suffix, writes) in [("ToJson", true), ("FromJson", false)] {
                 let name = if prefix.is_empty() {
                     let mut s = suffix.to_string();
                     s[..1].make_ascii_lowercase();
@@ -1083,6 +1096,7 @@ impl<'a> Resolver<'a> {
                     top_level: true,
                 };
                 let id = self.new_def(&name, kind, None);
+                self.res.json_values.insert(id, (def.name.span, writes));
                 self.scope().values.push((name, id));
             }
         }

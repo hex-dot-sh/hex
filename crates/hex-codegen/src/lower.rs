@@ -34,6 +34,7 @@ mod derive;
 mod errors;
 mod flags;
 mod intrinsics;
+mod json;
 mod patterns;
 mod values;
 
@@ -61,6 +62,7 @@ pub fn lower(
         drops: HashMap::new(),
         derived: HashMap::new(),
         flag_parsers: HashMap::new(),
+        json_codecs: HashMap::new(),
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
         values: Vec::new(),
@@ -132,6 +134,9 @@ struct Lowerer<'a> {
     derived: HashMap<(derive::Derive, String), FuncId>,
     /// The generated `Flag.parse` for each `@deriving(flags)` record.
     flag_parsers: HashMap<DefId, FuncId>,
+    /// The writers and readers of `@deriving(json)` (T61), by role,
+    /// `@json.string` and type.
+    json_codecs: HashMap<(bool, bool, bool, String), FuncId>,
     /// The code of the closures for named functions and constructors used
     /// as values.
     wrappers: HashMap<String, FuncId>,
@@ -1487,6 +1492,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             let mut subst = HashMap::new();
             bind(&scheme.ty, &used, &mut subst);
             let func = self.cx.instance(id, subst, callee.span);
+            let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
+            return self.let_(ret, Value::Call(func, args));
+        }
+        if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
+            // `toJson` or `fromJson` of a type with `@deriving(json)`.
+            let func = self.cx.json_function(ty, writes, callee.span);
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             return self.let_(ret, Value::Call(func, args));
         }

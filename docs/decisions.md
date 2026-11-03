@@ -1124,3 +1124,29 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   yang sudah ada; kebalikannya tidak.
 - **Keputusan:** A.
 - **Status:** diputuskan (Damaera, 2026-11-03)
+
+## [2026-11-03] D55. Detail `@deriving(json)` di M2
+- **Konteks:** Reference §8 memberi tabel bentuk JSON dan atribut `@json.*`,
+  tetapi beberapa detail tidak disebut. Muncul di T61.
+- **Usulan:**
+  1. Nama fungsi: `toJson`/`fromJson` untuk tipe `t`, dan
+     `<nama>ToJson`/`<nama>FromJson` untuk tipe lain (`createToJson`,
+     `createFromJson`), sesuai "and so on" di §8.
+  2. Angka: di M2 hanya `int` dan `float`. `i8`–`u64`, `f32`, serta
+     `i128`/`u128` sebagai string (§8) menjadi error yang menyebut D55, dan
+     dibuat nanti. Untuk itu perlu konversi dan pengecekan rentang yang belum
+     ada di stdlib.
+  3. Field `option<T>` (tanpa `?`): key harus ada, dan `null` berarti
+     `None`. Field opsional `x?: T`: key yang hilang atau `null` berarti
+     `None`, dan `None` ditulis tanpa key.
+  4. Varian: konstruktor tanpa payload ditulis sebagai string, satu payload
+     sebagai `value`, beberapa payload sebagai array di `value`, dan inline
+     record sebagai objek di `value`. `@json.case` tidak mengubah nama tag.
+  5. `@json.default` hanya menerima literal `int`, `float`, `bool` atau
+     `string` yang cocok dengan tipe field, dan tidak untuk field opsional.
+  6. `@json.*` pada tipe tanpa `@deriving(json)` menjadi error, juga pada
+     tipe dasar yang hanya dipakai lewat type spread (D28).
+  7. Tipe dengan parameter tidak bisa `@deriving(json)`, seperti
+     `@deriving(flags)`.
+- **Status:** terbuka (diterapkan di T61 sesuai usulan; butir 2 perlu
+  persetujuan)

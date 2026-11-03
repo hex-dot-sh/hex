@@ -1,0 +1,447 @@
+//! `@deriving(json)` (reference §8, D48, D49, T61).
+//!
+//! A type that derives JSON gets `toJson: t => Json.t` and
+//! `fromJson: Json.t => result<t, Json.decodeError>` (`createToJson` and
+//! `createFromJson` for a type `create`), which the resolver declared. This
+//! checks that every field has a JSON form, reads the `@json.*` attributes
+//! into a [`JsonField`] per field, and gives those functions their types.
+//! The compiler writes their bodies.
+
+use hex_syntax::ast::*;
+use hex_syntax::{Diagnostic, Span};
+
+use super::Checker;
+use crate::resolve::{DefId, Ns};
+use crate::types::{CtorPayload, DeclBody, FieldType, JsonDefault, JsonField, Param, Scheme};
+use crate::{TyCon, Type};
+
+/// The names `@json.case` accepts.
+const CASES: [&str; 3] = ["snake_case", "camelCase", "kebab-case"];
+
+impl Checker<'_> {
+    /// Checks the type item `type_item`, which has `@deriving(json)`.
+    pub(super) fn derive_json(&mut self, item: &Item, type_item: &TypeItem) {
+        let Some((json, error)) = self.json_types() else {
+            return;
+        };
+        let case = self.json_case(&item.decorators);
+        let ids: Vec<(DefId, &TypeDef)> = type_item
+            .defs
+            .iter()
+            .filter_map(|def| Some((*self.res.bindings.get(&def.name.span)?, def)))
+            .collect();
+        // Every type of the group first, so they can refer to each other.
+        for (id, _) in &ids {
+            self.out.json.insert(*id, Vec::new());
+        }
+        for (id, def) in &ids {
+            let ok = self.json_def(*id, def, case.as_deref());
+            if !ok {
+                self.out.json.remove(id);
+            }
+            let ty = Type::Con(TyCon::Named(*id), Vec::new());
+            let functions: Vec<(DefId, bool)> = self
+                .res
+                .json_values
+                .iter()
+                .filter(|(_, (span, _))| *span == def.name.span)
+                .map(|(f, (_, writes))| (*f, *writes))
+                .collect();
+            for (function, writes) in functions {
+                let signature = if writes {
+                    Type::Fun(vec![Param::positional(ty.clone())], Box::new(json.clone()))
+                } else {
+                    Type::Fun(
+                        vec![Param::positional(json.clone())],
+                        Box::new(Type::Con(TyCon::Result, vec![ty.clone(), error.clone()])),
+                    )
+                };
+                self.out.def_types.insert(function, Scheme::mono(signature));
+                if ok {
+                    self.out.json_values.insert(function, (*id, writes));
+                }
+            }
+        }
+    }
+
+    /// `Json.t` and `Json.decodeError`.
+    fn json_types(&self) -> Option<(Type, Type)> {
+        let members = self.res.modules.get(&self.res.json_module?)?;
+        let t = members.get(Ns::Type, "t")?;
+        let error = members.get(Ns::Type, "decodeError")?;
+        Some((
+            Type::Con(TyCon::Named(t), Vec::new()),
+            Type::Con(TyCon::Named(error), Vec::new()),
+        ))
+    }
+
+    /// The `@json.case` of a type, checked.
+    fn json_case(&mut self, decorators: &[Decorator]) -> Option<String> {
+        let decorator = decorators
+            .iter()
+            .find(|d| decorator_name(d) == "json.case")?;
+        match string_arg(decorator) {
+            Some(case) if CASES.contains(&case.as_str()) => Some(case),
+            _ => {
+                self.report(
+                    Diagnostic::error("`@json.case` needs a case name", decorator.span)
+                        .with_label("expected one string")
+                        .with_help(
+                            "write `@json.case(\"snake_case\")`, `\"camelCase\"` or \
+                             `\"kebab-case\"`",
+                        ),
+                );
+                None
+            }
+        }
+    }
+
+    /// Checks one type of the group; `false` when it cannot derive JSON.
+    fn json_def(&mut self, id: DefId, def: &TypeDef, case: Option<&str>) -> bool {
+        let Some(decl) = self.out.types.get(&id).cloned() else {
+            return false;
+        };
+        if !decl.params.is_empty() {
+            self.report(
+                Diagnostic::error(
+                    "`@deriving(json)` does not allow type parameters",
+                    def.name.span,
+                )
+                .with_label(format!("`{}` has type parameters", decl.name))
+                .with_help("derive JSON for a concrete type, as in `type todo = {id: int}`"),
+            );
+            return false;
+        }
+        match (&decl.body, &def.body) {
+            (DeclBody::Record(fields), TypeBody::Record(_)) => {
+                let fields = fields.clone();
+                match self.json_fields(&fields, case) {
+                    Some(fields) => {
+                        self.out.json.insert(id, fields);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            (DeclBody::Variant(ctors), TypeBody::Variant(constructors)) => {
+                let mut ok = true;
+                for (ctor, constructor) in ctors.clone().iter().zip(constructors) {
+                    match (&ctor.payload, &constructor.payload) {
+                        (CtorPayload::Tuple(types), Some(Payload::Tuple(exprs))) => {
+                            for (ty, expr) in types.iter().zip(exprs) {
+                                ok &= self.json_form(
+                                    ty,
+                                    expr.span,
+                                    &format!("the payload of `{}`", ctor.name),
+                                );
+                            }
+                        }
+                        (CtorPayload::Record, Some(Payload::Record(_))) => {
+                            let fields = match self.out.types.get(&ctor.id).map(|d| &d.body) {
+                                Some(DeclBody::Record(fields)) => fields.clone(),
+                                _ => continue,
+                            };
+                            match self.json_fields(&fields, case) {
+                                Some(fields) => {
+                                    self.out.json.insert(ctor.id, fields);
+                                }
+                                None => ok = false,
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                ok
+            }
+            _ => {
+                self.report(
+                    Diagnostic::error(
+                        "`@deriving(json)` needs a record or a variant",
+                        def.name.span,
+                    )
+                    .with_label(format!("`{}` is another name for a type", decl.name))
+                    .with_help("derive JSON for the type it names instead"),
+                );
+                false
+            }
+        }
+    }
+
+    /// The JSON form of each field of a record, from its attributes, which
+    /// a type spread copies too (D28); `None` when one has no JSON form or a
+    /// wrong attribute.
+    fn json_fields(&mut self, fields: &[FieldType], case: Option<&str>) -> Option<Vec<JsonField>> {
+        let mut ok = true;
+        let mut out: Vec<JsonField> = Vec::new();
+        let mut keys: Vec<(String, Span, String)> = Vec::new();
+        for field in fields {
+            ok &= self.json_form(&field.ty, field.span, &format!("field `{}`", field.name));
+            let mut json = JsonField {
+                name: field.name.clone(),
+                key: rename(&field.name, case),
+                skip: false,
+                default: None,
+                as_string: false,
+            };
+            for decorator in &field.attributes {
+                ok &= self.json_attribute(decorator, field, &mut json);
+            }
+            if let Some((first, previous)) = keys
+                .iter()
+                .find_map(|(key, span, name)| (*key == json.key).then_some((*span, name.clone())))
+            {
+                ok = false;
+                self.report(
+                    Diagnostic::error(
+                        format!(
+                            "`{previous}` and `{}` both use the JSON key `{}`",
+                            field.name, json.key
+                        ),
+                        field.span,
+                    )
+                    .with_label("this key is already used")
+                    .with_secondary(first, format!("`{previous}` uses `{}` too", json.key))
+                    .with_help("give one of them another key with `@json.key(\"...\")`"),
+                );
+            }
+            keys.push((json.key.clone(), field.span, field.name.clone()));
+            out.push(json);
+        }
+        ok.then_some(out)
+    }
+
+    /// Reads one attribute of `field` into `json`.
+    fn json_attribute(
+        &mut self,
+        decorator: &Decorator,
+        field: &FieldType,
+        json: &mut JsonField,
+    ) -> bool {
+        let name = decorator_name(decorator);
+        let fail = |message: &str, label: &str, help: &str| {
+            Diagnostic::error(message, decorator.span)
+                .with_label(label)
+                .with_help(help)
+        };
+        let problem = match name.as_str() {
+            "json.key" => match string_arg(decorator) {
+                Some(key) => {
+                    json.key = key;
+                    None
+                }
+                None => Some(fail(
+                    "`@json.key` needs the key",
+                    "expected one string",
+                    "write `@json.key(\"full_name\")`",
+                )),
+            },
+            "json.skip" if !field.optional => Some(fail(
+                "`@json.skip` needs an optional field",
+                &format!("`{}` must always have a value", field.name),
+                &format!(
+                    "write `{}?: ...`, so a skipped field reads as `None`",
+                    field.name
+                ),
+            )),
+            "json.skip" => {
+                json.skip = true;
+                None
+            }
+            "json.default" if field.optional => Some(fail(
+                "`@json.default` is for a field that is not optional",
+                "an optional field is already `None` when its key is missing",
+                "remove `@json.default`, or make the field required",
+            )),
+            "json.default" => match default_arg(decorator, &field.ty) {
+                Some(value) => {
+                    json.default = Some(value);
+                    None
+                }
+                None => {
+                    let [shown] = self.show(&[&field.ty]).try_into().expect("one");
+                    Some(fail(
+                        "`@json.default` needs a literal of the field's type",
+                        &format!("expected one `{shown}` literal"),
+                        "write a literal such as `@json.default(false)` or `@json.default(0)`",
+                    ))
+                }
+            },
+            "json.string" if !is_number(&field.ty) => Some(fail(
+                "`@json.string` is for a number field",
+                &format!("`{}` is not an `int` or a `float`", field.name),
+                "remove it; only numbers are sent as strings",
+            )),
+            "json.string" => {
+                json.as_string = true;
+                None
+            }
+            _ if name.starts_with("json.") => Some(fail(
+                &format!("unknown attribute `@{name}`"),
+                "not a JSON attribute",
+                "the field attributes are `@json.key`, `@json.skip`, `@json.default` and \
+                 `@json.string`",
+            )),
+            _ => {
+                self.unsupported_decorator(&name, decorator.span);
+                return false;
+            }
+        };
+        match problem {
+            Some(diagnostic) => {
+                self.report(diagnostic);
+                false
+            }
+            None => true,
+        }
+    }
+
+    /// Whether `ty` has a JSON form, reporting it at `span` for `what`.
+    fn json_form(&mut self, ty: &Type, span: Span, what: &str) -> bool {
+        let ty = self.subst.resolve(ty);
+        let Some(problem) = self.json_problem(&ty) else {
+            return true;
+        };
+        let [shown, inner] = self.show(&[&ty, &problem]).try_into().expect("two");
+        let label = if shown == inner {
+            format!("`{shown}` has no JSON form")
+        } else {
+            format!("it contains `{inner}`, which has no JSON form")
+        };
+        let help = match &problem {
+            Type::Con(TyCon::Named(id), _) if self.out.types.contains_key(id) => {
+                let name = self.res.def(*id).name.clone();
+                format!("add `@deriving(json)` above `type {name}`")
+            }
+            Type::Con(con, _) if is_other_number(*con) => {
+                "`@deriving(json)` reads `int` and `float` numbers in M2 (D55); use one of those"
+                    .to_string()
+            }
+            _ => "use `int`, `float`, `bool`, `string`, `option`, `array`, `Json.t`, or a type \
+                  with `@deriving(json)`"
+                .to_string(),
+        };
+        self.report(
+            Diagnostic::error(format!("{what} cannot be converted to JSON"), span)
+                .with_label(label)
+                .with_help(help),
+        );
+        false
+    }
+
+    /// The part of `ty` that has no JSON form, if any.
+    fn json_problem(&self, ty: &Type) -> Option<Type> {
+        match ty {
+            Type::Con(TyCon::Int | TyCon::Float | TyCon::Bool | TyCon::String, _) => None,
+            Type::Con(TyCon::Option | TyCon::Array, args) => {
+                args.iter().find_map(|arg| self.json_problem(arg))
+            }
+            Type::Con(TyCon::Named(id), args) if args.is_empty() => {
+                let is_json_t = self.json_types().is_some_and(|(json, _)| json == *ty);
+                (!is_json_t && !self.out.json.contains_key(id)).then(|| ty.clone())
+            }
+            Type::Error => None,
+            other => Some(other.clone()),
+        }
+    }
+}
+
+fn decorator_name(decorator: &Decorator) -> String {
+    let parts: Vec<&str> = decorator
+        .name
+        .segments
+        .iter()
+        .map(|n| n.text.as_str())
+        .collect();
+    parts.join(".")
+}
+
+/// The only argument of `decorator`, a string literal.
+fn string_arg(decorator: &Decorator) -> Option<String> {
+    match decorator.args.as_deref() {
+        Some(
+            [Expr {
+                kind: ExprKind::String(text),
+                ..
+            }],
+        ) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// The only argument of `@json.default`, a literal of type `ty`.
+fn default_arg(decorator: &Decorator, ty: &Type) -> Option<JsonDefault> {
+    let [arg] = decorator.args.as_deref()? else {
+        return None;
+    };
+    let (negative, literal) = match &arg.kind {
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => (true, &operand.kind),
+        other => (false, other),
+    };
+    let sign = if negative { -1.0 } else { 1.0 };
+    match (literal, ty) {
+        (
+            ExprKind::Int {
+                digits,
+                suffix: None,
+            },
+            Type::Con(TyCon::Int, _),
+        ) => {
+            let value: i128 = digits.replace('_', "").parse().ok()?;
+            let value = if negative { -value } else { value };
+            i64::try_from(value)
+                .ok()
+                .map(|v| JsonDefault::Int(v.into()))
+        }
+        (
+            ExprKind::Float {
+                digits,
+                suffix: None,
+            },
+            Type::Con(TyCon::Float, _),
+        ) => digits
+            .replace('_', "")
+            .parse::<f64>()
+            .ok()
+            .map(|v| JsonDefault::Float(sign * v)),
+        (ExprKind::Bool(value), Type::Con(TyCon::Bool, _)) if !negative => {
+            Some(JsonDefault::Bool(*value))
+        }
+        (ExprKind::String(text), Type::Con(TyCon::String, _)) if !negative => {
+            Some(JsonDefault::String(text.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `ty` is `int` or `float`, the types `@json.string` sends as text.
+fn is_number(ty: &Type) -> bool {
+    matches!(ty, Type::Con(TyCon::Int | TyCon::Float, _))
+}
+
+fn is_other_number(con: TyCon) -> bool {
+    use TyCon::*;
+    matches!(
+        con,
+        I8 | I16 | I32 | I64 | I128 | U8 | U16 | U32 | U64 | U128 | F32
+    )
+}
+
+/// `name` in the case of `@json.case`. Field names are camelCase.
+fn rename(name: &str, case: Option<&str>) -> String {
+    let separator = match case {
+        Some("snake_case") => '_',
+        Some("kebab-case") => '-',
+        _ => return name.to_string(),
+    };
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            out.push(separator);
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}

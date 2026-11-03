@@ -821,11 +821,12 @@ fn type_spread_copies_field_details() {
     let parsed = parse(&file);
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
-    // `@json.key` comes in M2; the attribute is still copied.
+    // Without `@deriving(json)` the attribute is an error, but it is still
+    // copied.
     assert!(checked
         .diagnostics
         .iter()
-        .all(|d| d.message == "`@json.key` is not supported yet"));
+        .all(|d| d.message == "`@json.key` needs `@deriving(json)`"));
     let admin = checked
         .types
         .values()
@@ -980,6 +981,37 @@ fn json_signatures_and_errors() {
          let hidden = Json.Null\n\
          let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }\n\
          let private = Json.render\n"
+    ));
+}
+
+#[test]
+fn json_deriving_signatures() {
+    insta::assert_snapshot!(dump(
+        "@deriving(json)\ntype t = {id: int, title: string}\n\
+         @deriving(json)\ntype patch = {title?: string}\n\
+         @deriving(json)\ntype rec tree = Leaf | Node(tree, int, tree)\n\
+         let write = toJson\n\
+         let read = fromJson\n\
+         let patched = patchFromJson(Json.null)\n\
+         let all = (xs: array<t>) => Json.array(xs, toJson)\n\
+         let leaf = treeToJson(Leaf)\n"
+    ));
+}
+
+#[test]
+fn json_deriving_errors() {
+    insta::assert_snapshot!(dump(
+        "type plain = {x: int}\n\
+         @deriving(json)\n@json.case(\"shout\")\n\
+         type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, \
+         @json.default(\"x\") d: int, @json.default(1) o?: int, @json.string w: string, \
+         @json.nope q: int, @json.key(1) k: int}\n\
+         @deriving(json)\ntype same = {a: int, @json.key(\"a\") b: int}\n\
+         @deriving(json)\ntype box<'a> = {value: 'a}\n\
+         @deriving(json)\ntype id = int\n\
+         @deriving(json)\ntype shape = Circle(plain) | Square({side: plain})\n\
+         type loose = {@json.key(\"x\") y: int}\n\
+         let missing = plainToJson\n"
     ));
 }
 

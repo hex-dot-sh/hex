@@ -222,7 +222,7 @@ let unicode = (cs: array<char>, at: int): result<(char, int), problem> => {
 }
 
 // The string whose opening quote is just before `at`.
-let stringAt = (cs: array<char>, at: int): result<(string, int), problem> => {
+let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
   let n = Array.length(cs)
   let mut parts = []
   let mut i = at
@@ -268,7 +268,7 @@ let rec value = (cs: array<char>, at: int, depth: int): result<(node, int), prob
     if depth >= deepest { return Error((i, "nested more than 128 levels deep")) }
     if c == '{' { fields(cs, i + 1, depth + 1) } else { list(cs, i + 1, depth + 1) }
   } else if c == '"' {
-    let (s, after) = stringAt(cs, i + 1)?
+    let (s, after) = quoted(cs, i + 1)?
     Ok((Text(s), after))
   } else if c == 't' {
     literal(cs, i, "true", Boolean(true))
@@ -309,7 +309,7 @@ and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem
     i = skip(cs, i)
     if i >= Array.length(cs) { return Error(ended(cs)) }
     if cs[i] != '"' { return Error((i, "expected a string key")) }
-    let (key, afterKey) = stringAt(cs, i + 1)?
+    let (key, afterKey) = quoted(cs, i + 1)?
     i = skip(cs, afterKey)
     if i >= Array.length(cs) { return Error(ended(cs)) }
     if cs[i] != ':' { return Error((i, "expected `:`")) }
@@ -369,3 +369,252 @@ let errorText = (error: decodeError): string =>
   | WrongType({path, expected, found}) => `expected ${expected} at ${path}, found ${found}`
   | UnknownVariant({path, tag}) => `unknown variant "${tag}" at ${path}`
   }
+
+// `@deriving(json)` (T61). The compiler writes `toJson` and `fromJson`
+// for each type; they call the functions below. A reader gets the JSON and
+// the path to it (`$.items[2]`), for the error.
+
+// Writing a record or a variant.
+
+let members = (): array<(string, node)> => []
+
+let put = (
+  mut fields: array<(string, node)>,
+  key: string,
+  value: t,
+): array<(string, node)> => {
+  fields->Array.push((key, value))
+  fields
+}
+
+// An optional field: no key for `None` (reference §8).
+let putSome = (
+  fields: array<(string, node)>,
+  key: string,
+  value: option<'a>,
+  f: 'a => t,
+): array<(string, node)> =>
+  switch value {
+  | Some(x) => put(fields, key, f(x))
+  | None => fields
+  }
+
+let finish = (fields: array<(string, node)>): t => Fields(fields)
+
+let optional = (value: option<'a>, f: 'a => t): t =>
+  switch value {
+  | Some(x) => f(x)
+  | None => Null
+  }
+
+// `@json.string` (reference §8).
+let intText = (value: int): t => Text(`${value}`)
+let floatText = (value: float): t => Text(`${value}`)
+
+// A constructor with a payload: `{"tag": "Failed", "value": ...}`.
+let tagged = (tag: string, value: t): t => Fields([("tag", Text(tag)), ("value", value)])
+
+let items = (): array<node> => []
+
+let add = (mut xs: array<node>, value: t): array<node> => {
+  xs->Array.push(value)
+  xs
+}
+
+let listOf = (xs: array<node>): t => List(xs)
+
+// Reading.
+
+let kind = (json: node): string =>
+  switch json {
+  | Null => "null"
+  | Boolean(_) => "bool"
+  | Integer(_) | Number(_) => "number"
+  | Text(_) => "string"
+  | List(_) => "array"
+  | Fields(_) => "object"
+  }
+
+let wrong = (path: string, expected: string, json: node): decodeError =>
+  WrongType({path, expected, found: kind(json)})
+
+let child = (path: string, key: string): string => `${path}.${key}`
+
+let objectAt = (json: t, path: string): result<array<(string, node)>, decodeError> =>
+  switch json {
+  | Fields(fields) => Ok(fields)
+  | other => Error(wrong(path, "object", other))
+  }
+
+let lookup = (fields: array<(string, node)>, key: string): option<node> => {
+  for field in fields {
+    let (name, value) = field
+    if name == key { return Some(value) }
+  }
+  None
+}
+
+let fieldAt = (
+  fields: array<(string, node)>,
+  key: string,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+): result<'a, decodeError> =>
+  switch lookup(fields, key) {
+  | Some(value) => f(value, child(path, key))
+  | None => Error(MissingField({path, field: key}))
+  }
+
+// An optional field: a missing key or `null` is `None`.
+let maybeAt = (
+  fields: array<(string, node)>,
+  key: string,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+): result<option<'a>, decodeError> =>
+  switch lookup(fields, key) {
+  | Some(Null) | None => Ok(None)
+  | Some(value) =>
+    switch f(value, child(path, key)) {
+    | Ok(x) => Ok(Some(x))
+    | Error(e) => Error(e)
+    }
+  }
+
+// `@json.default(value)`: `fallback` when the key is missing.
+let defaultAt = (
+  fields: array<(string, node)>,
+  key: string,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+  fallback: 'a,
+): result<'a, decodeError> =>
+  switch lookup(fields, key) {
+  | Some(value) => f(value, child(path, key))
+  | None => Ok(fallback)
+  }
+
+let intAt = (json: t, path: string): result<int, decodeError> =>
+  switch json {
+  | Integer(value) => Ok(value)
+  | other => Error(wrong(path, "int", other))
+  }
+
+// An `int` is a `float` too (D48).
+let floatAt = (json: t, path: string): result<float, decodeError> =>
+  switch json {
+  | Integer(value) => Ok(Int.toFloat(value))
+  | Number(value) => Ok(value)
+  | other => Error(wrong(path, "float", other))
+  }
+
+let boolAt = (json: t, path: string): result<bool, decodeError> =>
+  switch json {
+  | Boolean(value) => Ok(value)
+  | other => Error(wrong(path, "bool", other))
+  }
+
+let textAt = (json: t, path: string): result<string, decodeError> =>
+  switch json {
+  | Text(value) => Ok(value)
+  | other => Error(wrong(path, "string", other))
+  }
+
+let anyAt = (json: t, _path: string): result<t, decodeError> => Ok(json)
+
+let intTextAt = (json: t, path: string): result<int, decodeError> =>
+  switch json {
+  | Text(text) =>
+    switch Int.parse(text) {
+    | Some(value) => Ok(value)
+    | None => Error(WrongType({path, expected: "an int in a string", found: "string"}))
+    }
+  | other => Error(wrong(path, "an int in a string", other))
+  }
+
+let floatTextAt = (json: t, path: string): result<float, decodeError> =>
+  switch json {
+  | Text(text) =>
+    switch Float.parse(text) {
+    | Some(value) => Ok(value)
+    | None => Error(WrongType({path, expected: "a float in a string", found: "string"}))
+    }
+  | other => Error(wrong(path, "a float in a string", other))
+  }
+
+let optionAt = (
+  json: t,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+): result<option<'a>, decodeError> =>
+  switch json {
+  | Null => Ok(None)
+  | other =>
+    switch f(other, path) {
+    | Ok(x) => Ok(Some(x))
+    | Error(e) => Error(e)
+    }
+  }
+
+let arrayAt = (
+  json: t,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+): result<array<'a>, decodeError> => {
+  let List(elements) = json else { return Error(wrong(path, "array", json)) }
+  let mut out = []
+  let mut i = 0
+  for element in elements {
+    switch f(element, `${path}[${i}]`) {
+    | Ok(x) => out->Array.push(x)
+    | Error(e) => return Error(e)
+    }
+    i = i + 1
+  }
+  Ok(out)
+}
+
+// A variant: `"Loading"`, or `{"tag": "Failed", "value": ...}`.
+let tagAt = (json: t, path: string): result<(string, option<node>), decodeError> =>
+  switch json {
+  | Text(tag) => Ok((tag, None))
+  | Fields(fields) =>
+    switch lookup(fields, "tag") {
+    | Some(Text(tag)) => Ok((tag, lookup(fields, "value")))
+    | Some(other) => Error(wrong(child(path, "tag"), "string", other))
+    | None => Error(MissingField({path, field: "tag"}))
+    }
+  | other => Error(wrong(path, "string or object", other))
+  }
+
+let payloadAt = (
+  value: option<node>,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+): result<'a, decodeError> =>
+  switch value {
+  | Some(json) => f(json, child(path, "value"))
+  | None => Error(MissingField({path, field: "value"}))
+  }
+
+// The `count` values of a constructor with several, as an array.
+let payloadItems = (
+  value: option<node>,
+  path: string,
+  count: int,
+): result<array<node>, decodeError> =>
+  switch value {
+  | Some(List(xs)) if Array.length(xs) == count => Ok(xs)
+  | Some(other) =>
+    Error(WrongType({path: child(path, "value"), expected: `an array of ${count}`, found: kind(other)}))
+  | None => Error(MissingField({path, field: "value"}))
+  }
+
+let itemAt = (
+  xs: array<node>,
+  index: int,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+): result<'a, decodeError> => f(xs[index], `${path}.value[${index}]`)
+
+let unknownTag = (path: string, tag: string): decodeError => UnknownVariant({path, tag})

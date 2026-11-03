@@ -5,13 +5,13 @@ expression: "program(\"type admin = {...Users.user, perms: array<string>}\\n\\\n
 loaded: [std/prelude.hex, users.hex]
 ada: admin
 
-error: `@json.key` is not supported yet
+error: `@json.key` needs `@deriving(json)`
  --> users.hex:1:27
   |
 1 | pub type user = {id: int, @json.key("full_name") name: string}
-  |                           ^^^^^^^^^^^^^^^^^^^^^^ planned for M2
+  |                           ^^^^^^^^^^^^^^^^^^^^^^ this type does not derive JSON
   |
-  = help: remove it for now
+  = help: add `@deriving(json)` above the type, or remove the attribute
 
 error: cannot spread the opaque type `Users.token`
  --> main.hex:2:16

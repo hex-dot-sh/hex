@@ -69,6 +69,8 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+mod json;
+
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
 use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
@@ -111,6 +113,13 @@ pub struct Checked {
     pub generic: HashSet<TyVar>,
     /// Records with `@deriving(flags)` (D39, T59).
     pub flags: HashSet<DefId>,
+    /// Types with `@deriving(json)`, and the inline records of their
+    /// constructors, with the JSON form of each field of a record; a
+    /// variant has none (T61).
+    pub json: HashMap<DefId, Vec<crate::types::JsonField>>,
+    /// The functions `@deriving(json)` writes, with their type and whether
+    /// they write JSON (`toJson`) or read it (`fromJson`).
+    pub json_values: HashMap<DefId, (DefId, bool)>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -618,7 +627,7 @@ impl Checker<'_> {
         for item in items {
             self.type_vars.clear();
             if !stdlib {
-                self.decorators(&item.decorators);
+                self.decorators(&item.decorators, derives_json(&item.decorators));
             }
             match &item.kind {
                 ItemKind::Let(binding) => self.let_binding(binding),
@@ -656,10 +665,14 @@ impl Checker<'_> {
                 }
                 ItemKind::Module { items, .. } => self.items(items),
                 ItemKind::Type(type_item) => {
-                    if !stdlib {
+                    let json = derives_json(&item.decorators);
+                    if !stdlib && !json {
                         self.field_decorators(type_item);
                     }
                     self.type_item(type_item);
+                    if json {
+                        self.derive_json(item, type_item);
+                    }
                     if derives_from(&item.decorators) {
                         self.derive_from(type_item);
                     }
@@ -694,9 +707,10 @@ impl Checker<'_> {
         );
     }
 
-    /// Checks the decorators of an item. `@deriving(from)` and
-    /// `@deriving(flags)` work; `json` is M2 and `sql` is M5.
-    fn decorators(&mut self, decorators: &[Decorator]) {
+    /// Checks the decorators of an item. `@deriving(from)`, `flags` and
+    /// `json` work, with `@json.case` on a type that derives `json`; `sql`
+    /// is M5.
+    fn decorators(&mut self, decorators: &[Decorator], json: bool) {
         for decorator in decorators {
             let name: Vec<&str> = decorator
                 .name
@@ -705,6 +719,9 @@ impl Checker<'_> {
                 .map(|n| n.text.as_str())
                 .collect();
             let name = name.join(".");
+            if json && name == "json.case" {
+                continue;
+            }
             if name != "deriving" {
                 self.unsupported_decorator(&name, decorator.span);
                 continue;
@@ -715,8 +732,7 @@ impl Checker<'_> {
                 };
                 let derive = path.last().text.as_str();
                 let milestone = match derive {
-                    "from" | "flags" => continue,
-                    "json" => "M2",
+                    "from" | "flags" | "json" => continue,
                     "sql" => "M5",
                     "eq" | "ord" | "hash" | "show" | "Eq" | "Ord" | "Hash" | "Show" => {
                         self.report(
@@ -743,10 +759,7 @@ impl Checker<'_> {
                         arg.span,
                     )
                     .with_label(format!("planned for {milestone}"))
-                    .with_help(
-                        "`@deriving(from)` and `@deriving(flags)` work; `json` comes in M2 and \
-                         `sql` in M5",
-                    ),
+                    .with_help("`@deriving(from)`, `flags` and `json` work; `sql` comes in M5"),
                 );
             }
         }
@@ -784,8 +797,15 @@ impl Checker<'_> {
     }
 
     fn unsupported_decorator(&mut self, name: &str, span: Span) {
+        if name.starts_with("json.") {
+            self.report(
+                Diagnostic::error(format!("`@{name}` needs `@deriving(json)`"), span)
+                    .with_label("this type does not derive JSON")
+                    .with_help("add `@deriving(json)` above the type, or remove the attribute"),
+            );
+            return;
+        }
         let milestone = match name {
-            _ if name.starts_with("json.") => Some("M2"),
             "noShow" | "noEq" => Some("a later milestone"),
             _ => None,
         };
@@ -795,7 +815,7 @@ impl Checker<'_> {
                 .with_help("remove it for now"),
             None => Diagnostic::error(format!("unknown attribute `@{name}`"), span)
                 .with_label("not an attribute Hex knows")
-                .with_help("Hex has `@deriving(from)` and `@deriving(flags)`"),
+                .with_help("Hex has `@deriving(from)`, `@deriving(flags)` and `@deriving(json)`"),
         };
         self.report(diagnostic);
     }
@@ -4335,6 +4355,18 @@ fn derives_flags(decorators: &[Decorator]) -> bool {
             && d.args.iter().flatten().any(|arg| {
                 matches!(&arg.kind, ExprKind::Var(path) if path.segments.len() == 1
                     && path.segments[0].text == "flags")
+            })
+    })
+}
+
+/// Whether `@deriving(...)` lists `json`.
+fn derives_json(decorators: &[Decorator]) -> bool {
+    decorators.iter().any(|d| {
+        d.name.segments.len() == 1
+            && d.name.segments[0].text == "deriving"
+            && d.args.iter().flatten().any(|arg| {
+                matches!(&arg.kind, ExprKind::Var(path) if path.segments.len() == 1
+                    && path.segments[0].text == "json")
             })
     })
 }

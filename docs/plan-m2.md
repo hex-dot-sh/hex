@@ -198,11 +198,18 @@ Disetujui lewat D38 dan D43:
   ditambah fuzz 600 input yang tetap dari seed. Angka di luar jangkauan
   `float` (`1e400`) menjadi tak hingga, lalu dicetak `null`. `Eq` pada
   `Json.t` membandingkan urutan key.
-- [ ] **T61: `@deriving(json)`.** `toJson`/`fromJson`, dan
+- [x] **T61: `@deriving(json)`.** `toJson`/`fromJson`, dan
   `createFromJson`/`patchFromJson` untuk tipe selain `t`. Field opsional,
   varian dengan dan tanpa payload, `@json.case`, `@json.key`, `@json.skip`,
   `@json.default`, `@json.string`. Error compile kalau tipe field tidak
   mendukung JSON. Test: snapshot error, round-trip, `todo.hex`.
+  Catatan: type checker (`check/json.rs`) memeriksa bentuk JSON tiap field
+  dan atribut, lalu memberi tipe ke fungsi yang dideklarasikan resolver.
+  Codegen (`lower/json.rs`) menulis satu writer dan reader per tipe; isinya
+  hanya membongkar dan membangun nilai, sedangkan pencarian key, path dan
+  error ada di fungsi privat `std/json.hex`. Atribut field ikut tersalin
+  lewat type spread (D28). Detail yang tidak disebut spec: D55 (angka selain
+  `int`/`float` belum ada).
 
 ### F2. Runtime green thread
 

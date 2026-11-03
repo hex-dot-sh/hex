@@ -2127,3 +2127,151 @@ fn json_fuzz_print_parses_back() {
     assert_eq!(run.stdout, "600 true true\n");
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn json_deriving_round_trip() {
+    // T61: `@deriving(json)` for records, optional fields, variants with and
+    // without payloads, recursive types, `@json.*` attributes, type spread
+    // (D28), and errors that name the path.
+    let run = run(
+        "jsonderive",
+        r#"@deriving(json)
+type status = Loading | Failed(string) | Moved(int, string) | Done({at: int, note?: string})
+
+@deriving(json)
+type rec tree = Leaf | Node(tree, int, tree)
+
+@deriving(json)
+@json.case("snake_case")
+type user = {
+  userId: int,
+  @json.key("full_name") name: string,
+  @json.skip password?: string,
+  @json.default(false) admin: bool,
+  @json.string bigId: int,
+  tags: array<string>,
+  scores: array<option<float>>,
+  status: status,
+  extra: Json.t,
+  nick: option<string>,
+}
+
+@deriving(json)
+type base = {@json.key("ID") id: int}
+
+@deriving(json)
+type item = {...base, label: string}
+
+let show = (r: result<user, Json.decodeError>) =>
+  switch r {
+  | Ok(u) => Console.log(u)
+  | Error(e) => Console.log(`error: ${e}`)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let u: user = {
+    userId: 7,
+    name: "Ada",
+    password: "secret",
+    admin: true,
+    bigId: 9007199254740993,
+    tags: ["a", "b"],
+    scores: [Some(1.5), None, Some(2.0)],
+    status: Moved(3, "x"),
+    extra: Json.object([("k", Json.null)]),
+    nick: None,
+  }
+  let j = userToJson(u)
+  Console.log(j)
+  show(userFromJson(j))
+  for s in [Loading, Failed("boom"), Done({at: 1}), Done({at: 2, note: "n"})] {
+    Console.log(`${statusToJson(s)} ${statusFromJson(statusToJson(s))}`)
+  }
+  let t = Node(Node(Leaf, 1, Leaf), 2, Leaf)
+  Console.log(`${treeToJson(t)} ${treeFromJson(treeToJson(t)) == Ok(t)}`)
+  Console.log(`${itemToJson({id: 1, label: "x"})} ${itemFromJson(Json.parse("{\"ID\": 2, \"label\": \"y\"}")?)}`)
+  let base = "\"user_id\": 1, \"full_name\": \"B\", \"tags\": [], \"scores\": [], \"extra\": 1, \"nick\": null"
+  let cases = [
+    `{${base}, "big_id": "12", "status": "Loading"}`,
+    `{${base}, "big_id": 12, "status": "Loading"}`,
+    `{"user_id": 1, "full_name": "B", "big_id": "1", "tags": [1], "scores": [], "status": "Loading", "extra": 1, "nick": null}`,
+    `{"user_id": 1, "full_name": "B", "big_id": "1", "tags": [], "scores": [null, "x"], "status": "Loading", "extra": 1, "nick": null}`,
+    `{${base}, "big_id": "1", "status": "Nope"}`,
+    `{${base}, "big_id": "1", "status": {"tag": "Moved", "value": [1]}}`,
+    `{${base}, "big_id": "1", "status": {"tag": "Done", "value": {"note": "x"}}}`,
+    `{${base}, "big_id": "1", "status": {"tag": "Failed"}}`,
+    `{${base}, "big_id": "1"}`,
+    "[]",
+  ]
+  for c in cases { show(userFromJson(Json.parse(c)?)) }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"{"user_id":7,"full_name":"Ada","admin":true,"big_id":"9007199254740993","tags":["a","b"],"scores":[1.5,null,2.0],"status":{"tag":"Moved","value":[3,"x"]},"extra":{"k":null},"nick":null}
+{userId: 7, name: "Ada", password: None, admin: true, bigId: 9007199254740993, tags: ["a", "b"], scores: [Some(1.5), None, Some(2.0)], status: Moved(3, "x"), extra: {"k":null}, nick: None}
+"Loading" Ok(Loading)
+{"tag":"Failed","value":"boom"} Ok(Failed("boom"))
+{"tag":"Done","value":{"at":1}} Ok(Done({at: 1, note: None}))
+{"tag":"Done","value":{"at":2,"note":"n"}} Ok(Done({at: 2, note: Some("n")}))
+{"tag":"Node","value":[{"tag":"Node","value":["Leaf",1,"Leaf"]},2,"Leaf"]} true
+{"ID":1,"label":"x"} Ok({id: 2, label: "y"})
+{userId: 1, name: "B", password: None, admin: false, bigId: 12, tags: [], scores: [], status: Loading, extra: 1, nick: None}
+error: expected an int in a string at $.big_id, found number
+error: expected string at $.tags[0], found number
+error: expected float at $.scores[1], found string
+error: unknown variant "Nope" at $.status
+error: expected an array of 2 at $.status.value, found array
+error: missing field "at" at $.status.value
+error: missing field "value" at $.status
+error: missing field "status" at $
+error: expected object at $, found array
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn json_deriving_todo_example() {
+    // `examples/todo-api/src/todo.hex` as written: `Todo.toJson`,
+    // `Todo.fromJson`, `Todo.createFromJson` and `Todo.patchFromJson` (T61).
+    let todo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/todo-api/src/todo.hex");
+    let dir = workdir("jsontodo");
+    std::fs::copy(&todo, dir.join("todo.hex")).unwrap();
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let todo: Todo.t = {id: 1, title: "Write the parser", done: false}
+  Console.log(Todo.toJson(todo))
+  Console.log(Json.array([todo], Todo.toJson))
+  Console.log(Todo.fromJson(Todo.toJson(todo)) == Ok(todo))
+  let input = Json.parse(`{"title": "  Ship v0.1  "}`)?->Todo.createFromJson?
+  Console.log(Todo.validTitle(input.title))
+  Console.log(Todo.createFromJson(Json.parse("{}")?))
+  Console.log(Todo.patchFromJson(Json.parse(`{"done": true}`)?))
+  Console.log(Todo.patchFromJson(Json.parse(`{"done": "yes"}`)?))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &main, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"{"id":1,"title":"Write the parser","done":false}
+[{"id":1,"title":"Write the parser","done":false}]
+true
+Ok("Ship v0.1")
+Error(missing field "title" at $)
+Ok({title: None, done: Some(true)})
+Error(expected bool at $.done, found string)
+"#
+    );
+    assert_eq!(run.status, 0);
+}
