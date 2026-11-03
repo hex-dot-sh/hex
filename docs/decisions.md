@@ -1090,7 +1090,9 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   `UnexpectedArgument(arg)`, dan `--` di akhir diabaikan. B. Tetap
   `UnknownFlag("--")`.
 - **Usulan:** A, karena sesuai kebiasaan CLI lain.
-- **Status:** terbuka
+- **Keputusan:** A. Diterapkan di `lib/std/flag.hex` (`Flag.piece` mendapat
+  `Positional`).
+- **Status:** diputuskan (Damaera, 2026-11-03)
 
 ## [2026-11-03] D53. LSP lebih awal dari roadmap, dan `AGENTS.md`
 - **Konteks:** Commit 51df588 menambah crate `hex-lsp` dan `hex lsp` (hover,
@@ -1106,7 +1108,9 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   `CLAUDE.md`. B. Dihapus. C. Tetap salinan.
 - **Usulan:** A untuk LSP (terpisah di crate sendiri dan sudah teruji), A
   untuk `AGENTS.md`.
-- **Status:** terbuka
+- **Keputusan:** A untuk LSP dan A untuk `AGENTS.md`. Roadmap M4 kini
+  menyebut "LSP lengkap", dan `CLAUDE.md` mendaftar crate `hex-lsp`.
+- **Status:** diputuskan (Damaera, 2026-11-03)
 
 ## [2026-11-03] D54. Section dan field `hex.toml` yang belum didukung
 - **Konteks:** `[native]` (reference §13) ditolak sebagai section yang tidak
@@ -1118,4 +1122,5 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   field yang tidak dikenal hanya warning.
 - **Usulan:** A. Aturan ketat bisa dilonggarkan nanti tanpa merusak paket
   yang sudah ada; kebalikannya tidak.
-- **Status:** terbuka
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-11-03)

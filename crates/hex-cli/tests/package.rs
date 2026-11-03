@@ -136,6 +136,14 @@ fn dependencies_are_planned_for_m4() {
 }
 
 #[test]
+fn native_is_planned_for_m4() {
+    insta::assert_snapshot!(manifest_error(
+        "e-native-m4",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n"
+    ));
+}
+
+#[test]
 fn dependencies_table_is_rejected_too() {
     insta::assert_snapshot!(manifest_error(
         "e-deps-table",
@@ -160,8 +168,8 @@ fn package_needs_name_version_and_hex() {
 #[test]
 fn unknown_section_and_field() {
     insta::assert_snapshot!(manifest_error(
-        "e-native",
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n"
+        "e-tools",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[tools]\nfmt = \"on\"\n"
     ));
     insta::assert_snapshot!(manifest_error(
         "e-authors",

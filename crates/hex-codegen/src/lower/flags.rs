@@ -87,6 +87,7 @@ struct Tags {
     unexpected: u32,
     argument: u32,
     bare: u32,
+    positional: u32,
 }
 
 impl Lowerer<'_> {
@@ -267,9 +268,20 @@ impl Builder<'_, '_> {
         self.leave(Stmt::Return(ok));
     }
 
-    /// One element of `Flag.pieces`.
+    /// One element of `Flag.pieces`. An argument after `--` is positional,
+    /// and a flags record has no positional fields (D52).
     fn one_argument(&mut self, piece: VarId, parse: &Parse<'_>) {
         let tag = self.let_(I32, Value::Tag(piece));
+        let is_positional = self.tag_is(tag, parse.tags.positional);
+        let (positional, _) = self.nested(|s| {
+            let text = s.field(piece, Some(0), Ty::Obj);
+            s.fail_text(parse.tags.unexpected, text);
+        });
+        self.push(Stmt::If {
+            cond: is_positional,
+            then: positional,
+            else_: Vec::new(),
+        });
         let is_argument = self.tag_is(tag, parse.tags.argument);
         let is_bare = self.tag_is(tag, parse.tags.bare);
         let (argument, _) = self.nested(|s| s.on_argument(piece, parse.tags));
@@ -582,9 +594,10 @@ impl Builder<'_, '_> {
             unexpected: self.cx.variant_tag("", "flagError", "UnexpectedArgument")?,
             argument: self.cx.variant_tag("Flag", "piece", "Argument")?,
             bare: self.cx.variant_tag("Flag", "piece", "Bare")?,
+            positional: self.cx.variant_tag("Flag", "piece", "Positional")?,
         })
         .and_then(|tags| {
-            // `--name=value` is whatever is left after Argument and Bare.
+            // `--name=value` is whatever is left after the others.
             self.cx.variant_tag("Flag", "piece", "WithValue")?;
             Some(tags)
         })

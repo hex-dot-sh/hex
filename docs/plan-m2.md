@@ -78,10 +78,12 @@ Sudah diputuskan:
 | D49 | API stdlib M2, termasuk `Map` sederhana untuk `Fs.withMemory`; `Test.equal` yang gagal menghentikan test; `Channel.sender`/`Channel.receiver` | T58 dan seterusnya |
 | D50 | `Http.router<'e>`; `api.hex` memakai `: Http.router<error>` | T74 |
 | D51 | Perbaikan dari review T56a–T59 | T59a |
+| D52 | `--` mengakhiri flag; argumen sesudahnya positional | T59a |
+| D53 | LSP dasar dimajukan dari M4; `AGENTS.md` menunjuk ke `CLAUDE.md` | — |
+| D54 | `[native]` di `hex.toml` "planned for M4"; field tak dikenal tetap error | T59a |
 
-Masih terbuka: D25 (`Fs.open` memakai keyword `open`; todo-api tidak
-memakainya), D52 (`--` di argumen program), D53 (LSP lebih awal dan
-`AGENTS.md`) dan D54 (`[native]` dan field `hex.toml` yang tidak dikenal).
+Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
+memakainya, jadi bisa tetap terbuka selama M2.
 
 D43 mengubah teks overview (Concurrency dan Performance plan). Doc spec perlu
 diperbarui dan diekspor ulang ke `docs/spec/`.
@@ -182,7 +184,8 @@ Disetujui lewat D38 dan D43:
   tidak dipanggil langsung atau dengan `'a` generik menjadi error di baris
   pemanggil; error jelas kalau nama binary dipakai direktori;
   `HashMap.remove` tanpa membangun ulang. Test: snapshot `check`, e2e flags
-  dan HashMap, test paket. Masih terbuka: D52–D54.
+  dan HashMap, test paket. Lalu D52 (`--` mengakhiri flag) dan D54
+  (`[native]` planned for M4).
 - [ ] **T60: `Json`.** `Json.t`, `parse`, `print` (format D48), konstruktor
   (`object`, `array`, `string`, ...), `Json.decodeError`. Angka mengikuti
   tabel deriving di reference §8 (`i128`/`u128` sebagai string, NaN sebagai

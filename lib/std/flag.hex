@@ -2,7 +2,11 @@
 // `@deriving(flags)`. The compiler writes the parser; `pieces` only
 // splits each argument into a name and, when `=` is present, a value.
 
-type piece = Argument(string) | Bare(string) | WithValue(string, string)
+type piece =
+  | Argument(string)
+  | Bare(string)
+  | WithValue(string, string)
+  | Positional(string)
 
 // The text after the first `=`, so `--config=a=b` keeps `a=b`.
 let valueAfter = (parts: array<string>): string => {
@@ -18,10 +22,8 @@ let valueAfter = (parts: array<string>): string => {
 }
 
 let classify = (arg: string): piece => {
-  // `--` alone, and anything that is not a long flag, stay arguments.
-  if !arg->String.startsWith("--") || String.length(arg) == 2 {
-    return Argument(arg)
-  }
+  // Anything that is not a long flag stays an argument.
+  if !arg->String.startsWith("--") { return Argument(arg) }
   let body = arg->String.slice(2, String.length(arg))
   let parts = body->String.split("=")
   if parts[0] == "" { return Argument(arg) }
@@ -32,7 +34,21 @@ let classify = (arg: string): piece => {
   }
 }
 
-let pieces = (args: array<string>): array<piece> => args->Array.map(classify)
+// `--` ends the flags: every argument after it is positional (D52).
+let pieces = (args: array<string>): array<piece> => {
+  let mut out = []
+  let mut flags = true
+  for arg in args {
+    if !flags {
+      out->Array.push(Positional(arg))
+    } else if arg == "--" {
+      flags = false
+    } else {
+      out->Array.push(classify(arg))
+    }
+  }
+  out
+}
 
 // Named here so the parser can call them; mentioning `Int` and `Float`
 // also loads those modules.

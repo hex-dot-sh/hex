@@ -1,12 +1,12 @@
 ---
 source: crates/hex-cli/tests/package.rs
-expression: "manifest_error(\"e-native\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\\n[native]\\ncrate = \\\"native\\\"\\n\")"
+expression: "manifest_error(\"e-tools\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\\n[tools]\\nfmt = \\\"on\\\"\\n\")"
 ---
-error: unknown section `[native]`
+error: unknown section `[tools]`
  --> hex.toml:6:1
   |
-6 | [native]
-  | ^^^^^^^^
+6 | [tools]
+  | ^^^^^^^
   |
   = help: remove it; `hex.toml` only needs `[package]`
 

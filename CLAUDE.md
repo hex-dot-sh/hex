@@ -44,6 +44,7 @@ Cargo workspace di `crates/`:
 - `hex-codegen`  Cranelift
 - `hex-runtime`  reference counting, panic, Console
 - `hex-cli`      perintah `hex`
+- `hex-lsp`      language server untuk `hex lsp` (D53)
 
 Program contoh untuk test ada di `examples/m1/` (target M1) dan
 `examples/todo-api/` (target M2).

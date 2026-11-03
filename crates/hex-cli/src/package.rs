@@ -8,8 +8,9 @@
 //! behavior (D19) and does not read `hex.toml`.
 //!
 //! The reader is a small subset of TOML, enough for `[package]`: comments,
-//! quoted strings and one field per line. `[dependencies]` is rejected;
-//! packages cannot depend on other packages until M4.
+//! quoted strings and one field per line. `[dependencies]` and `[native]`
+//! are rejected: packages cannot depend on other packages or on Rust code
+//! until M4 (D54).
 
 use std::path::{Path, PathBuf};
 
@@ -237,6 +238,16 @@ impl<'a> Parser<'a> {
                 "dependencies are planned for M4",
                 span,
                 "remove this section; a package cannot depend on others yet",
+            );
+            self.section = Section::Skip;
+            return;
+        }
+        // Reference §13: Rust code behind `#[hex::export]` (D54).
+        if name == "native" || name.starts_with("native.") {
+            self.error(
+                "native code from Rust is planned for M4",
+                span,
+                "remove this section; Hex code cannot call Rust yet",
             );
             self.section = Section::Skip;
             return;

@@ -33,7 +33,7 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - trait/impl buatan pengguna
 - `hex add` dan registry
 - Jembatan Rust `#[hex::export]` untuk pengguna
-- LSP, `hex doc`
+- LSP lengkap (LSP dasar sudah ada lebih awal, D53), `hex doc`
 
 ## M5 — Web lengkap
 - Html/Attr/Htmx, Sql + hex/postgres + hex/sqlite

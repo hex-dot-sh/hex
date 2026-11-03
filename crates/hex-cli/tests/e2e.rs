@@ -1793,7 +1793,8 @@ HashMap.fromArray([(0, 999), (1, 1000)])
 fn flags_parse_without_a_server() {
     // The flag part of `examples/todo-api/src/main.hex`, plus the D39/D48
     // forms: `--name value`, `--name=value`, kebab-case, bool, and errors
-    // that name the flag (T59). Values may start with one `-` (T59a).
+    // that name the flag (T59). Values may start with one `-` (T59a), and
+    // `--` ends the flags (D52).
     let run = run(
         "flags",
         r#"@deriving(flags)
@@ -1851,6 +1852,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Flag.parse(["--port="], ~defaults))
   let literal = Flag.parse(["--port", "7"], ~defaults={port: 8080})->Error.context("membaca argumen")?
   Console.log(literal.port)
+  let ended = Flag.parse(["--port", "3", "--"], ~defaults)?
+  Console.log(ended.port)
+  Console.log(Flag.parse(["--", "--port", "3"], ~defaults))
+  Console.log(Flag.parse(["--", "-x"], ~defaults))
+  Console.log(Flag.parse(["--port", "--", "5"], ~defaults))
   let bare: result<options, flagError> = Flag.parse([])
   Console.log(bare)
   let off: result<toggle, flagError> = Flag.parse([])
@@ -1881,6 +1887,10 @@ Error(MissingValue(\"--port\"))
 -5 false - -0.5 None 4
 Error(InvalidValue({flag: \"--port\", value: \"\", expected: \"int\"}))
 7
+3
+Error(UnexpectedArgument(\"--port\"))
+Error(UnexpectedArgument(\"-x\"))
+Error(MissingValue(\"--port\"))
 Error(MissingFlag(\"--port\"))
 Ok({verbose: false}) Ok({verbose: true})
 "

@@ -34,12 +34,12 @@ error: dependencies are planned for M4
   |
   = help: remove this section; a package cannot depend on others yet
 
-error: unknown section `[native]`
+error: native code from Rust is planned for M4
  --> hex.toml:9:1
   |
 9 | [native]
   | ^^^^^^^^
   |
-  = help: remove it; `hex.toml` only needs `[package]`
+  = help: remove this section; Hex code cannot call Rust yet
 
 hex: could not read `hex.toml` (5 errors)
