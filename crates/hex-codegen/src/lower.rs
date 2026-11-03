@@ -444,7 +444,7 @@ impl<'a> Lowerer<'a> {
         self.diagnostics.push(
             Diagnostic::error(format!("{what} cannot be compiled yet"), at)
                 .with_label(format!("comes with {task}"))
-                .with_help("the M1 compiler is still being built; see docs/plan.md"),
+                .with_help("the compiler is still being built; see docs/plan-m2.md"),
         );
     }
 }

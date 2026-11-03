@@ -740,7 +740,7 @@ fn closure_parameters() {
          let both = (f, g) => Task.both(f, g)\n\
          let indirect = (h, f) => h(f)\n\
          let partial = f => store(f, ...)\n\
-         let other = f => Json.decode(f)\n"
+         let other = f => Toml.parse(f)\n"
     ));
 }
 
@@ -963,6 +963,23 @@ fn hash_map_errors() {
          let hashed = (f: int => int) => HashMap.fromArray([(f, 1)])\n\
          let ordered = (f: int => int) => Map.fromArray([(f, 1)])\n\
          let missing = HashMap.lenght\n"
+    ));
+}
+
+#[test]
+fn json_signatures_and_errors() {
+    insta::assert_snapshot!(dump(
+        "let parsed = Json.parse(\"[1]\")\n\
+         let text = Json.print(Json.null)\n\
+         let todo = Json.object([(\"id\", Json.int(1)), (\"done\", Json.bool(true))])\n\
+         let list = Json.array([1.5], Json.float)\n\
+         let named = Json.string(\"a\")\n\
+         let message = (e: Json.decodeError) => `${e}`\n\
+         let same = parsed == Json.parse(\"[1]\")\n\
+         let wrong = Json.array([1], Json.string)\n\
+         let hidden = Json.Null\n\
+         let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }\n\
+         let private = Json.render\n"
     ));
 }
 

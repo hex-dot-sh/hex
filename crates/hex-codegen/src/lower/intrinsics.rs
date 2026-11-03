@@ -71,6 +71,9 @@ impl Builder<'_, '_> {
             }
             // Conversions are single instructions (§2).
             (("Int", "toFloat"), [n]) => self.let_(stored, Value::IntToFloat(*n)),
+            // A `char` is its code point; `Json.charOf` is only given valid
+            // ones (T60).
+            (("Json", "codeOf" | "charOf"), [value]) => self.let_(stored, Value::IntToInt(*value)),
             // Any value with Show, as text (D12).
             (("Console", "log" | "error"), [value]) => {
                 let symbol = if name == "log" {

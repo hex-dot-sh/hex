@@ -1897,3 +1897,233 @@ Ok({verbose: false}) Ok({verbose: true})
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn json_parse_and_print() {
+    // T60, D48: compact printing, strict RFC 8259 parsing, the last of two
+    // equal keys wins in the first one's place, and errors name the line and
+    // column. Show of `Json.t` is `Json.print`; Show of `decodeError` is its
+    // own text.
+    let run = run(
+        "jsontext",
+        r#"let deep = (n: int): string => {
+  let mut parts = []
+  for _ in 1 to n { parts->Array.push("[") }
+  for _ in 1 to n { parts->Array.push("]") }
+  Array.join(parts, "")
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let todo = Json.object([
+    ("id", Json.int(1)),
+    ("title", Json.string("a \"q\" \\ \n\t\u{1}é")),
+    ("done", Json.bool(false)),
+  ])
+  Console.log(Json.print(todo))
+  Console.log([Json.null, Json.float(1.5), Json.float(Float.nan), Json.float(1e21), Json.float(-0.0)])
+  Console.log(Json.array([1, 2, 3], Json.int))
+  let cases = [
+    "{\"a\": [1, 2.5, -0, 1e3, true, null], \"b\": {}, \"a\": 7}",
+    "\"x\\u00e9\\ud83d\\ude00 é\\/\\b\\f\\r\\t\"",
+    "\u{d}\n[1,\u{d}\n2]\t",
+    "9223372036854775807",
+    "9223372036854775808",
+    "-1.5E-3",
+    "{title:",
+    "[1, 2,]",
+    "01",
+    "-",
+    "1.",
+    ".5",
+    "+1",
+    "tru",
+    "\"\\q\"",
+    "\"\\ud83d\"",
+    "\"\\ude00\"",
+    "\"a\u{1}b\"",
+    "\"abc",
+    "[1 2]",
+    "{\"a\" 1}",
+    "{\"a\":1,}",
+    "[1\n, 2\n x]",
+    "",
+  ]
+  for c in cases {
+    switch Json.parse(c) {
+    | Ok(json) => Console.log(`ok ${json}`)
+    | Error(e) => Console.log(`error ${e}`)
+    }
+  }
+  Console.log(Json.parse(deep(128))->Result.map(_ => "128 levels"))
+  Console.log(Json.parse(deep(129)))
+  Console.log(Json.parse("[1, {\"a\": null}]") == Json.parse("[1,{\"a\":null}]"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"{"id":1,"title":"a \"q\" \\ \n\t\u0001é","done":false}
+[null, 1.5, null, 1e21, -0.0]
+[1,2,3]
+ok {"a":7,"b":{}}
+ok "xé😀 é/\b\f\r\t"
+ok [1,2]
+ok 9223372036854775807
+ok 9.223372036854776e18
+ok -0.0015
+error invalid JSON at line 1, column 2: expected a string key
+error invalid JSON at line 1, column 7: expected value
+error invalid JSON at line 1, column 2: unexpected text after the value
+error invalid JSON at line 1, column 2: unexpected end of input
+error invalid JSON at line 1, column 3: unexpected end of input
+error invalid JSON at line 1, column 1: expected value
+error invalid JSON at line 1, column 1: expected value
+error invalid JSON at line 1, column 1: expected value
+error invalid JSON at line 1, column 2: unknown escape
+error invalid JSON at line 1, column 2: a high surrogate needs a low one after it
+error invalid JSON at line 1, column 2: a low surrogate needs a high one before it
+error invalid JSON at line 1, column 3: control characters must be escaped in a string
+error invalid JSON at line 1, column 5: unexpected end of input
+error invalid JSON at line 1, column 4: expected `,` or `]`
+error invalid JSON at line 1, column 6: expected `:`
+error invalid JSON at line 1, column 8: expected a string key
+error invalid JSON at line 3, column 2: expected `,` or `]`
+error invalid JSON at line 1, column 1: unexpected end of input
+Ok("128 levels")
+Error(invalid JSON at line 1, column 129: nested more than 128 levels deep)
+true
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+/// A small xorshift generator, so the fuzz inputs are the same every run.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+}
+
+fn random_json(rng: &mut Rng, depth: u32) -> String {
+    const SCALARS: &[&str] = &[
+        "null",
+        "true",
+        "false",
+        "0",
+        "-0",
+        "7",
+        "-12",
+        "1.5",
+        "-0.0",
+        "2.5e-3",
+        "1E3",
+        "9007199254740993",
+        "\"\"",
+        "\"a\"",
+        "\"\\\"q\\\\\"",
+        "\"\\u00e9\\ud83d\\ude00\"",
+        "\"é\\n\\t\"",
+        "\"\\/\\b\\f\\r\"",
+    ];
+    if depth == 0 || rng.below(3) == 0 {
+        return rng.pick(SCALARS).to_string();
+    }
+    let n = rng.below(4);
+    let items: Vec<String> = (0..n)
+        .map(|i| {
+            let item = random_json(rng, depth - 1);
+            if depth.is_multiple_of(2) {
+                item
+            } else {
+                format!("\"k{}\" : {item}", i % 3)
+            }
+        })
+        .collect();
+    let space = rng.pick(&["", " ", "\n", "\t", "\r\n"]);
+    if depth.is_multiple_of(2) {
+        format!("[{space}{}]", items.join(&format!(",{space}")))
+    } else {
+        format!("{{{space}{}}}", items.join(&format!(",{space}")))
+    }
+}
+
+fn mutate(rng: &mut Rng, text: &str) -> String {
+    const PIECES: &[&str] = &[
+        "{", "}", "[", "]", "\"", ",", ":", "\\", "0", "1", "-", ".", "e", "+", "t", "n", "u", " ",
+        "é", "\n",
+    ];
+    let mut chars: Vec<String> = text.chars().map(String::from).collect();
+    for _ in 0..1 + rng.below(3) {
+        let at = rng.below(chars.len() + 1);
+        match rng.below(3) {
+            0 if at < chars.len() => {
+                chars.remove(at);
+            }
+            1 if at < chars.len() => chars[at] = rng.pick(PIECES).to_string(),
+            _ => chars.insert(at, rng.pick(PIECES).to_string()),
+        }
+    }
+    chars.concat()
+}
+
+#[test]
+fn json_fuzz_print_parses_back() {
+    // T60: every input parses or fails without a panic or a leak, and a
+    // parsed value prints to text that parses back to the same value.
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut inputs = Vec::new();
+    for _ in 0..300 {
+        let valid = random_json(&mut rng, 5);
+        inputs.push(mutate(&mut rng, &valid));
+        inputs.push(valid);
+    }
+    let path = std::env::temp_dir().join(format!("hex-json-fuzz-{}.txt", std::process::id()));
+    std::fs::write(&path, inputs.join("\u{1}")).unwrap();
+    let run = run(
+        "jsonfuzz",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let inputs = Fs.readText(args[0])?->String.split("\u{1}")
+  let mut parsed = 0
+  let mut refused = 0
+  for input in inputs {
+    switch Json.parse(input) {
+    | Ok(json) => {
+        parsed = parsed + 1
+        let printed = Json.print(json)
+        switch Json.parse(printed) {
+        | Ok(again) => if again != json || Json.print(again) != printed {
+            Console.log(`changed: ${input} -> ${printed}`)
+          }
+        | Error(e) => Console.log(`does not parse back: ${input} -> ${printed}: ${e}`)
+        }
+      }
+    | Error(_) => refused = refused + 1
+    }
+  }
+  Console.log(`${parsed + refused} ${parsed > 300} ${refused > 0}`)
+  Ok()
+}
+"#,
+        &[path.to_str().unwrap()],
+    );
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "600 true true\n");
+    assert_eq!(run.status, 0);
+}

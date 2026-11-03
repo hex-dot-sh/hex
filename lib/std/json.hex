@@ -1,0 +1,371 @@
+// Json (D48, D49, T60). `t` is opaque; inside this file it is `node`.
+// `parse` follows RFC 8259 strictly, `print` writes compact text, and Show
+// of `t` and `decodeError` are `print` and `errorText` (D48).
+
+type rec node =
+  | Null
+  | Boolean(bool)
+  | Integer(int)
+  | Number(float)
+  | Text(string)
+  | List(array<node>)
+  | Fields(array<(string, node)>)
+
+pub opaque type t = node
+
+// `Syntax` comes from `parse`; the others from `fromJson` (T61). Paths are
+// written `$`, `$.title`, `$.items[2].id`.
+pub type decodeError =
+  | Syntax({line: int, column: int, message: string})
+  | MissingField({path: string, field: string})
+  | WrongType({path: string, expected: string, found: string})
+  | UnknownVariant({path: string, tag: string})
+
+// A character's code point, and the character of a valid code point.
+let codeOf: char => int
+let charOf: int => char
+
+pub let null: t = Null
+pub let bool = (value: bool): t => Boolean(value)
+pub let int = (value: int): t => Integer(value)
+pub let float = (value: float): t => Number(value)
+pub let string = (value: string): t => Text(value)
+pub let array = (xs: array<'a>, f: 'a => t): t => List(xs->Array.map(f))
+pub let object = (pairs: array<(string, t)>): t => Fields(pairs)
+
+// Printing.
+
+let hexDigits = "0123456789abcdef"->String.chars
+
+// A JSON string: only `"`, `\` and control characters are escaped (D48).
+let quote = (text: string): string => {
+  let mut parts = ["\""]
+  for c in text->String.chars {
+    let code = codeOf(c)
+    if c == '"' {
+      parts->Array.push("\\\"")
+    } else if c == '\\' {
+      parts->Array.push("\\\\")
+    } else if c == '\n' {
+      parts->Array.push("\\n")
+    } else if code == 13 {
+      parts->Array.push("\\r")
+    } else if c == '\t' {
+      parts->Array.push("\\t")
+    } else if code == 8 {
+      parts->Array.push("\\b")
+    } else if code == 12 {
+      parts->Array.push("\\f")
+    } else if code < 32 {
+      parts->Array.push(`\\u00${hexDigits[code / 16]}${hexDigits[code % 16]}`)
+    } else {
+      parts->Array.push(`${c}`)
+    }
+  }
+  parts->Array.push("\"")
+  Array.join(parts, "")
+}
+
+let rec render = (json: node): string =>
+  switch json {
+  | Null => "null"
+  | Boolean(value) => if value { "true" } else { "false" }
+  | Integer(value) => `${value}`
+  // NaN and infinities have no JSON form (reference §8); `x - x` is NaN
+  // for exactly those.
+  | Number(value) => if Float.isNaN(value - value) { "null" } else { `${value}` }
+  | Text(value) => quote(value)
+  | List(items) => `[${items->Array.map(render)->Array.join(",")}]`
+  | Fields(members) => `{${members->Array.map(member)->Array.join(",")}}`
+  }
+
+and member = (field: (string, node)): string => {
+  let (key, value) = field
+  `${quote(key)}:${render(value)}`
+}
+
+pub let print = (json: t): string => render(json)
+
+// Show of `t` (D48).
+let text = (json: t): string => render(json)
+
+// Parsing. A failure is the index of the character and a message; `parse`
+// turns the index into a line and column.
+
+type problem = (int, string)
+
+let deepest = 128
+
+let isSpace = (c: char): bool => c == ' ' || c == '\n' || c == '\t' || codeOf(c) == 13
+
+let isDigit = (c: char): bool => c >= '0' && c <= '9'
+
+let skip = (cs: array<char>, at: int): int => {
+  let mut i = at
+  let n = Array.length(cs)
+  while i < n && isSpace(cs[i]) { i = i + 1 }
+  i
+}
+
+// The characters from `start` to `end` as a string.
+let piece = (cs: array<char>, start: int, end: int): string => {
+  let mut parts = []
+  let mut i = start
+  while i < end {
+    parts->Array.push(`${cs[i]}`)
+    i = i + 1
+  }
+  Array.join(parts, "")
+}
+
+let ended = (cs: array<char>): problem => (Array.length(cs), "unexpected end of input")
+
+// `word` at `at`, giving `value`.
+let literal = (
+  cs: array<char>,
+  at: int,
+  word: string,
+  value: node,
+): result<(node, int), problem> => {
+  let mut i = at
+  for c in word->String.chars {
+    if i >= Array.length(cs) || cs[i] != c { return Error((at, "expected value")) }
+    i = i + 1
+  }
+  Ok((value, i))
+}
+
+let digits = (cs: array<char>, at: int): result<int, problem> => {
+  let n = Array.length(cs)
+  if at >= n { return Error(ended(cs)) }
+  if !isDigit(cs[at]) { return Error((at, "expected a digit")) }
+  let mut i = at
+  while i < n && isDigit(cs[i]) { i = i + 1 }
+  Ok(i)
+}
+
+// `-`, then `0` or digits without a leading zero, then an optional
+// fraction and exponent. Without both it is an `int` when it fits (D48).
+let number = (cs: array<char>, at: int): result<(node, int), problem> => {
+  let n = Array.length(cs)
+  let mut i = at
+  if cs[i] == '-' { i = i + 1 }
+  if i >= n { return Error(ended(cs)) }
+  if cs[i] == '0' {
+    i = i + 1
+  } else {
+    i = digits(cs, i)?
+  }
+  let mut whole = true
+  if i < n && cs[i] == '.' {
+    i = digits(cs, i + 1)?
+    whole = false
+  }
+  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
+    i = i + 1
+    if i < n && (cs[i] == '+' || cs[i] == '-') { i = i + 1 }
+    i = digits(cs, i)?
+    whole = false
+  }
+  let text = piece(cs, at, i)
+  if whole {
+    let Some(value) = Int.parse(text) else {
+      return Ok((Number(Float.parse(text)->Option.getOr(0.0)), i))
+    }
+    return Ok((Integer(value), i))
+  }
+  Ok((Number(Float.parse(text)->Option.getOr(0.0)), i))
+}
+
+let hexValue = (c: char): int => {
+  let code = codeOf(c)
+  if c >= '0' && c <= '9' {
+    code - 48
+  } else if c >= 'a' && c <= 'f' {
+    code - 87
+  } else if c >= 'A' && c <= 'F' {
+    code - 55
+  } else {
+    -1
+  }
+}
+
+// The four hex digits at `at`.
+let hex4 = (cs: array<char>, at: int): result<int, problem> => {
+  if at + 4 > Array.length(cs) { return Error(ended(cs)) }
+  let mut value = 0
+  let mut i = at
+  while i < at + 4 {
+    let digit = hexValue(cs[i])
+    if digit < 0 { return Error((i, "expected four hex digits after `\\u`")) }
+    value = value * 16 + digit
+    i = i + 1
+  }
+  Ok(value)
+}
+
+// `\u` at `at` (the backslash), with a surrogate pair as one character.
+let unicode = (cs: array<char>, at: int): result<(char, int), problem> => {
+  let high = hex4(cs, at + 2)?
+  if high >= 56320 && high <= 57343 {
+    return Error((at, "a low surrogate needs a high one before it"))
+  }
+  if high < 55296 || high > 56319 { return Ok((charOf(high), at + 6)) }
+  let next = at + 6
+  let paired = next + 1 < Array.length(cs) && cs[next] == '\\' && cs[next + 1] == 'u'
+  if !paired { return Error((at, "a high surrogate needs a low one after it")) }
+  let low = hex4(cs, next + 2)?
+  if low < 56320 || low > 57343 {
+    return Error((next, "a high surrogate needs a low one after it"))
+  }
+  Ok((charOf(65536 + (high - 55296) * 1024 + (low - 56320)), next + 6))
+}
+
+// The string whose opening quote is just before `at`.
+let stringAt = (cs: array<char>, at: int): result<(string, int), problem> => {
+  let n = Array.length(cs)
+  let mut parts = []
+  let mut i = at
+  while i < n {
+    let c = cs[i]
+    if c == '"' { return Ok((Array.join(parts, ""), i + 1)) }
+    if codeOf(c) < 32 { return Error((i, "control characters must be escaped in a string")) }
+    if c != '\\' {
+      parts->Array.push(`${c}`)
+      i = i + 1
+      continue
+    }
+    if i + 1 >= n { return Error(ended(cs)) }
+    let escape = cs[i + 1]
+    if escape == 'u' {
+      let (decoded, after) = unicode(cs, i)?
+      parts->Array.push(`${decoded}`)
+      i = after
+      continue
+    }
+    let plain = switch escape {
+    | '"' => "\""
+    | '\\' => "\\"
+    | '/' => "/"
+    | 'b' => "\u{8}"
+    | 'f' => "\u{c}"
+    | 'n' => "\n"
+    | 'r' => "\u{d}"
+    | 't' => "\t"
+    | _ => return Error((i, "unknown escape"))
+    }
+    parts->Array.push(plain)
+    i = i + 2
+  }
+  Error(ended(cs))
+}
+
+let rec value = (cs: array<char>, at: int, depth: int): result<(node, int), problem> => {
+  let i = skip(cs, at)
+  if i >= Array.length(cs) { return Error(ended(cs)) }
+  let c = cs[i]
+  if c == '{' || c == '[' {
+    if depth >= deepest { return Error((i, "nested more than 128 levels deep")) }
+    if c == '{' { fields(cs, i + 1, depth + 1) } else { list(cs, i + 1, depth + 1) }
+  } else if c == '"' {
+    let (s, after) = stringAt(cs, i + 1)?
+    Ok((Text(s), after))
+  } else if c == 't' {
+    literal(cs, i, "true", Boolean(true))
+  } else if c == 'f' {
+    literal(cs, i, "false", Boolean(false))
+  } else if c == 'n' {
+    literal(cs, i, "null", Null)
+  } else if c == '-' || isDigit(c) {
+    number(cs, i)
+  } else {
+    Error((i, "expected value"))
+  }
+}
+
+and list = (cs: array<char>, at: int, depth: int): result<(node, int), problem> => {
+  let mut items = []
+  let mut i = skip(cs, at)
+  if i < Array.length(cs) && cs[i] == ']' { return Ok((List(items), i + 1)) }
+  while true {
+    let (item, after) = value(cs, i, depth)?
+    items->Array.push(item)
+    i = skip(cs, after)
+    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if cs[i] == ']' { return Ok((List(items), i + 1)) }
+    if cs[i] != ',' { return Error((i, "expected `,` or `]`")) }
+    i = i + 1
+  }
+  Error(ended(cs))
+}
+
+// A key that appears twice keeps its first place and its last value (D48).
+and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem> => {
+  let mut members = []
+  let mut places = HashMap.make()
+  let mut i = skip(cs, at)
+  if i < Array.length(cs) && cs[i] == '}' { return Ok((Fields(members), i + 1)) }
+  while true {
+    i = skip(cs, i)
+    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if cs[i] != '"' { return Error((i, "expected a string key")) }
+    let (key, afterKey) = stringAt(cs, i + 1)?
+    i = skip(cs, afterKey)
+    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if cs[i] != ':' { return Error((i, "expected `:`")) }
+    let (item, after) = value(cs, i + 1, depth)?
+    switch places->HashMap.get(key) {
+    | Some(place) => members[place] = (key, item)
+    | None => {
+        places->HashMap.set(key, Array.length(members))
+        members->Array.push((key, item))
+      }
+    }
+    i = skip(cs, after)
+    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if cs[i] == '}' { return Ok((Fields(members), i + 1)) }
+    if cs[i] != ',' { return Error((i, "expected `,` or `}`")) }
+    i = i + 1
+  }
+  Error(ended(cs))
+}
+
+let document = (cs: array<char>): result<node, problem> => {
+  let (json, after) = value(cs, 0, 0)?
+  let end = skip(cs, after)
+  if end < Array.length(cs) { return Error((end, "unexpected text after the value")) }
+  Ok(json)
+}
+
+// Lines and columns count from 1, in characters.
+let located = (cs: array<char>, at: int, message: string): decodeError => {
+  let mut line = 1
+  let mut start = 0
+  let mut i = 0
+  while i < at && i < Array.length(cs) {
+    if cs[i] == '\n' {
+      line = line + 1
+      start = i + 1
+    }
+    i = i + 1
+  }
+  Syntax({line, column: at - start + 1, message})
+}
+
+pub let parse = (source: string): result<t, decodeError> => {
+  let cs = source->String.chars
+  switch document(cs) {
+  | Ok(json) => Ok(json)
+  | Error((at, message)) => Error(located(cs, at, message))
+  }
+}
+
+// Show of `decodeError` (D48).
+let errorText = (error: decodeError): string =>
+  switch error {
+  | Syntax({line, column, message}) =>
+    `invalid JSON at line ${line}, column ${column}: ${message}`
+  | MissingField({path, field}) => `missing field "${field}" at ${path}`
+  | WrongType({path, expected, found}) => `expected ${expected} at ${path}, found ${found}`
+  | UnknownVariant({path, tag}) => `unknown variant "${tag}" at ${path}`
+  }

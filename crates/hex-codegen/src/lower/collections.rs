@@ -4,7 +4,8 @@
 //! that do the work (`update`, `without`, `included`, `excluded`) return
 //! the collection, and the call writes that value back, so a shared one is
 //! copied first (D9). Show of `Map`, `HashMap` and `HashSet` is the
-//! `fromArray` text from D48, written by `text` in each module.
+//! `fromArray` text from D48, written by `text` in each module; Show of
+//! `Json.t` and `Json.decodeError` is `Json.text` and `Json.errorText`.
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
@@ -56,21 +57,21 @@ impl Lowerer<'_> {
                 .is_some_and(|module| module == "HashMap")
     }
 
-    /// `HashMap`, `HashSet` or `Map`, before an alias is expanded, so Show
-    /// can tell a set from the map it is stored as.
-    pub(super) fn show_module(&self, ty: &Type) -> Option<String> {
+    /// The stdlib module and function that write Show of `ty`, for the
+    /// types whose text is not the derived one (D48). Asked before an alias
+    /// is expanded, so Show can tell a set from the map it is stored as.
+    pub(super) fn show_function(&self, ty: &Type) -> Option<(String, &'static str)> {
         let Type::Con(TyCon::Named(id), _) = ty else {
             return None;
         };
         let decl = self.checked.types.get(id)?;
-        if decl.name != "t" {
-            return None;
-        }
         let module = self.res.file_modules.get(self.res.def(*id).file as usize)?;
-        match module.as_str() {
-            "HashMap" | "HashSet" | "Map" => Some(module.clone()),
-            _ => None,
-        }
+        let function = match (module.as_str(), decl.name.as_str()) {
+            ("HashMap" | "HashSet" | "Map" | "Json", "t") => "text",
+            ("Json", "decodeError") => "errorText",
+            _ => return None,
+        };
+        Some((module.clone(), function))
     }
 }
 
@@ -113,8 +114,9 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The collection `module.text` would show `value` as. `borrow` means
-    /// `value` is not an owned reference (a field of a derived Show).
+    /// The text the stdlib's own Show function gives `value`, for the types
+    /// of [`Lowerer::show_function`]. `borrow` means `value` is not an owned
+    /// reference (a field of a derived Show).
     pub(super) fn collection_text(
         &mut self,
         value: VarId,
@@ -122,9 +124,9 @@ impl Builder<'_, '_> {
         at: Span,
         borrow: bool,
     ) -> Option<VarId> {
-        let module = self.cx.show_module(ty)?;
+        let (module, function) = self.cx.show_function(ty)?;
         let concrete = fun(vec![ty.clone()], Type::con(TyCon::String));
-        let func = self.cx.stdlib_instance(&module, "text", &concrete, at)?;
+        let func = self.cx.stdlib_instance(&module, function, &concrete, at)?;
         if borrow {
             self.push(Stmt::Inc(value));
         }

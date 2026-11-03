@@ -186,10 +186,18 @@ Disetujui lewat D38 dan D43:
   `HashMap.remove` tanpa membangun ulang. Test: snapshot `check`, e2e flags
   dan HashMap, test paket. Lalu D52 (`--` mengakhiri flag) dan D54
   (`[native]` planned for M4).
-- [ ] **T60: `Json`.** `Json.t`, `parse`, `print` (format D48), konstruktor
+- [x] **T60: `Json`.** `Json.t`, `parse`, `print` (format D48), konstruktor
   (`object`, `array`, `string`, ...), `Json.decodeError`. Angka mengikuti
   tabel deriving di reference §8 (`i128`/`u128` sebagai string, NaN sebagai
   `null`). Test: korpus JSONTestSuite yang relevan, fuzz parse/print.
+  Catatan: ditulis dalam Hex di `lib/std/json.hex`; `Json.t` adalah alias
+  opaque dari varian privat, dan `decodeError` ada di modul `Json` (seperti
+  `Json.decodeError` di todo-api). Show memakai `Json.text` dan
+  `Json.errorText`. Dua intrinsik internal mengubah `char` ke kode dan
+  sebaliknya. Korpus ditulis sendiri di e2e (tanpa mengunduh JSONTestSuite),
+  ditambah fuzz 600 input yang tetap dari seed. Angka di luar jangkauan
+  `float` (`1e400`) menjadi tak hingga, lalu dicetak `null`. `Eq` pada
+  `Json.t` membandingkan urutan key.
 - [ ] **T61: `@deriving(json)`.** `toJson`/`fromJson`, dan
   `createFromJson`/`patchFromJson` untuk tipe selain `t`. Field opsional,
   varian dengan dan tanpa payload, `@json.case`, `@json.key`, `@json.skip`,
