@@ -81,6 +81,7 @@ Sudah diputuskan:
 | D52 | `--` mengakhiri flag; argumen sesudahnya positional | T59a |
 | D53 | LSP dasar dimajukan dari M4; `AGENTS.md` menunjuk ke `CLAUDE.md` | — |
 | D54 | `[native]` di `hex.toml` "planned for M4"; field tak dikenal tetap error | T59a |
+| D55 | Detail `@deriving(json)`: nama fungsi, hanya `int`/`float`, `option` lawan field opsional, bentuk varian | T61 |
 
 Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
 memakainya, jadi bisa tetap terbuka selama M2.
@@ -208,8 +209,8 @@ Disetujui lewat D38 dan D43:
   Codegen (`lower/json.rs`) menulis satu writer dan reader per tipe; isinya
   hanya membongkar dan membangun nilai, sedangkan pencarian key, path dan
   error ada di fungsi privat `std/json.hex`. Atribut field ikut tersalin
-  lewat type spread (D28). Detail yang tidak disebut spec: D55 (angka selain
-  `int`/`float` belum ada).
+  lewat type spread (D28). Detail yang tidak disebut spec ada di D55, termasuk
+  angka selain `int`/`float` yang ditunda.
 
 ### F2. Runtime green thread
 

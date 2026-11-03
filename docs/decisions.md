@@ -1148,5 +1148,5 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
      tipe dasar yang hanya dipakai lewat type spread (D28).
   7. Tipe dengan parameter tidak bisa `@deriving(json)`, seperti
      `@deriving(flags)`.
-- **Status:** terbuka (diterapkan di T61 sesuai usulan; butir 2 perlu
-  persetujuan)
+- **Keputusan:** sesuai usulan, termasuk butir 2.
+- **Status:** diputuskan (Damaera, 2026-11-03)
