@@ -18,3 +18,4 @@ pub mod object;
 pub mod panic;
 pub mod show;
 pub mod string;
+pub mod task;

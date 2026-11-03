@@ -10,3 +10,5 @@ license.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+# Task stacks: mmap and mprotect (D43).
+libc = "0.2.191"

@@ -214,10 +214,19 @@ Disetujui lewat D38 dan D43:
 
 ### F2. Runtime green thread
 
-- [ ] **T62: Stack dan pergantian konteks** (D43). Stack 1 MB virtual dengan
+- [x] **T62: Stack dan pergantian konteks** (D43). Stack 1 MB virtual dengan
   guard page, pergantian konteks dalam assembly untuk x86-64 dan aarch64,
   spawn dan yield di satu thread. Test: test Rust di `hex-runtime`, ribuan
   task idle.
+  Catatan: `hex-runtime/src/task.rs`. `Stack` memetakan 1 MB dengan `mmap`
+  ditambah satu guard page (`MAP_NORESERVE` di Linux); `Stack::limit` untuk
+  cek D46. `hex_switch` adalah fungsi naked untuk x86-64 (rbx, rbp, r12–r15,
+  MXCSR, control word x87) dan aarch64 (x19–x29, lr, d8–d15; x18 tidak
+  disentuh). `Local` menjalankan task bergiliran di satu thread, dengan
+  `spawn` dan `yield_now`; panic Rust di task ditangkap supaya tidak
+  melewati trampoline. Test di `tests/task.rs`, termasuk 5000 task dan
+  overflow yang mengenai guard page (proses anak mati karena SIGSEGV/SIGBUS);
+  lolos di macOS aarch64 dan Linux aarch64 serta x86-64 (Docker).
 - [ ] **T63: Task di codegen.** `main` berjalan sebagai task. Titik jatah di
   header loop dan awal fungsi (D30), cek batas stack (D46), panic hanya
   menghentikan task-nya dengan landing pad dan pelepasan RC (D22). Di `main`,
