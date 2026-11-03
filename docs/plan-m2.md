@@ -77,9 +77,11 @@ Sudah diputuskan:
 | D48 | Teks dan format: JSON, `Show` tipe stdlib baru, jawaban HTTP bawaan dan batasnya, log, `hex test`, nama flag | T59, T60, T72–T76 |
 | D49 | API stdlib M2, termasuk `Map` sederhana untuk `Fs.withMemory`; `Test.equal` yang gagal menghentikan test; `Channel.sender`/`Channel.receiver` | T58 dan seterusnya |
 | D50 | `Http.router<'e>`; `api.hex` memakai `: Http.router<error>` | T74 |
+| D51 | Perbaikan dari review T56a–T59 | T59a |
 
-Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
-memakainya, jadi bisa tetap terbuka selama M2.
+Masih terbuka: D25 (`Fs.open` memakai keyword `open`; todo-api tidak
+memakainya), D52 (`--` di argumen program), D53 (LSP lebih awal dan
+`AGENTS.md`) dan D54 (`[native]` dan field `hex.toml` yang tidak dikenal).
 
 D43 mengubah teks overview (Concurrency dan Performance plan). Doc spec perlu
 diperbarui dan diekspor ulang ke `docs/spec/`.
@@ -175,6 +177,12 @@ Disetujui lewat D38 dan D43:
   adalah `UnknownFlag`. Parser-nya dihasilkan compiler; `Flag.pieces`
   hanya memecah argumen. `~defaults` boleh ditinggal, dan flag wajib yang
   tidak ada menjadi `MissingFlag`.
+- [x] **T59a: Perbaikan dari review T56a–T59** (D51). Tipe yang memuat
+  fungsi tidak punya `Eq`/`Ord`/`Hash`; `--offset -5`; `Flag.parse` yang
+  tidak dipanggil langsung atau dengan `'a` generik menjadi error di baris
+  pemanggil; error jelas kalau nama binary dipakai direktori;
+  `HashMap.remove` tanpa membangun ulang. Test: snapshot `check`, e2e flags
+  dan HashMap, test paket. Masih terbuka: D52–D54.
 - [ ] **T60: `Json`.** `Json.t`, `parse`, `print` (format D48), konstruktor
   (`object`, `array`, `string`, ...), `Json.decodeError`. Angka mengikuti
   tabel deriving di reference §8 (`i128`/`u128` sebagai string, NaN sebagai

@@ -75,8 +75,9 @@ use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitud
 use crate::resolve::{DefId, DefKind, Resolution};
 use crate::suggest::closest;
 use crate::types::{
-    collect_vars, flag_name, positional, substitute, CtorPayload, CtorType, DeclBody, FieldType,
-    Mismatch, Param, Printer, Scheme, Subst, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
+    collect_vars, flag_name, holds_function, positional, substitute, CtorPayload, CtorType,
+    DeclBody, FieldType, Mismatch, Param, Printer, Scheme, Subst, Trait, Traits, TyCon, TyVar,
+    Type, TypeDecl,
 };
 
 /// The `let` level of a top-level binding's value, where the type variables
@@ -133,6 +134,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         param_names: HashSet::new(),
         from_types: HashSet::new(),
         flag_calls: Vec::new(),
+        flag_refs: Vec::new(),
+        flag_callees: HashSet::new(),
         pending: HashMap::new(),
         visiting: Vec::new(),
         frames: vec![Frame {
@@ -302,6 +305,10 @@ struct Checker<'a> {
     from_types: HashSet<DefId>,
     /// Calls of `Flag.parse`, checked once their record type is known.
     flag_calls: Vec<Span>,
+    /// Every mention of `Flag.parse`, and the ones that are called
+    /// directly with all their arguments: only those can be compiled.
+    flag_refs: Vec<Span>,
+    flag_callees: HashSet<Span>,
     /// The records and variants of the `type` item being declared whose
     /// bodies are not read yet; a type spread reads its source first.
     pending: HashMap<DefId, TypeDef>,
@@ -1607,6 +1614,41 @@ impl Checker<'_> {
             .collect();
         for (id, _) in &ids {
             self.declare_body(*id, None);
+        }
+        self.mark_incomparable();
+    }
+
+    /// Finds the declared types that hold a function, directly or through
+    /// other declared types, so that Eq, Ord and Hash reject them as they
+    /// reject functions (§8). Repeats until no new type is found, because a
+    /// type may hold one declared later.
+    fn mark_incomparable(&mut self) {
+        loop {
+            let known = &self.subst.incomparable;
+            let found: Vec<DefId> = self
+                .out
+                .types
+                .iter()
+                .filter(|(id, _)| !known.contains(id))
+                .filter(|(_, decl)| match &decl.body {
+                    DeclBody::Alias(ty) => holds_function(ty, known),
+                    DeclBody::Record(fields) => {
+                        fields.iter().any(|field| holds_function(&field.ty, known))
+                    }
+                    DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
+                        CtorPayload::None => false,
+                        CtorPayload::Tuple(types) => {
+                            types.iter().any(|ty| holds_function(ty, known))
+                        }
+                        CtorPayload::Record => known.contains(&ctor.id),
+                    }),
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            if found.is_empty() {
+                return;
+            }
+            self.subst.incomparable.extend(found);
         }
     }
 
@@ -3031,7 +3073,13 @@ impl Checker<'_> {
             ExprKind::Char(_) => Type::con(TyCon::Char),
             ExprKind::Bool(_) => Type::bool(),
             ExprKind::Unit => Type::unit(),
-            ExprKind::Var(path) | ExprKind::Constructor(path) => self.name(path),
+            ExprKind::Var(path) => {
+                if self.is_flag_parse(expr) {
+                    self.flag_refs.push(expr.span);
+                }
+                self.name(path)
+            }
+            ExprKind::Constructor(path) => self.name(path),
             ExprKind::Block(stmts) => self.block(stmts, hint),
             ExprKind::Tuple(elements) => {
                 Type::Tuple(elements.iter().map(|e| self.expr(e)).collect())
@@ -3818,6 +3866,7 @@ impl Checker<'_> {
             None => {
                 if self.is_flag_parse(callee) {
                     self.flag_calls.push(span);
+                    self.flag_callees.insert(callee.span);
                 }
                 ret
             }
@@ -3842,7 +3891,19 @@ impl Checker<'_> {
     }
 
     /// `Flag.parse` only accepts a record with `@deriving(flags)` (D39).
+    /// The compiler writes a parser for each such record, so the record must
+    /// be known where `Flag.parse` is called (T59a).
     fn check_flag_calls(&mut self) {
+        for span in std::mem::take(&mut self.flag_refs) {
+            if self.flag_callees.contains(&span) {
+                continue;
+            }
+            self.report(
+                Diagnostic::error("Flag.parse must be called directly", span)
+                    .with_label("used here as a value")
+                    .with_help("call it with all its arguments: `Flag.parse(args, ~defaults=...)`"),
+            );
+        }
         let spans = std::mem::take(&mut self.flag_calls);
         for span in spans {
             let Some(ty) = self.out.expr_types.get(&span).cloned() else {
@@ -3860,7 +3921,20 @@ impl Checker<'_> {
     fn require_flags(&mut self, ty: &Type, span: Span) {
         let ty = self.subst.shallow(ty);
         if let Type::Var(var) = ty {
-            if self.subst.is_rigid(var) || self.generic.contains(&var) {
+            if self.subst.is_rigid(var) {
+                let [shown] = self.show(&[&ty]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("Flag.parse needs a concrete record type", span)
+                        .with_label(format!("`{shown}` could be any type here"))
+                        .with_help(
+                            "call `Flag.parse` where the record is known; a generic \
+                             function cannot pass its type on, because only records \
+                             with `@deriving(flags)` can be read",
+                        ),
+                );
+                return;
+            }
+            if self.generic.contains(&var) {
                 return;
             }
             self.report(

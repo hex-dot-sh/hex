@@ -1,0 +1,55 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type withFn = {f: int => int}\\n\\\n         type handlers = {all: array<int => int>}\\n\\\n         type wrapped = Wrap(withFn) | Empty\\n\\\n         type inline = Named({run: () => unit})\\n\\\n         type box<'a> = {value: 'a}\\n\\\n         let a = (x: withFn) => x == x\\n\\\n         let b = (x: handlers) => HashMap.fromArray([(x, 1)])\\n\\\n         let c = (x: wrapped) => compare(x, x)\\n\\\n         let d = (x: inline) => HashSet.fromArray([x])\\n\\\n         let e = (x: box<int => int>) => x == x\\n\\\n         let fine = (x: box<int>, y: wrapped) => (x == x, `${y}`)\\n\")"
+---
+a: withFn => bool
+b: handlers => HashMap.t<_, 'a>
+c: wrapped => int
+d: inline => HashSet.t<_>
+e: (box<int => int>) => bool
+fine: (box<int>, wrapped) => (bool, string)
+
+error: cannot use `==` on `withFn`
+ --> test.hex:6:24
+  |
+6 | let a = (x: withFn) => x == x
+  |                        ^ `withFn` does not implement `Eq`
+  |                          -- `==` needs `Eq`
+  |
+  = help: functions cannot be compared or hashed; compare their results instead
+
+error: `handlers` does not implement `Eq`
+ --> test.hex:7:44
+  |
+7 | let b = (x: handlers) => HashMap.fromArray([(x, 1)])
+  |                          ----------------- the parameter's type comes from here
+  |                                            ^^^^^^^^ expected a type that implements `Eq`, found `array<(handlers, int)>`
+  |
+  = help: functions cannot be compared or hashed; compare their results instead
+
+error: `wrapped` does not implement `Ord`
+ --> test.hex:8:33
+  |
+8 | let c = (x: wrapped) => compare(x, x)
+  |                         ------- the parameter's type comes from here
+  |                                 ^ expected a type that implements `Ord`, found `wrapped`
+  |
+  = help: functions cannot be compared or hashed; compare their results instead
+
+error: `inline` does not implement `Eq`
+ --> test.hex:9:42
+  |
+9 | let d = (x: inline) => HashSet.fromArray([x])
+  |                        ----------------- the parameter's type comes from here
+  |                                          ^^^ expected a type that implements `Eq`, found `array<inline>`
+  |
+  = help: functions cannot be compared or hashed; compare their results instead
+
+error: cannot use `==` on `box<int => int>`
+  --> test.hex:10:33
+   |
+10 | let e = (x: box<int => int>) => x == x
+   |                                 ^ it contains `int => int`, which does not implement `Eq`
+   |                                   -- `==` needs `Eq`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead

@@ -317,6 +317,44 @@ fn package_builds_from_src_and_a_file_argument_stays_a_file() {
 }
 
 #[test]
+fn binary_name_taken_by_a_directory() {
+    // A package called `src` would write its binary over `src/` (T59a).
+    runtime();
+    let dir = TempDir::new("collide");
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("hex.toml"),
+        "[package]\nname = \"src\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("src/main.hex"), program("")).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&built.stderr),
+        "hex: cannot write the binary `src`: a directory has that name; \
+         rename the package in `hex.toml`\n"
+    );
+
+    std::fs::create_dir(dir.path().join("tool")).unwrap();
+    std::fs::write(dir.path().join("tool.hex"), program("")).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build", "tool.hex"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&built.stderr),
+        "hex: cannot write the binary `tool`: a directory has that name; rename `tool.hex`\n"
+    );
+}
+
+#[test]
 fn file_argument_ignores_a_broken_manifest() {
     runtime();
     let dir = TempDir::new("file-wins");

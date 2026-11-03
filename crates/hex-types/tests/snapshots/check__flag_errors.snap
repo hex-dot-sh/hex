@@ -1,9 +1,12 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"@deriving(flags)\\ntype nope = Port(int)\\n\\\n         @deriving(flags)\\ntype box<'a> = {port: int}\\n\\\n         type point = {x: int, y: int}\\n\\\n         @deriving(flags)\\ntype host = {name: point}\\n\\\n         let plain = Flag.parse([], ~defaults={x: 1, y: 2})\\n\\\n         let unknown = Flag.parse([])\\n\")"
+expression: "dump(\"@deriving(flags)\\ntype nope = Port(int)\\n\\\n         @deriving(flags)\\ntype box<'a> = {port: int}\\n\\\n         type point = {x: int, y: int}\\n\\\n         @deriving(flags)\\ntype host = {name: point}\\n\\\n         let plain = Flag.parse([], ~defaults={x: 1, y: 2})\\n\\\n         let unknown = Flag.parse([])\\n\\\n         let first = Flag.parse\\n\\\n         let partial = Flag.parse(...)\\n\\\n         let wrap = (args: array<string>, d: 'a): result<'a, flagError> => Flag.parse(args, ~defaults=d)\\n\")"
 ---
 plain: result<point, flagError>
 unknown: result<unit, flagError>
+first: (array<string>, ~defaults?: 'a) => result<'a, flagError>
+partial: (array<string>, ~defaults?: unit) => result<unit, flagError>
+wrap: (array<string>, 'a) => result<'a, flagError>
 
 error: `@deriving(flags)` needs a record
  --> test.hex:2:6
@@ -29,6 +32,22 @@ error: field `name` cannot be a flag
   |
   = help: change `name` to one of those types
 
+error: Flag.parse must be called directly
+  --> test.hex:10:13
+   |
+10 | let first = Flag.parse
+   |             ^^^^^^^^^^ used here as a value
+   |
+   = help: call it with all its arguments: `Flag.parse(args, ~defaults=...)`
+
+error: Flag.parse must be called directly
+  --> test.hex:11:15
+   |
+11 | let partial = Flag.parse(...)
+   |               ^^^^^^^^^^ used here as a value
+   |
+   = help: call it with all its arguments: `Flag.parse(args, ~defaults=...)`
+
 error: `point` has no `@deriving(flags)`
  --> test.hex:8:13
   |
@@ -44,3 +63,11 @@ error: Flag.parse needs a record type
   |               ^^^^^^^^^^^^^^ the record type is not known yet
   |
   = help: pass `~defaults={...}`, or annotate the result: `let opts: options = Flag.parse(args)?`
+
+error: Flag.parse needs a concrete record type
+  --> test.hex:12:67
+   |
+12 | let wrap = (args: array<string>, d: 'a): result<'a, flagError> => Flag.parse(args, ~defaults=d)
+   |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `'a` could be any type here
+   |
+   = help: call `Flag.parse` where the record is known; a generic function cannot pass its type on, because only records with `@deriving(flags)` can be read

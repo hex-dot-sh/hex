@@ -352,7 +352,8 @@ impl Builder<'_, '_> {
         });
     }
 
-    /// `--name value`: the next piece must be a non-flag argument.
+    /// `--name value`: the next piece must be an argument that does not
+    /// start with `--`, so `--offset -5` and `--name -` give a value.
     fn take_next(&mut self, index_field: usize, field: &Field, flag: &str, parse: &Parse<'_>) {
         let at_loc = self.cx.loc(parse.at);
         let one = self.let_(I64, Value::Const(Const::Int(1)));
@@ -379,10 +380,10 @@ impl Builder<'_, '_> {
             else_: Vec::new(),
         });
         let text = self.field(next, Some(0), Ty::Obj);
-        let dash = self.str_val("-");
+        let dashes = self.str_val("--");
         let flagged = self.let_(
             Ty::Bool,
-            Value::Runtime("hex_string_starts_with", vec![text, dash]),
+            Value::Runtime("hex_string_starts_with", vec![text, dashes]),
         );
         let (is_flag, _) = self.nested(|s| s.fail_text(parse.tags.missing_value, flag_text));
         self.push(Stmt::If {

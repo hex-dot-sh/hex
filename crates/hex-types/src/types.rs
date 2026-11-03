@@ -1,6 +1,6 @@
 //! Types, unification variables and their substitution.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hex_syntax::ast::Decorator;
 use hex_syntax::Span;
@@ -323,6 +323,20 @@ fn con_traits(con: TyCon) -> Traits {
     }
 }
 
+/// Whether `ty` holds a function: directly, inside its arguments, or
+/// through a declared type in `incomparable`.
+pub fn holds_function(ty: &Type, incomparable: &HashSet<DefId>) -> bool {
+    match ty {
+        Type::Fun(..) => true,
+        Type::Con(con, args) => {
+            matches!(con, TyCon::Named(id) if incomparable.contains(id))
+                || args.iter().any(|arg| holds_function(arg, incomparable))
+        }
+        Type::Tuple(elements) => elements.iter().any(|t| holds_function(t, incomparable)),
+        Type::Var(_) | Type::Error => false,
+    }
+}
+
 /// A type with variables to replace by fresh ones at each use, such as
 /// `'a => option<'a>` for `Some`, and the traits those variables need.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -463,6 +477,9 @@ pub struct Subst {
     /// and body: there, and only there, they match their representation
     /// (D29).
     pub transparent: HashMap<TyCon, (Vec<TyVar>, Type)>,
+    /// Declared types that hold a function somewhere in their body. Like a
+    /// function they can be shown, but never compared or hashed (§8).
+    pub incomparable: HashSet<DefId>,
 }
 
 impl Subst {
@@ -608,6 +625,9 @@ impl Subst {
             Type::Con(..) if self.unfold(&ty).is_some() => {
                 let body = self.unfold(&ty).expect("checked");
                 return self.satisfy(&body, traits, origin);
+            }
+            Type::Con(TyCon::Named(id), args) if self.incomparable.contains(id) => {
+                (Traits::of(&[Trait::Show]), args.clone())
             }
             Type::Con(con, args) => (con_traits(*con), args.clone()),
             Type::Tuple(elements) => (

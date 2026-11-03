@@ -967,6 +967,23 @@ fn hash_map_errors() {
 }
 
 #[test]
+fn types_holding_functions_are_not_compared() {
+    insta::assert_snapshot!(dump(
+        "type withFn = {f: int => int}\n\
+         type handlers = {all: array<int => int>}\n\
+         type wrapped = Wrap(withFn) | Empty\n\
+         type inline = Named({run: () => unit})\n\
+         type box<'a> = {value: 'a}\n\
+         let a = (x: withFn) => x == x\n\
+         let b = (x: handlers) => HashMap.fromArray([(x, 1)])\n\
+         let c = (x: wrapped) => compare(x, x)\n\
+         let d = (x: inline) => HashSet.fromArray([x])\n\
+         let e = (x: box<int => int>) => x == x\n\
+         let fine = (x: box<int>, y: wrapped) => (x == x, `${y}`)\n"
+    ));
+}
+
+#[test]
 fn stdlib_signatures() {
     insta::assert_snapshot!(dump(
         "let a = Int.parse(\"42\")\n\
@@ -1019,7 +1036,10 @@ fn flag_errors() {
          type point = {x: int, y: int}\n\
          @deriving(flags)\ntype host = {name: point}\n\
          let plain = Flag.parse([], ~defaults={x: 1, y: 2})\n\
-         let unknown = Flag.parse([])\n"
+         let unknown = Flag.parse([])\n\
+         let first = Flag.parse\n\
+         let partial = Flag.parse(...)\n\
+         let wrap = (args: array<string>, d: 'a): result<'a, flagError> => Flag.parse(args, ~defaults=d)\n"
     ));
 }
 

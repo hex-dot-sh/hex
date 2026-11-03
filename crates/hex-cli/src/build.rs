@@ -128,6 +128,18 @@ fn compile(path: &Path, opt: Opt, dir: &Path, name: Option<&str>) -> Result<Path
             .unwrap_or("main")
             .to_string(),
     };
+    // `cc -o src` cannot replace a directory, and says so badly (T59a).
+    let output = dir.join(&stem);
+    if output.is_dir() {
+        let rename = match name {
+            Some(_) => "rename the package in `hex.toml`".to_string(),
+            None => format!("rename `{}`", path.display()),
+        };
+        return Err(fail(format!(
+            "cannot write the binary `{}`: a directory has that name; {rename}",
+            output.display()
+        )));
+    }
 
     let file = SourceFile::new(path.display().to_string(), text);
     let parsed = parse(&file);
@@ -173,7 +185,6 @@ fn compile(path: &Path, opt: Opt, dir: &Path, name: Option<&str>) -> Result<Path
             cli::io_text(&e)
         ))
     })?;
-    let output = dir.join(&stem);
     let linked = link(&object_path, &runtime, &output);
     let _ = std::fs::remove_file(&object_path);
     linked.map_err(fail)?;

@@ -1744,10 +1744,56 @@ false -1
 }
 
 #[test]
+fn hash_map_remove_keeps_order() {
+    // Removing leaves a hole that the next rehash drops, so removal does
+    // not shift every entry (T59a). Order, copies and lookups stay right.
+    let run = run(
+        "hashremove",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut m = HashMap.make()
+  for i in 1 to 100 { m->HashMap.set(i, i * 10) }
+  for i in 1 to 90 { let _ = m->HashMap.remove(i) }
+  Console.log(`${m->HashMap.keys} ${m->HashMap.length} ${m->HashMap.get(95)} ${m->HashMap.get(5)}`)
+  let _ = m->HashMap.remove(93)
+  m->HashMap.set(93, 0)
+  m->HashMap.set(1, 1)
+  Console.log(m->HashMap.keys)
+  let saved = m
+  let _ = m->HashMap.remove(94)
+  Console.log(`${saved->HashMap.length} ${m->HashMap.length} ${saved == m}`)
+  let mut z = HashMap.fromArray([(-0.0, "a")])
+  z->HashMap.set(0.0, "b")
+  Console.log(z)
+  let mut churn = HashMap.make()
+  for i in 1 to 1000 {
+    churn->HashMap.set(i % 3, i)
+    let _ = churn->HashMap.remove((i + 1) % 3)
+  }
+  Console.log(churn)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+[91, 92, 93, 94, 95, 96, 97, 98, 99, 100] 10 Some(950) None
+[91, 92, 94, 95, 96, 97, 98, 99, 100, 93, 1]
+11 10 false
+HashMap.fromArray([(0.0, \"b\")])
+HashMap.fromArray([(0, 999), (1, 1000)])
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn flags_parse_without_a_server() {
     // The flag part of `examples/todo-api/src/main.hex`, plus the D39/D48
     // forms: `--name value`, `--name=value`, kebab-case, bool, and errors
-    // that name the flag (T59).
+    // that name the flag (T59). Values may start with one `-` (T59a).
     let run = run(
         "flags",
         r#"@deriving(flags)
@@ -1800,6 +1846,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Flag.parse(["hello"], ~defaults))
   Console.log(Flag.parse(["-p"], ~defaults))
   Console.log(Flag.parse(["--port", "--verbose"], ~defaults))
+  let negative = Flag.parse(["--port", "-5", "--rate", "-0.5", "--name", "-"], ~defaults)?
+  Console.log(show(negative))
+  Console.log(Flag.parse(["--port="], ~defaults))
+  let literal = Flag.parse(["--port", "7"], ~defaults={port: 8080})->Error.context("membaca argumen")?
+  Console.log(literal.port)
   let bare: result<options, flagError> = Flag.parse([])
   Console.log(bare)
   let off: result<toggle, flagError> = Flag.parse([])
@@ -1827,6 +1878,9 @@ Error(InvalidValue({flag: \"--port\", value: \"abc\", expected: \"int\"}))
 Error(UnexpectedArgument(\"hello\"))
 Error(UnknownFlag(\"-p\"))
 Error(MissingValue(\"--port\"))
+-5 false - -0.5 None 4
+Error(InvalidValue({flag: \"--port\", value: \"\", expected: \"int\"}))
+7
 Error(MissingFlag(\"--port\"))
 Ok({verbose: false}) Ok({verbose: true})
 "

@@ -1054,3 +1054,68 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Usulan:** A. Satu baris contoh berubah, tanpa fitur baru.
 - **Keputusan:** A. `examples/todo-api/src/api.hex` diubah.
 - **Status:** diputuskan (Damaera, 2026-10-29)
+
+## [2026-11-03] D51. Perbaikan dari review T56a–T59 (T59a)
+- **Konteks:** Review atas commit T56a–T59, yang dikerjakan agent lain,
+  menemukan bug yang memaksa beberapa pilihan kecil. Spec tidak menyebutnya
+  secara langsung.
+- **Keputusan:**
+  1. Tipe yang memuat fungsi, langsung atau lewat tipe lain (field record,
+     payload varian, isi alias), tidak punya `Eq`, `Ord` dan `Hash`, sama
+     seperti fungsi (reference §8). Sebelumnya compiler crash di codegen.
+  2. `--name value`: nilai boleh diawali satu `-` (`--offset -5`,
+     `--name -`). Argumen yang diawali `--` tetap dianggap flag, jadi
+     `--port --verbose` tetap `MissingValue`.
+  3. `Flag.parse` harus dipanggil langsung dengan semua argumennya, dengan
+     tipe record yang diketahui di tempat itu. Memakainya sebagai nilai,
+     partial application, atau meneruskan `'a` dari fungsi generik menjadi
+     error yang menunjuk baris pemanggil, karena compiler menulis parser per
+     record.
+  4. Kalau nama binary sudah dipakai sebuah direktori (paket bernama `src`),
+     `hex build` berhenti dengan pesan yang menyebut penyebab dan
+     perbaikannya, tidak lagi dengan error `ld`.
+  5. `HashMap.remove` meninggalkan lubang yang dibuang saat rehash, sehingga
+     biayanya O(1) rata-rata. `HashMap.set` pada key yang sudah ada mengganti
+     key-nya juga, sama dengan `Map.set` (berbeda hanya untuk `0.0`/`-0.0`
+     dan NaN).
+- **Status:** diputuskan (Damaera, 2026-11-03)
+
+## [2026-11-03] D52. `--` di argumen program
+- **Konteks:** `Flag.parse(["--"])` sekarang menghasilkan `UnknownFlag("--")`.
+  Spec tidak menyebut `--`. Di Go, Rust (clap) dan getopt, `--` mengakhiri
+  flag: semua argumen sesudahnya positional. D8: `hex dev` sudah membuang
+  `--` miliknya sendiri.
+- **Opsi:** A. `--` mengakhiri flag. Record flag di M2 tidak punya argumen
+  positional, jadi argumen pertama sesudahnya menjadi
+  `UnexpectedArgument(arg)`, dan `--` di akhir diabaikan. B. Tetap
+  `UnknownFlag("--")`.
+- **Usulan:** A, karena sesuai kebiasaan CLI lain.
+- **Status:** terbuka
+
+## [2026-11-03] D53. LSP lebih awal dari roadmap, dan `AGENTS.md`
+- **Konteks:** Commit 51df588 menambah crate `hex-lsp` dan `hex lsp` (hover,
+  definisi, referensi, simbol, diagnostik, format) serta dependency
+  `lsp-server`, `lsp-types`, `serde` dan `serde_json`. Roadmap menaruh LSP
+  di M4, dan CLAUDE.md meminta dependency besar ditanyakan dulu. Commit T57
+  juga menambah `AGENTS.md`, salinan persis `CLAUDE.md`, yang lama-lama akan
+  berbeda isi.
+- **Opsi LSP:** A. Dicatat sebagai keputusan: LSP dasar dimajukan dari M4,
+  dependency-nya disetujui, dan roadmap M4 menyebut sisanya. B. Dikeluarkan
+  dari workspace sampai M4.
+- **Opsi `AGENTS.md`:** A. Isinya diganti satu baris yang menunjuk ke
+  `CLAUDE.md`. B. Dihapus. C. Tetap salinan.
+- **Usulan:** A untuk LSP (terpisah di crate sendiri dan sudah teruji), A
+  untuk `AGENTS.md`.
+- **Status:** terbuka
+
+## [2026-11-03] D54. Section dan field `hex.toml` yang belum didukung
+- **Konteks:** `[native]` (reference §13) ditolak sebagai section yang tidak
+  dikenal, dengan saran "remove it", padahal ia bagian dari spec. Field
+  `[package]` yang tidak dikenal (misalnya `description`) juga error. D45
+  tidak menyebut keduanya.
+- **Opsi:** A. `[native]` menjadi "planned for M4", seperti `[dependencies]`;
+  field dan section lain yang tidak dikenal tetap error. B. Sama, tetapi
+  field yang tidak dikenal hanya warning.
+- **Usulan:** A. Aturan ketat bisa dilonggarkan nanti tanpa merusak paket
+  yang sudah ada; kebalikannya tidak.
+- **Status:** terbuka
