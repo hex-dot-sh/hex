@@ -6,7 +6,8 @@
 //! M2: green-thread scheduler, Task, Shared, Channel.
 //!
 //! Every function the compiled code calls is `extern "C"` and starts with
-//! `hex_`. M1 runs on one thread, so reference counts are not atomic yet.
+//! `hex_`. Tasks run on several threads (T64), but reference counts are not
+//! atomic yet (T65), so tasks must not share objects until then.
 
 pub mod array;
 pub mod entry;
@@ -16,6 +17,7 @@ pub mod io;
 pub mod num;
 pub mod object;
 pub mod panic;
+pub mod sched;
 pub mod show;
 pub mod string;
 pub mod task;

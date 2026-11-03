@@ -8,26 +8,31 @@ let read: string => string
 let write: (string, string) => unit
 // How the last `read` or `write` went: 0 when it worked, then 1 for
 // `NotFound`, 2 for `PermissionDenied` and 3 for `Other`, whose
-// description is `problem()`.
+// description is `problem()`. They are kept per thread, so they are read
+// right after the call, before any Hex function runs: a task may move to
+// another thread when a function starts (T64).
 let status: () => int
 let problem: () => string
 
-// The error the last `read` or `write` of `path` met.
-let failure = (path: string): fsError =>
-  switch status() {
+// The error with `status` and `problem` that a `read` or `write` of `path`
+// met.
+let failure = (path: string, status: int, problem: string): fsError =>
+  switch status {
   | 1 => NotFound(path)
   | 2 => PermissionDenied(path)
-  | _ => Other(problem())
+  | _ => Other(problem)
   }
 
 // The text of a UTF-8 file (D13).
 pub let readText = (path: string): result<string, fsError> => {
   let text = read(path)
-  if status() == 0 { Ok(text) } else { Error(failure(path)) }
+  let code = status()
+  if code == 0 { Ok(text) } else { Error(failure(path, code, problem())) }
 }
 
 // Writes `text` to the file at `path`, created or replaced.
 pub let writeText = (path: string, text: string): result<unit, fsError> => {
   write(path, text)
-  if status() == 0 { Ok() } else { Error(failure(path)) }
+  let code = status()
+  if code == 0 { Ok() } else { Error(failure(path, code, problem())) }
 }

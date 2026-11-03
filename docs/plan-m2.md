@@ -240,9 +240,21 @@ Disetujui lewat D38 dan D43:
   T67a, karena panic di task selain `main` baru bisa terjadi lewat
   `Task.spawn`; panic di `main` tetap keluar dengan 101 (D7). Test "loop
   panjang tidak menahan task lain" pindah ke T68.
-- [ ] **T64: Scheduler M:N** (D41). Satu thread per core, antrean per thread,
+- [x] **T64: Scheduler M:N** (D41). Satu thread per core, antrean per thread,
   work stealing, parkir dan bangunkan. Console aman dipakai dari banyak thread
   (D36 tetap berlaku). Test: stress test Rust, e2e banyak task.
+  Catatan: `hex-runtime/src/sched.rs`. Satu worker per core (thread utama
+  ikut jadi worker), antrean per worker, injector untuk task yang
+  dibangunkan, stealing dari belakang antrean worker lain, dan worker tidur
+  di condvar saat tidak ada pekerjaan. `park` dan `Waker::wake` (dari task
+  atau thread mana pun) memakai state atomik per task, sehingga wake sebelum
+  park tidak hilang. `run` selesai saat semua task selesai; task yang park
+  selamanya membuatnya menunggu (deteksi deadlock belum ada). `hex_start`
+  menjalankan `main` sebagai task pertama. Drop function dan `hex_main`
+  (konvensi C) tanpa titik jatah, karena antrean drop di `hex_dec` per
+  thread; `fs.hex` membaca status tepat setelah `read`/`write` karena
+  alasan yang sama. Test Rust di `tests/sched.rs`; test e2e banyak task
+  menunggu `Task` (T68).
 - [ ] **T65: RC lintas thread** (D41). Nilai diberi penanda saat dibagi
   (`Shared.make`, `Channel.send`, tangkapan task); inc/dec memeriksa penanda.
   Test: stress test, leak check, ThreadSanitizer di Linux.

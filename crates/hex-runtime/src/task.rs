@@ -24,6 +24,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The stack each task reserves (reference §12).
 pub const STACK_SIZE: usize = 1 << 20;
@@ -333,15 +334,33 @@ mod arch {
     }
 }
 
-/// A task of [`Local`]: its stack, its saved stack pointer while it waits,
-/// and the work it has left.
-struct Task {
-    stack: Stack,
-    sp: *mut u8,
+/// What a task is doing, as seen by its scheduler when the task switches
+/// back, and by [`Waker::wake`] from any thread.
+pub(crate) mod state {
+    /// Queued or running.
+    pub const RUNNABLE: u8 = 0;
+    /// It switched back to let others run, and goes back in the queue.
+    pub const YIELDED: u8 = 1;
+    /// It is switching back to wait for [`super::Waker::wake`].
+    pub const PARKING: u8 = 2;
+    /// Waiting; `wake` queues it again.
+    pub const PARKED: u8 = 3;
+    /// `wake` came while it was runnable: its next `park` returns at once.
+    pub const NOTIFIED: u8 = 4;
+    pub const DONE: u8 = 5;
+}
+
+/// A task: its stack, its saved stack pointer while it waits, and the work
+/// it has left.
+pub(crate) struct Task {
+    pub(crate) stack: Stack,
+    pub(crate) sp: *mut u8,
     work: Option<Box<dyn FnOnce()>>,
-    done: bool,
-    /// A Rust panic in the work, carried back to [`Local::run`].
-    panic: Option<Box<dyn std::any::Any + Send>>,
+    pub(crate) state: AtomicU8,
+    /// A Rust panic in the work, carried back to the scheduler.
+    pub(crate) panic: Option<Box<dyn std::any::Any + Send>>,
+    /// Where [`Waker::wake`] queues the task again; null for [`Local`].
+    pub(crate) runtime: *const crate::sched::Shared,
 }
 
 /// Tasks taking turns on the current thread.
@@ -349,12 +368,12 @@ pub struct Local {
     ready: VecDeque<Box<Task>>,
 }
 
-/// What the running task needs to switch back: where the scheduler's
-/// stack pointer is saved, and the task itself.
+/// What the running task needs to switch back: where its scheduler's stack
+/// pointer is saved, and the task itself.
 #[derive(Clone, Copy)]
-struct Running {
-    scheduler: *mut *mut u8,
-    task: *mut Task,
+pub(crate) struct Running {
+    pub(crate) scheduler: *mut *mut u8,
+    pub(crate) task: *mut Task,
 }
 
 thread_local! {
@@ -362,6 +381,42 @@ thread_local! {
     // Boxed: a task's stack holds a pointer to it, so it must not move.
     #[allow(clippy::vec_box)]
     static SPAWNED: RefCell<Vec<Box<Task>>> = const { RefCell::new(Vec::new()) };
+}
+
+// A task can move to another thread whenever it switches. These read the
+// thread-local afresh in a function of their own, so no caller keeps the
+// address of another thread's copy across a switch.
+
+/// The task running on this thread.
+#[inline(never)]
+pub(crate) fn running() -> Option<Running> {
+    RUNNING.with(Cell::get)
+}
+
+/// Sets the task running on this thread; returns the one before.
+#[inline(never)]
+pub(crate) fn set_running(running: Option<Running>) -> Option<Running> {
+    RUNNING.with(|r| r.replace(running))
+}
+
+/// Runs `task` on this thread until it switches back, and returns the state
+/// it left with.
+///
+/// # Safety
+///
+/// `task` must be runnable and run nowhere else.
+pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
+    let mut scheduler: *mut u8 = ptr::null_mut();
+    let outer = set_running(Some(Running {
+        scheduler: &mut scheduler,
+        task,
+    }));
+    // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
+    // in `task` for the whole switch; `scheduler` stays alive until the
+    // task switches back to it.
+    unsafe { switch(&mut scheduler, task.sp) };
+    set_running(outer);
+    task.state.load(Ordering::Acquire)
 }
 
 impl Default for Local {
@@ -379,44 +434,41 @@ impl Local {
 
     /// Adds a task that runs `work` on a stack of its own.
     pub fn spawn(&mut self, work: impl FnOnce() + 'static) -> io::Result<()> {
-        self.ready.push_back(new_task(Box::new(work))?);
+        self.ready.push_back(new_task(Box::new(work), ptr::null())?);
         Ok(())
     }
 
     /// Runs the tasks in turn until all of them finish, including the ones
-    /// they spawn. A Rust panic in a task is raised here once it ends.
+    /// they spawn. A Rust panic in a task is raised here once it ends. A
+    /// task of `Local` cannot park.
     pub fn run(&mut self) {
         while let Some(mut task) = self.ready.pop_front() {
-            let mut scheduler: *mut u8 = ptr::null_mut();
-            let running = Running {
-                scheduler: &mut scheduler,
-                task: &mut *task,
-            };
-            let outer = RUNNING.with(|r| r.replace(Some(running)));
-            // SAFETY: `task.sp` was prepared or saved on `task.stack`, which
-            // lives in `task` for the whole switch; `scheduler` stays alive
-            // until the task switches back to it.
-            unsafe { switch(&mut scheduler, task.sp) };
-            RUNNING.with(|r| r.set(outer));
+            // SAFETY: a runnable task, which runs only here.
+            let state = unsafe { resume(&mut task) };
             SPAWNED.with(|s| self.ready.extend(s.borrow_mut().drain(..)));
             if let Some(panic) = task.panic.take() {
                 resume_unwind(panic);
             }
-            if !task.done {
+            if state != state::DONE {
+                task.state.store(state::RUNNABLE, Ordering::Release);
                 self.ready.push_back(task);
             }
         }
     }
 }
 
-fn new_task(work: Box<dyn FnOnce()>) -> io::Result<Box<Task>> {
+pub(crate) fn new_task(
+    work: Box<dyn FnOnce()>,
+    runtime: *const crate::sched::Shared,
+) -> io::Result<Box<Task>> {
     let stack = Stack::new(STACK_SIZE)?;
     let mut task = Box::new(Task {
         stack,
         sp: ptr::null_mut(),
         work: Some(work),
-        done: false,
+        state: AtomicU8::new(state::RUNNABLE),
         panic: None,
+        runtime,
     });
     let arg: *mut Task = &mut *task;
     // SAFETY: the stack lives in the boxed task, which is never moved out
@@ -425,22 +477,98 @@ fn new_task(work: Box<dyn FnOnce()>) -> io::Result<Box<Task>> {
     Ok(task)
 }
 
-/// Adds a task from inside a running task; it starts after this one
-/// yields or ends.
+/// Adds a task of [`Local`] from inside a running one; it starts after
+/// this one yields or ends.
 pub fn spawn(work: impl FnOnce() + 'static) -> io::Result<()> {
-    let task = new_task(Box::new(work))?;
+    let task = new_task(Box::new(work), ptr::null())?;
     SPAWNED.with(|s| s.borrow_mut().push(task));
     Ok(())
 }
 
-/// Lets the other tasks run; this one continues after them.
-pub fn yield_now() {
-    let Some(running) = RUNNING.with(Cell::get) else {
+/// Switches the running task back to its scheduler, leaving `state`.
+fn leave(state: u8) {
+    let Some(running) = running() else {
         return;
     };
     // SAFETY: `running.task` is this task and `running.scheduler` holds the
-    // context `run` saved for it; `run` switches back here later.
-    unsafe { switch(&mut (*running.task).sp, *running.scheduler) };
+    // context `resume` saved for it; the scheduler switches back here.
+    unsafe {
+        let task = running.task;
+        if state != state::PARKING {
+            (*task).state.store(state, Ordering::Release);
+        }
+        switch(&mut (*task).sp, *running.scheduler);
+    }
+}
+
+/// Lets the other tasks run; this one continues after them.
+pub fn yield_now() {
+    leave(state::YIELDED);
+}
+
+/// Waits until [`Waker::wake`] is called, or returns at once if it was
+/// called since the last `park`. Only tasks of the M:N scheduler park.
+pub fn park() {
+    let Some(running) = running() else {
+        return;
+    };
+    // SAFETY: the running task, alive while it runs.
+    let task = unsafe { &*running.task };
+    assert!(!task.runtime.is_null(), "only a scheduler's task can park");
+    match task.state.compare_exchange(
+        state::RUNNABLE,
+        state::PARKING,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        Ok(_) => leave(state::PARKING),
+        // Woken already: take the notice and go on.
+        Err(_) => task.state.store(state::RUNNABLE, Ordering::Release),
+    }
+}
+
+/// A handle that wakes a parked task, from any thread.
+#[derive(Clone, Copy)]
+pub struct Waker {
+    task: *mut Task,
+}
+
+// SAFETY: a waker only touches the task's atomic state, and hands the task
+// to its scheduler's queue, which is shared between threads.
+unsafe impl Send for Waker {}
+unsafe impl Sync for Waker {}
+
+impl Waker {
+    /// The running task's waker. It must not be used after the task ends.
+    pub fn current() -> Option<Waker> {
+        running().map(|running| Waker { task: running.task })
+    }
+
+    /// Queues the task again if it is parked, or makes its next `park`
+    /// return at once.
+    pub fn wake(self) {
+        // SAFETY: the task is alive, as `current` requires.
+        let task = unsafe { &*self.task };
+        loop {
+            let now = task.state.load(Ordering::Acquire);
+            let next = match now {
+                state::PARKED => state::RUNNABLE,
+                state::RUNNABLE | state::PARKING | state::YIELDED => state::NOTIFIED,
+                _ => return,
+            };
+            if task
+                .state
+                .compare_exchange(now, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                if now == state::PARKED {
+                    // SAFETY: a parked task of a running scheduler.
+                    unsafe { crate::sched::requeue(task.runtime, self.task) };
+                }
+                return;
+            }
+        }
+    }
 }
 
 extern "C" fn task_entry(arg: *mut u8) -> ! {
@@ -455,16 +583,8 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
             unsafe { (*task).panic = Some(panic) };
         }
     }
-    let Some(running) = RUNNING.with(Cell::get) else {
-        std::process::abort();
-    };
-    // SAFETY: as above; `run` drops the task after this last switch, and
-    // nothing switches back to it.
-    unsafe {
-        (*task).done = true;
-        let mut unused: *mut u8 = ptr::null_mut();
-        switch(&mut unused, *running.scheduler);
-    }
+    leave(state::DONE);
+    // The scheduler drops a finished task and never switches back to it.
     std::process::abort()
 }
 
@@ -472,7 +592,7 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
 /// refills it and lets the other tasks run.
 #[no_mangle]
 pub extern "C" fn hex_preempt() {
-    if RUNNING.with(Cell::get).is_none() {
+    if running().is_none() {
         return;
     }
     let marker = 0u8;
@@ -488,19 +608,4 @@ pub extern "C" fn hex_preempt() {
 #[no_mangle]
 pub extern "C" fn hex_stack_overflow() -> ! {
     crate::panic::panic_message("stack overflow", None)
-}
-
-/// Runs `main` as a task on a stack of its own, and returns what it
-/// returns (T63).
-pub fn run_main(main: impl FnOnce() -> i32 + 'static) -> i32 {
-    let status = std::rc::Rc::new(Cell::new(1));
-    let out = status.clone();
-    let mut local = Local::new();
-    if let Err(error) = local.spawn(move || out.set(main())) {
-        let text = format!("hex: cannot make the stack of `main`: {error}\n");
-        crate::io::write_stderr(text.as_bytes());
-        return 1;
-    }
-    local.run();
-    status.get()
 }

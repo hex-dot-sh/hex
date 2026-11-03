@@ -2,7 +2,10 @@
 //! or arm64 macOS, which `hex build` links with `libhex_runtime.a` (T37).
 //!
 //! Every function starts by checking its task's stack and budget, and every
-//! loop round by counting down the budget (D30, D46, T63).
+//! loop round by counting down the budget (D30, D46, T63). Drop functions
+//! and `hex_main`, the C-convention ones, never switch tasks: the runtime
+//! runs drop functions inside `hex_dec`, whose queue of objects to free is
+//! per thread.
 //!
 //! Hex functions use Cranelift's `tail` calling convention, so tail calls
 //! never grow the stack (§5, T39); `hex_main`, the drop functions and the
@@ -579,7 +582,9 @@ impl Backend {
             done: false,
         };
         emit.stack_check(&mut b);
-        emit.budget_check(&mut b);
+        if function.conv == Conv::Hex {
+            emit.budget_check(&mut b);
+        }
         emit.block(&mut b, &function.body);
         if !emit.done {
             // Only unreachable code ends without a terminator.
@@ -883,7 +888,9 @@ impl Emit<'_> {
                 let (head, next, exit) = (b.create_block(), b.create_block(), b.create_block());
                 b.ins().jump(head, &[]);
                 b.switch_to_block(head);
-                self.budget_check(b);
+                if self.function.conv == Conv::Hex {
+                    self.budget_check(b);
+                }
                 self.loops.push((exit, next));
                 self.done = false;
                 self.block(b, body);
