@@ -501,6 +501,13 @@ fn leave(state: u8) {
     }
 }
 
+/// Whether the running code is a task that can [`park`]: one of the M:N
+/// scheduler, not of [`Local`] or a plain thread.
+pub fn can_park() -> bool {
+    // SAFETY: the running task is alive while it runs.
+    running().is_some_and(|running| unsafe { !(*running.task).runtime.is_null() })
+}
+
 /// Lets the other tasks run; this one continues after them.
 pub fn yield_now() {
     leave(state::YIELDED);

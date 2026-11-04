@@ -10,6 +10,7 @@
 //! atomic yet (T65), so tasks must not share objects until then.
 
 pub mod array;
+pub mod blocking;
 pub mod entry;
 pub mod fs;
 pub mod hash;
@@ -17,6 +18,7 @@ pub mod io;
 pub mod num;
 pub mod object;
 pub mod panic;
+pub mod reactor;
 pub mod sched;
 pub mod show;
 pub mod string;

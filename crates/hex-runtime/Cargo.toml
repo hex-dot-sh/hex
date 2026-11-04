@@ -12,3 +12,4 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 # Task stacks: mmap and mprotect (D43).
 libc = "0.2.191"
+mio = { version = "1", features = ["os-poll", "net"] }

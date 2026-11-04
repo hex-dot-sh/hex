@@ -1,0 +1,284 @@
+//! Waiting for io and time without blocking a worker (overview,
+//! Concurrency; D43, T66).
+//!
+//! One reactor thread runs `mio`'s poll (epoll on Linux, kqueue on macOS)
+//! and the timers. A task that would block registers its waker and parks;
+//! the reactor wakes it when the socket is ready or the time has come, and
+//! the scheduler runs it again on any worker.
+//!
+//! `mio` reports readiness when it changes, so a task reads or writes
+//! until the call says `WouldBlock`, then waits with
+//! [`Registration::wait_readable`] or [`Registration::wait_writable`]. A
+//! readiness that came first is remembered, so it is never lost.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use mio::event::Source;
+use mio::{Events, Interest, Poll, Registry, Token};
+
+use crate::task::{self, park, Waker};
+
+/// The token of the reactor's own waker, which interrupts its poll when a
+/// timer is added.
+const WAKE: Token = Token(usize::MAX);
+
+/// What one registered source is ready for, and who waits for it.
+#[derive(Default)]
+struct Ready {
+    readable: bool,
+    writable: bool,
+    reader: Option<Waker>,
+    writer: Option<Waker>,
+}
+
+struct Timer {
+    fired: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+struct Reactor {
+    registry: Registry,
+    wake: mio::Waker,
+    /// By token; `None` once dropped, until the token is used again.
+    sources: Mutex<Vec<Option<Arc<Mutex<Ready>>>>>,
+    free: Mutex<Vec<usize>>,
+    timers: Mutex<Timers>,
+}
+
+#[derive(Default)]
+struct Timers {
+    /// When each timer fires, by its number.
+    due: BinaryHeap<Reverse<(Instant, u64)>>,
+    pending: HashMap<u64, Arc<Timer>>,
+}
+
+static REACTOR: OnceLock<Reactor> = OnceLock::new();
+static NEXT_TIMER: AtomicU64 = AtomicU64::new(0);
+
+/// The reactor, started the first time.
+fn reactor() -> &'static Reactor {
+    REACTOR.get_or_init(|| {
+        let poll = Poll::new().expect("the system's poll is available");
+        let registry = poll.registry().try_clone().expect("a poll registry");
+        let wake = mio::Waker::new(poll.registry(), WAKE).expect("a poll waker");
+        std::thread::Builder::new()
+            .name("hex-reactor".to_string())
+            .spawn(move || run(poll))
+            .expect("the reactor thread starts");
+        Reactor {
+            registry,
+            wake,
+            sources: Mutex::new(Vec::new()),
+            free: Mutex::new(Vec::new()),
+            timers: Mutex::new(Timers::default()),
+        }
+    })
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The reactor thread: polls for readiness until the next timer is due.
+fn run(mut poll: Poll) {
+    let mut events = Events::with_capacity(256);
+    loop {
+        let reactor = reactor();
+        let timeout = {
+            let timers = lock(&reactor.timers);
+            timers
+                .due
+                .peek()
+                .map(|Reverse((at, _))| at.saturating_duration_since(Instant::now()))
+        };
+        if let Err(error) = poll.poll(&mut events, timeout) {
+            if error.kind() != io::ErrorKind::Interrupted {
+                crate::panic::panic_message(&format!("the io poll failed: {error}"), None);
+            }
+        }
+        for event in &events {
+            if event.token() == WAKE {
+                continue;
+            }
+            let ready = lock(&reactor.sources)
+                .get(event.token().0)
+                .and_then(Option::clone);
+            let Some(ready) = ready else {
+                continue;
+            };
+            let mut ready = lock(&ready);
+            let mut woken = Vec::new();
+            if event.is_readable() || event.is_read_closed() || event.is_error() {
+                ready.readable = true;
+                woken.extend(ready.reader.take());
+            }
+            if event.is_writable() || event.is_write_closed() || event.is_error() {
+                ready.writable = true;
+                woken.extend(ready.writer.take());
+            }
+            drop(ready);
+            for waker in woken {
+                waker.wake();
+            }
+        }
+        fire_due(reactor);
+    }
+}
+
+fn fire_due(reactor: &Reactor) {
+    let now = Instant::now();
+    let mut fired = Vec::new();
+    {
+        let mut timers = lock(&reactor.timers);
+        while let Some(Reverse((at, id))) = timers.due.peek().copied() {
+            if at > now {
+                break;
+            }
+            timers.due.pop();
+            if let Some(timer) = timers.pending.remove(&id) {
+                fired.push(timer);
+            }
+        }
+    }
+    for timer in fired {
+        timer.fired.store(true, Ordering::Release);
+        if let Some(waker) = lock(&timer.waker).take() {
+            waker.wake();
+        }
+    }
+}
+
+/// Waits `duration`: a task parks and lets others run; a plain thread
+/// sleeps.
+pub fn sleep(duration: Duration) {
+    if !task::can_park() {
+        std::thread::sleep(duration);
+        return;
+    }
+    let reactor = reactor();
+    let timer = Arc::new(Timer {
+        fired: AtomicBool::new(false),
+        waker: Mutex::new(Waker::current()),
+    });
+    let id = NEXT_TIMER.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut timers = lock(&reactor.timers);
+        timers.due.push(Reverse((Instant::now() + duration, id)));
+        timers.pending.insert(id, timer.clone());
+    }
+    // The poll may be waiting for a later timer.
+    let _ = reactor.wake.wake();
+    while !timer.fired.load(Ordering::Acquire) {
+        park();
+    }
+}
+
+/// `Task.sleep(~ms)`, for the stdlib (T69).
+#[no_mangle]
+pub extern "C" fn hex_task_sleep(ms: i64) {
+    sleep(Duration::from_millis(ms.max(0) as u64));
+}
+
+/// A source registered with the reactor; dropping it stops the reactor
+/// from reporting it.
+pub struct Registration {
+    token: usize,
+    ready: Arc<Mutex<Ready>>,
+}
+
+/// Registers `source` for `interest`. Only tasks of the scheduler may wait
+/// on it.
+pub fn register(source: &mut impl Source, interest: Interest) -> io::Result<Registration> {
+    let reactor = reactor();
+    let ready = Arc::new(Mutex::new(Ready::default()));
+    let token = {
+        let mut sources = lock(&reactor.sources);
+        match lock(&reactor.free).pop() {
+            Some(token) => {
+                sources[token] = Some(ready.clone());
+                token
+            }
+            None => {
+                sources.push(Some(ready.clone()));
+                sources.len() - 1
+            }
+        }
+    };
+    if let Err(error) = reactor.registry.register(source, Token(token), interest) {
+        forget(token);
+        return Err(error);
+    }
+    Ok(Registration { token, ready })
+}
+
+fn forget(token: usize) {
+    let reactor = reactor();
+    if let Some(slot) = lock(&reactor.sources).get_mut(token) {
+        *slot = None;
+    }
+    lock(&reactor.free).push(token);
+}
+
+impl Registration {
+    /// Waits until the source may be readable. Call it after a read said
+    /// `WouldBlock`, then read again.
+    pub fn wait_readable(&self) {
+        self.wait(true);
+    }
+
+    /// Waits until the source may be writable, as [`wait_readable`] does
+    /// for reading.
+    ///
+    /// [`wait_readable`]: Registration::wait_readable
+    pub fn wait_writable(&self) {
+        self.wait(false);
+    }
+
+    fn wait(&self, read: bool) {
+        loop {
+            {
+                let mut ready = lock(&self.ready);
+                let flag = if read {
+                    &mut ready.readable
+                } else {
+                    &mut ready.writable
+                };
+                if std::mem::take(flag) {
+                    return;
+                }
+                let waker = Waker::current();
+                if read {
+                    ready.reader = waker;
+                } else {
+                    ready.writer = waker;
+                }
+            }
+            if !task::can_park() {
+                // Not a scheduler's task: nothing would wake this thread.
+                std::thread::sleep(Duration::from_millis(1));
+            } else {
+                park();
+            }
+        }
+    }
+
+    /// Stops reporting `source`, which this registration was made for.
+    pub fn deregister(self, source: &mut impl Source) -> io::Result<()> {
+        reactor().registry.deregister(source)
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let mut ready = lock(&self.ready);
+        ready.reader = None;
+        ready.writer = None;
+        drop(ready);
+        forget(self.token);
+    }
+}

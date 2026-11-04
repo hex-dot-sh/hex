@@ -6,6 +6,8 @@
 //! values other than strings.
 
 use std::cell::RefCell;
+
+use crate::blocking::blocking;
 use std::io::ErrorKind;
 
 use crate::object::Header;
@@ -25,6 +27,14 @@ thread_local! {
     static LAST: RefCell<(i64, String)> = const { RefCell::new((OK, String::new())) };
 }
 
+/// Sets the outcome for this thread. Not inlined: a caller that waited
+/// may be on another thread than before the wait, and must not keep the
+/// address of the old thread's outcome.
+#[inline(never)]
+fn set_last(last: (i64, String)) {
+    LAST.with(|l| *l.borrow_mut() = last);
+}
+
 fn record(path: &str, outcome: Result<(), std::io::Error>) {
     let last = match outcome {
         Ok(()) => (OK, String::new()),
@@ -34,7 +44,7 @@ fn record(path: &str, outcome: Result<(), std::io::Error>) {
             _ => (OTHER, format!("{path}: {}", describe(&e))),
         },
     };
-    LAST.with(|l| *l.borrow_mut() = last);
+    set_last(last);
 }
 
 /// The system's description of `e`, without Rust's `(os error 21)`.
@@ -56,43 +66,55 @@ fn string(text: &str) -> *mut Header {
 
 /// The text of the file at `path`, or `""` when it cannot be read; the
 /// outcome goes to [`hex_fs_status`]. A file that is not UTF-8 is `Other`
-/// (D13).
+/// (D13). The file is read on the blocking pool, so a task parks meanwhile
+/// (T66).
 ///
 /// # Safety
 ///
 /// `path` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
-    let path = text(path);
-    match std::fs::read(path) {
+    let path = text(path).to_string();
+    let read = {
+        let path = path.clone();
+        blocking(move || std::fs::read(path))
+    };
+    // After the wait the task may be on another thread; the outcome is
+    // recorded on the one it returns on, where `hex_fs_status` runs.
+    match read {
         Ok(content) => match String::from_utf8(content) {
             Ok(content) => {
-                record(path, Ok(()));
+                record(&path, Ok(()));
                 string(&content)
             }
             Err(_) => {
                 let problem = format!("{path}: the file is not UTF-8 text");
-                LAST.with(|l| *l.borrow_mut() = (OTHER, problem));
+                set_last((OTHER, problem));
                 string("")
             }
         },
         Err(e) => {
-            record(path, Err(e));
+            record(&path, Err(e));
             string("")
         }
     }
 }
 
 /// Writes `content` to the file at `path`, created or replaced; the
-/// outcome goes to [`hex_fs_status`].
+/// outcome goes to [`hex_fs_status`]. The write runs on the blocking pool.
 ///
 /// # Safety
 ///
 /// Both must be live strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Header) {
-    let path = text(path);
-    record(path, std::fs::write(path, bytes(content)));
+    let path = text(path).to_string();
+    let content = bytes(content).to_vec();
+    let written = {
+        let path = path.clone();
+        blocking(move || std::fs::write(path, content))
+    };
+    record(&path, written);
 }
 
 /// How the last call went: 0 when it worked, then 1 for `NotFound`, 2 for

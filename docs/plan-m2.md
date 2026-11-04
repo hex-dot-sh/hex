@@ -272,9 +272,19 @@ Disetujui lewat D38 dan D43:
   Docker memakai 1.99.1 stable. Sebagai gantinya, stress test di
   `tests/share.rs` terbukti gagal (5 dari 5) saat jalur atomik sengaja
   dibuat non-atomik.
-- [ ] **T66: io dan timer** (D43). Socket non-blocking lewat `mio`, timer
+- [x] **T66: io dan timer** (D43). Socket non-blocking lewat `mio`, timer
   untuk `Task.sleep` dan timeout, pool thread untuk `Fs` blocking. Test: test
   Rust di macOS dan Linux, e2e `Task.sleep`.
+  Catatan: `reactor.rs` menjalankan `mio::Poll` dan heap timer di satu
+  thread reactor; task yang menunggu socket atau waktu mendaftarkan
+  `Waker`-nya lalu park. Kesiapan yang datang lebih dulu diingat, jadi
+  tidak hilang (mio edge-triggered). `blocking.rs` adalah pool 16 thread
+  untuk panggilan blocking; panic di sana diteruskan ke task. `Fs.read` dan
+  `Fs.write` kini lewat pool. `hex_task_sleep` sudah ada di runtime; e2e
+  `Task.sleep` pindah ke T69, karena modul `Task` baru dibuat di T68. Test
+  Rust di `tests/io.rs` (50 sleep bersamaan, urutan timer, server echo
+  dengan 20 klien, pool tidak menahan worker) lolos di macOS (kqueue) dan
+  Linux aarch64/x86-64 (epoll).
 
 ### F3. Task, Shared, Channel
 
@@ -294,7 +304,8 @@ Disetujui lewat D38 dan D43:
   panjang tanpa io tidak menahan task lain (titik jatah T63).
 - [ ] **T69: `Task.timeout`, `sleep`, `isolate`.** Pembatalan di io dan titik
   jatah. `isolate` mengubah panic menjadi `Error(panic)` dengan
-  `panic.message`. Test: e2e, leak check setelah pembatalan.
+  `panic.message`. Test: e2e (termasuk `Task.sleep`, yang memakai
+  `hex_task_sleep` dari T66), leak check setelah pembatalan.
 - [ ] **T70: `Shared`.** `make`, `get` (snapshot, tidak pernah menunggu),
   `update`, `modify` dengan parameter `mut`; angka lewat instruksi atomik,
   nilai besar lewat lock internal singkat; panic di `modify` membatalkan

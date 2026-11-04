@@ -1,0 +1,181 @@
+//! io and timers for tasks (T66): sleeping tasks let others run, sockets
+//! wait in the reactor, and blocking calls run off the workers.
+
+use std::io::{ErrorKind, Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use hex_runtime::blocking::blocking;
+use hex_runtime::reactor::{register, sleep};
+use hex_runtime::sched::{run, spawn};
+use mio::net::{TcpListener, TcpStream};
+use mio::Interest;
+
+#[test]
+fn sleeping_tasks_wait_together() {
+    let started = Instant::now();
+    let slept = Arc::new(AtomicUsize::new(0));
+    let s = slept.clone();
+    run(2, move || {
+        for _ in 0..50 {
+            let s = s.clone();
+            spawn(move || {
+                let before = Instant::now();
+                sleep(Duration::from_millis(50));
+                assert!(before.elapsed() >= Duration::from_millis(50));
+                s.fetch_add(1, Ordering::Relaxed);
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(slept.load(Ordering::Relaxed), 50);
+    // Fifty sleeps of 50 ms on two workers, at the same time.
+    assert!(started.elapsed() < Duration::from_millis(1000));
+}
+
+#[test]
+fn timers_fire_in_order() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let l = log.clone();
+    run(2, move || {
+        for ms in [60u64, 20, 40] {
+            let l = l.clone();
+            spawn(move || {
+                sleep(Duration::from_millis(ms));
+                l.lock().unwrap().push(ms);
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(*log.lock().unwrap(), [20, 40, 60]);
+}
+
+/// Reads until `n` bytes came, waiting in the reactor on `WouldBlock`.
+fn read_exact(
+    stream: &mut TcpStream,
+    reg: &hex_runtime::reactor::Registration,
+    n: usize,
+) -> Vec<u8> {
+    let mut got = Vec::new();
+    let mut buf = [0u8; 256];
+    while got.len() < n {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(k) => got.extend_from_slice(&buf[..k]),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => reg.wait_readable(),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => panic!("read: {e}"),
+        }
+    }
+    got
+}
+
+fn write_all(stream: &mut TcpStream, reg: &hex_runtime::reactor::Registration, mut data: &[u8]) {
+    while !data.is_empty() {
+        match stream.write(data) {
+            Ok(k) => data = &data[k..],
+            Err(e) if e.kind() == ErrorKind::WouldBlock => reg.wait_writable(),
+            // `connect` is still going on.
+            Err(e) if e.kind() == ErrorKind::NotConnected => reg.wait_writable(),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => panic!("write: {e}"),
+        }
+    }
+}
+
+#[test]
+fn an_echo_server_serves_many_clients() {
+    let replies = Arc::new(Mutex::new(Vec::new()));
+    let r = replies.clone();
+    run(4, move || {
+        let mut listener = TcpListener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = listener.local_addr().unwrap();
+        let clients = 20;
+        spawn(move || {
+            let listening = register(&mut listener, Interest::READABLE).unwrap();
+            let mut served = 0;
+            while served < clients {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        served += 1;
+                        spawn(move || {
+                            let reg =
+                                register(&mut stream, Interest::READABLE | Interest::WRITABLE)
+                                    .unwrap();
+                            let message = read_exact(&mut stream, &reg, 8);
+                            write_all(&mut stream, &reg, &message);
+                        })
+                        .unwrap();
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => listening.wait_readable(),
+                    Err(e) => panic!("accept: {e}"),
+                }
+            }
+        })
+        .unwrap();
+        for i in 0..clients {
+            let r = r.clone();
+            spawn(move || {
+                let mut stream = TcpStream::connect(address).unwrap();
+                let reg = register(&mut stream, Interest::READABLE | Interest::WRITABLE).unwrap();
+                let message = format!("hello{i:03}");
+                write_all(&mut stream, &reg, message.as_bytes());
+                let reply = read_exact(&mut stream, &reg, 8);
+                r.lock().unwrap().push(String::from_utf8(reply).unwrap());
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    let mut replies = replies.lock().unwrap().clone();
+    replies.sort();
+    let want: Vec<String> = (0..20).map(|i| format!("hello{i:03}")).collect();
+    assert_eq!(replies, want);
+}
+
+#[test]
+fn a_blocking_call_does_not_hold_up_its_worker() {
+    // One worker: the other task runs while the first waits for the pool.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let l = log.clone();
+    run(1, move || {
+        let other = l.clone();
+        spawn(move || other.lock().unwrap().push("other ran")).unwrap();
+        let value = blocking(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            42
+        });
+        l.lock().unwrap().push(if value == 42 {
+            "blocking done"
+        } else {
+            "wrong"
+        });
+    })
+    .unwrap();
+    assert_eq!(*log.lock().unwrap(), ["other ran", "blocking done"]);
+}
+
+#[test]
+fn a_panic_in_a_blocking_call_reaches_the_task() {
+    let caught = Arc::new(Mutex::new(false));
+    let c = caught.clone();
+    run(2, move || {
+        let result = std::panic::catch_unwind(|| blocking(|| -> u8 { panic!("boom") }));
+        *c.lock().unwrap() = result.is_err();
+        // The pool still works.
+        assert_eq!(blocking(|| 7), 7);
+    })
+    .unwrap();
+    assert!(*caught.lock().unwrap());
+}
+
+#[test]
+fn outside_a_task_these_just_block() {
+    let before = Instant::now();
+    sleep(Duration::from_millis(10));
+    assert!(before.elapsed() >= Duration::from_millis(10));
+    assert_eq!(blocking(|| 5), 5);
+}
