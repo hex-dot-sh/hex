@@ -288,10 +288,23 @@ Disetujui lewat D38 dan D43:
 
 ### F3. Task, Shared, Channel
 
-- [ ] **T67: Aturan tangkapan task di type checker.** Closure yang dijalankan
+- [x] **T67: Aturan tangkapan task di type checker.** Closure yang dijalankan
   task lain hanya boleh menangkap nilai immutable, `Shared` dan channel;
   `let mut` tidak boleh menyeberang (reference §12). Pesan error menunjuk
   variabelnya dan menyarankan `Shared`. Test: snapshot error.
+  Catatan: dasarnya sudah ada sejak M1 di `hex-types/src/escape.rs` (D10):
+  parameter `Task.both`/`map`/`timeout`/`isolate`/`spawn` ditandai
+  "jalan di task lain", dan mengubah `let mut` (termasuk parameter `mut`,
+  lewat indeks, field, atau `Array.push`) di closure itu adalah error.
+  T67 menambah: fungsi buatan pengguna yang meneruskan parameternya ke task,
+  langsung atau lewat closure (`let inBackground = (s, f) =>
+  s->Task.spawn(f)`), kini dilaporkan sebagai "runs this closure on another
+  task", menunjuk tempat ia diteruskan, dan menyarankan `Shared`. Membaca
+  `let mut` di closure task boleh: closure menangkap nilainya saat dibuat
+  (reference §4 dan §5), dan nilai itu immutable. `Task.scope` menjalankan
+  closure-nya di task yang sama, jadi boleh mengubah `let mut`. Test:
+  snapshot `task_closures_capture_no_let_mut`. Tanda di signature `Task`
+  pindah dari `LATER_MODULES` ke `@onTask(n)` di `lib/std` saat modulnya dibuat di T68.
 - [ ] **T67a: Unwinding saat panic** (D22). Panic hanya menghentikan task-nya:
   landing pad (`try_call` di Cranelift, atau tabel sendiri) menurunkan RC
   nilai yang masih hidup sampai batas task, lalu task berakhir. Panic di

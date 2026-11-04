@@ -771,6 +771,32 @@ fn closures_changing_let_mut() {
 }
 
 #[test]
+fn task_closures_capture_no_let_mut() {
+    // Reference §12: a task may capture immutable values, `Shared` values
+    // and channels; `let mut` variables cannot cross. Reading one captures
+    // its value (§4, §5), so only changing it is an error.
+    insta::assert_snapshot!(keeps(
+        "let reads = () => {\n  let mut n = 1\n  n = n + 1\n  Task.both(() => n + 1, () => n * 2)\n}\n\
+         let shared = s => {\n  let hits = Shared.make(0)\n  \
+         s->Task.spawn(() => hits->Shared.update(n => n + 1))\n}\n\
+         let own = xs => Task.map(xs, x => {\n  let mut total = 0\n  \
+         [x]->Array.forEach(y => total = total + y)\n  total\n})\n\
+         let inScope = () => {\n  let mut n = 0\n  Task.scope(s => n = n + 1)\n  n\n}\n\
+         let both = () => {\n  let mut n = 0\n  Task.both(() => n = n + 1, () => 2)\n}\n\
+         let mapped = xs => {\n  let mut seen = 0\n  xs->Task.map(x => {\n    seen = seen + 1\n    x\n  })\n}\n\
+         let timed = () => {\n  let mut n = 0\n  Task.timeout(~ms=100, () => n = n + 1)\n}\n\
+         let nested = (s, xs) => {\n  let mut total = 0\n  \
+         s->Task.spawn(() => xs->Array.forEach(x => total = total + x))\n}\n\
+         let pushed = s => {\n  let mut items = [1]\n  s->Task.spawn(() => items->Array.push(2))\n}\n\
+         let param = (s, mut v: array<int>) => {\n  s->Task.spawn(() => v[0] = 1)\n  v\n}\n\
+         let inBackground = (s, f) => s->Task.spawn(f)\n\
+         let viaWrapper = s => {\n  let mut n = 0\n  inBackground(s, () => n = n + 1)\n  n\n}\n\
+         let later = (s, f) => s->Task.spawn(() => f())\n\
+         let viaCapture = s => {\n  let mut n = 0\n  later(s, () => n = n + 1)\n  n\n}\n"
+    ));
+}
+
+#[test]
 fn type_spread() {
     insta::assert_snapshot!(dump(
         "type user = {id: int, mut name: string, age?: int}\n\

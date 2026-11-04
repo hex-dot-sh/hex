@@ -1,0 +1,113 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"let reads = () => {\\n  let mut n = 1\\n  n = n + 1\\n  Task.both(() => n + 1, () => n * 2)\\n}\\n\\\n         let shared = s => {\\n  let hits = Shared.make(0)\\n  \\\n         s->Task.spawn(() => hits->Shared.update(n => n + 1))\\n}\\n\\\n         let own = xs => Task.map(xs, x => {\\n  let mut total = 0\\n  \\\n         [x]->Array.forEach(y => total = total + y)\\n  total\\n})\\n\\\n         let inScope = () => {\\n  let mut n = 0\\n  Task.scope(s => n = n + 1)\\n  n\\n}\\n\\\n         let both = () => {\\n  let mut n = 0\\n  Task.both(() => n = n + 1, () => 2)\\n}\\n\\\n         let mapped = xs => {\\n  let mut seen = 0\\n  xs->Task.map(x => {\\n    seen = seen + 1\\n    x\\n  })\\n}\\n\\\n         let timed = () => {\\n  let mut n = 0\\n  Task.timeout(~ms=100, () => n = n + 1)\\n}\\n\\\n         let nested = (s, xs) => {\\n  let mut total = 0\\n  \\\n         s->Task.spawn(() => xs->Array.forEach(x => total = total + x))\\n}\\n\\\n         let pushed = s => {\\n  let mut items = [1]\\n  s->Task.spawn(() => items->Array.push(2))\\n}\\n\\\n         let param = (s, mut v: array<int>) => {\\n  s->Task.spawn(() => v[0] = 1)\\n  v\\n}\\n\\\n         let inBackground = (s, f) => s->Task.spawn(f)\\n\\\n         let viaWrapper = s => {\\n  let mut n = 0\\n  inBackground(s, () => n = n + 1)\\n  n\\n}\\n\\\n         let later = (s, f) => s->Task.spawn(() => f())\\n\\\n         let viaCapture = s => {\\n  let mut n = 0\\n  later(s, () => n = n + 1)\\n  n\\n}\\n\")"
+---
+reads()
+shared(s: here)
+own(xs: here)
+inScope()
+both()
+mapped(xs: here)
+timed()
+nested(s: here, xs: kept)
+pushed(s: here)
+param(s: here, v: kept)
+inBackground(s: here, f: kept)
+viaWrapper(s: here)
+later(s: here, f: kept)
+viaCapture(s: here)
+
+error: `Task.both` runs this closure on another task
+  --> test.hex:22:19
+   |
+21 |   let mut n = 0
+   |           - declared outside the closure
+22 |   Task.both(() => n = n + 1, () => 2)
+   |   --------- the closure is passed here
+   |                   ^ so it cannot change `n` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `n`, or keep data that many tasks change in `Shared`
+
+error: `Task.map` runs this closure on another task
+  --> test.hex:27:5
+   |
+25 |   let mut seen = 0
+   |           ---- declared outside the closure
+26 |   xs->Task.map(x => {
+   |       -------- the closure is passed here
+27 |     seen = seen + 1
+   |     ^^^^ so it cannot change `seen` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `seen`, or keep data that many tasks change in `Shared`
+
+error: `Task.timeout` runs this closure on another task
+  --> test.hex:33:31
+   |
+32 |   let mut n = 0
+   |           - declared outside the closure
+33 |   Task.timeout(~ms=100, () => n = n + 1)
+   |   ------------ the closure is passed here
+   |                               ^ so it cannot change `n` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `n`, or keep data that many tasks change in `Shared`
+
+error: `Task.spawn` runs this closure on another task
+  --> test.hex:37:46
+   |
+36 |   let mut total = 0
+   |           ----- declared outside the closure
+37 |   s->Task.spawn(() => xs->Array.forEach(x => total = total + x))
+   |      ---------- the closure is passed here
+   |                                              ^^^^^ so it cannot change `total` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `total`, or keep data that many tasks change in `Shared`
+
+error: `Task.spawn` runs this closure on another task
+  --> test.hex:41:23
+   |
+40 |   let mut items = [1]
+   |           ----- declared outside the closure
+41 |   s->Task.spawn(() => items->Array.push(2))
+   |      ---------- the closure is passed here
+   |                       ^^^^^ so it cannot change `items` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `items`, or keep data that many tasks change in `Shared`
+
+error: `Task.spawn` runs this closure on another task
+  --> test.hex:44:23
+   |
+43 | let param = (s, mut v: array<int>) => {
+   |                     - declared outside the closure
+44 |   s->Task.spawn(() => v[0] = 1)
+   |      ---------- the closure is passed here
+   |                       ^ so it cannot change `v` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `v`, or keep data that many tasks change in `Shared`
+
+error: `inBackground` runs this closure on another task
+  --> test.hex:50:25
+   |
+47 | let inBackground = (s, f) => s->Task.spawn(f)
+   |                                            - `inBackground` passes `f` to another task here
+...
+49 |   let mut n = 0
+   |           - declared outside the closure
+50 |   inBackground(s, () => n = n + 1)
+   |   ------------ the closure is passed here
+   |                         ^ so it cannot change `n` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `n`, or keep data that many tasks change in `Shared`
+
+error: `later` runs this closure on another task
+  --> test.hex:56:18
+   |
+53 | let later = (s, f) => s->Task.spawn(() => f())
+   |                                           - `later` passes `f` to another task here
+...
+55 |   let mut n = 0
+   |           - declared outside the closure
+56 |   later(s, () => n = n + 1)
+   |   ----- the closure is passed here
+   |                  ^ so it cannot change `n` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `n`, or keep data that many tasks change in `Shared`

@@ -101,7 +101,14 @@ struct Param {
     /// `None` when the parameter is a pattern other than a name.
     id: Option<DefId>,
     /// Where it is first kept, if anywhere.
-    kept: Option<Span>,
+    kept: Option<Kept>,
+}
+
+/// Where a parameter is kept, and whether it goes to another task there.
+#[derive(Clone, Copy, Debug)]
+struct Kept {
+    span: Span,
+    task: bool,
 }
 
 /// When a closure passed somewhere runs.
@@ -126,6 +133,8 @@ enum Reason {
         callee: String,
         span: Span,
         param: Option<(String, Span)>,
+        /// The parameter goes to another task (reference §12).
+        task: bool,
     },
     /// A function that is a parameter or another value, not a named
     /// function.
@@ -139,6 +148,18 @@ enum Reason {
     /// Called where it is written: `(() => ...)()`. It runs on the spot,
     /// but D10 allows only closures passed as an argument.
     Called,
+}
+
+impl Reason {
+    /// Whether the closure runs on another task, so a `let mut` variable
+    /// it uses would cross tasks.
+    fn on_task(&self) -> bool {
+        match self {
+            Reason::Task(..) => true,
+            Reason::Keeps { task, .. } => *task,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -325,9 +346,9 @@ impl Walker<'_> {
             | ExprKind::Continue => {}
             ExprKind::Var(path) => {
                 if let Some(id) = self.local(path) {
-                    let kept = match usage {
-                        Usage::Called | Usage::Passed(Runs::Here | Runs::Unknown) => false,
-                        Usage::Passed(Runs::Later(_)) => true,
+                    let kept = match &usage {
+                        Usage::Called | Usage::Passed(Runs::Here | Runs::Unknown) => None,
+                        Usage::Passed(Runs::Later(reason)) => Some(reason.on_task()),
                     };
                     self.used(id, expr.span, kept);
                 }
@@ -356,7 +377,7 @@ impl Walker<'_> {
                         Some(value) => self.expr(value, KEPT),
                         None => {
                             if let Some(&id) = self.res.uses.get(&field.name.span) {
-                                self.used(id, field.name.span, true);
+                                self.used(id, field.name.span, Some(false));
                             }
                         }
                     }
@@ -498,7 +519,10 @@ impl Walker<'_> {
                 // `~name` passes the variable `name`.
                 None => {
                     if let Some(&id) = self.res.uses.get(&label.span) {
-                        let kept = matches!(runs, Runs::Later(_));
+                        let kept = match &runs {
+                            Runs::Later(reason) => Some(reason.on_task()),
+                            Runs::Here | Runs::Unknown => None,
+                        };
                         self.used(id, label.span, kept);
                     }
                 }
@@ -568,17 +592,17 @@ impl Walker<'_> {
                 let Some(param) = param else {
                     return Runs::Here;
                 };
-                if param.kept.is_none() {
+                let Some(kept) = param.kept else {
                     return Runs::Here;
-                }
-                let param = param.id.and_then(|id| {
-                    let def = self.res.def(id);
-                    Some((def.name.clone(), param.kept?))
-                });
+                };
+                let param = param
+                    .id
+                    .map(|id| (self.res.def(id).name.clone(), kept.span));
                 Runs::Later(Reason::Keeps {
                     callee: name.clone(),
                     span: *span,
                     param,
+                    task: kept.task,
                 })
             }
             Callee::Stdlib { name, span, marks } => {
@@ -608,23 +632,44 @@ impl Walker<'_> {
         self.res.uses.get(&path.last().span).copied()
     }
 
-    /// A use of `id` at `span`; `kept` when the value goes somewhere that
-    /// keeps it.
-    fn used(&mut self, id: DefId, span: Span, kept: bool) {
+    /// A use of `id` at `span`. `kept` is `Some` when the value goes
+    /// somewhere that keeps it, and `Some(true)` when that is another task.
+    fn used(&mut self, id: DefId, span: Span, kept: Option<bool>) {
         if self.registering {
             return;
         }
         let Some(&(function, index)) = self.param_of.get(&id) else {
             return;
         };
-        if !kept && self.crossed(id).is_none() {
-            return;
-        }
+        // A closure that may run later captures the parameter too.
+        let crossed = self.crossed(id).map(|_| self.crosses_tasks(id));
+        let task = match (kept, crossed) {
+            (None, None) => return,
+            (kept, crossed) => kept.unwrap_or(false) || crossed.unwrap_or(false),
+        };
         let param = &mut self.params.get_mut(&function).expect("registered")[index];
-        if param.kept.is_none() {
-            param.kept = Some(span);
+        // Another task is the stronger reason: its error suggests `Shared`.
+        let upgrade = match param.kept {
+            None => true,
+            Some(kept) => task && !kept.task,
+        };
+        if upgrade {
+            param.kept = Some(Kept { span, task });
             self.changed = true;
         }
+    }
+
+    /// Whether a closure between the binding of `id` and here runs on
+    /// another task.
+    fn crosses_tasks(&self, id: DefId) -> bool {
+        let Some(&depth) = self.depth.get(&id) else {
+            return false;
+        };
+        self.closures
+            .get(depth..)
+            .unwrap_or_default()
+            .iter()
+            .any(|c| matches!(&c.runs, Runs::Later(reason) if reason.on_task()))
     }
 
     /// The outermost closure between the binding of `id` and here that may
@@ -738,7 +783,13 @@ fn changed_in_closure(
             Some((*at, "the closure is passed here".to_string())),
             "keep data that many requests change in `Shared`".to_string(),
         ),
-        Reason::Task(callee, at) => (
+        Reason::Task(callee, at)
+        | Reason::Keeps {
+            callee,
+            span: at,
+            task: true,
+            ..
+        } => (
             format!("`{callee}` runs this closure on another task"),
             Some((*at, "the closure is passed here".to_string())),
             format!(
@@ -795,10 +846,16 @@ fn changed_in_closure(
     if let Reason::Keeps {
         callee,
         param: Some((param, kept)),
+        task,
         ..
     } = reason
     {
-        diagnostic = diagnostic.with_secondary(*kept, format!("`{callee}` keeps `{param}` here"));
+        let label = if *task {
+            format!("`{callee}` passes `{param}` to another task here")
+        } else {
+            format!("`{callee}` keeps `{param}` here")
+        };
+        diagnostic = diagnostic.with_secondary(*kept, label);
     }
     if let Some(def) = res.def(id).span {
         diagnostic = diagnostic.with_secondary(def, "declared outside the closure");
