@@ -110,6 +110,7 @@ impl Lowerer<'_> {
             ret: Ty::Obj,
             vars: Vec::new(),
             body: Vec::new(),
+            entry_cleanup: Vec::new(),
         });
         self.flag_parsers.insert(*id, func);
         let name = self.program.functions[func.0 as usize].name.clone();

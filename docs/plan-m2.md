@@ -305,12 +305,51 @@ Disetujui lewat D38 dan D43:
   closure-nya di task yang sama, jadi boleh mengubah `let mut`. Test:
   snapshot `task_closures_capture_no_let_mut`. Tanda di signature `Task`
   pindah dari `LATER_MODULES` ke `@onTask(n)` di `lib/std` saat modulnya dibuat di T68.
-- [ ] **T67a: Unwinding saat panic** (D22). Panic hanya menghentikan task-nya:
+- [x] **T67a: Unwinding saat panic** (D22). Panic hanya menghentikan task-nya:
   landing pad (`try_call` di Cranelift, atau tabel sendiri) menurunkan RC
   nilai yang masih hidup sampai batas task, lalu task berakhir. Panic di
   `main` tetap keluar dengan 101 (D7). Status `try_call` di Cranelift 0.137
   dicek dulu (D22). Test: leak check setelah panic di task, panic saat
   unwinding mengakhiri proses dengan 101.
+  Catatan: `try_call` di Cranelift 0.137 sudah lengkap (dipakai Wasmtime).
+  Dengan callee berkonvensi `tail`, semua register dianggap rusak setelah
+  exception, jadi unwinder cukup memulihkan SP, FP dan PC.
+  - **IR:** `rc::insert` menaruh `on panic dec ...` sebelum setiap pernyataan
+    yang bisa panic: panggilan, `panic`, dan aritmetika integer yang dicek.
+    Isinya variabel yang hidup sesudahnya ditambah yang dipinjam untuk
+    terakhir kalinya. Argumen yang diambil alih menjadi urusan callee.
+    `Function.entry_cleanup` berisi parameter objek, untuk `stack overflow`
+    di awal fungsi.
+  - **Backend:** di titik panic, kode mencatat pesan (`hex_panic*` dan
+    `hex_stack_overflow` kini kembali normal), melepas objeknya, lalu
+    memanggil `hex_unwind`. Panggilan ke fungsi Hex saat fungsi memegang
+    objek menjadi `try_call` dengan landing pad yang melepasnya dan
+    melanjutkan unwind. `hex_code_table` mencatat setiap fungsi (alamat dan
+    ukuran) dan landing pad-nya (alamat kembali, pad, jarak FP ke SP), lalu
+    diberikan C `main` ke `hex_start`. Fungsi drop tidak lagi punya cek
+    stack: ia tidak bersarang dalam, dan tidak boleh panic saat unwind.
+  - **Runtime:** `hex-runtime/src/unwind.rs` berisi `hex_unwind` (assembly)
+    yang menelusuri rantai frame pointer. Frame dengan pad dilanjutkan di
+    pad-nya, dan frame Hex tanpa pad dilewati. Penelusuran berhenti di
+    `hex_enter`, stub assembly yang menyimpan register callee-saved dan
+    dicatat di `TaskHeader.entry`. `unwind::enter` lalu mengembalikan `None`.
+    Pesan panic disimpan di `TaskHeader.failure`. Panic kedua saat unwind,
+    atau panic di kode Hex yang dipanggil runtime tanpa `enter`,
+    mengakhiri proses dengan 101.
+  - **`main`:** `hex_start` menjalankan `hex_main` lewat `enter`. Setelah
+    unwind, `hex_release_globals` (fungsi baru, juga dipanggil di akhir
+    `hex_main`) melepas nilai top-level yang sudah terisi, pesan ditulis,
+    lalu leak check jalan dan status 101.
+  - **Test:** e2e `a_panic_unwinds_and_releases_what_each_frame_holds`
+    (panic, pembagian nol, overflow, stack overflow, indeks di luar batas,
+    panic di closure `Array.map`) dan
+    `a_panic_while_computing_top_level_values_releases_those_set`, semuanya
+    dengan leak check. Semua test panic e2e yang lama kini juga lolos leak
+    check. Dengan pelepasan di landing pad dimatikan, leak check melaporkan
+    4 sampai 11.155 objek. Test runtime `tests/unwind.rs`: `enter` biasa,
+    panic kedua saat unwind, dan panic di luar kode Hex. Panic di task
+    selain `main` diuji di T68, setelah `Task.spawn` ada; T68 menjalankan
+    closure task lewat `unwind::enter` juga.
 - [ ] **T68: `Task`.** `scope`/`spawn`, `both`, `map` (hasil berurutan),
   kegagalan dan pembatalan merambat ke saudara, `Task.scope` melepas
   closure-nya sebelum menunggu (D31). Test: e2e contoh reference §12; loop

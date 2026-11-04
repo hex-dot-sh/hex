@@ -1,7 +1,10 @@
-//! Panics (§11, D7). In M1 a panic ends the program: standard output is
-//! flushed, the message goes to standard error, and the exit status is 101.
-//! The built-in panics use fixed messages, such as `integer overflow` or
-//! `index 5 out of bounds for array of length 3`.
+//! Panics (§11, D7, D22). A panic stops only its task: the compiled code
+//! calls one of the functions here, which records the message in the
+//! task's header, then unwinds (see [`crate::unwind`]), releasing what each
+//! frame holds. A panic in `main` then ends the program: standard output
+//! is flushed, the message goes to standard error, and the exit status is
+//! 101. The built-in panics use fixed messages, such as `integer overflow`
+//! or `index 5 out of bounds for array of length 3`.
 
 use crate::io::write_stderr;
 use crate::object::Header;
@@ -32,8 +35,33 @@ pub fn panic_message(message: &str, location: Option<Location>) -> ! {
     std::process::exit(PANIC_STATUS)
 }
 
+/// Records a panic of the running task, which the compiled code then
+/// unwinds. Outside Hex code, or while the task is already unwinding (D22:
+/// a panic during unwinding), it ends the program at once.
+pub fn record(message: &str, location: Option<Location>) {
+    let text = panic_text(message, location);
+    let Some(header) = crate::unwind::current_header() else {
+        write_stderr(text.as_bytes());
+        std::process::exit(PANIC_STATUS)
+    };
+    // SAFETY: the running task's header, which only this task uses.
+    unsafe {
+        if (*header).entry == 0 {
+            write_stderr(text.as_bytes());
+            std::process::exit(PANIC_STATUS)
+        }
+        if !(*header).failure.is_null() {
+            let first = &*(*header).failure;
+            let again = text.strip_prefix("panic: ").unwrap_or(&text);
+            write_stderr(format!("{first}panic while unwinding: {again}").as_bytes());
+            std::process::exit(PANIC_STATUS)
+        }
+        (*header).failure = Box::into_raw(Box::new(text));
+    }
+}
+
 /// A panic with a message from the compiler, such as `division by zero`,
-/// at `file:line:col`.
+/// at `file:line:col`; the compiled code unwinds after it.
 ///
 /// # Safety
 ///
@@ -47,13 +75,14 @@ pub unsafe extern "C" fn hex_panic(
     file_len: u64,
     line: u32,
     col: u32,
-) -> ! {
+) {
     let message = text(message, message_len);
     let file = text(file, file_len);
-    panic_message(message, Some((file, line, col)))
+    record(message, Some((file, line, col)))
 }
 
-/// `panic(message)` in Hex code (D21.6), with a string object.
+/// `panic(message)` in Hex code (D21.6), with a string object; the
+/// compiled code unwinds after it.
 ///
 /// # Safety
 ///
@@ -66,10 +95,10 @@ pub unsafe extern "C" fn hex_panic_string(
     file_len: u64,
     line: u32,
     col: u32,
-) -> ! {
+) {
     let message = String::from_utf8_lossy(string::bytes(message)).into_owned();
     let file = text(file, file_len);
-    panic_message(&message, Some((file, line, col)))
+    record(&message, Some((file, line, col)))
 }
 
 unsafe fn text<'a>(bytes: *const u8, len: u64) -> &'a str {

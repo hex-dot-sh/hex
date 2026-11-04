@@ -44,7 +44,13 @@ export fn hex_main(v0: obj) -> i32 {
   } else {
     dec v1
   }
+  v9: unit = call hex_release_globals()
   return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
 }
 
 fn Main.b() -> obj {

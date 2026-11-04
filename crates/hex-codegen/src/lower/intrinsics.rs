@@ -175,6 +175,7 @@ impl Builder<'_, '_> {
                     ret: ret_stored,
                     vars: Vec::new(),
                     body: Vec::new(),
+                    entry_cleanup: Vec::new(),
                 });
                 self.cx.wrappers.insert(key, code);
                 let mut inner = Builder::new(self.cx, label, self.subst.clone());

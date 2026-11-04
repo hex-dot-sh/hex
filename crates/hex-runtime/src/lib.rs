@@ -3,11 +3,13 @@
 //! output, files as text, panic (exit status 101, D7), and `hex_start`,
 //! which the C `main` the compiler writes calls with the program's
 //! `hex_main` (D8).
-//! M2: green-thread scheduler, Task, Shared, Channel.
+//! M2: green-thread scheduler, reference counts across threads, io and
+//! timers, unwinding a panicking task (D22), Task, Shared, Channel.
 //!
 //! Every function the compiled code calls is `extern "C"` and starts with
-//! `hex_`. Tasks run on several threads (T64), but reference counts are not
-//! atomic yet (T65), so tasks must not share objects until then.
+//! `hex_`, except `hex_unwind`, which takes the `tail` convention (see
+//! [`unwind`]). Tasks run on several threads (T64); objects one task hands
+//! to another are shared first, which makes their counts atomic (T65).
 
 pub mod array;
 pub mod blocking;
@@ -23,3 +25,4 @@ pub mod sched;
 pub mod show;
 pub mod string;
 pub mod task;
+pub mod unwind;

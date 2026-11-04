@@ -60,6 +60,11 @@ pub struct TaskHeader {
     /// Counts down at every function entry and loop round; below zero the
     /// code calls [`hex_preempt`].
     pub budget: i64,
+    /// The frame of the innermost `hex_enter` on this stack, where an
+    /// unwinding panic stops (D22); 0 when Hex code is not running.
+    pub entry: usize,
+    /// The text of the panic this task is unwinding for; null otherwise.
+    pub failure: *mut String,
 }
 
 /// The header of the task whose stack holds `address`.
@@ -135,7 +140,13 @@ impl Stack {
         }
         // SAFETY: the header is at the start of the region, readable and
         // writable.
-        unsafe { stack.header().write(TaskHeader { budget: BUDGET }) };
+        unsafe {
+            stack.header().write(TaskHeader {
+                budget: BUDGET,
+                entry: 0,
+                failure: ptr::null_mut(),
+            })
+        };
         Ok(stack)
     }
 
@@ -611,8 +622,9 @@ pub extern "C" fn hex_preempt() {
 }
 
 /// Called by compiled code when a function starts with less than
-/// [`RED_ZONE`] bytes of stack left (D46).
+/// [`RED_ZONE`] bytes of stack left (D46). Like the other panics, it only
+/// records the panic; the code then unwinds (D22).
 #[no_mangle]
-pub extern "C" fn hex_stack_overflow() -> ! {
-    crate::panic::panic_message("stack overflow", None)
+pub extern "C" fn hex_stack_overflow() {
+    crate::panic::record("stack overflow", None)
 }

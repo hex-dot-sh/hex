@@ -19,10 +19,16 @@
 //! needs no release of its own: whatever is live before it is live where
 //! it goes.
 //! M1 counts every reference; Perceus (M3) will remove pairs that cancel.
+//!
+//! A statement that can panic gets an `on panic` list first (D22): the
+//! objects the function holds while it runs, which unwinding releases.
+//! Because each live variable owns one reference, those are the variables
+//! live after it, and those it borrows for the last time; the ones a call
+//! takes over are its callee's to release.
 
 use std::collections::BTreeSet;
 
-use crate::ir::{Function, Stmt, Ty, VarId};
+use crate::ir::{ArithOp, Function, Stmt, Ty, Value, VarId};
 
 type Live = BTreeSet<VarId>;
 
@@ -57,8 +63,31 @@ pub fn insert(function: &mut Function) {
         .filter(|p| is_obj(p) && !live.contains(p))
         .map(|p| Stmt::Dec(*p))
         .collect();
-    out.extend(insert_block(&body, &Live::new(), &[], &is_obj));
+    out.extend(insert_block(&body, &Live::new(), &[], &vars));
     function.body = out;
+    function.entry_cleanup = function.params.iter().copied().filter(is_obj).collect();
+}
+
+/// Whether `stmt` can panic: a call, `panic`, or integer arithmetic that
+/// checks for overflow (D17).
+fn may_panic(stmt: &Stmt, vars: &[Ty]) -> bool {
+    let is_int = |v: &VarId| matches!(vars[v.0 as usize], Ty::Int { .. });
+    match stmt {
+        Stmt::Panic(..) => true,
+        Stmt::Let(_, value) => match value {
+            Value::Call(..) | Value::CallClosure(..) | Value::Borrow(..) => true,
+            Value::Arith(op, a, _, _) => {
+                is_int(a)
+                    && !matches!(
+                        op,
+                        ArithOp::WrappingAdd | ArithOp::WrappingSub | ArithOp::WrappingMul
+                    )
+            }
+            Value::Neg(v, _) => is_int(v),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// The variables a statement uses, each with whether it takes over the
@@ -113,7 +142,8 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::DecElement(..)
         | Stmt::StoreElement(..)
         | Stmt::SetGlobal(..)
-        | Stmt::DecGlobal(_) => {}
+        | Stmt::DecGlobal(_)
+        | Stmt::OnPanic(_) => {}
     }
     live.extend(uses(stmt).into_iter().map(|(v, _)| v));
     live
@@ -142,12 +172,8 @@ fn loop_head(body: &[Stmt], step: &[Stmt], exit: &Live, loops: &[Target]) -> (Li
     }
 }
 
-fn insert_block(
-    stmts: &[Stmt],
-    out: &Live,
-    loops: &[Target],
-    is_obj: &dyn Fn(&VarId) -> bool,
-) -> Vec<Stmt> {
+fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Vec<Stmt> {
+    let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
     // What is live after each statement: for a jump, what is live where
     // it goes, not after it in this block.
     let mut after = vec![Live::new(); stmts.len()];
@@ -174,7 +200,7 @@ fn insert_block(
                         .filter(|v| is_obj(v) && !start.contains(v) && *v != cond)
                         .map(|v| Stmt::Dec(*v))
                         .collect();
-                    out.extend(insert_block(stmts, after, loops, is_obj));
+                    out.extend(insert_block(stmts, after, loops, vars));
                     out
                 };
                 body.push(Stmt::If {
@@ -193,8 +219,8 @@ fn insert_block(
                 });
                 let (head, _) = loop_head(inner, step, after, loops);
                 body.push(Stmt::Loop {
-                    body: insert_block(inner, &next, &nested, is_obj),
-                    step: insert_block(step, &head, &nested, is_obj),
+                    body: insert_block(inner, &next, &nested, vars),
+                    step: insert_block(step, &head, &nested, vars),
                 });
                 continue;
             }
@@ -206,7 +232,7 @@ fn insert_block(
                 });
                 body.push(Stmt::Block {
                     label: *label,
-                    body: insert_block(inner, after, &nested, is_obj),
+                    body: insert_block(inner, after, &nested, vars),
                 });
                 continue;
             }
@@ -233,6 +259,26 @@ fn insert_block(
                 released.push(Stmt::Dec(*v));
             }
         }
+        if may_panic(stmt, vars) {
+            let defined = match stmt {
+                Stmt::Let(x, _) => Some(*x),
+                _ => None,
+            };
+            let mut held: Vec<VarId> = after
+                .iter()
+                .filter(|v| is_obj(v) && Some(**v) != defined)
+                .copied()
+                .collect();
+            for (v, consumed) in &used {
+                if !consumed && !after.contains(v) && !held.contains(v) {
+                    held.push(*v);
+                }
+            }
+            held.sort();
+            if !held.is_empty() {
+                body.push(Stmt::OnPanic(held));
+            }
+        }
         body.push(stmt.clone());
         if let Stmt::Let(x, _) | Stmt::Assign(x, _) = stmt {
             if is_obj(x) && !after.contains(x) {
@@ -247,7 +293,7 @@ fn insert_block(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{Const, FuncId, Program, StrId, Value};
+    use crate::ir::{ArithOp, Const, FuncId, LocId, Location, Program, StrId, Value};
 
     fn function(params: Vec<VarId>, vars: Vec<Ty>, body: Vec<Stmt>) -> Function {
         Function {
@@ -258,6 +304,7 @@ mod tests {
             ret: Ty::Unit,
             vars,
             body,
+            entry_cleanup: Vec::new(),
         }
     }
 
@@ -311,6 +358,7 @@ mod tests {
           dec v0
           v2: unit = ()
           inc v1
+          on panic dec v1
           v3: unit = call f(v1)
           v4: unit = runtime log(v1)
           dec v1
@@ -341,6 +389,68 @@ mod tests {
           }
           v2: obj = call f(v1)
           return v2
+        }
+        ");
+    }
+
+    #[test]
+    fn panicking_statements_list_what_is_held() {
+        // A borrowed variable used for the last time is still held while
+        // the call runs; one a call takes over is the callee's; a runtime
+        // call never panics, and nothing is listed when nothing is held.
+        let v = VarId;
+        let body = vec![
+            Stmt::Let(v(1), Value::Const(Const::Str(StrId(0)))),
+            Stmt::Let(v(2), Value::Const(Const::Str(StrId(0)))),
+            Stmt::Let(v(3), Value::Borrow(FuncId(0), vec![v(1)])),
+            Stmt::Let(v(4), Value::Arith(ArithOp::Add, v(0), v(0), LocId(0))),
+            Stmt::Let(v(5), Value::Runtime("log", vec![v(2)])),
+            Stmt::Let(v(6), Value::Call(FuncId(0), vec![v(2)])),
+            Stmt::Let(
+                v(7),
+                Value::Arith(ArithOp::WrappingAdd, v(4), v(4), LocId(0)),
+            ),
+            Stmt::Return(v(6)),
+        ];
+        let int = Ty::Int {
+            bits: 64,
+            signed: true,
+        };
+        let vars = vec![
+            int,
+            Ty::Obj,
+            Ty::Obj,
+            Ty::Unit,
+            int,
+            Ty::Unit,
+            Ty::Unit,
+            int,
+        ];
+        let mut f = function(vec![v(0)], vars, body);
+        insert(&mut f);
+        assert!(f.entry_cleanup.is_empty());
+        let program = Program {
+            functions: vec![f],
+            locations: vec![Location {
+                file: "f.hex".to_string(),
+                line: 1,
+                col: 2,
+            }],
+            ..Program::default()
+        };
+        insta::assert_snapshot!(program.to_string(), @r"
+        fn f(v0: i64) -> unit {
+          v1: obj = str0
+          v2: obj = str0
+          on panic dec v1, v2
+          v3: unit = borrow call f(v1)
+          dec v1
+          on panic dec v2
+          v4: i64 = add v0, v0 at 1:2
+          v5: unit = runtime log(v2)
+          v6: unit = call f(v2)
+          v7: i64 = wrappingadd v4, v4
+          return v6
         }
         ");
     }

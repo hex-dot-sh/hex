@@ -44,7 +44,13 @@ export fn hex_main(v0: obj) -> i32 {
   } else {
     dec v1
   }
+  v10: unit = call hex_release_globals()
   return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
 }
 
 fn Error.text(v0: obj) -> obj {
@@ -115,6 +121,7 @@ fn Array.map<string, int>(v0: obj, v1: obj) -> obj {
     }
     v13: obj = element v7[v9]
     inc v1
+    on panic dec v1, v6, v7
     v14: i64 = call closure v1(v13)
     v15: bool = runtime hex_array_is_unique(v6)
     if v15 {
@@ -156,6 +163,7 @@ fn Array.forEach<int>(v0: obj, v1: obj) -> unit {
     }
     v8: i64 = element v2[v4]
     inc v1
+    on panic dec v1, v2
     v9: unit = call closure v1(v8)
   } step {
     v10: i64 = 1

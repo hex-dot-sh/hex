@@ -38,6 +38,7 @@ fn Main.main(v0: obj) -> obj {
     v17: obj = element v11[v13]
     dec v17
     v18: i64 = 1
+    on panic dec v6, v11
     v19: i64 = add v10, v18 at 15:23
     v10 = v19
     v20: unit = ()
@@ -48,6 +49,7 @@ fn Main.main(v0: obj) -> obj {
   }
   v23: unit = ()
   inc v6
+  on panic dec v6
   v24: obj = call Main.first(v6)
   dec v24
   v25: obj = str3
@@ -65,6 +67,7 @@ fn Main.main(v0: obj) -> obj {
     dec v6
     dec v30
     v35: obj = runtime hex_index_message(v31, v32)
+    on panic dec v35
     panic v35 at 17:40
   }
   v37: obj = element v6[v31]
@@ -93,7 +96,13 @@ export fn hex_main(v0: obj) -> i32 {
   } else {
     dec v1
   }
+  v10: unit = call hex_release_globals()
   return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
 }
 
 fn Error.text(v0: obj) -> obj {
@@ -239,6 +248,7 @@ fn Main.tag(v0: obj, v1: obj) -> obj {
     dec v1
     dec v16
     v22: obj = runtime hex_index_message(v11, v19)
+    on panic dec v22
     panic v22 at 9:3
   }
   dec v16[v11]

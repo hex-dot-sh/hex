@@ -82,6 +82,10 @@ pub struct Function {
     /// The type of each variable, by index.
     pub vars: Vec<Ty>,
     pub body: Vec<Stmt>,
+    /// The parameters to release when the function panics as it starts,
+    /// with `stack overflow` (D22, D46): the objects it takes over. Set by
+    /// [`crate::rc::insert`].
+    pub entry_cleanup: Vec<VarId>,
 }
 
 /// How a function is called.
@@ -147,6 +151,10 @@ pub enum Stmt {
     Return(VarId),
     /// `panic(message)` at a location (D7): never returns.
     Panic(VarId, LocId),
+    /// If the next statement panics, the objects to release before the
+    /// panic leaves the function (D22): those the function still holds.
+    /// Added by [`crate::rc::insert`]; it uses none of them.
+    OnPanic(Vec<VarId>),
     /// Sets a top-level value, which takes over the variable.
     SetGlobal(GlobalId, VarId),
     /// Releases the reference a top-level object holds, as the program
@@ -395,6 +403,7 @@ fn block(
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
             Stmt::DecGlobal(g) => line = format!("dec g{}", g.0),
+            Stmt::OnPanic(vars) => line = format!("on panic dec {}", list(vars)),
             Stmt::Break => line = "break".to_string(),
             Stmt::Exit(label) => line = format!("exit b{label}"),
             Stmt::Unreachable => line = "unreachable".to_string(),

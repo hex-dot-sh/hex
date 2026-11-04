@@ -60,7 +60,13 @@ export fn hex_main(v0: obj) -> i32 {
   } else {
     dec v1
   }
+  v10: unit = call hex_release_globals()
   return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
 }
 
 fn Error.text(v0: obj) -> obj {
@@ -133,6 +139,7 @@ fn Main.route(v0: obj, v1: obj) -> obj {
           } else {
             v12 = v5
             inc v12
+            on panic dec v12
             v13: bool = call Main.ok(v12)
             if v13 {
               exit b1

@@ -67,8 +67,10 @@ impl Lowerer<'_> {
             ret: I32,
             vars: Vec::new(),
             body: Vec::new(),
+            entry_cleanup: Vec::new(),
         });
         let init = self.init_function();
+        let release = self.release_function();
         let mut b = Builder::new(self, "hex_main".to_string(), HashMap::new());
         let args = b.var(Ty::Obj);
         if let Some(init) = init {
@@ -100,7 +102,7 @@ impl Lowerer<'_> {
             then: report,
             else_: Vec::new(),
         });
-        b.release_values();
+        b.let_(Ty::Unit, Value::Call(release, Vec::new()));
         b.leave(Stmt::Return(status));
         let (vars, body) = (b.vars, b.body);
         let target = &mut self.program.functions[func.0 as usize];

@@ -24,6 +24,7 @@ fn Main.main(v0: obj) -> obj {
       break
     }
     v9: i64 = 1
+    on panic dec v2
     v10: i64 = add v4, v9 at 11:11
     v4 = v10
     v11: unit = ()
@@ -101,7 +102,13 @@ export fn hex_main(v0: obj) -> i32 {
   } else {
     dec v1
   }
+  v10: unit = call hex_release_globals()
   return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
 }
 
 fn Error.text(v0: obj) -> obj {

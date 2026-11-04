@@ -30,6 +30,7 @@ fn Main.main(v0: obj) -> obj {
   v19: u64 = addr Main.main.closure@11:13
   inc v12
   v20: obj = construct #0(v19, v12) drop drop(u64, obj)
+  on panic dec v12
   v21: unit = call Main.each(v17, v20)
   v22: i64 = field v12.0
   dec v12
@@ -55,7 +56,13 @@ export fn hex_main(v0: obj) -> i32 {
   } else {
     dec v1
   }
+  v10: unit = call hex_release_globals()
   return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
 }
 
 fn Error.text(v0: obj) -> obj {
@@ -145,6 +152,7 @@ fn Main.each(v0: obj, v1: obj) -> unit {
     }
     v8: i64 = element v2[v4]
     inc v1
+    on panic dec v1, v2
     v9: unit = call closure v1(v8)
   } step {
     v10: i64 = 1
@@ -159,6 +167,7 @@ fn Main.main.closure@11:13(v0: obj, v2: i64) -> unit {
   v1: obj = field v0.1
   dec v0
   v3: i64 = field v1.0
+  on panic dec v1
   v4: i64 = add v3, v2 at 11:32
   store v1.0 = v4
   dec v1

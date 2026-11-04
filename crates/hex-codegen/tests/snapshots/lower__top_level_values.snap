@@ -24,6 +24,7 @@ fn Main.main(v0: obj) -> obj {
 }
 
 export fn hex_main(v0: obj) -> i32 {
+  on panic dec v0
   v1: unit = call init()
   v2: obj = call Main.main(v0)
   v3: i32 = tag v2
@@ -41,7 +42,7 @@ export fn hex_main(v0: obj) -> i32 {
   } else {
     dec v2
   }
-  dec g2
+  v10: unit = call hex_release_globals()
   return v3
 }
 
@@ -74,4 +75,10 @@ extern fn drop(i64, obj)(v0: obj, v1: u64) -> unit {
   }
   v2: unit = ()
   return v2
+}
+
+export fn hex_release_globals() -> unit {
+  dec g2
+  v0: unit = ()
+  return v0
 }

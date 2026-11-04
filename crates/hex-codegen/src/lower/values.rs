@@ -103,6 +103,7 @@ impl<'a> Lowerer<'a> {
             ret: Ty::Unit,
             vars: Vec::new(),
             body: Vec::new(),
+            entry_cleanup: Vec::new(),
         });
         let values: Vec<(&'a Let, String)> = self.values.clone();
         let mut b = Builder::new(self, "init".to_string(), HashMap::new());
@@ -128,6 +129,33 @@ impl<'a> Lowerer<'a> {
         target.vars = vars;
         target.body = body;
         Some(func)
+    }
+}
+
+impl Lowerer<'_> {
+    /// `hex_release_globals`, which releases every top-level object that
+    /// is set: at the end of `hex_main`, and after a panic in `main` has
+    /// unwound, when some may not be computed yet (D22).
+    pub(super) fn release_function(&mut self) -> FuncId {
+        let func = self.add(Function {
+            name: "hex_release_globals".to_string(),
+            export: Some("hex_release_globals"),
+            conv: Conv::C,
+            params: Vec::new(),
+            ret: Ty::Unit,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+        });
+        let mut b = Builder::new(self, "hex_release_globals".to_string(), HashMap::new());
+        b.release_values();
+        let unit = b.unit();
+        b.leave(Stmt::Return(unit));
+        let (vars, body) = (b.vars, b.body);
+        let target = &mut self.program.functions[func.0 as usize];
+        target.vars = vars;
+        target.body = body;
+        func
     }
 }
 

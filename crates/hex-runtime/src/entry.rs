@@ -8,6 +8,10 @@
 //! (D7), and returns the exit status, 0 or 1. Then standard output is
 //! flushed. `main` runs as the first task of the scheduler (T63, T64).
 //!
+//! A panic in `main` unwinds it like any task (D22); then the top-level
+//! values are released with `hex_release_globals`, the panic is written to
+//! standard error, and the exit status is 101 (D7).
+//!
 //! With `HEX_LEAK_CHECK` set to anything but `0`, objects still allocated
 //! at the end are reported on standard error, and a program that would
 //! have exited with 0 exits with 1, so tests can find missing releases.
@@ -62,18 +66,26 @@ fn leak_report(live: i64, leak_check: bool) -> Option<String> {
 /// The program's entry point, written by the compiler.
 pub type Main = unsafe extern "C" fn(args: *mut Header) -> i32;
 
+/// Releases the top-level values that are set, written by the compiler.
+pub type Release = unsafe extern "C" fn();
+
 /// Runs a Hex program from the C `main`; returns the exit status.
 ///
 /// # Safety
 ///
-/// `argv` must hold `argc` C strings, and `main` must be the program's
-/// `hex_main`.
+/// `argv` must hold `argc` C strings, and `main`, `release` and `table`
+/// must be the program's `hex_main`, `hex_release_globals` and
+/// `hex_code_table`.
 #[no_mangle]
 pub unsafe extern "C" fn hex_start(
     argc: i32,
     argv: *const *const std::ffi::c_char,
     main: Main,
+    release: Release,
+    table: *const u64,
 ) -> i32 {
+    // SAFETY: the compiler's table, which lives as long as the program.
+    unsafe { crate::unwind::register(table) };
     let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
     /// The arguments, handed to the first task.
     struct Args(*mut Header);
@@ -83,8 +95,19 @@ pub unsafe extern "C" fn hex_start(
     let status = crate::sched::run_main(move || {
         let args = args;
         // SAFETY: `main` is the program's `hex_main`, which takes over the
-        // array.
-        unsafe { main(args.0) }
+        // array, and this is the first task.
+        unsafe {
+            let main: unsafe extern "C" fn(usize) -> u64 = std::mem::transmute(main);
+            match crate::unwind::enter(main, args.0 as usize) {
+                Some(status) => status as i32,
+                None => {
+                    release();
+                    let text = crate::unwind::take_failure().unwrap_or_default();
+                    crate::io::write_stderr(text.as_bytes());
+                    crate::panic::PANIC_STATUS
+                }
+            }
+        }
     });
     finish(status, leak_check)
 }

@@ -280,6 +280,7 @@ impl Builder<'_, '_> {
             ret,
             vars: Vec::new(),
             body: Vec::new(),
+            entry_cleanup: Vec::new(),
         });
         let mut inner = Builder::new(self.cx, name, self.subst.clone());
         let env = inner.var(Ty::Obj);

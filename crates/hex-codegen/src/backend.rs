@@ -12,6 +12,12 @@
 //! runtime use the platform's C convention. `unit` values take no register
 //! and are left out of signatures.
 //!
+//! A panic records its message with the runtime, releases what the
+//! function holds and calls `hex_unwind` (D22). Calls that may panic while
+//! the function holds objects are `try_call`s, whose landing pads release
+//! those objects and go on unwinding. `hex_code_table` lists every
+//! function and landing pad for the runtime's unwinder.
+//!
 //! Objects follow the layout of `hex-runtime`: a variant is the header,
 //! its tag as a `u64`, then one 8-byte slot per field (16 bytes for 128-bit
 //! integers). String literals are static objects in read-only data.
@@ -19,14 +25,15 @@
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::Block;
 use cranelift_codegen::ir::{
-    types, AbiParam, InstBuilder, MemFlagsData, SigRef, Signature, TrapCode, Type as ClifType,
-    UserFuncName, Value as ClifValue,
+    types, AbiParam, BlockArg, ExceptionTableData, ExceptionTableItem, InstBuilder, MemFlagsData,
+    SigRef, Signature, TrapCode, Type as ClifType, UserFuncName, Value as ClifValue,
 };
+use cranelift_codegen::ir::{Block, FuncRef};
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
+use cranelift_codegen::MachExceptionHandler;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
@@ -66,6 +73,7 @@ pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String
         globals: Vec::new(),
         runtime: HashMap::new(),
         bytes: HashMap::new(),
+        code: Vec::new(),
     };
     backend.declare(program)?;
     for (index, function) in program.functions.iter().enumerate() {
@@ -73,12 +81,15 @@ pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String
             .define(program, index)
             .map_err(|e| format!("cannot compile `{}`: {e}", function.name))?;
     }
-    if let Some(entry) = program
-        .functions
-        .iter()
-        .position(|f| f.export == Some("hex_main"))
-    {
-        backend.c_main(entry)?;
+    let table = backend.code_table()?;
+    let exported = |symbol| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.export == Some(symbol))
+    };
+    if let (Some(entry), Some(release)) = (exported("hex_main"), exported("hex_release_globals")) {
+        backend.c_main(entry, release, table)?;
     }
     let product = backend.module.finish();
     product.emit().map_err(|e| e.to_string())
@@ -120,6 +131,16 @@ struct Backend {
     runtime: HashMap<&'static str, ClifFunc>,
     /// Read-only bytes for panic messages and file names.
     bytes: HashMap<String, DataId>,
+    /// Each function defined so far, with its size and its landing pads:
+    /// the offsets of the return address and the pad, and the distance
+    /// from the frame pointer down to the stack pointer at the call.
+    code: Vec<(ClifFunc, u32, Vec<[u32; 3]>)>,
+}
+
+/// Where a call goes: a function, or the code address of a closure.
+enum Callee {
+    Direct(FuncRef),
+    Indirect(SigRef, ClifValue),
 }
 
 /// The Cranelift type of a value, or `None` for `unit`.
@@ -257,7 +278,14 @@ impl Backend {
         if let Some(id) = self.runtime.get(symbol) {
             return Ok(*id);
         }
-        let signature = self.signature(params, ret, Conv::C);
+        // `hex_unwind` takes the `tail` convention, so a call to it clobbers
+        // every register, as the unwinder expects (see `hex_runtime::unwind`).
+        let conv = if symbol == "hex_unwind" {
+            Conv::Hex
+        } else {
+            Conv::C
+        };
+        let signature = self.signature(params, ret, conv);
         let id = self
             .module
             .declare_function(symbol, Linkage::Import, &signature)
@@ -278,6 +306,7 @@ impl Backend {
         x: ClifValue,
         y: ClifValue,
         at: &Location,
+        held: &[ClifValue],
     ) -> ClifValue {
         let signed = match ty {
             Ty::F32 | Ty::F64 => return self.float_arith(b, runtime, op, ty, x, y),
@@ -300,7 +329,7 @@ impl Backend {
                 let f = self.module.declare_func_in_func(runtime[symbol], b.func);
                 let call = b.ins().call(f, &[x, y]);
                 let of = b.inst_results(call)[0];
-                self.panic_if(b, runtime, of, overflow, at);
+                self.panic_if(b, runtime, of, overflow, at, held);
                 b.ins().imul(x, y)
             }
             ArithOp::Add | ArithOp::Sub | ArithOp::Mul => {
@@ -312,14 +341,14 @@ impl Backend {
                     (_, true) => b.ins().smul_overflow(x, y),
                     (_, false) => b.ins().umul_overflow(x, y),
                 };
-                self.panic_if(b, runtime, of, overflow, at);
+                self.panic_if(b, runtime, of, overflow, at, held);
                 result
             }
             ArithOp::Div | ArithOp::Rem => {
                 let zero = b.ins().icmp_imm_s(IntCC::Equal, y, 0);
-                self.panic_if(b, runtime, zero, "division by zero", at);
+                self.panic_if(b, runtime, zero, "division by zero", at, held);
                 if t == types::I128 {
-                    return self.wide_divide(b, runtime, op, signed, x, y, at);
+                    return self.wide_divide(b, runtime, op, signed, x, y, at, held);
                 }
                 if !signed {
                     return match op {
@@ -334,7 +363,7 @@ impl Backend {
                     let min = int_const(b, t, i128::MIN >> (128 - bits));
                     let is_min = b.ins().icmp(IntCC::Equal, x, min);
                     let both = b.ins().band(is_min, minus_one);
-                    self.panic_if(b, runtime, both, overflow, at);
+                    self.panic_if(b, runtime, both, overflow, at, held);
                     b.ins().sdiv(x, y)
                 } else {
                     // `x % -1` is 0, and must not trap for `MIN`.
@@ -358,13 +387,14 @@ impl Backend {
         x: ClifValue,
         y: ClifValue,
         at: &Location,
+        held: &[ClifValue],
     ) -> ClifValue {
         if signed && op == ArithOp::Div {
             let min = int_const(b, types::I128, i128::MIN);
             let is_min = b.ins().icmp(IntCC::Equal, x, min);
             let minus_one = b.ins().icmp_imm_s(IntCC::Equal, y, -1);
             let both = b.ins().band(is_min, minus_one);
-            self.panic_if(b, runtime, both, "integer overflow", at);
+            self.panic_if(b, runtime, both, "integer overflow", at, held);
         }
         let symbol = match (op, signed) {
             (ArithOp::Div, true) => "hex_i128_div",
@@ -404,7 +434,9 @@ impl Backend {
         }
     }
 
-    /// Panics with `message` at `at` when `condition` is true.
+    /// Panics with `message` at `at` when `condition` is true, releasing
+    /// the objects in `held`.
+    #[allow(clippy::too_many_arguments)]
     fn panic_if(
         &mut self,
         b: &mut FunctionBuilder,
@@ -412,6 +444,7 @@ impl Backend {
         condition: ClifValue,
         message: &str,
         at: &Location,
+        held: &[ClifValue],
     ) {
         let pointer = self.pointer();
         let panic = b.create_block();
@@ -433,10 +466,63 @@ impl Backend {
             .module
             .declare_func_in_func(runtime["hex_panic"], b.func);
         b.ins().call(f, &args);
-        // `hex_panic` never returns.
-        b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        self.unwind(b, runtime, held);
         b.switch_to_block(next);
         b.seal_block(next);
+    }
+
+    /// After a panic is recorded: releases `held` and unwinds, which never
+    /// returns.
+    fn unwind(
+        &mut self,
+        b: &mut FunctionBuilder,
+        runtime: &HashMap<&'static str, ClifFunc>,
+        held: &[ClifValue],
+    ) {
+        let dec = self.module.declare_func_in_func(runtime["hex_dec"], b.func);
+        for object in held {
+            b.ins().call(dec, &[*object]);
+        }
+        let unwind = self
+            .module
+            .declare_func_in_func(runtime["hex_unwind"], b.func);
+        b.ins().call(unwind, &[]);
+        b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+    }
+
+    /// `hex_code_table`, for the runtime's unwinder: the number of
+    /// functions, four words for each (its address, its size, its first
+    /// landing pad and how many it has), then three words for each landing
+    /// pad (see `hex_runtime::unwind`).
+    fn code_table(&mut self) -> Result<DataId, String> {
+        let id = self
+            .module
+            .declare_data("hex_code_table", Linkage::Local, false, false)
+            .map_err(|e| e.to_string())?;
+        let code = std::mem::take(&mut self.code);
+        let mut words: Vec<u64> = vec![code.len() as u64];
+        let mut first = 0u64;
+        for (_, size, pads) in &code {
+            words.extend([0, u64::from(*size), first, pads.len() as u64]);
+            first += pads.len() as u64;
+        }
+        for (_, _, pads) in &code {
+            for pad in pads {
+                words.extend(pad.iter().map(|w| u64::from(*w)));
+            }
+        }
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let mut data = DataDescription::new();
+        data.define(bytes.into_boxed_slice());
+        data.set_align(8);
+        for (index, (func, _, _)) in code.iter().enumerate() {
+            let f = self.module.declare_func_in_data(*func, &mut data);
+            data.write_function_addr((8 + 32 * index) as u32, f);
+        }
+        self.module
+            .define_data(id, &data)
+            .map_err(|e| e.to_string())?;
+        Ok(id)
     }
 
     /// Read-only bytes of `text`, defined the first time.
@@ -456,9 +542,9 @@ impl Backend {
         id
     }
 
-    /// The C `main`: `hex_start(argc, argv, hex_main)`, which runs the
-    /// program (see `hex-runtime`).
-    fn c_main(&mut self, entry: usize) -> Result<(), String> {
+    /// The C `main`: `hex_start(argc, argv, hex_main, hex_release_globals,
+    /// hex_code_table)`, which runs the program (see `hex-runtime`).
+    fn c_main(&mut self, entry: usize, release: usize, table: DataId) -> Result<(), String> {
         let pointer = self.pointer();
         let call_conv = self.module.isa().default_call_conv();
         let mut signature = Signature::new(call_conv);
@@ -470,7 +556,7 @@ impl Backend {
             .declare_function("main", Linkage::Export, &signature)
             .map_err(|e| e.to_string())?;
         let mut start = signature.clone();
-        start.params.push(AbiParam::new(pointer));
+        start.params.extend([AbiParam::new(pointer); 3]);
         let start = self
             .module
             .declare_function("hex_start", Linkage::Import, &start)
@@ -489,8 +575,14 @@ impl Backend {
             .module
             .declare_func_in_func(self.functions[entry], b.func);
         let hex_main = b.ins().func_addr(pointer, hex_main);
+        let release = self
+            .module
+            .declare_func_in_func(self.functions[release], b.func);
+        let release = b.ins().func_addr(pointer, release);
+        let table = self.module.declare_data_in_func(table, b.func);
+        let table = b.ins().symbol_value(pointer, table);
         let start = self.module.declare_func_in_func(start, b.func);
-        let call = b.ins().call(start, &[argc, argv, hex_main]);
+        let call = b.ins().call(start, &[argc, argv, hex_main, release, table]);
         let status = b.inst_results(call)[0];
         b.ins().return_(&[status]);
         b.finalize(self.module.target_config());
@@ -547,6 +639,7 @@ impl Backend {
             ("hex_alloc", vec![u64_, Ty::Obj], Ty::Obj),
             ("hex_preempt", Vec::new(), Ty::Unit),
             ("hex_stack_overflow", Vec::new(), Ty::Unit),
+            ("hex_unwind", Vec::new(), Ty::Unit),
         ];
         collect_runtime(&function.body, function, &mut needed);
         let mut runtime = HashMap::new();
@@ -580,8 +673,15 @@ impl Backend {
             loops: Vec::new(),
             exits: Vec::new(),
             done: false,
+            pending: None,
+            held: Vec::new(),
         };
-        emit.stack_check(&mut b);
+        // Drop functions run inside `hex_dec`, which never nests them
+        // deeply, and must not panic while a panic unwinds.
+        let drop_function = function.conv == Conv::C && function.export.is_none();
+        if !drop_function {
+            emit.stack_check(&mut b);
+        }
         if function.conv == Conv::Hex {
             emit.budget_check(&mut b);
         }
@@ -594,7 +694,22 @@ impl Backend {
         b.finalize(self.module.target_config());
         self.module
             .define_function(self.functions[index], &mut context)
-            .map_err(|e| format!("{e:?}"))
+            .map_err(|e| format!("{e:?}"))?;
+        let compiled = context.compiled_code().expect("compiled just now");
+        let size = compiled.code_info().total_size;
+        let mut pads = Vec::new();
+        for site in compiled.buffer.call_sites() {
+            for handler in site.exception_handlers {
+                if let MachExceptionHandler::Default(pad) = handler {
+                    let frame = site
+                        .frame_offset
+                        .ok_or("a landing pad without a frame offset")?;
+                    pads.push([site.ret_addr, pad.as_offset(), frame]);
+                }
+            }
+        }
+        self.code.push((self.functions[index], size, pads));
+        Ok(())
     }
 }
 
@@ -640,6 +755,10 @@ struct Emit<'a> {
     /// Whether the current block has its terminator, so the code after it
     /// cannot run.
     done: bool,
+    /// The objects to release if the next statement panics (`on panic`).
+    pending: Option<Vec<VarId>>,
+    /// The same for the statement being emitted.
+    held: Vec<VarId>,
 }
 
 impl Emit<'_> {
@@ -659,8 +778,72 @@ impl Emit<'_> {
         b.switch_to_block(overflow);
         b.set_cold_block(overflow);
         self.call_runtime(b, "hex_stack_overflow", &[]);
-        b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        // The function owns the objects passed to it.
+        let held: Vec<ClifValue> = self
+            .function
+            .entry_cleanup
+            .iter()
+            .filter_map(|p| self.get(b, *p))
+            .collect();
+        self.backend.unwind(b, &self.runtime, &held);
         b.switch_to_block(next);
+    }
+
+    /// The objects the current statement's function holds, to release if
+    /// it panics.
+    fn held(&self, b: &mut FunctionBuilder) -> Vec<ClifValue> {
+        self.held.iter().filter_map(|v| self.get(b, *v)).collect()
+    }
+
+    /// A call that may panic: a `try_call` with a landing pad when the
+    /// function holds objects (see the module's comment), else a plain
+    /// call. Gives the result, if any.
+    fn call(
+        &mut self,
+        b: &mut FunctionBuilder,
+        callee: Callee,
+        args: &[ClifValue],
+    ) -> Option<ClifValue> {
+        if self.held.is_empty() {
+            let call = match callee {
+                Callee::Direct(f) => b.ins().call(f, args),
+                Callee::Indirect(sig, code) => b.ins().call_indirect(sig, code, args),
+            };
+            return b.inst_results(call).first().copied();
+        }
+        let held = self.held(b);
+        let sig = match callee {
+            Callee::Direct(f) => b.func.dfg.ext_funcs[f].signature,
+            Callee::Indirect(sig, _) => sig,
+        };
+        let returns: Vec<ClifType> = b.func.dfg.signatures[sig]
+            .returns
+            .iter()
+            .map(|p| p.value_type)
+            .collect();
+        let (normal, pad) = (b.create_block(), b.create_block());
+        for t in &returns {
+            b.append_block_param(normal, *t);
+        }
+        let results: Vec<BlockArg> = (0..returns.len() as u32)
+            .map(BlockArg::TryCallRet)
+            .collect();
+        let normal_call = b.func.dfg.block_call(normal, &results);
+        let pad_call = b.func.dfg.block_call(pad, &[]);
+        let table = b.func.dfg.exception_tables.push(ExceptionTableData::new(
+            sig,
+            normal_call,
+            [ExceptionTableItem::Default(pad_call)],
+        ));
+        match callee {
+            Callee::Direct(f) => b.ins().try_call(f, args, table),
+            Callee::Indirect(_, code) => b.ins().try_call_indirect(code, args, table),
+        };
+        b.switch_to_block(pad);
+        b.set_cold_block(pad);
+        self.backend.unwind(b, &self.runtime, &held);
+        b.switch_to_block(normal);
+        b.block_params(normal).first().copied()
     }
 
     /// At the start of a function and of every loop round: counts down the
@@ -757,7 +940,11 @@ impl Emit<'_> {
             ) = (&stmts[index], stmts.get(index + 1))
             {
                 let callee_conv = self.program.functions[callee.0 as usize].conv;
-                if r == ret && self.function.conv == Conv::Hex && callee_conv == Conv::Hex {
+                if r == ret
+                    && self.function.conv == Conv::Hex
+                    && callee_conv == Conv::Hex
+                    && self.pending.is_none()
+                {
                     let f = self
                         .backend
                         .module
@@ -771,7 +958,7 @@ impl Emit<'_> {
             if let (Stmt::Let(r, Value::CallClosure(closure, args)), Some(Stmt::Return(ret))) =
                 (&stmts[index], stmts.get(index + 1))
             {
-                if r == ret && self.function.conv == Conv::Hex {
+                if r == ret && self.function.conv == Conv::Hex && self.pending.is_none() {
                     let ty = self.function.vars[r.0 as usize];
                     let (code, signature, args) = self.closure_call(b, *closure, args, ty);
                     b.ins().return_call_indirect(signature, code, &args);
@@ -787,7 +974,13 @@ impl Emit<'_> {
     fn stmt(&mut self, b: &mut FunctionBuilder, stmt: &Stmt) {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
+        if let Stmt::OnPanic(vars) = stmt {
+            self.pending = Some(vars.clone());
+            return;
+        }
+        self.held = self.pending.take().unwrap_or_default();
         match stmt {
+            Stmt::OnPanic(_) => unreachable!("handled above"),
             Stmt::Let(var, value) => {
                 let ty = self.function.vars[var.0 as usize];
                 let result = self.value(b, value, ty);
@@ -839,8 +1032,14 @@ impl Emit<'_> {
             }
             Stmt::DecGlobal(g) => {
                 if let Some(at) = self.global(b, *g) {
+                    // A panic may come before the value is set (D22).
                     let object = b.ins().load(pointer, flags, at, 0);
+                    let (set, next) = (b.create_block(), b.create_block());
+                    b.ins().brif(object, set, &[], next, &[]);
+                    b.switch_to_block(set);
                     self.call_runtime(b, "hex_dec", &[object]);
+                    b.ins().jump(next, &[]);
+                    b.switch_to_block(next);
                 }
             }
             Stmt::Return(var) => {
@@ -858,7 +1057,8 @@ impl Emit<'_> {
                 let line = b.ins().iconst(types::I32, i64::from(at.line));
                 let col = b.ins().iconst(types::I32, i64::from(at.col));
                 self.call_runtime(b, "hex_panic_string", &[message, file, len, line, col]);
-                b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+                let held = self.held(b);
+                self.backend.unwind(b, &self.runtime, &held);
                 self.done = true;
             }
             Stmt::If { cond, then, else_ } => {
@@ -964,8 +1164,7 @@ impl Emit<'_> {
             },
             Value::CallClosure(closure, args) => {
                 let (code, signature, values) = self.closure_call(b, *closure, args, ty);
-                let call = b.ins().call_indirect(signature, code, &values);
-                b.inst_results(call).first().copied()
+                self.call(b, Callee::Indirect(signature, code), &values)
             }
             Value::Global(g) => {
                 let at = self.global(b, *g)?;
@@ -990,8 +1189,13 @@ impl Emit<'_> {
                     .module
                     .declare_func_in_func(self.backend.functions[callee.0 as usize], b.func);
                 let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
-                let call = b.ins().call(f, &args);
-                b.inst_results(call).first().copied()
+                // Only `tail` callees can be unwound out of (see `call`); the
+                // others, such as `hex_release_globals`, never panic.
+                if self.program.functions[callee.0 as usize].conv != Conv::Hex {
+                    let call = b.ins().call(f, &args);
+                    return b.inst_results(call).first().copied();
+                }
+                self.call(b, Callee::Direct(f), &args)
             }
             Value::Runtime(symbol, args) => {
                 let f = self
@@ -1069,7 +1273,11 @@ impl Emit<'_> {
                 let x = self.get(b, *x).expect("a number");
                 let y = self.get(b, *y).expect("a number");
                 let at = self.program.locations[at.0 as usize].clone();
-                Some(self.backend.arith(b, &self.runtime, *op, ty, x, y, &at))
+                let held = self.held(b);
+                Some(
+                    self.backend
+                        .arith(b, &self.runtime, *op, ty, x, y, &at, &held),
+                )
             }
             Value::Neg(x, at) => {
                 let x = self.get(b, *x).expect("a number");
@@ -1079,8 +1287,9 @@ impl Emit<'_> {
                     _ => {
                         let t = clif_type(ty, pointer).expect("a number");
                         let zero = int_const(b, t, 0);
+                        let held = self.held(b);
                         self.backend
-                            .arith(b, &self.runtime, ArithOp::Sub, ty, zero, x, &at)
+                            .arith(b, &self.runtime, ArithOp::Sub, ty, zero, x, &at, &held)
                     }
                 })
             }

@@ -252,6 +252,7 @@ impl<'a> Lowerer<'a> {
             ret,
             vars: Vec::new(),
             body: Vec::new(),
+            entry_cleanup: Vec::new(),
         });
         self.instances.insert(key, func);
         self.queue.push_back((func, id, subst));
@@ -334,6 +335,7 @@ impl<'a> Lowerer<'a> {
             ret: Ty::Unit,
             vars,
             body,
+            entry_cleanup: Vec::new(),
         });
         self.drops.insert(fields.to_vec(), func);
         self.uncounted.insert(func);

@@ -2299,3 +2299,89 @@ fn main_runs_as_a_task_with_a_checked_stack() {
     assert_eq!(overflow.stderr, "panic: stack overflow\n");
     assert_eq!(overflow.status, 101);
 }
+
+/// Standard error with the directories left out of `  at` lines.
+fn short_paths(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(|line| match line.strip_prefix("  at ") {
+            Some(at) => format!("  at {}\n", at.rsplit('/').next().unwrap_or(at)),
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_panic_unwinds_and_releases_what_each_frame_holds() {
+    // T67a (D22): a panic unwinds its task, and each frame releases the
+    // objects it holds, so the leak check finds nothing; then `main` exits
+    // with 101 (D7). Each argument panics another way, deep in calls that
+    // hold strings, arrays and closures.
+    let source = "let label = `items: ${3}`\n\
+                  let rec deep = (n: int, keep: array<string>): int => {\n  \
+                  let mine = [`level ${n}`, \"x\"]\n  \
+                  if n == 0 { panic(`boom with ${keep->Array.length}`) }\n  \
+                  deep(n - 1, keep) + mine->Array.length\n}\n\
+                  let rec down = (n: int, keep: array<string>): int => {\n  \
+                  let mine = [`level ${n}`]\n  \
+                  down(n + 1, keep) + mine->Array.length\n}\n\
+                  let divide = (a: int, b: int, names: array<string>) => {\n  \
+                  let copy = names->Array.map(n => `${n}!`)\n  \
+                  a / b + copy->Array.length\n}\n\
+                  let grow = (a: int, names: array<string>) => {\n  \
+                  let copy = [`${a}`]\n  \
+                  a * a * a * a * a + copy->Array.length + names->Array.length\n}\n\
+                  pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                  let names = [\"a\", \"b\"]\n  \
+                  let shout = (s: string) => `${s}!`\n  \
+                  Console.log(label)\n  \
+                  let n = switch args[0] {\n  \
+                  | \"deep\" => deep(5, names)\n  \
+                  | \"div\" => divide(1, args->Array.length - 1, names)\n  \
+                  | \"overflow\" => grow(1000000, names)\n  \
+                  | \"stack\" => down(0, names)\n  \
+                  | \"index\" => names[args->Array.length + 4]->String.length\n  \
+                  | _ => names->Array.map(n => if n == \"b\" { panic(shout(n)) } else { 1 })->Array.length\n  \
+                  }\n  \
+                  Console.log(`${n} ${shout(label)}`)\n  \
+                  Ok()\n}\n";
+    let cases = [
+        ("deep", "panic: boom with 2\n  at unwind.hex:4:15\n"),
+        ("div", "panic: division by zero\n  at unwind.hex:13:5\n"),
+        (
+            "overflow",
+            "panic: integer overflow\n  at unwind.hex:17:13\n",
+        ),
+        ("stack", "panic: stack overflow\n"),
+        (
+            "index",
+            "panic: index 5 out of bounds for array of length 2\n  at unwind.hex:28:16\n",
+        ),
+        ("map", "panic: b!\n  at unwind.hex:29:46\n"),
+    ];
+    for (arg, stderr) in cases {
+        let run = run("unwind", source, &[arg]);
+        assert_eq!(run.stdout, "items: 3\n", "{arg}");
+        assert_eq!(short_paths(&run.stderr), stderr, "{arg}");
+        assert_eq!(run.status, 101, "{arg}");
+    }
+}
+
+#[test]
+fn a_panic_while_computing_top_level_values_releases_those_set() {
+    // `hex_release_globals` runs after the unwind, when the values after
+    // the one that panicked are not set yet (D22).
+    let source = "let first = `first ${1}`\n\
+                  let second: string = if first->String.length > 0 { panic(`at ${first}`) } else { \"no\" }\n\
+                  let third = `third ${second}`\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  Console.log(third)\n  \
+                  Ok()\n}\n";
+    let run = run("unwindinit", source, &[]);
+    assert_eq!(run.stdout, "");
+    assert_eq!(
+        short_paths(&run.stderr),
+        "panic: at first 1\n  at unwindinit.hex:2:52\n"
+    );
+    assert_eq!(run.status, 101);
+}

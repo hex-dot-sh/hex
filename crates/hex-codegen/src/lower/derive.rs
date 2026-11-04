@@ -98,6 +98,7 @@ impl Lowerer<'_> {
             ret,
             vars: Vec::new(),
             body: Vec::new(),
+            entry_cleanup: Vec::new(),
         });
         self.derived.insert(key, func);
         self.uncounted.insert(func);
