@@ -22,6 +22,7 @@ pub mod object;
 pub mod panic;
 pub mod reactor;
 pub mod sched;
+pub mod scope;
 pub mod show;
 pub mod string;
 pub mod task;

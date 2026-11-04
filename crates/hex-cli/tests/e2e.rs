@@ -2368,6 +2368,134 @@ fn a_panic_unwinds_and_releases_what_each_frame_holds() {
 }
 
 #[test]
+fn tasks_run_at_the_same_time() {
+    // T68, after reference §12: `Task.both`, `Task.map` with its results in
+    // order, and `Task.scope`, which waits for the tasks spawned in it.
+    let source = "let findUser = (id: int): string => `user ${id}`\n\
+                  let findOrders = (id: int): array<int> => [id, id + 1]\n\
+                  let fetch = (url: string): string => `page of ${url}`\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let id = 7\n  \
+                  let (user, orders) = Task.both(() => findUser(id), () => findOrders(id))\n  \
+                  Console.log(`${user} ${orders}`)\n  \
+                  let urls = [\"a\", \"b\", \"c\", \"d\"]\n  \
+                  let pages = urls->Task.map(url => fetch(url))\n  \
+                  Console.log(pages)\n  \
+                  let total = Task.scope(s => {\n    \
+                  s->Task.spawn(() => Console.log(\"spawned\"))\n    \
+                  40 + 2\n  \
+                  })\n  \
+                  Console.log(total)\n  \
+                  let squares = Array.make(500, 3)->Task.map(n => [1, 2]->Task.map(m => n * m))\n  \
+                  Console.log(squares->Array.length)\n  \
+                  Console.log(squares[499])\n  \
+                  Ok()\n}\n";
+    let run = run("tasks", source, &[]);
+    assert_eq!(
+        run.stdout,
+        "user 7 [7, 8]\n[\"page of a\", \"page of b\", \"page of c\", \"page of d\"]\n\
+         spawned\n42\n500\n[3, 6]\n"
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_panic_in_a_task_fails_its_scope() {
+    // T68 (D49): a panic in a task, or in the scope's own closure, waits
+    // for the other tasks, then the caller of `Task.scope`, `Task.both` or
+    // `Task.map` panics with it. Each task releases what it holds, so the
+    // leak check finds nothing.
+    let source = "let check = (n: int): int => {\n  \
+                  let label = `item ${n}`\n  \
+                  if n == 7 { panic(`bad ${label}`) }\n  \
+                  n * 2\n}\n\
+                  pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                  let names = [\"x\", \"y\"]\n  \
+                  switch args[0] {\n  \
+                  | \"map\" => Console.log([5, 6, 7, 8, 9]->Task.map(check))\n  \
+                  | \"both\" => Console.log(Task.both(() => check(1), () => check(7)))\n  \
+                  | \"spawn\" => Task.scope(s => {\n      \
+                  s->Task.spawn(() => Console.log(check(3)))\n      \
+                  s->Task.spawn(() => Console.log(check(7)))\n    \
+                  })\n  \
+                  | \"own\" => Task.scope(s => {\n      \
+                  s->Task.spawn(() => Console.log(check(3)))\n      \
+                  Console.log(check(names->Array.length + 5))\n    \
+                  })\n  \
+                  | _ => Console.log(Task.map([1, 2], n => Task.both(() => check(n), () => Task.map([7], check))))\n  \
+                  }\n  \
+                  Ok()\n}\n";
+    for arg in ["map", "both", "spawn", "own", "nested"] {
+        let run = run("taskpanic", source, &[arg]);
+        assert_eq!(
+            short_paths(&run.stderr),
+            "panic: bad item 7\n  at taskpanic.hex:3:15\n",
+            "{arg}"
+        );
+        assert_eq!(run.status, 101, "{arg}");
+        assert!(!run.stdout.contains("14"), "{arg}: {}", run.stdout);
+    }
+}
+
+#[test]
+fn a_kept_scope_cannot_start_tasks() {
+    let source = program(
+        "  let kept = Task.scope(s => s)\n  \
+         kept->Task.spawn(() => Console.log(\"never\"))",
+    );
+    let run = run("keptscope", &source, &[]);
+    assert_eq!(run.stdout, "");
+    assert!(
+        run.stderr
+            .starts_with("panic: Task.spawn: this Task.scope has already returned\n"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 101);
+}
+
+#[test]
+fn a_long_loop_does_not_hold_up_other_tasks() {
+    // T63's budget points: a task that never waits still lets others run.
+    // With one worker the order is certain: the busy task starts first,
+    // and without the budget points it would print first.
+    let source = "let spin = (n: int): int => {\n  \
+                  let mut total = 0\n  \
+                  for i in 1 to n { total = total + i % 7 }\n  \
+                  total\n}\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let (busy, quick) = Task.both(\n    \
+                  () => {\n      \
+                  let total = spin(3000000)\n      \
+                  Console.log(\"busy\")\n      \
+                  total\n    \
+                  },\n    \
+                  () => {\n      \
+                  Console.log(\"quick\")\n      \
+                  1\n    \
+                  },\n  \
+                  )\n  \
+                  Console.log(busy + quick)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("busytasks");
+    let file = dir.join("busytasks.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("busytasks"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("HEX_WORKERS", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(stdout, "quick\nbusy\n8999998\n");
+    assert_eq!(stderr, "");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
 fn a_panic_while_computing_top_level_values_releases_those_set() {
     // `hex_release_globals` runs after the unwind, when the values after
     // the one that panicked are not set yet (D22).

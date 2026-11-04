@@ -1,0 +1,142 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let word = \\\"hi\\\"\\n  \\\n         Task.scope(s => s->Task.spawn(() => Console.log(word)))\\n  \\\n         Ok()\\n}\\n\")"
+---
+str0 = "error: "
+str1 = "hi"
+str2 = "Task.spawn: this Task.scope has already returned"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: obj = str1
+  v2: u64 = addr Main.main.closure@3:14
+  v3: obj = construct #0(v2, v1) drop drop(u64, obj)
+  v4: unit = call Task.scope<unit>(v3)
+  v5: obj = construct #0()
+  return v5
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  v3: i32 = 1
+  v4: bool = eq v2, v3
+  if v4 {
+    v5: obj = field v1.0
+    dec v1
+    v6: obj = str0
+    v7: obj = runtime hex_string_concat(v6, v5)
+    dec v6
+    dec v5
+    v8: unit = runtime hex_console_error_string(v7)
+    dec v7
+  } else {
+    dec v1
+  }
+  v9: unit = call hex_release_globals()
+  return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
+}
+
+fn Task.scope<unit>(v0: obj) -> unit {
+  v1: u64 = addr Task.scope<unit>.closure@34:56
+  v2: obj = construct #0(v1, v0) drop drop(u64, obj)
+  v3: u64 = addr scope caller
+  v4: obj = runtime hex_task_scope(v2, v3)
+  v5: unit = call Task.value<unit>(v4)
+  return v5
+}
+
+fn Main.main.closure@3:14(v0: obj, v2: i64) -> unit {
+  v1: obj = field v0.1
+  dec v0
+  v3: u64 = addr Main.main.closure@3:14.closure@3:33
+  v4: obj = construct #0(v3, v1) drop drop(u64, obj)
+  v5: unit = call Task.spawn(v2, v4)
+  return v5
+}
+
+fn Task.spawn(v0: i64, v1: obj) -> unit {
+  v2: u64 = addr Task.spawn.closure@39:18
+  v3: obj = construct #0(v2, v1) drop drop(u64, obj)
+  v4: u64 = addr task caller
+  v5: i64 = runtime hex_task_spawn(v0, v3, v4)
+  v6: i64 = -1
+  v7: bool = eq v5, v6
+  if v7 {
+    v8: obj = str2
+    on panic dec v8
+    panic v8 at 40:5
+  } else {
+    v11: unit = ()
+    return v11
+  }
+}
+
+fn Main.main.closure@3:14.closure@3:33(v0: obj) -> unit {
+  v1: obj = field v0.1
+  dec v0
+  v2: unit = runtime hex_console_log_string(v1)
+  dec v1
+  return v2
+}
+
+extern fn drop(u64, obj)(v0: obj, v1: u64) -> unit {
+  v4: u64 = 0
+  v3: bool = eq v1, v4
+  if v3 {
+    dec v0.1
+  } else {
+    v5: obj = peek v0.1
+    v6: unit = runtime hex_share(v5)
+  }
+  v2: unit = ()
+  return v2
+}
+
+fn Task.value<unit>(v0: obj) -> unit {
+  b1: {
+    v2: i32 = tag v0
+    dec v0
+    v3: i32 = 1
+    v4: bool = eq v2, v3
+    if v4 {
+      v5: unit = ()
+      v6 = v5
+    } else {
+      exit b1
+    }
+    return v6
+  }
+  unwind
+}
+
+fn Task.scope<unit>.closure@34:56(v0: obj, v2: i64) -> obj {
+  v1: obj = field v0.1
+  dec v0
+  v3: unit = call closure v1(v2)
+  v4: obj = construct #1()
+  return v4
+}
+
+extern fn scope caller(v0: obj, v1: u64) -> obj {
+  v2: obj = call closure v0(v1)
+  return v2
+}
+
+fn Task.spawn.closure@39:18(v0: obj) -> obj {
+  v1: obj = field v0.1
+  dec v0
+  v2: unit = call closure v1()
+  v3: obj = construct #1()
+  return v3
+}
+
+extern fn task caller(v0: obj) -> obj {
+  v1: obj = call closure v0()
+  return v1
+}

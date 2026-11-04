@@ -151,6 +151,9 @@ pub enum Stmt {
     Return(VarId),
     /// `panic(message)` at a location (D7): never returns.
     Panic(VarId, LocId),
+    /// Unwinds with the panic the runtime has just recorded, as a task of
+    /// a `Task.scope` passes its panic on (T68): never returns.
+    Unwind,
     /// If the next statement panics, the objects to release before the
     /// panic leaves the function (D22): those the function still holds.
     /// Added by [`crate::rc::insert`]; it uses none of them.
@@ -176,8 +179,8 @@ pub enum Value {
     CallClosure(VarId, Vec<VarId>),
     /// The address of a Hex function, as a `u64`: the code of a closure.
     FuncAddr(FuncId),
-    /// A call to a runtime function, which borrows every argument; an
-    /// object it returns is new.
+    /// A call to a runtime function, which borrows every argument, except
+    /// those in [`TAKES_OVER`]; an object it returns is new.
     Runtime(&'static str, Vec<VarId>),
     /// A new object for constructor `tag` of a variant, taking over the
     /// fields. `drop` releases the fields that are objects.
@@ -255,11 +258,18 @@ pub enum Const {
     Str(StrId),
 }
 
+/// Runtime functions that take over their object arguments, such as
+/// `Task.scope`, which releases its closure before it waits (D31).
+pub const TAKES_OVER: &[&str] = &["hex_task_scope", "hex_task_spawn"];
+
 impl Value {
     /// The variables the value uses, each with whether it takes over the
     /// reference (`true`) or borrows it.
     pub fn uses(&self) -> Vec<(VarId, bool)> {
         match self {
+            Value::Runtime(symbol, args) if TAKES_OVER.contains(symbol) => {
+                args.iter().map(|v| (*v, true)).collect()
+            }
             Value::Const(_) | Value::FuncAddr(_) | Value::Global(_) => Vec::new(),
             Value::CallClosure(f, args) => {
                 std::iter::once(f).chain(args).map(|v| (*v, true)).collect()
@@ -414,6 +424,7 @@ fn block(
                 continue;
             }
             Stmt::Continue => line = "continue".to_string(),
+            Stmt::Unwind => line = "unwind".to_string(),
             Stmt::Panic(v, at) => {
                 let at = &program.locations[at.0 as usize];
                 line = format!("panic {} at {}:{}", var(v), at.line, at.col);

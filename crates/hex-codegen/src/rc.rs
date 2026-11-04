@@ -73,7 +73,7 @@ pub fn insert(function: &mut Function) {
 fn may_panic(stmt: &Stmt, vars: &[Ty]) -> bool {
     let is_int = |v: &VarId| matches!(vars[v.0 as usize], Ty::Int { .. });
     match stmt {
-        Stmt::Panic(..) => true,
+        Stmt::Panic(..) | Stmt::Unwind => true,
         Stmt::Let(_, value) => match value {
             Value::Call(..) | Value::CallClosure(..) | Value::Borrow(..) => true,
             Value::Arith(op, a, _, _) => {
@@ -134,7 +134,7 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
             live = live_in(body, after, &inner);
         }
         Stmt::Break | Stmt::Continue | Stmt::Exit(_) => live = target(stmt, loops),
-        Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unreachable => live.clear(),
+        Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unwind | Stmt::Unreachable => live.clear(),
         Stmt::Inc(_)
         | Stmt::Dec(_)
         | Stmt::DecField(..)
@@ -180,7 +180,7 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
     let mut live = out.clone();
     for (i, stmt) in stmts.iter().enumerate().rev() {
         after[i] = match stmt {
-            Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unreachable => Live::new(),
+            Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unwind | Stmt::Unreachable => Live::new(),
             Stmt::Break | Stmt::Continue | Stmt::Exit(_) => target(stmt, loops),
             _ => live.clone(),
         };

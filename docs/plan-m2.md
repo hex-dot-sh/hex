@@ -350,10 +350,52 @@ Disetujui lewat D38 dan D43:
     panic kedua saat unwind, dan panic di luar kode Hex. Panic di task
     selain `main` diuji di T68, setelah `Task.spawn` ada; T68 menjalankan
     closure task lewat `unwind::enter` juga.
-- [ ] **T68: `Task`.** `scope`/`spawn`, `both`, `map` (hasil berurutan),
+- [x] **T68: `Task`.** `scope`/`spawn`, `both`, `map` (hasil berurutan),
   kegagalan dan pembatalan merambat ke saudara, `Task.scope` melepas
   closure-nya sebelum menunggu (D31). Test: e2e contoh reference §12; loop
   panjang tanpa io tidak menahan task lain (titik jatah T63).
+  Catatan:
+  - **Stdlib:** `lib/std/task.hex` ditulis dalam Hex di atas empat fungsi
+    tanpa body: `runScope`, `spawnRaw`, `awaitRaw` dan `rethrow`. Setiap
+    closure dibungkus supaya mengembalikan `outcome<'a> = Failed | Done('a)`,
+    yaitu objek heap apa pun tipe nilainya. `both` dan `map` adalah `scope`
+    yang menjalankan setiap fungsi di task anak lalu menunggu hasilnya
+    berurutan. `@onTask` kini juga dibaca pada fungsi stdlib yang punya
+    body, dan `Task.*` dihapus dari `LATER_MODULES`.
+  - **Runtime (`hex-runtime/src/scope.rs`):** scope bernomor disimpan di
+    tabel selama terbuka, sehingga `Task.spawn` pada scope yang sudah
+    selesai menjadi panic, bukan use-after-free. `hex_task_scope`
+    menjalankan closure lewat `unwind::enter`, yang kini menerima dua
+    argumen dan boleh bersarang. Setelah itu ia menunggu semua task anak,
+    melepas hasil yang tidak diambil, lalu memberi `Done` atau `Failed`
+    (objek statis bertag 0). Saat `Failed`, panic task anak atau closure
+    ditaruh di header task, dan `rethrow` (IR `Stmt::Unwind`) melanjutkan
+    unwind dengannya. `hex_task_spawn` membagi (`hex_share`) closure
+    sebelum task baru jalan. `hex_task_await` langsung memberi `Failed`
+    begitu ada saudara yang panic. Panic menandai scope "dibatalkan", dan
+    tanda itu diwarisi scope di dalamnya (`scope::cancelled()`). Titik yang
+    berhenti saat dibatalkan dipasang di T69; sampai itu, task yang
+    dibatalkan jalan sampai selesai dan scope menunggunya.
+  - **Compiler:** `hex_task_scope` dan `hex_task_spawn` ada di
+    `ir::TAKES_OVER`: argumen objeknya diambil alih, bukan dipinjam,
+    sehingga closure scope dilepas sebelum menunggu (D31). Runtime
+    memanggil closure lewat dua fungsi berkonvensi C buatan compiler,
+    `task caller` dan `scope caller`, yang alamatnya diberikan di setiap
+    panggilan.
+  - **`HEX_WORKERS`:** variabel lingkungan baru yang mengatur jumlah worker
+    (bawaannya satu per core), untuk test scheduler. Dengan banyak worker,
+    loop panjang di satu task tidak bisa dibuktikan bebas menahan task
+    lain, karena worker yang menganggur langsung mencuri task itu.
+  - **Test:** e2e `tasks_run_at_the_same_time` (contoh §12 tanpa `Channel`,
+    dan 500 `map` bersarang), `a_panic_in_a_task_fails_its_scope` (`map`,
+    `both`, `spawn`, panic di closure scope, bersarang; leak check bersih),
+    `a_kept_scope_cannot_start_tasks`,
+    `a_long_loop_does_not_hold_up_other_tasks` (`HEX_WORKERS=1`; gagal kalau
+    titik jatah dimatikan), dan snapshot IR
+    `task_scope_takes_over_its_closure`. Skenario panic lolos 40 kali dengan
+    worker bawaan, dan 15 kali dengan 1 dan 2 worker. Contoh `Channel` dari
+    §12, yang membuktikan D31, menunggu T71. Kasus `Task.timeout` di
+    snapshot T67 dihapus dan kembali di T69.
 - [ ] **T69: `Task.timeout`, `sleep`, `isolate`.** Pembatalan di io dan titik
   jatah. `isolate` mengubah panic menjadi `Error(panic)` dengan
   `panic.message`. Test: e2e (termasuk `Task.sleep`, yang memakai

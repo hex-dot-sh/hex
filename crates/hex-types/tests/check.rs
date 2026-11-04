@@ -784,7 +784,6 @@ fn task_closures_capture_no_let_mut() {
          let inScope = () => {\n  let mut n = 0\n  Task.scope(s => n = n + 1)\n  n\n}\n\
          let both = () => {\n  let mut n = 0\n  Task.both(() => n = n + 1, () => 2)\n}\n\
          let mapped = xs => {\n  let mut seen = 0\n  xs->Task.map(x => {\n    seen = seen + 1\n    x\n  })\n}\n\
-         let timed = () => {\n  let mut n = 0\n  Task.timeout(~ms=100, () => n = n + 1)\n}\n\
          let nested = (s, xs) => {\n  let mut total = 0\n  \
          s->Task.spawn(() => xs->Array.forEach(x => total = total + x))\n}\n\
          let pushed = s => {\n  let mut items = [1]\n  s->Task.spawn(() => items->Array.push(2))\n}\n\

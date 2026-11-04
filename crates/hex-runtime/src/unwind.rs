@@ -101,20 +101,25 @@ pub fn current_header() -> Option<*mut TaskHeader> {
     Some(task::header_of(&marker as *const u8 as usize))
 }
 
-/// Runs the Hex function `f` with `arg` on the running task. `None` when
-/// it panicked and unwound; [`take_failure`] then gives the panic's text.
+/// A Hex function of the C convention that [`enter`] runs: two pointers or
+/// integers in, one out. One that takes fewer ignores the rest.
+pub type Entry = unsafe extern "C" fn(usize, usize) -> u64;
+
+/// Runs the Hex function `f` with `a` and `b` on the running task. `None`
+/// when it panicked and unwound; [`take_failure`] then gives the panic's
+/// text. Hex code may call the runtime, which may enter Hex code again.
 ///
 /// # Safety
 ///
-/// `f` must be a Hex function of the C convention that takes one pointer
-/// or integer, and it must run on a task's stack.
-pub unsafe fn enter(f: unsafe extern "C" fn(usize) -> u64, arg: usize) -> Option<u64> {
+/// `f` must be a Hex function of the C convention that takes at most two
+/// pointers or integers, and it must run on a task's stack.
+pub unsafe fn enter(f: Entry, a: usize, b: usize) -> Option<u64> {
     let header = current_header().expect("Hex code runs on a task");
     let mut result = 0u64;
     // SAFETY: `header` is this task's; `hex_enter` keeps the entry chain
     // in it.
     let unwound =
-        unsafe { arch::hex_enter(f as usize, arg, &mut result, &raw mut (*header).entry) };
+        unsafe { arch::hex_enter(f as usize, a, b, &mut result, &raw mut (*header).entry) };
     (unwound == 0).then_some(result)
 }
 
@@ -196,13 +201,14 @@ mod arch {
         )
     }
 
-    /// Calls `f(arg)`, stores its result in `result` and returns 0; or
+    /// Calls `f(a, b)`, stores its result in `result` and returns 0; or
     /// returns 1 when the call unwound. `entry` is the task's chain of
     /// entries, which holds this frame meanwhile.
     #[unsafe(naked)]
     pub unsafe extern "C" fn hex_enter(
         f: usize,
-        arg: usize,
+        a: usize,
+        b: usize,
         result: *mut u64,
         entry: *mut usize,
     ) -> u8 {
@@ -214,15 +220,16 @@ mod arch {
             "push r13",
             "push r14",
             "push r15",
-            "push rdx",             // rbp - 48: result
-            "push rcx",             // rbp - 56: entry
-            "push qword ptr [rcx]", // rbp - 64: the entry before
+            "push rcx",            // rbp - 48: result
+            "push r8",             // rbp - 56: entry
+            "push qword ptr [r8]", // rbp - 64: the entry before
             "lea rax, [rip + 2f]",
             "push rax",   // rbp - 72: where an unwind goes on
             "sub rsp, 8", // rbp - 80, aligned for the call
-            "mov [rcx], rbp",
+            "mov [r8], rbp",
             "mov rax, rdi",
             "mov rdi, rsi",
+            "mov rsi, rdx",
             "call rax",
             "mov rdx, [rbp - 48]",
             "mov [rdx], rax",
@@ -286,13 +293,14 @@ mod arch {
         )
     }
 
-    /// Calls `f(arg)`, stores its result in `result` and returns 0; or
+    /// Calls `f(a, b)`, stores its result in `result` and returns 0; or
     /// returns 1 when the call unwound. `entry` is the task's chain of
     /// entries, which holds this frame meanwhile.
     #[unsafe(naked)]
     pub unsafe extern "C" fn hex_enter(
         f: usize,
-        arg: usize,
+        a: usize,
+        b: usize,
         result: *mut u64,
         entry: *mut usize,
     ) -> u8 {
@@ -309,15 +317,16 @@ mod arch {
             "stp d10, d11, [sp, #96]",
             "stp d12, d13, [sp, #112]",
             "stp d14, d15, [sp, #128]",
-            "str x2, [sp, #144]", // result
-            "str x3, [sp, #152]", // entry
-            "ldr x9, [x3]",
+            "str x3, [sp, #144]", // result
+            "str x4, [sp, #152]", // entry
+            "ldr x9, [x4]",
             "str x9, [sp, #160]", // the entry before
             "adr x9, 2f",
             "str x9, [sp, #168]", // x29 - 8: where an unwind goes on
-            "str x29, [x3]",
+            "str x29, [x4]",
             "mov x9, x0",
             "mov x0, x1",
+            "mov x1, x2",
             "blr x9",
             "ldr x2, [sp, #144]",
             "str x0, [x2]",

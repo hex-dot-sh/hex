@@ -677,9 +677,10 @@ impl Backend {
             held: Vec::new(),
         };
         // Drop functions run inside `hex_dec`, which never nests them
-        // deeply, and must not panic while a panic unwinds.
-        let drop_function = function.conv == Conv::C && function.export.is_none();
-        if !drop_function {
+        // deeply, and must not panic while a panic unwinds; the functions
+        // through which the runtime calls closures start a task's stack.
+        let runtime_called = function.conv == Conv::C && function.export.is_none();
+        if !runtime_called {
             emit.stack_check(&mut b);
         }
         if function.conv == Conv::Hex {
@@ -1130,6 +1131,11 @@ impl Emit<'_> {
             }
             Stmt::Unreachable => {
                 b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+                self.done = true;
+            }
+            Stmt::Unwind => {
+                let held = self.held(b);
+                self.backend.unwind(b, &self.runtime, &held);
                 self.done = true;
             }
             Stmt::Break | Stmt::Continue => {

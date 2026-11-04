@@ -8,13 +8,13 @@ use hex_runtime::panic::record;
 use hex_runtime::sched::run;
 use hex_runtime::unwind::{current_header, enter, take_failure};
 
-extern "C" fn twice(x: usize) -> u64 {
+extern "C" fn twice(x: usize, plus: usize) -> u64 {
     // Uses callee-saved registers, which `hex_enter` must give back.
     let mut total = 0u64;
     for i in 0..x as u64 {
         total = total.wrapping_add(i * 2 + 1);
     }
-    total - (x as u64 * x as u64) + 2 * x as u64
+    total - (x as u64 * x as u64) + 2 * x as u64 + plus as u64
 }
 
 #[test]
@@ -25,7 +25,7 @@ fn enter_calls_and_returns() {
         let header = current_header().expect("on a task");
         let values: Vec<u64> = (0..8).collect();
         // SAFETY: `twice` takes an integer and runs on this task.
-        let result = unsafe { enter(twice, 21) };
+        let result = unsafe { enter(twice, 20, 2) };
         // SAFETY: the running task's header.
         let entry = unsafe { (*header).entry };
         let sum: u64 = values.iter().sum();

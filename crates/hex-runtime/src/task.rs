@@ -65,6 +65,8 @@ pub struct TaskHeader {
     pub entry: usize,
     /// The text of the panic this task is unwinding for; null otherwise.
     pub failure: *mut String,
+    /// The `Task.scope` this task was spawned in (T68); 0 for `main`.
+    pub scope: u64,
 }
 
 /// The header of the task whose stack holds `address`.
@@ -145,6 +147,7 @@ impl Stack {
                 budget: BUDGET,
                 entry: 0,
                 failure: ptr::null_mut(),
+                scope: 0,
             })
         };
         Ok(stack)

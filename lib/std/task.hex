@@ -1,0 +1,59 @@
+// Task (reference §12, D49, T68): run work at the same time. Every task
+// started in a `scope` finishes before the scope returns. A panic in one
+// cancels the others, then the caller of `scope`, `both` or `map` panics
+// with it. `timeout`, `sleep` and `isolate` come in T69.
+
+// What `scope` gives its closure, to start tasks in it with `spawn`.
+pub opaque type scope = int
+
+// How a closure run by the runtime ended. `Failed` is tag 0, which the
+// runtime gives back for a panic (see `hex-runtime/src/scope.rs`).
+type outcome<'a> = Failed | Done('a)
+
+// Runs the closure with a new scope, then waits for the scope's tasks.
+// It takes over the closure, so the closure is released before the wait
+// (D31).
+let runScope: (scope => outcome<'a>) => outcome<'a>
+// Starts the closure on a new task of the scope; gives its number there,
+// or -1 when the scope has ended.
+let spawnRaw: (scope, () => outcome<'a>) => int
+// The outcome of a task of the scope, once it has finished; `Failed` as
+// soon as any task of the scope panicked.
+let awaitRaw: (scope, int) => outcome<'a>
+// Unwinds with the panic the runtime gave with `Failed`.
+let rethrow: () => 'a
+
+let value = (outcome: outcome<'a>): 'a =>
+  switch outcome {
+  | Done(v) => v
+  | Failed => rethrow()
+  }
+
+// Runs `f`, then waits for every task it started with `spawn`, and gives
+// what `f` gave.
+pub let scope = (f: scope => 'a): 'a => value(runScope(s => Done(f(s))))
+
+// Starts `f` on a task of the scope `s`.
+@onTask(1)
+pub let spawn = (s: scope, f: () => unit): unit => {
+  if spawnRaw(s, () => Done(f())) == -1 {
+    panic("Task.spawn: this Task.scope has already returned")
+  }
+}
+
+// Runs `f` and `g` at the same time and gives both results.
+@onTask(0, 1)
+pub let both = (f: () => 'a, g: () => 'b): ('a, 'b) =>
+  scope(s => {
+    let a = spawnRaw(s, () => Done(f()))
+    let b = spawnRaw(s, () => Done(g()))
+    (value(awaitRaw(s, a)), value(awaitRaw(s, b)))
+  })
+
+// Runs `f` on every item at the same time; the results are in order.
+@onTask(1)
+pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> =>
+  scope(s => {
+    let tasks = xs->Array.map(x => spawnRaw(s, () => Done(f(x))))
+    tasks->Array.map(index => value(awaitRaw(s, index)))
+  })

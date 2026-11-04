@@ -26,7 +26,7 @@ use crate::resolve::{ClosureMark, DefId, DefKind, Resolution, STDLIB_MODULES};
 /// M1, by positional index (the piped value is index 0). The others are
 /// marked in their signatures (see [`crate::stdlib`]); every parameter not
 /// marked runs its closure on the spot, as `Array.forEach`, `Array.sort` and
-/// `Shared.modify` do (§5).
+/// `Shared.modify` do (§5). `Task` marks its parameters with `@onTask`.
 const LATER_MODULES: &[(&str, &[(usize, ClosureMark)])] = &[
     ("Http.get", &[(2, ClosureMark::Stores)]),
     ("Http.post", &[(2, ClosureMark::Stores)]),
@@ -34,14 +34,6 @@ const LATER_MODULES: &[(&str, &[(usize, ClosureMark)])] = &[
     ("Http.patch", &[(2, ClosureMark::Stores)]),
     ("Http.delete", &[(2, ClosureMark::Stores)]),
     ("Http.use", &[(1, ClosureMark::Stores)]),
-    (
-        "Task.both",
-        &[(0, ClosureMark::OnTask), (1, ClosureMark::OnTask)],
-    ),
-    ("Task.map", &[(1, ClosureMark::OnTask)]),
-    ("Task.timeout", &[(0, ClosureMark::OnTask)]),
-    ("Task.isolate", &[(0, ClosureMark::OnTask)]),
-    ("Task.spawn", &[(1, ClosureMark::OnTask)]),
 ];
 
 /// The result of [`analyze`].

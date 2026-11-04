@@ -180,3 +180,16 @@ fn top_level_values() {
          pub let main = (_args: array<string>): result<unit, string> => {\n  \
          let _ = a\n  let _ = b\n  let ints: array<int> = none\n  Ok()\n}\n"));
 }
+
+#[test]
+fn task_scope_takes_over_its_closure() {
+    // T68 (D31): the runtime takes over the closures of `Task.scope` and
+    // `Task.spawn`, so no `dec` follows the call, and calls them through a
+    // function of the C convention whose address it is given.
+    insta::assert_snapshot!(ir(
+        "pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         let word = \"hi\"\n  \
+         Task.scope(s => s->Task.spawn(() => Console.log(word)))\n  \
+         Ok()\n}\n"
+    ));
+}

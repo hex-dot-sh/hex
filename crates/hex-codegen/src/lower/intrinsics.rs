@@ -106,6 +106,30 @@ impl Builder<'_, '_> {
                 });
                 self.let_(Ty::Obj, Value::Runtime("hex_string_slice", args))
             }
+            // `Task.scope` and its tasks (T68): the runtime calls the closure
+            // through a function of the C convention.
+            (("Task", "runScope"), [closure]) => {
+                let call = self.cx.closure_caller(true);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_task_scope", vec![*closure, call]),
+                )
+            }
+            (("Task", "spawnRaw"), [scope, closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    stored,
+                    Value::Runtime("hex_task_spawn", vec![*scope, *closure, call]),
+                )
+            }
+            (("Task", "awaitRaw"), [scope, index]) => self.let_(
+                Ty::Obj,
+                Value::Runtime("hex_task_await", vec![*scope, *index]),
+            ),
+            // The panic the runtime recorded for the scope (T68).
+            (("Task", "rethrow"), []) => self.leave(Stmt::Unwind),
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;
@@ -202,5 +226,44 @@ impl Builder<'_, '_> {
         };
         let address = self.let_(U64, Value::FuncAddr(code));
         self.construct_fields(0, vec![address])
+    }
+}
+
+impl super::Lowerer<'_> {
+    /// The function of the C convention through which the runtime calls a
+    /// closure that returns an object: `() => outcome<'a>` for a task, or
+    /// `Task.scope => outcome<'a>` with `scope` (T68). It takes over the
+    /// closure.
+    pub(super) fn closure_caller(&mut self, scope: bool) -> crate::ir::FuncId {
+        let key = format!("closure caller {scope}");
+        if let Some(code) = self.wrappers.get(&key) {
+            return *code;
+        }
+        let closure = VarId(0);
+        let mut vars = vec![Ty::Obj];
+        let mut args = Vec::new();
+        if scope {
+            vars.push(U64);
+            args.push(VarId(1));
+        }
+        let result = VarId(vars.len() as u32);
+        vars.push(Ty::Obj);
+        let mut params = vec![closure];
+        params.extend(&args);
+        let code = self.add(Function {
+            name: if scope { "scope caller" } else { "task caller" }.to_string(),
+            export: None,
+            conv: Conv::C,
+            params,
+            ret: Ty::Obj,
+            vars,
+            body: vec![
+                Stmt::Let(result, Value::CallClosure(closure, args)),
+                Stmt::Return(result),
+            ],
+            entry_cleanup: Vec::new(),
+        });
+        self.wrappers.insert(key, code);
+        code
     }
 }

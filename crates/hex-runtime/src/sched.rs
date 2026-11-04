@@ -222,9 +222,14 @@ pub fn spawn(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
     Ok(())
 }
 
-/// The workers a program runs: one per core.
+/// The workers a program runs: one per core, or `HEX_WORKERS`.
 pub fn default_workers() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
+    // `HEX_WORKERS` sets the number, as tests of the scheduler need.
+    let set = std::env::var("HEX_WORKERS")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| *n > 0);
+    set.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 /// Runs `main` as the first task of the scheduler, and returns what it

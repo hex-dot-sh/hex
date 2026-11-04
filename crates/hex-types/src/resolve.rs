@@ -1008,7 +1008,18 @@ impl<'a> Resolver<'a> {
         self.type_vars = TypeVars::Implicit(Vec::new());
         let outer = std::mem::replace(&mut self.visibility, item.visibility);
         match &item.kind {
-            ItemKind::Let(binding) => self.let_binding(binding, top_level),
+            ItemKind::Let(binding) => {
+                self.let_binding(binding, top_level);
+                // A stdlib function written in Hex may mark its parameters
+                // too, as `Task.spawn` does.
+                if self.res.stdlib_files.contains(&self.file) {
+                    if let PatternKind::Var(name) = &binding.pattern.kind {
+                        if let Some(&id) = self.res.bindings.get(&name.span) {
+                            self.stdlib_marks(item, id);
+                        }
+                    }
+                }
+            }
             ItemKind::LetRec(bindings) => self.let_rec(bindings, top_level),
             ItemKind::LetDecl {
                 name,

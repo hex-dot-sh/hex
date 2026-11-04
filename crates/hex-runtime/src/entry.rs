@@ -97,8 +97,8 @@ pub unsafe extern "C" fn hex_start(
         // SAFETY: `main` is the program's `hex_main`, which takes over the
         // array, and this is the first task.
         unsafe {
-            let main: unsafe extern "C" fn(usize) -> u64 = std::mem::transmute(main);
-            match crate::unwind::enter(main, args.0 as usize) {
+            let main: crate::unwind::Entry = std::mem::transmute(main);
+            match crate::unwind::enter(main, args.0 as usize, 0) {
                 Some(status) => status as i32,
                 None => {
                     release();
