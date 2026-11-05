@@ -48,6 +48,13 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Log", "write", "hex_log_write"),
     ("Env", "has", "hex_env_has"),
     ("Env", "read", "hex_env_get"),
+    ("Http", "rawMethod", "hex_http_method"),
+    ("Http", "rawPath", "hex_http_path"),
+    ("Http", "setStatus", "hex_http_set_status"),
+    ("Http", "addHeader", "hex_http_add_header"),
+    ("Http", "setBody", "hex_http_set_body"),
+    ("Http", "decode", "hex_http_decode"),
+    ("Http", "problem", "hex_http_problem"),
 ];
 
 /// How a `Shared` cell or a channel keeps a value (see
@@ -212,6 +219,16 @@ impl Builder<'_, '_> {
                     SharedKind::Word => ("hex_shared_put_word", self.as_word(*value, ty)),
                 };
                 self.let_(Ty::Unit, Value::Runtime(symbol, vec![*guard, word]))
+            }
+            // `Http.serve` (T74): the runtime calls the closure with each
+            // raw request, through a function of the C convention.
+            (("Http", "serveRaw"), [port, closure]) => {
+                let call = self.cx.object_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    I64,
+                    Value::Runtime("hex_http_serve", vec![*port, *closure, call]),
+                )
             }
             // How long ago a `Time.t` was, by its monotonic clock, its first
             // field (T72).
@@ -386,6 +403,32 @@ impl super::Lowerer<'_> {
     /// closure that returns an object: `() => outcome<'a>` for a task, or
     /// `Task.scope => outcome<'a>` with `scope` (T68). It takes over the
     /// closure.
+    /// A function of the C convention that calls the closure it gets with
+    /// the object it gets, for a closure `'a => unit` the runtime runs
+    /// (T74).
+    pub(super) fn object_caller(&mut self) -> crate::ir::FuncId {
+        let key = "object caller".to_string();
+        if let Some(code) = self.wrappers.get(&key) {
+            return *code;
+        }
+        let (closure, arg, result) = (VarId(0), VarId(1), VarId(2));
+        let code = self.add(Function {
+            name: key.clone(),
+            export: None,
+            conv: Conv::C,
+            params: vec![closure, arg],
+            ret: Ty::Unit,
+            vars: vec![Ty::Obj, Ty::Obj, Ty::Unit],
+            body: vec![
+                Stmt::Let(result, Value::CallClosure(closure, vec![arg])),
+                Stmt::Return(result),
+            ],
+            entry_cleanup: Vec::new(),
+        });
+        self.wrappers.insert(key, code);
+        code
+    }
+
     pub(super) fn closure_caller(&mut self, scope: bool) -> crate::ir::FuncId {
         let key = format!("closure caller {scope}");
         if let Some(code) = self.wrappers.get(&key) {

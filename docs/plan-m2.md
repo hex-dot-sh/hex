@@ -671,15 +671,57 @@ Disetujui lewat D38 dan D43:
     - Terbukti gagal kalau `Content-Length` + `Transfer-Encoding` diterima,
       atau koneksi idle tidak ditutup saat shutdown. 20 kali berturut-turut
       tanpa flaky.
-- [ ] **T74: Router.** `Http.router<'e>(~onError)` (D50), `get`/`post`/`patch`/
+- [x] **T74: Router.** `Http.router<'e>(~onError)` (D50), `get`/`post`/`patch`/
   `delete`, pola `:param`, `Http.param`, `Http.use`,
   `Http.Middleware.logger`, 404 dan 405 (D48). Setiap request di task-nya
   sendiri; panic menjadi 500; `Error` yang tidak dipetakan dicatat dengan
   rantai lengkapnya dan menjadi 500 polos (stdlib §3). Test: e2e.
-- [ ] **T75: Request dan response.** `Http.json(~status)`, `text`,
-  `noContent`, `Http.Request.json`, `Http.Response.json`, `httpError`.
-  `Http.serve(app, ~port)`. Test: e2e `api.hex` dan `main.hex` dengan klien
-  HTTP dari test Rust.
+  Catatan: stdlib di `lib/std/http.hex`, jembatan runtime di
+  `hex-runtime/src/http/hex.rs`. Supaya router bisa diuji end-to-end,
+  `Http.serve(app, ~port)`, `Http.text(~status=?)`, tipe `Http.response`
+  dan `httpError` (di prelude, D49) ikut dibuat di sini, lebih awal dari
+  T75.
+  - **Router:** nilai biasa (opaque) yang berisi rute, middleware dan
+    `~onError`. `get`, `post`, `patch` dan `delete` memberi router baru.
+  - **Pola:** harus diawali `/`, dan `:name` cocok dengan satu segmen yang
+    tidak kosong. Segmen di-percent-decode sebelum dicocokkan, jadi
+    `%2F` tetap di dalam satu segmen. Escape yang rusak dibiarkan apa
+    adanya.
+  - **Urutan rute:** segmen statis menang atas `:param` di segmen pertama
+    tempat keduanya berbeda, lalu yang didaftarkan lebih dulu. Rute dengan
+    bentuk sama (nama param boleh beda) panic saat didaftarkan, begitu
+    juga pola tanpa `/` di depan, `:` tanpa nama, atau param ganda.
+  - **404 dan 405:** jalur yang tidak cocok dengan rute mana pun dijawab
+    404. Jalur yang cocok hanya untuk method lain dijawab 405 dengan
+    `allow`. `HEAD` menjalankan rute `GET`, dan server membuang body-nya.
+  - **Middleware:** berjalan sesuai urutan `use` (yang pertama paling
+    luar) dan juga membungkus 404 dan 405. `Middleware.logger` menulis
+    baris D48 dengan `status` dan `duration`.
+  - **Error:** `Error` dari handler dikirim ke `~onError`. Tanpa
+    `~onError`, error dicatat (`msg="request failed"`, dengan Show error
+    itu, jadi `Error.t` dengan seluruh rantainya) dan dijawab 500 polos.
+  - **Panic** di router, middleware, handler atau `~onError` ditangkap
+    batas unwinding di task koneksi, dicatat dengan pesan dan lokasinya,
+    dan dijawab 500; koneksi tetap jalan. Request berjalan di task
+    koneksinya, satu per satu, dalam scope kerja server, sehingga shutdown
+    yang melewati masa grace membatalkannya.
+  - **Escape:** `@stores(i)` kini juga menerima nama label
+    (`@stores(onError)`), jadi closure `~onError` yang mengubah `let mut`
+    adalah error, seperti handler.
+  - **Belum:** header request, `Request.json` (T75); `Http.test` (T77);
+    wildcard dan `OPTIONS`.
+  - **Test:**
+    - unit: jalur dan decode.
+    - e2e server Hex sungguhan, dengan klien socket dan SIGTERM: semua
+      rute di atas, middleware berurutan, snapshot log, error tanpa
+      `~onError` (rantai tercatat, tidak bocor ke klien), rute ganda dan
+      pola salah yang panic, port terpakai yang memberi
+      `Error(Bind(...))`.
+    - snapshot type checker untuk `~onError` dan handler yang disimpan.
+- [ ] **T75: Request dan response.** `Http.json(~status)`, `noContent`,
+  `Http.Request.json`, `Http.Response.json`; `text`, `serve` dan
+  `httpError` sudah ada sejak T74. Test: e2e `api.hex` dan `main.hex`
+  dengan klien HTTP dari test Rust.
 
 ### F6. `hex test`
 

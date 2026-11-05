@@ -1223,3 +1223,21 @@ fn log_time_duration_and_env_types() {
          let wrong = () => Log.error(\"bad\", ~fields=[(\"ms\", 12)])\n"
     ));
 }
+
+#[test]
+fn router_types_and_kept_closures() {
+    // T74 (D50): a router carries its handlers' error type; `~onError`
+    // and the handlers are kept, so they may not change a `let mut`; the
+    // handlers' error type must match `~onError`'s.
+    insta::assert_snapshot!(keeps(
+        "type error = Missing\n\
+         let toResponse = (e: error): Http.response => Http.text(\"missing\", ~status=404)\n\
+         let app = (): Http.router<error> =>\n  Http.router(~onError=toResponse)\n  \
+         ->Http.use(Http.Middleware.logger)\n  ->Http.get(\"/\", _ => Error(Missing))\n\
+         let counted = () => {\n  let mut n = 0\n  \
+         let _ = Http.router(~onError=(e: error) => {\n    n = n + 1\n    \
+         Http.text(\"x\")\n  })\n  n\n}\n\
+         let mixed = () => Http.router(~onError=toResponse)->Http.get(\"/\", _ => Error(\"text\"))\n\
+         let same = (r: Http.router<error>) => r == r\n"
+    ));
+}

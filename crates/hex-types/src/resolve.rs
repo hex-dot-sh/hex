@@ -97,6 +97,8 @@ pub struct Resolution {
     /// The closure parameters of stdlib functions that keep the closure or
     /// run it on another task, by index (§5).
     pub closure_marks: HashMap<DefId, Vec<(usize, ClosureMark)>>,
+    /// The same for closures passed by label: `@stores(onError)` (T74).
+    pub label_marks: HashMap<DefId, Vec<(String, ClosureMark)>>,
     /// The closure parameter of a stdlib function whose closure gives back
     /// the last value of its `mut` parameter, by index (D56).
     pub gives_back: HashMap<DefId, usize>,
@@ -1147,6 +1149,19 @@ impl<'a> Resolver<'a> {
                     };
                     let marks = self.res.closure_marks.entry(id).or_default();
                     marks.extend(indices.into_iter().map(|i| (i, mark)));
+                    let labels: Vec<String> = decorator
+                        .args
+                        .iter()
+                        .flatten()
+                        .filter_map(|arg| match &arg.kind {
+                            ExprKind::Var(path) if path.segments.len() == 1 => {
+                                Some(path.last().text.clone())
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let marks = self.res.label_marks.entry(id).or_default();
+                    marks.extend(labels.into_iter().map(|l| (l, mark)));
                 }
                 _ => {}
             }

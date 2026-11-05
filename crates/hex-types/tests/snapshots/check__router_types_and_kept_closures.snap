@@ -1,0 +1,37 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"type error = Missing\\n\\\n         let toResponse = (e: error): Http.response => Http.text(\\\"missing\\\", ~status=404)\\n\\\n         let app = (): Http.router<error> =>\\n  Http.router(~onError=toResponse)\\n  \\\n         ->Http.use(Http.Middleware.logger)\\n  ->Http.get(\\\"/\\\", _ => Error(Missing))\\n\\\n         let counted = () => {\\n  let mut n = 0\\n  \\\n         let _ = Http.router(~onError=(e: error) => {\\n    n = n + 1\\n    \\\n         Http.text(\\\"x\\\")\\n  })\\n  n\\n}\\n\\\n         let mixed = () => Http.router(~onError=toResponse)->Http.get(\\\"/\\\", _ => Error(\\\"text\\\"))\\n\\\n         let same = (r: Http.router<error>) => r == r\\n\")"
+---
+toResponse(e: here)
+app()
+counted()
+mixed()
+same(r: here)
+
+error: mismatched types
+  --> test.hex:15:19
+   |
+15 | let mixed = () => Http.router(~onError=toResponse)->Http.get("/", _ => Error("text"))
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Http.router<string>`, found `Http.router<error>`
+   |                                                     -------- the parameter's type comes from here
+
+error: cannot use `==` on `Http.router<error>`
+  --> test.hex:16:39
+   |
+16 | let same = (r: Http.router<error>) => r == r
+   |                                       ^ `Http.router<error>` does not implement `Eq`
+   |                                         -- `==` needs `Eq`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead
+
+error: `Http.router` stores this closure and may call it after this function returns
+  --> test.hex:10:5
+   |
+ 8 |   let mut n = 0
+   |           - declared outside the closure
+ 9 |   let _ = Http.router(~onError=(e: error) => {
+   |           ----------- the closure is passed here
+10 |     n = n + 1
+   |     ^ so it cannot change `n` here
+   |
+   = help: keep data that many requests change in `Shared`

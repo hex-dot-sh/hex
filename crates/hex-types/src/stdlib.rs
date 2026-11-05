@@ -118,6 +118,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/log.hex",
         include_str!("../../../lib/std/log.hex"),
     ),
+    (
+        "Http",
+        "std/http.hex",
+        include_str!("../../../lib/std/http.hex"),
+    ),
 ];
 
 /// The file name and text of the stdlib module `name`, if it ships.

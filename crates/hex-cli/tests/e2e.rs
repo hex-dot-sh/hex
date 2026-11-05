@@ -3065,3 +3065,266 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     insta::assert_snapshot!(log_lines(&stderr));
     assert_eq!(output.status.code(), Some(0));
 }
+
+/// A port no one listens on now, for a server under test.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// A Hex server under test, running until it is sent SIGTERM.
+struct Served {
+    child: std::process::Child,
+    port: u16,
+    dir: PathBuf,
+}
+
+impl Served {
+    /// Builds `source` and runs it with the port as its argument, once it
+    /// listens.
+    fn start(name: &str, source: &str) -> Served {
+        let dir = workdir(name);
+        let file = dir.join(format!("{name}.hex"));
+        std::fs::write(&file, source).unwrap();
+        let built = hex_build(&dir, &file);
+        assert!(built.status.success(), "{}", text(&built).1);
+        let port = free_port();
+        let child = Command::new(dir.join(name))
+            .arg(port.to_string())
+            .env("HEX_LEAK_CHECK", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{name} never listened"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Served { child, port, dir }
+    }
+
+    /// Sends `request`, and gives the answer without its `date`.
+    fn send(&self, request: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+            .split("\r\n")
+            .filter(|line| !line.starts_with("date: "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn get(&self, method: &str, path: &str) -> String {
+        self.send(&format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        ))
+    }
+
+    /// Stops the server with SIGTERM, and gives how it ended.
+    fn stop(self) -> Run {
+        let killed = Command::new("kill")
+            .arg("-TERM")
+            .arg(self.child.id().to_string())
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        let output = self.child.wait_with_output().unwrap();
+        let _ = std::fs::remove_dir_all(&self.dir);
+        let (stdout, stderr) = text(&output);
+        Run {
+            status: output.status.code().unwrap_or(-1),
+            stdout,
+            stderr,
+        }
+    }
+}
+
+/// Log lines as [`log_lines`] gives them, with durations as `<d>`.
+fn request_log(stderr: &str) -> String {
+    log_lines(stderr)
+        .lines()
+        .map(|line| match line.split_once(" duration=") {
+            Some((before, _)) => format!("{before} duration=<d>\n"),
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn router_routes_errors_and_middleware() {
+    // T74 (stdlib §5, D48, D49, D50): routes and `:param`, a static segment
+    // before a parameter, 404 and 405, `HEAD`, `~onError`, a panic as a
+    // logged 500, middleware in the order added, and the logger.
+    let source = r#"type error = NotFound(string) | Broken
+
+let toResponse = (e: error): Http.response =>
+  switch e {
+  | NotFound(what) => Http.text(`no ${what}`, ~status=404)
+  | Broken => Http.text("broken", ~status=503)
+  }
+
+let tag = (name: string): Http.middleware => (req, next) => {
+  let res = next(req)
+  {...res, headers: Array.concat(res.headers, [("x-mw", name)])}
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app =
+    Http.router(~onError=toResponse)
+    ->Http.use(Http.Middleware.logger)
+    ->Http.use(tag("outer"))
+    ->Http.use(tag("inner"))
+    ->Http.get("/", _ => Ok(Http.text("home")))
+    ->Http.get("/users/:id", req => Ok(Http.text(`user ${req->Http.param("id")}`)))
+    ->Http.get("/users/new", _ => Ok(Http.text("new user form")))
+    ->Http.post("/users/:id", req => Ok(Http.text(`posted ${req->Http.param("id")}`, ~status=201)))
+    ->Http.patch("/users/:id/:field", req =>
+        Ok(Http.text(`${req->Http.param("id")}.${req->Http.param("field")}`)))
+    ->Http.get("/missing/:x", req => Error(NotFound(req->Http.param("x"))))
+    ->Http.get("/broken", _ => Error(Broken))
+    ->Http.get("/panic", req => Ok(Http.text(req->Http.param("nope"))))
+  Http.serve(app, ~port)->Error.context("serving")?
+  Console.log("stopped")
+  Ok()
+}
+"#;
+    let server = Served::start("router", source);
+    let ok = |body: &str| {
+        format!(
+            "HTTP/1.1 200 OK\ncontent-type: text/plain; charset=utf-8\nx-mw: inner\nx-mw: outer\n\
+             content-length: {}\nconnection: close\n\n{body}",
+            body.len()
+        )
+    };
+    assert_eq!(server.get("GET", "/"), ok("home"));
+    assert_eq!(server.get("GET", "/users/42?x=1"), ok("user 42"));
+    assert_eq!(server.get("GET", "/users/new"), ok("new user form"));
+    assert_eq!(server.get("GET", "/users/a%20b%2Fc"), ok("user a b/c"));
+    assert_eq!(server.get("PATCH", "/users/7/name"), ok("7.name"));
+    let head = server.get("HEAD", "/users/9");
+    assert!(
+        head.ends_with("content-length: 6\nconnection: close\n\n"),
+        "{head}"
+    );
+    let posted = server.get("POST", "/users/7");
+    assert!(posted.starts_with("HTTP/1.1 201 Created\n") && posted.ends_with("posted 7"));
+    let missing = server.get("GET", "/nope");
+    assert!(missing.starts_with("HTTP/1.1 404 Not Found\n") && missing.ends_with("\n\nnot found"));
+    assert!(server.get("GET", "/users/").starts_with("HTTP/1.1 404 "));
+    let wrong = server.get("DELETE", "/users/7");
+    assert!(
+        wrong.starts_with("HTTP/1.1 405 Method Not Allowed\n"),
+        "{wrong}"
+    );
+    assert!(wrong.contains("\nallow: GET, POST\n"), "{wrong}");
+    assert!(wrong.ends_with("method not allowed"));
+    let mapped = server.get("GET", "/missing/cat");
+    assert!(
+        mapped.starts_with("HTTP/1.1 404 ") && mapped.ends_with("no cat"),
+        "{mapped}"
+    );
+    assert!(server.get("GET", "/broken").starts_with("HTTP/1.1 503 "));
+    let panicked = server.get("GET", "/panic");
+    assert!(
+        panicked.starts_with("HTTP/1.1 500 Internal Server Error\n"),
+        "{panicked}"
+    );
+    assert!(panicked.ends_with("\n\ninternal server error"));
+    // A panic leaves the server running.
+    assert_eq!(server.get("GET", "/"), ok("home"));
+    let run = server.stop();
+    assert_eq!(run.stdout, "stopped\n");
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(request_log(&run.stderr));
+}
+
+#[test]
+fn router_without_on_error_logs_and_hides_errors() {
+    // stdlib §3: an `Error.t` no `~onError` maps is logged with its whole
+    // chain, and the client gets a plain 500.
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app =
+    Http.router()
+    ->Http.get("/config", _ => {
+        let text = Fs.readText("/no/such/config.toml")->Error.context("reading config")?
+        Ok(Http.text(text))
+      })
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}
+"#;
+    let server = Served::start("unmapped", source);
+    let answer = server.get("GET", "/config");
+    assert!(
+        answer.starts_with("HTTP/1.1 500 Internal Server Error\n"),
+        "{answer}"
+    );
+    assert!(answer.ends_with("\n\ninternal server error"), "{answer}");
+    assert!(!answer.contains("config.toml"));
+    let run = server.stop();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(request_log(&run.stderr));
+}
+
+#[test]
+fn router_mistakes_panic_and_bind_errors_return() {
+    // The same route twice panics as the router is built; a port in use is
+    // `Error(Bind(...))`.
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  if args[0] == "twice" {
+    let _ = Http.router()
+      ->Http.get("/users/:id", _ => Ok(Http.text("a")))
+      ->Http.get("/users/:name", _ => Ok(Http.text("b")))
+  }
+  if args[0] == "pattern" {
+    let _ = Http.router()->Http.get("users", _ => Ok(Http.text("a")))
+  }
+  let port = args[1]->Int.parse->Option.getOr(0)
+  let result = Http.serve(Http.router()->Http.get("/", _ => Ok(Http.text("a"))), ~port)
+  switch result {
+  | Error(Bind({port: p, message: _})) => Console.log(`cannot bind ${p}`)
+  | other => Console.log(other)
+  }
+  Ok()
+}
+"#;
+    let taken = std::net::TcpListener::bind("[::]:0")
+        .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
+        .unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    let twice = run("routetwice", source, &["twice", &port]);
+    assert_eq!(twice.stdout, "");
+    assert_eq!(
+        short_paths(&twice.stderr),
+        "panic: Http.get: the route GET /users/:name is already in the router, as \
+         /users/:id\n  at http.hex:142:7\n"
+    );
+    assert_eq!(twice.status, 101);
+    let pattern = run("routepattern", source, &["pattern", &port]);
+    assert!(
+        pattern
+            .stderr
+            .starts_with("panic: Http.get: the route \"users\" must start with \"/\"\n"),
+        "{}",
+        pattern.stderr
+    );
+    let bound = run("routebind", source, &["bind", &port]);
+    assert_eq!(bound.stdout, format!("cannot bind {port}\n"));
+    assert_eq!(bound.status, 0);
+    drop(taken);
+}

@@ -1,0 +1,298 @@
+//! The server as `Http.serve` uses it (T74): each request goes to a Hex
+//! closure, on the connection's task, with a raw request object that the
+//! stdlib (`lib/std/http.hex`) reads and writes the answer into.
+//!
+//! The closure runs inside an unwinding boundary: a panic anywhere in the
+//! router, a middleware or a handler is logged and becomes a plain 500;
+//! the connection goes on. Each request runs in the server's work scope,
+//! so a shutdown that has waited long enough cancels it (T69, T73).
+
+use std::sync::{Arc, Mutex};
+
+use super::{Limits, Request, Response};
+use crate::object::{hex_alloc, hex_dec, hex_inc, hex_share, Header, RELEASE};
+use crate::string::{bytes, hex_string_new};
+use crate::unwind::{enter, take_failure, Entry};
+
+/// A request as Hex code sees it, and the answer it writes.
+#[repr(C)]
+struct Raw {
+    header: Header,
+    inner: *mut Mutex<Inner>,
+}
+
+struct Inner {
+    request: Request,
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+unsafe extern "C" fn drop_raw(object: *mut Header, mode: u64) {
+    if mode == RELEASE {
+        // SAFETY: the box `new_raw` made, freed with the object.
+        unsafe { drop(Box::from_raw((*object.cast::<Raw>()).inner)) };
+    }
+}
+
+fn new_raw(request: &Request) -> *mut Header {
+    let inner = Box::into_raw(Box::new(Mutex::new(Inner {
+        request: request.clone(),
+        status: 500,
+        headers: Vec::new(),
+        body: Vec::new(),
+    })));
+    // SAFETY: the size of a `Raw`, whose drop function is `drop_raw`.
+    unsafe {
+        let object = hex_alloc(std::mem::size_of::<Raw>() as u64, Some(drop_raw));
+        (&raw mut (*object.cast::<Raw>()).inner).write(inner);
+        object
+    }
+}
+
+/// # Safety
+///
+/// `raw` must be a live raw request.
+unsafe fn with<T>(raw: *mut Header, f: impl FnOnce(&mut Inner) -> T) -> T {
+    let inner = unsafe { &*(*raw.cast::<Raw>()).inner };
+    f(&mut inner.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn text(s: &str) -> *mut Header {
+    // SAFETY: valid UTF-8 of that length.
+    unsafe { hex_string_new(s.as_ptr(), s.len() as u64) }
+}
+
+/// # Safety
+///
+/// `s` must be a live string.
+unsafe fn str_of<'a>(s: *const Header) -> &'a str {
+    // SAFETY: a string's bytes are UTF-8.
+    unsafe { std::str::from_utf8_unchecked(bytes(s)) }
+}
+
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_method(raw: *mut Header) -> *mut Header {
+    unsafe { with(raw, |inner| text(&inner.request.method)) }
+}
+
+/// The path of the request, without its query: also of an absolute
+/// target, `http://host/path`.
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_path(raw: *mut Header) -> *mut Header {
+    unsafe { with(raw, |inner| text(path(&inner.request.target))) }
+}
+
+/// The body, as text; bytes that are not UTF-8 read as U+FFFD.
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_body(raw: *mut Header) -> *mut Header {
+    unsafe {
+        with(raw, |inner| {
+            text(&String::from_utf8_lossy(&inner.request.body))
+        })
+    }
+}
+
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_set_status(raw: *mut Header, status: i64) {
+    let status = u16::try_from(status).unwrap_or(0);
+    unsafe { with(raw, |inner| inner.status = status) }
+}
+
+/// # Safety
+///
+/// `raw` must be a live raw request, `name` and `value` live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_add_header(
+    raw: *mut Header,
+    name: *const Header,
+    value: *const Header,
+) {
+    let (name, value) = unsafe { (str_of(name).to_string(), str_of(value).to_string()) };
+    unsafe { with(raw, |inner| inner.headers.push((name, value))) }
+}
+
+/// # Safety
+///
+/// `raw` must be a live raw request, `body` a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_set_body(raw: *mut Header, body: *const Header) {
+    let body = unsafe { bytes(body) }.to_vec();
+    unsafe { with(raw, |inner| inner.body = body) }
+}
+
+/// `text` with its `%XX` escapes decoded. An escape that is not two hex
+/// digits stays as it is; bytes that are not UTF-8 read as U+FFFD.
+///
+/// # Safety
+///
+/// `s` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_decode(s: *const Header) -> *mut Header {
+    text(&decode(unsafe { str_of(s) }))
+}
+
+pub fn path(target: &str) -> &str {
+    let target = match target.split_once("://") {
+        // `http://host/path?q`: from the path on.
+        Some((scheme, rest)) if !scheme.contains('/') => {
+            rest.find('/').map_or("/", |at| &rest[at..])
+        }
+        _ => target,
+    };
+    target.split(['?', '#']).next().unwrap_or("")
+}
+
+pub fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%' {
+            if let (Some(Some(hi)), Some(Some(lo))) = (
+                bytes.get(i + 1).map(|b| hex(*b)),
+                bytes.get(i + 2).map(|b| hex(*b)),
+            ) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+thread_local! {
+    /// The error of the last `hex_http_serve` on this thread.
+    static PROBLEM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// The text of the last error `hex_http_serve` gave.
+#[no_mangle]
+pub extern "C" fn hex_http_problem() -> *mut Header {
+    PROBLEM.with(|p| text(&p.borrow()))
+}
+
+/// A closure shared between connection tasks.
+#[derive(Clone, Copy)]
+struct Closure(*mut Header, Entry);
+
+// SAFETY: the closure is shared (D41) before any other task gets it.
+unsafe impl Send for Closure {}
+unsafe impl Sync for Closure {}
+
+/// `Http.serve`: serves on `port` until a shutdown, calling `closure` with
+/// a raw request for each request, through `call`. Takes over the closure.
+/// Gives 0 once shut down, 1 when the port cannot be bound and 2 for
+/// another error, whose text [`hex_http_problem`] gives.
+///
+/// # Safety
+///
+/// `closure` must be a live closure that `call` runs with a raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u64) -> i64 {
+    unsafe { hex_share(closure) };
+    // SAFETY: the compiler gives the address of a function of `Entry`'s
+    // convention.
+    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
+    let shared = Closure(closure, call);
+    let fail = |status: i64, error: std::io::Error| {
+        PROBLEM.with(|p| *p.borrow_mut() = error.to_string());
+        status
+    };
+    let server = match u16::try_from(port)
+        .map_err(|_| std::io::Error::other(format!("{port} is not a port")))
+        .and_then(super::bind)
+    {
+        Ok(server) => server,
+        Err(error) => {
+            unsafe { hex_dec(closure) };
+            return fail(1, error);
+        }
+    };
+    let handler = Arc::new(move |request: &Request| run(shared, request));
+    let served = server.serve(Limits::default(), handler);
+    unsafe { hex_dec(closure) };
+    match served {
+        Ok(()) => 0,
+        Err(error) => fail(2, error),
+    }
+}
+
+/// Runs the closure for one request.
+fn run(closure: Closure, request: &Request) -> Response {
+    let Closure(closure, call) = closure;
+    let raw = new_raw(request);
+    // SAFETY: the call takes over a reference to the closure and to the
+    // raw request; this keeps one of each.
+    let finished = unsafe {
+        hex_inc(closure);
+        hex_inc(raw);
+        enter(call, closure as usize, raw as usize)
+    };
+    let answer = unsafe {
+        with(raw, |inner| Response {
+            status: inner.status,
+            headers: std::mem::take(&mut inner.headers),
+            body: std::mem::take(&mut inner.body),
+        })
+    };
+    unsafe { hex_dec(raw) };
+    if finished.is_some() {
+        return answer;
+    }
+    // A panic, or a cancellation, which has none.
+    let path = path(&request.target).to_string();
+    let mut fields = vec![("method", request.method.clone()), ("path", path)];
+    match take_failure() {
+        Some(failure) => {
+            fields.push(("panic", failure.message.clone()));
+            if let Some(at) = failure
+                .text
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("at "))
+            {
+                fields.push(("at", at.to_string()));
+            }
+            crate::log::entry("ERROR", "request panicked", &fields);
+        }
+        None => crate::log::entry("ERROR", "request cancelled", &fields),
+    }
+    Response::text(500, "internal server error")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_and_escapes() {
+        assert_eq!(path("/todos?done=true"), "/todos");
+        assert_eq!(path("/a#frag"), "/a");
+        assert_eq!(path("http://example.com/x/y?z"), "/x/y");
+        assert_eq!(path("http://example.com"), "/");
+        assert_eq!(path("/a/b://c"), "/a/b://c");
+        assert_eq!(decode("a%20b%2Fc"), "a b/c");
+        assert_eq!(decode("%E2%9C%93"), "✓");
+        assert_eq!(decode("100%"), "100%");
+        assert_eq!(decode("%zz%4"), "%zz%4");
+        assert_eq!(decode("%FF"), "\u{fffd}");
+    }
+}

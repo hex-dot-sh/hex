@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: request_log(&run.stderr)
+---
+time=<time> level=ERROR msg="request failed" method=GET path=/config error="reading config\n  caused by: NotFound(\"/no/such/config.toml\")"

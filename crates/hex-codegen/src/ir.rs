@@ -266,7 +266,12 @@ pub enum Const {
 
 /// Runtime functions that take over their object arguments, such as
 /// `Task.scope`, which releases its closure before it waits (D31).
-pub const TAKES_OVER: &[&str] = &["hex_task_scope", "hex_task_spawn", "hex_task_timeout"];
+pub const TAKES_OVER: &[&str] = &[
+    "hex_task_scope",
+    "hex_task_spawn",
+    "hex_task_timeout",
+    "hex_http_serve",
+];
 
 impl Value {
     /// The variables the value uses, each with whether it takes over the

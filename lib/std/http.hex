@@ -1,0 +1,347 @@
+// Http (stdlib §5, D44, D48, D49, D50, T74): the server's router. Routes
+// match a method and a path; `:name` segments match any one segment, and
+// `param` gives them, percent-decoded. A static segment wins over a
+// `:param`, then the route registered first; the same route twice panics
+// as it is added. A path no route matches is a 404, and one that only
+// other methods match a 405 with `allow` (D48). `HEAD` runs the `GET`
+// route. Middleware runs in the order it was added, around everything.
+//
+// A handler gives `result<response, 'e>`: `Error` values go to
+// `~onError`, or, without it, are logged and become a plain 500, so no
+// detail leaks (stdlib §3). A panic anywhere becomes a 500 too (see
+// `hex-runtime/src/http/hex.rs`). The server itself is
+// `hex-runtime/src/http/mod.rs`.
+
+pub type response = {
+  status: int,
+  headers: array<(string, string)>,
+  body: string,
+}
+
+// The runtime's request, never built or read in Hex. It holds a function
+// only so that Eq, Ord and Hash reject it.
+type raw = Raw(() => unit)
+
+pub opaque type request = {
+  raw: raw,
+  method: string,
+  path: string,
+  params: array<(string, string)>,
+}
+
+pub type middleware = (request, request => response) => response
+
+type segment = Static(string) | Param(string)
+
+type route<'e> = {
+  method: string,
+  pattern: string,
+  segments: array<segment>,
+  handler: request => result<response, 'e>,
+}
+
+pub opaque type router<'e> = {
+  routes: array<route<'e>>,
+  middleware: array<middleware>,
+  onError: option<'e => response>,
+}
+
+let rawMethod: raw => string
+let rawPath: raw => string
+let setStatus: (raw, int) => unit
+let addHeader: (raw, string, string) => unit
+let setBody: (raw, string) => unit
+let decode: string => string
+// Serves on the port until a shutdown, running the closure for each
+// request on that request's connection task: 0 then, 1 when the port
+// cannot be bound, 2 for another error, whose text is `problem()`.
+@onTask(1)
+let serveRaw: (int, raw => unit) => int
+let problem: () => string
+
+// A plain text answer.
+pub let text = (body: string, ~status: option<int>=?): response => {
+  status: status->Option.getOr(200),
+  headers: [("content-type", "text/plain; charset=utf-8")],
+  body,
+}
+
+// A new router. `~onError` turns a handler's `Error` into an answer.
+@stores(onError)
+pub let router = (~onError: option<'e => response>=?): router<'e> => {
+  routes: [],
+  middleware: [],
+  onError,
+}
+
+// The segments of a path: `/` has none, `/a/b` has `a` and `b`, `/a/`
+// has `a` and an empty one.
+let split = (path: string): array<string> => {
+  let parts = path->String.split("/")
+  let mut segments = []
+  for i in 1 to Array.length(parts) - 1 { segments->Array.push(parts[i]) }
+  if path == "/" { [] } else { segments }
+}
+
+let parse = (pattern: string, caller: string): array<segment> => {
+  if !pattern->String.startsWith("/") {
+    panic(`${caller}: the route "${pattern}" must start with "/"`)
+  }
+  let mut names = []
+  let mut segments = []
+  for part in split(pattern) {
+    if part->String.startsWith(":") {
+      let name = part->String.slice(1, String.length(part))
+      if name == "" {
+        panic(`${caller}: the route "${pattern}" has a ":" without a name`)
+      }
+      if names->Array.find(n => n == name) != None {
+        panic(`${caller}: the route "${pattern}" has ":${name}" twice`)
+      }
+      names->Array.push(name)
+      segments->Array.push(Param(name))
+    } else {
+      segments->Array.push(Static(part))
+    }
+  }
+  segments
+}
+
+// Whether two routes match the same paths: the same segments, whatever
+// their parameters are named.
+let sameShape = (a: array<segment>, b: array<segment>): bool => {
+  if Array.length(a) != Array.length(b) { return false }
+  let mut same = true
+  for i in 0 to Array.length(a) - 1 {
+    let alike = switch (a[i], b[i]) {
+    | (Static(x), Static(y)) => x == y
+    | (Param(_), Param(_)) => true
+    | _ => false
+    }
+    if !alike { same = false }
+  }
+  same
+}
+
+let add = (
+  r: router<'e>,
+  method: string,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => {
+  let lower = switch method {
+  | "GET" => "get"
+  | "POST" => "post"
+  | "PATCH" => "patch"
+  | _ => "delete"
+  }
+  let caller = `Http.${lower}`
+  let segments = parse(pattern, caller)
+  for route in r.routes {
+    if route.method == method && sameShape(route.segments, segments) {
+      panic(
+        `${caller}: the route ${method} ${pattern} is already in the router, as ${route.pattern}`,
+      )
+    }
+  }
+  {...r, routes: Array.concat(r.routes, [{method, pattern, segments, handler}])}
+}
+
+@stores(2)
+pub let get = (
+  r: router<'e>,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => add(r, "GET", pattern, handler)
+
+@stores(2)
+pub let post = (
+  r: router<'e>,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => add(r, "POST", pattern, handler)
+
+@stores(2)
+pub let patch = (
+  r: router<'e>,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => add(r, "PATCH", pattern, handler)
+
+@stores(2)
+pub let delete = (
+  r: router<'e>,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => add(r, "DELETE", pattern, handler)
+
+// Adds a middleware, which runs after those added before it.
+@stores(1)
+pub let use = (r: router<'e>, m: middleware): router<'e> => {
+  ...r,
+  middleware: Array.concat(r.middleware, [m]),
+}
+
+// The value of the route's `:name` segment, percent-decoded. Panics when
+// the route has no such segment.
+pub let param = (req: request, name: string): string =>
+  switch req.params->Array.find(((n, _)) => n == name) {
+  | Some((_, value)) => value
+  | None => panic(`Http.param: the route has no ":${name}"`)
+  }
+
+// The parameters `segments` give `parts`, if they match them.
+let matching = (
+  segments: array<segment>,
+  parts: array<string>,
+): option<array<(string, string)>> => {
+  if Array.length(segments) != Array.length(parts) { return None }
+  let mut params = []
+  let mut fits = true
+  for i in 0 to Array.length(parts) - 1 {
+    switch segments[i] {
+    | Static(text) => if text != parts[i] { fits = false }
+    // A parameter is never empty, so `/users/` is not `/users/:id`.
+    | Param(name) =>
+      if parts[i] == "" {
+        fits = false
+      } else {
+        params->Array.push((name, parts[i]))
+      }
+    }
+  }
+  if fits { Some(params) } else { None }
+}
+
+// Whether `a` ranks before `b` for the same path: at the first segment
+// where one is static and the other a parameter, the static one.
+let before = (a: array<segment>, b: array<segment>): bool => {
+  let mut decided = false
+  let mut result = false
+  for i in 0 to Array.length(a) - 1 {
+    if !decided {
+      switch (a[i], b[i]) {
+      | (Static(_), Param(_)) => {
+        decided = true
+        result = true
+      }
+      | (Param(_), Static(_)) => decided = true
+      | _ => ()
+      }
+    }
+  }
+  result
+}
+
+let unmapped = (r: router<'e>, req: request, e: 'e): response where 'e: Show =>
+  switch r.onError {
+  | Some(toResponse) => toResponse(e)
+  | None => {
+    Log.error(
+      "request failed",
+      ~fields=[("method", req.method), ("path", req.path), ("error", `${e}`)],
+    )
+    text("internal server error", ~status=500)
+  }
+  }
+
+// The answer of the route for `req`, or a 404 or 405.
+let route = (r: router<'e>, req: request): response where 'e: Show => {
+  let parts = split(req.path)->Array.map(decode)
+  let wanted = if req.method == "HEAD" { "GET" } else { req.method }
+  let mut best: option<(route<'e>, array<(string, string)>)> = None
+  let mut allowed = []
+  for candidate in r.routes {
+    switch matching(candidate.segments, parts) {
+    | None => ()
+    | Some(params) =>
+      if candidate.method == wanted {
+        let better = switch best {
+        | None => true
+        | Some((current, _)) => before(candidate.segments, current.segments)
+        }
+        if better { best = Some((candidate, params)) }
+      } else if allowed->Array.find(m => m == candidate.method) == None {
+        allowed->Array.push(candidate.method)
+      }
+    }
+  }
+  switch best {
+  | Some((found, params)) =>
+    switch found.handler({...req, params}) {
+    | Ok(res) => res
+    | Error(e) => unmapped(r, req, e)
+    }
+  | None =>
+    if Array.length(allowed) == 0 {
+      text("not found", ~status=404)
+    } else {
+      let res = text("method not allowed", ~status=405)
+      {
+        ...res,
+        headers: Array.concat(
+          res.headers,
+          [("allow", allowed->Array.join(", "))],
+        ),
+      }
+    }
+  }
+}
+
+// The router with its middleware around it, first added outermost.
+let pipeline = (r: router<'e>): (request => response) where 'e: Show => {
+  let mut next = (req: request) => route(r, req)
+  let count = Array.length(r.middleware)
+  for i in count - 1 downto 0 {
+    let m = r.middleware[i]
+    let inner = next
+    next = (req: request) => m(req, inner)
+  }
+  next
+}
+
+let reply = (raw: raw, res: response): unit => {
+  setStatus(raw, res.status)
+  for (name, value) in res.headers { addHeader(raw, name, value) }
+  setBody(raw, res.body)
+}
+
+// Serves `app` on `port` on every address, until SIGTERM or SIGINT (D48).
+pub let serve = (
+  app: router<'e>,
+  ~port: int,
+): result<unit, httpError> where 'e: Show => {
+  let handle = pipeline(app)
+  let status = serveRaw(port, raw => {
+    let req = {raw, method: rawMethod(raw), path: rawPath(raw), params: []}
+    reply(raw, handle(req))
+  })
+  switch status {
+  | 0 => Ok()
+  | 1 => Error(Bind({port, message: problem()}))
+  | _ => Error(Io(problem()))
+  }
+}
+
+pub module Middleware = {
+  // Logs each request when its answer is ready (D48):
+  // `msg=request method=GET path=/todos status=200 duration=1.24ms`.
+  pub let logger = (req: request, next: request => response): response => {
+    let started = Time.now()
+    let res = next(req)
+    Log.info(
+      "request",
+      ~fields=[
+        ("method", req.method),
+        ("path", req.path),
+        ("status", `${res.status}`),
+        ("duration", `${Time.since(started)}`),
+      ],
+    )
+    res
+  }
+}
+
+// Show (D48).
+let requestText = (_req: request): string => "<Http.request>"
+let routerText = (_r: router<'e>): string => "<Http.router>"

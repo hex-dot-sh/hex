@@ -6,6 +6,15 @@ pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
 // `Task.timeout` (D49).
 pub type taskError = Timeout
 
+// `Http` (D49). Show is the ordinary variant text (D48).
+pub type httpError =
+  | InvalidJson(string)
+  | BodyTooLarge(int)
+  | ReadTimeout
+  | ConnectionClosed
+  | Bind({port: int, message: string})
+  | Io(string)
+
 // `Flag.parse` (D39, D49). Show is the ordinary variant text (D48).
 pub type flagError =
   | UnknownFlag(string)

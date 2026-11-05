@@ -20,6 +20,7 @@
 //! - **Addresses** (D59.3): `[::]`, which takes IPv4 too, or `0.0.0.0`
 //!   where IPv6 is missing.
 
+pub mod hex;
 pub mod parse;
 
 use std::io::{self, Read, Write};

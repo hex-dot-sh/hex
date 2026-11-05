@@ -84,6 +84,8 @@ impl Lowerer<'_> {
             ("Json", "decodeError") => "errorText",
             ("Channel", "sender") => "senderText",
             ("Channel", "receiver") => "receiverText",
+            ("Http", "request") => "requestText",
+            ("Http", "router") => "routerText",
             _ => return None,
         };
         Some((module.clone(), function))

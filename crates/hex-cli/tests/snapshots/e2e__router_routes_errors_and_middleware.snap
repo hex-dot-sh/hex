@@ -1,0 +1,18 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: request_log(&run.stderr)
+---
+time=<time> level=INFO msg=request method=GET path=/ status=200 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/users/42 status=200 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/users/new status=200 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/users/a%20b%2Fc status=200 duration=<d>
+time=<time> level=INFO msg=request method=PATCH path=/users/7/name status=200 duration=<d>
+time=<time> level=INFO msg=request method=HEAD path=/users/9 status=200 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/users/7 status=201 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/nope status=404 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/users/ status=404 duration=<d>
+time=<time> level=INFO msg=request method=DELETE path=/users/7 status=405 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/missing/cat status=404 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/broken status=503 duration=<d>
+time=<time> level=ERROR msg="request panicked" method=GET path=/panic panic="Http.param: the route has no \":nope\"" at=std/http.hex:190:13
+time=<time> level=INFO msg=request method=GET path=/ status=200 duration=<d>

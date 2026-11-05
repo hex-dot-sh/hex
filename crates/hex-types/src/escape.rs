@@ -193,6 +193,7 @@ enum Callee {
         name: String,
         span: Span,
         marks: Vec<(usize, ClosureMark)>,
+        labels: Vec<(String, ClosureMark)>,
     },
     Opaque {
         name: String,
@@ -540,7 +541,13 @@ impl Walker<'_> {
             let def = self.res.def(id);
             return if self.res.stdlib_files.contains(&def.file) {
                 let marks = self.res.closure_marks.get(&id).cloned().unwrap_or_default();
-                Callee::Stdlib { name, span, marks }
+                let labels = self.res.label_marks.get(&id).cloned().unwrap_or_default();
+                Callee::Stdlib {
+                    name,
+                    span,
+                    marks,
+                    labels,
+                }
             } else if self.params.contains_key(&id) {
                 Callee::Named { id, name, span }
             } else if self.res.def(id).span.is_none() {
@@ -562,7 +569,12 @@ impl Walker<'_> {
                     .iter()
                     .find(|(n, _)| *n == name)
                     .map_or(Vec::new(), |(_, marks)| marks.to_vec());
-                Callee::Stdlib { name, span, marks }
+                Callee::Stdlib {
+                    name,
+                    span,
+                    marks,
+                    labels: Vec::new(),
+                }
             }
             _ => Callee::Unknown,
         }
@@ -597,18 +609,23 @@ impl Walker<'_> {
                     task: kept.task,
                 })
             }
-            Callee::Stdlib { name, span, marks } => {
-                // No stdlib function keeps a closure passed by label.
-                let Target::Positional(index) = target else {
-                    return Runs::Here;
+            Callee::Stdlib {
+                name,
+                span,
+                marks,
+                labels,
+            } => {
+                let mark = match target {
+                    Target::Positional(index) => {
+                        marks.iter().find(|(i, _)| *i == index).map(|(_, m)| *m)
+                    }
+                    Target::Labeled(label) => {
+                        labels.iter().find(|(l, _)| l == label).map(|(_, m)| *m)
+                    }
                 };
-                match marks.iter().find(|(i, _)| *i == index) {
-                    Some((_, ClosureMark::Stores)) => {
-                        Runs::Later(Reason::Stores(name.clone(), *span))
-                    }
-                    Some((_, ClosureMark::OnTask)) => {
-                        Runs::Later(Reason::Task(name.clone(), *span))
-                    }
+                match mark {
+                    Some(ClosureMark::Stores) => Runs::Later(Reason::Stores(name.clone(), *span)),
+                    Some(ClosureMark::OnTask) => Runs::Later(Reason::Task(name.clone(), *span)),
                     None => Runs::Here,
                 }
             }

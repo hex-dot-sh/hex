@@ -46,6 +46,20 @@ pub unsafe extern "C" fn hex_log_write(line: *const Header) {
     crate::io::write_stderr(&out);
 }
 
+/// Writes an entry from the runtime, as `Log` would (T74).
+pub fn entry(level: &str, msg: &str, fields: &[(&str, String)]) {
+    let mut line = format!(
+        "time={} level={level} msg={}",
+        crate::clock::rfc3339(crate::clock::hex_time_wall()),
+        quote(msg)
+    );
+    for (key, value) in fields {
+        line.push_str(&format!(" {}={}", quote(key), quote(value)));
+    }
+    line.push('\n');
+    crate::io::write_stderr(line.as_bytes());
+}
+
 pub fn quote(s: &str) -> String {
     let needs = s.is_empty()
         || s.chars()
