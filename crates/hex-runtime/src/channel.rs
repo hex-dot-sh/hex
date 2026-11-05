@@ -1,0 +1,414 @@
+//! `Channel` (reference §12, D31, D49, T71): a bounded queue between tasks.
+//!
+//! `Channel.bounded(n)` makes a channel and its two ends, a sender and a
+//! receiver: objects made here, which the stdlib (`lib/std/channel.hex`)
+//! only passes around, each holding the channel. Copies of an end are
+//! references to the same object, so when the last reference to the
+//! sender is released (D31) the channel is closed, and the receivers get
+//! what is left, then the end. When the receiver is released, sending
+//! drops the value (D49).
+//!
+//! The queue holds words, as a `Shared` cell does: the bits of a number,
+//! a `bool` or a `char`, or an object, which is shared (D41) as it is sent,
+//! never copied. A full channel parks its senders and an empty one its
+//! receivers, in queues that a cancellation wakes (T69); each value goes
+//! to one receiver. What is left when both ends are gone is released.
+
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::object::{
+    hex_alloc, hex_dec, hex_inc, hex_share, Header, HEADER_SIZE, RELEASE, STATIC_RC,
+};
+use crate::task::Waker;
+
+struct Channel {
+    state: Mutex<State>,
+    /// Whether the words are objects.
+    objects: bool,
+}
+
+struct State {
+    items: VecDeque<u64>,
+    room: usize,
+    senders: usize,
+    receivers: usize,
+    /// Receivers waiting for a value, and senders waiting for room.
+    takers: VecDeque<Arc<Waiting>>,
+    givers: VecDeque<Arc<Waiting>>,
+}
+
+struct Waiting {
+    /// Set, with the state locked, when the task is woken.
+    woken: AtomicBool,
+    waker: Option<Waker>,
+}
+
+/// An end of a channel.
+#[repr(C)]
+struct End {
+    header: Header,
+    channel: *const Channel,
+    sender: bool,
+}
+
+impl Channel {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Drop for Channel {
+    fn drop(&mut self) {
+        if !self.objects {
+            return;
+        }
+        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        for word in state.items.drain(..) {
+            // SAFETY: the channel held a reference to each object.
+            unsafe { hex_dec(word as *mut Header) };
+        }
+    }
+}
+
+/// What `receive` gave back on a closed channel, or a cancelled task: an
+/// object that is never counted or freed, which the stdlib never reads.
+static NOTHING: Header = Header {
+    rc: STATIC_RC,
+    size: HEADER_SIZE as u64,
+    drop: None,
+};
+
+/// How the last `take` on this thread went, read by the stdlib right after
+/// it: [`GOT`], [`CLOSED`] or [`CANCELLED`].
+const GOT: i64 = 0;
+const CLOSED: i64 = 1;
+const CANCELLED: i64 = 2;
+
+thread_local! {
+    static STATUS: Cell<i64> = const { Cell::new(GOT) };
+}
+
+/// # Safety
+///
+/// `end` must be a live end of a channel.
+unsafe fn channel<'a>(end: *mut Header) -> &'a Channel {
+    unsafe { &*(*end.cast::<End>()).channel }
+}
+
+unsafe extern "C" fn drop_end(object: *mut Header, mode: u64) {
+    // What the channel holds is shared as it is sent.
+    if mode != RELEASE {
+        return;
+    }
+    let end = object.cast::<End>();
+    // SAFETY: the end holds a reference to its channel, given back here.
+    unsafe {
+        let channel = Arc::from_raw((*end).channel);
+        {
+            let mut state = channel.lock();
+            if (*end).sender {
+                state.senders -= 1;
+                if state.senders == 0 {
+                    wake_all(&mut state.takers);
+                }
+            } else {
+                state.receivers -= 1;
+                if state.receivers == 0 {
+                    wake_all(&mut state.givers);
+                }
+            }
+        }
+        drop(channel);
+    }
+}
+
+fn new_end(channel: Arc<Channel>, sender: bool) -> *mut Header {
+    // SAFETY: the size of an `End`, whose drop function is `drop_end`.
+    unsafe {
+        let object = hex_alloc(std::mem::size_of::<End>() as u64, Some(drop_end));
+        let end = object.cast::<End>();
+        (&raw mut (*end).channel).write(Arc::into_raw(channel));
+        (&raw mut (*end).sender).write(sender);
+        // An end is made to be shared between tasks (D41).
+        hex_share(object);
+        object
+    }
+}
+
+/// A new channel with room for `room` values, at least 1, holding objects
+/// when `objects` is set: its sender. [`hex_channel_receiver`] gives its
+/// receiver.
+#[no_mangle]
+pub extern "C" fn hex_channel_open(room: i64, objects: bool) -> *mut Header {
+    let channel = Arc::new(Channel {
+        state: Mutex::new(State {
+            items: VecDeque::new(),
+            room: room.max(1) as usize,
+            senders: 1,
+            receivers: 0,
+            takers: VecDeque::new(),
+            givers: VecDeque::new(),
+        }),
+        objects,
+    });
+    new_end(channel, true)
+}
+
+/// A receiver for the channel of `sender`.
+///
+/// # Safety
+///
+/// `sender` must be a live end of a channel.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_receiver(sender: *mut Header) -> *mut Header {
+    // SAFETY: the end holds a reference to its channel.
+    let channel = unsafe {
+        let raw = (*sender.cast::<End>()).channel;
+        Arc::increment_strong_count(raw);
+        Arc::from_raw(raw)
+    };
+    channel.lock().receivers += 1;
+    new_end(channel, false)
+}
+
+/// Sends an object, which is shared, never copied; gives whether the task
+/// was cancelled while it waited for room.
+///
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of objects, and `value` a
+/// live object.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_send_object(sender: *mut Header, value: *mut Header) -> bool {
+    unsafe {
+        hex_share(value);
+        hex_inc(value);
+        send(channel(sender), value as u64)
+    }
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of words.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_send_word(sender: *mut Header, value: i64) -> bool {
+    unsafe { send(channel(sender), value as u64) }
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of `float`s.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_send_float(sender: *mut Header, value: f64) -> bool {
+    unsafe { send(channel(sender), value.to_bits()) }
+}
+
+/// The next value of the channel of `receiver`, waiting while it is empty
+/// and a sender is left. [`hex_channel_status`] then tells whether it got
+/// one; otherwise it gives nothing to read.
+///
+/// # Safety
+///
+/// `receiver` must be a live receiver of a channel of objects.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_take_object(receiver: *mut Header) -> *mut Header {
+    match take(unsafe { channel(receiver) }) {
+        Some(word) => word as *mut Header,
+        None => (&raw const NOTHING).cast_mut(),
+    }
+}
+
+/// # Safety
+///
+/// `receiver` must be a live receiver of a channel of words.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_take_word(receiver: *mut Header) -> i64 {
+    take(unsafe { channel(receiver) }).unwrap_or(0) as i64
+}
+
+/// # Safety
+///
+/// `receiver` must be a live receiver of a channel of `float`s.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_take_float(receiver: *mut Header) -> f64 {
+    f64::from_bits(take(unsafe { channel(receiver) }).unwrap_or(0))
+}
+
+/// How the last take on this thread went: 0 for a value, 1 when the
+/// channel was closed and empty, 2 when the task was cancelled.
+#[no_mangle]
+pub extern "C" fn hex_channel_status() -> i64 {
+    STATUS.with(Cell::get)
+}
+
+/// Puts `word`, which the caller hands over, in the channel; gives whether
+/// the task was cancelled. A value no receiver can take is released.
+fn send(channel: &Channel, word: u64) -> bool {
+    let release = |word: u64| {
+        if channel.objects {
+            // SAFETY: the reference the caller handed over.
+            unsafe { hex_dec(word as *mut Header) };
+        }
+    };
+    loop {
+        let waiting = {
+            let mut state = channel.lock();
+            if state.receivers == 0 {
+                drop(state);
+                release(word);
+                return false;
+            }
+            if state.items.len() < state.room {
+                state.items.push_back(word);
+                wake_one(&mut state.takers);
+                return false;
+            }
+            let waiting = Waiting::new();
+            state.givers.push_back(waiting.clone());
+            waiting
+        };
+        if !wait(channel, &waiting, |state| &mut state.givers) {
+            release(word);
+            return true;
+        }
+    }
+}
+
+/// The next value, or `None` when the channel is closed and empty or the
+/// task was cancelled, which [`STATUS`] tells.
+fn take(channel: &Channel) -> Option<u64> {
+    loop {
+        let waiting = {
+            let mut state = channel.lock();
+            if let Some(word) = state.items.pop_front() {
+                wake_one(&mut state.givers);
+                STATUS.with(|s| s.set(GOT));
+                return Some(word);
+            }
+            if state.senders == 0 {
+                STATUS.with(|s| s.set(CLOSED));
+                return None;
+            }
+            let waiting = Waiting::new();
+            state.takers.push_back(waiting.clone());
+            waiting
+        };
+        if !wait(channel, &waiting, |state| &mut state.takers) {
+            // The task may run on another thread now: set it here.
+            STATUS.with(|s| s.set(CANCELLED));
+            return None;
+        }
+    }
+}
+
+impl Waiting {
+    fn new() -> Arc<Waiting> {
+        Arc::new(Waiting {
+            woken: AtomicBool::new(false),
+            waker: Waker::current(),
+        })
+    }
+}
+
+/// Parks until `waiting` is woken, then gives `true`; or until the task is
+/// cancelled, then leaves the queue `queue` picks and gives `false`.
+fn wait(
+    channel: &Channel,
+    waiting: &Arc<Waiting>,
+    queue: impl Fn(&mut State) -> &mut VecDeque<Arc<Waiting>>,
+) -> bool {
+    let woken = if waiting.waker.is_some() {
+        crate::scope::park_until(|| waiting.woken.load(Ordering::Acquire))
+    } else {
+        // Not a task of a scheduler: nothing can wake it.
+        while !waiting.woken.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        true
+    };
+    // The waker wakes this task with the state locked: taking the lock
+    // waits for that, so the task cannot end while it is being woken.
+    let mut state = channel.lock();
+    if woken {
+        return true;
+    }
+    let queue = queue(&mut state);
+    if waiting.woken.load(Ordering::Acquire) {
+        // Woken just as the cancellation came: pass the turn on.
+        wake_one(queue);
+    } else {
+        queue.retain(|w| !Arc::ptr_eq(w, waiting));
+    }
+    false
+}
+
+/// Wakes the first task of `queue`, with the state locked.
+fn wake_one(queue: &mut VecDeque<Arc<Waiting>>) {
+    if let Some(next) = queue.pop_front() {
+        next.woken.store(true, Ordering::Release);
+        if let Some(waker) = next.waker {
+            waker.wake();
+        }
+    }
+}
+
+fn wake_all(queue: &mut VecDeque<Arc<Waiting>>) {
+    while !queue.is_empty() {
+        wake_one(queue);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::{live_objects, test_lock};
+
+    #[test]
+    fn values_in_order_then_the_end() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let tx = hex_channel_open(4, false);
+            let rx = hex_channel_receiver(tx);
+            assert!(!hex_channel_send_word(tx, 1));
+            assert!(!hex_channel_send_word(tx, 2));
+            assert_eq!(hex_channel_take_word(rx), 1);
+            assert_eq!(hex_channel_status(), GOT);
+            hex_dec(tx);
+            assert_eq!(hex_channel_take_word(rx), 2);
+            assert_eq!(hex_channel_status(), GOT);
+            assert_eq!(hex_channel_take_word(rx), 0);
+            assert_eq!(hex_channel_status(), CLOSED);
+            hex_dec(rx);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn objects_left_or_sent_to_no_one_are_released() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let tx = hex_channel_open(4, true);
+            let rx = hex_channel_receiver(tx);
+            let value = hex_alloc(HEADER_SIZE as u64, None);
+            assert!(!hex_channel_send_object(tx, value));
+            assert!(!hex_channel_send_object(tx, value));
+            hex_dec(value);
+            let got = hex_channel_take_object(rx);
+            assert_eq!(got, value);
+            hex_dec(got);
+            // One is left in the channel; with no receiver, a send drops
+            // its value.
+            hex_dec(rx);
+            let other = hex_alloc(HEADER_SIZE as u64, None);
+            assert!(!hex_channel_send_object(tx, other));
+            hex_dec(other);
+            hex_dec(tx);
+        }
+        assert_eq!(live_objects(), live);
+    }
+}

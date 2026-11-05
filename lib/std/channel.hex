@@ -1,0 +1,60 @@
+// Channel (reference §12, D31, D49, T71): a bounded queue between tasks.
+// Each value goes to one receiver, in the order sent. When the last
+// reference to the sender is released, `for x in rx` gets what is left
+// and ends; a value sent once the receiver is released is dropped (D49).
+// See `hex-runtime/src/channel.rs`.
+
+// The runtime's end of a channel, never built or read in Hex. It holds a
+// function only so that Eq, Ord and Hash reject it, as they reject
+// functions.
+type end<'a> = End(() => 'a)
+
+pub opaque type sender<'a> = end<'a>
+
+pub opaque type receiver<'a> = end<'a>
+
+// A new channel with room for the values: its sender.
+let make: int => sender<'a>
+// The receiver of the sender's channel.
+let receiverOf: sender<'a> => receiver<'a>
+// Sends the value; gives whether the task was cancelled while it waited
+// for room.
+let put: (sender<'a>, 'a) => bool
+// The next value, waiting while the channel is empty and a sender is
+// left. How it went is `status()`, read right after: 0 for a value, 1
+// when the channel has ended, 2 when the task was cancelled; only with 0
+// is the value one to read.
+let take: receiver<'a> => 'a
+let status: () => int
+// The unwinding a cancelled task does (T69).
+let stop: () => 'b
+
+// A sender and a receiver with room for `n` values.
+pub let bounded = (n: int): (sender<'a>, receiver<'a>) => {
+  if n < 1 {
+    panic(
+      `Channel.bounded: room for ${n} values; there must be room for at least 1`,
+    )
+  }
+  let tx = make(n)
+  (tx, receiverOf(tx))
+}
+
+// Sends `value`, waiting while the channel is full. The value is shared,
+// never copied.
+pub let send = (tx: sender<'a>, value: 'a): unit => if put(tx, value) { stop() }
+
+// The next value, or `None` once the channel has ended: what
+// `for x in rx` receives.
+let receive = (rx: receiver<'a>): option<'a> => {
+  let value = take(rx)
+  switch status() {
+  | 0 => Some(value)
+  | 1 => None
+  | _ => stop()
+  }
+}
+
+// Show (D48).
+let senderText = (_tx: sender<'a>): string => "<Channel.sender>"
+let receiverText = (_rx: receiver<'a>): string => "<Channel.receiver>"

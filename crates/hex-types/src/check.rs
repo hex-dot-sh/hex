@@ -126,6 +126,13 @@ pub struct Checked {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// A value the runtime keeps, which has no Eq, Ord or Hash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Handle {
+    Shared,
+    Channel,
+}
+
 pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     let mut checker = Checker {
         res,
@@ -536,59 +543,65 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `ty` is `Shared.t`, which has no Eq, Ord or Hash (D56).
-    fn is_shared(&self, ty: &Type) -> bool {
+    /// The module and name of the stdlib type `ty`, such as `("Shared",
+    /// "t")`.
+    fn stdlib_type(&self, ty: &Type) -> Option<(&str, &str)> {
         let Type::Con(TyCon::Named(id), _) = ty else {
-            return false;
+            return None;
         };
         let def = self.res.def(*id);
-        def.name == "t"
-            && self.res.stdlib_files.contains(&def.file)
-            && self
-                .res
-                .file_modules
-                .get(def.file as usize)
-                .map(String::as_str)
-                == Some("Shared")
+        if !self.res.stdlib_files.contains(&def.file) {
+            return None;
+        }
+        let module = self.res.file_modules.get(def.file as usize)?;
+        Some((module.as_str(), def.name.as_str()))
     }
 
-    /// Whether the declared type `ty` holds a `Shared` value somewhere,
-    /// which is what makes it incomparable rather than a function.
-    fn holds_shared(&self, ty: &Type, seen: &mut HashSet<DefId>) -> bool {
-        if self.is_shared(ty) {
-            return true;
+    /// What a value of `ty` is, if it is one the runtime keeps, which has
+    /// no Eq, Ord or Hash: `Shared` (D56), or a channel's end (T71).
+    fn handle(&self, ty: &Type) -> Option<Handle> {
+        match self.stdlib_type(ty)? {
+            ("Shared", "t") => Some(Handle::Shared),
+            ("Channel", "sender" | "receiver") => Some(Handle::Channel),
+            _ => None,
+        }
+    }
+
+    /// What the runtime keeps that the declared type `ty` holds somewhere,
+    /// which makes it incomparable rather than a function.
+    fn holds_handle(&self, ty: &Type, seen: &mut HashSet<DefId>) -> Option<Handle> {
+        if let Some(handle) = self.handle(ty) {
+            return Some(handle);
         }
         match ty {
             Type::Con(TyCon::Named(id), args) => {
-                if args.iter().any(|arg| self.holds_shared(arg, seen)) {
-                    return true;
+                if let Some(handle) = args.iter().find_map(|arg| self.holds_handle(arg, seen)) {
+                    return Some(handle);
                 }
                 if !seen.insert(*id) {
-                    return false;
+                    return None;
                 }
-                let Some(decl) = self.out.types.get(id) else {
-                    return false;
-                };
+                let decl = self.out.types.get(id)?;
                 match &decl.body {
-                    DeclBody::Alias(ty) => self.holds_shared(ty, seen),
+                    DeclBody::Alias(ty) => self.holds_handle(ty, seen),
                     DeclBody::Record(fields) => fields
                         .iter()
-                        .any(|field| self.holds_shared(&field.ty, seen)),
-                    DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
-                        CtorPayload::None => false,
+                        .find_map(|field| self.holds_handle(&field.ty, seen)),
+                    DeclBody::Variant(ctors) => ctors.iter().find_map(|ctor| match &ctor.payload {
+                        CtorPayload::None => None,
                         CtorPayload::Tuple(types) => {
-                            types.iter().any(|ty| self.holds_shared(ty, seen))
+                            types.iter().find_map(|ty| self.holds_handle(ty, seen))
                         }
                         CtorPayload::Record => {
-                            self.holds_shared(&Type::Con(TyCon::Named(ctor.id), Vec::new()), seen)
+                            self.holds_handle(&Type::Con(TyCon::Named(ctor.id), Vec::new()), seen)
                         }
                     }),
                 }
             }
             Type::Con(_, args) | Type::Tuple(args) => {
-                args.iter().any(|arg| self.holds_shared(arg, seen))
+                args.iter().find_map(|arg| self.holds_handle(arg, seen))
             }
-            _ => false,
+            _ => None,
         }
     }
 
@@ -618,15 +631,23 @@ impl Checker<'_> {
             Trait::Num => "`Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented \
                            by the number types, such as `int` and `float`"
                 .to_string(),
-            _ if self.is_shared(&ty) => "`Shared` values cannot be compared or hashed; \
-                                          compare the values `Shared.get` gives instead"
-                .to_string(),
-            _ if self.holds_shared(&ty, &mut HashSet::new()) => {
+            _ if self.handle(&ty).is_some() => match self.handle(&ty) {
+                Some(Handle::Shared) => "`Shared` values cannot be compared or hashed; \
+                                         compare the values `Shared.get` gives instead"
+                    .to_string(),
+                _ => "the ends of a channel cannot be compared or hashed".to_string(),
+            },
+            _ if self.holds_handle(&ty, &mut HashSet::new()).is_some() => {
                 let [name] = self.show(&[&ty]).try_into().expect("one");
-                format!(
-                    "`{name}` holds a `Shared` value, which cannot be compared or hashed; \
-                     compare the values `Shared.get` gives instead"
-                )
+                match self.holds_handle(&ty, &mut HashSet::new()) {
+                    Some(Handle::Shared) => format!(
+                        "`{name}` holds a `Shared` value, which cannot be compared or hashed; \
+                         compare the values `Shared.get` gives instead"
+                    ),
+                    _ => format!(
+                        "`{name}` holds the end of a channel, which cannot be compared or hashed"
+                    ),
+                }
             }
             _ => {
                 "functions cannot be compared or hashed; compare their results instead".to_string()
@@ -2396,6 +2417,13 @@ impl Checker<'_> {
             }
             ForIter::Each(items) => {
                 let ty = self.expr(items);
+                // `for x in rx` receives until the channel ends (§12).
+                let shallow = self.subst.shallow(&ty);
+                if self.stdlib_type(&shallow) == Some(("Channel", "receiver")) {
+                    if let Type::Con(_, args) = shallow {
+                        return self.for_body(pattern, args[0].clone(), body);
+                    }
+                }
                 // An `opaque` alias is its representation in its own file,
                 // so `for x in map` works for `opaque type t = array<...>`.
                 match self.subst.represent(&ty) {
@@ -2414,7 +2442,8 @@ impl Checker<'_> {
                             Diagnostic::error("`for` cannot loop over this value", items.span)
                                 .with_label(format!("this is `{shown}`"))
                                 .with_help(
-                                    "`for` loops over an array, or a range such as `0 to 9`",
+                                    "`for` loops over an array, a range such as `0 to 9`, \
+                                     or the receiver of a channel",
                                 ),
                         );
                         Type::Error
@@ -2422,6 +2451,11 @@ impl Checker<'_> {
                 }
             }
         };
+        self.for_body(pattern, element, body)
+    }
+
+    /// The pattern of a `for` loop, matching each `element`, and its body.
+    fn for_body(&mut self, pattern: &Pattern, element: Type, body: &Expr) -> Type {
         let errors = self.out.diagnostics.len();
         self.pattern(pattern, &element);
         if self.out.diagnostics.len() == errors {

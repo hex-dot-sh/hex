@@ -524,9 +524,49 @@ Disetujui lewat D38 dan D43:
       diabaikan.
     - `store.hex` todo-api apa adanya, dipakai 100 task.
     - Stress 100 run dengan 1, 2, 4 dan semua worker: 0 gagal.
-- [ ] **T71: `Channel`.** `bounded(n)`, `send` menunggu saat penuh,
+- [x] **T71: `Channel`.** `bounded(n)`, `send` menunggu saat penuh,
   `for x in rx` berakhir saat sender terakhir dilepas (D31). Test: e2e
   contoh reference §12.
+  Catatan: stdlib di `lib/std/channel.hex`, runtime di
+  `hex-runtime/src/channel.rs`.
+  - **Ujung channel:** `bounded` membuat dua objek runtime,
+    `Channel.sender<'a>` dan `Channel.receiver<'a>` (D49), yang berbagi satu
+    antrean. Salinan sebuah ujung adalah referensi ke objek yang sama.
+    Begitu referensi terakhir ke sender dilepas (D31), channel tertutup:
+    receiver mengambil sisa nilainya, lalu `for` berakhir. Kalau receiver
+    sudah dilepas, `send` membuang nilainya (D49). Sisa nilai di channel
+    dilepas saat kedua ujungnya hilang.
+  - **Nilai:** disimpan sebagai word, seperti cell `Shared`. Objek dibagi
+    saat dikirim, tidak disalin. Setiap nilai sampai ke satu receiver,
+    dengan urutan kirim dari tiap pengirim.
+  - **Menunggu:** pengirim park saat channel penuh, dan penerima park saat
+    kosong. Keduanya menunggu lewat `scope::park_until`, jadi pembatalan
+    (T69) menghentikannya. Penerima yang panic membatalkan pengirim yang
+    sedang menunggu tempat.
+  - **`for x in rx`:** type checker memberi `x` tipe nilai channel. Codegen
+    memanggil `Channel.receive` (privat, memberi `option`) di setiap
+    putaran dan berhenti di `None`. `receive` membaca status `take` per
+    thread tepat setelah panggilan, seperti `Fs`.
+  - **Eq, Ord, Hash** tidak ada, seperti `Shared` (D56), juga untuk record
+    yang memuat ujung channel. Show-nya `<Channel.sender>` dan
+    `<Channel.receiver>`.
+  - **`bounded(n)` dengan `n < 1`** panic. Spec hanya menyebut "room for n
+    values"; channel tanpa ruang seperti di Go tidak dibuat. Lokasi
+    panic-nya menunjuk ke `std/channel.hex`, seperti panic stdlib lain.
+  - **Belum:** `select` (§12: versi berikutnya); channel `f32`, `i128`
+    dan `u128` (M3, seperti `Shared`).
+  - **Test:**
+    - unit test runtime, dan `tests/channel.rs` dengan pengawas waktu:
+      4 pengirim dan 3 penerima, setiap nilai tepat sekali dan urut;
+      penerima yang menunggu dibangunkan saat sender dilepas. Test ini
+      terbukti gagal kalau wake saat nilai masuk, atau saat channel
+      ditutup, dihapus.
+    - snapshot error type checker dan IR `for x in rx`.
+    - e2e contoh §12 apa adanya (dengan semua worker dan 1 worker), dan
+      skenario lain: banyak pengirim dan penerima, tuple dan float, kirim
+      tanpa receiver, sisa nilai (leak check), timeout saat kosong dan
+      penuh, panic yang membatalkan pengirim, `bounded(0)`.
+    - stress 200 run dengan 1, 2, 4 dan semua worker: 0 gagal.
 
 ### F4. Stdlib server
 

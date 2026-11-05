@@ -9,6 +9,7 @@
 
 use hex_syntax::ast::{Expr, Pattern};
 use hex_syntax::Span;
+use hex_types::types::Param;
 use hex_types::{TyCon, Type};
 
 use super::{Builder, Lowerer};
@@ -95,6 +96,12 @@ impl Builder<'_, '_> {
     /// order, of the array `items` had when the loop started.
     pub(super) fn each_loop(&mut self, pattern: &Pattern, items: &Expr, body: &Expr) -> VarId {
         let ty = self.type_at(items.span);
+        if let Type::Con(TyCon::Named(id), args) = &ty {
+            if self.cx.stdlib_name(*id) == Some(("Channel", "receiver")) {
+                let element = args[0].clone();
+                return self.receive_loop(pattern, items, body, &ty, element);
+            }
+        }
         let Some(element) = self.cx.element_type(&ty) else {
             self.cx
                 .unsupported("a `for` over this value", "a later milestone", items.span);
@@ -133,6 +140,57 @@ impl Builder<'_, '_> {
         self.push(Stmt::Loop {
             body,
             step,
+            held: Vec::new(),
+        });
+        self.unit()
+    }
+
+    /// `for pattern in rx { body }` over the receiver of a channel: each
+    /// value `Channel.receive` gives, until it gives `None` (T71).
+    fn receive_loop(
+        &mut self,
+        pattern: &Pattern,
+        items: &Expr,
+        body: &Expr,
+        ty: &Type,
+        element: Type,
+    ) -> VarId {
+        let option = Type::Con(TyCon::Option, vec![element.clone()]);
+        let receive = Type::Fun(vec![Param::positional(ty.clone())], Box::new(option));
+        let Some(func) = self
+            .cx
+            .stdlib_instance("Channel", "receive", &receive, items.span)
+        else {
+            self.cx
+                .unsupported("a `for` over a channel", "T71", items.span);
+            return self.unit();
+        };
+        let receiver = self.expr(items);
+        let stored = self.cx.ty(&element, items.span);
+        let i32 = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        let (body, _) = self.nested(|s| {
+            let item = s.let_(Ty::Obj, Value::Call(func, vec![receiver]));
+            let tag = s.let_(i32, Value::Tag(item));
+            let none = s.let_(i32, Value::Const(Const::Int(0)));
+            let ended = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, none));
+            let (stop, _) = s.nested(|s| {
+                s.leave(Stmt::Break);
+            });
+            s.push(Stmt::If {
+                cond: ended,
+                then: stop,
+                else_: Vec::new(),
+            });
+            let value = s.field(item, (stored != Ty::Unit).then_some(0), stored);
+            s.bind_pattern(pattern, value, &element);
+            s.expr(body);
+        });
+        self.push(Stmt::Loop {
+            body,
+            step: Vec::new(),
             held: Vec::new(),
         });
         self.unit()

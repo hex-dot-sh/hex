@@ -41,7 +41,9 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Fs", "problem", "hex_fs_problem"),
 ];
 
-/// How a `Shared` cell keeps a value (see `hex_runtime::shared`).
+/// How a `Shared` cell or a channel keeps a value (see
+/// `hex_runtime::shared`).
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum SharedKind {
     Object,
     Float,
@@ -202,6 +204,56 @@ impl Builder<'_, '_> {
                 };
                 self.let_(Ty::Unit, Value::Runtime(symbol, vec![*guard, word]))
             }
+            // `Channel` (T71): its queue keeps values as a `Shared` cell does.
+            (("Channel", "make"), [room]) => {
+                let Type::Con(_, args) = ret else {
+                    return None;
+                };
+                let ty = self.cx.ty(args.first()?, span);
+                let objects = self.shared_kind(ty, span)? == SharedKind::Object;
+                let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(objects)));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_channel_open", vec![*room, objects]),
+                )
+            }
+            (("Channel", "receiverOf"), [sender]) => self.let_(
+                Ty::Obj,
+                Value::Runtime("hex_channel_receiver", vec![*sender]),
+            ),
+            (("Channel", "put"), [sender, value]) => {
+                let ty = self.cx.ty(&types[1], span);
+                let (symbol, word) = match self.shared_kind(ty, span)? {
+                    SharedKind::Object => ("hex_channel_send_object", *value),
+                    SharedKind::Float => ("hex_channel_send_float", *value),
+                    SharedKind::Word => ("hex_channel_send_word", self.as_word(*value, ty)),
+                };
+                self.let_(Ty::Bool, Value::Runtime(symbol, vec![*sender, word]))
+            }
+            (("Channel", "take"), [receiver]) => match self.shared_kind(stored, span)? {
+                SharedKind::Object => self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_channel_take_object", vec![*receiver]),
+                ),
+                SharedKind::Float => self.let_(
+                    Ty::F64,
+                    Value::Runtime("hex_channel_take_float", vec![*receiver]),
+                ),
+                SharedKind::Word => {
+                    let word = self.let_(
+                        I64,
+                        Value::Runtime("hex_channel_take_word", vec![*receiver]),
+                    );
+                    match stored {
+                        I64 => word,
+                        Ty::Unit => self.let_(Ty::Unit, Value::Const(Const::Unit)),
+                        _ => self.let_(stored, Value::IntToInt(word)),
+                    }
+                }
+            },
+            (("Channel", "status"), []) => {
+                self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()))
+            }
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,
@@ -210,7 +262,9 @@ impl Builder<'_, '_> {
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs" | "Shared", "stop"), []) => self.leave(Stmt::Unwind),
+            (("Task", "rethrow") | ("Fs" | "Shared" | "Channel", "stop"), []) => {
+                self.leave(Stmt::Unwind)
+            }
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;

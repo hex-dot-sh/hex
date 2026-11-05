@@ -93,6 +93,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/shared.hex",
         include_str!("../../../lib/std/shared.hex"),
     ),
+    (
+        "Channel",
+        "std/channel.hex",
+        include_str!("../../../lib/std/channel.hex"),
+    ),
 ];
 
 /// The file name and text of the stdlib module `name`, if it ships.

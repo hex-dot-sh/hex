@@ -1,0 +1,148 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let (tx, rx) = Channel.bounded(2)\\n  \\\n         tx->Channel.send(1.5)\\n  \\\n         for x in rx { Console.log(x) }\\n  \\\n         Ok()\\n}\\n\")"
+---
+str0 = "error: "
+str1 = "Channel.bounded: room for "
+str2 = " values; there must be room for at least 1"
+
+fn Main.main(v0: obj) -> obj {
+  dec v0
+  v1: i64 = 2
+  v2: obj = call Channel.bounded<float>(v1)
+  v3: obj = field v2.0
+  v4: obj = field v2.1
+  dec v2
+  v5 = v3
+  v6 = v4
+  v8: f64 = 1.5
+  on panic dec v6
+  v9: unit = call Channel.send<float>(v5, v8)
+  loop, on cancel dec v6 {
+    inc v6
+    on panic dec v6
+    v10: obj = call Channel.receive<float>(v6)
+    v11: i32 = tag v10
+    v12: i32 = 0
+    v13: bool = eq v11, v12
+    if v13 {
+      dec v6
+      dec v10
+      break
+    }
+    v15: f64 = field v10.0
+    dec v10
+    v16: obj = runtime hex_show_f64(v15)
+    v17: unit = runtime hex_console_log_string(v16)
+    dec v16
+  }
+  v18: unit = ()
+  v19: obj = construct #0()
+  return v19
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  v1: obj = call Main.main(v0)
+  v2: i32 = tag v1
+  v3: i32 = 1
+  v4: bool = eq v2, v3
+  if v4 {
+    v5: obj = field v1.0
+    dec v1
+    v6: obj = str0
+    v7: obj = runtime hex_string_concat(v6, v5)
+    dec v6
+    dec v5
+    v8: unit = runtime hex_console_error_string(v7)
+    dec v7
+  } else {
+    dec v1
+  }
+  v9: unit = call hex_release_globals()
+  return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
+}
+
+fn Channel.bounded<float>(v0: i64) -> obj {
+  v1: i64 = 1
+  v2: bool = lt v0, v1
+  if v2 {
+    v4: obj = str1
+    v5: obj = runtime hex_show_i64(v0)
+    v6: obj = runtime hex_string_concat(v4, v5)
+    dec v4
+    dec v5
+    v7: obj = str2
+    v8: obj = runtime hex_string_concat(v6, v7)
+    dec v6
+    dec v7
+    on panic dec v8
+    panic v8 at 35:5
+  } else {
+    v10: unit = ()
+    v3 = v10
+  }
+  v11: bool = false
+  v12: obj = runtime hex_channel_open(v0, v11)
+  v13: obj = runtime hex_channel_receiver(v12)
+  v14: obj = construct #0(v12, v13) drop drop(obj, obj)
+  return v14
+}
+
+fn Channel.send<float>(v0: obj, v1: f64) -> unit {
+  v2: bool = runtime hex_channel_send_float(v0, v1)
+  dec v0
+  if v2 {
+    unwind
+  } else {
+    v5: unit = ()
+    return v5
+  }
+}
+
+fn Channel.receive<float>(v0: obj) -> obj {
+  v1: f64 = runtime hex_channel_take_float(v0)
+  dec v0
+  v2: i64 = runtime hex_channel_status()
+  b2: {
+    b1: {
+      v4: i64 = 0
+      v5: bool = eq v2, v4
+      if v5 {
+      } else {
+        v7: i64 = 1
+        v8: bool = eq v2, v7
+        if v8 {
+          exit b1
+        } else {
+          exit b2
+        }
+      }
+      v11: obj = construct #1(v1)
+      return v11
+    }
+    v13: obj = construct #0()
+    return v13
+  }
+  unwind
+}
+
+extern fn drop(obj, obj)(v0: obj, v1: u64) -> unit {
+  v4: u64 = 0
+  v3: bool = eq v1, v4
+  if v3 {
+    dec v0.0
+    dec v0.1
+  } else {
+    v5: obj = peek v0.0
+    v6: unit = runtime hex_share(v5)
+    v7: obj = peek v0.1
+    v8: unit = runtime hex_share(v7)
+  }
+  v2: unit = ()
+  return v2
+}

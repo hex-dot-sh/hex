@@ -2885,3 +2885,113 @@ Some({id: 2, title: "todo", done: true})
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn channel_reference_example() {
+    // Reference §12 as written (T71, D31): the receiver ends once the
+    // sending task is done and its `tx` is released.
+    let source = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let (tx, rx) = Channel.bounded(100)
+  Task.scope(s => {
+    s->Task.spawn(() => for i in 1 to 1000 { tx->Channel.send(i) })
+    s->Task.spawn(() => for n in rx { Console.log(n * n) })
+  })
+  Ok()
+}
+"#;
+    let want: String = (1..=1000).map(|i: i64| format!("{}\n", i * i)).collect();
+    for (case, run, took) in run_each("channelref", source, &[&[]]) {
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(run.stdout, want, "{case}");
+        assert_eq!(run.status, 0, "{case}");
+        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+    }
+}
+
+#[test]
+fn channel_ends_values_and_cancellation() {
+    // T71 (reference §12, D31, D49): many senders and receivers, each value
+    // received once; tuples and floats; a value sent with no receiver left
+    // is dropped; what is left in a channel is released; waiting for a
+    // value or for room stops at a timeout; a receiver that panics cancels
+    // a sender waiting for room. `bounded(0)` panics.
+    let source = r#"type job = {id: int, name: string}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  if Array.length(args) > 0 {
+    let _ = Channel.bounded(0)
+  }
+  let (tx, rx) = Channel.bounded(4)
+  let total = Shared.make(0)
+  let count = Shared.make(0)
+  Task.scope(s => {
+    for k in 0 to 3 {
+      s->Task.spawn(() => for i in 1 to 250 { tx->Channel.send({id: k * 250 + i, name: `job${i}`}) })
+    }
+    for _ in 1 to 3 {
+      s->Task.spawn(() => for j in rx {
+        let _ = total->Shared.update(t => t + j.id)
+        let _ = count->Shared.update(c => c + 1)
+      })
+    }
+  })
+  Console.log((total->Shared.get, count->Shared.get))
+  let (ptx, prx) = Channel.bounded(8)
+  ptx->Channel.send(("a", 1.5))
+  ptx->Channel.send(("b", -2.0))
+  Task.scope(s => s->Task.spawn(() => for (name, x) in prx { Console.log((name, x)) }))
+  let (lonely, _gone) = Channel.bounded(1)
+  lonely->Channel.send("one")
+  lonely->Channel.send("two")
+  Console.log("sent to no one")
+  let (ltx, lrx) = Channel.bounded(5)
+  ltx->Channel.send("x")
+  ltx->Channel.send("y")
+  Console.log((ltx, lrx))
+  let (wtx, wrx) = Channel.bounded(1)
+  Console.log(Task.timeout(~ms=50, () => for x in wrx { Console.log(x) }))
+  wtx->Channel.send(1)
+  Console.log(Task.timeout(~ms=50, () => wtx->Channel.send(2)))
+  // `wtx` is not used again, so it is released and the loop ends (D31).
+  Console.log(Task.timeout(~ms=50, () => for x in wrx { Console.log(x) }))
+  let (ftx, frx) = Channel.bounded(1)
+  Console.log(Task.isolate(() => Task.scope(s => {
+    s->Task.spawn(() => for i in 1 to 100 { ftx->Channel.send(i) })
+    s->Task.spawn(() => for x in frx { if x == 3 { panic("boom") } })
+  })))
+  Ok()
+}
+"#;
+    let runs = run_each("channelends", source, &[&[], &["zero"]]);
+    for (case, run, took) in runs {
+        if case.contains("zero") {
+            assert_eq!(run.stdout, "", "{case}");
+            assert_eq!(
+                run.stderr,
+                "panic: Channel.bounded: room for 0 values; there must be room for at least 1\n  \
+                 at std/channel.hex:35:5\n",
+                "{case}"
+            );
+            assert_eq!(run.status, 101, "{case}");
+            continue;
+        }
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(
+            run.stdout,
+            r#"(500500, 1000)
+("a", 1.5)
+("b", -2.0)
+sent to no one
+(<Channel.sender>, <Channel.receiver>)
+Error(Timeout)
+Error(Timeout)
+1
+Ok()
+Error({message: "boom"})
+"#,
+            "{case}"
+        );
+        assert_eq!(run.status, 0, "{case}");
+        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+    }
+}

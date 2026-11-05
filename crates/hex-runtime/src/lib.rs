@@ -13,6 +13,7 @@
 
 pub mod array;
 pub mod blocking;
+pub mod channel;
 pub mod entry;
 pub mod fs;
 pub mod hash;

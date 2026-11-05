@@ -10,7 +10,7 @@
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
 use hex_types::types::Param;
-use hex_types::{TyCon, Type};
+use hex_types::{DefId, TyCon, Type};
 
 use super::{bind, Builder, Lowerer};
 use crate::ir::{Const, Stmt, Ty, Value, VarId};
@@ -38,6 +38,17 @@ impl Lowerer<'_> {
         let mut subst = std::collections::HashMap::new();
         bind(&scheme.ty, concrete, &mut subst);
         Some(self.instance(id, subst, at))
+    }
+
+    /// The module and name of the stdlib type `id`, such as `("Channel",
+    /// "receiver")`.
+    pub(super) fn stdlib_name(&self, id: DefId) -> Option<(&str, &str)> {
+        let def = self.res.def(id);
+        if !self.res.stdlib_files.contains(&def.file) {
+            return None;
+        }
+        let module = self.res.file_modules.get(def.file as usize)?;
+        Some((module.as_str(), def.name.as_str()))
     }
 
     /// Whether `ty` is a `HashMap`, unfolding `HashSet` which is one.
@@ -69,6 +80,8 @@ impl Lowerer<'_> {
         let function = match (module.as_str(), decl.name.as_str()) {
             ("HashMap" | "HashSet" | "Map" | "Json" | "Shared", "t") => "text",
             ("Json", "decodeError") => "errorText",
+            ("Channel", "sender") => "senderText",
+            ("Channel", "receiver") => "receiverText",
             _ => return None,
         };
         Some((module.clone(), function))

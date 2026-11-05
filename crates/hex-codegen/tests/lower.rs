@@ -212,3 +212,16 @@ fn shared_additions_and_modify() {
          true\n  })\n  \
          Ok()\n}\n"));
 }
+
+#[test]
+fn channel_receive_loop() {
+    // T71: `for x in rx` calls `Channel.receive` each round and stops at
+    // `None`; `send` and `take` go to the runtime by the values' kind.
+    insta::assert_snapshot!(ir(
+        "pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         let (tx, rx) = Channel.bounded(2)\n  \
+         tx->Channel.send(1.5)\n  \
+         for x in rx { Console.log(x) }\n  \
+         Ok()\n}\n"
+    ));
+}

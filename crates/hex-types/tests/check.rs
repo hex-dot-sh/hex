@@ -1190,3 +1190,20 @@ fn shared_types_and_errors() {
          let inRecord = (a: holder) => a < a\n"
     ));
 }
+
+#[test]
+fn channel_types_and_errors() {
+    // T71 (reference §12, D49): `bounded` gives a sender and a receiver,
+    // `for x in rx` gets the values' type, and the ends have no Eq.
+    insta::assert_snapshot!(dump(
+        "type pipe = {tx: Channel.sender<string>}\n\
+         let make = () => Channel.bounded(10)\n\
+         let produce = (tx: Channel.sender<string>) => tx->Channel.send(\"hi\")\n\
+         let consume = (rx: Channel.receiver<(int, string)>) => {\n  \
+         let mut total = 0\n  for (n, _) in rx { total = total + n }\n  total\n}\n\
+         let wrong = (tx: Channel.sender<int>) => tx->Channel.send(\"no\")\n\
+         let same = (a: Channel.receiver<int>) => a == a\n\
+         let inRecord = (p: pipe) => p == p\n\
+         let overSender = (tx: Channel.sender<int>) => for x in tx { Console.log(x) }\n"
+    ));
+}

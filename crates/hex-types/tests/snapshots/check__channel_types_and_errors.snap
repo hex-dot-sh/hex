@@ -1,0 +1,44 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type pipe = {tx: Channel.sender<string>}\\n\\\n         let make = () => Channel.bounded(10)\\n\\\n         let produce = (tx: Channel.sender<string>) => tx->Channel.send(\\\"hi\\\")\\n\\\n         let consume = (rx: Channel.receiver<(int, string)>) => {\\n  \\\n         let mut total = 0\\n  for (n, _) in rx { total = total + n }\\n  total\\n}\\n\\\n         let wrong = (tx: Channel.sender<int>) => tx->Channel.send(\\\"no\\\")\\n\\\n         let same = (a: Channel.receiver<int>) => a == a\\n\\\n         let inRecord = (p: pipe) => p == p\\n\\\n         let overSender = (tx: Channel.sender<int>) => for x in tx { Console.log(x) }\\n\")"
+---
+make: () => (Channel.sender<'a>, Channel.receiver<'a>)
+produce: Channel.sender<string> => unit
+consume: Channel.receiver<(int, string)> => int
+wrong: Channel.sender<int> => unit
+same: Channel.receiver<int> => bool
+inRecord: pipe => bool
+overSender: Channel.sender<int> => unit
+
+error: mismatched types
+ --> test.hex:9:59
+  |
+9 | let wrong = (tx: Channel.sender<int>) => tx->Channel.send("no")
+  |                                              ------------ the parameter's type comes from here
+  |                                                           ^^^^ expected `int`, found `string`
+
+error: cannot use `==` on `Channel.receiver<int>`
+  --> test.hex:10:42
+   |
+10 | let same = (a: Channel.receiver<int>) => a == a
+   |                                          ^ `Channel.receiver<int>` does not implement `Eq`
+   |                                            -- `==` needs `Eq`
+   |
+   = help: the ends of a channel cannot be compared or hashed
+
+error: cannot use `==` on `pipe`
+  --> test.hex:11:29
+   |
+11 | let inRecord = (p: pipe) => p == p
+   |                             ^ `pipe` does not implement `Eq`
+   |                               -- `==` needs `Eq`
+   |
+   = help: `pipe` holds the end of a channel, which cannot be compared or hashed
+
+error: `for` cannot loop over this value
+  --> test.hex:12:56
+   |
+12 | let overSender = (tx: Channel.sender<int>) => for x in tx { Console.log(x) }
+   |                                                        ^^ this is `Channel.sender<int>`
+   |
+   = help: `for` loops over an array, a range such as `0 to 9`, or the receiver of a channel
