@@ -63,10 +63,13 @@ pub struct TaskHeader {
     /// The frame of the innermost `hex_enter` on this stack, where an
     /// unwinding panic stops (D22); 0 when Hex code is not running.
     pub entry: usize,
-    /// The text of the panic this task is unwinding for; null otherwise.
-    pub failure: *mut String,
-    /// The `Task.scope` this task was spawned in (T68); 0 for `main`.
-    pub scope: u64,
+    /// The panic this task is unwinding for; null otherwise, and while it
+    /// unwinds because it was cancelled (T69).
+    pub failure: *mut crate::panic::Failure,
+    /// The scope the running code belongs to (T68, T69): the `Task.scope`
+    /// or `Task.timeout` it runs in, or the scope a task was spawned in;
+    /// null for `main` outside them. Whoever sets it holds the scope.
+    pub scope: *const crate::scope::Scope,
 }
 
 /// The header of the task whose stack holds `address`.
@@ -147,7 +150,7 @@ impl Stack {
                 budget: BUDGET,
                 entry: 0,
                 failure: ptr::null_mut(),
-                scope: 0,
+                scope: ptr::null(),
             })
         };
         Ok(stack)
@@ -610,11 +613,12 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
 }
 
 /// Called by compiled code when the running task's budget is spent (D30):
-/// refills it and lets the other tasks run.
+/// refills it and lets the other tasks run. Gives whether the task was
+/// cancelled, as it then unwinds (T69).
 #[no_mangle]
-pub extern "C" fn hex_preempt() {
+pub extern "C" fn hex_preempt() -> bool {
     if running().is_none() {
-        return;
+        return false;
     }
     let marker = 0u8;
     let header = header_of(&marker as *const u8 as usize);
@@ -622,6 +626,7 @@ pub extern "C" fn hex_preempt() {
     // `header` is the start of that task's region.
     unsafe { (*header).budget = BUDGET };
     yield_now();
+    crate::scope::cancelled()
 }
 
 /// Called by compiled code when a function starts with less than

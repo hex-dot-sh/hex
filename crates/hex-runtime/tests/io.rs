@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hex_runtime::blocking::blocking;
-use hex_runtime::reactor::{register, sleep};
+use hex_runtime::reactor::{after, register, sleep};
 use hex_runtime::sched::{run, spawn};
 use mio::net::{TcpListener, TcpStream};
 use mio::Interest;
@@ -51,6 +51,50 @@ fn timers_fire_in_order() {
     })
     .unwrap();
     assert_eq!(*log.lock().unwrap(), [20, 40, 60]);
+}
+
+#[test]
+fn alarms_run_their_action_unless_stopped() {
+    // `Task.timeout` cancels its scope with one (T69).
+    let fired = Arc::new(Mutex::new(Vec::new()));
+    let (a, b) = (fired.clone(), fired.clone());
+    let kept = after(Duration::from_millis(20), move || {
+        a.lock().unwrap().push("kept")
+    });
+    let stopped = after(Duration::from_millis(10), move || {
+        b.lock().unwrap().push("stopped")
+    });
+    stopped.stop();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(*fired.lock().unwrap(), ["kept"]);
+    kept.stop();
+}
+
+#[test]
+fn a_woken_task_runs_while_another_keeps_yielding() {
+    // One worker: the spinning task always goes back to the worker's own
+    // queue, and the sleeper, woken by the reactor, to the injector, which
+    // the worker still looks at (T69).
+    let woke = Arc::new(AtomicUsize::new(0));
+    let (w, spin) = (woke.clone(), woke.clone());
+    let started = Instant::now();
+    run(1, move || {
+        spawn(move || {
+            sleep(Duration::from_millis(10));
+            w.store(1, Ordering::Release);
+        })
+        .unwrap();
+        while spin.load(Ordering::Acquire) == 0 && started.elapsed() < Duration::from_secs(5) {
+            hex_runtime::task::yield_now();
+        }
+    })
+    .unwrap();
+    assert_eq!(woke.load(Ordering::Acquire), 1);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// Reads until `n` bytes came, waiting in the reactor on `WouldBlock`.

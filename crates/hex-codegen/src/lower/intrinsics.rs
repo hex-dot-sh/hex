@@ -128,8 +128,30 @@ impl Builder<'_, '_> {
                 Ty::Obj,
                 Value::Runtime("hex_task_await", vec![*scope, *index]),
             ),
-            // The panic the runtime recorded for the scope (T68).
-            (("Task", "rethrow"), []) => self.leave(Stmt::Unwind),
+            (("Task", "runTimed"), [closure, ms]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_task_timeout", vec![*closure, call, *ms]),
+                )
+            }
+            (("Task", "sleepRaw"), [ms]) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_task_sleep", vec![*ms]))
+            }
+            (("Task", "panicked"), []) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_task_panicked", Vec::new()))
+            }
+            (("Task", "panicMessage"), []) => self.let_(
+                Ty::Obj,
+                Value::Runtime("hex_task_panic_message", Vec::new()),
+            ),
+            (("Fs", "cancelled"), []) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
+            }
+            // The panic the runtime recorded for the scope (T68), or the
+            // task's cancellation (T69).
+            (("Task", "rethrow") | ("Fs", "stop"), []) => self.leave(Stmt::Unwind),
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;

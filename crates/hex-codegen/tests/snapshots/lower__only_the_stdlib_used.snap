@@ -68,7 +68,7 @@ fn Error.text(v0: obj) -> obj {
   v10: i64 = length v9
   v12: i64 = 0
   v11 = v12
-  loop {
+  loop, on cancel dec v7, v9 {
     v13: bool = ge v11, v10
     if v13 {
       dec v9
@@ -112,7 +112,7 @@ fn Array.map<string, int>(v0: obj, v1: obj) -> obj {
   v8: i64 = length v7
   v10: i64 = 0
   v9 = v10
-  loop {
+  loop, on cancel dec v1, v6, v7 {
     v11: bool = ge v9, v8
     if v11 {
       dec v1
@@ -154,7 +154,7 @@ fn Array.forEach<int>(v0: obj, v1: obj) -> unit {
   v3: i64 = length v2
   v5: i64 = 0
   v4 = v5
-  loop {
+  loop, on cancel dec v1, v2 {
     v6: bool = ge v4, v3
     if v6 {
       dec v1

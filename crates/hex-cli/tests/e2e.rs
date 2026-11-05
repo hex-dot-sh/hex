@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
+use std::time::{Duration, Instant};
 
 /// Builds `libhex_runtime.a` next to the `hex` binary, where `hex build`
 /// looks for it, once for all tests.
@@ -2512,4 +2513,188 @@ fn a_panic_while_computing_top_level_values_releases_those_set() {
         "panic: at first 1\n  at unwindinit.hex:2:52\n"
     );
     assert_eq!(run.status, 101);
+}
+
+/// Builds `source` once and runs it with each list of arguments, under the
+/// leak check, with every worker and with one (`HEX_WORKERS=1`); gives a
+/// label for each run, the run, and how long it took. A first run is not
+/// timed: macOS checks a new binary when it first starts.
+fn run_each(name: &str, source: &str, args: &[&[&str]]) -> Vec<(String, Run, Duration)> {
+    let dir = workdir(name);
+    let file = dir.join(format!("{name}.hex"));
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let exe = dir.join(name);
+    let _ = Command::new(&exe).args(args[0]).output().unwrap();
+    let mut runs = Vec::new();
+    for workers in [None, Some("1")] {
+        for args in args {
+            let mut command = Command::new(&exe);
+            command.args(*args).env("HEX_LEAK_CHECK", "1");
+            if let Some(workers) = workers {
+                command.env("HEX_WORKERS", workers);
+            }
+            let start = Instant::now();
+            let output = command.output().unwrap();
+            let took = start.elapsed();
+            let (stdout, stderr) = text(&output);
+            let label = format!("{args:?} with {} workers", workers.unwrap_or("all"));
+            let run = Run {
+                status: output.status.code().unwrap_or(-1),
+                stdout,
+                stderr,
+            };
+            runs.push((label, run, took));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    runs
+}
+
+#[test]
+fn timeout_sleep_and_isolate() {
+    // T69 (reference §12, D49).
+    let source = r#"let rec deep = (n: int): int => if n == 0 { 0 } else { 1 + deep(n - 1) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Each sleeps, so the shorter one finishes first.
+  let (a, b) = Task.both(
+    () => {
+      Task.sleep(~ms=60)
+      Console.log("slow")
+      1
+    },
+    () => {
+      Task.sleep(~ms=10)
+      Console.log("fast")
+      2
+    },
+  )
+  Console.log(a + b)
+  Console.log(Task.timeout(~ms=1000, () => "in time"))
+  switch Task.timeout(~ms=20, () => {
+    Task.sleep(~ms=5000)
+    "late"
+  }) {
+  | Ok(text) => Console.log(text)
+  | Error(Timeout) => Console.log("timed out")
+  }
+  Console.log(Task.isolate(() => [1, 2]->Array.length))
+  switch Task.isolate(() => [1, 2][5]) {
+  | Ok(n) => Console.log(n)
+  | Error(panic) => Console.log(`isolated: ${panic.message}`)
+  }
+  switch Task.isolate(() => deep(100000000)) {
+  | Ok(n) => Console.log(n)
+  | Error(panic) => Console.log(`isolated: ${panic.message}`)
+  }
+  switch Task.isolate(() => panic("in a job")) {
+  | Ok() => Console.log("no panic")
+  | Error(panic) => Console.log(`isolated: ${panic.message}`)
+  }
+  Ok()
+}
+"#;
+    for (label, run, took) in run_each("tasktime", source, &[&[]]) {
+        assert_eq!(
+            run.stdout,
+            "fast\nslow\n3\nOk(\"in time\")\ntimed out\nOk(2)\n\
+             isolated: index 5 out of bounds for array of length 2\n\
+             isolated: stack overflow\nisolated: in a job\n",
+            "{label}"
+        );
+        assert_eq!(run.stderr, "", "{label}");
+        assert_eq!(run.status, 0, "{label}");
+        assert!(took < Duration::from_secs(3), "{label} took {took:?}");
+    }
+}
+
+#[test]
+fn cancelled_tasks_stop_and_release_what_they_hold() {
+    // T69 (D49): a cancelled task stops at its next suspension point, a
+    // budget point or a sleep, and unwinds without a message, releasing
+    // what it holds: the leak check finds nothing, and none of the 5 s
+    // sleeps or long loops runs to the end.
+    let source = r#"let busy = (label: string): int => {
+  let mut total = 0
+  let mut words = [label]
+  for i in 1 to 2000000000 {
+    total = total + i % 7
+    if i % 1000000 == 0 {
+      words = [`${label} ${i}`]
+    }
+  }
+  Console.log(`busy ${label} finished`)
+  total + Array.length(words)
+}
+
+let sleepy = (label: string): int => {
+  let held = [label, label]
+  Task.sleep(~ms=5000)
+  Console.log(`sleepy ${label} finished`)
+  Array.length(held)
+}
+
+let failing = (): int => {
+  Task.sleep(~ms=20)
+  panic("boom")
+}
+
+let report = (r: result<'a, taskError>) =>
+  switch r {
+  | Ok(_) => Console.log("finished")
+  | Error(Timeout) => Console.log("timed out")
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  switch args[0] {
+  | "busy" => report(Task.timeout(~ms=50, () => busy("a")))
+  | "sleep" => report(Task.timeout(~ms=50, () => sleepy("a")))
+  // The tasks of a scope inside the timeout are cancelled with it.
+  | "tasks" => report(Task.timeout(~ms=50, () => Task.both(() => sleepy("a"), () => busy("b"))))
+  // A cancellation is not a panic: `isolate` passes it on.
+  | "isolate" => report(Task.timeout(~ms=50, () => Task.isolate(() => sleepy("a"))))
+  // The outer time is up first.
+  | "nested" => report(Task.timeout(~ms=50, () => Task.timeout(~ms=5000, () => sleepy("a"))))
+  | "sleeping" => Console.log(Task.both(() => sleepy("a"), failing))
+  | "looping" => Console.log(["a", "b", "c"]->Task.map(x => if x == "b" { failing() } else { busy(x) }))
+  // The scope's own closure is cancelled too.
+  | _ => Task.scope(s => {
+      s->Task.spawn(() => Console.log(failing()))
+      Console.log(busy("body"))
+    })
+  }
+  Ok()
+}
+"#;
+    let cases: [&[&str]; 8] = [
+        &["busy"],
+        &["sleep"],
+        &["tasks"],
+        &["isolate"],
+        &["nested"],
+        &["sleeping"],
+        &["looping"],
+        &["body"],
+    ];
+    for (case, run, took) in run_each("taskcancel", source, &cases) {
+        if ["sleeping", "looping", "body"]
+            .iter()
+            .any(|c| case.contains(&format!("\"{c}\"")))
+        {
+            assert_eq!(run.stdout, "", "{case}");
+            assert_eq!(
+                short_paths(&run.stderr),
+                "panic: boom\n  at taskcancel.hex:23:3\n",
+                "{case}"
+            );
+            assert_eq!(run.status, 101, "{case}");
+        } else {
+            assert_eq!(run.stdout, "timed out\n", "{case}");
+            assert_eq!(run.stderr, "", "{case}");
+            assert_eq!(run.status, 0, "{case}");
+        }
+        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+    }
 }

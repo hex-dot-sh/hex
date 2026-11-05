@@ -857,7 +857,7 @@ fn exits_to(stmts: &[Stmt], label: u32) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Exit(l) => *l == label,
         Stmt::If { then, else_, .. } => exits_to(then, label) || exits_to(else_, label),
-        Stmt::Loop { body, step } => exits_to(body, label) || exits_to(step, label),
+        Stmt::Loop { body, step, .. } => exits_to(body, label) || exits_to(step, label),
         Stmt::Block { body, .. } => exits_to(body, label),
         _ => false,
     })

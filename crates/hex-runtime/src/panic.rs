@@ -29,6 +29,14 @@ pub fn panic_text(message: &str, location: Option<Location>) -> String {
     }
 }
 
+/// A panic a task is unwinding for: its message, for `Task.isolate`
+/// (T69), and its full text with the location, for standard error.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failure {
+    pub message: String,
+    pub text: String,
+}
+
 /// Ends the program with a panic.
 pub fn panic_message(message: &str, location: Option<Location>) -> ! {
     write_stderr(panic_text(message, location).as_bytes());
@@ -51,12 +59,13 @@ pub fn record(message: &str, location: Option<Location>) {
             std::process::exit(PANIC_STATUS)
         }
         if !(*header).failure.is_null() {
-            let first = &*(*header).failure;
+            let first = &(*(*header).failure).text;
             let again = text.strip_prefix("panic: ").unwrap_or(&text);
             write_stderr(format!("{first}panic while unwinding: {again}").as_bytes());
             std::process::exit(PANIC_STATUS)
         }
-        (*header).failure = Box::into_raw(Box::new(text));
+        let message = message.to_string();
+        (*header).failure = Box::into_raw(Box::new(Failure { message, text }));
     }
 }
 

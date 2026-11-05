@@ -413,7 +413,11 @@ impl Builder<'_, '_> {
             let next = s.let_(I64, Value::Arith(ArithOp::WrappingAdd, i, one, at));
             s.push(Stmt::Assign(i, next));
         });
-        self.push(Stmt::Loop { body: inner, step });
+        self.push(Stmt::Loop {
+            body: inner,
+            step,
+            held: Vec::new(),
+        });
     }
 
     fn derive_variant(&mut self, kind: Derive, ty: &Type, ctors: &[DefId], at: Span) {

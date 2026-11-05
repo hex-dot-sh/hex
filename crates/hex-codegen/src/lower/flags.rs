@@ -244,7 +244,11 @@ impl Builder<'_, '_> {
             let next = s.let_(I64, Value::Arith(ArithOp::WrappingAdd, index, one, at_loc));
             s.push(Stmt::Assign(index, next));
         });
-        self.push(Stmt::Loop { body, step });
+        self.push(Stmt::Loop {
+            body,
+            step,
+            held: Vec::new(),
+        });
 
         for (field, slot) in fields.iter().zip(&state) {
             if !field.required {

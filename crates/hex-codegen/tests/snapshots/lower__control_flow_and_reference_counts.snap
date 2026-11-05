@@ -16,7 +16,7 @@ fn Main.main(v0: obj) -> obj {
   v2 = v1
   v3: i64 = 0
   v4 = v3
-  loop {
+  loop, on cancel dec v2 {
     v5: i64 = 3
     v6: bool = lt v4, v5
     v7: bool = not v6
@@ -57,7 +57,7 @@ fn Main.main(v0: obj) -> obj {
   v29 = v27
   v30: bool = le v27, v28
   if v30 {
-    loop {
+    loop, on cancel dec v2 {
       v31: unit = runtime hex_console_log_string(v2)
     } step {
       v32: bool = eq v29, v28
@@ -126,7 +126,7 @@ fn Error.text(v0: obj) -> obj {
   v10: i64 = length v9
   v12: i64 = 0
   v11 = v12
-  loop {
+  loop, on cancel dec v7, v9 {
     v13: bool = ge v11, v10
     if v13 {
       dec v9

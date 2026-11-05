@@ -13,6 +13,10 @@ let write: (string, string) => unit
 // another thread when a function starts (T64).
 let status: () => int
 let problem: () => string
+// Whether the task was cancelled during the call (reference §12), and the
+// unwinding it then does (T69).
+let cancelled: () => bool
+let stop: () => unit
 
 // The error with `status` and `problem` that a `read` or `write` of `path`
 // met.
@@ -27,6 +31,7 @@ let failure = (path: string, status: int, problem: string): fsError =>
 pub let readText = (path: string): result<string, fsError> => {
   let text = read(path)
   let code = status()
+  if cancelled() { stop() }
   if code == 0 { Ok(text) } else { Error(failure(path, code, problem())) }
 }
 
@@ -34,5 +39,6 @@ pub let readText = (path: string): result<string, fsError> => {
 pub let writeText = (path: string, text: string): result<unit, fsError> => {
   write(path, text)
   let code = status()
+  if cancelled() { stop() }
   if code == 0 { Ok() } else { Error(failure(path, code, problem())) }
 }

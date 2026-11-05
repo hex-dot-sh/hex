@@ -130,7 +130,11 @@ impl Builder<'_, '_> {
             let next = s.let_(I64, Value::Arith(ArithOp::WrappingAdd, i, one, at));
             s.push(Stmt::Assign(i, next));
         });
-        self.push(Stmt::Loop { body, step });
+        self.push(Stmt::Loop {
+            body,
+            step,
+            held: Vec::new(),
+        });
         self.unit()
     }
 

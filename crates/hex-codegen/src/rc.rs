@@ -124,7 +124,7 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
             live = live_in(then, after, loops);
             live.extend(live_in(else_, after, loops));
         }
-        Stmt::Loop { body, step } => live = loop_head(body, step, after, loops).0,
+        Stmt::Loop { body, step, .. } => live = loop_head(body, step, after, loops).0,
         Stmt::Block { label, body } => {
             let mut inner = loops.to_vec();
             inner.push(Target::Block {
@@ -210,17 +210,21 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
                 });
                 continue;
             }
-            Stmt::Loop { body: inner, step } => {
-                let (_, next) = loop_head(inner, step, after, loops);
+            Stmt::Loop {
+                body: inner, step, ..
+            } => {
+                let (head, next) = loop_head(inner, step, after, loops);
                 let mut nested = loops.to_vec();
                 nested.push(Target::Loop {
                     exit: after.clone(),
                     next: next.clone(),
                 });
-                let (head, _) = loop_head(inner, step, after, loops);
                 body.push(Stmt::Loop {
                     body: insert_block(inner, &next, &nested, vars),
                     step: insert_block(step, &head, &nested, vars),
+                    // What each round starts with, released if the task is
+                    // cancelled at its budget point.
+                    held: head.iter().filter(|v| is_obj(v)).copied().collect(),
                 });
                 continue;
             }

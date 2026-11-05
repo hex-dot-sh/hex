@@ -2,9 +2,12 @@
 //!
 //! One worker thread per core runs tasks (see [`crate::task`]). Each worker
 //! has a queue of its own: a task it spawns or that yields goes there, and a
-//! woken task goes to the shared injector. A worker with nothing to do takes
-//! from the injector, then steals from another worker's queue, then sleeps
-//! until a task is queued. [`run`] returns when every task has finished.
+//! woken task goes to the shared injector. A worker takes from its own
+//! queue, then from the injector, then steals from another worker's queue,
+//! then sleeps until a task is queued. Every [`INJECTOR_EVERY`]th time it
+//! looks at the injector first, as Go does, so woken tasks run even while
+//! the tasks of its own queue keep yielding (T69). [`run`] returns when
+//! every task has finished.
 //!
 //! A task moves between threads only when it switches, at a yield, a park
 //! or a preemption point (D30). Reference counts are not atomic yet (T65),
@@ -19,6 +22,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::task::{new_task, resume, state, Task};
+
+/// How often a worker takes from the injector before its own queue.
+const INJECTOR_EVERY: u32 = 61;
 
 /// A task in a queue; only one worker runs it at a time.
 struct Queued(*mut Task);
@@ -67,8 +73,8 @@ impl Shared {
     }
 
     /// The next task for worker `index`: its own, the injector's, or one
-    /// stolen from another worker.
-    fn next(&self, index: usize) -> Option<*mut Task> {
+    /// stolen from another worker; the injector's first when `fair`.
+    fn next(&self, index: usize, fair: bool) -> Option<*mut Task> {
         let take = |queue: &Mutex<VecDeque<Queued>>, front: bool| {
             let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
             if front {
@@ -77,7 +83,13 @@ impl Shared {
                 queue.pop_back()
             }
         };
-        let found = take(&self.queues[index], true)
+        let first = if fair {
+            take(&self.injector, true)
+        } else {
+            None
+        };
+        let found = first
+            .or_else(|| take(&self.queues[index], true))
             .or_else(|| take(&self.injector, true))
             .or_else(|| {
                 let n = self.queues.len();
@@ -116,11 +128,13 @@ pub(crate) unsafe fn requeue(runtime: *const Shared, task: *mut Task) {
 
 fn work(shared: &Shared, index: usize) {
     WORKER.with(|w| w.set(Some((shared as *const Shared, index))));
+    let mut tick = 0u32;
     loop {
         if shared.stop.load(Ordering::Acquire) {
             break;
         }
-        let Some(task) = shared.next(index) else {
+        tick = tick.wrapping_add(1);
+        let Some(task) = shared.next(index, tick.is_multiple_of(INJECTOR_EVERY)) else {
             let guard = shared.sleep.lock().unwrap_or_else(|e| e.into_inner());
             if shared.queued.load(Ordering::Acquire) == 0 && !shared.stop.load(Ordering::Acquire) {
                 // The timeout is a safety net; a push always notifies.

@@ -1,14 +1,19 @@
-// Task (reference §12, D49, T68): run work at the same time. Every task
-// started in a `scope` finishes before the scope returns. A panic in one
-// cancels the others, then the caller of `scope`, `both` or `map` panics
-// with it. `timeout`, `sleep` and `isolate` come in T69.
+// Task (reference §12, D49, T68, T69): run work at the same time. Every
+// task started in a `scope` finishes before the scope returns. A panic in
+// one cancels the others, then the caller of `scope`, `both` or `map`
+// panics with it. A cancelled task stops at its next suspension point and
+// unwinds like a panic without a message (see `hex-runtime/src/scope.rs`).
 
 // What `scope` gives its closure, to start tasks in it with `spawn`.
 pub opaque type scope = int
 
-// How a closure run by the runtime ended. `Failed` is tag 0, which the
-// runtime gives back for a panic (see `hex-runtime/src/scope.rs`).
-type outcome<'a> = Failed | Done('a)
+// A panic that `isolate` caught.
+pub type panic = {message: string}
+
+// How a closure run by the runtime ended. The runtime gives back `Failed`,
+// tag 0, for a panic or a cancellation, and `TimedOut`, tag 2, when
+// `runTimed` ran out of time.
+type outcome<'a> = Failed | Done('a) | TimedOut
 
 // Runs the closure with a new scope, then waits for the scope's tasks.
 // It takes over the closure, so the closure is released before the wait
@@ -20,13 +25,22 @@ let spawnRaw: (scope, () => outcome<'a>) => int
 // The outcome of a task of the scope, once it has finished; `Failed` as
 // soon as any task of the scope panicked.
 let awaitRaw: (scope, int) => outcome<'a>
-// Unwinds with the panic the runtime gave with `Failed`.
+// Runs the closure on this task, cancelled after the milliseconds.
+let runTimed: (() => outcome<'a>, int) => outcome<'a>
+// Sleeps for the milliseconds; gives whether the task was cancelled.
+let sleepRaw: int => bool
+// Unwinds with the panic the runtime gave with `Failed`, or for the
+// task's cancellation when there is none.
 let rethrow: () => 'a
+// Whether `Failed` came with a panic, and its message, which stops the
+// unwinding for it.
+let panicked: () => bool
+let panicMessage: () => string
 
 let value = (outcome: outcome<'a>): 'a =>
   switch outcome {
   | Done(v) => v
-  | Failed => rethrow()
+  | _ => rethrow()
   }
 
 // Runs `f`, then waits for every task it started with `spawn`, and gives
@@ -43,17 +57,42 @@ pub let spawn = (s: scope, f: () => unit): unit => {
 
 // Runs `f` and `g` at the same time and gives both results.
 @onTask(0, 1)
-pub let both = (f: () => 'a, g: () => 'b): ('a, 'b) =>
-  scope(s => {
-    let a = spawnRaw(s, () => Done(f()))
-    let b = spawnRaw(s, () => Done(g()))
-    (value(awaitRaw(s, a)), value(awaitRaw(s, b)))
-  })
+pub let both = (f: () => 'a, g: () => 'b): ('a, 'b) => scope(s => {
+  let a = spawnRaw(s, () => Done(f()))
+  let b = spawnRaw(s, () => Done(g()))
+  (value(awaitRaw(s, a)), value(awaitRaw(s, b)))
+})
 
 // Runs `f` on every item at the same time; the results are in order.
 @onTask(1)
-pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> =>
-  scope(s => {
-    let tasks = xs->Array.map(x => spawnRaw(s, () => Done(f(x))))
-    tasks->Array.map(index => value(awaitRaw(s, index)))
+pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> => scope(s => {
+  let tasks = xs->Array.map(x => spawnRaw(s, () => Done(f(x))))
+  tasks->Array.map(index => value(awaitRaw(s, index)))
+})
+
+// Runs `f`, and gives `Error(Timeout)` if it has not finished after `ms`
+// milliseconds: `f` is then cancelled.
+@onTask(0)
+pub let timeout = (~ms: int, f: () => 'a): result<'a, taskError> =>
+  switch runTimed(() => Done(f()), ms) {
+  | Done(v) => Ok(v)
+  | TimedOut => Error(Timeout)
+  | Failed => rethrow()
+  }
+
+// Pauses the task for `ms` milliseconds, letting others run.
+pub let sleep = (~ms: int): unit => if sleepRaw(ms) { rethrow() }
+
+// Runs `f` on a task of its own, and gives `Error` with the message if it
+// panics, so one buggy job cannot stop the others.
+@onTask(0)
+pub let isolate = (f: () => 'a): result<'a, panic> => {
+  let outcome = runScope(s => {
+    let task = spawnRaw(s, () => Done(f()))
+    Done(value(awaitRaw(s, task)))
   })
+  switch outcome {
+  | Done(v) => Ok(v)
+  | _ => if panicked() { Error({message: panicMessage()}) } else { rethrow() }
+  }
+}

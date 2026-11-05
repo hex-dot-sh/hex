@@ -36,9 +36,15 @@ struct Ready {
     writer: Option<Waker>,
 }
 
+/// The action an [`after`] timer runs on the reactor thread.
+type Action = Box<dyn FnOnce() + Send>;
+
 struct Timer {
     fired: AtomicBool,
+    /// Taken under this lock, so a sleeping task that stops early can make
+    /// sure it is not woken after it has gone on (and perhaps ended).
     waker: Mutex<Option<Waker>>,
+    action: Mutex<Option<Action>>,
 }
 
 struct Reactor {
@@ -147,41 +153,103 @@ fn fire_due(reactor: &Reactor) {
     }
     for timer in fired {
         timer.fired.store(true, Ordering::Release);
-        if let Some(waker) = lock(&timer.waker).take() {
-            waker.wake();
+        {
+            let mut waker = lock(&timer.waker);
+            if let Some(waker) = waker.take() {
+                waker.wake();
+            }
         }
+        let action = lock(&timer.action).take();
+        if let Some(action) = action {
+            action();
+        }
+    }
+}
+
+/// Adds a timer that fires after `duration`, and wakes the reactor, whose
+/// poll may be waiting for a later one.
+fn add_timer(duration: Duration, timer: Arc<Timer>) -> u64 {
+    let reactor = reactor();
+    let id = NEXT_TIMER.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut timers = lock(&reactor.timers);
+        timers.due.push(Reverse((Instant::now() + duration, id)));
+        timers.pending.insert(id, timer);
+    }
+    let _ = reactor.wake.wake();
+    id
+}
+
+/// Takes a timer that has not fired out of the reactor.
+fn remove_timer(id: u64) -> Option<Arc<Timer>> {
+    lock(&reactor().timers).pending.remove(&id)
+}
+
+/// A timer started by [`after`].
+pub struct Alarm {
+    id: u64,
+}
+
+/// Runs `action` on the reactor thread after `duration`, unless the alarm
+/// is stopped first. The action must be short and must not wait.
+pub fn after(duration: Duration, action: impl FnOnce() + Send + 'static) -> Alarm {
+    let timer = Arc::new(Timer {
+        fired: AtomicBool::new(false),
+        waker: Mutex::new(None),
+        action: Mutex::new(Some(Box::new(action))),
+    });
+    Alarm {
+        id: add_timer(duration, timer),
+    }
+}
+
+impl Alarm {
+    /// Stops the alarm. Its action may have run already, or be running.
+    pub fn stop(self) {
+        remove_timer(self.id);
     }
 }
 
 /// Waits `duration`: a task parks and lets others run; a plain thread
 /// sleeps.
 pub fn sleep(duration: Duration) {
+    sleep_unless_cancelled(duration, false);
+}
+
+/// Waits `duration`, like [`sleep`]; with `cancellable`, a task stops
+/// waiting when it is cancelled (T69). Gives whether it stopped early.
+fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
     if !task::can_park() {
         std::thread::sleep(duration);
-        return;
+        return false;
     }
-    let reactor = reactor();
     let timer = Arc::new(Timer {
         fired: AtomicBool::new(false),
         waker: Mutex::new(Waker::current()),
+        action: Mutex::new(None),
     });
-    let id = NEXT_TIMER.fetch_add(1, Ordering::Relaxed);
-    {
-        let mut timers = lock(&reactor.timers);
-        timers.due.push(Reverse((Instant::now() + duration, id)));
-        timers.pending.insert(id, timer.clone());
+    let id = add_timer(duration, timer.clone());
+    let fired = || timer.fired.load(Ordering::Acquire);
+    if !cancellable {
+        while !fired() {
+            park();
+        }
+        return false;
     }
-    // The poll may be waiting for a later timer.
-    let _ = reactor.wake.wake();
-    while !timer.fired.load(Ordering::Acquire) {
-        park();
+    if crate::scope::park_until(fired) {
+        return false;
     }
+    remove_timer(id);
+    // Fired or not, the reactor must not wake this task once it goes on.
+    lock(&timer.waker).take();
+    true
 }
 
-/// `Task.sleep(~ms)`, for the stdlib (T69).
+/// `Task.sleep(~ms)`, for the stdlib (T69): gives whether the task was
+/// cancelled while it slept, as it then unwinds.
 #[no_mangle]
-pub extern "C" fn hex_task_sleep(ms: i64) {
-    sleep(Duration::from_millis(ms.max(0) as u64));
+pub extern "C" fn hex_task_sleep(ms: i64) -> bool {
+    sleep_unless_cancelled(Duration::from_millis(ms.max(0) as u64), true)
 }
 
 /// A source registered with the reactor; dropping it stops the reactor

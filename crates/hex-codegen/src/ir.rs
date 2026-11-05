@@ -133,8 +133,14 @@ pub enum Stmt {
     },
     /// Runs `body` then `step` again and again, until a `break`.
     /// `continue` in `body` goes on with `step`, which is how a `for` loop
-    /// still counts.
-    Loop { body: Vec<Stmt>, step: Vec<Stmt> },
+    /// still counts. Each round starts at a budget point (D30), where a
+    /// cancelled task unwinds (T69), releasing `held`: the objects the
+    /// function holds there, added by [`crate::rc::insert`].
+    Loop {
+        body: Vec<Stmt>,
+        step: Vec<Stmt>,
+        held: Vec<VarId>,
+    },
     /// Runs `body`; an [`Stmt::Exit`] with the same label leaves it early.
     /// Labels are unique in a function.
     Block { label: u32, body: Vec<Stmt> },
@@ -260,7 +266,7 @@ pub enum Const {
 
 /// Runtime functions that take over their object arguments, such as
 /// `Task.scope`, which releases its closure before it waits (D31).
-pub const TAKES_OVER: &[&str] = &["hex_task_scope", "hex_task_spawn"];
+pub const TAKES_OVER: &[&str] = &["hex_task_scope", "hex_task_spawn", "hex_task_timeout"];
 
 impl Value {
     /// The variables the value uses, each with whether it takes over the
@@ -439,8 +445,13 @@ fn block(
                 writeln!(f, "{pad}}}")?;
                 continue;
             }
-            Stmt::Loop { body, step } => {
-                writeln!(f, "{pad}loop {{")?;
+            Stmt::Loop { body, step, held } => {
+                if held.is_empty() {
+                    writeln!(f, "{pad}loop {{")?;
+                } else {
+                    let held: Vec<String> = held.iter().map(var).collect();
+                    writeln!(f, "{pad}loop, on cancel dec {} {{", held.join(", "))?;
+                }
                 block(f, program, function, body, depth + 1)?;
                 if !step.is_empty() {
                     writeln!(f, "{pad}}} step {{")?;

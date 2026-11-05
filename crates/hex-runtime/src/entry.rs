@@ -102,7 +102,9 @@ pub unsafe extern "C" fn hex_start(
                 Some(status) => status as i32,
                 None => {
                     release();
-                    let text = crate::unwind::take_failure().unwrap_or_default();
+                    // `main` is in no scope, so nothing cancels it.
+                    let text = crate::unwind::take_failure()
+                        .map_or_else(|| "panic\n".to_string(), |f| f.text);
                     crate::io::write_stderr(text.as_bytes());
                     crate::panic::PANIC_STATUS
                 }

@@ -637,7 +637,7 @@ impl Backend {
             ("hex_u128_mul_overflows", vec![U128; 2], Ty::Bool),
             ("hex_f32_rem", vec![Ty::F32, Ty::F32], Ty::F32),
             ("hex_alloc", vec![u64_, Ty::Obj], Ty::Obj),
-            ("hex_preempt", Vec::new(), Ty::Unit),
+            ("hex_preempt", Vec::new(), Ty::Bool),
             ("hex_stack_overflow", Vec::new(), Ty::Unit),
             ("hex_unwind", Vec::new(), Ty::Unit),
         ];
@@ -684,7 +684,13 @@ impl Backend {
             emit.stack_check(&mut b);
         }
         if function.conv == Conv::Hex {
-            emit.budget_check(&mut b);
+            // The function owns the objects passed to it.
+            let held: Vec<ClifValue> = function
+                .entry_cleanup
+                .iter()
+                .filter_map(|p| emit.get(&mut b, *p))
+                .collect();
+            emit.budget_check(&mut b, &held);
         }
         emit.block(&mut b, &function.body);
         if !emit.done {
@@ -730,7 +736,7 @@ fn collect_runtime(
                 collect_runtime(then, function, needed);
                 collect_runtime(else_, function, needed);
             }
-            Stmt::Loop { body, step } => {
+            Stmt::Loop { body, step, .. } => {
                 collect_runtime(body, function, needed);
                 collect_runtime(step, function, needed);
             }
@@ -849,8 +855,9 @@ impl Emit<'_> {
 
     /// At the start of a function and of every loop round: counts down the
     /// task's budget in the header at the start of its region, and lets
-    /// other tasks run when it is spent (D30, T63).
-    fn budget_check(&mut self, b: &mut FunctionBuilder) {
+    /// other tasks run when it is spent (D30, T63). A task that was
+    /// cancelled meanwhile releases `held` and unwinds (T69).
+    fn budget_check(&mut self, b: &mut FunctionBuilder, held: &[ClifValue]) {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
         let sp = b.ins().get_stack_pointer(pointer);
@@ -863,8 +870,14 @@ impl Emit<'_> {
         b.ins().brif(spent, preempt, &[], next, &[]);
         b.switch_to_block(preempt);
         b.set_cold_block(preempt);
-        self.call_runtime(b, "hex_preempt", &[]);
-        b.ins().jump(next, &[]);
+        let cancelled = self
+            .call_runtime(b, "hex_preempt", &[])
+            .expect("hex_preempt gives a bool");
+        let stop = b.create_block();
+        b.ins().brif(cancelled, stop, &[], next, &[]);
+        b.switch_to_block(stop);
+        b.set_cold_block(stop);
+        self.backend.unwind(b, &self.runtime, held);
         b.switch_to_block(next);
     }
 
@@ -922,12 +935,18 @@ impl Emit<'_> {
         b.ins().iadd(data, offset)
     }
 
-    fn call_runtime(&mut self, b: &mut FunctionBuilder, symbol: &str, args: &[ClifValue]) {
+    fn call_runtime(
+        &mut self,
+        b: &mut FunctionBuilder,
+        symbol: &str,
+        args: &[ClifValue],
+    ) -> Option<ClifValue> {
         let f = self
             .backend
             .module
             .declare_func_in_func(self.runtime[symbol], b.func);
-        b.ins().call(f, args);
+        let call = b.ins().call(f, args);
+        b.inst_results(call).first().copied()
     }
 
     fn block(&mut self, b: &mut FunctionBuilder, stmts: &[Stmt]) {
@@ -1085,12 +1104,14 @@ impl Emit<'_> {
                     None => self.done = true,
                 }
             }
-            Stmt::Loop { body, step } => {
+            Stmt::Loop { body, step, held } => {
                 let (head, next, exit) = (b.create_block(), b.create_block(), b.create_block());
                 b.ins().jump(head, &[]);
                 b.switch_to_block(head);
                 if self.function.conv == Conv::Hex {
-                    self.budget_check(b);
+                    let held: Vec<ClifValue> =
+                        held.iter().filter_map(|v| self.get(b, *v)).collect();
+                    self.budget_check(b, &held);
                 }
                 self.loops.push((exit, next));
                 self.done = false;

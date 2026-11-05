@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::OnceLock;
 
-use crate::panic::PANIC_STATUS;
+use crate::panic::{Failure, PANIC_STATUS};
 use crate::task::{self, TaskHeader};
 
 /// The table the compiler writes; see [`Code::read`].
@@ -123,10 +123,11 @@ pub unsafe fn enter(f: Entry, a: usize, b: usize) -> Option<u64> {
     (unwound == 0).then_some(result)
 }
 
-/// The text of the panic the running task unwound for, once.
-pub fn take_failure() -> Option<String> {
+/// The panic the running task unwound for, once; `None` also when it
+/// unwound because it was cancelled (T69).
+pub fn take_failure() -> Option<Failure> {
     let header = current_header()?;
-    // SAFETY: the running task's header; the text was boxed by `record`.
+    // SAFETY: the running task's header; the failure was boxed by `record`.
     unsafe {
         let failure = std::mem::replace(&mut (*header).failure, std::ptr::null_mut());
         (!failure.is_null()).then(|| *Box::from_raw(failure))
@@ -173,7 +174,7 @@ extern "C" fn unwind_from(mut fp: usize, mut ret: usize) -> ! {
 
 /// Ends the program with the panic being unwound, which cannot go on.
 fn fail(why: &str) -> ! {
-    let text = take_failure().unwrap_or_else(|| "panic\n".to_string());
+    let text = take_failure().map_or_else(|| "panic\n".to_string(), |f| f.text);
     crate::io::write_stderr(format!("{text}  (cannot unwind: {why})\n").as_bytes());
     std::process::exit(PANIC_STATUS)
 }

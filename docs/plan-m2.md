@@ -396,10 +396,66 @@ Disetujui lewat D38 dan D43:
     worker bawaan, dan 15 kali dengan 1 dan 2 worker. Contoh `Channel` dari
     §12, yang membuktikan D31, menunggu T71. Kasus `Task.timeout` di
     snapshot T67 dihapus dan kembali di T69.
-- [ ] **T69: `Task.timeout`, `sleep`, `isolate`.** Pembatalan di io dan titik
+- [x] **T69: `Task.timeout`, `sleep`, `isolate`.** Pembatalan di io dan titik
   jatah. `isolate` mengubah panic menjadi `Error(panic)` dengan
   `panic.message`. Test: e2e (termasuk `Task.sleep`, yang memakai
   `hex_task_sleep` dari T66), leak check setelah pembatalan.
+  Catatan:
+  - **API (D49):** `timeout(~ms, f)` → `result<'a, taskError>`, dengan
+    `type taskError = Timeout` di prelude; `sleep(~ms)`; `isolate(f)` →
+    `result<'a, Task.panic>`, dengan `Task.panic = {message: string}`.
+    Ketiganya ditulis dalam Hex di `lib/std/task.hex`. Tipe fungsi berlabel
+    tidak diperlukan, karena fungsi yang punya badan memakai parameter
+    berlabel biasa.
+  - **Pembatalan:**
+    - Membatalkan scope juga membatalkan scope di dalamnya, dan
+      membangunkan task-nya yang sedang menunggu.
+    - Task yang dibatalkan berhenti di titik suspensi berikutnya: titik
+      jatah (D30), `Task.sleep`, menunggu scope, dan setelah panggilan
+      `Fs`. Lalu ia di-unwind seperti panic, tanpa pesan.
+    - Closure `Task.scope` sendiri kini ikut dibatalkan saat task anaknya
+      panic. Header task menunjuk scope kode yang sedang jalan.
+    - Runtime memberi tahu kode lewat nilai kembali `hex_preempt`,
+      `hex_task_sleep` dan `hex_task_cancelled`. Header tidak menyimpan
+      tanda pembatalan, jadi `failure` yang null berarti task sedang
+      dibatalkan.
+  - **`Task.timeout`:** closure-nya jalan di task yang sama, dalam scope
+    sendiri yang dibatalkan oleh alarm reactor (`reactor::after`).
+    `outcome` mendapat `TimedOut` (tag 2). Aturan tangkapan T67 tetap
+    berlaku untuk closure-nya (`@onTask(0)`), supaya implementasinya bisa
+    pindah ke task lain tanpa mengubah bahasa.
+  - **`Task.isolate`:** task sendiri di scope sendiri. Pembatalan dari luar
+    diteruskan, bukan diubah menjadi `Error`. Panic kini menyimpan pesan
+    dan teksnya terpisah (`panic::Failure`).
+  - **IR:** `Stmt::Loop` mendapat `held`, yaitu objek yang dipegang di awal
+    setiap putaran, diisi oleh `rc::insert` dan dicetak
+    `loop, on cancel dec ...`. Titik jatah di awal fungsi memakai
+    `entry_cleanup`.
+  - **Perbaikan T68:** `finish` kini membangunkan task scope sambil
+    memegang lock-nya. Sebelumnya task scope bisa sudah selesai saat
+    dibangunkan.
+  - **Perbaikan T64:** worker hanya mengambil dari injector kalau antreannya
+    sendiri kosong. Akibatnya, dengan satu worker, task yang dibangunkan
+    reactor tidak pernah jalan selama task lain terus menyerah di titik
+    jatah. Kini setiap pengambilan ke-61 melihat injector dulu, seperti Go.
+    Test Rust: `a_woken_task_runs_while_another_keeps_yielding`.
+  - **Belum:** `Fs` tidak bisa dihentikan di tengah panggilan; pembatalan
+    berlaku setelah panggilannya kembali. Socket (T73) dan channel (T71)
+    akan menunggu lewat `scope::park_until` supaya ikut terbangun.
+  - **Test:**
+    - e2e `timeout_sleep_and_isolate`: urutan sleep, timeout lolos dan
+      habis, dan `isolate` untuk indeks, stack overflow dan `panic`.
+    - e2e `cancelled_tasks_stop_and_release_what_they_hold`: loop panjang,
+      sleep, task di dalam timeout, `isolate` dan timeout bersarang,
+      saudara yang panic, serta closure scope. Setiap kasus jalan dengan
+      worker bawaan dan dengan `HEX_WORKERS=1`, selesai di bawah 3 detik,
+      dan leak check-nya bersih.
+    - Stress: delapan skenario pembatalan, masing-masing 20 kali dengan
+      worker bawaan, 1 worker dan 2 worker (480 run), tanpa gagal.
+    - Test e2e itu gagal kalau `hex_preempt` mengabaikan pembatalan, kalau
+      titik jatah tidak melepas `held`, atau kalau sleep tidak terbangun.
+    - Test Rust `alarms_run_their_action_unless_stopped`.
+    - Kasus `Task.timeout` dan `Task.isolate` kembali ke snapshot T67.
 - [ ] **T70: `Shared`.** `make`, `get` (snapshot, tidak pernah menunggu),
   `update`, `modify` dengan parameter `mut`; angka lewat instruksi atomik,
   nilai besar lewat lock internal singkat; panic di `modify` membatalkan

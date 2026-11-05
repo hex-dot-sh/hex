@@ -789,6 +789,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.push(Stmt::Loop {
                     body,
                     step: Vec::new(),
+                    held: Vec::new(),
                 });
                 self.unit()
             }
@@ -1286,7 +1287,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let next = s.let_(ty, Value::Arith(op, counter, one, at));
                 s.push(Stmt::Assign(counter, next));
             });
-            s.push(Stmt::Loop { body, step });
+            s.push(Stmt::Loop {
+                body,
+                step,
+                held: Vec::new(),
+            });
         });
         self.push(Stmt::If {
             cond: any,
