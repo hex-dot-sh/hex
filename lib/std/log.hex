@@ -1,0 +1,46 @@
+// Log (D48, D49, D58, T72): one line per entry to standard error, in the
+// text format of Go's `slog`:
+//
+//   time=2026-10-29T10:15:02.123Z level=INFO msg=request method=GET
+//
+// Keys and values are quoted, with JSON escapes, when they are empty or
+// hold a space, `"`, `=` or a control character, so an entry is always one
+// line. See `hex-runtime/src/log.rs`.
+
+// The wall clock now, as `Time.t` shows it.
+let stamp: () => string
+// The text, quoted if it needs it.
+let quote: string => string
+// Writes the line and a line break in one piece.
+let write: string => unit
+
+let entry = (
+  level: string,
+  msg: string,
+  fields: option<array<(string, string)>>,
+): unit => {
+  let mut parts = [`time=${stamp()}`, `level=${level}`, `msg=${quote(msg)}`]
+  switch fields {
+  | Some(fields) =>
+    for (key, value) in fields {
+      parts->Array.push(`${quote(key)}=${quote(value)}`)
+    }
+  | None => ()
+  }
+  write(parts->Array.join(" "))
+}
+
+pub let info = (
+  msg: string,
+  ~fields: option<array<(string, string)>>=?,
+): unit => entry("INFO", msg, fields)
+
+pub let warn = (
+  msg: string,
+  ~fields: option<array<(string, string)>>=?,
+): unit => entry("WARN", msg, fields)
+
+pub let error = (
+  msg: string,
+  ~fields: option<array<(string, string)>>=?,
+): unit => entry("ERROR", msg, fields)

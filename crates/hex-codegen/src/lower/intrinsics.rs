@@ -17,7 +17,7 @@ use hex_types::{DefId, Type};
 use super::arrays::U64;
 use super::Builder;
 use crate::backend::element_size;
-use crate::ir::{Const, Conv, Function, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 
 /// The declarations the runtime implements: module, name, and the runtime
 /// function, which borrows its arguments and returns a new object.
@@ -39,6 +39,15 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Fs", "write", "hex_fs_write"),
     ("Fs", "status", "hex_fs_status"),
     ("Fs", "problem", "hex_fs_problem"),
+    ("Time", "monotonic", "hex_time_mono"),
+    ("Time", "wallClock", "hex_time_wall"),
+    ("Time", "wallText", "hex_time_text"),
+    ("Duration", "nanoText", "hex_duration_text"),
+    ("Log", "stamp", "hex_log_stamp"),
+    ("Log", "quote", "hex_log_quote"),
+    ("Log", "write", "hex_log_write"),
+    ("Env", "has", "hex_env_has"),
+    ("Env", "read", "hex_env_get"),
 ];
 
 /// How a `Shared` cell or a channel keeps a value (see
@@ -203,6 +212,14 @@ impl Builder<'_, '_> {
                     SharedKind::Word => ("hex_shared_put_word", self.as_word(*value, ty)),
                 };
                 self.let_(Ty::Unit, Value::Runtime(symbol, vec![*guard, word]))
+            }
+            // How long ago a `Time.t` was, by its monotonic clock, its first
+            // field (T72).
+            (("Time", "since"), [start]) => {
+                let then = self.field(*start, Some(0), I64);
+                let now = self.let_(I64, Value::Runtime("hex_time_mono", Vec::new()));
+                let at = self.cx.loc(span);
+                self.let_(I64, Value::Arith(ArithOp::Sub, now, then, at))
             }
             // `Channel` (T71): its queue keeps values as a `Shared` cell does.
             (("Channel", "make"), [room]) => {

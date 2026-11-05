@@ -1,0 +1,22 @@
+// Time (D48, D49, T72): a moment, with both clocks, as in Go. The wall
+// clock gives its text, RFC 3339 in UTC with milliseconds
+// (`2026-11-05T10:15:02.123Z`). The monotonic clock, which never goes
+// back, gives `since` and orders times: `mono` comes first, so the derived
+// Eq, Ord and Hash go by it. See `hex-runtime/src/clock.rs`.
+
+pub opaque type t = {mono: int, wall: int}
+
+// Nanoseconds on the monotonic clock, and since 1970 on the wall clock.
+let monotonic: () => int
+let wallClock: () => int
+// The text of a wall time.
+let wallText: int => string
+
+// The current time.
+pub let now = (): t => {mono: monotonic(), wall: wallClock()}
+
+// How long ago `start` was, by the monotonic clock.
+pub let since: t => Duration.t
+
+// Show (D48).
+let text = (time: t): string => wallText(time.wall)

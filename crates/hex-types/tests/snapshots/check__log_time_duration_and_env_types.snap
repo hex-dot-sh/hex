@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let started = () => Time.now()\\n\\\n         let took = (t: Time.t) => Time.since(t)\\n\\\n         let late = (t: Time.t) => Time.now() < t\\n\\\n         let limit = () => Duration.seconds(5) > Duration.milliseconds(10)\\n\\\n         let home = () => Env.get(\\\"HOME\\\")\\n\\\n         let plain = () => Log.info(\\\"ready\\\")\\n\\\n         let fielded = () => Log.warn(\\\"slow\\\", ~fields=[(\\\"ms\\\", \\\"12\\\")])\\n\\\n         let wrong = () => Log.error(\\\"bad\\\", ~fields=[(\\\"ms\\\", 12)])\\n\")"
+---
+started: () => Time.t
+took: Time.t => Duration.t
+late: Time.t => bool
+limit: () => bool
+home: () => option<string>
+plain: () => unit
+fielded: () => unit
+wrong: () => unit
+
+error: mismatched types
+ --> test.hex:8:44
+  |
+8 | let wrong = () => Log.error("bad", ~fields=[("ms", 12)])
+  |                   --------- the parameter's type comes from here
+  |                                            ^^^^^^^^^^^^ expected `array<(string, string)>`, found `array<(string, int)>`

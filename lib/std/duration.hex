@@ -1,0 +1,15 @@
+// Duration (D48, D49, T72): a length of time, in nanoseconds. Equal and
+// ordered as its length; shown as Go shows it: `350µs`, `1.24ms`, `2.5s`,
+// `1m30s`, `0s`.
+
+pub opaque type t = int
+
+pub let seconds = (n: int): t => n * 1000000000
+
+pub let milliseconds = (n: int): t => n * 1000000
+
+// The text of a length in nanoseconds.
+let nanoText: int => string
+
+// Show (D48).
+let text = (d: t): string => nanoText(d)

@@ -1207,3 +1207,19 @@ fn channel_types_and_errors() {
          let overSender = (tx: Channel.sender<int>) => for x in tx { Console.log(x) }\n"
     ));
 }
+
+#[test]
+fn log_time_duration_and_env_types() {
+    // T72 (D49): the signatures, `~fields` left out or given, and times
+    // compared; a field that is not a string is an error.
+    insta::assert_snapshot!(dump(
+        "let started = () => Time.now()\n\
+         let took = (t: Time.t) => Time.since(t)\n\
+         let late = (t: Time.t) => Time.now() < t\n\
+         let limit = () => Duration.seconds(5) > Duration.milliseconds(10)\n\
+         let home = () => Env.get(\"HOME\")\n\
+         let plain = () => Log.info(\"ready\")\n\
+         let fielded = () => Log.warn(\"slow\", ~fields=[(\"ms\", \"12\")])\n\
+         let wrong = () => Log.error(\"bad\", ~fields=[(\"ms\", 12)])\n"
+    ));
+}

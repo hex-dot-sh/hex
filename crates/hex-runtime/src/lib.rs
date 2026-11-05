@@ -14,10 +14,13 @@
 pub mod array;
 pub mod blocking;
 pub mod channel;
+pub mod clock;
 pub mod entry;
+pub mod env;
 pub mod fs;
 pub mod hash;
 pub mod io;
+pub mod log;
 pub mod num;
 pub mod object;
 pub mod panic;

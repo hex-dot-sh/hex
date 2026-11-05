@@ -2995,3 +2995,73 @@ Error({message: "boom"})
         assert!(took < Duration::from_secs(3), "{case} took {took:?}");
     }
 }
+
+/// `stderr` with each log line's time, which changes from run to run, as
+/// `<time>`, after checking it is RFC 3339 in UTC with milliseconds.
+fn log_lines(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(|line| match line.strip_prefix("time=") {
+            Some(rest) => {
+                let (time, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+                assert_eq!(time.len(), 24, "{time}");
+                assert!(
+                    time.ends_with('Z')
+                        && time.as_bytes()[10] == b'T'
+                        && time.as_bytes()[19] == b'.',
+                    "{time}"
+                );
+                format!("time=<time> {rest}\n")
+            }
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn log_time_duration_and_env() {
+    // T72 (D48, D49, D58): `Log` lines in the text format of Go's `slog`,
+    // quoted only when needed; `Time.now`, `Time.since` and comparing
+    // times by the monotonic clock; `Duration` shown as Go shows it;
+    // `Env.get`.
+    let source = r#"type stamp = {at: Time.t, took: Duration.t}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let started = Time.now()
+  Task.sleep(~ms=20)
+  let took = Time.since(started)
+  Console.log(took >= Duration.milliseconds(20) && took < Duration.seconds(5))
+  Console.log((started < Time.now(), started == started))
+  Console.log([Duration.seconds(90), Duration.milliseconds(1500), Duration.milliseconds(0)])
+  Console.log((Duration.seconds(1) == Duration.milliseconds(1000), Duration.seconds(3700)))
+  let s: stamp = {at: started, took: Duration.milliseconds(2)}
+  Console.log((String.length(`${s.at}`), s.took))
+  Console.log((Env.get("HEX_T72"), Env.get("HEX_T72_UNSET"), Env.get(""), Env.get("A=B")))
+  Log.info("request", ~fields=[("method", "GET"), ("path", "/todos"), ("status", "200")])
+  Log.warn("slow request", ~fields=[("note", "two words"), ("empty", ""), ("say", `"hi"`)])
+  Log.error("job panicked", ~fields=[("a=b", "line\nbreak"), ("path", "C:\\dir")])
+  Log.info("done")
+  Ok()
+}
+"#;
+    let dir = workdir("logtime");
+    let file = dir.join("logtime.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("logtime"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("HEX_T72", "a b")
+        .env_remove("HEX_T72_UNSET")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(
+        stdout,
+        "true\n(true, true)\n[1m30s, 1.5s, 0s]\n(true, 1h1m40s)\n(24, 2ms)\n\
+         (Some(\"a b\"), None, None, None)\n"
+    );
+    insta::assert_snapshot!(log_lines(&stderr));
+    assert_eq!(output.status.code(), Some(0));
+}

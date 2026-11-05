@@ -84,6 +84,7 @@ Sudah diputuskan:
 | D55 | Detail `@deriving(json)`: nama fungsi, hanya `int`/`float`, `option` lawan field opsional, bentuk varian | T61 |
 | D56 | `Shared`: closure `modify` memberi kembali nilainya, lock plus jalur atomik untuk `int`, tanpa Eq/Ord/Hash | T70 |
 | D57 | `Channel.bounded(n)` dengan `n < 1` panic; channel tanpa ruang dibahas bersama `select` | T71 |
+| D58 | Kutip di baris `Log` seperti `slog` Go, juga untuk `msg` dan key | T72 |
 
 Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
 memakainya, jadi bisa tetap terbuka selama M2.
@@ -571,9 +572,41 @@ Disetujui lewat D38 dan D43:
 
 ### F4. Stdlib server
 
-- [ ] **T72: `Log`, `Time`, `Duration`, `Env`** dengan API dari D49: level dan
+- [x] **T72: `Log`, `Time`, `Duration`, `Env`** dengan API dari D49: level dan
   field log dalam format D48, `Time.now`, `Time.since`,
   `Duration.seconds`, `Env.get`. Test: e2e, snapshot format log.
+  Catatan: stdlib di `lib/std/{log,time,duration,env}.hex`, runtime di
+  `hex-runtime/src/{log,clock,env}.rs`.
+  - **`Log.info`, `warn`, `error`** menerima `(msg, ~fields=?)`. Setiap entri
+    satu baris ke stderr, ditulis dalam satu kali tulis, sehingga baris dari
+    task di thread berbeda tidak tercampur. stdout di-flush dulu.
+    Formatnya
+    `time=2026-11-05T09:08:00.457Z level=INFO msg=request method=GET`.
+  - **Kutip (D58):** key dan nilai, termasuk `msg`, dikutip dengan escape
+    JSON hanya kalau kosong atau berisi spasi, `"`, `=`, atau karakter
+    kontrol, seperti `slog`. Backslash saja tidak perlu kutip.
+  - **`Time.t`:** `{mono, wall}` dalam nanodetik, opaque. `mono` di depan,
+    jadi Eq, Ord dan Hash turunan mengikuti jam monotonic (D49).
+    `Time.since` mengurangkan jam monotonic. Show-nya RFC 3339 UTC dengan
+    milidetik (D48).
+  - **`Duration.t`:** `int` nanodetik, opaque. Ada `seconds` dan
+    `milliseconds`. Show-nya meniru `time.Duration.String` Go persis
+    (`1m30s`, `1.5s`, `350µs`, `0s`).
+  - **`Env.get`** memberi `option<string>`. Nama kosong atau berisi `=`
+    memberi `None`. Nilai yang bukan UTF-8 dibaca dengan U+FFFD.
+  - **Belum:** `Log.collect`, `Time.withFixed` dan `Env.withVars` (stdlib
+    §7, bersama `hex test`); format JSON dan level debug (D48.6, D49);
+    `Instant` terpisah (D49).
+  - **Perbaikan T58:** Show turunan memanggil fungsi Show stdlib dengan
+    `inc` pada nilainya, juga untuk tipe yang disimpan sebagai angka.
+    `Console.log((Duration.seconds(90), ...))` crash dengan SIGBUS.
+    Sekarang `inc` hanya untuk objek.
+  - **Test:**
+    - unit test Rust: teks durasi (termasuk `i64::MIN`/`MAX`), RFC 3339
+      (termasuk 29 Februari dan sebelum 1970), dan aturan kutip.
+    - e2e dengan snapshot baris log (waktunya diganti `<time>` setelah
+      formatnya dicek).
+    - snapshot type checker.
 
 ### F5. Http
 

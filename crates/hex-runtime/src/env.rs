@@ -1,0 +1,40 @@
+//! `Env` (D49, T72): environment variables.
+
+use crate::object::Header;
+use crate::string::{bytes, hex_string_new};
+
+/// # Safety
+///
+/// `name` must be a live string.
+unsafe fn lookup(name: *const Header) -> Option<String> {
+    // SAFETY: a string's bytes are UTF-8.
+    let name = unsafe { std::str::from_utf8_unchecked(bytes(name)) };
+    // A name with `=` or NUL cannot be set; `var_os` would panic on it.
+    if name.is_empty() || name.contains(['=', '\0']) {
+        return None;
+    }
+    // A value that is not UTF-8 is read with U+FFFD in its place.
+    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+}
+
+/// Whether the variable `name` is set.
+///
+/// # Safety
+///
+/// `name` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_env_has(name: *const Header) -> bool {
+    unsafe { lookup(name) }.is_some()
+}
+
+/// The value of the variable `name`, or "" when it is not set.
+///
+/// # Safety
+///
+/// `name` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_env_get(name: *const Header) -> *mut Header {
+    let value = unsafe { lookup(name) }.unwrap_or_default();
+    // SAFETY: valid UTF-8 of that length.
+    unsafe { hex_string_new(value.as_ptr(), value.len() as u64) }
+}

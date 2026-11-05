@@ -78,7 +78,9 @@ impl Lowerer<'_> {
         let decl = self.checked.types.get(id)?;
         let module = self.res.file_modules.get(self.res.def(*id).file as usize)?;
         let function = match (module.as_str(), decl.name.as_str()) {
-            ("HashMap" | "HashSet" | "Map" | "Json" | "Shared", "t") => "text",
+            ("HashMap" | "HashSet" | "Map" | "Json" | "Shared" | "Time" | "Duration", "t") => {
+                "text"
+            }
             ("Json", "decodeError") => "errorText",
             ("Channel", "sender") => "senderText",
             ("Channel", "receiver") => "receiverText",
@@ -140,7 +142,9 @@ impl Builder<'_, '_> {
         let (module, function) = self.cx.show_function(ty)?;
         let concrete = fun(vec![ty.clone()], Type::con(TyCon::String));
         let func = self.cx.stdlib_instance(&module, function, &concrete, at)?;
-        if borrow {
+        // The call takes a reference of its own; a value stored as a number,
+        // such as a `Duration.t`, has none to take (T72).
+        if borrow && self.vars[value.0 as usize] == Ty::Obj {
             self.push(Stmt::Inc(value));
         }
         Some(self.let_(Ty::Obj, Value::Call(func, vec![value])))

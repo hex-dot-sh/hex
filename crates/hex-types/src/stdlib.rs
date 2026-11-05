@@ -98,6 +98,26 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/channel.hex",
         include_str!("../../../lib/std/channel.hex"),
     ),
+    (
+        "Duration",
+        "std/duration.hex",
+        include_str!("../../../lib/std/duration.hex"),
+    ),
+    (
+        "Time",
+        "std/time.hex",
+        include_str!("../../../lib/std/time.hex"),
+    ),
+    (
+        "Env",
+        "std/env.hex",
+        include_str!("../../../lib/std/env.hex"),
+    ),
+    (
+        "Log",
+        "std/log.hex",
+        include_str!("../../../lib/std/log.hex"),
+    ),
 ];
 
 /// The file name and text of the stdlib module `name`, if it ships.

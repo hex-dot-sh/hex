@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: log_lines(&stderr)
+---
+time=<time> level=INFO msg=request method=GET path=/todos status=200
+time=<time> level=WARN msg="slow request" note="two words" empty="" say="\"hi\""
+time=<time> level=ERROR msg="job panicked" "a=b"="line\nbreak" path=C:\dir
+time=<time> level=INFO msg=done

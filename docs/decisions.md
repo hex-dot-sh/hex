@@ -1192,3 +1192,21 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   lagi bersama `select` (§12: "later versions").
 - **Keputusan:** A.
 - **Status:** diputuskan (Damaera, 2026-11-05)
+
+## [2026-11-05] D58. Kutip di baris `Log` (T72)
+- **Konteks:** D48.6 memberi aturan "nilai yang berisi spasi atau `"` diberi
+  kutip", dengan contoh `level=INFO msg="request" method=GET`. Di contoh itu
+  `msg` dikutip walaupun tidak berisi spasi, padahal `method=GET` tidak.
+  `slog` Go menulis `msg=request`. Aturan itu juga tidak menyebut nilai
+  kosong, `=`, atau baris baru: nilai `"a\nb"` tanpa kutip memecah satu
+  baris log menjadi dua.
+- **Pertanyaan dan usulan:**
+  1. **`msg`.** Opsi: (a) seperti nilai lain, dikutip hanya kalau perlu
+     (`msg=request`, seperti Go); (b) selalu dikutip, seperti contoh D48.
+     Usulan: (a).
+  2. **Kapan dikutip.** Opsi: (a) seperti Go: nilai kosong, atau berisi
+     spasi, `"`, `=`, atau karakter kontrol (termasuk baris baru); berlaku
+     juga untuk key; (b) hanya spasi dan `"`, sesuai teks D48. Usulan: (a),
+     supaya satu entri log selalu satu baris yang bisa dibaca ulang.
+- **Keputusan:** (a) untuk keduanya.
+- **Status:** diputuskan (Damaera, 2026-11-05)
