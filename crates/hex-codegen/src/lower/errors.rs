@@ -132,7 +132,7 @@ impl Builder<'_, '_> {
             let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
             let converted = s.convert_error(error, &from, &to, expr.span);
             let returned = s.construct_fields(1, vec![converted]);
-            s.leave(Stmt::Return(returned));
+            s.return_(returned);
         });
         self.push(Stmt::If {
             cond: ok,

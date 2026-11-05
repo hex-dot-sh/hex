@@ -1150,3 +1150,34 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
      `@deriving(flags)`.
 - **Keputusan:** sesuai usulan, termasuk butir 2.
 - **Status:** diputuskan (Damaera, 2026-11-03)
+
+## [2026-11-05] D56. Detail `Shared` di M2 (T70)
+- **Konteks:** Reference §12 dan D49 memberi `Shared.modify(s, f: (mut 'a)
+  => 'b)`, tetapi di §10 parameter `mut` adalah salinan lokal: "The caller's
+  data never changes". Tipe fungsi juga tidak punya `mut` (`(mut int) =>
+  int` tidak bisa di-parse). Jadi tidak ada cara bagi `modify` untuk melihat
+  perubahan `f`, padahal `store.hex` bergantung padanya. Selain itu, §12
+  berkata "updates to one Shared value run one at a time" sekaligus "a
+  number updates with a single atomic instruction"; dan Eq/Ord/Hash untuk
+  `Shared.t` tidak disebut (Show-nya `<Shared>`, D48).
+- **Pertanyaan dan usulan:**
+  1. **Perubahan di `modify` kembali ke `Shared`.** Opsi: (a) argumen
+     `modify` harus closure yang ditulis di tempat dengan parameter `mut`,
+     `(mut s) => ...`; compiler membuat closure itu juga memberi kembali
+     nilai `s` terakhir di setiap `return` dan di akhir badannya, seperti
+     `@inout` (D9). Nilai fungsi lain menjadi error yang menyarankan bentuk
+     itu. (b) Ubah API menjadi `modify(s, f: 'a => ('a, 'b))`, berbeda dari
+     spec dan `store.hex`. Usulan: (a).
+  2. **Angka.** Opsi: (a) setiap `update` menjalankan `f` tepat sekali di
+     bawah lock (sesuai "one at a time"); `get` untuk angka adalah satu
+     load atomik; untuk `int` dengan closure `n => n + e` atau `n => n - e`
+     (`e` literal atau variabel), compiler memakai penjumlahan atomik
+     (compare-and-swap, overflow tetap panic seperti `+`). (b) Semua
+     `update` angka lewat loop compare-and-swap, sehingga `f` bisa jalan
+     lebih dari sekali saat ada perebutan. (c) Selalu lock; jalur atomik di
+     M3. Usulan: (a).
+  3. **Eq, Ord, Hash.** Opsi: (a) tidak ada, seperti fungsi; error-nya
+     menyarankan membandingkan `Shared.get`. (b) Membandingkan nilai saat
+     ini. Usulan: (a), karena hasil (b) bisa langsung basi.
+- **Keputusan:** (a) untuk ketiganya.
+- **Status:** diputuskan (Damaera, 2026-11-05)

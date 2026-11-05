@@ -1,0 +1,46 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type state = {mut count: int}\\n\\\n         type holder = {hits: Shared.t<int>}\\n\\\n         let make = () => Shared.make({count: 0})\\n\\\n         let bump = (s: Shared.t<state>) => s->Shared.modify((mut v) => {\\n  \\\n         v.count = v.count + 1\\n  v.count\\n})\\n\\\n         let counted = (s: Shared.t<int>) => {\\n  let mut seen = 0\\n  \\\n         let n = s->Shared.update(n => {\\n    seen = seen + 1\\n    n + 1\\n  })\\n  \\\n         let _ = s->Shared.modify((mut v) => seen = v)\\n  n + seen\\n}\\n\\\n         let inc = (v: state): state => {...v, count: v.count + 1}\\n\\\n         let byValue = (s: Shared.t<state>) => s->Shared.modify(inc)\\n\\\n         let notMut = (s: Shared.t<state>) => s->Shared.modify(v => v.count)\\n\\\n         let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b\\n\\\n         let inRecord = (a: holder) => a < a\\n\")"
+---
+make: () => Shared.t<state>
+bump: Shared.t<state> => int
+counted: Shared.t<int> => int
+inc: state => state
+byValue: Shared.t<state> => state
+notMut: Shared.t<state> => int
+same: (Shared.t<int>, Shared.t<int>) => bool
+inRecord: holder => bool
+
+error: `Shared.modify` needs a closure written at the call
+  --> test.hex:18:56
+   |
+18 | let byValue = (s: Shared.t<state>) => s->Shared.modify(inc)
+   |                                                        ^^^ a function value cannot give its changes back
+   |
+   = help: write the closure here, as in `s->Shared.modify((mut v) => ...)`, and change `v` in it
+
+error: the closure given to `Shared.modify` must take the value as `mut`
+  --> test.hex:19:55
+   |
+19 | let notMut = (s: Shared.t<state>) => s->Shared.modify(v => v.count)
+   |                                                       ^ `v` is not `mut`, so changes to it are lost
+   |
+   = help: write `(mut v) => ...`; to only read the value, use `Shared.get`
+
+error: cannot use `==` on `Shared.t<int>`
+  --> test.hex:20:52
+   |
+20 | let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b
+   |                                                    ^ `Shared.t<int>` does not implement `Eq`
+   |                                                      -- `==` needs `Eq`
+   |
+   = help: `Shared` values cannot be compared or hashed; compare the values `Shared.get` gives instead
+
+error: cannot use `<` on `holder`
+  --> test.hex:21:31
+   |
+21 | let inRecord = (a: holder) => a < a
+   |                               ^ `holder` does not implement `Ord`
+   |                                 - `<` needs `Ord`
+   |
+   = help: `holder` holds a `Shared` value, which cannot be compared or hashed; compare the values `Shared.get` gives instead

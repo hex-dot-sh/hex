@@ -120,6 +120,9 @@ pub struct Checked {
     /// The functions `@deriving(json)` writes, with their type and whether
     /// they write JSON (`toJson`) or read it (`fromJson`).
     pub json_values: HashMap<DefId, (DefId, bool)>,
+    /// The closures given to `Shared.modify`, by span: each gives back the
+    /// last value of its `mut` parameter with its result (D56).
+    pub gives_back: HashSet<Span>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -533,6 +536,62 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether `ty` is `Shared.t`, which has no Eq, Ord or Hash (D56).
+    fn is_shared(&self, ty: &Type) -> bool {
+        let Type::Con(TyCon::Named(id), _) = ty else {
+            return false;
+        };
+        let def = self.res.def(*id);
+        def.name == "t"
+            && self.res.stdlib_files.contains(&def.file)
+            && self
+                .res
+                .file_modules
+                .get(def.file as usize)
+                .map(String::as_str)
+                == Some("Shared")
+    }
+
+    /// Whether the declared type `ty` holds a `Shared` value somewhere,
+    /// which is what makes it incomparable rather than a function.
+    fn holds_shared(&self, ty: &Type, seen: &mut HashSet<DefId>) -> bool {
+        if self.is_shared(ty) {
+            return true;
+        }
+        match ty {
+            Type::Con(TyCon::Named(id), args) => {
+                if args.iter().any(|arg| self.holds_shared(arg, seen)) {
+                    return true;
+                }
+                if !seen.insert(*id) {
+                    return false;
+                }
+                let Some(decl) = self.out.types.get(id) else {
+                    return false;
+                };
+                match &decl.body {
+                    DeclBody::Alias(ty) => self.holds_shared(ty, seen),
+                    DeclBody::Record(fields) => fields
+                        .iter()
+                        .any(|field| self.holds_shared(&field.ty, seen)),
+                    DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
+                        CtorPayload::None => false,
+                        CtorPayload::Tuple(types) => {
+                            types.iter().any(|ty| self.holds_shared(ty, seen))
+                        }
+                        CtorPayload::Record => {
+                            self.holds_shared(&Type::Con(TyCon::Named(ctor.id), Vec::new()), seen)
+                        }
+                    }),
+                }
+            }
+            Type::Con(_, args) | Type::Tuple(args) => {
+                args.iter().any(|arg| self.holds_shared(arg, seen))
+            }
+            _ => false,
+        }
+    }
+
     fn is_rigid(&mut self, ty: &Type) -> bool {
         matches!(self.subst.shallow(ty), Type::Var(var) if self.subst.is_rigid(var))
     }
@@ -559,6 +618,16 @@ impl Checker<'_> {
             Trait::Num => "`Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented \
                            by the number types, such as `int` and `float`"
                 .to_string(),
+            _ if self.is_shared(&ty) => "`Shared` values cannot be compared or hashed; \
+                                          compare the values `Shared.get` gives instead"
+                .to_string(),
+            _ if self.holds_shared(&ty, &mut HashSet::new()) => {
+                let [name] = self.show(&[&ty]).try_into().expect("one");
+                format!(
+                    "`{name}` holds a `Shared` value, which cannot be compared or hashed; \
+                     compare the values `Shared.get` gives instead"
+                )
+            }
             _ => {
                 "functions cannot be compared or hashed; compare their results instead".to_string()
             }
@@ -3669,6 +3738,7 @@ impl Checker<'_> {
             slot_exprs.push(value);
         }
         self.inout_args(callee, &slot_exprs);
+        self.gives_back_arg(callee, &slot_exprs);
         let mut labeled: Vec<(&Name, Span, Type)> = Vec::new();
         for arg in args {
             let ArgKind::Labeled { label, value } = &arg.kind else {
@@ -4069,6 +4139,65 @@ impl Checker<'_> {
                 self.out.flags.insert(id);
             }
         }
+    }
+
+    /// Checks that the closure `Shared.modify` changes the value with is
+    /// written at the call with a `mut` parameter, which the compiler has it
+    /// give back (D56).
+    fn gives_back_arg(&mut self, callee: &Expr, args: &[Option<&Expr>]) {
+        let ExprKind::Var(path) = &callee.kind else {
+            return;
+        };
+        let Some(&index) = self
+            .res
+            .uses
+            .get(&path.last().span)
+            .and_then(|id| self.res.gives_back.get(id))
+        else {
+            return;
+        };
+        let Some(Some(arg)) = args.get(index) else {
+            return;
+        };
+        let shown: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+        let shown = shown.join(".");
+        let diagnostic = match &arg.kind {
+            ExprKind::Function(function) => match function.params.first().map(|p| &p.kind) {
+                Some(ParamKind::Positional { mutable: true, .. }) => {
+                    self.out.gives_back.insert(arg.span);
+                    return;
+                }
+                Some(ParamKind::Positional { pattern, .. }) => {
+                    let name = match &pattern.kind {
+                        PatternKind::Var(name) => name.text.clone(),
+                        _ => "v".to_string(),
+                    };
+                    Diagnostic::error(
+                        format!("the closure given to `{shown}` must take the value as `mut`"),
+                        function.params[0].span,
+                    )
+                    .with_label(format!("`{name}` is not `mut`, so changes to it are lost"))
+                    .with_help(format!(
+                        "write `(mut {name}) => ...`; to only read the value, use `Shared.get`"
+                    ))
+                }
+                _ => Diagnostic::error(
+                    format!("the closure given to `{shown}` must take the value as `mut`"),
+                    arg.span,
+                )
+                .with_label("it takes no value")
+                .with_help("write `(mut v) => ...`"),
+            },
+            _ => Diagnostic::error(
+                format!("`{shown}` needs a closure written at the call"),
+                arg.span,
+            )
+            .with_label("a function value cannot give its changes back")
+            .with_help(format!(
+                "write the closure here, as in `s->{shown}((mut v) => ...)`, and change `v` in it"
+            )),
+        };
+        self.report(diagnostic);
     }
 
     /// Reports a label `callee` does not take; returns the label it

@@ -778,7 +778,7 @@ fn task_closures_capture_no_let_mut() {
     insta::assert_snapshot!(keeps(
         "let reads = () => {\n  let mut n = 1\n  n = n + 1\n  Task.both(() => n + 1, () => n * 2)\n}\n\
          let shared = s => {\n  let hits = Shared.make(0)\n  \
-         s->Task.spawn(() => hits->Shared.update(n => n + 1))\n}\n\
+         s->Task.spawn(() => {\n    let _ = hits->Shared.update(n => n + 1)\n  })\n}\n\
          let own = xs => Task.map(xs, x => {\n  let mut total = 0\n  \
          [x]->Array.forEach(y => total = total + y)\n  total\n})\n\
          let inScope = () => {\n  let mut n = 0\n  Task.scope(s => n = n + 1)\n  n\n}\n\
@@ -1166,4 +1166,27 @@ fn programs_need_main() {
         ),
         ""
     );
+}
+
+#[test]
+fn shared_types_and_errors() {
+    // T70 (reference §12, D56): the closure of `Shared.modify` is written at
+    // the call and takes the value as `mut`; a `Shared` value has no Eq.
+    // The closures of `update` and `modify` run on the spot, so they may
+    // change a `let mut` (§5).
+    insta::assert_snapshot!(dump(
+        "type state = {mut count: int}\n\
+         type holder = {hits: Shared.t<int>}\n\
+         let make = () => Shared.make({count: 0})\n\
+         let bump = (s: Shared.t<state>) => s->Shared.modify((mut v) => {\n  \
+         v.count = v.count + 1\n  v.count\n})\n\
+         let counted = (s: Shared.t<int>) => {\n  let mut seen = 0\n  \
+         let n = s->Shared.update(n => {\n    seen = seen + 1\n    n + 1\n  })\n  \
+         let _ = s->Shared.modify((mut v) => seen = v)\n  n + seen\n}\n\
+         let inc = (v: state): state => {...v, count: v.count + 1}\n\
+         let byValue = (s: Shared.t<state>) => s->Shared.modify(inc)\n\
+         let notMut = (s: Shared.t<state>) => s->Shared.modify(v => v.count)\n\
+         let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b\n\
+         let inRecord = (a: holder) => a < a\n"
+    ));
 }

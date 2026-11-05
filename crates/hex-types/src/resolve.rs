@@ -97,6 +97,9 @@ pub struct Resolution {
     /// The closure parameters of stdlib functions that keep the closure or
     /// run it on another task, by index (§5).
     pub closure_marks: HashMap<DefId, Vec<(usize, ClosureMark)>>,
+    /// The closure parameter of a stdlib function whose closure gives back
+    /// the last value of its `mut` parameter, by index (D56).
+    pub gives_back: HashMap<DefId, usize>,
     /// `Error.t`, once the program uses the `Error` module (D16).
     pub error_type: Option<DefId>,
     /// The functions `@deriving(json)` writes, with the span of their
@@ -1114,7 +1117,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The internal attributes of a stdlib declaration: `@inout(0)`,
-    /// `@stores(2)`, `@onTask(0, 1)` (see [`crate::stdlib`]).
+    /// `@stores(2)`, `@onTask(0, 1)`, `@givesBack(1)` (see [`crate::stdlib`]).
     fn stdlib_marks(&mut self, item: &Item, id: DefId) {
         for decorator in &item.decorators {
             let [name] = decorator.name.segments.as_slice() else {
@@ -1131,6 +1134,11 @@ impl<'a> Resolver<'a> {
                 .collect();
             match name.text.as_str() {
                 "inout" => self.res.inout.entry(id).or_default().extend(indices),
+                "givesBack" => {
+                    if let Some(&index) = indices.first() {
+                        self.res.gives_back.insert(id, index);
+                    }
+                }
                 "stores" | "onTask" => {
                     let mark = if name.text == "stores" {
                         ClosureMark::Stores

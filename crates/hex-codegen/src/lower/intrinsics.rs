@@ -41,6 +41,19 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Fs", "problem", "hex_fs_problem"),
 ];
 
+/// How a `Shared` cell keeps a value (see `hex_runtime::shared`).
+enum SharedKind {
+    Object,
+    Float,
+    /// Integers, `bool`, `char` and `unit`, as an `i64`.
+    Word,
+}
+
+const I64: Ty = Ty::Int {
+    bits: 64,
+    signed: true,
+};
+
 /// The declarations that are values, not functions.
 const CONSTANTS: &[(&str, &str, f64)] = &[
     ("Float", "pi", std::f64::consts::PI),
@@ -146,12 +159,58 @@ impl Builder<'_, '_> {
                 Ty::Obj,
                 Value::Runtime("hex_task_panic_message", Vec::new()),
             ),
-            (("Fs", "cancelled"), []) => {
+            // `Shared` (T70): the cell keeps an object, or the bits of
+            // anything else as one word.
+            (("Shared", "make"), [value]) => {
+                let ty = self.cx.ty(&types[0], span);
+                let (symbol, word) = match self.shared_kind(ty, span)? {
+                    SharedKind::Object => ("hex_shared_make_object", *value),
+                    SharedKind::Float => ("hex_shared_make_float", *value),
+                    SharedKind::Word => ("hex_shared_make_word", self.as_word(*value, ty)),
+                };
+                self.let_(Ty::Obj, Value::Runtime(symbol, vec![word]))
+            }
+            (("Shared", "get"), [cell]) => match self.shared_kind(stored, span)? {
+                SharedKind::Object => self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_shared_get_object", vec![*cell]),
+                ),
+                SharedKind::Float => {
+                    self.let_(Ty::F64, Value::Runtime("hex_shared_get_float", vec![*cell]))
+                }
+                SharedKind::Word if stored == Ty::Unit => {
+                    self.let_(Ty::Unit, Value::Const(Const::Unit))
+                }
+                SharedKind::Word => {
+                    let word = self.let_(I64, Value::Runtime("hex_shared_get_word", vec![*cell]));
+                    if stored == I64 {
+                        word
+                    } else {
+                        self.let_(stored, Value::IntToInt(word))
+                    }
+                }
+            },
+            (("Shared", "lock"), [cell]) => {
+                self.let_(Ty::Obj, Value::Runtime("hex_shared_lock", vec![*cell]))
+            }
+            (("Shared", "put"), [guard, value]) => {
+                let ty = self.cx.ty(&types[1], span);
+                let (symbol, word) = match self.shared_kind(ty, span)? {
+                    SharedKind::Object => ("hex_shared_put_object", *value),
+                    SharedKind::Float => ("hex_shared_put_float", *value),
+                    SharedKind::Word => ("hex_shared_put_word", self.as_word(*value, ty)),
+                };
+                self.let_(Ty::Unit, Value::Runtime(symbol, vec![*guard, word]))
+            }
+            // The closure of `Shared.modify`, which the compiler made give
+            // back its parameter (D56): the same object.
+            (("Shared", "givesBack"), [closure]) => *closure,
+            (("Fs" | "Shared", "cancelled"), []) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs", "stop"), []) => self.leave(Stmt::Unwind),
+            (("Task", "rethrow") | ("Fs" | "Shared", "stop"), []) => self.leave(Stmt::Unwind),
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;
@@ -287,5 +346,31 @@ impl super::Lowerer<'_> {
         });
         self.wrappers.insert(key, code);
         code
+    }
+}
+
+impl Builder<'_, '_> {
+    /// How a `Shared` cell keeps values stored as `ty`; `None`, after an
+    /// error, for the types it cannot keep yet.
+    fn shared_kind(&mut self, ty: Ty, span: Span) -> Option<SharedKind> {
+        match ty {
+            Ty::Obj => Some(SharedKind::Object),
+            Ty::F64 => Some(SharedKind::Float),
+            Ty::F32 | Ty::Int { bits: 128, .. } => {
+                self.cx
+                    .unsupported("`Shared` of `f32`, `i128` or `u128`", "M3", span);
+                None
+            }
+            _ => Some(SharedKind::Word),
+        }
+    }
+
+    /// `value`, stored as `ty`, as the `i64` a cell of words keeps.
+    fn as_word(&mut self, value: VarId, ty: Ty) -> VarId {
+        match ty {
+            I64 => value,
+            Ty::Unit => self.let_(I64, Value::Const(Const::Int(0))),
+            _ => self.let_(I64, Value::IntToInt(value)),
+        }
     }
 }

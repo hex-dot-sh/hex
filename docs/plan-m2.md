@@ -82,6 +82,7 @@ Sudah diputuskan:
 | D53 | LSP dasar dimajukan dari M4; `AGENTS.md` menunjuk ke `CLAUDE.md` | — |
 | D54 | `[native]` di `hex.toml` "planned for M4"; field tak dikenal tetap error | T59a |
 | D55 | Detail `@deriving(json)`: nama fungsi, hanya `int`/`float`, `option` lawan field opsional, bentuk varian | T61 |
+| D56 | `Shared`: closure `modify` memberi kembali nilainya, lock plus jalur atomik untuk `int`, tanpa Eq/Ord/Hash | T70 |
 
 Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
 memakainya, jadi bisa tetap terbuka selama M2.
@@ -456,10 +457,73 @@ Disetujui lewat D38 dan D43:
       titik jatah tidak melepas `held`, atau kalau sleep tidak terbangun.
     - Test Rust `alarms_run_their_action_unless_stopped`.
     - Kasus `Task.timeout` dan `Task.isolate` kembali ke snapshot T67.
-- [ ] **T70: `Shared`.** `make`, `get` (snapshot, tidak pernah menunggu),
+- [x] **T70: `Shared`.** `make`, `get` (snapshot, tidak pernah menunggu),
   `update`, `modify` dengan parameter `mut`; angka lewat instruksi atomik,
   nilai besar lewat lock internal singkat; panic di `modify` membatalkan
   perubahan (D22). Test: stress test, `store.hex` dari todo-api.
+  Catatan: stdlib di `lib/std/shared.hex`, runtime di
+  `hex-runtime/src/shared.rs`. Cell adalah objek runtime yang menyimpan
+  satu word: bit angka, `bool` atau `char`, atau sebuah objek yang dibagi
+  (D41) sebelum masuk. Cell sendiri dibagi sejak dibuat.
+  - **Membaca:** angka cukup satu load atomik. Untuk objek, pembaca
+    menghitung dirinya di salah satu dari dua penghitung menurut epoch cell.
+    Penulis mengganti objek, memajukan epoch, lalu menunggu pembaca epoch
+    lama (beberapa instruksi) sebelum melepas objek lama. Pembaca tidak
+    pernah menunggu penulis.
+  - **Mengubah:** `update` dan `modify` memegang lock, berupa antrean task
+    yang park. Lock diserahkan langsung ke task berikutnya secara FIFO, dan
+    pembatalan (T69) membangunkan task yang menunggu. Lock dipegang lewat
+    objek guard, jadi panic di `f` melepas guard saat unwinding, dan cell
+    tetap berisi nilai lama (D22). `f` bekerja pada snapshot yang dibagi,
+    sehingga perubahannya menyalin lapisan luar (lihat T65; optimasinya di
+    M3). `return` atau `?` di closure `modify` adalah return biasa, jadi
+    perubahan sebelumnya tetap disimpan.
+  - **Closure `modify` (D56):** ditulis di tempat dengan parameter `mut`.
+    Type checker mencatat span-nya (`@givesBack(1)`), dan codegen membuat
+    closure itu mengembalikan pasangan (hasil, nilai terakhir parameter) di
+    setiap return (`Builder::return_`). Nilai fungsi, atau closure tanpa
+    `mut`, menjadi error dengan saran.
+  - **Jalur atomik (D56):** `update(s, n => n + e)`, `e + n` dan `n - e`
+    pada `int`, dengan `e` literal atau variabel, menjadi
+    compare-and-swap. Overflow tidak mengubah apa-apa, lalu `+` di kode
+    panic seperti biasa, di kolom operatornya. Penambahan tidak boleh
+    mendarat di tengah `f` milik update lain, jadi ia mendaftar dulu di
+    state cell. Update yang memegang lock memberi tanda `UPDATING` dan
+    menunggu penambahan yang sedang berjalan; penambahan yang melihat tanda
+    itu memakai `update` stdlib. Jadi biayanya tiga operasi atomik, bukan
+    satu instruksi seperti tertulis di §12; satu instruksi hanya mungkin
+    kalau tidak ada update lain pada `Shared` yang sama.
+  - **Eq, Ord, Hash** tidak ada (D56): `cell` di Hex memuat fungsi, jadi
+    tidak bisa dibandingkan. Error-nya menyarankan `Shared.get`, juga untuk
+    record yang memuat `Shared`. Show-nya `<Shared>` (D48).
+  - **Belum:** `Shared` dari `f32`, `i128` dan `u128` (error "cannot be
+    compiled yet", "comes with M3").
+  - **Perbaikan T64 (scheduler):** wake bisa hilang. Saat sinyal lama
+    `NOTIFIED` masih ada, `park` menghapusnya dengan store biasa lalu
+    membaca flag-nya, sedangkan `wake` hanya membaca status, melihat
+    `NOTIFIED`, lalu berhenti. Dengan Acquire/Release saja, kedua sisi bisa
+    melihat nilai lama (pola store-buffer; di Apple silicon load Acquire
+    memakai `LDAPR`), dan task park selamanya. Sekarang setiap perubahan
+    status adalah read-modify-write: `swap` di `park` dan `leave`, dan
+    `wake` menulis ulang `NOTIFIED`. Ketahuan dari stress test lock
+    `Shared`: macet 15 dari 40 run sebelum perbaikan, 0 dari 40 sesudahnya.
+  - **Perbaikan T65 dan T68:** nilai top-level berupa objek tidak dibagi,
+    jadi hitungannya berubah non-atomik dari banyak thread. Program yang
+    membaca array top-level dari `Task.map` rusak di 20 dari 20 run (bocor,
+    crash, keluaran kosong). Sekarang `init` membagi setiap global objek.
+  - **Test:**
+    - unit test runtime dan `tests/shared.rs`: objek yang diracuni saat
+      dilepas tidak pernah sampai ke pembaca. Test ini terbukti crash kalau
+      penulis tidak menunggu pembaca.
+    - stress penambahan lawan update dengan pengawas waktu: menangkap wake
+      yang hilang di 3 dari 10 run kode lama.
+    - snapshot error type checker dan IR jalur atomik.
+    - e2e semua jenis nilai; banyak task dengan invarian yang tidak pernah
+      rusak; panic dan timeout membatalkan perubahan; timeout saat
+      menunggu lock. E2e ini terbukti gagal kalau tanda `UPDATING`
+      diabaikan.
+    - `store.hex` todo-api apa adanya, dipakai 100 task.
+    - Stress 100 run dengan 1, 2, 4 dan semua worker: 0 gagal.
 - [ ] **T71: `Channel`.** `bounded(n)`, `send` menunggu saat penuh,
   `for x in rx` berakhir saat sender terakhir dilepas (D31). Test: e2e
   contoh reference §12.

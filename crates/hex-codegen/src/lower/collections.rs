@@ -67,7 +67,7 @@ impl Lowerer<'_> {
         let decl = self.checked.types.get(id)?;
         let module = self.res.file_modules.get(self.res.def(*id).file as usize)?;
         let function = match (module.as_str(), decl.name.as_str()) {
-            ("HashMap" | "HashSet" | "Map" | "Json", "t") => "text",
+            ("HashMap" | "HashSet" | "Map" | "Json" | "Shared", "t") => "text",
             ("Json", "decodeError") => "errorText",
             _ => return None,
         };

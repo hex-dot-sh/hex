@@ -538,6 +538,9 @@ struct Builder<'a, 'b> {
     dead: bool,
     /// How many block labels are taken.
     labels: u32,
+    /// In a closure given to `Shared.modify`, its `mut` parameter, whose
+    /// last value it returns with its result (D56).
+    gives_back: Option<DefId>,
 }
 
 impl<'a, 'b> Builder<'a, 'b> {
@@ -557,6 +560,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             lazy,
             dead: false,
             labels: 0,
+            gives_back: None,
         }
     }
 
@@ -612,7 +616,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     Some(e) => s.tail(e),
                     None => {
                         let unit = s.unit();
-                        s.leave(Stmt::Return(unit));
+                        s.return_(unit);
                     }
                 });
                 self.push(Stmt::If { cond, then, else_ });
@@ -631,9 +635,25 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             _ => {
                 let value = self.expr(expr);
-                self.leave(Stmt::Return(value));
+                self.return_(value);
             }
         }
+    }
+
+    /// Returns `value`; a closure given to `Shared.modify` returns it with
+    /// the last value of its `mut` parameter (D56).
+    fn return_(&mut self, value: VarId) -> VarId {
+        let Some(id) = self.gives_back else {
+            return self.leave(Stmt::Return(value));
+        };
+        let var = self.locals[&id];
+        let current = if self.boxes.contains(&id) {
+            self.read_box(var, id)
+        } else {
+            var
+        };
+        let pair = self.construct_fields(0, vec![value, current]);
+        self.leave(Stmt::Return(pair))
     }
 
     fn unit(&mut self) -> VarId {
@@ -812,7 +832,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     Some(v) => self.expr(v),
                     None => self.unit(),
                 };
-                self.leave(Stmt::Return(value))
+                self.return_(value)
             }
             ExprKind::Assign { target, value } => {
                 let value = self.expr(value);
@@ -1516,12 +1536,10 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         let ret = self.ty_at(expr.span);
         if self.cx.bodies.contains_key(&id) {
-            // The callee's type at this call gives its type arguments.
-            let scheme = self.cx.checked.def_types[&id].clone();
-            let used = self.type_at(callee.span);
-            let mut subst = HashMap::new();
-            bind(&scheme.ty, &used, &mut subst);
-            let func = self.cx.instance(id, subst, callee.span);
+            if let Some(value) = self.atomic_update(callee, id, &values) {
+                return value;
+            }
+            let func = self.instance_at(callee, id);
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             return self.let_(ret, Value::Call(func, args));
         }
@@ -1553,6 +1571,111 @@ impl<'a, 'b> Builder<'a, 'b> {
             });
         }
         self.call_value(expr, callee, &values)
+    }
+}
+
+impl Builder<'_, '_> {
+    /// The instance of the function `id` that `callee` calls: the callee's
+    /// type at the call gives its type arguments.
+    fn instance_at(&mut self, callee: &Expr, id: DefId) -> FuncId {
+        let scheme = self.cx.checked.def_types[&id].clone();
+        let used = self.type_at(callee.span);
+        let mut subst = HashMap::new();
+        bind(&scheme.ty, &used, &mut subst);
+        self.cx.instance(id, subst, callee.span)
+    }
+
+    /// `s->Shared.update(n => n + e)`, `e + n` or `n - e` on an `int`,
+    /// where `e` is a literal or a variable: one atomic addition, unless an
+    /// update holds the lock, which this then waits for through the
+    /// stdlib's `update` (D56). Overflow panics at the operator, as in the
+    /// closure.
+    fn atomic_update(&mut self, callee: &Expr, id: DefId, values: &[&Expr]) -> Option<VarId> {
+        let def = self.cx.res.def(id);
+        let module = self.cx.res.file_modules.get(def.file as usize)?;
+        if (module.as_str(), def.name.as_str()) != ("Shared", "update")
+            || !self.cx.res.stdlib_files.contains(&def.file)
+        {
+            return None;
+        }
+        let [shared, closure] = values else {
+            return None;
+        };
+        let ExprKind::Function(function) = &closure.kind else {
+            return None;
+        };
+        let [Param {
+            kind:
+                ParamKind::Positional {
+                    pattern:
+                        Pattern {
+                            kind: PatternKind::Var(name),
+                            ..
+                        },
+                    ..
+                },
+            ..
+        }] = function.params.as_slice()
+        else {
+            return None;
+        };
+        let body = match &function.body.kind {
+            ExprKind::Block(stmts) => match stmts.as_slice() {
+                [hex_syntax::ast::Stmt {
+                    kind: StmtKind::Expr(e),
+                    ..
+                }] => e,
+                _ => return None,
+            },
+            _ => &function.body,
+        };
+        let ExprKind::Binary {
+            op,
+            op_span,
+            lhs,
+            rhs,
+        } = &body.kind
+        else {
+            return None;
+        };
+        let is_param = |e: &Expr| {
+            matches!(&e.kind, ExprKind::Var(path)
+                if path.segments.len() == 1 && path.last().text == name.text)
+        };
+        let simple =
+            |e: &Expr| !is_param(e) && matches!(&e.kind, ExprKind::Int { .. } | ExprKind::Var(_));
+        let (delta, op, runtime) = match op {
+            BinaryOp::Add if is_param(lhs) && simple(rhs) => (rhs, ArithOp::Add, "hex_shared_add"),
+            BinaryOp::Add if is_param(rhs) && simple(lhs) => (lhs, ArithOp::Add, "hex_shared_add"),
+            BinaryOp::Sub if is_param(lhs) && simple(rhs) => (rhs, ArithOp::Sub, "hex_shared_sub"),
+            _ => return None,
+        };
+        if self.type_at(body.span) != Type::con(TyCon::Int) {
+            return None;
+        }
+        let int = order_ty();
+        let cell = self.expr(shared);
+        let delta = self.expr(delta);
+        let at = self.cx.loc(*op_span);
+        let result = self.var(int);
+        let fast = self.let_(Ty::Bool, Value::Runtime("hex_shared_adding", vec![cell]));
+        let (then, _) = self.nested(|s| {
+            let old = s.let_(int, Value::Runtime(runtime, vec![cell, delta]));
+            let new = s.let_(int, Value::Arith(op, old, delta, at));
+            s.push(Stmt::Assign(result, new));
+        });
+        let (else_, _) = self.nested(|s| {
+            let closure = s.expr(closure);
+            let func = s.instance_at(callee, id);
+            let new = s.let_(int, Value::Call(func, vec![cell, closure]));
+            s.push(Stmt::Assign(result, new));
+        });
+        self.push(Stmt::If {
+            cond: fast,
+            then,
+            else_,
+        });
+        Some(result)
     }
 }
 

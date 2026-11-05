@@ -512,7 +512,10 @@ fn leave(state: u8) {
     unsafe {
         let task = running.task;
         if state != state::PARKING {
-            (*task).state.store(state, Ordering::Release);
+            // A swap, not a store: like every change of the state, it is a
+            // read-modify-write, so this task sees what a waker did before
+            // its `wake` (see `park`).
+            (*task).state.swap(state, Ordering::AcqRel);
         }
         switch(&mut (*task).sp, *running.scheduler);
     }
@@ -546,8 +549,17 @@ pub fn park() {
         Ordering::Acquire,
     ) {
         Ok(_) => leave(state::PARKING),
-        // Woken already: take the notice and go on.
-        Err(_) => task.state.store(state::RUNNABLE, Ordering::Release),
+        // Woken already: take the notice and go on. Every change of the
+        // state is a read-modify-write, a later `wake` included, even of a
+        // task already notified: so either that `wake` comes first and this
+        // swap sees what its waker did before it, such as setting the flag
+        // the caller checks next, or it comes after and sees `RUNNABLE`,
+        // and the next `park` returns at once. With a plain store here and
+        // a plain load there, both could miss the other, and the task
+        // would park for good (T70).
+        Err(_) => {
+            task.state.swap(state::RUNNABLE, Ordering::AcqRel);
+        }
     }
 }
 
@@ -577,7 +589,10 @@ impl Waker {
             let now = task.state.load(Ordering::Acquire);
             let next = match now {
                 state::PARKED => state::RUNNABLE,
-                state::RUNNABLE | state::PARKING | state::YIELDED => state::NOTIFIED,
+                // Notified already: written again all the same (see `park`).
+                state::RUNNABLE | state::PARKING | state::YIELDED | state::NOTIFIED => {
+                    state::NOTIFIED
+                }
                 _ => return,
             };
             if task

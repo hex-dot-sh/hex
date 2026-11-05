@@ -6,7 +6,9 @@
 //! Only these files may declare values without a body, and they mark some
 //! parameters with internal attributes: `@inout(i)` for a parameter that
 //! changes the caller's variable (D9), and `@stores(i)` or `@onTask(i)` for
-//! a closure parameter that is kept or run on another task (§5, D10).
+//! a closure parameter that is kept or run on another task (§5, D10), and
+//! `@givesBack(i)` for the closure of `Shared.modify`, which gives back the
+//! last value of its `mut` parameter (D56).
 
 /// Read before every file: its items need no module name.
 pub const PRELUDE: (&str, &str) = (
@@ -85,6 +87,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         "Task",
         "std/task.hex",
         include_str!("../../../lib/std/task.hex"),
+    ),
+    (
+        "Shared",
+        "std/shared.hex",
+        include_str!("../../../lib/std/shared.hex"),
     ),
 ];
 

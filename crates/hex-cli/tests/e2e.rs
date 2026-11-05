@@ -2698,3 +2698,190 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
         assert!(took < Duration::from_secs(3), "{case} took {took:?}");
     }
 }
+
+#[test]
+fn shared_values_of_every_kind() {
+    // T70 (reference §12, D56): `make`, `get`, `update` and `modify` on a
+    // number, a float, a bool, a char, a small integer, a string and a
+    // record; Show is `<Shared>` (D48). A `return` or `?` in the closure of
+    // `modify` keeps what it changed, as any return does.
+    let source = r#"type state = {mut a: int, mut b: int, mut names: array<string>}
+type holder = {hits: Shared.t<int>}
+
+let check = (n: int): result<int, string> => if n > 0 { Ok(n) } else { Error("not positive") }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let hits = Shared.make(0)
+  Console.log(hits->Shared.update(n => n + 1))
+  Console.log(hits->Shared.update(n => 10 + n))
+  Console.log(hits->Shared.update(n => n - 20))
+  Console.log(hits->Shared.update(n => n * 3))
+  Console.log(hits->Shared.get)
+  let step = 5
+  Console.log(hits->Shared.update(n => n + step))
+  Console.log(Shared.make(1.5)->Shared.update(x => x * 2.0))
+  Console.log(Shared.make(true)->Shared.update(x => !x))
+  Console.log(Shared.make('a')->Shared.update(c => if c == 'a' { 'b' } else { c }))
+  Console.log(Shared.make(200u8)->Shared.update(n => n + 55u8))
+  Console.log(Shared.make("hi")->Shared.update(s => `${s}!`))
+  Console.log(Shared.make(())->Shared.get)
+  let s = Shared.make({a: 1, b: 0, names: []})
+  let r = s->Shared.modify((mut v) => {
+    v.a = v.a + 1
+    v.names->Array.push("x")
+    "changed"
+  })
+  Console.log((r, s->Shared.get))
+  Console.log(s->Shared.modify((mut v) => {
+    v.b = 1
+    v.a = check(-1)?
+    Ok(v.a)
+  }))
+  Console.log(s->Shared.modify((mut v) => {
+    if v.b == 1 { return "early" }
+    v.b = 2
+    "late"
+  }))
+  Console.log(s->Shared.get)
+  let held: holder = {hits: hits}
+  Console.log(held)
+  Ok()
+}
+"#;
+    let run = run("sharedkinds", source, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"1
+11
+-9
+-27
+-27
+-22
+3.0
+false
+b
+255
+hi!
+()
+("changed", {a: 2, b: 0, names: ["x"]})
+Error("not positive")
+early
+{a: 2, b: 1, names: ["x"]}
+{hits: <Shared>}
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn shared_updates_run_one_at_a_time() {
+    // T70 (reference §12, D22, D56): additions, which are atomic, and other
+    // updates from many tasks lose nothing; readers always see a whole
+    // value; a panic in `modify` leaves the old value; a timeout stops an
+    // update while its `f` runs, or while it waits for the lock.
+    let source = r#"type state = {mut a: int, mut b: int, mut log: array<int>}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let hits = Shared.make(0)
+  let _ = Array.make(2000, 0)->Task.map(_ => {
+    let _ = hits->Shared.update(n => n + 1)
+    hits->Shared.update(n => n * 1 + 1)
+  })
+  Console.log(hits->Shared.get)
+  let s = Shared.make({a: 100, b: 0, log: []})
+  let torn = Shared.make(0)
+  let _ = Array.make(200, 0)->Task.map(_ => {
+    s->Shared.modify((mut v) => {
+      v.a = v.a - 1
+      v.log->Array.push(v.a)
+      v.b = v.b + 1
+    })
+    let seen = s->Shared.get
+    if seen.a + seen.b != 100 || Array.length(seen.log) != seen.b {
+      let _ = torn->Shared.update(n => n + 1)
+    }
+  })
+  let last = s->Shared.get
+  Console.log((last.a, last.b, Array.length(last.log), torn->Shared.get))
+  Console.log(Task.isolate(() => s->Shared.modify((mut v) => {
+    v.a = 999
+    if v.a > 0 { panic("boom") }
+  })))
+  Console.log(s->Shared.get.a)
+  Console.log(Task.timeout(~ms=50, () => s->Shared.modify((mut v) => {
+    v.a = 7
+    Task.sleep(~ms=5000)
+  })))
+  Console.log(s->Shared.get.a)
+  let waited = Task.scope(sc => {
+    sc->Task.spawn(() => s->Shared.modify((mut v) => {
+      Task.sleep(~ms=300)
+      v.a = 1
+    }))
+    Task.sleep(~ms=50)
+    let more = Task.timeout(~ms=50, () => s->Shared.update(v => {...v, a: 2}))
+    let added = Task.timeout(~ms=50, () => hits->Shared.update(n => n + 1))
+    (more, added)
+  })
+  Console.log(waited)
+  Console.log((s->Shared.get.a, hits->Shared.get))
+  Ok()
+}
+"#;
+    for (case, run, took) in run_each("sharedtasks", source, &[&[]]) {
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(
+            run.stdout,
+            "4000\n(-100, 200, 200, 0)\nError({message: \"boom\"})\n-100\nError(Timeout)\n\
+             -100\n(Error(Timeout), Ok(4001))\n(1, 4001)\n",
+            "{case}"
+        );
+        assert_eq!(run.status, 0, "{case}");
+        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+    }
+}
+
+#[test]
+fn shared_todo_store_example() {
+    // `examples/todo-api/src/store.hex` as written (T70), used by many tasks.
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/todo-api/src");
+    let dir = workdir("sharedstore");
+    for file in ["todo.hex", "store.hex"] {
+        std::fs::copy(examples.join(file), dir.join(file)).unwrap();
+    }
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let store = Store.make()
+  let added = Array.make(100, 0)->Task.map(_ => Store.add(store, "todo"))
+  Console.log(Array.length(added))
+  let all = Store.all(store)
+  Console.log((Array.length(all), all->Array.get(0), all->Array.get(99)))
+  Console.log(Task.map([1, 2, 500], id => Store.update(store, id, t => {...t, done: true})))
+  Console.log(Store.get(store, 2))
+  let removed = Task.map([1, 1, 4, 500], id => Store.remove(store, id))
+  Console.log(removed->Array.filter(r => r)->Array.length)
+  Console.log((Array.length(Store.all(store)), Store.get(store, 1)))
+  Console.log(Store.add(store, "last"))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &main, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"100
+(100, Some({id: 1, title: "todo", done: false}), Some({id: 100, title: "todo", done: false}))
+[Some({id: 1, title: "todo", done: true}), Some({id: 2, title: "todo", done: true}), None]
+Some({id: 2, title: "todo", done: true})
+2
+(98, None)
+{id: 101, title: "last", done: false}
+"#
+    );
+    assert_eq!(run.status, 0);
+}

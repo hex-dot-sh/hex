@@ -59,9 +59,10 @@ fn init() -> unit {
   v7 = v5
   v8 = v6
   set g1 = v7
+  v10: unit = runtime hex_share(v8)
   set g2 = v8
-  v10: unit = ()
-  return v10
+  v11: unit = ()
+  return v11
 }
 
 extern fn drop(i64, obj)(v0: obj, v1: u64) -> unit {

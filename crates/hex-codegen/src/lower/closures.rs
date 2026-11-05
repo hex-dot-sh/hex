@@ -388,7 +388,14 @@ impl Builder<'_, '_> {
             return self.unit();
         };
         let ret_type = *ret;
-        let ret = self.cx.ty(&ret_type, span);
+        // A closure given to `Shared.modify` returns a pair: its result and
+        // its parameter's last value (D56).
+        let gives_back = self.cx.checked.gives_back.contains(&span);
+        let ret = if gives_back {
+            Ty::Obj
+        } else {
+            self.cx.ty(&ret_type, span)
+        };
 
         // The values to capture, in the order they are first used.
         let mut ids = Vec::new();
@@ -439,6 +446,23 @@ impl Builder<'_, '_> {
         }
         let mut params = vec![env];
         params.extend(inner.params(function, &param_types));
+        if gives_back {
+            let name = match function.params.first().map(|p| &p.kind) {
+                Some(ParamKind::Positional { pattern, .. }) => match &pattern.kind {
+                    PatternKind::Var(name) => Some(name.span),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match name.and_then(|name| inner.cx.res.bindings.get(&name)) {
+                Some(&id) => inner.gives_back = Some(id),
+                None => inner.cx.unsupported(
+                    "this pattern for the value of `Shared.modify`",
+                    "M3",
+                    span,
+                ),
+            }
+        }
         inner.tail(&function.body);
         let (vars, body) = (inner.vars, inner.body);
         let target = &mut self.cx.program.functions[code.0 as usize];

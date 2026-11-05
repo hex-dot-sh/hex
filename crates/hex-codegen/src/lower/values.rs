@@ -16,7 +16,7 @@ use hex_syntax::ast::{Let, Name, Pattern, PatternKind};
 
 use super::closures::Lazy;
 use super::{Builder, Lowerer};
-use crate::ir::{Conv, FuncId, Function, GlobalId, Stmt, Ty};
+use crate::ir::{Conv, FuncId, Function, GlobalId, Stmt, Ty, Value};
 
 /// The names `pattern` binds, in order.
 fn names(pattern: &Pattern) -> Vec<&Name> {
@@ -118,6 +118,11 @@ impl<'a> Lowerer<'a> {
             b.let_binding(binding);
             for id in bound {
                 if let (Some(&global), Some(&var)) = (b.cx.globals.get(&id), b.locals.get(&id)) {
+                    // Every task can read a top-level value, on any thread,
+                    // so its counts change atomically (D41, T70).
+                    if b.vars[var.0 as usize] == Ty::Obj {
+                        b.let_(Ty::Unit, Value::Runtime("hex_share", vec![var]));
+                    }
                     b.push(Stmt::SetGlobal(global, var));
                 }
             }

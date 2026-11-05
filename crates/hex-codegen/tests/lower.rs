@@ -193,3 +193,22 @@ fn task_scope_takes_over_its_closure() {
          Ok()\n}\n"
     ));
 }
+
+#[test]
+fn shared_additions_and_modify() {
+    // T70 (D56): `n => n + 1` on an `int` is one atomic addition, unless an
+    // update holds the lock, when it takes the stdlib's `update`; its
+    // overflow panics at the `+`. The closure of `modify` returns its result
+    // with its parameter's last value, at every return. A top-level object
+    // is shared as it is set, since any task may read it.
+    insta::assert_snapshot!(ir("type state = {mut count: int}\n\
+         let hits = Shared.make(0)\n\
+         pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         let _ = hits->Shared.update(n => n + 1)\n  \
+         let s = Shared.make({count: 0})\n  \
+         let _ = s->Shared.modify((mut v) => {\n    \
+         if v.count > 9 { return false }\n    \
+         v.count = v.count + 1\n    \
+         true\n  })\n  \
+         Ok()\n}\n"));
+}
