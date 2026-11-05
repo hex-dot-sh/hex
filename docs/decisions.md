@@ -1181,3 +1181,14 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
      ini. Usulan: (a), karena hasil (b) bisa langsung basi.
 - **Keputusan:** (a) untuk ketiganya.
 - **Status:** diputuskan (Damaera, 2026-11-05)
+
+## [2026-11-05] D57. `Channel.bounded(0)`
+- **Konteks:** Reference §12 memberi `Channel.bounded(n)` "with room for `n`
+  values", tetapi tidak menyebut `n` nol atau negatif. Muncul di T71.
+- **Opsi:** A. `n < 1` panic. B. `bounded(0)` menjadi channel tanpa ruang
+  seperti di Go: setiap `send` menunggu sampai nilainya diambil.
+- **Usulan:** A. Spec tidak meminta channel tanpa ruang, dan aturan ketat
+  bisa dilonggarkan nanti tanpa merusak program (seperti D54). B dibahas
+  lagi bersama `select` (§12: "later versions").
+- **Keputusan:** A.
+- **Status:** diputuskan (Damaera, 2026-11-05)

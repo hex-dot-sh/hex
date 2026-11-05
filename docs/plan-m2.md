@@ -83,6 +83,7 @@ Sudah diputuskan:
 | D54 | `[native]` di `hex.toml` "planned for M4"; field tak dikenal tetap error | T59a |
 | D55 | Detail `@deriving(json)`: nama fungsi, hanya `int`/`float`, `option` lawan field opsional, bentuk varian | T61 |
 | D56 | `Shared`: closure `modify` memberi kembali nilainya, lock plus jalur atomik untuk `int`, tanpa Eq/Ord/Hash | T70 |
+| D57 | `Channel.bounded(n)` dengan `n < 1` panic; channel tanpa ruang dibahas bersama `select` | T71 |
 
 Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
 memakainya, jadi bisa tetap terbuka selama M2.
@@ -550,8 +551,8 @@ Disetujui lewat D38 dan D43:
   - **Eq, Ord, Hash** tidak ada, seperti `Shared` (D56), juga untuk record
     yang memuat ujung channel. Show-nya `<Channel.sender>` dan
     `<Channel.receiver>`.
-  - **`bounded(n)` dengan `n < 1`** panic. Spec hanya menyebut "room for n
-    values"; channel tanpa ruang seperti di Go tidak dibuat. Lokasi
+  - **`bounded(n)` dengan `n < 1`** panic (D57); channel tanpa ruang
+    seperti di Go tidak dibuat. Lokasi
     panic-nya menunjuk ke `std/channel.hex`, seperti panic stdlib lain.
   - **Belum:** `select` (§12: versi berikutnya); channel `f32`, `i128`
     dan `u128` (M3, seperti `Shared`).
