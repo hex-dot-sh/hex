@@ -85,6 +85,7 @@ Sudah diputuskan:
 | D56 | `Shared`: closure `modify` memberi kembali nilainya, lock plus jalur atomik untuk `int`, tanpa Eq/Ord/Hash | T70 |
 | D57 | `Channel.bounded(n)` dengan `n < 1` panic; channel tanpa ruang dibahas bersama `select` | T71 |
 | D58 | Kutip di baris `Log` seperti `slog` Go, juga untuk `msg` dan key | T72 |
+| D59 | Server: 431 untuk header besar, framing ambigu ditolak 400, `[::]` plus IPv4, batas tulis 30 detik | T73 |
 
 Masih terbuka: D25 (`Fs.open` memakai keyword `open`). Todo-api tidak
 memakainya, jadi bisa tetap terbuka selama M2.
@@ -610,10 +611,66 @@ Disetujui lewat D38 dan D43:
 
 ### F5. Http
 
-- [ ] **T73: Server HTTP/1.1** (D38, tanpa klien: D44). Listener, satu task
+- [x] **T73: Server HTTP/1.1** (D38, tanpa klien: D44). Listener, satu task
   per koneksi, keep-alive, chunked, batas ukuran header dan body, timeout
   header dan body, shutdown rapi saat SIGTERM. Test: test socket mentah untuk
   kasus sulit (request smuggling, header terpotong), fuzz parser.
+  Catatan: runtime di `hex-runtime/src/http/` (`mod.rs` untuk server,
+  `parse.rs` untuk parser) dan `signal.rs`. Dependency baru: `httparse`
+  1.10.1 (D38). Antarmukanya masih Rust (`bind`, `Server::serve` dengan
+  handler `Fn(&Request) -> Response`); router dan API Hex datang di T74 dan
+  T75.
+  - **Koneksi:** satu task per koneksi, ditulis gaya blocking di atas green
+    thread. Mendukung keep-alive, pipelining, body lewat `Content-Length`
+    atau chunked (ekstensi dilewati, trailer dibuang),
+    `Expect: 100-continue`, `HEAD`, dan HTTP/1.0 (ditutup kecuali
+    `keep-alive`). HTTP/1.1 harus punya tepat satu `Host`, seperti Go.
+  - **Framing ketat (D59.2):** framing yang ambigu atau rusak dijawab 400,
+    lalu koneksi ditutup. Termasuk: `Content-Length` bersama
+    `Transfer-Encoding`, dua panjang berbeda, panjang yang bukan digit,
+    coding selain `chunked`, `Transfer-Encoding` di HTTP/1.0, dan baris
+    chunk tanpa CRLF.
+  - **Batas (D48, D59):** header 16 KB atau lebih dari 100 header dijawab
+    431. Body lebih dari 1 MB dijawab 413. Header yang tidak lengkap dalam
+    10 detik, atau body yang tidak lengkap dalam 30 detik, dijawab 408.
+    Koneksi idle ditutup diam-diam setelah 60 detik, dan menulis satu
+    jawaban paling lama 30 detik. Setelah jawaban penolakan, server
+    berhenti menulis dan menguras sisa kiriman sebentar, supaya
+    jawabannya tidak hilang karena reset.
+  - **Jawaban:** `date` dan `content-length` ditambahkan, tanpa `server`,
+    dan `connection: close` kalau koneksi ditutup. `204` dan `304` tanpa
+    panjang dan body. `content-length`, `transfer-encoding`, `connection`
+    dan `date` dari handler dibuang. Header yang bisa memecah jawaban (CR,
+    LF, NUL, atau nama yang bukan token), atau status di luar 200–599,
+    menjadi 500 polos.
+  - **Alamat (D59.3):** `[::]` dengan `IPV6_V6ONLY` mati; `0.0.0.0` kalau
+    IPv6 tidak ada.
+  - **Shutdown:** lewat SIGTERM/SIGINT atau `Shutdown::shutdown`. Server
+    berhenti menerima koneksi dan menutup koneksi idle. Request yang
+    sedang jalan dibiarkan selesai dengan `connection: close`, dan
+    ditunggu paling lama 10 detik. Sesudah itu sisanya dibatalkan (T69).
+    Signal handler hanya menulis ke pipe, lalu thread `hex-signals`
+    menghentikan semua server. Kalau tidak ada server, atau sinyal kedua
+    datang saat shutdown, sinyal kembali ke aksi bawaannya, jadi Ctrl-C
+    tetap mengakhiri program.
+  - **Runtime:** `Registration::wait_readable_until` dan
+    `wait_writable_until` menunggu socket dengan tenggat dan bisa
+    dibatalkan, lewat `scope::park_until` (yang dijanjikan di T69).
+    `scope::Cancel` adalah scope yang dibuka dan dibatalkan dari kode Rust.
+  - **Belum:** HTTP/2 (M5); kompresi; batas jumlah koneksi.
+  - **Test:**
+    - unit: parser, framing, decoder chunked, dan render jawaban; fuzz
+      20.000 mutasi yang tidak boleh panic dan harus memberi hasil sama di
+      mana pun byte-nya dipotong.
+    - `tests/http.rs` dengan socket mentah: keep-alive, pipelining, body,
+      100-continue, `HEAD`; 12 serangan framing yang semuanya 400 tanpa
+      request tersembunyi yang jalan; header terpotong; batas ukuran,
+      timeout, klien yang tidak membaca; 500 untuk header jahat; IPv4 dan
+      IPv6; shutdown rapi dan batas grace.
+    - `tests/http_signal.rs`: SIGTERM sungguhan.
+    - Terbukti gagal kalau `Content-Length` + `Transfer-Encoding` diterima,
+      atau koneksi idle tidak ditutup saat shutdown. 20 kali berturut-turut
+      tanpa flaky.
 - [ ] **T74: Router.** `Http.router<'e>(~onError)` (D50), `get`/`post`/`patch`/
   `delete`, pola `:param`, `Http.param`, `Http.use`,
   `Http.Middleware.logger`, 404 dan 405 (D48). Setiap request di task-nya

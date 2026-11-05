@@ -221,6 +221,32 @@ fn within<T>(scope: &Arc<Scope>, f: impl FnOnce() -> T) -> T {
     result
 }
 
+/// A scope that runtime code opens and cancels itself, such as the HTTP
+/// server's (T73): the waits of code it runs stop when it is cancelled.
+#[derive(Clone)]
+pub struct Cancel(Arc<Scope>);
+
+impl Default for Cancel {
+    fn default() -> Self {
+        Cancel(Scope::new(None))
+    }
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
+    /// Runs `f`, on a task, with this as the running code's scope.
+    pub fn run<T>(&self, f: impl FnOnce() -> T) -> T {
+        within(&self.0, f)
+    }
+}
+
 /// Whether the running code's scope, or one it is inside, is cancelled.
 pub fn cancelled() -> bool {
     current().is_some_and(|scope| scope.is_cancelled())

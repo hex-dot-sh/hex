@@ -1,0 +1,648 @@
+//! The HTTP/1.1 server (D38, D44, D48, D59, T73), written in the blocking
+//! style on green threads: one task per connection, which parks while the
+//! socket is not ready.
+//!
+//! - **Requests** are read by [`parse`]: keep-alive, pipelining, bodies by
+//!   length or chunked, `Expect: 100-continue`. A malformed request gets a
+//!   plain answer (400, 408, 413, 431) and the connection is closed.
+//! - **Limits** (D48, D59): the head 16 KB and complete within 10 s of its
+//!   first byte, the body 1 MB within 30 s, an idle keep-alive connection
+//!   closed after 60 s, each answer written within 30 s.
+//! - **Answers** get `date` and `content-length`, and no `server` header.
+//!   A handler's own `content-length`, `transfer-encoding`, `connection`
+//!   and `date` are dropped; a header that could split the answer, or a
+//!   status outside 200 to 599, makes it a plain 500.
+//! - **Shutdown** on SIGTERM or SIGINT (see [`crate::signal`]), or by
+//!   [`Shutdown::shutdown`]: the server stops accepting, closes idle
+//!   connections, lets requests in progress finish with `connection:
+//!   close`, and waits at most 10 s for them. Then it cancels what is left,
+//!   which stops at its next suspension point (T69).
+//! - **Addresses** (D59.3): `[::]`, which takes IPv4 too, or `0.0.0.0`
+//!   where IPv6 is missing.
+
+pub mod parse;
+
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::fd::FromRawFd;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use mio::net::{TcpListener, TcpStream};
+use mio::Interest;
+
+use crate::reactor::{register, Registration, Wait};
+use crate::scope::Cancel;
+use parse::{Chunked, Framing, Reject};
+
+/// The limits of the server (D48, D59).
+#[derive(Clone, Debug)]
+pub struct Limits {
+    pub header_bytes: usize,
+    pub body_bytes: usize,
+    /// From the first byte of a request to the end of its head.
+    pub header_time: Duration,
+    /// From the end of the head to the end of the body.
+    pub body_time: Duration,
+    /// Between requests on a kept-alive connection.
+    pub idle_time: Duration,
+    /// To write one answer.
+    pub write_time: Duration,
+    /// How long a shutdown waits for requests in progress.
+    pub grace_time: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            header_bytes: 16 * 1024,
+            body_bytes: 1024 * 1024,
+            header_time: Duration::from_secs(10),
+            body_time: Duration::from_secs(30),
+            idle_time: Duration::from_secs(60),
+            write_time: Duration::from_secs(30),
+            grace_time: Duration::from_secs(10),
+        }
+    }
+}
+
+/// A request, as the handler gets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub method: String,
+    /// The path and query, as sent: `/todos?done=true`.
+    pub target: String,
+    /// Names lowercased, in order.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// An answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    /// A plain text answer, as the server's own ones are (D48).
+    pub fn text(status: u16, body: &str) -> Response {
+        Response {
+            status,
+            headers: vec![(
+                "content-type".to_string(),
+                "text/plain; charset=utf-8".to_string(),
+            )],
+            body: body.as_bytes().to_vec(),
+        }
+    }
+}
+
+/// What runs each request, on its connection's task.
+pub type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
+
+/// A bound server, not yet serving.
+pub struct Server {
+    listener: TcpListener,
+    state: Arc<State>,
+}
+
+/// Stops a server from another task or thread.
+#[derive(Clone)]
+pub struct Shutdown(Arc<State>);
+
+struct State {
+    port: u16,
+    /// Cancelled when the server stops accepting.
+    accept: Cancel,
+    /// Cancelled then too: connections waiting for their next request.
+    idle: Cancel,
+    /// Cancelled when the grace time is over: requests in progress.
+    work: Cancel,
+    stopping: AtomicBool,
+    /// Connections with a request in progress.
+    busy: AtomicUsize,
+}
+
+impl Shutdown {
+    /// Starts a graceful shutdown; [`Server::serve`] returns once it is done.
+    pub fn shutdown(&self) {
+        if self.0.stopping.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.0.accept.cancel();
+        self.0.idle.cancel();
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.0.stopping.load(Ordering::Acquire)
+    }
+}
+
+/// The servers running, which a signal shuts down.
+static SERVERS: Mutex<Vec<Weak<State>>> = Mutex::new(Vec::new());
+
+/// Starts a graceful shutdown of every server; gives `false` when there is
+/// none to shut down, or every one is shutting down already.
+pub fn shutdown_all() -> bool {
+    let servers: Vec<Arc<State>> = SERVERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter_map(Weak::upgrade)
+        .collect();
+    let mut any = false;
+    for state in servers {
+        if !state.stopping.load(Ordering::Acquire) {
+            any = true;
+            Shutdown(state).shutdown();
+        }
+    }
+    any
+}
+
+/// Listens on `port` on every address (D59.3); 0 picks a free port.
+pub fn bind(port: u16) -> io::Result<Server> {
+    let listener = match listen_v6(port) {
+        Ok(listener) => listener,
+        Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?,
+    };
+    let port = listener.local_addr()?.port();
+    let state = Arc::new(State {
+        port,
+        accept: Cancel::default(),
+        idle: Cancel::default(),
+        work: Cancel::default(),
+        stopping: AtomicBool::new(false),
+        busy: AtomicUsize::new(0),
+    });
+    Ok(Server { listener, state })
+}
+
+/// A listener on `[::]` that takes IPv4 too.
+fn listen_v6(port: u16) -> io::Result<TcpListener> {
+    // SAFETY: plain socket calls on a socket this function owns until it
+    // hands it to `TcpListener`.
+    unsafe {
+        let fd = libc::socket(libc::AF_INET6, libc::SOCK_STREAM, 0);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let listener = std::net::TcpListener::from_raw_fd(fd);
+        let set = |option, value: libc::c_int| {
+            let ok = libc::setsockopt(
+                fd,
+                if option == libc::IPV6_V6ONLY {
+                    libc::IPPROTO_IPV6
+                } else {
+                    libc::SOL_SOCKET
+                },
+                option,
+                (&raw const value).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            if ok < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        };
+        set(libc::IPV6_V6ONLY, 0)?;
+        set(libc::SO_REUSEADDR, 1)?;
+        let mut address: libc::sockaddr_in6 = std::mem::zeroed();
+        address.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+        address.sin6_port = port.to_be();
+        address.sin6_addr.s6_addr = Ipv6Addr::UNSPECIFIED.octets();
+        let size = std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t;
+        if libc::bind(fd, (&raw const address).cast(), size) < 0 || libc::listen(fd, 1024) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        listener.set_nonblocking(true)?;
+        Ok(TcpListener::from_std(listener))
+    }
+}
+
+impl Server {
+    pub fn port(&self) -> u16 {
+        self.state.port
+    }
+
+    pub fn shutdown_handle(&self) -> Shutdown {
+        Shutdown(self.state.clone())
+    }
+
+    /// Serves until a shutdown, on a scheduler's task. Each connection gets
+    /// a task of its own.
+    pub fn serve(mut self, limits: Limits, handler: Handler) -> io::Result<()> {
+        crate::signal::install();
+        let state = self.state.clone();
+        {
+            let mut servers = SERVERS.lock().unwrap_or_else(|e| e.into_inner());
+            servers.retain(|s| s.strong_count() > 0);
+            servers.push(Arc::downgrade(&state));
+        }
+        let registration = register(&mut self.listener, Interest::READABLE)?;
+        let limits = Arc::new(limits);
+        state.accept.run(|| loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nodelay(true);
+                    let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
+                    let spawned = crate::sched::spawn(move || {
+                        connection(stream, &state, &limits, &handler);
+                    });
+                    if spawned.is_err() {
+                        // No memory for a task: the stream is dropped, and
+                        // the client sees the connection close.
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let forever = Instant::now() + Duration::from_secs(3600);
+                    if registration.wait_readable_until(forever) == Wait::Cancelled {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // Out of descriptors, or the client left first: try again
+                // in a moment.
+                Err(_) => crate::reactor::sleep(Duration::from_millis(10)),
+            }
+        });
+        drop(registration);
+        drop(self.listener);
+        let deadline = Instant::now() + limits.grace_time;
+        while state.busy.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+            crate::reactor::sleep(Duration::from_millis(10));
+        }
+        state.work.cancel();
+        Ok(())
+    }
+}
+
+/// Why a connection stops reading or writing.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    Closed,
+    TimedOut,
+    Cancelled,
+    Failed,
+}
+
+struct Conn {
+    stream: TcpStream,
+    registration: Registration,
+    /// Bytes read and not used yet.
+    buf: Vec<u8>,
+}
+
+impl Conn {
+    /// Reads more into `buf`, waiting until `deadline`.
+    fn fill(&mut self, deadline: Instant) -> Result<usize, Stop> {
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Err(Stop::Closed),
+                Ok(n) => {
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    return Ok(n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    match self.registration.wait_readable_until(deadline) {
+                        Wait::Ready => {}
+                        Wait::TimedOut => return Err(Stop::TimedOut),
+                        Wait::Cancelled => return Err(Stop::Cancelled),
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(Stop::Failed),
+            }
+        }
+    }
+
+    fn write_all(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), Stop> {
+        while !bytes.is_empty() {
+            match self.stream.write(bytes) {
+                Ok(0) => return Err(Stop::Closed),
+                Ok(n) => bytes = &bytes[n..],
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    match self.registration.wait_writable_until(deadline) {
+                        Wait::Ready => {}
+                        Wait::TimedOut => return Err(Stop::TimedOut),
+                        Wait::Cancelled => return Err(Stop::Cancelled),
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(Stop::Failed),
+            }
+        }
+        Ok(())
+    }
+
+    /// Closes after an answer the client may still be sending to: stops
+    /// writing, then reads what is left for a moment, so the close does not
+    /// reset the connection and lose the answer.
+    fn close(mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Write);
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut drained = 0;
+        while drained < 256 * 1024 {
+            self.buf.clear();
+            match self.fill(deadline) {
+                Ok(n) => drained += n,
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+/// Counts a connection as busy while a request is in progress.
+struct Busy<'a>(&'a State);
+
+impl<'a> Busy<'a> {
+    fn new(state: &'a State) -> Self {
+        state.busy.fetch_add(1, Ordering::AcqRel);
+        Busy(state)
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.busy.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn connection(mut stream: TcpStream, state: &State, limits: &Limits, handler: &Handler) {
+    let Ok(registration) = register(&mut stream, Interest::READABLE | Interest::WRITABLE) else {
+        return;
+    };
+    let mut conn = Conn {
+        stream,
+        registration,
+        buf: Vec::new(),
+    };
+    loop {
+        if conn.buf.is_empty() {
+            let deadline = Instant::now() + limits.idle_time;
+            // A shutdown closes a connection waiting here, silently.
+            if state.idle.run(|| conn.fill(deadline)).is_err() || state.idle.is_cancelled() {
+                return;
+            }
+        }
+        let _busy = Busy::new(state);
+        let keep = state
+            .work
+            .run(|| request(&mut conn, state, limits, handler));
+        match keep {
+            Ok(true) => {}
+            Ok(false) => return conn.close(),
+            Err(Some(reject)) => {
+                let answer = Response::text(reject.0, reject.1);
+                let bytes = render(&answer, false, false);
+                let deadline = Instant::now() + limits.write_time;
+                if state.work.run(|| conn.write_all(&bytes, deadline)).is_ok() {
+                    conn.close();
+                }
+                return;
+            }
+            Err(None) => return,
+        }
+    }
+}
+
+/// Reads one request, runs the handler and writes its answer; gives
+/// whether the connection stays open. `Err(Some(answer))` is a refusal to
+/// write before closing, `Err(None)` a connection to drop.
+fn request(
+    conn: &mut Conn,
+    state: &State,
+    limits: &Limits,
+    handler: &Handler,
+) -> Result<bool, Option<(u16, &'static str)>> {
+    let refuse = |reject: Reject| {
+        Some(match reject {
+            Reject::Bad => (400, "bad request"),
+            Reject::TooLarge => (413, "payload too large"),
+            Reject::HeadTooLarge => (431, "request header fields too large"),
+        })
+    };
+    let timed_out = |stop: Stop| match stop {
+        Stop::TimedOut => Some((408, "request timeout")),
+        _ => None,
+    };
+    let deadline = Instant::now() + limits.header_time;
+    let (head, used) = loop {
+        match parse::head(&conn.buf, limits) {
+            Ok(Some(found)) => break found,
+            Ok(None) => {
+                conn.fill(deadline).map_err(timed_out)?;
+            }
+            Err(reject) => return Err(refuse(reject)),
+        }
+    };
+    conn.buf.drain(..used);
+    let deadline = Instant::now() + limits.body_time;
+    let continue_needed = head.expect_continue
+        && match head.framing {
+            Framing::Length(n) => n > conn.buf.len(),
+            Framing::Chunked => true,
+        };
+    if continue_needed {
+        let write_deadline = Instant::now() + limits.write_time;
+        conn.write_all(b"HTTP/1.1 100 Continue\r\n\r\n", write_deadline)
+            .map_err(|_| None)?;
+    }
+    let body = match head.framing {
+        Framing::Length(n) => {
+            while conn.buf.len() < n {
+                conn.fill(deadline).map_err(timed_out)?;
+            }
+            conn.buf.drain(..n).collect()
+        }
+        Framing::Chunked => {
+            let mut chunked = Chunked::default();
+            let mut body = Vec::new();
+            loop {
+                let (used, done) = chunked.feed(&conn.buf, &mut body, limits).map_err(refuse)?;
+                conn.buf.drain(..used);
+                if done {
+                    break body;
+                }
+                conn.fill(deadline).map_err(timed_out)?;
+            }
+        }
+    };
+    let head_only = head.method == "HEAD";
+    let request = Request {
+        method: head.method,
+        target: head.target,
+        headers: head.headers,
+        body,
+    };
+    let answer = handler(&request);
+    let keep = head.keep_alive && !state.stopping.load(Ordering::Acquire);
+    let bytes = render(&answer, head_only, keep);
+    let deadline = Instant::now() + limits.write_time;
+    conn.write_all(&bytes, deadline).map_err(|_| None)?;
+    Ok(keep)
+}
+
+/// The headers the server writes itself.
+const OWN: &[&str] = &["content-length", "transfer-encoding", "connection", "date"];
+
+/// The bytes of `answer`: without its body for `HEAD`, and with
+/// `connection: close` unless `keep`.
+fn render(answer: &Response, head_only: bool, keep: bool) -> Vec<u8> {
+    let valid = (200..=599).contains(&answer.status)
+        && answer.headers.iter().all(|(name, value)| {
+            token(name) && value.bytes().all(|b| b != b'\r' && b != b'\n' && b != 0)
+        });
+    if !valid {
+        return render(
+            &Response::text(500, "internal server error"),
+            head_only,
+            keep,
+        );
+    }
+    let mut out = format!("HTTP/1.1 {} {}\r\n", answer.status, reason(answer.status));
+    for (name, value) in &answer.headers {
+        if !OWN.contains(&name.to_ascii_lowercase().as_str()) {
+            out.push_str(&format!("{name}: {value}\r\n"));
+        }
+    }
+    out.push_str(&format!(
+        "date: {}\r\n",
+        crate::clock::http_date(crate::clock::hex_time_wall())
+    ));
+    // RFC 9110 §8.6: no length on a 204 or 304, which have no body.
+    let bodiless = matches!(answer.status, 204 | 304);
+    if !bodiless {
+        out.push_str(&format!("content-length: {}\r\n", answer.body.len()));
+    }
+    if !keep {
+        out.push_str("connection: close\r\n");
+    }
+    out.push_str("\r\n");
+    let mut bytes = out.into_bytes();
+    if !head_only && !bodiless {
+        bytes.extend_from_slice(&answer.body);
+    }
+    bytes
+}
+
+/// Whether `name` is a header name (RFC 9110 §5.6.2).
+fn token(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        413 => "Content Too Large",
+        415 => "Unsupported Media Type",
+        422 => "Unprocessable Content",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        // The reason phrase may be empty (RFC 9112 §4).
+        _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(bytes: Vec<u8>) -> String {
+        let text = String::from_utf8(bytes).unwrap();
+        // The date changes.
+        text.lines()
+            .map(|l| {
+                if l.starts_with("date: ") {
+                    "date: <date>"
+                } else {
+                    l
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn answers() {
+        let answer = Response {
+            status: 201,
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("Content-Length".into(), "99".into()),
+                ("x-id".into(), "7".into()),
+            ],
+            body: b"{}".to_vec(),
+        };
+        assert_eq!(
+            text(render(&answer, false, true)),
+            "HTTP/1.1 201 Created\ncontent-type: application/json\nx-id: 7\ndate: <date>\n\
+             content-length: 2\n\n{}"
+        );
+        assert_eq!(
+            text(render(&answer, true, false)),
+            "HTTP/1.1 201 Created\ncontent-type: application/json\nx-id: 7\ndate: <date>\n\
+             content-length: 2\nconnection: close\n"
+        );
+        let empty = Response {
+            status: 204,
+            headers: Vec::new(),
+            body: b"x".to_vec(),
+        };
+        assert_eq!(
+            text(render(&empty, false, true)),
+            "HTTP/1.1 204 No Content\ndate: <date>\n"
+        );
+        for bad in [
+            Response {
+                status: 200,
+                headers: vec![("x".into(), "a\r\nset-cookie: y".into())],
+                body: Vec::new(),
+            },
+            Response {
+                status: 200,
+                headers: vec![("x y".into(), "a".into())],
+                body: Vec::new(),
+            },
+            Response {
+                status: 101,
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        ] {
+            assert!(
+                text(render(&bad, false, true)).starts_with("HTTP/1.1 500 Internal Server Error\n")
+            );
+        }
+    }
+}

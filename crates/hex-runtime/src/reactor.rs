@@ -218,7 +218,7 @@ pub fn sleep(duration: Duration) {
 
 /// Waits `duration`, like [`sleep`]; with `cancellable`, a task stops
 /// waiting when it is cancelled (T69). Gives whether it stopped early.
-fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
+pub fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
     if !task::can_park() {
         std::thread::sleep(duration);
         return false;
@@ -250,6 +250,15 @@ fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
 #[no_mangle]
 pub extern "C" fn hex_task_sleep(ms: i64) -> bool {
     sleep_unless_cancelled(Duration::from_millis(ms.max(0) as u64), true)
+}
+
+/// How a wait with a deadline ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    Ready,
+    TimedOut,
+    /// The task was cancelled (T69).
+    Cancelled,
 }
 
 /// A source registered with the reactor; dropping it stops the reactor
@@ -333,6 +342,86 @@ impl Registration {
                 park();
             }
         }
+    }
+
+    /// Waits until the source may be readable, until `deadline`, or until
+    /// the task is cancelled (T69), whichever comes first (T73).
+    pub fn wait_readable_until(&self, deadline: Instant) -> Wait {
+        self.wait_until(true, deadline)
+    }
+
+    /// As [`Registration::wait_readable_until`], for writing.
+    pub fn wait_writable_until(&self, deadline: Instant) -> Wait {
+        self.wait_until(false, deadline)
+    }
+
+    fn wait_until(&self, read: bool, deadline: Instant) -> Wait {
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let alarm = {
+            let (timed_out, ready) = (timed_out.clone(), self.ready.clone());
+            after(
+                deadline.saturating_duration_since(Instant::now()),
+                move || {
+                    // Under the lock, as the reactor wakes: the task clears its
+                    // waker under it before it goes on.
+                    let mut ready = lock(&ready);
+                    timed_out.store(true, Ordering::Release);
+                    let waker = if read {
+                        ready.reader.take()
+                    } else {
+                        ready.writer.take()
+                    };
+                    if let Some(waker) = waker {
+                        waker.wake();
+                    }
+                },
+            )
+        };
+        fn flag(ready: &mut Ready, read: bool) -> &mut bool {
+            if read {
+                &mut ready.readable
+            } else {
+                &mut ready.writable
+            }
+        }
+        let result = loop {
+            {
+                let mut ready = lock(&self.ready);
+                if std::mem::take(flag(&mut ready, read)) {
+                    break Wait::Ready;
+                }
+                if timed_out.load(Ordering::Acquire) {
+                    break Wait::TimedOut;
+                }
+                let waker = Waker::current();
+                if read {
+                    ready.reader = waker;
+                } else {
+                    ready.writer = waker;
+                }
+            }
+            if !task::can_park() {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            let woken = crate::scope::park_until(|| {
+                *flag(&mut lock(&self.ready), read) || timed_out.load(Ordering::Acquire)
+            });
+            if !woken {
+                break Wait::Cancelled;
+            }
+        };
+        {
+            // Nothing may wake this task once it has gone on.
+            let mut ready = lock(&self.ready);
+            if read {
+                ready.reader = None;
+            } else {
+                ready.writer = None;
+            }
+        }
+        alarm.stop();
+        result
     }
 
     /// Stops reporting `source`, which this registration was made for.

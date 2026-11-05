@@ -1,0 +1,485 @@
+//! The HTTP/1.1 server over raw sockets (D38, D48, D59, T73): keep-alive,
+//! pipelining, bodies, the cases request smuggling relies on, limits,
+//! timeouts and shutdown.
+
+use std::io::{Read, Write};
+use std::net::{Shutdown as Half, TcpStream};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use hex_runtime::http::{bind, Handler, Limits, Request, Response};
+use hex_runtime::sched::run;
+
+/// Answers with what it got: `METHOD target`, the body, and `x-seen`, the
+/// number of requests so far.
+fn echo(seen: Arc<AtomicUsize>) -> Handler {
+    Arc::new(move |request: &Request| {
+        let n = seen.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut body = format!("{} {}", request.method, request.target).into_bytes();
+        if !request.body.is_empty() {
+            body.push(b' ');
+            body.extend_from_slice(&request.body);
+        }
+        Response {
+            status: 200,
+            headers: vec![("x-seen".into(), n.to_string())],
+            body,
+        }
+    })
+}
+
+/// Runs a server with `handler` and `limits`, and `client` with its port
+/// on a thread of its own; then shuts the server down.
+fn serve(limits: Limits, handler: Handler, client: impl FnOnce(u16) + Send + 'static) {
+    let (done, result) = mpsc::channel();
+    run(4, move || {
+        let server = bind(0).unwrap();
+        let port = server.port();
+        let stop = server.shutdown_handle();
+        std::thread::spawn(move || {
+            let outcome = catch_unwind(AssertUnwindSafe(|| client(port)));
+            stop.shutdown();
+            done.send(outcome).unwrap();
+        });
+        server.serve(limits, handler).unwrap();
+    })
+    .unwrap();
+    if let Err(panic) = result.recv().unwrap() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+fn connect(port: u16) -> TcpStream {
+    let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+}
+
+/// One answer: its head, with the date as `<date>`, and its body.
+fn answer(stream: &mut TcpStream) -> (String, String) {
+    let mut head = Vec::new();
+    let mut byte = [0u8];
+    while !head.ends_with(b"\r\n\r\n") {
+        let n = stream.read(&mut byte).unwrap();
+        assert_eq!(
+            n,
+            1,
+            "closed in a head: {:?}",
+            String::from_utf8_lossy(&head)
+        );
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap();
+    let length = head
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length: "))
+        .map_or(0, |n| n.parse().unwrap());
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body).unwrap();
+    let head = head
+        .lines()
+        .map(|l| {
+            if l.starts_with("date: ") {
+                "date: <date>"
+            } else {
+                l
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (
+        head.trim_end().to_string(),
+        String::from_utf8(body).unwrap(),
+    )
+}
+
+/// Whether the server has closed the connection: no more bytes come.
+fn closed(stream: &mut TcpStream) -> bool {
+    let mut rest = Vec::new();
+    match stream.read_to_end(&mut rest) {
+        Ok(_) => rest.is_empty(),
+        Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+    }
+}
+
+const GET: &[u8] = b"GET /a HTTP/1.1\r\nHost: x\r\n\r\n";
+
+#[test]
+fn keep_alive_and_pipelining() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    serve(Limits::default(), echo(seen), |port| {
+        let mut s = connect(port);
+        s.write_all(GET).unwrap();
+        assert_eq!(
+            answer(&mut s),
+            (
+                "HTTP/1.1 200 OK\r\nx-seen: 1\r\ndate: <date>\r\ncontent-length: 6"
+                    .replace("\r\n", "\n"),
+                "GET /a".into()
+            )
+        );
+        s.write_all(b"GET /b?c=d HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        assert_eq!(answer(&mut s).1, "GET /b?c=d");
+        // Three at once, answered in order.
+        s.write_all(b"GET /1 HTTP/1.1\r\nHost: x\r\n\r\nGET /2 HTTP/1.1\r\nHost: x\r\n\r\nGET /3 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+        assert_eq!(answer(&mut s).1, "GET /1");
+        assert_eq!(answer(&mut s).1, "GET /2");
+        let (head, body) = answer(&mut s);
+        assert_eq!(body, "GET /3");
+        assert!(head.ends_with("connection: close"), "{head}");
+        assert!(closed(&mut s));
+        // HTTP/1.0 closes unless asked to keep the connection.
+        let mut s = connect(port);
+        s.write_all(b"GET /old HTTP/1.0\r\n\r\n").unwrap();
+        assert!(answer(&mut s).0.ends_with("connection: close"));
+        assert!(closed(&mut s));
+    });
+}
+
+#[test]
+fn bodies_by_length_chunked_and_after_100_continue() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    serve(Limits::default(), echo(seen), |port| {
+        let mut s = connect(port);
+        s.write_all(b"POST /p HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhe")
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        s.write_all(b"llo").unwrap();
+        assert_eq!(answer(&mut s).1, "POST /p hello");
+        s.write_all(
+            b"POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3;a=b\r\nabc\r\n",
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        s.write_all(b"2\r\nde\r\n0\r\nX-Trailer: 1\r\n\r\n")
+            .unwrap();
+        assert_eq!(answer(&mut s).1, "POST /c abcde");
+        s.write_all(
+            b"PUT /e HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n",
+        )
+        .unwrap();
+        let mut first = [0u8; 25];
+        s.read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"HTTP/1.1 100 Continue\r\n\r\n");
+        s.write_all(b"ok").unwrap();
+        assert_eq!(answer(&mut s).1, "PUT /e ok");
+        // HEAD: the length, no body.
+        s.write_all(b"HEAD /h HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8];
+        while !head.ends_with(b"\r\n\r\n") {
+            s.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        assert!(String::from_utf8_lossy(&head).contains("content-length: 7\r\n"));
+        s.write_all(GET).unwrap();
+        assert_eq!(answer(&mut s).1, "GET /a");
+    });
+}
+
+#[test]
+fn ambiguous_framing_is_refused_and_closes() {
+    // Request smuggling hides a second request where a server and a proxy
+    // disagree on where the first one ends (D59.2): each is a 400, the
+    // connection closes, and the hidden request never runs.
+    let seen = Arc::new(AtomicUsize::new(0));
+    let count = seen.clone();
+    serve(Limits::default(), echo(seen), move |port| {
+        let hidden = "GET /admin HTTP/1.1\r\nHost: x\r\n\r\n";
+        for attack in [
+            format!("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 40\r\n\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nContent-Length: 34\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: xchunked\r\n\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, identity\r\n\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding : chunked\r\n\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nX: a\r\n Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0x0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nab\r\n0\r\n\r\n{hidden}"),
+            format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\n\n{hidden}"),
+            format!("GET / HTTP/1.1\r\n\r\n{hidden}"),
+        ] {
+            let mut s = connect(port);
+            s.write_all(attack.as_bytes()).unwrap();
+            let (head, body) = answer(&mut s);
+            assert!(head.starts_with("HTTP/1.1 400 Bad Request\n"), "{attack:?}: {head}");
+            assert!(head.ends_with("connection: close"), "{head}");
+            assert_eq!(body, "bad request");
+            assert!(closed(&mut s), "{attack:?}");
+        }
+        assert_eq!(count.load(Ordering::Acquire), 0, "a hidden request ran");
+        // A head cut short: no answer, and the server goes on.
+        let mut s = connect(port);
+        s.write_all(b"GET /cut HTTP/1.1\r\nHo").unwrap();
+        s.shutdown(Half::Write).unwrap();
+        assert!(closed(&mut s));
+        let mut s = connect(port);
+        s.write_all(GET).unwrap();
+        assert_eq!(answer(&mut s).1, "GET /a");
+    });
+}
+
+#[test]
+fn sizes_over_the_limits() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    let limits = Limits {
+        header_bytes: 1024,
+        body_bytes: 100,
+        ..Limits::default()
+    };
+    serve(limits, echo(seen), |port| {
+        let refused = |request: Vec<u8>| {
+            let mut s = connect(port);
+            s.write_all(&request).unwrap();
+            let answer = answer(&mut s);
+            assert!(closed(&mut s));
+            answer
+        };
+        let big = format!(
+            "GET / HTTP/1.1\r\nHost: x\r\nX: {}\r\n\r\n",
+            "y".repeat(2000)
+        );
+        assert_eq!(
+            refused(big.into_bytes()).1,
+            "request header fields too large"
+        );
+        let endless = format!("GET / HTTP/1.1\r\nHost: x\r\nX: {}", "y".repeat(2000));
+        let (head, _) = refused(endless.into_bytes());
+        assert!(
+            head.starts_with("HTTP/1.1 431 Request Header Fields Too Large\n"),
+            "{head}"
+        );
+        let long = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 101\r\n\r\n".to_vec();
+        let (head, body) = refused(long);
+        assert!(
+            head.starts_with("HTTP/1.1 413 Content Too Large\n"),
+            "{head}"
+        );
+        assert_eq!(body, "payload too large");
+        let chunks = format!(
+            "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n32\r\n{}\r\n33\r\n",
+            "a".repeat(50)
+        );
+        assert_eq!(refused(chunks.into_bytes()).1, "payload too large");
+        // Exactly at the limit is fine.
+        let mut s = connect(port);
+        let request = format!(
+            "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{}",
+            "b".repeat(100)
+        );
+        s.write_all(request.as_bytes()).unwrap();
+        assert_eq!(answer(&mut s).1.len(), "POST / ".len() + 100);
+    });
+}
+
+#[test]
+fn slow_and_idle_clients_time_out() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    let limits = Limits {
+        header_time: Duration::from_millis(200),
+        body_time: Duration::from_millis(200),
+        idle_time: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    serve(limits, echo(seen), |port| {
+        let mut s = connect(port);
+        s.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+        let start = Instant::now();
+        let (head, body) = answer(&mut s);
+        assert!(head.starts_with("HTTP/1.1 408 Request Timeout\n"), "{head}");
+        assert_eq!(body, "request timeout");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(closed(&mut s));
+        let mut s = connect(port);
+        s.write_all(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
+            .unwrap();
+        assert!(answer(&mut s).0.starts_with("HTTP/1.1 408 "));
+        // An idle connection is closed without an answer, after its
+        // request or before any.
+        let mut s = connect(port);
+        s.write_all(GET).unwrap();
+        answer(&mut s);
+        let start = Instant::now();
+        assert!(closed(&mut s));
+        let took = start.elapsed();
+        assert!(
+            took >= Duration::from_millis(250) && took < Duration::from_secs(2),
+            "{took:?}"
+        );
+        let mut s = connect(port);
+        assert!(closed(&mut s));
+    });
+}
+
+#[test]
+fn answers_the_handler_cannot_write_become_500() {
+    let handler: Handler = Arc::new(|request: &Request| Response {
+        status: if request.target == "/status" { 99 } else { 200 },
+        headers: vec![("x".into(), "a\r\nset-cookie: evil=1".into())],
+        body: b"hidden".to_vec(),
+    });
+    serve(Limits::default(), handler, |port| {
+        let mut s = connect(port);
+        s.write_all(GET).unwrap();
+        let (head, body) = answer(&mut s);
+        assert!(
+            head.starts_with("HTTP/1.1 500 Internal Server Error\n"),
+            "{head}"
+        );
+        assert!(!head.contains("evil"));
+        assert_eq!(body, "internal server error");
+        s.write_all(b"GET /status HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        assert!(answer(&mut s).0.starts_with("HTTP/1.1 500 "));
+    });
+}
+
+#[test]
+fn a_client_that_never_reads_is_dropped() {
+    let handler: Handler = Arc::new(|_: &Request| Response {
+        status: 200,
+        headers: Vec::new(),
+        body: vec![b'x'; 64 * 1024 * 1024],
+    });
+    let limits = Limits {
+        write_time: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    serve(limits, handler, |port| {
+        let mut s = connect(port);
+        s.write_all(GET).unwrap();
+        // Read nothing for a while: the server gives up writing.
+        std::thread::sleep(Duration::from_millis(1000));
+        let mut total = 0;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            match s.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => total += n,
+            }
+        }
+        assert!(total < 64 * 1024 * 1024, "the whole answer was written");
+    });
+}
+
+#[test]
+fn both_address_families() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    serve(Limits::default(), echo(seen), |port| {
+        let mut s = connect(port);
+        s.write_all(GET).unwrap();
+        assert_eq!(answer(&mut s).1, "GET /a");
+        // Where the machine has IPv6, the same port takes it too.
+        if let Ok(mut s) = TcpStream::connect(("::1", port)) {
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.write_all(GET).unwrap();
+            assert_eq!(answer(&mut s).1, "GET /a");
+        }
+    });
+}
+
+/// Runs a server and `client` as [`serve`] does, but gives `client` the
+/// shutdown handle; gives how long `serve` took to return after the
+/// shutdown began.
+fn serve_until_shutdown(
+    limits: Limits,
+    handler: Handler,
+    client: impl FnOnce(u16, &dyn Fn()) + Send + 'static,
+) -> Duration {
+    let (done, result) = mpsc::channel();
+    let began: Arc<std::sync::Mutex<Option<Instant>>> = Arc::default();
+    let ended = began.clone();
+    let returned: Arc<std::sync::Mutex<Option<Instant>>> = Arc::default();
+    let returned_out = returned.clone();
+    run(4, move || {
+        let server = bind(0).unwrap();
+        let port = server.port();
+        let stop = server.shutdown_handle();
+        std::thread::spawn(move || {
+            let shutdown = || {
+                ended.lock().unwrap().get_or_insert(Instant::now());
+                stop.shutdown();
+            };
+            let outcome = catch_unwind(AssertUnwindSafe(|| client(port, &shutdown)));
+            shutdown();
+            done.send(outcome).unwrap();
+        });
+        server.serve(limits, handler).unwrap();
+        *returned_out.lock().unwrap() = Some(Instant::now());
+    })
+    .unwrap();
+    if let Err(panic) = result.recv().unwrap() {
+        std::panic::resume_unwind(panic);
+    }
+    let returned = returned.lock().unwrap().unwrap();
+    let began = began.lock().unwrap().unwrap();
+    returned.saturating_duration_since(began)
+}
+
+#[test]
+fn shutdown_finishes_requests_and_closes_idle_connections() {
+    // A slow request in progress finishes, with `connection: close`; an
+    // idle connection is closed; no new connection is taken.
+    let handler: Handler = Arc::new(|request: &Request| {
+        if request.target == "/slow" {
+            hex_runtime::reactor::sleep(Duration::from_millis(300));
+        }
+        Response::text(200, "done")
+    });
+    serve_until_shutdown(Limits::default(), handler, |port, shutdown| {
+        let mut idle = connect(port);
+        idle.write_all(GET).unwrap();
+        assert_eq!(answer(&mut idle).1, "done");
+        let mut slow = connect(port);
+        slow.write_all(b"GET /slow HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        shutdown();
+        assert!(closed(&mut idle));
+        let (head, body) = answer(&mut slow);
+        assert_eq!(body, "done");
+        assert!(head.ends_with("connection: close"), "{head}");
+        assert!(closed(&mut slow));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "still accepting"
+        );
+    });
+}
+
+#[test]
+fn shutdown_waits_only_the_grace_time() {
+    // A request that never ends holds the shutdown up for the grace time,
+    // then is cancelled (T69).
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let count = cancelled.clone();
+    let handler: Handler = Arc::new(move |_: &Request| {
+        while !hex_runtime::reactor::sleep_unless_cancelled(Duration::from_millis(20), true) {}
+        count.fetch_add(1, Ordering::AcqRel);
+        Response::text(200, "stopped")
+    });
+    let limits = Limits {
+        grace_time: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let took = serve_until_shutdown(limits, handler, |port, shutdown| {
+        let mut s = connect(port);
+        s.write_all(GET).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        shutdown();
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest);
+    });
+    assert!(
+        took >= Duration::from_millis(250) && took < Duration::from_secs(2),
+        "{took:?}"
+    );
+    assert_eq!(cancelled.load(Ordering::Acquire), 1);
+}

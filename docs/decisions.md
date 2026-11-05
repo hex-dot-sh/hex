@@ -1210,3 +1210,25 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
      supaya satu entri log selalu satu baris yang bisa dibaca ulang.
 - **Keputusan:** (a) untuk keduanya.
 - **Status:** diputuskan (Damaera, 2026-11-05)
+
+## [2026-11-05] D59. Detail server HTTP/1.1 (T73)
+- **Konteks:** D38 dan D48.5 memberi library, jawaban bawaan, batas ukuran
+  dan timeout. Beberapa hal yang muncul di T73 tidak disebut.
+- **Pertanyaan dan usulan:**
+  1. **Header lebih dari 16 KB.** Opsi: (a) `431 request header fields too
+     large` (RFC 6585); (b) `413 payload too large`; (c) `400 bad request`.
+     Usulan: (a), status yang memang untuk kasus ini.
+  2. **`Content-Length` bersama `Transfer-Encoding`, atau framing lain yang
+     ambigu** (dua `Content-Length` berbeda, `Transfer-Encoding` yang tidak
+     diakhiri `chunked`). Opsi: (a) tolak dengan 400 lalu tutup koneksi;
+     (b) `Transfer-Encoding` menang, lalu tutup setelah jawaban (dibolehkan
+     RFC 9112 §6.3). Usulan: (a), paling aman terhadap request smuggling.
+  3. **"Semua alamat".** Opsi: (a) IPv6 `[::]` yang juga menerima IPv4,
+     dan `0.0.0.0` kalau IPv6 tidak ada; (b) hanya IPv4 `0.0.0.0`.
+     Usulan: (a).
+  4. **Klien yang lambat membaca jawaban.** D48 tidak memberi batas waktu
+     menulis. Opsi: (a) 30 detik per jawaban, lalu koneksi ditutup;
+     (b) tanpa batas. Usulan: (a), supaya klien yang diam tidak menahan
+     task selamanya.
+- **Keputusan:** (a) untuk keempatnya.
+- **Status:** diputuskan (Damaera, 2026-11-05)
