@@ -1,5 +1,5 @@
-//! The `hex` command: build, dev, fmt, and `lsp` for editors. `build` and
-//! `dev` also run in a package directory (D45).
+//! The `hex` command: build, dev, test, fmt, and `lsp` for editors. `build`
+//! and `dev` also run in a package directory (D45), `test` only there.
 //!
 //! Every command exits with 0 when it worked, 1 when the program has errors
 //! or the work could not be done, and 2 for a wrong command line
@@ -13,6 +13,7 @@ mod dev;
 mod fmt;
 mod lsp;
 mod package;
+mod test;
 
 const USAGE: &str = "\
 hex - the Hex language toolchain
@@ -20,6 +21,7 @@ hex - the Hex language toolchain
 Usage:
   hex build [--release] [<file.hex>]  Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
+  hex test [-v] [-run <pattern>]     Run the package's tests
   hex fmt [files or directories...]  Format source files in place
   hex lsp                            Language server for editors
   hex help [command]                 Show this help, or a command's
@@ -39,11 +41,13 @@ fn main() -> ExitCode {
         Some("build") => build::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
+        Some("test") => test::run(&args[1..]),
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
             None => cli::help(USAGE),
             Some("build") => cli::help(build::HELP),
             Some("dev") => cli::help(dev::HELP),
+            Some("test") => cli::help(test::HELP),
             Some("fmt") => cli::help(fmt::HELP),
             Some("lsp") => cli::help(lsp::HELP),
             _ => unknown(&args[1]),

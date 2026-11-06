@@ -160,7 +160,9 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         frames: vec![Frame {
             function: None,
             loops: 0,
+            test: false,
         }],
+        test_function: false,
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -337,6 +339,9 @@ struct Checker<'a> {
     /// The function being checked, innermost last; the first frame is the
     /// top level, outside any function.
     frames: Vec<Frame>,
+    /// Set for the next function checked: a test without an annotation
+    /// (D42).
+    test_function: bool,
 }
 
 /// What `return`, `break` and `continue` refer to at some point.
@@ -346,6 +351,9 @@ struct Frame {
     function: Option<(Type, Option<(Span, &'static str)>)>,
     /// How many loops of this function enclose the code.
     loops: usize,
+    /// Whether the function is a test without an annotation, whose error
+    /// type is `Error.t` when nothing else fixes it (D42).
+    test: bool,
 }
 
 /// A number literal as written: sign and digits, without the suffix.
@@ -919,6 +927,15 @@ impl Checker<'_> {
     /// With an annotation, the names get the annotated type even when the
     /// value does not match it, so the error is not repeated at each use.
     fn let_binding(&mut self, binding: &Let) {
+        if let (PatternKind::Var(name), ExprKind::Function(function)) =
+            (&binding.pattern.kind, &binding.value.kind)
+        {
+            let test = self.res.bindings.get(&name.span);
+            if test.is_some_and(|id| self.res.tests.contains(id)) && function.return_type.is_none()
+            {
+                self.test_function = true;
+            }
+        }
         self.subst.enter();
         let expected = binding.annotation.as_ref().map(|a| (a, self.type_expr(a)));
         let mut value = match &expected {
@@ -954,6 +971,12 @@ impl Checker<'_> {
                 );
             }
         }
+        if let PatternKind::Var(name) = &binding.pattern.kind {
+            let test = self.res.bindings.get(&name.span);
+            if test.is_some_and(|id| self.res.tests.contains(id)) {
+                self.test_signature(binding, name, &value);
+            }
+        }
         let mut names = Vec::new();
         names_in(&binding.pattern, &mut names);
         if !binding.mutable && is_value(&binding.value) {
@@ -963,6 +986,50 @@ impl Checker<'_> {
         } else if let Some(annotation) = &binding.annotation {
             self.not_generic(&value, annotation, &binding.value);
         }
+    }
+
+    /// Checks that the test `name` is `() => unit` or `() => result<unit,
+    /// 'e>` (stdlib §7). Without an annotation, an error type nothing fixed
+    /// is `Error.t`, which any error converts into (D42).
+    fn test_signature(&mut self, binding: &Let, name: &Name, value: &Type) {
+        let annotated = match &binding.value.kind {
+            ExprKind::Function(function) => function.return_type.is_some(),
+            _ => true,
+        };
+        let fits = match self.subst.resolve(value) {
+            Type::Fun(params, ret) if params.is_empty() => match *ret {
+                Type::Con(TyCon::Unit, _) => true,
+                Type::Con(TyCon::Result, args) => {
+                    if let (Type::Var(_), false, Some(error)) =
+                        (self.subst.shallow(&args[1]), annotated, self.res.error_type)
+                    {
+                        let _ = self
+                            .subst
+                            .unify(&args[1], &Type::Con(TyCon::Named(error), Vec::new()));
+                    }
+                    self.subst.unify(&args[0], &Type::unit()).is_ok()
+                }
+                Type::Var(_) => self.subst.unify(&ret, &Type::unit()).is_ok(),
+                _ => false,
+            },
+            _ => false,
+        };
+        if fits {
+            return;
+        }
+        let [shown] = self.show(&[value]).try_into().expect("one");
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(
+                format!("the test `{text}` must take nothing and give `unit` or a `result`"),
+                name.span,
+            )
+            .with_label(format!("its type is `{shown}`"))
+            .with_help(
+                "a function named `test...` in a `_test.hex` file is a test: write it as \
+                     `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)",
+            ),
+        );
     }
 
     /// Replaces the types of the bindings at `names` by their schemes.
@@ -2156,6 +2223,7 @@ impl Checker<'_> {
     /// into the function's error type (D16).
     fn try_expr(&mut self, span: Span, value: &Expr) -> Type {
         let ty = self.expr(value);
+        let test = self.frames.last().is_some_and(|f| f.test);
         let Some((ret, set_by)) = self.frames.last().and_then(|f| f.function.clone()) else {
             self.report(
                 Diagnostic::error("`?` outside a function", span)
@@ -2200,9 +2268,19 @@ impl Checker<'_> {
             Type::Error => return ok,
             Type::Con(TyCon::Result, args) => args[1].clone(),
             Type::Var(var) if !self.subst.is_rigid(var) => {
+                let ok_ret = self.subst.fresh();
+                // A test without an annotation returns `Error.t`, which
+                // any error converts into (D42).
+                if let (true, Some(error)) = (test, self.res.error_type) {
+                    let error = Type::Con(TyCon::Named(error), Vec::new());
+                    let _ = self
+                        .subst
+                        .unify(&ret, &Type::Con(TyCon::Result, vec![ok_ret, error.clone()]));
+                    self.convert_error(span, &err, &error, set_by);
+                    return ok;
+                }
                 // The function's type is still being found: it returns a
                 // `result` with this error type.
-                let ok_ret = self.subst.fresh();
                 let _ = self
                     .subst
                     .unify(&ret, &Type::Con(TyCon::Result, vec![ok_ret, err.clone()]));
@@ -3488,6 +3566,8 @@ impl Checker<'_> {
     /// whose parameter type is known, unannotated parameters and the body
     /// take their types from it, so the body can already use them.
     fn function(&mut self, function: &Function, hint: Option<Type>) -> Type {
+        // Only the outermost function: closures in a test are not tests.
+        let test = std::mem::take(&mut self.test_function);
         self.bounds(function);
         let (param_hints, ret_hint) = match hint.map(|h| self.subst.shallow(&h)) {
             Some(Type::Fun(params, ret)) => (Some(params), Some(*ret)),
@@ -3554,6 +3634,7 @@ impl Checker<'_> {
         self.frames.push(Frame {
             function: Some((ret.clone(), set_by)),
             loops: 0,
+            test,
         });
         let body = self.expr_hinted(&function.body, &ret);
         let frame = self.frames.pop().expect("pushed above");

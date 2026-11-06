@@ -3524,3 +3524,242 @@ fn todo_api_main_reports_a_port_in_use() {
     assert_eq!(output.status.code(), Some(1));
     drop(taken);
 }
+
+/// Writes a package `name` with `files` (paths under the package), runs
+/// `hex test` with `args` in it, and gives how it went, with the time of
+/// the package line as `<t>`.
+fn hex_test(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
+    let mut run = hex_test_raw(name, files, args);
+    run.stdout = run
+        .stdout
+        .lines()
+        .map(|line| match line.rsplit_once("  ") {
+            Some((before, time))
+                if time.ends_with('s') && time[..time.len() - 1].parse::<f64>().is_ok() =>
+            {
+                format!("{before}  <t>\n")
+            }
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    run
+}
+
+/// [`hex_test`], with the time of the package line as it was printed.
+fn hex_test_raw(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
+    let dir = workdir(name);
+    std::fs::write(
+        dir.join("hex.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n"),
+    )
+    .unwrap();
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    runtime();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .args(args)
+        .current_dir(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+    }
+}
+
+const CALC_MAIN: &str = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(Calc.add(1, 2))\n  Ok()\n}\n";
+const CALC: &str =
+    "pub let add = (a: int, b: int): int => a + b\nlet secret = (n: int): int => n * 2\n";
+
+#[test]
+fn hex_test_reports_failures() {
+    // T76 (stdlib §7, D42, D48.8, D49): a failed `Test.equal` with the
+    // place of the call, and a `^` where long lines differ; subtests by
+    // name; `Test.error` goes on and `Test.fatal` stops; a returned
+    // `Error`, with its chain; a panic; a check from a task the test
+    // started. The tests see the module's private items.
+    let tests = r#"type point = {x: int, label: string}
+
+let testAdd = () => Test.equal(add(1, 2), 3)
+
+let testSecret = () => Test.equal(secret(4), 9)
+
+let testTable = () => {
+  let cases = [(1, 1, 2), (2, 2, 5), (0, 0, 0)]
+  for (a, b, want) in cases {
+    Test.run(`${a}+${b}`, () => Test.equal(add(a, b), want))
+  }
+}
+
+let testStrings = () => Test.equal("hello world, this is long text", "hello world, this is lung text")
+
+let testRecord = () => Test.equal({x: 1, label: "a"}, {x: 1, label: "b"})
+
+let testErrors = () => {
+  Test.error("first problem")
+  Test.error("second problem")
+}
+
+let testFatal = () => {
+  Test.fatal("stop here")
+  Test.error("never")
+}
+
+let testReturns = () => {
+  let text = Fs.readText("/no/such/file")->Error.context("reading the input")?
+  Test.equal(text, "")
+  Ok()
+}
+
+let testReturnsOk = (): result<unit, string> => Ok()
+
+let testPanics = () => {
+  let xs = [1]
+  Test.equal(xs[3], 1)
+}
+
+let testInTask = () => {
+  let (a, b) = Task.both(() => add(1, 1), () => {
+    Test.equal(add(2, 2), 5)
+    0
+  })
+  Test.equal(a + b, 2)
+}
+
+let helper = () => 1
+let tester = (n: int) => n
+"#;
+    let run = hex_test(
+        "calc",
+        &[
+            ("src/main.hex", CALC_MAIN),
+            ("src/calc.hex", CALC),
+            ("src/calc_test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn hex_test_passes_and_picks_tests() {
+    // Passing tests print only the package line, or every test with `-v`;
+    // `-run` picks tests, and subtests after a `/`. Tests run at the same
+    // time; tests of modules in directories are found too.
+    let tests = r#"let testAdd = () => Test.equal(add(1, 2), 3)
+
+let testSlowA = () => Task.sleep(~ms=300)
+
+let testSlowB = () => Task.sleep(~ms=300)
+
+let testTable = () => {
+  for n in 1 to 3 {
+    Test.run(`n${n}`, () => Test.equal(add(n, 0), n))
+  }
+}
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc_test.hex", tests),
+        ("src/net/wire.hex", "pub let size = 4\n"),
+        (
+            "src/net/wire_test.hex",
+            "let testSize = () => Test.equal(size, 4)\n",
+        ),
+    ];
+    let start = Instant::now();
+    let all = hex_test("calcok", &files, &[]);
+    assert_eq!(all.stdout, "ok    calcok  5 tests (3 subtests)  <t>\n");
+    assert_eq!(all.status, 0, "{}", all.stderr);
+    assert!(start.elapsed() < Duration::from_secs(30));
+    let verbose = hex_test("calcv", &files, &["-v", "-run", "Table/2"]);
+    assert_eq!(
+        verbose.stdout,
+        "--- PASS: testTable\n--- PASS: testTable/n2\nok    calcv  1 test (1 subtest)  <t>\n"
+    );
+    let none = hex_test("calcnone", &files, &["-run", "Nothing"]);
+    assert_eq!(none.stdout, "ok    calcnone  0 tests  <t>\n");
+    let empty = hex_test(
+        "calcempty",
+        &[("src/main.hex", CALC_MAIN), ("src/calc.hex", CALC)],
+        &[],
+    );
+    assert_eq!(empty.stdout, "?     calcempty  no test files\n");
+    assert_eq!(empty.status, 0);
+}
+
+#[test]
+fn hex_test_runs_tests_at_the_same_time() {
+    let tests: String = (0..4)
+        .map(|i| format!("let testSleep{i} = () => Task.sleep(~ms=400)\n"))
+        .collect();
+    let dir_files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc_test.hex", tests.as_str()),
+    ];
+    // The runner's own time, without the compiler's.
+    let run = hex_test_raw("calcpar", &dir_files, &[]);
+    let line = run.stdout.trim();
+    let seconds: f64 = line
+        .rsplit_once("  ")
+        .and_then(|(_, t)| t.strip_suffix('s'))
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_else(|| panic!("no time in {line:?}"));
+    assert!(line.starts_with("ok    calcpar  4 tests  "), "{line}");
+    assert!(
+        (0.39..1.2).contains(&seconds),
+        "the tests ran one after another: {line}"
+    );
+}
+
+#[test]
+fn hex_test_errors() {
+    // A test must take nothing; `-run` needs a pattern; `Test.equal`
+    // outside a test panics.
+    let bad = hex_test(
+        "calcbad",
+        &[
+            ("src/main.hex", CALC_MAIN),
+            ("src/calc.hex", CALC),
+            (
+                "src/calc_test.hex",
+                "let testTwo = (n: int) => Test.equal(n, 2)\n",
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(bad.status, 1);
+    insta::assert_snapshot!(short_paths(&bad.stderr));
+    let usage = hex_test("calcusage", &[("src/main.hex", CALC_MAIN)], &["-run"]);
+    assert_eq!(usage.status, 2);
+    assert!(
+        usage.stderr.contains("`-run` needs a pattern"),
+        "{}",
+        usage.stderr
+    );
+    let outside = run(
+        "outside",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Test.equal(1, 2)\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(outside.status, 101);
+    assert!(
+        outside
+            .stderr
+            .starts_with("panic: Test.equal runs only in a test, under \"hex test\"\n"),
+        "{}",
+        outside.stderr
+    );
+}

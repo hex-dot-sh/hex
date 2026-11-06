@@ -174,25 +174,34 @@ fn compile(path: &Path, opt: Opt, dir: &Path, name: Option<&str>) -> Result<Path
             let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
             failed(path, errors)
         })?;
-    let object = backend::object(&program, &stem, opt).map_err(fail)?;
-
-    let runtime = runtime_lib().map_err(fail)?;
-    let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
-    std::fs::write(&object_path, object).map_err(|e| {
-        fail(format!(
-            "cannot write `{}`: {}",
-            object_path.display(),
-            cli::io_text(&e)
-        ))
-    })?;
-    let linked = link(&object_path, &runtime, &output);
-    let _ = std::fs::remove_file(&object_path);
-    linked.map_err(fail)?;
+    emit(&program, &stem, opt, &output).map_err(fail)?;
     Ok(output)
 }
 
+/// Compiles `program` and links it with the runtime into `output`.
+pub(crate) fn emit(
+    program: &hex_codegen::ir::Program,
+    stem: &str,
+    opt: Opt,
+    output: &Path,
+) -> Result<(), String> {
+    let object = backend::object(program, stem, opt)?;
+    let runtime = runtime_lib()?;
+    let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
+    std::fs::write(&object_path, object).map_err(|e| {
+        format!(
+            "cannot write `{}`: {}",
+            object_path.display(),
+            cli::io_text(&e)
+        )
+    })?;
+    let linked = link(&object_path, &runtime, output);
+    let _ = std::fs::remove_file(&object_path);
+    linked
+}
+
 /// Prints the diagnostics; returns how many are errors.
-fn report(diagnostics: &[&Diagnostic], files: &[&SourceFile]) -> usize {
+pub(crate) fn report(diagnostics: &[&Diagnostic], files: &[&SourceFile]) -> usize {
     for diagnostic in diagnostics {
         eprint!("{}", diagnostic.render_files(files));
         eprintln!();
@@ -203,7 +212,7 @@ fn report(diagnostics: &[&Diagnostic], files: &[&SourceFile]) -> usize {
         .count()
 }
 
-fn failed(path: &Path, errors: usize) -> u8 {
+pub(crate) fn failed(path: &Path, errors: usize) -> u8 {
     let plural = if errors == 1 { "error" } else { "errors" };
     eprintln!(
         "hex: could not build `{}` ({errors} {plural})",

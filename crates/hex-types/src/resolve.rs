@@ -110,6 +110,9 @@ pub struct Resolution {
     pub json_values: HashMap<DefId, (Span, bool)>,
     /// The `Json` module, once a type derives `json` (T61).
     pub json_module: Option<DefId>,
+    /// The test functions of `_test.hex` files, in order, for `hex test`
+    /// (stdlib §7, T76): top-level functions named `test...`.
+    pub tests: Vec<DefId>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -200,6 +203,38 @@ pub fn resolve_program(
     resolver.stack.push((vec![name], None));
     resolver.items(&module.items, true);
     resolver.res
+}
+
+/// Resolves the modules at `modules` for `hex test`, each with its tests
+/// (its `_test.hex` file), which see its private items. `root` is an
+/// empty file that stands for the test program itself.
+pub fn resolve_tests(
+    root: &SourceFile,
+    loader: &mut dyn Loader,
+    modules: &[Vec<String>],
+) -> Resolution {
+    let base = root.full_span().end + 1;
+    let mut resolver = Resolver::new(loader, root.name().to_string(), base);
+    resolver.res.file_modules.push(String::new());
+    resolver.prelude();
+    resolver.tests = true;
+    let at = Span::empty(0);
+    // The runner needs `Test`, and tests without an annotation return
+    // `Error.t` (D42).
+    for module in [["Test".to_string()], ["Error".to_string()]] {
+        resolver.file_module(&module, at);
+    }
+    for module in modules {
+        resolver.file_module(module, at);
+    }
+    resolver.res
+}
+
+/// Whether `name` names a test: `test`, then nothing or an uppercase
+/// letter, a digit or `_`, as in `testSplit`.
+pub fn is_test_name(name: &str) -> bool {
+    name.strip_prefix("test")
+        .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_ascii_lowercase()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,6 +369,8 @@ struct Resolver<'a> {
     opaque_constructors: HashSet<DefId>,
     /// Set while resolving the type of a type spread (D28).
     spreading: bool,
+    /// Whether each module's tests are read with it, for `hex test`.
+    tests: bool,
 }
 
 /// Built-in names (D21.6 for `panic`), including the error types that the
@@ -388,6 +425,7 @@ impl<'a> Resolver<'a> {
             next_base,
             opaque_constructors: HashSet::new(),
             spreading: false,
+            tests: false,
         }
     }
 
@@ -690,6 +728,12 @@ impl<'a> Resolver<'a> {
         // stdlib (D29).
         let (file_name, text, stdlib) = match self.loader.file(path) {
             Some((file_name, text)) => (file_name, text, false),
+            // A module that has only tests.
+            None if self.tests && self.loader.test_file(path).is_some() => (
+                format!("{}.hex", crate::loader::module_file(path)),
+                String::new(),
+                false,
+            ),
             None if self.loader.dir(path) => {
                 self.file_state.insert(path.to_vec(), FileState::Dir);
                 return FileState::Dir;
@@ -745,11 +789,31 @@ impl<'a> Resolver<'a> {
 
         let parsed = parse(&file);
         self.res.diagnostics.extend(parsed.diagnostics);
+        // For `hex test`, the module's tests are read with it, in its scope,
+        // so they see its private items (stdlib §7).
+        let tests = match self.tests && !stdlib {
+            true => self.loader.test_file(path),
+            false => None,
+        }
+        .map(|(name, text)| {
+            let test_id = self.res.file_names.len() as u32;
+            let test_file = SourceFile::with_base(name.clone(), text, self.next_base);
+            self.next_base = test_file.full_span().end + 1;
+            self.res.file_names.push(name);
+            self.res.file_modules.push(path.join("."));
+            let parsed = parse(&test_file);
+            self.res.diagnostics.extend(parsed.diagnostics);
+            (test_id, test_file, parsed.module)
+        });
+        let mut items = parsed.module.items.clone();
+        if let Some((_, _, module)) = &tests {
+            items.extend(module.items.iter().cloned());
+        }
         // A file sees only the prelude, not the scopes of the file using it.
         let outer_scopes = self.scopes.split_off(1);
         let outer_type_vars =
             std::mem::replace(&mut self.type_vars, TypeVars::Implicit(Vec::new()));
-        let members = self.items(&parsed.module.items, true);
+        let members = self.items(&items, true);
         self.scopes.extend(outer_scopes);
         self.type_vars = outer_type_vars;
         self.file = outer_file;
@@ -766,6 +830,26 @@ impl<'a> Resolver<'a> {
             module: parsed.module,
             def,
         });
+        if let Some((test_id, test_file, module)) = tests {
+            for item in &module.items {
+                if let ItemKind::Let(binding) = &item.kind {
+                    if let PatternKind::Var(name) = &binding.pattern.kind {
+                        if is_test_name(&name.text) && is_function(binding) {
+                            if let Some(&id) = self.res.bindings.get(&name.span) {
+                                self.res.tests.push(id);
+                            }
+                        }
+                    }
+                }
+            }
+            self.res.files.push(LoadedFile {
+                id: test_id,
+                path: path.to_vec(),
+                file: test_file,
+                module,
+                def,
+            });
+        }
         if !path.is_empty() {
             self.stack.pop();
             self.file_state.insert(path.to_vec(), FileState::Done(def));

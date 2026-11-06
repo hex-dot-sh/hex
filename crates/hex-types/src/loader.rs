@@ -14,6 +14,11 @@ pub trait Loader {
     /// Whether `path` is a directory of modules, such as `Net` for
     /// `net/http.hex`.
     fn dir(&mut self, path: &[String]) -> bool;
+    /// The file name and text of the tests of the module at `path`, for
+    /// `hex test`: `strings_test.hex` beside `strings.hex` (stdlib §7).
+    fn test_file(&mut self, _path: &[String]) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// The file of the module at `path`, relative to the root, without
@@ -73,6 +78,12 @@ impl Loader for DirLoader {
     fn dir(&mut self, path: &[String]) -> bool {
         self.root.join(module_file(path)).is_dir()
     }
+
+    fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
+        let full = self.root.join(format!("{}_test.hex", module_file(path)));
+        let text = std::fs::read_to_string(&full).ok()?;
+        Some((full.display().to_string(), text))
+    }
 }
 
 /// Loads modules from memory, by relative file name such as
@@ -96,6 +107,12 @@ impl Loader for MemoryLoader {
     fn dir(&mut self, path: &[String]) -> bool {
         let prefix = format!("{}/", module_file(path));
         self.files.keys().any(|name| name.starts_with(&prefix))
+    }
+
+    fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
+        let name = format!("{}_test.hex", module_file(path));
+        let text = self.files.get(&name)?.clone();
+        Some((name, text))
     }
 }
 

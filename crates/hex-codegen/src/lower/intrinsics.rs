@@ -12,7 +12,8 @@
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
-use hex_types::{DefId, Type};
+use hex_types::types::Param;
+use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::U64;
 use super::Builder;
@@ -56,6 +57,9 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "setBody", "hex_http_set_body"),
     ("Http", "decode", "hex_http_decode"),
     ("Http", "problem", "hex_http_problem"),
+    ("Test", "unequal", "hex_test_unequal"),
+    ("Test", "failed", "hex_test_error"),
+    ("Test", "returned", "hex_test_returned"),
 ];
 
 /// How a `Shared` cell or a channel keeps a value (see
@@ -221,6 +225,64 @@ impl Builder<'_, '_> {
                 };
                 self.let_(Ty::Unit, Value::Runtime(symbol, vec![*guard, word]))
             }
+            // `Test` (T76): the checks get the place of their call.
+            (("Test", "equal"), [got, want]) => {
+                let at = self.call_place(span);
+                let check = Type::Fun(
+                    vec![
+                        Param::positional(types[0].clone()),
+                        Param::positional(types[0].clone()),
+                        Param::positional(Type::con(TyCon::String)),
+                    ],
+                    Box::new(Type::unit()),
+                );
+                let func = self.cx.stdlib_instance("Test", "check", &check, span)?;
+                self.let_(Ty::Unit, Value::Call(func, vec![*got, *want, at]))
+            }
+            (("Test", "error" | "fatal"), [message]) => {
+                let at = self.call_place(span);
+                let fatal = Const::Bool(name == "fatal");
+                let fatal = self.let_(Ty::Bool, Value::Const(fatal));
+                let fail = Type::Fun(
+                    vec![
+                        Param::positional(Type::con(TyCon::String)),
+                        Param::positional(Type::con(TyCon::String)),
+                        Param::positional(Type::bool()),
+                    ],
+                    Box::new(Type::unit()),
+                );
+                let func = self.cx.stdlib_instance("Test", "failAt", &fail, span)?;
+                self.let_(Ty::Unit, Value::Call(func, vec![*message, at, fatal]))
+            }
+            (("Test", "shown"), [value]) => match self.cx.unfold(&types[0]) {
+                Type::Con(TyCon::String | TyCon::Char, _) => {
+                    let buf = self.let_(Ty::Obj, Value::Runtime("hex_buf_new", Vec::new()));
+                    let symbol = if self.cx.ty(&types[0], span) == Ty::Obj {
+                        "hex_buf_string"
+                    } else {
+                        "hex_buf_char"
+                    };
+                    self.let_(Ty::Unit, Value::Runtime(symbol, vec![buf, *value]));
+                    self.let_(Ty::Obj, Value::Runtime("hex_buf_finish", vec![buf]))
+                }
+                _ => self.show(*value, &types[0], span)?,
+            },
+            (("Test", "runRaw"), [name, closure]) => {
+                let call = self.cx.unit_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Bool,
+                    Value::Runtime("hex_test_run", vec![*name, *closure, call]),
+                )
+            }
+            (("Test", "add"), [name, closure]) => {
+                let call = self.cx.unit_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Unit,
+                    Value::Runtime("hex_test_add", vec![*name, *closure, call]),
+                )
+            }
             // `Http.serve` (T74): the runtime calls the closure with each
             // raw request, through a function of the C convention.
             (("Http", "serveRaw"), [port, closure]) => {
@@ -297,7 +359,7 @@ impl Builder<'_, '_> {
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs" | "Shared" | "Channel", "stop"), []) => {
+            (("Task", "rethrow") | ("Fs" | "Shared" | "Channel" | "Test", "stop"), []) => {
                 self.leave(Stmt::Unwind)
             }
             // An empty array with room for `n` elements, for the stdlib.
@@ -404,6 +466,31 @@ impl super::Lowerer<'_> {
     /// closure that returns an object: `() => outcome<'a>` for a task, or
     /// `Task.scope => outcome<'a>` with `scope` (T68). It takes over the
     /// closure.
+    /// A function of the C convention that calls the `() => unit` closure
+    /// it gets (T76).
+    pub(super) fn unit_caller(&mut self) -> crate::ir::FuncId {
+        let key = "unit caller".to_string();
+        if let Some(code) = self.wrappers.get(&key) {
+            return *code;
+        }
+        let (closure, result) = (VarId(0), VarId(1));
+        let code = self.add(Function {
+            name: key.clone(),
+            export: None,
+            conv: Conv::C,
+            params: vec![closure],
+            ret: Ty::Unit,
+            vars: vec![Ty::Obj, Ty::Unit],
+            body: vec![
+                Stmt::Let(result, Value::CallClosure(closure, Vec::new())),
+                Stmt::Return(result),
+            ],
+            entry_cleanup: Vec::new(),
+        });
+        self.wrappers.insert(key, code);
+        code
+    }
+
     /// A function of the C convention that calls the closure it gets with
     /// the object it gets, for a closure `'a => unit` the runtime runs
     /// (T74).
@@ -465,6 +552,14 @@ impl super::Lowerer<'_> {
 }
 
 impl Builder<'_, '_> {
+    /// The place of `span` as a string, `src/x_test.hex:3:5`, as a panic
+    /// shows it (T76).
+    fn call_place(&mut self, span: Span) -> VarId {
+        let text = self.cx.place_text(span);
+        let id = self.cx.string(&text);
+        self.let_(Ty::Obj, Value::Const(Const::Str(id)))
+    }
+
     /// How a `Shared` cell keeps values stored as `ty`; `None`, after an
     /// error, for the types it cannot keep yet.
     fn shared_kind(&mut self, ty: Ty, span: Span) -> Option<SharedKind> {

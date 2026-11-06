@@ -33,4 +33,5 @@ pub mod show;
 pub mod signal;
 pub mod string;
 pub mod task;
+pub mod test;
 pub mod unwind;

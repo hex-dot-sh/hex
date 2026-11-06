@@ -29,6 +29,7 @@
 //! it was freed. The task's header points to the scope the running code
 //! belongs to, for the checks.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
@@ -108,15 +109,27 @@ pub struct Scope {
     parent: Option<Arc<Scope>>,
     cancelled: AtomicBool,
     state: Mutex<State>,
+    /// What runtime code keeps for the code that runs in this scope and
+    /// the scopes inside it, on any task: the test a task runs (T76).
+    context: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl Scope {
     /// A new scope inside `parent`, cancelled already if `parent` is.
     fn new(parent: Option<Arc<Scope>>) -> Arc<Scope> {
+        Scope::with_context(parent, None)
+    }
+
+    /// A new scope inside `parent` that carries `context`.
+    fn with_context(
+        parent: Option<Arc<Scope>>,
+        context: Option<Arc<dyn Any + Send + Sync>>,
+    ) -> Arc<Scope> {
         let scope = Arc::new(Scope {
             parent: parent.clone(),
             cancelled: AtomicBool::new(false),
             state: Mutex::new(State::default()),
+            context,
         });
         if let Some(parent) = parent {
             {
@@ -233,6 +246,12 @@ impl Default for Cancel {
 }
 
 impl Cancel {
+    /// A scope inside the running code's scope, if any, that carries
+    /// `context` for the code it runs (T76).
+    pub fn with_context(context: Arc<dyn Any + Send + Sync>) -> Cancel {
+        Cancel(Scope::with_context(current(), Some(context)))
+    }
+
     pub fn cancel(&self) {
         self.0.cancel();
     }
@@ -245,6 +264,19 @@ impl Cancel {
     pub fn run<T>(&self, f: impl FnOnce() -> T) -> T {
         within(&self.0, f)
     }
+}
+
+/// The innermost context of type `T` that the running code's scope, or one
+/// it is inside, carries (see [`Cancel::with_context`]).
+pub fn context<T: Any + Send + Sync>() -> Option<Arc<T>> {
+    let mut scope = current();
+    while let Some(s) = scope {
+        if let Some(found) = s.context.clone().and_then(|c| c.downcast::<T>().ok()) {
+            return Some(found);
+        }
+        scope = s.parent.clone();
+    }
+    None
 }
 
 /// Whether the running code's scope, or one it is inside, is cancelled.

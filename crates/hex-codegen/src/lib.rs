@@ -8,4 +8,4 @@ pub mod ir;
 pub mod lower;
 pub mod rc;
 
-pub use lower::lower;
+pub use lower::{lower, lower_tests};

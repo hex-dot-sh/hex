@@ -754,12 +754,69 @@ Disetujui lewat D38 dan D43:
 
 ### F6. `hex test`
 
-- [ ] **T76: `hex test`.** Menemukan `_test.hex` dan fungsi berawalan `test`
+- [x] **T76: `hex test`.** Menemukan `_test.hex` dan fungsi berawalan `test`
   (`() => unit` atau `() => result<unit, 'e>`, D42), test melihat item privat
   modulnya, berjalan paralel sebagai task, `-run`. `Test.equal` dengan diff,
   `Test.run` untuk subtest, `Test.error` dan `Test.fatal`. Gagal kalau
   pengecekan gagal, `Error` dikembalikan, atau panic. Test: snapshot keluaran
   lolos dan gagal.
+  Catatan: CLI di `hex-cli/src/test.rs`, runner di
+  `hex-runtime/src/test.rs`, stdlib di `lib/std/test.hex`.
+  - **Penemuan:** setiap `src/**/x_test.hex` adalah test untuk modul `X`
+    (`src/net/http_test.hex` untuk `Net.Http`). `resolve_tests` membaca
+    item file itu bersama item `x.hex` dalam satu scope, jadi item privat
+    terlihat, dan modul yang hanya punya test juga boleh. `hex build`
+    tetap mengabaikan file test.
+  - **Fungsi test:** fungsi top-level bernama `test` lalu huruf besar,
+    angka, `_` atau tidak ada apa-apa (`tester` bukan test). Tanda tangan
+    lain menjadi error dengan saran.
+  - **D42:** dalam test tanpa anotasi, `?` pertama mengikat tipe error ke
+    `Error.t`, lalu setiap error dikonversi lewat From.
+  - **Program test:** codegen (`lower_tests`) menulis `hex_main` yang
+    mendaftarkan setiap test lewat `Test.registerUnit` atau
+    `Test.registerResult` (fungsi Hex yang membungkus test menjadi
+    `() => unit`), lalu memanggil runner. Program dibangun ke direktori
+    sementara, dijalankan dengan `-package`, `-v` dan `-run`, lalu
+    dihapus.
+  - **Runner:** setiap test jalan di task sendiri, semuanya sekaligus,
+    dalam scope yang membawa `Case`-nya (`scope::Cancel::with_context`).
+    Karena konteks itu diwarisi scope di dalamnya, `Test.equal` dari task
+    yang dimulai test pun tercatat di test itu. `Test.run` menjalankan
+    subtest berurutan di task yang sama, di scope bersarang.
+  - **Berhenti:** `Test.equal` yang gagal dan `Test.fatal` mencatat, lalu
+    unwinding seperti pembatalan sampai ke batas test-nya. `Test.error`
+    mencatat dan lanjut. Panic dan `Error` yang dikembalikan juga gagal.
+  - **Lokasi:** `Test.equal`, `error` dan `fatal` dideklarasikan tanpa
+    badan, dan diturunkan di tempat pemanggilan dengan string lokasi
+    (`src/x_test.hex:5:24`), yang diteruskan ke fungsi Hex `check` atau
+    `failAt`.
+  - **Keluaran D48.8:** blok `--- FAIL: nama` dengan lokasi, `got:` dan
+    `want:` (string bertanda kutip). Baris yang lebih dari 30 karakter
+    mendapat `^` di kolom pertama yang berbeda; angka 30 ini pilihan saya,
+    karena D48 hanya bilang "panjang". Setelah itu satu baris paket
+    (`FAIL  calc  9 of 11 tests failed (3 subtests)  0.00s` atau
+    `ok    calc  5 tests (3 subtests)  0.00s`). Urutannya urutan deklarasi.
+    `-v` menambah `--- PASS: nama`. Panic dicetak seperti D7, dan `Error`
+    sebagai `error: ...` dengan rantainya. Tanpa file test:
+    `?     calc  no test files`. Exit 1 kalau ada yang gagal.
+  - **`-run`:** setiap bagian pola yang dipisah `/` harus ada di nama test
+    pada kedalaman itu (substring, bukan regex; regex butuh dependency).
+  - **Belum:** `bench`, `fuzz`, `example`, `Test.golden`, `Test.serial`,
+    `-cover`, `./net/...` (stdlib §7). `api_test.hex` todo-api menunggu
+    `Http.test` (T77), jadi `hex test` di sana belum terkompilasi.
+  - **Perbaikan runtime:** fungsi di `TAKES_OVER` mengambil alih *semua*
+    argumennya, termasuk string. `hex_test_add` dan `hex_test_run` kini
+    melepas nama yang mereka ambil alih; tanpa ini, nama subtest hasil
+    interpolasi bocor.
+  - **Test:**
+    - snapshot laporan gagal (semua jenis kegagalan, subtest, `^`, rantai
+      error, panic, gagal dari task anak, item privat).
+    - lolos, `-v` dan `-run` dengan subtest, modul di direktori, tanpa file
+      test.
+    - test berjalan bersamaan: 4 × 400 ms selesai di bawah 1,2 detik
+      menurut waktu runner.
+    - error tanda tangan, `-run` tanpa pola, `Test.equal` di luar test.
+    - snapshot type checker untuk D42 dan item privat.
 - [ ] **T77: Override per task.** Mekanisme override task-local untuk io
   stdlib (stdlib §7), `Fs.withMemory` (mengembalikan hasil dan file akhir),
   `Http.test(app, req)` tanpa socket, dan pembangun

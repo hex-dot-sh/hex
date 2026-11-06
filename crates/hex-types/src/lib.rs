@@ -18,9 +18,10 @@ pub use ide::{
     analyze, definition, document_symbols, hover, references, type_definition, Analysis, Hover,
     SourceLoc, Symbol, SymbolKind,
 };
-pub use loader::{DirLoader, Loader, MemoryLoader, NoFiles};
+pub use loader::{module_name, DirLoader, Loader, MemoryLoader, NoFiles};
 pub use resolve::{
-    resolve, resolve_program, ClosureMark, Def, DefId, DefKind, LoadedFile, Members, Resolution,
+    is_test_name, resolve, resolve_program, resolve_tests, ClosureMark, Def, DefId, DefKind,
+    LoadedFile, Members, Resolution,
 };
 pub use types::{
     flag_name, CtorPayload, CtorType, DeclBody, FieldType, JsonDefault, JsonField, Printer, Scheme,

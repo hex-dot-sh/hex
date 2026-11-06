@@ -1256,3 +1256,50 @@ fn closure_hints_take_the_arguments_before_them() {
          let _ = need(\"x\")?\n    Ok(Http.json(body))\n  })\n"
     ));
 }
+
+#[test]
+fn test_files_see_private_items_and_default_to_error_t() {
+    // T76 (stdlib §7, D42): `calc_test.hex` is read with `calc.hex`, and
+    // sees its private items; a test without an annotation returns
+    // `Error.t`, so `?` converts any error; `tester` is not a test; a test
+    // must take nothing.
+    let mut loader = hex_types::MemoryLoader::default();
+    loader.files.insert(
+        "calc.hex".into(),
+        "pub let add = (a: int, b: int): int => a + b\nlet secret = 2\n".into(),
+    );
+    loader.files.insert(
+        "calc_test.hex".into(),
+        "let testTwoErrors = () => {\n  let n = Int.parse(\"x\")->Option.okOr(\"not a number\")?\n  \
+         let text = Fs.readText(\"f\")?\n  Test.equal(add(n, secret), String.length(text))\n  Ok()\n}\n\
+         let testPlain = () => Test.equal(secret, 2)\n\
+         let tester = (n: int) => n\n\
+         let testBad = (n: int) => n\n"
+            .into(),
+    );
+    let root = SourceFile::new("<tests>", "");
+    let parsed = parse(&root);
+    let res = hex_types::resolve_tests(&root, &mut loader, &[vec!["Calc".to_string()]]);
+    let checked = check(&parsed.module, &res);
+    let files: Vec<&SourceFile> = std::iter::once(&root)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
+    let mut out = String::new();
+    for id in &res.tests {
+        let def = res.def(*id);
+        let name = |id| {
+            let def = res.def(id);
+            match res.file_modules.get(def.file as usize) {
+                Some(module) if !module.is_empty() => format!("{module}.{}", def.name),
+                _ => def.name.clone(),
+            }
+        };
+        let ty = hex_types::Printer::new(&name).print(&checked.def_types[id].ty);
+        out.push_str(&format!("{}: {ty}\n", def.name));
+    }
+    for d in res.diagnostics.iter().chain(&checked.diagnostics) {
+        out.push('\n');
+        out.push_str(&d.render_files(&files));
+    }
+    insta::assert_snapshot!(out);
+}

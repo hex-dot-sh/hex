@@ -123,6 +123,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/http.hex",
         include_str!("../../../lib/std/http.hex"),
     ),
+    (
+        "Test",
+        "std/test.hex",
+        include_str!("../../../lib/std/test.hex"),
+    ),
 ];
 
 /// The file name and text of the stdlib module `name`, if it ships.

@@ -15,8 +15,10 @@ use std::collections::HashMap;
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
+use hex_types::types::Param;
 use hex_types::{DefId, TyCon, Type};
 
+use super::arrays::U64;
 use super::{Builder, Lowerer};
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
@@ -206,5 +208,73 @@ impl Builder<'_, '_> {
         let shown = self.let_(Ty::Obj, Value::Call(text, vec![value]));
         self.let_(Ty::Unit, Value::Runtime("hex_buf_text", vec![buf, shown]));
         self.push(Stmt::Dec(shown));
+    }
+}
+
+impl Lowerer<'_> {
+    /// The `hex_main` of a test program (T76): registers each test with
+    /// `Test.registerUnit` or `Test.registerResult`, which runs it as a
+    /// `() => unit`, then runs them all; its status is the runner's.
+    pub(super) fn test_entry(&mut self) {
+        let func = self.add(Function {
+            name: "hex_main".to_string(),
+            export: Some("hex_main"),
+            conv: Conv::C,
+            params: Vec::new(),
+            ret: I32,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+        });
+        let init = self.init_function();
+        let release = self.release_function();
+        let tests = self.res.tests.clone();
+        let mut b = Builder::new(self, "hex_main".to_string(), HashMap::new());
+        let args = b.var(Ty::Obj);
+        if let Some(init) = init {
+            b.let_(Ty::Unit, Value::Call(init, Vec::new()));
+        }
+        for id in tests {
+            let Some(scheme) = b.cx.checked.def_types.get(&id) else {
+                continue;
+            };
+            let Type::Fun(_, ret) = b.cx.unfold(&scheme.ty.clone()) else {
+                continue;
+            };
+            let span = b.cx.res.def(id).span.unwrap_or(Span::empty(0));
+            let name = b.cx.res.def(id).name.clone();
+            // The test as a closure, as when it is named as a value.
+            let instance = b.cx.instance(id, HashMap::new(), span);
+            let stored = b.cx.ty(&ret, span);
+            let code = b.cx.function_code(instance, &[], stored);
+            let address = b.let_(U64, Value::FuncAddr(code));
+            let closure = b.construct_fields(0, vec![address]);
+            let text = b.cx.string(&name);
+            let text = b.let_(Ty::Obj, Value::Const(Const::Str(text)));
+            let register = match b.cx.unfold(&ret) {
+                Type::Con(TyCon::Result, _) => "registerResult",
+                _ => "registerUnit",
+            };
+            let signature = Type::Fun(
+                vec![
+                    Param::positional(Type::con(TyCon::String)),
+                    Param::positional(Type::Fun(Vec::new(), ret.clone())),
+                ],
+                Box::new(Type::unit()),
+            );
+            let Some(f) = b.cx.stdlib_instance("Test", register, &signature, span) else {
+                b.cx.unsupported("this test", "T76", span);
+                continue;
+            };
+            b.let_(Ty::Unit, Value::Call(f, vec![text, closure]));
+        }
+        let status = b.let_(I32, Value::Runtime("hex_test_main", Vec::new()));
+        b.let_(Ty::Unit, Value::Call(release, Vec::new()));
+        b.leave(Stmt::Return(status));
+        let (vars, body) = (b.vars, b.body);
+        let target = &mut self.program.functions[func.0 as usize];
+        target.params = vec![args];
+        target.vars = vars;
+        target.body = body;
     }
 }

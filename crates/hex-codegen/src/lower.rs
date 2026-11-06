@@ -46,6 +46,27 @@ pub fn lower(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
+    lower_as(root, module, res, checked, false)
+}
+
+/// The test program of `hex test` (T76): its `hex_main` registers the
+/// tests of `res`, then runs them (see `hex_runtime::test`).
+pub fn lower_tests(
+    root: &SourceFile,
+    module: &SourceModule,
+    res: &Resolution,
+    checked: &Checked,
+) -> Result<Program, Vec<Diagnostic>> {
+    lower_as(root, module, res, checked, true)
+}
+
+fn lower_as(
+    root: &SourceFile,
+    module: &SourceModule,
+    res: &Resolution,
+    checked: &Checked,
+    tests: bool,
+) -> Result<Program, Vec<Diagnostic>> {
     let files = std::iter::once(root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();
@@ -79,6 +100,11 @@ pub fn lower(
     lowerer.find_boxed();
     lowerer.prepare_values();
 
+    if tests {
+        lowerer.test_entry();
+        lowerer.drain();
+        return lowerer.finish();
+    }
     let main = module.items.iter().find_map(|item| match &item.kind {
         ItemKind::Let(Let {
             pattern:
@@ -100,17 +126,23 @@ pub fn lower(
     let main = lowerer.instance(main, HashMap::new(), Span::empty(0));
     lowerer.entry(main, main_id);
     lowerer.drain();
+    lowerer.finish()
+}
 
-    if !lowerer.diagnostics.is_empty() {
-        return Err(lowerer.diagnostics);
-    }
-    let mut program = lowerer.program;
-    for (i, function) in program.functions.iter_mut().enumerate() {
-        if !lowerer.uncounted.contains(&FuncId(i as u32)) {
-            rc::insert(function);
+impl Lowerer<'_> {
+    /// The program, with its counts inserted, or the errors.
+    fn finish(self) -> Result<Program, Vec<Diagnostic>> {
+        if !self.diagnostics.is_empty() {
+            return Err(self.diagnostics);
         }
+        let mut program = self.program;
+        for (i, function) in program.functions.iter_mut().enumerate() {
+            if !self.uncounted.contains(&FuncId(i as u32)) {
+                rc::insert(function);
+            }
+        }
+        Ok(program)
     }
-    Ok(program)
 }
 
 struct Lowerer<'a> {
@@ -368,6 +400,13 @@ impl<'a> Lowerer<'a> {
         let id = LocId(self.program.locations.len() as u32);
         self.program.locations.push(location);
         id
+    }
+
+    /// Where `span` is, as a panic shows it: `src/x_test.hex:3:5`.
+    fn place_text(&mut self, span: Span) -> String {
+        let file = self.file_of(span);
+        let at = file.line_col(span.start);
+        format!("{}:{}:{}", file.name(), at.line, at.col)
     }
 
     fn string(&mut self, text: &str) -> StrId {

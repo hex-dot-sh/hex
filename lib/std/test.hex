@@ -1,0 +1,56 @@
+// Test (stdlib §7, D42, D48, D49, T76): the checks of `hex test`. See
+// `hex-runtime/src/test.rs` for the runner and its report.
+
+// Checks that `got` equals `want`. If not, prints both with the place of
+// the call, and stops the test (D49).
+pub let equal: ('a, 'a) => unit where 'a: Eq, 'a: Show
+// Records a failure with `message`; the test goes on.
+pub let error: string => unit
+// Records a failure with `message`, and stops the test.
+pub let fatal: string => unit
+
+// Records a failed `equal` of the texts, at the place: `false` outside a
+// test.
+let unequal: (string, string, string) => bool
+let failed: (string, string) => bool
+// The text of a value as it shows inside another: strings quoted.
+let shown: 'a => string
+// Stops the test, unwinding to where it started.
+let stop: () => unit
+let runRaw: (string, () => unit) => bool
+@onTask(1)
+let add: (string, () => unit) => unit
+let returned: string => unit
+
+let outside = (what: string): unit =>
+  panic(`${what} runs only in a test, under "hex test"`)
+
+// Runs `f` as the subtest `name` of the running test, on this task.
+pub let run = (name: string, f: () => unit): unit =>
+  if !runRaw(name, f) { outside("Test.run") }
+
+// What the compiler turns `equal` into, with the place of the call.
+let check = (got: 'a, want: 'a, at: string): unit where 'a: Eq, 'a: Show =>
+  if got != want {
+    if !unequal(shown(got), shown(want), at) { outside("Test.equal") }
+    stop()
+  }
+
+// What it turns `error` and `fatal` into.
+let failAt = (message: string, at: string, fatal: bool): unit => {
+  let name = if fatal { "Test.fatal" } else { "Test.error" }
+  if !failed(message, at) { outside(name) }
+  if fatal { stop() }
+}
+
+// The compiler registers each test with one of these (D42).
+let registerUnit = (name: string, f: () => unit): unit => add(name, f)
+
+let registerResult = (
+  name: string,
+  f: () => result<unit, 'e>,
+): unit where 'e: Show => add(name, () =>
+  switch f() {
+  | Ok() => ()
+  | Error(e) => returned(`${e}`)
+  })
