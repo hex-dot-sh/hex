@@ -87,6 +87,10 @@ pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Head
     std::ptr::write_bytes(object as *mut u8, 0, size as usize);
     object.write(Header { rc: 1, size, drop });
     LIVE.fetch_add(1, Ordering::Relaxed);
+    crate::stats::count(|c| {
+        crate::stats::bump(&c.allocated, 1);
+        crate::stats::bump(&c.bytes, size);
+    });
     object
 }
 
@@ -105,8 +109,13 @@ pub unsafe extern "C" fn hex_inc(object: *mut Header) {
         // A new reference comes from an existing one, so no ordering is
         // needed, as in `Arc::clone`.
         count.fetch_add(1, Ordering::Relaxed);
+        crate::stats::count(|c| {
+            crate::stats::bump(&c.inc, 1);
+            crate::stats::bump(&c.atomic_inc, 1);
+        });
     } else {
         count.store(rc + 1, Ordering::Relaxed);
+        crate::stats::count(|c| crate::stats::bump(&c.inc, 1));
     }
 }
 
@@ -122,6 +131,12 @@ pub unsafe extern "C" fn hex_dec(object: *mut Header) {
     if rc == STATIC_RC {
         return;
     }
+    crate::stats::count(|c| {
+        crate::stats::bump(&c.dec, 1);
+        if rc & SHARED != 0 {
+            crate::stats::bump(&c.atomic_dec, 1);
+        }
+    });
     if rc & SHARED != 0 {
         // As in `Arc::drop`: whoever releases the last reference sees
         // every other thread's use of the object.
@@ -169,6 +184,7 @@ unsafe fn free(object: *mut Header) {
     let size = header.size;
     dealloc(object as *mut u8, layout(size));
     LIVE.fetch_sub(1, Ordering::Relaxed);
+    crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
 }
 
 /// Whether `object` has no other reference, so it can be changed in place
@@ -205,6 +221,7 @@ pub unsafe extern "C" fn hex_share(object: *mut Header) {
         let rc = count.load(Ordering::Relaxed);
         if rc != STATIC_RC && rc & SHARED == 0 {
             count.store(rc | SHARED, Ordering::Relaxed);
+            crate::stats::count(|c| crate::stats::bump(&c.shared, 1));
             if let Some(drop) = (*object).drop {
                 drop(object, SHARE);
             }

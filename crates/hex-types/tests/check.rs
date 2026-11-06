@@ -1303,3 +1303,15 @@ fn test_files_see_private_items_and_default_to_error_t() {
     }
     insta::assert_snapshot!(out);
 }
+
+#[test]
+fn record_hints_take_the_arguments_before_them() {
+    // T80: `out->Array.push({...})` knows the record from `out`, even when
+    // another record type has the same fields.
+    insta::assert_snapshot!(dump(
+        "type a = {id: int, name: string}\n\
+         type b = {id: int, name: string}\n\
+         let fill = (): array<b> => {\n  let mut out: array<b> = []\n  \
+         out->Array.push({id: 1, name: \"x\"})\n  out\n}\n"
+    ));
+}

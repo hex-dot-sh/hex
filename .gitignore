@@ -3,3 +3,5 @@
 .DS_Store
 editors/vscode/node_modules
 editors/vscode/out
+/bench/results.tsv
+/bench/rust/target

@@ -81,7 +81,7 @@ bench/      suite Performance plan dan penjaga regresi
 
 ### F0. Ukur dulu
 
-- [ ] **T80: Suite benchmark** (D61), berdasarkan T78 dan tabel
+- [x] **T80: Suite benchmark** (D61), berdasarkan T78 dan tabel
   Performance plan:
   - HTTP plaintext dan JSON lawan Go, seperti di T78;
   - binary trees, serta JSON parse dan print, lawan Rust;
@@ -92,6 +92,40 @@ bench/      suite Performance plan dan penjaga regresi
 
   Query database menunggu driver (M5). Test: skrip jalan di macOS dan
   Linux; baseline tercatat di `docs/bench/m3.md`.
+  Catatan:
+  - **Program dan alat:**
+    - `bench/trees/trees.hex` dan `bench/json/parse_print.hex`, dengan
+      pembandingnya di `bench/rust`. Crate itu berada di luar workspace dan
+      memakai `serde_json` (disetujui).
+    - `bench/rust` juga berisi `gen-json`, `gen-project` (proyek yang sama
+      dalam Hex dan Go) dan `timeit` (median wall time).
+    - `bench/suite.sh` menjalankan semuanya, termasuk HTTP dari
+      `bench/run.sh`, lalu menulis `bench/results.tsv` dan tabel
+      Markdown. `QUICK=1` memakai input yang lebih kecil.
+  - **`HEX_STATS=1`** (`hex-runtime/src/stats.rs`):
+    - menghitung alokasi, byte, free, inc, dec, operasi atomik, dan objek
+      yang dibagi;
+    - penghitungnya per thread, dan saat mati biayanya hanya satu load dan
+      satu cabang;
+    - baris `hex stats: key=value ...` dicetak ke stderr di akhir program,
+      dan sama di setiap run.
+  - **Linux:** image Docker mendapat Go 1.19 dan curl (disetujui), dan
+    server Go benchmark tidak lagi memakai pola rute Go 1.22.
+  - **Baseline** (M3 Pro, di `docs/bench/m3.md`):
+    - binary trees 1,6× Rust;
+    - JSON 23× Rust;
+    - build debug 100.000 baris 1,4× Go;
+    - HTTP plaintext 85–90% Go, JSON 67–74% Go.
+  - **Perbaikan type checker:** hint untuk literal record kini juga memakai
+    argumen sebelumnya, seperti hint closure di T75. Tanpanya,
+    `out->Array.push({id: 1, ...})` ambigu kalau dua tipe record punya
+    field yang sama, walaupun `out` sudah dianotasi.
+  - **Test:**
+    - e2e `HEX_STATS` sama dengan 1 worker dan 4 worker, dan tidak ada
+      keluaran tanpanya;
+    - snapshot type checker untuk hint record;
+    - suite penuh di macOS, `QUICK=1` di Linux aarch64 (Docker).
+
 - [ ] **T81: Penjaga regresi** (D61). Baseline disimpan di repo. Skrip
   mengulang setiap benchmark dan memakai median, lalu gagal kalau ada yang
   lebih dari 5% lebih lambat (overview, Benchmarks and targets). Statistik

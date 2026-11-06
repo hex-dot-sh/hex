@@ -1,0 +1,5 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type a = {id: int, name: string}\\n\\\n         type b = {id: int, name: string}\\n\\\n         let fill = (): array<b> => {\\n  let mut out: array<b> = []\\n  \\\n         out->Array.push({id: 1, name: \\\"x\\\"})\\n  out\\n}\\n\")"
+---
+fill: () => array<b>

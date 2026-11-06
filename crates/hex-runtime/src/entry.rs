@@ -12,6 +12,9 @@
 //! values are released with `hex_release_globals`, the panic is written to
 //! standard error, and the exit status is 101 (D7).
 //!
+//! With `HEX_STATS` set, the counts of `crate::stats` are printed as the
+//! program ends (T80).
+//!
 //! With `HEX_LEAK_CHECK` set to anything but `0`, objects still allocated
 //! at the end are reported on standard error, and a program that would
 //! have exited with 0 exits with 1, so tests can find missing releases.
@@ -39,6 +42,9 @@ pub unsafe fn program_args(argc: i32, argv: *const *const std::ffi::c_char) -> *
 /// status.
 pub fn finish(status: i32, leak_check: bool) -> i32 {
     crate::io::flush_stdout();
+    if let Some(report) = crate::stats::report() {
+        crate::io::write_stderr(report.as_bytes());
+    }
     match leak_report(live_objects(), leak_check) {
         Some(report) => {
             crate::io::write_stderr(report.as_bytes());
@@ -87,6 +93,9 @@ pub unsafe extern "C" fn hex_start(
     // SAFETY: the compiler's table, which lives as long as the program.
     unsafe { crate::unwind::register(table) };
     let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
+    if std::env::var("HEX_STATS").is_ok_and(|v| !v.is_empty() && v != "0") {
+        crate::stats::enable();
+    }
     /// The arguments, handed to the first task.
     struct Args(*mut Header);
     // SAFETY: nothing else holds the array; the task takes it over.

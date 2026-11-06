@@ -1,0 +1,16 @@
+// JSON parse and print (Performance plan: data layout, strings), as
+// bench/rust/src/bin/json.rs: the file is read once, then parsed and
+// printed compactly, the given number of times.
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let path = args->Array.get(0)->Option.getOr("data.json")
+  let rounds = args->Array.get(1)->Option.flatMap(Int.parse)->Option.getOr(20)
+  let text = Fs.readText(path)->Error.context(`reading ${path}`)?
+  let mut printed = 0
+  for _ in 1 to rounds {
+    let json = Json.parse(text)->Error.context("parsing")?
+    printed = printed + String.length(Json.print(json))
+  }
+  Console.log(printed)
+  Ok()
+}

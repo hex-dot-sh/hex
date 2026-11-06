@@ -3839,10 +3839,13 @@ impl Checker<'_> {
                         Some(Type::Error)
                     } else {
                         positional_params.get(slots.len()).map(|p| {
-                            // A closure's hint takes what the arguments
-                            // before it tell: in `router->Http.get(path, req
-                            // => ...)` its error type is the router's (T75).
-                            if matches!(value.kind, ExprKind::Function(_)) {
+                            // A closure's or a record's hint takes what the
+                            // arguments before it tell: in `router->Http.get(
+                            // path, req => ...)` its error type is the
+                            // router's (T75), and in `items->Array.push({id:
+                            // 1})` the record is the array's (T80).
+                            if matches!(value.kind, ExprKind::Function(_) | ExprKind::Record { .. })
+                            {
                                 self.hint_after(&slots, &positional_params, &p.ty)
                             } else {
                                 p.ty.clone()

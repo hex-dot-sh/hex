@@ -4195,3 +4195,49 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         assert_eq!(run.status, 0, "{case}: {}", run.stderr);
     }
 }
+
+#[test]
+fn hex_stats_counts_allocations_and_counts() {
+    // T80: `HEX_STATS=1` prints what the program allocated and how often
+    // counts changed, the same on every run, on any number of workers.
+    let source = "type rec tree = Leaf | Node(tree, tree)\n\
+                  let rec make = (d: int): tree => if d == 0 { Node(Leaf, Leaf) } else { Node(make(d - 1), make(d - 1)) }\n\
+                  let rec size = (t: tree): int => switch t { | Leaf => 0 | Node(l, r) => 1 + size(l) + size(r) }\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  Console.log(size(make(4)))\n  \
+                  let s = Shared.make([1, 2])\n  \
+                  let _ = Task.both(() => s->Shared.get, () => s->Shared.get)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("stats");
+    let file = dir.join("stats.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut lines = Vec::new();
+    for workers in ["1", "4", "1"] {
+        let output = Command::new(dir.join("stats"))
+            .env("HEX_STATS", "1")
+            .env("HEX_WORKERS", workers)
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&output);
+        assert_eq!(stdout, "31\n");
+        lines.push(stderr);
+    }
+    let quiet = Command::new(dir.join("stats")).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(lines.iter().all(|l| *l == lines[0]), "{lines:?}");
+    let line = &lines[0];
+    assert!(line.starts_with("hex stats: allocated="), "{line}");
+    let counts: std::collections::HashMap<&str, u64> = line
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    assert_eq!(counts["allocated"], counts["freed"]);
+    assert!(counts["allocated"] >= 31, "{line}");
+    assert!(counts["atomic_inc"] > 0 && counts["shared"] > 0, "{line}");
+    assert_eq!(text(&quiet).1, "", "nothing without HEX_STATS");
+}

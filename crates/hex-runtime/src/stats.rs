@@ -1,0 +1,86 @@
+//! `HEX_STATS` (T80): with it set to anything but `0`, a program counts
+//! what reference counting and allocation cost it, and prints the counts to
+//! standard error as it ends, on one line of `key=value` pairs:
+//!
+//! ```text
+//! hex stats: allocated=120 bytes=4096 freed=120 inc=300 dec=420 atomic_inc=12 atomic_dec=12 shared=3
+//! ```
+//!
+//! `inc` and `dec` count every change of a count, `atomic_inc` and
+//! `atomic_dec` those of them on shared objects (D41), and `shared` the
+//! objects marked shared. Literals are not counted, as they never change.
+//! These counts do not depend on timing, so the regression guard (T81,
+//! D61) can compare them exactly. Each thread counts on its own, so the
+//! counting does not slow other threads; turned off, it costs one load
+//! and a branch.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// The counts of one thread.
+#[derive(Default)]
+pub struct Counters {
+    pub allocated: AtomicU64,
+    pub bytes: AtomicU64,
+    pub freed: AtomicU64,
+    pub inc: AtomicU64,
+    pub dec: AtomicU64,
+    pub atomic_inc: AtomicU64,
+    pub atomic_dec: AtomicU64,
+    pub shared: AtomicU64,
+}
+
+/// Every thread's counts; each is leaked, so it outlives its thread.
+static ALL: Mutex<Vec<&'static Counters>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static MINE: &'static Counters = {
+        let counters: &'static Counters = Box::leak(Box::default());
+        ALL.lock().unwrap_or_else(|e| e.into_inner()).push(counters);
+        counters
+    };
+}
+
+/// Turns counting on.
+pub fn enable() {
+    ENABLED.store(true, Ordering::Relaxed);
+}
+
+/// Adds to this thread's counts with `f`, when counting is on.
+#[inline]
+pub fn count(f: impl FnOnce(&Counters)) {
+    if ENABLED.load(Ordering::Relaxed) {
+        MINE.with(|counters| f(counters));
+    }
+}
+
+/// Adds one to `counter`; no other thread changes it.
+#[inline]
+pub fn bump(counter: &AtomicU64, by: u64) {
+    counter.fetch_add(by, Ordering::Relaxed);
+}
+
+/// The line to print as the program ends, if counting is on.
+pub fn report() -> Option<String> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let sum = |field: fn(&Counters) -> &AtomicU64| -> u64 {
+        all.iter().map(|c| field(c).load(Ordering::Relaxed)).sum()
+    };
+    Some(format!(
+        "hex stats: allocated={} bytes={} freed={} inc={} dec={} atomic_inc={} atomic_dec={} \
+         shared={}\n",
+        sum(|c| &c.allocated),
+        sum(|c| &c.bytes),
+        sum(|c| &c.freed),
+        sum(|c| &c.inc),
+        sum(|c| &c.dec),
+        sum(|c| &c.atomic_inc),
+        sum(|c| &c.atomic_dec),
+        sum(|c| &c.shared),
+    ))
+}

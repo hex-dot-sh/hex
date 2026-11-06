@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The benchmark suite of M3 (T80, D61), from the Performance plan:
+#
+#   binary trees          Hex against Rust: allocation and reference counting
+#   JSON parse and print  Hex against Rust (serde_json): data layout, strings
+#   debug build           a generated 100,000-line project, Hex against Go
+#   HTTP plaintext, JSON  Hex against Go net/http (bench/run.sh, T78)
+#
+# Prints a Markdown table, and writes every number to $RESULTS (one
+# `name<TAB>value<TAB>unit` line each) for the regression guard (T81).
+# Hex's counts from HEX_STATS do not depend on timing.
+#
+#   bench/suite.sh                  # the full suite, a few minutes
+#   QUICK=1 bench/suite.sh          # smaller inputs, for a check
+#
+# Needs `go`, `cargo` and a release `hex` (cargo build --release -p hex-cli
+# -p hex-runtime). Timings are medians of several runs on this machine.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+results=${RESULTS:-$root/bench/results.tsv}
+if [[ -n ${QUICK:-} ]]; then
+    depth=16 records=2000 rounds=5 lines=20000 runs=3
+    export DURATION=${DURATION:-3s} CONNS=${CONNS:-64}
+else
+    depth=18 records=5000 rounds=20 lines=100000 runs=5
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+hex=$root/target/release/hex
+export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$root/target/release/libhex_runtime.a}
+(cd "$root/bench/rust" && cargo build --release --quiet)
+tools=$root/bench/rust/target/release
+timeit=$tools/timeit
+
+: >"$results"
+record() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$results"; }
+# The HEX_STATS line of a run, as `name.key value` lines.
+stats() {
+    local name=$1
+    shift
+    HEX_STATS=1 "$@" 2>&1 >/dev/null | sed -n 's/^hex stats: //p' | tr ' ' '\n' |
+        while IFS='=' read -r key value; do record "$name.$key" "$value" count; done
+}
+
+build_hex() { (cd "$(dirname "$1")" && "$hex" build --release "$(basename "$1")" >/dev/null 2>&1); }
+
+# Binary trees.
+cp "$root/bench/trees/trees.hex" "$work/trees.hex"
+build_hex "$work/trees.hex"
+record trees.hex.ms "$("$timeit" -n "$runs" "$work/trees" "$depth")" ms
+record trees.rust.ms "$("$timeit" -n "$runs" "$tools/trees" "$depth")" ms
+stats trees.hex "$work/trees" "$depth"
+
+# JSON parse and print.
+"$tools/gen-json" "$records" >"$work/data.json"
+cp "$root/bench/json/parse_print.hex" "$work/parse_print.hex"
+build_hex "$work/parse_print.hex"
+if [[ $("$work/parse_print" "$work/data.json" 1) != $("$tools/json" "$work/data.json" 1) ]]; then
+    echo "the JSON benchmarks print different lengths" >&2
+    exit 1
+fi
+record json.hex.ms "$("$timeit" -n "$runs" "$work/parse_print" "$work/data.json" "$rounds")" ms
+record json.rust.ms "$("$timeit" -n "$runs" "$tools/json" "$work/data.json" "$rounds")" ms
+stats json.hex "$work/parse_print" "$work/data.json" "$rounds"
+
+# A debug build of a generated project, from scratch each time. Go's
+# standard library is built once first, as on any machine that uses Go;
+# each timed run changes the project, so all of it is compiled again.
+"$tools/gen-project" "$work/big-hex" "$work/big-go" "$lines" >"$work/project.txt"
+record compile.hex.ms "$(cd "$work/big-hex" && "$timeit" -n 3 "$hex" build)" ms
+(cd "$work/big-go" && go build -o big . >/dev/null)
+times=()
+for i in 1 2 3; do
+    echo "// run $i" >>"$work/big-go/main.go"
+    times+=("$(cd "$work/big-go" && "$timeit" -n 1 go build -o big .)")
+done
+record compile.go.ms "$(printf '%s\n' "${times[@]}" | sort -n | sed -n 2p)" ms
+
+# HTTP.
+RESULTS_HTTP=$work/http.tsv "$root/bench/run.sh" >/dev/null
+cat "$work/http.tsv" >>"$results"
+
+value() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' "$results"; }
+ratio() { awk -v a="$1" -v b="$2" 'BEGIN { if (b > 0) printf "%.2f", a / b; else print "-" }'; }
+echo "| Benchmark | Hex | Against | Hex / against |"
+echo "| --- | ---: | ---: | ---: |"
+echo "| Binary trees, depth $depth (ms) | $(value trees.hex.ms) | $(value trees.rust.ms) (Rust) | $(ratio "$(value trees.hex.ms)" "$(value trees.rust.ms)") |"
+echo "| JSON parse and print, $records records x $rounds (ms) | $(value json.hex.ms) | $(value json.rust.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.ms)") |"
+echo "| Debug build, $(cat "$work/project.txt") (ms) | $(value compile.hex.ms) | $(value compile.go.ms) (Go) | $(ratio "$(value compile.hex.ms)" "$(value compile.go.ms)") |"
+for test in plaintext json; do
+    for c in ${CONNS:-64 256}; do
+        h=$(value "http.$test.$c.hex.rps")
+        g=$(value "http.$test.$c.go.rps")
+        echo "| HTTP $test, $c connections (req/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
+    done
+done
+echo
+echo "HEX_STATS:"
+grep -E '^(trees|json)\.hex\.' "$results" | grep -v '\.ms' | awk -F'\t' '{ printf "  %s = %s\n", $1, $2 }'
