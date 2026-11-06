@@ -859,10 +859,25 @@ Disetujui lewat D38 dan D43:
 
 ### F7. Penutup
 
-- [ ] **T78: Benchmark pertama.** HTTP plaintext dan JSON gaya TechEmpower,
+- [x] **T78: Benchmark pertama.** HTTP plaintext dan JSON gaya TechEmpower,
   Hex lawan Go `net/http`, skrip di `bench/` dan hasilnya di
   `docs/bench/m2.md`. Ini pengukuran, bukan syarat lulus: target di
   Performance plan baru diganti angka sungguhan di M3.
+  Catatan: `bench/run.sh` membangun `bench/hex` (paket Hex, `--release`),
+  `bench/go` (`net/http`) dan `bench/load`. Yang terakhir adalah
+  pembangkit beban kecil dalam Go, karena `wrk` dan `oha` tidak terpasang:
+  koneksi keep-alive, satu request per koneksi pada satu waktu, setiap
+  jawaban dicek. Skrip mencetak tabel Markdown.
+  - **Hasil** (M3 Pro, server dan beban di satu mesin): plaintext Hex
+    sekitar 83% throughput Go, JSON 73–80%. p99 Hex lebih rendah, terutama
+    di 256 koneksi.
+  - **Profil:** waktu habis untuk menunggu mutex di antrean scheduler dan
+    reactor, alokasi per request, dan `Json.print` yang mengutip string
+    karakter demi karakter di Hex. Ketiganya dicatat sebagai kandidat M3;
+    tidak ada yang dioptimalkan di T78.
+  - Run pertama sempat gagal karena server Go lambat start pada peluncuran
+    pertama di macOS. Skripnya kini menunggu sampai setiap server
+    menjawab.
 - [ ] **T79: Penerimaan M2.** Semua baris tabel keluaran cocok, `hex test`
   lolos, leak check nol (termasuk setelah panic dan pembatalan), di macOS dan
   Linux. Perbarui `README.md` dan bagian milestone di `CLAUDE.md` menjadi M3.

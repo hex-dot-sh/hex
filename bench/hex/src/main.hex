@@ -1,0 +1,16 @@
+// TechEmpower-style plaintext and JSON (T78). The JSON is built and
+// printed on every request, as the rules ask.
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.get(0)->Option.flatMap(Int.parse)->Option.getOr(8080)
+  let app: Http.router<string> =
+    Http.router()
+    ->Http.get("/plaintext", _ => Ok(Http.text("Hello, World!")))
+    ->Http.get(
+      "/json",
+      _ =>
+        Ok(Http.json(Json.object([("message", Json.string("Hello, World!"))]))),
+    )
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}
