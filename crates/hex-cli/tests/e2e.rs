@@ -3882,3 +3882,316 @@ fn http_test_turns_a_panic_into_500() {
         run.stderr
     );
 }
+
+/// The processes whose parent is `pid`.
+fn children(pid: u32) -> Vec<u32> {
+    if cfg!(target_os = "linux") {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+                continue;
+            };
+            // `pid (name) state ppid ...`; the name may hold spaces.
+            let Some((_, rest)) = stat.rsplit_once(") ") else {
+                continue;
+            };
+            let parent = rest.split(' ').nth(1).and_then(|p| p.parse::<u32>().ok());
+            if parent == Some(pid) {
+                if let Ok(child) = entry.file_name().to_string_lossy().parse() {
+                    found.push(child);
+                }
+            }
+        }
+        found
+    } else {
+        let out = Command::new("pgrep")
+            .arg("-P")
+            .arg(pid.to_string())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
+            .collect()
+    }
+}
+
+/// One request to `port`: the status, the head (without `date`) and the
+/// body of the answer.
+fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, String, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let body = body.unwrap_or("");
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
+    let status = head[9..12].parse().unwrap();
+    let head = head
+        .split("\r\n")
+        .filter(|l| !l.starts_with("date: "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (status, head, body.to_string())
+}
+
+#[test]
+fn m2_acceptance_todo_api() {
+    // T79: the acceptance of M2, as `docs/plan-m2.md` writes it. In a copy
+    // of `examples/todo-api`, `hex dev -- --port N` prints `listening on
+    // :N`; the requests of the table, in order on that server, get their
+    // status and body; each logs one line; SIGTERM stops the program, which
+    // exits with 0 and no leak; and `hex test` passes.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/todo-api");
+    let dir = workdir("m2accept");
+    std::fs::copy(source.join("hex.toml"), dir.join("hex.toml")).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for entry in std::fs::read_dir(source.join("src")).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join("src").join(entry.file_name())).unwrap();
+    }
+    runtime();
+    let port = free_port();
+    let mut dev = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["dev", "--", "--port", &port.to_string()])
+        .current_dir(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let collect = |pipe: Box<dyn std::io::Read + Send>| {
+        let text = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let out = text.clone();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
+                let mut text = out.lock().unwrap();
+                text.push_str(&line);
+                text.push('\n');
+            }
+        });
+        text
+    };
+    let stdout = collect(Box::new(dev.stdout.take().unwrap()));
+    let stderr = collect(Box::new(dev.stderr.take().unwrap()));
+    let wait_for = |text: &std::sync::Mutex<String>, what: &str, seconds: u64| {
+        let start = Instant::now();
+        while !text.lock().unwrap().contains(what) {
+            assert!(
+                start.elapsed() < Duration::from_secs(seconds),
+                "never saw {what:?}; stderr:\n{}",
+                stderr.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_for(&stdout, &format!("listening on :{port}\n"), 60);
+    // It prints before it listens: wait for the socket too.
+    let start = Instant::now();
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let table: [(&str, &str, Option<&str>, u16, &str); 13] = [
+        (
+            "POST",
+            "/todos",
+            Some(r#"{"title": "Write the parser"}"#),
+            201,
+            r#"{"id":1,"title":"Write the parser","done":false}"#,
+        ),
+        (
+            "GET",
+            "/todos",
+            None,
+            200,
+            r#"[{"id":1,"title":"Write the parser","done":false}]"#,
+        ),
+        (
+            "GET",
+            "/todos/1",
+            None,
+            200,
+            r#"{"id":1,"title":"Write the parser","done":false}"#,
+        ),
+        (
+            "PATCH",
+            "/todos/1",
+            Some(r#"{"done": true}"#),
+            200,
+            r#"{"id":1,"title":"Write the parser","done":true}"#,
+        ),
+        (
+            "GET",
+            "/todos/abc",
+            None,
+            400,
+            r#"{"error":"\"abc\" is not a todo id"}"#,
+        ),
+        (
+            "GET",
+            "/todos/42",
+            None,
+            404,
+            r#"{"error":"no todo with id 42"}"#,
+        ),
+        (
+            "POST",
+            "/todos",
+            Some(r#"{"title": "   "}"#),
+            422,
+            r#"{"error":"title must not be empty"}"#,
+        ),
+        (
+            "POST",
+            "/todos",
+            Some("{title:"),
+            400,
+            r#"{"error":"request body is not valid JSON"}"#,
+        ),
+        (
+            "POST",
+            "/todos",
+            Some("{}"),
+            400,
+            r#"{"error":"unexpected JSON: missing field \"title\" at $"}"#,
+        ),
+        ("DELETE", "/todos/1", None, 204, ""),
+        (
+            "DELETE",
+            "/todos/1",
+            None,
+            404,
+            r#"{"error":"no todo with id 1"}"#,
+        ),
+        ("GET", "/tidak-ada", None, 404, "not found"),
+        ("PUT", "/todos/1", None, 405, "method not allowed"),
+    ];
+    for (method, path, body, status, want) in table {
+        let (got, head, text) = http(port, method, path, body);
+        assert_eq!((got, text.as_str()), (status, want), "{method} {path}");
+        if status == 405 {
+            assert!(head.contains("\nallow: GET, PATCH, DELETE\n"), "{head}");
+        }
+        if path == "/tidak-ada" {
+            assert!(
+                head.contains("\ncontent-type: text/plain; charset=utf-8\n"),
+                "{head}"
+            );
+        }
+    }
+    // SIGTERM to the program, which `hex dev` runs as its child.
+    let program = children(dev.id());
+    assert_eq!(program.len(), 1, "{program:?}");
+    let killed = Command::new("kill")
+        .args(["-TERM", &program[0].to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    wait_for(&stderr, "hex dev: the program exited with status 0", 15);
+    let _ = dev.kill();
+    let _ = dev.wait();
+    let log = stderr.lock().unwrap().clone();
+    assert!(!log.contains("leak check"), "{log}");
+    let requests: String = request_log(&log)
+        .lines()
+        .filter(|l| l.starts_with("time="))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    insta::assert_snapshot!(requests);
+
+    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (out, err) = text(&tested);
+    assert!(
+        out.starts_with("ok    todo-api  4 tests (3 subtests)  "),
+        "{out}{err}"
+    );
+    assert!(!err.contains("leak check"), "{err}");
+    assert_eq!(tested.status.code(), Some(0));
+}
+
+#[test]
+fn m2_acceptance_no_leaks_after_panics_and_cancellation() {
+    // T79: the leak check finds nothing after panics that are caught and
+    // tasks that are cancelled while they hold objects, with every worker
+    // and with one.
+    let source = r#"type state = {mut names: array<string>}
+
+let rec spin = (names: array<string>, n: int): int => {
+  let more = names->Array.map(s => `${s}!`)
+  if n == 0 { Array.length(more) } else { spin(more, n - 1) }
+}
+
+let busy = (word: string): int => {
+  let mut held = [word, `${word}?`]
+  let mut i = 0
+  while true {
+    held = held->Array.map(s => s)
+    i = i + 1
+  }
+  i
+}
+
+let app = (): Http.router<string> =>
+  Http.router()->Http.get("/boom", _ => {
+    let names = ["a", "b"]
+    Ok(Http.text(names[spin(names, 3)]))
+  })
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Task.isolate(() => spin(["x", "y"], 3) + [1][4]))
+  Console.log(Task.timeout(~ms=30, () => busy("a")))
+  Console.log(Task.timeout(~ms=30, () => Task.both(() => busy("b"), () => busy("c"))))
+  let (tx, rx) = Channel.bounded(1)
+  tx->Channel.send(["kept"])
+  Console.log(Task.timeout(~ms=30, () => tx->Channel.send(["waiting"])))
+  Console.log(Task.timeout(~ms=30, () => {
+    for x in rx { Console.log(x) }
+  }))
+  // Used again, so it is still open while the loop waits (D31).
+  Console.log(tx)
+  let s = Shared.make({names: ["one"]})
+  Console.log(Task.isolate(() => s->Shared.modify((mut v) => {
+    v.names->Array.push("two")
+    if Array.length(v.names) > 1 { panic("boom") }
+  })))
+  Console.log(s->Shared.get)
+  Console.log(Task.scope(sc => {
+    sc->Task.spawn(() => s->Shared.modify((mut v) => {
+      v.names->Array.push("slow")
+      Task.sleep(~ms=200)
+    }))
+    Task.sleep(~ms=20)
+    Task.timeout(~ms=30, () => s->Shared.update(v => v))
+  }))
+  Console.log(Http.test(app(), Http.Request.get("/boom")).status)
+  Ok()
+}
+"#;
+    for (case, run, _) in run_each("noleaks", source, &[&[]]) {
+        assert_eq!(
+            run.stdout,
+            "Error({message: \"index 4 out of bounds for array of length 1\"})\n\
+             Error(Timeout)\nError(Timeout)\nError(Timeout)\n[\"kept\"]\nError(Timeout)\n\
+             <Channel.sender>\nError({message: \"boom\"})\n{names: [\"one\"]}\nError(Timeout)\n500\n",
+            "{case}"
+        );
+        assert!(!run.stderr.contains("leak check"), "{case}: {}", run.stderr);
+        assert_eq!(run.status, 0, "{case}: {}", run.stderr);
+    }
+}

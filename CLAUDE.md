@@ -22,35 +22,37 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Float: NaN == NaN dan diurutkan paling akhir; 0.0 == -0.0 (SameValueZero).
 - Generik: monomorphization. Debug lewat Cranelift, release lewat LLVM.
 
-## Milestone sekarang: M2 (server)
-M1 (bahasa inti) selesai di macOS dan Linux (T56a). Lihat `docs/roadmap.md`
-dan `docs/plan-m2.md`. Ringkasnya:
-- Paket dengan `hex.toml` (D45); `Hash`, `HashMap`, `Map` sederhana;
-  subset `Flag` dan `@deriving(flags)` (D39); `Json` dan `@deriving(json)`
-- Runtime green thread: stack 1 MB dengan guard page, scheduler M:N,
-  RC atomik hanya untuk nilai yang dibagi (D41), io lewat `mio` (D43),
-  unwinding saat panic (D22), cek batas stack (D46)
-- `Task`, `Shared`, `Channel`; `Log`, `Time`, `Duration`, `Env`
-- Server HTTP/1.1 di atas `httparse` (D38), router, `Http.test`
-- `hex test`, `Test.equal`, `Fs.withMemory`; benchmark pertama lawan Go
-- Setiap tugas runtime diuji di macOS dan Linux (Docker, D47)
-- BELUM dikerjakan di M2: klien HTTP dan TLS (M5), io_uring (dihapus, D43),
-  Perceus dan LLVM (M3), trait/impl buatan pengguna (M4)
+## Milestone sekarang: M3 (cepat)
+M1 (bahasa inti) dan M2 (server) selesai di macOS dan Linux (T56a, T79):
+`examples/todo-api/` jalan persis seperti ditulis, termasuk `hex test`.
+Lihat `docs/roadmap.md`; rencana M3 (`docs/plan-m3.md`) belum dibuat dan
+disetujui. Dari roadmap:
+- Perceus, borrow inference, escape analysis (stack), request arena
+- LLVM untuk release, cache monomorphization
+- Benchmark di CI; target Performance plan diganti angka sungguhan.
+  Titik awal: `docs/bench/m2.md` (Hex 73–84% throughput Go), dengan
+  kandidatnya: antrean scheduler dan reactor tanpa lock, alokasi per
+  request, `Json.print` di runtime.
+- Setiap tugas runtime tetap diuji di macOS dan Linux (Docker, D47)
+- BELUM dikerjakan di M3: trait/impl buatan pengguna (M4), klien HTTP,
+  TLS dan HTTP/2 (M5)
 
 ## Struktur
 Cargo workspace di `crates/`:
 - `hex-syntax`   lexer, parser, AST
 - `hex-types`    type checker
 - `hex-codegen`  Cranelift
-- `hex-runtime`  reference counting, panic, Console
+- `hex-runtime`  reference counting, panic, scheduler, io, Task/Shared/
+  Channel, server HTTP, runner `hex test`
 - `hex-cli`      perintah `hex`
 - `hex-lsp`      language server untuk `hex lsp` (D53)
 
 Program contoh untuk test ada di `examples/m1/` (target M1) dan
-`examples/todo-api/` (target M2).
+`examples/todo-api/` (target M2). Benchmark ada di `bench/` (T78).
 
 ## Aturan kerja
-- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m2.md`.
+- Kerjakan satu tugas kecil per kali, sesuai rencana milestone yang aktif
+  (`docs/plan-m3.md`, setelah disetujui).
 - Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan

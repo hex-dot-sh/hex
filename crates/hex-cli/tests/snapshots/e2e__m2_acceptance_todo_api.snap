@@ -1,0 +1,17 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: requests
+---
+time=<time> level=INFO msg=request method=POST path=/todos status=201 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos status=200 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos/1 status=200 duration=<d>
+time=<time> level=INFO msg=request method=PATCH path=/todos/1 status=200 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos/abc status=400 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos/42 status=404 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=422 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=400 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=400 duration=<d>
+time=<time> level=INFO msg=request method=DELETE path=/todos/1 status=204 duration=<d>
+time=<time> level=INFO msg=request method=DELETE path=/todos/1 status=404 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/tidak-ada status=404 duration=<d>
+time=<time> level=INFO msg=request method=PUT path=/todos/1 status=405 duration=<d>

@@ -230,6 +230,10 @@ unsafe impl Sync for Closure {}
 /// `closure` must be a live closure that `call` runs with a raw request.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u64) -> i64 {
+    // A server runs until it is stopped: what the program printed before,
+    // such as `listening on :8080`, must not wait in the buffer until then
+    // when standard output is a pipe (T79).
+    crate::io::flush_stdout();
     unsafe { hex_share(closure) };
     // SAFETY: the compiler gives the address of a function of `Entry`'s
     // convention.

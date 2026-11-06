@@ -1,6 +1,6 @@
 # Rencana M2: server
 
-**Status: aktif** (disetujui 2026-10-29). Rencana M1 ada di `docs/plan-m1.md`.
+**Status: selesai** (2026-11-06, T79; disetujui 2026-10-29). Rencana M1 ada di `docs/plan-m1.md`.
 T56 selesai di macOS (D37); T56a menambah Linux. Keputusan D22 dan D38–D50
 sudah diambil.
 
@@ -50,8 +50,8 @@ Lalu, berurutan pada server yang sama:
 | `PUT /todos/1` | 405 | `method not allowed`, header `allow` |
 
 - Setiap permintaan menghasilkan satu baris log di stderr, misalnya
-  `time=... level=INFO msg="request" method=GET path=/todos status=200
-  duration=1.24ms`.
+  `time=... level=INFO msg=request method=GET path=/todos status=200
+  duration=1.24ms` (tanpa kutip di `msg`, D58).
 - SIGTERM: server berhenti dengan rapi, `main` mengembalikan `Ok()`, exit 0.
 - `hex test` di `examples/todo-api/`: mencetak
   `ok    todo-api  4 tests (3 subtests)  ...`, exit 0.
@@ -878,6 +878,37 @@ Disetujui lewat D38 dan D43:
   - Run pertama sempat gagal karena server Go lambat start pada peluncuran
     pertama di macOS. Skripnya kini menunggu sampai setiap server
     menjawab.
-- [ ] **T79: Penerimaan M2.** Semua baris tabel keluaran cocok, `hex test`
+- [x] **T79: Penerimaan M2.** Semua baris tabel keluaran cocok, `hex test`
   lolos, leak check nol (termasuk setelah panic dan pembatalan), di macOS dan
   Linux. Perbarui `README.md` dan bagian milestone di `CLAUDE.md` menjadi M3.
+  Catatan:
+  - **Test `m2_acceptance_todo_api`** (e2e) mengikuti bagian "Keluaran
+    yang diharapkan" persis:
+    - salinan `examples/todo-api` dijalankan dengan
+      `hex dev -- --port N`, yang mencetak `listening on :N`;
+    - ke-13 request tabel dikirim berurutan ke server yang sama, dan
+      status serta body-nya cocok, termasuk `allow` untuk 405 dan teks
+      polos untuk 404;
+    - setiap request memberi satu baris log, dikunci lewat snapshot;
+    - SIGTERM ke programnya membuat `hex dev` melaporkan "exited with
+      status 0", tanpa leak;
+    - `hex test` di direktori yang sama mencetak
+      `ok    todo-api  4 tests (3 subtests)` dan keluar 0.
+  - **Test `m2_acceptance_no_leaks_after_panics_and_cancellation`** memakai
+    satu program, dengan semua worker dan dengan satu worker:
+    - panic yang ditangkap `isolate` saat objek sedang dipegang;
+    - pembatalan oleh timeout di loop, di `Task.both`, saat menunggu
+      tempat dan saat menunggu nilai channel, dan saat menunggu lock
+      `Shared`;
+    - `Shared.modify` yang panic, dengan nilai lama yang tetap;
+    - `Http.test` yang panic.
+
+    Leak check-nya nol.
+  - **Perbaikan:** `Http.serve` kini mem-flush stdout sebelum menunggu
+    koneksi. Tanpa itu, `listening on :8080` tertahan di buffer selama
+    stdout berupa pipe (bukan terminal, D36), misalnya di bawah systemd
+    atau Docker, sampai server berhenti.
+  - `README.md` dan bagian milestone `CLAUDE.md` kini M3. Rencana M3 belum
+    dibuat.
+  - **Masih terbuka setelah M2:** D25 (`Fs.open`), dan Doc spec yang perlu
+    diperbarui untuk D43 lalu diekspor ulang ke `docs/spec/`.
