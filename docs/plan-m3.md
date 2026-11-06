@@ -1,7 +1,6 @@
 # Rencana M3: cepat
 
-**Status: draf**: keputusan D60–D63 sudah diambil (2026-11-06), dan
-rencananya menunggu persetujuan. Rencana M2 ada di `docs/plan-m2.md`.
+**Status: aktif** (disetujui 2026-11-06; keputusan D60–D63). Rencana M2 ada di `docs/plan-m2.md`.
 
 Sumber: `CLAUDE.md`, `docs/roadmap.md` (M3), overview (Memory model,
 Compiler, Performance plan), dan `docs/bench/m2.md`.

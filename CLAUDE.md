@@ -25,8 +25,8 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 ## Milestone sekarang: M3 (cepat)
 M1 (bahasa inti) dan M2 (server) selesai di macOS dan Linux (T56a, T79):
 `examples/todo-api/` jalan persis seperti ditulis, termasuk `hex test`.
-Lihat `docs/roadmap.md`; rencana M3 (`docs/plan-m3.md`) belum dibuat dan
-disetujui. Dari roadmap:
+Lihat `docs/roadmap.md` dan `docs/plan-m3.md` (disetujui, D60–D63). Dari
+roadmap:
 - Perceus, borrow inference, escape analysis (stack), request arena
 - LLVM untuk release, cache monomorphization
 - Benchmark di CI; target Performance plan diganti angka sungguhan.
@@ -51,8 +51,7 @@ Program contoh untuk test ada di `examples/m1/` (target M1) dan
 `examples/todo-api/` (target M2). Benchmark ada di `bench/` (T78).
 
 ## Aturan kerja
-- Kerjakan satu tugas kecil per kali, sesuai rencana milestone yang aktif
-  (`docs/plan-m3.md`, setelah disetujui).
+- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m3.md`.
 - Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan

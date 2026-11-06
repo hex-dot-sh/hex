@@ -8,7 +8,7 @@ Status: **M2 (server) selesai di macOS dan Linux** (aarch64 dan x86-64).
 router, store bersama antar request, log, shutdown rapi lewat SIGTERM,
 dan `hex test` yang lolos. Semuanya tanpa objek yang bocor, juga setelah
 panic dan pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
-Berikutnya M3 (cepat); lihat `docs/roadmap.md`.
+Sekarang M3 (cepat); lihat `docs/plan-m3.md`.
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -69,6 +69,7 @@ dilepas dan keluar dengan status 1.
 - `docs/roadmap.md`   milestone M1–M5
 - `docs/plan-m1.md`   daftar tugas M1 (dibuat oleh Claude Code)
 - `docs/plan-m2.md`   daftar tugas M2
+- `docs/plan-m3.md`   daftar tugas M3
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
 - `PROMPTS.md`        prompt awal untuk Claude Code
