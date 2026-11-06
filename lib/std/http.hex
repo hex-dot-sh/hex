@@ -48,6 +48,7 @@ pub opaque type router<'e> = {
 
 let rawMethod: raw => string
 let rawPath: raw => string
+let rawBody: raw => string
 let setStatus: (raw, int) => unit
 let addHeader: (raw, string, string) => unit
 let setBody: (raw, string) => unit
@@ -65,6 +66,23 @@ pub let text = (body: string, ~status: option<int>=?): response => {
   headers: [("content-type", "text/plain; charset=utf-8")],
   body,
 }
+
+// A JSON answer, printed compactly (D48).
+pub let json = (body: Json.t, ~status: option<int>=?): response => {
+  status: status->Option.getOr(200),
+  headers: [("content-type", "application/json")],
+  body: Json.print(body),
+}
+
+// An empty answer: 204, with no body.
+pub let noContent = (): response => {status: 204, headers: [], body: ""}
+
+// The body as JSON, or `InvalidJson` with what is wrong with it.
+let parseJson = (text: string): result<Json.t, httpError> =>
+  switch Json.parse(text) {
+  | Ok(json) => Ok(json)
+  | Error(e) => Error(InvalidJson(`${e}`))
+  }
 
 // A new router. `~onError` turns a handler's `Error` into an answer.
 @stores(onError)
@@ -321,6 +339,18 @@ pub let serve = (
   | 1 => Error(Bind({port, message: problem()}))
   | _ => Error(Io(problem()))
   }
+}
+
+pub module Request = {
+  // The request's body as JSON.
+  pub let json = (req: request): result<Json.t, httpError> =>
+    parseJson(rawBody(req.raw))
+}
+
+pub module Response = {
+  // The answer's body as JSON, as a test reads it.
+  pub let json = (res: response): result<Json.t, httpError> =>
+    parseJson(res.body)
 }
 
 pub module Middleware = {

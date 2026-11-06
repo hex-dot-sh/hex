@@ -9,11 +9,10 @@ mixed()
 same(r: here)
 
 error: mismatched types
-  --> test.hex:15:19
+  --> test.hex:15:72
    |
 15 | let mixed = () => Http.router(~onError=toResponse)->Http.get("/", _ => Error("text"))
-   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Http.router<string>`, found `Http.router<error>`
-   |                                                     -------- the parameter's type comes from here
+   |                                                                        ^^^^^^^^^^^^^ expected `result<Http.response, error>`, found `result<Http.response, string>`
 
 error: cannot use `==` on `Http.router<error>`
   --> test.hex:16:39

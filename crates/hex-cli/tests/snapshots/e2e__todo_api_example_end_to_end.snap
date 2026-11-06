@@ -1,0 +1,22 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: request_log(&run.stderr)
+---
+time=<time> level=INFO msg=request method=GET path=/todos status=200 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=201 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=201 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos/1 status=200 duration=<d>
+time=<time> level=INFO msg=request method=PATCH path=/todos/1 status=200 duration=<d>
+time=<time> level=INFO msg=request method=PATCH path=/todos/2 status=200 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos status=200 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=400 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=400 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=422 duration=<d>
+time=<time> level=INFO msg=request method=POST path=/todos status=422 duration=<d>
+time=<time> level=INFO msg=request method=PATCH path=/todos/1 status=400 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos/abc status=400 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos/9 status=404 duration=<d>
+time=<time> level=INFO msg=request method=DELETE path=/todos/2 status=204 duration=<d>
+time=<time> level=INFO msg=request method=DELETE path=/todos/2 status=404 duration=<d>
+time=<time> level=INFO msg=request method=PUT path=/todos status=405 duration=<d>
+time=<time> level=INFO msg=request method=GET path=/todos/1 status=200 duration=<d>

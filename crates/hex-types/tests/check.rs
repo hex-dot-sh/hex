@@ -1241,3 +1241,18 @@ fn router_types_and_kept_closures() {
          let same = (r: Http.router<error>) => r == r\n"
     ));
 }
+
+#[test]
+fn closure_hints_take_the_arguments_before_them() {
+    // T75: in `router->Http.post(path, req => ...)` the closure's error type
+    // is the router's, so its first `?` converts an `httpError` with From
+    // rather than fixing the type to `httpError`.
+    insta::assert_snapshot!(dump(
+        "@deriving(from)\ntype error = BadJson(httpError) | Missing(string)\n\
+         let toResponse = (e: error): Http.response => Http.text(\"bad\", ~status=400)\n\
+         let need = (s: string): result<string, error> => if s == \"\" { Error(Missing(s)) } else { Ok(s) }\n\
+         let app = () =>\n  Http.router(~onError=toResponse)\n  \
+         ->Http.post(\"/\", req => {\n    let body = req->Http.Request.json?\n    \
+         let _ = need(\"x\")?\n    Ok(Http.json(body))\n  })\n"
+    ));
+}

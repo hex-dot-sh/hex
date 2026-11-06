@@ -718,10 +718,39 @@ Disetujui lewat D38 dan D43:
       pola salah yang panic, port terpakai yang memberi
       `Error(Bind(...))`.
     - snapshot type checker untuk `~onError` dan handler yang disimpan.
-- [ ] **T75: Request dan response.** `Http.json(~status)`, `noContent`,
+- [x] **T75: Request dan response.** `Http.json(~status)`, `noContent`,
   `Http.Request.json`, `Http.Response.json`; `text`, `serve` dan
   `httpError` sudah ada sejak T74. Test: e2e `api.hex` dan `main.hex`
   dengan klien HTTP dari test Rust.
+  Catatan: `examples/todo-api` kini terkompilasi dan jalan apa adanya
+  (kecuali `api_test.hex`, yang menunggu `hex test` di T76 dan
+  `Http.test` di T77).
+  - **API:** `Http.json(body, ~status=?)` mencetak JSON dengan rapat
+    (D48) dan memberi `content-type: application/json`. `noContent()`
+    memberi 204 tanpa body. `Request.json(req)` dan `Response.json(res)`
+    memberi `result<Json.t, httpError>`, dengan `InvalidJson` yang memuat
+    teks `Json.decodeError`.
+  - **Perbaikan type checker:** hint closure kini memakai tipe dari
+    argumen sebelumnya. Di `router->Http.post(path, req => ...)` tanpa
+    anotasi, `?` pertama di closure dulu menetapkan tipe error closure
+    itu (misalnya `httpError` dari `Request.json?`), sehingga `api.hex`
+    gagal dengan "cannot turn `Json.decodeError` into `httpError`".
+    Sekarang argumen sebelumnya dicoba diunifikasi dengan parameternya
+    di salinan substitusi, dan hint closure di-resolve dari situ. Kalau
+    unifikasinya gagal, hint tetap seperti dulu. Efek sampingnya, error
+    untuk handler dengan tipe error yang salah kini menunjuk ke
+    `Error(...)` di handler, bukan ke router.
+  - **Lokasi stdlib di test:** lokasi panic stdlib di snapshot dan test
+    e2e kini tanpa nomor baris, karena nomornya bergeser setiap kali stdlib berubah.
+  - **Test:**
+    - e2e paket `todo-api`: disalin, `hex build`, dijalankan dengan
+      `--port`, lalu diuji lewat socket dan dihentikan dengan SIGTERM.
+      Mencakup semua rute dan semua error yang dipetakan `api.hex`, sesuai
+      teks D48. Juga mengecek `content-type` JSON, 405, snapshot log, exit
+      0, dan leak check bersih.
+    - port terpakai memberi `error: menjalankan server` dengan
+      `Bind(...)` dan exit 1.
+    - snapshot type checker untuk perbaikan hint.
 
 ### F6. `hex test`
 

@@ -3099,15 +3099,49 @@ impl Served {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        Served::wait(child, port, dir)
+    }
+
+    /// Copies the package in `examples/<name>`, builds it with `hex build`,
+    /// and runs it with `args` and `--port`, once it listens.
+    fn package(name: &str, args: &[&str]) -> Served {
+        let dir = copy_package(name, name);
+        let port = free_port();
+        let child = Command::new(dir.join(name))
+            .args(args)
+            .arg("--port")
+            .arg(port.to_string())
+            .env("HEX_LEAK_CHECK", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        Served::wait(child, port, dir)
+    }
+
+    fn wait(child: std::process::Child, port: u16, dir: PathBuf) -> Served {
         let start = Instant::now();
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
             assert!(
                 start.elapsed() < Duration::from_secs(5),
-                "{name} never listened"
+                "the server never listened"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
         Served { child, port, dir }
+    }
+
+    /// Sends `method path` with a JSON `body`, and gives the status and the
+    /// body of the answer.
+    fn json(&self, method: &str, path: &str, body: &str) -> (u16, String) {
+        let answer = self.send(&format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ));
+        let status = answer[9..12].parse().unwrap();
+        let body = answer.split_once("\n\n").map_or("", |(_, b)| b).to_string();
+        (status, body)
     }
 
     /// Sends `request`, and gives the answer without its `date`.
@@ -3152,13 +3186,23 @@ impl Served {
     }
 }
 
-/// Log lines as [`log_lines`] gives them, with durations as `<d>`.
+/// Log lines as [`log_lines`] gives them, with durations as `<d>`, and
+/// places in the stdlib without their line, which moves as it changes.
 fn request_log(stderr: &str) -> String {
     log_lines(stderr)
         .lines()
-        .map(|line| match line.split_once(" duration=") {
-            Some((before, _)) => format!("{before} duration=<d>\n"),
-            None => format!("{line}\n"),
+        .map(|line| {
+            let line = match line.split_once(" at=std/") {
+                Some((before, at)) => {
+                    let file = at.split(':').next().unwrap_or(at);
+                    format!("{before} at=std/{file}")
+                }
+                None => line.to_string(),
+            };
+            match line.split_once(" duration=") {
+                Some((before, _)) => format!("{before} duration=<d>\n"),
+                None => format!("{line}\n"),
+            }
         })
         .collect()
 }
@@ -3309,10 +3353,13 @@ fn router_mistakes_panic_and_bind_errors_return() {
     let port = taken.local_addr().unwrap().port().to_string();
     let twice = run("routetwice", source, &["twice", &port]);
     assert_eq!(twice.stdout, "");
-    assert_eq!(
-        short_paths(&twice.stderr),
-        "panic: Http.get: the route GET /users/:name is already in the router, as \
-         /users/:id\n  at http.hex:142:7\n"
+    let shown = short_paths(&twice.stderr);
+    assert!(
+        shown.starts_with(
+            "panic: Http.get: the route GET /users/:name is already in the router, as \
+             /users/:id\n  at http.hex:"
+        ),
+        "{shown}"
     );
     assert_eq!(twice.status, 101);
     let pattern = run("routepattern", source, &["pattern", &port]);
@@ -3326,5 +3373,154 @@ fn router_mistakes_panic_and_bind_errors_return() {
     let bound = run("routebind", source, &["bind", &port]);
     assert_eq!(bound.stdout, format!("cannot bind {port}\n"));
     assert_eq!(bound.status, 0);
+    drop(taken);
+}
+
+/// A copy of the package in `examples/<name>` in a fresh directory, built
+/// with `hex build`.
+fn copy_package(name: &str, dir_name: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name);
+    let dir = workdir(dir_name);
+    std::fs::copy(source.join("hex.toml"), dir.join("hex.toml")).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for entry in std::fs::read_dir(source.join("src")).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join("src").join(entry.file_name())).unwrap();
+    }
+    runtime();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    dir
+}
+
+#[test]
+fn todo_api_example_end_to_end() {
+    // T75: `examples/todo-api` as written (`main.hex`, `api.hex`,
+    // `store.hex`, `todo.hex`), built as a package and driven over HTTP:
+    // every route, and every error `api.hex` maps (D48).
+    let server = Served::package("todo-api", &[]);
+    assert_eq!(server.json("GET", "/todos", ""), (200, "[]".into()));
+    assert_eq!(
+        server.json("POST", "/todos", r#"{"title": "  Write the parser  "}"#),
+        (
+            201,
+            r#"{"id":1,"title":"Write the parser","done":false}"#.into()
+        )
+    );
+    assert_eq!(
+        server.json("POST", "/todos", r#"{"title": "Ship v0.1"}"#),
+        (201, r#"{"id":2,"title":"Ship v0.1","done":false}"#.into())
+    );
+    assert_eq!(
+        server.json("GET", "/todos/1", ""),
+        (
+            200,
+            r#"{"id":1,"title":"Write the parser","done":false}"#.into()
+        )
+    );
+    assert_eq!(
+        server.json("PATCH", "/todos/1", r#"{"done": true}"#),
+        (
+            200,
+            r#"{"id":1,"title":"Write the parser","done":true}"#.into()
+        )
+    );
+    assert_eq!(
+        server.json("PATCH", "/todos/2", r#"{"title": "Ship it"}"#),
+        (200, r#"{"id":2,"title":"Ship it","done":false}"#.into())
+    );
+    assert_eq!(
+        server.json("GET", "/todos", ""),
+        (
+            200,
+            r#"[{"id":1,"title":"Write the parser","done":true},{"id":2,"title":"Ship it","done":false}]"#
+                .into()
+        )
+    );
+    let error = |message: &str| format!(r#"{{"error":"{message}"}}"#);
+    assert_eq!(
+        server.json("POST", "/todos", "{title:"),
+        (400, error("request body is not valid JSON"))
+    );
+    assert_eq!(
+        server.json("POST", "/todos", "{}"),
+        (
+            400,
+            error(r#"unexpected JSON: missing field \"title\" at $"#)
+        )
+    );
+    assert_eq!(
+        server.json("POST", "/todos", r#"{"title": "   "}"#),
+        (422, error("title must not be empty"))
+    );
+    let long = format!(r#"{{"title": "{}"}}"#, "x".repeat(201));
+    assert_eq!(
+        server.json("POST", "/todos", &long),
+        (422, error("title is 201 characters; the limit is 200"))
+    );
+    assert_eq!(
+        server.json("PATCH", "/todos/1", r#"{"done": "yes"}"#),
+        (
+            400,
+            error("unexpected JSON: expected bool at $.done, found string")
+        )
+    );
+    assert_eq!(
+        server.json("GET", "/todos/abc", ""),
+        (400, error(r#"\"abc\" is not a todo id"#))
+    );
+    assert_eq!(
+        server.json("GET", "/todos/9", ""),
+        (404, error("no todo with id 9"))
+    );
+    assert_eq!(server.json("DELETE", "/todos/2", ""), (204, String::new()));
+    assert_eq!(
+        server.json("DELETE", "/todos/2", ""),
+        (404, error("no todo with id 2"))
+    );
+    let wrong = server.get("PUT", "/todos");
+    assert!(
+        wrong.starts_with("HTTP/1.1 405 ") && wrong.contains("\nallow: GET, POST\n"),
+        "{wrong}"
+    );
+    // JSON answers say so.
+    let answer = server.get("GET", "/todos/1");
+    assert!(
+        answer.contains("\ncontent-type: application/json\n"),
+        "{answer}"
+    );
+    let port = server.port;
+    let run = server.stop();
+    assert_eq!(run.stdout, format!("listening on :{port}\n"));
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(request_log(&run.stderr));
+}
+
+#[test]
+fn todo_api_main_reports_a_port_in_use() {
+    // `main.hex` returns the error of `Http.serve` with its context.
+    let taken = std::net::TcpListener::bind("[::]:0")
+        .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
+        .unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let dir = copy_package("todo-api", "todoport");
+    let output = Command::new(dir.join("todo-api"))
+        .args(["--port", &port.to_string()])
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(stdout, format!("listening on :{port}\n"));
+    let prefix =
+        format!("error: menjalankan server\n  caused by: Bind({{port: {port}, message: \"");
+    assert!(stderr.starts_with(&prefix), "{stderr}");
+    assert_eq!(output.status.code(), Some(1));
     drop(taken);
 }

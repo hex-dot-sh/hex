@@ -3757,7 +3757,16 @@ impl Checker<'_> {
                     let hint = if hint_error {
                         Some(Type::Error)
                     } else {
-                        positional_params.get(slots.len()).map(|p| p.ty.clone())
+                        positional_params.get(slots.len()).map(|p| {
+                            // A closure's hint takes what the arguments
+                            // before it tell: in `router->Http.get(path, req
+                            // => ...)` its error type is the router's (T75).
+                            if matches!(value.kind, ExprKind::Function(_)) {
+                                self.hint_after(&slots, &positional_params, &p.ty)
+                            } else {
+                                p.ty.clone()
+                            }
+                        })
                     };
                     let ty = self.maybe_hinted(value, hint.as_ref());
                     (Slot::Given(value.span, ty), Some(value))
@@ -4173,6 +4182,25 @@ impl Checker<'_> {
                 self.out.flags.insert(id);
             }
         }
+    }
+
+    /// `hint`, the type of the parameter after `slots`, with the types the
+    /// arguments in `slots` give its variables when they match their
+    /// parameters; as it is when they do not, so errors are found where
+    /// they were.
+    fn hint_after(&mut self, slots: &[Slot], params: &[Param], hint: &Type) -> Type {
+        if slots.is_empty() {
+            return hint.clone();
+        }
+        let mut trial = self.subst.clone();
+        for (slot, param) in slots.iter().zip(params) {
+            if let Slot::Given(_, ty) = slot {
+                if trial.unify(ty, &param.ty).is_err() {
+                    return hint.clone();
+                }
+            }
+        }
+        trial.resolve(hint)
     }
 
     /// Checks that the closure `Shared.modify` changes the value with is

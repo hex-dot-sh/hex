@@ -50,6 +50,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Env", "read", "hex_env_get"),
     ("Http", "rawMethod", "hex_http_method"),
     ("Http", "rawPath", "hex_http_path"),
+    ("Http", "rawBody", "hex_http_body"),
     ("Http", "setStatus", "hex_http_set_status"),
     ("Http", "addHeader", "hex_http_add_header"),
     ("Http", "setBody", "hex_http_set_body"),
