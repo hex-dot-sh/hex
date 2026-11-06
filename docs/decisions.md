@@ -1232,3 +1232,83 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
      task selamanya.
 - **Keputusan:** (a) untuk keempatnya.
 - **Status:** diputuskan (Damaera, 2026-11-05)
+
+## [2026-11-06] D60. LLVM untuk `--release` (M3)
+- **Konteks:** CLAUDE.md dan overview: debug lewat Cranelift, release lewat
+  LLVM. Mesin ini belum punya LLVM (hanya Apple clang), dan belum ada crate
+  binding-nya. Image Docker (Debian bookworm) membawa LLVM 14–16; versi
+  yang lebih baru lewat apt.llvm.org.
+- **Opsi:**
+  - (a) `inkwell` (atau `llvm-sys`) dengan LLVM sistem versi tetap,
+    misalnya 19, dari Homebrew dan apt.llvm.org. Ini cara yang lazim, tapi
+    menjadi dependency build yang besar untuk siapa pun yang membangun
+    compiler, dan Docker perlu LLVM yang sama.
+  - (b) IR LLVM berupa teks, dikompilasi dengan `clang` yang sudah dipakai
+    untuk link. Tidak ada dependency Rust, tapi bergantung pada versi IR
+    clang sistem, yang berbeda antara Apple dan Linux, jadi rapuh.
+  - (c) Tunda LLVM. `--release` di M3 tetap Cranelift (`speed`) ditambah
+    optimasi Hex sendiri (Perceus, arena, runtime), dan LLVM pindah ke
+    milestone berikutnya.
+- **Usulan:** (a), dengan LLVM opsional: `--release` tanpa LLVM terpasang
+  menjadi error yang jelas, dan build compiler tanpa LLVM tetap bisa,
+  lewat feature Cargo.
+- **Keputusan:** (a): `inkwell` dengan LLVM 19 sebagai feature Cargo
+  opsional. Tanpa LLVM, `--release` menjadi error yang jelas.
+- **Status:** diputuskan (Damaera, 2026-11-06)
+
+## [2026-11-06] D61. Tempat suite benchmark dan penjaga regresi (M3)
+- **Konteks:** Overview: "The suite runs on every commit and blocks changes
+  that slow any benchmark by more than 5%". Repo ini belum punya CI.
+  Linux diuji lewat Docker lokal (D47).
+- **Opsi:**
+  - (a) Skrip lokal `bench/check.sh` dengan baseline di repo, dijalankan
+    sebelum commit tugas yang menyentuh codegen atau runtime, seperti
+    `scripts/linux.sh`.
+  - (b) GitHub Actions. Butuh repo remote dan runner, dan runner bersama
+    terlalu berisik untuk ambang 5%.
+- **Usulan:** (a). Statistik `HEX_STATS` (alokasi, inc/dec) dibandingkan
+  persis, karena tidak berisik, sedangkan waktu memakai median dari
+  beberapa ulangan.
+- **Keputusan:** (a): skrip lokal dengan baseline di repo.
+- **Status:** diputuskan (Damaera, 2026-11-06)
+
+## [2026-11-06] D62. Kapan M3 selesai
+- **Konteks:** Roadmap M3: "target Performance plan diganti angka
+  sungguhan". T78 mencatat benchmark sebagai pengukuran, bukan syarat
+  lulus.
+- **Opsi:**
+  - (a) Selesai kalau fitur roadmap M3 ada, penerimaan M1 dan M2 lolos di
+    kedua backend, suite dan penjaga jalan, dan angka terukur tercatat
+    sebagai usulan target baru. Target lama menjadi arah, bukan gerbang.
+  - (b) Selesai hanya kalau target sementara terpenuhi: plaintext dan JSON
+    setidaknya setara Go, binary trees dan JSON dalam 1,5 kali Rust, dan
+    build debug dalam 2 kali Go.
+- **Usulan:** (a). Target sementara memang ditulis untuk diganti oleh
+  angka pertama yang terukur.
+- **Keputusan:** (a): fitur roadmap, penerimaan di kedua backend, suite
+  dan penjaga, serta angka terukur. Target lama menjadi arah.
+- **Status:** diputuskan (Damaera, 2026-11-06)
+
+## [2026-11-06] D63. `Shared.modify` di tempat lawan batal saat panic
+- **Konteks:** Reference §12: "`modify` changes the value in place when no
+  reader still holds an old snapshot, and copies it otherwise". D22(a):
+  panic di `modify` membatalkan perubahan, jadi `Shared` memegang nilai
+  lama sampai closure selesai. Selama cell memegang nilai lama, nilai itu
+  tidak pernah unik, sehingga `modify` selalu menyalin (T70). Keduanya
+  tidak bisa berlaku bersamaan. Mengubah di tempat berarti mengeluarkan
+  nilai dari cell, dan panic di tengah jalan meninggalkan nilai yang
+  setengah berubah.
+- **Opsi:**
+  - (a) Tetap D22: selalu salin, dan kalimat "in place" di spec diubah.
+    Perceus tetap membuat salinannya dangkal: hanya bagian yang berubah
+    disalin.
+  - (b) Di tempat kalau tidak ada pembaca. Panic di tengah membuat `Shared`
+    "rusak": akses berikutnya panic, seperti `Mutex` Rust. D22 diubah.
+  - (c) Di tempat dengan log undo untuk perubahan field. Rumit, dan tidak
+    berlaku untuk perubahan lewat stdlib seperti `HashMap.set`.
+- **Usulan:** (a). Perilaku saat panic tetap sederhana, dan biaya salinan
+  dangkal kecil setelah T84.
+- **Keputusan:** (a): tetap D22, `modify` selalu menyalin (dangkal
+  setelah Perceus). Kalimat "in place" di reference §12 perlu diubah di
+  Doc spec.
+- **Status:** diputuskan (Damaera, 2026-11-06)
