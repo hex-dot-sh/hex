@@ -9,10 +9,15 @@ use std::sync::OnceLock;
 
 use crate::object::Header;
 
-/// The key mixed into every hash. `1` keeps it from being zero.
+/// The key mixed into every hash. `1` keeps it from being zero. Under
+/// `HEX_STATS` it is fixed, so that a `HashMap` probes the same way on
+/// every run and the counts are the same (T81).
 fn seed() -> u64 {
     static SEED: OnceLock<u64> = OnceLock::new();
     *SEED.get_or_init(|| {
+        if crate::stats::enabled() {
+            return 0x6865785f6d32_u64 | 1;
+        }
         use std::collections::hash_map::RandomState;
         use std::hash::BuildHasher;
         RandomState::new().hash_one(0x6865785f6d32_u64) | 1

@@ -3,7 +3,10 @@
 //! with escapes and non-ASCII text. Always the same for the same `n`.
 
 fn main() {
-    let n: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(5000);
+    let n: usize = std::env::args()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(5000);
     let mut out = String::from("[");
     for i in 0..n {
         if i > 0 {

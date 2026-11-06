@@ -126,11 +126,45 @@ bench/      suite Performance plan dan penjaga regresi
     - snapshot type checker untuk hint record;
     - suite penuh di macOS, `QUICK=1` di Linux aarch64 (Docker).
 
-- [ ] **T81: Penjaga regresi** (D61). Baseline disimpan di repo. Skrip
+- [x] **T81: Penjaga regresi** (D61). Baseline disimpan di repo. Skrip
   mengulang setiap benchmark dan memakai median, lalu gagal kalau ada yang
   lebih dari 5% lebih lambat (overview, Benchmarks and targets). Statistik
   `HEX_STATS` dibandingkan persis, karena tidak bergantung pada noise.
   Test: skrip terbukti gagal pada perlambatan yang sengaja dibuat.
+  Catatan:
+  - **Pemakaian:** `bench/check.sh` menjalankan suite dan membandingkannya
+    dengan `bench/baseline/<platform>.tsv` lewat `bench/rust` `compare`.
+    `--update` menjadikan run itu baseline. `--stats-only` hanya
+    menjalankan `HEX_STATS`, cepat dan tanpa waktu, dan dipakai juga di
+    Docker. Baseline yang di-commit:
+    - `darwin-arm64.tsv`, suite penuh M3 Pro;
+    - statistik untuk `darwin-arm64`, `linux-aarch64` dan `linux-x86_64`.
+  - **Aturan:**
+    - **Statistik** dibandingkan persis: naik berarti gagal, dan turun
+      dilaporkan sebagai perbaikan untuk dicatat dengan `--update`.
+    - **Waktu dan req/s Hex** dinilai sebagai rasio terhadap
+      pembandingnya (Rust atau Go), dengan ambang 5%. Angka pembanding
+      hanya ditampilkan. Kalau ada yang lebih lambat, suite dijalankan
+      lagi, dan yang gagal hanya yang lebih lambat di kedua run.
+  - **Kenapa rasio:** run pertama pada kode yang tidak berubah melaporkan
+    semuanya 7–16% lebih lambat, karena seluruh laptop sedang lebih
+    lambat. Rust dan Go juga ikut 12–15% lebih lambat.
+  - **HTTP:** kini kedua server jalan bersamaan, dan setiap ronde
+    mengukur Hex lalu Go. Suite memakai 3 ronde × 5 detik, dengan median.
+  - **Perbaikan runtime:** dengan `HEX_STATS`, kunci hash (D40) kini
+    tetap. Tanpa itu, probe `HashMap` di parser JSON berbeda di setiap run,
+    sehingga jumlah `inc` berubah (45,1 juta lawan 51,7 juta pada dua run
+    berturut-turut).
+  - **Bukti:**
+    - dua kali pada kode yang tidak berubah: lolos, dan pada run kedua
+      noise HTTP terbukti hanya sekali;
+    - satu pasangan `inc`/`dec` tambahan di `hex_array_join`:
+      `--stats-only` gagal (`inc` +7,8%, `dec` +4,0%);
+    - spin di `hex_alloc`: gagal di kedua run (binary trees +78% dan JSON
+      +71% dalam rasio, HTTP JSON sekitar −15%), sedangkan build tidak
+      terpengaruh.
+  - **Test unit** `compare` ada di `bench/rust`
+    (`cargo test --manifest-path bench/rust/Cargo.toml`).
 
 ### F1. Perceus
 

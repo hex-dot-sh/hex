@@ -22,10 +22,16 @@ fn check(tree: &Tree) -> u64 {
 }
 
 fn main() {
-    let n: u32 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(18);
+    let n: u32 = std::env::args()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(18);
     let max_depth = n.max(6);
     let stretch = max_depth + 1;
-    println!("stretch tree of depth {stretch}\t check: {}", check(&make(stretch)));
+    println!(
+        "stretch tree of depth {stretch}\t check: {}",
+        check(&make(stretch))
+    );
     let long = make(max_depth);
     let mut depth = 4;
     while depth <= max_depth {
@@ -37,5 +43,8 @@ fn main() {
         println!("{iterations}\t trees of depth {depth}\t check: {total}");
         depth += 2;
     }
-    println!("long lived tree of depth {max_depth}\t check: {}", check(&long));
+    println!(
+        "long lived tree of depth {max_depth}\t check: {}",
+        check(&long)
+    );
 }

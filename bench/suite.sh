@@ -12,6 +12,9 @@
 #
 #   bench/suite.sh                  # the full suite, a few minutes
 #   QUICK=1 bench/suite.sh          # smaller inputs, for a check
+#   STATS_ONLY=1 bench/suite.sh     # only HEX_STATS of binary trees and
+#                                   # JSON: no timing, the same everywhere
+#                                   # (bench/check.sh --stats-only, T81)
 #
 # Needs `go`, `cargo` and a release `hex` (cargo build --release -p hex-cli
 # -p hex-runtime). Timings are medians of several runs on this machine.
@@ -24,6 +27,8 @@ if [[ -n ${QUICK:-} ]]; then
     export DURATION=${DURATION:-3s} CONNS=${CONNS:-64}
 else
     depth=18 records=5000 rounds=20 lines=100000 runs=5
+    # HTTP: three rounds of 5 s each, Hex and Go taking turns (T81).
+    export DURATION=${DURATION:-5s} ROUNDS=${ROUNDS:-3}
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -45,6 +50,18 @@ stats() {
 }
 
 build_hex() { (cd "$(dirname "$1")" && "$hex" build --release "$(basename "$1")" >/dev/null 2>&1); }
+
+# HEX_STATS only: the counts, which do not depend on timing (T81).
+if [[ -n ${STATS_ONLY:-} ]]; then
+    cp "$root/bench/trees/trees.hex" "$root/bench/json/parse_print.hex" "$work/"
+    build_hex "$work/trees.hex"
+    build_hex "$work/parse_print.hex"
+    "$tools/gen-json" "$records" >"$work/data.json"
+    stats trees.hex "$work/trees" "$depth"
+    stats json.hex "$work/parse_print" "$work/data.json" "$rounds"
+    cat "$results"
+    exit 0
+fi
 
 # Binary trees.
 cp "$root/bench/trees/trees.hex" "$work/trees.hex"

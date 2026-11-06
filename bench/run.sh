@@ -18,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 duration=${DURATION:-10s}
 conns=${CONNS:-"64 256"}
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
+trap '{ kill $(jobs -p); wait; } 2>/dev/null; rm -rf "$work"' EXIT
 
 hex=$root/target/release/hex
 [[ -x $hex ]] || hex=$root/target/debug/hex
@@ -43,26 +43,34 @@ start() {
     exit 1
 }
 
+rounds=${ROUNDS:-1}
+hex_port=18601
+go_port=18602
+start "$work/hex/bench-hex" "$hex_port"
+start "$work/go-server" "$go_port"
+go_name="Go $(go env GOVERSION | sed 's/go//') net/http"
+name_of() { if [[ $1 == hex ]]; then echo "Hex (M3, Cranelift)"; else echo "$go_name"; fi; }
+
+# The two servers run at once, and each measurement takes Hex then Go, so
+# both see the same machine; with ROUNDS > 1 each number is the median of
+# that many rounds (T81).
 echo "| Server | Test | Connections | Requests/s | p50 | p99 |"
 echo "| --- | --- | --- | ---: | ---: | ---: |"
-port=18600
-for server in hex go; do
-    case $server in
-        hex) binary=$work/hex/bench-hex; name="Hex (M2, Cranelift)" ;;
-        go) binary=$work/go-server; name="Go $(go env GOVERSION | sed 's/go//') net/http" ;;
-    esac
-    port=$((port + 1))
-    start "$binary" "$port"
-    for test in plaintext json; do
-        for c in $conns; do
-            result=$("$work/load" -addr "127.0.0.1:$port" -path "/$test" -c "$c" -d "$duration" -w 2s)
-            read -r rps _ _ p50 _ p99 _ <<<"$result"
-            echo "| $name | $test | $c | $rps | $p50 | $p99 |"
+for test in plaintext json; do
+    for c in $conns; do
+        : >"$work/hex.txt"
+        : >"$work/go.txt"
+        for _ in $(seq 1 "$rounds"); do
+            "$work/load" -addr "127.0.0.1:$hex_port" -path "/$test" -c "$c" -d "$duration" -w 2s >>"$work/hex.txt"
+            "$work/load" -addr "127.0.0.1:$go_port" -path "/$test" -c "$c" -d "$duration" -w 2s >>"$work/go.txt"
+        done
+        for server in hex go; do
+            # The run with the median requests per second.
+            read -r rps _ _ p50 _ p99 _ < <(sort -n "$work/$server.txt" | sed -n "$(((rounds + 1) / 2))p")
+            echo "| $(name_of "$server") | $test | $c | $rps | $p50 | $p99 |"
             if [[ -n ${RESULTS_HTTP:-} ]]; then
                 printf 'http.%s.%s.%s.rps\t%s\treq/s\n' "$test" "$c" "$server" "$rps" >>"$RESULTS_HTTP"
             fi
         done
     done
-    kill %1 2>/dev/null || true
-    wait 2>/dev/null || true
 done

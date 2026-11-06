@@ -10,7 +10,8 @@
 //! `atomic_dec` those of them on shared objects (D41), and `shared` the
 //! objects marked shared. Literals are not counted, as they never change.
 //! These counts do not depend on timing, so the regression guard (T81,
-//! D61) can compare them exactly. Each thread counts on its own, so the
+//! D61) can compare them exactly; for that, the hash key (D40) is fixed
+//! while counting, so a `HashMap` probes the same way on every run. Each thread counts on its own, so the
 //! counting does not slow other threads; turned off, it costs one load
 //! and a branch.
 
@@ -41,6 +42,11 @@ thread_local! {
         ALL.lock().unwrap_or_else(|e| e.into_inner()).push(counters);
         counters
     };
+}
+
+/// Whether counting is on.
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
 }
 
 /// Turns counting on.

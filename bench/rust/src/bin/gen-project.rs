@@ -132,7 +132,8 @@ fn main() {
     let mut main = String::from(
         "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  let mut sum = 0.0\n",
     );
-    let mut go_main = String::from("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tsum := 0.0\n");
+    let mut go_main =
+        String::from("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tsum := 0.0\n");
     for k in 0..modules {
         let _ = writeln!(main, "  sum = sum + Part{k}.run()");
         let _ = writeln!(go_main, "\tsum += Run{k}()");
