@@ -817,11 +817,45 @@ Disetujui lewat D38 dan D43:
       menurut waktu runner.
     - error tanda tangan, `-run` tanpa pola, `Test.equal` di luar test.
     - snapshot type checker untuk D42 dan item privat.
-- [ ] **T77: Override per task.** Mekanisme override task-local untuk io
+- [x] **T77: Override per task.** Mekanisme override task-local untuk io
   stdlib (stdlib §7), `Fs.withMemory` (mengembalikan hasil dan file akhir),
   `Http.test(app, req)` tanpa socket, dan pembangun
   `Http.Request.get`/`post`/`patch`/`delete`. Test: `api_test.hex` lolos,
   test paralel tidak melihat override satu sama lain.
+  Catatan:
+  - **Mekanisme:** override adalah konteks yang dibawa scope
+    (`scope::Cancel::with_context`, dibuat di T76). Kode di task itu, dan
+    di task yang dimulainya (scope-nya bersarang), melihat override
+    tersebut. Task lain tidak, termasuk test lain yang jalan bersamaan.
+  - **`Fs.withMemory(files, f)`:** runtime membuat objek memori
+    (`BTreeMap` path ke teks) dan menjalankan `f` dalam scope yang
+    membawanya. `hex_fs_read` dan `hex_fs_write` memeriksa konteks itu
+    sebelum menyentuh disk; path yang tidak ada adalah `NotFound`. Hasilnya
+    nilai `f` dan file akhirnya, sebagai `Map` yang urut menurut path.
+    Panic atau pembatalan di dalam `f` diteruskan keluar.
+  - **`Http.test(app, req)`:** menjalankan pipeline router (middleware,
+    404 dan 405, `~onError`) tanpa socket, di dalam `Task.isolate`, jadi
+    panic dicatat dan menjadi 500 seperti di server.
+  - **Pembangun request:** `Http.Request.get`, `post(~body=?)`,
+    `patch(~body=?)` dan `delete` membuat request mentah tanpa koneksi
+    (`hex_http_raw_new`). Target boleh membawa query.
+  - **Resolver:** di file `_test.hex`, nama modulnya sendiri boleh dipakai
+    sebagai awalan (`Api.routes` di `api_test.hex`), seperti paket `_test`
+    di Go. Di file lain tetap error "is this file's own module".
+  - **Log saat test:** log middleware dari `Http.test` tetap tercetak ke
+    stderr selama `hex test`. Menangkapnya adalah tugas `Log.collect`
+    (stdlib §7), yang belum ada.
+  - **Belum:** `Http.withMock`, `Time.withFixed`, `Env.withVars`,
+    `Log.collect`, `Crypto.withSeed` (stdlib §7, tidak ada di D49).
+  - **Test:**
+    - `api_test.hex` todo-api lolos dengan `hex test` apa adanya:
+      `ok    todo-api  4 tests (3 subtests)`.
+    - `Fs.withMemory`: dua test paralel yang menulis file yang sama di
+      memori masing-masing; task anak (`Task.both`) melihat memori itu;
+      `NotFound` di memori; di luar `withMemory` kembali ke disk; panic
+      di dalam diteruskan. Hasilnya di snapshot.
+    - `Http.test`: param dengan query, 405, panic menjadi 500 dan dicatat.
+    - Diulang 3 kali tanpa flaky.
 
 ### F7. Penutup
 

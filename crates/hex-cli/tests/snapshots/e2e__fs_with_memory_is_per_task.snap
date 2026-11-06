@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testPanicGoesOn
+    panic: index 2 out of bounds for array of length 1
+      at src/store_test.hex:29:5
+FAIL  memfs  1 of 4 tests failed  <t>

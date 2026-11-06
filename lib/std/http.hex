@@ -49,6 +49,8 @@ pub opaque type router<'e> = {
 let rawMethod: raw => string
 let rawPath: raw => string
 let rawBody: raw => string
+// A raw request with no connection: method, target and body.
+let rawNew: (string, string, string) => raw
 let setStatus: (raw, int) => unit
 let addHeader: (raw, string, string) => unit
 let setBody: (raw, string) => unit
@@ -324,6 +326,27 @@ let reply = (raw: raw, res: response): unit => {
   setBody(raw, res.body)
 }
 
+// The answer `app` gives `req`, as the server would give it, with no
+// socket (stdlib §7, T77): through the middleware, and a panic logged and
+// turned into a 500.
+pub let test = (app: router<'e>, req: request): response where 'e: Show => {
+  let handle = pipeline(app)
+  switch Task.isolate(() => handle(req)) {
+  | Ok(res) => res
+  | Error(failure) => {
+    Log.error(
+      "request panicked",
+      ~fields=[
+        ("method", req.method),
+        ("path", req.path),
+        ("panic", failure.message),
+      ],
+    )
+    text("internal server error", ~status=500)
+  }
+  }
+}
+
 // Serves `app` on `port` on every address, until SIGTERM or SIGINT (D48).
 pub let serve = (
   app: router<'e>,
@@ -341,10 +364,24 @@ pub let serve = (
   }
 }
 
+// A request with no connection, for `Http.test` (T77).
+let made = (method: string, target: string, body: string): request => {
+  let raw = rawNew(method, target, body)
+  {raw, method, path: rawPath(raw), params: []}
+}
+
 pub module Request = {
   // The request's body as JSON.
   pub let json = (req: request): result<Json.t, httpError> =>
     parseJson(rawBody(req.raw))
+
+  // Requests for `Http.test`: the target is a path, with its query if any.
+  pub let get = (target: string): request => made("GET", target, "")
+  pub let post = (target: string, ~body: option<string>=?): request =>
+    made("POST", target, body->Option.getOr(""))
+  pub let patch = (target: string, ~body: option<string>=?): request =>
+    made("PATCH", target, body->Option.getOr(""))
+  pub let delete = (target: string): request => made("DELETE", target, "")
 }
 
 pub module Response = {

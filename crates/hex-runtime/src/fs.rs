@@ -75,6 +75,14 @@ fn string(text: &str) -> *mut Header {
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
     let path = text(path).to_string();
+    if let Some(memory) = crate::scope::context::<Memory>() {
+        let found = memory.lock().get(&path).cloned();
+        set_last(match &found {
+            Some(_) => (OK, String::new()),
+            None => (NOT_FOUND, String::new()),
+        });
+        return string(&found.unwrap_or_default());
+    }
     let read = {
         let path = path.clone();
         blocking(move || std::fs::read(path))
@@ -109,6 +117,11 @@ pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Header) {
     let path = text(path).to_string();
+    if let Some(memory) = crate::scope::context::<Memory>() {
+        memory.lock().insert(path, text(content).to_string());
+        set_last((OK, String::new()));
+        return;
+    }
     let content = bytes(content).to_vec();
     let written = {
         let path = path.clone();
@@ -129,6 +142,132 @@ pub extern "C" fn hex_fs_status() -> i64 {
 #[no_mangle]
 pub extern "C" fn hex_fs_problem() -> *mut Header {
     LAST.with(|l| string(&l.borrow().1))
+}
+
+/// The files of `Fs.withMemory` (stdlib §7, D49, T77): text by path. The
+/// scope that runs its function carries it, so `readText` and `writeText`
+/// on that task, and on tasks it starts, use it instead of the disk; other
+/// tasks never see it.
+pub struct Memory(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+
+impl Memory {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, String>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// A memory file system, as a Hex object.
+#[repr(C)]
+struct MemoryObject {
+    header: Header,
+    memory: *const Memory,
+}
+
+unsafe extern "C" fn drop_memory(object: *mut Header, mode: u64) {
+    if mode == crate::object::RELEASE {
+        // SAFETY: the reference `hex_fs_memory_new` gave the object.
+        unsafe {
+            drop(std::sync::Arc::from_raw(
+                (*object.cast::<MemoryObject>()).memory,
+            ))
+        };
+    }
+}
+
+/// # Safety
+///
+/// `object` must be a live memory object.
+unsafe fn memory_of(object: *mut Header) -> std::sync::Arc<Memory> {
+    unsafe {
+        let raw = (*object.cast::<MemoryObject>()).memory;
+        std::sync::Arc::increment_strong_count(raw);
+        std::sync::Arc::from_raw(raw)
+    }
+}
+
+/// A memory file system holding `texts[i]` at `paths[i]`.
+///
+/// # Safety
+///
+/// Both must be live arrays of strings, of the same length.
+#[no_mangle]
+pub unsafe extern "C" fn hex_fs_memory_new(
+    paths: *const Header,
+    texts: *const Header,
+) -> *mut Header {
+    use crate::array::{len, object_at};
+    let mut files = std::collections::BTreeMap::new();
+    unsafe {
+        for i in 0..len(paths).min(len(texts)) {
+            let path = text(object_at(paths, i)).to_string();
+            files.insert(path, text(object_at(texts, i)).to_string());
+        }
+    }
+    let memory = std::sync::Arc::new(Memory(std::sync::Mutex::new(files)));
+    // SAFETY: the size of a `MemoryObject`, whose drop function is
+    // `drop_memory`.
+    unsafe {
+        let object = crate::object::hex_alloc(
+            std::mem::size_of::<MemoryObject>() as u64,
+            Some(drop_memory),
+        );
+        (&raw mut (*object.cast::<MemoryObject>()).memory).write(std::sync::Arc::into_raw(memory));
+        object
+    }
+}
+
+/// Runs `closure`, through `call`, with `memory` as the files of the
+/// running code; gives what the closure gives, or `Failed` when it
+/// unwound, after which the stdlib unwinds on.
+///
+/// # Safety
+///
+/// `memory` must be a live memory object, and `closure` a live closure
+/// that `call` runs with no arguments and that gives an object.
+#[no_mangle]
+pub unsafe extern "C" fn hex_fs_memory_run(
+    memory: *mut Header,
+    closure: *mut Header,
+    call: u64,
+) -> *mut Header {
+    // SAFETY: the compiler gives the address of a function of `Entry`'s
+    // convention.
+    let call: crate::unwind::Entry =
+        unsafe { std::mem::transmute::<u64, crate::unwind::Entry>(call) };
+    let scope = crate::scope::Cancel::with_context(unsafe { memory_of(memory) });
+    // SAFETY: the call takes over a reference to the closure.
+    let result = scope.run(|| unsafe {
+        crate::object::hex_inc(closure);
+        crate::unwind::enter(call, closure as usize, 0)
+    });
+    match result {
+        Some(object) => object as *mut Header,
+        None => crate::scope::failed(),
+    }
+}
+
+/// The paths of `memory`, in order.
+///
+/// # Safety
+///
+/// `memory` must be a live memory object.
+#[no_mangle]
+pub unsafe extern "C" fn hex_fs_memory_paths(memory: *mut Header) -> *mut Header {
+    let memory = unsafe { memory_of(memory) };
+    let paths: Vec<*mut Header> = memory.lock().keys().map(|p| string(p)).collect();
+    crate::array::of_objects(&paths)
+}
+
+/// The texts of `memory`, in the order of its paths.
+///
+/// # Safety
+///
+/// `memory` must be a live memory object.
+#[no_mangle]
+pub unsafe extern "C" fn hex_fs_memory_texts(memory: *mut Header) -> *mut Header {
+    let memory = unsafe { memory_of(memory) };
+    let texts: Vec<*mut Header> = memory.lock().values().map(|t| string(t)).collect();
+    crate::array::of_objects(&texts)
 }
 
 #[cfg(test)]

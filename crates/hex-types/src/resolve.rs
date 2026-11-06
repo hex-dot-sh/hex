@@ -371,6 +371,9 @@ struct Resolver<'a> {
     spreading: bool,
     /// Whether each module's tests are read with it, for `hex test`.
     tests: bool,
+    /// The test file being resolved and its module: in it, `Api.routes`
+    /// names the module's own `routes` (T77).
+    test_file: Option<(Span, Vec<String>)>,
 }
 
 /// Built-in names (D21.6 for `panic`), including the error types that the
@@ -426,6 +429,7 @@ impl<'a> Resolver<'a> {
             opaque_constructors: HashSet::new(),
             spreading: false,
             tests: false,
+            test_file: None,
         }
     }
 
@@ -554,6 +558,15 @@ impl<'a> Resolver<'a> {
         };
         if modules.is_empty() {
             return self.use_name(ns, &name.text, name.span);
+        }
+        // A test file may name its own module, as a test in Go's `_test`
+        // package names the package it tests (T77).
+        if let Some((file, module)) = &self.test_file {
+            let own = module.len() == modules.len()
+                && module.iter().zip(modules).all(|(m, n)| *m == n.text);
+            if own && file.start <= path.span.start && path.span.end <= file.end {
+                return self.use_name(ns, &name.text, name.span);
+            }
         }
         if let Some(module) = self.module(modules) {
             self.member(module, modules, ns, name);
@@ -813,7 +826,14 @@ impl<'a> Resolver<'a> {
         let outer_scopes = self.scopes.split_off(1);
         let outer_type_vars =
             std::mem::replace(&mut self.type_vars, TypeVars::Implicit(Vec::new()));
+        let outer_test = std::mem::replace(
+            &mut self.test_file,
+            tests
+                .as_ref()
+                .map(|(_, file, _)| (file.full_span(), path.to_vec())),
+        );
         let members = self.items(&items, true);
+        self.test_file = outer_test;
         self.scopes.extend(outer_scopes);
         self.type_vars = outer_type_vars;
         self.file = outer_file;

@@ -64,7 +64,7 @@ const fn tagged(tag: u64) -> Tagged {
 static FAILED: Tagged = tagged(0);
 static TIMED_OUT: Tagged = tagged(2);
 
-fn failed() -> *mut Header {
+pub(crate) fn failed() -> *mut Header {
     (&raw const FAILED).cast_mut().cast()
 }
 

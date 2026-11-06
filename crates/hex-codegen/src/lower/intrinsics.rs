@@ -57,6 +57,10 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "setBody", "hex_http_set_body"),
     ("Http", "decode", "hex_http_decode"),
     ("Http", "problem", "hex_http_problem"),
+    ("Fs", "memoryNew", "hex_fs_memory_new"),
+    ("Fs", "memoryPaths", "hex_fs_memory_paths"),
+    ("Fs", "memoryTexts", "hex_fs_memory_texts"),
+    ("Http", "rawNew", "hex_http_raw_new"),
     ("Test", "unequal", "hex_test_unequal"),
     ("Test", "failed", "hex_test_error"),
     ("Test", "returned", "hex_test_returned"),
@@ -225,6 +229,16 @@ impl Builder<'_, '_> {
                 };
                 self.let_(Ty::Unit, Value::Runtime(symbol, vec![*guard, word]))
             }
+            // `Fs.withMemory` (T77): the runtime runs the closure with the
+            // memory as its files.
+            (("Fs", "memoryRun"), [memory, closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_fs_memory_run", vec![*memory, *closure, call]),
+                )
+            }
             // `Test` (T76): the checks get the place of their call.
             (("Test", "equal"), [got, want]) => {
                 let at = self.call_place(span);
@@ -359,9 +373,8 @@ impl Builder<'_, '_> {
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs" | "Shared" | "Channel" | "Test", "stop"), []) => {
-                self.leave(Stmt::Unwind)
-            }
+            (("Task", "rethrow") | ("Fs", "unwind"), [])
+            | (("Fs" | "Shared" | "Channel" | "Test", "stop"), []) => self.leave(Stmt::Unwind),
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;

@@ -71,6 +71,28 @@ unsafe fn str_of<'a>(s: *const Header) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(bytes(s)) }
 }
 
+/// A raw request with no connection, for `Http.test` (T77).
+///
+/// # Safety
+///
+/// The arguments must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_raw_new(
+    method: *const Header,
+    target: *const Header,
+    body: *const Header,
+) -> *mut Header {
+    let request = unsafe {
+        Request {
+            method: str_of(method).to_string(),
+            target: str_of(target).to_string(),
+            headers: Vec::new(),
+            body: bytes(body).to_vec(),
+        }
+    };
+    new_raw(&request)
+}
+
 /// # Safety
 ///
 /// `raw` must be a live raw request.

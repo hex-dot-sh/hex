@@ -3763,3 +3763,122 @@ fn hex_test_errors() {
         outside.stderr
     );
 }
+
+#[test]
+fn fs_with_memory_is_per_task() {
+    // T77 (stdlib §7, D49): `Fs.withMemory` gives a test files of its own:
+    // `readText` and `writeText` use them, on the test's task and the tasks
+    // it starts, and gives the files as the function left them. Tests run
+    // at the same time and never see each other's files; outside, the
+    // disk is used again. A panic inside goes on out.
+    let store = "pub let bump = (path: string): result<int, fsError> => {\n  \
+                 let n = Fs.readText(path)?->Int.parse->Option.getOr(0)\n  \
+                 Task.sleep(~ms=50)\n  \
+                 Fs.writeText(path, `${n + 1}`)?\n  Ok(n + 1)\n}\n";
+    let tests = r#"let files = (n: string) => Map.fromArray([("count", n), ("other", "x")])
+
+let testA = () => {
+  let (got, after) = Fs.withMemory(files("1"), () => bump("count"))
+  Test.equal(got, Ok(2))
+  Test.equal(after->Map.toArray, [("count", "2"), ("other", "x")])
+}
+
+let testB = () => {
+  let (got, after) = Fs.withMemory(files("10"), () => {
+    let (a, b) = Task.both(() => Fs.readText("other"), () => Fs.readText("count"))
+    let _ = Fs.writeText("new", "made")
+    (a, b)
+  })
+  Test.equal(got, (Ok("x"), Ok("10")))
+  Test.equal(after->Map.get("new"), Some("made"))
+}
+
+let testMissing = () => {
+  let (got, _) = Fs.withMemory(Map.empty(), () => Fs.readText("count"))
+  Test.equal(got, Error(NotFound("count")))
+  // Outside, the disk again: there is no `count` here.
+  Test.equal(Fs.readText("count"), Error(NotFound("count")))
+}
+
+let testPanicGoesOn = () => {
+  let _ = Fs.withMemory(Map.empty(), () => {
+    let xs = [1]
+    xs[2]
+  })
+}
+"#;
+    let run = hex_test(
+        "memfs",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/store.hex", store),
+            ("src/store_test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn todo_api_tests_pass() {
+    // T77: `examples/todo-api/src/api_test.hex` as written passes with
+    // `hex test`, through `Http.test` and `Http.Request.*` (D48.8).
+    let dir = copy_package("todo-api", "todotests");
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, _) = text(&output);
+    assert!(
+        stdout.starts_with("ok    todo-api  4 tests (3 subtests)  "),
+        "{stdout}"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn http_test_turns_a_panic_into_500() {
+    let api = r#"pub let app = (): Http.router<string> =>
+  Http.router()
+  ->Http.get("/boom", _ => {
+      let xs = [1]
+      Ok(Http.text(`${xs[5]}`))
+    })
+  ->Http.get("/hi/:name", req => Ok(Http.text(`hi ${req->Http.param("name")}`)))
+"#;
+    let tests = r#"let testRoutes = () => {
+  Test.equal(Http.test(app(), Http.Request.get("/hi/ann?x=1")).body, "hi ann")
+  Test.equal(Http.test(app(), Http.Request.get("/boom")).status, 500)
+  Test.equal(Http.test(app(), Http.Request.delete("/hi/ann")).status, 405)
+}
+"#;
+    let run = hex_test(
+        "httptest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/api.hex", api),
+            ("src/api_test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stdout, "ok    httptest  1 test  <t>\n");
+    assert!(
+        log_lines(&run.stderr).starts_with(
+            "time=<time> level=ERROR msg=\"request panicked\" method=GET path=/boom \
+             panic=\"index 5 out of bounds for array of length 1\""
+        ),
+        "{}",
+        run.stderr
+    );
+}

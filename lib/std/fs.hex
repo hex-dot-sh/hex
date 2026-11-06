@@ -18,6 +18,20 @@ let problem: () => string
 let cancelled: () => bool
 let stop: () => unit
 
+// A memory file system (T77), never built or read in Hex. It holds a
+// function only so that Eq, Ord and Hash reject it.
+type memory = Memory(() => unit)
+// What `memoryRun` gives: the closure's value, or `Stopped` when it
+// unwound.
+type ran<'a> = Stopped | Ran('a)
+
+let memoryNew: (array<string>, array<string>) => memory
+let memoryRun: (memory, () => ran<'a>) => ran<'a>
+let memoryPaths: memory => array<string>
+let memoryTexts: memory => array<string>
+// Unwinds on, with the panic or the cancellation `memoryRun` stopped for.
+let unwind: () => 'a
+
 // The error with `status` and `problem` that a `read` or `write` of `path`
 // met.
 let failure = (path: string, status: int, problem: string): fsError =>
@@ -41,4 +55,26 @@ pub let writeText = (path: string, text: string): result<unit, fsError> => {
   let code = status()
   if cancelled() { stop() }
   if code == 0 { Ok() } else { Error(failure(path, code, problem())) }
+}
+
+// Runs `f` with `files`, path to text, as the file system of this task and
+// the tasks it starts: `readText` and `writeText` use them instead of the
+// disk, and no other task sees them (stdlib §7). Gives what `f` gives and
+// the files as `f` left them.
+pub let withMemory = (
+  files: Map.t<string, string>,
+  f: () => 'a,
+): ('a, Map.t<string, string>) => {
+  let memory = memoryNew(files->Map.keys, files->Map.values)
+  let value = switch memoryRun(memory, () => Ran(f())) {
+  | Ran(v) => v
+  | Stopped => unwind()
+  }
+  let paths = memoryPaths(memory)
+  let texts = memoryTexts(memory)
+  let mut pairs = []
+  for i in 0 to Array.length(paths) - 1 {
+    pairs->Array.push((paths[i], texts[i]))
+  }
+  (value, Map.fromArray(pairs))
 }
