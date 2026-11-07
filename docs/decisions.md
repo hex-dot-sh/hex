@@ -1312,3 +1312,38 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   setelah Perceus). Kalimat "in place" di reference §12 perlu diubah di
   Doc spec.
 - **Status:** diputuskan (Damaera, 2026-11-06)
+
+## [2026-11-07] D64. Closure saat borrow inference (T82)
+- **Konteks:** T82 meminjam parameter yang hanya dibaca. Untuk fungsi Hex
+  yang dipanggil langsung, itu disimpulkan per fungsi. Closure dipanggil
+  lewat alamat kodenya (`call closure`), jadi pemanggil tidak tahu closure
+  mana yang ia panggil, dan semua kode closure butuh satu aturan yang
+  sama. Kini `call closure` mengambil alih closure itu sendiri dan semua
+  argumennya. Akibatnya, `Array.map(xs, f)` dan sejenisnya melakukan
+  `inc f` sebelum setiap panggilan dan `dec` lingkungannya di akhir
+  setiap panggilan. Untuk closure sekali pakai, seperti tugas `Task` dan
+  `Task.scope`, lingkungannya dilepas segera setelah tangkapan terakhir
+  dibaca (D31). Tangkapan yang tidak dipegang siapa pun lalu menjadi unik
+  dan boleh diubah di tempat, dan T85 bergantung pada itu.
+- **Opsi:**
+  - (a) Closure tetap mengambil alih lingkungannya, seperti Lean 4.
+    Closure tetap ikut T82 sebagai pemanggil: panggilan di dalam
+    badannya memakai parameter pinjaman. Tidak ada perubahan untuk tugas
+    dan T85.
+  - (b) Closure selalu meminjam lingkungannya: `call closure` tidak lagi
+    melakukan `inc` atau `dec` pada closure. Ini menghemat satu pasang
+    inc/dec per panggilan di `map`, `filter`, `reduce`, router dan
+    handler `Http`. Tapi lingkungan baru dilepas setelah panggilan
+    selesai, bukan setelah tangkapan terakhir dibaca (beda dengan D31).
+    Tangkapan tugas tidak pernah unik selama tugas berjalan, jadi
+    mengubahnya selalu menyalin, dan kasus itu hilang dari T85.
+  - (c) Seperti (b), ditambah satu pengecualian: pemanggil dari runtime
+    (tugas, scope, test, handler `Http`) memberi tahu closure bahwa
+    lingkungannya boleh dilepas. Ini butuh dua pintu masuk per closure,
+    jadi lebih rumit.
+- **Usulan:** (a) untuk T82. Penghematan (b) lebih cocok diukur di
+  "Closure inlining" (Performance plan, prioritas 2), yang menghapus
+  panggilan closure di `map`, `filter` dan `reduce` sama sekali.
+- **Keputusan:** (a): closure tetap mengambil alih lingkungannya, dan ikut
+  T82 sebagai pemanggil.
+- **Status:** diputuskan (Damaera, 2026-11-07)

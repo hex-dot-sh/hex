@@ -6,8 +6,7 @@ str0 = "error: "
 str1 = "hi"
 str2 = "Task.spawn: this Task.scope has already returned"
 
-fn Main.main(v0: obj) -> obj {
-  dec v0
+fn Main.main(v0: borrowed obj) -> obj {
   v1: obj = str1
   v2: u64 = addr Main.main.closure@3:14
   v3: obj = construct #0(v2, v1) drop drop(u64, obj)
@@ -17,7 +16,9 @@ fn Main.main(v0: obj) -> obj {
 }
 
 export fn hex_main(v0: obj) -> i32 {
+  on panic dec v0
   v1: obj = call Main.main(v0)
+  dec v0
   v2: i32 = tag v1
   v3: i32 = 1
   v4: bool = eq v2, v3

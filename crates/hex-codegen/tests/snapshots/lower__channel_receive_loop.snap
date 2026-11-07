@@ -6,8 +6,7 @@ str0 = "error: "
 str1 = "Channel.bounded: room for "
 str2 = " values; there must be room for at least 1"
 
-fn Main.main(v0: obj) -> obj {
-  dec v0
+fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 2
   v2: obj = call Channel.bounded<float>(v1)
   v3: obj = field v2.0
@@ -16,10 +15,10 @@ fn Main.main(v0: obj) -> obj {
   v5 = v3
   v6 = v4
   v8: f64 = 1.5
-  on panic dec v6
+  on panic dec v5, v6
   v9: unit = call Channel.send<float>(v5, v8)
+  dec v5
   loop, on cancel dec v6 {
-    inc v6
     on panic dec v6
     v10: obj = call Channel.receive<float>(v6)
     v11: i32 = tag v10
@@ -42,7 +41,9 @@ fn Main.main(v0: obj) -> obj {
 }
 
 export fn hex_main(v0: obj) -> i32 {
+  on panic dec v0
   v1: obj = call Main.main(v0)
+  dec v0
   v2: i32 = tag v1
   v3: i32 = 1
   v4: bool = eq v2, v3
@@ -93,9 +94,8 @@ fn Channel.bounded<float>(v0: i64) -> obj {
   return v14
 }
 
-fn Channel.send<float>(v0: obj, v1: f64) -> unit {
+fn Channel.send<float>(v0: borrowed obj, v1: f64) -> unit {
   v2: bool = runtime hex_channel_send_float(v0, v1)
-  dec v0
   if v2 {
     unwind
   } else {
@@ -104,9 +104,8 @@ fn Channel.send<float>(v0: obj, v1: f64) -> unit {
   }
 }
 
-fn Channel.receive<float>(v0: obj) -> obj {
+fn Channel.receive<float>(v0: borrowed obj) -> obj {
   v1: f64 = runtime hex_channel_take_float(v0)
-  dec v0
   v2: i64 = runtime hex_channel_status()
   b2: {
     b1: {

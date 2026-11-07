@@ -445,6 +445,7 @@ impl Builder<'_, '_> {
                     vars: Vec::new(),
                     body: Vec::new(),
                     entry_cleanup: Vec::new(),
+                    borrowed: Vec::new(),
                 });
                 self.cx.wrappers.insert(key, code);
                 let mut inner = Builder::new(self.cx, label, self.subst.clone());
@@ -499,6 +500,7 @@ impl super::Lowerer<'_> {
                 Stmt::Return(result),
             ],
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code
@@ -525,6 +527,7 @@ impl super::Lowerer<'_> {
                 Stmt::Return(result),
             ],
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code
@@ -558,6 +561,7 @@ impl super::Lowerer<'_> {
                 Stmt::Return(result),
             ],
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code

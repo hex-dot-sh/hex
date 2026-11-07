@@ -348,6 +348,7 @@ impl Lowerer<'_> {
             vars,
             body: stmts,
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         self.wrappers.insert(key.to_string(), code);
         code
@@ -426,6 +427,7 @@ impl Builder<'_, '_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         let mut inner = Builder::new(self.cx, name, subst);
         inner.lazy = self.lazy.clone();

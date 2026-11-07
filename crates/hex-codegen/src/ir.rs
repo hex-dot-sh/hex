@@ -8,7 +8,9 @@
 //! Values of type [`Ty::Obj`] are pointers to reference-counted objects
 //! (see `hex-runtime`). After [`crate::rc::insert`], every reference is
 //! counted explicitly with `inc` and `dec`: each variable of type `obj`
-//! owns one reference, which a statement either consumes or borrows.
+//! owns one reference, which a statement either consumes or borrows. A
+//! parameter the function only reads is borrowed instead (T82): it owns
+//! nothing, and the caller keeps the reference.
 
 use std::fmt::{self, Write};
 
@@ -86,6 +88,10 @@ pub struct Function {
     /// with `stack overflow` (D22, D46): the objects it takes over. Set by
     /// [`crate::rc::insert`].
     pub entry_cleanup: Vec<VarId>,
+    /// The parameters the function borrows (T82): the caller keeps its
+    /// reference, and the function neither releases them nor lists them
+    /// to release on a panic. Set by [`crate::rc::insert_all`].
+    pub borrowed: Vec<VarId>,
 }
 
 /// How a function is called.
@@ -174,7 +180,8 @@ pub enum Stmt {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Const(Const),
-    /// A call to a Hex function, which takes over every argument.
+    /// A call to a Hex function, which takes over every argument except
+    /// those its parameters borrow (T82, [`Function::borrowed`]).
     Call(FuncId, Vec<VarId>),
     /// A call to a derived Eq, Ord or Show function (T43), which borrows
     /// every argument.
@@ -277,7 +284,9 @@ pub const TAKES_OVER: &[&str] = &[
 
 impl Value {
     /// The variables the value uses, each with whether it takes over the
-    /// reference (`true`) or borrows it.
+    /// reference (`true`) or borrows it. A call to a Hex function takes
+    /// over every argument here; [`crate::rc`] knows which parameters
+    /// borrow (T82).
     pub fn uses(&self) -> Vec<(VarId, bool)> {
         match self {
             Value::Runtime(symbol, args) if TAKES_OVER.contains(symbol) => {
@@ -494,7 +503,14 @@ impl fmt::Display for Show<'_> {
         let params: Vec<String> = function
             .params
             .iter()
-            .map(|p| format!("{}: {}", var(p), function.vars[p.0 as usize]))
+            .map(|p| {
+                let borrowed = if function.borrowed.contains(p) {
+                    "borrowed "
+                } else {
+                    ""
+                };
+                format!("{}: {borrowed}{}", var(p), function.vars[p.0 as usize])
+            })
             .collect();
         match function.export {
             Some(symbol) if symbol == function.name => write!(f, "export ")?,

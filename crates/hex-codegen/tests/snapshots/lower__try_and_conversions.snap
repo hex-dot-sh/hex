@@ -5,8 +5,7 @@ expression: "ir(\"type inner = Bad(int)\\n\\\n         @deriving(from)\\n\\\n   
 str0 = "error: "
 str1 = "no"
 
-fn Main.main(v0: obj) -> obj {
-  dec v0
+fn Main.main(v0: borrowed obj) -> obj {
   v1: obj = call Main.b()
   dec v1
   v2: obj = str1
@@ -28,7 +27,9 @@ fn Main.main(v0: obj) -> obj {
 }
 
 export fn hex_main(v0: obj) -> i32 {
+  on panic dec v0
   v1: obj = call Main.main(v0)
+  dec v0
   v2: i32 = tag v1
   v3: i32 = 1
   v4: bool = eq v2, v3

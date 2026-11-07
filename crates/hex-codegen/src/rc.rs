@@ -18,17 +18,43 @@
 //! loops until nothing changes. A `break`, `continue`, `exit` or `return`
 //! needs no release of its own: whatever is live before it is live where
 //! it goes.
-//! M1 counts every reference; Perceus (M3) will remove pairs that cancel.
 //!
 //! A statement that can panic gets an `on panic` list first (D22): the
 //! objects the function holds while it runs, which unwinding releases.
 //! Because each live variable owns one reference, those are the variables
 //! live after it, and those it borrows for the last time; the ones a call
 //! takes over are its callee's to release.
+//!
+//! # Borrowed parameters (T82)
+//!
+//! A parameter its function only reads is borrowed (overview, Memory
+//! model 2; Lean 4 and Koka do the same): the caller keeps its reference
+//! for the call, so neither side counts it. A borrowed parameter owns
+//! nothing: each consuming use of it gets an `inc`, and it is never
+//! released, nor listed for a panic, which the caller's own list covers.
+//! So is a field or element read from a borrowed variable ([`borrowed`]),
+//! read with `peek`: it stays valid while the parameter does.
+//!
+//! [`Modes::infer`] starts with every parameter borrowed and makes one
+//! owned when its function, given what it knows so far, consumes it,
+//! assigns it, changes it in place (copy-on-write checks whether it is
+//! unique), or passes it to an owned parameter, round the whole program
+//! until nothing changes, so recursion and calls between functions are
+//! covered. Two more rules keep what the program did before:
+//!
+//! - a tail call `let r = call g(..); return r` must stay one (§5), so an
+//!   argument the caller owns makes `g`'s parameter owned, as the caller
+//!   could not release it after the call;
+//! - only Hex functions called directly are inferred: the code of a
+//!   closure, called through its address (`addr`), the functions the
+//!   runtime calls, and the uncounted derived ones keep the old way, and
+//!   what an uncounted function calls takes over everything.
+//!
+//! Runtime functions borrow, except [`crate::ir::TAKES_OVER`] (D31).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use crate::ir::{ArithOp, Function, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, Conv, FuncId, Function, Program, Stmt, Ty, Value, VarId};
 
 type Live = BTreeSet<VarId>;
 
@@ -51,21 +77,286 @@ fn target(stmt: &Stmt, loops: &[Target]) -> Live {
     found.expect("a jump inside its target").clone()
 }
 
-/// Adds `inc` and `dec` to a function that has none.
-pub fn insert(function: &mut Function) {
-    let vars = function.vars.clone();
-    let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
+/// Which parameters of each function take over their argument (T82).
+#[derive(Debug, Default)]
+pub struct Modes {
+    /// By function, then by parameter; what is missing owns.
+    owned: Vec<Vec<bool>>,
+}
+
+impl Modes {
+    /// Whether parameter `index` of `function` takes over its argument.
+    pub fn owns(&self, function: FuncId, index: usize) -> bool {
+        self.owned
+            .get(function.0 as usize)
+            .and_then(|params| params.get(index))
+            .copied()
+            .unwrap_or(true)
+    }
+
+    /// Infers the borrowed parameters of a program whose functions count
+    /// nothing yet (see the module).
+    pub fn infer(program: &Program, uncounted: &HashSet<FuncId>) -> Modes {
+        let functions = &program.functions;
+        let mut addressed = HashSet::new();
+        for function in functions {
+            each_block(&function.body, &mut |stmts| {
+                for stmt in stmts {
+                    if let Stmt::Let(_, Value::FuncAddr(id)) = stmt {
+                        addressed.insert(*id);
+                    }
+                }
+            });
+        }
+        let inferred = |id: FuncId| {
+            let function = &functions[id.0 as usize];
+            function.conv == Conv::Hex
+                && function.export.is_none()
+                && !addressed.contains(&id)
+                && !uncounted.contains(&id)
+        };
+        let mut modes = Modes {
+            owned: functions
+                .iter()
+                .enumerate()
+                .map(|(i, function)| {
+                    let inferred = inferred(FuncId(i as u32));
+                    let params = function.params.iter();
+                    params
+                        .map(|p| !inferred || function.vars[p.0 as usize] != Ty::Obj)
+                        .collect()
+                })
+                .collect(),
+        };
+        for id in uncounted {
+            each_block(&functions[id.0 as usize].body, &mut |stmts| {
+                for stmt in stmts {
+                    if let Stmt::Let(_, Value::Call(callee, _)) = stmt {
+                        modes.owned[callee.0 as usize].fill(true);
+                    }
+                }
+            });
+        }
+        loop {
+            let mut owned = Vec::new();
+            for (i, function) in functions.iter().enumerate() {
+                let id = FuncId(i as u32);
+                if !uncounted.contains(&id) {
+                    modes.owned_by(id, function, program, &mut owned);
+                }
+            }
+            let mut changed = false;
+            for (function, index) in owned {
+                let param = &mut modes.owned[function.0 as usize][index];
+                changed |= !*param;
+                *param = true;
+            }
+            if !changed {
+                return modes;
+            }
+        }
+    }
+
+    /// Adds to `owned` the parameters that `function` shows must own,
+    /// given the modes so far: its own, and those of the functions it
+    /// tail-calls.
+    fn owned_by(
+        &self,
+        id: FuncId,
+        function: &Function,
+        program: &Program,
+        owned: &mut Vec<(FuncId, usize)>,
+    ) {
+        let index = |v: &VarId| function.params.iter().position(|p| p == v);
+        let params = (function.params.iter().enumerate())
+            .filter(|(i, _)| !self.owns(id, *i))
+            .map(|(_, p)| *p);
+        let borrowed = borrowed(function, params);
+        let own = |v: &VarId, owned: &mut Vec<(FuncId, usize)>| {
+            if let Some(i) = index(v).filter(|_| borrowed.contains(v)) {
+                owned.push((id, i));
+            }
+        };
+        each_block(&function.body, &mut |stmts| {
+            for (i, stmt) in stmts.iter().enumerate() {
+                for (v, consumed) in uses_in(stmt, self, &borrowed) {
+                    if consumed {
+                        own(&v, owned);
+                    }
+                }
+                match stmt {
+                    Stmt::Let(x, value) => {
+                        own(x, owned);
+                        if let Value::Runtime("hex_is_unique" | "hex_array_is_unique", args) = value
+                        {
+                            args.iter().for_each(|v| own(v, owned));
+                        }
+                    }
+                    Stmt::Assign(x, _)
+                    | Stmt::Store(x, ..)
+                    | Stmt::StoreElement(x, ..)
+                    | Stmt::DecField(x, _)
+                    | Stmt::DecElement(x, _) => own(x, owned),
+                    _ => {}
+                }
+                // A tail call, which must stay one.
+                if let (Stmt::Let(r, Value::Call(callee, args)), Some(Stmt::Return(ret))) =
+                    (stmt, stmts.get(i + 1))
+                {
+                    let tail = r == ret
+                        && function.conv == Conv::Hex
+                        && program.functions[callee.0 as usize].conv == Conv::Hex;
+                    for (k, arg) in args.iter().enumerate() {
+                        let is_obj = function.vars[arg.0 as usize] == Ty::Obj;
+                        if tail && is_obj && !borrowed.contains(arg) && !self.owns(*callee, k) {
+                            owned.push((*callee, k));
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Calls `f` with every list of statements in `stmts`, nested ones too.
+fn each_block(stmts: &[Stmt], f: &mut impl FnMut(&[Stmt])) {
+    f(stmts);
+    for stmt in stmts {
+        match stmt {
+            Stmt::If { then, else_, .. } => {
+                each_block(then, f);
+                each_block(else_, f);
+            }
+            Stmt::Loop { body, step, .. } => {
+                each_block(body, f);
+                each_block(step, f);
+            }
+            Stmt::Block { body, .. } => each_block(body, f),
+            _ => {}
+        }
+    }
+}
+
+/// The variables of `function` that own nothing, when `params` are its
+/// borrowed parameters: those, and the objects read from a field or an
+/// element of one of them (a borrowed variable), or copied from one, as
+/// `switch` binds them.
+/// Such an object stays valid while the parameter does, as the caller
+/// holds it and nothing changes it in place, so long as the variable is
+/// set only there and is not itself changed in place.
+fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
+    let mut set: Live = params.collect();
+    let mut sets = vec![0u32; function.vars.len()];
+    let mut changed = HashSet::new();
+    let mut reads = Vec::new();
+    each_block(&function.body, &mut |stmts| {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(y, value) => {
+                    sets[y.0 as usize] += 1;
+                    match value {
+                        Value::Field(x, _) | Value::Element(x, _) => reads.push((*y, *x)),
+                        Value::Runtime("hex_is_unique" | "hex_array_is_unique", args) => {
+                            changed.extend(args.iter().copied());
+                        }
+                        _ => {}
+                    }
+                }
+                Stmt::Assign(y, x) => {
+                    sets[y.0 as usize] += 1;
+                    reads.push((*y, *x));
+                }
+                Stmt::Store(x, ..)
+                | Stmt::StoreElement(x, ..)
+                | Stmt::DecField(x, _)
+                | Stmt::DecElement(x, _) => {
+                    changed.insert(*x);
+                }
+                _ => {}
+            }
+        }
+    });
+    loop {
+        let found: Vec<VarId> = (reads.iter())
+            .filter(|(y, x)| {
+                set.contains(x)
+                    && !set.contains(y)
+                    && sets[y.0 as usize] == 1
+                    && !changed.contains(y)
+                    && function.vars[y.0 as usize] == Ty::Obj
+            })
+            .map(|(y, _)| *y)
+            .collect();
+        if found.is_empty() {
+            return set;
+        }
+        set.extend(found);
+    }
+}
+
+/// Infers the borrowed parameters of every function, then adds `inc` and
+/// `dec` to all but the uncounted ones.
+pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
+    let modes = Modes::infer(program, uncounted);
+    for (i, function) in program.functions.iter_mut().enumerate() {
+        let id = FuncId(i as u32);
+        function.borrowed = (function.params.iter().enumerate())
+            .filter(|(index, _)| !modes.owns(id, *index))
+            .map(|(_, p)| *p)
+            .collect();
+        if !uncounted.contains(&id) {
+            insert(function, &modes);
+        }
+    }
+}
+
+/// What the counting of one function knows.
+struct Cx<'a> {
+    vars: &'a [Ty],
+    modes: &'a Modes,
+    /// The variables that own nothing: the borrowed parameters, and what
+    /// is read from them.
+    borrowed: &'a Live,
+}
+
+impl Cx<'_> {
+    fn is_obj(&self, v: &VarId) -> bool {
+        self.vars[v.0 as usize] == Ty::Obj
+    }
+
+    /// Whether the variable owns a reference: an object, and not a
+    /// borrowed parameter.
+    fn owns(&self, v: &VarId) -> bool {
+        self.is_obj(v) && !self.borrowed.contains(v)
+    }
+}
+
+/// Adds `inc` and `dec` to a function that has none, whose borrowed
+/// parameters are set, with the modes of the functions it calls.
+pub fn insert(function: &mut Function, modes: &Modes) {
+    let borrowed = borrowed(function, function.borrowed.iter().copied());
+    let cx = Cx {
+        vars: &function.vars,
+        modes,
+        borrowed: &borrowed,
+    };
     let body = std::mem::take(&mut function.body);
     let live = live_in(&body, &Live::new(), &[]);
     let mut out: Vec<Stmt> = function
         .params
         .iter()
-        .filter(|p| is_obj(p) && !live.contains(p))
+        .filter(|p| cx.owns(p) && !live.contains(p))
         .map(|p| Stmt::Dec(*p))
         .collect();
-    out.extend(insert_block(&body, &Live::new(), &[], &vars));
+    out.extend(insert_block(&body, &Live::new(), &[], &cx));
+    let owned: Vec<VarId> = function
+        .params
+        .iter()
+        .copied()
+        .filter(|p| cx.owns(p))
+        .collect();
     function.body = out;
-    function.entry_cleanup = function.params.iter().copied().filter(is_obj).collect();
+    function.entry_cleanup = owned;
 }
 
 /// Whether `stmt` can panic: a call, `panic`, or integer arithmetic that
@@ -91,9 +382,13 @@ fn may_panic(stmt: &Stmt, vars: &[Ty]) -> bool {
 }
 
 /// The variables a statement uses, each with whether it takes over the
-/// reference.
-fn uses(stmt: &Stmt) -> Vec<(VarId, bool)> {
+/// reference: a call to a Hex function takes over what its parameters
+/// own.
+fn uses(stmt: &Stmt, modes: &Modes) -> Vec<(VarId, bool)> {
     match stmt {
+        Stmt::Let(_, Value::Call(callee, args)) => (args.iter().enumerate())
+            .map(|(i, v)| (*v, modes.owns(*callee, i)))
+            .collect(),
         Stmt::Let(_, value) => value.uses(),
         Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) => vec![(*v, true)],
         Stmt::Panic(v, _) | Stmt::DecField(v, _) => vec![(*v, false)],
@@ -102,6 +397,15 @@ fn uses(stmt: &Stmt) -> Vec<(VarId, bool)> {
         Stmt::StoreElement(array, i, v) => vec![(*array, false), (*i, false), (*v, true)],
         Stmt::If { cond, .. } => vec![(*cond, false)],
         _ => Vec::new(),
+    }
+}
+
+/// [`uses`] in a function whose variables `borrowed` own nothing: a copy
+/// into one of them takes over nothing.
+fn uses_in(stmt: &Stmt, modes: &Modes, borrowed: &Live) -> Vec<(VarId, bool)> {
+    match stmt {
+        Stmt::Assign(y, x) if borrowed.contains(y) => vec![(*x, false)],
+        _ => uses(stmt, modes),
     }
 }
 
@@ -145,7 +449,7 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::DecGlobal(_)
         | Stmt::OnPanic(_) => {}
     }
-    live.extend(uses(stmt).into_iter().map(|(v, _)| v));
+    live.extend(uses(stmt, &Modes::default()).into_iter().map(|(v, _)| v));
     live
 }
 
@@ -172,8 +476,7 @@ fn loop_head(body: &[Stmt], step: &[Stmt], exit: &Live, loops: &[Target]) -> (Li
     }
 }
 
-fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Vec<Stmt> {
-    let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
+fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<Stmt> {
     // What is live after each statement: for a jump, what is live where
     // it goes, not after it in this block.
     let mut after = vec![Live::new(); stmts.len()];
@@ -197,10 +500,10 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
                     let start = live_in(stmts, after, loops);
                     let mut out: Vec<Stmt> = before
                         .iter()
-                        .filter(|v| is_obj(v) && !start.contains(v) && *v != cond)
+                        .filter(|v| cx.owns(v) && !start.contains(v) && *v != cond)
                         .map(|v| Stmt::Dec(*v))
                         .collect();
-                    out.extend(insert_block(stmts, after, loops, vars));
+                    out.extend(insert_block(stmts, after, loops, cx));
                     out
                 };
                 body.push(Stmt::If {
@@ -220,11 +523,11 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
                     next: next.clone(),
                 });
                 body.push(Stmt::Loop {
-                    body: insert_block(inner, &next, &nested, vars),
-                    step: insert_block(step, &head, &nested, vars),
+                    body: insert_block(inner, &next, &nested, cx),
+                    step: insert_block(step, &head, &nested, cx),
                     // What each round starts with, released if the task is
                     // cancelled at its budget point.
-                    held: head.iter().filter(|v| is_obj(v)).copied().collect(),
+                    held: head.iter().filter(|v| cx.owns(v)).copied().collect(),
                 });
                 continue;
             }
@@ -236,13 +539,16 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
                 });
                 body.push(Stmt::Block {
                     label: *label,
-                    body: insert_block(inner, after, &nested, vars),
+                    body: insert_block(inner, after, &nested, cx),
                 });
                 continue;
             }
             _ => {}
         }
-        let used: Vec<(VarId, bool)> = uses(stmt).into_iter().filter(|(v, _)| is_obj(v)).collect();
+        let used: Vec<(VarId, bool)> = uses_in(stmt, cx.modes, cx.borrowed)
+            .into_iter()
+            .filter(|(v, _)| cx.is_obj(v))
+            .collect();
         let mut released = Vec::new();
         let mut seen: Vec<VarId> = Vec::new();
         for (v, _) in &used {
@@ -251,7 +557,18 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
             }
             seen.push(*v);
             let consumed = used.iter().filter(|(u, c)| u == v && *c).count();
-            let stays = after.contains(v);
+            let borrowed = used.iter().any(|(u, c)| u == v && !c);
+            if !cx.owns(v) {
+                // A borrowed parameter: each use that consumes it takes a
+                // new reference, and it is never released.
+                body.extend(std::iter::repeat_n(Stmt::Inc(*v), consumed));
+                continue;
+            }
+            // Held until the statement ends: live after it, or also
+            // borrowed by it, as `g(x, x)` can be when `g` borrows one
+            // parameter and owns the other, so `g` cannot free `x` while
+            // it reads it.
+            let stays = after.contains(v) || (borrowed && consumed > 0);
             // The last use may take over the variable's own reference.
             let incs = if stays {
                 consumed
@@ -259,22 +576,22 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
                 consumed.saturating_sub(1)
             };
             body.extend(std::iter::repeat_n(Stmt::Inc(*v), incs));
-            if !stays && consumed == 0 && !matches!(stmt, Stmt::Panic(..)) {
+            if !after.contains(v) && (consumed == 0 || stays) && !matches!(stmt, Stmt::Panic(..)) {
                 released.push(Stmt::Dec(*v));
             }
         }
-        if may_panic(stmt, vars) {
+        if may_panic(stmt, cx.vars) {
             let defined = match stmt {
                 Stmt::Let(x, _) => Some(*x),
                 _ => None,
             };
             let mut held: Vec<VarId> = after
                 .iter()
-                .filter(|v| is_obj(v) && Some(**v) != defined)
+                .filter(|v| cx.owns(v) && Some(**v) != defined)
                 .copied()
                 .collect();
             for (v, consumed) in &used {
-                if !consumed && !after.contains(v) && !held.contains(v) {
+                if !consumed && cx.owns(v) && !after.contains(v) && !held.contains(v) {
                     held.push(*v);
                 }
             }
@@ -283,9 +600,18 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], vars: &[Ty]) -> Ve
                 body.push(Stmt::OnPanic(held));
             }
         }
-        body.push(stmt.clone());
+        body.push(match stmt {
+            // Read without a new reference: it owns none.
+            Stmt::Let(y, Value::Field(x, slot)) if cx.borrowed.contains(y) => {
+                Stmt::Let(*y, Value::Peek(*x, *slot))
+            }
+            Stmt::Let(y, Value::Element(x, i)) if cx.borrowed.contains(y) => {
+                Stmt::Let(*y, Value::PeekElement(*x, *i))
+            }
+            _ => stmt.clone(),
+        });
         if let Stmt::Let(x, _) | Stmt::Assign(x, _) = stmt {
-            if is_obj(x) && !after.contains(x) {
+            if cx.owns(x) && !after.contains(x) {
                 released.push(Stmt::Dec(*x));
             }
         }
@@ -309,12 +635,13 @@ mod tests {
             vars,
             body,
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         }
     }
 
     fn show(f: Function) -> String {
         let mut f = f;
-        insert(&mut f);
+        insert(&mut f, &Modes::default());
         Program {
             functions: vec![f],
             ..Program::default()
@@ -431,7 +758,7 @@ mod tests {
             int,
         ];
         let mut f = function(vec![v(0)], vars, body);
-        insert(&mut f);
+        insert(&mut f, &Modes::default());
         assert!(f.entry_cleanup.is_empty());
         let program = Program {
             functions: vec![f],
@@ -457,5 +784,320 @@ mod tests {
           return v6
         }
         ");
+    }
+
+    /// A function of the program `name`, with parameters `v0` up to the
+    /// count of `params`.
+    fn named(name: &str, params: &[Ty], vars: &[Ty], body: Vec<Stmt>) -> Function {
+        let mut types = params.to_vec();
+        types.extend_from_slice(vars);
+        Function {
+            name: name.to_string(),
+            params: (0..params.len() as u32).map(VarId).collect(),
+            ..function(Vec::new(), types, body)
+        }
+    }
+
+    fn counted(functions: Vec<Function>) -> String {
+        let mut program = Program {
+            functions,
+            strings: vec!["s".to_string()],
+            ..Program::default()
+        };
+        insert_all(&mut program, &HashSet::new());
+        program.to_string()
+    }
+
+    #[test]
+    fn parameters_only_read_are_borrowed() {
+        // `read` only reads; `keep` returns its parameter; `pass` reads one
+        // and gives the other to `keep`; `again` calls itself, which keeps
+        // it borrowed; `ping` gives its parameter to `pong`, which stores
+        // it, so both own; `code` is a closure's, called through `addr`.
+        let (v, o, u) = (VarId, Ty::Obj, Ty::Unit);
+        let call =
+            |f: u32, args: Vec<u32>| Value::Call(FuncId(f), args.into_iter().map(v).collect());
+        let functions = vec![
+            named(
+                "read",
+                &[o],
+                &[u],
+                vec![
+                    Stmt::Let(v(1), Value::Runtime("log", vec![v(0)])),
+                    Stmt::Return(v(1)),
+                ],
+            ),
+            named("keep", &[o], &[], vec![Stmt::Return(v(0))]),
+            named(
+                "pass",
+                &[o, o],
+                &[u, o],
+                vec![
+                    Stmt::Let(v(2), call(0, vec![0])),
+                    Stmt::Let(v(3), call(1, vec![1])),
+                    Stmt::Return(v(3)),
+                ],
+            ),
+            named(
+                "again",
+                &[o, Ty::Bool],
+                &[u],
+                vec![Stmt::If {
+                    cond: v(1),
+                    then: vec![Stmt::Let(v(2), call(3, vec![0, 1])), Stmt::Return(v(2))],
+                    else_: vec![Stmt::Let(v(2), call(0, vec![0])), Stmt::Return(v(2))],
+                }],
+            ),
+            named(
+                "ping",
+                &[o],
+                &[o],
+                vec![Stmt::Let(v(1), call(5, vec![0])), Stmt::Return(v(1))],
+            ),
+            named(
+                "pong",
+                &[o],
+                &[o],
+                vec![
+                    Stmt::Let(
+                        v(1),
+                        Value::Construct {
+                            tag: 0,
+                            fields: vec![v(0)],
+                            drop: None,
+                        },
+                    ),
+                    Stmt::Return(v(1)),
+                ],
+            ),
+            named(
+                "code",
+                &[o, o],
+                &[u, u64_ty(), u],
+                vec![
+                    Stmt::Let(v(3), Value::FuncAddr(FuncId(6))),
+                    Stmt::Let(v(2), call(0, vec![1])),
+                    Stmt::Let(v(4), Value::Const(Const::Unit)),
+                    Stmt::Return(v(4)),
+                ],
+            ),
+        ];
+        insta::assert_snapshot!(counted(functions), @r#"
+        str0 = "s"
+
+        fn read(v0: borrowed obj) -> unit {
+          v1: unit = runtime log(v0)
+          return v1
+        }
+
+        fn keep(v0: obj) -> unit {
+          return v0
+        }
+
+        fn pass(v0: borrowed obj, v1: obj) -> unit {
+          on panic dec v1
+          v2: unit = call read(v0)
+          v3: obj = call keep(v1)
+          return v3
+        }
+
+        fn again(v0: borrowed obj, v1: bool) -> unit {
+          if v1 {
+            v2: unit = call again(v0, v1)
+            return v2
+          } else {
+            v2: unit = call read(v0)
+            return v2
+          }
+        }
+
+        fn ping(v0: obj) -> unit {
+          v1: obj = call pong(v0)
+          return v1
+        }
+
+        fn pong(v0: obj) -> unit {
+          v1: obj = construct #0(v0)
+          return v1
+        }
+
+        fn code(v0: obj, v1: obj) -> unit {
+          dec v0
+          v3: u64 = addr code
+          on panic dec v1
+          v2: unit = call read(v1)
+          dec v1
+          v4: unit = ()
+          return v4
+        }
+        "#);
+    }
+
+    fn u64_ty() -> Ty {
+        Ty::Int {
+            bits: 64,
+            signed: false,
+        }
+    }
+
+    #[test]
+    fn tail_calls_stay_tail_calls() {
+        // `fresh` tail-calls `use` with a string it owns, which it could
+        // not release after the call: so `use` owns its parameter, while
+        // `look`, which `relay` tail-calls with a borrowed one, borrows.
+        let (v, o, u) = (VarId, Ty::Obj, Ty::Unit);
+        let functions = vec![
+            named(
+                "use",
+                &[o],
+                &[u],
+                vec![
+                    Stmt::Let(v(1), Value::Runtime("log", vec![v(0)])),
+                    Stmt::Return(v(1)),
+                ],
+            ),
+            named(
+                "look",
+                &[o],
+                &[u],
+                vec![
+                    Stmt::Let(v(1), Value::Runtime("log", vec![v(0)])),
+                    Stmt::Return(v(1)),
+                ],
+            ),
+            named(
+                "fresh",
+                &[o],
+                &[o, u, u],
+                vec![
+                    Stmt::Let(v(1), Value::Const(Const::Str(StrId(0)))),
+                    Stmt::Let(v(2), Value::Call(FuncId(1), vec![v(0)])),
+                    Stmt::Let(v(3), Value::Call(FuncId(0), vec![v(1)])),
+                    Stmt::Return(v(3)),
+                ],
+            ),
+            named(
+                "relay",
+                &[o],
+                &[u],
+                vec![
+                    Stmt::Let(v(1), Value::Call(FuncId(1), vec![v(0)])),
+                    Stmt::Return(v(1)),
+                ],
+            ),
+        ];
+        insta::assert_snapshot!(counted(functions), @r#"
+        str0 = "s"
+
+        fn use(v0: obj) -> unit {
+          v1: unit = runtime log(v0)
+          dec v0
+          return v1
+        }
+
+        fn look(v0: borrowed obj) -> unit {
+          v1: unit = runtime log(v0)
+          return v1
+        }
+
+        fn fresh(v0: borrowed obj) -> unit {
+          v1: obj = str0
+          on panic dec v1
+          v2: unit = call look(v0)
+          v3: unit = call use(v1)
+          return v3
+        }
+
+        fn relay(v0: borrowed obj) -> unit {
+          v1: unit = call look(v0)
+          return v1
+        }
+        "#);
+    }
+
+    #[test]
+    fn fields_of_borrowed_values_are_peeked() {
+        // `walk` reads the fields of its borrowed parameter without a new
+        // reference, and a copy of one is borrowed too; `change` checks
+        // whether a field is unique to change it in place, so that field
+        // gets a reference of its own. `both` gives `x` to `pair`,
+        // which borrows the first and owns the second: `x` stays held
+        // until `pair` returns.
+        let (v, o, u) = (VarId, Ty::Obj, Ty::Unit);
+        let functions = vec![
+            named(
+                "walk",
+                &[o],
+                &[o, o, u],
+                vec![
+                    Stmt::Let(v(1), Value::Field(v(0), 0)),
+                    Stmt::Assign(v(2), v(1)),
+                    Stmt::Let(v(3), Value::Call(FuncId(0), vec![v(2)])),
+                    Stmt::Return(v(3)),
+                ],
+            ),
+            named(
+                "change",
+                &[o],
+                &[o, Ty::Bool, u],
+                vec![
+                    Stmt::Let(v(1), Value::Field(v(0), 0)),
+                    Stmt::Let(v(2), Value::Runtime("hex_is_unique", vec![v(1)])),
+                    Stmt::Let(v(3), Value::Const(Const::Unit)),
+                    Stmt::Return(v(3)),
+                ],
+            ),
+            named("pair", &[o, o], &[], vec![Stmt::Return(v(1))]),
+            named(
+                "both",
+                &[],
+                &[o, o, o],
+                vec![
+                    Stmt::Let(v(0), Value::Const(Const::Str(StrId(0)))),
+                    Stmt::Let(v(1), Value::Call(FuncId(2), vec![v(0), v(0)])),
+                    Stmt::Let(
+                        v(2),
+                        Value::Construct {
+                            tag: 0,
+                            fields: vec![v(1)],
+                            drop: None,
+                        },
+                    ),
+                    Stmt::Return(v(2)),
+                ],
+            ),
+        ];
+        insta::assert_snapshot!(counted(functions), @r#"
+        str0 = "s"
+
+        fn walk(v0: borrowed obj) -> unit {
+          v1: obj = peek v0.0
+          v2 = v1
+          v3: unit = call walk(v2)
+          return v3
+        }
+
+        fn change(v0: borrowed obj) -> unit {
+          v1: obj = field v0.0
+          v2: bool = runtime hex_is_unique(v1)
+          dec v1
+          v3: unit = ()
+          return v3
+        }
+
+        fn pair(v0: borrowed obj, v1: obj) -> unit {
+          return v1
+        }
+
+        fn both() -> unit {
+          v0: obj = str0
+          inc v0
+          on panic dec v0
+          v1: obj = call pair(v0, v0)
+          dec v0
+          v2: obj = construct #0(v1)
+          return v2
+        }
+        "#);
     }
 }

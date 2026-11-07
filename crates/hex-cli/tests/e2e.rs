@@ -4197,6 +4197,49 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn borrowed_parameters_count_nothing() {
+    // T82: functions that only read their tree or chain borrow it, the
+    // fields `switch` binds too, so walking them counts nothing: the only
+    // `dec` frees each object once. The chain is walked by mutual tail
+    // calls a million deep, which must stay tail calls (§5).
+    let source = "type rec tree = Leaf | Node(tree, tree)\n\
+                  type rec chain = End | Link(int, chain)\n\
+                  let rec make = (d: int): tree => if d == 0 { Leaf } else { Node(make(d - 1), make(d - 1)) }\n\
+                  let rec size = (t: tree): int => switch t { | Leaf => 0 | Node(l, r) => 1 + size(l) + size(r) }\n\
+                  let rec build = (n: int, acc: chain): chain => if n == 0 { acc } else { build(n - 1, Link(n, acc)) }\n\
+                  let rec evens = (c: chain, n: int): int => switch c { | End => n | Link(_, rest) => odds(rest, n + 1) }\n\
+                  and odds = (c: chain, n: int): int => switch c { | End => n | Link(_, rest) => evens(rest, n) }\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let t = make(10)\n  \
+                  let c = build(1000000, End)\n  \
+                  Console.log(size(t) + size(t))\n  \
+                  Console.log(evens(c, 0))\n  \
+                  Ok()\n}\n";
+    let dir = workdir("borrowed");
+    let file = dir.join("borrowed.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("borrowed"))
+        .env("HEX_STATS", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(stdout, "2046\n500000\n");
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    assert_eq!(counts["inc"], 0, "{stderr}");
+    assert_eq!(counts["dec"], counts["allocated"], "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}
+
+#[test]
 fn hex_stats_counts_allocations_and_counts() {
     // T80: `HEX_STATS=1` prints what the program allocated and how often
     // counts changed, the same on every run, on any number of workers.

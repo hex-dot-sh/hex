@@ -5,8 +5,7 @@ expression: "ir(\"type state = {mut count: int}\\n\\\n         let hits = Shared
 str0 = "error: "
 g0: obj = Main.hits
 
-fn Main.main(v0: obj) -> obj {
-  dec v0
+fn Main.main(v0: borrowed obj) -> obj {
   v1: obj = global g0
   v2: i64 = 1
   v4: bool = runtime hex_shared_adding(v1)
@@ -18,7 +17,9 @@ fn Main.main(v0: obj) -> obj {
   } else {
     v7: u64 = addr Main.main.closure@4:31
     v8: obj = construct #0(v7)
+    on panic dec v1
     v9: i64 = call Shared.update<int>(v1, v8)
+    dec v1
     v3 = v9
   }
   v10: i64 = 0
@@ -27,7 +28,9 @@ fn Main.main(v0: obj) -> obj {
   dec v11
   v13: u64 = addr Main.main.closure@6:28
   v14: obj = construct #0(v13)
+  on panic dec v12
   v15: bool = call Shared.modify<state, bool>(v12, v14)
+  dec v12
   v16: obj = construct #0()
   return v16
 }
@@ -35,7 +38,9 @@ fn Main.main(v0: obj) -> obj {
 export fn hex_main(v0: obj) -> i32 {
   on panic dec v0
   v1: unit = call init()
+  on panic dec v0
   v2: obj = call Main.main(v0)
+  dec v0
   v3: i32 = tag v2
   v4: i32 = 1
   v5: bool = eq v3, v4
@@ -77,11 +82,10 @@ fn Main.main.closure@4:31(v0: obj, v1: i64) -> i64 {
   return v3
 }
 
-fn Shared.update<int>(v0: obj, v1: obj) -> i64 {
+fn Shared.update<int>(v0: borrowed obj, v1: obj) -> i64 {
   v2: obj = runtime hex_shared_lock(v0)
   v3: bool = runtime hex_task_cancelled()
   if v3 {
-    dec v0
     dec v1
     dec v2
     unwind
@@ -90,7 +94,6 @@ fn Shared.update<int>(v0: obj, v1: obj) -> i64 {
     v4 = v6
   }
   v7: i64 = runtime hex_shared_get_word(v0)
-  dec v0
   on panic dec v2
   v8: i64 = call closure v1(v7)
   v9: unit = runtime hex_shared_put_word(v2, v8)
@@ -98,11 +101,10 @@ fn Shared.update<int>(v0: obj, v1: obj) -> i64 {
   return v8
 }
 
-fn Shared.modify<state, bool>(v0: obj, v1: obj) -> bool {
+fn Shared.modify<state, bool>(v0: borrowed obj, v1: obj) -> bool {
   v2: obj = runtime hex_shared_lock(v0)
   v3: bool = runtime hex_task_cancelled()
   if v3 {
-    dec v0
     dec v1
     dec v2
     unwind
@@ -111,7 +113,6 @@ fn Shared.modify<state, bool>(v0: obj, v1: obj) -> bool {
     v4 = v6
   }
   v7: obj = runtime hex_shared_get_object(v0)
-  dec v0
   on panic dec v2
   v8: obj = call closure v1(v7)
   v9: bool = field v8.0

@@ -136,11 +136,7 @@ impl Lowerer<'_> {
             return Err(self.diagnostics);
         }
         let mut program = self.program;
-        for (i, function) in program.functions.iter_mut().enumerate() {
-            if !self.uncounted.contains(&FuncId(i as u32)) {
-                rc::insert(function);
-            }
-        }
+        rc::insert_all(&mut program, &self.uncounted);
         Ok(program)
     }
 }
@@ -285,6 +281,7 @@ impl<'a> Lowerer<'a> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         self.instances.insert(key, func);
         self.queue.push_back((func, id, subst));
@@ -368,6 +365,7 @@ impl<'a> Lowerer<'a> {
             vars,
             body,
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         self.drops.insert(fields.to_vec(), func);
         self.uncounted.insert(func);

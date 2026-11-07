@@ -146,6 +146,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
         });
         self.json_codecs.insert(key, func);
         let name = self.program.functions[func.0 as usize].name.clone();

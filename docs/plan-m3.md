@@ -168,11 +168,76 @@ bench/      suite Performance plan dan penjaga regresi
 
 ### F1. Perceus
 
-- [ ] **T82: Borrow inference** (overview, Memory model 2). Parameter yang
+- [x] **T82: Borrow inference** (overview, Memory model 2). Parameter yang
   hanya dibaca oleh fungsinya dipinjam: pemanggil tidak melakukan inc/dec,
   juga lintas fungsi dan rekursi (fixpoint). Dipakai juga untuk fungsi
   runtime dan closure. Test: snapshot IR, inc/dec di `HEX_STATS` turun,
   semua test dan leak check tetap lolos.
+  Catatan:
+  - **Cara kerja** (`hex-codegen` `rc`, `Modes::infer`):
+    - Semua parameter `obj` mulai sebagai pinjaman. Sebuah parameter
+      menjadi milik kalau fungsinya mengambil alihnya: `return`, disimpan,
+      dimasukkan ke konstruktor, di-assign, diberikan ke parameter milik
+      atau ke closure. Parameter juga menjadi milik kalau ia di-assign atau
+      diubah di tempat (`store`, cek unik copy-on-write).
+    - Ini diulang di seluruh program sampai tidak ada yang berubah, jadi
+      rekursi dan rekursi bersama ikut tercakup.
+    - Parameter pinjaman tidak dimiliki fungsinya: setiap pemakaian yang
+      mengambil alih mendapat `inc`, dan parameter itu tidak pernah
+      dilepas atau dicatat untuk panic. Daftar `on panic` milik pemanggil
+      sudah mencakupnya.
+    - Di IR, parameter pinjaman ditulis `v0: borrowed obj`
+      (`Function::borrowed`).
+  - **Field dari nilai pinjaman:** field atau elemen yang dibaca dari
+    variabel pinjaman, dan salinannya yang di-set sekali (cara `switch`
+    mengikat pola), ikut dipinjam. Nilai itu dibaca dengan `peek`, tanpa
+    count, karena tetap valid selama parameternya valid. Pengecualiannya
+    nilai yang dicek unik untuk diubah di tempat. Tanpa aturan ini, binary
+    trees tidak berubah sama sekali: `check(left)` hanya memindahkan
+    `inc`/`dec` dari callee ke pemanggil.
+  - **Aturan yang menjaga perilaku lama:**
+    - **Tail call tetap tail call** (§5). Kalau `let r = call g(..);
+      return r` memberikan nilai milik pemanggil ke parameter `g` yang
+      dipinjam, parameter itu dijadikan milik, karena pemanggil tidak
+      bisa melepasnya setelah panggilan. Rekursi bersama `evens`/`odds`
+      sedalam 1 juta dengan parameter pinjaman tetap jalan.
+    - **Satu variabel ke parameter pinjaman dan milik sekaligus**
+      (`g(x, x)`): variabel itu tetap dipegang pemanggil sampai `g`
+      kembali, supaya `g` tidak membebaskannya selagi ia masih
+      membacanya.
+    - **Fungsi yang tidak disimpulkan:** kode closure (dipanggil lewat
+      `addr`), fungsi yang dipanggil runtime (`export`, konvensi C), dan
+      fungsi turunan tanpa count. Semuanya tetap memiliki parameternya,
+      dan yang dipanggil fungsi tanpa count mengambil alih semuanya.
+  - **Fungsi runtime** tetap meminjam semua argumennya kecuali
+    `TAKES_OVER` (D31), dan inferensi memakai aturan itu.
+  - **Closure (D64):** closure tetap mengambil alih lingkungannya, seperti
+    Lean 4, dan ikut T82 sebagai pemanggil. Lingkungan tugas tetap dilepas
+    segera setelah tangkapan terakhirnya dibaca, untuk T85.
+  - **Beda dengan D31:** argumen yang dipinjam dilepas oleh pemanggil
+    setelah panggilan, bukan oleh callee setelah pemakaian terakhirnya.
+    Lean 4 dan Koka juga begitu.
+  - **Angka** (`HEX_STATS`, M3 Pro):
+
+    | Program | `inc` sebelum | `inc` sesudah | `dec` sebelum | `dec` sesudah |
+    | --- | ---: | ---: | ---: | ---: |
+    | Binary trees, kedalaman 18 | 136.664.414 | 2 | 273.678.420 | 137.014.008 |
+    | JSON, 5000 record × 20 | 51.098.448 | 20.800.127 | 100.546.523 | 70.248.202 |
+
+    Alokasi tidak berubah. Di binary trees, `dec` yang tersisa adalah satu
+    pelepasan per objek.
+  - **Waktu** (penjaga T81, macOS): JSON 2.883 → 2.703 ms (−6,2%, rasio
+    terhadap Rust −9,6%). Binary trees tetap (rasio +1,8%): `inc`
+    non-atomik murah, dan waktunya didominasi alokasi dan pembebasan,
+    sasaran T84 dan T90. Build dan HTTP dalam noise. Baseline macOS
+    (penuh dan statistik), Linux aarch64 dan x86-64 (statistik)
+    diperbarui.
+  - **Test:**
+    - unit `rc` untuk inferensi (pinjam, milik, rekursi, `addr`), tail
+      call, `peek` dan `g(x, x)`;
+    - 16 snapshot IR, ditinjau satu per satu;
+    - e2e `borrowed_parameters_count_nothing`: `inc` = 0, dan `dec` sama
+      dengan jumlah alokasi.
 - [ ] **T83: Hapus pasangan inc/dec yang batal, dan drop khusus.** Sebuah
   `dec` yang tahu tipenya melepas field secara langsung, tanpa lewat drop
   function. Test: snapshot IR, statistik.
