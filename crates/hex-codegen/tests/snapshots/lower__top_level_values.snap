@@ -32,8 +32,14 @@ export fn hex_main(v0: obj) -> i32 {
   v4: i32 = 1
   v5: bool = eq v3, v4
   if v5 {
-    v6: obj = field v2.0
-    dec v2
+    v6: obj = peek v2.0
+    v12: bool = runtime hex_is_unique(v2)
+    if v12 {
+      free v2
+    } else {
+      inc v6
+      dec v2
+    }
     v7: obj = str1
     v8: obj = runtime hex_string_concat(v7, v6)
     dec v7
@@ -55,8 +61,14 @@ fn init() -> unit {
   v3: obj = str0
   v4: obj = construct #0(v2, v3) drop drop(i64, obj)
   v5: i64 = field v4.0
-  v6: obj = field v4.1
-  dec v4
+  v6: obj = peek v4.1
+  v13: bool = runtime hex_is_unique(v4)
+  if v13 {
+    free v4
+  } else {
+    inc v6
+    dec v4
+  }
   v7 = v5
   v8 = v6
   set g1 = v7

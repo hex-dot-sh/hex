@@ -238,9 +238,67 @@ bench/      suite Performance plan dan penjaga regresi
     - 16 snapshot IR, ditinjau satu per satu;
     - e2e `borrowed_parameters_count_nothing`: `inc` = 0, dan `dec` sama
       dengan jumlah alokasi.
-- [ ] **T83: Hapus pasangan inc/dec yang batal, dan drop khusus.** Sebuah
+- [x] **T83: Hapus pasangan inc/dec yang batal, dan drop khusus.** Sebuah
   `dec` yang tahu tipenya melepas field secara langsung, tanpa lewat drop
   function. Test: snapshot IR, statistik.
+  Catatan:
+  - **Bentuk:** lowering menandai bentuk objek dengan `shape x: objects at
+    ..`, yaitu slot field objeknya. Tanda itu dipasang setelah `switch`
+    menguji konstruktornya, pada record (akses field, `{...base}`), `?`,
+    `Option.getOr`, dan lingkungan closure. IR tidak punya tipe, jadi
+    tanpa tanda ini `rc` tidak tahu field mana yang objek.
+  - **Drop khusus** (`rc::specialize`): `dec x` yang bentuknya diketahui
+    menjadi `if hex_is_unique(x) { dec x.j …; free x } else { dec x }`.
+    `free` (`hex_free`) membebaskan tanpa drop function, dan dihitung
+    sebagai satu `dec` di `HEX_STATS`.
+  - **Pasangan yang batal:** field yang dibaca dengan `y = field x.s`
+    sebelum `dec x` di daftar yang sama dibaca dengan `peek`. Kalau `x`
+    unik, `y` mengambil alih referensi `x` ke field itu, dan slotnya tidak
+    dilepas. Kalau tidak unik, `y` mendapat `inc`. Jadi `inc` dari
+    pembacaan dan `dec` dari drop function saling batal (Perceus, dup/drop
+    fusion).
+  - **Kapan field tidak dipindahkan:** kalau di antara pembacaan dan `dec`
+    ada sesuatu yang bisa melihat count-nya. Itu mencakup `on panic`,
+    cabang, `inc`/`dec`, pemakaian `y` selain membaca, dan `x` yang diubah
+    atau diambil alih.
+  - **Pasangan `inc`/`dec` biasa:** setelah T82, IR suite tidak berisi
+    `inc v … dec v` tanpa pemakaian di antaranya, jadi yang batal hanya
+    pasangan di atas.
+  - **Variabel yang di-set di loop** kehilangan bentuknya di dalam loop
+    itu.
+  - **Angka** (`HEX_STATS`, M3 Pro):
+    - JSON: `inc` 20.800.127 → 14.400.026 (−31%), `dec` 70.248.202 →
+      63.848.101 (−9%).
+    - Binary trees tidak berubah: `check` sudah meminjam (T82), dan `dec`
+      di `main` melepas pohon yang bentuknya tidak diketahui.
+    - Sisa `inc` JSON berasal dari runtime (`HashMap`, array, string),
+      sasaran T91.
+    - Waktu (penjaga T81, macOS): JSON −4,8%, binary trees −2,9%, HTTP dan
+      build dalam noise.
+  - **Cek unik inline:** `hex_is_unique` kini dikerjakan langsung di
+    backend: baca count, bandingkan dengan 1. Cek ini muncul sebelum
+    setiap pelepasan yang bentuknya diketahui, termasuk lingkungan closure
+    handler yang dipanggil di setiap request.
+  - **Codegen unit runtime:** penjaga sempat gagal karena HTTP JSON turun
+    9–10% di dua run. Mencari penyebabnya:
+    - T82 yang hanya ditambah `hex_free`, tanpa dipakai, sudah turun dari
+      133 ribu menjadi 120 ribu req/s;
+    - kode `hex_dec`, `hex_alloc` dan `hex_inc` identik, dan memaksa
+      perataan 64 byte tidak membantu;
+    - yang berubah adalah pembagian fungsi ke semua 16 codegen unit, dan
+      tanpa LTO fungsi tidak di-inline lintas unit.
+
+    Jadi `hex-runtime` kini dibangun dengan `codegen-units = 1` di profil
+    release (`Cargo.toml`). Hasilnya T82 136,5 ribu dan T83 133 ribu
+    req/s, sehingga angka runtime tidak lagi bergeser oleh perubahan yang
+    tidak terkait. Baseline macOS (penuh dan statistik) dan statistik
+    Linux diperbarui.
+  - **Test:**
+    - unit `rc`: pemindahan field, drop khusus tanpa field yang diambil,
+      loop, `on panic` dan field yang diberikan sebelum `dec`;
+    - 16 snapshot IR, ditinjau satu per satu;
+    - e2e `matching_a_unique_value_moves_its_fields`: 1000 pasangan tanpa
+      `inc`, cabang tidak unik, dan leak check.
 - [ ] **T84: Reuse** (Memory model 3). Konstruktor dan record update
   `{...r, x}` memakai ulang memori objek yang baru mati dengan ukuran sama,
   saat objek itu unik. Test: binary trees, alokasi di `HEX_STATS` turun,

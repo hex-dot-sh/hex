@@ -4197,6 +4197,52 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn matching_a_unique_value_moves_its_fields() {
+    // T83: a `switch` on a pair nothing else holds moves its fields out
+    // and frees the pair, so the loop's thousand pairs add no `inc`; a
+    // pair also held elsewhere gives its field a new reference instead,
+    // and both stay correct, with nothing leaked.
+    let source = "type pair = Pair(string, string)\n\
+                  let make = (i: int): pair => Pair(`${i}`, `${i + 1}`)\n\
+                  let size = (p: pair): int => switch p { | Pair(a, b) => String.length(a) + String.length(b) }\n\
+                  let first = (p: pair): string => switch p { | Pair(a, _) => a }\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let mut total = 0\n  \
+                  for i in 1 to 1000 {\n    \
+                  switch make(i) { | Pair(a, b) => total = total + String.length(a) + String.length(b) }\n  \
+                  }\n  \
+                  let kept = make(7)\n  \
+                  let again = kept\n  \
+                  let x = switch kept { | Pair(a, _) => a }\n  \
+                  Console.log(total + String.length(x) + String.length(first(again)) + size(again))\n  \
+                  Ok()\n}\n";
+    let dir = workdir("moved");
+    let file = dir.join("moved.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("moved"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(stdout, "5793\n");
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    // Without moving, each of the thousand pairs would add two.
+    assert!(counts["inc"] < 10, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}
+
+#[test]
 fn borrowed_parameters_count_nothing() {
     // T82: functions that only read their tree or chain borrow it, the
     // fields `switch` binds too, so walking them counts nothing: the only

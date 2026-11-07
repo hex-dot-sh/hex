@@ -9,8 +9,8 @@ trees.hex.shared	0	count
 json.hex.allocated	49448075	count
 json.hex.bytes	2203404767	count
 json.hex.freed	49448075	count
-json.hex.inc	20800127	count
-json.hex.dec	70248202	count
+json.hex.inc	14400026	count
+json.hex.dec	63848101	count
 json.hex.atomic_inc	0	count
 json.hex.atomic_dec	2	count
 json.hex.shared	2	count

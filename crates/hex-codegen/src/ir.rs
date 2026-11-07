@@ -170,6 +170,16 @@ pub enum Stmt {
     /// panic leaves the function (D22): those the function still holds.
     /// Added by [`crate::rc::insert`]; it uses none of them.
     OnPanic(Vec<VarId>),
+    /// What lowering knows of the object in the variable from here on: it
+    /// was built by a constructor whose object fields are at these 8-byte
+    /// slots (T83). [`crate::rc::insert`] uses it to release the object
+    /// without its drop function, then drops it; it does nothing.
+    Shape(VarId, Vec<u32>),
+    /// Frees the object in the variable without running its drop
+    /// function: the variable held its only reference, and its fields
+    /// were released or taken over already (T83). Added by
+    /// [`crate::rc::insert`].
+    Free(VarId),
     /// Sets a top-level value, which takes over the variable.
     SetGlobal(GlobalId, VarId),
     /// Releases the reference a top-level object holds, as the program
@@ -435,6 +445,11 @@ fn block(
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
             Stmt::DecGlobal(g) => line = format!("dec g{}", g.0),
+            Stmt::Shape(v, slots) => {
+                let slots: Vec<String> = slots.iter().map(|s| s.to_string()).collect();
+                line = format!("shape {}: objects at {}", var(v), slots.join(", "))
+            }
+            Stmt::Free(v) => line = format!("free {}", var(v)),
             Stmt::OnPanic(vars) => line = format!("on panic dec {}", list(vars)),
             Stmt::Break => line = "break".to_string(),
             Stmt::Exit(label) => line = format!("exit b{label}"),

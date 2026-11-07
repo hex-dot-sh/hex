@@ -246,6 +246,24 @@ pub fn payload(object: *mut Header) -> *mut u8 {
     (object as *mut u8).wrapping_add(HEADER_SIZE)
 }
 
+/// Frees `object`, whose only reference the caller held, without running
+/// its drop function: the compiler has released or taken over its fields
+/// already (T83). It counts as a `dec` that freed the object.
+///
+/// # Safety
+///
+/// `object` must be a live object with a count of 1, not shared or
+/// static, that no one uses after this.
+#[no_mangle]
+pub unsafe extern "C" fn hex_free(object: *mut Header) {
+    debug_assert_eq!(count_word(object).load(Ordering::Relaxed), 1);
+    crate::stats::count(|c| crate::stats::bump(&c.dec, 1));
+    let size = (*object).size;
+    dealloc(object as *mut u8, layout(size));
+    LIVE.fetch_sub(1, Ordering::Relaxed);
+    crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
+}
+
 fn layout(size: u64) -> Layout {
     Layout::from_size_align(size as usize, ALIGN).expect("object sizes fit in memory")
 }

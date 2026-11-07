@@ -738,6 +738,23 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// The field at `slot` of an object, or `()` for a `unit` field, which
     /// takes no room.
+    /// Tells [`crate::rc`] that the object in `var` holds fields stored as
+    /// `storage` from here on (T83), so it can be released without its
+    /// drop function.
+    pub(super) fn shape(&mut self, var: VarId, storage: &[Ty]) {
+        let objects = (slots(storage).into_iter().zip(storage))
+            .filter(|(_, ty)| **ty == Ty::Obj)
+            .filter_map(|(slot, _)| slot)
+            .collect();
+        self.push(Stmt::Shape(var, objects));
+    }
+
+    /// The storage of the fields of the record type `ty`.
+    fn record_storage(&mut self, ty: &Type, at: Span) -> Option<Vec<Ty>> {
+        let (_, fields) = self.cx.record(ty)?;
+        Some(fields.iter().map(|f| self.cx.ty(&f.ty, at)).collect())
+    }
+
     fn field(&mut self, object: VarId, slot: Option<u32>, storage: Ty) -> VarId {
         match slot {
             Some(slot) => self.let_(storage, Value::Field(object, slot)),
@@ -885,6 +902,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             ExprKind::Field { value, name } => {
                 let object = self.expr(value);
                 let ty = self.type_at(value.span);
+                if let Some(storage) = self.record_storage(&ty, name.span) {
+                    self.shape(object, &storage);
+                }
                 match self.field_of(&ty, &name.text, name.span) {
                     Some((slot, storage, _)) => self.field(object, slot, storage),
                     None => self.unit(),
@@ -924,6 +944,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             .map(|f| self.cx.ty(&f.ty, expr.span))
             .collect();
         let slots = slots(&storage);
+        if let Some(base) = base {
+            self.shape(base, &storage);
+        }
         let mut parts = Vec::new();
         for (i, decl) in declared.iter().enumerate() {
             let part = match (given.remove(decl.name.as_str()), base) {

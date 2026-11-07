@@ -51,6 +51,15 @@
 //!   what an uncounted function calls takes over everything.
 //!
 //! Runtime functions borrow, except [`crate::ir::TAKES_OVER`] (D31).
+//!
+//! # Releases of a known shape (T83)
+//!
+//! Where lowering tells the shape of an object (`shape`: after a `switch`
+//! tested its constructor, for a record, a `?`, a closure's environment),
+//! its `dec` checks whether it is unique and, if so, releases its fields
+//! and frees it itself, without the drop function. A field read just
+//! before is moved out instead, so the read's `inc` and the release's
+//! `dec` cancel (Perceus' drop specialization; see [`specialize`]).
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -355,8 +364,150 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         .copied()
         .filter(|p| cx.owns(p))
         .collect();
-    function.body = out;
+    function.body = specialize(out, &Shapes::new(), &mut function.vars);
     function.entry_cleanup = owned;
+}
+
+/// The object fields of the variables whose shape is known (T83).
+type Shapes = std::collections::HashMap<VarId, Vec<u32>>;
+
+/// Drop specialization (Perceus, T83), on a counted list of statements:
+/// each `dec x` of a variable whose shape lowering told ([`Stmt::Shape`])
+/// becomes
+///
+/// ```text
+/// u = runtime hex_is_unique(x)
+/// if u { dec x.j for its other object fields; free x }
+/// else { inc y for each field taken; dec x }
+/// ```
+///
+/// A field taken is one read with `y = field x.s` earlier in the same list,
+/// with nothing in between that could see `y`'s count: then `y` is read
+/// with `peek`, and owns the field's reference when `x` is unique, so the
+/// `inc` of the read and the `dec` of the drop function cancel. The
+/// `shape` statements are removed.
+fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt> {
+    let mut shapes = shapes.clone();
+    let mut out: Vec<Stmt> = Vec::new();
+    for stmt in stmts {
+        match stmt {
+            Stmt::Shape(x, objects) => {
+                shapes.insert(x, objects);
+            }
+            Stmt::Dec(x) if shapes.contains_key(&x) => {
+                let objects = shapes[&x].clone();
+                let taken = taken_fields(&out, x, &objects, vars);
+                for (at, y, slot) in &taken {
+                    out[*at] = Stmt::Let(*y, Value::Peek(x, *slot));
+                }
+                let unique = VarId(vars.len() as u32);
+                vars.push(Ty::Bool);
+                out.push(Stmt::Let(unique, Value::Runtime("hex_is_unique", vec![x])));
+                let mut then: Vec<Stmt> = (objects.iter())
+                    .filter(|slot| !taken.iter().any(|(_, _, s)| s == *slot))
+                    .map(|slot| Stmt::DecField(x, *slot))
+                    .collect();
+                then.push(Stmt::Free(x));
+                let mut else_: Vec<Stmt> = taken.iter().map(|(_, y, _)| Stmt::Inc(*y)).collect();
+                else_.push(Stmt::Dec(x));
+                out.push(Stmt::If {
+                    cond: unique,
+                    then,
+                    else_,
+                });
+            }
+            Stmt::If { cond, then, else_ } => out.push(Stmt::If {
+                cond,
+                then: specialize(then, &shapes, vars),
+                else_: specialize(else_, &shapes, vars),
+            }),
+            Stmt::Loop { body, step, held } => {
+                // A variable set in the loop may hold another object in a
+                // later round.
+                let mut inner = shapes.clone();
+                each_block(&body, &mut |stmts| forget_set(stmts, &mut inner));
+                each_block(&step, &mut |stmts| forget_set(stmts, &mut inner));
+                out.push(Stmt::Loop {
+                    body: specialize(body, &inner, vars),
+                    step: specialize(step, &inner, vars),
+                    held,
+                });
+                shapes = inner;
+            }
+            Stmt::Block { label, body } => out.push(Stmt::Block {
+                label,
+                body: specialize(body, &shapes, vars),
+            }),
+            stmt => {
+                if let Stmt::Let(x, _) | Stmt::Assign(x, _) = &stmt {
+                    shapes.remove(x);
+                }
+                out.push(stmt);
+            }
+        }
+    }
+    out
+}
+
+/// Forgets the shapes of the variables `stmts` set.
+fn forget_set(stmts: &[Stmt], shapes: &mut Shapes) {
+    for stmt in stmts {
+        if let Stmt::Let(x, _) | Stmt::Assign(x, _) = stmt {
+            shapes.remove(x);
+        }
+    }
+}
+
+/// The fields of `x` that the `dec x` after `out` can hand over: each
+/// `y = field x.s` of an object field, in `out`'s own list, followed by
+/// nothing that uses `y` but to read it, nor anything that changes `x`,
+/// takes it over, could panic, or branches, as their count would then be
+/// seen. At most one per slot, with its place in `out`.
+fn taken_fields(out: &[Stmt], x: VarId, objects: &[u32], vars: &[Ty]) -> Vec<(usize, VarId, u32)> {
+    let mut taken: Vec<(usize, VarId, u32)> = Vec::new();
+    // The variables used after the place being looked at, and whether as
+    // more than a read.
+    let mut after: Vec<(VarId, bool)> = Vec::new();
+    for (at, stmt) in out.iter().enumerate().rev() {
+        match stmt {
+            Stmt::Let(y, Value::Field(object, slot))
+                if *object == x
+                    && vars[y.0 as usize] == Ty::Obj
+                    && objects.contains(slot)
+                    && !taken.iter().any(|(_, _, s)| s == slot)
+                    && !after.iter().any(|(v, more)| v == y && *more) =>
+            {
+                taken.push((at, *y, *slot));
+            }
+            Stmt::If { .. }
+            | Stmt::Loop { .. }
+            | Stmt::Block { .. }
+            | Stmt::OnPanic(_)
+            | Stmt::Inc(_)
+            | Stmt::Dec(_)
+            | Stmt::Free(_) => break,
+            Stmt::Let(_, Value::Runtime("hex_is_unique" | "hex_array_is_unique", _)) => break,
+            _ => {}
+        }
+        if matches!(stmt, Stmt::Let(v, _) | Stmt::Assign(v, _) if *v == x) {
+            break;
+        }
+        let used = uses(stmt, &Modes::default());
+        if used.iter().any(|(v, consumed)| *v == x && *consumed)
+            || matches!(stmt, Stmt::Store(v, ..) | Stmt::DecField(v, _) if *v == x)
+        {
+            break;
+        }
+        let defined = match stmt {
+            Stmt::Let(y, _) | Stmt::Assign(y, _) => Some(*y),
+            _ => None,
+        };
+        // What this statement sets counts as more than a read: a variable
+        // set again later cannot be taken.
+        after.extend(defined.map(|y| (y, true)));
+        after.extend(used);
+    }
+    taken
 }
 
 /// Whether `stmt` can panic: a call, `panic`, or integer arithmetic that
@@ -390,7 +541,9 @@ fn uses(stmt: &Stmt, modes: &Modes) -> Vec<(VarId, bool)> {
             .map(|(i, v)| (*v, modes.owns(*callee, i)))
             .collect(),
         Stmt::Let(_, value) => value.uses(),
-        Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) => vec![(*v, true)],
+        Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) | Stmt::Free(v) => {
+            vec![(*v, true)]
+        }
         Stmt::Panic(v, _) | Stmt::DecField(v, _) => vec![(*v, false)],
         Stmt::Store(object, _, v) => vec![(*object, false), (*v, true)],
         Stmt::DecElement(array, i) => vec![(*array, false), (*i, false)],
@@ -447,6 +600,8 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::StoreElement(..)
         | Stmt::SetGlobal(..)
         | Stmt::DecGlobal(_)
+        | Stmt::Shape(..)
+        | Stmt::Free(_)
         | Stmt::OnPanic(_) => {}
     }
     live.extend(uses(stmt, &Modes::default()).into_iter().map(|(v, _)| v));
@@ -1099,5 +1254,148 @@ mod tests {
           return v2
         }
         "#);
+    }
+
+    #[test]
+    fn releases_of_known_shapes_skip_the_drop_function() {
+        // `x` is a pair of objects: reading its first field just before
+        // its last use moves the field out when `x` is unique; `w`, whose
+        // field is read and then given away before `w` dies, is released
+        // the usual way for its shape; `z` is set again in the loop, so
+        // its shape is forgotten there.
+        let (v, o) = (VarId, Ty::Obj);
+        let pair = || Stmt::Shape(v(0), vec![0, 1]);
+        let body = vec![
+            pair(),
+            Stmt::Let(v(1), Value::Field(v(0), 0)),
+            Stmt::Let(v(2), Value::Runtime("log", vec![v(1)])),
+            Stmt::Shape(v(3), vec![0]),
+            Stmt::Let(v(4), Value::Field(v(3), 0)),
+            Stmt::Let(
+                v(5),
+                Value::Construct {
+                    tag: 0,
+                    fields: vec![v(4)],
+                    drop: None,
+                },
+            ),
+            Stmt::Let(v(6), Value::Runtime("log", vec![v(3)])),
+            Stmt::Shape(v(7), Vec::new()),
+            Stmt::Loop {
+                body: vec![
+                    Stmt::Let(v(8), Value::Runtime("log", vec![v(7)])),
+                    Stmt::Let(v(7), Value::Const(Const::Str(StrId(0)))),
+                    Stmt::Break,
+                ],
+                step: Vec::new(),
+                held: Vec::new(),
+            },
+            Stmt::Let(v(9), Value::Runtime("log", vec![v(1)])),
+            Stmt::Return(v(5)),
+        ];
+        let u = Ty::Unit;
+        let vars = vec![o, o, u, o, o, o, u, o, u, u];
+        let mut f = function(vec![v(0), v(3), v(7)], vars, body);
+        insert(&mut f, &Modes::default());
+        let program = Program {
+            functions: vec![f],
+            strings: vec!["s".to_string()],
+            ..Program::default()
+        };
+        insta::assert_snapshot!(program.to_string(), @r#"
+        str0 = "s"
+
+        fn f(v0: obj, v3: obj, v7: obj) -> unit {
+          v1: obj = peek v0.0
+          v10: bool = runtime hex_is_unique(v0)
+          if v10 {
+            dec v0.1
+            free v0
+          } else {
+            inc v1
+            dec v0
+          }
+          v2: unit = runtime log(v1)
+          v4: obj = field v3.0
+          v5: obj = construct #0(v4)
+          v6: unit = runtime log(v3)
+          v11: bool = runtime hex_is_unique(v3)
+          if v11 {
+            dec v3.0
+            free v3
+          } else {
+            dec v3
+          }
+          loop, on cancel dec v1, v5, v7 {
+            v8: unit = runtime log(v7)
+            dec v7
+            v7: obj = str0
+            dec v7
+            break
+          }
+          v9: unit = runtime log(v1)
+          dec v1
+          return v5
+        }
+        "#);
+    }
+
+    #[test]
+    fn fields_are_not_moved_past_what_could_see_their_count() {
+        // A call that could panic between the read and the release lists
+        // the field to release on a panic, so it needs its own reference;
+        // so does a field given away before the release. Both are read
+        // with `field`; only `v4` is moved.
+        let (v, o, u) = (VarId, Ty::Obj, Ty::Unit);
+        let body = vec![
+            Stmt::Shape(v(0), vec![0]),
+            Stmt::Let(v(1), Value::Field(v(0), 0)),
+            Stmt::Let(v(2), Value::Borrow(FuncId(0), vec![v(0)])),
+            Stmt::Shape(v(3), vec![0, 1]),
+            Stmt::Let(v(4), Value::Field(v(3), 0)),
+            Stmt::Let(v(5), Value::Field(v(3), 1)),
+            Stmt::Assign(v(6), v(5)),
+            Stmt::Let(v(7), Value::Runtime("log", vec![v(3)])),
+            Stmt::Let(v(8), Value::Runtime("log", vec![v(1), v(4), v(6)])),
+            Stmt::Return(v(8)),
+        ];
+        let vars = vec![o, o, u, o, o, o, o, u, u];
+        let mut f = function(vec![v(0), v(3)], vars, body);
+        insert(&mut f, &Modes::default());
+        let program = Program {
+            functions: vec![f],
+            ..Program::default()
+        };
+        insta::assert_snapshot!(program.to_string(), @r"
+        fn f(v0: obj, v3: obj) -> unit {
+          v1: obj = field v0.0
+          on panic dec v0, v1, v3
+          v2: unit = borrow call f(v0)
+          v9: bool = runtime hex_is_unique(v0)
+          if v9 {
+            dec v0.0
+            free v0
+          } else {
+            dec v0
+          }
+          v4: obj = peek v3.0
+          v5: obj = field v3.1
+          v6 = v5
+          v7: unit = runtime log(v3)
+          v10: bool = runtime hex_is_unique(v3)
+          if v10 {
+            dec v3.1
+            free v3
+          } else {
+            inc v4
+            dec v3
+          }
+          v8: unit = runtime log(v1, v4, v6)
+          dec v1
+          dec v4
+          dec v6
+          return v8
+        }
+        ");
     }
 }

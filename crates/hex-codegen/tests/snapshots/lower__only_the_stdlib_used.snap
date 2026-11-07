@@ -37,8 +37,14 @@ export fn hex_main(v0: obj) -> i32 {
   v3: i32 = 1
   v4: bool = eq v2, v3
   if v4 {
-    v5: obj = field v1.0
-    dec v1
+    v5: obj = peek v1.0
+    v12: bool = runtime hex_is_unique(v1)
+    if v12 {
+      free v1
+    } else {
+      inc v5
+      dec v1
+    }
     on panic dec v5
     v6: obj = call Error.text(v5)
     dec v5

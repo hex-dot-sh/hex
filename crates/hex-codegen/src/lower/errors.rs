@@ -85,6 +85,7 @@ impl Lowerer<'_> {
         let failed = b.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, one));
         let (report, _) = b.nested(|s| {
             let stored = s.cx.ty(&error_type, Span::empty(0));
+            s.shape(result, &[stored]);
             let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
             let Some(text) = s.show(error, &error_type, Span::empty(0)) else {
                 return;
@@ -132,6 +133,7 @@ impl Builder<'_, '_> {
         let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
         let (failed, _) = self.nested(|s| {
             let stored = s.cx.ty(&from, value.span);
+            s.shape(result, &[stored]);
             let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
             let converted = s.convert_error(error, &from, &to, expr.span);
             let returned = s.construct_fields(1, vec![converted]);
@@ -143,6 +145,7 @@ impl Builder<'_, '_> {
             else_: failed,
         });
         let stored = self.cx.ty(&ok_type, expr.span);
+        self.shape(result, &[stored]);
         self.field(result, (stored != Ty::Unit).then_some(0), stored)
     }
 

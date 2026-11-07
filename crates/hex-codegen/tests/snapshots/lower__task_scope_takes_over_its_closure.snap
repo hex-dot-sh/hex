@@ -23,8 +23,14 @@ export fn hex_main(v0: obj) -> i32 {
   v3: i32 = 1
   v4: bool = eq v2, v3
   if v4 {
-    v5: obj = field v1.0
-    dec v1
+    v5: obj = peek v1.0
+    v11: bool = runtime hex_is_unique(v1)
+    if v11 {
+      free v1
+    } else {
+      inc v5
+      dec v1
+    }
     v6: obj = str0
     v7: obj = runtime hex_string_concat(v6, v5)
     dec v6
@@ -53,8 +59,14 @@ fn Task.scope<unit>(v0: obj) -> unit {
 }
 
 fn Main.main.closure@3:14(v0: obj, v2: i64) -> unit {
-  v1: obj = field v0.1
-  dec v0
+  v1: obj = peek v0.1
+  v7: bool = runtime hex_is_unique(v0)
+  if v7 {
+    free v0
+  } else {
+    inc v1
+    dec v0
+  }
   v3: u64 = addr Main.main.closure@3:14.closure@3:33
   v4: obj = construct #0(v3, v1) drop drop(u64, obj)
   v5: unit = call Task.spawn(v2, v4)
@@ -79,8 +91,14 @@ fn Task.spawn(v0: i64, v1: obj) -> unit {
 }
 
 fn Main.main.closure@3:14.closure@3:33(v0: obj) -> unit {
-  v1: obj = field v0.1
-  dec v0
+  v1: obj = peek v0.1
+  v4: bool = runtime hex_is_unique(v0)
+  if v4 {
+    free v0
+  } else {
+    inc v1
+    dec v0
+  }
   v2: unit = runtime hex_console_log_string(v1)
   dec v1
   return v2
@@ -117,8 +135,14 @@ fn Task.value<unit>(v0: obj) -> unit {
 }
 
 fn Task.scope<unit>.closure@48:56(v0: obj, v2: i64) -> obj {
-  v1: obj = field v0.1
-  dec v0
+  v1: obj = peek v0.1
+  v6: bool = runtime hex_is_unique(v0)
+  if v6 {
+    free v0
+  } else {
+    inc v1
+    dec v0
+  }
   v3: unit = call closure v1(v2)
   v4: obj = construct #1()
   return v4
@@ -130,8 +154,14 @@ extern fn scope caller(v0: obj, v1: u64) -> obj {
 }
 
 fn Task.spawn.closure@53:18(v0: obj) -> obj {
-  v1: obj = field v0.1
-  dec v0
+  v1: obj = peek v0.1
+  v5: bool = runtime hex_is_unique(v0)
+  if v5 {
+    free v0
+  } else {
+    inc v1
+    dec v0
+  }
   v2: unit = call closure v1()
   v3: obj = construct #1()
   return v3

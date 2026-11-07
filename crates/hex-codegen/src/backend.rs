@@ -616,6 +616,7 @@ impl Backend {
         let mut needed: Vec<(&'static str, Vec<Ty>, Ty)> = vec![
             ("hex_inc", obj.to_vec(), Ty::Unit),
             ("hex_dec", obj.to_vec(), Ty::Unit),
+            ("hex_free", obj.to_vec(), Ty::Unit),
             // The pointers to bytes are passed as `obj`, which has the
             // pointer's size.
             (
@@ -1019,6 +1020,11 @@ impl Emit<'_> {
                 let object = self.get(b, *var).expect("an object");
                 self.call_runtime(b, symbol, &[object]);
             }
+            Stmt::Shape(..) => {}
+            Stmt::Free(var) => {
+                let object = self.get(b, *var).expect("an object");
+                self.call_runtime(b, "hex_free", &[object]);
+            }
             Stmt::DecField(var, index) => {
                 let object = self.get(b, *var).expect("an object");
                 // `index` counts 8-byte slots (see `Stmt::DecField`).
@@ -1223,6 +1229,15 @@ impl Emit<'_> {
                     return b.inst_results(call).first().copied();
                 }
                 self.call(b, Callee::Direct(f), &args)
+            }
+            // Inline, as it is checked before every release of a known
+            // shape (T83): the count is the object's first word, and a
+            // shared or static object's never reads 1.
+            Value::Runtime("hex_is_unique", args) => {
+                let object = self.get(b, args[0]).expect("an object");
+                let count = b.ins().load(types::I64, flags, object, 0);
+                // A `bool` is an `i8`, as `icmp` gives.
+                Some(b.ins().icmp_imm_u(IntCC::Equal, count, 1))
             }
             Value::Runtime(symbol, args) => {
                 let f = self

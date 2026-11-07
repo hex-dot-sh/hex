@@ -298,6 +298,11 @@ impl Builder<'_, '_> {
                 .filter_map(|name| self.field_of(&ty, name, occ_span()))
                 .collect(),
         };
+        // Every field, for releasing the value without its drop function.
+        let full = match &ty {
+            Type::Tuple(types) => Some(types.iter().map(|t| self.cx.ty(t, occ_span())).collect()),
+            _ => self.record_storage(&ty, occ_span()),
+        };
         let sub = |pat: Pat<'p>, part: usize| -> Pat<'p> {
             match pat {
                 Pat::Ast(Pattern {
@@ -325,6 +330,9 @@ impl Builder<'_, '_> {
             &sub,
             |s, part| {
                 let (slot, storage, ty) = parts[part].clone();
+                if let Some(full) = &full {
+                    s.shape(occ.var, full);
+                }
                 Occ {
                     var: s.field(occ.var, slot, storage),
                     ty,
@@ -486,6 +494,7 @@ impl Builder<'_, '_> {
                 let var = if inline {
                     occ.var
                 } else {
+                    s.shape(occ.var, &storage);
                     s.field(occ.var, slots[i], storage[i])
                 };
                 Occ {

@@ -130,6 +130,7 @@ impl Builder<'_, '_> {
             s.push(Stmt::Assign(result, value));
         });
         let (else_, _) = self.nested(|s| {
+            s.shape(option, &[stored]);
             let value = s.field(option, (stored != Ty::Unit).then_some(0), stored);
             s.push(Stmt::Assign(result, value));
         });
@@ -285,6 +286,7 @@ impl Builder<'_, '_> {
         });
         let mut inner = Builder::new(self.cx, name, self.subst.clone());
         let env = inner.var(Ty::Obj);
+        inner.shape(env, &stored);
         let mut fields = captured
             .iter()
             .enumerate()

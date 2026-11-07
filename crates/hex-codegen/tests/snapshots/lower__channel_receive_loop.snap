@@ -9,9 +9,16 @@ str2 = " values; there must be room for at least 1"
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 2
   v2: obj = call Channel.bounded<float>(v1)
-  v3: obj = field v2.0
-  v4: obj = field v2.1
-  dec v2
+  v3: obj = peek v2.0
+  v4: obj = peek v2.1
+  v21: bool = runtime hex_is_unique(v2)
+  if v21 {
+    free v2
+  } else {
+    inc v4
+    inc v3
+    dec v2
+  }
   v5 = v3
   v6 = v4
   v8: f64 = 1.5
@@ -48,8 +55,14 @@ export fn hex_main(v0: obj) -> i32 {
   v3: i32 = 1
   v4: bool = eq v2, v3
   if v4 {
-    v5: obj = field v1.0
-    dec v1
+    v5: obj = peek v1.0
+    v11: bool = runtime hex_is_unique(v1)
+    if v11 {
+      free v1
+    } else {
+      inc v5
+      dec v1
+    }
     v6: obj = str0
     v7: obj = runtime hex_string_concat(v6, v5)
     dec v6
