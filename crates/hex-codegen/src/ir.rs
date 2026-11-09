@@ -171,10 +171,11 @@ pub enum Stmt {
     /// Added by [`crate::rc::insert`]; it uses none of them.
     OnPanic(Vec<VarId>),
     /// What lowering knows of the object in the variable from here on: it
-    /// was built by a constructor whose object fields are at these 8-byte
-    /// slots (T83). [`crate::rc::insert`] uses it to release the object
-    /// without its drop function, then drops it; it does nothing.
-    Shape(VarId, Vec<u32>),
+    /// was built by a constructor whose fields are stored as these types,
+    /// `unit` left out (T83). [`crate::rc`] uses it to release the object
+    /// without its drop function, and to build an object stored the same
+    /// way in its memory (T84), then drops it; it does nothing.
+    Shape(VarId, Vec<Ty>),
     /// Frees the object in the variable without running its drop
     /// function: the variable held its only reference, and its fields
     /// were released or taken over already (T83). Added by
@@ -207,11 +208,29 @@ pub enum Value {
     Runtime(&'static str, Vec<VarId>),
     /// A new object for constructor `tag` of a variant, taking over the
     /// fields. `drop` releases the fields that are objects.
+    /// With `reuse`, a token from [`Value::Reset`] (T84), the object is
+    /// built in the token's memory when it has some, and the constructor
+    /// takes over the token.
     Construct {
         tag: u32,
         fields: Vec<VarId>,
         drop: Option<FuncId>,
+        reuse: Option<VarId>,
     },
+    /// Takes over the object in the variable, whose shape is known
+    /// ([`Stmt::Shape`]), and gives a token for a constructor of fields
+    /// stored the same way to build in (Perceus' reuse, T84): if the object is unique, its
+    /// memory, its fields released ([`Value::Emptied`]); else the object
+    /// is released and the token has no memory ([`Value::NoReuse`]).
+    /// Added by [`crate::rc`], which expands it as it counts.
+    Reset(VarId),
+    /// The memory of the unique object in the variable, whose fields were
+    /// released or taken over: its drop function is cleared, so that
+    /// releasing it only frees it. Takes over the variable.
+    Emptied(VarId),
+    /// A token with no memory: a static object, which counting ignores and
+    /// a constructor does not build in.
+    NoReuse,
     /// The constructor tag of a variant object, as an `i32`; borrows it.
     Tag(VarId),
     /// Arithmetic on two numbers of the same type. Integer `+`, `-`, `*`
@@ -281,6 +300,23 @@ pub enum Const {
     Str(StrId),
 }
 
+/// The 8-byte slots of the objects among fields stored as `fields`, units
+/// left out: an `i128` takes two slots, any other one.
+pub fn object_slots(fields: &[Ty]) -> Vec<u32> {
+    let mut next = 0;
+    let mut objects = Vec::new();
+    for ty in fields {
+        if *ty == Ty::Obj {
+            objects.push(next);
+        }
+        next += match ty {
+            Ty::Int { bits: 128, .. } => 2,
+            _ => 1,
+        };
+    }
+    objects
+}
+
 /// Runtime functions that take over their object arguments, such as
 /// `Task.scope`, which releases its closure before it waits (D31).
 pub const TAKES_OVER: &[&str] = &[
@@ -302,7 +338,7 @@ impl Value {
             Value::Runtime(symbol, args) if TAKES_OVER.contains(symbol) => {
                 args.iter().map(|v| (*v, true)).collect()
             }
-            Value::Const(_) | Value::FuncAddr(_) | Value::Global(_) => Vec::new(),
+            Value::Const(_) | Value::FuncAddr(_) | Value::Global(_) | Value::NoReuse => Vec::new(),
             Value::CallClosure(f, args) => {
                 std::iter::once(f).chain(args).map(|v| (*v, true)).collect()
             }
@@ -310,7 +346,10 @@ impl Value {
             Value::Runtime(_, args) | Value::Borrow(_, args) => {
                 args.iter().map(|v| (*v, false)).collect()
             }
-            Value::Construct { fields, .. } => fields.iter().map(|v| (*v, true)).collect(),
+            Value::Construct { fields, reuse, .. } => {
+                fields.iter().chain(reuse).map(|v| (*v, true)).collect()
+            }
+            Value::Reset(v) | Value::Emptied(v) => vec![(*v, true)],
             Value::Tag(var) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
             Value::Neg(v, _)
@@ -396,13 +435,24 @@ fn block(
                     Value::Runtime(symbol, args) => {
                         write!(line, "runtime {symbol}({})", list(args))
                     }
-                    Value::Construct { tag, fields, drop } => {
+                    Value::Construct {
+                        tag,
+                        fields,
+                        drop,
+                        reuse,
+                    } => {
                         let _ = write!(line, "construct #{tag}({})", list(fields));
-                        match drop {
-                            Some(id) => write!(line, " drop {}", name(id)),
+                        if let Some(id) = drop {
+                            let _ = write!(line, " drop {}", name(id));
+                        }
+                        match reuse {
+                            Some(token) => write!(line, " in {}", var(token)),
                             None => Ok(()),
                         }
                     }
+                    Value::Reset(v) => write!(line, "reset {}", var(v)),
+                    Value::Emptied(v) => write!(line, "emptied {}", var(v)),
+                    Value::NoReuse => write!(line, "no memory"),
                     Value::Tag(v) => write!(line, "tag {}", var(v)),
                     Value::Arith(op, a, b, at) => write!(
                         line,
@@ -445,9 +495,9 @@ fn block(
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
             Stmt::DecGlobal(g) => line = format!("dec g{}", g.0),
-            Stmt::Shape(v, slots) => {
-                let slots: Vec<String> = slots.iter().map(|s| s.to_string()).collect();
-                line = format!("shape {}: objects at {}", var(v), slots.join(", "))
+            Stmt::Shape(v, fields) => {
+                let fields: Vec<String> = fields.iter().map(|t| t.to_string()).collect();
+                line = format!("shape {}: {}", var(v), fields.join(", "))
             }
             Stmt::Free(v) => line = format!("free {}", var(v)),
             Stmt::OnPanic(vars) => line = format!("on panic dec {}", list(vars)),

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use hex_syntax::ast::{Expr, LiteralKind, Name, Pattern, PatternKind};
 use hex_types::{DeclBody, DefId, TyCon, Type};
 
-use super::{int_value, slots, Builder};
+use super::{int_value, slots, Builder, Shape};
 use crate::ir::{CmpOp, Const, Stmt, Ty, Value, VarId};
 
 /// One case: a pattern and its guard.
@@ -61,6 +61,11 @@ struct Exits<'p> {
     /// Where to go when no case matches; `None` when that cannot happen.
     fail: Option<u32>,
     fail_reached: bool,
+    /// Where the shapes told by the tests start in [`Builder::shapes`].
+    first_shape: usize,
+    /// For each case, the shapes every leaf reaching it knows, which its
+    /// body starts by telling again (T84).
+    shapes: Vec<Option<Vec<Shape>>>,
 }
 
 /// A literal's value, to tell whether two patterns test the same thing.
@@ -94,6 +99,8 @@ impl Builder<'_, '_> {
             reached: vec![false; cases.len()],
             fail: fail.is_some().then(|| self.label()),
             fail_reached: false,
+            first_shape: self.shapes.len(),
+            shapes: vec![None; cases.len()],
         };
         let rows = cases
             .iter()
@@ -131,7 +138,12 @@ impl Builder<'_, '_> {
             let mut left = false;
             let (then, _) = self.nested(|s| {
                 match case {
-                    Some(i) => body(s, i),
+                    Some(i) => {
+                        for shape in exits.shapes[i].take().unwrap_or_default() {
+                            s.tell_shape(shape);
+                        }
+                        body(s, i)
+                    }
                     None => (fail.as_mut().expect("a failure label"))(s),
                 }
                 left = s.dead;
@@ -241,6 +253,21 @@ impl Builder<'_, '_> {
             self.push(Stmt::Assign(named, *var));
         }
         exits.reached[row.case] = true;
+        // A guard runs code between the tests and the body, which could
+        // change what they tested.
+        let mut known: Vec<Shape> = Vec::new();
+        if exits.cases[row.case].guard.is_none() {
+            for shape in &self.shapes[exits.first_shape..] {
+                if !known.iter().any(|k| k.0 == shape.0) {
+                    known.push(shape.clone());
+                }
+            }
+        }
+        let shapes = &mut exits.shapes[row.case];
+        *shapes = Some(match shapes.take() {
+            None => known,
+            Some(before) => before.into_iter().filter(|s| known.contains(s)).collect(),
+        });
         let label = exits.labels[row.case];
         match exits.cases[row.case].guard {
             None => {

@@ -60,15 +60,16 @@ fn Task.scope<unit>(v0: obj) -> unit {
 
 fn Main.main.closure@3:14(v0: obj, v2: i64) -> unit {
   v1: obj = peek v0.1
-  v7: bool = runtime hex_is_unique(v0)
-  if v7 {
-    free v0
+  v8: bool = runtime hex_is_unique(v0)
+  if v8 {
+    v7: obj = emptied v0
   } else {
     inc v1
     dec v0
+    v7: obj = no memory
   }
   v3: u64 = addr Main.main.closure@3:14.closure@3:33
-  v4: obj = construct #0(v3, v1) drop drop(u64, obj)
+  v4: obj = construct #0(v3, v1) drop drop(u64, obj) in v7
   v5: unit = call Task.spawn(v2, v4)
   return v5
 }

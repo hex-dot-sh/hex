@@ -60,10 +60,28 @@
 //! and frees it itself, without the drop function. A field read just
 //! before is moved out instead, so the read's `inc` and the release's
 //! `dec` cancel (Perceus' drop specialization; see [`specialize`]).
+//!
+//! # Reuse (T84)
+//!
+//! Before counting, [`reuse`] looks for an object of known shape that
+//! dies where a constructor of fields stored the same way (so of the same
+//! size, and in practice of the same type) comes after it, in the same
+//! list or in the branches that follow, and adds `w = reset x` where it
+//! dies; the constructor then builds in `w` (overview, Memory model 3).
+//! `reset` takes over `x`, so counting needs nothing new: the token `w` is
+//! an object the constructor takes over, released where it is not used,
+//! and listed for a panic like any other. Drop specialization then expands
+//! the `reset` as it does a `dec`: when `x` is unique, its fields are
+//! released (or moved out) and `w` is its memory, `emptied` so that
+//! releasing it only frees it; else `x` is released and `w` is a static
+//! object with no memory, which counting ignores and a constructor does
+//! not build in. A `reset` takes over its object, so a parameter reset is
+//! owned (T82); one of a value read from a borrowed parameter is left out,
+//! as such a value is never unique.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::ir::{ArithOp, Conv, FuncId, Function, Program, Stmt, Ty, Value, VarId};
+use crate::ir::{object_slots, ArithOp, Conv, FuncId, Function, Program, Stmt, Ty, Value, VarId};
 
 type Live = BTreeSet<VarId>;
 
@@ -306,6 +324,11 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
 /// Infers the borrowed parameters of every function, then adds `inc` and
 /// `dec` to all but the uncounted ones.
 pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
+    for (i, function) in program.functions.iter_mut().enumerate() {
+        if !uncounted.contains(&FuncId(i as u32)) {
+            reuse(function);
+        }
+    }
     let modes = Modes::infer(program, uncounted);
     for (i, function) in program.functions.iter_mut().enumerate() {
         let id = FuncId(i as u32);
@@ -349,7 +372,12 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         modes,
         borrowed: &borrowed,
     };
-    let body = std::mem::take(&mut function.body);
+    let mut body = std::mem::take(&mut function.body);
+    let mut tokens = Live::new();
+    unlink(&mut body, &borrowed, &mut tokens);
+    if !tokens.is_empty() {
+        build_anew(&mut body, &tokens);
+    }
     let live = live_in(&body, &Live::new(), &[]);
     let mut out: Vec<Stmt> = function
         .params
@@ -368,8 +396,221 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     function.entry_cleanup = owned;
 }
 
-/// The object fields of the variables whose shape is known (T83).
-type Shapes = std::collections::HashMap<VarId, Vec<u32>>;
+/// The variables whose shape is known (T83): how their fields are stored.
+type Shapes = BTreeMap<VarId, Vec<Ty>>;
+
+/// Adds `reset` for each object of known shape where it dies, when a
+/// constructor of fields stored the same way comes after it, and has that constructor
+/// build in its token (see the module). For a function that counts
+/// nothing yet.
+pub fn reuse(function: &mut Function) {
+    let body = std::mem::take(&mut function.body);
+    function.body = reuse_block(
+        body,
+        &Live::new(),
+        &[],
+        &Shapes::new(),
+        None,
+        &mut function.vars,
+    );
+}
+
+/// [`reuse`] in `stmts`, after which `out` is live; `inside` is, in a
+/// loop, the variables it sets, the only ones it may reset: one set before
+/// the loop would be reset again in each round.
+fn reuse_block(
+    mut stmts: Vec<Stmt>,
+    out: &Live,
+    loops: &[Target],
+    shapes: &Shapes,
+    inside: Option<&Live>,
+    vars: &mut Vec<Ty>,
+) -> Vec<Stmt> {
+    // What is live before each statement, and after the last.
+    let mut before = vec![out.clone(); stmts.len() + 1];
+    for i in (0..stmts.len()).rev() {
+        before[i] = live_before(&stmts[i], &before[i + 1], loops);
+    }
+    let mut shapes = shapes.clone();
+    let mut result = Vec::new();
+    for i in 0..stmts.len() {
+        let dead: Vec<VarId> = (shapes.keys())
+            .filter(|x| !before[i].contains(x) && inside.is_none_or(|set| set.contains(x)))
+            .copied()
+            .collect();
+        for x in dead {
+            let fields = shapes[&x].clone();
+            let token = VarId(vars.len() as u32);
+            if !fields.is_empty() && place(&mut stmts[i..], token, &fields, vars) {
+                vars.push(Ty::Obj);
+                result.push(Stmt::Let(token, Value::Reset(x)));
+            }
+            shapes.remove(&x);
+        }
+        let after = &before[i + 1];
+        let stmt = std::mem::replace(&mut stmts[i], Stmt::Unreachable);
+        result.push(match stmt {
+            Stmt::Shape(x, fields) => {
+                if vars[x.0 as usize] == Ty::Obj {
+                    shapes.insert(x, fields.clone());
+                }
+                Stmt::Shape(x, fields)
+            }
+            Stmt::If { cond, then, else_ } => {
+                // Where copy-on-write found an object shared, it is not
+                // worth resetting.
+                let mut shared = shapes.clone();
+                for stmt in &result {
+                    if let Stmt::Let(c, Value::Runtime("hex_is_unique", args)) = stmt {
+                        if *c == cond {
+                            args.iter().for_each(|x| {
+                                shared.remove(x);
+                            });
+                        }
+                    }
+                }
+                Stmt::If {
+                    cond,
+                    then: reuse_block(then, after, loops, &shapes, inside, vars),
+                    else_: reuse_block(else_, after, loops, &shared, inside, vars),
+                }
+            }
+            Stmt::Block { label, body } => {
+                let mut nested = loops.to_vec();
+                nested.push(Target::Block {
+                    label,
+                    exit: after.clone(),
+                });
+                let body = reuse_block(body, after, &nested, &shapes, inside, vars);
+                Stmt::Block { label, body }
+            }
+            Stmt::Loop { body, step, held } => {
+                let (head, next) = loop_head(&body, &step, after, loops);
+                let mut nested = loops.to_vec();
+                nested.push(Target::Loop {
+                    exit: after.clone(),
+                    next: next.clone(),
+                });
+                let mut set = Live::new();
+                let mut collect = |stmts: &[Stmt]| {
+                    for stmt in stmts {
+                        if let Stmt::Let(x, _) | Stmt::Assign(x, _) = stmt {
+                            set.insert(*x);
+                        }
+                    }
+                };
+                each_block(&body, &mut collect);
+                each_block(&step, &mut collect);
+                // Only what the loop sets may be reset in it, and that has
+                // no shape yet at its start.
+                let none = Shapes::new();
+                let body = reuse_block(body, &next, &nested, &none, Some(&set), vars);
+                let step = reuse_block(step, &head, &nested, &none, Some(&set), vars);
+                shapes.retain(|x, _| !set.contains(x));
+                Stmt::Loop { body, step, held }
+            }
+            stmt => {
+                if let Stmt::Let(x, _) | Stmt::Assign(x, _) = &stmt {
+                    shapes.remove(x);
+                }
+                stmt
+            }
+        });
+    }
+    result
+}
+
+/// Has the first constructor in `stmts` of fields stored as `fields` build
+/// in `token`, so that it takes the memory of an object of the same type,
+/// not one that only has the same size: a parameter reset becomes owned,
+/// which only rebuilding a value of its own type is worth (T84):
+/// in this list, or in each branch of the first `if` or block that has
+/// one, but never in a loop, which would use it again. Whether there was
+/// one.
+fn place(stmts: &mut [Stmt], token: VarId, fields: &[Ty], vars: &[Ty]) -> bool {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let(
+                _,
+                Value::Construct {
+                    fields: parts,
+                    reuse: reuse @ None,
+                    ..
+                },
+            ) if parts
+                .iter()
+                .map(|p| vars[p.0 as usize])
+                .eq(fields.iter().copied()) =>
+            {
+                *reuse = Some(token);
+                return true;
+            }
+            Stmt::If { then, else_, .. } => {
+                let then = place(then, token, fields, vars);
+                let else_ = place(else_, token, fields, vars);
+                if then || else_ {
+                    return true;
+                }
+            }
+            Stmt::Block { body, .. } => {
+                if place(body, token, fields, vars) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Removes the `reset` of each variable in `borrowed`, which is never
+/// unique, adding its token to `tokens`.
+fn unlink(stmts: &mut Vec<Stmt>, borrowed: &Live, tokens: &mut Live) {
+    stmts.retain(|stmt| match stmt {
+        Stmt::Let(token, Value::Reset(x)) if borrowed.contains(x) => {
+            tokens.insert(*token);
+            false
+        }
+        _ => true,
+    });
+    for stmt in stmts {
+        match stmt {
+            Stmt::If { then, else_, .. } => {
+                unlink(then, borrowed, tokens);
+                unlink(else_, borrowed, tokens);
+            }
+            Stmt::Loop { body, step, .. } => {
+                unlink(body, borrowed, tokens);
+                unlink(step, borrowed, tokens);
+            }
+            Stmt::Block { body, .. } => unlink(body, borrowed, tokens),
+            _ => {}
+        }
+    }
+}
+
+/// Has the constructors that build in one of `tokens` build anew.
+fn build_anew(stmts: &mut [Stmt], tokens: &Live) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let(_, Value::Construct { reuse, .. }) => {
+                if reuse.is_some_and(|t| tokens.contains(&t)) {
+                    *reuse = None;
+                }
+            }
+            Stmt::If { then, else_, .. } => {
+                build_anew(then, tokens);
+                build_anew(else_, tokens);
+            }
+            Stmt::Loop { body, step, .. } => {
+                build_anew(body, tokens);
+                build_anew(step, tokens);
+            }
+            Stmt::Block { body, .. } => build_anew(body, tokens),
+            _ => {}
+        }
+    }
+}
 
 /// Drop specialization (Perceus, T83), on a counted list of statements:
 /// each `dec x` of a variable whose shape lowering told ([`Stmt::Shape`])
@@ -386,35 +627,34 @@ type Shapes = std::collections::HashMap<VarId, Vec<u32>>;
 /// with `peek`, and owns the field's reference when `x` is unique, so the
 /// `inc` of the read and the `dec` of the drop function cancel. The
 /// `shape` statements are removed.
+///
+/// A `w = reset x` (T84) becomes the same, with `w = emptied x` in place
+/// of `free x`, and `w = no memory` after `dec x`.
 fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt> {
     let mut shapes = shapes.clone();
     let mut out: Vec<Stmt> = Vec::new();
     for stmt in stmts {
         match stmt {
-            Stmt::Shape(x, objects) => {
-                shapes.insert(x, objects);
+            Stmt::Shape(x, fields) => {
+                shapes.insert(x, fields);
             }
             Stmt::Dec(x) if shapes.contains_key(&x) => {
-                let objects = shapes[&x].clone();
-                let taken = taken_fields(&out, x, &objects, vars);
-                for (at, y, slot) in &taken {
-                    out[*at] = Stmt::Let(*y, Value::Peek(x, *slot));
-                }
-                let unique = VarId(vars.len() as u32);
-                vars.push(Ty::Bool);
-                out.push(Stmt::Let(unique, Value::Runtime("hex_is_unique", vec![x])));
-                let mut then: Vec<Stmt> = (objects.iter())
-                    .filter(|slot| !taken.iter().any(|(_, _, s)| s == *slot))
-                    .map(|slot| Stmt::DecField(x, *slot))
-                    .collect();
-                then.push(Stmt::Free(x));
-                let mut else_: Vec<Stmt> = taken.iter().map(|(_, y, _)| Stmt::Inc(*y)).collect();
-                else_.push(Stmt::Dec(x));
-                out.push(Stmt::If {
-                    cond: unique,
-                    then,
-                    else_,
-                });
+                let objects = object_slots(&shapes[&x]);
+                release(
+                    &mut out,
+                    x,
+                    &objects,
+                    vars,
+                    Stmt::Free(x),
+                    vec![Stmt::Dec(x)],
+                );
+            }
+            Stmt::Let(token, Value::Reset(x)) => {
+                let fields = shapes.remove(&x).expect("a reset of a known shape");
+                let objects = object_slots(&fields);
+                let unique = Stmt::Let(token, Value::Emptied(x));
+                let shared = vec![Stmt::Dec(x), Stmt::Let(token, Value::NoReuse)];
+                release(&mut out, x, &objects, vars, unique, shared);
             }
             Stmt::If { cond, then, else_ } => out.push(Stmt::If {
                 cond,
@@ -447,6 +687,42 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
         }
     }
     out
+}
+
+/// Releases `x`, whose object fields are at `objects`, after `out`: if it
+/// is unique, its fields one by one, moving out those read just before,
+/// then `unique`; else `shared`, after a new reference for each field
+/// moved out (see [`specialize`]).
+fn release(
+    out: &mut Vec<Stmt>,
+    x: VarId,
+    objects: &[u32],
+    vars: &mut Vec<Ty>,
+    unique: Stmt,
+    shared: Vec<Stmt>,
+) {
+    let taken = taken_fields(out, x, objects, vars);
+    for (at, y, slot) in &taken {
+        out[*at] = Stmt::Let(*y, Value::Peek(x, *slot));
+    }
+    let is_unique = VarId(vars.len() as u32);
+    vars.push(Ty::Bool);
+    out.push(Stmt::Let(
+        is_unique,
+        Value::Runtime("hex_is_unique", vec![x]),
+    ));
+    let mut then: Vec<Stmt> = (objects.iter())
+        .filter(|slot| !taken.iter().any(|(_, _, s)| s == *slot))
+        .map(|slot| Stmt::DecField(x, *slot))
+        .collect();
+    then.push(unique);
+    let mut else_: Vec<Stmt> = taken.iter().map(|(_, y, _)| Stmt::Inc(*y)).collect();
+    else_.extend(shared);
+    out.push(Stmt::If {
+        cond: is_unique,
+        then,
+        else_,
+    });
 }
 
 /// Forgets the shapes of the variables `stmts` set.
@@ -1020,6 +1296,7 @@ mod tests {
                             tag: 0,
                             fields: vec![v(0)],
                             drop: None,
+                            reuse: None,
                         },
                     ),
                     Stmt::Return(v(1)),
@@ -1216,6 +1493,7 @@ mod tests {
                             tag: 0,
                             fields: vec![v(1)],
                             drop: None,
+                            reuse: None,
                         },
                     ),
                     Stmt::Return(v(2)),
@@ -1257,6 +1535,150 @@ mod tests {
     }
 
     #[test]
+    fn dead_objects_are_rebuilt_in_their_memory() {
+        // T84: `rebuild` reads its node and rebuilds it in one branch,
+        // after a call that may panic, so the token is listed then; the
+        // other branch releases it. Resetting `t` makes it owned. `peeked`
+        // reads a node from a borrowed parameter, never unique, so its
+        // reset is left out. `looped` resets what each round makes.
+        let (v, o, i, b, u) = (
+            VarId,
+            Ty::Obj,
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            },
+            Ty::Bool,
+            Ty::Unit,
+        );
+        let construct = |fields: Vec<VarId>| Value::Construct {
+            tag: 1,
+            fields,
+            drop: None,
+            reuse: None,
+        };
+        let rebuild = named(
+            "rebuild",
+            &[o, b],
+            &[o, i, o, o],
+            vec![
+                Stmt::Shape(v(0), vec![o, i]),
+                Stmt::Let(v(2), Value::Field(v(0), 0)),
+                Stmt::Let(v(3), Value::Field(v(0), 1)),
+                Stmt::If {
+                    cond: v(1),
+                    then: vec![
+                        Stmt::Let(v(4), Value::Call(FuncId(0), vec![v(2), v(1)])),
+                        Stmt::Let(v(5), construct(vec![v(4), v(3)])),
+                        Stmt::Return(v(5)),
+                    ],
+                    else_: vec![Stmt::Return(v(2))],
+                },
+            ],
+        );
+        let peeked = named(
+            "peeked",
+            &[o],
+            &[o, o, o],
+            vec![
+                Stmt::Let(v(1), Value::Field(v(0), 0)),
+                Stmt::Shape(v(1), vec![o]),
+                Stmt::Let(v(2), Value::Field(v(1), 0)),
+                Stmt::Let(v(3), construct(vec![v(2)])),
+                Stmt::Return(v(3)),
+            ],
+        );
+        let looped = named(
+            "looped",
+            &[],
+            &[o, i, o, u, u],
+            vec![
+                Stmt::Loop {
+                    body: vec![
+                        Stmt::Let(v(0), Value::Call(FuncId(3), Vec::new())),
+                        Stmt::Shape(v(0), vec![i]),
+                        Stmt::Let(v(1), Value::Field(v(0), 0)),
+                        Stmt::Let(v(2), construct(vec![v(1)])),
+                        Stmt::Let(v(3), Value::Runtime("log", vec![v(2)])),
+                        Stmt::Break,
+                    ],
+                    step: Vec::new(),
+                    held: Vec::new(),
+                },
+                Stmt::Let(v(4), Value::Const(Const::Unit)),
+                Stmt::Return(v(4)),
+            ],
+        );
+        let make = named(
+            "make",
+            &[],
+            &[o],
+            vec![
+                Stmt::Let(v(0), Value::Const(Const::Str(StrId(0)))),
+                Stmt::Return(v(0)),
+            ],
+        );
+        insta::assert_snapshot!(counted(vec![rebuild, peeked, looped, make]), @r#"
+        str0 = "s"
+
+        fn rebuild(v0: obj, v1: bool) -> unit {
+          v2: obj = peek v0.0
+          v3: i64 = field v0.1
+          v7: bool = runtime hex_is_unique(v0)
+          if v7 {
+            v6: obj = emptied v0
+          } else {
+            inc v2
+            dec v0
+            v6: obj = no memory
+          }
+          if v1 {
+            on panic dec v6
+            v4: obj = call rebuild(v2, v1)
+            v5: obj = construct #1(v4, v3) in v6
+            return v5
+          } else {
+            dec v6
+            return v2
+          }
+        }
+
+        fn peeked(v0: borrowed obj) -> unit {
+          v1: obj = peek v0.0
+          v2: obj = peek v1.0
+          inc v2
+          v3: obj = construct #1(v2)
+          return v3
+        }
+
+        fn looped() -> unit {
+          loop {
+            v0: obj = call make()
+            v1: i64 = field v0.0
+            v6: bool = runtime hex_is_unique(v0)
+            if v6 {
+              v5: obj = emptied v0
+            } else {
+              dec v0
+              v5: obj = no memory
+            }
+            v2: obj = construct #1(v1) in v5
+            v3: unit = runtime log(v2)
+            dec v2
+            break
+          }
+          v4: unit = ()
+          return v4
+        }
+
+        fn make() -> unit {
+          v0: obj = str0
+          return v0
+        }
+        "#);
+    }
+
+    #[test]
     fn releases_of_known_shapes_skip_the_drop_function() {
         // `x` is a pair of objects: reading its first field just before
         // its last use moves the field out when `x` is unique; `w`, whose
@@ -1264,12 +1686,12 @@ mod tests {
         // the usual way for its shape; `z` is set again in the loop, so
         // its shape is forgotten there.
         let (v, o) = (VarId, Ty::Obj);
-        let pair = || Stmt::Shape(v(0), vec![0, 1]);
+        let pair = || Stmt::Shape(v(0), vec![o, o]);
         let body = vec![
             pair(),
             Stmt::Let(v(1), Value::Field(v(0), 0)),
             Stmt::Let(v(2), Value::Runtime("log", vec![v(1)])),
-            Stmt::Shape(v(3), vec![0]),
+            Stmt::Shape(v(3), vec![o]),
             Stmt::Let(v(4), Value::Field(v(3), 0)),
             Stmt::Let(
                 v(5),
@@ -1277,6 +1699,7 @@ mod tests {
                     tag: 0,
                     fields: vec![v(4)],
                     drop: None,
+                    reuse: None,
                 },
             ),
             Stmt::Let(v(6), Value::Runtime("log", vec![v(3)])),
@@ -1348,10 +1771,10 @@ mod tests {
         // with `field`; only `v4` is moved.
         let (v, o, u) = (VarId, Ty::Obj, Ty::Unit);
         let body = vec![
-            Stmt::Shape(v(0), vec![0]),
+            Stmt::Shape(v(0), vec![o]),
             Stmt::Let(v(1), Value::Field(v(0), 0)),
             Stmt::Let(v(2), Value::Borrow(FuncId(0), vec![v(0)])),
-            Stmt::Shape(v(3), vec![0, 1]),
+            Stmt::Shape(v(3), vec![o, o]),
             Stmt::Let(v(4), Value::Field(v(3), 0)),
             Stmt::Let(v(5), Value::Field(v(3), 1)),
             Stmt::Assign(v(6), v(5)),

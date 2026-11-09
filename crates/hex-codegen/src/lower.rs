@@ -578,7 +578,13 @@ struct Builder<'a, 'b> {
     /// In a closure given to `Shared.modify`, its `mut` parameter, whose
     /// last value it returns with its result (D56).
     gives_back: Option<DefId>,
+    /// The shapes told so far in the list being built and the lists around
+    /// it, for `switch` to tell them again in its cases' bodies (T84).
+    shapes: Vec<Shape>,
 }
+
+/// A variable whose object has a known shape, as [`Stmt::Shape`] tells it.
+type Shape = (VarId, Vec<Ty>);
 
 impl<'a, 'b> Builder<'a, 'b> {
     /// A builder for the body of the function `name`, with the type
@@ -598,6 +604,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             dead: false,
             labels: 0,
             gives_back: None,
+            shapes: Vec::new(),
         }
     }
 
@@ -632,7 +639,9 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn nested(&mut self, f: impl FnOnce(&mut Self)) -> (Vec<Stmt>, bool) {
         let outer = std::mem::take(&mut self.body);
         let outer_dead = std::mem::replace(&mut self.dead, false);
+        let shapes = self.shapes.len();
         f(self);
+        self.shapes.truncate(shapes);
         let dead = std::mem::replace(&mut self.dead, outer_dead);
         let body = std::mem::replace(&mut self.body, outer);
         (body, dead)
@@ -742,11 +751,15 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// `storage` from here on (T83), so it can be released without its
     /// drop function.
     pub(super) fn shape(&mut self, var: VarId, storage: &[Ty]) {
-        let objects = (slots(storage).into_iter().zip(storage))
-            .filter(|(_, ty)| **ty == Ty::Obj)
-            .filter_map(|(slot, _)| slot)
-            .collect();
-        self.push(Stmt::Shape(var, objects));
+        let fields = storage.iter().copied().filter(|t| *t != Ty::Unit);
+        self.tell_shape((var, fields.collect()));
+    }
+
+    /// Tells the shape of an object (see [`Stmt::Shape`]).
+    fn tell_shape(&mut self, shape: Shape) {
+        self.shapes.push(shape.clone());
+        let (var, fields) = shape;
+        self.push(Stmt::Shape(var, fields));
     }
 
     /// The storage of the fields of the record type `ty`.
@@ -1562,7 +1575,15 @@ impl<'a, 'b> Builder<'a, 'b> {
             .collect();
         let tys: Vec<Ty> = fields.iter().map(|v| self.vars[v.0 as usize]).collect();
         let drop = self.cx.drop_for(&tys);
-        self.let_(Ty::Obj, Value::Construct { tag, fields, drop })
+        self.let_(
+            Ty::Obj,
+            Value::Construct {
+                tag,
+                fields,
+                drop,
+                reuse: None,
+            },
+        )
     }
 
     /// `callee(args)`, or `piped->callee(args)`.

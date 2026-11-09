@@ -48,6 +48,9 @@ const TAG_OFFSET: i32 = HEADER_SIZE as i32;
 /// Where the fields of a variant object start.
 const FIELDS_OFFSET: i32 = TAG_OFFSET + 8;
 
+/// Where an object's drop function is.
+const DROP_OFFSET: i32 = std::mem::offset_of!(hex_runtime::object::Header, drop) as i32;
+
 /// Where an array's length and the address of its elements are.
 const ARRAY_LEN: i32 = hex_runtime::array::LEN as i32;
 const ARRAY_DATA: i32 = hex_runtime::array::DATA as i32;
@@ -73,6 +76,7 @@ pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String
         globals: Vec::new(),
         runtime: HashMap::new(),
         bytes: HashMap::new(),
+        no_reuse: None,
         code: Vec::new(),
     };
     backend.declare(program)?;
@@ -131,6 +135,8 @@ struct Backend {
     runtime: HashMap<&'static str, ClifFunc>,
     /// Read-only bytes for panic messages and file names.
     bytes: HashMap<String, DataId>,
+    /// The static object a token with no memory is (T84), once used.
+    no_reuse: Option<DataId>,
     /// Each function defined so far, with its size and its landing pads:
     /// the offsets of the return address and the pad, and the distance
     /// from the frame pointer down to the stack pointer at the call.
@@ -178,6 +184,27 @@ fn slot_size(ty: Ty) -> i32 {
 }
 
 impl Backend {
+    /// The static object a token with no memory is (T84): never freed,
+    /// never counted, and never unique.
+    fn no_reuse(&mut self) -> DataId {
+        if let Some(id) = self.no_reuse {
+            return id;
+        }
+        let id = self
+            .module
+            .declare_data("hx_no_reuse", Linkage::Local, false, false)
+            .expect("a new symbol");
+        let mut bytes = Vec::with_capacity(HEADER_SIZE);
+        bytes.extend_from_slice(&STATIC_RC.to_le_bytes());
+        bytes.resize(HEADER_SIZE, 0);
+        let mut data = DataDescription::new();
+        data.define(bytes.into_boxed_slice());
+        data.set_align(8);
+        self.module.define_data(id, &data).expect("defined once");
+        self.no_reuse = Some(id);
+        id
+    }
+
     fn pointer(&self) -> ClifType {
         self.module.target_config().pointer_type()
     }
@@ -1248,7 +1275,12 @@ impl Emit<'_> {
                 let call = b.ins().call(f, &args);
                 b.inst_results(call).first().copied()
             }
-            Value::Construct { tag, fields, drop } => {
+            Value::Construct {
+                tag,
+                fields,
+                drop,
+                reuse,
+            } => {
                 let tys: Vec<Ty> = fields
                     .iter()
                     .map(|f| self.function.vars[f.0 as usize])
@@ -1269,8 +1301,42 @@ impl Emit<'_> {
                     .backend
                     .module
                     .declare_func_in_func(self.runtime["hex_alloc"], b.func);
-                let call = b.ins().call(alloc, &[size, drop]);
-                let object = b.inst_results(call)[0];
+                let object = match reuse {
+                    None => {
+                        let call = b.ins().call(alloc, &[size, drop]);
+                        b.inst_results(call)[0]
+                    }
+                    Some(token) => {
+                        // A token with memory is an emptied object, unique:
+                        // the static one with no memory never is (T84).
+                        let token = self.get(b, *token).expect("a token");
+                        let count = b.ins().load(types::I64, flags, token, 0);
+                        let has_memory = b.ins().icmp_imm_u(IntCC::Equal, count, 1);
+                        let (reused, fresh, join) =
+                            (b.create_block(), b.create_block(), b.create_block());
+                        b.append_block_param(join, pointer);
+                        b.ins().brif(has_memory, reused, &[], fresh, &[]);
+                        b.switch_to_block(fresh);
+                        let call = b.ins().call(alloc, &[size, drop]);
+                        let new = b.inst_results(call)[0];
+                        b.ins().jump(join, &[BlockArg::Value(new)]);
+                        b.switch_to_block(reused);
+                        b.ins().store(flags, drop, token, DROP_OFFSET);
+                        // As `hex_alloc` would leave them: a field narrower
+                        // than its slot leaves the rest of it zero.
+                        let zero = b.ins().iconst(types::I64, 0);
+                        let mut offset = FIELDS_OFFSET;
+                        for ty in &tys {
+                            if !matches!(ty, Ty::Obj | Ty::F64 | Ty::Int { bits: 64 | 128, .. }) {
+                                b.ins().store(flags, zero, token, offset);
+                            }
+                            offset += slot_size(*ty);
+                        }
+                        b.ins().jump(join, &[BlockArg::Value(token)]);
+                        b.switch_to_block(join);
+                        b.block_params(join)[0]
+                    }
+                };
                 let tag = b.ins().iconst(types::I64, i64::from(*tag));
                 b.ins().store(flags, tag, object, TAG_OFFSET);
                 let mut offset = FIELDS_OFFSET;
@@ -1281,6 +1347,18 @@ impl Emit<'_> {
                     offset += slot_size(*ty);
                 }
                 Some(object)
+            }
+            Value::Reset(_) => unreachable!("expanded by rc"),
+            Value::Emptied(object) => {
+                let object = self.get(b, *object).expect("an object");
+                let none = b.ins().iconst(pointer, 0);
+                b.ins().store(flags, none, object, DROP_OFFSET);
+                Some(object)
+            }
+            Value::NoReuse => {
+                let data = self.backend.no_reuse();
+                let gv = self.backend.module.declare_data_in_func(data, b.func);
+                Some(b.ins().symbol_value(pointer, gv))
             }
             Value::Tag(object) => {
                 let object = self.get(b, *object).expect("an object");

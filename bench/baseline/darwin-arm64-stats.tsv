@@ -6,11 +6,11 @@ trees.hex.dec	137014008	count
 trees.hex.atomic_inc	0	count
 trees.hex.atomic_dec	0	count
 trees.hex.shared	0	count
-json.hex.allocated	49448075	count
-json.hex.bytes	2203404767	count
-json.hex.freed	49448075	count
-json.hex.inc	14400026	count
-json.hex.dec	63848101	count
+json.hex.allocated	47748014	count
+json.hex.bytes	2127402167	count
+json.hex.freed	47748014	count
+json.hex.inc	14400046	count
+json.hex.dec	62148060	count
 json.hex.atomic_inc	0	count
 json.hex.atomic_dec	2	count
 json.hex.shared	2	count

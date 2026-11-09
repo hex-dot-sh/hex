@@ -3119,13 +3119,20 @@ impl Served {
         Served::wait(child, port, dir)
     }
 
-    fn wait(child: std::process::Child, port: u16, dir: PathBuf) -> Served {
+    fn wait(mut child: std::process::Child, port: u16, dir: PathBuf) -> Served {
+        // A new binary can wait seconds before it runs, while macOS
+        // assesses it, more so when many tests start programs at once.
         let start = Instant::now();
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "the server never listened"
-            );
+            if start.elapsed() > Duration::from_secs(30) {
+                // Not left running once the test has failed.
+                let _ = child.kill();
+                let output = child.wait_with_output().unwrap();
+                panic!(
+                    "the server never listened:\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
         Served { child, port, dir }
@@ -4240,6 +4247,67 @@ fn matching_a_unique_value_moves_its_fields() {
     // Without moving, each of the thousand pairs would add two.
     assert!(counts["inc"] < 10, "{stderr}");
     assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}
+
+#[test]
+fn dead_nodes_are_rebuilt_in_place() {
+    // T84: inserting into a tree nothing else holds rebuilds the path in
+    // the memory of the nodes it replaces, and so does `map`; mapping a
+    // tree still held elsewhere builds a new one. Without reuse the
+    // program allocates 20871 objects. A panic while a node's memory is
+    // held for a constructor releases it, so the leak check finds nothing.
+    let source = "type rec tree = Leaf | Node(tree, int, tree)\n\
+                  let rec insert = (t: tree, x: int): tree =>\n  switch t {\n  \
+                  | Leaf => Node(Leaf, x, Leaf)\n  \
+                  | Node(l, v, r) =>\n    \
+                  if x < v { Node(insert(l, x), v, r) } else if x > v { Node(l, v, insert(r, x)) } else { t }\n  }\n\
+                  let rec map = (t: tree, f: int => int): tree =>\n  switch t {\n  \
+                  | Leaf => Leaf\n  \
+                  | Node(l, v, r) => Node(map(l, f), f(v), map(r, f))\n  }\n\
+                  let rec sum = (t: tree): int =>\n  switch t {\n  | Leaf => 0\n  | Node(l, v, r) => sum(l) + v + sum(r)\n  }\n\
+                  pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                  let mut t = Leaf\n  \
+                  for i in 0 to 999 { t = insert(t, (i * 7919) % 1000) }\n  \
+                  if args->Array.length > 0 {\n    \
+                  let _ = map(t, x => if x == 500 { panic(\"boom\") } else { x })\n  \
+                  }\n  \
+                  let kept = t\n  \
+                  let doubled = map(t, x => x * 2)\n  \
+                  let shifted = map(doubled, x => x + 1)\n  \
+                  Console.log(`${sum(kept)} ${sum(shifted)}`)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("reuse");
+    let file = dir.join("reuse.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("reuse"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let panicked = Command::new(dir.join("reuse"))
+        .arg("panic")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(stdout, "499500 1000000\n");
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    assert!(counts["allocated"] < 7000, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+    let (stdout, stderr) = text(&panicked);
+    assert_eq!(panicked.status.code(), Some(101), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(short_paths(&stderr), "panic: boom\n  at reuse.hex:22:39\n");
 }
 
 #[test]

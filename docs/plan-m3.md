@@ -299,10 +299,80 @@ bench/      suite Performance plan dan penjaga regresi
     - 16 snapshot IR, ditinjau satu per satu;
     - e2e `matching_a_unique_value_moves_its_fields`: 1000 pasangan tanpa
       `inc`, cabang tidak unik, dan leak check.
-- [ ] **T84: Reuse** (Memory model 3). Konstruktor dan record update
+- [x] **T84: Reuse** (Memory model 3). Konstruktor dan record update
   `{...r, x}` memakai ulang memori objek yang baru mati dengan ukuran sama,
   saat objek itu unik. Test: binary trees, alokasi di `HEX_STATS` turun,
   dan semua test tetap lolos.
+  Catatan:
+  - **Reset** (`rc::reuse`, sebelum penghitungan, seperti ResetReuse di
+    Lean): untuk objek yang bentuknya diketahui, di tempat ia mati,
+    ditambah `w = reset x` bila sesudahnya ada konstruktor yang field-nya
+    disimpan dengan tipe yang sama. Konstruktor itu bisa ada di daftar
+    yang sama, atau di setiap cabang `if`/blok berikutnya, tetapi tidak di
+    dalam loop. Konstruktor itu menjadi `construct … in w`. Di dalam loop
+    hanya variabel yang di-set di loop itu yang boleh di-reset. Di cabang
+    salinan copy-on-write (`hex_is_unique` gagal) objeknya tidak di-reset.
+  - **Tata letak sama, bukan ukuran sama:** versi pertama memakai ulang
+    objek apa pun dengan jumlah slot sama. Di `Json.render`, simpul JSON
+    yang mati dipakai untuk closure `render`, sehingga parameternya menjadi
+    milik dan `inc` JSON naik 43%. Jadi `shape` kini membawa tipe
+    field-nya, dan reuse hanya terjadi antarobjek bertata letak sama.
+    Itulah kasus membangun ulang nilai yang layak membuat parameter
+    menjadi milik.
+  - **Token biasa:** `reset` mengambil alih `x`, dan token `w` adalah
+    objek biasa bagi penghitungan. Ia dilepas di cabang yang tidak
+    memakainya, ikut daftar `on panic` dan `on cancel`. Jadi penghitungan
+    T82 tidak perlu aturan baru.
+  - **Ekspansi** (drop specialization T83):
+    `if unik(x) { dec field lain; w = emptied x } else { inc field yang
+    diambil; dec x; w = no memory }`.
+    - `emptied` mengosongkan drop function, jadi melepas token yang tidak
+      terpakai hanya membebaskannya.
+    - `no memory` adalah objek statis (count `STATIC_RC`), yang diabaikan
+      `hex_dec`.
+    - Konstruktor membangun di token bila count-nya 1. Kalau tidak, ia
+      mengalokasi seperti biasa. Slot field yang lebih sempit dari 8 byte
+      dinolkan dulu, seperti hasil `hex_alloc`.
+  - **Parameter:** `reset` mengambil alih, jadi parameter yang di-reset
+    menjadi milik (T82, sama dengan Lean). Nilai yang dibaca dari parameter
+    pinjaman tidak pernah unik, jadi `reset`-nya dibuang dan konstruktornya
+    mengalokasi lagi.
+  - **Bentuk di badan case:** `switch` kini mengulang `shape` yang
+    diketahui di semua daun ke badan case-nya (tanpa guard), karena di
+    sanalah objek biasanya mati.
+  - **Yang dipakai ulang di IR suite:** `?` (`Error` lama untuk `From`)
+    dan lingkungan closure. Di stdlib: `Error.context` dan
+    `Error.wrap` membangun ulang `result`-nya, sehingga parameternya kini
+    milik, dan pembacaan JSON memakai ulang `Ok`/`Error` lokal.
+  - **Angka** (`HEX_STATS`):
+    - Pohon 1000 kunci (insert, lalu dua kali `map`): alokasi 20.871 →
+      6.011 (−71%).
+    - Binary trees tidak berubah. `make` membangun pohon baru dan `check`
+      hanya membaca, jadi tidak ada objek yang mati lalu dibangun ulang.
+      Karena itu test T84 memakai pohon sendiri.
+    - JSON: alokasi 49.448.075 → 47.748.014 (−3,4%), `dec` 63.848.101 →
+      62.148.060 (−2,7%), `inc` tetap (+20).
+    - IR binary trees identik dengan T83.
+    - Waktu (penjaga T81, macOS): mesin sangat sibuk saat diukur
+      (`syspolicyd`, referensi Go dan Rust 80–135% lebih lambat). Rasio
+      JSON dan binary trees lebih baik. HTTP plaintext −5 sampai −7% di
+      dua run, tetapi IR jalur request identik dengan T83; yang berubah
+      hanya pembuatan router. Karena itu hanya baseline statistik yang
+      diperbarui (macOS, Linux aarch64 dan x86-64), bukan baseline waktu.
+  - **Belum:** field yang dibaca di daun `switch` lalu di-reset di badan
+    case (daftar lain) tidak dipindahkan. Di jalur unik, `inc` dari
+    pembacaan dan `dec` field dari reset tetap ada. Tidak ada alokasi, tapi
+    masih ada dua panggilan runtime per field.
+  - **Test e2e:** helper server di `e2e.rs` kini menunggu sampai 30 detik
+    dan mematikan server bila gagal. Saat test ini dibuat, macOS menahan
+    binary baru beberapa detik (`syspolicyd`), sehingga tiga test server
+    gagal di 5 detik dan meninggalkan proses server.
+  - **Test:**
+    - unit `rc` `dead_objects_are_rebuilt_in_their_memory`: reset di
+      cabang dengan `on panic`, reset nilai pinjaman dibuang, reset di loop;
+    - 2 snapshot IR (`?` dan lingkungan closure), ditinjau;
+    - e2e `dead_nodes_are_rebuilt_in_place`: alokasi < 7000, leak check,
+      dan `panic` saat token dipegang.
 - [ ] **T85: Di tempat untuk nilai yang pernah dibagi** (T65, D63). Objek
   yang dibagi dengan count 1 boleh diubah di tempat oleh pemilik
   tunggalnya, seperti `Arc::get_mut`. Contohnya nilai yang diterima dari

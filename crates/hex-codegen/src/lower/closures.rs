@@ -316,7 +316,15 @@ impl Lowerer<'_> {
                 .filter(|(_, ty)| **ty != Ty::Unit)
                 .map(|(arg, _)| *arg)
                 .collect();
-            vec![Stmt::Let(result, Value::Construct { tag, fields, drop })]
+            vec![Stmt::Let(
+                result,
+                Value::Construct {
+                    tag,
+                    fields,
+                    drop,
+                    reuse: None,
+                },
+            )]
         })
     }
 
