@@ -7,6 +7,8 @@ trees.hex.atomic_inc	0	count
 trees.hex.atomic_dec	0	count
 trees.hex.shared	0	count
 trees.hex.unshared	0	count
+trees.hex.arena	0	count
+trees.hex.promoted	0	count
 json.hex.allocated	47748014	count
 json.hex.bytes	2127402167	count
 json.hex.freed	47748014	count
@@ -16,3 +18,5 @@ json.hex.atomic_inc	0	count
 json.hex.atomic_dec	2	count
 json.hex.shared	2	count
 json.hex.unshared	0	count
+json.hex.arena	0	count
+json.hex.promoted	0	count

@@ -3086,6 +3086,11 @@ impl Served {
     /// Builds `source` and runs it with the port as its argument, once it
     /// listens.
     fn start(name: &str, source: &str) -> Served {
+        Served::start_with(name, source, &[])
+    }
+
+    /// [`Served::start`], with more environment variables.
+    fn start_with(name: &str, source: &str, env: &[(&str, &str)]) -> Served {
         let dir = workdir(name);
         let file = dir.join(format!("{name}.hex"));
         std::fs::write(&file, source).unwrap();
@@ -3095,6 +3100,7 @@ impl Served {
         let child = Command::new(dir.join(name))
             .arg(port.to_string())
             .env("HEX_LEAK_CHECK", "1")
+            .envs(env.iter().copied())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -4247,6 +4253,158 @@ fn matching_a_unique_value_moves_its_fields() {
     // Without moving, each of the thousand pairs would add two.
     assert!(counts["inc"] < 10, "{stderr}");
     assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}
+
+#[test]
+fn arena_scope_frees_in_one_step() {
+    // T87 (D65): what `Arena.scope` allocates goes in an arena, freed in
+    // one step; its result is copied out, as are a value put in a `Shared`
+    // value and one sent on a channel, and one put in a `let mut` from
+    // outside. Nested scopes copy into the one around them. A panic inside
+    // ends the arena as it unwinds. The leak check finds nothing.
+    let source = r#"type item = {name: string, tags: array<string>}
+
+let build = (n: int): array<item> => {
+  let mut items = []
+  for i in 1 to n {
+    items->Array.push({name: `item ${i}`, tags: [`t${i}`, "x"]})
+  }
+  items
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let kept = Arena.scope(() => build(2))
+  Console.log(kept)
+  Console.log(Arena.scope(() => build(1000)->Array.length))
+  let mut names = []
+  let _ = Arena.scope(() => build(2)->Array.forEach(it => names->Array.push(it.name)))
+  Console.log(names)
+  let cache = Shared.make([])
+  let (tx, rx) = Channel.bounded(4)
+  let _ = Arena.scope(() => {
+    let items = build(2)
+    let _ = cache->Shared.update(old => Array.concat(old, items))
+    tx->Channel.send(items[1])
+  })
+  Console.log(cache->Shared.get)
+  Console.log(Task.timeout(~ms=1000, () => for got in rx { Console.log(got) }))
+  Console.log(Arena.scope(() => Arena.scope(() => build(1))))
+  if Array.length(args) > 0 {
+    Console.log(Task.isolate(() => Arena.scope(() => {
+      let items = build(5)
+      if Array.length(items) == 5 { panic("inside") }
+      items
+    })))
+  }
+  Ok()
+}
+"#;
+    let dir = workdir("arenascope");
+    let file = dir.join("arenascope.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let run = |args: &[&str]| {
+        Command::new(dir.join("arenascope"))
+            .args(args)
+            .env("HEX_STATS", "1")
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap()
+    };
+    let (plain, panicked) = (run(&[]), run(&["panic"]));
+    let _ = std::fs::remove_dir_all(&dir);
+    let want = "[{name: \"item 1\", tags: [\"t1\", \"x\"]}, {name: \"item 2\", tags: [\"t2\", \"x\"]}]\n\
+                1000\n\
+                [\"item 1\", \"item 2\"]\n\
+                [{name: \"item 1\", tags: [\"t1\", \"x\"]}, {name: \"item 2\", tags: [\"t2\", \"x\"]}]\n\
+                {name: \"item 2\", tags: [\"t2\", \"x\"]}\n\
+                Ok()\n\
+                [{name: \"item 1\", tags: [\"t1\", \"x\"]}]\n";
+    let (stdout, stderr) = text(&plain);
+    assert!(plain.status.success(), "{stderr}");
+    assert_eq!(stdout, want);
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    assert!(counts["arena"] > 6000, "{stderr}");
+    assert!(counts["allocated"] < 200, "{stderr}");
+    assert!(counts["promoted"] > 0, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+    let (stdout, stderr) = text(&panicked);
+    assert!(panicked.status.success(), "{stderr}");
+    assert_eq!(stdout, format!("{want}Error({{message: \"inside\"}})\n"));
+    assert!(!stderr.contains("leak"), "{stderr}");
+}
+
+#[test]
+fn each_request_allocates_in_an_arena() {
+    // T87 (D65): a request allocates in an arena of its own, so the heap
+    // sees only the raw request: one object a request, where JSON took 60.
+    // What a request puts in a `Shared` value is copied out; a panic ends
+    // the arena as it unwinds. The leak check finds nothing.
+    let source = r#"type item = {id: string, tags: array<string>}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let seen = Shared.make([])
+  let app =
+    Http.router()
+    ->Http.get("/json/:id", req => {
+        let id = req->Http.param("id")
+        let item = {id, tags: [`t${id}`, "x"]}
+        Ok(Http.json(Json.object([("id", Json.string(item.id)), ("tags", item.tags->Json.array(Json.string))])))
+      })
+    ->Http.get("/keep/:id", req => {
+        let id = req->Http.param("id")
+        let all = seen->Shared.update(old => Array.concat(old, [{id, tags: [`k${id}`]}]))
+        Ok(Http.text(`${Array.length(all)}`))
+      })
+    ->Http.get("/seen", _ => Ok(Http.text(`${seen->Shared.get}`)))
+    ->Http.get("/panic", req => Ok(Http.text(req->Http.param("nope"))))
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}
+"#;
+    let server = Served::start_with("arenareq", source, &[("HEX_STATS", "1")]);
+    for i in 0..200 {
+        let (_, body) = server.json("GET", &format!("/json/{i}"), "");
+        assert_eq!(
+            body,
+            format!("{{\"id\":\"{i}\",\"tags\":[\"t{i}\",\"x\"]}}")
+        );
+    }
+    for i in 0..3 {
+        let (_, body) = server.json("GET", &format!("/keep/{i}"), "");
+        assert_eq!(body, format!("{}", i + 1));
+    }
+    assert!(server.get("GET", "/panic").starts_with("HTTP/1.1 500"));
+    let (_, seen) = server.json("GET", "/seen", "");
+    assert_eq!(
+        seen,
+        "[{id: \"0\", tags: [\"k0\"]}, {id: \"1\", tags: [\"k1\"]}, {id: \"2\", tags: [\"k2\"]}]"
+    );
+    let run = server.stop();
+    assert!(!run.stderr.contains("leak"), "{}", run.stderr);
+    let stats = run
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("hex stats: "))
+        .expect("the stats");
+    let counts: std::collections::HashMap<&str, u64> = stats
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    // 205 requests: the raw request each, the router and the cell, and
+    // what `Shared` keeps.
+    assert!(counts["allocated"] < 300, "{stats}");
+    assert!(counts["arena"] > 205 * 20, "{stats}");
+    assert!(counts["promoted"] >= 6, "{stats}");
 }
 
 #[test]

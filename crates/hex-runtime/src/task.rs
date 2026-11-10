@@ -70,7 +70,17 @@ pub struct TaskHeader {
     /// or `Task.timeout` it runs in, or the scope a task was spawned in;
     /// null for `main` outside them. Whoever sets it holds the scope.
     pub scope: *const crate::scope::Scope,
+    /// The innermost arena the task allocates in (T87, D65); null when it
+    /// allocates on the heap.
+    pub arena: *mut crate::arena::Arena,
+    /// The tag of that arena's objects, as the top half of their `size`
+    /// ([`crate::arena`]); 0 without one. Compiled code reads it: only an
+    /// object with this tag can change in place.
+    pub arena_tag: u64,
 }
+
+/// Where [`TaskHeader::arena_tag`] is, which compiled code reads.
+pub const ARENA_TAG: usize = std::mem::offset_of!(TaskHeader, arena_tag);
 
 /// The header of the task whose stack holds `address`.
 pub fn header_of(address: usize) -> *mut TaskHeader {
@@ -151,6 +161,8 @@ impl Stack {
                 entry: 0,
                 failure: ptr::null_mut(),
                 scope: ptr::null(),
+                arena: ptr::null_mut(),
+                arena_tag: 0,
             })
         };
         Ok(stack)

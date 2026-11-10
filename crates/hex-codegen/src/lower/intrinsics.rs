@@ -58,6 +58,8 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "decode", "hex_http_decode"),
     ("Http", "problem", "hex_http_problem"),
     ("Fs", "memoryNew", "hex_fs_memory_new"),
+    ("Arena", "enter", "hex_arena_enter"),
+    ("Arena", "leave", "hex_arena_leave"),
     ("Fs", "memoryPaths", "hex_fs_memory_paths"),
     ("Fs", "memoryTexts", "hex_fs_memory_texts"),
     ("Http", "rawNew", "hex_http_raw_new"),

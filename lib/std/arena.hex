@@ -1,0 +1,26 @@
+// Arena (overview, Performance plan, Request arenas; T87, D65): memory for
+// request-shaped work, freed in one step. Each request `Http.serve`
+// answers runs in one already. See `hex-runtime/src/arena.rs`.
+
+// What `scope` holds while `f` runs. Releasing it ends the arena, also
+// when `f` panics and the guard is released as it unwinds.
+type guard = Guard(() => unit)
+
+// A value of any type as an object, for the runtime to copy.
+type kept<'a> = Kept('a)
+
+// Starts an arena for this task.
+let enter: () => guard
+// Ends the arena of the guard, taking over both, and gives the value
+// copied out of it, into the arena around it or the heap.
+let leave: (guard, kept<'a>) => kept<'a>
+
+// Runs `f` in an arena: everything it allocates is freed in one step as it
+// returns, and what it gives is copied out first. A value it sends on a
+// channel, puts in a `Shared` value or gives to a new task is copied out
+// there. For request-shaped work, such as a queue consumer's.
+pub let scope = (f: () => 'a): 'a => {
+  let held = enter()
+  let Kept(value) = held->leave(Kept(f()))
+  value
+}

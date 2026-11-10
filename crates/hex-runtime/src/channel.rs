@@ -19,9 +19,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::object::{
-    hex_alloc, hex_dec, hex_inc, hex_share, Header, HEADER_SIZE, RELEASE, STATIC_RC,
-};
+use crate::object::{alloc_heap, hex_dec, hex_share, Header, HEADER_SIZE, RELEASE, STATIC_RC};
 use crate::task::Waker;
 
 struct Channel {
@@ -128,7 +126,7 @@ unsafe extern "C" fn drop_end(object: *mut Header, mode: u64) {
 fn new_end(channel: Arc<Channel>, sender: bool) -> *mut Header {
     // SAFETY: the size of an `End`, whose drop function is `drop_end`.
     unsafe {
-        let object = hex_alloc(std::mem::size_of::<End>() as u64, Some(drop_end));
+        let object = alloc_heap(std::mem::size_of::<End>() as u64, Some(drop_end));
         let end = object.cast::<End>();
         (&raw mut (*end).channel).write(Arc::into_raw(channel));
         (&raw mut (*end).sender).write(sender);
@@ -184,8 +182,9 @@ pub unsafe extern "C" fn hex_channel_receiver(sender: *mut Header) -> *mut Heade
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_send_object(sender: *mut Header, value: *mut Header) -> bool {
     unsafe {
+        // It may outlive this task's arenas (T87).
+        let value = crate::arena::out_of_arenas(value);
         hex_share(value);
-        hex_inc(value);
         send(channel(sender), value as u64)
     }
 }
@@ -364,6 +363,7 @@ fn wake_all(queue: &mut VecDeque<Arc<Waiting>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::object::hex_alloc;
     use crate::object::{live_objects, test_lock};
 
     #[test]

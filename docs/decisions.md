@@ -1347,3 +1347,68 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** (a): closure tetap mengambil alih lingkungannya, dan ikut
   T82 sebagai pemanggil.
 - **Status:** diputuskan (Damaera, 2026-11-07)
+
+## [2026-11-10] D65. Arena per request: nilai yang lolos, dan objek lama (T87)
+- **Konteks:** Overview, Performance plan, Request arenas: setiap handler
+  `Http` berjalan dengan arena; semua yang dialokasikan request "is freed
+  in one step when the response is sent, with no per-object counting", dan
+  escape analysis menaruh nilai yang hidup lebih lama dari request
+  (dikirim lewat channel, disimpan di `Shared`, cache) di heap. Ditambah
+  `Arena.scope(f)`. Kini server bench melakukan sekitar 24 alokasi heap per
+  request `/plaintext` dan 60 per request `/json`. Ada tiga hal yang harus
+  diputuskan:
+  1. **Nilai yang lolos.** Escape analysis T86 hanya per fungsi tanpa
+     inlining. Nilai yang dibuat jauh di dalam stdlib lalu disimpan ke
+     `Shared` oleh handler tidak bisa dibuktikan secara statis, karena
+     fungsi yang sama juga dipanggil di luar request.
+  2. **Objek lama.** Selama arena aktif, objek yang dibuat sebelumnya (di
+     heap, atau di arena luar) tidak boleh diubah atau dipakai ulang di
+     tempat (copy-on-write, reuse T84, T85). Kalau boleh, objek itu bisa
+     memegang pointer ke arena setelah arena dibebaskan.
+  3. **"No per-object counting".** Tanpa count tidak ada keunikan, jadi
+     copy-on-write selalu menyalin. Membangun array atau `HashMap` di
+     handler menjadi kuadratik.
+- **Opsi:**
+  - (a) **Arena dinamis per task, objek tetap dihitung.**
+    - Selama arena aktif, `hex_alloc` mengambil memori dari chunk arena
+      (bump, 64 KB, dipakai ulang per thread). Objek besar tetap ke heap.
+    - Objek arena dihitung seperti biasa. Saat count-nya nol, drop
+      function-nya jalan (melepas field-nya), tanpa membebaskan memori,
+      seperti objek stack T86. Arena dibebaskan sekaligus setelah jawaban
+      diambil.
+    - Titik keluar adalah tempat runtime kini memanggil `hex_share`:
+      `Channel.send`, `Shared.make`/`set`/`update`/`modify`, `Task.spawn`,
+      ditambah hasil `Arena.scope`. Di sana objek arena disalin dalam
+      (deep copy) ke heap, dengan berbagi yang tetap terjaga. Drop
+      function mendapat mode ketiga untuk itu, di samping `RELEASE` dan
+      `SHARE`.
+    - Selama arena aktif, hanya objek arena itu sendiri yang unik. Objek
+      lain dianggap tidak unik, jadi copy-on-write menyalinnya ke arena.
+      Header objek mencatat id arenanya (bit atas `size`), dan cek unik
+      inline membandingkannya dengan id arena task saat ini.
+    - Kalau di akhir masih ada objek arena yang hidup (bug, atau leak),
+      arena tidak dibebaskan. Hasilnya leak yang dilaporkan leak check,
+      bukan crash.
+    - `HEX_STATS` ditambah `arena` (objek di arena) dan `promoted` (objek
+      yang disalin keluar), dan `allocated` tetap menghitung heap.
+    - Beda dengan spec: count tetap berjalan. Yang dihemat adalah
+      malloc/free, bukan inc/dec.
+  - (b) **Escape analysis statis**, seperti kalimat spec. Compiler
+    memutuskan arena atau heap per tempat alokasi, dengan analisis lintas
+    fungsi dan fungsi yang dispesialisasi untuk "di dalam request". Tidak
+    ada salinan saat runtime, tetapi jauh lebih besar dan konservatif:
+    nilai yang lewat stdlib dan generik cenderung ke heap. Masalah 2 dan 3
+    tetap harus dijawab.
+  - (c) **(a) tanpa count untuk objek arena:** inc dan dec gratis, tetapi
+    tanpa keunikan, sehingga copy-on-write selalu menyalin (masalah 3).
+    Tidak layak tanpa bantuan compiler.
+- **Usulan:** (a). Semantiknya sama dengan spec (nilai yang lolos hidup di
+  heap, sisanya dibebaskan sekaligus), dan aman walaupun ada yang
+  terlewat (arena ditahan, bukan crash). Biayanya ada di titik keluar
+  (salinan) dan di objek lama yang diubah di request (disalin sekali ke
+  arena). Kalimat "with no per-object counting" di spec perlu diubah
+  menjadi "with no per-object freeing".
+- **Keputusan:** (a): arena dinamis per task, objek arena tetap dihitung,
+  salinan dalam ke heap di titik keluar, dan objek lama tidak unik selama
+  arena aktif. Kalimat spec diubah di Doc spec.
+- **Status:** diputuskan (Damaera, 2026-11-10)

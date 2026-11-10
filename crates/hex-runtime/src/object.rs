@@ -32,6 +32,39 @@ pub type DropFn = unsafe extern "C" fn(*mut Header, u64);
 /// What a [`DropFn`] does.
 pub const RELEASE: u64 = 0;
 pub const SHARE: u64 = 1;
+/// On a copy of an object, just made outside an arena with the same bytes
+/// (T87, D65): replace each object it holds with
+/// [`crate::arena::hex_promote_field`] of it, and give it a buffer of its
+/// own if it has one.
+pub const PROMOTE: u64 = 2;
+
+/// Set in the `size` of an object in an arena (T87, D65): the top half is
+/// then the arena's tag, and the bottom half the object's size.
+pub const ARENA: u64 = 1 << 63;
+
+/// The size of `object`, header included, wherever it is.
+///
+/// # Safety
+///
+/// `object` must be a live object.
+pub unsafe fn size_of_object(object: *const Header) -> u64 {
+    let size = (*object).size;
+    if size & ARENA != 0 {
+        size & 0xFFFF_FFFF
+    } else {
+        size
+    }
+}
+
+/// The arena tag of `object`: the top half of its `size`, 0 outside an
+/// arena.
+///
+/// # Safety
+///
+/// `object` must be a live object.
+pub unsafe fn tag_of(object: *const Header) -> u64 {
+    (*object).size >> 32
+}
 
 /// The start of every heap object.
 #[repr(C)]
@@ -80,8 +113,15 @@ pub fn live_objects() -> i64 {
     LIVE.load(Ordering::Relaxed)
 }
 
+/// Counts `n` objects of an arena that was kept because they were still
+/// live (T87), so the leak check reports them.
+pub fn count_kept(n: i64) {
+    LIVE.fetch_add(n, Ordering::Relaxed);
+}
+
 /// A new object of `size` bytes, header included, with a count of 1. The
-/// bytes after the header are zero.
+/// bytes after the header are zero. It is in the task's arena while the
+/// task has one (T87, D65), else on the heap.
 ///
 /// # Safety
 ///
@@ -89,6 +129,32 @@ pub fn live_objects() -> i64 {
 /// accept this object.
 #[no_mangle]
 pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Header {
+    if let Some(arena) = crate::arena::current() {
+        return (*arena).alloc(size, drop);
+    }
+    alloc_heap(size, drop)
+}
+
+/// [`alloc_heap`], for compiled code that has seen that the task has no
+/// arena (T87).
+///
+/// # Safety
+///
+/// As [`hex_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
+    alloc_heap(size, drop)
+}
+
+/// A new object on the heap, as [`hex_alloc`] makes outside an arena: for
+/// objects that hold what only the runtime may copy (a channel's end, a
+/// `Shared` cell, a request), which never go in an arena.
+///
+/// # Safety
+///
+/// As [`hex_alloc`].
+#[inline(always)]
+pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
     let layout = layout(size);
     let object = alloc(layout) as *mut Header;
     if object.is_null() {
@@ -196,6 +262,11 @@ unsafe fn free(object: *mut Header) {
         // In a stack frame (T86), which holds its memory.
         return;
     }
+    if size & ARENA != 0 {
+        // Its arena frees it with the rest (T87).
+        crate::arena::released(object);
+        return;
+    }
     dealloc(object as *mut u8, layout(size));
     LIVE.fetch_sub(1, Ordering::Relaxed);
     crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
@@ -205,14 +276,22 @@ unsafe fn free(object: *mut Header) {
 /// (copy-on-write, §4). A shared object whose other references are all
 /// gone is unique, and stops being shared (T85, see the module).
 ///
-/// The compiler checks for a count of 1 itself, and calls this when the
-/// count is `SHARED` and 1.
+/// While the task has an arena (T87, D65), only that arena's objects are:
+/// an older one must not come to hold the arena's objects, which go with
+/// it, so a change copies it into the arena first.
+///
+/// The compiler checks for a count of 1 and the tag itself, and calls this
+/// when the count is `SHARED` and 1.
 ///
 /// # Safety
 ///
 /// `object` must be a live object, and the caller must own a reference.
 #[no_mangle]
 pub unsafe extern "C" fn hex_is_unique(object: *const Header) -> bool {
+    let current = crate::arena::current_tag();
+    if current != 0 && tag_of(object) != current {
+        return false;
+    }
     let count = count_word(object);
     // Acquire, as in `Arc::get_mut`: the threads that released the other
     // references are done with the object before it changes.
@@ -292,6 +371,10 @@ pub unsafe extern "C" fn hex_free(object: *mut Header) {
     let size = (*object).size;
     if size == 0 {
         // In a stack frame (T86), which holds its memory.
+        return;
+    }
+    if size & ARENA != 0 {
+        crate::arena::released(object);
         return;
     }
     dealloc(object as *mut u8, layout(size));

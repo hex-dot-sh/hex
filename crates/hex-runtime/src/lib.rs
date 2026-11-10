@@ -11,6 +11,7 @@
 //! [`unwind`]). Tasks run on several threads (T64); objects one task hands
 //! to another are shared first, which makes their counts atomic (T65).
 
+pub mod arena;
 pub mod array;
 pub mod blocking;
 pub mod channel;

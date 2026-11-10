@@ -668,6 +668,7 @@ impl Backend {
             ("hex_u128_mul_overflows", vec![U128; 2], Ty::Bool),
             ("hex_f32_rem", vec![Ty::F32, Ty::F32], Ty::F32),
             ("hex_alloc", vec![u64_, Ty::Obj], Ty::Obj),
+            ("hex_alloc_heap", vec![u64_, Ty::Obj], Ty::Obj),
             ("hex_preempt", Vec::new(), Ty::Bool),
             ("hex_stack_overflow", Vec::new(), Ty::Unit),
             ("hex_unwind", Vec::new(), Ty::Unit),
@@ -825,6 +826,31 @@ impl Emit<'_> {
             .collect();
         self.backend.unwind(b, &self.runtime, &held);
         b.switch_to_block(next);
+    }
+
+    /// A new object of `size` bytes with `drop`: on the heap, straight
+    /// away, while the task has no arena, as the tag in its header tells;
+    /// else through `hex_alloc`, which takes it from the arena (T87).
+    fn allocate(&mut self, b: &mut FunctionBuilder, size: ClifValue, drop: ClifValue) -> ClifValue {
+        let pointer = self.backend.pointer();
+        let flags = MemFlagsData::trusted();
+        let sp = b.ins().get_stack_pointer(pointer);
+        let header = b.ins().band_imm_s(sp, !(task::STACK_ALIGN as i64 - 1));
+        let tag = b
+            .ins()
+            .load(types::I64, flags, header, task::ARENA_TAG as i32);
+        let (heap, arena, join) = (b.create_block(), b.create_block(), b.create_block());
+        b.append_block_param(join, pointer);
+        b.ins().brif(tag, arena, &[], heap, &[]);
+        for (block, symbol) in [(heap, "hex_alloc_heap"), (arena, "hex_alloc")] {
+            b.switch_to_block(block);
+            let object = self
+                .call_runtime(b, symbol, &[size, drop])
+                .expect("an object");
+            b.ins().jump(join, &[BlockArg::Value(object)]);
+        }
+        b.switch_to_block(join);
+        b.block_params(join)[0]
     }
 
     /// The objects the current statement's function holds, to release if
@@ -1269,9 +1295,32 @@ impl Emit<'_> {
                 let count = b.ins().load(types::I64, flags, object, 0);
                 // A `bool` is an `i8`, as `icmp` gives.
                 let one = b.ins().icmp_imm_u(IntCC::Equal, count, 1);
-                let (other, slow, join) = (b.create_block(), b.create_block(), b.create_block());
+                let (alone, other, slow, join) = (
+                    b.create_block(),
+                    b.create_block(),
+                    b.create_block(),
+                    b.create_block(),
+                );
                 b.append_block_param(join, types::I8);
-                b.ins().brif(one, join, &[BlockArg::Value(one)], other, &[]);
+                b.ins().brif(one, alone, &[], other, &[]);
+                // Only an object of the task's innermost arena, if it has
+                // one, is unique (T87, D65): its tag, the top half of its
+                // size, against the one in the task's header.
+                // Without an arena, a count of 1 is enough.
+                b.switch_to_block(alone);
+                let sp = b.ins().get_stack_pointer(pointer);
+                let header = b.ins().band_imm_s(sp, !(task::STACK_ALIGN as i64 - 1));
+                let current = b
+                    .ins()
+                    .load(types::I64, flags, header, task::ARENA_TAG as i32);
+                let tagged = b.create_block();
+                b.ins()
+                    .brif(current, tagged, &[], join, &[BlockArg::Value(one)]);
+                b.switch_to_block(tagged);
+                let size = b.ins().load(types::I64, flags, object, SIZE_OFFSET);
+                let tag = b.ins().ushr_imm_u(size, 32);
+                let same = b.ins().icmp(IntCC::Equal, tag, current);
+                b.ins().jump(join, &[BlockArg::Value(same)]);
                 b.switch_to_block(other);
                 let shared_one = SHARED as i64 + 1;
                 let alone = b.ins().icmp_imm_u(IntCC::Equal, count, shared_one);
@@ -1317,10 +1366,6 @@ impl Emit<'_> {
                     }
                     None => b.ins().iconst(pointer, 0),
                 };
-                let new = self
-                    .backend
-                    .module
-                    .declare_func_in_func(self.runtime["hex_alloc"], b.func);
                 // As `hex_alloc` leaves them: a field narrower than its
                 // slot leaves the rest of it zero.
                 let zero_narrow = |b: &mut FunctionBuilder, object: ClifValue| {
@@ -1334,10 +1379,7 @@ impl Emit<'_> {
                     }
                 };
                 let object = match alloc {
-                    Alloc::Heap => {
-                        let call = b.ins().call(new, &[size, drop]);
-                        b.inst_results(call)[0]
-                    }
+                    Alloc::Heap => self.allocate(b, size, drop),
                     Alloc::Stack => {
                         // A slot of the frame for this constructor, which
                         // escape analysis let use it again in each round of
@@ -1367,8 +1409,7 @@ impl Emit<'_> {
                         b.append_block_param(join, pointer);
                         b.ins().brif(has_memory, reused, &[], fresh, &[]);
                         b.switch_to_block(fresh);
-                        let call = b.ins().call(new, &[size, drop]);
-                        let fresh = b.inst_results(call)[0];
+                        let fresh = self.allocate(b, size, drop);
                         b.ins().jump(join, &[BlockArg::Value(fresh)]);
                         b.switch_to_block(reused);
                         b.ins().store(flags, drop, token, DROP_OFFSET);

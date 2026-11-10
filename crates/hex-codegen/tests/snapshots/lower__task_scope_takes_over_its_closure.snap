@@ -111,8 +111,16 @@ extern fn drop(u64, obj)(v0: obj, v1: u64) -> unit {
   if v3 {
     dec v0.1
   } else {
-    v5: obj = peek v0.1
-    v6: unit = runtime hex_share(v5)
+    v5: u64 = 1
+    v6: bool = eq v1, v5
+    if v6 {
+      v7: obj = peek v0.1
+      v8: unit = runtime hex_share(v7)
+    } else {
+      v7: obj = peek v0.1
+      v9: obj = runtime hex_promote_field(v7)
+      store v0.1 = v9
+    }
   }
   v2: unit = ()
   return v2

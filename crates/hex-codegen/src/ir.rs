@@ -338,6 +338,7 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_http_serve",
     "hex_test_add",
     "hex_test_run",
+    "hex_arena_leave",
 ];
 
 impl Value {

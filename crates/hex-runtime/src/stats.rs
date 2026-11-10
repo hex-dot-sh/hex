@@ -3,13 +3,16 @@
 //! standard error as it ends, on one line of `key=value` pairs:
 //!
 //! ```text
-//! hex stats: allocated=120 bytes=4096 freed=120 inc=300 dec=420 atomic_inc=12 atomic_dec=12 shared=3 unshared=1
+//! hex stats: allocated=120 bytes=4096 freed=120 inc=300 dec=420 atomic_inc=12 atomic_dec=12 shared=3 unshared=1 arena=40 promoted=2
 //! ```
 //!
 //! `inc` and `dec` count every change of a count, `atomic_inc` and
 //! `atomic_dec` those of them on shared objects (D41), `shared` the
 //! objects marked shared, and `unshared` the shared objects found unique
-//! again, which their owner then changed or freed in place (T85). Literals are not counted, as they never change.
+//! again, which their owner then changed or freed in place (T85). Objects
+//! made in an arena (T87, D65) count in `arena`, not in `allocated`,
+//! `bytes` or `freed`, which are the heap's; `promoted` counts those copied
+//! out of one. Literals are not counted, as they never change.
 //! These counts do not depend on timing, so the regression guard (T81,
 //! D61) can compare them exactly; for that, the hash key (D40) is fixed
 //! while counting, so a `HashMap` probes the same way on every run. Each thread counts on its own, so the
@@ -33,6 +36,8 @@ pub struct Counters {
     pub atomic_dec: AtomicU64,
     pub shared: AtomicU64,
     pub unshared: AtomicU64,
+    pub arena: AtomicU64,
+    pub promoted: AtomicU64,
 }
 
 /// Every thread's counts; each is leaked, so it outlives its thread.
@@ -81,7 +86,7 @@ pub fn report() -> Option<String> {
     };
     Some(format!(
         "hex stats: allocated={} bytes={} freed={} inc={} dec={} atomic_inc={} atomic_dec={} \
-         shared={} unshared={}\n",
+         shared={} unshared={} arena={} promoted={}\n",
         sum(|c| &c.allocated),
         sum(|c| &c.bytes),
         sum(|c| &c.freed),
@@ -91,5 +96,7 @@ pub fn report() -> Option<String> {
         sum(|c| &c.atomic_dec),
         sum(|c| &c.shared),
         sum(|c| &c.unshared),
+        sum(|c| &c.arena),
+        sum(|c| &c.promoted),
     ))
 }

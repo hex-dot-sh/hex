@@ -261,11 +261,29 @@ unsafe fn release(object: *mut Header) {
 /// `object` must be an array that is being freed.
 #[no_mangle]
 pub unsafe extern "C" fn hex_drop_array(object: *mut Header, mode: u64) {
+    if mode == crate::object::PROMOTE {
+        own_buffer(object);
+        return;
+    }
     if mode == crate::object::SHARE {
         share_owner(object);
         return;
     }
     release(object);
+}
+
+/// Gives a copy of an array out of an arena (T87), whose buffer is still
+/// the original's, a buffer of its own with the same elements, which its
+/// drop function then replaces with copies.
+unsafe fn own_buffer(object: *mut Header) {
+    let (count, size) = (len(object), size(object));
+    let new = buffer(count, size);
+    if count > 0 && size > 0 {
+        std::ptr::copy_nonoverlapping(data(object), new, count as usize * size);
+    }
+    field::<*mut u8>(object, DATA).write(new);
+    field::<u64>(object, CAP).write(count);
+    field::<*mut Header>(object, OWNER).write(std::ptr::null_mut());
 }
 
 /// Shares the array a slice's buffer belongs to.
@@ -284,6 +302,15 @@ unsafe fn share_owner(object: *mut Header) {
 /// `object` must be an array of objects that is being freed.
 #[no_mangle]
 pub unsafe extern "C" fn hex_drop_object_array(object: *mut Header, mode: u64) {
+    if mode == crate::object::PROMOTE {
+        own_buffer(object);
+        let elements = data(object) as *mut *mut Header;
+        for index in 0..len(object) as usize {
+            let element = elements.add(index);
+            element.write(crate::arena::hex_promote_field(element.read()));
+        }
+        return;
+    }
     if mode == crate::object::SHARE {
         // A slice's elements belong to its owner.
         if owner(object).is_null() {

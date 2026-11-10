@@ -323,34 +323,60 @@ impl<'a> Lowerer<'a> {
             return Some(*func);
         }
         // `mode` is `hex_runtime::object::RELEASE`, to release the fields
-        // as the object is freed, or `SHARE`, to share them (D41, T65).
+        // as the object is freed, `SHARE`, to share them (D41, T65), or
+        // `PROMOTE`, to replace them in a copy out of an arena (T87).
         let (object, mode, unit, release) = (VarId(0), VarId(1), VarId(2), VarId(3));
         let mode_ty = Ty::Int {
             bits: 64,
             signed: false,
         };
-        let mut vars = vec![Ty::Obj, mode_ty, Ty::Unit, Ty::Bool, mode_ty];
+        let (zero, one, share) = (VarId(4), VarId(5), VarId(6));
+        let mut vars = vec![
+            Ty::Obj,
+            mode_ty,
+            Ty::Unit,
+            Ty::Bool,
+            mode_ty,
+            mode_ty,
+            Ty::Bool,
+        ];
         let mut released = Vec::new();
         let mut shared = Vec::new();
+        let mut promoted = Vec::new();
         for (ty, slot) in fields.iter().zip(slots(fields)) {
             if let (Ty::Obj, Some(slot)) = (ty, slot) {
                 released.push(Stmt::DecField(object, slot));
                 let field = VarId(vars.len() as u32);
                 vars.push(Ty::Obj);
                 shared.push(Stmt::Let(field, Value::Peek(object, slot)));
+                promoted.push(Stmt::Let(field, Value::Peek(object, slot)));
                 let done = VarId(vars.len() as u32);
                 vars.push(Ty::Unit);
                 shared.push(Stmt::Let(done, Value::Runtime("hex_share", vec![field])));
+                let copy = VarId(vars.len() as u32);
+                vars.push(Ty::Obj);
+                promoted.push(Stmt::Let(
+                    copy,
+                    Value::Runtime("hex_promote_field", vec![field]),
+                ));
+                promoted.push(Stmt::Store(object, slot, copy));
             }
         }
-        let zero = VarId(4);
         let body = vec![
             Stmt::Let(zero, Value::Const(Const::Int(0))),
             Stmt::Let(release, Value::Compare(CmpOp::Eq, mode, zero)),
             Stmt::If {
                 cond: release,
                 then: released,
-                else_: shared,
+                else_: vec![
+                    Stmt::Let(one, Value::Const(Const::Int(1))),
+                    Stmt::Let(share, Value::Compare(CmpOp::Eq, mode, one)),
+                    Stmt::If {
+                        cond: share,
+                        then: shared,
+                        else_: promoted,
+                    },
+                ],
             },
             Stmt::Let(unit, Value::Const(Const::Unit)),
             Stmt::Return(unit),
@@ -993,6 +1019,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 if stored == Ty::Obj {
                     self.push(Stmt::DecField(object, slot));
                 }
+                let value = self.keep_in_box(object, value, stored);
                 self.push(Stmt::Store(object, slot, value));
             }
             Step::Field(None, _) => {}
@@ -1094,11 +1121,31 @@ impl<'a, 'b> Builder<'a, 'b> {
         (object, taken)
     }
 
+    /// What a box, `object` when it is one, may hold of `value`: a box is
+    /// changed in place without a copy, so a value from an arena younger
+    /// than the box is copied out to where the box is (T87, D65).
+    fn keep_in_box(&mut self, object: VarId, value: VarId, stored: Ty) -> VarId {
+        let boxed = self
+            .boxes
+            .iter()
+            .any(|id| self.locals.get(id) == Some(&object));
+        if stored != Ty::Obj || !boxed {
+            return value;
+        }
+        self.let_(
+            Ty::Obj,
+            Value::Runtime("hex_arena_keep", vec![object, value]),
+        )
+    }
+
     /// Puts the parts [`Self::take_all`] took back where they were.
     fn put_back(&mut self, mut object: VarId, taken: Vec<(VarId, Step)>) {
         for (parent, step) in taken.into_iter().rev() {
             match step {
-                Step::Field(Some(slot), _) => self.push(Stmt::Store(parent, slot, object)),
+                Step::Field(Some(slot), stored) => {
+                    let object = self.keep_in_box(parent, object, stored);
+                    self.push(Stmt::Store(parent, slot, object));
+                }
                 Step::Field(None, _) => {}
                 Step::Index(index, _, _) => self.push(Stmt::StoreElement(parent, index, object)),
             }

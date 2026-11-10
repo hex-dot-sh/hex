@@ -2,6 +2,8 @@
 //! closure, on the connection's task, with a raw request object that the
 //! stdlib (`lib/std/http.hex`) reads and writes the answer into.
 //!
+//! Each request allocates in an arena of its own (T87, D65).
+//!
 //! The closure runs inside an unwinding boundary: a panic anywhere in the
 //! router, a middleware or a handler is logged and becomes a plain 500;
 //! the connection goes on. Each request runs in the server's work scope,
@@ -10,7 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::{Limits, Request, Response};
-use crate::object::{hex_alloc, hex_dec, hex_inc, hex_share, Header, RELEASE};
+use crate::object::{alloc_heap, hex_dec, hex_inc, hex_share, Header, RELEASE};
 use crate::string::{bytes, hex_string_new};
 use crate::unwind::{enter, take_failure, Entry};
 
@@ -44,7 +46,7 @@ fn new_raw(request: &Request) -> *mut Header {
     })));
     // SAFETY: the size of a `Raw`, whose drop function is `drop_raw`.
     unsafe {
-        let object = hex_alloc(std::mem::size_of::<Raw>() as u64, Some(drop_raw));
+        let object = alloc_heap(std::mem::size_of::<Raw>() as u64, Some(drop_raw));
         (&raw mut (*object.cast::<Raw>()).inner).write(inner);
         object
     }
@@ -266,6 +268,10 @@ pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u
 fn run(closure: Closure, request: &Request) -> Response {
     let Closure(closure, call) = closure;
     let raw = new_raw(request);
+    // Everything the request allocates goes in an arena, freed in one step
+    // once the answer is taken (T87, D65); the raw request is on the heap.
+    // SAFETY: left below, on this task, with no arena inside it left over.
+    let arena = unsafe { crate::arena::enter() };
     // SAFETY: the call takes over a reference to the closure and to the
     // raw request; this keeps one of each.
     let finished = unsafe {
@@ -281,6 +287,11 @@ fn run(closure: Closure, request: &Request) -> Response {
         })
     };
     unsafe { hex_dec(raw) };
+    if let Some(arena) = arena {
+        // SAFETY: the arena entered above, the innermost: the request's
+        // code has returned or unwound.
+        unsafe { crate::arena::leave(arena) };
+    }
     if finished.is_some() {
         return answer;
     }

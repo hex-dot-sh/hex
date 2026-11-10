@@ -391,9 +391,15 @@ pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64
         unsafe { hex_dec(closure) };
         return -1;
     };
-    // The new task may run on another thread.
+    // The new task may run on another thread, and outlive this task's
+    // arenas (T87).
     // SAFETY: a live closure, which this function holds.
-    unsafe { hex_share(closure) };
+    let closure = unsafe {
+        let out = crate::arena::out_of_arenas(closure);
+        hex_dec(closure);
+        hex_share(out);
+        out
+    };
     let index = {
         let mut state = scope.lock();
         state.children.push(Child::Running);

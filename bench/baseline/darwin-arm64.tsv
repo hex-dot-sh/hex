@@ -9,6 +9,8 @@ trees.hex.atomic_inc	0	count
 trees.hex.atomic_dec	0	count
 trees.hex.shared	0	count
 trees.hex.unshared	0	count
+trees.hex.arena	0	count
+trees.hex.promoted	0	count
 json.hex.ms	2464.8	ms
 json.rust.ms	105.7	ms
 json.hex.allocated	47748014	count
@@ -20,6 +22,8 @@ json.hex.atomic_inc	0	count
 json.hex.atomic_dec	2	count
 json.hex.shared	2	count
 json.hex.unshared	0	count
+json.hex.arena	0	count
+json.hex.promoted	0	count
 compile.hex.ms	4543.6	ms
 compile.go.ms	2909.1	ms
 http.plaintext.64.hex.rps	168261	req/s

@@ -33,7 +33,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::object::{hex_alloc, hex_dec, hex_inc, hex_share, Header, ALIGN, RELEASE};
+use crate::object::{alloc_heap, hex_dec, hex_inc, hex_share, Header, ALIGN, RELEASE};
 use crate::task::Waker;
 
 /// Set in [`Cell::state`] while an update holds the lock; the bits below
@@ -129,7 +129,7 @@ fn new_cell(word: u64, boxed: bool) -> *mut Header {
     let size = std::mem::size_of::<Cell>() as u64;
     // SAFETY: the size of a `Cell`, whose drop function is `drop_cell`.
     unsafe {
-        let object = hex_alloc(size, Some(drop_cell));
+        let object = alloc_heap(size, Some(drop_cell));
         let cell = object.cast::<Cell>();
         (&raw mut (*cell).word).write(AtomicU64::new(word));
         (&raw mut (*cell).boxed).write(boxed);
@@ -151,10 +151,9 @@ fn new_cell(word: u64, boxed: bool) -> *mut Header {
 /// `value` must be a live object.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_make_object(value: *mut Header) -> *mut Header {
-    unsafe {
-        hex_share(value);
-        hex_inc(value);
-    }
+    // It outlives this task's arenas (T87).
+    let value = unsafe { crate::arena::out_of_arenas(value) };
+    unsafe { hex_share(value) };
     new_cell(value as u64, true)
 }
 
@@ -230,7 +229,7 @@ pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
     // the cell.
     unsafe {
         hex_inc(object);
-        let guard = hex_alloc(std::mem::size_of::<Guard>() as u64, Some(drop_guard));
+        let guard = alloc_heap(std::mem::size_of::<Guard>() as u64, Some(drop_guard));
         let g = guard.cast::<Guard>();
         (&raw mut (*g).cell).write(object.cast());
         (&raw mut (*g).held).write(held);
@@ -249,8 +248,8 @@ pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
 pub unsafe extern "C" fn hex_shared_put_object(guard: *mut Header, value: *mut Header) {
     unsafe {
         let cell = &*(*guard.cast::<Guard>()).cell;
+        let value = crate::arena::out_of_arenas(value);
         hex_share(value);
-        hex_inc(value);
         let old = cell.word.swap(value as u64, Ordering::SeqCst) as *mut Header;
         let epoch = cell.epoch.fetch_add(1, Ordering::SeqCst);
         let readers = &cell.readers[(epoch % 2) as usize];
@@ -415,7 +414,7 @@ fn wait_until(done: impl Fn() -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::{live_objects, test_lock, HEADER_SIZE};
+    use crate::object::{hex_alloc, live_objects, test_lock, HEADER_SIZE};
 
     fn object() -> *mut Header {
         // SAFETY: an object with no fields.

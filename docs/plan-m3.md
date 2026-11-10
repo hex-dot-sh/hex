@@ -44,10 +44,12 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D61 | Suite dan penjaga regresi lewat skrip lokal, dengan baseline di repo | T80, T81 |
 | D62 | M3 selesai dengan fitur roadmap, penerimaan di kedua backend, suite dan penjaga, serta angka terukur; target lama menjadi arah | T96 |
 | D63 | `Shared.modify` tetap menyalin (D22), dangkal setelah Perceus | T85 |
+| D65 | Arena dinamis per task: objek tetap dihitung, salinan dalam ke heap di titik keluar, objek lama tidak unik selama arena aktif | T87 |
 
-D63 mengubah kalimat "in place" di reference §12, dan D60 menambah LLVM
-ke image Docker (D47). Doc spec perlu diperbarui dan diekspor ulang ke
-`docs/spec/`.
+D63 mengubah kalimat "in place" di reference §12, D65 mengubah "with no
+per-object counting" di overview (Request arenas) menjadi "with no
+per-object freeing", dan D60 menambah LLVM ke image Docker (D47). Doc spec
+perlu diperbarui dan diekspor ulang ke `docs/spec/`.
 
 Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 
@@ -492,12 +494,84 @@ bench/      suite Performance plan dan penjaga regresi
       alokasi, `panic` saat record di stack memegang string, dan stack
       overflow D46 di rekursi yang setiap frame-nya memegang record
       semacam itu, semuanya tanpa leak.
-- [ ] **T87: Arena per request** (Performance plan, Request arenas). Setiap
+- [x] **T87: Arena per request** (Performance plan, Request arenas). Setiap
   request `Http` berjalan dengan arena. Nilai yang lolos keluar dari
   request (disimpan di `Shared`, dikirim lewat channel, dijadikan global)
   ke heap. Ditambah `Arena.scope(f)`. Detailnya dicatat sebagai keputusan.
   Test: todo-api tetap lolos T79, leak check nol, alokasi heap per request
   turun.
+  Catatan (D65 (a), `hex-runtime/src/arena.rs`):
+  - **Alokasi:** selama task punya arena, `hex_alloc` mengambil dari chunk
+    64 KB (bump). Objek di atas 16 KB mendapat blok sendiri, dan chunk
+    kembali ke pool per thread. Objek yang memegang sumber daya Rust
+    (ujung channel, cell dan guard `Shared`, request HTTP, buffer Show,
+    memori `Fs`) memakai `alloc_heap`.
+  - **Count tetap jalan:** saat count nol, drop function jalan tanpa
+    membebaskan memori, seperti objek stack T86. Setiap arena menghitung
+    objeknya yang hidup.
+  - **Tag:** `size` objek arena berisi `ARENA` dan tag arenanya di separuh
+    atas. Header task (`arena_tag`) berisi tag arena terdalamnya. Hanya
+    objek bertag sama yang unik, baik di runtime maupun di cek inline
+    backend (count 1, lalu tag dibandingkan lewat stack pointer). Objek
+    yang lebih tua disalin ke arena sebelum diubah, jadi tidak ada objek
+    lama yang memegang objek arena. Ini juga berlaku untuk reuse T84 dan
+    T85.
+  - **Titik keluar** (tempat runtime memanggil `hex_share`): `Channel.send`,
+    `Shared.make`/`set`/`update`/`modify`, `Task.spawn`, ditambah hasil
+    `Arena.scope`.
+    - Di sana objek arena disalin dalam ke heap (`out_of_arenas`), dengan
+      memo supaya objek yang dipegang dua kali disalin sekali.
+    - Salinannya iteratif: drop function mendapat mode ketiga, `PROMOTE`,
+      di compiler maupun di array runtime (buffer baru).
+  - **Box:** `let mut` yang diubah closure tinggal di box, yang diubah di
+    tempat tanpa cek unik. Karena itu simpanan objek ke box melewati
+    `hex_arena_keep`, yang menyalin nilai dari arena yang lebih muda ke
+    tempat box berada. Contohnya `Arena.scope` yang mendorong ke array
+    `let mut` di luarnya. Biayanya, array itu disalin keluar di setiap
+    perubahan.
+  - **`Arena.scope(f)`** (stdlib `lib/std/arena.hex`): `enter` memberi guard
+    di heap, dan `leave(guard, Kept(f()))` mengambil alih keduanya.
+    - `leave` menyalin hasilnya ke arena luar atau heap, lalu menutup
+      arenanya.
+    - Kalau `f` panic, unwinding melepas guard, dan drop function-nya
+      menutup arena.
+  - **Request HTTP:** `run` membuka arena setelah objek request dibuat di
+    heap, lalu menutupnya setelah jawaban diambil (juga saat panic atau
+    pembatalan). `Http.test` berjalan tanpa arena.
+  - **Pengaman:** arena yang ditutup dengan objek yang masih hidup tidak
+    dibebaskan. Objek itu dihitung sebagai leak oleh `HEX_LEAK_CHECK`,
+    bukan menjadi crash.
+  - **`HEX_STATS`:** `arena` (objek di arena) dan `promoted` (objek yang
+    disalin keluar). `allocated`, `bytes` dan `freed` tetap untuk heap.
+  - **Angka** (server bench, `HEX_STATS`): alokasi heap per request
+    `/plaintext` 24 → 1 dan `/json` 60 → 1. Yang tersisa adalah objek
+    request; sisanya (23 dan 59) di arena.
+  - **Waktu:** binary trees sempat +6,9% di penjaga. Penyebabnya, setiap
+    `hex_alloc` mencari arena lewat thread-local.
+    - Kini compiled code membaca tag arena di header task lewat stack
+      pointer dan langsung memanggil `hex_alloc_heap` bila tidak ada arena.
+    - Cek unik inline hanya membandingkan tag bila ada arena.
+    - Hasilnya, instruksi +1,2% dan siklus +1–2% (`time -l`). Di penjaga,
+      rasio binary trees +1,7%, JSON +1,6%, HTTP JSON +11 sampai +17%
+      lebih baik.
+    - Plaintext 256 koneksi ditandai −6,6% di mesin yang sibuk (load 22).
+      A/B langsung dengan T85, bergantian 3 ronde, bergantian menang-kalah,
+      jadi noise. JSON 256 koneksi T87 104–105 ribu lawan 94–103 ribu.
+    - Baseline waktu tidak diperbarui. Baseline statistik ditambah `arena`
+      dan `promoted` = 0.
+  - **Test:**
+    - unit runtime: objek muda di arena, objek lama tidak unik di arena,
+      salinan dalam dengan berbagi terjaga, dan arena yang ditutup dengan
+      objek hidup ditahan sebagai leak;
+    - e2e `arena_scope_frees_in_one_step`: hasil, `let mut` di luar,
+      `Shared`, channel, scope bersarang, `panic`, statistik dan leak
+      check;
+    - e2e `each_request_allocates_in_an_arena`: 205 request, kurang dari
+      300 alokasi heap, `Shared` dari request, request yang panic, dan
+      leak check;
+    - todo-api T79 dan semua test lain tetap lolos;
+    - 13 snapshot IR berubah karena cabang `PROMOTE` di drop function,
+      ditinjau.
 - [ ] **T88: Nilai abadi** (Performance plan, prioritas 2). Global dan
   literal tidak dihitung sama sekali. Global kini atomik sejak T70, jadi
   ini menghapus operasi atomik dari setiap request yang membacanya. Test:

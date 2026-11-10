@@ -207,7 +207,7 @@ pub unsafe extern "C" fn hex_fs_memory_new(
     // SAFETY: the size of a `MemoryObject`, whose drop function is
     // `drop_memory`.
     unsafe {
-        let object = crate::object::hex_alloc(
+        let object = crate::object::alloc_heap(
             std::mem::size_of::<MemoryObject>() as u64,
             Some(drop_memory),
         );

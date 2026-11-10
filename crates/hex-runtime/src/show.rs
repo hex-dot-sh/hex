@@ -11,7 +11,7 @@
 //! into a string. Inside a structure, strings and chars are written as Hex
 //! literals: `"a\n"`, `'x'`.
 
-use crate::object::{hex_alloc, Header, HEADER_SIZE};
+use crate::object::{alloc_heap, Header, HEADER_SIZE};
 use crate::string::{bytes, hex_string_new};
 
 fn string(text: &str) -> *mut Header {
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn hex_string_concat(a: *const Header, b: *const Header) -
 #[no_mangle]
 pub extern "C" fn hex_buf_new() -> *mut Header {
     unsafe {
-        let object = hex_alloc((HEADER_SIZE + 8) as u64, Some(drop_buf));
+        let object = alloc_heap((HEADER_SIZE + 8) as u64, Some(drop_buf));
         let text = Box::into_raw(Box::<Vec<u8>>::default());
         ((object as *mut u8).add(HEADER_SIZE) as *mut *mut Vec<u8>).write(text);
         object
