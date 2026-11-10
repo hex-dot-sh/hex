@@ -373,12 +373,63 @@ bench/      suite Performance plan dan penjaga regresi
     - 2 snapshot IR (`?` dan lingkungan closure), ditinjau;
     - e2e `dead_nodes_are_rebuilt_in_place`: alokasi < 7000, leak check,
       dan `panic` saat token dipegang.
-- [ ] **T85: Di tempat untuk nilai yang pernah dibagi** (T65, D63). Objek
+- [x] **T85: Di tempat untuk nilai yang pernah dibagi** (T65, D63). Objek
   yang dibagi dengan count 1 boleh diubah di tempat oleh pemilik
   tunggalnya, seperti `Arc::get_mut`. Contohnya nilai yang diterima dari
   channel, atau tangkapan task yang tidak dipegang lagi oleh siapa pun.
   `Shared.modify` tetap menyalin (D63). Test: stress test T65 dan T70,
   D22.
+  Catatan:
+  - **Cek unik:** count `SHARED` + 1 kini juga unik. Pemegangnya satu-satunya
+    referensi, jadi tidak ada thread lain yang bisa mengubah count-nya.
+    - Backend: count 1 tetap jalur cepat. Count `SHARED` + 1 memanggil
+      `hex_is_unique` di runtime (blok dingin), dan count lain langsung
+      tidak unik, jadi jalur yang tidak unik hanya bertambah satu
+      perbandingan.
+    - Runtime: load dengan Acquire, seperti `Arc::get_mut`. Thread yang
+      melepas referensi lain (Release, di `hex_dec`) sudah selesai dengan
+      objek itu sebelum objek diubah atau dibebaskan.
+  - **Dilepas dari status dibagi:** objek yang ditemukan unik kembali
+    menjadi tidak dibagi (count 1 biasa). Ini perlu karena `hex_share`
+    tidak mengunjungi lagi objek yang sudah dibagi beserta isinya. Kalau
+    objek tetap bertanda dibagi lalu diberi field baru yang belum dibagi,
+    pengiriman berikutnya tidak akan membagi field itu, dan count-nya
+    berubah tanpa atomik di dua thread. Isinya tetap dibagi, dan objek
+    biasa yang memegang objek dibagi memang sudah biasa terjadi.
+  - **Yang ikut berubah tanpa kode baru:** semua copy-on-write (record,
+    array, `HashMap` di stdlib), drop khusus T83 (objek dibagi yang
+    terakhir dibebaskan tanpa drop function), dan reuse T84.
+    `hex_array_is_unique` memeriksa owner lebih dulu, supaya array yang
+    tidak bisa diubah di tempat tidak dilepas dari status dibagi.
+  - **D63 tetap:** `Shared.modify` memberi `f` snapshot yang masih
+    dipegang cell, jadi count-nya ≥ 2 dan tetap disalin. Snapshot dari
+    `Shared.get` boleh diubah di tempat setelah cell menggantinya dan tidak
+    ada lagi yang memegangnya. Pembaca yang sedang menambah referensi
+    sudah ditunggu penulis (epoch T70) sebelum nilai lama dilepas.
+  - **`HEX_STATS`:** ditambah `unshared`, yaitu objek dibagi yang ditemukan
+    unik lagi. Binary trees dan JSON berjalan di satu task, jadi nilainya
+    0 dan statistik lain tidak berubah.
+  - **Angka** (program test e2e: 100 array 1000 elemen lewat channel, dan
+    tangkapan task): alokasi 534 → 432, `unshared` 110. Array yang masih
+    dibaca task induknya tetap disalin.
+  - **Waktu:** penjaga menandai HTTP JSON 256 koneksi (rasio −7,7% di
+    dua run) di mesin yang sibuk (load 16–22). A/B langsung server T84 dan
+    T85, bergantian 4 ronde: T85 118–120 ribu lawan T84 106–117 ribu
+    req/s, jadi tidak ada regresi. Binary trees, JSON dan build dalam noise.
+    Baseline waktu tidak diperbarui. Baseline statistik ditambah
+    `unshared` = 0.
+  - **Test:**
+    - unit runtime: objek dibagi dengan referensi lain tidak unik; setelah
+      referensi itu lepas, objeknya unik dan tidak dibagi, sedangkan isinya
+      tetap dibagi;
+    - stres `share.rs` `an_object_handed_on_changes_in_place_once_alone`:
+      2000 box lewat 8 task. Setiap penerima menunggu sampai unik, lalu
+      mengganti field-nya dengan string baru yang belum dibagi. Pengirim
+      masih membaca nilai lama, dan pembagian berikutnya ikut membagi
+      string baru itu. Lolos 20 kali di debug dan release;
+    - `sharing_marks_the_whole_graph` diperbarui;
+    - e2e `values_no_other_task_holds_change_in_place`;
+    - test T65, T70 (`shared.rs`, e2e `Shared`) dan D22 tetap lolos.
 
 ### F2. Tempat nilai
 

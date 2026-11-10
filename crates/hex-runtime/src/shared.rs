@@ -19,7 +19,9 @@
 //!   runs exactly once on the latest value. The lock is held through an
 //!   object, the guard: a panic in `f` releases the guard as it unwinds,
 //!   which releases the lock, and the cell keeps the old value (D22).
-//!   `f` works on a snapshot, which is shared, so its changes copy it.
+//!   `f` works on a snapshot, which the cell still holds, so its changes
+//!   copy it (D63), even now that a value no one else holds changes in
+//!   place (T85).
 //! - **Additions are atomic.** The compiler turns `update(s, n => n + e)`
 //!   and `n - e` on an `int` into a compare-and-swap (D56). One must not
 //!   land while an update's `f` runs, so an addition counts itself in the

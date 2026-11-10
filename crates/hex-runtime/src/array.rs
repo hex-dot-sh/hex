@@ -135,7 +135,9 @@ pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Heade
 /// `object` must be a live array.
 #[no_mangle]
 pub unsafe extern "C" fn hex_array_is_unique(object: *const Header) -> bool {
-    crate::object::hex_is_unique(object) && owner(object).is_null()
+    // The owner first: only an array that can change in place is unshared
+    // (T85).
+    owner(object).is_null() && crate::object::hex_is_unique(object)
 }
 
 /// A new array with the same elements as `object`, in a buffer of its own.

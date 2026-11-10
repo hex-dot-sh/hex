@@ -37,7 +37,7 @@ use cranelift_codegen::MachExceptionHandler;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use hex_runtime::object::{HEADER_SIZE, STATIC_RC};
+use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
 use hex_runtime::task;
 
 use crate::ir::{ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId};
@@ -1259,12 +1259,29 @@ impl Emit<'_> {
             }
             // Inline, as it is checked before every release of a known
             // shape (T83): the count is the object's first word, and a
-            // shared or static object's never reads 1.
+            // shared or static object's never reads 1. A shared one whose
+            // count is 1 is unique too, and the runtime unshares it (T85).
             Value::Runtime("hex_is_unique", args) => {
                 let object = self.get(b, args[0]).expect("an object");
                 let count = b.ins().load(types::I64, flags, object, 0);
                 // A `bool` is an `i8`, as `icmp` gives.
-                Some(b.ins().icmp_imm_u(IntCC::Equal, count, 1))
+                let one = b.ins().icmp_imm_u(IntCC::Equal, count, 1);
+                let (other, slow, join) = (b.create_block(), b.create_block(), b.create_block());
+                b.append_block_param(join, types::I8);
+                b.ins().brif(one, join, &[BlockArg::Value(one)], other, &[]);
+                b.switch_to_block(other);
+                let shared_one = SHARED as i64 + 1;
+                let alone = b.ins().icmp_imm_u(IntCC::Equal, count, shared_one);
+                b.ins()
+                    .brif(alone, slow, &[], join, &[BlockArg::Value(alone)]);
+                b.switch_to_block(slow);
+                b.set_cold_block(slow);
+                let unique = self
+                    .call_runtime(b, "hex_is_unique", &[object])
+                    .expect("hex_is_unique gives a bool");
+                b.ins().jump(join, &[BlockArg::Value(unique)]);
+                b.switch_to_block(join);
+                Some(b.block_params(join)[0])
             }
             Value::Runtime(symbol, args) => {
                 let f = self

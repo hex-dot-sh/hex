@@ -8,9 +8,15 @@
 //! Counts are plain until an object is shared between tasks, which may run
 //! on different threads (D41, T65): [`hex_share`] then sets [`SHARED`] in
 //! the count of the object and of everything it holds, and from then on
-//! its count changes atomically. A shared object is never unique, so
-//! copy-on-write always copies it instead of changing it in place, as in
-//! Lean 4: what another thread can see never changes.
+//! its count changes atomically. While another reference to it remains,
+//! a shared object is not unique, so copy-on-write copies it instead of
+//! changing it in place, as in Lean 4: what another thread can see never
+//! changes. Once the others are gone, its count is `SHARED` and 1, and
+//! its owner may change it in place, as with `Arc::get_mut` (T85):
+//! [`hex_is_unique`] then makes it unshared again, as no other thread can
+//! reach it, so what is stored in it need not be shared. What it holds
+//! stays shared: a shared object only ever holds shared ones, which is why
+//! [`hex_share`] never visits them again.
 
 use std::alloc::{alloc, dealloc, Layout};
 use std::cell::{Cell, RefCell};
@@ -188,15 +194,30 @@ unsafe fn free(object: *mut Header) {
 }
 
 /// Whether `object` has no other reference, so it can be changed in place
-/// (copy-on-write, §4).
+/// (copy-on-write, §4). A shared object whose other references are all
+/// gone is unique, and stops being shared (T85, see the module).
+///
+/// The compiler checks for a count of 1 itself, and calls this when the
+/// count is `SHARED` and 1.
 ///
 /// # Safety
 ///
-/// `object` must be a live object.
+/// `object` must be a live object, and the caller must own a reference.
 #[no_mangle]
 pub unsafe extern "C" fn hex_is_unique(object: *const Header) -> bool {
-    // A shared object never is: its count has `SHARED` set.
-    count_word(object).load(Ordering::Acquire) == 1
+    let count = count_word(object);
+    // Acquire, as in `Arc::get_mut`: the threads that released the other
+    // references are done with the object before it changes.
+    match count.load(Ordering::Acquire) {
+        1 => true,
+        rc if rc == SHARED + 1 => {
+            // No other thread can reach it to change the count meanwhile.
+            count.store(1, Ordering::Relaxed);
+            crate::stats::count(|c| crate::stats::bump(&c.unshared, 1));
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Marks `object` and every object it holds as shared, so their counts
@@ -358,10 +379,16 @@ mod tests {
             }
             hex_share(head);
             assert!(nodes.iter().all(|n| is_shared(*n)));
-            assert!(!hex_is_unique(head), "a shared object is never unique");
             hex_inc(head);
             assert_eq!(count_word(head).load(Ordering::Relaxed), SHARED + 2);
+            assert!(!hex_is_unique(head), "another reference remains");
             hex_dec(head);
+            // T85: the last reference makes it unique and unshared again;
+            // what it holds stays shared.
+            assert!(hex_is_unique(head));
+            assert_eq!(count_word(head).load(Ordering::Relaxed), 1);
+            assert!(!is_shared(head));
+            assert!(nodes[..nodes.len() - 1].iter().all(|n| is_shared(*n)));
             hex_dec(head);
         }
         assert_eq!(live_objects(), live);

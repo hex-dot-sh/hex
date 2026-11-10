@@ -4250,6 +4250,72 @@ fn matching_a_unique_value_moves_its_fields() {
 }
 
 #[test]
+fn values_no_other_task_holds_change_in_place() {
+    // T85: an array received from a channel, and one a task captured that
+    // nothing else holds, are shared but have one reference: the task that
+    // holds it changes it in place instead of copying it, and it stops
+    // being shared. One the scope's own task still reads is copied, so that
+    // task sees no change. Without T85 the program allocates 534 objects.
+    let source = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let (tx, rx) = Channel.bounded(4)\n  \
+                  let total = Shared.make(0)\n  \
+                  Task.scope(s => {\n    \
+                  s->Task.spawn(() => for i in 1 to 100 { tx->Channel.send(Array.make(1000, i)) })\n    \
+                  s->Task.spawn(() => for got in rx {\n      \
+                  let mut a = got\n      \
+                  for j in 0 to 999 { a[j] = a[j] + 1 }\n      \
+                  let _ = total->Shared.update(t => t + a[0] + a[999])\n    \
+                  })\n  \
+                  })\n  \
+                  let kept = Array.make(1000, 5)\n  \
+                  let mut big = Array.make(1000, 1)\n  \
+                  big[1] = 2\n  \
+                  let seen = Task.scope(s => {\n    \
+                  s->Task.spawn(() => {\n      \
+                  let mut b = big\n      \
+                  b[0] = 7\n      \
+                  Console.log(b[0] + b[1])\n    \
+                  })\n    \
+                  s->Task.spawn(() => {\n      \
+                  let mut k = kept\n      \
+                  k[0] = 9\n      \
+                  Console.log(k[0] * 10)\n    \
+                  })\n    \
+                  kept[0]\n  \
+                  })\n  \
+                  Console.log((total->Shared.get, seen))\n  \
+                  Ok()\n}\n";
+    let dir = workdir("alone");
+    let file = dir.join("alone.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("alone"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.pop(), Some("(10300, 5)"));
+    lines.sort();
+    assert_eq!(lines, ["9", "90"]);
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    // The hundred arrays received and `big`, at least.
+    assert!(counts["unshared"] >= 101, "{stderr}");
+    assert!(counts["allocated"] < 480, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}
+
+#[test]
 fn dead_nodes_are_rebuilt_in_place() {
     // T84: inserting into a tree nothing else holds rebuilds the path in
     // the memory of the nodes it replaces, and so does `map`; mapping a
