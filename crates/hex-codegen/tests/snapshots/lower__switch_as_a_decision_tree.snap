@@ -21,7 +21,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v5: obj = call Main.size(v4)
   dec v5
   v6: i64 = 1
-  v7: obj = construct #1(v6)
+  v7: obj = construct #1(v6) on stack
   b0: {
     v8: i32 = tag v7
     v9: i32 = 1
@@ -131,7 +131,7 @@ fn Error.text(v0: borrowed obj) -> obj {
 }
 
 fn Main.route(v0: obj, v1: obj) -> obj {
-  v2: obj = construct #0(v0, v1) drop drop(obj, obj)
+  v2: obj = construct #0(v0, v1) drop drop(obj, obj) on stack
   b3: {
     b2: {
       b1: {

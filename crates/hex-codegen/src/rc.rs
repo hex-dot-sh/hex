@@ -81,14 +81,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::ir::{object_slots, ArithOp, Conv, FuncId, Function, Program, Stmt, Ty, Value, VarId};
+use crate::ir::{
+    object_slots, Alloc, ArithOp, Conv, FuncId, Function, Program, Stmt, Ty, Value, VarId,
+};
 
-type Live = BTreeSet<VarId>;
+pub(crate) type Live = BTreeSet<VarId>;
 
 /// Where a jump goes, with the variables live there: `break` and
 /// `continue` in a loop, `exit` from a block.
 #[derive(Clone)]
-enum Target {
+pub(crate) enum Target {
     Loop { exit: Live, next: Live },
     Block { label: u32, exit: Live },
 }
@@ -246,7 +248,7 @@ impl Modes {
 }
 
 /// Calls `f` with every list of statements in `stmts`, nested ones too.
-fn each_block(stmts: &[Stmt], f: &mut impl FnMut(&[Stmt])) {
+pub(crate) fn each_block(stmts: &[Stmt], f: &mut impl FnMut(&[Stmt])) {
     f(stmts);
     for stmt in stmts {
         match stmt {
@@ -321,8 +323,10 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
     }
 }
 
-/// Infers the borrowed parameters of every function, then adds `inc` and
-/// `dec` to all but the uncounted ones.
+/// Adds `reset` for reuse (T84), infers the borrowed parameters of every
+/// function, puts the objects that stay in their function on the stack
+/// (T86, [`crate::escape`]), then adds `inc` and `dec` to all but the
+/// uncounted functions.
 pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
     for (i, function) in program.functions.iter_mut().enumerate() {
         if !uncounted.contains(&FuncId(i as u32)) {
@@ -330,6 +334,7 @@ pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
         }
     }
     let modes = Modes::infer(program, uncounted);
+    crate::escape::place_on_stack(program, &modes, uncounted);
     for (i, function) in program.functions.iter_mut().enumerate() {
         let id = FuncId(i as u32);
         function.borrowed = (function.params.iter().enumerate())
@@ -534,7 +539,7 @@ fn place(stmts: &mut [Stmt], token: VarId, fields: &[Ty], vars: &[Ty]) -> bool {
                 _,
                 Value::Construct {
                     fields: parts,
-                    reuse: reuse @ None,
+                    alloc: alloc @ Alloc::Heap,
                     ..
                 },
             ) if parts
@@ -542,7 +547,7 @@ fn place(stmts: &mut [Stmt], token: VarId, fields: &[Ty], vars: &[Ty]) -> bool {
                 .map(|p| vars[p.0 as usize])
                 .eq(fields.iter().copied()) =>
             {
-                *reuse = Some(token);
+                *alloc = Alloc::Reuse(token);
                 return true;
             }
             Stmt::If { then, else_, .. } => {
@@ -593,9 +598,9 @@ fn unlink(stmts: &mut Vec<Stmt>, borrowed: &Live, tokens: &mut Live) {
 fn build_anew(stmts: &mut [Stmt], tokens: &Live) {
     for stmt in stmts {
         match stmt {
-            Stmt::Let(_, Value::Construct { reuse, .. }) => {
-                if reuse.is_some_and(|t| tokens.contains(&t)) {
-                    *reuse = None;
+            Stmt::Let(_, Value::Construct { alloc, .. }) => {
+                if matches!(alloc, Alloc::Reuse(t) if tokens.contains(t)) {
+                    *alloc = Alloc::Heap;
                 }
             }
             Stmt::If { then, else_, .. } => {
@@ -811,7 +816,7 @@ fn may_panic(stmt: &Stmt, vars: &[Ty]) -> bool {
 /// The variables a statement uses, each with whether it takes over the
 /// reference: a call to a Hex function takes over what its parameters
 /// own.
-fn uses(stmt: &Stmt, modes: &Modes) -> Vec<(VarId, bool)> {
+pub(crate) fn uses(stmt: &Stmt, modes: &Modes) -> Vec<(VarId, bool)> {
     match stmt {
         Stmt::Let(_, Value::Call(callee, args)) => (args.iter().enumerate())
             .map(|(i, v)| (*v, modes.owns(*callee, i)))
@@ -847,7 +852,7 @@ fn live_in(stmts: &[Stmt], out: &Live, loops: &[Target]) -> Live {
     live
 }
 
-fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
+pub(crate) fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
     let mut live = after.clone();
     match stmt {
         Stmt::Let(x, _) | Stmt::Assign(x, _) => {
@@ -885,7 +890,12 @@ fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
 }
 
 /// The variables live at the start of a loop, and before its `step`.
-fn loop_head(body: &[Stmt], step: &[Stmt], exit: &Live, loops: &[Target]) -> (Live, Live) {
+pub(crate) fn loop_head(
+    body: &[Stmt],
+    step: &[Stmt],
+    exit: &Live,
+    loops: &[Target],
+) -> (Live, Live) {
     let mut head = Live::new();
     loop {
         let mut inner = loops.to_vec();
@@ -1296,7 +1306,7 @@ mod tests {
                             tag: 0,
                             fields: vec![v(0)],
                             drop: None,
-                            reuse: None,
+                            alloc: Alloc::Heap,
                         },
                     ),
                     Stmt::Return(v(1)),
@@ -1493,7 +1503,7 @@ mod tests {
                             tag: 0,
                             fields: vec![v(1)],
                             drop: None,
-                            reuse: None,
+                            alloc: Alloc::Heap,
                         },
                     ),
                     Stmt::Return(v(2)),
@@ -1555,7 +1565,7 @@ mod tests {
             tag: 1,
             fields,
             drop: None,
-            reuse: None,
+            alloc: Alloc::Heap,
         };
         let rebuild = named(
             "rebuild",
@@ -1699,7 +1709,7 @@ mod tests {
                     tag: 0,
                     fields: vec![v(4)],
                     drop: None,
-                    reuse: None,
+                    alloc: Alloc::Heap,
                 },
             ),
             Stmt::Let(v(6), Value::Runtime("log", vec![v(3)])),

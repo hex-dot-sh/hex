@@ -76,7 +76,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v38: i64 = 0
   v39: i64 = call Main.count(v37, v38)
   v40: obj = str3
-  v41: obj = construct #1(v40) drop drop(obj)
+  v41: obj = construct #1(v40) drop drop(obj) on stack
   on panic dec v41
   v42: obj = call Main.first(v41)
   dec v41

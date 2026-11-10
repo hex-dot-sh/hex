@@ -13,7 +13,7 @@ str6 = "Hello"
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 1
   v2: obj = str1
-  v3: obj = construct #0()
+  v3: obj = construct #0() on stack
   on panic dec v3
   v4: obj = call Main.greet(v1, v3, v2)
   dec v3
@@ -21,7 +21,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v5: obj = str2
   v6: obj = str3
   v7: i64 = 2
-  v8: obj = construct #1(v5) drop drop(obj)
+  v8: obj = construct #1(v5) drop drop(obj) on stack
   on panic dec v8
   v9: obj = call Main.greet(v7, v8, v6)
   dec v8

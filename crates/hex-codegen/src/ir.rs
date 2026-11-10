@@ -208,14 +208,12 @@ pub enum Value {
     Runtime(&'static str, Vec<VarId>),
     /// A new object for constructor `tag` of a variant, taking over the
     /// fields. `drop` releases the fields that are objects.
-    /// With `reuse`, a token from [`Value::Reset`] (T84), the object is
-    /// built in the token's memory when it has some, and the constructor
-    /// takes over the token.
+    /// `alloc` tells where its memory is (see [`Alloc`]).
     Construct {
         tag: u32,
         fields: Vec<VarId>,
         drop: Option<FuncId>,
-        reuse: Option<VarId>,
+        alloc: Alloc,
     },
     /// Takes over the object in the variable, whose shape is known
     /// ([`Stmt::Shape`]), and gives a token for a constructor of fields
@@ -265,6 +263,20 @@ pub enum Value {
     Element(VarId, VarId),
     /// The same element without a new reference, as [`Value::Peek`].
     PeekElement(VarId, VarId),
+}
+
+/// Where a constructor builds its object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alloc {
+    /// New memory from the heap.
+    Heap,
+    /// The memory of a token from [`Value::Reset`] when it has some, else
+    /// the heap (T84); the constructor takes over the token.
+    Reuse(VarId),
+    /// The function's stack frame (T86): the object never leaves the
+    /// function, so the frame outlives it. It is counted as any other,
+    /// with a size of 0, so releasing it only releases its fields.
+    Stack,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,8 +358,12 @@ impl Value {
             Value::Runtime(_, args) | Value::Borrow(_, args) => {
                 args.iter().map(|v| (*v, false)).collect()
             }
-            Value::Construct { fields, reuse, .. } => {
-                fields.iter().chain(reuse).map(|v| (*v, true)).collect()
+            Value::Construct { fields, alloc, .. } => {
+                let token = match alloc {
+                    Alloc::Reuse(token) => Some(token),
+                    Alloc::Heap | Alloc::Stack => None,
+                };
+                fields.iter().chain(token).map(|v| (*v, true)).collect()
             }
             Value::Reset(v) | Value::Emptied(v) => vec![(*v, true)],
             Value::Tag(var) => vec![(*var, false)],
@@ -439,15 +455,16 @@ fn block(
                         tag,
                         fields,
                         drop,
-                        reuse,
+                        alloc,
                     } => {
                         let _ = write!(line, "construct #{tag}({})", list(fields));
                         if let Some(id) = drop {
                             let _ = write!(line, " drop {}", name(id));
                         }
-                        match reuse {
-                            Some(token) => write!(line, " in {}", var(token)),
-                            None => Ok(()),
+                        match alloc {
+                            Alloc::Reuse(token) => write!(line, " in {}", var(token)),
+                            Alloc::Stack => write!(line, " on stack"),
+                            Alloc::Heap => Ok(()),
                         }
                     }
                     Value::Reset(v) => write!(line, "reset {}", var(v)),

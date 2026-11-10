@@ -20,8 +20,8 @@ use hex_types::types::substitute;
 use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
 
 use crate::ir::{
-    ArithOp, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId, Location, Program, Stmt, StrId,
-    Ty, Value, VarId,
+    Alloc, ArithOp, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId, Location, Program, Stmt,
+    StrId, Ty, Value, VarId,
 };
 use crate::rc;
 use patterns::Case;
@@ -1581,7 +1581,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 tag,
                 fields,
                 drop,
-                reuse: None,
+                alloc: Alloc::Heap,
             },
         )
     }

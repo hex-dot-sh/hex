@@ -433,10 +433,65 @@ bench/      suite Performance plan dan penjaga regresi
 
 ### F2. Tempat nilai
 
-- [ ] **T86: Escape analysis untuk stack** (Memory model 5). Record, tuple
+- [x] **T86: Escape analysis untuk stack** (Memory model 5). Record, tuple
   dan closure berukuran tetap yang tidak keluar dari fungsinya disimpan di
   stack frame, dengan batas ukuran supaya stack task 1 MB aman. Test:
   snapshot, alokasi turun, cek batas stack (D46) tetap jalan.
+  Catatan:
+  - **Objek stack seperti objek lain:** header dengan count 1 dan drop
+    function, di slot frame milik konstruktornya (`construct … on stack`).
+    - Size-nya 0. Pelepasan yang membuat count-nya nol menjalankan drop
+      function, sehingga field-nya dilepas, tetapi tidak membebaskan apa
+      pun (`free` dan `hex_free` di runtime, tanpa hitungan `freed`).
+    - Jadi `inc`/`dec`, copy-on-write, drop khusus T83, `on panic` dan
+      pembatalan tidak perlu aturan baru.
+    - Ini aman karena tidak ada yang di luar frame memegangnya. Pelepasan
+      terakhirnya selalu terjadi sebelum fungsi kembali atau unwind.
+  - **Analisis** (`escape.rs`, setelah reuse T84 dan inferensi T82,
+    sebelum penghitungan):
+    - Sebuah konstruktor dan semua variabel yang disambung assignment
+      dengannya (`y = x`) membentuk satu keluarga.
+    - Keluarga itu tetap di fungsinya bila hanya dibaca (`field`, `tag`,
+      Eq/Ord/Show turunan), diubah di tempat, atau diberikan ke parameter
+      yang tetap.
+    - Keluarga itu keluar bila diambil alih (parameter milik, `return`,
+      konstruktor, `store`, panggilan closure, `reset`), diberikan ke
+      fungsi runtime, atau diberikan ke parameter pinjaman yang tidak
+      tetap.
+  - **Parameter yang tetap:** parameter pinjaman (T82) belum tentu tetap.
+    Fungsi runtime meminjam argumennya, tetapi `Array.push` menambah
+    referensi lalu menyimpannya. Jadi `Stays::infer` mulai dengan semua
+    parameter pinjaman tetap dan membuang yang keluarganya keluar,
+    berulang untuk seluruh program seperti `Modes::infer`.
+  - **Loop:** satu slot per konstruktor, dipakai ulang tiap ronde. Karena
+    itu konstruktor di loop hanya di stack bila tidak ada variabel
+    keluarganya yang hidup di situ. Objek ronde sebelumnya sudah dilepas.
+  - **Batas:** objek paling besar 256 byte, dan paling banyak 1 KB per
+    fungsi. Keduanya jauh di dalam ruang yang boleh dipakai fungsi saat
+    mulai (`RED_ZONE` 64 KB, D46), jadi cek batas stack D46 tetap berlaku
+    dan rekursi dalam tetap berakhir dengan `stack overflow`.
+  - **Closure tidak pernah di stack:** setiap panggilan mengambil alih
+    closure-nya (D64), jadi closure selalu keluar dari fungsinya.
+  - **Hasil di benchmark:** tanpa inlining, hampir tidak ada konstruktor
+    yang lokal. JSON hanya punya closure untuk `Array.map` dan nilai yang
+    diberikan ke parameter milik. Statistik binary trees dan JSON tidak
+    berubah. Yang kena adalah pola seperti `switch (a, b)`, record
+    sementara, `let mut r = {...}` beserta salinan copy-on-write-nya, dan
+    `Some`/`None` untuk argumen opsional (7 snapshot IR, ditinjau).
+  - **Angka** (program test e2e, 1000 ronde): alokasi 8 → 4 per ronde.
+  - **Waktu:** penjaga menandai HTTP plaintext (rasio −7% di dua run) di
+    mesin yang sibuk (load 17–22). A/B langsung server T85 dan T86,
+    bergantian 3 ronde: 64 koneksi −0,3 sampai −0,5%, 256 koneksi ±1,5%
+    bergantian, jadi noise. Statistik binary trees dan JSON tidak berubah,
+    dan baseline tidak diperbarui.
+  - **Test:**
+    - unit `escape`: parameter tetap, parameter yang diberikan ke runtime,
+      `return`, fungsi runtime, batas ukuran, dan loop dengan objek ronde
+      sebelumnya yang masih dibaca atau sudah dilepas;
+    - e2e `objects_that_stay_in_their_function_live_on_the_stack`: hasil,
+      alokasi, `panic` saat record di stack memegang string, dan stack
+      overflow D46 di rekursi yang setiap frame-nya memegang record
+      semacam itu, semuanya tanpa leak.
 - [ ] **T87: Arena per request** (Performance plan, Request arenas). Setiap
   request `Http` berjalan dengan arena. Nilai yang lolos keluar dari
   request (disimpan di `Shared`, dikirim lewat channel, dijadikan global)

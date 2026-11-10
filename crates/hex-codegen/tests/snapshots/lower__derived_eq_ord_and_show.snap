@@ -22,15 +22,15 @@ str15 = "\n"
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 1
   v2: obj = construct #0()
-  v3: obj = construct #1(v1, v2) drop drop(i64, obj)
-  v4: obj = construct #0()
+  v3: obj = construct #1(v1, v2) drop drop(i64, obj) on stack
+  v4: obj = construct #0() on stack
   on panic dec v3, v4
   v5: bool = call Main.same(v3, v4)
   dec v3
   dec v4
   v6: f64 = 1.0
-  v7: obj = construct #1(v6)
-  v8: obj = construct #2()
+  v7: obj = construct #1(v6) on stack
+  v8: obj = construct #2() on stack
   on panic dec v7, v8
   v9: bool = call Main.before(v7, v8)
   dec v7
@@ -60,7 +60,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v22: obj = str3
   v23: i64 = 36
   v24: obj = construct #1(v23)
-  v25: obj = construct #0(v22, v24) drop drop(obj, obj)
+  v25: obj = construct #0(v22, v24) drop drop(obj, obj) on stack
   v26: obj = runtime hex_buf_new()
   on panic dec v25, v26
   v27: unit = borrow call show(pair)(v25, v26)
@@ -70,7 +70,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v29: unit = runtime hex_console_log_string(v28)
   dec v28
   v30: f64 = 1.0
-  v31: obj = construct #0(v30)
+  v31: obj = construct #0(v30) on stack
   v32: obj = runtime hex_buf_new()
   on panic dec v31, v32
   v33: unit = borrow call show(shape)(v31, v32)

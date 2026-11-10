@@ -29,7 +29,7 @@ use cranelift_codegen::ir::{
     types, AbiParam, BlockArg, ExceptionTableData, ExceptionTableItem, InstBuilder, MemFlagsData,
     SigRef, Signature, TrapCode, Type as ClifType, UserFuncName, Value as ClifValue,
 };
-use cranelift_codegen::ir::{Block, FuncRef};
+use cranelift_codegen::ir::{Block, FuncRef, StackSlotData, StackSlotKind};
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
@@ -40,7 +40,9 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
 use hex_runtime::task;
 
-use crate::ir::{ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId};
+use crate::ir::{
+    Alloc, ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
+};
 
 /// Where the tag of a variant object is.
 const TAG_OFFSET: i32 = HEADER_SIZE as i32;
@@ -48,7 +50,8 @@ const TAG_OFFSET: i32 = HEADER_SIZE as i32;
 /// Where the fields of a variant object start.
 const FIELDS_OFFSET: i32 = TAG_OFFSET + 8;
 
-/// Where an object's drop function is.
+/// Where an object's size and drop function are.
+const SIZE_OFFSET: i32 = std::mem::offset_of!(hex_runtime::object::Header, size) as i32;
 const DROP_OFFSET: i32 = std::mem::offset_of!(hex_runtime::object::Header, drop) as i32;
 
 /// Where an array's length and the address of its elements are.
@@ -1296,14 +1299,14 @@ impl Emit<'_> {
                 tag,
                 fields,
                 drop,
-                reuse,
+                alloc,
             } => {
                 let tys: Vec<Ty> = fields
                     .iter()
                     .map(|f| self.function.vars[f.0 as usize])
                     .collect();
-                let size = FIELDS_OFFSET + tys.iter().map(|t| slot_size(*t)).sum::<i32>();
-                let size = b.ins().iconst(types::I64, i64::from(size));
+                let bytes = FIELDS_OFFSET + tys.iter().map(|t| slot_size(*t)).sum::<i32>();
+                let size = b.ins().iconst(types::I64, i64::from(bytes));
                 let drop = match drop {
                     Some(id) => {
                         let f = self
@@ -1314,16 +1317,46 @@ impl Emit<'_> {
                     }
                     None => b.ins().iconst(pointer, 0),
                 };
-                let alloc = self
+                let new = self
                     .backend
                     .module
                     .declare_func_in_func(self.runtime["hex_alloc"], b.func);
-                let object = match reuse {
-                    None => {
-                        let call = b.ins().call(alloc, &[size, drop]);
+                // As `hex_alloc` leaves them: a field narrower than its
+                // slot leaves the rest of it zero.
+                let zero_narrow = |b: &mut FunctionBuilder, object: ClifValue| {
+                    let zero = b.ins().iconst(types::I64, 0);
+                    let mut offset = FIELDS_OFFSET;
+                    for ty in &tys {
+                        if !matches!(ty, Ty::Obj | Ty::F64 | Ty::Int { bits: 64 | 128, .. }) {
+                            b.ins().store(flags, zero, object, offset);
+                        }
+                        offset += slot_size(*ty);
+                    }
+                };
+                let object = match alloc {
+                    Alloc::Heap => {
+                        let call = b.ins().call(new, &[size, drop]);
                         b.inst_results(call)[0]
                     }
-                    Some(token) => {
+                    Alloc::Stack => {
+                        // A slot of the frame for this constructor, which
+                        // escape analysis let use it again in each round of
+                        // a loop (T86): a count of 1, a size of 0.
+                        let slot = b.create_sized_stack_slot(StackSlotData::new(
+                            StackSlotKind::ExplicitSlot,
+                            bytes as u32,
+                            3,
+                        ));
+                        let object = b.ins().stack_addr(pointer, slot, 0);
+                        let one = b.ins().iconst(types::I64, 1);
+                        b.ins().store(flags, one, object, 0);
+                        let none = b.ins().iconst(types::I64, 0);
+                        b.ins().store(flags, none, object, SIZE_OFFSET);
+                        b.ins().store(flags, drop, object, DROP_OFFSET);
+                        zero_narrow(b, object);
+                        object
+                    }
+                    Alloc::Reuse(token) => {
                         // A token with memory is an emptied object, unique:
                         // the static one with no memory never is (T84).
                         let token = self.get(b, *token).expect("a token");
@@ -1334,21 +1367,12 @@ impl Emit<'_> {
                         b.append_block_param(join, pointer);
                         b.ins().brif(has_memory, reused, &[], fresh, &[]);
                         b.switch_to_block(fresh);
-                        let call = b.ins().call(alloc, &[size, drop]);
-                        let new = b.inst_results(call)[0];
-                        b.ins().jump(join, &[BlockArg::Value(new)]);
+                        let call = b.ins().call(new, &[size, drop]);
+                        let fresh = b.inst_results(call)[0];
+                        b.ins().jump(join, &[BlockArg::Value(fresh)]);
                         b.switch_to_block(reused);
                         b.ins().store(flags, drop, token, DROP_OFFSET);
-                        // As `hex_alloc` would leave them: a field narrower
-                        // than its slot leaves the rest of it zero.
-                        let zero = b.ins().iconst(types::I64, 0);
-                        let mut offset = FIELDS_OFFSET;
-                        for ty in &tys {
-                            if !matches!(ty, Ty::Obj | Ty::F64 | Ty::Int { bits: 64 | 128, .. }) {
-                                b.ins().store(flags, zero, token, offset);
-                            }
-                            offset += slot_size(*ty);
-                        }
+                        zero_narrow(b, token);
                         b.ins().jump(join, &[BlockArg::Value(token)]);
                         b.switch_to_block(join);
                         b.block_params(join)[0]

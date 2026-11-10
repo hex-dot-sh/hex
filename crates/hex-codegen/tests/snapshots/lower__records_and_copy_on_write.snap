@@ -127,7 +127,7 @@ fn Main.build(v0: obj) -> obj {
   v7: i64 = field v5.0
   v8: obj = field v5.1
   v9: obj = construct #1(v6)
-  v10: obj = construct #0(v7, v8, v9) drop drop(i64, obj, obj)
+  v10: obj = construct #0(v7, v8, v9) drop drop(i64, obj, obj) on stack
   v11: obj = peek v10.1
   v16: bool = runtime hex_is_unique(v10)
   if v16 {

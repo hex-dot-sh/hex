@@ -27,7 +27,7 @@ use hex_types::types::substitute;
 use hex_types::{DefId, DefKind, Type};
 
 use super::{bind, slots, Builder, Lowerer};
-use crate::ir::{Conv, FuncId, Function as IrFunction, Stmt, Ty, Value, VarId};
+use crate::ir::{Alloc, Conv, FuncId, Function as IrFunction, Stmt, Ty, Value, VarId};
 
 const U64: Ty = Ty::Int {
     bits: 64,
@@ -322,7 +322,7 @@ impl Lowerer<'_> {
                     tag,
                     fields,
                     drop,
-                    reuse: None,
+                    alloc: Alloc::Heap,
                 },
             )]
         })

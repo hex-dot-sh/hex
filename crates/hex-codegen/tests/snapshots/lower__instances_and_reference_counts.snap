@@ -25,7 +25,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v7: i64 = 42
   v8: i64 = call Main.id<int>(v7)
   v9: obj = str4
-  v10: obj = construct #1(v9) drop drop(obj)
+  v10: obj = construct #1(v9) drop drop(obj) on stack
   dec v10
   v11: obj = construct #0()
   return v11

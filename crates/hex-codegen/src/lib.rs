@@ -4,6 +4,7 @@
 //! M1: plain reference counting (no Perceus yet); see docs/roadmap.md.
 
 pub mod backend;
+pub mod escape;
 pub mod ir;
 pub mod lower;
 pub mod rc;

@@ -4250,6 +4250,105 @@ fn matching_a_unique_value_moves_its_fields() {
 }
 
 #[test]
+fn objects_that_stay_in_their_function_live_on_the_stack() {
+    // T86: the tuple a `switch` matches, local records, one changed in
+    // place, and one holding a string are built in their function's stack
+    // frame, so the loop allocates only the `Some`s it passes on and the
+    // strings: 4 objects a round instead of 8. A panic, and a stack
+    // overflow (D46) in a recursion whose frames each hold such a record,
+    // release what those records hold, so the leak check finds nothing.
+    let source = r#"type point = {x: int, mut y: int}
+type label = {name: string, size: int}
+
+let pair = (a: option<int>, b: option<int>): int =>
+  switch (a, b) {
+  | (Some(x), Some(y)) => x + y
+  | _ => 0
+  }
+
+let area = (x: int): int => {
+  let p = {x: x, y: x + 1}
+  p.x * p.y
+}
+
+let grow = (x: int): int => {
+  let mut r = {x, y: 0}
+  r.y = x * 2
+  r.x + r.y
+}
+
+let check = (n: int): int => {
+  let r = {name: `item ${n}`, size: n}
+  if n == 7 { panic(`bad ${r.name}`) }
+  String.length(r.name) + r.size
+}
+
+let rec endless = (n: int): int => {
+  let r = {name: `n${n}`, size: n}
+  String.length(r.name) + endless(n + 1) + r.size
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mut total = 0
+  for i in 1 to 1000 {
+    total = total + pair(Some(i), Some(1)) + area(i) + grow(i) + check(i % 5)
+  }
+  Console.log(total)
+  switch args->Array.get(0) {
+  | Some("panic") => Console.log(check(7))
+  | Some("deep") => Console.log(endless(0))
+  | _ => Console.log(check(3))
+  }
+  Ok()
+}
+"#;
+    let dir = workdir("stackobj");
+    let file = dir.join("stackobj.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let run = |arg: &[&str]| {
+        Command::new(dir.join("stackobj"))
+            .args(arg)
+            .env("HEX_STATS", "1")
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap()
+    };
+    let (plain, panicked, deep) = (run(&[]), run(&["panic"]), run(&["deep"]));
+    let _ = std::fs::remove_dir_all(&dir);
+    let total = "336345000\n";
+    let (stdout, stderr) = text(&plain);
+    assert!(plain.status.success(), "{stderr}");
+    assert_eq!(stdout, format!("{total}9\n"));
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    assert!(counts["allocated"] < 4100, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+    let (stdout, stderr) = text(&panicked);
+    assert_eq!(panicked.status.code(), Some(101));
+    assert_eq!(stdout, total);
+    assert!(
+        short_paths(&stderr).starts_with("panic: bad item 7\n  at stackobj.hex:23:15\nhex stats: "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("leak"), "{stderr}");
+    let (stdout, stderr) = text(&deep);
+    assert_eq!(deep.status.code(), Some(101));
+    assert_eq!(stdout, total);
+    assert!(
+        stderr.starts_with("panic: stack overflow\nhex stats: "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("leak"), "{stderr}");
+}
+
+#[test]
 fn values_no_other_task_holds_change_in_place() {
     // T85: an array received from a channel, and one a task captured that
     // nothing else holds, are shared but have one reference: the task that

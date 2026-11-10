@@ -3,7 +3,9 @@
 //! function releases what it holds, then its memory is freed.
 //!
 //! Literals are objects in the program's data, with [`STATIC_RC`] as their
-//! count; they are never counted or freed.
+//! count; they are never counted or freed. An object the compiler put in
+//! a stack frame (T86) is counted like any other, and its size of 0 tells
+//! that releasing it only releases what it holds.
 //!
 //! Counts are plain until an object is shared between tasks, which may run
 //! on different threads (D41, T65): [`hex_share`] then sets [`SHARED`] in
@@ -37,7 +39,9 @@ pub const SHARE: u64 = 1;
 pub struct Header {
     /// The references to the object, or [`STATIC_RC`].
     pub rc: u64,
-    /// The size of the whole object, header included, to free it.
+    /// The size of the whole object, header included, to free it; 0 for
+    /// one in a function's stack frame (T86), which its frame holds, so
+    /// releasing it only runs its drop function.
     pub size: u64,
     /// `None` when the object holds no counted references.
     pub drop: Option<DropFn>,
@@ -188,6 +192,10 @@ unsafe fn free(object: *mut Header) {
         drop(object, RELEASE);
     }
     let size = header.size;
+    if size == 0 {
+        // In a stack frame (T86), which holds its memory.
+        return;
+    }
     dealloc(object as *mut u8, layout(size));
     LIVE.fetch_sub(1, Ordering::Relaxed);
     crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
@@ -271,6 +279,8 @@ pub fn payload(object: *mut Header) -> *mut u8 {
 /// its drop function: the compiler has released or taken over its fields
 /// already (T83). It counts as a `dec` that freed the object.
 ///
+/// An object in a stack frame (T86) is left to its frame.
+///
 /// # Safety
 ///
 /// `object` must be a live object with a count of 1, not shared or
@@ -280,6 +290,10 @@ pub unsafe extern "C" fn hex_free(object: *mut Header) {
     debug_assert_eq!(count_word(object).load(Ordering::Relaxed), 1);
     crate::stats::count(|c| crate::stats::bump(&c.dec, 1));
     let size = (*object).size;
+    if size == 0 {
+        // In a stack frame (T86), which holds its memory.
+        return;
+    }
     dealloc(object as *mut u8, layout(size));
     LIVE.fetch_sub(1, Ordering::Relaxed);
     crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
