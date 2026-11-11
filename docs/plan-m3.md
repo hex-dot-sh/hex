@@ -875,8 +875,35 @@ bench/      suite Performance plan dan penjaga regresi
       (stack overflow), serta semua test task, `Shared`, channel dan
       `m2_acceptance_no_leaks...`;
     - e2e 57 → 72 detik.
-- [ ] **T94: Suite di kedua backend.** Test e2e dijalankan juga dengan
+- [x] **T94: Suite di kedua backend.** Test e2e dijalankan juga dengan
   `--release`, di macOS dan Linux, ditambah suite T80 dengan LLVM.
+  Catatan:
+  - **Dua run e2e:** `HEX_E2E_RELEASE=1` membuat setiap `hex build` di
+    test e2e memakai `--release`. Lewat `build_command`, `hex_build`, `run`,
+    `run_each` dan paket contoh, jadi semua program test ikut.
+  - **Run kedua dari `cargo test`:** test
+    `every_test_passes_with_release_builds` (dengan feature `llvm`)
+    menjalankan binary test e2e itu sendiri sekali lagi dengan
+    `HEX_E2E_RELEASE=1`, kecuali dirinya. Jadi `cargo test` biasa
+    mencakup kedua backend.
+  - **Dari T93:** build ganda di `runs` dan `run_each` dihapus, karena kini
+    dicakup run kedua. Label build tetap ada di pesan test.
+  - **Pemeriksaan:** dengan `hex` tanpa LLVM, run release gagal dengan
+    error D60. Jadi `--release` memang dipakai.
+  - **Hasil macOS:** semua 87 test lolos di kedua run, tanpa perbedaan
+    keluaran. e2e 72 → 125 detik.
+  - **Linux:**
+    - `scripts/linux-check.sh` menjalankan suite yang sama, lalu
+      statistik suite T80 yang dibangun dengan LLVM
+      (`bench/check.sh --stats-only`) terhadap baseline platform;
+    - `bench/rust/target` kini volume Docker sendiri
+      (`hex-linux-bench-<arch>`). Sebelumnya build Linux menimpa tool
+      macOS (`timeit` menjadi ELF).
+    Di arm64 dan x86-64, kedua run e2e dan contoh M1 lolos, dan statistik
+    T80 lewat LLVM sama persis dengan baseline Linux.
+  - **Suite T80 di macOS** sudah memakai LLVM sejak T92 (`--release`), dan
+    penjaga T93 lolos. T94 tidak mengubah compiler atau runtime, jadi
+    penjaga tidak dijalankan ulang.
 
 ### F5. Waktu kompilasi
 

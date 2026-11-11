@@ -6,8 +6,8 @@
 #   scripts/linux.sh --platform linux/amd64  # x86-64, emulated on Apple Silicon
 #
 # The image is scripts/linux.Dockerfile (Rust and cc). Cargo's target
-# directory and registry live in Docker volumes, so a macOS target/ is
-# never reused.
+# directories (the workspace's and bench/rust's) and registry live in Docker
+# volumes, so a macOS target/ is never reused, nor overwritten.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,6 +32,7 @@ done
 arch=${platform#linux/}
 image="hex-linux:${arch}"
 target_volume="hex-linux-target-${arch}"
+bench_volume="hex-linux-bench-${arch}"
 
 docker build --platform "$platform" -t "$image" -f "$root/scripts/linux.Dockerfile" "$root/scripts"
 
@@ -45,6 +46,7 @@ exec docker run --rm \
     --platform "$platform" \
     -v "$root:/src" \
     -v "${target_volume}:/src/target" \
+    -v "${bench_volume}:/src/bench/rust/target" \
     -v hex-linux-cargo-registry:/usr/local/cargo/registry \
     -v hex-linux-cargo-git:/usr/local/cargo/git \
     -w /src \

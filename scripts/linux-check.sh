@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# T56 acceptance on Linux: cargo fmt, clippy, the test suite, then the five
-# M1 examples in debug and --release with the leak check (D37, D47).
+# T56 acceptance on Linux: cargo fmt, clippy, the test suite (whose e2e
+# tests run in debug and --release, T94), then the five M1 examples in
+# debug and --release with the leak check (D37, D47), and the HEX_STATS of
+# the T80 suite, built with LLVM, against this platform's baseline (T94).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -71,3 +73,8 @@ for mode in debug release; do
 done
 
 echo "== T56 passed =="
+
+echo "== T80 suite stats (LLVM) =="
+cargo build --release -p hex-cli -p hex-runtime
+bench/check.sh --stats-only
+echo "== T94 passed =="

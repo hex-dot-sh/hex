@@ -1,6 +1,10 @@
 //! End-to-end tests: `hex build` a program, run it, and compare its output
 //! and exit status (T37). Every program runs with `HEX_LEAK_CHECK=1`, so a
 //! missing release fails the test.
+//!
+//! The suite runs twice (T94): as is, with Cranelift, and again with
+//! `HEX_E2E_RELEASE=1`, where every program is built with `--release`, with
+//! LLVM. [`every_test_passes_with_release_builds`] starts that second run.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -47,9 +51,7 @@ fn hex_build(dir: &Path, file: &Path) -> Output {
 }
 
 fn hex_build_with(dir: &Path, file: &Path, flags: &[&str]) -> Output {
-    runtime();
-    Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
+    build_command()
         .args(flags)
         .arg(file)
         .current_dir(dir)
@@ -57,35 +59,55 @@ fn hex_build_with(dir: &Path, file: &Path, flags: &[&str]) -> Output {
         .expect("hex runs")
 }
 
-/// The builds a test of unwinding runs in: Cranelift's, and LLVM's for
-/// `--release` when `hex` has it (D68, T93).
-fn builds() -> &'static [&'static str] {
-    if cfg!(feature = "llvm") {
-        &["debug", "release"]
+/// Whether this run of the suite builds with `--release` (T94).
+fn release() -> bool {
+    std::env::var_os("HEX_E2E_RELEASE").is_some()
+}
+
+/// `hex build`, with `--release` in the suite's release run.
+fn build_command() -> Command {
+    runtime();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
+    command.arg("build");
+    if release() {
+        command.arg("--release");
+    }
+    command
+}
+
+/// The name of this run's build, for messages.
+fn build_name() -> &'static str {
+    if release() {
+        "release"
     } else {
-        &["debug"]
+        "debug"
     }
 }
 
-fn build_flags(build: &str) -> &'static [&'static str] {
-    if build == "release" {
-        &["--release"]
-    } else {
-        &[]
+#[test]
+#[cfg(feature = "llvm")]
+fn every_test_passes_with_release_builds() {
+    // T94: the suite again, in a second run of this test binary, with every
+    // program built with `--release` (LLVM, D60).
+    if release() {
+        return;
     }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .env("HEX_E2E_RELEASE", "1")
+        .args(["--skip", "every_test_passes_with_release_builds"])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stdout}{stderr}");
 }
 
-/// Builds the program `source` and runs it with `args`, once per build.
+/// Builds the program `source` and runs it with `args`, labelled with the
+/// build (T93).
 fn runs(name: &str, source: &str, args: &[&str]) -> Vec<(&'static str, Run)> {
-    builds()
-        .iter()
-        .map(|build| {
-            let dir = workdir(&format!("{name}-{build}"));
-            let file = dir.join(format!("{name}.hex"));
-            std::fs::write(&file, source).unwrap();
-            (*build, run_built(&dir, &file, args, build_flags(build)))
-        })
-        .collect()
+    let dir = workdir(name);
+    let file = dir.join(format!("{name}.hex"));
+    std::fs::write(&file, source).unwrap();
+    vec![(build_name(), run_built(&dir, &file, args, &[]))]
 }
 
 /// Builds the program `source` and runs it with `args`.
@@ -2604,44 +2626,42 @@ fn a_panic_while_computing_top_level_values_releases_those_set() {
     }
 }
 
-/// Builds `source` once per build (see [`builds`]) and runs it with each
-/// list of arguments, under the leak check, with every worker and with one
+/// Builds `source` once and runs it with each list of arguments, under
+/// the leak check, with every worker and with one
 /// (`HEX_WORKERS=1`); gives a label for each run, the run, and how long it
 /// took. A first run is not timed: macOS checks a new binary when it first
 /// starts.
 fn run_each(name: &str, source: &str, args: &[&[&str]]) -> Vec<(String, Run, Duration)> {
     let mut runs = Vec::new();
-    // Each build, as these test unwinding and cancellation (T93).
-    for build in builds() {
-        let dir = workdir(&format!("{name}-{build}"));
-        let file = dir.join(format!("{name}.hex"));
-        std::fs::write(&file, source).unwrap();
-        let built = hex_build_with(&dir, &file, build_flags(build));
-        assert!(built.status.success(), "{}", text(&built).1);
-        let exe = dir.join(name);
-        let _ = Command::new(&exe).args(args[0]).output().unwrap();
-        for workers in [None, Some("1")] {
-            for args in args {
-                let mut command = Command::new(&exe);
-                command.args(*args).env("HEX_LEAK_CHECK", "1");
-                if let Some(workers) = workers {
-                    command.env("HEX_WORKERS", workers);
-                }
-                let start = Instant::now();
-                let output = command.output().unwrap();
-                let took = start.elapsed();
-                let (stdout, stderr) = text(&output);
-                let label = format!("{build} {args:?} with {} workers", workers.unwrap_or("all"));
-                let run = Run {
-                    status: output.status.code().unwrap_or(-1),
-                    stdout,
-                    stderr,
-                };
-                runs.push((label, run, took));
+    let build = build_name();
+    let dir = workdir(name);
+    let file = dir.join(format!("{name}.hex"));
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let exe = dir.join(name);
+    let _ = Command::new(&exe).args(args[0]).output().unwrap();
+    for workers in [None, Some("1")] {
+        for args in args {
+            let mut command = Command::new(&exe);
+            command.args(*args).env("HEX_LEAK_CHECK", "1");
+            if let Some(workers) = workers {
+                command.env("HEX_WORKERS", workers);
             }
+            let start = Instant::now();
+            let output = command.output().unwrap();
+            let took = start.elapsed();
+            let (stdout, stderr) = text(&output);
+            let label = format!("{build} {args:?} with {} workers", workers.unwrap_or("all"));
+            let run = Run {
+                status: output.status.code().unwrap_or(-1),
+                stdout,
+                stderr,
+            };
+            runs.push((label, run, took));
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
+    let _ = std::fs::remove_dir_all(&dir);
     runs
 }
 
@@ -3495,12 +3515,7 @@ fn copy_package(name: &str, dir_name: &str) -> PathBuf {
         let entry = entry.unwrap();
         std::fs::copy(entry.path(), dir.join("src").join(entry.file_name())).unwrap();
     }
-    runtime();
-    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
-        .current_dir(&dir)
-        .output()
-        .unwrap();
+    let built = build_command().current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
     dir
 }
