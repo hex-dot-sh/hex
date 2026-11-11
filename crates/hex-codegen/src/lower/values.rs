@@ -4,8 +4,9 @@
 //! module in the order they depend on each other, which is the order the
 //! resolver loaded them in, the main file last, and in the order written
 //! in each. A panic there stops the program with status 101, as anywhere.
-//! The value is kept in a global, which every function reads; the end of
-//! the program releases it. A value with a generic type (D21.8), such as
+//! The value is kept in a global, which every function reads. It is made
+//! immortal as it is set (T88): never counted again, nor freed, so reading
+//! it, or what it holds, counts nothing, on any thread. A value with a generic type (D21.8), such as
 //! `let empty = []`, has no effects and is lowered where it is used
 //! instead, as a local one is.
 
@@ -119,10 +120,10 @@ impl<'a> Lowerer<'a> {
             b.let_binding(binding);
             for id in bound {
                 if let (Some(&global), Some(&var)) = (b.cx.globals.get(&id), b.locals.get(&id)) {
-                    // Every task can read a top-level value, on any thread,
-                    // so its counts change atomically (D41, T70).
+                    // Every task can read a top-level value, on any thread:
+                    // immortal, it is never counted (T88).
                     if b.vars[var.0 as usize] == Ty::Obj {
-                        b.let_(Ty::Unit, Value::Runtime("hex_share", vec![var]));
+                        b.let_(Ty::Unit, Value::Runtime("hex_immortal", vec![var]));
                     }
                     b.push(Stmt::SetGlobal(global, var));
                 }
@@ -139,9 +140,9 @@ impl<'a> Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
-    /// `hex_release_globals`, which releases every top-level object that
-    /// is set: at the end of `hex_main`, and after a panic in `main` has
-    /// unwound, when some may not be computed yet (D22).
+    /// `hex_release_globals`, which the runtime calls at the end of
+    /// `hex_main` and after a panic in `main` has unwound (D22). Top-level
+    /// objects are immortal (T88), so it has nothing left to release.
     pub(super) fn release_function(&mut self) -> FuncId {
         let func = self.add(Function {
             name: "hex_release_globals".to_string(),
@@ -155,7 +156,6 @@ impl Lowerer<'_> {
             borrowed: Vec::new(),
         });
         let mut b = Builder::new(self, "hex_release_globals".to_string(), HashMap::new());
-        b.release_values();
         let unit = b.unit();
         b.leave(Stmt::Return(unit));
         let (vars, body) = (b.vars, b.body);
@@ -163,19 +163,5 @@ impl Lowerer<'_> {
         target.vars = vars;
         target.body = body;
         func
-    }
-}
-
-impl Builder<'_, '_> {
-    /// Releases every top-level object, the last computed first.
-    pub(super) fn release_values(&mut self) {
-        let objects: Vec<GlobalId> = (0..self.cx.program.globals.len() as u32)
-            .rev()
-            .map(GlobalId)
-            .filter(|g| self.cx.program.globals[g.0 as usize].1 == Ty::Obj)
-            .collect();
-        for global in objects {
-            self.push(Stmt::DecGlobal(global));
-        }
     }
 }

@@ -572,10 +572,64 @@ bench/      suite Performance plan dan penjaga regresi
     - todo-api T79 dan semua test lain tetap lolos;
     - 13 snapshot IR berubah karena cabang `PROMOTE` di drop function,
       ditinjau.
-- [ ] **T88: Nilai abadi** (Performance plan, prioritas 2). Global dan
+- [x] **T88: Nilai abadi** (Performance plan, prioritas 2). Global dan
   literal tidak dihitung sama sekali. Global kini atomik sejak T70, jadi
   ini menghapus operasi atomik dari setiap request yang membacanya. Test:
   statistik atomik.
+  Catatan:
+  - **Literal** sudah statis sejak M1 (`STATIC_RC`).
+  - **`hex_immortal`:** count objek dan semua isinya menjadi `STATIC_RC`.
+    Akibatnya `inc` dan `dec` langsung kembali tanpa operasi atomik, dan
+    objek itu tidak pernah dibebaskan atau diubah di tempat (cek unik
+    selalu gagal).
+    - Penelusurannya sama dengan `hex_share` (drop function mode `SHARE`).
+      Nilai di dalam cell `Shared` tidak ikut, karena nilai itu berganti
+      dan tetap dihitung.
+    - Objek abadi dikeluarkan dari hitungan leak check.
+  - **Global:** `init` memanggil `hex_immortal`, bukan `hex_share`, sebelum
+    `SetGlobal`. `hex_release_globals` kini kosong (`DecGlobal` dihapus).
+  - **Akhir program:** runtime mencatat setiap objek abadi.
+    - Sebelum leak check, `release_immortals` menjalankan drop function
+      semuanya, lalu membebaskannya.
+    - Jadi yang dipegangnya dan masih dihitung (nilai cell `Shared`, ujung
+      channel) dilepas seperti sebelum T88. Tanpa itu, global yang memegang
+      cell membuat leak check melapor.
+  - **Compiler:** `global gN` tidak lagi `inc`. Di `rc`, variabel yang
+    membaca global, dan field atau elemen yang dibaca darinya, tidak
+    memiliki apa pun, seperti parameter pinjaman. Pemakaian yang
+    mengambil alihnya juga tidak perlu `inc`, jadi tidak ada `inc`, `dec`
+    maupun `on panic` untuknya.
+  - **Closure `Http.serve` (dicoba, tidak dipakai):** spec juga menyebut
+    "startup config". Membuat router `Http.serve` abadi menghapus sekitar 9
+    operasi atomik per request (menjadi 0), dengan `inc` 26 → 17 dan `dec`
+    88 → 79 per request.
+    - A/B dengan dua server yang hidup bersamaan menunjukkan JSON −18%,
+      konsisten. Profilnya: worker lebih lama tidur di condvar scheduler.
+    - A/B berurutan, satu server per giliran, setara dengan T87.
+    - Dua salinan binary yang identik pun berselisih hingga ±15% bila
+      hidup bersamaan.
+    - Karena manfaatnya belum terbukti dan rencana T88 hanya menyebut
+      global dan literal, closure itu tetap dibagi (`hex_share`). Ini layak
+      dicoba lagi setelah scheduler tanpa lock T89.
+    - Yang tetap: closure itu kini disalin keluar dari arena sebelum
+      dibagi, bila `Http.serve` dipanggil di dalam `Arena.scope` (T87).
+  - **`HEX_STATS`:** ditambah `immortal`, yaitu objek yang dibuat abadi.
+  - **Angka:**
+    - Program test e2e (4 task × 1000 ronde yang membaca record dan array
+      global): `atomic_inc` 24.005 → 4.005 dan `atomic_dec` 24.010 →
+      4.006. Sisanya cell `Shared` yang dibaca di setiap ronde.
+    - Benchmark JSON: dua global stdlib kini abadi (`shared` dan
+      `atomic_dec` 2 → 0). Binary trees tidak punya global objek.
+  - **Waktu:** penjaga lolos (load mesin 18–23). HTTP JSON rasio +9,6% dan
+    +18%, plaintext −0,5% dan −3,5%. Waktu JSON sempat lebih lambat di satu
+    run, tetapi tidak di run kedua, jadi noise. Baseline waktu tidak
+    diperbarui. Baseline statistik ditambah `immortal`, dan JSON `shared`/
+    `atomic_dec` 2 → 0.
+  - **Test:**
+    - e2e `top_level_values_are_never_counted`;
+    - `a_panic_while_computing_top_level_values_releases_those_set` tetap
+      lolos;
+    - 2 snapshot IR (`hex_immortal`, tanpa `dec` untuk global), ditinjau.
 
 ### F3. Runtime
 

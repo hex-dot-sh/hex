@@ -42,6 +42,8 @@ pub unsafe fn program_args(argc: i32, argv: *const *const std::ffi::c_char) -> *
 /// status.
 pub fn finish(status: i32, leak_check: bool) -> i32 {
     crate::io::flush_stdout();
+    // What the immortal values hold is counted like any other (T88).
+    crate::object::release_immortals();
     if let Some(report) = crate::stats::report() {
         crate::io::write_stderr(report.as_bytes());
     }

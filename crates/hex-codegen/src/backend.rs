@@ -1112,18 +1112,6 @@ impl Emit<'_> {
                     b.ins().store(flags, value, at, 0);
                 }
             }
-            Stmt::DecGlobal(g) => {
-                if let Some(at) = self.global(b, *g) {
-                    // A panic may come before the value is set (D22).
-                    let object = b.ins().load(pointer, flags, at, 0);
-                    let (set, next) = (b.create_block(), b.create_block());
-                    b.ins().brif(object, set, &[], next, &[]);
-                    b.switch_to_block(set);
-                    self.call_runtime(b, "hex_dec", &[object]);
-                    b.ins().jump(next, &[]);
-                    b.switch_to_block(next);
-                }
-            }
             Stmt::Return(var) => {
                 let result: Vec<_> = self.get(b, *var).into_iter().collect();
                 b.ins().return_(&result);
@@ -1258,12 +1246,8 @@ impl Emit<'_> {
             Value::Global(g) => {
                 let at = self.global(b, *g)?;
                 let t = clif_type(ty, pointer)?;
-                let value = b.ins().load(t, flags, at, 0);
-                if ty == Ty::Obj {
-                    // The variable owns a new reference (see `Value::Global`).
-                    self.call_runtime(b, "hex_inc", &[value]);
-                }
-                Some(value)
+                // An object is immortal, never counted (T88).
+                Some(b.ins().load(t, flags, at, 0))
             }
             Value::FuncAddr(id) => {
                 let f = self

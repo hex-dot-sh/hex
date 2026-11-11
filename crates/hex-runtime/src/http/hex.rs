@@ -12,7 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::{Limits, Request, Response};
-use crate::object::{alloc_heap, hex_dec, hex_inc, hex_share, Header, RELEASE};
+use crate::object::{alloc_heap, hex_dec, hex_inc, Header, RELEASE};
 use crate::string::{bytes, hex_string_new};
 use crate::unwind::{enter, take_failure, Entry};
 
@@ -236,7 +236,14 @@ pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u
     // such as `listening on :8080`, must not wait in the buffer until then
     // when standard output is a pipe (T79).
     crate::io::flush_stdout();
-    unsafe { hex_share(closure) };
+    // Shared between the connection tasks (D41), out of any arena first
+    // (T87).
+    let closure = unsafe {
+        let out = crate::arena::out_of_arenas(closure);
+        hex_dec(closure);
+        crate::object::hex_share(out);
+        out
+    };
     // SAFETY: the compiler gives the address of a function of `Entry`'s
     // convention.
     let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };

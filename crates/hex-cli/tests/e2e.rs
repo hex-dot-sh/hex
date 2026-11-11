@@ -4256,6 +4256,58 @@ fn matching_a_unique_value_moves_its_fields() {
 }
 
 #[test]
+fn top_level_values_are_never_counted() {
+    // T88: top-level values, and what they hold, are immortal, so tasks on
+    // other threads read them without a single atomic count, where each
+    // read took two before: 24005 atomic `inc`s before T88. Only the
+    // `Shared` cell the tasks read in each round is counted. Immortal
+    // objects are never freed, and the leak check does not count them.
+    let source = "type config = {name: string, limits: array<int>}\n\
+                  let config = {name: `cfg ${1}`, limits: [1, 2, 3]}\n\
+                  let words = [\"a\", \"b\"]\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let total = Shared.make(0)\n  \
+                  Task.scope(s => {\n    \
+                  for _ in 1 to 4 {\n      \
+                  s->Task.spawn(() => {\n        \
+                  for i in 1 to 1000 {\n          \
+                  let _ = total->Shared.update(t => t + config.limits[i % 3] + String.length(config.name) + Array.length(words))\n        \
+                  }\n      \
+                  })\n    \
+                  }\n  \
+                  })\n  \
+                  Console.log(total->Shared.get)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("immortal");
+    let file = dir.join("immortal.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("immortal"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(stdout, "36000\n");
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    // The config, its string and array, and the array of words, whose
+    // strings are literals already.
+    assert_eq!(counts["immortal"], 4, "{stderr}");
+    assert!(counts["atomic_inc"] < 4100, "{stderr}");
+    assert!(counts["atomic_dec"] < 4100, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"] - 4, "{stderr}");
+}
+
+#[test]
 fn arena_scope_frees_in_one_step() {
     // T87 (D65): what `Arena.scope` allocates goes in an arena, freed in
     // one step; its result is copied out, as are a value put in a `Shared`

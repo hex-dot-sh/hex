@@ -52,6 +52,10 @@
 //!
 //! Runtime functions borrow, except [`crate::ir::TAKES_OVER`] (D31).
 //!
+//! A top-level value is immortal (T88), and so is everything it holds: a
+//! variable that reads one, or reads from one, owns nothing, as a borrowed
+//! parameter does, and a use that consumes it needs no `inc` either.
+//!
 //! # Releases of a known shape (T83)
 //!
 //! Where lowering tells the shape of an object (`shape`: after a `switch`
@@ -354,6 +358,9 @@ struct Cx<'a> {
     /// The variables that own nothing: the borrowed parameters, and what
     /// is read from them.
     borrowed: &'a Live,
+    /// Those of them that hold immortal objects (T88): top-level values,
+    /// and what is read from them, never counted at all.
+    immortal: &'a Live,
 }
 
 impl Cx<'_> {
@@ -371,11 +378,24 @@ impl Cx<'_> {
 /// Adds `inc` and `dec` to a function that has none, whose borrowed
 /// parameters are set, with the modes of the functions it calls.
 pub fn insert(function: &mut Function, modes: &Modes) {
-    let borrowed = borrowed(function, function.borrowed.iter().copied());
+    let mut globals = Vec::new();
+    each_block(&function.body, &mut |stmts| {
+        for stmt in stmts {
+            if let Stmt::Let(v, Value::Global(_)) = stmt {
+                if function.vars[v.0 as usize] == Ty::Obj {
+                    globals.push(*v);
+                }
+            }
+        }
+    });
+    let immortal = borrowed(function, globals.into_iter());
+    let mut borrowed = borrowed(function, function.borrowed.iter().copied());
+    borrowed.extend(immortal.iter().copied());
     let cx = Cx {
         vars: &function.vars,
         modes,
         borrowed: &borrowed,
+        immortal: &immortal,
     };
     let mut body = std::mem::take(&mut function.body);
     let mut tokens = Live::new();
@@ -880,7 +900,6 @@ pub(crate) fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::DecElement(..)
         | Stmt::StoreElement(..)
         | Stmt::SetGlobal(..)
-        | Stmt::DecGlobal(_)
         | Stmt::Shape(..)
         | Stmt::Free(_)
         | Stmt::OnPanic(_) => {}
@@ -999,6 +1018,10 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<St
             seen.push(*v);
             let consumed = used.iter().filter(|(u, c)| u == v && *c).count();
             let borrowed = used.iter().any(|(u, c)| u == v && !c);
+            if cx.immortal.contains(v) {
+                // Immortal: a use that consumes it takes over nothing.
+                continue;
+            }
             if !cx.owns(v) {
                 // A borrowed parameter: each use that consumes it takes a
                 // new reference, and it is never released.

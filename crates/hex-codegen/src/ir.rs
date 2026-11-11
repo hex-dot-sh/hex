@@ -183,9 +183,6 @@ pub enum Stmt {
     Free(VarId),
     /// Sets a top-level value, which takes over the variable.
     SetGlobal(GlobalId, VarId),
-    /// Releases the reference a top-level object holds, as the program
-    /// ends.
-    DecGlobal(GlobalId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -243,7 +240,7 @@ pub enum Value {
     /// `bool`. Floats compare with NaN equal to NaN and greater than every
     /// other value, and `0.0` equal to `-0.0` (§2).
     Compare(CmpOp, VarId, VarId),
-    /// A top-level value; an object gets a new reference.
+    /// A top-level value; an object is immortal (T88), and is not counted.
     Global(GlobalId),
     /// An integer converted to the float type of the variable.
     IntToFloat(VarId),
@@ -512,7 +509,6 @@ fn block(
             }
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
-            Stmt::DecGlobal(g) => line = format!("dec g{}", g.0),
             Stmt::Shape(v, fields) => {
                 let fields: Vec<String> = fields.iter().map(|t| t.to_string()).collect();
                 line = format!("shape {}: {}", var(v), fields.join(", "))

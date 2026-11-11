@@ -249,6 +249,8 @@ thread_local! {
     static SHARING: Cell<bool> = const { Cell::new(false) };
     /// Objects still to mark as shared.
     static TO_SHARE: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
+    /// Whether [`hex_share`] makes objects immortal instead (T88).
+    static IMMORTAL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs the drop function of an object whose count is zero, then frees it.
@@ -323,11 +325,26 @@ pub unsafe extern "C" fn hex_share(object: *mut Header) {
         TO_SHARE.with(|queue| queue.borrow_mut().push(object));
         return;
     }
+    let immortal = IMMORTAL.with(Cell::get);
     let mut next = Some(object);
     while let Some(object) = next {
         let count = count_word(object);
         let rc = count.load(Ordering::Relaxed);
-        if rc != STATIC_RC && rc & SHARED == 0 {
+        if immortal && rc != STATIC_RC && (*object).size & ARENA == 0 {
+            // No other task changes its count yet (see `hex_immortal`).
+            count.store(STATIC_RC, Ordering::Relaxed);
+            IMMORTALS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(object as usize);
+            if (*object).size != 0 {
+                LIVE.fetch_sub(1, Ordering::Relaxed);
+            }
+            crate::stats::count(|c| crate::stats::bump(&c.immortal, 1));
+            if let Some(drop) = (*object).drop {
+                drop(object, SHARE);
+            }
+        } else if !immortal && rc != STATIC_RC && rc & SHARED == 0 {
             count.store(rc | SHARED, Ordering::Relaxed);
             crate::stats::count(|c| crate::stats::bump(&c.shared, 1));
             if let Some(drop) = (*object).drop {
@@ -337,6 +354,64 @@ pub unsafe extern "C" fn hex_share(object: *mut Header) {
         next = TO_SHARE.with(|queue| queue.borrow_mut().pop());
     }
     SHARING.with(|sharing| sharing.set(false));
+}
+
+/// The objects [`hex_immortal`] made immortal, to release as the program
+/// ends.
+static IMMORTALS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Releases what the immortal objects hold, then frees them, as the program
+/// ends, once no task runs (T88). What they hold that is still counted, as
+/// the value of a `Shared` cell or the end of a channel, is released as it
+/// was before they were immortal.
+pub fn release_immortals() {
+    let objects = std::mem::take(&mut *IMMORTALS.lock().unwrap_or_else(|e| e.into_inner()));
+    // Every drop function first, as one may read the count of another
+    // immortal object, which is never freed until then.
+    for &object in &objects {
+        let object = object as *mut Header;
+        // SAFETY: an immortal object, which nothing uses any more.
+        unsafe {
+            if let Some(drop) = (*object).drop {
+                drop(object, RELEASE);
+            }
+        }
+    }
+    for object in objects {
+        let object = object as *mut Header;
+        // SAFETY: as above; it left the objects the leak check counts
+        // when it became immortal.
+        unsafe {
+            let size = (*object).size;
+            if size != 0 {
+                dealloc(object as *mut u8, layout(size));
+            }
+        }
+    }
+}
+
+/// Makes `object` and everything it holds immortal (T88; overview,
+/// Performance plan, Immortal values): their count becomes [`STATIC_RC`],
+/// like a literal's, so they are never counted again, by any task, nor
+/// freed, nor changed in place. For values that live as long as the
+/// program: the top-level values.
+/// They leave the objects the leak check counts, and are released as the
+/// program ends ([`release_immortals`]). What a `Shared` cell holds is not
+/// reached, as it changes, and stays counted.
+///
+/// It visits what [`hex_share`] visits, and in the same way: what reaches
+/// it is shared already or has not reached another task yet, and no other
+/// task changes those counts while it runs, as `init` runs before `main`.
+///
+/// # Safety
+///
+/// `object` must be a live object, held as long as the program runs, with
+/// no other task changing the counts of what it holds meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn hex_immortal(object: *mut Header) {
+    IMMORTAL.with(|i| i.set(true));
+    hex_share(object);
+    IMMORTAL.with(|i| i.set(false));
 }
 
 /// Whether `object` is shared.

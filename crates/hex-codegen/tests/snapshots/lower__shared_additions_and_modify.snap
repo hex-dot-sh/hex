@@ -11,15 +11,12 @@ fn Main.main(v0: borrowed obj) -> obj {
   v4: bool = runtime hex_shared_adding(v1)
   if v4 {
     v5: i64 = runtime hex_shared_add(v1, v2)
-    dec v1
     v6: i64 = add v5, v2 at 4:38
     v3 = v6
   } else {
     v7: u64 = addr Main.main.closure@4:31
     v8: obj = construct #0(v7)
-    on panic dec v1
     v9: i64 = call Shared.update<int>(v1, v8)
-    dec v1
     v3 = v9
   }
   v10: i64 = 0
@@ -69,14 +66,13 @@ export fn hex_main(v0: obj) -> i32 {
 fn init() -> unit {
   v0: i64 = 0
   v1: obj = runtime hex_shared_make_word(v0)
-  v2: unit = runtime hex_share(v1)
+  v2: unit = runtime hex_immortal(v1)
   set g0 = v1
   v3: unit = ()
   return v3
 }
 
 export fn hex_release_globals() -> unit {
-  dec g0
   v0: unit = ()
   return v0
 }

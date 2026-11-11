@@ -11,7 +11,6 @@ g2: obj = Main.b
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = global g1
   v2: obj = global g2
-  dec v2
   v3: u64 = 0
   v4: u64 = 8
   v5: bool = false
@@ -72,7 +71,7 @@ fn init() -> unit {
   v7 = v5
   v8 = v6
   set g1 = v7
-  v10: unit = runtime hex_share(v8)
+  v10: unit = runtime hex_immortal(v8)
   set g2 = v8
   v11: unit = ()
   return v11
@@ -100,7 +99,6 @@ extern fn drop(i64, obj)(v0: obj, v1: u64) -> unit {
 }
 
 export fn hex_release_globals() -> unit {
-  dec g2
   v0: unit = ()
   return v0
 }
