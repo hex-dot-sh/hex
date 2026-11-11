@@ -996,3 +996,5 @@ bench/      suite Performance plan dan penjaga regresi
   array record datar, `Map` B-tree), dan `hex prof` (M5). Bisa ditarik ke
   M3 kalau suite T80 menunjukkan perlu.
 - **Prioritas 3:** check elimination dan thread-per-core.
+- **`Json.parse` di runtime:** dibawa ke `docs/plan-m4.md`. Parse adalah
+  sisa terbesar dari selisih JSON 5,5× dengan Rust (diukur setelah T96).

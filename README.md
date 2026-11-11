@@ -92,6 +92,7 @@ dilepas dan keluar dengan status 1.
 - `docs/plan-m1.md`   daftar tugas M1 (dibuat oleh Claude Code)
 - `docs/plan-m2.md`   daftar tugas M2
 - `docs/plan-m3.md`   daftar tugas M3
+- `docs/plan-m4.md`   draf rencana M4
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
