@@ -20,7 +20,6 @@
 //! stays shared: a shared object only ever holds shared ones, which is why
 //! [`hex_share`] never visits them again.
 
-use std::alloc::{alloc, dealloc, Layout};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{fence, AtomicI64, AtomicU64, Ordering};
 
@@ -155,12 +154,7 @@ pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut
 /// As [`hex_alloc`].
 #[inline(always)]
 pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
-    let layout = layout(size);
-    let object = alloc(layout) as *mut Header;
-    if object.is_null() {
-        crate::panic::panic_message("out of memory", None);
-    }
-    std::ptr::write_bytes(object as *mut u8, 0, size as usize);
+    let object = crate::alloc::object(size as usize) as *mut Header;
     object.write(Header { rc: 1, size, drop });
     LIVE.fetch_add(1, Ordering::Relaxed);
     crate::stats::count(|c| {
@@ -269,7 +263,7 @@ unsafe fn free(object: *mut Header) {
         crate::arena::released(object);
         return;
     }
-    dealloc(object as *mut u8, layout(size));
+    crate::alloc::free_object(object as *mut u8);
     LIVE.fetch_sub(1, Ordering::Relaxed);
     crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
 }
@@ -384,7 +378,7 @@ pub fn release_immortals() {
         unsafe {
             let size = (*object).size;
             if size != 0 {
-                dealloc(object as *mut u8, layout(size));
+                crate::alloc::free_object(object as *mut u8);
             }
         }
     }
@@ -452,13 +446,9 @@ pub unsafe extern "C" fn hex_free(object: *mut Header) {
         crate::arena::released(object);
         return;
     }
-    dealloc(object as *mut u8, layout(size));
+    crate::alloc::free_object(object as *mut u8);
     LIVE.fetch_sub(1, Ordering::Relaxed);
     crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
-}
-
-fn layout(size: u64) -> Layout {
-    Layout::from_size_align(size as usize, ALIGN).expect("object sizes fit in memory")
 }
 
 /// Serializes the tests that allocate, so [`live_objects`] can be checked.

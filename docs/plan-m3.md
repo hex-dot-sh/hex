@@ -671,9 +671,31 @@ bench/      suite Performance plan dan penjaga regresi
     Itu mencakup stres scheduler T64, pembatalan T69, `Shared` T70 dengan
     pengawas wake yang hilang, channel, share dan HTTP. Suite T80 lewat
     penjaga.
-- [ ] **T90: Alokator.** `mimalloc` (overview: "an allocator such as
+- [x] **T90: Alokator.** `mimalloc` (overview: "an allocator such as
   mimalloc", ditanyakan dulu), atau size class milik sendiri. Pilihan
   diambil dari ukuran. Test: leak check, suite T80.
+  Catatan (D67: `mimalloc`):
+  - **Satu tempat:** alokasi objek heap dan buffer array kini lewat
+    `hex-runtime/src/alloc.rs` (`object`/`free_object`,
+    `buffer`/`free_buffer`), yang memakai `mi_zalloc`, `mi_zalloc_aligned`
+    dan `mi_free` dari `libmimalloc-sys`. Kode C-nya dibangun lewat `cc`
+    dan ikut di dalam `libhex_runtime.a`. Chunk arena (T87) dan nilai Rust
+    milik runtime sendiri tetap memakai alokator sistem.
+  - **Ukuran sebelum memilih:** sekitar 58% waktu aktif binary trees ada di
+    malloc/free sistem. Hasil ukur ketiga pilihan ada di D67:
+    - binary trees: `mimalloc` −50% siklus, size class sendiri −47%;
+    - JSON: keduanya −35%;
+    - HTTP: keduanya −6% siklus per request;
+    - memori: `mimalloc` lebih hemat daripada size class sendiri.
+  - **Penjaga** (macOS): binary trees 4.570 → 2.530 ms (−44,7%, rasio
+    −48,7%), kini lebih cepat daripada Rust dengan alokator sistem (3.018
+    ms); JSON 2.465 → 1.795 ms (−27%, rasio −36%); HTTP dan build dalam
+    noise.
+  - **Baseline:** waktu binary trees dan JSON beserta referensi Rust-nya
+    diperbarui dari run yang sama. HTTP dan build tidak, karena diukur
+    saat beban mesin naik. Statistik tidak berubah.
+  - **Test:** semua test dengan leak check lolos, ditambah stres runtime di
+    release pada Linux aarch64 dan x86-64.
 - [ ] **T91: JSON dan string di runtime.** `Json.print` dan quote di
   runtime, dan buffer string untuk interpolasi dan `Array.join`. Format
   tetap D48. Test: snapshot JSON M2, suite T80.

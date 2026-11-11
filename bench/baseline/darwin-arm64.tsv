@@ -1,5 +1,5 @@
-trees.hex.ms	4570.2	ms
-trees.rust.ms	2794.6	ms
+trees.hex.ms	2529.5	ms
+trees.rust.ms	3017.5	ms
 trees.hex.allocated	137014006	count
 trees.hex.bytes	5477764772	count
 trees.hex.freed	137014006	count
@@ -12,8 +12,8 @@ trees.hex.unshared	0	count
 trees.hex.arena	0	count
 trees.hex.promoted	0	count
 trees.hex.immortal	0	count
-json.hex.ms	2464.8	ms
-json.rust.ms	105.7	ms
+json.hex.ms	1794.9	ms
+json.rust.ms	120.3	ms
 json.hex.allocated	47748014	count
 json.hex.bytes	2127402167	count
 json.hex.freed	47748012	count

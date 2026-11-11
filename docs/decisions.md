@@ -1427,3 +1427,28 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Usulan:** (a). Risiko bug memory ordering paling kecil.
 - **Keputusan:** (a) `crossbeam-deque`.
 - **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D67. Alokator objek (T90)
+- **Konteks:** overview, Toolchain: "an allocator such as mimalloc". Rencana
+  M3 meminta `mimalloc` ditanyakan dulu, dan pilihan diambil dari ukuran.
+  Sekitar 58% waktu aktif binary trees ada di malloc/free sistem macOS.
+  Damaera meminta keduanya diukur.
+- **Opsi dan ukuran** (M3 Pro, `time -l`, 3 ronde; objek heap dan buffer
+  array):
+
+  | | binary trees 18 | JSON 5000 × 10 | HTTP JSON 64 koneksi | RSS binary trees / JSON |
+  | --- | --- | --- | --- | --- |
+  | Sistem | 17,5 miliar siklus | 4,97 miliar | 94 ribu siklus per request | 83 / 28 MB |
+  | (a) `mimalloc` (`libmimalloc-sys`) | 8,7 miliar (−50%) | 3,21 miliar (−35%) | 89 ribu (−6%) | 97 / 25 MB |
+  | (b) size class sendiri | 9,3 miliar | 3,17 miliar | 88 ribu | 119 / 30 MB |
+
+  Size class sendiri: kelas berkelipatan 16 byte sampai 512, free list per
+  thread, chunk 64 KB, setengah dikembalikan ke daftar global di atas 1024
+  blok. Memori tidak pernah dikembalikan ke sistem.
+- **Usulan:** (a). Lebih cepat di binary trees, setara di JSON dan HTTP,
+  lebih hemat memori daripada (b), dan sudah matang untuk free lintas
+  thread serta mengembalikan memori.
+- **Keputusan:** (a) `mimalloc`, untuk objek heap dan buffer array. Nilai
+  Rust milik runtime sendiri tetap memakai alokator sistem.
+- **Status:** diputuskan (Damaera, 2026-11-11: "ukur keduanya", pakai yang
+  lebih cepat)

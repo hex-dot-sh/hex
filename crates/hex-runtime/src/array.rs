@@ -14,8 +14,6 @@
 //! buffer only grows while one array sees it, and the object itself never
 //! moves.
 
-use std::alloc::{alloc_zeroed, dealloc, Layout};
-
 use crate::object::{hex_alloc, hex_dec, hex_inc, Header, HEADER_SIZE};
 use crate::string::hex_string_new;
 
@@ -28,9 +26,6 @@ const OWNER: usize = HEADER_SIZE + 24;
 const SIZE: usize = HEADER_SIZE + 32;
 const OBJECTS: usize = HEADER_SIZE + 36;
 const ARRAY_SIZE: usize = HEADER_SIZE + 40;
-
-/// The alignment of a buffer, enough for any element.
-const BUFFER_ALIGN: usize = 16;
 
 unsafe fn field<T>(object: *const Header, offset: usize) -> *mut T {
     (object as *mut u8).add(offset) as *mut T
@@ -61,22 +56,10 @@ unsafe fn owner(object: *const Header) -> *mut Header {
     field::<*mut Header>(object, OWNER).read()
 }
 
-fn buffer_layout(cap: u64, size: usize) -> Layout {
-    Layout::from_size_align(cap as usize * size, BUFFER_ALIGN).expect("arrays fit in memory")
-}
-
 /// A zeroed buffer for `cap` elements of `size` bytes; null when that is
 /// no bytes at all.
 unsafe fn buffer(cap: u64, size: usize) -> *mut u8 {
-    let layout = buffer_layout(cap, size);
-    if layout.size() == 0 {
-        return std::ptr::null_mut();
-    }
-    let data = alloc_zeroed(layout);
-    if data.is_null() {
-        crate::panic::panic_message("out of memory", None);
-    }
-    data
+    crate::alloc::buffer(cap as usize * size)
 }
 
 /// A new array that owns a buffer of `cap` zeroed elements, `len` of them
@@ -197,7 +180,7 @@ pub unsafe extern "C" fn hex_array_push_slot(object: *mut Header) -> u64 {
             std::ptr::copy_nonoverlapping(old, new, count as usize * size);
         }
         if !old.is_null() {
-            dealloc(old, buffer_layout(cap, size));
+            crate::alloc::free_buffer(old);
         }
         field::<*mut u8>(object, DATA).write(new);
         field::<u64>(object, CAP).write(bigger);
@@ -247,10 +230,7 @@ unsafe fn release(object: *mut Header) {
     }
     let old = data(object);
     if !old.is_null() {
-        dealloc(
-            old,
-            buffer_layout(field::<u64>(object, CAP).read(), size(object)),
-        );
+        crate::alloc::free_buffer(old);
     }
 }
 
