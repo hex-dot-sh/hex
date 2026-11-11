@@ -1,0 +1,1773 @@
+//! The LLVM backend of `hex build --release` (D60, T92): the same IR as
+//! [`crate::backend`], through LLVM 19 (`inkwell`), optimized with LLVM's
+//! `default<O2>` pipeline, for the machine the compiler runs on.
+//!
+//! It keeps what the runtime expects of compiled code:
+//!
+//! - Hex functions use LLVM's `tailcc`, and `let r = call f(..); return r`
+//!   between them is a `musttail` call, which never grows the stack (§5);
+//!   `hex_main`, the drop functions and the runtime use the C convention.
+//!   `unit` values take no register and are left out of signatures.
+//! - Every function starts by checking its task's stack (D46) and, if it
+//!   is a Hex function, counting down its budget (D30), as every loop round
+//!   does; the task's header is found from the frame address, as its stack
+//!   sits in an aligned region (T63).
+//! - Every function keeps its frame pointer, and all of them sit in one
+//!   section, whose ends the linker gives: `hex_code_table` is that one
+//!   range, which the runtime's unwinder walks through (D22).
+//! - A panic releases what its own function holds and calls `hex_unwind`.
+//!   Calls that may panic have no landing pads yet: what a caller holds is
+//!   not released as a panic passes it (T93).
+//!
+//! Each IR variable is a stack slot, which LLVM's `mem2reg` turns into
+//! registers; a `bool` is an `i8`, as in the Cranelift backend.
+
+use std::collections::HashMap;
+
+use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
+use hex_runtime::task;
+use inkwell::attributes::{Attribute, AttributeLoc};
+use inkwell::basic_block::BasicBlock;
+use inkwell::builder::Builder;
+use inkwell::context::Context;
+use inkwell::intrinsics::Intrinsic;
+use inkwell::module::{Linkage, Module};
+use inkwell::passes::PassBuilderOptions;
+use inkwell::targets::{
+    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+};
+use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue,
+    PointerValue, ValueKind,
+};
+use inkwell::{AddressSpace, FloatPredicate, IntPredicate, OptimizationLevel};
+
+use crate::backend::element_size;
+use crate::ir::{
+    Alloc, ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
+};
+
+/// Where the tag and the fields of a variant object are.
+const TAG_OFFSET: u64 = HEADER_SIZE as u64;
+const FIELDS_OFFSET: u64 = TAG_OFFSET + 8;
+
+/// Where an object's size and drop function are.
+const SIZE_OFFSET: u64 = std::mem::offset_of!(hex_runtime::object::Header, size) as u64;
+const DROP_OFFSET: u64 = std::mem::offset_of!(hex_runtime::object::Header, drop) as u64;
+
+/// Where an array's length and the address of its elements are.
+const ARRAY_LEN: u64 = hex_runtime::array::LEN as u64;
+const ARRAY_DATA: u64 = hex_runtime::array::DATA as u64;
+
+/// LLVM's `tailcc` calling convention.
+const TAILCC: u32 = 18;
+
+/// The section of the Hex code, and the symbols the linker gives for its
+/// ends: `section$start$..` on macOS, `__start_..` on Linux. `\x01` keeps
+/// LLVM from adding macOS's `_` to a name.
+#[cfg(target_os = "macos")]
+const SECTION: (&str, &str, &str) = (
+    "__TEXT,__hexcode,regular,pure_instructions",
+    "\x01section$start$__TEXT$__hexcode",
+    "\x01section$end$__TEXT$__hexcode",
+);
+#[cfg(not(target_os = "macos"))]
+const SECTION: (&str, &str, &str) = ("hex_code", "__start_hex_code", "__stop_hex_code");
+
+/// The object file for `program`, for the machine the compiler runs on.
+pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
+    Target::initialize_native(&InitializationConfig::default())?;
+    let triple = TargetMachine::get_default_triple();
+    let target = Target::from_triple(&triple).map_err(|e| e.to_string())?;
+    let cpu = TargetMachine::get_host_cpu_name();
+    let features = TargetMachine::get_host_cpu_features();
+    let machine = target
+        .create_target_machine(
+            &triple,
+            cpu.to_str().unwrap_or("generic"),
+            features.to_str().unwrap_or(""),
+            OptimizationLevel::Aggressive,
+            RelocMode::PIC,
+            CodeModel::Default,
+        )
+        .ok_or("LLVM has no target machine for this host")?;
+    let context = Context::create();
+    let module = context.create_module(name);
+    module.set_triple(&triple);
+    module.set_data_layout(&machine.get_target_data().get_data_layout());
+    let mut gen = Gen {
+        context: &context,
+        module,
+        functions: Vec::new(),
+        strings: Vec::new(),
+        globals: Vec::new(),
+        runtime: HashMap::new(),
+        bytes: HashMap::new(),
+        no_reuse: None,
+    };
+    gen.declare(program);
+    for (index, function) in program.functions.iter().enumerate() {
+        gen.define(program, index)
+            .map_err(|e| format!("cannot compile `{}`: {e}", function.name))?;
+    }
+    let table = gen.code_table();
+    let exported = |symbol| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.export == Some(symbol))
+    };
+    if let (Some(entry), Some(release)) = (exported("hex_main"), exported("hex_release_globals")) {
+        gen.c_main(entry, release, table)?;
+    }
+    gen.module.verify().map_err(|e| e.to_string())?;
+    gen.module
+        .run_passes("default<O2>", &machine, PassBuilderOptions::create())
+        .map_err(|e| e.to_string())?;
+    let buffer = machine
+        .write_to_memory_buffer(&gen.module, FileType::Object)
+        .map_err(|e| e.to_string())?;
+    Ok(buffer.as_slice().to_vec())
+}
+
+struct Gen<'ctx> {
+    context: &'ctx Context,
+    module: Module<'ctx>,
+    /// The LLVM function of each IR function.
+    functions: Vec<FunctionValue<'ctx>>,
+    /// The static object of each string literal.
+    strings: Vec<GlobalValue<'ctx>>,
+    /// The storage of each top-level value; `None` for a `unit`.
+    globals: Vec<Option<GlobalValue<'ctx>>>,
+    /// The runtime functions declared so far, by symbol.
+    runtime: HashMap<&'static str, FunctionValue<'ctx>>,
+    /// Read-only bytes for panic messages and file names.
+    bytes: HashMap<String, GlobalValue<'ctx>>,
+    /// The static object a token with no memory is (T84), once used.
+    no_reuse: Option<GlobalValue<'ctx>>,
+}
+
+impl<'ctx> Gen<'ctx> {
+    fn ptr(&self) -> inkwell::types::PointerType<'ctx> {
+        self.context.ptr_type(AddressSpace::default())
+    }
+
+    fn i64(&self) -> inkwell::types::IntType<'ctx> {
+        self.context.i64_type()
+    }
+
+    /// The LLVM type of a value, or `None` for `unit`.
+    fn ty(&self, ty: Ty) -> Option<BasicTypeEnum<'ctx>> {
+        let c = self.context;
+        Some(match ty {
+            Ty::Int { bits: 8, .. } | Ty::Bool => c.i8_type().into(),
+            Ty::Int { bits: 16, .. } => c.i16_type().into(),
+            Ty::Int { bits: 32, .. } | Ty::Char => c.i32_type().into(),
+            Ty::Int { bits: 128, .. } => c.i128_type().into(),
+            Ty::Int { .. } => c.i64_type().into(),
+            Ty::F32 => c.f32_type().into(),
+            Ty::F64 => c.f64_type().into(),
+            Ty::Unit => return None,
+            Ty::Obj => self.ptr().into(),
+        })
+    }
+
+    fn fn_type(&self, params: &[Ty], ret: Ty) -> FunctionType<'ctx> {
+        let params: Vec<BasicMetadataTypeEnum> = params
+            .iter()
+            .filter_map(|t| self.ty(*t))
+            .map(Into::into)
+            .collect();
+        match self.ty(ret) {
+            Some(t) => t.fn_type(&params, false),
+            None => self.context.void_type().fn_type(&params, false),
+        }
+    }
+
+    fn string_attribute(&self, key: &str, value: &str) -> Attribute {
+        self.context.create_string_attribute(key, value)
+    }
+
+    fn enum_attribute(&self, name: &str) -> Attribute {
+        let kind = Attribute::get_named_enum_kind_id(name);
+        self.context.create_enum_attribute(kind, 0)
+    }
+
+    /// Declares every function, string literal and top-level value, so any
+    /// of them can be referred to.
+    fn declare(&mut self, program: &Program) {
+        for (index, function) in program.functions.iter().enumerate() {
+            let params: Vec<Ty> = function
+                .params
+                .iter()
+                .map(|p| function.vars[p.0 as usize])
+                .collect();
+            let fn_type = self.fn_type(&params, function.ret);
+            let (name, linkage) = match function.export {
+                Some(symbol) => (symbol.to_string(), Linkage::External),
+                None => (symbol_name(index, &function.name), Linkage::Internal),
+            };
+            let value = self.module.add_function(&name, fn_type, Some(linkage));
+            if function.conv == Conv::Hex {
+                value.set_call_conventions(TAILCC);
+            }
+            value.add_attribute(
+                AttributeLoc::Function,
+                self.string_attribute("frame-pointer", "all"),
+            );
+            value.set_section(Some(SECTION.0));
+            self.functions.push(value);
+        }
+        for (index, text) in program.strings.iter().enumerate() {
+            let mut bytes = Vec::with_capacity(HEADER_SIZE + 8 + text.len());
+            bytes.extend_from_slice(&STATIC_RC.to_le_bytes());
+            // A static object is never freed, so its size and drop function
+            // are never read.
+            bytes.extend_from_slice(&0u64.to_le_bytes());
+            bytes.extend_from_slice(&0u64.to_le_bytes());
+            bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(text.as_bytes());
+            let global = self.constant_bytes(&format!("hx_str{index}"), &bytes, 8);
+            self.strings.push(global);
+        }
+        for (index, (name, ty)) in program.globals.iter().enumerate() {
+            if *ty == Ty::Unit {
+                self.globals.push(None);
+                continue;
+            }
+            let clean: String = name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect();
+            let storage = self.context.i8_type().array_type(16);
+            let global = self
+                .module
+                .add_global(storage, None, &format!("hg{index}_{clean}"));
+            global.set_initializer(&storage.const_zero());
+            global.set_linkage(Linkage::Internal);
+            global.set_alignment(16);
+            self.globals.push(Some(global));
+        }
+    }
+
+    /// Read-only bytes as a private constant.
+    fn constant_bytes(&self, name: &str, bytes: &[u8], align: u32) -> GlobalValue<'ctx> {
+        let value = self.context.const_string(bytes, false);
+        let global = self.module.add_global(value.get_type(), None, name);
+        global.set_initializer(&value);
+        global.set_constant(true);
+        global.set_linkage(Linkage::Private);
+        global.set_alignment(align);
+        global
+    }
+
+    /// The text `text` as read-only bytes, defined the first time.
+    fn bytes(&mut self, text: &str) -> PointerValue<'ctx> {
+        if let Some(global) = self.bytes.get(text) {
+            return global.as_pointer_value();
+        }
+        let name = format!("hx_bytes{}", self.bytes.len());
+        let global = self.constant_bytes(&name, text.as_bytes(), 1);
+        self.bytes.insert(text.to_string(), global);
+        global.as_pointer_value()
+    }
+
+    /// The static object a token with no memory is (T84).
+    fn no_reuse(&mut self) -> PointerValue<'ctx> {
+        if let Some(global) = self.no_reuse {
+            return global.as_pointer_value();
+        }
+        let mut bytes = STATIC_RC.to_le_bytes().to_vec();
+        bytes.resize(HEADER_SIZE, 0);
+        let global = self.constant_bytes("hx_no_reuse", &bytes, 8);
+        self.no_reuse = Some(global);
+        global.as_pointer_value()
+    }
+
+    /// The runtime function `symbol`, declared the first time with the C
+    /// convention. A narrow integer or `bool` is extended by the caller, as
+    /// the C convention of arm64 macOS asks.
+    fn runtime(&mut self, symbol: &'static str, params: &[Ty], ret: Ty) -> FunctionValue<'ctx> {
+        if let Some(f) = self.runtime.get(symbol) {
+            return *f;
+        }
+        let fn_type = self.fn_type(params, ret);
+        let f = self
+            .module
+            .add_function(symbol, fn_type, Some(Linkage::External));
+        let extend = |ty: Ty| match ty {
+            Ty::Bool
+            | Ty::Int {
+                bits: 8 | 16,
+                signed: false,
+            } => Some("zeroext"),
+            Ty::Int {
+                bits: 8 | 16,
+                signed: true,
+            } => Some("signext"),
+            _ => None,
+        };
+        let mut index = 0;
+        for ty in params {
+            if self.ty(*ty).is_none() {
+                continue;
+            }
+            if let Some(name) = extend(*ty) {
+                f.add_attribute(AttributeLoc::Param(index), self.enum_attribute(name));
+            }
+            index += 1;
+        }
+        if let Some(name) = extend(ret) {
+            f.add_attribute(AttributeLoc::Return, self.enum_attribute(name));
+        }
+        if symbol == "hex_unwind" {
+            f.add_attribute(AttributeLoc::Function, self.enum_attribute("noreturn"));
+        }
+        self.runtime.insert(symbol, f);
+        f
+    }
+
+    /// `hex_code_table`: one range, the section of the Hex code (see
+    /// `hex_runtime::unwind`), with no landing pads.
+    fn code_table(&mut self) -> GlobalValue<'ctx> {
+        let i8 = self.context.i8_type();
+        let bound = |name: &str| {
+            let global = self.module.add_global(i8, None, name);
+            global.set_linkage(Linkage::External);
+            global.as_pointer_value().const_to_int(self.i64())
+        };
+        let (start, end) = (bound(SECTION.1), bound(SECTION.2));
+        let ranges = hex_runtime::unwind::RANGES as u64;
+        let words = [
+            self.i64().const_int(ranges | 1, false),
+            start,
+            end,
+            self.i64().const_zero(),
+            self.i64().const_zero(),
+        ];
+        let value = self.i64().const_array(&words);
+        let table = self
+            .module
+            .add_global(value.get_type(), None, "hex_code_table");
+        table.set_initializer(&value);
+        table.set_constant(true);
+        table.set_linkage(Linkage::Private);
+        table.set_alignment(8);
+        table
+    }
+
+    /// The C `main`: `hex_start(argc, argv, hex_main, hex_release_globals,
+    /// hex_code_table)`, which runs the program (see `hex-runtime`).
+    fn c_main(&mut self, entry: usize, release: usize, table: GlobalValue<'ctx>) -> Result<()> {
+        let i32_ = self.context.i32_type();
+        let ptr = self.ptr();
+        let main = self.module.add_function(
+            "main",
+            i32_.fn_type(&[i32_.into(), ptr.into()], false),
+            Some(Linkage::External),
+        );
+        let start = self.module.add_function(
+            "hex_start",
+            i32_.fn_type(
+                &[i32_.into(), ptr.into(), ptr.into(), ptr.into(), ptr.into()],
+                false,
+            ),
+            Some(Linkage::External),
+        );
+        let builder = self.context.create_builder();
+        builder.position_at_end(self.context.append_basic_block(main, "entry"));
+        let argc = main.get_nth_param(0).expect("argc");
+        let argv = main.get_nth_param(1).expect("argv");
+        let hex_main = self.functions[entry].as_global_value().as_pointer_value();
+        let release = self.functions[release].as_global_value().as_pointer_value();
+        let status = builder
+            .build_call(
+                start,
+                &[
+                    argc.into(),
+                    argv.into(),
+                    hex_main.into(),
+                    release.into(),
+                    table.as_pointer_value().into(),
+                ],
+                "status",
+            )
+            .map_err(|e| e.to_string())?;
+        let status = basic(status.try_as_basic_value()).expect("a status");
+        builder
+            .build_return(Some(&status))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn define(&mut self, program: &Program, index: usize) -> Result<()> {
+        let function = &program.functions[index];
+        let value = self.functions[index];
+        let builder = self.context.create_builder();
+        let entry = self.context.append_basic_block(value, "entry");
+        builder.position_at_end(entry);
+        // A slot for each variable, at the start: LLVM keeps them in
+        // registers.
+        let mut vars = Vec::new();
+        for ty in &function.vars {
+            vars.push(match self.ty(*ty) {
+                Some(t) => Some((builder.build_alloca(t, "v").map_err(|e| e.to_string())?, t)),
+                None => None,
+            });
+        }
+        let mut params = value.get_param_iter();
+        for p in &function.params {
+            if let Some((slot, _)) = vars[p.0 as usize] {
+                let param = params.next().expect("a parameter per value");
+                builder
+                    .build_store(slot, param)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let mut emit = Emit {
+            gen: self,
+            builder,
+            program,
+            function,
+            value,
+            vars,
+            loops: Vec::new(),
+            exits: Vec::new(),
+            done: false,
+            pending: None,
+            held: Vec::new(),
+        };
+        // Drop functions run inside `hex_dec`, which never nests them
+        // deeply, and must not panic while a panic unwinds; the functions
+        // through which the runtime calls closures start a task's stack.
+        let runtime_called = function.conv == Conv::C && function.export.is_none();
+        if !runtime_called {
+            emit.stack_check()?;
+        }
+        if function.conv == Conv::Hex {
+            // The function owns the objects passed to it.
+            let held = function.entry_cleanup.clone();
+            emit.budget_check(&held)?;
+        }
+        emit.block(&function.body)?;
+        if !emit.done {
+            // Only unreachable code ends without a terminator.
+            emit.trap()?;
+        }
+        Ok(())
+    }
+}
+
+/// The value a call gives, if any.
+fn basic(kind: ValueKind) -> Option<BasicValueEnum> {
+    match kind {
+        ValueKind::Basic(value) => Some(value),
+        ValueKind::Instruction(_) => None,
+    }
+}
+
+/// Emits the statements of one function.
+struct Emit<'a, 'ctx> {
+    gen: &'a mut Gen<'ctx>,
+    builder: Builder<'ctx>,
+    program: &'a Program,
+    function: &'a crate::ir::Function,
+    value: FunctionValue<'ctx>,
+    /// The slot of each IR variable, with its type; `None` for `unit`.
+    vars: Vec<Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)>>,
+    /// For each loop around the current statement: where `break` and
+    /// `continue` go.
+    loops: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    /// Where `exit` goes for each block around the current statement.
+    exits: Vec<(u32, BasicBlock<'ctx>)>,
+    /// Whether the current block has its terminator.
+    done: bool,
+    /// The objects to release if the next statement panics (`on panic`).
+    pending: Option<Vec<VarId>>,
+    /// The same for the statement being emitted.
+    held: Vec<VarId>,
+}
+
+type Result<T> = std::result::Result<T, String>;
+
+fn err(e: inkwell::builder::BuilderError) -> String {
+    e.to_string()
+}
+
+impl<'ctx> Emit<'_, 'ctx> {
+    fn block_named(&self, name: &str) -> BasicBlock<'ctx> {
+        self.gen.context.append_basic_block(self.value, name)
+    }
+
+    fn i64(&self, n: u64) -> IntValue<'ctx> {
+        self.gen.i64().const_int(n, false)
+    }
+
+    fn get(&self, var: VarId) -> Result<Option<BasicValueEnum<'ctx>>> {
+        match self.vars[var.0 as usize] {
+            Some((slot, ty)) => Ok(Some(self.builder.build_load(ty, slot, "").map_err(err)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn get_ptr(&self, var: VarId) -> Result<PointerValue<'ctx>> {
+        Ok(self.get(var)?.expect("an object").into_pointer_value())
+    }
+
+    fn get_int(&self, var: VarId) -> Result<IntValue<'ctx>> {
+        Ok(self.get(var)?.expect("an integer").into_int_value())
+    }
+
+    fn set(&self, var: VarId, value: Option<BasicValueEnum<'ctx>>) -> Result<()> {
+        if let (Some((slot, _)), Some(value)) = (self.vars[var.0 as usize], value) {
+            self.builder.build_store(slot, value).map_err(err)?;
+        }
+        Ok(())
+    }
+
+    /// The address `offset` bytes into `base`.
+    fn at(&self, base: PointerValue<'ctx>, offset: u64) -> Result<PointerValue<'ctx>> {
+        let i8 = self.gen.context.i8_type();
+        // SAFETY: an offset into an object of the runtime's layout.
+        unsafe {
+            self.builder
+                .build_gep(i8, base, &[self.i64(offset)], "")
+                .map_err(err)
+        }
+    }
+
+    fn load(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        base: PointerValue<'ctx>,
+        offset: u64,
+    ) -> Result<BasicValueEnum<'ctx>> {
+        let at = self.at(base, offset)?;
+        self.builder.build_load(ty, at, "").map_err(err)
+    }
+
+    fn store(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        base: PointerValue<'ctx>,
+        offset: u64,
+    ) -> Result<()> {
+        let at = self.at(base, offset)?;
+        self.builder.build_store(at, value).map_err(err)?;
+        Ok(())
+    }
+
+    /// The header of the running task: its region starts at its stack's
+    /// alignment (T63).
+    fn header(&self) -> Result<PointerValue<'ctx>> {
+        let address = self.frame_address()?;
+        let mask = !(task::STACK_ALIGN as u64 - 1);
+        let header = self
+            .builder
+            .build_and(address, self.i64(mask), "")
+            .map_err(err)?;
+        self.builder
+            .build_int_to_ptr(header, self.gen.ptr(), "header")
+            .map_err(err)
+    }
+
+    fn frame_address(&self) -> Result<IntValue<'ctx>> {
+        let intrinsic = Intrinsic::find("llvm.frameaddress").expect("llvm.frameaddress");
+        let f = intrinsic
+            .get_declaration(&self.gen.module, &[self.gen.ptr().into()])
+            .expect("its declaration");
+        let zero = self.gen.context.i32_type().const_zero();
+        let call = self
+            .builder
+            .build_call(f, &[zero.into()], "")
+            .map_err(err)?;
+        let fp = basic(call.try_as_basic_value()).expect("an address");
+        self.builder
+            .build_ptr_to_int(fp.into_pointer_value(), self.gen.i64(), "")
+            .map_err(err)
+    }
+
+    /// A call to the runtime, with the types of `args` and `ret`.
+    fn call_runtime(
+        &mut self,
+        symbol: &'static str,
+        args: &[(BasicValueEnum<'ctx>, Ty)],
+        ret: Ty,
+    ) -> Result<Option<BasicValueEnum<'ctx>>> {
+        let tys: Vec<Ty> = args.iter().map(|(_, t)| *t).collect();
+        let f = self.gen.runtime(symbol, &tys, ret);
+        let values: Vec<BasicMetadataValueEnum> = args.iter().map(|(v, _)| (*v).into()).collect();
+        let call = self.builder.build_call(f, &values, "").map_err(err)?;
+        Ok(basic(call.try_as_basic_value()))
+    }
+
+    fn inc(&mut self, object: PointerValue<'ctx>) -> Result<()> {
+        self.call_runtime("hex_inc", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+        Ok(())
+    }
+
+    fn dec(&mut self, object: PointerValue<'ctx>) -> Result<()> {
+        self.call_runtime("hex_dec", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+        Ok(())
+    }
+
+    fn trap(&mut self) -> Result<()> {
+        let intrinsic = Intrinsic::find("llvm.trap").expect("llvm.trap");
+        let f = intrinsic
+            .get_declaration(&self.gen.module, &[])
+            .expect("its declaration");
+        self.builder.build_call(f, &[], "").map_err(err)?;
+        self.builder.build_unreachable().map_err(err)?;
+        Ok(())
+    }
+
+    /// After a panic is recorded: releases `held` and unwinds, which never
+    /// returns.
+    fn unwind(&mut self, held: &[VarId]) -> Result<()> {
+        for var in held {
+            if let Some(object) = self.get(*var)? {
+                self.dec(object.into_pointer_value())?;
+            }
+        }
+        let f = self.gen.runtime("hex_unwind", &[], Ty::Unit);
+        let call = self.builder.build_call(f, &[], "").map_err(err)?;
+        // Not a tail call: the unwinder starts from this function's frame.
+        call.set_tail_call_kind(inkwell::values::LLVMTailCallKind::LLVMTailCallKindNoTail);
+        self.builder.build_unreachable().map_err(err)?;
+        Ok(())
+    }
+
+    /// Goes on in `then` when `cond` (an `i1`) holds, else in a new block.
+    fn branch_out(
+        &mut self,
+        cond: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<(BasicBlock<'ctx>, BasicBlock<'ctx>)> {
+        let (out, next) = (self.block_named(name), self.block_named("next"));
+        self.builder
+            .build_conditional_branch(cond, out, next)
+            .map_err(err)?;
+        Ok((out, next))
+    }
+
+    /// At the start of a function: panics with `stack overflow` when less
+    /// than `RED_ZONE` bytes of the task's stack are left (D46).
+    fn stack_check(&mut self) -> Result<()> {
+        let address = self.frame_address()?;
+        let offset = self
+            .builder
+            .build_and(address, self.i64(task::STACK_ALIGN as u64 - 1), "")
+            .map_err(err)?;
+        let low = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                offset,
+                self.i64(task::STACK_CHECK as u64),
+                "",
+            )
+            .map_err(err)?;
+        let (overflow, next) = self.branch_out(low, "overflow")?;
+        self.builder.position_at_end(overflow);
+        self.call_runtime("hex_stack_overflow", &[], Ty::Unit)?;
+        let held = self.function.entry_cleanup.clone();
+        self.unwind(&held)?;
+        self.builder.position_at_end(next);
+        Ok(())
+    }
+
+    /// At the start of a function and of every loop round: counts down the
+    /// task's budget, and lets other tasks run when it is spent (D30). A
+    /// task cancelled meanwhile releases `held` and unwinds (T69).
+    fn budget_check(&mut self, held: &[VarId]) -> Result<()> {
+        let header = self.header()?;
+        let i64 = self.gen.i64();
+        let budget = self
+            .builder
+            .build_load(i64, header, "budget")
+            .map_err(err)?
+            .into_int_value();
+        let left = self
+            .builder
+            .build_int_sub(budget, self.i64(1), "")
+            .map_err(err)?;
+        self.builder.build_store(header, left).map_err(err)?;
+        let spent = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, left, i64.const_zero(), "")
+            .map_err(err)?;
+        let (preempt, next) = self.branch_out(spent, "preempt")?;
+        self.builder.position_at_end(preempt);
+        let cancelled = self
+            .call_runtime("hex_preempt", &[], Ty::Bool)?
+            .expect("a bool")
+            .into_int_value();
+        let cancelled = self.truth(cancelled)?;
+        let stop = self.block_named("stop");
+        self.builder
+            .build_conditional_branch(cancelled, stop, next)
+            .map_err(err)?;
+        self.builder.position_at_end(stop);
+        self.unwind(held)?;
+        self.builder.position_at_end(next);
+        Ok(())
+    }
+
+    /// An `i8` `bool` as an `i1`.
+    fn truth(&self, value: IntValue<'ctx>) -> Result<IntValue<'ctx>> {
+        let zero = value.get_type().const_zero();
+        self.builder
+            .build_int_compare(IntPredicate::NE, value, zero, "")
+            .map_err(err)
+    }
+
+    /// An `i1` as an `i8` `bool`.
+    fn boolean(&self, value: IntValue<'ctx>) -> Result<BasicValueEnum<'ctx>> {
+        Ok(self
+            .builder
+            .build_int_z_extend(value, self.gen.context.i8_type(), "")
+            .map_err(err)?
+            .into())
+    }
+
+    fn block(&mut self, stmts: &[Stmt]) -> Result<()> {
+        let mut index = 0;
+        while index < stmts.len() && !self.done {
+            // `let r = call f(..); return r` between Hex functions is a
+            // tail call, which never grows the stack (§5).
+            if let (Stmt::Let(r, value), Some(Stmt::Return(ret))) =
+                (&stmts[index], stmts.get(index + 1))
+            {
+                if r == ret && self.function.conv == Conv::Hex && self.pending.is_none() {
+                    let tail = match value {
+                        Value::Call(callee, args) | Value::Borrow(callee, args)
+                            if self.program.functions[callee.0 as usize].conv == Conv::Hex =>
+                        {
+                            Some(self.direct_call(*callee, args)?)
+                        }
+                        Value::CallClosure(closure, args) => {
+                            let ty = self.function.vars[r.0 as usize];
+                            Some(self.closure_call(*closure, args, ty)?)
+                        }
+                        _ => None,
+                    };
+                    if let Some(call) = tail {
+                        call.set_tail_call_kind(
+                            inkwell::values::LLVMTailCallKind::LLVMTailCallKindMustTail,
+                        );
+                        match basic(call.try_as_basic_value()) {
+                            Some(result) => self.builder.build_return(Some(&result)),
+                            None => self.builder.build_return(None),
+                        }
+                        .map_err(err)?;
+                        self.done = true;
+                        return Ok(());
+                    }
+                }
+            }
+            self.stmt(&stmts[index])?;
+            index += 1;
+        }
+        Ok(())
+    }
+
+    /// A call to the IR function `callee` with `args`, in its convention.
+    fn direct_call(
+        &mut self,
+        callee: crate::ir::FuncId,
+        args: &[VarId],
+    ) -> Result<inkwell::values::CallSiteValue<'ctx>> {
+        let f = self.gen.functions[callee.0 as usize];
+        let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
+        for a in args {
+            if let Some(v) = self.get(*a)? {
+                values.push(v.into());
+            }
+        }
+        let call = self.builder.build_call(f, &values, "").map_err(err)?;
+        if self.program.functions[callee.0 as usize].conv == Conv::Hex {
+            call.set_call_convention(TAILCC);
+        }
+        Ok(call)
+    }
+
+    /// A call to the closure in `closure` with `args`, giving a `ret`: its
+    /// code's address is its first field, and it takes the closure first.
+    fn closure_call(
+        &mut self,
+        closure: VarId,
+        args: &[VarId],
+        ret: Ty,
+    ) -> Result<inkwell::values::CallSiteValue<'ctx>> {
+        let mut params = vec![Ty::Obj];
+        params.extend(args.iter().map(|a| self.function.vars[a.0 as usize]));
+        let fn_type = self.gen.fn_type(&params, ret);
+        let closure = self.get_ptr(closure)?;
+        let code = self
+            .load(self.gen.ptr().into(), closure, FIELDS_OFFSET)?
+            .into_pointer_value();
+        let mut values: Vec<BasicMetadataValueEnum> = vec![closure.into()];
+        for a in args {
+            if let Some(v) = self.get(*a)? {
+                values.push(v.into());
+            }
+        }
+        let call = self
+            .builder
+            .build_indirect_call(fn_type, code, &values, "")
+            .map_err(err)?;
+        call.set_call_convention(TAILCC);
+        Ok(call)
+    }
+
+    /// The address of element `index` of `array`, stored as `ty`.
+    fn element(&mut self, array: VarId, index: VarId, ty: Ty) -> Result<PointerValue<'ctx>> {
+        let array = self.get_ptr(array)?;
+        let index = self.get_int(index)?;
+        let data = self
+            .load(self.gen.ptr().into(), array, ARRAY_DATA)?
+            .into_pointer_value();
+        let offset = self
+            .builder
+            .build_int_mul(index, self.i64(u64::from(element_size(ty))), "")
+            .map_err(err)?;
+        let i8 = self.gen.context.i8_type();
+        // SAFETY: an element of the array, in bounds.
+        unsafe { self.builder.build_gep(i8, data, &[offset], "").map_err(err) }
+    }
+
+    /// A new object of `size` bytes with `drop`: on the heap, straight
+    /// away, while the task has no arena; else through `hex_alloc` (T87).
+    fn allocate(
+        &mut self,
+        size: IntValue<'ctx>,
+        drop: PointerValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>> {
+        let header = self.header()?;
+        let tag = self
+            .load(self.gen.i64().into(), header, task::ARENA_TAG as u64)?
+            .into_int_value();
+        let none = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, tag, self.i64(0), "")
+            .map_err(err)?;
+        let (heap, arena, join) = (
+            self.block_named("heap"),
+            self.block_named("arena"),
+            self.block_named("allocated"),
+        );
+        self.builder
+            .build_conditional_branch(none, heap, arena)
+            .map_err(err)?;
+        let mut incoming = Vec::new();
+        for (block, symbol) in [(heap, "hex_alloc_heap"), (arena, "hex_alloc")] {
+            self.builder.position_at_end(block);
+            let u64_ = Ty::Int {
+                bits: 64,
+                signed: false,
+            };
+            let object = self
+                .call_runtime(
+                    symbol,
+                    &[(size.into(), u64_), (drop.into(), Ty::Obj)],
+                    Ty::Obj,
+                )?
+                .expect("an object");
+            self.builder.build_unconditional_branch(join).map_err(err)?;
+            incoming.push((object, self.builder.get_insert_block().expect("a block")));
+        }
+        self.builder.position_at_end(join);
+        let phi = self
+            .builder
+            .build_phi(self.gen.ptr(), "object")
+            .map_err(err)?;
+        for (value, block) in &incoming {
+            phi.add_incoming(&[(value as &dyn BasicValue, *block)]);
+        }
+        Ok(phi.as_basic_value().into_pointer_value())
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) -> Result<()> {
+        if let Stmt::OnPanic(vars) = stmt {
+            self.pending = Some(vars.clone());
+            return Ok(());
+        }
+        self.held = self.pending.take().unwrap_or_default();
+        match stmt {
+            Stmt::OnPanic(_) => unreachable!("handled above"),
+            Stmt::Let(var, value) => {
+                let ty = self.function.vars[var.0 as usize];
+                let result = self.value(value, ty)?;
+                self.set(*var, result)?;
+            }
+            Stmt::Assign(var, value) => {
+                let value = self.get(*value)?;
+                self.set(*var, value)?;
+            }
+            Stmt::Inc(var) => {
+                let object = self.get_ptr(*var)?;
+                self.inc(object)?;
+            }
+            Stmt::Dec(var) => {
+                let object = self.get_ptr(*var)?;
+                self.dec(object)?;
+            }
+            Stmt::Shape(..) => {}
+            Stmt::Free(var) => {
+                let object = self.get_ptr(*var)?;
+                self.call_runtime("hex_free", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+            }
+            Stmt::DecField(var, index) => {
+                let object = self.get_ptr(*var)?;
+                let field = self.load(
+                    self.gen.ptr().into(),
+                    object,
+                    FIELDS_OFFSET + 8 * u64::from(*index),
+                )?;
+                self.dec(field.into_pointer_value())?;
+            }
+            Stmt::Store(object, index, value) => {
+                let object = self.get_ptr(*object)?;
+                if let Some(value) = self.get(*value)? {
+                    self.store(value, object, FIELDS_OFFSET + 8 * u64::from(*index))?;
+                }
+            }
+            Stmt::DecElement(array, index) => {
+                let at = self.element(*array, *index, Ty::Obj)?;
+                let element = self
+                    .builder
+                    .build_load(self.gen.ptr(), at, "")
+                    .map_err(err)?;
+                self.dec(element.into_pointer_value())?;
+            }
+            Stmt::StoreElement(array, index, value) => {
+                let ty = self.function.vars[value.0 as usize];
+                if let Some(value) = self.get(*value)? {
+                    let at = self.element(*array, *index, ty)?;
+                    self.builder.build_store(at, value).map_err(err)?;
+                }
+            }
+            Stmt::SetGlobal(g, var) => {
+                if let (Some(at), Some(value)) = (self.global(*g), self.get(*var)?) {
+                    self.builder.build_store(at, value).map_err(err)?;
+                }
+            }
+            Stmt::Return(var) => {
+                match self.get(*var)? {
+                    Some(value) => self.builder.build_return(Some(&value)),
+                    None => self.builder.build_return(None),
+                }
+                .map_err(err)?;
+                self.done = true;
+            }
+            Stmt::Panic(message, at) => {
+                let at = self.program.locations[at.0 as usize].clone();
+                let message = self.get_ptr(*message)?;
+                let file = self.gen.bytes(&at.file);
+                let (u64_, i32_) = (
+                    Ty::Int {
+                        bits: 64,
+                        signed: false,
+                    },
+                    Ty::Int {
+                        bits: 32,
+                        signed: true,
+                    },
+                );
+                let i32t = self.gen.context.i32_type();
+                self.call_runtime(
+                    "hex_panic_string",
+                    &[
+                        (message.into(), Ty::Obj),
+                        (file.into(), Ty::Obj),
+                        (self.i64(at.file.len() as u64).into(), u64_),
+                        (i32t.const_int(u64::from(at.line), false).into(), i32_),
+                        (i32t.const_int(u64::from(at.col), false).into(), i32_),
+                    ],
+                    Ty::Unit,
+                )?;
+                let held = self.held.clone();
+                self.unwind(&held)?;
+                self.done = true;
+            }
+            Stmt::If { cond, then, else_ } => {
+                let cond = self.get_int(*cond)?;
+                let cond = self.truth(cond)?;
+                let (then_block, else_block) = (self.block_named("then"), self.block_named("else"));
+                self.builder
+                    .build_conditional_branch(cond, then_block, else_block)
+                    .map_err(err)?;
+                let mut merge = None;
+                for (block, stmts) in [(then_block, then), (else_block, else_)] {
+                    self.builder.position_at_end(block);
+                    self.done = false;
+                    self.block(stmts)?;
+                    if !self.done {
+                        let target = *merge.get_or_insert_with(|| self.block_named("merge"));
+                        self.builder
+                            .build_unconditional_branch(target)
+                            .map_err(err)?;
+                    }
+                }
+                match merge {
+                    Some(merge) => {
+                        self.builder.position_at_end(merge);
+                        self.done = false;
+                    }
+                    None => self.done = true,
+                }
+            }
+            Stmt::Loop { body, step, held } => {
+                let (head, next, exit) = (
+                    self.block_named("loop"),
+                    self.block_named("step"),
+                    self.block_named("exit"),
+                );
+                self.builder.build_unconditional_branch(head).map_err(err)?;
+                self.builder.position_at_end(head);
+                if self.function.conv == Conv::Hex {
+                    self.budget_check(held)?;
+                }
+                self.loops.push((exit, next));
+                self.done = false;
+                self.block(body)?;
+                if !self.done {
+                    self.builder.build_unconditional_branch(next).map_err(err)?;
+                }
+                self.builder.position_at_end(next);
+                self.done = false;
+                self.block(step)?;
+                if !self.done {
+                    self.builder.build_unconditional_branch(head).map_err(err)?;
+                }
+                self.loops.pop();
+                self.builder.position_at_end(exit);
+                self.done = false;
+            }
+            Stmt::Block { label, body } => {
+                let after = self.block_named("after");
+                self.exits.push((*label, after));
+                self.block(body)?;
+                if !self.done {
+                    self.builder
+                        .build_unconditional_branch(after)
+                        .map_err(err)?;
+                }
+                self.exits.pop();
+                self.builder.position_at_end(after);
+                self.done = false;
+            }
+            Stmt::Exit(label) => {
+                let (_, target) = *self
+                    .exits
+                    .iter()
+                    .rev()
+                    .find(|(l, _)| l == label)
+                    .expect("inside the block");
+                self.builder
+                    .build_unconditional_branch(target)
+                    .map_err(err)?;
+                self.done = true;
+            }
+            Stmt::Unreachable => {
+                self.trap()?;
+                self.done = true;
+            }
+            Stmt::Unwind => {
+                let held = self.held.clone();
+                self.unwind(&held)?;
+                self.done = true;
+            }
+            Stmt::Break | Stmt::Continue => {
+                let (exit, next) = *self.loops.last().expect("in a loop");
+                let target = if matches!(stmt, Stmt::Break) {
+                    exit
+                } else {
+                    next
+                };
+                self.builder
+                    .build_unconditional_branch(target)
+                    .map_err(err)?;
+                self.done = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// The address of the top-level value `g`, or `None` for a `unit`.
+    fn global(&self, g: GlobalId) -> Option<PointerValue<'ctx>> {
+        self.gen.globals[g.0 as usize].map(|g| g.as_pointer_value())
+    }
+
+    /// Panics with `message` at `at` when `condition` (an `i1`) holds,
+    /// releasing what the statement holds.
+    fn panic_if(&mut self, condition: IntValue<'ctx>, message: &str, at: &Location) -> Result<()> {
+        let (panic, next) = self.branch_out(condition, "panic")?;
+        self.builder.position_at_end(panic);
+        let u64_ = Ty::Int {
+            bits: 64,
+            signed: false,
+        };
+        let i32_ = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        let mut args = Vec::new();
+        for text in [message, at.file.as_str()] {
+            let bytes = self.gen.bytes(text);
+            args.push((bytes.into(), Ty::Obj));
+            args.push((self.i64(text.len() as u64).into(), u64_));
+        }
+        let i32t = self.gen.context.i32_type();
+        args.push((i32t.const_int(u64::from(at.line), false).into(), i32_));
+        args.push((i32t.const_int(u64::from(at.col), false).into(), i32_));
+        self.call_runtime("hex_panic", &args, Ty::Unit)?;
+        let held = self.held.clone();
+        self.unwind(&held)?;
+        self.builder.position_at_end(next);
+        Ok(())
+    }
+
+    /// `x op y` with the overflow check of `llvm.<name>.with.overflow`.
+    fn checked(
+        &mut self,
+        name: &str,
+        x: IntValue<'ctx>,
+        y: IntValue<'ctx>,
+        at: &Location,
+    ) -> Result<IntValue<'ctx>> {
+        let intrinsic =
+            Intrinsic::find(&format!("llvm.{name}.with.overflow")).expect("an intrinsic");
+        let f = intrinsic
+            .get_declaration(&self.gen.module, &[x.get_type().into()])
+            .expect("its declaration");
+        let call = self
+            .builder
+            .build_call(f, &[x.into(), y.into()], "")
+            .map_err(err)?;
+        let pair = basic(call.try_as_basic_value())
+            .expect("a pair")
+            .into_struct_value();
+        let result = self
+            .builder
+            .build_extract_value(pair, 0, "")
+            .map_err(err)?
+            .into_int_value();
+        let overflow = self
+            .builder
+            .build_extract_value(pair, 1, "")
+            .map_err(err)?
+            .into_int_value();
+        self.panic_if(overflow, "integer overflow", at)?;
+        Ok(result)
+    }
+
+    /// `x op y` on numbers of type `ty`; integer operations panic at `at`
+    /// on overflow and division by zero (§2, D17).
+    fn arith(
+        &mut self,
+        op: ArithOp,
+        ty: Ty,
+        x: BasicValueEnum<'ctx>,
+        y: BasicValueEnum<'ctx>,
+        at: &Location,
+    ) -> Result<BasicValueEnum<'ctx>> {
+        let b = &self.builder;
+        if let Ty::F32 | Ty::F64 = ty {
+            let (x, y) = (x.into_float_value(), y.into_float_value());
+            return Ok(match op {
+                ArithOp::Add | ArithOp::WrappingAdd => {
+                    b.build_float_add(x, y, "").map_err(err)?.into()
+                }
+                ArithOp::Sub | ArithOp::WrappingSub => {
+                    b.build_float_sub(x, y, "").map_err(err)?.into()
+                }
+                ArithOp::Mul | ArithOp::WrappingMul => {
+                    b.build_float_mul(x, y, "").map_err(err)?.into()
+                }
+                ArithOp::Div => b.build_float_div(x, y, "").map_err(err)?.into(),
+                ArithOp::Rem => {
+                    let symbol = if ty == Ty::F32 {
+                        "hex_f32_rem"
+                    } else {
+                        "hex_float_rem"
+                    };
+                    self.call_runtime(symbol, &[(x.into(), ty), (y.into(), ty)], ty)?
+                        .expect("a float")
+                }
+            });
+        }
+        let signed = matches!(ty, Ty::Int { signed: true, .. });
+        let (x, y) = (x.into_int_value(), y.into_int_value());
+        let wide = x.get_type().get_bit_width() == 128;
+        Ok(match op {
+            ArithOp::WrappingAdd => b.build_int_add(x, y, "").map_err(err)?.into(),
+            ArithOp::WrappingSub => b.build_int_sub(x, y, "").map_err(err)?.into(),
+            ArithOp::WrappingMul => b.build_int_mul(x, y, "").map_err(err)?.into(),
+            ArithOp::Mul if wide => {
+                // As the Cranelift backend: the runtime checks 128 bits.
+                let symbol = if signed {
+                    "hex_i128_mul_overflows"
+                } else {
+                    "hex_u128_mul_overflows"
+                };
+                let of = self
+                    .call_runtime(symbol, &[(x.into(), ty), (y.into(), ty)], Ty::Bool)?
+                    .expect("a bool")
+                    .into_int_value();
+                let of = self.truth(of)?;
+                self.panic_if(of, "integer overflow", at)?;
+                self.builder.build_int_mul(x, y, "").map_err(err)?.into()
+            }
+            ArithOp::Add | ArithOp::Sub | ArithOp::Mul => {
+                let name = match (op, signed) {
+                    (ArithOp::Add, true) => "sadd",
+                    (ArithOp::Add, false) => "uadd",
+                    (ArithOp::Sub, true) => "ssub",
+                    (ArithOp::Sub, false) => "usub",
+                    (_, true) => "smul",
+                    (_, false) => "umul",
+                };
+                self.checked(name, x, y, at)?.into()
+            }
+            ArithOp::Div | ArithOp::Rem => {
+                let t = x.get_type();
+                let zero = b
+                    .build_int_compare(IntPredicate::EQ, y, t.const_zero(), "")
+                    .map_err(err)?;
+                self.panic_if(zero, "division by zero", at)?;
+                let b = &self.builder;
+                let minus_one = b
+                    .build_int_compare(IntPredicate::EQ, y, t.const_all_ones(), "")
+                    .map_err(err)?;
+                if signed && op == ArithOp::Div {
+                    // `MIN / -1` does not fit (D17).
+                    let bits = t.get_bit_width();
+                    let min = t.const_int_arbitrary_precision(&min_words(bits));
+                    let is_min = b
+                        .build_int_compare(IntPredicate::EQ, x, min, "")
+                        .map_err(err)?;
+                    let both = b.build_and(is_min, minus_one, "").map_err(err)?;
+                    self.panic_if(both, "integer overflow", at)?;
+                }
+                if wide {
+                    let symbol = match (op, signed) {
+                        (ArithOp::Div, true) => "hex_i128_div",
+                        (ArithOp::Div, false) => "hex_u128_div",
+                        (_, true) => "hex_i128_rem",
+                        (_, false) => "hex_u128_rem",
+                    };
+                    return Ok(self
+                        .call_runtime(symbol, &[(x.into(), ty), (y.into(), ty)], ty)?
+                        .expect("an integer"));
+                }
+                let b = &self.builder;
+                match (op, signed) {
+                    (ArithOp::Div, true) => b.build_int_signed_div(x, y, "").map_err(err)?.into(),
+                    (ArithOp::Div, false) => {
+                        b.build_int_unsigned_div(x, y, "").map_err(err)?.into()
+                    }
+                    (_, false) => b.build_int_unsigned_rem(x, y, "").map_err(err)?.into(),
+                    (_, true) => {
+                        // `x % -1` is 0, and must not trap for `MIN`.
+                        let one = t.const_int(1, false);
+                        let y = b
+                            .build_select(minus_one, one, y, "")
+                            .map_err(err)?
+                            .into_int_value();
+                        b.build_int_signed_rem(x, y, "").map_err(err)?.into()
+                    }
+                }
+            }
+        })
+    }
+
+    fn value(&mut self, value: &Value, ty: Ty) -> Result<Option<BasicValueEnum<'ctx>>> {
+        let ptr = self.gen.ptr();
+        Ok(match value {
+            Value::Const(c) => match (c, self.gen.ty(ty)) {
+                (Const::Unit, _) | (_, None) => None,
+                (Const::Int(n), Some(t)) => {
+                    let t = t.into_int_type();
+                    Some(if t.get_bit_width() == 128 {
+                        t.const_int_arbitrary_precision(&[*n as u64, (*n >> 64) as u64])
+                            .into()
+                    } else {
+                        t.const_int(*n as u64, true).into()
+                    })
+                }
+                (Const::Float(x), Some(t)) => Some(t.into_float_type().const_float(*x).into()),
+                (Const::Bool(v), Some(t)) => {
+                    Some(t.into_int_type().const_int(u64::from(*v), false).into())
+                }
+                (Const::Char(c), Some(t)) => {
+                    Some(t.into_int_type().const_int(*c as u64, false).into())
+                }
+                (Const::Str(id), Some(_)) => {
+                    Some(self.gen.strings[id.0 as usize].as_pointer_value().into())
+                }
+            },
+            Value::CallClosure(closure, args) => {
+                let call = self.closure_call(*closure, args, ty)?;
+                basic(call.try_as_basic_value())
+            }
+            Value::Global(g) => {
+                let (Some(at), Some(t)) = (self.global(*g), self.gen.ty(ty)) else {
+                    return Ok(None);
+                };
+                // An object is immortal, never counted (T88).
+                Some(self.builder.build_load(t, at, "").map_err(err)?)
+            }
+            Value::FuncAddr(id) => {
+                let f = self.gen.functions[id.0 as usize]
+                    .as_global_value()
+                    .as_pointer_value();
+                Some(
+                    self.builder
+                        .build_ptr_to_int(f, self.gen.i64(), "")
+                        .map_err(err)?
+                        .into(),
+                )
+            }
+            Value::Call(callee, args) | Value::Borrow(callee, args) => {
+                let call = self.direct_call(*callee, args)?;
+                basic(call.try_as_basic_value())
+            }
+            Value::Runtime("hex_is_unique", args) => Some(self.is_unique(args[0])?),
+            Value::Runtime(symbol, args) => {
+                let mut values = Vec::new();
+                for a in args {
+                    if let Some(v) = self.get(*a)? {
+                        values.push((v, self.function.vars[a.0 as usize]));
+                    }
+                }
+                self.call_runtime(symbol, &values, ty)?
+            }
+            Value::Construct {
+                tag,
+                fields,
+                drop,
+                alloc,
+            } => Some(self.construct(*tag, fields, *drop, *alloc)?.into()),
+            Value::Reset(_) => unreachable!("expanded by rc"),
+            Value::Emptied(object) => {
+                let object = self.get_ptr(*object)?;
+                self.store(ptr.const_null().into(), object, DROP_OFFSET)?;
+                Some(object.into())
+            }
+            Value::NoReuse => Some(self.gen.no_reuse().into()),
+            Value::Tag(object) => {
+                let object = self.get_ptr(*object)?;
+                Some(self.load(self.gen.context.i32_type().into(), object, TAG_OFFSET)?)
+            }
+            Value::Length(array) => {
+                let array = self.get_ptr(*array)?;
+                Some(self.load(self.gen.i64().into(), array, ARRAY_LEN)?)
+            }
+            Value::Element(array, index) | Value::PeekElement(array, index) => {
+                let Some(t) = self.gen.ty(ty) else {
+                    return Ok(None);
+                };
+                let at = self.element(*array, *index, ty)?;
+                let element = self.builder.build_load(t, at, "").map_err(err)?;
+                if ty == Ty::Obj && matches!(value, Value::Element(..)) {
+                    // The variable owns a new reference.
+                    self.inc(element.into_pointer_value())?;
+                }
+                Some(element)
+            }
+            Value::Field(object, slot) | Value::Peek(object, slot) => {
+                let Some(t) = self.gen.ty(ty) else {
+                    return Ok(None);
+                };
+                let object = self.get_ptr(*object)?;
+                let field = self.load(t, object, FIELDS_OFFSET + 8 * u64::from(*slot))?;
+                if ty == Ty::Obj && matches!(value, Value::Field(..)) {
+                    // The variable owns a new reference.
+                    self.inc(field.into_pointer_value())?;
+                }
+                Some(field)
+            }
+            Value::Arith(op, x, y, at) => {
+                let (x, y) = (
+                    self.get(*x)?.expect("a number"),
+                    self.get(*y)?.expect("a number"),
+                );
+                let at = self.program.locations[at.0 as usize].clone();
+                Some(self.arith(*op, ty, x, y, &at)?)
+            }
+            Value::Neg(x, at) => {
+                let x = self.get(*x)?.expect("a number");
+                let at = self.program.locations[at.0 as usize].clone();
+                Some(match ty {
+                    Ty::F32 | Ty::F64 => self
+                        .builder
+                        .build_float_neg(x.into_float_value(), "")
+                        .map_err(err)?
+                        .into(),
+                    _ => {
+                        let zero = x.into_int_value().get_type().const_zero();
+                        self.arith(ArithOp::Sub, ty, zero.into(), x, &at)?
+                    }
+                })
+            }
+            Value::Not(x) => {
+                let x = self.get_int(*x)?;
+                let zero = x.get_type().const_zero();
+                let not = self
+                    .builder
+                    .build_int_compare(IntPredicate::EQ, x, zero, "")
+                    .map_err(err)?;
+                Some(self.boolean(not)?)
+            }
+            Value::Compare(op, x, y) => {
+                let operand = self.function.vars[x.0 as usize];
+                let (x, y) = (self.get(*x)?, self.get(*y)?);
+                let result = self.compare(*op, operand, x, y)?;
+                Some(self.boolean(result)?)
+            }
+            Value::IntToInt(x) => {
+                let from = self.function.vars[x.0 as usize];
+                let x = self.get_int(*x)?;
+                let to = self.gen.ty(ty).expect("an integer").into_int_type();
+                let (a, b) = (x.get_type().get_bit_width(), to.get_bit_width());
+                Some(match a.cmp(&b) {
+                    std::cmp::Ordering::Equal => x.into(),
+                    std::cmp::Ordering::Greater => self
+                        .builder
+                        .build_int_truncate(x, to, "")
+                        .map_err(err)?
+                        .into(),
+                    std::cmp::Ordering::Less if matches!(from, Ty::Int { signed: true, .. }) => {
+                        self.builder
+                            .build_int_s_extend(x, to, "")
+                            .map_err(err)?
+                            .into()
+                    }
+                    std::cmp::Ordering::Less => self
+                        .builder
+                        .build_int_z_extend(x, to, "")
+                        .map_err(err)?
+                        .into(),
+                })
+            }
+            Value::IntToFloat(x) => {
+                let signed = matches!(
+                    self.function.vars[x.0 as usize],
+                    Ty::Int { signed: true, .. }
+                );
+                let x = self.get_int(*x)?;
+                let t = self.gen.ty(ty).expect("a float").into_float_type();
+                Some(if signed {
+                    self.builder
+                        .build_signed_int_to_float(x, t, "")
+                        .map_err(err)?
+                        .into()
+                } else {
+                    self.builder
+                        .build_unsigned_int_to_float(x, t, "")
+                        .map_err(err)?
+                        .into()
+                })
+            }
+        })
+    }
+
+    /// Whether the object in `var` is unique (see the Cranelift backend):
+    /// a count of 1, and, while the task has an arena, its tag (T87); a
+    /// shared one with a count of 1 through the runtime (T85).
+    fn is_unique(&mut self, var: VarId) -> Result<BasicValueEnum<'ctx>> {
+        let object = self.get_ptr(var)?;
+        let i64 = self.gen.i64();
+        let count = self.load(i64.into(), object, 0)?.into_int_value();
+        let one = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, self.i64(1), "")
+            .map_err(err)?;
+        let (alone, tagged, other, slow, join) = (
+            self.block_named("alone"),
+            self.block_named("tagged"),
+            self.block_named("other"),
+            self.block_named("slow"),
+            self.block_named("unique"),
+        );
+        self.builder
+            .build_conditional_branch(one, alone, other)
+            .map_err(err)?;
+        let mut incoming: Vec<(IntValue<'ctx>, BasicBlock<'ctx>)> = Vec::new();
+        // A count of 1: unique without an arena, else by its tag.
+        self.builder.position_at_end(alone);
+        let header = self.header()?;
+        let current = self
+            .load(i64.into(), header, task::ARENA_TAG as u64)?
+            .into_int_value();
+        let no_arena = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, current, self.i64(0), "")
+            .map_err(err)?;
+        let yes = self.gen.context.bool_type().const_int(1, false);
+        incoming.push((yes, self.builder.get_insert_block().expect("a block")));
+        self.builder
+            .build_conditional_branch(no_arena, join, tagged)
+            .map_err(err)?;
+        self.builder.position_at_end(tagged);
+        let size = self.load(i64.into(), object, SIZE_OFFSET)?.into_int_value();
+        let tag = self
+            .builder
+            .build_right_shift(size, self.i64(32), false, "")
+            .map_err(err)?;
+        let same = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, tag, current, "")
+            .map_err(err)?;
+        incoming.push((same, tagged));
+        self.builder.build_unconditional_branch(join).map_err(err)?;
+        // Shared with a count of 1: the runtime decides, and unshares it.
+        self.builder.position_at_end(other);
+        let shared_one = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, self.i64(SHARED + 1), "")
+            .map_err(err)?;
+        let no = self.gen.context.bool_type().const_zero();
+        incoming.push((no, other));
+        self.builder
+            .build_conditional_branch(shared_one, slow, join)
+            .map_err(err)?;
+        self.builder.position_at_end(slow);
+        let unique = self
+            .call_runtime("hex_is_unique", &[(object.into(), Ty::Obj)], Ty::Bool)?
+            .expect("a bool")
+            .into_int_value();
+        let unique = self.truth(unique)?;
+        incoming.push((unique, slow));
+        self.builder.build_unconditional_branch(join).map_err(err)?;
+        self.builder.position_at_end(join);
+        let phi = self
+            .builder
+            .build_phi(self.gen.context.bool_type(), "")
+            .map_err(err)?;
+        for (value, block) in &incoming {
+            phi.add_incoming(&[(value as &dyn BasicValue, *block)]);
+        }
+        self.boolean(phi.as_basic_value().into_int_value())
+    }
+
+    /// A new object for constructor `tag` holding `fields`, where `alloc`
+    /// says (see the Cranelift backend).
+    fn construct(
+        &mut self,
+        tag: u32,
+        fields: &[VarId],
+        drop: Option<crate::ir::FuncId>,
+        alloc: Alloc,
+    ) -> Result<PointerValue<'ctx>> {
+        let tys: Vec<Ty> = fields
+            .iter()
+            .map(|f| self.function.vars[f.0 as usize])
+            .collect();
+        let slot = |t: Ty| -> u64 {
+            match t {
+                Ty::Int { bits: 128, .. } => 16,
+                _ => 8,
+            }
+        };
+        let bytes = FIELDS_OFFSET + tys.iter().map(|t| slot(*t)).sum::<u64>();
+        let size = self.i64(bytes);
+        let drop = match drop {
+            Some(id) => self.gen.functions[id.0 as usize]
+                .as_global_value()
+                .as_pointer_value(),
+            None => self.gen.ptr().const_null(),
+        };
+        // As `hex_alloc` leaves them: a field narrower than its slot leaves
+        // the rest of it zero.
+        let zero_narrow = |emit: &Self, object: PointerValue<'ctx>| -> Result<()> {
+            let mut offset = FIELDS_OFFSET;
+            for ty in &tys {
+                if !matches!(ty, Ty::Obj | Ty::F64 | Ty::Int { bits: 64 | 128, .. }) {
+                    emit.store(emit.i64(0).into(), object, offset)?;
+                }
+                offset += slot(*ty);
+            }
+            Ok(())
+        };
+        let object = match alloc {
+            Alloc::Heap => self.allocate(size, drop)?,
+            Alloc::Stack => {
+                // A slot of the frame, at its start, so a loop uses it again
+                // (T86): a count of 1, a size of 0.
+                let entry = self.value.get_first_basic_block().expect("an entry block");
+                let at_start = self.gen.context.create_builder();
+                match entry.get_first_instruction() {
+                    Some(first) => at_start.position_before(&first),
+                    None => at_start.position_at_end(entry),
+                }
+                let storage = self.gen.context.i8_type().array_type(bytes as u32);
+                let object = at_start.build_alloca(storage, "stack").map_err(err)?;
+                if let Some(instruction) = object.as_instruction() {
+                    let _ = instruction.set_alignment(8);
+                }
+                self.store(self.i64(1).into(), object, 0)?;
+                self.store(self.i64(0).into(), object, SIZE_OFFSET)?;
+                self.store(drop.into(), object, DROP_OFFSET)?;
+                zero_narrow(self, object)?;
+                object
+            }
+            Alloc::Reuse(token) => {
+                // A token with memory is an emptied object, unique: the
+                // static one with no memory never is (T84).
+                let token = self.get_ptr(token)?;
+                let count = self.load(self.gen.i64().into(), token, 0)?.into_int_value();
+                let has_memory = self
+                    .builder
+                    .build_int_compare(IntPredicate::EQ, count, self.i64(1), "")
+                    .map_err(err)?;
+                let (reused, fresh, join) = (
+                    self.block_named("reused"),
+                    self.block_named("fresh"),
+                    self.block_named("built"),
+                );
+                self.builder
+                    .build_conditional_branch(has_memory, reused, fresh)
+                    .map_err(err)?;
+                self.builder.position_at_end(fresh);
+                let new = self.allocate(size, drop)?;
+                let fresh_end = self.builder.get_insert_block().expect("a block");
+                self.builder.build_unconditional_branch(join).map_err(err)?;
+                self.builder.position_at_end(reused);
+                self.store(drop.into(), token, DROP_OFFSET)?;
+                zero_narrow(self, token)?;
+                let reused_end = self.builder.get_insert_block().expect("a block");
+                self.builder.build_unconditional_branch(join).map_err(err)?;
+                self.builder.position_at_end(join);
+                let phi = self.builder.build_phi(self.gen.ptr(), "").map_err(err)?;
+                phi.add_incoming(&[
+                    (&new as &dyn BasicValue, fresh_end),
+                    (&token as &dyn BasicValue, reused_end),
+                ]);
+                phi.as_basic_value().into_pointer_value()
+            }
+        };
+        self.store(self.i64(u64::from(tag)).into(), object, TAG_OFFSET)?;
+        let mut offset = FIELDS_OFFSET;
+        for (field, ty) in fields.iter().zip(&tys) {
+            if let Some(v) = self.get(*field)? {
+                self.store(v, object, offset)?;
+            }
+            offset += slot(*ty);
+        }
+        Ok(object)
+    }
+
+    /// `x op y`, as an `i1`, for operands of type `ty`; `unit` operands
+    /// have no value.
+    fn compare(
+        &mut self,
+        op: CmpOp,
+        ty: Ty,
+        x: Option<BasicValueEnum<'ctx>>,
+        y: Option<BasicValueEnum<'ctx>>,
+    ) -> Result<IntValue<'ctx>> {
+        let (Some(x), Some(y)) = (x, y) else {
+            // `()` equals `()`.
+            let equal = matches!(op, CmpOp::Eq | CmpOp::Le | CmpOp::Ge);
+            return Ok(self
+                .gen
+                .context
+                .bool_type()
+                .const_int(u64::from(equal), false));
+        };
+        let b = &self.builder;
+        if let Ty::F32 | Ty::F64 = ty {
+            return self.float_compare(op, x.into_float_value(), y.into_float_value());
+        }
+        let signed = matches!(ty, Ty::Int { signed: true, .. });
+        let predicate = match (op, signed) {
+            (CmpOp::Eq, _) => IntPredicate::EQ,
+            (CmpOp::Ne, _) => IntPredicate::NE,
+            (CmpOp::Lt, true) => IntPredicate::SLT,
+            (CmpOp::Le, true) => IntPredicate::SLE,
+            (CmpOp::Gt, true) => IntPredicate::SGT,
+            (CmpOp::Ge, true) => IntPredicate::SGE,
+            (CmpOp::Lt, false) => IntPredicate::ULT,
+            (CmpOp::Le, false) => IntPredicate::ULE,
+            (CmpOp::Gt, false) => IntPredicate::UGT,
+            (CmpOp::Ge, false) => IntPredicate::UGE,
+        };
+        if x.is_pointer_value() {
+            let i64 = self.gen.i64();
+            let x = b
+                .build_ptr_to_int(x.into_pointer_value(), i64, "")
+                .map_err(err)?;
+            let y = b
+                .build_ptr_to_int(y.into_pointer_value(), i64, "")
+                .map_err(err)?;
+            return b.build_int_compare(predicate, x, y, "").map_err(err);
+        }
+        b.build_int_compare(predicate, x.into_int_value(), y.into_int_value(), "")
+            .map_err(err)
+    }
+
+    /// Floats compare as `==` and ordering do in Hex (§2): NaN equals NaN
+    /// and is greater than everything else, and `0.0` equals `-0.0`.
+    fn float_compare(
+        &mut self,
+        op: CmpOp,
+        x: inkwell::values::FloatValue<'ctx>,
+        y: inkwell::values::FloatValue<'ctx>,
+    ) -> Result<IntValue<'ctx>> {
+        let b = &self.builder;
+        let nan_x = b
+            .build_float_compare(FloatPredicate::UNO, x, x, "")
+            .map_err(err)?;
+        let nan_y = b
+            .build_float_compare(FloatPredicate::UNO, y, y, "")
+            .map_err(err)?;
+        let equal = {
+            let ieee = b
+                .build_float_compare(FloatPredicate::OEQ, x, y, "")
+                .map_err(err)?;
+            let both = b.build_and(nan_x, nan_y, "").map_err(err)?;
+            b.build_or(ieee, both, "").map_err(err)?
+        };
+        // `a < c` with NaN last.
+        let less = |a, c, nan_a: IntValue<'ctx>, nan_c| -> Result<IntValue<'ctx>> {
+            let ieee = b
+                .build_float_compare(FloatPredicate::OLT, a, c, "")
+                .map_err(err)?;
+            let not_nan_a = b.build_not(nan_a, "").map_err(err)?;
+            let only_c = b.build_and(nan_c, not_nan_a, "").map_err(err)?;
+            b.build_or(ieee, only_c, "").map_err(err)
+        };
+        Ok(match op {
+            CmpOp::Eq => equal,
+            CmpOp::Ne => b.build_not(equal, "").map_err(err)?,
+            CmpOp::Lt => less(x, y, nan_x, nan_y)?,
+            CmpOp::Gt => less(y, x, nan_y, nan_x)?,
+            CmpOp::Le => {
+                let lt = less(x, y, nan_x, nan_y)?;
+                b.build_or(lt, equal, "").map_err(err)?
+            }
+            CmpOp::Ge => {
+                let gt = less(y, x, nan_y, nan_x)?;
+                b.build_or(gt, equal, "").map_err(err)?
+            }
+        })
+    }
+}
+
+/// The words of the least integer of `bits` bits, as LLVM takes them.
+fn min_words(bits: u32) -> [u64; 2] {
+    let min = i128::MIN >> (128 - bits);
+    [min as u64, (min >> 64) as u64]
+}
+
+/// A local symbol for the IR function `index`: letters, digits and `_`.
+fn symbol_name(index: usize, name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("hx{index}_{clean}")
+}

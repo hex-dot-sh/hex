@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: stderr
+---
+hex: `--release` builds with LLVM 19, which this `hex` was built without; build `hex` with LLVM (`cargo build -p hex-cli --features llvm`), or leave out `--release` to build with Cranelift

@@ -28,6 +28,10 @@ use std::sync::OnceLock;
 use crate::panic::{Failure, PANIC_STATUS};
 use crate::task::{self, TaskHeader};
 
+/// Set in the number of entries of a table whose entries give end
+/// addresses (see [`Code::read`]).
+pub const RANGES: usize = 1 << 63;
+
 /// The table the compiler writes; see [`Code::read`].
 static TABLE: AtomicPtr<u64> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -59,18 +63,25 @@ impl Code {
     /// address, its size, its first landing pad and how many it has), then
     /// three words for each landing pad (the offsets in its function of
     /// the return address and the pad, and the frame offset).
+    ///
+    /// With [`RANGES`] set in the number, the second word of each is the
+    /// end address instead of the size: LLVM's code (T92) is one range, a
+    /// section whose ends the linker gives.
     unsafe fn read(table: *const u64) -> Code {
         let mut code = Code::default();
         if table.is_null() {
             return code;
         }
         let word = |i: usize| unsafe { *table.add(i) } as usize;
-        let count = word(0);
+        let ranges = word(0) & RANGES != 0;
+        let count = word(0) & !RANGES;
         let pads = 1 + 4 * count;
         for f in 0..count {
             let at = 1 + 4 * f;
-            let (start, size, first, sites) = (word(at), word(at + 1), word(at + 2), word(at + 3));
-            code.functions.push((start, start + size));
+            let (start, second, first, sites) =
+                (word(at), word(at + 1), word(at + 2), word(at + 3));
+            let end = if ranges { second } else { start + second };
+            code.functions.push((start, end));
             for site in first..first + sites {
                 let at = pads + 3 * site;
                 let (ret, pad, frame) = (word(at), word(at + 1), word(at + 2));

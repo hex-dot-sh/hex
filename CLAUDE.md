@@ -41,7 +41,7 @@ roadmap:
 Cargo workspace di `crates/`:
 - `hex-syntax`   lexer, parser, AST
 - `hex-types`    type checker
-- `hex-codegen`  Cranelift
+- `hex-codegen`  Cranelift, dan LLVM 19 untuk `--release` (feature `llvm`)
 - `hex-runtime`  reference counting, panic, scheduler, io, Task/Shared/
   Channel, server HTTP, runner `hex test`
 - `hex-cli`      perintah `hex`

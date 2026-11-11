@@ -745,7 +745,7 @@ bench/      suite Performance plan dan penjaga regresi
 
 ### F4. LLVM untuk `--release`
 
-- [ ] **T92: Backend LLVM dasar** (D60). `inkwell` dengan LLVM 19,
+- [x] **T92: Backend LLVM dasar** (D60). `inkwell` dengan LLVM 19,
   di belakang feature Cargo `llvm`, ditambah LLVM 19 di image Docker
   (apt.llvm.org). IR Hex diterjemahkan ke LLVM,
   dengan:
@@ -756,6 +756,78 @@ bench/      suite Performance plan dan penjaga regresi
 
   `hex build --release` memakai LLVM, sedangkan `hex build` dan `hex dev`
   tetap Cranelift. Test: `examples/m1/` dengan LLVM.
+  Catatan:
+  - **Pemasangan:**
+    - `inkwell` 0.11 (`llvm19-1`) opsional di `hex-codegen`, lewat feature
+      `llvm`;
+    - di `hex-cli` feature itu default, dan
+      `cargo build -p hex-cli --no-default-features` membangun `hex` tanpa
+      LLVM;
+    - `.cargo/config.toml` menunjuk `llvm@19` dari Homebrew
+      (`LLVM_SYS_191_PREFIX`), dan nilai dari environment tetap menang;
+    - image Docker memasang `llvm-19-dev`, Polly, zstd dan zlib dari
+      apt.llvm.org, dengan `LLVM_SYS_191_PREFIX=/usr/lib/llvm-19`.
+  - **`hex build --release`** memakai `hex_codegen::llvm::object`. Tanpa
+    LLVM, perintah itu berhenti dengan error yang menyebut cara membangun
+    `hex` dengan LLVM, atau membangun tanpa `--release` (snapshot
+    `release_needs_llvm`). Catatan "LLVM comes in M3" dihapus.
+  - **Terjemahan** (`hex-codegen/src/llvm.rs`), dari IR yang sama dengan
+    Cranelift:
+    - setiap variabel IR mendapat satu `alloca`, yang dijadikan register
+      oleh `default<O2>`;
+    - fungsi Hex memakai `tailcc`, dan `let r = call f(..); return r`
+      antarfungsi Hex menjadi `musttail`. `hex_main`, fungsi drop dan
+      runtime memakai C, dengan `zeroext`/`signext` untuk argumen sempit
+      ke runtime;
+    - header task diambil dari `llvm.frameaddress` yang di-mask, untuk
+      cek stack (D46), jatah (D30), tag arena, dan cek unik inline;
+    - overflow lewat `llvm.*.with.overflow`. Perkalian `i128` dengan cek,
+      pembagian `i128` dan sisa float lewat runtime, seperti di
+      Cranelift. Perbandingan float memakai aturan Hex (NaN sama dengan
+      NaN dan paling akhir);
+    - konstruktor, reuse, `Emptied`, objek stack (alloca di blok masuk)
+      dan string statis memakai tata letak yang sama;
+    - target adalah mesin host (CPU dan fiturnya), PIC, `default<O2>`.
+  - **Unwinding:**
+    - semua fungsi memakai `frame-pointer=all` dan satu section
+      (`__TEXT,__hexcode` di macOS, `hex_code` di Linux);
+    - `hex_code_table` berisi satu rentang, ujung section dari linker;
+    - runtime menerima tabel rentang lewat bit `RANGES` (bit 63 jumlah
+      entri), sehingga kata kedua menjadi alamat akhir, bukan ukuran;
+    - panic melepas yang dipegang fungsinya sendiri lalu memanggil
+      `hex_unwind`, dan walker melewati frame LLVM sampai `enter`.
+
+    Landing pad belum ada (T93). Akibatnya, yang dipegang pemanggil tidak
+    dilepas saat panic atau pembatalan lewat, dan guard
+    `Shared.update`/`modify` yang tertinggal membuat kuncinya tidak
+    pernah dilepas.
+  - **Uji coba seluruh e2e lewat LLVM** (sementara, tidak di-commit):
+    - 63 dari 87 lolos;
+    - 22 gagal hanya karena leak check setelah panic atau pembatalan;
+    - 2 macet di kunci `Shared` setelah panic di `modify`.
+
+    Semuanya bagian dari T93. Program yang tidak panic memberi keluaran
+    yang sama, termasuk tail call dalam, preemption, task, channel,
+    arena, HTTP dan `hex test`.
+  - **Angka** (A/B berurutan, macOS):
+    - binary trees 2.640 → 2.534 ms (−4%);
+    - JSON 757 → 683 ms (−10%);
+    - statistik `HEX_STATS` sama persis;
+    - build `--release` program JSON 0,12 → 0,38 s;
+    - penjaga (load 10–27): JSON 875 → 686 ms (−21,6%), binary trees
+      dalam noise. HTTP plaintext 256 koneksi ditandai, tetapi A/B
+      berurutan, satu server sekaligus, median 3 ronde, setara: plaintext
+      139,4 ribu (Cranelift) lawan 140,8 ribu (LLVM) req/s, dan JSON 139,4
+      ribu lawan 140,0 ribu req/s;
+    - baseline waktu JSON macOS (beserta Rust dari run yang sama)
+      diperbarui.
+  - **Test:**
+    - e2e `release_builds_the_m1_examples_with_llvm` membangun kelima
+      contoh M1 dengan `--release`, keluaran sama, stderr kosong, tanpa
+      leak;
+    - `release_needs_llvm` (tanpa feature) memeriksa error-nya;
+    - `scripts/linux-check.sh` kini menjalankan contoh M1 `--release`
+      lewat LLVM di arm64 dan x86-64.
 - [ ] **T93: Panic dan pembatalan di LLVM** (D22, T69). Landing pad di
   LLVM, dan batas `enter`. Mekanismenya dicatat sebagai keputusan. Test:
   semua test unwinding, pembatalan dan leak.

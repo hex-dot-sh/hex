@@ -13,6 +13,19 @@ RUN apt-get update \
         curl golang-go \
     && rm -rf /var/lib/apt/lists/*
 
+# LLVM 19 from apt.llvm.org, for the `llvm` feature of `hex build --release`
+# (D60, T92). llvm-sys links it statically, which needs Polly, zstd and
+# zlib as well.
+RUN curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+        -o /etc/apt/trusted.gpg.d/apt.llvm.org.asc \
+    && echo "deb http://apt.llvm.org/bookworm/ llvm-toolchain-bookworm-19 main" \
+        >/etc/apt/sources.list.d/llvm.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends llvm-19-dev libpolly-19-dev \
+        libzstd-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+ENV LLVM_SYS_191_PREFIX=/usr/lib/llvm-19
+
 RUN rustup component add rustfmt clippy
 
 WORKDIR /src

@@ -1,0 +1,4 @@
+[env]
+# LLVM 19 for the optional `llvm` feature (D60, T92): Homebrew's `llvm@19`
+# on Apple silicon. A value set in the environment, as Docker's, wins.
+LLVM_SYS_191_PREFIX = "/opt/homebrew/opt/llvm@19"

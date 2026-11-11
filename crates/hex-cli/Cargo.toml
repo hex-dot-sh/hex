@@ -14,5 +14,11 @@ hex-types = { path = "../hex-types" }
 hex-codegen = { path = "../hex-codegen" }
 hex-lsp = { path = "../hex-lsp" }
 
+[features]
+# `hex build --release` through LLVM 19 (D60, T92); `--no-default-features`
+# builds `hex` without it, where `--release` is an error.
+default = ["llvm"]
+llvm = ["hex-codegen/llvm"]
+
 [dev-dependencies]
 insta.workspace = true

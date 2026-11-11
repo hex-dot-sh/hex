@@ -1,10 +1,11 @@
 //! `hex build`: from a `.hex` file, or a package, to a binary (T37, D19, T57).
 //!
 //! The program and the modules it uses are checked, compiled to an object
-//! file with Cranelift, and linked by `cc` with `libhex_runtime.a`, found
-//! through `HEX_RUNTIME_LIB` or next to the `hex` executable. The binary is
-//! written to the working directory. A file is named after itself
-//! (`app.hex` writes `./app`); a package is named after `[package].name`.
+//! file with Cranelift, or with LLVM for `--release` (D60, T92), and
+//! linked by `cc` with `libhex_runtime.a`, found through `HEX_RUNTIME_LIB`
+//! or next to the `hex` executable. The binary is written to the working
+//! directory. A file is named after itself (`app.hex` writes `./app`); a
+//! package is named after `[package].name`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -33,7 +34,8 @@ With no file, in a directory that has `hex.toml`, the program is
 the package, so package `todo-api` writes `./todo-api`.
 
 Options:
-  --release   Optimize the build; in M1 with Cranelift, LLVM comes in M3
+  --release   Optimize the build with LLVM; without it, Cranelift builds
+              quickly
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -69,8 +71,9 @@ pub fn run(args: &[String]) -> ExitCode {
         [file] => (PathBuf::from(file), None),
         _ => return usage("give one file to build, as in `hex build hello.hex`"),
     };
-    if release {
-        eprintln!("note: `--release` optimizes with Cranelift in M1; LLVM comes in M3");
+    if release && !cfg!(feature = "llvm") {
+        eprintln!("hex: {NO_LLVM}");
+        return ExitCode::from(FAILED);
     }
     let opt = if release { Opt::Speed } else { Opt::None };
     let (path, name) = target;
@@ -185,7 +188,10 @@ pub(crate) fn emit(
     opt: Opt,
     output: &Path,
 ) -> Result<(), String> {
-    let object = backend::object(program, stem, opt)?;
+    let object = match opt {
+        Opt::None => backend::object(program, stem, opt)?,
+        Opt::Speed => release_object(program, stem)?,
+    };
     let runtime = runtime_lib()?;
     let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
     std::fs::write(&object_path, object).map_err(|e| {
@@ -198,6 +204,22 @@ pub(crate) fn emit(
     let linked = link(&object_path, &runtime, output);
     let _ = std::fs::remove_file(&object_path);
     linked
+}
+
+/// Why `--release` fails in a `hex` built without LLVM (D60).
+const NO_LLVM: &str = "`--release` builds with LLVM 19, which this `hex` was built without; \
+     build `hex` with LLVM (`cargo build -p hex-cli --features llvm`), \
+     or leave out `--release` to build with Cranelift";
+
+/// The object file for `--release`, through LLVM (T92).
+#[cfg(feature = "llvm")]
+fn release_object(program: &hex_codegen::ir::Program, stem: &str) -> Result<Vec<u8>, String> {
+    hex_codegen::llvm::object(program, stem)
+}
+
+#[cfg(not(feature = "llvm"))]
+fn release_object(_: &hex_codegen::ir::Program, _: &str) -> Result<Vec<u8>, String> {
+    Err(NO_LLVM.to_string())
 }
 
 /// Prints the diagnostics; returns how many are errors.

@@ -235,7 +235,48 @@ fn a_missing_file_fails_with_one() {
 }
 
 #[test]
-fn release_builds_note_that_llvm_comes_later() {
+#[cfg(feature = "llvm")]
+fn release_builds_the_m1_examples_with_llvm() {
+    // T92 (D60): `--release` compiles through LLVM, quietly, and the M1
+    // examples print what they do in a debug build, with nothing leaked.
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
+    let expected = [
+        ("hello", "Hello, Hex!\n"),
+        ("fib", "fib(20) = 6765\nfibFast(90) = 2880067194370816120\n"),
+        ("shapes", "total area: 25.141592653589793\n"),
+        (
+            "mutation",
+            "total: 10\n[1, 2, 3] [99, 2, 3]\nhome: 1\nsum: 30\n",
+        ),
+        ("errors", "age: 42\nerror: BadAge(NotANumber(\"abc\"))\n"),
+    ];
+    runtime();
+    for (name, stdout) in expected {
+        let dir = workdir(&format!("release-{name}"));
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", "--release"])
+            .arg(examples.join(format!("{name}.hex")))
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "{name}: {stderr}");
+        assert_eq!(stderr, "", "{name}");
+        let output = Command::new(dir.join(name))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let (out, err) = text(&output);
+        assert_eq!((out.as_str(), err.as_str()), (stdout, ""), "{name}");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+#[cfg(not(feature = "llvm"))]
+fn release_needs_llvm() {
+    // D60: a `hex` built without LLVM says so, and how to go on.
     runtime();
     let dir = workdir("release");
     let file = dir.join("fast.hex");
@@ -247,10 +288,9 @@ fn release_builds_note_that_llvm_comes_later() {
         .output()
         .unwrap();
     let (_, stderr) = text(&built);
-    assert!(built.status.success(), "{stderr}");
-    assert!(stderr.contains("LLVM comes in M3"), "{stderr}");
-    let output = Command::new(dir.join("fast")).output().unwrap();
-    assert_eq!(text(&output).0, "optimized\n");
+    assert_eq!(built.status.code(), Some(1));
+    insta::assert_snapshot!(stderr);
+    assert!(!dir.join("fast").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

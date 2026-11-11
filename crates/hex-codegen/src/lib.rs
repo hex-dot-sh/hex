@@ -1,11 +1,14 @@
 //! Code generation: the typed AST is lowered to a monomorphic IR with
 //! explicit reference counting ([`lower`], [`rc`]), which a backend turns
-//! into machine code through Cranelift (T36).
+//! into machine code through Cranelift (T36), or, for `--release`, through
+//! LLVM (module `llvm`, with the `llvm` feature; D60, T92).
 //! M1: plain reference counting (no Perceus yet); see docs/roadmap.md.
 
 pub mod backend;
 pub mod escape;
 pub mod ir;
+#[cfg(feature = "llvm")]
+pub mod llvm;
 pub mod lower;
 pub mod rc;
 

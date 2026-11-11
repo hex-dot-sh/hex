@@ -49,7 +49,7 @@ go_port=18602
 start "$work/hex/bench-hex" "$hex_port"
 start "$work/go-server" "$go_port"
 go_name="Go $(go env GOVERSION | sed 's/go//') net/http"
-name_of() { if [[ $1 == hex ]]; then echo "Hex (M3, Cranelift)"; else echo "$go_name"; fi; }
+name_of() { if [[ $1 == hex ]]; then echo "Hex (M3, LLVM)"; else echo "$go_name"; fi; }
 
 # The two servers run at once, and each measurement takes Hex then Go, so
 # both see the same machine; with ROUNDS > 1 each number is the median of
