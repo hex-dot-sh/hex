@@ -55,6 +55,15 @@ pub struct Def {
     pub visibility: Visibility,
 }
 
+/// A trait declared in a program (T98): its type parameters and `self`,
+/// the type that implements it, then its operations in order.
+#[derive(Clone, Debug)]
+pub struct TraitInfo {
+    pub params: Vec<DefId>,
+    pub self_type: DefId,
+    pub members: Vec<DefId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefKind {
     /// A value bound by `let`, a parameter or a pattern. `mutable` for
@@ -68,6 +77,9 @@ pub enum DefKind {
     /// `'a`, declared by a type or introduced by an annotation (D5).
     TypeVar,
     Module,
+    /// A trait declared in a program (M4, T98). Like a module, it has
+    /// members: its operations, `Describe.describe` (D70).
+    Trait,
 }
 
 #[derive(Debug, Default)]
@@ -79,8 +91,11 @@ pub struct Resolution {
     pub uses: HashMap<Span, DefId>,
     /// The definition each binding creates, by the span of the bound name.
     pub bindings: HashMap<Span, DefId>,
-    /// The members of each module, by the module's definition.
+    /// The members of each module, by the module's definition, and of
+    /// each trait.
     pub modules: HashMap<DefId, Members>,
+    /// Each trait declared in the program, by its definition (T98).
+    pub traits: HashMap<DefId, TraitInfo>,
     /// The files loaded for the modules the program uses, each after the
     /// files it uses, so they can be checked in this order (D14).
     pub files: Vec<LoadedFile>,
@@ -374,6 +389,18 @@ struct Resolver<'a> {
     /// The test file being resolved and its module: in it, `Api.routes`
     /// names the module's own `routes` (T77).
     test_file: Option<(Span, Vec<String>)>,
+    /// Where `self` may name a type: in a trait, the trait's `self`; in an
+    /// `impl`, the type it is for (T99).
+    self_type: SelfType,
+}
+
+/// What `self` names in a type.
+#[derive(Clone, Copy)]
+enum SelfType {
+    Nothing,
+    /// The trait's `self` variable.
+    Trait(DefId),
+    Impl,
 }
 
 /// Built-in names (D21.6 for `panic`), including the error types that the
@@ -430,6 +457,7 @@ impl<'a> Resolver<'a> {
             spreading: false,
             tests: false,
             test_file: None,
+            self_type: SelfType::Nothing,
         }
     }
 
@@ -1161,14 +1189,18 @@ impl<'a> Resolver<'a> {
                 self.res.modules.insert(id, members);
                 self.scope().modules.push((name.text.clone(), id));
             }
-            // Traits are only parsed in M1 (T33 rejects them); their members
-            // use `self`, which needs trait resolution.
-            ItemKind::Trait { .. } => {}
+            ItemKind::Trait {
+                name,
+                params,
+                members,
+            } => self.trait_item(name, params, members),
             ItemKind::Impl {
                 for_type, items, ..
             } => {
                 self.type_expr(for_type);
+                let outer = std::mem::replace(&mut self.self_type, SelfType::Impl);
                 self.items(items, top_level);
+                self.self_type = outer;
             }
             ItemKind::Open(path) => self.open(path, false),
             ItemKind::Include(path) => self.open(path, true),
@@ -1412,8 +1444,9 @@ impl<'a> Resolver<'a> {
         match &ty.kind {
             TypeExprKind::Var(name) => self.type_var(name),
             TypeExprKind::Named { path, args } => {
-                if !matches!(path.segments.as_slice(), [name] if name.text == "self") {
-                    self.use_path(Ns::Type, path);
+                match path.segments.as_slice() {
+                    [name] if name.text == "self" => self.self_type_use(name),
+                    _ => self.use_path(Ns::Type, path),
                 }
                 args.iter().for_each(|arg| self.type_expr(arg));
             }
@@ -1423,6 +1456,119 @@ impl<'a> Resolver<'a> {
                 self.type_expr(ret);
             }
         }
+    }
+
+    /// `self` in a type: the type that implements the trait (§8).
+    fn self_type_use(&mut self, name: &Name) {
+        match self.self_type {
+            SelfType::Trait(id) => {
+                self.res.uses.insert(name.span, id);
+            }
+            // The type the `impl` is for (T99).
+            SelfType::Impl => {}
+            SelfType::Nothing => self.report(
+                Diagnostic::error("`self` is used outside a trait", name.span)
+                    .with_label("no trait here")
+                    .with_help(
+                        "`self` names the type that implements a trait, inside the trait's \
+                         declarations; write the type itself here",
+                    ),
+            ),
+        }
+    }
+
+    /// `trait Name<'a> = { let member: type }` (§8, T98): a definition
+    /// with its operations as members, as a module has, and its own type
+    /// variables: its parameters and `self`. The checker checks the rest.
+    fn trait_item(&mut self, name: &Name, params: &[Name], members: &[Item]) {
+        let earlier = self
+            .scope()
+            .modules
+            .iter()
+            .find(|(n, _)| *n == name.text)
+            .map(|(_, id)| *id);
+        let earlier = earlier.and_then(|id| self.res.defs[id.0 as usize].span);
+        if let Some(first) = earlier {
+            let text = &name.text;
+            self.report(
+                Diagnostic::error(format!("`{text}` is defined twice"), name.span)
+                    .with_label("defined again here")
+                    .with_secondary(first, "first defined here")
+                    .with_help(
+                        "rename one of them; traits and modules in one module need different names",
+                    ),
+            );
+        }
+        let id = self.new_def(&name.text, DefKind::Trait, Some(name.span));
+        let mut vars = Vec::new();
+        let mut param_ids = Vec::new();
+        for param in params {
+            let param_id = self.new_def(&param.text, DefKind::TypeVar, Some(param.span));
+            vars.push((param.text.clone(), param_id));
+            param_ids.push(param_id);
+        }
+        // `self` is written without a declaration, so it has no span.
+        let self_id = self.new_def("self", DefKind::TypeVar, None);
+        let outer_vars = std::mem::replace(&mut self.type_vars, TypeVars::Declared(vars));
+        let outer_self = std::mem::replace(&mut self.self_type, SelfType::Trait(self_id));
+        self.scopes.push(Scope::default());
+        let mut member_ids = Vec::new();
+        for member in members {
+            let ItemKind::LetDecl {
+                name: member_name,
+                annotation,
+                bounds,
+            } = &member.kind
+            else {
+                // The parser reported it.
+                continue;
+            };
+            self.type_expr(annotation);
+            for bound in bounds {
+                self.type_var(&bound.var);
+            }
+            let earlier = self
+                .scope()
+                .values
+                .iter()
+                .find(|(n, _)| *n == member_name.text)
+                .map(|(_, id)| *id);
+            let earlier = earlier.and_then(|id| self.res.defs[id.0 as usize].span);
+            if let Some(first) = earlier {
+                let (text, trait_name) = (&member_name.text, &name.text);
+                self.report(
+                    Diagnostic::error(
+                        format!("`{text}` is declared twice in trait `{trait_name}`"),
+                        member_name.span,
+                    )
+                    .with_label("declared again here")
+                    .with_secondary(first, "first declared here")
+                    .with_help("remove one of them, or give it another name"),
+                );
+            }
+            let member_id = self.define(
+                Ns::Value,
+                member_name,
+                DefKind::Value {
+                    mutable: false,
+                    top_level: true,
+                },
+            );
+            member_ids.push(member_id);
+        }
+        let scope = self.scopes.pop().expect("pushed above");
+        self.self_type = outer_self;
+        self.type_vars = outer_vars;
+        self.res.modules.insert(id, scope.members());
+        self.res.traits.insert(
+            id,
+            TraitInfo {
+                params: param_ids,
+                self_type: self_id,
+                members: member_ids,
+            },
+        );
+        self.scope().modules.push((name.text.clone(), id));
     }
 
     fn type_var(&mut self, name: &Name) {
@@ -1443,12 +1589,23 @@ impl<'a> Resolver<'a> {
             }
             (None, TypeVars::Declared(_)) => {
                 let text = &name.text;
+                let (label, help) = match self.self_type {
+                    SelfType::Trait(_) => (
+                        "not a parameter of this trait",
+                        format!(
+                            "an operation of a trait uses only `self` and the trait's \
+                             parameters; add it to them, as in `trait Name<{text}> = ...`"
+                        ),
+                    ),
+                    _ => (
+                        "not a parameter of this type",
+                        format!("add it to the type's parameters, as in `type t<{text}> = ...`"),
+                    ),
+                };
                 self.report(
                     Diagnostic::error(format!("cannot find type variable `{text}`"), name.span)
-                        .with_label("not a parameter of this type")
-                        .with_help(format!(
-                            "add it to the type's parameters, as in `type t<{text}> = ...`"
-                        )),
+                        .with_label(label)
+                        .with_help(help),
                 );
                 return;
             }

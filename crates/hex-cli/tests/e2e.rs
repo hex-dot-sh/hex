@@ -306,6 +306,23 @@ fn rebuilds_use_the_build_cache() {
 }
 
 #[test]
+fn declared_traits_build() {
+    // T98: a program may declare traits; until `impl` (T99) nothing calls
+    // their operations, and they add no code.
+    let run = run(
+        "traits",
+        "pub trait Describe = {\n  let describe: self => string\n}\n\
+         trait Container<'a> = {\n  let first: self => option<'a>\n  let size: self => int\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(\"traits declared\")\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "traits declared\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn command_line_errors() {
     for (args, message) in [
         (vec!["build"], "give one file"),

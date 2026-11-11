@@ -185,7 +185,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
 ### F1. Trait dan `impl` (reference §8)
 
-- [ ] **T98: Deklarasi trait** (D71).
+- [x] **T98: Deklarasi trait** (D71).
   - **Bentuk:** `trait Name<'a> = { let member: type }`, dengan `self`
     sebagai tipe yang mengimplementasikan. `self` hanya boleh di dalam
     trait. Trait adalah item modul dan bisa `pub`.
@@ -195,6 +195,29 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - nama trait tidak bentrok dengan trait bawaan.
   - **Test:** snapshot error untuk setiap aturan, dan pesan "planned for
     M4" hilang.
+  - **Catatan hasil.**
+    - **Resolver:** trait menjadi `DefKind::Trait`, dengan anggota seperti
+      modul (`Resolution::modules`), supaya `Describe.describe` nanti
+      ditemukan lewat path biasa (D70). `Resolution::traits` mencatat
+      parameter, `self` dan anggotanya.
+    - **`self`:** variabel tipe milik trait. Di dalam `impl`, `self`
+      dibiarkan dulu untuk T99. Di tempat lain, `self` adalah error.
+    - **Anggota:** setiap anggota mendapat tipe yang generik dalam `self`
+      dan parameter trait, seperti deklarasi tanpa isi. Variabel tipe lain
+      (`'b`) ditolak, karena D71 tidak memberi anggota generik.
+    - **Error:**
+      - nama trait bawaan (Eq, Ord, Hash, Show, Num, Iterable, From);
+      - anggota yang dideklarasikan dua kali;
+      - anggota tanpa `self`;
+      - trait atau modul bernama sama di satu modul;
+      - `self` di luar trait.
+    - **Sementara:** memanggil anggota trait dan memakai trait buatan
+      sendiri di `where` memberi pesan "not supported yet", sampai T99 dan
+      T100.
+    - **Tooling:**
+      - `hex fmt` sudah benar dan idempoten (snapshot);
+      - di LSP, hover anggota menampilkan `self => option<'a>`;
+      - outline menampilkan trait beserta anggotanya.
 - [ ] **T99: `impl` dan coherence** (reference §8, D71).
   - **Bentuk:** `impl Trait for type = { let member = ... }`. Setiap
     anggota wajib ada, tidak ada anggota tambahan, dan tipenya sama

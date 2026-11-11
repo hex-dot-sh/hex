@@ -1,0 +1,49 @@
+---
+source: crates/hex-types/tests/ide.rs
+expression: "dump(\"\\\ntrait Container<'a> = {\n      ^trait\n                ^param\n  let first: self => option<'a>\n      ^member\n             ^self\n                            ^var\n  let named: (self, string) => self\n      ^two\n}\nlet n = 1\n\",)"
+---
+@6 trait
+  hover: trait Container
+  def: test.hex:1:7-1:16
+  type: test.hex:1:7-1:16
+  refs:
+    test.hex:1:7-1:16
+@16 param
+  hover: 'a
+  def: test.hex:1:17-1:19
+  type: test.hex:1:17-1:19
+  refs:
+    test.hex:1:17-1:19
+    test.hex:2:29-2:31
+@30 member
+  hover: self => option<'a>
+  def: test.hex:2:7-2:12
+  type: -
+  refs:
+    test.hex:2:7-2:12
+@37 self
+  hover: self
+  def: -
+  type: -
+  refs:
+    test.hex:2:14-2:18
+    test.hex:3:15-3:19
+    test.hex:3:32-3:36
+@52 var
+  hover: 'a
+  def: test.hex:1:17-1:19
+  type: test.hex:1:17-1:19
+  refs:
+    test.hex:1:17-1:19
+    test.hex:2:29-2:31
+@62 two
+  hover: (self, string) => self
+  def: test.hex:3:7-3:12
+  type: -
+  refs:
+    test.hex:3:7-3:12
+symbols:
+trait Container 1:7 Container
+  function first 2:7 first
+  function named 3:7 named
+constant n 5:5 n

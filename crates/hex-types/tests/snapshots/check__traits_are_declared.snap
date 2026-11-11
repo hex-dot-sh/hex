@@ -1,0 +1,5 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Describe = {\\n  let describe: self => string\\n  let named: (self, string) => self\\n}\\n\\\n         trait Container<'a> = {\\n  let first: self => option<'a>\\n  let size: self => int\\n}\\n\\\n         let ok = 1\\n\")"
+---
+ok: int

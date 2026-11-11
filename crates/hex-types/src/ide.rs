@@ -174,6 +174,7 @@ pub fn type_definition(analysis: &Analysis, offset: u32) -> Option<SourceLoc> {
                 .as_ref()
                 .and_then(nominal)
                 .and_then(|id| loc_of_def(analysis, id)),
+            DefKind::Trait => loc_of_def(analysis, id),
             DefKind::Module => None,
         };
     }
@@ -338,6 +339,7 @@ fn describe(analysis: &Analysis, span: Span, id: DefId, binding: bool) -> Option
         DefKind::Type => Some(declared_type(analysis, id)),
         DefKind::TypeVar => Some(def.name.clone()),
         DefKind::Module => Some(format!("module {}", def.name)),
+        DefKind::Trait => Some(format!("trait {}", def.name)),
     }
 }
 

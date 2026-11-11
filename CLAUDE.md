@@ -55,7 +55,7 @@ Program contoh untuk test ada di `examples/m1/` (target M1) dan
 `examples/todo-api/` (target M2). Benchmark ada di `bench/` (T78).
 
 ## Aturan kerja
-- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m3.md`.
+- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m4.md`.
 - Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan

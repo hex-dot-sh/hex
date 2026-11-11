@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\\n         let useIt = (p: int) => Describe.describe(p)\\n\\\n         let bound = (x: 'a): string where 'a: Describe => \\\"x\\\"\\n\")"
+---
+useIt: int => _
+bound: 'a => string
+
+error: calls to the operations of a trait are not supported yet
+ --> test.hex:4:25
+  |
+4 | let useIt = (p: int) => Describe.describe(p)
+  |                         ^^^^^^^^^^^^^^^^^ planned for M4
+  |
+  = help: they come with `impl` blocks; write a plain function for now
+
+error: declared traits in `where` are not supported yet
+ --> test.hex:5:39
+  |
+5 | let bound = (x: 'a): string where 'a: Describe => "x"
+  |                                       ^^^^^^^^ planned for M4
+  |
+  = help: bounds on declared traits come with `impl` blocks; use `Eq`, `Ord`, `Hash`, `Show` or `Num` for now

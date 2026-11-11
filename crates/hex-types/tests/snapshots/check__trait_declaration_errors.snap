@@ -1,0 +1,58 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Show = {\\n  let show: self => string\\n}\\n\\\n         trait Describe = {\\n  let describe: self => string\\n  let describe: self => int\\n  \\\n         let answer: int\\n  let pick: 'b => self\\n}\\n\\\n         trait Describe = {\\n  let again: self => string\\n}\\n\\\n         let wrong = (x: self): int => 1\\n\")"
+---
+wrong: _ => int
+
+error: `describe` is declared twice in trait `Describe`
+ --> test.hex:6:7
+  |
+5 |   let describe: self => string
+  |       -------- first declared here
+6 |   let describe: self => int
+  |       ^^^^^^^^ declared again here
+  |
+  = help: remove one of them, or give it another name
+
+error: cannot find type variable `'b`
+ --> test.hex:8:13
+  |
+8 |   let pick: 'b => self
+  |             ^^ not a parameter of this trait
+  |
+  = help: an operation of a trait uses only `self` and the trait's parameters; add it to them, as in `trait Name<'b> = ...`
+
+error: `Describe` is defined twice
+  --> test.hex:10:7
+   |
+ 4 | trait Describe = {
+   |       -------- first defined here
+...
+10 | trait Describe = {
+   |       ^^^^^^^^ defined again here
+   |
+   = help: rename one of them; traits and modules in one module need different names
+
+error: `self` is used outside a trait
+  --> test.hex:13:17
+   |
+13 | let wrong = (x: self): int => 1
+   |                 ^^^^ no trait here
+   |
+   = help: `self` names the type that implements a trait, inside the trait's declarations; write the type itself here
+
+error: `Show` is a built-in trait
+ --> test.hex:1:7
+  |
+1 | trait Show = {
+  |       ^^^^ Hex already defines this trait
+  |
+  = help: give your trait another name; the built-in traits are `Eq`, `Ord`, `Hash`, `Show`, `Num`, `Iterable`, `From`
+
+error: `answer` in trait `Describe` does not use `self`
+ --> test.hex:7:15
+  |
+7 |   let answer: int
+  |               ^^^ this type has no `self`
+  |
+  = help: an operation of a trait takes or gives the type that implements it: use `self` in its type, as in `let answer: self => string`

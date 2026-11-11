@@ -4,14 +4,6 @@ expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\
 ---
 e: int
 
-error: traits declared in a program are not supported yet
- --> test.hex:1:7
-  |
-1 | trait Describe = {
-  |       ^^^^^^^^ planned for M4
-  |
-  = help: use the built-in traits Eq, Ord, Hash, Show and Num
-
 error: `impl` blocks in a program are not supported yet
  --> test.hex:4:6
   |

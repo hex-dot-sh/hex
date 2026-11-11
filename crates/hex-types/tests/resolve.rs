@@ -32,6 +32,7 @@ fn dump(text: &str) -> String {
             DefKind::Type => "type",
             DefKind::TypeVar => "type var",
             DefKind::Module => "module",
+            DefKind::Trait => "trait",
         };
         let place = match def.span {
             Some(def_span) if file.contains(def_span.start) => {

@@ -218,3 +218,17 @@ fn a_file_with_errors_is_not_formatted() {
     };
     assert!(!errors.is_empty());
 }
+
+#[test]
+fn traits_come_out_in_one_layout() {
+    // T98: a trait's declarations, one per line, with their comments.
+    let messy = "/// Things that describe themselves.\n\
+                 pub trait Describe = {\n  // The text shown to people.\n  \
+                 let describe:   self=>string\n  \
+                 let named : (self, string) => self   // a copy with a name\n}\n\
+                 trait Container<'a,'b> = { let first: self => option<'a>\n\
+                 let pairs: self => array<('a, 'b)>\n}\n";
+    let formatted = fmt(messy);
+    insta::assert_snapshot!(formatted);
+    idempotent("traits", &formatted);
+}

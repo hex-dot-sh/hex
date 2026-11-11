@@ -1120,6 +1120,41 @@ fn flag_errors() {
 }
 
 #[test]
+fn traits_are_declared() {
+    // T98: each operation gets its type, generic in `self` and the
+    // trait's parameters.
+    insta::assert_snapshot!(dump(
+        "pub trait Describe = {\n  let describe: self => string\n  let named: (self, string) => self\n}\n\
+         trait Container<'a> = {\n  let first: self => option<'a>\n  let size: self => int\n}\n\
+         let ok = 1\n"
+    ));
+}
+
+#[test]
+fn trait_declaration_errors() {
+    // T98: a built-in trait's name, an operation declared twice or without
+    // `self`, a type variable that is not the trait's, a trait defined
+    // twice, and `self` outside a trait.
+    insta::assert_snapshot!(dump(
+        "trait Show = {\n  let show: self => string\n}\n\
+         trait Describe = {\n  let describe: self => string\n  let describe: self => int\n  \
+         let answer: int\n  let pick: 'b => self\n}\n\
+         trait Describe = {\n  let again: self => string\n}\n\
+         let wrong = (x: self): int => 1\n"
+    ));
+}
+
+#[test]
+fn trait_operations_are_not_called_yet() {
+    // T98: calls and `where` bounds come with `impl` (T99, T100).
+    insta::assert_snapshot!(dump(
+        "trait Describe = {\n  let describe: self => string\n}\n\
+         let useIt = (p: int) => Describe.describe(p)\n\
+         let bound = (x: 'a): string where 'a: Describe => \"x\"\n"
+    ));
+}
+
+#[test]
 fn not_supported_yet() {
     insta::assert_snapshot!(dump(
         "trait Describe = {\n  let describe: self => string\n}\n\

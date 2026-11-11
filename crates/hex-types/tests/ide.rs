@@ -179,6 +179,27 @@ let (left, right) = (1, 2)
 }
 
 #[test]
+fn traits_in_the_editor() {
+    // T98: a trait, its operations with their types, its parameters and
+    // `self`, which goes to the trait.
+    insta::assert_snapshot!(dump(
+        "\
+trait Container<'a> = {
+      ^trait
+                ^param
+  let first: self => option<'a>
+      ^member
+             ^self
+                            ^var
+  let named: (self, string) => self
+      ^two
+}
+let n = 1
+",
+    ));
+}
+
+#[test]
 fn a_module_file_is_not_told_it_lacks_main() {
     let file = SourceFile::new("geometry.hex", "pub let origin = 0\n");
     let analysis = analyze(file, &mut NoFiles);

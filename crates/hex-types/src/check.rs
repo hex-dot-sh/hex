@@ -89,6 +89,22 @@ const ITEM_LEVEL: u32 = 1;
 /// The traits a `where` clause can name in M1.
 const TRAITS: [&str; 5] = ["Eq", "Ord", "Hash", "Show", "Num"];
 
+/// The traits Hex defines (§8), which a program cannot declare again.
+const BUILT_IN_TRAITS: [&str; 7] = ["Eq", "Ord", "Hash", "Show", "Num", "Iterable", "From"];
+
+/// Whether the type written `ty` mentions `self`.
+fn uses_self(ty: &TypeExpr) -> bool {
+    match &ty.kind {
+        TypeExprKind::Var(_) => false,
+        TypeExprKind::Named { path, args } => {
+            matches!(path.segments.as_slice(), [name] if name.text == "self")
+                || args.iter().any(uses_self)
+        }
+        TypeExprKind::Tuple(elements) => elements.iter().any(uses_self),
+        TypeExprKind::Function { params, ret } => params.iter().any(uses_self) || uses_self(ret),
+    }
+}
+
 /// What `unit` implements: a leftover variable that needs no more becomes
 /// `unit` (D21.9).
 const UNIT_TRAITS: [Trait; 4] = [Trait::Eq, Trait::Ord, Trait::Hash, Trait::Show];
@@ -778,12 +794,7 @@ impl Checker<'_> {
                         self.check_flags(type_item);
                     }
                 }
-                ItemKind::Trait { name, .. } => self.not_yet(
-                    "traits declared in a program",
-                    name.span,
-                    "M4",
-                    "use the built-in traits Eq, Ord, Hash, Show and Num",
-                ),
+                ItemKind::Trait { name, members, .. } => self.trait_item(name, members),
                 ItemKind::Impl { trait_ref, .. } => self.not_yet(
                     "`impl` blocks in a program",
                     trait_ref.span,
@@ -793,6 +804,62 @@ impl Checker<'_> {
                 // The resolver handles `open` and `include`.
                 ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
+        }
+    }
+
+    /// A trait declared in the program (§8, T98): its name is not a
+    /// built-in trait's, and each operation's type uses `self`. Each
+    /// operation gets its type, generic in `self` and the trait's
+    /// parameters, as a declaration without a value does.
+    fn trait_item(&mut self, name: &Name, members: &[Item]) {
+        if BUILT_IN_TRAITS.contains(&name.text.as_str()) {
+            let text = &name.text;
+            self.report(
+                Diagnostic::error(format!("`{text}` is a built-in trait"), name.span)
+                    .with_label("Hex already defines this trait")
+                    .with_help(format!(
+                        "give your trait another name; the built-in traits are {}",
+                        BUILT_IN_TRAITS.map(|t| format!("`{t}`")).join(", ")
+                    )),
+            );
+        }
+        for member in members {
+            let ItemKind::LetDecl {
+                name: member_name,
+                annotation,
+                bounds,
+            } = &member.kind
+            else {
+                continue;
+            };
+            if !uses_self(annotation) {
+                let (text, trait_name) = (&member_name.text, &name.text);
+                self.report(
+                    Diagnostic::error(
+                        format!("`{text}` in trait `{trait_name}` does not use `self`"),
+                        annotation.span,
+                    )
+                    .with_label("this type has no `self`")
+                    .with_help(format!(
+                        "an operation of a trait takes or gives the type that implements it: \
+                         use `self` in its type, as in `let {text}: self => string`"
+                    )),
+                );
+            }
+            let ty = self.type_expr(annotation);
+            for bound in bounds {
+                let name = bound.trait_name.last().text.as_str();
+                let (Some(t), Some(id)) =
+                    (Trait::from_name(name), self.res.uses.get(&bound.var.span))
+                else {
+                    continue;
+                };
+                if let Type::Var(var) = self.rigid(*id) {
+                    self.subst.add_bound(var, t);
+                }
+            }
+            self.bind_def(member_name.span, ty);
+            self.generalize(&[member_name.span]);
         }
     }
 
@@ -3473,6 +3540,15 @@ impl Checker<'_> {
             // reported by the resolver.
             return Type::Error;
         };
+        if self.res.traits.values().any(|t| t.members.contains(id)) {
+            self.not_yet(
+                "calls to the operations of a trait",
+                path.span,
+                "M4",
+                "they come with `impl` blocks; write a plain function for now",
+            );
+            return Type::Error;
+        }
         match self.out.def_types.get(id).cloned() {
             Some(scheme) => self.subst.instantiate(&scheme, name.span),
             // A constructor of a declared type (T24).
@@ -3769,6 +3845,21 @@ impl Checker<'_> {
                         self.subst.add_bound(var, t);
                     }
                 }
+                continue;
+            }
+            if self
+                .res
+                .traits
+                .keys()
+                .any(|id| self.res.def(*id).name == path.last().text)
+            {
+                self.not_yet(
+                    "declared traits in `where`",
+                    path.span,
+                    "M4",
+                    "bounds on declared traits come with `impl` blocks; use `Eq`, `Ord`, \
+                     `Hash`, `Show` or `Num` for now",
+                );
                 continue;
             }
             let help = match closest(&name, TRAITS) {
