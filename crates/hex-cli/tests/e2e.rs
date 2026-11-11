@@ -232,6 +232,79 @@ fn modules_from_other_files() {
     assert_eq!(run.status, 0);
 }
 
+/// Builds `file` in `dir` and runs it; the directory is kept.
+fn build_and_run(dir: &Path, file: &str) -> String {
+    let built = hex_build_with(dir, Path::new(file), &[]);
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "hex build failed:\n{stderr}");
+    assert_eq!(stderr, "", "a build says nothing");
+    let stem = Path::new(file).file_stem().unwrap();
+    let output = Command::new(dir.join(stem))
+        .output()
+        .expect("the program runs");
+    assert!(output.status.success());
+    text(&output).0
+}
+
+#[test]
+fn rebuilds_use_the_build_cache() {
+    // T95, D69: `target/cache/<binary>` at the program's root, for
+    // Cranelift builds only.
+    let dir = workdir("cache");
+    let greeting =
+        |word: &str| format!("pub let say = (s: string) => Console.log(`{word} ${{s}}`)\n");
+    std::fs::write(dir.join("greeting.hex"), greeting("hello")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Greeting.say(\"cache\")\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let cache = dir.join("target/cache/app");
+    assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
+    if release() {
+        assert!(!dir.join("target").exists(), "`--release` keeps no cache");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    assert!(cache.is_file(), "the first build writes the cache");
+    let first = std::fs::read(dir.join("app")).unwrap();
+
+    // From the cache, the same binary.
+    assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
+    assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
+
+    // A changed module is compiled again.
+    std::fs::write(dir.join("greeting.hex"), greeting("goodbye")).unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "goodbye cache\n");
+
+    // A damaged cache is ignored, then written again.
+    std::fs::write(&cache, b"HEXCACH1 not really").unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "goodbye cache\n");
+    assert!(std::fs::read(&cache).unwrap().len() > 100);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A package keeps it in its own directory, not in `src/`.
+    let dir = workdir("cache-package");
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"cached\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(\"package\")\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let built = build_command().current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    assert!(dir.join("target/cache/cached").is_file());
+    assert!(!dir.join("src/target").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn command_line_errors() {
     for (args, message) in [

@@ -46,6 +46,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D63 | `Shared.modify` tetap menyalin (D22), dangkal setelah Perceus | T85 |
 | D65 | Arena dinamis per task: objek tetap dihitung, salinan dalam ke heap di titik keluar, objek lama tidak unik selama arena aktif | T87 |
 | D68 | Panic di kode LLVM lewat unwinder sistem: landing pad `cleanup`, `_Unwind_ForcedUnwind`, berhenti di `enter` | T93 |
+| D69 | Cache monomorphization di `target/cache/<nama binary>` di akar program, untuk build Cranelift | T95 |
 
 D63 mengubah kalimat "in place" di reference §12, D65 mengubah "with no
 per-object counting" di overview (Request arenas) menjadi "with no
@@ -907,11 +908,44 @@ bench/      suite Performance plan dan penjaga regresi
 
 ### F5. Waktu kompilasi
 
-- [ ] **T95: Cache monomorphization** (Compiler 4). Instansiasi generik
+- [x] **T95: Cache monomorphization** (Compiler 4). Instansiasi generik
   disimpan di direktori build, dengan kunci hash fungsi, tipe dan versi
   compiler, lalu dipakai ulang saat rebuild, supaya `hex dev` tetap cepat.
   Test: proyek 100.000 baris dari T80, build kedua lebih cepat, dan hasil
   dari cache sama dengan hasil tanpa cache.
+  - **Tempat (D69):** `target/cache/<nama binary>` di akar program, yaitu
+    direktori paket atau direktori file yang dibangun. Dipakai oleh `hex
+    build`, `hex dev` dan `hex test` (`<paket>-test`). `--release` (LLVM)
+    tidak memakainya.
+  - **Kunci:** dihitung oleh fitur `incremental-cache` Cranelift dari CLIF
+    fungsi setelah monomorphization (jadi tipenya juga), ISA dan
+    flag-nya, serta versi Cranelift. Header file menyimpan versi `hex`.
+    Kunci tidak bergantung pada nomor fungsi, string atau global, jadi
+    perubahan di tempat lain tidak membatalkannya.
+  - **Isi:** hanya fungsi yang dipakai build terakhir, jadi ukurannya
+    mengikuti program. File ditulis ulang lewat rename; file rusak atau
+    dari versi lain dianggap kosong. Gagal menulis cache hanya
+    memunculkan peringatan.
+  - **Hasil sama:** objek dari cache identik byte demi byte dengan objek
+    tanpa cache. Ini dicek untuk semua contoh M1 dan untuk proyek 100.000
+    baris (binary-nya juga).
+  - **Waktu proyek 100.000 baris:** build dari awal sekitar 7 detik.
+    Kompilasi Cranelift memakan 3,5 detik dari itu, dan itulah yang
+    di-cache. Sisanya check dan lower (2,4 detik) serta terjemahan ke
+    CLIF (0,7 detik), yang tetap jalan di setiap build. Rebuild memakan
+    sekitar 3,4 detik.
+  - **Suite:** `compile.hex.ms` menghapus `target/` di setiap run, jadi
+    tetap build dari awal. `rebuild.hex.ms` baru: build setelah satu
+    modul berubah, lawan Go yang mengompilasi ulang paketnya.
+  - **Linux:** arm64 dan x86-64 lolos (kedua run e2e, contoh, statistik
+    T80 lewat LLVM). Di run x86-64 pertama, `values_no_other_task_holds_
+    change_in_place` (T85) gagal sekali dengan `unshared=88` (batasnya
+    101). Test itu lolos 6 dari 6 kali saat dijalankan sendiri, dan lolos
+    lagi di run penuh berikutnya. Hitungannya bergantung pada urutan task
+    di bawah load emulasi; cache tidak terlibat (direktori test baru).
+  - **Belum:** verifier Cranelift (`enable_verifier`, default menyala)
+    memakan sekitar 40% waktu kompilasi saat cache kosong. Mematikannya
+    di build debug bisa dibahas nanti.
 
 ### F6. Penutup
 

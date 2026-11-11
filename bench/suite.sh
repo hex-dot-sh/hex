@@ -82,11 +82,13 @@ record json.hex.ms "$("$timeit" -n "$runs" "$work/parse_print" "$work/data.json"
 record json.rust.ms "$("$timeit" -n "$runs" "$tools/json" "$work/data.json" "$rounds")" ms
 stats json.hex "$work/parse_print" "$work/data.json" "$rounds"
 
-# A debug build of a generated project, from scratch each time. Go's
-# standard library is built once first, as on any machine that uses Go;
-# each timed run changes the project, so all of it is compiled again.
+# A debug build of a generated project, from scratch each time: Hex
+# without its cache (T95), which each run deletes. Go's standard library is
+# built once first, as on any machine that uses Go; each timed run changes
+# the project, so all of it is compiled again.
 "$tools/gen-project" "$work/big-hex" "$work/big-go" "$lines" >"$work/project.txt"
-record compile.hex.ms "$(cd "$work/big-hex" && "$timeit" -n 3 "$hex" build)" ms
+# shellcheck disable=SC2016
+record compile.hex.ms "$(cd "$work/big-hex" && "$timeit" -n 3 sh -c 'rm -rf target && "$0" build' "$hex")" ms
 (cd "$work/big-go" && go build -o big . >/dev/null)
 times=()
 for i in 1 2 3; do
@@ -94,6 +96,22 @@ for i in 1 2 3; do
     times+=("$(cd "$work/big-go" && "$timeit" -n 1 go build -o big .)")
 done
 record compile.go.ms "$(printf '%s\n' "${times[@]}" | sort -n | sed -n 2p)" ms
+
+# The same build after one module changed (`hex dev` on a save): Hex with
+# the cache of the build before. Go compiles its one package again.
+median() { printf '%s\n' "$@" | sort -n | sed -n 2p; }
+times=()
+for i in 1 2 3; do
+    sed -i.bak "s/3 \* x + [0-9]*/3 * x + $((i + 1))/" "$work/big-hex/src/part0.hex"
+    times+=("$(cd "$work/big-hex" && "$timeit" -n 1 "$hex" build)")
+done
+record rebuild.hex.ms "$(median "${times[@]}")" ms
+times=()
+for i in 1 2 3; do
+    sed -i.bak "s/3\*x + [0-9]*/3*x + $((i + 1))/" "$work/big-go/part0.go"
+    times+=("$(cd "$work/big-go" && "$timeit" -n 1 go build -o big .)")
+done
+record rebuild.go.ms "$(median "${times[@]}")" ms
 
 # HTTP.
 RESULTS_HTTP=$work/http.tsv "$root/bench/run.sh" >/dev/null
@@ -106,6 +124,7 @@ echo "| --- | ---: | ---: | ---: |"
 echo "| Binary trees, depth $depth (ms) | $(value trees.hex.ms) | $(value trees.rust.ms) (Rust) | $(ratio "$(value trees.hex.ms)" "$(value trees.rust.ms)") |"
 echo "| JSON parse and print, $records records x $rounds (ms) | $(value json.hex.ms) | $(value json.rust.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.ms)") |"
 echo "| Debug build, $(cat "$work/project.txt") (ms) | $(value compile.hex.ms) | $(value compile.go.ms) (Go) | $(ratio "$(value compile.hex.ms)" "$(value compile.go.ms)") |"
+echo "| Rebuild after one module changed (ms) | $(value rebuild.hex.ms) | $(value rebuild.go.ms) (Go) | $(ratio "$(value rebuild.hex.ms)" "$(value rebuild.go.ms)") |"
 for test in plaintext json; do
     for c in ${CONNS:-64 256}; do
         h=$(value "http.$test.$c.hex.rps")

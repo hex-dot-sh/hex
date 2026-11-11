@@ -9,7 +9,8 @@ hex-syntax = { path = "../hex-syntax" }
 hex-types = { path = "../hex-types" }
 # The object layout; programs link the staticlib (T37).
 hex-runtime = { path = "../hex-runtime" }
-cranelift-codegen = "0.137"
+# `incremental-cache`: compiled functions kept between builds (T95, D69).
+cranelift-codegen = { version = "0.137", features = ["incremental-cache"] }
 cranelift-frontend = "0.137"
 cranelift-module = "0.137"
 cranelift-object = "0.137"

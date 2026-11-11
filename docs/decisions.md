@@ -1487,3 +1487,33 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** (a) unwinder sistem: landing pad `cleanup` di LLVM,
   `_Unwind_ForcedUnwind` dari runtime, berhenti di `enter`.
 - **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D69. Di mana cache monomorphization disimpan (T95)
+- **Konteks:** T95 menyimpan hasil kompilasi setiap instansiasi "di
+  direktori build", tetapi Hex belum punya direktori build: `hex build`
+  menulis binary ke direktori kerja, `hex dev` ke direktori sementara, dan
+  `hex test` ke direktori sementara juga. Yang sudah ada: `hex dev` dan
+  `hex fmt` melewati direktori `target`. Di proyek 100.000 baris (T80),
+  kompilasi Cranelift memakan sekitar 3,5 dari 7 detik build; check dan
+  lower sekitar 2,4 detik. Kunci cache adalah hash isi fungsi (CLIF
+  setelah monomorphization), ISA, versi Cranelift dan versi `hex`. Isinya
+  hanya fungsi yang dipakai build terakhir, jadi ukurannya mengikuti
+  program. Hanya build Cranelift yang memakai cache; LLVM (`--release`)
+  mengoptimasi seluruh modul sekaligus.
+- **Opsi:**
+  - (a) **`target/cache/` di akar program:** direktori paket (yang punya
+    `hex.toml`), atau direktori file yang dibangun. Satu file cache per
+    binary (`target/cache/<nama>`). Sederhana, sesuai kata plan, dan
+    `target` sudah dilewati `hex dev` dan `hex fmt`. Kekurangannya, `hex
+    build hello.hex` membuat `target/` di sebelah skrip kecil.
+  - (b) Cache per pengguna (`~/Library/Caches/hex`, `$XDG_CACHE_HOME/hex`),
+    seperti Go. Tidak mengotori proyek dan dipakai bersama antarproyek,
+    tetapi butuh aturan pembersihan ukuran.
+  - (c) Seperti (a) hanya untuk paket; build satu file tanpa cache.
+- **Usulan:** (a). `hex dev`, `hex build` dan `hex test` memakai cache yang
+  sama di akar program; `--release` tidak memakainya. Cache yang rusak
+  atau dari versi lain diabaikan dan ditulis ulang, jadi menghapus
+  `target/` selalu aman.
+- **Keputusan:** (a) `target/cache/<nama binary>` di akar program, untuk
+  `hex build`, `hex dev` dan `hex test` dengan Cranelift.
+- **Status:** diputuskan (Damaera, 2026-11-11)

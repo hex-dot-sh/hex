@@ -21,9 +21,13 @@
 //! Objects follow the layout of `hex-runtime`: a variant is the header,
 //! its tag as a `u64`, then one 8-byte slot per field (16 bytes for 128-bit
 //! integers). String literals are static objects in read-only data.
+//!
+//! With a [`Cache`], a function compiled by an earlier build is taken from
+//! it instead of compiled again (T95); the object file is the same.
 
 use std::collections::HashMap;
 
+use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     types, AbiParam, BlockArg, ExceptionTableData, ExceptionTableItem, InstBuilder, MemFlagsData,
@@ -35,11 +39,12 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
 use cranelift_codegen::MachExceptionHandler;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Module};
+use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Module, ModuleReloc};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
 use hex_runtime::task;
 
+use crate::cache::Cache;
 use crate::ir::{
     Alloc, ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
 };
@@ -69,6 +74,21 @@ pub enum Opt {
 
 /// The object file for `program`, for the machine the compiler runs on.
 pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String> {
+    build(program, name, opt, None)
+}
+
+/// The object file for `program` without optimizing, as [`object`] makes
+/// it, taking from `cache` the functions it holds and adding the others.
+pub fn object_cached(program: &Program, name: &str, cache: &mut Cache) -> Result<Vec<u8>, String> {
+    build(program, name, Opt::None, Some(cache))
+}
+
+fn build(
+    program: &Program,
+    name: &str,
+    opt: Opt,
+    cache: Option<&mut Cache>,
+) -> Result<Vec<u8>, String> {
     let isa = host_isa(opt)?;
     let builder = ObjectBuilder::new(isa, name, cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
@@ -81,6 +101,7 @@ pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String
         bytes: HashMap::new(),
         no_reuse: None,
         code: Vec::new(),
+        cache,
     };
     backend.declare(program)?;
     for (index, function) in program.functions.iter().enumerate() {
@@ -126,7 +147,7 @@ fn host_isa(opt: Opt) -> Result<OwnedTargetIsa, String> {
         .map_err(|e| e.to_string())
 }
 
-struct Backend {
+struct Backend<'c> {
     module: ObjectModule,
     /// The Cranelift function of each IR function.
     functions: Vec<ClifFunc>,
@@ -144,6 +165,8 @@ struct Backend {
     /// the offsets of the return address and the pad, and the distance
     /// from the frame pointer down to the stack pointer at the call.
     code: Vec<(ClifFunc, u32, Vec<[u32; 3]>)>,
+    /// Compiled functions from earlier builds.
+    cache: Option<&'c mut Cache>,
 }
 
 /// Where a call goes: a function, or the code address of a closure.
@@ -186,7 +209,7 @@ fn slot_size(ty: Ty) -> i32 {
     }
 }
 
-impl Backend {
+impl Backend<'_> {
     /// The static object a token with no memory is (T84): never freed,
     /// never counted, and never unique.
     fn no_reuse(&mut self) -> DataId {
@@ -621,6 +644,34 @@ impl Backend {
             .map_err(|e| format!("{e:?}"))
     }
 
+    /// Compiles the function built in `context` as `id`, or takes it from
+    /// the cache; `context` then holds the compiled code.
+    fn compile(&mut self, id: ClifFunc, context: &mut Context) -> Result<(), String> {
+        let Some(cache) = self.cache.as_deref_mut() else {
+            return self
+                .module
+                .define_function(id, context)
+                .map_err(|e| format!("{e:?}"));
+        };
+        // What `define_function` does, through the cache.
+        let isa = self.module.isa();
+        context
+            .compile_with_cache(isa, cache, &mut ControlPlane::default())
+            .map_err(|e| format!("{:?}", e.inner))?;
+        let compiled = context.compiled_code().expect("compiled just now");
+        let alignment = compiled.buffer.min_alignment as u64;
+        let relocs: Vec<ModuleReloc> = compiled
+            .buffer
+            .relocs()
+            .iter()
+            .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &context.func, id))
+            .collect();
+        let code = compiled.buffer.data().to_vec();
+        self.module
+            .define_function_bytes(id, alignment, &code, &relocs)
+            .map_err(|e| format!("{e:?}"))
+    }
+
     fn define(&mut self, program: &Program, index: usize) -> Result<(), String> {
         let function = &program.functions[index];
         let pointer = self.pointer();
@@ -731,9 +782,7 @@ impl Backend {
         }
         b.seal_all_blocks();
         b.finalize(self.module.target_config());
-        self.module
-            .define_function(self.functions[index], &mut context)
-            .map_err(|e| format!("{e:?}"))?;
+        self.compile(self.functions[index], &mut context)?;
         let compiled = context.compiled_code().expect("compiled just now");
         let size = compiled.code_info().total_size;
         let mut pads = Vec::new();
@@ -779,8 +828,8 @@ fn collect_runtime(
 }
 
 /// Emits the statements of one function.
-struct Emit<'a> {
-    backend: &'a mut Backend,
+struct Emit<'a, 'c> {
+    backend: &'a mut Backend<'c>,
     program: &'a Program,
     function: &'a crate::ir::Function,
     /// The Cranelift variable of each IR variable; `None` for `unit`.
@@ -800,7 +849,7 @@ struct Emit<'a> {
     held: Vec<VarId>,
 }
 
-impl Emit<'_> {
+impl Emit<'_, '_> {
     /// At the start of a function: panics with `stack overflow` when less
     /// than `RED_ZONE` bytes of the task's stack are left (D46, T63). The
     /// stack's region is aligned, so the offset of the stack pointer in it

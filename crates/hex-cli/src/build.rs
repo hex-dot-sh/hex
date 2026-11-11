@@ -6,11 +6,17 @@
 //! or next to the `hex` executable. The binary is written to the working
 //! directory. A file is named after itself (`app.hex` writes `./app`); a
 //! package is named after `[package].name`.
+//!
+//! A Cranelift build keeps its compiled functions in
+//! `target/cache/<binary>` at the program's root, the package's directory
+//! or the file's, and a rebuild compiles only the functions that changed
+//! (T95, D69).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use hex_codegen::backend::{self, Opt};
+use hex_codegen::cache::Cache;
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::{check, check_main, resolve_program, DirLoader};
 
@@ -32,6 +38,10 @@ to the file.
 With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex` and modules are found in `src/`. The binary is named after
 the package, so package `todo-api` writes `./todo-api`.
+
+A build without `--release` keeps what it compiled in `target/cache/`, in
+the package's directory or the file's, and the next build compiles only
+the functions that changed. Deleting `target/` is always safe.
 
 Options:
   --release   Optimize the build with LLVM; without it, Cranelift builds
@@ -177,19 +187,45 @@ fn compile(path: &Path, opt: Opt, dir: &Path, name: Option<&str>) -> Result<Path
             let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
             failed(path, errors)
         })?;
-    emit(&program, &stem, opt, &output).map_err(fail)?;
+    // A package's program is `src/main.hex` in the package's directory.
+    let root = match name {
+        Some(_) => path.parent().and_then(Path::parent),
+        None => path.parent(),
+    };
+    emit(&program, &stem, opt, &output, root.unwrap_or(Path::new(""))).map_err(fail)?;
     Ok(output)
 }
 
-/// Compiles `program` and links it with the runtime into `output`.
+/// Where the cache of the binary `stem` is, for the program whose root is
+/// `root` (D69).
+pub(crate) fn cache_path(root: &Path, stem: &str) -> PathBuf {
+    root.join("target").join("cache").join(stem)
+}
+
+/// Compiles `program` and links it with the runtime into `output`; a
+/// Cranelift build uses the cache at the program's root, `root`.
 pub(crate) fn emit(
     program: &hex_codegen::ir::Program,
     stem: &str,
     opt: Opt,
     output: &Path,
+    root: &Path,
 ) -> Result<(), String> {
     let object = match opt {
-        Opt::None => backend::object(program, stem, opt)?,
+        Opt::None => {
+            let path = cache_path(root, stem);
+            let mut cache = Cache::load(&path);
+            let object = backend::object_cached(program, stem, &mut cache)?;
+            if let Err(e) = cache.save(&path) {
+                eprintln!(
+                    "hex: cannot write the build cache `{}`: {}; the next build \
+                     compiles everything again",
+                    path.display(),
+                    cli::io_text(&e)
+                );
+            }
+            object
+        }
         Opt::Speed => release_object(program, stem)?,
     };
     let runtime = runtime_lib()?;

@@ -157,7 +157,9 @@ fn build_tests(src: &Path, modules: &[Vec<String>], name: &str, binary: &Path) -
         let errors = build::report(&d.iter().collect::<Vec<_>>(), &files);
         build::failed(label, errors)
     })?;
-    build::emit(&program, &format!("{name}-test"), Opt::None, binary).map_err(|message| {
+    // The package is the working directory.
+    let stem = format!("{name}-test");
+    build::emit(&program, &stem, Opt::None, binary, Path::new("")).map_err(|message| {
         eprintln!("hex: {message}");
         FAILED
     })

@@ -2,9 +2,11 @@
 //! explicit reference counting ([`lower`], [`rc`]), which a backend turns
 //! into machine code through Cranelift (T36), or, for `--release`, through
 //! LLVM (module `llvm`, with the `llvm` feature; D60, T92).
+//! Cranelift builds keep what they compiled in a [`cache::Cache`] (T95).
 //! M1: plain reference counting (no Perceus yet); see docs/roadmap.md.
 
 pub mod backend;
+pub mod cache;
 pub mod escape;
 pub mod ir;
 #[cfg(feature = "llvm")]
