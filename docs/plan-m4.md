@@ -1,27 +1,110 @@
 # Rencana M4: ekosistem
 
-**Status: draf** (belum disetujui). Tugas dari roadmap M4 belum disusun;
-yang ada baru tugas yang dibawa dari M3. Rencana M3 ada di
-`docs/plan-m3.md`.
+**Status: draf** (keputusan D70–D75 sudah diambil; rencana menunggu
+persetujuan). Rencana M3
+ada di `docs/plan-m3.md`.
 
-Sumber: `CLAUDE.md`, `docs/roadmap.md` (M4), dan `docs/bench/m3.md`.
+Sumber:
 
-Penomoran tugas melanjutkan M3 (T97 dan seterusnya). Nomornya diberikan
-saat rencana ini disusun lengkap.
+- `CLAUDE.md` dan `docs/roadmap.md` (M4);
+- reference §8 (Traits) dan §13 (Programs and packages, Native code from
+  Rust);
+- overview (Compiler, performance and tooling);
+- stdlib §7 (Testing: `example`) dan §8 (Official packages);
+- `docs/bench/m3.md`.
 
-## Belum disusun
+## Titik awal
 
-Dari roadmap M4:
+- **Trait:** parser sudah mengenal `trait`, `impl` dan `where`. Type
+  checker menolak trait dan `impl` buatan pengguna dengan pesan "planned
+  for M4". `where` hanya menerima trait bawaan (Eq, Ord, Hash, Show, Num).
+  `@noShow` dan `@noEq` ditolak sebagai "planned for a later milestone".
+- **Paket:** `hex.toml` diurai parser kecil sendiri (D45).
+  `[dependencies]` dan `[native]` menjadi error "planned for M4" (D45,
+  D54). Akar modul adalah `src/`.
+- **Rust:** belum ada crate untuk pengguna; runtime hanya bisa dipanggil
+  dari kode Hex sendiri.
+- **Editor:** `hex lsp` (D53) punya hover, definisi, definisi tipe,
+  referensi, outline, format dan diagnostik, untuk satu file yang terbuka
+  dan modul di sebelahnya. Komentar `///` belum menempel ke item, `hex
+  doc` belum ada, dan fungsi `example` belum dijalankan `hex test`.
 
-- trait dan `impl` buatan pengguna;
-- `hex add` dan registry;
-- jembatan Rust `#[hex::export]` untuk pengguna;
-- LSP lengkap (dasarnya sudah ada, D53) dan `hex doc`.
+## Kapan M4 selesai
 
-## Dibawa dari M3
+M4 selesai kalau:
 
-- [ ] **`Json.parse` di runtime** (Performance plan: JSON parse dan print,
-  data layout).
+- semua yang ada di roadmap M4 sudah dibuat: trait dan `impl` buatan
+  pengguna, `hex add` dengan registry dan lockfile, jembatan Rust untuk
+  pengguna, LSP lengkap (lihat T114–T115), dan `hex doc`;
+- paket contoh `examples/m4/` jalan persis seperti ditulis (T116), dengan
+  kedua backend, di macOS dan Linux;
+- penerimaan M1, M2 dan M3 tetap lolos, dan penjaga regresi (T81) tidak
+  menemukan regresi.
+
+Penomoran tugas melanjutkan M3 (T97 dan seterusnya).
+
+## Cara kerja
+
+Sama dengan M3, ditambah:
+
+- **Sintaks baru ikut tooling.** Setiap fitur bahasa baru juga jalan di
+  `hex fmt` (idempoten) dan `hex lsp` (hover, definisi, diagnostik) di
+  tugas yang sama.
+- **Pesan error lebih dulu.** Error trait, coherence, versi dan registry
+  ditulis seperti pesan yang sudah ada: menunjuk baris dan menyarankan
+  perbaikan, dengan snapshot.
+- **Tanpa jaringan di test.** Registry di test berupa direktori lokal
+  (D72). Test tidak boleh bergantung pada internet.
+- **Dependency besar ditanyakan dulu.** Crate proc macro sudah disetujui
+  lewat D74; klien HTTP tidak dipakai (D72).
+
+## Keputusan
+
+Sudah diputuskan (lihat `docs/decisions.md`):
+
+| Keputusan | Isi | Tugas |
+| --- | --- | --- |
+| D70 | Anggota trait dipanggil lewat nama trait: `Describe.describe(p)`, `p->Describe.describe` | T100 |
+| D71 | `impl` generik boleh, dengan `where`; anggota trait tanpa isi bawaan | T98–T101 |
+| D72 | Registry statis (indeks dan arsip, dari direktori lokal atau HTTPS lewat `curl` dan `tar`), dependency `path`, `hex publish` ke registry lokal | T103–T106 |
+| D73 | Modul dependency bernama segmen terakhir (`hex/postgres` menjadi `Postgres`); bentrokan adalah error, dengan `as` | T103 |
+| D74 | Kode native dari sumber lewat `cargo`; `syn`, `quote`, `proc-macro2` disetujui; binary jadi di M5, `Bytes` ditunda | T107–T110 |
+| D75 | `hex doc` menulis HTML statis di `target/doc/` | T113 |
+
+Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
+
+- format persis `hex.lock` dan indeks registry;
+- tata letak C ABI antara `hex-ffi` dan runtime;
+- daftar persis code action di LSP.
+
+## Arsitektur M4
+
+```
+hex-syntax
+  doc       komentar /// yang menempel ke item
+hex-types
+  traits    deklarasi, impl, coherence, bound where
+hex-codegen
+  lower     anggota trait diselesaikan ke impl-nya saat monomorphization
+hex-cli
+  deps      dependency, resolusi versi, hex.lock, cache unduhan
+  registry  indeks dan arsip paket; hex add, hex publish (D72)
+  native    cargo build untuk [native], binding src/native.hex
+  doc       hex doc (D75)
+hex-ffi     crate untuk pengguna: #[export], #[hex::record], #[hex::variant],
+            #[hex::opaque]; proc macro di hex-ffi-macros (D74)
+hex-runtime
+  ffi       panggilan dari Rust: konversi nilai, panic di batas, pool blocking
+hex-lsp     completion, signature help, rename, workspace symbol,
+            code action, inlay hint
+```
+
+## Tugas
+
+### F0. Dibawa dari M3
+
+- [ ] **T97: `Json.parse` di runtime** (Performance plan: JSON parse dan
+  print, data layout).
   - **Kenapa.** JSON masih sekitar 5,5× Rust (`docs/bench/m3.md`), dan
     hampir seluruh selisihnya ada di parse. Diukur setelah T96, 5000
     record, 20 putaran, `--release`, M3 Pro dengan load 7–13:
@@ -61,3 +144,190 @@ Dari roadmap M4:
     - `json.hex.*` di baseline diperbarui;
     - HTTP JSON diukur lagi, karena `Http.Request.json` memakai
       `Json.parse`.
+
+### F1. Trait dan `impl` (reference §8)
+
+- [ ] **T98: Deklarasi trait** (D71).
+  - **Bentuk:** `trait Name<'a> = { let member: type }`, dengan `self`
+    sebagai tipe yang mengimplementasikan. `self` hanya boleh di dalam
+    trait. Trait adalah item modul dan bisa `pub`.
+  - **Dicek:**
+    - nama anggota unik, dan tipenya valid;
+    - setiap anggota memakai `self`;
+    - nama trait tidak bentrok dengan trait bawaan.
+  - **Test:** snapshot error untuk setiap aturan, dan pesan "planned for
+    M4" hilang.
+- [ ] **T99: `impl` dan coherence** (reference §8, D71).
+  - **Bentuk:** `impl Trait for type = { let member = ... }`. Setiap
+    anggota wajib ada, tidak ada anggota tambahan, dan tipenya sama
+    dengan deklarasi setelah `self` diganti.
+  - **Coherence:**
+    - paling banyak satu `impl` per trait dan tipe di seluruh program,
+      termasuk dependency;
+    - `impl` hanya boleh di modul trait atau modul tipe.
+  - **`impl` generik** sesuai D71: `impl Iterable<'a> for stack<'a>`,
+    dengan `where` untuk parameter tipe.
+  - **Test:** error untuk anggota yang kurang, tipe yang salah, `impl`
+    ganda, `impl` di modul ketiga, dan `impl` generik yang bound-nya
+    kurang.
+- [ ] **T100: Memanggil anggota trait dan bound `where`** (D70).
+  - **Pemanggilan:** anggota dipanggil dengan sintaks D70, dan `where 'a:
+    Trait` berlaku untuk trait buatan pengguna. Generalisasi menyimpulkan
+    bound, seperti untuk trait bawaan sekarang.
+  - **Codegen:** monomorphization memilih `impl` saat lowering, jadi
+    panggilan trait adalah panggilan langsung (reference §8: "costs the
+    same as a direct call").
+  - **Error:** tipe tanpa `impl` memberi error di tempat pemakaian, yang
+    menyebut tipe dan trait-nya dan menyarankan `impl`.
+  - **Test:**
+    - e2e di kedua backend;
+    - snapshot IR: panggilan lewat trait sama dengan panggilan langsung ke
+      fungsi `impl`-nya;
+    - cache monomorphization (T95) tetap benar setelah `impl` berubah.
+- [ ] **T101: `impl` untuk trait bawaan** (reference §8, tabel trait).
+  - **Eq, Ord, Hash, Show:** `impl` menggantikan versi struktural di
+    semua tempat: `==` dan `compare`, kode turunan tipe yang memuatnya,
+    kunci `Map` dan `HashMap`, interpolasi `${}`, `Console.log`, dan diff
+    `Test.equal`.
+  - **Num:** operator aritmetika untuk tipe pengguna.
+  - **Iterable:** `for x in` untuk koleksi pengguna.
+  - **From:** konversi `?`. Coherence dengan `@deriving(from)`: keduanya
+    untuk pasangan tipe yang sama adalah error `impl` ganda.
+  - **Test:** e2e untuk setiap trait, termasuk penggantian di dalam
+    record dan variant, dan statistik `HEX_STATS` yang sama dengan
+    fungsi tulisan tangan.
+- [ ] **T102: `@noShow` dan `@noEq`** (reference §8).
+  - **`@noShow`:** tipe dicetak `<hidden>`, juga di dalam tipe lain.
+  - **`@noEq`:** menghapus Eq, Ord dan Hash. Pemakaiannya, termasuk
+    sebagai kunci `Map` atau lewat tipe yang memuatnya, menjadi error
+    yang jelas.
+  - **Test:** snapshot error dan e2e.
+
+### F2. Paket dan registry (reference §13, overview: `hex add`)
+
+- [ ] **T103: Dependency dan nama modulnya** (D72, D73).
+  - **`[dependencies]` di `hex.toml`:** versi dari registry, dan `path`
+    untuk pengembangan lokal (D72).
+  - **Modul:** modul dependency masuk dengan nama D73. Hanya item `pub`
+    yang terlihat. Bentrokan nama dengan modul lokal adalah error.
+  - **Build:** `hex build`, `hex dev`, `hex test` dan `hex lsp` membaca
+    dependency. `hex dev` juga mengawasi dependency `path`.
+  - **Test:** paket dengan dua dependency `path` yang saling bergantung,
+    error siklus, dan error bentrokan nama.
+- [ ] **T104: Registry dan unduhan** (D72).
+  - **Format registry:** indeks per paket (versi, checksum sha256,
+    dependency) dan satu arsip per versi.
+  - **Sumber:** registry lokal (direktori) dan registry jarak jauh (D72).
+  - **Cache unduhan:** satu cache per pengguna yang tidak pernah diubah
+    setelah ditulis. Checksum dicek setiap kali.
+  - **`hex publish`** (D72) menulis paket ke registry lokal.
+  - **Test:** dengan registry lokal; unduhan dengan checksum yang salah
+    adalah error.
+- [ ] **T105: Resolusi versi dan `hex.lock`.**
+  - **Versi:** `"2.3"` berarti versi kompatibel terbaru (`>= 2.3.0, <
+    3.0.0`), dan ada satu versi per paket di seluruh program.
+  - **`hex.lock`:** mencatat versi persis dan checksum. Build memakai
+    lock, dan hanya memperbaruinya kalau `hex.toml` berubah.
+  - **Konflik:** konflik versi memberi error yang menyebut rantai
+    dependency-nya.
+  - **Test:** resolusi dengan graf kecil, konflik, dan lock yang tidak
+    berubah saat build diulang.
+- [ ] **T106: `hex add`.**
+  - **Bentuk:** `hex add hex/postgres`, `hex add name@2.3`, dan `hex add
+    --path ../x`. Perintah ini menulis `hex.toml` tanpa mengubah format
+    baris lain, lalu `hex.lock`.
+  - **Test:** snapshot `hex.toml` sebelum dan sesudahnya, dengan paket
+    yang tidak ada, versi yang tidak ada, dan paket yang sudah ada.
+
+### F3. Jembatan Rust (reference §13, Native code from Rust)
+
+- [ ] **T107: Crate `hex-ffi` dan `#[export]`** (D74).
+  - **Proc macro:** membuat fungsi C ABI untuk setiap fungsi yang
+    di-export, dengan nilai sesuai tabel §13: `String`, `&str`, `Vec<T>`,
+    `Option<T>`, `Result<T, E>` dan angka.
+  - **Nama:** `resize_image` menjadi `resizeImage`.
+  - **Salinan:** string dan array disalin di batas.
+  - **Test:** unit test macro (snapshot kode yang dibuat), dan konversi
+    bolak-balik setiap tipe tanpa leak.
+- [ ] **T108: `[native]` di `hex build`.**
+  - **Build:** `cargo build` untuk crate native sebagai staticlib, yang
+    di-link dengan program; berlaku di Cranelift dan LLVM.
+  - **Binding:** `src/native.hex` ditulis ulang hanya kalau isinya
+    berubah.
+  - **Tooling:** `hex dev` juga mengawasi `native/`.
+  - **Error:** `cargo` tidak ada, atau crate gagal di-build, memberi error
+    yang jelas.
+  - **Paket:** paket dependency yang punya `[native]` di-build dari
+    sumber (D74).
+- [ ] **T109: `#[hex::record]`, `#[hex::variant]`, `#[hex::opaque]`.**
+  - **Record dan variant:** menjadi tipe Hex dengan tata letak runtime.
+  - **Opaque:** menjadi tipe opaque, dan `Drop` Rust berjalan saat
+    pemegang Hex terakhir selesai.
+  - **Test:** e2e tanpa leak, dan `Drop` dipanggil tepat sekali.
+- [ ] **T110: Panic di batas dan `#[export(blocking)]`.**
+  - **Panic:** panic Rust ditangkap di batas dan menjadi panic Hex biasa
+    (D22), termasuk di dalam `Task.isolate`.
+  - **Blocking:** `#[export(blocking)]` berjalan di pool thread terpisah
+    dan memarkir task, jadi scheduler tidak tertahan. Pembatalan task
+    menunggu panggilan Rust selesai.
+  - **Test:** panic Rust tertangkap, dan banyak panggilan blocking
+    berjalan bersamaan sementara task lain tetap jalan.
+
+### F4. Dokumentasi dan editor
+
+- [ ] **T111: Komentar dokumentasi.**
+  - `///` menempel ke item berikutnya (reference §1), disimpan di AST, dan
+    dipertahankan `hex fmt`.
+  - Hover di LSP menampilkannya.
+  - `///` yang tidak diikuti item memberi warning.
+- [ ] **T112: Fungsi `example` di `hex test`** (stdlib §7).
+  - Fungsi `example...` dijalankan, lalu keluarannya dibandingkan dengan
+    komentar `// Output:` di akhir fungsi.
+  - Ketidakcocokan menampilkan diff seperti `Test.equal`.
+- [ ] **T113: `hex doc`** (D75).
+  - Dokumentasi dari item `pub` dengan signature, komentar `///` dan
+    `example`-nya, untuk paket, dependency-nya, dan `std`.
+  - **Test:** snapshot keluaran untuk paket kecil.
+- [ ] **T114: LSP, bagian 1:** completion dan signature help.
+  - **Completion:** nama di scope, anggota modul setelah `.`, field
+    record, fungsi yang cocok setelah `->` (argumen pertamanya bertipe
+    nilai di kiri), anggota trait, dan modul dependency.
+  - **Signature help:** di dalam argumen, termasuk argumen berlabel.
+- [ ] **T115: LSP, bagian 2:**
+  - rename lintas file dan paket;
+  - workspace symbol;
+  - code action dari diagnostik yang saran perbaikannya pasti;
+  - inlay hint untuk tipe yang disimpulkan;
+  - proyek dengan dependency.
+
+### F5. Penutup
+
+- [ ] **T116: Penerimaan M4.** Paket contoh `examples/m4/` jalan persis
+  seperti ditulis, dengan kedua backend, di macOS dan Linux. Paket itu
+  memakai:
+  - trait buatan pengguna dengan `impl` generik, `where`, dan penggantian
+    `Show` atau `Eq`;
+  - `impl Iterable` untuk koleksinya sendiri;
+  - satu dependency dari registry lokal lewat `hex add`, ditambah
+    `hex.lock`;
+  - crate native dengan `#[export]`, `#[export(blocking)]` dan
+    `#[hex::opaque]`;
+  - `hex test` dengan `example`;
+  - `hex doc`.
+
+  Suite dan penjaganya lolos. Perbarui `README.md` dan bagian milestone di
+  `CLAUDE.md` menjadi M5.
+
+## Belum di M4
+
+- **Trait:** `dyn`, associated types dan specialization (reference §8),
+  serta custom deriving (setelah v0.1).
+- **Native:** binary jadi per platform untuk paket dengan kode native, dan
+  cross-compile (M5, sesuai D74).
+- **Stdlib:** `Bytes` (sesuai D74), `Bench` dan fuzz (M5).
+- **Registry:** layanan registry di hex.sh. M4 membuat format, klien dan
+  `hex publish` ke registry lokal (sesuai D72).
+- **Tooling:** `hex prof` dan `hex html-to-hex` (M5).
+- **Masih terbuka dari sebelumnya:** D25 (`Fs.open`), dan Doc spec yang
+  perlu diperbarui untuk D60, D63, D65 dan target Performance plan
+  (`docs/bench/m3.md`).

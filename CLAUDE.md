@@ -33,9 +33,8 @@ untuk `--release`. Angka akhir M3 dan usulan target baru ada di
 - jembatan Rust `#[hex::export]` untuk pengguna
 - LSP lengkap (dasarnya sudah ada, D53) dan `hex doc`
 
-`docs/plan-m4.md` masih draf: baru berisi tugas yang dibawa dari M3
-(`Json.parse` di runtime). Susun dulu tugas roadmap M4 dari roadmap dan
-spec, lalu minta persetujuan sebelum mulai.
+Lihat `docs/plan-m4.md` (T97–T116; keputusan D70–D75). Rencananya masih
+draf: jangan mulai tugas sebelum disetujui.
 - Suite benchmark dan penjaganya (`bench/check.sh`, T81) tetap dijalankan
   sebelum commit tugas yang menyentuh codegen atau runtime.
 - Setiap tugas runtime tetap diuji di macOS dan Linux (Docker, D47), di

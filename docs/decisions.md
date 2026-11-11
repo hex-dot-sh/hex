@@ -1517,3 +1517,132 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** (a) `target/cache/<nama binary>` di akar program, untuk
   `hex build`, `hex dev` dan `hex test` dengan Cranelift.
 - **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D70. Cara memanggil anggota trait (M4, T100)
+- **Konteks:** reference §8 menunjukkan `trait Show = { let show: self =>
+  string }` dan `impl Show for point`, tetapi tidak menunjukkan cara
+  memanggil `show` untuk sebuah `point`. Trait bawaan dipakai lewat
+  operator, interpolasi dan `for`. Hex memanggil fungsi lewat modul dan
+  pipe (`p->Point.area`).
+- **Opsi:**
+  - (a) **Lewat nama trait, seperti modul:** `Describe.describe(p)` dan
+    `p->Describe.describe`. Tidak ada aturan pencarian baru, dan selalu
+    jelas trait mana yang dipakai.
+  - (b) Nama anggota langsung, kalau trait-nya di scope (`describe(p)`,
+    `p->describe`). Lebih pendek, tetapi bisa bentrok dengan fungsi biasa
+    dan butuh aturan scope trait.
+  - (c) Keduanya: (a) selalu bisa, (b) setelah `open Describe`.
+- **Usulan:** (a). Sama dengan cara memanggil fungsi modul, dan pipe tetap
+  enak dibaca. (c) bisa ditambah nanti tanpa merusak kode lama.
+- **Keputusan:** (a) lewat nama trait: `Describe.describe(p)` dan
+  `p->Describe.describe`.
+- **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D71. Batas trait di M4 (T98–T101)
+- **Konteks:** reference §8 hanya mengecualikan associated types, `dyn` dan
+  specialization dari v0.1. Ada dua hal yang tidak disebut: `impl` untuk
+  tipe generik (`impl Iterable<'a> for stack<'a> where 'a: ...`), dan
+  anggota trait dengan isi bawaan.
+- **Opsi:**
+  - (a) **`impl` generik boleh, isi bawaan tidak.** Anggota trait hanya
+    deklarasi, seperti contoh §8. `impl` boleh untuk tipe generik dengan
+    `where` untuk parameternya. Ini perlu untuk `Iterable` dan `Show` pada
+    koleksi buatan pengguna.
+  - (b) Keduanya boleh. Isi bawaan mengurangi kode berulang, tetapi
+    menambah aturan (isi bawaan yang ditimpa, dan urutan pengecekan).
+  - (c) Hanya `impl` untuk tipe konkret.
+- **Usulan:** (a). Isi bawaan bisa ditambah nanti tanpa merusak kode lama.
+- **Keputusan:** (a) `impl` generik boleh, dengan `where` untuk
+  parameternya; anggota trait tanpa isi bawaan.
+- **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D72. Registry dan sumber dependency (T103–T106)
+- **Konteks:** overview: "`hex add`: package manager with a lockfile and
+  versioned registry". Reference §13 hanya menunjukkan `"hex/postgres" =
+  "2.3"`. Spec tidak menyebut bentuk registry, cara paket masuk ke sana,
+  tempat unduhan disimpan, cara resolusi versi, atau dependency lokal.
+  Layanan registry di hex.sh belum ada.
+- **Opsi:**
+  - (a) **Registry statis:** indeks per paket (versi, sha256, dependency)
+    dan arsip per versi, sebagai file biasa yang bisa dilayani dari
+    direktori lokal atau dari host statis mana pun lewat HTTPS. `hex`
+    mengunduh dengan `curl` dan membongkar dengan `tar`, seperti `cc` untuk
+    link, jadi tanpa crate HTTP. Ada juga dependency `path` untuk
+    pengembangan, dan `hex publish` menulis ke registry lokal. Registry
+    default di hex.sh dipasang nanti, dengan format yang sama.
+  - (b) Berbasis git: dependency adalah repo git dengan tag versi (lewat
+    perintah `git`), dan registry hanya indeks nama ke URL.
+  - (c) M4 hanya dependency `path` dan git, registry di M5.
+- **Rincian usulan untuk (a):**
+  - `"2.3"` berarti versi kompatibel terbaru (`>= 2.3.0, < 3.0.0`), dengan
+    satu versi per paket di program;
+  - `hex.lock` mencatat versi persis dan sha256;
+  - unduhan disimpan di cache per pengguna, yang tidak pernah diubah;
+  - test hanya memakai registry lokal.
+- **Usulan:** (a). Sesuai kata "versioned registry" di spec, bisa diuji
+  tanpa jaringan, dan tidak menambah dependency besar.
+- **Keputusan:** (a) registry statis (indeks dan arsip, dari direktori lokal
+  atau HTTPS lewat `curl` dan `tar`), dependency `path`, `hex publish` ke
+  registry lokal, dan rincian versi, `hex.lock` serta cache sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D73. Nama modul dependency di kode (T103)
+- **Konteks:** `"hex/postgres" = "2.3"` tidak menjelaskan bagaimana kode
+  memanggil isi paket itu, atau apa yang terjadi kalau namanya bentrok
+  dengan modul lokal.
+- **Opsi:**
+  - (a) **Segmen terakhir dengan huruf besar:** `hex/postgres` menjadi
+    `Postgres`, dan `src/pool.hex` milik paket itu menjadi
+    `Postgres.Pool`. Bentrok dengan modul lokal atau dependency lain
+    adalah error, dengan saran `as` di `hex.toml`.
+  - (b) Selalu nama eksplisit: `"hex/postgres" = { version = "2.3", as =
+    "Pg" }`.
+  - (c) Path lengkap: `Hex.Postgres`.
+- **Usulan:** (a), dengan `as` hanya untuk bentrokan. Pendek seperti Go,
+  dan bentrokan tidak pernah diam-diam.
+- **Keputusan:** (a) segmen terakhir dengan huruf besar (`hex/postgres`
+  menjadi `Postgres`); bentrokan adalah error, dengan `as` di `hex.toml`
+  sebagai jalan keluar.
+- **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D74. Kode native dari Rust di M4 (T107–T110)
+- **Konteks:** reference §13 meminta:
+  - `#[hex::export]` dengan binding yang dibuat `hex build`;
+  - tipe `Bytes` yang melewati batas tanpa salinan;
+  - binary jadi per platform untuk paket dengan kode native, supaya
+    pengguna tidak butuh toolchain Rust.
+
+  Contohnya memakai `use hex_ffi::export; #[export]`. Crate `hex` di
+  crates.io sudah dipakai orang lain. Binary per platform butuh
+  cross-compile, yang ada di M5. `Bytes` belum ada di stdlib.
+- **Opsi:**
+  - (a) **Dari sumber di M4.** Crate `hex-ffi`, dengan proc macro di
+    `hex-ffi-macros` (dependency `syn`, `quote` dan `proc-macro2`).
+    `hex build` menjalankan `cargo build`, termasuk untuk dependency yang
+    punya `[native]`, jadi butuh toolchain Rust. Binary jadi menyusul di
+    M5 bersama cross-compile, dan `Bytes` ditunda (`Vec<u8>` disalin
+    sebagai `array<u8>`).
+  - (b) Seperti (a), ditambah binary jadi untuk platform host di M4.
+  - (c) Seperti (a), ditambah `Bytes` di M4.
+- **Usulan:** (a). Binary jadi tanpa cross-compile hanya berguna untuk
+  satu platform, dan `Bytes` adalah tipe stdlib tersendiri.
+- **Keputusan:** (a) dari sumber: `hex-ffi` dan `hex-ffi-macros` (`syn`,
+  `quote`, `proc-macro2` disetujui), `cargo build` lewat `hex build`; binary
+  jadi menyusul di M5 bersama cross-compile, `Bytes` ditunda.
+- **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D75. Keluaran `hex doc` (T113)
+- **Konteks:** overview: "Documentation generated from pub items and doc
+  comments". Stdlib §7: `example` "also shown by `hex doc`". Spec tidak
+  menyebut bentuk keluarannya.
+- **Opsi:**
+  - (a) **HTML statis** di `target/doc/`, satu halaman per modul, dengan
+    tautan antartipe, seperti rustdoc. Bisa dibuka tanpa server.
+  - (b) Markdown di `target/doc/`.
+  - (c) Teks di terminal untuk satu item (`hex doc Http.serve`), seperti
+    `go doc`.
+- **Usulan:** (a), dan (c) kalau waktunya cukup. HTML yang bisa dibuka
+  langsung paling berguna untuk paket di registry.
+- **Keputusan:** (a) HTML statis di `target/doc/`; tampilan terminal untuk
+  satu item kalau waktunya cukup.
+- **Status:** diputuskan (Damaera, 2026-11-11)
