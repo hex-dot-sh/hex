@@ -309,6 +309,13 @@ fn runtime_lib() -> Result<PathBuf, String> {
 fn link(object: &Path, runtime: &Path, output: &Path) -> Result<(), String> {
     let mut cc = Command::new("cc");
     cc.arg(object).arg(runtime).arg("-o").arg(output);
+    // The runtime is one object file (T83): without this, all of it is in
+    // every program, `Json.parse` (T97) too.
+    if cfg!(target_os = "macos") {
+        cc.arg("-Wl,-dead_strip");
+    } else {
+        cc.arg("-Wl,--gc-sections");
+    }
     // What the Rust standard library in the runtime needs.
     if cfg!(target_os = "linux") {
         cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);

@@ -61,6 +61,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Arena", "enter", "hex_arena_enter"),
     ("Json", "printNode", "hex_json_print"),
     ("Json", "fromChars", "hex_chars_string"),
+    ("Json", "parsed", "hex_json_parsed"),
     ("Arena", "leave", "hex_arena_leave"),
     ("Fs", "memoryPaths", "hex_fs_memory_paths"),
     ("Fs", "memoryTexts", "hex_fs_memory_texts"),
@@ -318,6 +319,22 @@ impl Builder<'_, '_> {
                 let now = self.let_(I64, Value::Runtime("hex_time_mono", Vec::new()));
                 let at = self.cx.loc(span);
                 self.let_(I64, Value::Arith(ArithOp::Sub, now, then, at))
+            }
+            // `Json.parse` in the runtime (T97, D76), which builds `node`
+            // objects with the drop functions the compiler gives them: one
+            // object field (`Text`, `List`, `Fields`) and a member's two.
+            (("Json", "parseFast"), [text]) => {
+                let node = self.cx.drop_for(&[Ty::Obj]).expect("a drop function");
+                let member = self
+                    .cx
+                    .drop_for(&[Ty::Obj, Ty::Obj])
+                    .expect("a drop function");
+                let node = self.let_(U64, Value::FuncAddr(node));
+                let member = self.let_(U64, Value::FuncAddr(member));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_json_parse", vec![*text, node, member]),
+                )
             }
             // `Channel` (T71): its queue keeps values as a `Shared` cell does.
             (("Channel", "make"), [room]) => {

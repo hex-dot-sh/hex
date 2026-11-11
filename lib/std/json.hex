@@ -301,7 +301,15 @@ let located = (cs: array<char>, at: int, message: string): decodeError => {
   Syntax({line, column: at - start + 1, message})
 }
 
+// Parsing in the runtime (T97, D76), with `sonic-rs`; `parsed` tells
+// whether it read the text. When it did not, the parser above reads it
+// again, for the line, column and message of the error (D48).
+let parseFast: string => node
+let parsed: () => bool
+
 pub let parse = (source: string): result<t, decodeError> => {
+  let json = parseFast(source)
+  if parsed() { return Ok(json) }
   let cs = source->String.chars
   switch document(cs) {
   | Ok(json) => Ok(json)

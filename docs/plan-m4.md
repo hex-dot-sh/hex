@@ -1,7 +1,6 @@
 # Rencana M4: ekosistem
 
-**Status: draf** (keputusan D70–D76 sudah diambil; rencana menunggu
-persetujuan). Rencana M3
+**Status: aktif** (disetujui 2026-11-11; keputusan D70–D76). Rencana M3
 ada di `docs/plan-m3.md`.
 
 Sumber:
@@ -104,7 +103,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
 ### F0. Dibawa dari M3
 
-- [ ] **T97: `Json.parse` di runtime** (D76; Performance plan: JSON parse
+- [x] **T97: `Json.parse` di runtime** (D76; Performance plan: JSON parse
   dan print, data layout).
   - **Kenapa.** JSON masih sekitar 5,5× Rust (`docs/bench/m3.md`), dan
     hampir seluruh selisihnya ada di parse. Diukur setelah T96, 5000
@@ -152,6 +151,37 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - `json.hex.*` di baseline diperbarui;
     - HTTP JSON diukur lagi, karena `Http.Request.json` memakai
       `Json.parse`.
+
+  - **Catatan hasil.**
+    - **Builder:** `hex_json_parse` (runtime) memakai `Visitor` serde dari
+      `sonic-rs`, yang membangun `node` dan tuple anggota dengan drop
+      function dari compiler (`drop([obj])` dan `drop([obj, obj])`, lewat
+      intrinsic `Json.parseFast`). `Json.parsed()` memberi tahu apakah
+      teks terbaca.
+    - **Fallback ke parser Hex** untuk tiga hal:
+      - error: pesan D48 tetap sama persis;
+      - nol negatif: `sonic-rs` memberi `-0`, `-0.0` dan `-0e5` sebagai
+        `0.0`. Kalau parse bertemu float nol, teks dipindai untuk mencari
+        nol negatif;
+      - stack task yang tinggal kurang dari 64 KB: `sonic-rs` berekursi di
+        stack task, dan build tanpa optimasi memakan lebih dari 16 KB per
+        level. `task::stack_room` mengeceknya di setiap level.
+    - **Kesamaan:**
+      - 89 kasus tepi memberi baris yang sama persis dengan parser lama
+        (dicek dengan compiler sebelum T97, lalu dikunci snapshot);
+      - 600 input acak: yang dibaca `sonic-rs` dicetak sama dengan hasil
+        parser Hex untuk `[input,-0]`;
+      - print seluruh data benchmark sama byte demi byte.
+    - **Link:** `-dead_strip` (macOS) dan `--gc-sections` (Linux).
+      Runtime adalah satu object file, jadi tanpa flag itu seluruh
+      `sonic-rs` ikut masuk ke setiap program.
+    - **Angka:** lihat `docs/bench/m4.md`.
+    - **Pemeriksaan:**
+      - macOS: `cargo test` (kedua run e2e, 90 test) dan clippy lolos;
+      - Linux arm64 dan x86-64: lolos penuh;
+      - baseline statistik macOS dan kedua Linux diperbarui dengan
+        `--stats-only --update`, dan baris JSON baseline waktu macOS
+        diperbarui.
 
 ### F1. Trait dan `impl` (reference §8)
 

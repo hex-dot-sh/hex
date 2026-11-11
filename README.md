@@ -14,7 +14,7 @@ pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
 Angka M3 (`docs/bench/m3.md`, Apple M3 Pro):
 
 - **Binary trees:** 0,84× Rust.
-- **JSON parse dan print:** sekitar 5,5× Rust.
+- **JSON parse dan print:** sekitar 5,5× Rust; 1,8× sejak T97 (M4).
 - **Build debug proyek 100.000 baris:** 1,3–1,6× Go dari awal, dan 0,74×
   Go setelah satu modul berubah.
 - **HTTP:** plaintext 0,92–1,03× throughput Go, JSON 0,73–0,95×.
@@ -95,5 +95,6 @@ dilepas dan keluar dengan status 1.
 - `docs/plan-m4.md`   draf rencana M4
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
+- `docs/bench/m4.md`  perubahan angka selama M4
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
 - `PROMPTS.md`        prompt awal untuk Claude Code

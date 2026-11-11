@@ -422,6 +422,20 @@ pub(crate) fn running() -> Option<Running> {
     RUNNING.with(Cell::get)
 }
 
+/// The bytes of stack left below the caller before the red zone of its
+/// task (D46): for runtime code that recurses, which compiled code's checks
+/// do not cover (T97). Outside a task, as much as it likes.
+#[inline(never)]
+pub fn stack_room() -> usize {
+    if running().is_none() {
+        return usize::MAX;
+    }
+    let here = 0u8;
+    let sp = std::ptr::addr_of!(here) as usize;
+    let offset = sp & (STACK_ALIGN - 1);
+    offset.saturating_sub(STACK_CHECK)
+}
+
 /// Sets the task running on this thread; returns the one before.
 #[inline(never)]
 pub(crate) fn set_running(running: Option<Running>) -> Option<Running> {

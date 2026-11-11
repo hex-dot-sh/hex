@@ -1,0 +1,94 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+ok false {"a":{"b":1}}
+ok false 0
+ok false -0.0
+ok false 0
+ok false -0.0
+ok false 0.0
+ok false 100.0
+ok false 100.0
+ok false 0.0015
+ok false 10
+ok false -5
+ok false 9223372036854775807
+ok false 9.223372036854776e18
+ok false -9223372036854775808
+ok false -9.223372036854776e18
+ok false 1.8446744073709552e19
+ok false null
+ok false null
+ok false 0.0
+ok false 1.2345678901234568e29
+ok false 0.1
+ok false 3.141592653589793
+ok false 2.2250738585072014e-308
+error: invalid JSON at line 1, column 4: expected value
+error: invalid JSON at line 1, column 8: expected a string key
+error: invalid JSON at line 1, column 3: expected `,` or `]`
+error: invalid JSON at line 1, column 3: expected a digit
+error: invalid JSON at line 1, column 4: expected a digit
+error: invalid JSON at line 1, column 2: expected value
+error: invalid JSON at line 1, column 2: expected value
+error: invalid JSON at line 1, column 4: expected a digit
+error: invalid JSON at line 1, column 2: expected value
+error: invalid JSON at line 1, column 2: expected value
+error: invalid JSON at line 1, column 1: expected value
+error: invalid JSON at line 1, column 1: expected value
+error: invalid JSON at line 1, column 6: unexpected text after the value
+ok false [1]
+ok false [1]
+error: invalid JSON at line 1, column 2: a high surrogate needs a low one after it
+error: invalid JSON at line 1, column 2: a low surrogate needs a high one before it
+ok false "😀"
+error: invalid JSON at line 1, column 8: a high surrogate needs a low one after it
+error: invalid JSON at line 1, column 7: unexpected end of input
+error: invalid JSON at line 1, column 2: unknown escape
+error: invalid JSON at line 1, column 12: expected four hex digits after `\u`
+error: invalid JSON at line 1, column 5: control characters must be escaped in a string
+ok false "a\u0000b"
+ok false {"k":4,"j":3}
+ok false {}
+ok false []
+ok false [[],[{}]]
+error: invalid JSON at line 1, column 6: expected `:`
+error: invalid JSON at line 1, column 2: expected a string key
+error: invalid JSON at line 1, column 9: expected `,` or `}`
+error: invalid JSON at line 1, column 1: unexpected end of input
+error: invalid JSON at line 1, column 4: unexpected end of input
+error: invalid JSON at line 1, column 14: unexpected end of input
+error: invalid JSON at line 1, column 6: unexpected end of input
+ok false "é✓😀"
+ok false [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+error: invalid JSON at line 1, column 129: nested more than 128 levels deep
+ok false {"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+error: invalid JSON at line 1, column 641: nested more than 128 levels deep
+error: invalid JSON at line 1, column 6: expected `:`
+ok false {"k0":24,"k1":25,"k2":26,"k3":27,"k4":28,"k5":29,"k6":18,"k7":19,"k8":20,"k9":21,"k10":22,"k11":23}
+ok false -0.0
+ok false 0.0
+ok false -0.0
+ok false -0.0
+ok false [0.0,-0.0,0,0]
+ok false {"date":"2024-0-05","x":0.0}
+ok false ["a-0",0.0]
+ok false -5e-324
+ok false 5e-324
+ok false -5e-324
+ok false 1.7976931348623157e308
+ok false null
+ok false null
+ok false 0.0
+error: invalid JSON at line 1, column 2: unexpected text after the value
+error: invalid JSON at line 1, column 2: unexpected end of input
+error: invalid JSON at line 1, column 2: expected a digit
+ok false 100000.0
+ok false 1.0
+ok false [10.0,0.2,30.0]
+ok false 1.23456e-5
+ok false 0.30000000000000004
+ok false 9007199254740993
+ok false -9007199254740993
+fuzz true true
