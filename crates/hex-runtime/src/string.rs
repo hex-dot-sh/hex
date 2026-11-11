@@ -22,6 +22,43 @@ pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Head
     object
 }
 
+/// A new string of `len` bytes, whose bytes the caller writes at the
+/// address it also gives.
+///
+/// # Safety
+///
+/// The caller must write `len` bytes of UTF-8 there before the string is
+/// used.
+pub unsafe fn new_uninit(len: usize) -> (*mut Header, *mut u8) {
+    let object = hex_alloc((STRING_DATA + len) as u64, None);
+    let base = object as *mut u8;
+    (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
+    (object, base.add(STRING_DATA))
+}
+
+/// A new string with the UTF-8 bytes `text`.
+pub fn string_of(text: &[u8]) -> *mut Header {
+    // SAFETY: the slice's bytes, which the caller gives as UTF-8.
+    unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
+}
+
+/// The strings `parts` one after the other, in one new string of the size
+/// they make (T91).
+///
+/// # Safety
+///
+/// Each part must be a live string.
+pub unsafe fn joined(parts: &[*const Header]) -> *mut Header {
+    let total = parts.iter().map(|p| bytes(*p).len()).sum();
+    let (object, mut at) = new_uninit(total);
+    for part in parts {
+        let part = bytes(*part);
+        std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
+        at = at.add(part.len());
+    }
+    object
+}
+
 /// The length of `object` in bytes (`String.length`, D13).
 ///
 /// # Safety

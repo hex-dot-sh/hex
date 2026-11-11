@@ -100,14 +100,24 @@ pub extern "C" fn hex_array_with_capacity(cap: i64, size: u64, objects: bool) ->
 /// `object` must be a live array of strings, and `sep` a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Header) -> *mut Header {
-    let mut text = Vec::new();
-    for index in 0..len(object) {
+    // The size first, then one string of it (T91).
+    let count = len(object);
+    let sep = crate::string::bytes(sep);
+    let total = (0..count)
+        .map(|i| crate::string::bytes(object_at(object, i)).len())
+        .sum::<usize>()
+        + sep.len() * count.saturating_sub(1) as usize;
+    let (joined, mut at) = crate::string::new_uninit(total);
+    for index in 0..count {
         if index > 0 {
-            text.extend_from_slice(crate::string::bytes(sep));
+            std::ptr::copy_nonoverlapping(sep.as_ptr(), at, sep.len());
+            at = at.add(sep.len());
         }
-        text.extend_from_slice(crate::string::bytes(object_at(object, index)));
+        let part = crate::string::bytes(object_at(object, index));
+        std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
+        at = at.add(part.len());
     }
-    hex_string_new(text.as_ptr(), text.len() as u64)
+    joined
 }
 
 /// Whether `object` can be changed in place: it owns its buffer and this

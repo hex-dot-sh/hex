@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"let parsed = Json.parse(\\\"[1]\\\")\\n\\\n         let text = Json.print(Json.null)\\n\\\n         let todo = Json.object([(\\\"id\\\", Json.int(1)), (\\\"done\\\", Json.bool(true))])\\n\\\n         let list = Json.array([1.5], Json.float)\\n\\\n         let named = Json.string(\\\"a\\\")\\n\\\n         let message = (e: Json.decodeError) => `${e}`\\n\\\n         let same = parsed == Json.parse(\\\"[1]\\\")\\n\\\n         let wrong = Json.array([1], Json.string)\\n\\\n         let hidden = Json.Null\\n\\\n         let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }\\n\\\n         let private = Json.render\\n\")"
+expression: "dump(\"let parsed = Json.parse(\\\"[1]\\\")\\n\\\n         let text = Json.print(Json.null)\\n\\\n         let todo = Json.object([(\\\"id\\\", Json.int(1)), (\\\"done\\\", Json.bool(true))])\\n\\\n         let list = Json.array([1.5], Json.float)\\n\\\n         let named = Json.string(\\\"a\\\")\\n\\\n         let message = (e: Json.decodeError) => `${e}`\\n\\\n         let same = parsed == Json.parse(\\\"[1]\\\")\\n\\\n         let wrong = Json.array([1], Json.string)\\n\\\n         let hidden = Json.Null\\n\\\n         let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }\\n\\\n         let private = Json.printNode\\n\")"
 ---
 parsed: result<Json.t, Json.decodeError>
 text: string
@@ -38,15 +38,15 @@ error: constructor `Integer` is private to `std/json.hex`
    |
    = help: to use it from other files, mark it `pub type`
 
-error: value `render` is private to `std/json.hex`
+error: value `printNode` is private to `std/json.hex`
   --> test.hex:11:20
    |
-11 | let private = Json.render
-   |                    ^^^^^^ private
-  ::: std/json.hex:69:9
+11 | let private = Json.printNode
+   |                    ^^^^^^^^^ private
+  ::: std/json.hex:39:5
    |
-69 | let rec render = (json: node): string =>
-   |         ------ defined here without `pub`
+39 | let printNode: node => string
+   |     --------- defined here without `pub`
    |
    = help: to use it from other files, mark it `pub let`
 

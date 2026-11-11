@@ -23,6 +23,7 @@ pub mod fs;
 pub mod hash;
 pub mod http;
 pub mod io;
+pub mod json;
 pub mod log;
 pub mod num;
 pub mod object;

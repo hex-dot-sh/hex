@@ -696,9 +696,52 @@ bench/      suite Performance plan dan penjaga regresi
     saat beban mesin naik. Statistik tidak berubah.
   - **Test:** semua test dengan leak check lolos, ditambah stres runtime di
     release pada Linux aarch64 dan x86-64.
-- [ ] **T91: JSON dan string di runtime.** `Json.print` dan quote di
+- [x] **T91: JSON dan string di runtime.** `Json.print` dan quote di
   runtime, dan buffer string untuk interpolasi dan `Array.join`. Format
   tetap D48. Test: snapshot JSON M2, suite T80.
+  Catatan:
+  - **Profil dulu:** di benchmark JSON, print dan parse masing-masing
+    memakan sekitar separuh waktu. `quote` membuat satu string per karakter
+    lalu `Array.join`, dan `render` menyusun string bertingkat lewat
+    interpolasi.
+  - **`Json.print` di runtime** (`hex-runtime/src/json.rs`,
+    `hex_json_print`):
+    - menelusuri objek `node` (tag sesuai urutan deklarasi, field di
+      offset 32; anggota adalah tuple) dengan tumpukan sendiri, jadi
+      nesting dalam tidak memakan stack task;
+    - menulis ke satu `Vec`;
+    - escape sesuai D48 (`"`, `\`, `\n`, `\r`, `\t`, `\b`, `\f`, `\u00xx`
+      untuk kontrol lain, selebihnya byte mentah);
+    - angka dengan format Show yang sama (`float_text`); NaN dan tak
+      hingga menjadi `null`.
+
+    Di stdlib, `quote`, `render`, `member` dan `hexDigits` dihapus.
+    `print` dan Show memanggil `printNode`.
+  - **Parse:** `piece` dan `quoted` tidak lagi membuat string per karakter.
+    Keduanya mengumpulkan karakter (`array<char>`), lalu `fromChars`
+    (`hex_chars_string`) membuat satu string. Logika parse tetap di Hex.
+  - **Interpolasi:** semua bagian template dihitung dulu sesuai urutannya,
+    lalu digabung sampai empat sekaligus (`hex_string_concat3`/`concat4`)
+    ke satu string berukuran pas. `hex_string_concat` juga tidak lagi
+    lewat `Vec` perantara.
+  - **`Array.join`:** total ukuran dihitung dulu, lalu ditulis langsung ke
+    string baru.
+  - **Angka:**
+    - JSON (`time -l`): 3,26 → 1,32 miliar siklus (−60%), 0,93 → 0,37 s.
+    - Penjaga: JSON 1.795 → 875 ms (−51%, rasio −54,5%), alokasi −61%,
+      `inc` −43%, `dec` −57%.
+    - HTTP JSON rasio +15–17%.
+    - Binary trees sempat ditandai saat load 25, tetapi instruksi dan
+      siklusnya sama dengan T90 (`time -l`), jadi noise.
+    - Baseline statistik dan waktu JSON (beserta referensi Rust dari run
+      yang sama) diperbarui.
+  - **Test:**
+    - snapshot JSON M2 dan fuzz print-parse tetap lolos tanpa perubahan
+      keluaran;
+    - unit runtime untuk quote;
+    - snapshot IR `concat3`;
+    - test tipe yang memastikan item privat `Json` tidak bisa diakses kini
+      memakai `printNode`, karena `render` sudah tidak ada.
 
 ### F4. LLVM untuk `--release`
 

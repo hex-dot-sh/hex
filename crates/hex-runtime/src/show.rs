@@ -19,7 +19,7 @@ fn string(text: &str) -> *mut Header {
 }
 
 /// D6's form of a float, given Rust's shortest `Debug` form.
-fn float_text(debug: String) -> String {
+pub(crate) fn float_text(debug: String) -> String {
     match debug.as_str() {
         "inf" => "Infinity".to_string(),
         "-inf" => "-Infinity".to_string(),
@@ -81,10 +81,37 @@ pub extern "C" fn hex_show_unit() -> *mut Header {
 /// `a` and `b` must be live strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_concat(a: *const Header, b: *const Header) -> *mut Header {
-    let mut joined = Vec::with_capacity(bytes(a).len() + bytes(b).len());
-    joined.extend_from_slice(bytes(a));
-    joined.extend_from_slice(bytes(b));
-    hex_string_new(joined.as_ptr(), joined.len() as u64)
+    crate::string::joined(&[a, b])
+}
+
+/// `a`, `b` and `c` one after the other, for a template of three parts
+/// (T91), borrowing them.
+///
+/// # Safety
+///
+/// Each must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat3(
+    a: *const Header,
+    b: *const Header,
+    c: *const Header,
+) -> *mut Header {
+    crate::string::joined(&[a, b, c])
+}
+
+/// The same for four parts.
+///
+/// # Safety
+///
+/// Each must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat4(
+    a: *const Header,
+    b: *const Header,
+    c: *const Header,
+    d: *const Header,
+) -> *mut Header {
+    crate::string::joined(&[a, b, c, d])
 }
 
 /// A new, empty buffer.

@@ -87,24 +87,22 @@ fn Channel.bounded<float>(v0: i64) -> obj {
   if v2 {
     v4: obj = str1
     v5: obj = runtime hex_show_i64(v0)
-    v6: obj = runtime hex_string_concat(v4, v5)
+    v6: obj = str2
+    v7: obj = runtime hex_string_concat3(v4, v5, v6)
     dec v4
     dec v5
-    v7: obj = str2
-    v8: obj = runtime hex_string_concat(v6, v7)
     dec v6
-    dec v7
-    on panic dec v8
-    panic v8 at 35:5
+    on panic dec v7
+    panic v7 at 35:5
   } else {
-    v10: unit = ()
-    v3 = v10
+    v9: unit = ()
+    v3 = v9
   }
-  v11: bool = false
-  v12: obj = runtime hex_channel_open(v0, v11)
-  v13: obj = runtime hex_channel_receiver(v12)
-  v14: obj = construct #0(v12, v13) drop drop(obj, obj)
-  return v14
+  v10: bool = false
+  v11: obj = runtime hex_channel_open(v0, v10)
+  v12: obj = runtime hex_channel_receiver(v11)
+  v13: obj = construct #0(v11, v12) drop drop(obj, obj)
+  return v13
 }
 
 fn Channel.send<float>(v0: borrowed obj, v1: f64) -> unit {

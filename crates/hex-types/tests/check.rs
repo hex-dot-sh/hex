@@ -1007,7 +1007,7 @@ fn json_signatures_and_errors() {
          let wrong = Json.array([1], Json.string)\n\
          let hidden = Json.Null\n\
          let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }\n\
-         let private = Json.render\n"
+         let private = Json.printNode\n"
     ));
 }
 

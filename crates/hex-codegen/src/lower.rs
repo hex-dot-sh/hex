@@ -1302,9 +1302,11 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
 
-    /// `` `total: ${n}` ``: each part as text, joined from left to right.
+    /// `` `total: ${n}` ``: each part as text, in order, then joined: up to
+    /// four at a time into one string of the size they make (T91), rather
+    /// than one new string for each part.
     fn template(&mut self, parts: &[TemplatePart]) -> VarId {
-        let mut joined: Option<VarId> = None;
+        let mut texts: Vec<VarId> = Vec::new();
         for part in parts {
             let text = match part {
                 TemplatePart::Text(text) if text.is_empty() => continue,
@@ -1321,21 +1323,25 @@ impl<'a, 'b> Builder<'a, 'b> {
                     }
                 }
             };
-            joined = Some(match joined {
-                None => text,
-                Some(before) => self.let_(
-                    Ty::Obj,
-                    Value::Runtime("hex_string_concat", vec![before, text]),
-                ),
-            });
+            texts.push(text);
         }
-        match joined {
-            Some(text) => text,
-            None => {
-                let id = self.cx.string("");
-                self.let_(Ty::Obj, Value::Const(Const::Str(id)))
-            }
+        let mut texts = texts.into_iter();
+        let Some(mut joined) = texts.next() else {
+            let id = self.cx.string("");
+            return self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+        };
+        let rest: Vec<VarId> = texts.collect();
+        for chunk in rest.chunks(3) {
+            let symbol = match chunk.len() {
+                1 => "hex_string_concat",
+                2 => "hex_string_concat3",
+                _ => "hex_string_concat4",
+            };
+            let mut args = vec![joined];
+            args.extend_from_slice(chunk);
+            joined = self.let_(Ty::Obj, Value::Runtime(symbol, args));
         }
+        joined
     }
 
     /// `value` as a string, as Show writes it at the top level: a string

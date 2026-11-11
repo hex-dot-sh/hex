@@ -33,61 +33,15 @@ pub let string = (value: string): t => Text(value)
 pub let array = (xs: array<'a>, f: 'a => t): t => List(xs->Array.map(f))
 pub let object = (pairs: array<(string, t)>): t => Fields(pairs)
 
-// Printing.
+// Printing, in the runtime (T91): the compact text, with only `"`, `\`
+// and control characters escaped in strings (D48). NaN and infinities have
+// no JSON form (reference §8), and print as `null`.
+let printNode: node => string
 
-let hexDigits = "0123456789abcdef"->String.chars
-
-// A JSON string: only `"`, `\` and control characters are escaped (D48).
-let quote = (text: string): string => {
-  let mut parts = ["\""]
-  for c in text->String.chars {
-    let code = codeOf(c)
-    if c == '"' {
-      parts->Array.push("\\\"")
-    } else if c == '\\' {
-      parts->Array.push("\\\\")
-    } else if c == '\n' {
-      parts->Array.push("\\n")
-    } else if code == 13 {
-      parts->Array.push("\\r")
-    } else if c == '\t' {
-      parts->Array.push("\\t")
-    } else if code == 8 {
-      parts->Array.push("\\b")
-    } else if code == 12 {
-      parts->Array.push("\\f")
-    } else if code < 32 {
-      parts->Array.push(`\\u00${hexDigits[code / 16]}${hexDigits[code % 16]}`)
-    } else {
-      parts->Array.push(`${c}`)
-    }
-  }
-  parts->Array.push("\"")
-  Array.join(parts, "")
-}
-
-let rec render = (json: node): string =>
-  switch json {
-  | Null => "null"
-  | Boolean(value) => if value { "true" } else { "false" }
-  | Integer(value) => `${value}`
-  // NaN and infinities have no JSON form (reference §8); `x - x` is NaN
-  // for exactly those.
-  | Number(value) => if Float.isNaN(value - value) { "null" } else { `${value}` }
-  | Text(value) => quote(value)
-  | List(items) => `[${items->Array.map(render)->Array.join(",")}]`
-  | Fields(members) => `{${members->Array.map(member)->Array.join(",")}}`
-  }
-
-and member = (field: (string, node)): string => {
-  let (key, value) = field
-  `${quote(key)}:${render(value)}`
-}
-
-pub let print = (json: t): string => render(json)
+pub let print = (json: t): string => printNode(json)
 
 // Show of `t` (D48).
-let text = (json: t): string => render(json)
+let text = (json: t): string => printNode(json)
 
 // Parsing. A failure is the index of the character and a message; `parse`
 // turns the index into a line and column.
@@ -107,16 +61,10 @@ let skip = (cs: array<char>, at: int): int => {
   i
 }
 
-// The characters from `start` to `end` as a string.
-let piece = (cs: array<char>, start: int, end: int): string => {
-  let mut parts = []
-  let mut i = start
-  while i < end {
-    parts->Array.push(`${cs[i]}`)
-    i = i + 1
-  }
-  Array.join(parts, "")
-}
+// The characters from `start` to `end` as a string, in the runtime (T91).
+let fromChars: (array<char>, int, int) => string
+
+let piece = (cs: array<char>, start: int, end: int): string => fromChars(cs, start, end)
 
 let ended = (cs: array<char>): problem => (Array.length(cs), "unexpected end of input")
 
@@ -224,14 +172,15 @@ let unicode = (cs: array<char>, at: int): result<(char, int), problem> => {
 // The string whose opening quote is just before `at`.
 let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
   let n = Array.length(cs)
-  let mut parts = []
+  // The characters of the string, made one string at the end (T91).
+  let mut text = []
   let mut i = at
   while i < n {
     let c = cs[i]
-    if c == '"' { return Ok((Array.join(parts, ""), i + 1)) }
+    if c == '"' { return Ok((fromChars(text, 0, Array.length(text)), i + 1)) }
     if codeOf(c) < 32 { return Error((i, "control characters must be escaped in a string")) }
     if c != '\\' {
-      parts->Array.push(`${c}`)
+      text->Array.push(c)
       i = i + 1
       continue
     }
@@ -239,22 +188,22 @@ let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
     let escape = cs[i + 1]
     if escape == 'u' {
       let (decoded, after) = unicode(cs, i)?
-      parts->Array.push(`${decoded}`)
+      text->Array.push(decoded)
       i = after
       continue
     }
     let plain = switch escape {
-    | '"' => "\""
-    | '\\' => "\\"
-    | '/' => "/"
-    | 'b' => "\u{8}"
-    | 'f' => "\u{c}"
-    | 'n' => "\n"
-    | 'r' => "\u{d}"
-    | 't' => "\t"
+    | '"' => '"'
+    | '\\' => '\\'
+    | '/' => '/'
+    | 'b' => charOf(8)
+    | 'f' => charOf(12)
+    | 'n' => '\n'
+    | 'r' => charOf(13)
+    | 't' => '\t'
     | _ => return Error((i, "unknown escape"))
     }
-    parts->Array.push(plain)
+    text->Array.push(plain)
     i = i + 2
   }
   Error(ended(cs))
