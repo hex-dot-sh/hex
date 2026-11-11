@@ -1452,3 +1452,38 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   Rust milik runtime sendiri tetap memakai alokator sistem.
 - **Status:** diputuskan (Damaera, 2026-11-11: "ukur keduanya", pakai yang
   lebih cepat)
+
+## [2026-11-11] D68. Panic dan pembatalan di kode LLVM (T93)
+- **Konteks:** unwinder runtime (D22, T67a) menelusuri frame pointer dan
+  melanjutkan di landing pad hanya dengan sp, fp dan pc. Itu benar untuk
+  Cranelift, karena konvensi `tail` menganggap semua register rusak
+  setelah call. Di LLVM, `tailcc` menyimpan register callee-saved, jadi
+  melompat ke tengah fungsi tanpa memulihkannya salah. T92 belum punya
+  landing pad: yang dipegang pemanggil bocor saat panic atau pembatalan
+  lewat, dan guard `Shared.update`/`modify` yang tertinggal tidak pernah
+  melepas kuncinya. Panic hanya dimulai dari kode yang dikompilasi
+  (runtime tidak pernah unwind sendiri), dan selalu berhenti di `enter`,
+  yang memulihkan semua register callee-saved.
+- **Opsi:**
+  - (a) **Unwinder sistem, tanpa biaya saat tidak panic.** Call yang
+    memegang objek menjadi `invoke` dengan landing pad `cleanup`
+    (melepas, lalu `resume`), memakai personality `__gcc_personality_v0`
+    (ada di libSystem macOS dan libgcc Linux). Runtime memulai unwind
+    dengan `_Unwind_ForcedUnwind`. Fungsi stop-nya berhenti di frame
+    `hex_enter` (fp sama dengan `entry`), lalu melanjutkan di sana
+    seperti sekarang. Butuh tabel unwind (`uwtable`), jadi binary lebih
+    besar, dan bergantung pada libunwind/libgcc.
+  - (b) **Cek setelah call.** `hex_unwind` di kode LLVM hanya menandai
+    header task lalu kembali. Setiap call yang bisa panic diikuti load
+    dan branch: kalau ditandai, fungsi melepas yang dipegangnya lalu
+    kembali ke pemanggilnya, sampai `enter`. Tidak bergantung pada
+    unwinder sistem, tetapi ada biaya di setiap call, juga saat tidak
+    panic.
+  - (c) Walker frame pointer sendiri yang membaca LSDA LLVM. Tidak layak:
+    register callee-saved harus dipulihkan dari CFI.
+- **Usulan:** (a). `--release` adalah build untuk kecepatan, dan (a) tidak
+  menambah apa pun di jalur normal. Mekanismenya sama dengan C dan Rust di
+  platform yang sama. Batas `enter` dan perilakunya tetap.
+- **Keputusan:** (a) unwinder sistem: landing pad `cleanup` di LLVM,
+  `_Unwind_ForcedUnwind` dari runtime, berhenti di `enter`.
+- **Status:** diputuskan (Damaera, 2026-11-11)

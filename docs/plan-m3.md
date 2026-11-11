@@ -45,6 +45,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D62 | M3 selesai dengan fitur roadmap, penerimaan di kedua backend, suite dan penjaga, serta angka terukur; target lama menjadi arah | T96 |
 | D63 | `Shared.modify` tetap menyalin (D22), dangkal setelah Perceus | T85 |
 | D65 | Arena dinamis per task: objek tetap dihitung, salinan dalam ke heap di titik keluar, objek lama tidak unik selama arena aktif | T87 |
+| D68 | Panic di kode LLVM lewat unwinder sistem: landing pad `cleanup`, `_Unwind_ForcedUnwind`, berhenti di `enter` | T93 |
 
 D63 mengubah kalimat "in place" di reference §12, D65 mengubah "with no
 per-object counting" di overview (Request arenas) menjadi "with no
@@ -57,7 +58,7 @@ Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
   sudah disetujui lewat D60.
 - **Detail arena per request:** bagaimana nilai yang lolos keluar dari
   request dipindah ke heap (T87).
-- **Mekanisme panic di LLVM** (T93).
+- **Mekanisme panic di LLVM** (T93): diputuskan, D68.
 
 Masih terbuka dari sebelumnya: D25 (`Fs.open`), dan Doc spec yang perlu
 diperbarui untuk D43.
@@ -828,9 +829,52 @@ bench/      suite Performance plan dan penjaga regresi
     - `release_needs_llvm` (tanpa feature) memeriksa error-nya;
     - `scripts/linux-check.sh` kini menjalankan contoh M1 `--release`
       lewat LLVM di arm64 dan x86-64.
-- [ ] **T93: Panic dan pembatalan di LLVM** (D22, T69). Landing pad di
+- [x] **T93: Panic dan pembatalan di LLVM** (D22, T69). Landing pad di
   LLVM, dan batas `enter`. Mekanismenya dicatat sebagai keputusan. Test:
   semua test unwinding, pembatalan dan leak.
+  Catatan:
+  - **Keputusan D68:** unwinder sistem. Jalur frame pointer runtime tidak
+    bisa dipakai, karena `tailcc` LLVM menyimpan register callee-saved,
+    jadi melanjutkan di tengah fungsi LLVM dengan hanya sp, fp dan pc
+    salah.
+  - **Kode LLVM:**
+    - setiap fungsi punya `uwtable`;
+    - call ke kode Hex (langsung atau closure) saat pernyataan memegang
+      objek menjadi `invoke`. Landing pad `cleanup`-nya melepas objek itu
+      lalu `resume`, dengan personality `__gcc_personality_v0`;
+    - call lain dan `musttail` tetap call biasa;
+    - panic dan pembatalan melepas yang dipegang fungsinya sendiri lalu
+      memanggil `hex_raise`, bukan `hex_unwind`.
+  - **Runtime** (`unwind.rs`):
+    - `hex_raise` (`extern "C-unwind"`) membuat `_Unwind_Exception` di
+      heap, karena landing pad berjalan di atas stack-nya, lalu memanggil
+      `_Unwind_ForcedUnwind`;
+    - fungsi `stop` membaca frame pointer setiap frame (`_Unwind_GetGR`).
+      Di frame `hex_enter`, yaitu fp sama dengan `entry` task, ia
+      membebaskan exception dan melanjutkan di titik unwind `hex_enter`,
+      seperti jalur Cranelift;
+    - `hex_enter` mendapat CFI (`.cfi_startproc`, CFA dari fp), supaya
+      libunwind menemukan frame-nya. Sebelumnya encoding compact unwind-nya
+      0, dan libunwind berhenti dengan error di frame tanpa info;
+    - panic di luar `enter` tetap mengakhiri program dengan pesan yang sama.
+  - **Uji coba seluruh test `hex-cli` lewat LLVM** (sementara, tidak
+    di-commit): 87 e2e dan test paket lolos semua. Termasuk leak check
+    setelah panic dan pembatalan, serta dua program yang di T92 macet di
+    kunci `Shared`.
+  - **Biaya:** di jalur tanpa panic tidak ada. Binary trees dan JSON
+    dengan instruksi dan siklus yang sama dengan T92 (`time -l`, dua
+    ronde), binary +0,7% paling besar (tabel unwind).
+    Penjaga lolos (load 8 sampai 27). Rasio terhadap pembanding: binary
+    trees −5%, JSON −15,7%, HTTP JSON +19–21%, plaintext dalam noise.
+  - **Test:**
+    - test unwinding, pembatalan dan leak kini juga dibangun dengan
+      `--release` saat `hex` punya LLVM (`runs` dan `run_each`, dengan
+      label build): `panics`, `a_panic_unwinds...`,
+      `a_panic_in_a_task...`, `a_panic_while_computing_top_level...`,
+      `a_panic_before_main...`, `main_runs_as_a_task_with_a_checked_stack`
+      (stack overflow), serta semua test task, `Shared`, channel dan
+      `m2_acceptance_no_leaks...`;
+    - e2e 57 → 72 detik.
 - [ ] **T94: Suite di kedua backend.** Test e2e dijalankan juga dengan
   `--release`, di macOS dan Linux, ditambah suite T80 dengan LLVM.
 

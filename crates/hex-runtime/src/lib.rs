@@ -7,8 +7,8 @@
 //! timers, unwinding a panicking task (D22), Task, Shared, Channel.
 //!
 //! Every function the compiled code calls is `extern "C"` and starts with
-//! `hex_`, except `hex_unwind`, which takes the `tail` convention (see
-//! [`unwind`]). Tasks run on several threads (T64); objects one task hands
+//! `hex_`, except `hex_unwind`, which takes the `tail` convention, and
+//! `hex_raise`, which is `extern "C-unwind"` (see [`unwind`]). Tasks run on several threads (T64); objects one task hands
 //! to another are shared first, which makes their counts atomic (T65).
 
 pub mod alloc;

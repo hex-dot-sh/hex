@@ -43,13 +43,49 @@ fn text(output: &Output) -> (String, String) {
 }
 
 fn hex_build(dir: &Path, file: &Path) -> Output {
+    hex_build_with(dir, file, &[])
+}
+
+fn hex_build_with(dir: &Path, file: &Path, flags: &[&str]) -> Output {
     runtime();
     Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("build")
+        .args(flags)
         .arg(file)
         .current_dir(dir)
         .output()
         .expect("hex runs")
+}
+
+/// The builds a test of unwinding runs in: Cranelift's, and LLVM's for
+/// `--release` when `hex` has it (D68, T93).
+fn builds() -> &'static [&'static str] {
+    if cfg!(feature = "llvm") {
+        &["debug", "release"]
+    } else {
+        &["debug"]
+    }
+}
+
+fn build_flags(build: &str) -> &'static [&'static str] {
+    if build == "release" {
+        &["--release"]
+    } else {
+        &[]
+    }
+}
+
+/// Builds the program `source` and runs it with `args`, once per build.
+fn runs(name: &str, source: &str, args: &[&str]) -> Vec<(&'static str, Run)> {
+    builds()
+        .iter()
+        .map(|build| {
+            let dir = workdir(&format!("{name}-{build}"));
+            let file = dir.join(format!("{name}.hex"));
+            std::fs::write(&file, source).unwrap();
+            (*build, run_built(&dir, &file, args, build_flags(build)))
+        })
+        .collect()
 }
 
 /// Builds the program `source` and runs it with `args`.
@@ -61,7 +97,11 @@ fn run(name: &str, source: &str, args: &[&str]) -> Run {
 }
 
 fn run_file(dir: &Path, file: &Path, args: &[&str]) -> Run {
-    let built = hex_build(dir, file);
+    run_built(dir, file, args, &[])
+}
+
+fn run_built(dir: &Path, file: &Path, args: &[&str], flags: &[&str]) -> Run {
+    let built = hex_build_with(dir, file, flags);
     let (_, stderr) = text(&built);
     assert!(built.status.success(), "hex build failed:\n{stderr}");
     let stem = file.file_stem().unwrap();
@@ -324,18 +364,23 @@ fn equals(name: &str, expr: &str, expected: &str, ty: &str) {
 /// Checks that `body` panics with `message` at `col` of its last line.
 fn panics(name: &str, body: &str, message: &str, col: u32) {
     let line = 1 + body.lines().count();
-    let run = run(name, &program(body), &[]);
-    assert_eq!(run.status, 101, "{body}: {}", run.stderr);
-    assert_eq!(run.stdout, "");
-    let expected = format!("panic: {message}\n  at ");
-    assert!(run.stderr.starts_with(&expected), "{body}: {}", run.stderr);
-    assert!(
-        run.stderr
-            .trim_end()
-            .ends_with(&format!("{name}.hex:{line}:{col}")),
-        "{body}: {}",
-        run.stderr
-    );
+    for (build, run) in runs(name, &program(body), &[]) {
+        assert_eq!(run.status, 101, "{build} {body}: {}", run.stderr);
+        assert_eq!(run.stdout, "", "{build}");
+        let expected = format!("panic: {message}\n  at ");
+        assert!(
+            run.stderr.starts_with(&expected),
+            "{build} {body}: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr
+                .trim_end()
+                .ends_with(&format!("{name}.hex:{line}:{col}")),
+            "{build} {body}: {}",
+            run.stderr
+        );
+    }
 }
 
 #[test]
@@ -1639,26 +1684,24 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 #[test]
 fn a_panic_before_main_exits_with_101() {
-    let run = run(
-        "init_panic",
-        "let xs = [1, 2]\nlet third = xs[2]\n\
-         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-         Console.log(third)\n  Ok()\n}\n",
-        &[],
-    );
-    assert_eq!(run.stdout, "");
-    assert!(
-        run.stderr
-            .starts_with("panic: index 2 out of bounds for array of length 2\n  at "),
-        "{}",
-        run.stderr
-    );
-    assert!(
-        run.stderr.trim_end().ends_with("init_panic.hex:2:13"),
-        "{}",
-        run.stderr
-    );
-    assert_eq!(run.status, 101);
+    let source = "let xs = [1, 2]\nlet third = xs[2]\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  Console.log(third)\n  Ok()\n}\n";
+    for (build, run) in runs("init_panic", source, &[]) {
+        assert_eq!(run.stdout, "", "{build}");
+        assert!(
+            run.stderr
+                .starts_with("panic: index 2 out of bounds for array of length 2\n  at "),
+            "{build}: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr.trim_end().ends_with("init_panic.hex:2:13"),
+            "{build}: {}",
+            run.stderr
+        );
+        assert_eq!(run.status, 101, "{build}");
+    }
 }
 
 #[test]
@@ -2331,14 +2374,16 @@ fn main_runs_as_a_task_with_a_checked_stack() {
                   Console.log(total)\n  \
                   if Array.length(args) > 0 { Console.log(endless(0)) }\n  \
                   Ok()\n}\n";
-    let run_ok = run("stackok", source, &[]);
-    assert_eq!(run_ok.stdout, "10000\n500000500000\n");
-    assert_eq!(run_ok.stderr, "");
-    assert_eq!(run_ok.status, 0);
-    let overflow = run("stackoverflow", source, &["x"]);
-    assert_eq!(overflow.stdout, "10000\n500000500000\n");
-    assert_eq!(overflow.stderr, "panic: stack overflow\n");
-    assert_eq!(overflow.status, 101);
+    for (build, run_ok) in runs("stackok", source, &[]) {
+        assert_eq!(run_ok.stdout, "10000\n500000500000\n", "{build}");
+        assert_eq!(run_ok.stderr, "", "{build}");
+        assert_eq!(run_ok.status, 0, "{build}");
+    }
+    for (build, overflow) in runs("stackoverflow", source, &["x"]) {
+        assert_eq!(overflow.stdout, "10000\n500000500000\n", "{build}");
+        assert_eq!(overflow.stderr, "panic: stack overflow\n", "{build}");
+        assert_eq!(overflow.status, 101, "{build}");
+    }
 }
 
 /// Standard error with the directories left out of `  at` lines.
@@ -2401,10 +2446,11 @@ fn a_panic_unwinds_and_releases_what_each_frame_holds() {
         ("map", "panic: b!\n  at unwind.hex:29:46\n"),
     ];
     for (arg, stderr) in cases {
-        let run = run("unwind", source, &[arg]);
-        assert_eq!(run.stdout, "items: 3\n", "{arg}");
-        assert_eq!(short_paths(&run.stderr), stderr, "{arg}");
-        assert_eq!(run.status, 101, "{arg}");
+        for (build, run) in runs("unwind", source, &[arg]) {
+            assert_eq!(run.stdout, "items: 3\n", "{build} {arg}");
+            assert_eq!(short_paths(&run.stderr), stderr, "{build} {arg}");
+            assert_eq!(run.status, 101, "{build} {arg}");
+        }
     }
 }
 
@@ -2468,14 +2514,15 @@ fn a_panic_in_a_task_fails_its_scope() {
                   }\n  \
                   Ok()\n}\n";
     for arg in ["map", "both", "spawn", "own", "nested"] {
-        let run = run("taskpanic", source, &[arg]);
-        assert_eq!(
-            short_paths(&run.stderr),
-            "panic: bad item 7\n  at taskpanic.hex:3:15\n",
-            "{arg}"
-        );
-        assert_eq!(run.status, 101, "{arg}");
-        assert!(!run.stdout.contains("14"), "{arg}: {}", run.stdout);
+        for (build, run) in runs("taskpanic", source, &[arg]) {
+            assert_eq!(
+                short_paths(&run.stderr),
+                "panic: bad item 7\n  at taskpanic.hex:3:15\n",
+                "{build} {arg}"
+            );
+            assert_eq!(run.status, 101, "{build} {arg}");
+            assert!(!run.stdout.contains("14"), "{build} {arg}: {}", run.stdout);
+        }
     }
 }
 
@@ -2546,49 +2593,55 @@ fn a_panic_while_computing_top_level_values_releases_those_set() {
                   pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
                   Console.log(third)\n  \
                   Ok()\n}\n";
-    let run = run("unwindinit", source, &[]);
-    assert_eq!(run.stdout, "");
-    assert_eq!(
-        short_paths(&run.stderr),
-        "panic: at first 1\n  at unwindinit.hex:2:52\n"
-    );
-    assert_eq!(run.status, 101);
+    for (build, run) in runs("unwindinit", source, &[]) {
+        assert_eq!(run.stdout, "", "{build}");
+        assert_eq!(
+            short_paths(&run.stderr),
+            "panic: at first 1\n  at unwindinit.hex:2:52\n",
+            "{build}"
+        );
+        assert_eq!(run.status, 101, "{build}");
+    }
 }
 
-/// Builds `source` once and runs it with each list of arguments, under the
-/// leak check, with every worker and with one (`HEX_WORKERS=1`); gives a
-/// label for each run, the run, and how long it took. A first run is not
-/// timed: macOS checks a new binary when it first starts.
+/// Builds `source` once per build (see [`builds`]) and runs it with each
+/// list of arguments, under the leak check, with every worker and with one
+/// (`HEX_WORKERS=1`); gives a label for each run, the run, and how long it
+/// took. A first run is not timed: macOS checks a new binary when it first
+/// starts.
 fn run_each(name: &str, source: &str, args: &[&[&str]]) -> Vec<(String, Run, Duration)> {
-    let dir = workdir(name);
-    let file = dir.join(format!("{name}.hex"));
-    std::fs::write(&file, source).unwrap();
-    let built = hex_build(&dir, &file);
-    assert!(built.status.success(), "{}", text(&built).1);
-    let exe = dir.join(name);
-    let _ = Command::new(&exe).args(args[0]).output().unwrap();
     let mut runs = Vec::new();
-    for workers in [None, Some("1")] {
-        for args in args {
-            let mut command = Command::new(&exe);
-            command.args(*args).env("HEX_LEAK_CHECK", "1");
-            if let Some(workers) = workers {
-                command.env("HEX_WORKERS", workers);
+    // Each build, as these test unwinding and cancellation (T93).
+    for build in builds() {
+        let dir = workdir(&format!("{name}-{build}"));
+        let file = dir.join(format!("{name}.hex"));
+        std::fs::write(&file, source).unwrap();
+        let built = hex_build_with(&dir, &file, build_flags(build));
+        assert!(built.status.success(), "{}", text(&built).1);
+        let exe = dir.join(name);
+        let _ = Command::new(&exe).args(args[0]).output().unwrap();
+        for workers in [None, Some("1")] {
+            for args in args {
+                let mut command = Command::new(&exe);
+                command.args(*args).env("HEX_LEAK_CHECK", "1");
+                if let Some(workers) = workers {
+                    command.env("HEX_WORKERS", workers);
+                }
+                let start = Instant::now();
+                let output = command.output().unwrap();
+                let took = start.elapsed();
+                let (stdout, stderr) = text(&output);
+                let label = format!("{build} {args:?} with {} workers", workers.unwrap_or("all"));
+                let run = Run {
+                    status: output.status.code().unwrap_or(-1),
+                    stdout,
+                    stderr,
+                };
+                runs.push((label, run, took));
             }
-            let start = Instant::now();
-            let output = command.output().unwrap();
-            let took = start.elapsed();
-            let (stdout, stderr) = text(&output);
-            let label = format!("{args:?} with {} workers", workers.unwrap_or("all"));
-            let run = Run {
-                status: output.status.code().unwrap_or(-1),
-                stdout,
-                stderr,
-            };
-            runs.push((label, run, took));
         }
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    let _ = std::fs::remove_dir_all(&dir);
     runs
 }
 

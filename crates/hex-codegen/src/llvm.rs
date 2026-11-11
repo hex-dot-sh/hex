@@ -12,12 +12,15 @@
 //!   is a Hex function, counting down its budget (D30), as every loop round
 //!   does; the task's header is found from the frame address, as its stack
 //!   sits in an aligned region (T63).
+//! - A panic or a cancellation goes through the system's unwinder (D68,
+//!   T93): the function releases what it holds and calls `hex_raise`, which
+//!   unwinds to the task's innermost `enter`. A call to Hex code while the
+//!   function holds objects is an `invoke`, whose `cleanup` landing pad
+//!   releases them and resumes the unwind (`__gcc_personality_v0`); every
+//!   function has unwind tables.
 //! - Every function keeps its frame pointer, and all of them sit in one
 //!   section, whose ends the linker gives: `hex_code_table` is that one
-//!   range, which the runtime's unwinder walks through (D22).
-//! - A panic releases what its own function holds and calls `hex_unwind`.
-//!   Calls that may panic have no landing pads yet: what a caller holds is
-//!   not released as a panic passes it (T93).
+//!   range (D22).
 //!
 //! Each IR variable is a stack slot, which LLVM's `mem2reg` turns into
 //! registers; a `bool` is an `i8`, as in the Cranelift backend.
@@ -37,6 +40,7 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
+use inkwell::values::CallSiteValue;
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue,
     PointerValue, ValueKind,
@@ -105,6 +109,7 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
         runtime: HashMap::new(),
         bytes: HashMap::new(),
         no_reuse: None,
+        personality: None,
     };
     gen.declare(program);
     for (index, function) in program.functions.iter().enumerate() {
@@ -146,6 +151,8 @@ struct Gen<'ctx> {
     bytes: HashMap<String, GlobalValue<'ctx>>,
     /// The static object a token with no memory is (T84), once used.
     no_reuse: Option<GlobalValue<'ctx>>,
+    /// The personality of landing pads (D68), once used.
+    personality: Option<FunctionValue<'ctx>>,
 }
 
 impl<'ctx> Gen<'ctx> {
@@ -216,6 +223,12 @@ impl<'ctx> Gen<'ctx> {
                 AttributeLoc::Function,
                 self.string_attribute("frame-pointer", "all"),
             );
+            // Unwind tables, which the system's unwinder reads (D68).
+            let uwtable = Attribute::get_named_enum_kind_id("uwtable");
+            value.add_attribute(
+                AttributeLoc::Function,
+                self.context.create_enum_attribute(uwtable, 2),
+            );
             value.set_section(Some(SECTION.0));
             self.functions.push(value);
         }
@@ -285,6 +298,20 @@ impl<'ctx> Gen<'ctx> {
         global.as_pointer_value()
     }
 
+    /// `__gcc_personality_v0`, the personality of landing pads that only
+    /// clean up (D68), declared the first time.
+    fn personality(&mut self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.personality {
+            return f;
+        }
+        let fn_type = self.context.i32_type().fn_type(&[], true);
+        let f = self
+            .module
+            .add_function("__gcc_personality_v0", fn_type, Some(Linkage::External));
+        self.personality = Some(f);
+        f
+    }
+
     /// The runtime function `symbol`, declared the first time with the C
     /// convention. A narrow integer or `bool` is extended by the caller, as
     /// the C convention of arm64 macOS asks.
@@ -321,7 +348,7 @@ impl<'ctx> Gen<'ctx> {
         if let Some(name) = extend(ret) {
             f.add_attribute(AttributeLoc::Return, self.enum_attribute(name));
         }
-        if symbol == "hex_unwind" {
+        if symbol == "hex_raise" {
             f.add_attribute(AttributeLoc::Function, self.enum_attribute("noreturn"));
         }
         self.runtime.insert(symbol, f);
@@ -457,6 +484,14 @@ impl<'ctx> Gen<'ctx> {
         }
         Ok(())
     }
+}
+
+/// What a call to Hex code calls.
+#[derive(Clone, Copy)]
+enum Callee<'ctx> {
+    Direct(FunctionValue<'ctx>),
+    /// Code of this type at this address: a closure's.
+    Indirect(FunctionType<'ctx>, PointerValue<'ctx>),
 }
 
 /// The value a call gives, if any.
@@ -622,20 +657,68 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(())
     }
 
-    /// After a panic is recorded: releases `held` and unwinds, which never
-    /// returns.
+    /// After a panic is recorded: releases `held` and unwinds through the
+    /// system's unwinder (D68), which never returns.
     fn unwind(&mut self, held: &[VarId]) -> Result<()> {
+        self.release(held)?;
+        let f = self.gen.runtime("hex_raise", &[], Ty::Unit);
+        // A plain call: this function released what it holds already.
+        let call = self.builder.build_call(f, &[], "").map_err(err)?;
+        call.set_tail_call_kind(inkwell::values::LLVMTailCallKind::LLVMTailCallKindNoTail);
+        self.builder.build_unreachable().map_err(err)?;
+        Ok(())
+    }
+
+    fn release(&mut self, held: &[VarId]) -> Result<()> {
         for var in held {
             if let Some(object) = self.get(*var)? {
                 self.dec(object.into_pointer_value())?;
             }
         }
-        let f = self.gen.runtime("hex_unwind", &[], Ty::Unit);
-        let call = self.builder.build_call(f, &[], "").map_err(err)?;
-        // Not a tail call: the unwinder starts from this function's frame.
-        call.set_tail_call_kind(inkwell::values::LLVMTailCallKind::LLVMTailCallKindNoTail);
-        self.builder.build_unreachable().map_err(err)?;
         Ok(())
+    }
+
+    /// A call to Hex code that may panic: while the statement holds
+    /// objects, an `invoke` whose landing pad releases them and resumes the
+    /// unwind (D68); else a plain call. Hex callees take `tailcc`.
+    fn call_hex(
+        &mut self,
+        callee: Callee<'ctx>,
+        args: &[BasicValueEnum<'ctx>],
+    ) -> Result<CallSiteValue<'ctx>> {
+        if self.held.is_empty() {
+            let args: Vec<BasicMetadataValueEnum> = args.iter().map(|v| (*v).into()).collect();
+            let call = match callee {
+                Callee::Direct(f) => self.builder.build_call(f, &args, ""),
+                Callee::Indirect(t, code) => self.builder.build_indirect_call(t, code, &args, ""),
+            }
+            .map_err(err)?;
+            call.set_call_convention(TAILCC);
+            return Ok(call);
+        }
+        let (normal, pad) = (self.block_named("normal"), self.block_named("pad"));
+        let call = match callee {
+            Callee::Direct(f) => self.builder.build_invoke(f, args, normal, pad, ""),
+            Callee::Indirect(t, code) => self
+                .builder
+                .build_indirect_invoke(t, code, args, normal, pad, ""),
+        }
+        .map_err(err)?;
+        call.set_call_convention(TAILCC);
+        let personality = self.gen.personality();
+        self.value.set_personality_function(personality);
+        self.builder.position_at_end(pad);
+        let c = self.gen.context;
+        let exception = c.struct_type(&[self.gen.ptr().into(), c.i32_type().into()], false);
+        let caught = self
+            .builder
+            .build_landing_pad(exception, personality, &[], true, "")
+            .map_err(err)?;
+        let held = self.held.clone();
+        self.release(&held)?;
+        self.builder.build_resume(caught).map_err(err)?;
+        self.builder.position_at_end(normal);
+        Ok(call)
     }
 
     /// Goes on in `then` when `cond` (an `i1`) holds, else in a new block.
@@ -740,6 +823,8 @@ impl<'ctx> Emit<'_, 'ctx> {
                 (&stmts[index], stmts.get(index + 1))
             {
                 if r == ret && self.function.conv == Conv::Hex && self.pending.is_none() {
+                    // Nothing is held: a `musttail` call is never an invoke.
+                    self.held.clear();
                     let tail = match value {
                         Value::Call(callee, args) | Value::Borrow(callee, args)
                             if self.program.functions[callee.0 as usize].conv == Conv::Hex =>
@@ -777,19 +862,20 @@ impl<'ctx> Emit<'_, 'ctx> {
         &mut self,
         callee: crate::ir::FuncId,
         args: &[VarId],
-    ) -> Result<inkwell::values::CallSiteValue<'ctx>> {
+    ) -> Result<CallSiteValue<'ctx>> {
         let f = self.gen.functions[callee.0 as usize];
-        let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
+        let mut values = Vec::new();
         for a in args {
             if let Some(v) = self.get(*a)? {
-                values.push(v.into());
+                values.push(v);
             }
         }
-        let call = self.builder.build_call(f, &values, "").map_err(err)?;
         if self.program.functions[callee.0 as usize].conv == Conv::Hex {
-            call.set_call_convention(TAILCC);
+            return self.call_hex(Callee::Direct(f), &values);
         }
-        Ok(call)
+        // The others, such as `hex_release_globals`, never panic.
+        let values: Vec<BasicMetadataValueEnum> = values.iter().map(|v| (*v).into()).collect();
+        self.builder.build_call(f, &values, "").map_err(err)
     }
 
     /// A call to the closure in `closure` with `args`, giving a `ret`: its
@@ -799,7 +885,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         closure: VarId,
         args: &[VarId],
         ret: Ty,
-    ) -> Result<inkwell::values::CallSiteValue<'ctx>> {
+    ) -> Result<CallSiteValue<'ctx>> {
         let mut params = vec![Ty::Obj];
         params.extend(args.iter().map(|a| self.function.vars[a.0 as usize]));
         let fn_type = self.gen.fn_type(&params, ret);
@@ -807,18 +893,13 @@ impl<'ctx> Emit<'_, 'ctx> {
         let code = self
             .load(self.gen.ptr().into(), closure, FIELDS_OFFSET)?
             .into_pointer_value();
-        let mut values: Vec<BasicMetadataValueEnum> = vec![closure.into()];
+        let mut values: Vec<BasicValueEnum> = vec![closure.into()];
         for a in args {
             if let Some(v) = self.get(*a)? {
-                values.push(v.into());
+                values.push(v);
             }
         }
-        let call = self
-            .builder
-            .build_indirect_call(fn_type, code, &values, "")
-            .map_err(err)?;
-        call.set_call_convention(TAILCC);
-        Ok(call)
+        self.call_hex(Callee::Indirect(fn_type, code), &values)
     }
 
     /// The address of element `index` of `array`, stored as `ty`.

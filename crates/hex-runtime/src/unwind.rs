@@ -20,8 +20,18 @@
 //! Hex code called from the runtime, rather than through [`enter`], cannot
 //! be unwound into: a panic there ends the program, as a panic during
 //! unwinding does.
+//!
+//! LLVM's code (`--release`, D68, T93) keeps callee-saved registers, so it
+//! cannot be resumed with three registers. It unwinds through the system's
+//! unwinder instead: it calls [`hex_raise`], which starts a forced unwind
+//! (`_Unwind_ForcedUnwind`). The unwinder runs each frame's `cleanup`
+//! landing pad, which releases what that frame holds, and asks [`stop`]
+//! about each frame; at the frame of `hex_enter` the walk ends as above.
+//! `hex_enter` has unwind information for that (CFI), and restores every
+//! callee-saved register itself.
 
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::OnceLock;
 
@@ -183,6 +193,99 @@ extern "C" fn unwind_from(mut fp: usize, mut ret: usize) -> ! {
     }
 }
 
+/// `_Unwind_Exception`: what the system's unwinder carries. Its private
+/// words are two on these targets; more do no harm.
+#[repr(C, align(16))]
+struct Exception {
+    class: u64,
+    cleanup: extern "C" fn(i32, *mut Exception),
+    private: [usize; 6],
+}
+
+/// The class of Hex's unwinds: "HEX\0UNWD".
+const CLASS: u64 = u64::from_be_bytes(*b"HEX\0UNWD");
+
+/// `_UA_END_OF_STACK`: the unwinder found no more frames.
+const END_OF_STACK: i32 = 16;
+
+/// The DWARF number of the frame pointer.
+#[cfg(target_arch = "x86_64")]
+const FRAME_POINTER: i32 = 6;
+#[cfg(target_arch = "aarch64")]
+const FRAME_POINTER: i32 = 29;
+
+type Stop = extern "C" fn(i32, i32, u64, *mut Exception, *mut c_void, *mut c_void) -> i32;
+
+unsafe extern "C-unwind" {
+    fn _Unwind_ForcedUnwind(exception: *mut Exception, stop: Stop, parameter: *mut c_void) -> i32;
+}
+
+unsafe extern "C" {
+    fn _Unwind_GetGR(context: *mut c_void, register: i32) -> usize;
+}
+
+extern "C" fn free_exception(_reason: i32, exception: *mut Exception) {
+    // SAFETY: `hex_raise` boxed it.
+    drop(unsafe { Box::from_raw(exception) });
+}
+
+/// Unwinds LLVM's code (D68): compiled code calls it after a panic is
+/// recorded, or when its task was cancelled, having released what its own
+/// frame holds. It never returns.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn hex_raise() {
+    let Some(header) = current_header() else {
+        fail("a panic outside a task")
+    };
+    // SAFETY: the running task's header.
+    let entry = unsafe { (*header).entry };
+    if entry == 0 {
+        fail("a panic in Hex code that the runtime called")
+    }
+    // On the heap: the landing pads run in the frames above this one, over
+    // its stack.
+    let exception = Box::into_raw(Box::new(Exception {
+        class: CLASS,
+        cleanup: free_exception,
+        private: [0; 6],
+    }));
+    // SAFETY: `stop` ends the unwind at `hex_enter`; the call returns only
+    // if the unwinder could not go on.
+    unsafe { _Unwind_ForcedUnwind(exception, stop, entry as *mut c_void) };
+    fail("the system's unwinder stopped")
+}
+
+/// Asked about each frame of a forced unwind (see [`hex_raise`]): at the
+/// frame of `hex_enter`, whose frame pointer is the task's entry, the walk
+/// goes on where `hex_enter` resumes an unwind.
+extern "C" fn stop(
+    _version: i32,
+    actions: i32,
+    _class: u64,
+    exception: *mut Exception,
+    context: *mut c_void,
+    entry: *mut c_void,
+) -> i32 {
+    if actions & END_OF_STACK != 0 {
+        fail("a panic in Hex code that the runtime called")
+    }
+    // SAFETY: the unwinder's context of the frame it asks about.
+    let fp = unsafe { _Unwind_GetGR(context, FRAME_POINTER) };
+    let entry = entry as usize;
+    if fp != entry {
+        // _URC_NO_REASON: on to the frame's landing pad, then its caller.
+        return 0;
+    }
+    // SAFETY: `hex_raise` boxed the exception, and nothing uses it now;
+    // `entry` is the frame of `hex_enter`, which saved where an unwind
+    // goes on.
+    unsafe {
+        drop(Box::from_raw(exception));
+        let pc = *((entry - arch::ENTER_PC) as *const usize);
+        arch::resume(pc, entry - arch::ENTER_SP, entry)
+    }
+}
+
 /// Ends the program with the panic being unwound, which cannot go on.
 fn fail(why: &str) -> ! {
     let text = take_failure().map_or_else(|| "panic\n".to_string(), |f| f.text);
@@ -224,9 +327,14 @@ mod arch {
         result: *mut u64,
         entry: *mut usize,
     ) -> u8 {
+        // The CFI lets the system's unwinder find this frame (D68).
         naked_asm!(
+            ".cfi_startproc",
             "push rbp",
+            ".cfi_def_cfa_offset 16",
+            ".cfi_offset rbp, -16",
             "mov rbp, rsp",
+            ".cfi_def_cfa_register rbp",
             "push rbx",
             "push r12",
             "push r13",
@@ -261,6 +369,7 @@ mod arch {
             "pop rbx",
             "pop rbp",
             "ret",
+            ".cfi_endproc",
         )
     }
 
@@ -316,9 +425,15 @@ mod arch {
         result: *mut u64,
         entry: *mut usize,
     ) -> u8 {
+        // The CFI lets the system's unwinder find this frame (D68).
         naked_asm!(
+            ".cfi_startproc",
             "stp x29, x30, [sp, #-16]!",
+            ".cfi_def_cfa_offset 16",
+            ".cfi_offset x30, -8",
+            ".cfi_offset x29, -16",
             "mov x29, sp",
+            ".cfi_def_cfa x29, 16",
             "sub sp, sp, #176",
             "stp x19, x20, [sp, #0]",
             "stp x21, x22, [sp, #16]",
@@ -362,6 +477,7 @@ mod arch {
             "add sp, sp, #176",
             "ldp x29, x30, [sp], #16",
             "ret",
+            ".cfi_endproc",
         )
     }
 
