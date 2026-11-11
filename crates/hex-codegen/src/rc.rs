@@ -50,7 +50,8 @@
 //!   runtime calls, and the uncounted derived ones keep the old way, and
 //!   what an uncounted function calls takes over everything.
 //!
-//! Runtime functions borrow, except [`crate::ir::TAKES_OVER`] (D31).
+//! Runtime functions borrow, except [`crate::ir::TAKES_OVER`] (D31) and
+//! the last argument of [`crate::ir::TAKES_OVER_LAST`] (T96).
 //!
 //! A top-level value is immortal (T88), and so is everything it holds: a
 //! variable that reads one, or reads from one, owns nothing, as a borrowed

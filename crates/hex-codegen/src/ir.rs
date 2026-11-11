@@ -201,7 +201,8 @@ pub enum Value {
     /// The address of a Hex function, as a `u64`: the code of a closure.
     FuncAddr(FuncId),
     /// A call to a runtime function, which borrows every argument, except
-    /// those in [`TAKES_OVER`]; an object it returns is new.
+    /// those in [`TAKES_OVER`] and [`TAKES_OVER_LAST`]; an object it
+    /// returns is new.
     Runtime(&'static str, Vec<VarId>),
     /// A new object for constructor `tag` of a variant, taking over the
     /// fields. `drop` releases the fields that are objects.
@@ -338,6 +339,12 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_arena_leave",
 ];
 
+/// Runtime functions that take over their last argument and borrow the
+/// others: `Channel.send` hands its value to the channel, so the sender
+/// holds no reference once the receiver may have it, and a receiver that
+/// nothing else holds changes it in place (T85, T96).
+pub const TAKES_OVER_LAST: &[&str] = &["hex_channel_send_object"];
+
 impl Value {
     /// The variables the value uses, each with whether it takes over the
     /// reference (`true`) or borrows it. A call to a Hex function takes
@@ -347,6 +354,13 @@ impl Value {
         match self {
             Value::Runtime(symbol, args) if TAKES_OVER.contains(symbol) => {
                 args.iter().map(|v| (*v, true)).collect()
+            }
+            Value::Runtime(symbol, args) if TAKES_OVER_LAST.contains(symbol) => {
+                let last = args.len().saturating_sub(1);
+                args.iter()
+                    .enumerate()
+                    .map(|(i, v)| (*v, i == last))
+                    .collect()
             }
             Value::Const(_) | Value::FuncAddr(_) | Value::Global(_) | Value::NoReuse => Vec::new(),
             Value::CallClosure(f, args) => {

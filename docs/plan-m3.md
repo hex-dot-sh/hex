@@ -949,11 +949,43 @@ bench/      suite Performance plan dan penjaga regresi
 
 ### F6. Penutup
 
-- [ ] **T96: Penerimaan M3** (D62). Penerimaan M1 dan M2 lolos di kedua
+- [x] **T96: Penerimaan M3** (D62). Penerimaan M1 dan M2 lolos di kedua
   backend, macOS dan Linux. Suite dan penjaganya jalan. `docs/bench/m3.md`
   berisi angka akhir dan usulan target baru untuk Performance plan; spec
   diperbarui oleh pemiliknya. Perbarui `README.md` dan bagian milestone di
   `CLAUDE.md` menjadi M4.
+  Catatan:
+  - **Penerimaan M1:** kelima `examples/m1` keluar seperti tabel M1 dengan
+    Cranelift dan LLVM, dengan `HEX_LEAK_CHECK=1` tanpa kebocoran. `hex
+    fmt` tidak mengubah `examples/m1`. Baris `todo-api` yang lebih dari 80
+    kolom tetap dipecah, sesuai D18.
+  - **Penerimaan M2:** di run release (T94), `m2_acceptance_todo_api` kini
+    membangun `todo-api` dengan `hex build --release` dan menjalankan
+    binary-nya langsung, karena `hex dev` selalu memakai Cranelift.
+    Ke-13 request tabel, log request (snapshot yang sama), SIGTERM dengan
+    exit 0 tanpa leak, dan `hex test` lolos di kedua backend.
+  - **Bug yang ditemukan:** `values_no_other_task_holds_change_in_place`
+    (T85) dua kali gagal di x86-64 (`unshared` 88 dan 65, batasnya 101).
+    Penyebabnya, `hex_channel_send_object` meminjam nilainya. Pengirim
+    masih memegang referensinya sampai `send` selesai, jadi penerima yang
+    sudah bangun di worker lain melihat count 2 dan menyalin array itu.
+    Sekarang send mengambil alih nilainya (`TAKES_OVER_LAST` di `ir.rs`):
+    `value` di `Channel.send` menjadi owned, dan referensi pemanggil
+    dilepas di runtime sebelum nilai dibagi. Program channel test itu:
+    `atomic_dec` 304 → 204, inc dan dec lain tetap, tanpa leak. Test unit
+    baru: nilai yang diterima itu unik.
+  - **macOS:** `cargo test` (kedua run e2e) dan clippy lolos.
+  - **Penjaga:** run sebelum perbaikan lolos. Run setelahnya (load 25)
+    menandai `http.plaintext.256.hex.rps` di kedua run (rasio −7,6%), dan
+    kompilasi hanya sekali. Section `__hexcode` server benchmark yang
+    dibangun compiler lama dan baru identik, dan server itu tidak memakai
+    `Channel`, jadi angka itu noise. Baseline tidak diperbarui.
+  - **Linux:** arm64 dan x86-64 lolos penuh setelah perbaikan: kedua run
+    e2e (89 test, termasuk test T85 tadi), contoh M1, dan statistik T80
+    lewat LLVM.
+  - **Untuk pemilik spec:** target baru di Performance plan (usulan di
+    `docs/bench/m3.md`), ditambah perubahan D60, D63 dan D65 yang masih
+    menunggu.
 
 ## Belum di M3
 

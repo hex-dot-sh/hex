@@ -175,17 +175,23 @@ pub unsafe extern "C" fn hex_channel_receiver(sender: *mut Header) -> *mut Heade
 /// Sends an object, which is shared, never copied; gives whether the task
 /// was cancelled while it waited for room.
 ///
+/// Takes over the caller's reference to `value` (T96): once a receiver may
+/// have it, the sender holds none, so a receiver that nothing else holds
+/// changes it in place (T85).
+///
 /// # Safety
 ///
 /// `sender` must be a live sender of a channel of objects, and `value` a
-/// live object.
+/// live object whose reference the caller hands over.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_send_object(sender: *mut Header, value: *mut Header) -> bool {
     unsafe {
-        // It may outlive this task's arenas (T87).
-        let value = crate::arena::out_of_arenas(value);
-        hex_share(value);
-        send(channel(sender), value as u64)
+        // It may outlive this task's arenas (T87): a new reference, out of
+        // them, for the channel. Not yet shared, so this is a plain `dec`.
+        let kept = crate::arena::out_of_arenas(value);
+        hex_dec(value);
+        hex_share(kept);
+        send(channel(sender), kept as u64)
     }
 }
 
@@ -363,7 +369,7 @@ fn wake_all(queue: &mut VecDeque<Arc<Waiting>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::hex_alloc;
+    use crate::object::{hex_alloc, hex_inc, hex_is_unique};
     use crate::object::{live_objects, test_lock};
 
     #[test]
@@ -394,10 +400,11 @@ mod tests {
         unsafe {
             let tx = hex_channel_open(4, true);
             let rx = hex_channel_receiver(tx);
+            // A send takes over a reference: one for each.
             let value = hex_alloc(HEADER_SIZE as u64, None);
+            hex_inc(value);
             assert!(!hex_channel_send_object(tx, value));
             assert!(!hex_channel_send_object(tx, value));
-            hex_dec(value);
             let got = hex_channel_take_object(rx);
             assert_eq!(got, value);
             hex_dec(got);
@@ -406,7 +413,28 @@ mod tests {
             hex_dec(rx);
             let other = hex_alloc(HEADER_SIZE as u64, None);
             assert!(!hex_channel_send_object(tx, other));
-            hex_dec(other);
+            hex_dec(tx);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_received_object_nothing_else_holds_is_unique() {
+        // T96: the sender hands its reference over, so the receiver holds
+        // the only one as soon as it has the value, whatever the sender
+        // does next.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let tx = hex_channel_open(4, true);
+            let rx = hex_channel_receiver(tx);
+            let value = hex_alloc(HEADER_SIZE as u64, None);
+            assert!(!hex_channel_send_object(tx, value));
+            let got = hex_channel_take_object(rx);
+            assert_eq!(got, value);
+            assert!(hex_is_unique(got), "no reference is left with the sender");
+            hex_dec(got);
+            hex_dec(rx);
             hex_dec(tx);
         }
         assert_eq!(live_objects(), live);

@@ -4143,7 +4143,9 @@ fn m2_acceptance_todo_api() {
     // of `examples/todo-api`, `hex dev -- --port N` prints `listening on
     // :N`; the requests of the table, in order on that server, get their
     // status and body; each logs one line; SIGTERM stops the program, which
-    // exits with 0 and no leak; and `hex test` passes.
+    // exits with 0 and no leak; and `hex test` passes. In the release run
+    // (T94, T96), the server is the binary of `hex build --release`, run
+    // directly, since `hex dev` builds with Cranelift.
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/todo-api");
     let dir = workdir("m2accept");
     std::fs::copy(source.join("hex.toml"), dir.join("hex.toml")).unwrap();
@@ -4154,8 +4156,18 @@ fn m2_acceptance_todo_api() {
     }
     runtime();
     let port = free_port();
-    let mut dev = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(["dev", "--", "--port", &port.to_string()])
+    let mut server = if release() {
+        let built = build_command().current_dir(&dir).output().unwrap();
+        assert!(built.status.success(), "{}", text(&built).1);
+        let mut program = Command::new(dir.join("todo-api"));
+        program.args(["--port", &port.to_string()]);
+        program
+    } else {
+        let mut dev = Command::new(env!("CARGO_BIN_EXE_hex"));
+        dev.args(["dev", "--", "--port", &port.to_string()]);
+        dev
+    };
+    let mut dev = server
         .current_dir(&dir)
         .env("HEX_LEAK_CHECK", "1")
         .stdout(std::process::Stdio::piped())
@@ -4284,16 +4296,26 @@ fn m2_acceptance_todo_api() {
         }
     }
     // SIGTERM to the program, which `hex dev` runs as its child.
-    let program = children(dev.id());
+    let program = if release() {
+        vec![dev.id()]
+    } else {
+        children(dev.id())
+    };
     assert_eq!(program.len(), 1, "{program:?}");
     let killed = Command::new("kill")
         .args(["-TERM", &program[0].to_string()])
         .status()
         .unwrap();
     assert!(killed.success());
-    wait_for(&stderr, "hex dev: the program exited with status 0", 15);
-    let _ = dev.kill();
-    let _ = dev.wait();
+    if release() {
+        assert_eq!(dev.wait().unwrap().code(), Some(0));
+        // The pipes close as the program ends.
+        std::thread::sleep(Duration::from_millis(200));
+    } else {
+        wait_for(&stderr, "hex dev: the program exited with status 0", 15);
+        let _ = dev.kill();
+        let _ = dev.wait();
+    }
     let log = stderr.lock().unwrap().clone();
     assert!(!log.contains("leak check"), "{log}");
     let requests: String = request_log(&log)

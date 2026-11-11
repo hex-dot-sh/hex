@@ -3,12 +3,23 @@
 Bahasa pemrograman dengan sintaks ReScript, di-compile ke binary native,
 tanpa garbage collector. Situs: hex.sh
 
-Status: **M2 (server) selesai di macOS dan Linux** (aarch64 dan x86-64).
-`examples/todo-api/` jalan persis seperti ditulis: server JSON dengan
-router, store bersama antar request, log, shutdown rapi lewat SIGTERM,
-dan `hex test` yang lolos. Semuanya tanpa objek yang bocor, juga setelah
-panic dan pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
-Sekarang M3 (cepat); lihat `docs/plan-m3.md`.
+Status: **M3 (cepat) selesai di macOS dan Linux** (aarch64 dan x86-64).
+`examples/m1/` dan `examples/todo-api/` jalan persis seperti ditulis
+dengan kedua backend: Cranelift untuk build biasa, LLVM 19 untuk
+`--release`. `todo-api` adalah server JSON dengan router, store bersama
+antar request, log, shutdown rapi lewat SIGTERM, dan `hex test` yang
+lolos. Semuanya tanpa objek yang bocor, juga setelah panic dan
+pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
+
+Angka M3 (`docs/bench/m3.md`, Apple M3 Pro):
+
+- **Binary trees:** 0,84× Rust.
+- **JSON parse dan print:** sekitar 5,5× Rust.
+- **Build debug proyek 100.000 baris:** 1,3–1,6× Go dari awal, dan 0,74×
+  Go setelah satu modul berubah.
+- **HTTP:** plaintext 0,92–1,03× throughput Go, JSON 0,73–0,95×.
+
+Berikutnya M4 (ekosistem); lihat `docs/roadmap.md`.
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -27,12 +38,20 @@ Yang ada sekarang:
 - **Stdlib:** `Int`, `Float`, `String`, `Array`, `Option`, `Result`,
   `Error`, `Console`, `Fs` (dengan `withMemory`), `Map`, `HashMap`,
   `HashSet`, `Json`, `Flag`, `Log`, `Time`, `Duration`, `Env`, `Test`.
-- **Tooling:** `hex build`, `hex dev`, `hex test`, `hex fmt`, dan
-  `hex lsp` untuk editor.
+- **Performa (M3):**
+  - Reference counting: borrow inference, drop khusus, reuse (Perceus),
+    dan perubahan di tempat untuk nilai yang tidak dibagi lagi.
+  - Memori: escape analysis ke stack, arena per request dan
+    `Arena.scope`, nilai global abadi, dan alokator mimalloc.
+  - Scheduler work-stealing.
+  - `--release` lewat LLVM 19.
+  - Cache monomorphization di `target/cache/`.
+  - Suite benchmark dengan penjaga regresi (`bench/check.sh`).
+- **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
+  test`, `hex fmt`, dan `hex lsp` untuk editor.
 
-Yang belum ada: optimasi (Perceus, arena, LLVM untuk `--release`; M3),
-trait dan `impl` buatan pengguna (M4), klien HTTP, TLS dan HTTP/2 (M5).
-Benchmark pertama lawan Go `net/http` ada di `docs/bench/m2.md`.
+Yang belum ada: trait dan `impl` buatan pengguna, `hex add` dan registry
+(M4), klien HTTP, TLS, HTTP/2 dan driver database (M5).
 
 ## Mulai
 ```bash
@@ -42,7 +61,10 @@ cargo test
 
 `cargo build` membuat `target/debug/hex` dan, di sebelahnya, runtime
 `libhex_runtime.a` yang dicari `hex build`. Untuk mem-build dan link
-program, `hex build` memanggil `cc`, jadi perlu C compiler.
+program, `hex build` memanggil `cc`, jadi perlu C compiler. `--release`
+butuh LLVM 19 (di macOS: `brew install llvm@19`; lokasinya diatur di
+`.cargo/config.toml`). `hex` tanpa LLVM bisa dibangun dengan
+`cargo build -p hex-cli --no-default-features`.
 
 ```bash
 ./target/debug/hex build examples/m1/hello.hex   # menulis ./hello
@@ -71,5 +93,6 @@ dilepas dan keluar dengan status 1.
 - `docs/plan-m2.md`   daftar tugas M2
 - `docs/plan-m3.md`   daftar tugas M3
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
+- `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
 - `PROMPTS.md`        prompt awal untuk Claude Code
