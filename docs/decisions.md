@@ -1646,3 +1646,30 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** (a) HTML statis di `target/doc/`; tampilan terminal untuk
   satu item kalau waktunya cukup.
 - **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-11] D76. `Json.parse` di runtime lewat `sonic-rs` (T97)
+- **Konteks:** parse JSON di Hex sekitar 34 ms per putaran, lawan sekitar
+  5 ms di Rust (T97), dengan sekitar 9 alokasi per nilai. T97 memindahkan
+  parse ke runtime. Pilihannya: parser biasa tulisan sendiri, atau parser
+  SIMD. simdjson asli ditulis dalam C++, yang butuh toolchain C++ dan
+  library C++ di setiap binary, jadi tidak dipakai.
+- **Opsi:**
+  - (a) Parser biasa di Rust, tanpa dependency.
+  - (b) **`sonic-rs` 0.5** (SIMD untuk x86-64 dan aarch64, Rust stable).
+    Dependency baru di `hex-runtime`: `ahash`, `bumpalo`, `bytes`,
+    `faststr`, `itoa`, `ref-cast`, `serde` (dengan derive), `simdutf8`,
+    `sonic-number`, `sonic-simd`, `thiserror`, `zmij`.
+  - (c) `simd-json`, port simdjson. Input harus bisa diubah, jadi string
+    Hex harus disalin dulu.
+- **Keputusan:** (b) `sonic-rs`.
+  - **Cara pakai:** lewat `Visitor` serde yang langsung membangun `node`
+    Hex, tanpa `sonic_rs::Value` perantara. Angka mengikuti D48: `int`
+    kalau muat, selain itu `float`. Batas kedalaman 128 dicek di
+    `Visitor`.
+  - **Error:** kalau `sonic-rs` menolak input, parser yang sekarang
+    dijalankan ulang untuk menghasilkan baris, kolom dan pesan D48 yang
+    sama persis. Input yang ditolak salah satu parser harus ditolak juga
+    oleh yang lain; ini diuji.
+  - **Ukuran:** ukuran binary program Hex sebelum dan sesudahnya dicatat
+    di T97.
+- **Status:** diputuskan (Damaera, 2026-11-11)

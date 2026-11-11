@@ -1,6 +1,6 @@
 # Rencana M4: ekosistem
 
-**Status: draf** (keputusan D70–D75 sudah diambil; rencana menunggu
+**Status: draf** (keputusan D70–D76 sudah diambil; rencana menunggu
 persetujuan). Rencana M3
 ada di `docs/plan-m3.md`.
 
@@ -55,8 +55,8 @@ Sama dengan M3, ditambah:
   perbaikan, dengan snapshot.
 - **Tanpa jaringan di test.** Registry di test berupa direktori lokal
   (D72). Test tidak boleh bergantung pada internet.
-- **Dependency besar ditanyakan dulu.** Crate proc macro sudah disetujui
-  lewat D74; klien HTTP tidak dipakai (D72).
+- **Dependency besar ditanyakan dulu.** Yang sudah disetujui: crate proc
+  macro (D74) dan `sonic-rs` (D76). Klien HTTP tidak dipakai (D72).
 
 ## Keputusan
 
@@ -70,6 +70,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D73 | Modul dependency bernama segmen terakhir (`hex/postgres` menjadi `Postgres`); bentrokan adalah error, dengan `as` | T103 |
 | D74 | Kode native dari sumber lewat `cargo`; `syn`, `quote`, `proc-macro2` disetujui; binary jadi di M5, `Bytes` ditunda | T107–T110 |
 | D75 | `hex doc` menulis HTML statis di `target/doc/` | T113 |
+| D76 | `Json.parse` di runtime lewat `sonic-rs`; parser Hex hanya untuk pesan error | T97 |
 
 Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 
@@ -103,8 +104,8 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
 ### F0. Dibawa dari M3
 
-- [ ] **T97: `Json.parse` di runtime** (Performance plan: JSON parse dan
-  print, data layout).
+- [ ] **T97: `Json.parse` di runtime** (D76; Performance plan: JSON parse
+  dan print, data layout).
   - **Kenapa.** JSON masih sekitar 5,5× Rust (`docs/bench/m3.md`), dan
     hampir seluruh selisihnya ada di parse. Diukur setelah T96, 5000
     record, 20 putaran, `--release`, M3 Pro dengan load 7–13:
@@ -121,22 +122,29 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       tumbuh lewat `push`;
     - string sementara untuk setiap angka (`piece`, lalu `Int.parse`);
     - `word->String.chars` untuk setiap `true`, `false` dan `null`.
-  - **Rencana.**
+  - **Rencana (D76).**
     - `Json.parse` memanggil fungsi runtime, seperti `Json.print`
-      (`hex_json_print`, T91). Fungsi itu mem-parse langsung dari byte
-      string dan membangun `node` dengan tata letak yang sudah dipakai
-      `hex_json_print`.
-    - Satu alokasi per nilai JSON, dan string tanpa salinan perantara.
-    - Pesan error tetap sama persis: baris, kolom dan teks yang sama
-      (D48), termasuk batas kedalaman 128.
-    - Parser Hex yang lama dihapus, atau disimpan sebagai pembanding di
-      test.
+      (`hex_json_print`, T91).
+    - Fungsi itu mem-parse dengan `sonic-rs`, lewat `Visitor` serde yang
+      langsung membangun `node` dengan tata letak yang sudah dipakai
+      `hex_json_print`. Tidak ada `sonic_rs::Value` perantara.
+    - Satu alokasi per nilai JSON. Angka `int` kalau muat, selain itu
+      `float` (D48). Batas kedalaman 128.
+    - Kalau `sonic-rs` menolak input, parser Hex yang sekarang dijalankan
+      ulang untuk mendapatkan baris, kolom dan teks error D48 yang sama
+      persis. Jadi parser lama tetap ada, tetapi hanya dipakai di jalur
+      error.
+    - Waktu dicatat terpisah untuk pemindaian dan pembangunan `node`, dan
+      ukuran binary dicatat sebelum dan sesudahnya.
   - **Test.**
     - Semua test `Json` yang ada tetap lolos tanpa mengubah snapshot,
       termasuk pesan error dan `@deriving(json)`.
-    - Test baru: hasil parser runtime sama dengan parser Hex untuk
-      `bench/json` dan kasus-kasus tepi (escape `\u`, surrogate pair,
-      angka besar, `-0`, kedalaman 128 dan 129).
+    - Test baru: hasil `sonic-rs` sama dengan parser Hex untuk
+      `bench/json` dan kasus-kasus tepi (escape `\u`, surrogate pair dan
+      surrogate tunggal, angka besar dan di luar `i64`, `-0`, kunci ganda,
+      kedalaman 128 dan 129).
+    - Input yang ditolak salah satu parser juga ditolak yang lain, dengan
+      pesan error yang sama.
     - Penerimaan M2 (`todo-api`) tetap lolos.
   - **Target.**
     - JSON dalam 2× Rust, di bawah usulan 3× di `docs/bench/m3.md`;
