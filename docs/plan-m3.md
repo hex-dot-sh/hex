@@ -633,10 +633,44 @@ bench/      suite Performance plan dan penjaga regresi
 
 ### F3. Runtime
 
-- [ ] **T89: Scheduler tanpa lock.** Deque work-stealing per worker dan
+- [x] **T89: Scheduler tanpa lock.** Deque work-stealing per worker dan
   injector tanpa mutex. Dependency (`crossbeam-deque`) atau milik sendiri
   ditanyakan di tugas ini. Reactor dengan lock yang lebih sedikit. Test:
   stress test T64, T69 dan T70, wake yang hilang (T70), dan suite T80.
+  Catatan (D66: `crossbeam-deque`):
+  - **Antrean:** setiap worker punya `Worker` FIFO, yang disimpan di
+    thread-local supaya `spawn` dan task yang yield atau dibangunkan saat
+    berpindah memakai deque worker-nya. Task yang dibangunkan dari thread
+    lain masuk ke `Injector`.
+  - **Urutan ambil:** deque sendiri, lalu `steal_batch_and_pop` dari
+    injector, lalu `steal` dari worker lain (diulang selama ada `Retry`).
+    Setiap 61 kali, injector didahulukan, seperti sebelumnya (T69).
+  - **Tidur-bangun:** mutex dan condvar kini hanya disentuh bila ada worker
+    yang tidur (`sleepers`). Sebelumnya setiap push mengunci mutex.
+    - Worker yang akan tidur menambah `sleepers` lalu membaca `queued`,
+      keduanya di bawah mutex.
+    - Push menambah `queued` lalu membaca `sleepers`.
+    - Semuanya SeqCst, jadi salah satunya pasti melihat yang lain, dan
+      tidak ada wake yang hilang.
+    - Batas waktu 100 ms tetap ada sebagai jaring pengaman.
+  - **Reactor:** tabel sumber dikunci sekali per batch event, bukan sekali
+    per event. Lock per sumber (`Ready`) dan timer tetap.
+  - **Hasil:** per request (`time -l`, 256 koneksi, satu server per
+    giliran):
+    - plaintext: instruksi −0,8%, siklus −2,5%;
+    - JSON: instruksi −0,6%, siklus −0,7%;
+    - throughput setara.
+
+    Sekitar 90 ribu instruksi per request sebagian besar ada di kernel
+    (waktu `sys` lebih besar dari `user`), jadi scheduler bukan hambatan
+    utama server bench. Penjaga menandai plaintext −6,9% saat load 22;
+    A/B berurutan dan hitungan CPU tidak menunjukkan regresi. Baseline
+    tidak diperbarui.
+  - **Test:** semua test runtime 10 kali berturut-turut di debug dan 10 kali
+    di release, ditambah 3 kali di release pada Linux aarch64 dan x86-64.
+    Itu mencakup stres scheduler T64, pembatalan T69, `Shared` T70 dengan
+    pengawas wake yang hilang, channel, share dan HTTP. Suite T80 lewat
+    penjaga.
 - [ ] **T90: Alokator.** `mimalloc` (overview: "an allocator such as
   mimalloc", ditanyakan dulu), atau size class milik sendiri. Pilihan
   diambil dari ukuran. Test: leak check, suite T80.

@@ -1,44 +1,55 @@
-//! The M:N scheduler (overview, Concurrency; D41, T64).
+//! The M:N scheduler (overview, Concurrency; D41, T64, T89).
 //!
 //! One worker thread per core runs tasks (see [`crate::task`]). Each worker
-//! has a queue of its own: a task it spawns or that yields goes there, and a
-//! woken task goes to the shared injector. A worker takes from its own
-//! queue, then from the injector, then steals from another worker's queue,
-//! then sleeps until a task is queued. Every [`INJECTOR_EVERY`]th time it
-//! looks at the injector first, as Go does, so woken tasks run even while
-//! the tasks of its own queue keep yielding (T69). [`run`] returns when
-//! every task has finished.
+//! has a work-stealing deque of its own (`crossbeam-deque`, D66): a task it
+//! spawns or that yields goes there, and a woken task goes to the shared
+//! injector. A worker takes from its own deque, then from the injector,
+//! then steals from another worker's, then sleeps until a task is queued.
+//! Every [`INJECTOR_EVERY`]th time it looks at the injector first, as Go
+//! does, so woken tasks run even while the tasks of its own deque keep
+//! yielding (T69). [`run`] returns when every task has finished.
+//!
+//! Queueing and taking need no lock (T89). A worker with nothing to do
+//! sleeps on a condition variable; a push touches its mutex only when a
+//! worker sleeps. A sleeper counts itself in `sleepers`, then looks at
+//! `queued` again, both under the mutex; a push counts in `queued`, then
+//! looks at `sleepers`, both sequentially consistent: one of the two sees
+//! the other, so no wake is lost.
 //!
 //! A task moves between threads only when it switches, at a yield, a park
-//! or a preemption point (D30). Reference counts are not atomic yet (T65),
-//! so tasks must not share objects until then.
+//! or a preemption point (D30).
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::cell::RefCell;
 use std::io;
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use crossbeam_deque::{Injector, Steal, Stealer, Worker};
+
 use crate::task::{new_task, resume, state, Task};
 
-/// How often a worker takes from the injector before its own queue.
+/// How often a worker takes from the injector before its own deque.
 const INJECTOR_EVERY: u32 = 61;
 
 /// A task in a queue; only one worker runs it at a time.
 struct Queued(*mut Task);
 
 // SAFETY: a queued task is not running, and is handed between threads
-// through the queues' mutexes.
+// through the queues, which synchronize.
 unsafe impl Send for Queued {}
 
 /// What the workers of one [`run`] share.
 pub(crate) struct Shared {
-    injector: Mutex<VecDeque<Queued>>,
-    queues: Vec<Mutex<VecDeque<Queued>>>,
+    injector: Injector<Queued>,
+    /// For stealing from each worker's deque.
+    stealers: Vec<Stealer<Queued>>,
     /// Tasks in some queue, so a worker knows whether to sleep.
     queued: AtomicUsize,
+    /// Workers asleep, or about to be.
+    sleepers: AtomicUsize,
     /// Tasks not finished; [`run`] ends at zero.
     live: AtomicUsize,
     sleep: Mutex<()>,
@@ -49,54 +60,70 @@ pub(crate) struct Shared {
 }
 
 thread_local! {
-    /// The worker this thread is: its scheduler and index.
-    static WORKER: std::cell::Cell<Option<(*const Shared, usize)>> =
-        const { std::cell::Cell::new(None) };
-}
-
-#[inline(never)]
-fn worker() -> Option<(*const Shared, usize)> {
-    WORKER.with(std::cell::Cell::get)
+    /// The worker this thread is: its scheduler and its own deque.
+    static LOCAL: RefCell<Option<(*const Shared, Worker<Queued>)>> = const { RefCell::new(None) };
 }
 
 impl Shared {
-    fn push(&self, queue: &Mutex<VecDeque<Queued>>, task: *mut Task) {
-        queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(Queued(task));
-        self.queued.fetch_add(1, Ordering::AcqRel);
-        // Under the lock, so a worker that just found nothing and is about
-        // to sleep sees the new task first.
-        let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
-        self.wakeup.notify_one();
+    /// Counts a task just queued, and wakes a sleeping worker if any.
+    fn queued_one(&self) {
+        self.queued.fetch_add(1, Ordering::SeqCst);
+        if self.sleepers.load(Ordering::SeqCst) > 0 {
+            // Under the mutex, so a worker between counting itself and
+            // waiting is waiting by the time this notifies.
+            let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
+            self.wakeup.notify_one();
+        }
     }
 
-    /// The next task for worker `index`: its own, the injector's, or one
-    /// stolen from another worker; the injector's first when `fair`.
-    fn next(&self, index: usize, fair: bool) -> Option<*mut Task> {
-        let take = |queue: &Mutex<VecDeque<Queued>>, front: bool| {
-            let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
-            if front {
-                queue.pop_front()
-            } else {
-                queue.pop_back()
+    fn inject(&self, task: *mut Task) {
+        self.injector.push(Queued(task));
+        self.queued_one();
+    }
+
+    /// The next task for the worker with `local`: its own, the injector's,
+    /// or one stolen from another worker; the injector's first when `fair`.
+    fn next(&self, local: &Worker<Queued>, fair: bool) -> Option<*mut Task> {
+        let from_injector = || loop {
+            match self.injector.steal_batch_and_pop(local) {
+                Steal::Success(task) => return Some(task),
+                Steal::Empty => return None,
+                Steal::Retry => {}
             }
         };
-        let first = if fair {
-            take(&self.injector, true)
-        } else {
-            None
-        };
+        let first = if fair { from_injector() } else { None };
         let found = first
-            .or_else(|| take(&self.queues[index], true))
-            .or_else(|| take(&self.injector, true))
+            .or_else(|| local.pop())
+            .or_else(from_injector)
             .or_else(|| {
-                let n = self.queues.len();
-                (1..n).find_map(|k| take(&self.queues[(index + k) % n], false))
+                // From another worker, retried while any says to.
+                loop {
+                    let mut retry = false;
+                    for stealer in &self.stealers {
+                        match stealer.steal() {
+                            Steal::Success(task) => return Some(task),
+                            Steal::Empty => {}
+                            Steal::Retry => retry = true,
+                        }
+                    }
+                    if !retry {
+                        return None;
+                    }
+                }
             })?;
-        self.queued.fetch_sub(1, Ordering::AcqRel);
+        self.queued.fetch_sub(1, Ordering::SeqCst);
         Some(found.0)
+    }
+
+    /// Sleeps until a task is queued or the scheduler stops, or a while.
+    fn sleep(&self) {
+        let guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
+        self.sleepers.fetch_add(1, Ordering::SeqCst);
+        if self.queued.load(Ordering::SeqCst) == 0 && !self.stop.load(Ordering::SeqCst) {
+            // The timeout is a safety net; a push notifies a sleeper.
+            let _ = self.wakeup.wait_timeout(guard, Duration::from_millis(100));
+        }
+        self.sleepers.fetch_sub(1, Ordering::SeqCst);
     }
 
     fn finished(&self, task: Box<Task>) {
@@ -107,14 +134,35 @@ impl Shared {
         }
         drop(task);
         if self.live.fetch_sub(1, Ordering::AcqRel) == 1 {
-            self.stop.store(true, Ordering::Release);
+            self.stop.store(true, Ordering::SeqCst);
             let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
             self.wakeup.notify_all();
         }
     }
 }
 
-/// Puts a woken task back in the injector (see [`crate::task::Waker`]).
+/// Puts `task` in the running worker's own deque. Not inlined: a task can
+/// move to another thread whenever it switches, so no caller may keep the
+/// address of another thread's `LOCAL` across a switch.
+#[inline(never)]
+fn push_local(task: *mut Task) {
+    LOCAL.with(|local| {
+        let local = local.borrow();
+        let (shared, worker) = local.as_ref().expect("on a worker");
+        worker.push(Queued(task));
+        // SAFETY: a worker's scheduler lives while the worker runs.
+        unsafe { (**shared).queued_one() };
+    });
+}
+
+/// The scheduler this thread works for, if any (see [`push_local`]).
+#[inline(never)]
+fn scheduler() -> Option<*const Shared> {
+    LOCAL.with(|local| local.borrow().as_ref().map(|(shared, _)| *shared))
+}
+
+/// Puts a woken task back in the injector (see [`crate::task::Waker`]),
+/// from any thread.
 ///
 /// # Safety
 ///
@@ -123,25 +171,25 @@ pub(crate) unsafe fn requeue(runtime: *const Shared, task: *mut Task) {
     // SAFETY: as the caller promises; `run` keeps the scheduler alive while
     // tasks live.
     let shared = unsafe { &*runtime };
-    shared.push(&shared.injector, task);
+    shared.inject(task);
 }
 
-fn work(shared: &Shared, index: usize) {
-    WORKER.with(|w| w.set(Some((shared as *const Shared, index))));
+fn work(shared: &Shared, worker: Worker<Queued>) {
+    let outer = LOCAL.with(|local| local.replace(Some((shared as *const Shared, worker))));
     let mut tick = 0u32;
     loop {
         if shared.stop.load(Ordering::Acquire) {
             break;
         }
         tick = tick.wrapping_add(1);
-        let Some(task) = shared.next(index, tick.is_multiple_of(INJECTOR_EVERY)) else {
-            let guard = shared.sleep.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.queued.load(Ordering::Acquire) == 0 && !shared.stop.load(Ordering::Acquire) {
-                // The timeout is a safety net; a push always notifies.
-                let _ = shared
-                    .wakeup
-                    .wait_timeout(guard, Duration::from_millis(100));
-            }
+        let fair = tick.is_multiple_of(INJECTOR_EVERY);
+        let next = LOCAL.with(|local| {
+            let local = local.borrow();
+            let (_, worker) = local.as_ref().expect("on a worker");
+            shared.next(worker, fair)
+        });
+        let Some(task) = next else {
+            shared.sleep();
             continue;
         };
         // SAFETY: a queued task is runnable, and only this worker took it.
@@ -163,7 +211,7 @@ fn work(shared: &Shared, index: usize) {
                 if parked.is_err() {
                     // Woken while it switched: run it again.
                     task_ref.state.store(state::RUNNABLE, Ordering::Release);
-                    shared.push(&shared.queues[index], task);
+                    push_local(task);
                 }
             }
             _ => {
@@ -175,11 +223,11 @@ fn work(shared: &Shared, index: usize) {
                     Ordering::AcqRel,
                     Ordering::Acquire,
                 );
-                shared.push(&shared.queues[index], task);
+                push_local(task);
             }
         }
     }
-    WORKER.with(|w| w.set(None));
+    LOCAL.with(|local| local.replace(outer));
 }
 
 /// Runs `main` and every task it spawns on `workers` threads (the current
@@ -187,10 +235,12 @@ fn work(shared: &Shared, index: usize) {
 /// in a task is raised here.
 pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<()> {
     let workers = workers.max(1);
+    let deques: Vec<Worker<Queued>> = (0..workers).map(|_| Worker::new_fifo()).collect();
     let shared = Arc::new(Shared {
-        injector: Mutex::new(VecDeque::new()),
-        queues: (0..workers).map(|_| Mutex::new(VecDeque::new())).collect(),
+        injector: Injector::new(),
+        stealers: deques.iter().map(Worker::stealer).collect(),
         queued: AtomicUsize::new(0),
+        sleepers: AtomicUsize::new(0),
         live: AtomicUsize::new(1),
         sleep: Mutex::new(()),
         wakeup: Condvar::new(),
@@ -198,16 +248,20 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         panic: Mutex::new(None),
     });
     let first = new_task(Box::new(main), Arc::as_ptr(&shared))?;
-    shared.push(&shared.injector, Box::into_raw(first));
-    let threads: Vec<_> = (1..workers)
-        .map(|index| {
+    shared.inject(Box::into_raw(first));
+    let mut deques = deques.into_iter();
+    let own = deques.next().expect("one worker at least");
+    let threads: Vec<_> = deques
+        .enumerate()
+        .map(|(i, deque)| {
             let shared = shared.clone();
+            // A `Worker` is `Send`: each thread takes its own.
             std::thread::Builder::new()
-                .name(format!("hex-worker-{index}"))
-                .spawn(move || work(&shared, index))
+                .name(format!("hex-worker-{}", i + 1))
+                .spawn(move || work(&shared, deque))
         })
         .collect::<io::Result<_>>()?;
-    work(&shared, 0);
+    work(&shared, own);
     for thread in threads {
         let _ = thread.join();
     }
@@ -225,14 +279,14 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
 /// Starts a task of the running scheduler from inside one of its tasks; it
 /// may run on any worker.
 pub fn spawn(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    let Some((shared, index)) = worker() else {
+    let Some(shared) = scheduler() else {
         return Err(io::Error::other("spawn outside a scheduler's task"));
     };
     // SAFETY: a worker's scheduler lives while the worker runs.
     let shared = unsafe { &*shared };
     let task = new_task(Box::new(work), shared)?;
     shared.live.fetch_add(1, Ordering::AcqRel);
-    shared.push(&shared.queues[index], Box::into_raw(task));
+    push_local(Box::into_raw(task));
     Ok(())
 }
 

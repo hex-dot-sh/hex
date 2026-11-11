@@ -1412,3 +1412,18 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   salinan dalam ke heap di titik keluar, dan objek lama tidak unik selama
   arena aktif. Kalimat spec diubah di Doc spec.
 - **Status:** diputuskan (Damaera, 2026-11-10)
+
+## [2026-11-11] D66. Deque work-stealing untuk scheduler (T89)
+- **Konteks:** T89 mengganti antrean `Mutex<VecDeque>` per worker dan
+  injector dengan deque work-stealing dan injector tanpa mutex. Rencana M3
+  meminta pilihan dependency ditanyakan di tugas ini.
+- **Opsi:**
+  - (a) `crossbeam-deque`: deque Chase-Lev (`Worker`, `Stealer`) dan
+    `Injector`, sudah teruji luas (Rayon dan banyak runtime). Menambah
+    `crossbeam-deque` dan `crossbeam-epoch`; `crossbeam-utils` sudah ada.
+  - (b) Ditulis sendiri di `hex-runtime`, tanpa dependency baru. Lebih
+    banyak kode dengan memory ordering yang halus, dan hanya diuji dengan
+    stress test kita sendiri.
+- **Usulan:** (a). Risiko bug memory ordering paling kecil.
+- **Keputusan:** (a) `crossbeam-deque`.
+- **Status:** diputuskan (Damaera, 2026-11-11)

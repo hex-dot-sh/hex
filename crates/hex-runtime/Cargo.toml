@@ -10,6 +10,8 @@ license.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+# The work-stealing queues of the scheduler (T89, D66).
+crossbeam-deque = "0.8"
 # The HTTP/1.1 request parser of the server (D38).
 httparse = "1.10.1"
 # Task stacks: mmap and mprotect (D43).

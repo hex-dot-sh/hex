@@ -107,16 +107,19 @@ fn run(mut poll: Poll) {
                 crate::panic::panic_message(&format!("the io poll failed: {error}"), None);
             }
         }
-        for event in &events {
-            if event.token() == WAKE {
-                continue;
-            }
-            let ready = lock(&reactor.sources)
-                .get(event.token().0)
-                .and_then(Option::clone);
-            let Some(ready) = ready else {
-                continue;
-            };
+        // The sources of all the events, under one lock of the table (T89).
+        let found: Vec<_> = {
+            let sources = lock(&reactor.sources);
+            (&events)
+                .into_iter()
+                .filter(|event| event.token() != WAKE)
+                .filter_map(|event| {
+                    let ready = sources.get(event.token().0).and_then(Option::clone)?;
+                    Some((event, ready))
+                })
+                .collect()
+        };
+        for (event, ready) in found {
             let mut ready = lock(&ready);
             let mut woken = Vec::new();
             if event.is_readable() || event.is_read_closed() || event.is_error() {
