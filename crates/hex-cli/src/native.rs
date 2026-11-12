@@ -880,8 +880,23 @@ fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| format!("cannot write `{}`: {}", path.display(), cli::io_text(&e)))
 }
 
+/// `name` in a directory of `PATH`, found here rather than by the
+/// platform's spawn, which some (emulated Linux) resolve in other ways.
+fn in_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
 fn cargo_staticlib(manifest: &Path, release: bool) -> Result<PathBuf, String> {
-    let mut cmd = Command::new("cargo");
+    let Some(cargo) = in_path("cargo") else {
+        return Err(format!(
+            "cannot run `cargo` to build `{}`; install the Rust toolchain",
+            manifest.display()
+        ));
+    };
+    let mut cmd = Command::new(cargo);
     cmd.arg("rustc")
         .arg("--manifest-path")
         .arg(manifest)

@@ -140,14 +140,13 @@ pub fn mounts(
                 resolve_versions(dir, file, deps, &registry, &mut walk);
             }
         }
-        walk_deps(&root, file, deps, &mut walk);
-        if walk.errors.is_empty() {
-            walk.lock_write.clone()
-        } else {
-            None
-        }
+        walk_deps(&root, file, deps, false, &mut walk);
+        walk.lock_write.clone()
     };
-    if let Some((manifest, solved)) = lock_write {
+    collide_with_local(&root, &out, &mut errors);
+    collide_with_each_other(&out, &mut errors);
+    // Only a build that found no problem changes `hex.lock`.
+    if let (Some((manifest, solved)), true) = (lock_write, errors.is_empty()) {
         let path = dir.join("hex.lock");
         if let Err(message) = crate::registry::write_lock(&path, &manifest, &solved) {
             note(
@@ -158,8 +157,6 @@ pub fn mounts(
             );
         }
     }
-    collide_with_local(&root, &out, &mut errors);
-    collide_with_each_other(&out, &mut errors);
     if errors.is_empty() {
         Ok(out.into_iter().map(|placed| placed.root).collect())
     } else {
@@ -283,8 +280,26 @@ fn resolve_registry(
     None
 }
 
-fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'_>) {
+/// `fetched` is set for a package from the registry, which may not reach
+/// a directory on this machine through a `path` dependency.
+fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], fetched: bool, walk: &mut Walk<'_>) {
     for dep in deps {
+        if let (true, DepSource::Path { span, .. }) = (fetched, &dep.source) {
+            note(
+                walk.errors,
+                file,
+                Diagnostic::error(
+                    format!(
+                        "a package from the registry depends on the path `{}`",
+                        dep.key
+                    ),
+                    *span,
+                )
+                .with_label("not allowed in a published package")
+                .with_help("`hex publish` refuses path dependencies; publish a fixed version"),
+            );
+            continue;
+        }
         let path = match &dep.source {
             DepSource::Version { version, span } => {
                 let Some(registry) = walk.registry.clone() else {
@@ -410,7 +425,14 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'
             dir: canon.clone(),
             name: parsed.name.clone(),
         });
-        walk_deps(&canon, &child_file, &parsed.dependencies, walk);
+        let from_registry = fetched || matches!(dep.source, DepSource::Version { .. });
+        walk_deps(
+            &canon,
+            &child_file,
+            &parsed.dependencies,
+            from_registry,
+            walk,
+        );
         walk.stack.pop();
         place(walk.out, dep, &canon, package, file);
     }

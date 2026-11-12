@@ -793,7 +793,25 @@ fn a_version_is_fetched_from_the_local_registry() {
         String::from_utf8_lossy(&ran.stderr)
     );
 
-    let cached = cache.join("greet/1.0.0.tar.gz");
+    // The files the build reads are checked too, not only the archive.
+    let source = cache.join("greet/@1.0.0/src/hi.hex");
+    let kept = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, kept.replace("from registry", "changed")).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        stderr.contains("was changed after it was downloaded") && stderr.contains("src/hi.hex"),
+        "{stderr}"
+    );
+    std::fs::write(&source, kept).unwrap();
+
+    let cached = cache.join("greet/@1.0.0.tar.gz");
     let original = std::fs::read(&cached).unwrap();
     let mut tampered = original.clone();
     let last = tampered.len() - 1;
@@ -1364,6 +1382,96 @@ pub fn widen(x: i8, y: u16, z: i16) -> i64 {
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
         "hello\npong\nwidth must be positive\n63534999\n"
+    );
+}
+
+#[test]
+fn a_registry_package_carries_its_native_crate() {
+    // The archive of a package with `[native]` holds its crate, without
+    // `target/`, so a program that depends on its version builds it.
+    runtime();
+    let root = TempDir::new("native-registry");
+    let lib = root.path().join("tools");
+    let reg = root.path().join("reg");
+    let cache = root.path().join("cache");
+    write_native_crate(
+        &lib.join("native"),
+        "tools_native",
+        "use hex_ffi::export;\n\n#[export]\npub fn shout(text: String) -> String { text.to_uppercase() }\n",
+    );
+    std::fs::create_dir_all(lib.join("native/target/junk")).unwrap();
+    std::fs::write(lib.join("native/target/junk/big.bin"), "not published").unwrap();
+    write_pkg(
+        &lib,
+        "tools",
+        "",
+        &[(
+            "src/loud.hex",
+            "pub let loud = (s: string): string => Native.shout(s)\n",
+        )],
+    );
+    std::fs::write(
+        lib.join("hex.toml"),
+        "[package]\nname = \"tools\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    let published = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["publish", "--registry"])
+        .arg(&reg)
+        .current_dir(&lib)
+        .output()
+        .unwrap();
+    assert!(
+        published.status.success(),
+        "{}",
+        String::from_utf8_lossy(&published.stderr)
+    );
+    let listed = Command::new("tar")
+        .arg("-tzf")
+        .arg(reg.join("tools/1.0.0.tar.gz"))
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.contains("native/src/lib.rs"), "{listed}");
+    assert!(!listed.contains("target"), "{listed}");
+
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ntools = \"1.0.0\"\n\n[registry]\npath = \"../reg\"\n",
+        &[("src/main.hex", "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(Tools.Loud.loud(\"hi\"))\n  Ok()\n}\n")],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "HI\n");
+    // Building it in the cache adds only what cargo writes; a second build
+    // still finds the cached files as they were.
+    let again = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
     );
 }
 

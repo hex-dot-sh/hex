@@ -236,13 +236,13 @@ fn insert_dependency(text: &str, line: &str) -> String {
     let mut lines = split_lines(text);
     let header = lines
         .iter()
-        .position(|line| line.trim() == "[dependencies]");
+        .position(|line| section_name(line) == Some("dependencies"));
     let entry = format!("{line}{nl}");
     if let Some(header) = header {
         let end = lines
             .iter()
             .skip(header + 1)
-            .position(|line| line.trim().starts_with('['))
+            .position(|line| section_name(line).is_some())
             .map(|offset| header + 1 + offset)
             .unwrap_or(lines.len());
         let mut at = header;
@@ -263,6 +263,16 @@ fn insert_dependency(text: &str, line: &str) -> String {
         lines.push(entry);
     }
     lines.concat()
+}
+
+/// The name of the section a line starts, as `hex.toml` reads it: spaces
+/// inside the brackets and a comment after them do not count.
+fn section_name(line: &str) -> Option<&str> {
+    let line = line.trim_start_matches('\u{feff}').trim();
+    let inner = line.strip_prefix('[')?;
+    let (name, rest) = inner.split_once(']')?;
+    let rest = rest.trim();
+    (rest.is_empty() || rest.starts_with('#')).then_some(name.trim())
 }
 
 fn ensure_newline(line: &mut String, nl: &str) {
@@ -335,4 +345,28 @@ fn unknown_package(package: &str, message: &str) -> String {
 
 fn usage(message: &str) -> ExitCode {
     cli::usage_error("add", message, USAGE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_section_header_is_found_as_the_parser_reads_it() {
+        for header in [
+            "[dependencies] # deps",
+            "[ dependencies ]",
+            "[dependencies]",
+        ] {
+            let text = format!(
+                "[package]\nname = \"app\"\n\n{header}\na = \"1.0\"\n\n[registry]\npath = \"r\"\n"
+            );
+            let updated = insert_dependency(&text, "b = \"2.0\"");
+            assert_eq!(
+                updated,
+                format!("[package]\nname = \"app\"\n\n{header}\na = \"1.0\"\nb = \"2.0\"\n\n[registry]\npath = \"r\"\n"),
+                "{header}"
+            );
+        }
+    }
 }

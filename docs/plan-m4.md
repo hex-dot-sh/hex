@@ -879,3 +879,36 @@ test. Keputusan baru: D79, D80, D81.
   - **Test:** `label(&Ticket)` dua kali, lewat panggilan blocking, dan
     untuk nilai yang keluar dari `Arena.scope`, tanpa leak; error compile
     untuk by value; `widen(-1i8, 65535u16, -2i16)` di kedua backend.
+- [x] **R2: Arsip, cache dan `curl`** (T104, T106, T108).
+  - **Cache diperiksa per file:** saat diekstrak (ke folder sementara,
+    lalu di-rename), setiap file dicatat dengan sha256-nya di
+    `.hex-files`. Setiap build memeriksa ulang: file yang diubah, hilang
+    atau ditambah adalah error. Sebelumnya hanya arsipnya yang dicek,
+    jadi file yang diubah di cache langsung di-compile. Symlink dan file
+    khusus di arsip ditolak. Untuk paket dengan `[native]`, hanya
+    `native/target/`, `native/Cargo.lock` dan `src/native.hex` (ditulis
+    ulang setiap build dari crate yang sudah dicek) yang boleh
+    ditambahkan.
+  - **Tata letak cache:** `<id>/@<versi>/`, supaya versi tidak pernah
+    bertemu id paket lain. Bagian id paket kini diawali huruf dan tanpa
+    titik, jadi juga tidak bertemu `index.toml` atau arsip di registry.
+  - **Arsip** memuat `hex.toml`, `src/`, dan crate `[native]` tanpa
+    `target/` dan `Cargo.lock`, tanpa dotfile, dengan daftar file yang
+    terurut, dan tanpa berkas `._` dari macOS. Sebelumnya `native/` tidak
+    ikut, jadi paket registry dengan `[native]` tidak bisa di-build.
+  - **`curl`** menulis ke stdout (tidak ada file sementara di `/tmp`
+    yang bisa dijadikan link oleh pengguna lain), dengan `--proto` dan
+    `--proto-redir` (registry `https://` tidak pernah diarahkan ke
+    `http://`), `--globoff`, dan batas waktu.
+  - **Paket dari registry** tidak boleh punya dependency `path`.
+  - **`hex.lock`** hanya ditulis kalau build tidak menemukan masalah
+    (sebelumnya ditulis sebelum pengecekan bentrokan nama, jadi `hex add`
+    yang gagal meninggalkan lock baru), lewat rename.
+  - **`hex add`** mengenali `[dependencies] # komentar` dan `[
+    dependencies ]` seperti parser.
+  - **`cargo`** dicari sendiri di `PATH`. Di Linux x86-64 (emulasi
+    Docker), `Command::new("cargo")` tetap menemukannya walau `PATH` tidak
+    memuatnya, sehingga test "cannot run `cargo`" gagal.
+  - **Test:** file cache yang diubah; paket registry dengan `[native]`
+    dipakai lewat versinya (arsip tanpa `target/`), dua kali build; unit
+    test header `[dependencies]`.

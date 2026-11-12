@@ -97,7 +97,8 @@ pub fn publish(dir: &Path, registry: &Path, id: Option<&str>) -> Result<String, 
     let archive = pkg_dir.join(format!("{version}.tar.gz"));
     let tmp = pkg_dir.join(format!("{version}.tar.gz.partial"));
     let _ = std::fs::remove_file(&tmp);
-    tar_create(dir, &tmp)?;
+    let files = package_files(dir, parsed.native.as_deref())?;
+    tar_create(dir, &tmp, &files)?;
     let bytes = std::fs::read(&tmp).map_err(|e| format!("cannot read `{}`: {e}", tmp.display()))?;
     let checksum = hex_encode(&sha256(&bytes));
     let index_path = pkg_dir.join("index.toml");
@@ -198,77 +199,184 @@ pub fn fetch(
         Diagnostic::error(format!("cannot create `{}`: {e}", cache.display()), span)
             .with_help("set `HEX_CACHE` to a directory that can be written")
     })?;
-    let archive = cache.join(format!("{version}.tar.gz"));
-    let extracted = cache.join(version);
-    if archive.is_file() {
-        let bytes = std::fs::read(&archive).map_err(|e| {
+    // `@` is never in a package id, so a version never meets a package
+    // whose id goes on from this one (`a` and `a/b`).
+    let archive = cache.join(format!("@{version}.tar.gz"));
+    let extracted = cache.join(format!("@{version}"));
+    let bytes = if archive.is_file() {
+        std::fs::read(&archive).map_err(|e| {
             Diagnostic::error(format!("cannot read `{}`: {e}", archive.display()), span)
                 .with_help("the cache is left as it is; remove that file to fetch it again")
-        })?;
-        let found = hex_encode(&sha256(&bytes));
-        if found != release.checksum {
-            return Err(Diagnostic::error(
-                format!("cached `{id}` {version} does not match the registry checksum"),
-                span,
-            )
-            .with_label(format!("`{}` was not changed", archive.display()))
-            .with_help("the cache is never rewritten; remove that file to fetch it again"));
-        }
+        })?
     } else {
-        let bytes = read_archive(registry, id, version).map_err(|message| {
+        read_archive(registry, id, version).map_err(|message| {
             Diagnostic::error(message, span).with_help(format!(
                 "the index lists `{version}`, but its archive is missing"
             ))
-        })?;
-        let found = hex_encode(&sha256(&bytes));
-        if found != release.checksum {
-            return Err(Diagnostic::error(
+        })?
+    };
+    let found = hex_encode(&sha256(&bytes));
+    if found != release.checksum {
+        let (message, help) = if archive.is_file() {
+            (
+                format!("cached `{id}` {version} does not match the registry checksum"),
+                format!(
+                    "the cache is never rewritten; remove `{}` to fetch it again",
+                    archive.display()
+                ),
+            )
+        } else {
+            (
                 format!("checksum of `{id}` {version} does not match the registry"),
-                span,
+                "the index and the archive disagree; publish the package again".to_string(),
             )
+        };
+        return Err(Diagnostic::error(message, span)
             .with_label(format!("sha256 is `{found}`"))
-            .with_help("the index and the archive disagree; publish the package again"));
-        }
-        let partial = cache.join(format!("{version}.tar.gz.partial"));
-        std::fs::write(&partial, &bytes).map_err(|e| {
-            Diagnostic::error(format!("cannot write `{}`: {e}", partial.display()), span)
-                .with_help("set `HEX_CACHE` to a directory that can be written")
-        })?;
-        if archive.is_file() {
+            .with_help(help));
+    }
+    let cannot = |e: String| {
+        Diagnostic::error(e, span).with_help("set `HEX_CACHE` to a directory that can be written")
+    };
+    if !archive.is_file() {
+        // Written under another name, then renamed: a build that stops
+        // halfway leaves no archive.
+        let partial = cache.join(format!("@{version}.tar.gz.{}", std::process::id()));
+        std::fs::write(&partial, &bytes)
+            .map_err(|e| cannot(format!("cannot write `{}`: {e}", partial.display())))?;
+        if let Err(e) = std::fs::rename(&partial, &archive) {
             let _ = std::fs::remove_file(&partial);
-        } else if let Err(e) = std::fs::rename(&partial, &archive) {
-            let _ = std::fs::remove_file(&partial);
-            return Err(Diagnostic::error(
-                format!("cannot store `{}`: {e}", archive.display()),
-                span,
-            )
-            .with_help("set `HEX_CACHE` to a directory that can be written"));
+            return Err(cannot(format!("cannot store `{}`: {e}", archive.display())));
         }
     }
-    if !extracted.join("hex.toml").is_file() {
-        if extracted.exists() {
-            return Err(Diagnostic::error(
-                format!("cached `{id}` {version} has no `hex.toml`"),
-                span,
-            )
-            .with_help(format!(
-                "the cache is never rewritten; remove `{}` to extract it again",
-                extracted.display()
-            )));
+    if !extracted.exists() {
+        let partial = cache.join(format!("@{version}.{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&partial);
+        let unpacked = std::fs::create_dir_all(&partial)
+            .map_err(|e| format!("cannot create `{}`: {e}", partial.display()))
+            .and_then(|()| tar_extract(&archive, &partial))
+            .and_then(|()| write_tree(&partial));
+        if let Err(message) = unpacked {
+            let _ = std::fs::remove_dir_all(&partial);
+            return Err(Diagnostic::error(message, span)
+                .with_help("the archive should hold `hex.toml`, `src/` and files only"));
         }
-        std::fs::create_dir_all(&extracted).map_err(|e| {
-            Diagnostic::error(
-                format!("cannot create `{}`: {e}", extracted.display()),
-                span,
-            )
-            .with_help("set `HEX_CACHE` to a directory that can be written")
-        })?;
-        tar_extract(&archive, &extracted).map_err(|message| {
-            Diagnostic::error(message, span)
-                .with_help("the archive should contain `hex.toml` and `src/`")
-        })?;
+        if std::fs::rename(&partial, &extracted).is_err() {
+            // Another build extracted it first.
+            let _ = std::fs::remove_dir_all(&partial);
+        }
     }
+    // The files the build reads are checked on every use, not only the
+    // archive they came from.
+    check_tree(&extracted).map_err(|problem| {
+        Diagnostic::error(
+            format!("cached `{id}` {version} was changed after it was downloaded"),
+            span,
+        )
+        .with_label(problem)
+        .with_help(format!(
+            "the cache is never rewritten; remove `{}` to extract it again",
+            extracted.display()
+        ))
+    })?;
     Ok(extracted)
+}
+
+/// The file in an extracted package that lists its files and their sha256.
+const TREE: &str = ".hex-files";
+
+/// What a build may add to or rewrite in an extracted package with a
+/// `[native]` crate (T108): the output and lockfile of `cargo`, and the
+/// bindings, which every build writes again from the checked crate.
+fn generated(rel: &str, native: bool) -> bool {
+    rel == TREE
+        || (native
+            && (rel.starts_with("native/target/")
+                || rel == "native/Cargo.lock"
+                || rel == "src/native.hex"))
+}
+
+/// The regular files under `dir`, relative and sorted. A symbolic link or
+/// anything else that is not a file or directory is an error.
+fn files_under(dir: &Path) -> Result<Vec<String>, String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
+        let entries =
+            std::fs::read_dir(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
+            let path = entry.path();
+            let kind = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?
+                .file_type();
+            let rel = path
+                .strip_prefix(root)
+                .expect("under the root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if kind.is_dir() {
+                walk(root, &path, out)?;
+            } else if kind.is_file() {
+                out.push(rel);
+            } else {
+                return Err(format!("`{rel}` is not a plain file"));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+/// Records the files of a freshly extracted package and their sha256.
+fn write_tree(dir: &Path) -> Result<(), String> {
+    let mut list = String::new();
+    for rel in files_under(dir)? {
+        let bytes =
+            std::fs::read(dir.join(&rel)).map_err(|e| format!("cannot read `{rel}`: {e}"))?;
+        list.push_str(&format!("{} {rel}\n", hex_encode(&sha256(&bytes))));
+    }
+    if !dir.join("hex.toml").is_file() {
+        return Err("the archive has no `hex.toml`".to_string());
+    }
+    std::fs::write(dir.join(TREE), list).map_err(|e| format!("cannot write `{TREE}`: {e}"))
+}
+
+/// Whether the files of an extracted package are those [`write_tree`]
+/// recorded: none changed, none missing, and none added except what a
+/// build generates. Otherwise what differs.
+fn check_tree(dir: &Path) -> Result<(), String> {
+    let list =
+        std::fs::read_to_string(dir.join(TREE)).map_err(|_| format!("`{TREE}` is missing"))?;
+    let mut recorded = BTreeMap::new();
+    for line in list.lines() {
+        let (sum, rel) = line.split_once(' ').ok_or(format!("`{TREE}` is damaged"))?;
+        recorded.insert(rel.to_string(), sum.to_string());
+    }
+    // `hex.toml` is in the list, so whether it has `[native]` is checked.
+    let native = std::fs::read_to_string(dir.join("hex.toml"))
+        .ok()
+        .and_then(|text| crate::manifest::parse(&text).ok())
+        .is_some_and(|parsed| parsed.native.is_some());
+    for rel in files_under(dir)? {
+        if generated(&rel, native) {
+            recorded.remove(&rel);
+            continue;
+        }
+        let Some(sum) = recorded.remove(&rel) else {
+            return Err(format!("`{rel}` was added"));
+        };
+        let bytes =
+            std::fs::read(dir.join(&rel)).map_err(|e| format!("cannot read `{rel}`: {e}"))?;
+        if hex_encode(&sha256(&bytes)) != sum {
+            return Err(format!("`{rel}` was changed"));
+        }
+    }
+    match recorded.keys().next() {
+        Some(rel) => Err(format!("`{rel}` was removed")),
+        None => Ok(()),
+    }
 }
 
 /// One package at the exact version the solver chose (T105).
@@ -441,7 +549,15 @@ pub fn write_lock(
         out.push_str(&solved.checksum);
         out.push_str("\"\n\n");
     }
-    std::fs::write(path, out).map_err(|e| format!("cannot write `{}`: {e}", path.display()))
+    // Through a rename, so a build that stops halfway leaves the old lock.
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(format!(".{}", std::process::id()));
+    std::fs::write(&partial, out)
+        .and_then(|()| std::fs::rename(&partial, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&partial);
+            format!("cannot write `{}`: {e}", path.display())
+        })
 }
 
 struct Need {
@@ -670,16 +786,8 @@ fn read_index(registry: &Registry, id: &str) -> Result<String, String> {
                 base.trim_end_matches('/'),
                 rel.display()
             );
-            let tmp = std::env::temp_dir().join(format!(
-                "hex-index-{}-{}.toml",
-                std::process::id(),
-                id.replace('/', "_")
-            ));
-            curl(&url, &tmp)?;
-            let text = std::fs::read_to_string(&tmp)
-                .map_err(|e| format!("cannot read `{}`: {e}", tmp.display()))?;
-            let _ = std::fs::remove_file(&tmp);
-            Ok(text)
+            String::from_utf8(curl(&url)?)
+                .map_err(|_| format!("the index at `{url}` is not UTF-8 text"))
         }
     }
 }
@@ -692,35 +800,39 @@ fn read_archive(registry: &Registry, id: &str, version: &str) -> Result<Vec<u8>,
             std::fs::read(&path)
                 .map_err(|_| format!("registry has no archive `{}`", path.display()))
         }
-        Registry::Url(base) => {
-            let url = format!(
-                "{}/{}/{version}.tar.gz",
-                base.trim_end_matches('/'),
-                rel.display()
-            );
-            let tmp = std::env::temp_dir().join(format!(
-                "hex-archive-{}-{}-{version}.tar.gz",
-                std::process::id(),
-                id.replace('/', "_")
-            ));
-            curl(&url, &tmp)?;
-            let bytes =
-                std::fs::read(&tmp).map_err(|e| format!("cannot read `{}`: {e}", tmp.display()))?;
-            let _ = std::fs::remove_file(&tmp);
-            Ok(bytes)
-        }
+        Registry::Url(base) => curl(&format!(
+            "{}/{}/{version}.tar.gz",
+            base.trim_end_matches('/'),
+            rel.display()
+        )),
     }
 }
 
-fn curl(url: &str, dest: &Path) -> Result<(), String> {
+/// The body at `url`, from `curl` on its standard output, so no file is
+/// written where another user could have put a link. An `https://`
+/// registry never follows a redirect to another protocol.
+fn curl(url: &str) -> Result<Vec<u8>, String> {
+    let protocol = if url.starts_with("file://") {
+        "=file"
+    } else {
+        "=https"
+    };
     let output = Command::new("curl")
-        .args(["-fsSL", "--output"])
-        .arg(dest)
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--globoff",
+        ])
+        .args(["--proto", protocol, "--proto-redir", protocol])
+        .args(["--connect-timeout", "30", "--max-time", "600"])
+        .arg("--")
         .arg(url)
         .output()
         .map_err(|e| format!("cannot run `curl`: {e}"))?;
     if output.status.success() {
-        return Ok(());
+        return Ok(output.stdout);
     }
     let err = String::from_utf8_lossy(&output.stderr);
     let err = err.trim();
@@ -732,13 +844,47 @@ fn curl(url: &str, dest: &Path) -> Result<(), String> {
     Err(format!("cannot download `{url}`: {detail}"))
 }
 
-fn tar_create(package: &Path, archive: &Path) -> Result<(), String> {
+/// What a package's archive holds: `hex.toml`, `src/` and, for a package
+/// with `[native]`, its crate without `target/` (T108). Dotfiles are left
+/// out, and files are listed in order, so the archive does not depend on
+/// the order a directory is read in.
+fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, String> {
+    let mut files = vec!["hex.toml".to_string()];
+    let mut dirs = vec!["src".to_string()];
+    if let Some(native) = native {
+        let native = native.trim_start_matches("./").trim_end_matches('/');
+        if native
+            .split('/')
+            .any(|part| part == ".." || part.is_empty())
+        {
+            return Err(format!(
+                "`[native] crate = \"{native}\"` must be a directory inside the package to publish it"
+            ));
+        }
+        dirs.push(native.to_string());
+    }
+    for dir in dirs {
+        for rel in files_under(&package.join(&dir))? {
+            let skipped = rel.split('/').any(|part| part.starts_with('.'))
+                || (dir != "src" && (rel.starts_with("target/") || rel == "Cargo.lock"));
+            if !skipped {
+                files.push(format!("{dir}/{rel}"));
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn tar_create(package: &Path, archive: &Path, files: &[String]) -> Result<(), String> {
     let status = Command::new("tar")
-        .args(["-czf"])
+        .arg("-czf")
         .arg(archive)
         .arg("-C")
         .arg(package)
-        .args(["hex.toml", "src"])
+        .args(files)
+        // macOS tar would add `._` files with extended attributes.
+        .env("COPYFILE_DISABLE", "1")
         .status()
         .map_err(|e| format!("cannot run `tar`: {e}"))?;
     if status.success() {
@@ -794,14 +940,17 @@ fn package_rel(id: &str) -> Result<PathBuf, String> {
     }
     let mut path = PathBuf::new();
     for segment in id.split('/') {
-        if segment.is_empty()
-            || segment == "."
-            || segment == ".."
+        // A segment starts with a letter and has no `.`, so it is never a
+        // version, `index.toml` or an archive in the registry's layout.
+        if !segment.starts_with(|c: char| c.is_ascii_alphabetic())
             || !segment
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
-            return Err(format!("`{id}` is not a package id"));
+            return Err(format!(
+                "`{id}` is not a package id; each part starts with a letter and has only \
+                 letters, digits, `-` and `_`"
+            ));
         }
         path.push(segment);
     }
