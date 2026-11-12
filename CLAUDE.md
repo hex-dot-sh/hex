@@ -34,8 +34,8 @@ R1–R5; keputusan D70–D82). Dari roadmap untuk M5:
 - klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 - binary jadi per platform untuk paket native, dan `Bytes` (D74)
 
-Rencana M5 (`docs/plan-m5.md`) belum disusun: susun dulu, lalu minta
-persetujuan sebelum mengerjakan tugasnya.
+Lihat `docs/plan-m5.md` (T117–T146; keputusan D83–D91), disetujui
+2026-11-13.
 - Suite benchmark dan penjaganya (`bench/check.sh`, T81) tetap dijalankan
   sebelum commit tugas yang menyentuh codegen atau runtime.
 - Setiap tugas runtime tetap diuji di macOS dan Linux (Docker, D47), di
@@ -57,7 +57,7 @@ Program contoh untuk test ada di `examples/m1/` (target M1),
 `examples/todo-api/` (target M2) dan `examples/m4/` (target M4). Benchmark ada di `bench/` (T78).
 
 ## Aturan kerja
-- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m4.md`.
+- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m5.md`.
 - Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan

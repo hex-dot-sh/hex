@@ -1813,3 +1813,169 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Bukan code action:** saran yang butuh keputusan (tipe yang salah,
   `where` yang kurang, kasus `switch` yang hilang, `impl` yang kurang).
 - **Status:** diputuskan di T115 (2026-11-13); bisa ditinjau ulang.
+
+## [2026-11-13] D83. Implementasi TLS (M5)
+- **Konteks:** stdlib §5: `Tls` untuk klien dan server, TLS 1.2 dan 1.3,
+  memuat sertifikat; `Http.serve(app, ~port, ~tls)` dan `Http.fetch` ke
+  `https://`. Membuat TLS sendiri tidak masuk akal. Runtime sudah memakai
+  `mio`, jadi pustakanya harus bisa digerakkan dari socket non-blocking.
+- **Opsi:**
+  - (a) **`rustls` 0.23 dengan provider kripto `ring`.** Rust murni kecuali
+    assembly `ring` (di-build lewat `cc` yang sudah dipakai). Sertifikat
+    akar dari sistem lewat `rustls-native-certs`; PEM lewat
+    `rustls-pki-types`. Dependency baru: `rustls`, `ring`, `webpki`,
+    `rustls-pki-types`, `rustls-native-certs`.
+  - (b) `rustls` dengan `aws-lc-rs`: lebih cepat untuk sebagian cipher dan
+    punya mode FIPS, tetapi butuh `cmake` dan build C yang besar.
+  - (c) OpenSSL lewat `native-tls`: memakai pustaka sistem; berbeda tiap
+    platform, dan di macOS bukan OpenSSL.
+- **Usulan:** (a). `ring` juga cukup untuk `Crypto` (D85).
+- **Keputusan:** (a) `rustls` 0.23 dengan `ring`, akar sertifikat dari sistem; dependency
+  `rustls`, `ring`, `webpki`, `rustls-pki-types`, `rustls-native-certs`
+  disetujui.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D84. HTTP/2 (M5)
+- **Konteks:** stdlib §5: `Http` mendukung HTTP/1.1 dan HTTP/2, dan klien
+  memakai ulang stream HTTP/2. Crate `h2` matang, tetapi memakai trait io
+  dan `Future` gaya tokio; runtime Hex memakai green thread di atas `mio`.
+- **Opsi:**
+  - (a) **`h2` dengan adaptor kecil:** socket Hex mengimplementasikan
+    `AsyncRead`/`AsyncWrite` lewat reactor yang sudah ada, dan future `h2`
+    dijalankan di task Hex yang parkir sampai waker-nya dipanggil. Tidak
+    ada runtime tokio. Dependency baru: `h2`, `http`, `bytes`, dan `tokio`
+    (hanya fitur `io-util`, tanpa runtime).
+  - (b) HTTP/2 ditulis sendiri di runtime (frame, flow control, HPACK).
+    Tanpa dependency besar, tetapi kode protokol yang banyak dan rawan.
+  - (c) HTTP/2 hanya di server, klien HTTP/1.1 saja di M5.
+- **Usulan:** (a). HTTP/2 lewat ALPN di atas TLS; tanpa TLS, HTTP/2 hanya
+  dengan "prior knowledge" (h2c) di sisi klien bila diminta.
+- **Keputusan:** (a) `h2` dengan adaptor ke reactor Hex, tanpa runtime tokio; dependency
+  `h2`, `http`, `bytes`, `tokio` (fitur `io-util`) disetujui.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D85. Implementasi `Crypto` (M5)
+- **Konteks:** stdlib §6: SHA-256 dan SHA-512, HMAC, random yang aman,
+  AES-GCM, Ed25519, perbandingan constant-time; §7: `Crypto.withSeed`.
+- **Opsi:**
+  - (a) **`ring`** (sama dengan TLS, D83(a)) untuk semuanya.
+  - (b) Crate RustCrypto (`sha2`, `hmac`, `aes-gcm`, `ed25519-dalek`,
+    `getrandom`): lebih banyak crate kecil.
+- **Usulan:** (a); `Crypto.withSeed` memakai generator yang bisa diulang
+  (ChaCha20 dari benih) hanya di dalam test.
+- **Keputusan:** (a) `ring`; `Crypto.withSeed` memakai generator yang bisa diulang di
+  test saja.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D86. Driver database `hex/postgres` dan `hex/sqlite` (M5)
+- **Konteks:** stdlib §8: driver adalah paket resmi yang di-install dengan
+  `hex add`; `hex/sqlite` "with SQLite bundled". Registry layanan hex.sh
+  belum ada (D72).
+- **Opsi `hex/postgres`:**
+  - (a) **Ditulis dalam Hex** di atas `Net` dan `Tls`: protokol wire v3,
+    autentikasi SCRAM-SHA-256 lewat `Crypto`. Tidak memblokir, jadi satu
+    worker melayani banyak koneksi.
+  - (b) Crate Rust `postgres` lewat `#[export(blocking)]`: lebih cepat
+    dibuat, tetapi setiap query memakan satu thread pool blocking.
+- **Opsi `hex/sqlite`:** lewat jembatan Rust (crate `rusqlite` dengan fitur
+  `bundled`, `#[export(blocking)]`); tidak ada pilihan lain yang wajar.
+- **Letak paket:** `packages/postgres` dan `packages/sqlite` di repo ini,
+  diterbitkan ke `packages/registry/` dengan `hex publish` (D72).
+- **Usulan:** postgres (a), sqlite lewat `rusqlite`, paket di
+  `packages/`.
+- **Keputusan:** `hex/postgres` ditulis dalam Hex di atas `Net` dan `Tls`; `hex/sqlite`
+  lewat `rusqlite` dengan SQLite bawaan; paket di `packages/`, diterbitkan
+  ke `packages/registry/`.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D87. Cara `Sql.connect` menemukan driver (M5)
+- **Konteks:** stdlib §6 memakai `Sql.connect(Env.get("DATABASE_URL")...)`:
+  satu antarmuka, driver dari paket lain. Hex tidak punya trait object
+  (`dyn`) atau registry global yang bisa diubah saat jalan.
+- **Opsi:**
+  - (a) **Dipilih saat build:** paket driver menulis `[sql] schemes =
+    ["postgres", "postgresql"]` di `hex.toml`, dan `hex build` membuat
+    modul yang meneruskan `Sql.connect(url)` ke driver dependency yang
+    skema URL-nya cocok. `Sql.t` adalah record fungsi milik driver. Skema
+    tanpa driver adalah error yang menyebut paketnya (`hex add
+    hex/postgres`).
+  - (b) Driver eksplisit: `Postgres.connect(url)` memberi `Sql.t`;
+    `Sql.connect` dihapus dari spec.
+  - (c) Keduanya: (b) selalu ada, (a) untuk `Sql.connect`.
+- **Usulan:** (c). Contoh spec tetap jalan, dan tes bisa memakai driver
+  secara langsung.
+- **Keputusan:** (c) driver bisa dipanggil langsung, dan `Sql.connect(url)` diteruskan
+  saat build lewat `[sql] schemes`.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D88. Cross-compile dan Windows (M5)
+- **Konteks:** overview: `hex build --target` untuk build silang; v1
+  menargetkan Linux, macOS dan Windows di x86-64 dan arm64. Runtime saat
+  ini hanya Unix: stack lewat `mmap`, signal, dan pergantian konteks
+  dengan assembly System V/AAPCS. Program di-link dengan `cc` milik host.
+- **Opsi linker dan pustaka C:**
+  - (a) **`zig cc`** sebagai linker dan pustaka C untuk semua target (libc
+    Linux, mingw untuk Windows, SDK macOS dari host). Satu alat luar yang
+    harus terpasang untuk build silang; build untuk host tetap `cc`.
+  - (b) Toolchain tiap target dipasang sendiri (clang dengan sysroot).
+- **Opsi Windows:**
+  - (c) **x86-64 lewat ABI mingw (`x86_64-pc-windows-gnu`) di M5**: port
+    runtime (stack `VirtualAlloc`, pergantian konteks Windows x64, Ctrl+C
+    sebagai pengganti SIGTERM, path), diuji dengan Wine di Docker seperti
+    D47. Windows arm64 menyusul.
+  - (d) Windows ditunda setelah M5; M5 hanya silang macOS dan Linux.
+- **Linux:** binary silang ke Linux memakai musl dan di-link statis, jadi
+  jalan di distro mana pun; build di Linux untuk Linux tetap glibc.
+- **Runtime per target:** `libhex_runtime.a` di-build untuk setiap target
+  (`rustup target add` saat pengembangan) dan ikut di distribusi `hex`.
+- **Usulan:** (a) dan (c).
+- **Keputusan:** (a) `zig cc` untuk build silang dan (c) Windows x86-64 (mingw) di M5,
+  diuji dengan Wine; Linux silang statis dengan musl; Windows arm64
+  menyusul.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D89. Binary jadi untuk paket native (M5, dari D74)
+- **Konteks:** reference §13: paket dengan kode native dikirim dengan
+  binary jadi per platform, seperti napi-rs, supaya pengguna tidak butuh
+  toolchain Rust. D74 menundanya ke M5 bersama cross-compile.
+- **Opsi:**
+  - (a) **Di arsip paket:** `hex publish --native-targets ...` mem-build
+    crate native untuk setiap target (cargo dengan linker D88) dan
+    menyimpan `native/prebuilt/<target>/lib.a` plus `src/native.hex` di
+    arsip. Pemakai memakai yang cocok dengan targetnya (dicek checksum-nya
+    seperti file lain, R2), dan mem-build dari sumber kalau tidak ada.
+  - (b) Arsip terpisah per target di registry.
+- **Usulan:** (a): satu arsip, satu checksum.
+- **Keputusan:** (a) binary jadi per target di dalam arsip paket.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D90. `Bytes` (M5, dari D74)
+- **Konteks:** stdlib §3: `Bytes`, buffer byte yang immutable, dibangun
+  dengan `Bytes.Builder` lewat `let mut`; reference §13: `Bytes` melewati
+  jembatan Rust tanpa salinan. Body HTTP, TLS, `Crypto` dan driver memakai
+  byte.
+- **Opsi:**
+  - (a) **Objek runtime sendiri** (header, panjang, byte), berbeda dari
+    `array<u8>`; slice tanpa salinan; `Bytes.Builder` memakai copy-on-write
+    seperti array. Di jembatan, Rust meminjam `&[u8]` dan mengembalikan
+    `hex_ffi::Bytes` yang membungkus `Vec<u8>` tanpa salinan.
+  - (b) `Bytes` sebagai alias opaque untuk `array<u8>`: lebih sedikit kode,
+    tetapi setiap byte disimpan satu slot elemen dan tidak bisa
+    menyerahkan `Vec<u8>` tanpa salinan.
+- **Usulan:** (a).
+- **Keputusan:** (a) objek runtime sendiri, tanpa salinan di jembatan.
+- **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D91. Fuzz di `hex test -fuzz` (M5)
+- **Konteks:** stdlib §7: fungsi `fuzz...` dengan parameter bertipe, input
+  dibangkitkan dari tipe parameternya, input yang gagal disimpan di
+  `testdata/fuzz/` dan dijalankan ulang sebagai test biasa.
+- **Opsi:**
+  - (a) **Berbasis generator dengan shrinking** (seperti QuickCheck): nilai
+    acak dari tipe (record, variant, array, string, angka), diperkecil saat
+    gagal. Tanpa instrumentasi.
+  - (b) Dipandu coverage (seperti libFuzzer): butuh instrumentasi di
+    codegen, untuk kedua backend.
+- **Usulan:** (a) di M5; (b) bisa menyusul tanpa mengubah API.
+- **Keputusan:** (a) berbasis generator dengan shrinking.
+- **Status:** diputuskan (Damaera, 2026-11-13)
