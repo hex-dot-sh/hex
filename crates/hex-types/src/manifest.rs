@@ -1,0 +1,1148 @@
+//! `hex.toml` (D45, T57, T103).
+//!
+//! A small subset of TOML: comments, quoted strings, one field per line,
+//! and an inline table on a dependency line. `[package]` needs `name`,
+//! `version` and `hex`. `[dependencies]` names other packages, either as
+//! a version (`"hex/postgres" = "2.3"`, which needs a registry) or as a
+//! directory (`left = { path = "../left" }`). `as` chooses the module name
+//! when the default one collides (D73).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use hex_syntax::{Diagnostic, SourceFile, Span};
+
+use crate::loader::{module_name, DepRoot};
+use crate::resolve::STDLIB_MODULES;
+
+/// The language edition `hex.toml` may pin (reference §13).
+pub const LANGUAGE: &str = "0.1";
+
+/// A dependency line that names a package on disk.
+#[derive(Clone, Debug)]
+pub struct DepDecl {
+    pub key: String,
+    pub key_span: Span,
+    /// The module it is imported as (D73).
+    pub module: String,
+    /// The `path` value, relative to the package that wrote it.
+    pub path: String,
+    pub path_span: Span,
+}
+
+/// What `[package]` and `[dependencies]` say. Path dependencies are not
+/// loaded yet; [`mounts`] does that.
+#[derive(Clone, Debug)]
+pub struct Parsed {
+    pub name: String,
+    pub dependencies: Vec<DepDecl>,
+}
+
+/// One `hex.toml` and the errors in it.
+pub struct ManifestFile {
+    pub file: SourceFile,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Parses `text` of one `hex.toml`. A version dependency is an error: the
+/// registry is not built yet (T104).
+pub fn parse(text: &str) -> Result<Parsed, Vec<Diagnostic>> {
+    let mut parser = Parser::new(text);
+    while parser.i < parser.text.len() {
+        parser.skip_ws_and_comments();
+        if parser.i >= parser.text.len() {
+            break;
+        }
+        let before = parser.i;
+        if parser.peek() == Some('[') {
+            parser.parse_section();
+        } else if parser.section == Section::Skip {
+            parser.skip_line();
+        } else {
+            parser.assignment();
+        }
+        if parser.i == before {
+            parser.bump();
+        }
+    }
+    parser.finish()
+}
+
+/// The dependency packages of `dir`, whose manifest is `file` and whose
+/// path dependencies are `deps`. A package is mounted once, the first time
+/// it is reached. A cycle, a missing package, or two modules with one name
+/// is an error.
+pub fn mounts(
+    dir: &Path,
+    name: &str,
+    file: &SourceFile,
+    deps: &[DepDecl],
+) -> Result<Vec<DepRoot>, Vec<ManifestFile>> {
+    let mut errors = Vec::new();
+    let mut out = Vec::new();
+    let mut seen: HashMap<PathBuf, u32> = HashMap::new();
+    let mut next = 1u32;
+    let root = match dir.canonicalize() {
+        Ok(dir) => dir,
+        Err(e) => {
+            errors.push(ManifestFile {
+                file: file.clone(),
+                diagnostics: vec![Diagnostic::error(
+                    format!("cannot read `{}`: {e}", dir.display()),
+                    Span::empty(0),
+                )
+                .with_help("build the package from its own directory")],
+            });
+            return Err(errors);
+        }
+    };
+    let mut stack = vec![Frame {
+        dir: root.clone(),
+        name: name.to_string(),
+    }];
+    let mut walk = Walk {
+        stack: &mut stack,
+        seen: &mut seen,
+        next: &mut next,
+        out: &mut out,
+        errors: &mut errors,
+    };
+    walk_deps(&root, file, deps, &mut walk);
+    collide_with_local(&root, &out, &mut errors);
+    collide_with_each_other(&out, &mut errors);
+    if errors.is_empty() {
+        Ok(out.into_iter().map(|placed| placed.root).collect())
+    } else {
+        Err(errors)
+    }
+}
+
+struct Walk<'a> {
+    stack: &'a mut Vec<Frame>,
+    seen: &'a mut HashMap<PathBuf, u32>,
+    next: &'a mut u32,
+    out: &'a mut Vec<Placed>,
+    errors: &'a mut Vec<ManifestFile>,
+}
+
+struct Placed {
+    root: DepRoot,
+    key: String,
+    span: Span,
+    file: SourceFile,
+}
+
+struct Frame {
+    dir: PathBuf,
+    name: String,
+}
+
+fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'_>) {
+    for dep in deps {
+        let path = from.join(&dep.path);
+        let canon = match path.canonicalize() {
+            Ok(path) => path,
+            Err(_) => {
+                note(
+                    walk.errors,
+                    file,
+                    Diagnostic::error(
+                        format!("cannot find package `{}`", dep.key),
+                        dep.path_span,
+                    )
+                    .with_label("no such directory")
+                    .with_help("`path` is the directory of a package, the one that contains `hex.toml`"),
+                );
+                continue;
+            }
+        };
+        if let Some(start) = walk.stack.iter().position(|frame| frame.dir == canon) {
+            note(walk.errors, file, cycle(dep, &walk.stack[start..]));
+            continue;
+        }
+        let manifest = canon.join("hex.toml");
+        if !manifest.is_file() {
+            note(
+                walk.errors,
+                file,
+                Diagnostic::error(format!("cannot find package `{}`", dep.key), dep.path_span)
+                    .with_label("no `hex.toml` in this directory")
+                    .with_help(
+                        "`path` is the directory of a package, the one that contains `hex.toml`",
+                    ),
+            );
+            continue;
+        }
+        if let Some(&package) = walk.seen.get(&canon) {
+            place(walk.out, dep, &canon, package, file);
+            continue;
+        }
+        let text = match std::fs::read_to_string(&manifest) {
+            Ok(text) => strip_bom(text),
+            Err(e) => {
+                note(
+                    walk.errors,
+                    file,
+                    Diagnostic::error(
+                        format!("cannot read `{}`: {e}", manifest.display()),
+                        dep.path_span,
+                    )
+                    .with_help("check that the file can be read"),
+                );
+                continue;
+            }
+        };
+        let child_file = SourceFile::new(manifest.display().to_string(), text);
+        let parsed = match parse(child_file.text()) {
+            Ok(parsed) => parsed,
+            Err(diagnostics) => {
+                walk.errors.push(ManifestFile {
+                    file: child_file,
+                    diagnostics,
+                });
+                continue;
+            }
+        };
+        let src = canon.join("src");
+        if !src.is_dir() {
+            note(
+                walk.errors,
+                file,
+                Diagnostic::error(
+                    format!("package `{}` has no `src` directory", dep.key),
+                    dep.path_span,
+                )
+                .with_label("nothing to import")
+                .with_help("add `src/` with the package's modules, such as `src/pool.hex`"),
+            );
+            continue;
+        }
+        let package = *walk.next;
+        *walk.next += 1;
+        walk.seen.insert(canon.clone(), package);
+        walk.stack.push(Frame {
+            dir: canon.clone(),
+            name: parsed.name.clone(),
+        });
+        walk_deps(&canon, &child_file, &parsed.dependencies, walk);
+        walk.stack.pop();
+        place(walk.out, dep, &canon, package, file);
+    }
+}
+
+fn place(out: &mut Vec<Placed>, dep: &DepDecl, dir: &Path, package: u32, file: &SourceFile) {
+    if out
+        .iter()
+        .any(|placed| placed.root.package == package && placed.root.module == dep.module)
+    {
+        return;
+    }
+    out.push(Placed {
+        root: DepRoot {
+            module: dep.module.clone(),
+            src: dir.join("src"),
+            package,
+        },
+        key: dep.key.clone(),
+        span: dep.key_span,
+        file: file.clone(),
+    });
+}
+
+fn cycle(dep: &DepDecl, frames: &[Frame]) -> Diagnostic {
+    let names: Vec<String> = frames
+        .iter()
+        .map(|frame| format!("`{}`", frame.name))
+        .collect();
+    let (message, label) = if frames.len() == 1 {
+        (
+            format!("package {} depends on itself", names[0]),
+            "this path is the package being built".to_string(),
+        )
+    } else {
+        (
+            format!(
+                "packages {} depend on each other",
+                join(&names.iter().map(String::as_str).collect::<Vec<_>>())
+            ),
+            format!("this depends on `{}`, which depends back", dep.key),
+        )
+    };
+    Diagnostic::error(message, dep.key_span)
+        .with_label(label)
+        .with_help(
+            "a package is built after the packages it depends on, so they cannot form a cycle; \
+             remove one of the dependencies",
+        )
+}
+
+fn collide_with_local(root: &Path, mounts: &[Placed], errors: &mut Vec<ManifestFile>) {
+    let src = root.join("src");
+    let Ok(entries) = std::fs::read_dir(&src) else {
+        return;
+    };
+    let mut local = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let module = if entry.path().is_dir() {
+            if name.starts_with('.') || name == "target" {
+                continue;
+            }
+            module_name(name)
+        } else if let Some(stem) = name.strip_suffix(".hex") {
+            if stem.ends_with("_test") {
+                continue;
+            }
+            module_name(stem)
+        } else {
+            continue;
+        };
+        if !module.is_empty() {
+            local.push((module, name.to_string()));
+        }
+    }
+    for mount in mounts {
+        if let Some((_, file_name)) = local
+            .iter()
+            .find(|(module, _)| module == &mount.root.module)
+        {
+            note(
+                errors,
+                &mount.file,
+                Diagnostic::error(
+                    format!(
+                        "dependency `{}` and `src/{file_name}` are both the module `{}`",
+                        mount.key, mount.root.module
+                    ),
+                    mount.span,
+                )
+                .with_label("this name is already a module")
+                .with_help(format!(
+                    "rename one of them, or name the dependency with `as`, as in `as = \"{}Lib\"`",
+                    mount.root.module
+                )),
+            );
+        }
+    }
+}
+
+fn collide_with_each_other(mounts: &[Placed], errors: &mut Vec<ManifestFile>) {
+    for (i, mount) in mounts.iter().enumerate() {
+        if let Some(earlier) = mounts
+            .iter()
+            .take(i)
+            .find(|earlier| earlier.root.module == mount.root.module)
+        {
+            note(
+                errors,
+                &mount.file,
+                Diagnostic::error(
+                    format!(
+                        "dependencies `{}` and `{}` are both the module `{}`",
+                        earlier.key, mount.key, mount.root.module
+                    ),
+                    mount.span,
+                )
+                .with_label("another dependency has this name")
+                .with_help(format!(
+                    "name one of them with `as`, as in `as = \"{}2\"`",
+                    mount.root.module
+                )),
+            );
+        }
+    }
+}
+
+fn note(errors: &mut Vec<ManifestFile>, file: &SourceFile, diagnostic: Diagnostic) {
+    if let Some(found) = errors
+        .iter_mut()
+        .find(|item| item.file.name() == file.name())
+    {
+        found.diagnostics.push(diagnostic);
+    } else {
+        errors.push(ManifestFile {
+            file: file.clone(),
+            diagnostics: vec![diagnostic],
+        });
+    }
+}
+
+fn strip_bom(text: String) -> String {
+    match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_string(),
+        None => text,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    None,
+    Package,
+    Dependencies,
+    /// A section this compiler does not read. Its fields are skipped.
+    Skip,
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    i: usize,
+    diagnostics: Vec<Diagnostic>,
+    section: Section,
+    package_header: Option<Span>,
+    saw_name: bool,
+    saw_version: bool,
+    saw_hex: bool,
+    name: Option<String>,
+    opened_dependencies: bool,
+    /// Every dependency key, including lines that were rejected.
+    dep_keys: Vec<String>,
+    deps: Vec<DepDecl>,
+}
+
+impl<'a> Parser<'a> {
+    fn new(text: &'a str) -> Parser<'a> {
+        Parser {
+            text,
+            i: 0,
+            diagnostics: Vec::new(),
+            section: Section::None,
+            package_header: None,
+            saw_name: false,
+            saw_version: false,
+            saw_hex: false,
+            name: None,
+            opened_dependencies: false,
+            dep_keys: Vec::new(),
+            deps: Vec::new(),
+        }
+    }
+
+    fn finish(mut self) -> Result<Parsed, Vec<Diagnostic>> {
+        self.require();
+        self.diagnostics.sort_by_key(|d| d.primary.span.start);
+        if self.diagnostics.is_empty() {
+            Ok(Parsed {
+                name: self
+                    .name
+                    .expect("package name is set when hex.toml has no errors"),
+                dependencies: self.deps,
+            })
+        } else {
+            Err(self.diagnostics)
+        }
+    }
+
+    fn require(&mut self) {
+        let Some(header) = self.package_header else {
+            self.error(
+                "hex.toml has no `[package]` section",
+                Span::empty(0),
+                "start the file with `[package]`, then `name`, `version` and `hex`",
+            );
+            return;
+        };
+        let mut missing = Vec::new();
+        if !self.saw_name {
+            missing.push("name");
+        }
+        if !self.saw_version {
+            missing.push("version");
+        }
+        if !self.saw_hex {
+            missing.push("hex");
+        }
+        if missing.is_empty() {
+            return;
+        }
+        self.error(
+            format!("package is missing {}", join_fields(&missing)),
+            header,
+            format!("add {}", join_examples(&missing)),
+        );
+    }
+
+    fn parse_section(&mut self) {
+        let start = self.i;
+        if self.text[self.i..].starts_with("[[") {
+            self.skip_line();
+            self.error(
+                "hex.toml has no arrays of tables",
+                self.span_at(start),
+                "write `[package]`",
+            );
+            self.section = Section::Skip;
+            return;
+        }
+        self.bump();
+        self.skip_horiz();
+        let name_start = self.i;
+        while self.peek().is_some_and(|c| c != ']' && c != '\n') {
+            self.bump();
+        }
+        let name = self.text[name_start..self.i].trim().to_string();
+        if !self.eat(']') {
+            self.error("unclosed section", self.span_at(start), "close it with `]`");
+            self.skip_line();
+            self.section = Section::Skip;
+            return;
+        }
+        let span = self.span_at(start);
+        self.skip_horiz();
+        if self.peek().is_some_and(|c| c != '\n' && c != '#') {
+            let extra = self.i;
+            self.skip_line();
+            self.error(
+                "unexpected text after the section",
+                self.span_at(extra),
+                "put the section on its own line",
+            );
+        }
+        self.open_section(&name, span);
+    }
+
+    fn open_section(&mut self, name: &str, span: Span) {
+        if name == "package" {
+            if self.package_header.is_some() {
+                self.error(
+                    "duplicate section `[package]`",
+                    span,
+                    "keep a single `[package]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.package_header = Some(span);
+                self.section = Section::Package;
+            }
+            return;
+        }
+        if name == "dependencies" {
+            if self.opened_dependencies {
+                self.error(
+                    "duplicate section `[dependencies]`",
+                    span,
+                    "keep a single `[dependencies]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_dependencies = true;
+                self.section = Section::Dependencies;
+            }
+            return;
+        }
+        if name.starts_with("dependencies.") {
+            self.error(
+                format!("`[{name}]` is not how a dependency is written"),
+                span,
+                "write it in `[dependencies]`, as in `foo = { path = \"../foo\" }`",
+            );
+            self.section = Section::Skip;
+            return;
+        }
+        // Reference §13: Rust code behind `#[hex::export]` (D54).
+        if name == "native" || name.starts_with("native.") {
+            self.error(
+                "native code from Rust is planned for M4",
+                span,
+                "remove this section; Hex code cannot call Rust yet",
+            );
+            self.section = Section::Skip;
+            return;
+        }
+        if name.is_empty() {
+            self.error("expected a section name", span, "write `[package]`");
+        } else {
+            self.error(
+                format!("unknown section `[{name}]`"),
+                span,
+                "remove it; `hex.toml` has `[package]` and `[dependencies]`",
+            );
+        }
+        self.section = Section::Skip;
+    }
+
+    fn assignment(&mut self) {
+        let start = self.i;
+        let Some(key) = self.parse_key() else {
+            return;
+        };
+        let key_span = self.span_at(start);
+        self.skip_horiz();
+        if !self.eat('=') {
+            self.error(
+                format!("expected `=` after `{key}`"),
+                Span::empty(self.i as u32),
+                "write the field as `name = \"myapp\"`",
+            );
+            self.skip_line();
+            return;
+        }
+        self.skip_horiz();
+        if self.section == Section::Dependencies {
+            self.dependency(key, key_span);
+            return;
+        }
+        let value = self.string_value();
+        self.finish_line();
+        self.set_field(&key, key_span, value);
+    }
+
+    fn dependency(&mut self, key: String, key_span: Span) {
+        if self.dep_keys.iter().any(|seen| seen == &key) {
+            self.error(
+                format!("dependency `{key}` is set twice"),
+                key_span,
+                "remove this line",
+            );
+            self.skip_line();
+            return;
+        }
+        self.dep_keys.push(key.clone());
+        if self.peek() == Some('{') {
+            let Some(fields) = self.inline_table() else {
+                return;
+            };
+            self.finish_line();
+            self.dependency_table(key, key_span, fields);
+            return;
+        }
+        let Some((text, span)) = self.string_value() else {
+            return;
+        };
+        self.finish_line();
+        self.version_dependency(&key, span, &text);
+    }
+
+    fn version_dependency(&mut self, key: &str, span: Span, version: &str) {
+        if version.is_empty() {
+            self.error(
+                "version must not be empty",
+                span,
+                "write a version such as `\"2.3\"`, or a path: `{ path = \"../pkg\" }`",
+            );
+            return;
+        }
+        self.error(
+            format!("dependency `{key}` version `{version}` needs a registry"),
+            span,
+            format!(
+                "a registry is not set up yet; for a package on disk, write \
+                 `\"{key}\" = {{ path = \"../pkg\" }}`"
+            ),
+        );
+    }
+
+    fn dependency_table(
+        &mut self,
+        key: String,
+        key_span: Span,
+        fields: Vec<(String, Span, String, Span)>,
+    ) {
+        let mut path = None;
+        let mut version = None;
+        let mut alias = None;
+        for (name, name_span, text, text_span) in fields {
+            let slot = match name.as_str() {
+                "path" => &mut path,
+                "version" => &mut version,
+                "as" => &mut alias,
+                _ => {
+                    self.error(
+                        format!("unknown dependency field `{name}`"),
+                        name_span,
+                        "a dependency has `path`, `version` and `as`",
+                    );
+                    continue;
+                }
+            };
+            if slot.is_some() {
+                self.error(
+                    format!("dependency field `{name}` is set twice"),
+                    name_span,
+                    "remove this field",
+                );
+                continue;
+            }
+            *slot = Some((text, text_span));
+        }
+        match (path, version) {
+            (Some(_), Some((_, span))) => {
+                self.error(
+                    "a dependency is a path or a version, not both",
+                    span,
+                    "remove `version`, or remove `path`",
+                );
+            }
+            (None, None) => {
+                self.error(
+                    format!("dependency `{key}` has no `path` or `version`"),
+                    key_span,
+                    "write `{ path = \"../pkg\" }`, or a version such as `\"2.3\"`",
+                );
+            }
+            (None, Some((text, span))) => self.version_dependency(&key, span, &text),
+            (Some((text, span)), None) => self.path_dependency(key, key_span, text, span, alias),
+        }
+    }
+
+    fn path_dependency(
+        &mut self,
+        key: String,
+        key_span: Span,
+        path: String,
+        path_span: Span,
+        alias: Option<(String, Span)>,
+    ) {
+        if path.is_empty() {
+            self.error(
+                "path must not be empty",
+                path_span,
+                "write the package's directory, as in `../pkg`",
+            );
+            return;
+        }
+        let (module, module_span) = match alias {
+            Some((name, span)) => {
+                if !is_module_name(&name) {
+                    self.error(
+                        format!("`{name}` is not a module name"),
+                        span,
+                        "a module name starts with an uppercase letter, as in `Pg`",
+                    );
+                    return;
+                }
+                (name, span)
+            }
+            None => match module_from_key(&key) {
+                Some(name) => (name, key_span),
+                None => {
+                    self.error(
+                        format!("`{key}` is not a module name"),
+                        key_span,
+                        "name it with `as`, as in `as = \"Pg\"`",
+                    );
+                    return;
+                }
+            },
+        };
+        if STDLIB_MODULES.contains(&module.as_str()) {
+            self.error(
+                format!("`{module}` is a module of the standard library"),
+                module_span,
+                "name this dependency with `as`, as in `as = \"Pg\"`",
+            );
+            return;
+        }
+        self.deps.push(DepDecl {
+            key,
+            key_span,
+            module,
+            path,
+            path_span,
+        });
+    }
+
+    fn inline_table(&mut self) -> Option<Vec<(String, Span, String, Span)>> {
+        let start = self.i;
+        self.bump();
+        let mut fields = Vec::new();
+        loop {
+            self.skip_horiz();
+            match self.peek() {
+                Some('}') => {
+                    self.bump();
+                    break;
+                }
+                Some('\n') | None => {
+                    self.error(
+                        "unclosed `{`",
+                        self.span_at(start),
+                        "close the table with `}` on the same line",
+                    );
+                    return None;
+                }
+                _ => {}
+            }
+            let key_start = self.i;
+            if !self.peek().is_some_and(is_key_char) {
+                self.error(
+                    "expected a field name",
+                    Span::empty(self.i as u32),
+                    "write `path` or `as`",
+                );
+                self.skip_line();
+                return None;
+            }
+            while self.peek().is_some_and(is_key_char) {
+                self.bump();
+            }
+            let key = self.text[key_start..self.i].to_string();
+            let key_span = self.span_at(key_start);
+            self.skip_horiz();
+            if !self.eat('=') {
+                self.error(
+                    format!("expected `=` after `{key}`"),
+                    Span::empty(self.i as u32),
+                    "write `path = \"../pkg\"`",
+                );
+                self.skip_line();
+                return None;
+            }
+            self.skip_horiz();
+            let (text, span) = self.string_value()?;
+            fields.push((key, key_span, text, span));
+            self.skip_horiz();
+            if self.eat(',') {
+                continue;
+            }
+            if self.eat('}') {
+                break;
+            }
+            self.error(
+                "expected `,` or `}`",
+                Span::empty(self.i as u32),
+                "separate fields with `,`, as in `{ path = \"../pkg\", as = \"Pg\" }`",
+            );
+            self.skip_line();
+            return None;
+        }
+        Some(fields)
+    }
+
+    fn finish_line(&mut self) {
+        self.skip_horiz();
+        if self.peek().is_some_and(|c| c != '\n' && c != '#') {
+            let extra = self.i;
+            self.skip_line();
+            self.error(
+                "unexpected text after the value",
+                self.span_at(extra),
+                "keep one field on the line",
+            );
+        }
+    }
+
+    fn parse_key(&mut self) -> Option<String> {
+        if self.peek() == Some('"') {
+            return self.string_value().map(|(text, _)| text);
+        }
+        let start = self.i;
+        if !self.peek().is_some_and(is_key_char) {
+            self.error(
+                "expected a field or a section",
+                Span::empty(self.i as u32),
+                "write `[package]`, or a field such as `name = \"myapp\"`",
+            );
+            self.skip_line();
+            return None;
+        }
+        while self.peek().is_some_and(is_key_char) {
+            self.bump();
+        }
+        Some(self.text[start..self.i].to_string())
+    }
+
+    /// A double-quoted string. On failure the bad text is consumed and the
+    /// error is already recorded.
+    fn string_value(&mut self) -> Option<(String, Span)> {
+        let start = self.i;
+        if !self.eat('"') {
+            if self.peek().is_some_and(|c| c != '\n' && c != '#') {
+                while self.peek().is_some_and(|c| !c.is_whitespace() && c != '#') {
+                    self.bump();
+                }
+            }
+            let span = if self.i == start {
+                Span::empty(start as u32)
+            } else {
+                self.span_at(start)
+            };
+            self.error(
+                "expected a string",
+                span,
+                "write the value in double quotes, as in `\"0.1.0\"`",
+            );
+            return None;
+        }
+        let mut value = String::new();
+        let mut ok = true;
+        loop {
+            let Some(c) = self.peek() else {
+                self.error("unclosed string", self.span_at(start), "close it with `\"`");
+                return None;
+            };
+            if c == '\n' {
+                self.error(
+                    "unclosed string",
+                    self.span_at(start),
+                    "strings in hex.toml stay on one line; close it with `\"`",
+                );
+                return None;
+            }
+            self.bump();
+            match c {
+                '"' => {
+                    return if ok {
+                        Some((value, self.span_at(start)))
+                    } else {
+                        None
+                    };
+                }
+                '\\' => match self.peek() {
+                    Some('\\') => {
+                        self.bump();
+                        value.push('\\');
+                    }
+                    Some('"') => {
+                        self.bump();
+                        value.push('"');
+                    }
+                    Some('n') => {
+                        self.bump();
+                        value.push('\n');
+                    }
+                    Some('t') => {
+                        self.bump();
+                        value.push('\t');
+                    }
+                    Some('r') => {
+                        self.bump();
+                        value.push('\r');
+                    }
+                    Some(_) => {
+                        let esc = self.i - 1;
+                        self.bump();
+                        ok = false;
+                        self.error(
+                            "unknown escape in this string",
+                            self.span_at(esc),
+                            r#"the escapes are `\\`, `\"`, `\n`, `\t` and `\r`"#,
+                        );
+                    }
+                    None => {
+                        self.error("unclosed string", self.span_at(start), "close it with `\"`");
+                        return None;
+                    }
+                },
+                other => value.push(other),
+            }
+        }
+    }
+
+    fn set_field(&mut self, key: &str, key_span: Span, value: Option<(String, Span)>) {
+        if self.section != Section::Package {
+            self.error(
+                format!("expected `[package]` before `{key}`"),
+                key_span,
+                "start the file with `[package]`",
+            );
+            return;
+        }
+        if !matches!(key, "name" | "version" | "hex") {
+            self.error(
+                format!("unknown package field `{key}`"),
+                key_span,
+                "`[package]` has `name`, `version` and `hex`",
+            );
+            return;
+        }
+        let seen = match key {
+            "name" => self.saw_name,
+            "version" => self.saw_version,
+            _ => self.saw_hex,
+        };
+        if seen {
+            self.error(
+                format!("package field `{key}` is set twice"),
+                key_span,
+                "remove this line",
+            );
+            return;
+        }
+        match key {
+            "name" => self.saw_name = true,
+            "version" => self.saw_version = true,
+            _ => self.saw_hex = true,
+        }
+        let Some((text, span)) = value else {
+            return;
+        };
+        match key {
+            "name" => self.set_name(text, span),
+            "version" if text.is_empty() => {
+                self.error(
+                    "version must not be empty",
+                    span,
+                    "write `version = \"0.1.0\"`",
+                );
+            }
+            "version" => {}
+            _ if text.is_empty() => {
+                self.error(
+                    "hex version must not be empty",
+                    span,
+                    format!("this compiler supports `hex = \"{LANGUAGE}\"`"),
+                );
+            }
+            _ if text != LANGUAGE => {
+                self.error(
+                    format!("unknown Hex language version `{text}`"),
+                    span,
+                    format!("this compiler supports `hex = \"{LANGUAGE}\"`"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn set_name(&mut self, text: String, span: Span) {
+        if text.is_empty() {
+            self.error(
+                "package name must not be empty",
+                span,
+                "write `name = \"myapp\"`",
+            );
+            return;
+        }
+        if !is_binary_name(&text) {
+            self.error(
+                format!("`{text}` is not a valid package name"),
+                span,
+                "the name is the binary's file name: letters, digits, '-' and '_', \
+                 starting with a letter or digit, as in \"todo-api\"",
+            );
+            return;
+        }
+        self.name = Some(text);
+    }
+
+    fn error(&mut self, message: impl Into<String>, span: Span, help: impl Into<String>) {
+        self.diagnostics
+            .push(Diagnostic::error(message, span).with_help(help));
+    }
+
+    fn skip_ws_and_comments(&mut self) {
+        loop {
+            match self.peek() {
+                Some(' ' | '\t' | '\r' | '\n') => {
+                    self.bump();
+                }
+                Some('#') => self.skip_line(),
+                _ => break,
+            }
+        }
+    }
+
+    fn skip_horiz(&mut self) {
+        while matches!(self.peek(), Some(' ' | '\t' | '\r')) {
+            self.bump();
+        }
+    }
+
+    fn skip_line(&mut self) {
+        while self.peek().is_some_and(|c| c != '\n') {
+            self.bump();
+        }
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.text[self.i..].chars().next()
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.i += c.len_utf8();
+        Some(c)
+    }
+
+    fn eat(&mut self, want: char) -> bool {
+        if self.peek() == Some(want) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn span_at(&self, start: usize) -> Span {
+        Span::new(start as u32, self.i as u32)
+    }
+}
+
+/// `hex/postgres` is `Postgres`, and `todo-api` is `TodoApi` (D73).
+fn module_from_key(key: &str) -> Option<String> {
+    let segment = key.rsplit('/').next().unwrap_or(key);
+    let name: String = segment
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    is_module_name(&name).then_some(name)
+}
+
+fn is_module_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_uppercase() => chars.all(|c| c.is_ascii_alphanumeric()),
+        _ => false,
+    }
+}
+
+fn is_key_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// A single path component that can be the binary's file name.
+fn is_binary_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn join_fields(fields: &[&str]) -> String {
+    join(
+        &fields
+            .iter()
+            .map(|field| format!("`{field}`"))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn join_examples(fields: &[&str]) -> String {
+    join(
+        &fields
+            .iter()
+            .map(|field| match *field {
+                "name" => "`name = \"myapp\"`".to_string(),
+                "version" => "`version = \"0.1.0\"`".to_string(),
+                _ => "`hex = \"0.1\"`".to_string(),
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn join(items: &[impl AsRef<str>]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [init @ .., last] => format!(
+            "{} and {}",
+            init.iter()
+                .map(|item| item.as_ref())
+                .collect::<Vec<_>>()
+                .join(", "),
+            last.as_ref()
+        ),
+    }
+}

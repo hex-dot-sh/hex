@@ -2,12 +2,12 @@
 source: crates/hex-cli/tests/package.rs
 expression: "manifest_error(\"e-deps\",\n\"[package]\\n\\\n         name = \\\"myapp\\\"\\n\\\n         version = \\\"0.1.0\\\"\\n\\\n         hex = \\\"0.1\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"hex/postgres\\\" = \\\"2.3\\\"\\n\")"
 ---
-error: dependencies are planned for M4
- --> hex.toml:6:1
+error: dependency `hex/postgres` version `2.3` needs a registry
+ --> hex.toml:7:18
   |
-6 | [dependencies]
-  | ^^^^^^^^^^^^^^
+7 | "hex/postgres" = "2.3"
+  |                  ^^^^^
   |
-  = help: remove this section; a package cannot depend on others yet
+  = help: a registry is not set up yet; for a package on disk, write `"hex/postgres" = { path = "../pkg" }`
 
 hex: could not read `hex.toml` (1 error)

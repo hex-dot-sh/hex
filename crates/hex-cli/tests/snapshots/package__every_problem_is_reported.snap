@@ -26,13 +26,13 @@ error: unknown Hex language version `9`
   |
   = help: this compiler supports `hex = "0.1"`
 
-error: dependencies are planned for M4
- --> hex.toml:6:1
+error: dependency `hex/postgres` version `2.3` needs a registry
+ --> hex.toml:7:18
   |
-6 | [dependencies]
-  | ^^^^^^^^^^^^^^
+7 | "hex/postgres" = "2.3"
+  |                  ^^^^^
   |
-  = help: remove this section; a package cannot depend on others yet
+  = help: a registry is not set up yet; for a package on disk, write `"hex/postgres" = { path = "../pkg" }`
 
 error: native code from Rust is planned for M4
  --> hex.toml:9:1

@@ -19,6 +19,12 @@ pub trait Loader {
     fn test_file(&mut self, _path: &[String]) -> Option<(String, String)> {
         None
     }
+    /// The package that owns the module at `path`. The program being built
+    /// is `0`. [`PackageLoader`] gives each dependency its own id, so
+    /// `pub(package)` stays inside that package (T103).
+    fn package(&mut self, _path: &[String]) -> u32 {
+        0
+    }
 }
 
 /// The file of the module at `path`, relative to the root, without
@@ -113,6 +119,98 @@ impl Loader for MemoryLoader {
         let name = format!("{}_test.hex", module_file(path));
         let text = self.files.get(&name)?.clone();
         Some((name, text))
+    }
+}
+
+/// A dependency package mounted under one module name (D73, T103).
+/// `src/pool.hex` in that package is `Postgres.Pool` when `module` is
+/// `Postgres`.
+#[derive(Clone, Debug)]
+pub struct DepRoot {
+    pub module: String,
+    /// The dependency's `src/` directory.
+    pub src: PathBuf,
+    /// Not `0`: that is the program being built.
+    pub package: u32,
+}
+
+/// Loads the program's modules from `root`, and each dependency's modules
+/// under its module name (T103).
+#[derive(Clone, Debug)]
+pub struct PackageLoader {
+    pub root: PathBuf,
+    pub deps: Vec<DepRoot>,
+}
+
+impl PackageLoader {
+    fn dep(&self, path: &[String]) -> Option<&DepRoot> {
+        let first = path.first()?;
+        self.deps.iter().find(|dep| &dep.module == first)
+    }
+
+    /// The file `path` would be read from, for an editor that has that
+    /// file open.
+    pub fn module_path(&self, path: &[String]) -> Option<PathBuf> {
+        let relative = module_file(path);
+        if !is_module_file(&relative) {
+            return None;
+        }
+        if let Some(dep) = self.dep(path) {
+            if path.len() == 1 {
+                return None;
+            }
+            return Some(dep.src.join(format!("{}.hex", module_file(&path[1..]))));
+        }
+        Some(self.root.join(format!("{relative}.hex")))
+    }
+}
+
+impl Loader for PackageLoader {
+    fn file(&mut self, path: &[String]) -> Option<(String, String)> {
+        if let Some(dep) = self.dep(path) {
+            if path.len() == 1 {
+                return None;
+            }
+            return DirLoader {
+                root: dep.src.clone(),
+            }
+            .file(&path[1..]);
+        }
+        DirLoader {
+            root: self.root.clone(),
+        }
+        .file(path)
+    }
+
+    fn dir(&mut self, path: &[String]) -> bool {
+        if let Some(dep) = self.dep(path) {
+            if path.len() == 1 {
+                return dep.src.is_dir();
+            }
+            return DirLoader {
+                root: dep.src.clone(),
+            }
+            .dir(&path[1..]);
+        }
+        DirLoader {
+            root: self.root.clone(),
+        }
+        .dir(path)
+    }
+
+    fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
+        // A dependency's tests belong to that package, not to this run.
+        if self.dep(path).is_some() {
+            return None;
+        }
+        DirLoader {
+            root: self.root.clone(),
+        }
+        .test_file(path)
+    }
+
+    fn package(&mut self, path: &[String]) -> u32 {
+        self.dep(path).map(|dep| dep.package).unwrap_or(0)
     }
 }
 

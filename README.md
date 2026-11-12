@@ -56,7 +56,7 @@ Yang ada sekarang:
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test`, `hex fmt`, dan `hex lsp` untuk editor.
 
-Yang belum ada: `hex add` dan registry (M4), klien
+Yang belum ada: registry dan `hex add` (M4), klien
 HTTP, TLS, HTTP/2 dan driver database (M5).
 
 ## Mulai
@@ -81,7 +81,9 @@ butuh LLVM 19 (di macOS: `brew install llvm@19`; lokasinya diatur di
 ./target/debug/hex help                           # semua perintah
 ```
 
-Paket (direktori dengan `hex.toml`, program di `src/main.hex`):
+Paket (direktori dengan `hex.toml`, program di `src/main.hex`).
+Dependency `path` menjadi modul: `left = { path = "../left" }` dipakai
+sebagai `Left`, dan hanya item `pub` yang terlihat.
 
 ```bash
 cd examples/todo-api

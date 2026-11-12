@@ -8,6 +8,7 @@ mod exhaustive;
 pub mod ide;
 mod literal;
 pub mod loader;
+pub mod manifest;
 pub mod resolve;
 pub mod stdlib;
 mod suggest;
@@ -18,7 +19,7 @@ pub use ide::{
     analyze, definition, document_symbols, hover, references, type_definition, Analysis, Hover,
     SourceLoc, Symbol, SymbolKind,
 };
-pub use loader::{module_name, DirLoader, Loader, MemoryLoader, NoFiles};
+pub use loader::{module_name, DepRoot, DirLoader, Loader, MemoryLoader, NoFiles, PackageLoader};
 pub use resolve::{
     is_test_name, resolve, resolve_program, resolve_tests, ClosureMark, Def, DefId, DefKind,
     LoadedFile, Members, Resolution,

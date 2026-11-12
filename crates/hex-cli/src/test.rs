@@ -12,7 +12,8 @@ use std::process::{Command, ExitCode};
 
 use hex_codegen::backend::Opt;
 use hex_syntax::{parse, Diagnostic, SourceFile};
-use hex_types::{check, module_name, resolve_tests, DirLoader};
+use hex_types::loader::DepRoot;
+use hex_types::{check, module_name, resolve_tests, DirLoader, PackageLoader};
 
 use crate::build;
 use crate::cli::{self, FAILED};
@@ -75,7 +76,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let binary = std::env::temp_dir().join(format!("hex-test-{}-{}", std::process::id(), pkg.name));
-    if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary) {
+    if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary, &pkg.deps) {
         return ExitCode::from(status);
     }
     let mut command = Command::new(&binary);
@@ -135,13 +136,27 @@ fn find_tests(dir: &Path, prefix: &mut Vec<String>, modules: &mut Vec<Vec<String
 }
 
 /// Builds the test program of `modules` into `binary`.
-fn build_tests(src: &Path, modules: &[Vec<String>], name: &str, binary: &Path) -> Result<(), u8> {
+fn build_tests(
+    src: &Path,
+    modules: &[Vec<String>],
+    name: &str,
+    binary: &Path,
+    deps: &[DepRoot],
+) -> Result<(), u8> {
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
-    let mut loader = DirLoader {
-        root: src.to_path_buf(),
+    let res = if deps.is_empty() {
+        let mut loader = DirLoader {
+            root: src.to_path_buf(),
+        };
+        resolve_tests(&root, &mut loader, modules)
+    } else {
+        let mut loader = PackageLoader {
+            root: src.to_path_buf(),
+            deps: deps.to_vec(),
+        };
+        resolve_tests(&root, &mut loader, modules)
     };
-    let res = resolve_tests(&root, &mut loader, modules);
     let checked = check(&parsed.module, &res);
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|f| &f.file))

@@ -10,8 +10,9 @@
 //! Modules (§9, D14, D29): `module` items, and files that are loaded the
 //! first time another file names their module, each resolved before the
 //! file that uses it; a cycle between files is an error. Items without
-//! `pub` are visible only in their own file, and the constructors and fields
-//! of an `opaque` type too. `open` brings a module's items into scope until
+//! `pub` are visible only in their own file, `pub(package)` only in their
+//! package (T103), and the constructors and fields of an `opaque` type
+//! stay in their file. `open` brings a module's items into scope until
 //! the end of the block or module, and `include` also makes them members.
 //! Names in stdlib modules (`Float.pi`) are left for T33 and not reported.
 
@@ -37,6 +38,10 @@ pub const STDLIB_MODULES: &[&str] = &[
 
 /// The file id of the prelude's definitions.
 pub const PRELUDE_FILE: u32 = u32::MAX;
+
+/// The package id of the standard library. The program being built is `0`,
+/// and each dependency is some other id (T103).
+const STDLIB_PACKAGE: u32 = u32::MAX - 1;
 
 /// Index of a definition in [`Resolution::defs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -388,6 +393,9 @@ struct Resolver<'a> {
     visibility: Visibility,
     /// What each module path in the root directory turned out to be.
     file_state: HashMap<Vec<String>, FileState>,
+    /// The package of each file, by file id. `0` is the program being
+    /// built (T103).
+    file_packages: Vec<u32>,
     /// The files being resolved, outermost first, with where each was
     /// named.
     stack: Vec<(Vec<String>, Option<Span>)>,
@@ -467,6 +475,7 @@ impl<'a> Resolver<'a> {
             file: 0,
             visibility: Visibility::Private,
             file_state: HashMap::new(),
+            file_packages: vec![0],
             stack: Vec::new(),
             next_base,
             opaque_constructors: HashSet::new(),
@@ -638,6 +647,40 @@ impl<'a> Resolver<'a> {
         Some(module)
     }
 
+    /// The module prefix of the file being resolved, when that file belongs
+    /// to a dependency. Sibling modules are `Right.Answer`, not `Answer`
+    /// (T103). The standard library and the program itself have none.
+    fn package_prefix(&self) -> Option<String> {
+        let package = self.package_of(self.file);
+        if package == 0 || package == STDLIB_PACKAGE {
+            return None;
+        }
+        let name = self.res.file_modules.get(self.file as usize)?;
+        let prefix = name.split('.').next()?;
+        if prefix.is_empty() {
+            None
+        } else {
+            Some(prefix.to_string())
+        }
+    }
+
+    /// `path` in the current package, when this file is in a dependency,
+    /// otherwise `path` itself.
+    fn rooted(&mut self, path: &[String], at: Span) -> FileState {
+        if let Some(prefix) = self.package_prefix() {
+            if path.first().map(String::as_str) != Some(prefix.as_str()) {
+                let mut nested = Vec::with_capacity(path.len() + 1);
+                nested.push(prefix);
+                nested.extend(path.iter().cloned());
+                let state = self.file_module(&nested, at);
+                if !matches!(state, FileState::Missing) {
+                    return state;
+                }
+            }
+        }
+        self.file_module(path, at)
+    }
+
     /// The file module, or module in a directory, that `segments` starts
     /// with (D14), and how many segments name it.
     fn root_module(&mut self, segments: &[Name]) -> Option<(DefId, usize)> {
@@ -645,7 +688,7 @@ impl<'a> Resolver<'a> {
         let mut path = vec![first.text.clone()];
         let mut at = first.span;
         loop {
-            match self.file_module(&path, at) {
+            match self.rooted(&path, at) {
                 FileState::Loading(_) => return None,
                 FileState::Done(id) => return Some((id, path.len())),
                 FileState::Dir => {
@@ -741,10 +784,24 @@ impl<'a> Resolver<'a> {
         Some(id)
     }
 
-    /// Whether the current file may use `id` (§9, D29).
+    /// Whether the current file may use `id` (§9, D29, T103).
     fn visible(&self, id: DefId) -> bool {
         let def = self.res.def(id);
-        def.file == self.file || def.visibility != Visibility::Private
+        if def.file == self.file {
+            return true;
+        }
+        match def.visibility {
+            Visibility::Private => false,
+            Visibility::Public => true,
+            Visibility::Package => self.package_of(def.file) == self.package_of(self.file),
+        }
+    }
+
+    fn package_of(&self, file: u32) -> u32 {
+        if file == PRELUDE_FILE {
+            return STDLIB_PACKAGE;
+        }
+        self.file_packages.get(file as usize).copied().unwrap_or(0)
     }
 
     fn private(&self, id: DefId, ns: Ns, name: &Name) -> Diagnostic {
@@ -758,6 +815,11 @@ impl<'a> Resolver<'a> {
                 format!(
                     "only `{file}` can build or match `{text}`; use the functions of its module"
                 ),
+            )
+        } else if def.visibility == Visibility::Package {
+            (
+                "marked `pub(package)`",
+                "only modules in its package can use it; mark it `pub` to export it".to_string(),
             )
         } else {
             let keyword = match ns {
@@ -835,6 +897,12 @@ impl<'a> Resolver<'a> {
         self.next_base = file.full_span().end + 1;
         self.res.file_names.push(file_name);
         self.res.file_modules.push(path.join("."));
+        let package = if stdlib {
+            STDLIB_PACKAGE
+        } else {
+            self.loader.package(path)
+        };
+        self.file_packages.push(package);
         if stdlib {
             self.res.stdlib_files.insert(id);
         }

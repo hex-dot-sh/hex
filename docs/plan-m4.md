@@ -469,7 +469,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
 ### F2. Paket dan registry (reference §13, overview: `hex add`)
 
-- [ ] **T103: Dependency dan nama modulnya** (D72, D73).
+- [x] **T103: Dependency dan nama modulnya** (D72, D73).
   - **`[dependencies]` di `hex.toml`:** versi dari registry, dan `path`
     untuk pengembangan lokal (D72).
   - **Modul:** modul dependency masuk dengan nama D73. Hanya item `pub`
@@ -478,6 +478,41 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     dependency. `hex dev` juga mengawasi dependency `path`.
   - **Test:** paket dengan dua dependency `path` yang saling bergantung,
     error siklus, dan error bentrokan nama.
+  - **Catatan hasil.**
+    - **`hex.toml`:** `left = { path = "../left" }`, dan `as = "Other"`
+      untuk memilih nama modul. `"hex/postgres" = "2.3"` diurai, lalu
+      ditolak: registry belum ada (T104), dengan saran `path`.
+      `[dependencies.foo]` bukan bentuknya. Parser tetap subset kecil
+      (D45), sekarang di `hex-types::manifest`.
+    - **Nama:** segmen terakhir, `-` dan `_` menjadi batas kata
+      (`hex/postgres` adalah `Postgres`, `todo-api` adalah `TodoApi`).
+      Nama modul stdlib ditolak. `as` harus sudah berbentuk nama modul.
+    - **Muatan:** `mounts` mengikuti `path` dari direktori paket yang
+      menulisnya. Paket yang sama (path kanonik) dimuat sekali, jadi
+      graf berlian berbagi satu id paket. Siklus menyebut rantai
+      namanya. Tiap dependency mendapat id paket mulai dari 1; program
+      yang dibangun adalah 0.
+    - **Modul:** `PackageLoader` memasang `src/` dependency di bawah
+      nama modulnya. `src/pool.hex` adalah `Postgres.Pool`; `Postgres`
+      sendiri direktori modul. File di dalam dependency yang menyebut
+      `Answer` mencari `Right.Answer` dulu, supaya modul sepaket tetap
+      ketemu tanpa mengulang nama mount.
+    - **Visibilitas:** `pub` terlihat oleh paket lain. `pub(package)`
+      hanya di id paket yang sama. Tanpa `pub` tetap di filenya.
+      `pub(package)` yang dipakai dari luar menyarankan `pub`.
+    - **Perintah:** `hex build`, `hex dev`, `hex test` dan `hex lsp`
+      memakai muatan yang sama. `hex dev` mengawasi `src/` tiap
+      dependency `path`. Argumen file tetap tidak membaca `hex.toml`.
+    - **Test:** dua paket `path` yang salah satunya bergantung pada yang
+      lain, lolos di build dan `hex test`, dengan leak check; item
+      privat dan `pub(package)` tidak terlihat dari luar; siklus;
+      bentrokan dengan `src/right.hex`, lalu `as` menghindarinya;
+      `hex dev` membangun ulang saat file dependency berubah.
+    - **Pemeriksaan:** suite `hex-types`, tes paket dan suite e2e
+      Cranelift lolos. Satu tes penerimaan M2 gagal karena tidak
+      menemukan proses anak `hex dev`, lalu lolos saat dijalankan ulang.
+      Clippy pada `hex-types`, `hex-cli` dan `hex-lsp` lolos. Runtime
+      tidak berubah, jadi penjaga statistik dan Linux tidak dijalankan.
 - [ ] **T104: Registry dan unduhan** (D72).
   - **Format registry:** indeks per paket (versi, checksum sha256,
     dependency) dan satu arsip per versi.

@@ -43,9 +43,17 @@ const POLL: Duration = Duration::from_millis(200);
 pub type Snapshot = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
 
 /// The `.hex` files under `root`, as they are now.
+#[cfg(test)]
 pub fn snapshot(root: &Path) -> Snapshot {
+    snapshot_all(&[root.to_path_buf()])
+}
+
+/// The `.hex` files under every directory in `roots`.
+pub fn snapshot_all(roots: &[PathBuf]) -> Snapshot {
     let mut files = Snapshot::new();
-    walk(root, &mut files);
+    for root in roots {
+        walk(root, &mut files);
+    }
     files
 }
 
@@ -81,9 +89,9 @@ pub fn run(args: &[String]) -> ExitCode {
     if let Some(option) = ours.iter().find(|a| a.starts_with('-')) {
         return usage(&format!("unknown option `{option}`"));
     }
-    let (path, name) = match ours {
+    let (path, name, deps) = match ours {
         [] => match package::load(Path::new(".")) {
-            Ok(Some(pkg)) => (pkg.main, Some(pkg.name)),
+            Ok(Some(pkg)) => (pkg.main, Some(pkg.name), pkg.deps),
             Ok(None) => {
                 return usage(
                     "give one file to run, as in `hex dev main.hex`, \
@@ -97,7 +105,7 @@ pub fn run(args: &[String]) -> ExitCode {
             if !path.is_file() {
                 return usage(&format!("`{file}` is not a file"));
             }
-            (path, None)
+            (path, None, Vec::new())
         }
         _ => return usage("give one file to run, as in `hex dev main.hex`"),
     };
@@ -118,19 +126,24 @@ pub fn run(args: &[String]) -> ExitCode {
         "hex dev: watching `{}`; press Ctrl-C to stop",
         root.display()
     );
+    let mut watch = vec![root.clone()];
+    for dep in &deps {
+        watch.push(dep.src.clone());
+    }
     let mut dev = Dev {
         path,
         name,
+        deps,
         out,
         args: program_args.to_vec(),
         child: None,
     };
-    let mut seen = snapshot(&root);
+    let mut seen = snapshot_all(&watch);
     dev.restart();
     loop {
         std::thread::sleep(POLL);
         dev.check_exit();
-        let now = snapshot(&root);
+        let now = snapshot_all(&watch);
         if now == seen {
             continue;
         }
@@ -139,7 +152,7 @@ pub fn run(args: &[String]) -> ExitCode {
         seen = now;
         loop {
             std::thread::sleep(POLL);
-            let now = snapshot(&root);
+            let now = snapshot_all(&watch);
             if now == seen {
                 break;
             }
@@ -160,6 +173,7 @@ struct Dev {
     /// Set for a package, whose binary is `[package].name`. A file build is
     /// named after the file.
     name: Option<String>,
+    deps: Vec<hex_types::loader::DepRoot>,
     out: PathBuf,
     args: Vec<String>,
     child: Option<Child>,
@@ -170,7 +184,9 @@ impl Dev {
     fn restart(&mut self) {
         self.stop();
         let binary = match &self.name {
-            Some(name) => crate::build::build_named(&self.path, Opt::None, &self.out, name),
+            Some(name) => {
+                crate::build::build_named(&self.path, Opt::None, &self.out, name, &self.deps)
+            }
             None => crate::build::build_into(&self.path, Opt::None, &self.out),
         };
         let binary = match binary {

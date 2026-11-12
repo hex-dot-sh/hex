@@ -122,7 +122,7 @@ fn unknown_language_version() {
 }
 
 #[test]
-fn dependencies_are_planned_for_m4() {
+fn version_dependencies_need_a_registry() {
     insta::assert_snapshot!(manifest_error(
         "e-deps",
         "[package]\n\
@@ -498,4 +498,256 @@ fn dev_runs_a_package_and_watches_src() {
     wait_for(&stderr, "change detected");
     wait_for(&stdout, r#"second, longer ["--port", "9"]"#);
     assert!(!dir.path().join("watch").exists());
+}
+
+fn manifest(name: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n")
+}
+
+fn write_pkg(dir: &Path, name: &str, extra: &str, files: &[(&str, &str)]) {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("hex.toml"), format!("{}{extra}", manifest(name))).unwrap();
+    for (file, text) in files {
+        let path = dir.join(file);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+#[test]
+fn path_dependencies_are_modules() {
+    // T103: two path dependencies, one of which depends on the other.
+    // Only `pub` items cross a package. `pub(package)` stays inside it.
+    runtime();
+    let root = TempDir::new("deps");
+    let app = root.path().join("app");
+    let left = root.path().join("left");
+    let right = root.path().join("right");
+    write_pkg(
+        &right,
+        "right",
+        "",
+        &[
+            (
+                "src/answer.hex",
+                "pub let answer = (): string => \"right\"\n\
+             let secret = 1\n\
+             pub(package) let inside = (): string => \"inside\"\n",
+            ),
+            (
+                "src/more.hex",
+                "pub let via = (): string => Answer.inside()\n",
+            ),
+        ],
+    );
+    write_pkg(
+        &left,
+        "left",
+        "\n[dependencies]\nright = { path = \"../right\" }\n",
+        &[(
+            "src/greet.hex",
+            "pub let greet = (): string => `left ${Right.Answer.answer()}`\n",
+        )],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nleft = { path = \"../left\" }\nright = { path = \"../right\" }\n",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Left.Greet.greet())\n  \
+                 Console.log(Right.Answer.answer())\n  \
+                 Console.log(Right.More.via())\n  \
+                 Ok()\n}\n",
+            ),
+            (
+                "src/check_test.hex",
+                "let testAnswer = (): result<unit, Error.t> => {\n  \
+                 Test.equal(Right.Answer.answer(), \"right\")\n  \
+                 Ok()\n}\n",
+            ),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "left right\nright\ninside\n"
+    );
+
+    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        tested.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&tested.stdout),
+        String::from_utf8_lossy(&tested.stderr)
+    );
+
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Right.Answer.secret)\n  \
+         Console.log(Right.Answer.inside())\n  \
+         Ok()\n}\n",
+    )
+    .unwrap();
+    let hidden = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert_eq!(hidden.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&hidden.stderr);
+    assert!(
+        stderr.contains("private") && stderr.contains("`pub(package)`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn dependency_cycles_and_name_collisions() {
+    runtime();
+    let root = TempDir::new("cycles");
+    let left = root.path().join("left");
+    let right = root.path().join("right");
+    write_pkg(
+        &left,
+        "left",
+        "\n[dependencies]\nright = { path = \"../right\" }\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        )],
+    );
+    write_pkg(
+        &right,
+        "right",
+        "\n[dependencies]\nleft = { path = \"../left\" }\n",
+        &[("src/ok.hex", "pub let ok = 1\n")],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&left)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("depend on each other"), "{stderr}");
+
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nright = { path = \"../right\" }\n",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/right.hex", "pub let other = 1\n"),
+        ],
+    );
+    // Drop the cycle so the collision is the error that remains.
+    std::fs::write(right.join("hex.toml"), manifest("right")).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("both the module `Right`"), "{stderr}");
+
+    std::fs::write(
+        app.join("hex.toml"),
+        format!(
+            "{}[dependencies]\nright = {{ path = \"../right\", as = \"Other\" }}\n",
+            manifest("app")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Other.Ok.ok)\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+#[test]
+fn dev_watches_a_path_dependency() {
+    runtime();
+    let root = TempDir::new("dev-dep");
+    let app = root.path().join("app");
+    let lib = root.path().join("lib");
+    write_pkg(
+        &lib,
+        "lib",
+        "",
+        &[("src/word.hex", "pub let word = (): string => \"one\"\n")],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nlib = { path = \"../lib\" }\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Lib.Word.word())\n  Ok()\n}\n",
+        )],
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("dev")
+        .current_dir(&app)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("hex runs");
+    let stdout = lines(child.stdout.take().unwrap());
+    let stderr = lines(child.stderr.take().unwrap());
+    let _running = Running(child);
+    wait_for(&stdout, "one");
+    wait_for(&stderr, "exited with status 0");
+    std::fs::write(
+        lib.join("src/word.hex"),
+        "pub let word = (): string => \"two\"\n",
+    )
+    .unwrap();
+    wait_for(&stderr, "change detected");
+    wait_for(&stdout, "two");
 }

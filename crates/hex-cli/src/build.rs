@@ -18,7 +18,8 @@ use std::process::{Command, ExitCode};
 use hex_codegen::backend::{self, Opt};
 use hex_codegen::cache::Cache;
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
-use hex_types::{check, check_main, resolve_program, DirLoader};
+use hex_types::loader::DepRoot;
+use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 
 use crate::cli::{self, FAILED};
 use crate::package;
@@ -67,30 +68,40 @@ pub fn run(args: &[String]) -> ExitCode {
             _ => files.push(arg),
         }
     }
-    let target = match files.as_slice() {
-        [] => match package::load(Path::new(".")) {
-            Ok(Some(pkg)) => (pkg.main, Some(pkg.name)),
-            Ok(None) => {
-                return usage(
-                    "give one file to build, as in `hex build hello.hex`, \
-                     or run it in a directory with `hex.toml`",
-                );
-            }
-            Err(status) => return ExitCode::from(status),
-        },
-        [file] => (PathBuf::from(file), None),
-        _ => return usage("give one file to build, as in `hex build hello.hex`"),
-    };
     if release && !cfg!(feature = "llvm") {
         eprintln!("hex: {NO_LLVM}");
         return ExitCode::from(FAILED);
     }
-    let opt = if release { Opt::Speed } else { Opt::None };
-    let (path, name) = target;
-    let built = match name {
-        Some(name) => build_named(&path, opt, Path::new(""), &name),
-        None => build(&path, opt),
-    };
+    let opt = opt_of(release);
+    match files.as_slice() {
+        [] => match package::load(Path::new(".")) {
+            Ok(Some(pkg)) => finish(build_named(
+                &pkg.main,
+                opt,
+                Path::new(""),
+                &pkg.name,
+                &pkg.deps,
+            )),
+            Ok(None) => usage(
+                "give one file to build, as in `hex build hello.hex`, \
+                 or run it in a directory with `hex.toml`",
+            ),
+            Err(status) => ExitCode::from(status),
+        },
+        [file] => finish(build(Path::new(file), opt)),
+        _ => usage("give one file to build, as in `hex build hello.hex`"),
+    }
+}
+
+fn opt_of(release: bool) -> Opt {
+    if release {
+        Opt::Speed
+    } else {
+        Opt::None
+    }
+}
+
+fn finish(built: Result<PathBuf, u8>) -> ExitCode {
     match built {
         Ok(_) => ExitCode::SUCCESS,
         Err(status) => ExitCode::from(status),
@@ -109,16 +120,29 @@ pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
 
 /// Builds `path` into a binary in the directory `dir`, named after the file.
 pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
-    compile(path, opt, dir, None)
+    compile(path, opt, dir, None, &[])
 }
 
 /// Builds `path` into `dir`, naming the binary `name` (a package build).
-pub(crate) fn build_named(path: &Path, opt: Opt, dir: &Path, name: &str) -> Result<PathBuf, u8> {
-    compile(path, opt, dir, Some(name))
+/// `deps` are the package's dependencies, mounted as modules (T103).
+pub(crate) fn build_named(
+    path: &Path,
+    opt: Opt,
+    dir: &Path,
+    name: &str,
+    deps: &[DepRoot],
+) -> Result<PathBuf, u8> {
+    compile(path, opt, dir, Some(name), deps)
 }
 
 /// Builds `path` into a binary in the directory `dir`.
-fn compile(path: &Path, opt: Opt, dir: &Path, name: Option<&str>) -> Result<PathBuf, u8> {
+fn compile(
+    path: &Path,
+    opt: Opt,
+    dir: &Path,
+    name: Option<&str>,
+    deps: &[DepRoot],
+) -> Result<PathBuf, u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
         FAILED
@@ -157,14 +181,21 @@ fn compile(path: &Path, opt: Opt, dir: &Path, name: Option<&str>) -> Result<Path
     let file = SourceFile::new(path.display().to_string(), text);
     let parsed = parse(&file);
     let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut loader = DirLoader {
-        root: if root.as_os_str().is_empty() {
-            PathBuf::from(".")
-        } else {
-            root
-        },
+    let root = if root.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        root
     };
-    let res = resolve_program(&file, &parsed.module, &mut loader);
+    let res = if deps.is_empty() {
+        let mut loader = DirLoader { root };
+        resolve_program(&file, &parsed.module, &mut loader)
+    } else {
+        let mut loader = PackageLoader {
+            root,
+            deps: deps.to_vec(),
+        };
+        resolve_program(&file, &parsed.module, &mut loader)
+    };
     let checked = check(&parsed.module, &res);
     let main = check_main(&parsed.module, &res, &checked);
     let files: Vec<&SourceFile> = std::iter::once(&file)

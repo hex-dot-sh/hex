@@ -7,10 +7,10 @@ use std::str::FromStr;
 
 use hex_syntax::format::{self, FormatError};
 use hex_syntax::{Diagnostic as HexDiagnostic, Severity, SourceFile, Span};
-use hex_types::loader::module_file;
+use hex_types::loader::DepRoot;
 use hex_types::{
-    analyze, definition, document_symbols, hover, references, type_definition, Analysis, DirLoader,
-    Loader, NoFiles, SourceLoc, Symbol, SymbolKind as HexSymbolKind,
+    analyze, definition, document_symbols, hover, references, type_definition, Analysis, Loader,
+    NoFiles, PackageLoader, SourceLoc, Symbol, SymbolKind as HexSymbolKind,
 };
 use lsp_server::{Connection, ErrorCode, Message, Notification, ProtocolError, Request, Response};
 use lsp_types::notification::{
@@ -472,37 +472,74 @@ fn check_file(path: Option<&Path>, text: &str, open: &HashMap<PathBuf, String>) 
                 .map(Path::to_path_buf)
                 .filter(|root| !root.as_os_str().is_empty())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let mut loader = OpenLoader { root, open };
+            let mut loader = OpenLoader {
+                modules: PackageLoader {
+                    root,
+                    deps: dependencies_of(path),
+                },
+                open,
+            };
             analyze(file, &mut loader)
         }
         None => analyze(file, &mut NoFiles),
     }
 }
 
-/// Modules the editor has open win over the copies on disk.
+/// Modules the editor has open win over the copies on disk. Dependency
+/// packages from `hex.toml` are mounted under their module names (T103).
 struct OpenLoader<'a> {
-    root: PathBuf,
+    modules: PackageLoader,
     open: &'a HashMap<PathBuf, String>,
 }
 
 impl Loader for OpenLoader<'_> {
     fn file(&mut self, path: &[String]) -> Option<(String, String)> {
-        let full = self.root.join(format!("{}.hex", module_file(path)));
-        let key = key_path(&full);
-        if let Some(text) = self.open.get(&key).or_else(|| self.open.get(&full)) {
-            return Some((full.display().to_string(), text.clone()));
+        if let Some(full) = self.modules.module_path(path) {
+            let key = key_path(&full);
+            if let Some(text) = self.open.get(&key).or_else(|| self.open.get(&full)) {
+                return Some((full.display().to_string(), text.clone()));
+            }
         }
-        DirLoader {
-            root: self.root.clone(),
-        }
-        .file(path)
+        self.modules.file(path)
     }
 
     fn dir(&mut self, path: &[String]) -> bool {
-        DirLoader {
-            root: self.root.clone(),
+        self.modules.dir(path)
+    }
+
+    fn package(&mut self, path: &[String]) -> u32 {
+        self.modules.package(path)
+    }
+}
+
+/// Path dependencies of the package that contains `file`, when `file` is
+/// under that package's `src/`. A broken manifest leaves the file on its own.
+fn dependencies_of(file: &Path) -> Vec<DepRoot> {
+    let mut dir = match file.parent() {
+        Some(dir) => dir,
+        None => return Vec::new(),
+    };
+    loop {
+        let manifest = dir.join("hex.toml");
+        if manifest.is_file() {
+            let src = dir.join("src");
+            if !file.starts_with(&src) {
+                return Vec::new();
+            }
+            let Ok(text) = std::fs::read_to_string(&manifest) else {
+                return Vec::new();
+            };
+            let source = hex_syntax::SourceFile::new(manifest.display().to_string(), text);
+            let Ok(parsed) = hex_types::manifest::parse(source.text()) else {
+                return Vec::new();
+            };
+            return hex_types::manifest::mounts(dir, &parsed.name, &source, &parsed.dependencies)
+                .unwrap_or_default();
         }
-        .dir(path)
+        match dir.parent() {
+            Some(parent) if parent != dir => dir = parent,
+            _ => return Vec::new(),
+        }
     }
 }
 
