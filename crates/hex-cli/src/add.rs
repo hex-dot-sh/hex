@@ -266,6 +266,10 @@ fn insert_dependency(text: &str, line: &str) -> String {
     } else {
         let last = lines.len() - 1;
         ensure_newline(&mut lines[last], nl);
+        // A new section starts after a blank line, as the others do.
+        if !lines[last].trim().is_empty() {
+            lines.push(nl.to_string());
+        }
         lines.push(format!("[dependencies]{nl}"));
         lines.push(entry);
     }

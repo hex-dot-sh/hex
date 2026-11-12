@@ -1,0 +1,19 @@
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let shelf = Shelf.empty()
+    ->Shelf.put(Shelf.book("Dune", 412))
+    ->Shelf.put(Shelf.book("Emma", 474))
+  Console.log(shelf->Shelf.Describe.describe)
+
+  let mut pages = []
+  for book in shelf {
+    pages = pages->Array.concat([book.pages])
+  }
+  Console.log(`${Tally.Count.label(Array.length(pages), "book")}, ${Tally.Count.total(pages)} pages`)
+  Console.log(Shelf.book("Dune", 1) == Shelf.book("Dune", 412))
+
+  let catalog = Native.openCatalog(["Dune", "Emma"])
+  Console.log(Native.catalogHas(catalog, "Emma"))
+  Console.log(Native.catalogHas(catalog, "Ulysses"))
+  Console.log(Native.bindCopies("Dune", 3u32))
+  Ok()
+}

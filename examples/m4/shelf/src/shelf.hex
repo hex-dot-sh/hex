@@ -1,0 +1,32 @@
+/// Something with a short description.
+pub trait Describe = {
+  let describe: self => string
+}
+
+pub type book = {title: string, pages: int}
+
+pub let book = (title: string, pages: int): book => {title, pages}
+
+impl Describe for book = {
+  let describe = b => `${b.title} (${b.pages} pages)`
+}
+
+// Two copies of one title are the same book.
+impl Eq for book = {
+  let equal = (a, b) => a.title == b.title
+}
+
+/// Things in the order they were put on the shelf.
+pub type t<'a> = {items: array<'a>}
+
+pub let empty = (): t<'a> => {items: []}
+
+pub let put = (shelf: t<'a>, item: 'a): t<'a> => {items: shelf.items->Array.concat([item])}
+
+impl Describe for t<'a> where 'a: Describe = {
+  let describe = shelf => shelf.items->Array.map(Describe.describe)->Array.join(", ")
+}
+
+impl Iterable<'a> for t<'a> = {
+  let toArray = shelf => shelf.items
+}

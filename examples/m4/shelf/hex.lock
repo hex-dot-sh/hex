@@ -1,0 +1,7 @@
+# Written by `hex`: the exact version of each package.
+manifest = "ea5bd1b6fc7e00a4835ccd1b49a5585f7a600035ea2f41ac0da3149fc47cd844"
+
+[[package]]
+name = "tally"
+version = "1.0.0"
+checksum = "190ab8d0563b5bb37521dbff0046697d78dcca2ebb6488dab718a2922c00f8e9"

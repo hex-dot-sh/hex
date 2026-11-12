@@ -1,0 +1,18 @@
+let testDescribeShelf = () =>
+  Test.equal(empty()->put(book("Dune", 412))->Describe.describe, "Dune (412 pages)")
+
+let testSameTitle = () => Test.equal(book("Emma", 1), book("Emma", 474))
+
+let exampleDescribe = () => {
+  Console.log(book("Dune", 412)->Describe.describe)
+  // Output: Dune (412 pages)
+}
+
+let exampleIterate = () => {
+  for b in empty()->put(book("Dune", 412))->put(book("Emma", 474)) {
+    Console.log(b.title)
+  }
+  // Output:
+  // Dune
+  // Emma
+}

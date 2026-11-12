@@ -1,0 +1,5 @@
+// hex-native: shelf_native
+pub opaque type catalog = { handle: int }
+pub let bindCopies: (string, u32) => string
+pub let catalogHas: (catalog, string) => option<i64>
+pub let openCatalog: array<string> => catalog

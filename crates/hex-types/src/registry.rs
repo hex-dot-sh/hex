@@ -729,7 +729,7 @@ pub fn write_lock(
     packages: &BTreeMap<String, Solved>,
 ) -> Result<(), String> {
     let mut out = format!(
-        "# Written by `hex build`: the exact version of each package.\n\
+        "# Written by `hex`: the exact version of each package.\n\
          manifest = {}\n",
         toml_string(manifest)
     );

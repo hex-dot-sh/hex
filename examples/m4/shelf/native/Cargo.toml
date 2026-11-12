@@ -1,0 +1,10 @@
+[package]
+name = "shelf_native"
+version = "0.1.0"
+edition = "2021"
+
+# Built by `hex build`, not as part of the compiler's workspace.
+[workspace]
+
+[dependencies]
+hex-ffi = { path = "../../../../crates/hex-ffi" }

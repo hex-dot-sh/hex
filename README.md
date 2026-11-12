@@ -3,13 +3,14 @@
 Bahasa pemrograman dengan sintaks ReScript, di-compile ke binary native,
 tanpa garbage collector. Situs: hex.sh
 
-Status: **M3 (cepat) selesai di macOS dan Linux** (aarch64 dan x86-64).
-`examples/m1/` dan `examples/todo-api/` jalan persis seperti ditulis
-dengan kedua backend: Cranelift untuk build biasa, LLVM 19 untuk
-`--release`. `todo-api` adalah server JSON dengan router, store bersama
-antar request, log, shutdown rapi lewat SIGTERM, dan `hex test` yang
-lolos. Semuanya tanpa objek yang bocor, juga setelah panic dan
-pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
+Status: **M4 (ekosistem) selesai di macOS dan Linux** (aarch64 dan
+x86-64). `examples/m1/`, `examples/todo-api/` dan `examples/m4/` jalan
+persis seperti ditulis dengan kedua backend: Cranelift untuk build biasa,
+LLVM 19 untuk `--release`. `examples/m4/shelf` memakai trait dan `impl`
+buatan sendiri, dependency dari registry lokal lewat `hex add` dan
+`hex.lock`, crate native Rust, contoh di `hex test`, dan `hex doc`.
+Semuanya tanpa objek yang bocor, juga setelah panic dan pembatalan.
+Linux diuji lewat Docker (`scripts/linux.sh`).
 
 Angka M3 (`docs/bench/m3.md`, Apple M3 Pro):
 
@@ -19,7 +20,7 @@ Angka M3 (`docs/bench/m3.md`, Apple M3 Pro):
   Go setelah satu modul berubah.
 - **HTTP:** plaintext 0,92–1,03× throughput Go, JSON 0,73–0,95×.
 
-Berikutnya M4 (ekosistem); lihat `docs/roadmap.md`.
+Berikutnya M5 (web lengkap); lihat `docs/roadmap.md`.
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -33,6 +34,15 @@ Yang ada sekarang:
   versi strukturalnya: Eq, Ord, Hash, Show, Num untuk operator, Iterable
   untuk `for`, dan From untuk `?`. `@noShow` mencetak tipe sebagai
   `<hidden>`, juga di dalam tipe lain. `@noEq` menghapus Eq, Ord dan Hash.
+- **Paket (M4):** dependency `path` dan versi dari registry (direktori
+  lokal atau HTTPS) di `hex.toml`, `hex add`, `hex publish`, resolusi
+  versi yang kompatibel dengan `hex.lock`, dan cache unduhan yang dicek
+  checksum-nya per file. Setiap paket hanya melihat dependency-nya
+  sendiri.
+- **Kode native (M4):** crate Rust di `[native]` dengan `#[export]`,
+  `#[export(blocking)]`, `#[record]`, `#[variant]` dan `#[opaque]`
+  (`hex-ffi`); `hex build` mem-build-nya lewat `cargo` dan menulis
+  `src/native.hex`. Panic Rust menjadi panic Hex.
 - **Runtime (M2):** green thread dengan stack 1 MB dan guard page,
   scheduler M:N, io lewat `mio`, reference count atomik hanya untuk nilai
   yang dibagi, unwinding saat panic, dan pembatalan.
@@ -55,12 +65,16 @@ Yang ada sekarang:
   - Suite benchmark dengan penjaga regresi (`bench/check.sh`).
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test` (termasuk contoh `example` yang dicocokkan dengan `// Output:`),
-  `hex doc` (HTML di `target/doc/`), `hex fmt`, dan `hex lsp` untuk
-  editor. Komentar `///` menempel ke item di bawahnya, tetap ada setelah
-  `hex fmt`, dan tampil di hover.
+  `hex doc` (HTML di `target/doc/`), `hex fmt`, `hex add`, `hex
+  publish`, dan `hex lsp` untuk editor: hover, definisi, referensi,
+  outline, format, completion, signature help, rename lintas file dan
+  paket, workspace symbol, quick fix, dan inlay hint. Komentar `///`
+  menempel ke item di bawahnya, tetap ada setelah `hex fmt`, dan tampil
+  di hover.
 
-Yang belum ada: LSP lengkap (M4), klien HTTP, TLS, HTTP/2 dan driver
-database (M5).
+Yang belum ada (M5): klien HTTP, TLS, HTTP/2, driver database, `Html` dan
+`Htmx`, cross-compile, binary jadi untuk paket native, `Bytes`, `hex
+prof`, fuzz dan bench.
 
 ## Mulai
 ```bash

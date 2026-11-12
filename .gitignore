@@ -6,3 +6,6 @@ editors/vscode/node_modules
 editors/vscode/out
 /bench/results.tsv
 /bench/rust/target
+# Written when the M4 example is built in place.
+/examples/m4/shelf/shelf
+/examples/m4/shelf/native/Cargo.lock

@@ -21,6 +21,7 @@ hex = "0.1"
 # registry stays where it was
 [registry]
 path = "../reg"
+
 [dependencies]
 greet = "1.2"
 
@@ -33,6 +34,7 @@ hex = "0.1"
 # registry stays where it was
 [registry]
 path = "../reg"
+
 [dependencies]
 greet = "1.2"
 "acme/widget" = "1.0"

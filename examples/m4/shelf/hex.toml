@@ -1,0 +1,13 @@
+[package]
+name = "shelf"
+version = "0.1.0"
+hex = "0.1"
+
+[registry]
+path = "../registry"
+
+[native]
+crate = "native"
+
+[dependencies]
+tally = "1.0"

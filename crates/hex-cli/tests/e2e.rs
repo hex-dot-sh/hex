@@ -5032,6 +5032,113 @@ fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, String
     (status, head, body.to_string())
 }
 
+/// Copies the directory `from` into `to`, without build output.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        let path = entry.path();
+        if name == "target" || name == "Cargo.lock" {
+            continue;
+        }
+        if path.is_dir() {
+            copy_tree(&path, &to.join(&name));
+        } else {
+            std::fs::copy(&path, to.join(&name)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn m4_acceptance_shelf() {
+    // T116: the acceptance of M4, as `docs/plan-m4.md` writes it, in a
+    // copy of `examples/m4`. `hex add tally` writes the `[dependencies]`
+    // and `hex.lock` the example has; the program, with its trait,
+    // `impl Iterable`, `impl Eq`, registry dependency and native crate,
+    // prints what the README says, with no leak (Cranelift here, LLVM in
+    // the release run); `hex test` runs its tests and examples; `hex doc`
+    // writes the pages.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m4");
+    let dir = workdir("m4accept");
+    copy_tree(&source, &dir);
+    let shelf = dir.join("shelf");
+    let _ = std::fs::remove_file(shelf.join("shelf"));
+    // The copy finds the bridge crate where the example's path points.
+    let ffi = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-ffi");
+    let cargo = shelf.join("native/Cargo.toml");
+    let manifest = std::fs::read_to_string(&cargo).unwrap().replace(
+        "../../../../crates/hex-ffi",
+        &ffi.canonicalize().unwrap().display().to_string(),
+    );
+    std::fs::write(&cargo, manifest).unwrap();
+    let cache = dir.join("cache");
+    let hex = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&shelf)
+            .env("HEX_CACHE", &cache)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap()
+    };
+    runtime();
+
+    let toml = std::fs::read_to_string(shelf.join("hex.toml")).unwrap();
+    let lock = std::fs::read_to_string(shelf.join("hex.lock")).unwrap();
+    let before = toml.replace("\n[dependencies]\ntally = \"1.0\"\n", "");
+    assert_ne!(before, toml, "the example depends on tally");
+    std::fs::write(shelf.join("hex.toml"), &before).unwrap();
+    std::fs::remove_file(shelf.join("hex.lock")).unwrap();
+    let added = hex(&["add", "tally"]);
+    assert!(added.status.success(), "{}", text(&added).1);
+    assert_eq!(
+        std::fs::read_to_string(shelf.join("hex.toml")).unwrap(),
+        toml
+    );
+    assert_eq!(
+        std::fs::read_to_string(shelf.join("hex.lock")).unwrap(),
+        lock
+    );
+
+    let built = build_command()
+        .current_dir(&shelf)
+        .env("HEX_CACHE", &cache)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    let ran = Command::new(shelf.join("shelf"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        "Dune (412 pages), Emma (474 pages)\n2 books, 886 pages\ntrue\nSome(1)\nNone\nDUNE x3\n"
+    );
+    assert!(ran.status.success());
+    let readme = std::fs::read_to_string(source.join("README.md")).unwrap();
+    assert!(readme.contains(&stdout), "the README shows what it prints");
+
+    let tested = hex(&["test"]);
+    let (stdout, stderr) = text(&tested);
+    assert!(tested.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("4 tests"), "{stdout}");
+
+    let documented = hex(&["doc"]);
+    assert!(documented.status.success(), "{}", text(&documented).1);
+    let pages = shelf.join("target/doc");
+    assert!(pages.join("index.html").is_file());
+    let mut found = String::new();
+    for entry in std::fs::read_dir(pages.join("shelf")).unwrap() {
+        found.push_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default());
+    }
+    assert!(found.contains("Describe"), "the trait is documented");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn m2_acceptance_todo_api() {
     // T79: the acceptance of M2, as `docs/plan-m2.md` writes it. In a copy

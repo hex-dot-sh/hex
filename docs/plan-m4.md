@@ -870,7 +870,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
 ### F5. Penutup
 
-- [ ] **T116: Penerimaan M4.** Paket contoh `examples/m4/` jalan persis
+- [x] **T116: Penerimaan M4.** Paket contoh `examples/m4/` jalan persis
   seperti ditulis, dengan kedua backend, di macOS dan Linux. Paket itu
   memakai:
   - trait buatan pengguna dengan `impl` generik, `where`, dan penggantian
@@ -885,6 +885,24 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
   Suite dan penjaganya lolos. Perbarui `README.md` dan bagian milestone di
   `CLAUDE.md` menjadi M5.
+  - **Catatan hasil.**
+    - **Paket:** `examples/m4/tally` (diterbitkan ke `examples/m4/registry`
+      dengan `hex publish`) dan `examples/m4/shelf`: trait `Describe`
+      dengan `impl` untuk `book` dan `impl` generik untuk `Shelf.t<'a>`
+      dengan `where 'a: Describe`, `impl Eq` untuk `book`, `impl
+      Iterable` untuk `Shelf.t<'a>`, `tally` lewat `hex add` dan
+      `hex.lock`, crate native dengan `#[export]`, `#[export(blocking)]`
+      dan `#[opaque]` (dipinjam sebagai `&Catalog`, D79), dua test dan
+      dua `example`, dan `hex doc`.
+    - **Test** `m4_acceptance_shelf` bekerja di salinan contoh: `hex add
+      tally` menulis `[dependencies]` dan `hex.lock` persis seperti di
+      contoh; programnya mencetak teks README tanpa leak (Cranelift di run
+      biasa, LLVM di run release); `hex test` dan `hex doc` lolos.
+    - **Di jalan:** `hex add` kini memberi baris kosong sebelum
+      `[dependencies]` yang baru, dan komentar `hex.lock` tidak lagi
+      menyebut `hex build` saja.
+    - `README.md` dan `CLAUDE.md` kini menyebut M5; rencana M5 belum
+      disusun.
 
 ## Belum di M4
 
