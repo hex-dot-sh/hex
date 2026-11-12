@@ -533,8 +533,14 @@ fn dependencies_of(file: &Path) -> Vec<DepRoot> {
             let Ok(parsed) = hex_types::manifest::parse(source.text()) else {
                 return Vec::new();
             };
-            return hex_types::manifest::mounts(dir, &parsed.name, &source, &parsed.dependencies)
-                .unwrap_or_default();
+            return hex_types::manifest::mounts(
+                dir,
+                &parsed.name,
+                &source,
+                &parsed.dependencies,
+                parsed.registry.as_ref(),
+            )
+            .unwrap_or_default();
         }
         match dir.parent() {
             Some(parent) if parent != dir => dir = parent,

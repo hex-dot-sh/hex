@@ -513,7 +513,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       menemukan proses anak `hex dev`, lalu lolos saat dijalankan ulang.
       Clippy pada `hex-types`, `hex-cli` dan `hex-lsp` lolos. Runtime
       tidak berubah, jadi penjaga statistik dan Linux tidak dijalankan.
-- [ ] **T104: Registry dan unduhan** (D72).
+- [x] **T104: Registry dan unduhan** (D72).
   - **Format registry:** indeks per paket (versi, checksum sha256,
     dependency) dan satu arsip per versi.
   - **Sumber:** registry lokal (direktori) dan registry jarak jauh (D72).
@@ -522,6 +522,36 @@ hex-lsp     completion, signature help, rename, workspace symbol,
   - **`hex publish`** (D72) menulis paket ke registry lokal.
   - **Test:** dengan registry lokal; unduhan dengan checksum yang salah
     adalah error.
+  - **Catatan hasil.**
+    - **Bentuk:** `<registry>/<id>/index.toml` dan
+      `<id>/<versi>.tar.gz`. Indeks punya satu seksi per versi persis
+      `x.y.z`: `checksum` sha256 dan `dependencies` berupa
+      `nama@versi` yang dipisah spasi. Arsip berisi `hex.toml` dan
+      `src/` di akarnya. `"2.3"` belum berarti rentang; itu T105.
+      Kalau versi itu tidak ada di indeks, error menyebut versi yang
+      ada.
+    - **`[registry]`:** `path` direktori, atau `url` `https://` atau
+      `file://`. Keduanya sekaligus ditolak. URL diunduh dengan `curl`,
+      arsip dibongkar dengan `tar`.
+    - **`hex publish --registry <dir> [--name <id>]`:** versi paket
+      harus `x.y.z`, dependency harus versi (bukan `path`). `--name`
+      adalah id di registry, atau `[package].name` kalau tidak ditulis.
+      Checksum yang sama untuk versi itu tidak mengubah apa pun.
+      Checksum berbeda ditolak: terbitkan versi baru.
+    - **Cache:** `HEX_CACHE`, atau `~/.hex/cache`. Arsip ditulis sekali.
+      Setiap build menghitung sha256-nya lagi dan membandingkan dengan
+      indeks. Tidak cocok adalah error, dan file cache tidak ditimpa.
+      Indeks tidak di-cache, karena versi baru boleh muncul.
+    - **Build:** versi di `hex.toml` diunduh lalu dipasang seperti
+      dependency `path`. Paket di dalamnya memakai registry program
+      yang membangun, bukan `[registry]` yang ikut terarsip.
+    - **Test:** terbit `greet` 1.0.0, program memakainya, checksum
+      cache yang diubah adalah error dan file itu tetap, indeks yang
+      checksum-nya diubah juga error, dan `file://` lewat `curl`
+      mengunduh paket yang sama.
+    - **Pemeriksaan:** tes paket dan suite `hex-types` lolos, clippy
+      pada `hex-types`, `hex-cli` dan `hex-lsp` lolos. Runtime tidak
+      berubah, jadi penjaga statistik dan Linux tidak dijalankan.
 - [ ] **T105: Resolusi versi dan `hex.lock`.**
   - **Versi:** `"2.3"` berarti versi kompatibel terbaru (`>= 2.3.0, <
     3.0.0`), dan ada satu versi per paket di seluruh program.

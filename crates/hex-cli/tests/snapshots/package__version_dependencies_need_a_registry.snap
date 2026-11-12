@@ -8,6 +8,6 @@ error: dependency `hex/postgres` version `2.3` needs a registry
 7 | "hex/postgres" = "2.3"
   |                  ^^^^^
   |
-  = help: a registry is not set up yet; for a package on disk, write `"hex/postgres" = { path = "../pkg" }`
+  = help: add `[registry]` with `path` or `url`, or depend on a directory with `{ path = "../pkg" }`
 
 hex: could not read `hex.toml` (1 error)

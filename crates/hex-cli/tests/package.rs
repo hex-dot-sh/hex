@@ -710,6 +710,154 @@ fn dependency_cycles_and_name_collisions() {
 }
 
 #[test]
+fn a_version_is_fetched_from_the_local_registry() {
+    // T104: publish, fetch an exact version, reject a bad checksum, and
+    // refuse to rewrite a cache entry that no longer matches.
+    runtime();
+    let root = TempDir::new("registry");
+    let lib = root.path().join("lib");
+    let reg = root.path().join("reg");
+    let cache = root.path().join("cache");
+    write_pkg(
+        &lib,
+        "greet",
+        "",
+        &[(
+            "src/hi.hex",
+            "pub let hi = (): string => \"from registry\"\n",
+        )],
+    );
+    std::fs::write(
+        lib.join("hex.toml"),
+        "[package]\nname = \"greet\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    let published = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["publish", "--registry"])
+        .arg(&reg)
+        .current_dir(&lib)
+        .output()
+        .unwrap();
+    assert!(
+        published.status.success(),
+        "{}",
+        String::from_utf8_lossy(&published.stderr)
+    );
+    let again = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["publish", "--registry"])
+        .arg(&reg)
+        .current_dir(&lib)
+        .output()
+        .unwrap();
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&again.stdout).contains("already published"),
+        "{}",
+        String::from_utf8_lossy(&again.stdout)
+    );
+
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ngreet = \"1.0.0\"\n\n[registry]\npath = \"../reg\"\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Greet.Hi.hi())\n  Ok()\n}\n",
+        )],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "from registry\n");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
+    let cached = cache.join("greet/1.0.0.tar.gz");
+    let original = std::fs::read(&cached).unwrap();
+    let mut tampered = original.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0xff;
+    std::fs::write(&cached, &tampered).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        stderr.contains("does not match the registry checksum"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read(&cached).unwrap(), tampered);
+
+    std::fs::write(&cached, &original).unwrap();
+    let index = reg.join("greet/index.toml");
+    let text = std::fs::read_to_string(&index).unwrap();
+    let at = text.find("checksum = \"").unwrap() + "checksum = \"".len();
+    let mut flipped = text.clone().into_bytes();
+    flipped[at] = if flipped[at] == b'0' { b'1' } else { b'0' };
+    std::fs::write(&index, flipped).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(1), "{built:?}");
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("does not match"),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    std::fs::write(&index, &text).unwrap();
+    let url = format!("file://{}", reg.display());
+    std::fs::write(
+        app.join("hex.toml"),
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [dependencies]\ngreet = \"1.0.0\"\n\n[registry]\nurl = \"{url}\"\n"
+        ),
+    )
+    .unwrap();
+    let fresh = root.path().join("cache-url");
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &fresh)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+#[test]
 fn dev_watches_a_path_dependency() {
     runtime();
     let root = TempDir::new("dev-dep");

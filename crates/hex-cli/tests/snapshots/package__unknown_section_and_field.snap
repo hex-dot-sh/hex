@@ -8,6 +8,6 @@ error: unknown section `[tools]`
 6 | [tools]
   | ^^^^^^^
   |
-  = help: remove it; `hex.toml` has `[package]` and `[dependencies]`
+  = help: remove it; `hex.toml` has `[package]`, `[dependencies]` and `[registry]`
 
 hex: could not read `hex.toml` (1 error)

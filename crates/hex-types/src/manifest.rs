@@ -25,9 +25,14 @@ pub struct DepDecl {
     pub key_span: Span,
     /// The module it is imported as (D73).
     pub module: String,
-    /// The `path` value, relative to the package that wrote it.
-    pub path: String,
-    pub path_span: Span,
+    pub source: DepSource,
+}
+
+/// A path on disk, or an exact version in a registry (T104).
+#[derive(Clone, Debug)]
+pub enum DepSource {
+    Path { path: String, span: Span },
+    Version { version: String, span: Span },
 }
 
 /// What `[package]` and `[dependencies]` say. Path dependencies are not
@@ -35,7 +40,18 @@ pub struct DepDecl {
 #[derive(Clone, Debug)]
 pub struct Parsed {
     pub name: String,
+    /// `[package].version`, which may be empty when the field was rejected.
+    pub version: String,
     pub dependencies: Vec<DepDecl>,
+    /// `[registry]`, if the file has one (T104).
+    pub registry: Option<RegistryDecl>,
+}
+
+/// `path` is a directory; `url` is `https://` or `file://`.
+#[derive(Clone, Debug)]
+pub struct RegistryDecl {
+    pub path: Option<(String, Span)>,
+    pub url: Option<(String, Span)>,
 }
 
 /// One `hex.toml` and the errors in it.
@@ -77,6 +93,7 @@ pub fn mounts(
     name: &str,
     file: &SourceFile,
     deps: &[DepDecl],
+    registry: Option<&RegistryDecl>,
 ) -> Result<Vec<DepRoot>, Vec<ManifestFile>> {
     let mut errors = Vec::new();
     let mut out = Vec::new();
@@ -100,12 +117,14 @@ pub fn mounts(
         dir: root.clone(),
         name: name.to_string(),
     }];
+    let registry = resolve_registry(dir, registry, file, &mut errors);
     let mut walk = Walk {
         stack: &mut stack,
         seen: &mut seen,
         next: &mut next,
         out: &mut out,
         errors: &mut errors,
+        registry,
     };
     walk_deps(&root, file, deps, &mut walk);
     collide_with_local(&root, &out, &mut errors);
@@ -123,6 +142,8 @@ struct Walk<'a> {
     next: &'a mut u32,
     out: &'a mut Vec<Placed>,
     errors: &'a mut Vec<ManifestFile>,
+    /// The program's registry. Nested packages use this same one (T104).
+    registry: Option<crate::registry::Registry>,
 }
 
 struct Placed {
@@ -137,25 +158,97 @@ struct Frame {
     name: String,
 }
 
-fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'_>) {
-    for dep in deps {
-        let path = from.join(&dep.path);
-        let canon = match path.canonicalize() {
-            Ok(path) => path,
-            Err(_) => {
+fn resolve_registry(
+    dir: &Path,
+    registry: Option<&RegistryDecl>,
+    file: &SourceFile,
+    errors: &mut Vec<ManifestFile>,
+) -> Option<crate::registry::Registry> {
+    let registry = registry?;
+    if let Some((path, span)) = &registry.path {
+        let full = dir.join(path);
+        return match full.canonicalize() {
+            Ok(full) if full.is_dir() => Some(crate::registry::Registry::Dir(full)),
+            _ => {
                 note(
-                    walk.errors,
+                    errors,
                     file,
-                    Diagnostic::error(
-                        format!("cannot find package `{}`", dep.key),
-                        dep.path_span,
-                    )
-                    .with_label("no such directory")
-                    .with_help("`path` is the directory of a package, the one that contains `hex.toml`"),
+                    Diagnostic::error(format!("cannot find registry `{path}`"), *span)
+                        .with_label("not a directory")
+                        .with_help("`path` is the registry directory `hex publish` wrote"),
                 );
-                continue;
+                None
             }
         };
+    }
+    if let Some((url, span)) = &registry.url {
+        if url.starts_with("https://") || url.starts_with("file://") {
+            return Some(crate::registry::Registry::Url(url.clone()));
+        }
+        note(
+            errors,
+            file,
+            Diagnostic::error(format!("`{url}` is not a registry URL"), *span)
+                .with_label("expected `https://` or `file://`")
+                .with_help("a remote registry is fetched with `curl`"),
+        );
+    }
+    None
+}
+
+fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'_>) {
+    for dep in deps {
+        let path = match &dep.source {
+            DepSource::Version { version, span } => {
+                let Some(registry) = walk.registry.clone() else {
+                    note(
+                        walk.errors,
+                        file,
+                        Diagnostic::error(
+                            format!(
+                                "dependency `{}` version `{version}` needs a registry",
+                                dep.key
+                            ),
+                            *span,
+                        )
+                        .with_help(
+                            "add `[registry]` with `path` or `url`, or depend on a directory \
+                             with `{ path = \"../pkg\" }`",
+                        ),
+                    );
+                    continue;
+                };
+                match crate::registry::fetch(&registry, &dep.key, version, *span) {
+                    Ok(dir) => dir,
+                    Err(diagnostic) => {
+                        note(walk.errors, file, diagnostic);
+                        continue;
+                    }
+                }
+            }
+            DepSource::Path { path, span } => {
+                let joined = from.join(path);
+                match joined.canonicalize() {
+                    Ok(path) => path,
+                    Err(_) => {
+                        note(
+                            walk.errors,
+                            file,
+                            Diagnostic::error(
+                                format!("cannot find package `{}`", dep.key),
+                                *span,
+                            )
+                            .with_label("no such directory")
+                            .with_help(
+                                "`path` is the directory of a package, the one that contains `hex.toml`",
+                            ),
+                        );
+                        continue;
+                    }
+                }
+            }
+        };
+        let canon = path;
         if let Some(start) = walk.stack.iter().position(|frame| frame.dir == canon) {
             note(walk.errors, file, cycle(dep, &walk.stack[start..]));
             continue;
@@ -165,11 +258,14 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'
             note(
                 walk.errors,
                 file,
-                Diagnostic::error(format!("cannot find package `{}`", dep.key), dep.path_span)
-                    .with_label("no `hex.toml` in this directory")
-                    .with_help(
-                        "`path` is the directory of a package, the one that contains `hex.toml`",
-                    ),
+                Diagnostic::error(
+                    format!("cannot find package `{}`", dep.key),
+                    source_span(dep),
+                )
+                .with_label("no `hex.toml` in this directory")
+                .with_help(
+                    "`path` is the directory of a package, the one that contains `hex.toml`",
+                ),
             );
             continue;
         }
@@ -185,7 +281,7 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'
                     file,
                     Diagnostic::error(
                         format!("cannot read `{}`: {e}", manifest.display()),
-                        dep.path_span,
+                        source_span(dep),
                     )
                     .with_help("check that the file can be read"),
                 );
@@ -210,7 +306,7 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'
                 file,
                 Diagnostic::error(
                     format!("package `{}` has no `src` directory", dep.key),
-                    dep.path_span,
+                    source_span(dep),
                 )
                 .with_label("nothing to import")
                 .with_help("add `src/` with the package's modules, such as `src/pool.hex`"),
@@ -227,6 +323,12 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'
         walk_deps(&canon, &child_file, &parsed.dependencies, walk);
         walk.stack.pop();
         place(walk.out, dep, &canon, package, file);
+    }
+}
+
+fn source_span(dep: &DepDecl) -> Span {
+    match &dep.source {
+        DepSource::Path { span, .. } | DepSource::Version { span, .. } => *span,
     }
 }
 
@@ -382,6 +484,7 @@ enum Section {
     None,
     Package,
     Dependencies,
+    Registry,
     /// A section this compiler does not read. Its fields are skipped.
     Skip,
 }
@@ -396,7 +499,11 @@ struct Parser<'a> {
     saw_version: bool,
     saw_hex: bool,
     name: Option<String>,
+    version: Option<String>,
     opened_dependencies: bool,
+    opened_registry: bool,
+    registry_path: Option<(String, Span)>,
+    registry_url: Option<(String, Span)>,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -414,7 +521,11 @@ impl<'a> Parser<'a> {
             saw_version: false,
             saw_hex: false,
             name: None,
+            version: None,
             opened_dependencies: false,
+            opened_registry: false,
+            registry_path: None,
+            registry_url: None,
             dep_keys: Vec::new(),
             deps: Vec::new(),
         }
@@ -422,13 +533,16 @@ impl<'a> Parser<'a> {
 
     fn finish(mut self) -> Result<Parsed, Vec<Diagnostic>> {
         self.require();
+        let registry = self.registry_decl();
         self.diagnostics.sort_by_key(|d| d.primary.span.start);
         if self.diagnostics.is_empty() {
             Ok(Parsed {
                 name: self
                     .name
                     .expect("package name is set when hex.toml has no errors"),
+                version: self.version.unwrap_or_default(),
                 dependencies: self.deps,
+                registry,
             })
         } else {
             Err(self.diagnostics)
@@ -518,6 +632,20 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if name == "registry" {
+            if self.opened_registry {
+                self.error(
+                    "duplicate section `[registry]`",
+                    span,
+                    "keep a single `[registry]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_registry = true;
+                self.section = Section::Registry;
+            }
+            return;
+        }
         if name == "dependencies" {
             if self.opened_dependencies {
                 self.error(
@@ -557,7 +685,7 @@ impl<'a> Parser<'a> {
             self.error(
                 format!("unknown section `[{name}]`"),
                 span,
-                "remove it; `hex.toml` has `[package]` and `[dependencies]`",
+                "remove it; `hex.toml` has `[package]`, `[dependencies]` and `[registry]`",
             );
         }
         self.section = Section::Skip;
@@ -582,6 +710,12 @@ impl<'a> Parser<'a> {
         self.skip_horiz();
         if self.section == Section::Dependencies {
             self.dependency(key, key_span);
+            return;
+        }
+        if self.section == Section::Registry {
+            let value = self.string_value();
+            self.finish_line();
+            self.set_registry(&key, key_span, value);
             return;
         }
         let value = self.string_value();
@@ -612,26 +746,37 @@ impl<'a> Parser<'a> {
             return;
         };
         self.finish_line();
-        self.version_dependency(&key, span, &text);
+        self.version_dependency(key, key_span, &text, span, None);
     }
 
-    fn version_dependency(&mut self, key: &str, span: Span, version: &str) {
+    fn version_dependency(
+        &mut self,
+        key: String,
+        key_span: Span,
+        version: &str,
+        span: Span,
+        alias: Option<(String, Span)>,
+    ) {
         if version.is_empty() {
             self.error(
                 "version must not be empty",
                 span,
-                "write a version such as `\"2.3\"`, or a path: `{ path = \"../pkg\" }`",
+                "write a version such as `\"1.2.3\"`, or a path: `{ path = \"../pkg\" }`",
             );
             return;
         }
-        self.error(
-            format!("dependency `{key}` version `{version}` needs a registry"),
-            span,
-            format!(
-                "a registry is not set up yet; for a package on disk, write \
-                 `\"{key}\" = {{ path = \"../pkg\" }}`"
-            ),
-        );
+        let Some((module, _)) = self.module_of(&key, key_span, alias) else {
+            return;
+        };
+        self.deps.push(DepDecl {
+            key,
+            key_span,
+            module,
+            source: DepSource::Version {
+                version: version.to_string(),
+                span,
+            },
+        });
     }
 
     fn dependency_table(
@@ -682,7 +827,9 @@ impl<'a> Parser<'a> {
                     "write `{ path = \"../pkg\" }`, or a version such as `\"2.3\"`",
                 );
             }
-            (None, Some((text, span))) => self.version_dependency(&key, span, &text),
+            (None, Some((text, span))) => {
+                self.version_dependency(key, key_span, &text, span, alias);
+            }
             (Some((text, span)), None) => self.path_dependency(key, key_span, text, span, alias),
         }
     }
@@ -703,6 +850,27 @@ impl<'a> Parser<'a> {
             );
             return;
         }
+        let Some((module, _)) = self.module_of(&key, key_span, alias) else {
+            return;
+        };
+        self.deps.push(DepDecl {
+            key,
+            key_span,
+            module,
+            source: DepSource::Path {
+                path,
+                span: path_span,
+            },
+        });
+    }
+
+    /// The module name, or `None` when an error was already reported.
+    fn module_of(
+        &mut self,
+        key: &str,
+        key_span: Span,
+        alias: Option<(String, Span)>,
+    ) -> Option<(String, Span)> {
         let (module, module_span) = match alias {
             Some((name, span)) => {
                 if !is_module_name(&name) {
@@ -711,11 +879,11 @@ impl<'a> Parser<'a> {
                         span,
                         "a module name starts with an uppercase letter, as in `Pg`",
                     );
-                    return;
+                    return None;
                 }
                 (name, span)
             }
-            None => match module_from_key(&key) {
+            None => match module_from_key(key) {
                 Some(name) => (name, key_span),
                 None => {
                     self.error(
@@ -723,7 +891,7 @@ impl<'a> Parser<'a> {
                         key_span,
                         "name it with `as`, as in `as = \"Pg\"`",
                     );
-                    return;
+                    return None;
                 }
             },
         };
@@ -733,15 +901,64 @@ impl<'a> Parser<'a> {
                 module_span,
                 "name this dependency with `as`, as in `as = \"Pg\"`",
             );
+            return None;
+        }
+        Some((module, module_span))
+    }
+
+    fn set_registry(&mut self, key: &str, key_span: Span, value: Option<(String, Span)>) {
+        if !matches!(key, "path" | "url") {
+            self.error(
+                format!("unknown registry field `{key}`"),
+                key_span,
+                "`[registry]` has `path` and `url`",
+            );
             return;
         }
-        self.deps.push(DepDecl {
-            key,
-            key_span,
-            module,
-            path,
-            path_span,
-        });
+        let Some((text, span)) = value else {
+            return;
+        };
+        if text.is_empty() {
+            self.error(
+                format!("registry `{key}` must not be empty"),
+                span,
+                "write a directory or an `https://` URL",
+            );
+            return;
+        }
+        let slot = if key == "path" {
+            &mut self.registry_path
+        } else {
+            &mut self.registry_url
+        };
+        if slot.is_some() {
+            self.error(
+                format!("registry `{key}` is set twice"),
+                key_span,
+                "remove this line",
+            );
+            return;
+        }
+        *slot = Some((text, span));
+    }
+
+    fn registry_decl(&mut self) -> Option<RegistryDecl> {
+        if self.registry_path.is_some() && self.registry_url.is_some() {
+            let span = self.registry_url.as_ref().expect("checked").1;
+            self.error(
+                "a registry is a path or a url, not both",
+                span,
+                "remove `url`, or remove `path`",
+            );
+            return None;
+        }
+        if self.registry_path.is_none() && self.registry_url.is_none() {
+            return None;
+        }
+        Some(RegistryDecl {
+            path: self.registry_path.clone(),
+            url: self.registry_url.clone(),
+        })
     }
 
     fn inline_table(&mut self) -> Option<Vec<(String, Span, String, Span)>> {
@@ -978,7 +1195,7 @@ impl<'a> Parser<'a> {
                     "write `version = \"0.1.0\"`",
                 );
             }
-            "version" => {}
+            "version" => self.version = Some(text),
             _ if text.is_empty() => {
                 self.error(
                     "hex version must not be empty",

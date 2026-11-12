@@ -13,6 +13,7 @@ mod dev;
 mod fmt;
 mod lsp;
 mod package;
+mod publish;
 mod test;
 
 const USAGE: &str = "\
@@ -22,6 +23,7 @@ Usage:
   hex build [--release] [<file.hex>]  Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-v] [-run <pattern>]     Run the package's tests
+  hex publish --registry <dir>       Write this package to a local registry
   hex fmt [files or directories...]  Format source files in place
   hex lsp                            Language server for editors
   hex help [command]                 Show this help, or a command's
@@ -42,12 +44,14 @@ fn main() -> ExitCode {
         Some("fmt") => fmt::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
         Some("test") => test::run(&args[1..]),
+        Some("publish") => publish::run(&args[1..]),
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
             None => cli::help(USAGE),
             Some("build") => cli::help(build::HELP),
             Some("dev") => cli::help(dev::HELP),
             Some("test") => cli::help(test::HELP),
+            Some("publish") => cli::help(publish::HELP),
             Some("fmt") => cli::help(fmt::HELP),
             Some("lsp") => cli::help(lsp::HELP),
             _ => unknown(&args[1]),

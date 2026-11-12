@@ -7,9 +7,9 @@
 //! `./todo-api` rather than `./main`. A file argument keeps the M1
 //! behavior (D19) and does not read `hex.toml`.
 //!
-//! `[dependencies]` names other packages (T103). A version needs a
-//! registry, which is not built yet. A `path` is a package on disk, mounted
-//! as a module. `[native]` is still rejected (D54).
+//! `[dependencies]` names other packages (T103). A `path` is a package on
+//! disk. A version is downloaded from `[registry]` (T104). `[native]` is
+//! still rejected (D54).
 
 use std::path::{Path, PathBuf};
 
@@ -64,7 +64,13 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Package>, u8> {
             return Err(show(&[ManifestFile { file, diagnostics }]));
         }
     };
-    let deps = match manifest::mounts(dir, &parsed.name, &file, &parsed.dependencies) {
+    let deps = match manifest::mounts(
+        dir,
+        &parsed.name,
+        &file,
+        &parsed.dependencies,
+        parsed.registry.as_ref(),
+    ) {
         Ok(deps) => deps,
         Err(files) => return Err(show(&files)),
     };

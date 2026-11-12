@@ -26,14 +26,6 @@ error: unknown Hex language version `9`
   |
   = help: this compiler supports `hex = "0.1"`
 
-error: dependency `hex/postgres` version `2.3` needs a registry
- --> hex.toml:7:18
-  |
-7 | "hex/postgres" = "2.3"
-  |                  ^^^^^
-  |
-  = help: a registry is not set up yet; for a package on disk, write `"hex/postgres" = { path = "../pkg" }`
-
 error: native code from Rust is planned for M4
  --> hex.toml:9:1
   |
@@ -42,4 +34,4 @@ error: native code from Rust is planned for M4
   |
   = help: remove this section; Hex code cannot call Rust yet
 
-hex: could not read `hex.toml` (5 errors)
+hex: could not read `hex.toml` (4 errors)
