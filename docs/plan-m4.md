@@ -921,6 +921,11 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       dan `mark_lacks` kini langsung selesai kalau program tidak punya
       `@noEq`, tipe yang memuat fungsi, atau `impl` Eq/Ord/Hash; sesudahnya
       HEAD sama dengan T101 (median 5.887 lawan 5.905 ms).
+    - **Penjaga lolos** sesudah itu, dengan mesin yang lebih tenang (load
+      awal 3,7): "no regression". Rasio `compile.hex` terhadap Go −4,8%,
+      `rebuild.hex` −17,8%, `trees.hex` −11,2%, dan throughput HTTP JSON
+      +27–30% (sejak `Json.parse` lewat sonic-rs, T97). Baseline tidak
+      diubah.
 
 ## Belum di M4
 
