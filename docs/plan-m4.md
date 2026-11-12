@@ -913,8 +913,14 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       berselang-seling, memberi waktu yang sama untuk keempatnya (T101
       5.969 ms, T116 6.077 ms, median dari tiga run, +1,8%). Mesin saat itu
       terus sibuk (load 17–18, Spotlight `mds_stores` sekitar 260% CPU),
-      jadi kenaikan itu dari mesin, bukan kode. Baseline tidak diubah;
-      penjaga perlu dijalankan ulang saat mesin diam.
+      jadi sebagian besar kenaikan itu dari mesin. Sampel yang lebih banyak
+      (enam ronde, tiap commit dengan runtime-nya sendiri) menunjukkan
+      sisa regresi kode sekitar 4% (median 5.904 → 6.138 ms). Profilnya:
+      `mark_incomparable`, `mark_no_eq` (T102) dan `mark_lacks` (R5)
+      menyisir semua tipe program di setiap kelompok item. `mark_no_eq`
+      dan `mark_lacks` kini langsung selesai kalau program tidak punya
+      `@noEq`, tipe yang memuat fungsi, atau `impl` Eq/Ord/Hash; sesudahnya
+      HEAD sama dengan T101 (median 5.887 lawan 5.905 ms).
 
 ## Belum di M4
 

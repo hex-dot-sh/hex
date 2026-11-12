@@ -2634,6 +2634,15 @@ impl Checker<'_> {
     /// list of items are known.
     fn mark_lacks(&mut self) {
         let all = Traits::of(&[Trait::Eq, Trait::Ord, Trait::Hash]);
+        // Without a type that holds a function, a `@noEq` type, or an
+        // `impl` of Eq, Ord or Hash, every type has all three: the common
+        // case, decided without going through every type again.
+        let comparing_impl = (self.subst.builtin_impls.iter())
+            .any(|(t, _)| matches!(t, Trait::Eq | Trait::Ord | Trait::Hash));
+        if self.subst.incomparable.is_empty() && self.subst.no_eq.is_empty() && !comparing_impl {
+            self.subst.lacks.clear();
+            return;
+        }
         let mut lacks: HashMap<DefId, Traits> = HashMap::new();
         for (id, decl) in &self.out.types {
             let direct = match &decl.body {
@@ -2768,6 +2777,11 @@ impl Checker<'_> {
             .filter(|(_, decl)| decl.no_eq)
             .map(|(id, _)| *id)
             .collect();
+        // Most programs have no `@noEq`: nothing to spread.
+        if no_eq.is_empty() {
+            self.subst.no_eq.clear();
+            return;
+        }
         loop {
             let found: Vec<DefId> = self
                 .out
