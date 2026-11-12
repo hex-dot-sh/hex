@@ -12,7 +12,7 @@ Modules and APIs: Standard library
 
 ### Goals
 
-- Runtime faster than Go and within 1.5x of Rust on service workloads (provisional; see Performance plan).
+- Runtime faster than Go and within 1.5x of Rust on service workloads (see Performance plan).
 - Memory safety and data-race freedom by default, with no tracing GC.
 - Types inferred and ownership handled automatically; no lifetime or ownership annotations.
 - Incremental debug builds within 2x of Go's compile times.
@@ -189,15 +189,16 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 
 ### Benchmarks and targets
 
-The suite runs on every commit and blocks changes that slow any benchmark by more than 5%. The targets below are provisional; the first measured results replace them.
+The suite runs on every commit and blocks changes that slow any benchmark by more than 5%, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
 
-| Benchmark | Measures | Provisional target |
+| Benchmark | Measures | Target |
 | --- | --- | --- |
 | HTTP plaintext and JSON, TechEmpower-style | Runtime, scheduler, io | At least Go's throughput |
 | Single and multiple database queries | Drivers, pooling | At least Go's throughput |
-| Binary trees | Allocation and reference counting | Within 1.5x of Rust |
-| JSON parse and print | Data layout, strings | Within 1.5x of Rust |
-| Debug build of a 100,000-line project | Compiler speed | Within 2x of Go |
+| Binary trees | Allocation and reference counting | No slower than Rust with `Box` |
+| JSON parse and print | Data layout, strings | Within 3x of Rust after the data layout work; 1.5x is the direction |
+| Debug build of a 100,000-line project | Compiler speed | Within 1.5x of Go |
+| Rebuild after one module changed | Compiler cache | No slower than Go |
 
 ## Open questions and next steps
 
