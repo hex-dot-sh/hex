@@ -1,0 +1,9 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: exampleWrong
+    src/strings_test.hex:17:3: output
+      got:  no
+      want: yes
+FAIL  examples  1 of 4 tests failed  <t>

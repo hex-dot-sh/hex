@@ -7,8 +7,10 @@
 //! tasks the test starts. `Test.run` runs a subtest on the same task, in a
 //! scope of its own inside the test's.
 //!
-//! A test fails on a failed check, an `Error` it returns, or a panic. A
-//! failed `Test.equal` or a `Test.fatal` stops it: the stdlib unwinds, as
+//! A test fails on a failed check, an `Error` it returns, or a panic. An
+//! example is the same, and also fails when what it printed differs from
+//! its `// Output:` comment (T112). A failed `Test.equal` or a
+//! `Test.fatal` stops the test: the stdlib unwinds, as
 //! for a cancellation, to the boundary the test runs in. Like `go test`,
 //! only failures are printed, then one line for the package (D48.8); `-v`
 //! prints every test. The order is the order the tests were declared in,
@@ -36,6 +38,9 @@ pub struct Case {
     lines: Mutex<Vec<String>>,
     failed: AtomicBool,
     subtests: Mutex<Vec<Arc<Case>>>,
+    /// `Some` while an example is running: `Console.log` appends here
+    /// instead of standard output (T112).
+    capture: Mutex<Option<Vec<u8>>>,
 }
 
 impl Case {
@@ -45,6 +50,7 @@ impl Case {
             lines: Mutex::new(Vec::new()),
             failed: AtomicBool::new(false),
             subtests: Mutex::new(Vec::new()),
+            capture: Mutex::new(None),
         })
     }
 
@@ -71,6 +77,8 @@ struct Registered {
     name: String,
     closure: *mut Header,
     call: Entry,
+    /// Expected output and the place of `// Output:`, for an example.
+    example: Option<(String, String)>,
 }
 
 // SAFETY: each closure is shared (D41) as it is registered.
@@ -111,7 +119,58 @@ pub unsafe extern "C" fn hex_test_add(name: *const Header, closure: *mut Header,
             name,
             closure,
             call,
+            example: None,
         });
+}
+
+/// Registers the example `name`. After it runs, what it printed with
+/// `Console.log` is compared with `output`; `at` is the `// Output:` line
+/// (T112). Takes over the strings and the closure.
+///
+/// # Safety
+///
+/// `name`, `output` and `at` must be live strings, `closure` a live
+/// closure that `call` runs with no arguments.
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_add_example(
+    name: *const Header,
+    closure: *mut Header,
+    call: u64,
+    output: *const Header,
+    at: *const Header,
+) {
+    unsafe { hex_share(closure) };
+    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
+    let owned = |object: *const Header| unsafe {
+        let text = text(object);
+        hex_dec(object.cast_mut());
+        text
+    };
+    let (name, output, at) = (owned(name), owned(output), owned(at));
+    TESTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Registered {
+            name,
+            closure,
+            call,
+            example: Some((output, at)),
+        });
+}
+
+/// Appends `bytes` and a newline to the running example's output.
+/// `false` when this task is not capturing.
+pub fn capture_stdout(bytes: &[u8]) -> bool {
+    let Some(case) = current() else {
+        return false;
+    };
+    let mut capture = case.capture.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(buf) = capture.as_mut() else {
+        return false;
+    };
+    buf.extend_from_slice(bytes);
+    buf.push(b'\n');
+    true
 }
 
 /// The options `hex test` gives the test program.
@@ -170,11 +229,11 @@ pub extern "C" fn hex_test_main() -> i32 {
         let case_name = test.name.clone();
         cases.push(case.clone());
         left.fetch_add(1, Ordering::AcqRel);
-        let (left, waiter, options) = (left.clone(), waiter.clone(), options.clone());
+        let (left, waiter) = (left.clone(), waiter.clone());
         let spawned = crate::sched::spawn(move || {
             let test = test;
             let scope = Cancel::with_context(case.clone());
-            scope.run(|| run_case(&case, test.closure, test.call, &options));
+            scope.run(|| run_case(&case, &test));
             // The last one wakes the runner, with the lock held so it is
             // still waiting.
             let waiter = waiter.lock().unwrap_or_else(|e| e.into_inner());
@@ -195,10 +254,27 @@ pub extern "C" fn hex_test_main() -> i32 {
 }
 
 /// Runs the closure of `case` on this task, in its scope.
-fn run_case(case: &Case, closure: *mut Header, call: Entry, _options: &Options) {
+fn run_case(case: &Case, test: &Registered) {
+    if test.example.is_some() {
+        *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+    }
     // SAFETY: the call takes over the closure's reference.
-    let finished = unsafe { enter(call, closure as usize, 0) };
+    let finished = unsafe { enter(test.call, test.closure as usize, 0) };
     if finished.is_some() {
+        if let Some((want, at)) = &test.example {
+            let got = {
+                let bytes = case
+                    .capture
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .unwrap_or_default();
+                String::from_utf8_lossy(&bytes).into_owned()
+            };
+            if normalize(&got) != normalize(want) {
+                case.fail(diff_report(at, "output", &got, want));
+            }
+        }
         return;
     }
     match take_failure() {
@@ -297,7 +373,23 @@ pub unsafe extern "C" fn hex_test_unequal(
         return false;
     };
     let (got, want, at) = unsafe { (text(got), text(want), text(at)) };
-    let mut lines = vec![format!("{at}: Test.equal")];
+    case.fail(diff_report(&at, "Test.equal", &got, &want));
+    true
+}
+
+/// `got` and `want` as `Test.equal` prints them. A trailing newline does
+/// not count: `Console.log` always writes one (T112).
+fn normalize(text: &str) -> String {
+    let trimmed = text.trim_end_matches('\n');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{trimmed}\n")
+    }
+}
+
+fn diff_report(at: &str, what: &str, got: &str, want: &str) -> Vec<String> {
+    let mut lines = vec![format!("{at}: {what}")];
     let (got_lines, want_lines): (Vec<&str>, Vec<&str>) =
         (got.lines().collect(), want.lines().collect());
     let indent = |label: &str, value: &[&str]| -> Vec<String> {
@@ -328,8 +420,7 @@ pub unsafe extern "C" fn hex_test_unequal(
             .count();
         lines.push(format!("        {}^", " ".repeat(column)));
     }
-    case.fail(lines);
-    true
+    lines
 }
 
 /// The length past which `Test.equal` marks where a line differs.
@@ -426,8 +517,14 @@ pub unsafe extern "C" fn hex_test_run(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(child.clone());
+    let registered = Registered {
+        name: String::new(),
+        closure,
+        call,
+        example: None,
+    };
     let scope = Cancel::with_context(child.clone());
-    scope.run(|| run_case(&child, closure, call, &options));
+    scope.run(|| run_case(&child, &registered));
     true
 }
 

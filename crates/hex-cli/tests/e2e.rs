@@ -4629,6 +4629,71 @@ fn hex_test_runs_tests_at_the_same_time() {
 }
 
 #[test]
+fn examples_are_checked_against_their_output() {
+    // T112 (stdlib §7): `example...` runs, and what it prints is compared
+    // with the `// Output:` comment at the end. A mismatch is a diff like
+    // `Test.equal`. A missing comment, or a comment that is not last, or
+    // the wrong signature, is an error.
+    let strings =
+        "pub let join = (parts: array<string>, sep: string): string => parts->Array.join(sep)\n";
+    let tests = r#"let exampleSplit = () => {
+  Console.log("a,b"->String.split(","))
+  // Output: ["a", "b"]
+}
+
+let exampleLines = () => {
+  Console.log("a")
+  Console.log("b")
+  // Output: a
+  // b
+}
+
+let testStillRuns = () => Test.equal(join(["a", "b"], ","), "a,b")
+
+let exampleWrong = () => {
+  Console.log("no")
+  // Output: yes
+}
+"#;
+    let files = [
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        ),
+        ("src/strings.hex", strings),
+        ("src/strings_test.hex", tests),
+    ];
+    let run = hex_test("examples", &files, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stdout);
+    let only = hex_test("examples", &files, &["-run", "Split"]);
+    assert_eq!(only.stderr, "");
+    assert_eq!(only.status, 0, "{}", only.stdout);
+    assert!(only.stdout.contains("1 test"), "{}", only.stdout);
+
+    let bad = hex_test(
+        "examplebad",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/strings.hex", strings),
+            (
+                "src/strings_test.hex",
+                "let exampleNoOutput = () => { Console.log(\"x\") }\n\
+                 let exampleArgs = (n: int) => {\n  Console.log(n)\n  // Output: 1\n}\n\
+                 let exampleEarly = () => {\n  // Output: hi\n  Console.log(\"hi\")\n}\n",
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(bad.status, 1);
+    insta::assert_snapshot!(bad.stderr);
+}
+
+#[test]
 fn hex_test_errors() {
     // A test must take nothing; `-run` needs a pattern; `Test.equal`
     // outside a test panics.

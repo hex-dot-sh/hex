@@ -1703,6 +1703,9 @@ impl Checker<'_> {
             if test.is_some_and(|id| self.res.tests.contains(id)) {
                 self.test_signature(binding, name, &value);
             }
+            if test.is_some_and(|id| self.res.examples.iter().any(|example| example.id == *id)) {
+                self.example_signature(name, &value);
+            }
         }
         let mut names = Vec::new();
         names_in(&binding.pattern, &mut names);
@@ -1755,6 +1758,35 @@ impl Checker<'_> {
             .with_help(
                 "a function named `test...` in a `_test.hex` file is a test: write it as \
                      `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)",
+            ),
+        );
+    }
+
+    /// An example is `() => unit` (stdlib §7). Its printed output is checked
+    /// against `// Output:`, so it does not return a `result`.
+    fn example_signature(&mut self, name: &Name, value: &Type) {
+        let fits = match self.subst.resolve(value) {
+            Type::Fun(params, ret) if params.is_empty() => match self.subst.resolve(&ret) {
+                Type::Con(TyCon::Unit, _) => true,
+                Type::Var(_) => self.subst.unify(&ret, &Type::unit()).is_ok(),
+                _ => false,
+            },
+            _ => false,
+        };
+        if fits {
+            return;
+        }
+        let [shown] = self.show(&[value]).try_into().expect("one");
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(
+                format!("the example `{text}` must take nothing and give `unit`"),
+                name.span,
+            )
+            .with_label(format!("its type is `{shown}`"))
+            .with_help(
+                "a function named `example...` in a `_test.hex` file is a checked example: \
+                 write `() => { ... }` and end it with `// Output:` (stdlib §7)",
             ),
         );
     }

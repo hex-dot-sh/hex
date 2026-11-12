@@ -30,6 +30,8 @@ In a directory that has `hex.toml`, builds the tests in every `_test.hex`
 file under `src/` with the modules they test, and runs them. A test is a
 top-level function named `test...` that takes nothing and gives `unit` or
 a `result`; it fails on a failed check, a returned `Error`, or a panic.
+A function named `example...` is a checked example: `hex test` runs it and
+compares what it prints with the `// Output:` comment at its end.
 Tests run at the same time. Only failures are printed, then one line for
 the package; the exit status is 1 when a test failed.
 

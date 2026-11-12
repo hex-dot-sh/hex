@@ -54,7 +54,8 @@ Yang ada sekarang:
   - Cache monomorphization di `target/cache/`.
   - Suite benchmark dengan penjaga regresi (`bench/check.sh`).
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
-  test`, `hex fmt`, dan `hex lsp` untuk editor. Komentar `///` menempel
+  test` (termasuk contoh `example` yang dicocokkan dengan `// Output:`),
+  `hex fmt`, dan `hex lsp` untuk editor. Komentar `///` menempel
   ke item di bawahnya, tetap ada setelah `hex fmt`, dan tampil di hover.
 
 Yang belum ada: `hex doc` dan LSP lengkap (M4), klien HTTP, TLS, HTTP/2

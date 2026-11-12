@@ -770,10 +770,28 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       sesi LSP.
     - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime dan codegen
       tidak berubah, jadi penjaga statistik dan Linux tidak dijalankan.
-- [ ] **T112: Fungsi `example` di `hex test`** (stdlib §7).
+- [x] **T112: Fungsi `example` di `hex test`** (stdlib §7).
   - Fungsi `example...` dijalankan, lalu keluarannya dibandingkan dengan
     komentar `// Output:` di akhir fungsi.
   - Ketidakcocokan menampilkan diff seperti `Test.equal`.
+  - **Catatan hasil.**
+    - **Nama:** `example`, lalu akhir nama atau huruf besar, angka, atau
+      `_`, sama seperti `test`. Hanya `() => unit`.
+    - **Output:** `// Output:` harus baris terakhir fungsi. Baris `//`
+      berikutnya tanpa baris kosong ikut menjadi teks yang diharapkan.
+      `Console.log` menulis ke buffer task itu, jadi contoh boleh jalan
+      bersamaan. Newline di akhir tidak dihitung.
+    - **Diff:** `got` dan `want` seperti `Test.equal`, dengan label
+      `output` dan tempat komentarnya. `-run` menyaring nama contoh
+      juga.
+    - **Error:** tanpa `// Output:`, komentar yang bukan di akhir, atau
+      signature yang salah, menunjuk baris dan menyarankan perbaikan.
+      `hex test` tidak menjalankan programnya.
+    - **Test:** `exampleSplit` dan dua baris lolos, `exampleWrong`
+      gagal dengan diff, `-run Split` memilih satu contoh, tiga bentuk
+      yang salah gagal saat build.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
+      di macOS lolos (+0.0%). Linux tidak dijalankan di mesin ini.
 - [ ] **T113: `hex doc`** (D75).
   - Dokumentasi dari item `pub` dengan signature, komentar `///` dan
     `example`-nya, untuk paket, dependency-nya, dan `std`.

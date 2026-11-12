@@ -39,6 +39,15 @@ pub const STDLIB_MODULES: &[&str] = &[
 /// The file id of the prelude's definitions.
 pub const PRELUDE_FILE: u32 = u32::MAX;
 
+/// A checked example (T112): the function, and its expected output when
+/// the `// Output:` comment was found.
+#[derive(Clone, Debug)]
+pub struct Example {
+    pub id: DefId,
+    /// The comment text, and where the `// Output:` line is.
+    pub output: Option<(String, Span)>,
+}
+
 /// The package id of the standard library. The program being built is `0`,
 /// and each dependency is some other id (T103).
 const STDLIB_PACKAGE: u32 = u32::MAX - 1;
@@ -148,6 +157,10 @@ pub struct Resolution {
     /// The test functions of `_test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
+    /// Checked examples, `example...`, with the text of their `// Output:`
+    /// comment (stdlib §7, T112). `None` when that comment is missing or
+    /// not at the end; the diagnostic is already recorded.
+    pub examples: Vec<Example>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -268,7 +281,17 @@ pub fn resolve_tests(
 /// Whether `name` names a test: `test`, then nothing or an uppercase
 /// letter, a digit or `_`, as in `testSplit`.
 pub fn is_test_name(name: &str) -> bool {
-    name.strip_prefix("test")
+    prefixed(name, "test")
+}
+
+/// Whether `name` names a checked example: `example`, then nothing or an
+/// uppercase letter, a digit or `_`, as in `exampleSplit` (stdlib §7, T112).
+pub fn is_example_name(name: &str) -> bool {
+    prefixed(name, "example")
+}
+
+fn prefixed(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
         .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_ascii_lowercase()))
 }
 
@@ -972,13 +995,28 @@ impl<'a> Resolver<'a> {
             def,
         });
         if let Some((test_id, test_file, module)) = tests {
+            let comments = hex_syntax::lex(&test_file).comments;
             for item in &module.items {
                 if let ItemKind::Let(binding) = &item.kind {
                     if let PatternKind::Var(name) = &binding.pattern.kind {
-                        if is_test_name(&name.text) && is_function(binding) {
-                            if let Some(&id) = self.res.bindings.get(&name.span) {
-                                self.res.tests.push(id);
-                            }
+                        if !is_function(binding) {
+                            continue;
+                        }
+                        let Some(&id) = self.res.bindings.get(&name.span) else {
+                            continue;
+                        };
+                        if is_test_name(&name.text) {
+                            self.res.tests.push(id);
+                        } else if is_example_name(&name.text) {
+                            let output = match example_output(&test_file, &comments, binding, name)
+                            {
+                                Ok(output) => Some(output),
+                                Err(diagnostic) => {
+                                    self.report(diagnostic);
+                                    None
+                                }
+                            };
+                            self.res.examples.push(Example { id, output });
                         }
                     }
                 }
@@ -2156,6 +2194,94 @@ impl<'a> Resolver<'a> {
                 .with_help("every alternative of `|` must bind the same names"),
         );
     }
+}
+
+/// The text of the example's `// Output:` comment, and where that line is.
+/// Following `//` lines with no blank line between them are more output.
+fn example_output(
+    file: &SourceFile,
+    comments: &[hex_syntax::Comment],
+    binding: &Let,
+    name: &Name,
+) -> Result<(String, Span), Diagnostic> {
+    let span = binding.value.span;
+    let inside: Vec<_> = comments
+        .iter()
+        .filter(|comment| comment.span.start >= span.start && comment.span.end <= span.end)
+        .copied()
+        .collect();
+    let Some(index) = inside
+        .iter()
+        .position(|comment| output_comment(file, comment.span))
+    else {
+        let text = &name.text;
+        return Err(Diagnostic::error(
+            format!("the example `{text}` needs a `// Output:` comment"),
+            name.span,
+        )
+        .with_label("this example does not say what it prints")
+        .with_help("end the function with `// Output:` and the text it should print (stdlib §7)"));
+    };
+    let mut end = index;
+    let mut cursor = inside[index].span.end;
+    for (i, comment) in inside.iter().enumerate().skip(index + 1) {
+        let line = comment.kind == hex_syntax::CommentKind::Line
+            && !output_comment(file, comment.span)
+            && tight_comment(file, cursor, comment.span.start);
+        if !line {
+            break;
+        }
+        end = i;
+        cursor = comment.span.end;
+    }
+    if !closes_function(file, cursor, span.end) {
+        return Err(Diagnostic::error(
+            "the `// Output:` comment must end the example",
+            inside[index].span,
+        )
+        .with_label("this is not the last line of the example")
+        .with_help("move it to the last line of the function, above the closing `}`"));
+    }
+    let lines: Vec<String> = inside[index..=end]
+        .iter()
+        .enumerate()
+        .map(|(i, comment)| output_line(file, comment.span, i == 0))
+        .collect();
+    Ok((lines.join("\n"), inside[index].span))
+}
+
+fn output_comment(file: &SourceFile, span: Span) -> bool {
+    file.slice(span).starts_with("// Output:")
+}
+
+fn output_line(file: &SourceFile, span: Span, first: bool) -> String {
+    let text = file.slice(span);
+    let rest = text.strip_prefix("//").unwrap_or(text);
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    if !first {
+        return rest.to_string();
+    }
+    let rest = rest.strip_prefix("Output:").unwrap_or(rest);
+    rest.strip_prefix(' ').unwrap_or(rest).to_string()
+}
+
+/// Whitespace with at most one newline, so a blank line breaks the output.
+fn tight_comment(file: &SourceFile, from: u32, to: u32) -> bool {
+    if from > to {
+        return false;
+    }
+    let gap = file.slice(Span::new(from, to));
+    gap.chars().all(char::is_whitespace) && gap.bytes().filter(|byte| *byte == b'\n').count() < 2
+}
+
+/// Only whitespace and the function's closing braces after the comment.
+fn closes_function(file: &SourceFile, from: u32, to: u32) -> bool {
+    if from > to {
+        return false;
+    }
+    file.slice(Span::new(from, to))
+        .chars()
+        .all(|c| c.is_whitespace() || c == '}' || c == ')')
 }
 
 /// Whether `binding` binds a function, as in `let f = x => ...`.

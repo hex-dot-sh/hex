@@ -335,6 +335,7 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_task_timeout",
     "hex_http_serve",
     "hex_test_add",
+    "hex_test_add_example",
     "hex_test_run",
     "hex_arena_leave",
 ];

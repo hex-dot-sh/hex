@@ -93,8 +93,12 @@ pub fn write_stderr(bytes: &[u8]) {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
+    let bytes = string::bytes(text);
+    if crate::test::capture_stdout(bytes) {
+        return;
+    }
     let mut out = stdout();
-    out.write(string::bytes(text));
+    out.write(bytes);
     out.write(b"\n");
 }
 
