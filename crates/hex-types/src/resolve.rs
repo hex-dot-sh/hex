@@ -707,19 +707,41 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// `path` in the current package, when this file is in a dependency,
-    /// otherwise `path` itself.
+    /// The module `path` names from the current file: a dependency its
+    /// package declares, a module of its own package, or the stdlib. A
+    /// package sees only the dependencies in its own `hex.toml` (D80).
     fn rooted(&mut self, path: &[String], at: Span) -> FileState {
-        if let Some(prefix) = self.package_prefix() {
-            if path.first().map(String::as_str) != Some(prefix.as_str()) {
+        let importer = self.package_of(self.file);
+        let Some(first) = path.first() else {
+            return FileState::Missing;
+        };
+        if importer != STDLIB_PACKAGE {
+            if let Some(mounted) = self.loader.dependency(importer, first) {
+                let mut mapped = path.to_vec();
+                mapped[0] = mounted;
+                return self.file_module(&mapped, at);
+            }
+        }
+        let prefix = self.package_prefix();
+        if let Some(prefix) = &prefix {
+            if first != prefix {
                 let mut nested = Vec::with_capacity(path.len() + 1);
-                nested.push(prefix);
+                nested.push(prefix.clone());
                 nested.extend(path.iter().cloned());
                 let state = self.file_module(&nested, at);
                 if !matches!(state, FileState::Missing) {
                     return state;
                 }
             }
+        }
+        let own = prefix.as_ref() == Some(first);
+        if !own && self.loader.is_dependency(first) {
+            return FileState::Missing;
+        }
+        // A dependency reaches its own modules and the stdlib, never the
+        // files of the program that uses it.
+        if prefix.is_some() && !own && !(path.len() == 1 && stdlib::module(first).is_some()) {
+            return FileState::Missing;
         }
         self.file_module(path, at)
     }
@@ -772,14 +794,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn no_module(&self, name: &Name) -> Diagnostic {
+    fn no_module(&mut self, name: &Name) -> Diagnostic {
         let text = &name.text;
         let file = crate::loader::module_file(std::slice::from_ref(text));
         let mut candidates: Vec<&str> = STDLIB_MODULES.to_vec();
         for scope in &self.scopes {
             candidates.extend(scope.modules.iter().map(|(n, _)| n.as_str()));
         }
+        let elsewhere = self.loader.is_dependency(text);
         let help = match closest(text, candidates) {
+            _ if elsewhere => format!(
+                "`{text}` is a dependency of another package; add it to `[dependencies]` in \
+                 this package's `hex.toml` to use it here"
+            ),
             Some(c) => format!("did you mean `{c}`?"),
             None => format!(
                 "define it with `module {text} = {{ ... }}`, or create `{file}.hex` next to `{}`",

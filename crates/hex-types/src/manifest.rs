@@ -137,15 +137,21 @@ pub fn mounts(
             resolved: std::collections::BTreeMap::new(),
             lock_write: None,
             editor,
+            aliases: Vec::new(),
+            local: local_modules(&root)
+                .into_iter()
+                .map(|(module, _)| module)
+                .collect(),
         };
         if let Some(registry) = walk.registry.clone() {
             resolve_versions(&root, file, name, deps, &registry, &mut walk);
         }
-        walk_deps(&root, file, deps, false, &mut walk);
-        walk.lock_write.clone()
+        walk_deps(&root, file, deps, (0, false), &mut walk);
+        (walk.lock_write.clone(), std::mem::take(&mut walk.aliases))
     };
-    collide_with_local(&root, &out, &mut errors);
-    collide_with_each_other(&out, &mut errors);
+    let (lock_write, aliases) = lock_write;
+    collide_with_local(&aliases, &mut errors);
+    collide_with_each_other(&aliases, &mut errors);
     // Only a build that found no problem changes `hex.lock`.
     if let (Some((manifest, solved)), true) = (lock_write, errors.is_empty()) {
         let path = dir.join("hex.lock");
@@ -170,6 +176,11 @@ struct Walk<'a> {
     seen: &'a mut HashMap<PathBuf, u32>,
     next: &'a mut u32,
     out: &'a mut Vec<Placed>,
+    /// Every dependency line that mounted a package.
+    aliases: Vec<Alias>,
+    /// The module names of the program's own `src/`, which a dependency's
+    /// loading path never takes.
+    local: Vec<String>,
     errors: &'a mut Vec<ManifestFile>,
     /// The program's registry. Nested packages use this same one (T104).
     registry: Option<crate::registry::Registry>,
@@ -186,6 +197,14 @@ struct Walk<'a> {
 
 struct Placed {
     root: DepRoot,
+}
+
+/// One `[dependencies]` line that mounted a package: the package that has
+/// it, and the module name it gives (D80).
+struct Alias {
+    importer: u32,
+    importer_dir: PathBuf,
+    name: String,
     key: String,
     span: Span,
     file: SourceFile,
@@ -347,7 +366,13 @@ fn resolve_registry(
 
 /// `fetched` is set for a package from the registry, which may not reach
 /// a directory on this machine through a `path` dependency.
-fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], fetched: bool, walk: &mut Walk<'_>) {
+fn walk_deps(
+    from: &Path,
+    file: &SourceFile,
+    deps: &[DepDecl],
+    (importer, fetched): (u32, bool),
+    walk: &mut Walk<'_>,
+) {
     for dep in deps {
         if let (true, DepSource::Path { span, .. }) = (fetched, &dep.source) {
             note(
@@ -458,7 +483,7 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], fetched: bool, wa
             continue;
         }
         if let Some(&package) = walk.seen.get(&canon) {
-            place(walk.out, dep, &canon, package, file);
+            place(walk, dep, &canon, package, (importer, from, file));
             continue;
         }
         let text = match std::fs::read_to_string(&manifest) {
@@ -513,11 +538,11 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], fetched: bool, wa
             &canon,
             &child_file,
             &parsed.dependencies,
-            from_registry,
+            (package, from_registry),
             walk,
         );
         walk.stack.pop();
-        place(walk.out, dep, &canon, package, file);
+        place(walk, dep, &canon, package, (importer, from, file));
     }
 }
 
@@ -527,22 +552,52 @@ fn source_span(dep: &DepDecl) -> Span {
     }
 }
 
-fn place(out: &mut Vec<Placed>, dep: &DepDecl, dir: &Path, package: u32, file: &SourceFile) {
-    if out
-        .iter()
-        .any(|placed| placed.root.package == package && placed.root.module == dep.module)
-    {
-        return;
-    }
-    out.push(Placed {
-        root: DepRoot {
-            module: dep.module.clone(),
-            src: dir.join("src"),
-            package,
-        },
+/// Mounts the package at `dir` for the package `importer`, whose
+/// `hex.toml` is `file`. A package is mounted once, under its module name
+/// unless another package or a module of the program has it (then `~2`
+/// and so on); each importer sees it under the name it gives (D80).
+fn place(
+    walk: &mut Walk<'_>,
+    dep: &DepDecl,
+    dir: &Path,
+    package: u32,
+    (importer, importer_dir, file): (u32, &Path, &SourceFile),
+) {
+    walk.aliases.push(Alias {
+        importer_dir: importer_dir.to_path_buf(),
+        importer,
+        name: dep.module.clone(),
         key: dep.key.clone(),
         span: dep.key_span,
         file: file.clone(),
+    });
+    if let Some(placed) = walk
+        .out
+        .iter_mut()
+        .find(|placed| placed.root.package == package)
+    {
+        let seen = (importer, dep.module.clone());
+        if !placed.root.imported.contains(&seen) {
+            placed.root.imported.push(seen);
+        }
+        return;
+    }
+    let taken = |name: &str, out: &[Placed]| {
+        walk.local.iter().any(|local| local == name) || out.iter().any(|p| p.root.module == name)
+    };
+    let mut module = dep.module.clone();
+    let mut n = 2;
+    while taken(&module, walk.out) {
+        module = format!("{}~{n}", dep.module);
+        n += 1;
+    }
+    walk.out.push(Placed {
+        root: DepRoot {
+            module,
+            src: dir.join("src"),
+            package,
+            imported: vec![(importer, dep.module.clone())],
+        },
     });
 }
 
@@ -573,10 +628,11 @@ fn cycle(dep: &DepDecl, frames: &[Frame]) -> Diagnostic {
         )
 }
 
-fn collide_with_local(root: &Path, mounts: &[Placed], errors: &mut Vec<ManifestFile>) {
-    let src = root.join("src");
-    let Ok(entries) = std::fs::read_dir(&src) else {
-        return;
+/// The modules of the package at `dir`: its files and directories in
+/// `src/`, each with its name there.
+fn local_modules(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir.join("src")) else {
+        return Vec::new();
     };
     let mut local = Vec::new();
     for entry in entries.flatten() {
@@ -601,52 +657,57 @@ fn collide_with_local(root: &Path, mounts: &[Placed], errors: &mut Vec<ManifestF
             local.push((module, name.to_string()));
         }
     }
-    for mount in mounts {
-        if let Some((_, file_name)) = local
-            .iter()
-            .find(|(module, _)| module == &mount.root.module)
-        {
+    local
+}
+
+/// A dependency whose module name is a module of the package that
+/// declares it (D73, D80).
+fn collide_with_local(aliases: &[Alias], errors: &mut Vec<ManifestFile>) {
+    for alias in aliases {
+        let local = local_modules(&alias.importer_dir);
+        if let Some((_, file_name)) = local.iter().find(|(module, _)| *module == alias.name) {
             note(
                 errors,
-                &mount.file,
+                &alias.file,
                 Diagnostic::error(
                     format!(
                         "dependency `{}` and `src/{file_name}` are both the module `{}`",
-                        mount.key, mount.root.module
+                        alias.key, alias.name
                     ),
-                    mount.span,
+                    alias.span,
                 )
                 .with_label("this name is already a module")
                 .with_help(format!(
                     "rename one of them, or name the dependency with `as`, as in `as = \"{}Lib\"`",
-                    mount.root.module
+                    alias.name
                 )),
             );
         }
     }
 }
 
-fn collide_with_each_other(mounts: &[Placed], errors: &mut Vec<ManifestFile>) {
-    for (i, mount) in mounts.iter().enumerate() {
-        if let Some(earlier) = mounts
-            .iter()
-            .take(i)
-            .find(|earlier| earlier.root.module == mount.root.module)
-        {
+/// Two dependencies of one package with one module name (D73, D80).
+fn collide_with_each_other(aliases: &[Alias], errors: &mut Vec<ManifestFile>) {
+    for (i, alias) in aliases.iter().enumerate() {
+        if let Some(earlier) = aliases.iter().take(i).find(|earlier| {
+            earlier.importer == alias.importer
+                && earlier.name == alias.name
+                && earlier.key != alias.key
+        }) {
             note(
                 errors,
-                &mount.file,
+                &alias.file,
                 Diagnostic::error(
                     format!(
                         "dependencies `{}` and `{}` are both the module `{}`",
-                        earlier.key, mount.key, mount.root.module
+                        earlier.key, alias.key, alias.name
                     ),
-                    mount.span,
+                    alias.span,
                 )
                 .with_label("another dependency has this name")
                 .with_help(format!(
                     "name one of them with `as`, as in `as = \"{}2\"`",
-                    mount.root.module
+                    alias.name
                 )),
             );
         }

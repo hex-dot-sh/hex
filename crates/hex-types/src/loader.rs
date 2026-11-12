@@ -25,6 +25,16 @@ pub trait Loader {
     fn package(&mut self, _path: &[String]) -> u32 {
         0
     }
+    /// The path a dependency of package `importer` is loaded under, when
+    /// `importer` names it `name` in its `hex.toml` (D80).
+    fn dependency(&mut self, _importer: u32, _name: &str) -> Option<String> {
+        None
+    }
+    /// Whether `name` is the path some dependency is loaded under, which
+    /// a package reaches only through its own `hex.toml` (D80).
+    fn is_dependency(&mut self, _name: &str) -> bool {
+        false
+    }
 }
 
 /// The file of the module at `path`, relative to the root, without
@@ -127,11 +137,17 @@ impl Loader for MemoryLoader {
 /// `Postgres`.
 #[derive(Clone, Debug)]
 pub struct DepRoot {
+    /// The path its modules are loaded under: the module name a package
+    /// gives it, or that name with `~2` when another package already has
+    /// it (D80).
     pub module: String,
     /// The dependency's `src/` directory.
     pub src: PathBuf,
     /// Not `0`: that is the program being built.
     pub package: u32,
+    /// The packages that declare it, each with the module name its
+    /// `hex.toml` gives it. Only those see it (D80).
+    pub imported: Vec<(u32, String)>,
 }
 
 /// Loads the program's modules from `root`, and each dependency's modules
@@ -211,6 +227,20 @@ impl Loader for PackageLoader {
 
     fn package(&mut self, path: &[String]) -> u32 {
         self.dep(path).map(|dep| dep.package).unwrap_or(0)
+    }
+
+    fn dependency(&mut self, importer: u32, name: &str) -> Option<String> {
+        (self.deps.iter())
+            .find(|dep| {
+                dep.imported
+                    .iter()
+                    .any(|(p, n)| *p == importer && n == name)
+            })
+            .map(|dep| dep.module.clone())
+    }
+
+    fn is_dependency(&mut self, name: &str) -> bool {
+        self.deps.iter().any(|dep| dep.module == name)
     }
 }
 

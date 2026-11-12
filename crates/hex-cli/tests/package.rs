@@ -630,6 +630,96 @@ fn path_dependencies_are_modules() {
 }
 
 #[test]
+fn each_package_sees_only_its_own_dependencies() {
+    // D80: the app does not see `right`, which only `left` declares, so
+    // its own `src/right.hex` is no collision; two packages may each have
+    // a dependency named `Logger`, and each sees its own.
+    runtime();
+    let root = TempDir::new("deps-scoped");
+    let pkg = |name: &str, extra: &str, files: &[(&str, &str)]| {
+        write_pkg(&root.path().join(name), name, extra, files);
+    };
+    pkg(
+        "right",
+        "",
+        &[(
+            "src/answer.hex",
+            "pub let answer = (): string => \"right\"\n",
+        )],
+    );
+    pkg(
+        "loga",
+        "",
+        &[("src/write.hex", "pub let tag = (): string => \"a\"\n")],
+    );
+    pkg(
+        "logb",
+        "",
+        &[("src/write.hex", "pub let tag = (): string => \"b\"\n")],
+    );
+    pkg(
+        "left",
+        "\n[dependencies]\nright = { path = \"../right\" }\nloga = { path = \"../loga\", as = \"Logger\" }\n",
+        &[("src/greet.hex", "pub let greet = (): string => `left ${Right.Answer.answer()} ${Logger.Write.tag()}`\n")],
+    );
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nleft = { path = \"../left\" }\nlogb = { path = \"../logb\", as = \"Logger\" }\n",
+        &[
+            ("src/right.hex", "pub let mine = (): string => \"app's own right\"\n"),
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Left.Greet.greet())\n  \
+                 Console.log(Right.mine())\n  \
+                 Console.log(Logger.Write.tag())\n  \
+                 Ok()\n}\n",
+            ),
+        ],
+    );
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .output()
+            .unwrap()
+    };
+    let built = build();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "left right a\napp's own right\nb\n"
+    );
+
+    // Using a dependency of another package says to declare it.
+    std::fs::remove_file(app.join("src/right.hex")).unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Right.Answer.answer())\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let built = build();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(!built.status.success());
+    assert!(stderr.contains("cannot find module `Right`"), "{stderr}");
+    assert!(
+        stderr.contains("is a dependency of another package"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn dependency_cycles_and_name_collisions() {
     runtime();
     let root = TempDir::new("cycles");

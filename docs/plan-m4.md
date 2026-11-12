@@ -943,3 +943,24 @@ test. Keputusan baru: D79, D80, D81.
     rantai konflik, preferensi lock; e2e dependency `path` yang meminta
     versi (dan error di file-nya), dan arsip registry dengan dependency
     `path` yang ditolak.
+- [x] **R4: Setiap paket melihat dependency-nya sendiri** (D80, T103).
+  - **Loader:** `DepRoot::imported` mencatat paket mana yang
+    mendeklarasikan sebuah dependency, dengan nama modulnya di sana.
+    Resolver memetakan nama itu hanya untuk paket tersebut. Sebelumnya
+    semua dependency, juga yang transitif, menjadi modul tingkat atas
+    program.
+  - **Nama muat:** setiap paket dimuat sekali, di bawah nama modulnya,
+    atau dengan `~2` kalau nama itu sudah dipakai paket lain atau modul
+    program. Jadi dua paket boleh punya dependency berbeda dengan nama
+    `Logger`, dan `src/right.hex` milik app tidak bentrok dengan `right`
+    milik `left`. Keterbatasan: `hex doc` menampilkan nama dengan `~2`
+    itu.
+  - **Bentrokan** dicek per paket, di `hex.toml` paket itu, jadi selalu
+    bisa diperbaiki dengan `as`.
+  - **Dependency** hanya melihat modulnya sendiri, dependency-nya dan
+    stdlib, tidak pernah file program yang memakainya.
+  - **Pesan:** modul yang hanya dependency paket lain memberi "`Right` is
+    a dependency of another package; add it to `[dependencies]`".
+  - **Test:** e2e dengan dependency transitif, modul app yang bernama sama
+    dengan dependency transitif, dua `Logger` berbeda, dan error untuk
+    dependency transitif yang dipakai app.
