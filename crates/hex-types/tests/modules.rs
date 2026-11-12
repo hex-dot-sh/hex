@@ -220,3 +220,24 @@ fn spreading_types_from_other_files() {
         )],
     ));
 }
+
+#[test]
+fn impls_across_files() {
+    // T99, §8: the `impl` in the type's file is accepted; one in a third
+    // file is in neither module, and covers the type a second time.
+    insta::assert_snapshot!(program(
+        "impl Text.Describe for Shapes.point = {\n  let describe = p => \"again\"\n}\n\
+         let shown = 1\n",
+        &[
+            (
+                "text.hex",
+                "pub trait Describe = {\n  let describe: self => string\n}\n",
+            ),
+            (
+                "shapes.hex",
+                "pub type point = {x: int}\n\
+                 impl Text.Describe for point = {\n  let describe = p => `point ${p.x}`\n}\n",
+            ),
+        ],
+    ));
+}

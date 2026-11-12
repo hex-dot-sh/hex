@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
+use crate::check::BUILT_IN_TRAITS;
 use crate::loader::{module_name, Loader, NoFiles};
 use crate::stdlib;
 use crate::suggest::closest;
@@ -64,6 +65,14 @@ pub struct TraitInfo {
     pub members: Vec<DefId>,
 }
 
+/// An `impl` (T99): what `self` stands for in it, the type it is for, and
+/// the `module` it is in, or `None` at the top of its file.
+#[derive(Clone, Debug)]
+pub struct ImplInfo {
+    pub self_type: DefId,
+    pub module: Option<DefId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefKind {
     /// A value bound by `let`, a parameter or a pattern. `mutable` for
@@ -96,6 +105,11 @@ pub struct Resolution {
     pub modules: HashMap<DefId, Members>,
     /// Each trait declared in the program, by its definition (T98).
     pub traits: HashMap<DefId, TraitInfo>,
+    /// Each `impl`, by the span of its trait (T99).
+    pub impls: HashMap<Span, ImplInfo>,
+    /// The `module` that each type and trait is declared in, or `None` at
+    /// the top of its file: where an `impl` of it may go (§8, T99).
+    pub enclosing: HashMap<DefId, Option<DefId>>,
     /// The files loaded for the modules the program uses, each after the
     /// files it uses, so they can be checked in this order (D14).
     pub files: Vec<LoadedFile>,
@@ -392,6 +406,8 @@ struct Resolver<'a> {
     /// Where `self` may name a type: in a trait, the trait's `self`; in an
     /// `impl`, the type it is for (T99).
     self_type: SelfType,
+    /// The `module` items being resolved, innermost last.
+    module_stack: Vec<DefId>,
 }
 
 /// What `self` names in a type.
@@ -400,7 +416,8 @@ enum SelfType {
     Nothing,
     /// The trait's `self` variable.
     Trait(DefId),
-    Impl,
+    /// What the `impl` names `self`, which the checker makes its type.
+    Impl(DefId),
 }
 
 /// Built-in names (D21.6 for `panic`), including the error types that the
@@ -458,6 +475,7 @@ impl<'a> Resolver<'a> {
             tests: false,
             test_file: None,
             self_type: SelfType::Nothing,
+            module_stack: Vec::new(),
         }
     }
 
@@ -511,6 +529,10 @@ impl<'a> Resolver<'a> {
         });
         if let Some(span) = span {
             self.res.bindings.insert(span, id);
+        }
+        if matches!(kind, DefKind::Type | DefKind::Trait) {
+            let module = self.module_stack.last().copied();
+            self.res.enclosing.insert(id, module);
         }
         id
     }
@@ -1141,8 +1163,11 @@ impl<'a> Resolver<'a> {
     }
 
     fn item(&mut self, item: &Item, top_level: bool) {
-        // Each top-level item gets its own implicit type variables (D5).
-        self.type_vars = TypeVars::Implicit(Vec::new());
+        // Each top-level item gets its own implicit type variables (D5);
+        // the operations of an `impl` share those of its type (T99).
+        if !matches!(self.self_type, SelfType::Impl(_)) {
+            self.type_vars = TypeVars::Implicit(Vec::new());
+        }
         let outer = std::mem::replace(&mut self.visibility, item.visibility);
         match &item.kind {
             ItemKind::Let(binding) => {
@@ -1185,7 +1210,9 @@ impl<'a> Resolver<'a> {
             }
             ItemKind::Module { name, items } => {
                 let id = self.new_def(&name.text, DefKind::Module, Some(name.span));
+                self.module_stack.push(id);
                 let members = self.items(items, top_level);
+                self.module_stack.pop();
                 self.res.modules.insert(id, members);
                 self.scope().modules.push((name.text.clone(), id));
             }
@@ -1195,10 +1222,27 @@ impl<'a> Resolver<'a> {
                 members,
             } => self.trait_item(name, params, members),
             ItemKind::Impl {
-                for_type, items, ..
+                trait_ref,
+                for_type,
+                bounds,
+                items,
             } => {
+                self.trait_use(&trait_ref.path);
+                trait_ref.args.iter().for_each(|arg| self.type_expr(arg));
                 self.type_expr(for_type);
-                let outer = std::mem::replace(&mut self.self_type, SelfType::Impl);
+                for bound in bounds {
+                    self.type_var(&bound.var);
+                }
+                // `self` is written without a declaration, so it has no span.
+                let self_id = self.new_def("self", DefKind::TypeVar, None);
+                self.res.impls.insert(
+                    trait_ref.span,
+                    ImplInfo {
+                        self_type: self_id,
+                        module: self.module_stack.last().copied(),
+                    },
+                );
+                let outer = std::mem::replace(&mut self.self_type, SelfType::Impl(self_id));
                 self.items(items, top_level);
                 self.self_type = outer;
             }
@@ -1461,11 +1505,9 @@ impl<'a> Resolver<'a> {
     /// `self` in a type: the type that implements the trait (§8).
     fn self_type_use(&mut self, name: &Name) {
         match self.self_type {
-            SelfType::Trait(id) => {
+            SelfType::Trait(id) | SelfType::Impl(id) => {
                 self.res.uses.insert(name.span, id);
             }
-            // The type the `impl` is for (T99).
-            SelfType::Impl => {}
             SelfType::Nothing => self.report(
                 Diagnostic::error("`self` is used outside a trait", name.span)
                     .with_label("no trait here")
@@ -1475,6 +1517,63 @@ impl<'a> Resolver<'a> {
                     ),
             ),
         }
+    }
+
+    /// The trait an `impl` names (T99): a trait declared in the program,
+    /// found as a module is. A built-in trait is left to the checker.
+    fn trait_use(&mut self, path: &Path) {
+        let last = path.last();
+        if path.segments.len() == 1 && BUILT_IN_TRAITS.contains(&last.text.as_str()) {
+            return;
+        }
+        let id = match path.segments.split_last() {
+            Some((_, [])) => match self.find(Ns::Module, &last.text) {
+                Some(id) => id,
+                None => {
+                    let text = &last.text;
+                    let traits: Vec<&str> = self
+                        .scopes
+                        .iter()
+                        .flat_map(|scope| scope.modules.iter())
+                        .filter(|(_, id)| self.res.defs[id.0 as usize].kind == DefKind::Trait)
+                        .map(|(n, _)| n.as_str())
+                        .collect();
+                    let help = match closest(text, traits) {
+                        Some(c) => format!("did you mean `{c}`?"),
+                        None => format!(
+                            "declare it with `trait {text} = {{ ... }}`, or name a trait of \
+                             another module, as in `Shapes.{text}`"
+                        ),
+                    };
+                    self.report(
+                        Diagnostic::error(format!("cannot find trait `{text}`"), last.span)
+                            .with_label("not found")
+                            .with_help(help),
+                    );
+                    return;
+                }
+            },
+            Some((_, modules)) => {
+                let Some(module) = self.module(modules) else {
+                    return;
+                };
+                let Some(id) = self.member(module, modules, Ns::Module, last) else {
+                    return;
+                };
+                id
+            }
+            None => return,
+        };
+        if self.res.defs[id.0 as usize].kind != DefKind::Trait {
+            let text = &last.text;
+            self.report(
+                Diagnostic::error(format!("`{text}` is a module, not a trait"), last.span)
+                    .with_label("not a trait")
+                    .with_help("an `impl` names a trait, declared with `trait Name = { ... }`"),
+            );
+            return;
+        }
+        self.res.uses.insert(last.span, id);
     }
 
     /// `trait Name<'a> = { let member: type }` (§8, T98): a definition

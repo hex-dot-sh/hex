@@ -489,6 +489,7 @@ fn item_symbol(file: &SourceFile, item: &Item) -> Vec<Symbol> {
             trait_ref,
             for_type,
             items,
+            ..
         } => vec![Symbol {
             name: format!(
                 "{} for {}",

@@ -218,7 +218,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       - `hex fmt` sudah benar dan idempoten (snapshot);
       - di LSP, hover anggota menampilkan `self => option<'a>`;
       - outline menampilkan trait beserta anggotanya.
-- [ ] **T99: `impl` dan coherence** (reference §8, D71).
+- [x] **T99: `impl` dan coherence** (reference §8, D71).
   - **Bentuk:** `impl Trait for type = { let member = ... }`. Setiap
     anggota wajib ada, tidak ada anggota tambahan, dan tipenya sama
     dengan deklarasi setelah `self` diganti.
@@ -231,6 +231,50 @@ hex-lsp     completion, signature help, rename, workspace symbol,
   - **Test:** error untuk anggota yang kurang, tipe yang salah, `impl`
     ganda, `impl` di modul ketiga, dan `impl` generik yang bound-nya
     kurang.
+  - **Catatan hasil.**
+    - **Parser:** `impl Trait for t<'a> where 'a: Show = { ... }`, dengan
+      `bounds` baru di AST, printer AST dan `hex fmt`.
+    - **Resolver:**
+      - trait di `impl` dicari seperti modul. Ada error "cannot find
+        trait" (dengan saran) dan "is a module, not a trait"; nama trait
+        bawaan dibiarkan untuk T101;
+      - `self` di `impl` punya definisinya sendiri;
+      - semua anggota `impl` berbagi variabel tipe dari tipe target;
+      - `Resolution::enclosing` mencatat modul tempat setiap tipe dan
+        trait dideklarasikan.
+    - **`self` sebagai variabel:** sejak T99, `self` (dan setiap nama yang
+      menunjuk ke variabel tipe) menjadi variabel rigid di checker. Di
+      T98, `self` menjadi tipe bernama. Tanpa perbaikan ini `self` tidak
+      bisa disubstitusi.
+    - **Checker:**
+      - trait dicek lebih dulu di setiap daftar item, supaya `impl` di
+        atas trait-nya tetap tahu trait itu;
+      - `Checked::traits` menyimpan tipe setiap anggota, dengan `self` dan
+        parameter sebagai variabel;
+      - setiap anggota `impl` diperiksa terhadap tipe itu setelah
+        substitusi, dan tipe yang diharapkan juga menjadi petunjuk
+        inferensi (`p => p.x` tahu `p` adalah `point`);
+      - `Checked::impls` mencatat setiap `impl` dan binding-nya untuk
+        T100.
+    - **Error:**
+      - anggota yang kurang, beserta tipe yang diharapkan;
+      - anggota yang bukan milik trait, atau yang didefinisikan dua kali;
+      - `let rec` dan pola yang bukan nama;
+      - jumlah argumen tipe trait yang salah;
+      - bound yang kurang di `impl` generik ("add `where 'a: Show` after
+        the type of the `impl`");
+      - variabel `where` yang tidak ada di tipe;
+      - `impl` untuk trait bawaan masih "not supported yet" sampai T101.
+    - **Coherence:**
+      - `impl` harus berada di modul (file atau `module` inline) milik
+        trait atau milik tipe kepalanya;
+      - untuk tipe bawaan, hanya di modul trait;
+      - dua `impl` satu trait dilarang kalau tipenya bisa sama, dengan
+        variabel dianggap tipe apa pun. Ini dicek di seluruh program,
+        juga antar-file;
+      - `array<int>` dan `array<string>` boleh punya `impl` masing-masing.
+    - **Belum:** anggota `impl` belum menghasilkan kode, karena belum ada
+      yang memanggilnya (T100).
 - [ ] **T100: Memanggil anggota trait dan bound `where`** (D70).
   - **Pemanggilan:** anggota dipanggil dengan sintaks D70, dan `where 'a:
     Trait` berlaku untuk trait buatan pengguna. Generalisasi menyimpulkan

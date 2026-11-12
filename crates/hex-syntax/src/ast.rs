@@ -88,10 +88,13 @@ pub enum ItemKind {
         params: Vec<Name>,
         members: Vec<Item>,
     },
-    /// `impl Show for point = { let show = ... }`
+    /// `impl Show for point = { let show = ... }`, or for a generic type
+    /// with bounds on its variables: `impl Show for box<'a> where 'a: Show`
+    /// (D71).
     Impl {
         trait_ref: TraitRef,
         for_type: TypeExpr,
+        bounds: Vec<Bound>,
         items: Vec<Item>,
     },
     /// `open Geometry`

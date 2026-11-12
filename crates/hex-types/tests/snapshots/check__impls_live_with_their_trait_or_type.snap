@@ -1,0 +1,20 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"module Text = {\\n  pub trait Describe = {\\n    let describe: self => string\\n  }\\n  impl Describe for int = {\\n    let describe = n => `int ${n}`\\n  }\\n}\\n\\nmodule Shapes = {\\n  pub type point = {x: int}\\n  impl Text.Describe for point = {\\n    let describe = p => `point ${p.x}`\\n  }\\n  pub type circle = {r: float}\\n}\\n\\nmodule Elsewhere = {\\n  impl Text.Describe for Shapes.circle = {\\n    let describe = c => \\\"circle\\\"\\n  }\\n  impl Text.Describe for string = {\\n    let describe = s => s\\n  }\\n}\\n\\ntype box<'a> = {value: 'a}\\nimpl Text.Describe for box<'a> where 'a: Show = {\\n  let describe = b => `${b.value}`\\n}\\n\")"
+---
+
+error: this `impl` is in neither the module of `Describe` nor of `circle`
+  --> test.hex:19:8
+   |
+19 |   impl Text.Describe for Shapes.circle = {
+   |        ^^^^^^^^^^^^^ in another module
+   |
+   = help: move it to the module of `Describe` or of `circle`: a type has one `impl` of a trait, next to one of them
+
+error: this `impl` is in neither the module of `Describe` nor of `string`
+  --> test.hex:22:8
+   |
+22 |   impl Text.Describe for string = {
+   |        ^^^^^^^^^^^^^ in another module
+   |
+   = help: move it to the module of `Describe`: a built-in type's `impl` lives with the trait

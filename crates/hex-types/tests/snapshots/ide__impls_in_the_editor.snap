@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/ide.rs
+expression: "dump(\"\\\ntrait Describe = {\n  let describe: self => string\n}\ntype point = {x: int}\nimpl Describe for point = {\n     ^trait\n  let describe = p => `${p.x}`\n      ^member\n                 ^param\n}\n\",)"
+---
+@79 trait
+  hover: trait Describe
+  def: test.hex:1:7-1:15
+  type: test.hex:1:7-1:15
+  refs:
+    test.hex:1:7-1:15
+    test.hex:5:6-5:14
+@108 member
+  hover: point => string
+  def: test.hex:6:7-6:15
+  type: test.hex:4:6-4:11
+  refs:
+    test.hex:6:7-6:15
+@119 param
+  hover: point
+  def: test.hex:6:18-6:19
+  type: test.hex:4:6-4:11
+  refs:
+    test.hex:6:18-6:19
+    test.hex:6:26-6:27
+symbols:
+trait Describe 1:7 Describe
+  function describe 2:7 describe
+record point 4:6 point
+  field x 4:15 x
+impl Describe for point 5:6 Describe
+  function describe 6:7 describe

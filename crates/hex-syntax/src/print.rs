@@ -69,6 +69,7 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
         ItemKind::Impl {
             trait_ref,
             for_type,
+            bounds,
             items,
         } => {
             let mut head = path(&trait_ref.path);
@@ -77,6 +78,14 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
                 head.push_str(&format!("<{}>", args.join(", ")));
             }
             let _ = write!(out, "{pad}(impl{vis} {head} for {}", type_expr(for_type));
+            for bound in bounds {
+                let _ = write!(
+                    out,
+                    " (where {}: {})",
+                    bound.var.text,
+                    path(&bound.trait_name)
+                );
+            }
             print_items(out, items, indent);
             writeln!(out, ")")
         }

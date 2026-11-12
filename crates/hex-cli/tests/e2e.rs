@@ -323,6 +323,26 @@ fn declared_traits_build() {
 }
 
 #[test]
+fn impls_build() {
+    // T99: `impl`s are checked; nothing calls their operations yet (T100),
+    // so they add no code.
+    let run = run(
+        "impls",
+        "trait Describe = {\n  let describe: self => string\n}\n\
+         type point = {x: int}\n\
+         impl Describe for point = {\n  let describe = p => `point ${p.x}`\n}\n\
+         type box<'a> = {value: 'a}\n\
+         impl Describe for box<'a> where 'a: Show = {\n  let describe = b => `box ${b.value}`\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(\"impls checked\")\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "impls checked\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn command_line_errors() {
     for (args, message) in [
         (vec!["build"], "give one file"),

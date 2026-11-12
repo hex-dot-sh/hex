@@ -200,6 +200,26 @@ let n = 1
 }
 
 #[test]
+fn impls_in_the_editor() {
+    // T99: an operation of an `impl` has the trait's type with `self` the
+    // type; the trait goes to its declaration.
+    insta::assert_snapshot!(dump(
+        "\
+trait Describe = {
+  let describe: self => string
+}
+type point = {x: int}
+impl Describe for point = {
+     ^trait
+  let describe = p => `${p.x}`
+      ^member
+                 ^param
+}
+",
+    ));
+}
+
+#[test]
 fn a_module_file_is_not_told_it_lacks_main() {
     let file = SourceFile::new("geometry.hex", "pub let origin = 0\n");
     let analysis = analyze(file, &mut NoFiles);

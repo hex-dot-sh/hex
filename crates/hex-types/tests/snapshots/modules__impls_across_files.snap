@@ -1,0 +1,26 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"impl Text.Describe for Shapes.point = {\\n  let describe = p => \\\"again\\\"\\n}\\n\\\n         let shown = 1\\n\",\n&[(\"text.hex\",\n\"pub trait Describe = {\\n  let describe: self => string\\n}\\n\",),\n(\"shapes.hex\",\n\"pub type point = {x: int}\\n\\\n                 impl Text.Describe for point = {\\n  let describe = p => `point ${p.x}`\\n}\\n\",),],)"
+---
+loaded: [std/prelude.hex, text.hex, shapes.hex]
+shown: int
+
+error: this `impl` is in neither the module of `Describe` nor of `Shapes.point`
+ --> main.hex:1:6
+  |
+1 | impl Text.Describe for Shapes.point = {
+  |      ^^^^^^^^^^^^^ in another module
+  |
+  = help: move it to the module of `Describe` or of `Shapes.point`: a type has one `impl` of a trait, next to one of them
+
+error: `Describe` is implemented twice for `Shapes.point`
+ --> main.hex:1:6
+  |
+1 | impl Text.Describe for Shapes.point = {
+  |      ^^^^^^^^^^^^^ implemented again here
+ ::: shapes.hex:2:6
+  |
+2 | impl Text.Describe for point = {
+  |      ------------- first implemented here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type

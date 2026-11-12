@@ -1155,6 +1155,28 @@ fn trait_operations_are_not_called_yet() {
 }
 
 #[test]
+fn impls_are_checked() {
+    // T99: each operation has the trait's type with `self` the type,
+    // which guides inference; generic types with `where`, trait arguments.
+    insta::assert_snapshot!(dump("trait Describe = {\n  let describe: self => string\n  let named: (self, string) => self\n}\n\ntype point = {x: int, y: int, label: string}\n\nimpl Describe for point = {\n  let describe = p => `(${p.x}, ${p.y})`\n  let named = (p, label) => {...p, label}\n}\n\ntype box<'a> = {value: 'a}\n\nimpl Describe for box<'a> where 'a: Show = {\n  let describe = b => `box ${b.value}`\n  let named = (b, _) => b\n}\n\ntrait Container<'a> = {\n  let first: self => option<'a>\n}\n\nimpl Container<int> for array<int> = {\n  let first = xs => xs->Array.get(0)\n}\nlet shown = 1\n"));
+}
+
+#[test]
+fn impl_errors() {
+    // T99: a wrong type, an operation the trait does not declare or one
+    // missing, an `impl` twice, a missing bound, a bound off the type, an
+    // operation twice, an unknown trait, a built-in trait (T101), and the
+    // trait's type arguments.
+    insta::assert_snapshot!(dump("trait Describe = {\n  let describe: self => string\n  let named: (self, string) => self\n}\n\ntype point = {x: int, y: int}\ntype box<'a> = {value: 'a}\n\nimpl Describe for point = {\n  let describe = p => p.x\n  let extra = 1\n}\n\nimpl Describe for point = {\n  let describe = p => \"again\"\n  let named = (p, _) => p\n}\n\nimpl Describe for box<'a> = {\n  let describe = b => `box ${b.value}`\n  let named = (b, _) => b\n}\n\nimpl Describe for int where 'b: Show = {\n  let describe = n => \"int\"\n  let describe = n => \"twice\"\n  let named = (n, _) => n\n}\n\nimpl Describes for point = {\n  let describe = p => \"x\"\n}\n\nimpl Show for point = {\n  let show = p => \"p\"\n}\n\ntrait Container<'a> = {\n  let first: self => option<'a>\n}\n\nimpl Container for array<int> = {\n  let first = xs => xs->Array.get(0)\n}\n"));
+}
+
+#[test]
+fn impls_live_with_their_trait_or_type() {
+    // T99, §8: in the trait's module or the type's.
+    insta::assert_snapshot!(dump("module Text = {\n  pub trait Describe = {\n    let describe: self => string\n  }\n  impl Describe for int = {\n    let describe = n => `int ${n}`\n  }\n}\n\nmodule Shapes = {\n  pub type point = {x: int}\n  impl Text.Describe for point = {\n    let describe = p => `point ${p.x}`\n  }\n  pub type circle = {r: float}\n}\n\nmodule Elsewhere = {\n  impl Text.Describe for Shapes.circle = {\n    let describe = c => \"circle\"\n  }\n  impl Text.Describe for string = {\n    let describe = s => s\n  }\n}\n\ntype box<'a> = {value: 'a}\nimpl Text.Describe for box<'a> where 'a: Show = {\n  let describe = b => `${b.value}`\n}\n"));
+}
+
+#[test]
 fn not_supported_yet() {
     insta::assert_snapshot!(dump(
         "trait Describe = {\n  let describe: self => string\n}\n\

@@ -1,0 +1,7 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: formatted
+---
+impl Describe for box<'a> where 'a: Show = {
+  let describe = b => `box ${b.value}`
+}

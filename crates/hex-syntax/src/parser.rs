@@ -1079,6 +1079,7 @@ impl Parser<'_> {
         let trait_ref = self.trait_ref()?;
         self.expect(TokenKind::For, "`for` and a type")?;
         let for_type = self.type_expr()?;
+        let bounds = self.where_clause()?;
         let items = self.item_body("impl", start.to(for_type.span))?;
         for item in &items {
             if !matches!(item.kind, ItemKind::Let(_) | ItemKind::LetRec(_)) {
@@ -1096,6 +1097,7 @@ impl Parser<'_> {
         Ok(ItemKind::Impl {
             trait_ref,
             for_type,
+            bounds,
             items,
         })
     }

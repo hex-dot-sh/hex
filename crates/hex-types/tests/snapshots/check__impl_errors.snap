@@ -1,0 +1,87 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n  let named: (self, string) => self\\n}\\n\\ntype point = {x: int, y: int}\\ntype box<'a> = {value: 'a}\\n\\nimpl Describe for point = {\\n  let describe = p => p.x\\n  let extra = 1\\n}\\n\\nimpl Describe for point = {\\n  let describe = p => \\\"again\\\"\\n  let named = (p, _) => p\\n}\\n\\nimpl Describe for box<'a> = {\\n  let describe = b => `box ${b.value}`\\n  let named = (b, _) => b\\n}\\n\\nimpl Describe for int where 'b: Show = {\\n  let describe = n => \\\"int\\\"\\n  let describe = n => \\\"twice\\\"\\n  let named = (n, _) => n\\n}\\n\\nimpl Describes for point = {\\n  let describe = p => \\\"x\\\"\\n}\\n\\nimpl Show for point = {\\n  let show = p => \\\"p\\\"\\n}\\n\\ntrait Container<'a> = {\\n  let first: self => option<'a>\\n}\\n\\nimpl Container for array<int> = {\\n  let first = xs => xs->Array.get(0)\\n}\\n\")"
+---
+
+error: cannot find trait `Describes`
+  --> test.hex:30:6
+   |
+30 | impl Describes for point = {
+   |      ^^^^^^^^^ not found
+   |
+   = help: did you mean `Describe`?
+
+error: mismatched types
+  --> test.hex:10:23
+   |
+10 |   let describe = p => p.x
+   |                       ^^^ expected `string`, found `int`
+
+error: `extra` is not an operation of `Describe`
+  --> test.hex:11:7
+   |
+11 |   let extra = 1
+   |       ^^^^^ `Describe` declares no `extra`
+   |
+   = help: the operations of `Describe` are `describe`, `named`; move a helper outside the `impl`
+
+error: `impl Describe for point` does not define `named`
+ --> test.hex:9:6
+  |
+9 | impl Describe for point = {
+  |      ^^^^^^^^ `named` is missing
+  |
+  = help: add `let named = ...`, of type `(point, string) => point`
+
+error: `Describe` is implemented twice for `point`
+  --> test.hex:14:6
+   |
+ 9 | impl Describe for point = {
+   |      -------- first implemented here
+...
+14 | impl Describe for point = {
+   |      ^^^^^^^^ implemented again here
+   |
+   = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: cannot use `${}` on `'a`
+  --> test.hex:20:30
+   |
+20 |   let describe = b => `box ${b.value}`
+   |                              ^^^^^^^ `'a` might not implement `Show`
+   |
+   = help: add `where 'a: Show` after the type of the `impl`
+
+error: `'b` is not a variable of the `impl`'s type
+  --> test.hex:24:29
+   |
+24 | impl Describe for int where 'b: Show = {
+   |                             ^^ not in the type after `for`
+   |
+   = help: bound a variable of the type, or remove `'b` from `where`
+
+error: `describe` is defined twice in this `impl`
+  --> test.hex:26:7
+   |
+25 |   let describe = n => "int"
+   |       -------- first defined here
+26 |   let describe = n => "twice"
+   |       ^^^^^^^^ defined again here
+   |
+   = help: remove one of them
+
+error: `impl` blocks for built-in traits are not supported yet
+  --> test.hex:34:6
+   |
+34 | impl Show for point = {
+   |      ^^^^ planned for M4
+   |
+   = help: Eq, Ord, Hash and Show come automatically for now
+
+error: `Container` takes 1 type argument, but 0 were given
+  --> test.hex:42:6
+   |
+42 | impl Container for array<int> = {
+   |      ^^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `Container<'a>`

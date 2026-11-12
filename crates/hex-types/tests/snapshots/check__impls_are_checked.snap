@@ -1,0 +1,5 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n  let named: (self, string) => self\\n}\\n\\ntype point = {x: int, y: int, label: string}\\n\\nimpl Describe for point = {\\n  let describe = p => `(${p.x}, ${p.y})`\\n  let named = (p, label) => {...p, label}\\n}\\n\\ntype box<'a> = {value: 'a}\\n\\nimpl Describe for box<'a> where 'a: Show = {\\n  let describe = b => `box ${b.value}`\\n  let named = (b, _) => b\\n}\\n\\ntrait Container<'a> = {\\n  let first: self => option<'a>\\n}\\n\\nimpl Container<int> for array<int> = {\\n  let first = xs => xs->Array.get(0)\\n}\\nlet shown = 1\\n\")"
+---
+shown: int

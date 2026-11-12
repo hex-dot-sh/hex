@@ -232,3 +232,13 @@ fn traits_come_out_in_one_layout() {
     insta::assert_snapshot!(formatted);
     idempotent("traits", &formatted);
 }
+
+#[test]
+fn impls_come_out_in_one_layout() {
+    // T99: an `impl` with `where` on its type's variables.
+    let messy = "impl Describe for box<'a>   where 'a:Show = {\n\
+                 let describe = b =>  `box ${b.value}`\n}\n";
+    let formatted = fmt(messy);
+    insta::assert_snapshot!(formatted);
+    idempotent("impls", &formatted);
+}

@@ -90,7 +90,28 @@ const ITEM_LEVEL: u32 = 1;
 const TRAITS: [&str; 5] = ["Eq", "Ord", "Hash", "Show", "Num"];
 
 /// The traits Hex defines (§8), which a program cannot declare again.
-const BUILT_IN_TRAITS: [&str; 7] = ["Eq", "Ord", "Hash", "Show", "Num", "Iterable", "From"];
+pub(crate) const BUILT_IN_TRAITS: [&str; 7] =
+    ["Eq", "Ord", "Hash", "Show", "Num", "Iterable", "From"];
+
+/// Whether some type is both `a` and `b`, the variables of either being
+/// any type: two `impl`s of one trait for them would overlap (§8).
+fn overlaps(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Var(_), _) | (_, Type::Var(_)) | (Type::Error, _) | (_, Type::Error) => true,
+        (Type::Con(x, xs), Type::Con(y, ys)) => {
+            x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+        }
+        (Type::Tuple(xs), Type::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+        }
+        (Type::Fun(xs, x), Type::Fun(ys, y)) => {
+            xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|(a, b)| overlaps(&a.ty, &b.ty))
+                && overlaps(x, y)
+        }
+        _ => false,
+    }
+}
 
 /// Whether the type written `ty` mentions `self`.
 fn uses_self(ty: &TypeExpr) -> bool {
@@ -139,7 +160,32 @@ pub struct Checked {
     /// The closures given to `Shared.modify`, by span: each gives back the
     /// last value of its `mut` parameter with its result (D56).
     pub gives_back: HashSet<Span>,
+    /// Each trait declared in the program (T98, T99).
+    pub traits: HashMap<DefId, TraitSig>,
+    /// Each `impl` of a declared trait, in the order checked (T99).
+    pub impls: Vec<ImplRecord>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// The operations of a trait (§8): each one's type, with `self` and the
+/// trait's parameters as the variables `self_var` and `params`.
+#[derive(Clone, Debug)]
+pub struct TraitSig {
+    pub self_var: TyVar,
+    pub params: Vec<TyVar>,
+    pub members: Vec<(DefId, Type)>,
+}
+
+/// An `impl` of a declared trait (T99): the type it is for, whose
+/// variables are its own, and the binding that implements each operation.
+#[derive(Clone, Debug)]
+pub struct ImplRecord {
+    pub trait_def: DefId,
+    pub for_type: Type,
+    /// Each operation of the trait, with the `let` of the `impl` for it.
+    pub members: Vec<(DefId, DefId)>,
+    /// The trait in `impl Trait for type`.
+    pub span: Span,
 }
 
 /// A value the runtime keeps, which has no Eq, Ord or Hash.
@@ -179,6 +225,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
             test: false,
         }],
         test_function: false,
+        in_impl: false,
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -358,6 +405,9 @@ struct Checker<'a> {
     /// Set for the next function checked: a test without an annotation
     /// (D42).
     test_function: bool,
+    /// Set while the operations of an `impl` are checked, whose bounds go
+    /// on the `impl` (T99).
+    in_impl: bool,
 }
 
 /// What `return`, `break` and `continue` refer to at some point.
@@ -637,10 +687,12 @@ impl Checker<'_> {
     fn trait_help(&mut self, ty: &Type, missing: Trait, op: Option<BinaryOp>) -> String {
         if self.is_rigid(ty) && missing != Trait::Integer {
             let [name] = self.show(&[ty]).try_into().expect("one");
-            return format!(
-                "add `where {name}: {}` to the function's signature",
-                missing.name()
-            );
+            let place = if self.in_impl {
+                "after the type of the `impl`"
+            } else {
+                "to the function's signature"
+            };
+            return format!("add `where {name}: {}` {place}", missing.name());
         }
         let ty = self.subst.shallow(ty);
         match missing {
@@ -738,6 +790,13 @@ impl Checker<'_> {
 
     fn items(&mut self, items: &[Item]) {
         let stdlib = self.res.stdlib_files.contains(&self.file);
+        // Traits first, so an `impl` above its trait knows it (T99).
+        for item in items {
+            if let ItemKind::Trait { name, members, .. } = &item.kind {
+                self.type_vars.clear();
+                self.trait_item(name, members);
+            }
+        }
         for item in items {
             self.type_vars.clear();
             if !stdlib {
@@ -794,13 +853,13 @@ impl Checker<'_> {
                         self.check_flags(type_item);
                     }
                 }
-                ItemKind::Trait { name, members, .. } => self.trait_item(name, members),
-                ItemKind::Impl { trait_ref, .. } => self.not_yet(
-                    "`impl` blocks in a program",
-                    trait_ref.span,
-                    "M4",
-                    "Eq, Ord, Hash and Show come automatically; write a plain function instead",
-                ),
+                ItemKind::Trait { .. } => {}
+                ItemKind::Impl {
+                    trait_ref,
+                    for_type,
+                    bounds,
+                    items,
+                } => self.impl_item(trait_ref, for_type, bounds, items),
                 // The resolver handles `open` and `include`.
                 ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
@@ -812,6 +871,23 @@ impl Checker<'_> {
     /// operation gets its type, generic in `self` and the trait's
     /// parameters, as a declaration without a value does.
     fn trait_item(&mut self, name: &Name, members: &[Item]) {
+        let Some(&trait_id) = self.res.bindings.get(&name.span) else {
+            return;
+        };
+        let Some(info) = self.res.traits.get(&trait_id) else {
+            return;
+        };
+        let var = |ty: Type| match ty {
+            Type::Var(var) => var,
+            _ => unreachable!("a rigid variable"),
+        };
+        let self_var = var(self.rigid(info.self_type));
+        let params = info.params.iter().map(|id| var(self.rigid(*id))).collect();
+        let mut sig = TraitSig {
+            self_var,
+            params,
+            members: Vec::new(),
+        };
         if BUILT_IN_TRAITS.contains(&name.text.as_str()) {
             let text = &name.text;
             self.report(
@@ -858,8 +934,308 @@ impl Checker<'_> {
                     self.subst.add_bound(var, t);
                 }
             }
+            if let Some(&id) = self.res.bindings.get(&member_name.span) {
+                sig.members.push((id, ty.clone()));
+            }
             self.bind_def(member_name.span, ty);
             self.generalize(&[member_name.span]);
+        }
+        self.out.traits.insert(trait_id, sig);
+    }
+
+    /// `impl Trait for type = { let ... }` (§8, T99): each operation of the
+    /// trait is defined once, with the trait's type for it, `self` being
+    /// the type; the `impl` is in the trait's module or the type's, and no
+    /// other `impl` of the trait covers the type.
+    fn impl_item(
+        &mut self,
+        trait_ref: &TraitRef,
+        for_type: &TypeExpr,
+        bounds: &[Bound],
+        items: &[Item],
+    ) {
+        let last = trait_ref.path.last();
+        let Some(&trait_id) = self.res.uses.get(&last.span) else {
+            if trait_ref.path.segments.len() == 1 && BUILT_IN_TRAITS.contains(&last.text.as_str()) {
+                self.not_yet(
+                    "`impl` blocks for built-in traits",
+                    trait_ref.span,
+                    "M4",
+                    "Eq, Ord, Hash and Show come automatically for now",
+                );
+            }
+            // Otherwise the resolver reported it.
+            return;
+        };
+        let Some(info) = self.res.impls.get(&trait_ref.span).cloned() else {
+            return;
+        };
+        let for_ty = self.type_expr(for_type);
+        self.type_vars.insert(info.self_type, for_ty.clone());
+        self.impl_bounds(for_type, bounds);
+        let args: Vec<Type> = trait_ref.args.iter().map(|a| self.type_expr(a)).collect();
+        let Some(sig) = self.out.traits.get(&trait_id).cloned() else {
+            return;
+        };
+        let trait_name = last.text.clone();
+        if args.len() != sig.params.len() {
+            self.wrong_arity(&trait_name, sig.params.len(), args.len(), trait_ref.span);
+            return;
+        }
+        let mut map: HashMap<TyVar, Type> = sig.params.iter().copied().zip(args).collect();
+        map.insert(sig.self_var, for_ty.clone());
+        let mut members: Vec<(DefId, DefId)> = Vec::new();
+        for item in items {
+            match &item.kind {
+                ItemKind::Let(binding) => {
+                    let PatternKind::Var(name) = &binding.pattern.kind else {
+                        self.report(
+                            Diagnostic::error(
+                                "an operation of an `impl` is defined by name",
+                                binding.pattern.span,
+                            )
+                            .with_label("not a name")
+                            .with_help(
+                                "write `let name = ...`, with the name of an operation of the trait",
+                            ),
+                        );
+                        self.let_binding(binding);
+                        continue;
+                    };
+                    let declared = sig
+                        .members
+                        .iter()
+                        .find(|(id, _)| self.res.def(*id).name == name.text)
+                        .cloned();
+                    let Some((member, ty)) = declared else {
+                        let names: Vec<String> = sig
+                            .members
+                            .iter()
+                            .map(|(id, _)| format!("`{}`", self.res.def(*id).name))
+                            .collect();
+                        let text = &name.text;
+                        self.report(
+                            Diagnostic::error(
+                                format!("`{text}` is not an operation of `{trait_name}`"),
+                                name.span,
+                            )
+                            .with_label(format!("`{trait_name}` declares no `{text}`"))
+                            .with_help(format!(
+                                "the operations of `{trait_name}` are {}; move a helper \
+                                 outside the `impl`",
+                                names.join(", ")
+                            )),
+                        );
+                        self.let_binding(binding);
+                        continue;
+                    };
+                    let id = self.res.bindings.get(&name.span).copied();
+                    if let Some((_, first)) = members.iter().find(|(m, _)| *m == member) {
+                        let text = &name.text;
+                        let mut diagnostic = Diagnostic::error(
+                            format!("`{text}` is defined twice in this `impl`"),
+                            name.span,
+                        )
+                        .with_label("defined again here")
+                        .with_help("remove one of them");
+                        if let Some(span) = self.res.def(*first).span {
+                            diagnostic = diagnostic.with_secondary(span, "first defined here");
+                        }
+                        self.report(diagnostic);
+                    }
+                    let expected = substitute(&ty, &map);
+                    let declared_at = self.res.def(member).span;
+                    self.impl_member(binding, &expected, &trait_name, declared_at);
+                    if let Some(id) = id {
+                        members.push((member, id));
+                    }
+                }
+                ItemKind::LetRec(bindings) => {
+                    for binding in bindings {
+                        self.report(
+                            Diagnostic::error(
+                                "an operation of an `impl` cannot be `let rec`",
+                                binding.name.span,
+                            )
+                            .with_label("defined with `let rec`")
+                            .with_help(
+                                "define it with `let`, and move the recursion into a function \
+                                 outside the `impl`",
+                            ),
+                        );
+                    }
+                }
+                // The parser reported anything else.
+                _ => {}
+            }
+        }
+        for (member, ty) in &sig.members {
+            if members.iter().any(|(m, _)| m == member) {
+                continue;
+            }
+            let expected = substitute(ty, &map);
+            let [shown, for_shown] = self
+                .show(&[&expected, &for_ty])
+                .try_into()
+                .expect("two types");
+            let name = self.res.def(*member).name.clone();
+            self.report(
+                Diagnostic::error(
+                    format!("`impl {trait_name} for {for_shown}` does not define `{name}`"),
+                    trait_ref.span,
+                )
+                .with_label(format!("`{name}` is missing"))
+                .with_help(format!("add `let {name} = ...`, of type `{shown}`")),
+            );
+        }
+        self.coherence(trait_id, &trait_name, &for_ty, trait_ref.span, info.module);
+        self.out.impls.push(ImplRecord {
+            trait_def: trait_id,
+            for_type: for_ty,
+            members,
+            span: trait_ref.span,
+        });
+    }
+
+    /// The `where` of an `impl` (D71): built-in traits on variables of its
+    /// type.
+    fn impl_bounds(&mut self, for_type: &TypeExpr, bounds: &[Bound]) {
+        let mut vars = Vec::new();
+        type_vars_in(for_type, &mut vars);
+        for bound in bounds {
+            let var = &bound.var.text;
+            let used = vars
+                .iter()
+                .any(|span| self.res.uses.get(span) == self.res.uses.get(&bound.var.span));
+            if !used {
+                self.report(
+                    Diagnostic::error(
+                        format!("`{var}` is not a variable of the `impl`'s type"),
+                        bound.var.span,
+                    )
+                    .with_label("not in the type after `for`")
+                    .with_help(format!(
+                        "bound a variable of the type, or remove `{var}` from `where`"
+                    )),
+                );
+                continue;
+            }
+            let name: Vec<&str> = bound
+                .trait_name
+                .segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect();
+            let name = name.join(".");
+            let Some(t) = Trait::from_name(&name) else {
+                self.not_yet(
+                    "declared traits in `where`",
+                    bound.trait_name.span,
+                    "M4",
+                    "use `Eq`, `Ord`, `Hash`, `Show` or `Num` for now",
+                );
+                continue;
+            };
+            if let Some(id) = self.res.uses.get(&bound.var.span) {
+                if let Type::Var(var) = self.rigid(*id) {
+                    self.subst.add_bound(var, t);
+                }
+            }
+        }
+    }
+
+    /// One operation of an `impl`: its value has the trait's type for it,
+    /// which also guides inference, as an annotation does.
+    fn impl_member(
+        &mut self,
+        binding: &Let,
+        expected: &Type,
+        trait_name: &str,
+        declared_at: Option<Span>,
+    ) {
+        self.in_impl = true;
+        self.subst.enter();
+        if let Some(annotation) = &binding.annotation {
+            let written = self.type_expr(annotation);
+            let origin = declared_at
+                .and_then(|span| Origin::new(span, format!("declared in `{trait_name}`")));
+            self.expect(&written, annotation.span, expected, origin);
+        }
+        let value = self.expr_hinted(&binding.value, expected);
+        let origin =
+            declared_at.and_then(|span| Origin::new(span, format!("declared in `{trait_name}`")));
+        self.expect(&value, binding.value.span, expected, origin);
+        self.pattern(&binding.pattern, expected);
+        self.subst.leave();
+        self.in_impl = false;
+        let mut names = Vec::new();
+        names_in(&binding.pattern, &mut names);
+        if is_value(&binding.value) {
+            self.generalize(&names);
+        }
+    }
+
+    /// Coherence (§8): an `impl` is in the module of its trait or of its
+    /// type, and covers no type another `impl` of the trait covers.
+    fn coherence(
+        &mut self,
+        trait_id: DefId,
+        trait_name: &str,
+        for_ty: &Type,
+        span: Span,
+        module: Option<DefId>,
+    ) {
+        let place = |checker: &Self, id: DefId| {
+            let module = checker.res.enclosing.get(&id).copied().flatten();
+            (checker.res.def(id).file, module)
+        };
+        let here = (self.file, module);
+        let resolved = self.subst.resolve(for_ty);
+        let type_def = match &resolved {
+            Type::Con(TyCon::Named(id), _) => Some(*id),
+            _ => None,
+        };
+        let home = type_def.is_some_and(|id| place(self, id) == here);
+        if place(self, trait_id) != here && !home {
+            let [shown] = self.show(&[for_ty]).try_into().expect("one type");
+            let help = match type_def {
+                Some(_) => format!(
+                    "move it to the module of `{trait_name}` or of `{shown}`: a type has one \
+                     `impl` of a trait, next to one of them"
+                ),
+                None => format!(
+                    "move it to the module of `{trait_name}`: a built-in type's `impl` lives \
+                     with the trait"
+                ),
+            };
+            self.report(
+                Diagnostic::error(
+                    format!(
+                        "this `impl` is in neither the module of `{trait_name}` nor of `{shown}`"
+                    ),
+                    span,
+                )
+                .with_label("in another module")
+                .with_help(help),
+            );
+        }
+        let earlier = self
+            .out
+            .impls
+            .iter()
+            .find(|i| i.trait_def == trait_id && overlaps(&i.for_type, &resolved))
+            .map(|i| i.span);
+        if let Some(first) = earlier {
+            let [shown] = self.show(&[for_ty]).try_into().expect("one type");
+            self.report(
+                Diagnostic::error(
+                    format!("`{trait_name}` is implemented twice for `{shown}`"),
+                    span,
+                )
+                .with_label("implemented again here")
+                .with_secondary(first, "first implemented here")
+                .with_help("remove one of them: a program has one `impl` of a trait for a type"),
+            );
         }
     }
 
@@ -3203,6 +3579,10 @@ impl Checker<'_> {
                     return Type::Error;
                 };
                 let def = self.res.def(*id);
+                // `self` in a trait or an `impl` (T98, T99).
+                if def.kind == DefKind::TypeVar {
+                    return self.rigid(*id);
+                }
                 if let Some((con, arity)) = TyCon::builtin(&def.name).filter(|_| def.span.is_none())
                 {
                     if args.len() != arity {

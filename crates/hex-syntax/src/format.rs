@@ -490,6 +490,7 @@ impl Formatter<'_> {
             ItemKind::Impl {
                 trait_ref,
                 for_type,
+                bounds,
                 items,
             } => {
                 let args: Vec<String> = trait_ref
@@ -504,9 +505,10 @@ impl Formatter<'_> {
                 };
                 concat(vec![
                     text(format!(
-                        "{vis}impl {}{args} for {} = ",
+                        "{vis}impl {}{args} for {}{} = ",
                         path_text(&trait_ref.path),
-                        self.type_expr(for_type, true)
+                        self.type_expr(for_type, true),
+                        bounds_text(bounds)
                     )),
                     self.item_block(items, item.span.end),
                 ])
