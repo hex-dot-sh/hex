@@ -112,6 +112,79 @@ unsafe fn array_data(object: *const Header) -> *mut u8 {
     ptr::read((object as *const u8).add(ARRAY_DATA) as *const *mut u8)
 }
 
+/// A Hex object with `tag` and `slot_bytes` of payload after it.
+///
+/// A record uses tag 0. A variant uses the case's index. `drop` releases
+/// object fields; numbers and an empty payload pass `None`.
+pub fn alloc_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
+    alloc_variant(slot_bytes, tag, drop)
+}
+
+/// The tag of `object`.
+///
+/// # Safety
+///
+/// `object` is a live variant or record.
+pub unsafe fn tag_of(object: *const Header) -> u64 {
+    read_u64(object, TAG)
+}
+
+/// The field at `offset` bytes from the first slot.
+///
+/// # Safety
+///
+/// `object` is a live object and `offset` is a field of type `T`.
+pub unsafe fn read_field<T: HexValue>(object: *mut Header, offset: usize) -> T {
+    T::read_elem(fields(object).add(offset))
+}
+
+/// Stores `value` at `offset` bytes from the first slot.
+///
+/// # Safety
+///
+/// `object` is a live object and `offset` is a field of `value`'s type.
+/// An object field stores a new object the container owns.
+pub unsafe fn write_field<T: HexValue>(object: *mut Header, offset: usize, value: T) {
+    T::write_elem(fields(object).add(offset), value);
+}
+
+/// Releases, shares, or promotes the object pointer at `offset`.
+///
+/// # Safety
+///
+/// `object` is a live object and `offset` holds an object pointer.
+pub unsafe fn field_mode(object: *mut Header, offset: usize, mode: u64) {
+    let slot = fields(object).add(offset) as *mut *mut Header;
+    let payload = ptr::read(slot);
+    if payload.is_null() {
+        return;
+    }
+    match mode {
+        RELEASE => hex_dec(payload),
+        SHARE => hex_share(payload),
+        PROMOTE => ptr::write(slot, hex_promote_field(payload)),
+        _ => {}
+    }
+}
+
+/// The address stored at `offset`.
+///
+/// # Safety
+///
+/// `object` is a live object and `offset` holds a pointer.
+pub unsafe fn read_ptr(object: *mut Header, offset: usize) -> *mut u8 {
+    ptr::read_unaligned(fields(object).add(offset) as *const *mut u8)
+}
+
+/// Stores `ptr` at `offset`.
+///
+/// # Safety
+///
+/// `object` is a live object and `offset` is a pointer slot.
+pub unsafe fn write_ptr(object: *mut Header, offset: usize, ptr: *mut u8) {
+    ptr::write_unaligned(fields(object).add(offset) as *mut *mut u8, ptr);
+}
+
 fn alloc_variant(slot: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
     unsafe {
         let object = hex_alloc(FIELDS as u64 + slot, drop);

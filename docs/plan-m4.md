@@ -689,11 +689,30 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime tidak berubah.
       Penjaga statistik di macOS lolos. Linux tidak dijalankan di mesin
       ini.
-- [ ] **T109: `#[hex::record]`, `#[hex::variant]`, `#[hex::opaque]`.**
+- [x] **T109: `#[hex::record]`, `#[hex::variant]`, `#[hex::opaque]`.**
   - **Record dan variant:** menjadi tipe Hex dengan tata letak runtime.
   - **Opaque:** menjadi tipe opaque, dan `Drop` Rust berjalan saat
     pemegang Hex terakhir selesai.
   - **Test:** e2e tanpa leak, dan `Drop` dipanggil tepat sekali.
+  - **Catatan hasil.**
+    - **Atribut:** `#[hex_ffi::record]`, `#[hex_ffi::variant]`, dan
+      `#[hex_ffi::opaque]` (juga `#[record]` setelah
+      `use hex_ffi::record`). Spec menulis `#[hex::record]`; crate-nya
+      `hex_ffi` karena nama `hex` sudah dipakai (D74).
+    - **Tata letak:** record tag 0, variant nomor kasus sesuai urutan
+      deklarasi, lalu slot 8 byte (16 untuk bilangan 128-bit), sama
+      seperti objek yang dibuat compiler. `src/native.hex` mendapat
+      `pub type point = { x: float, y: float }` dan
+      `pub type shape = | Circle(float) | Square(float)`.
+    - **Opaque:** `pub opaque type ticket = { handle: int }`. Nilai Rust
+      disimpan di `Box`. `Drop` berjalan saat `hex_dec` melepas pegangan
+      terakhir, dan pointer-nya dikosongkan supaya tidak jalan dua kali.
+    - **Test:** bolak-balik `Point`, `Named` (berisi string), dan
+      `Shape` tanpa sisa objek. `Ticket` di-`Drop` tepat sekali. E2e
+      `makePoint`, `circle`, dan `issue` mencetak `point`, `circle`,
+      `once`, dengan `HEX_LEAK_CHECK`.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime tidak berubah,
+      jadi penjaga statistik dan Linux tidak dijalankan.
 - [ ] **T110: Panic di batas dan `#[export(blocking)]`.**
   - **Panic:** panic Rust ditangkap di batas dan menjadi panic Hex biasa
     (D22), termasuk di dalam `Task.isolate`.

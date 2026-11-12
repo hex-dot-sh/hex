@@ -1,6 +1,8 @@
 //! The generated C entry, linked the way a user's crate is.
 
-use hex_ffi::{export, release, HexValue};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use hex_ffi::{export, opaque, record, release, variant, HexValue};
 
 #[export]
 pub fn slugify(title: String) -> String {
@@ -53,6 +55,75 @@ fn exported_entries_copy_and_do_not_leak() {
     let len = unsafe { hex_export_hex_ffi_length(word) };
     unsafe { release(word) };
     assert_eq!(len, 6);
+    assert_eq!(hex_runtime::object::live_objects(), before);
+}
+
+#[record]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[record]
+pub struct Named {
+    pub name: String,
+}
+
+#[variant]
+pub enum Shape {
+    Circle(f64),
+    Square(f64),
+}
+
+#[opaque]
+pub struct Ticket {
+    label: String,
+}
+
+static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let _ = self.label.len();
+        DROPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn records_variants_and_opaque_round_trip_without_leaks() {
+    let _lock = hex_ffi_test_lock();
+    let before = hex_runtime::object::live_objects();
+    let point = Point { x: 3.0, y: -0.0 }.into_abi();
+    let back = unsafe { Point::from_abi(point) };
+    unsafe { release(point) };
+    assert_eq!(back.x.to_bits(), 3.0f64.to_bits());
+    assert_eq!(back.y.to_bits(), (-0.0f64).to_bits());
+
+    let named = Named {
+        name: String::from("ada"),
+    }
+    .into_abi();
+    let back = unsafe { Named::from_abi(named) };
+    unsafe { release(named) };
+    assert_eq!(back.name, "ada");
+
+    let circle = Shape::Circle(2.5).into_abi();
+    assert_eq!(unsafe { hex_ffi::tag_of(circle) }, 0);
+    let back = unsafe { Shape::from_abi(circle) };
+    unsafe { release(circle) };
+    assert!(matches!(back, Shape::Circle(r) if r == 2.5));
+    let square = Shape::Square(4.0).into_abi();
+    assert_eq!(unsafe { hex_ffi::tag_of(square) }, 1);
+    unsafe { release(square) };
+
+    let drops = DROPS.load(Ordering::Relaxed);
+    let ticket = Ticket {
+        label: String::from("cat"),
+    }
+    .into_abi();
+    assert_eq!(DROPS.load(Ordering::Relaxed), drops);
+    unsafe { release(ticket) };
+    assert_eq!(DROPS.load(Ordering::Relaxed), drops + 1);
     assert_eq!(hex_runtime::object::live_objects(), before);
 }
 

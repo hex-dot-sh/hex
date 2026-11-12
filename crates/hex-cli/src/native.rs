@@ -6,6 +6,7 @@
 //! does not rebuild forever. A dependency package with `[native]` is built
 //! from its source the same way.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -66,9 +67,9 @@ fn prepare_one(package_dir: &Path, release: bool) -> Result<Option<PathBuf>, Str
     }
     let cargo_name = cargo_package_name(&manifest_path)?;
     let symbol = native::package_symbol(&cargo_name);
-    let exports = scan_crate(&crate_dir)?;
+    let scanned = scan_crate(&crate_dir)?;
     let lib = cargo_staticlib(&manifest_path, release)?;
-    let text = bindings(&symbol, &exports);
+    let text = bindings(&symbol, &scanned);
     write_if_changed(&package_dir.join("src").join("native.hex"), &text)?;
     Ok(Some(lib))
 }
@@ -159,15 +160,30 @@ struct Export {
     at: String,
 }
 
-fn scan_crate(dir: &Path) -> Result<Vec<Export>, String> {
+struct Scanned {
+    types: Vec<String>,
+    exports: Vec<Export>,
+}
+
+fn scan_crate(dir: &Path) -> Result<Scanned, String> {
     let src = dir.join("src");
     let root = if src.is_dir() { src } else { dir.to_path_buf() };
     let mut files = Vec::new();
     walk_rs(&root, &mut files);
     files.sort();
+    let mut raw_types = Vec::new();
+    let mut texts = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file)
+            .map_err(|e| format!("cannot read `{}`: {}", file.display(), cli::io_text(&e)))?;
+        let clean = strip_noise(&text);
+        raw_types.extend(parse_types(file, &clean)?);
+        texts.push((file.clone(), clean));
+    }
+    let known = resolve_types(&raw_types)?;
     let mut exports = Vec::new();
-    for file in files {
-        exports.extend(scan_file(&file)?);
+    for (file, clean) in &texts {
+        exports.extend(scan_exports(file, clean, &known.names)?);
     }
     let mut seen: Vec<&Export> = Vec::new();
     for export in &exports {
@@ -180,7 +196,10 @@ fn scan_crate(dir: &Path) -> Result<Vec<Export>, String> {
         seen.push(export);
     }
     exports.sort_by(|a, b| a.hex_name.cmp(&b.hex_name));
-    Ok(exports)
+    Ok(Scanned {
+        types: known.lines,
+        exports,
+    })
 }
 
 fn walk_rs(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -201,33 +220,394 @@ fn walk_rs(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-fn scan_file(path: &Path) -> Result<Vec<Export>, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
-    let clean = strip_noise(&text);
+enum RawType {
+    Record {
+        name: String,
+        fields: Vec<(String, String)>,
+    },
+    Variant {
+        name: String,
+        cases: Vec<RawCase>,
+    },
+    Opaque {
+        name: String,
+    },
+}
+
+enum RawCase {
+    Unit(String),
+    Tuple(String, Vec<String>),
+    Fields(String, Vec<(String, String)>),
+}
+
+struct Known {
+    lines: Vec<String>,
+    names: HashMap<String, String>,
+}
+
+fn parse_types(path: &Path, clean: &str) -> Result<Vec<RawType>, String> {
+    let mut types = Vec::new();
+    let mut offset = 0usize;
+    while let Some((kind, at, token)) = find_type_attr(clean, offset) {
+        let after = at + token.len();
+        let header = skip_ws_and_attrs(clean, after);
+        let parsed = match kind {
+            TypeAttr::Record | TypeAttr::Opaque => parse_struct(clean, header),
+            TypeAttr::Variant => parse_enum(clean, header),
+        }
+        .map_err(|message| format!("`{}`: {message}", display_at(path, clean, at)))?;
+        let typed = match kind {
+            TypeAttr::Record | TypeAttr::Variant => parsed,
+            TypeAttr::Opaque => match parsed {
+                RawType::Record { name, .. } => RawType::Opaque { name },
+                other => other,
+            },
+        };
+        types.push(typed);
+        offset = after;
+        if let Some(brace) = clean[after..].find('{') {
+            let open = after + brace;
+            if let Ok(close) = close_at(clean, open, '{', '}') {
+                offset = close + 1;
+            }
+        }
+    }
+    Ok(types)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TypeAttr {
+    Record,
+    Variant,
+    Opaque,
+}
+
+fn find_type_attr(text: &str, from: usize) -> Option<(TypeAttr, usize, &'static str)> {
+    let rest = &text[from..];
+    let mut best: Option<(usize, TypeAttr, usize, &'static str)> = None;
+    for (token, kind) in [
+        ("#[hex_ffi::record]", TypeAttr::Record),
+        ("#[hex_ffi::variant]", TypeAttr::Variant),
+        ("#[hex_ffi::opaque]", TypeAttr::Opaque),
+        ("#[record]", TypeAttr::Record),
+        ("#[variant]", TypeAttr::Variant),
+        ("#[opaque]", TypeAttr::Opaque),
+    ] {
+        if let Some(at) = rest.find(token) {
+            let abs = from + at;
+            if best.as_ref().is_none_or(|(pos, ..)| at < *pos) {
+                best = Some((at, kind, abs, token));
+            }
+        }
+    }
+    best.map(|(_, kind, abs, token)| (kind, abs, token))
+}
+
+fn parse_struct(text: &str, mut i: usize) -> Result<RawType, String> {
+    i = expect_pub(text, i)?;
+    if !word_at(text, i, "struct") {
+        return Err("put `#[record]` or `#[opaque]` on a `struct`".to_string());
+    }
+    i = skip_ws(text, i + "struct".len());
+    let name = read_ident(text, i).ok_or_else(|| "give the struct a name".to_string())?;
+    i = skip_ws(text, i + name.len());
+    if text[i..].starts_with('<') {
+        return Err(format!(
+            "`{name}` needs concrete fields. A generic type has no single Hex layout"
+        ));
+    }
+    if !text[i..].starts_with('{') {
+        return Err(format!(
+            "`{name}` needs named fields, as in `struct {name} {{ x: f64 }}`"
+        ));
+    }
+    let (fields, _) = parse_named_fields(text, i)?;
+    if fields.is_empty() {
+        return Err(format!("`{name}` needs at least one field"));
+    }
+    Ok(RawType::Record { name, fields })
+}
+
+fn parse_enum(text: &str, mut i: usize) -> Result<RawType, String> {
+    i = expect_pub(text, i)?;
+    if !word_at(text, i, "enum") {
+        return Err("put `#[variant]` on an `enum`".to_string());
+    }
+    i = skip_ws(text, i + "enum".len());
+    let name = read_ident(text, i).ok_or_else(|| "give the enum a name".to_string())?;
+    i = skip_ws(text, i + name.len());
+    if text[i..].starts_with('<') {
+        return Err(format!(
+            "`{name}` needs concrete cases. A generic type has no single Hex layout"
+        ));
+    }
+    if !text[i..].starts_with('{') {
+        return Err(format!("`{name}` needs its cases in `{{ ... }}`"));
+    }
+    let end = close_at(text, i, '{', '}')?;
+    let mut cases = Vec::new();
+    for part in split_top(&text[i + 1..end], ',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        cases.push(parse_case(part)?);
+    }
+    if cases.is_empty() {
+        return Err(format!("`{name}` needs at least one case"));
+    }
+    Ok(RawType::Variant { name, cases })
+}
+
+fn parse_case(part: &str) -> Result<RawCase, String> {
+    let name_len = part
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(part.len());
+    let name = part[..name_len].trim();
+    if name.is_empty() || !name.chars().next().is_some_and(|c| c.is_uppercase()) {
+        return Err("a case name starts with an uppercase letter".to_string());
+    }
+    let rest = part[name_len..].trim();
+    if rest.is_empty() {
+        return Ok(RawCase::Unit(name.to_string()));
+    }
+    if rest.starts_with('(') {
+        let end = close_at(rest, 0, '(', ')')?;
+        let inner = rest[1..end].trim();
+        if inner.starts_with('{') {
+            return Err(format!(
+                "`{name}` should be written `{{ fields }}`, not `({{ fields }})`"
+            ));
+        }
+        let types = split_top(inner, ',')
+            .into_iter()
+            .map(str::trim)
+            .filter(|ty| !ty.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if types.is_empty() {
+            return Err(format!(
+                "`{name}` has an empty payload; leave out the parentheses"
+            ));
+        }
+        return Ok(RawCase::Tuple(name.to_string(), types));
+    }
+    if rest.starts_with('{') {
+        let (fields, _) = parse_named_fields(rest, 0)?;
+        return Ok(RawCase::Fields(name.to_string(), fields));
+    }
+    Err(format!("cannot read case `{name}`"))
+}
+
+fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>, usize), String> {
+    let end = close_at(text, open, '{', '}')?;
+    let mut fields = Vec::new();
+    for part in split_top(&text[open + 1..end], ',') {
+        let mut part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(rest) = part.strip_prefix("pub") {
+            let rest = rest.trim_start();
+            if rest.starts_with('(') {
+                return Err("mark the field `pub` or leave it private".to_string());
+            }
+            part = rest;
+        }
+        let Some((name, ty)) = split_once_top(part, ':') else {
+            return Err(format!("`{part}` needs a type, as in `x: f64`"));
+        };
+        let name = name.trim();
+        if name.is_empty()
+            || !name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_lowercase() || c == '_')
+        {
+            return Err(format!(
+                "`{name}` is not a field name; use a lowercase name such as `x`"
+            ));
+        }
+        fields.push((name.to_string(), ty.trim().to_string()));
+    }
+    Ok((fields, end + 1))
+}
+
+fn expect_pub(text: &str, i: usize) -> Result<usize, String> {
+    if !word_at(text, i, "pub") {
+        return Err("mark the type `pub` so Hex can name it".to_string());
+    }
+    let i = skip_ws(text, i + 3);
+    if text[i..].starts_with('(') {
+        return Err("mark the type `pub`, not `pub(...)`".to_string());
+    }
+    Ok(i)
+}
+
+fn resolve_types(raw: &[RawType]) -> Result<Known, String> {
+    let mut names = HashMap::new();
+    for ty in raw {
+        let rust = match ty {
+            RawType::Record { name, .. }
+            | RawType::Variant { name, .. }
+            | RawType::Opaque { name } => name,
+        };
+        let hex = hex_type_name(rust);
+        if names.insert(rust.clone(), hex.clone()).is_some() {
+            return Err(format!("`{rust}` is declared twice"));
+        }
+    }
+    let mut lines = Vec::new();
+    let mut pending: Vec<&RawType> = raw.iter().collect();
+    let mut emitted = std::collections::HashSet::new();
+    while !pending.is_empty() {
+        let ready = pending.iter().position(|ty| {
+            refs_of(ty)
+                .iter()
+                .all(|used| !names.contains_key(used) || emitted.contains(used))
+        });
+        let Some(index) = ready else {
+            return Err(
+                "these types refer to each other; give each a field the other does not need"
+                    .to_string(),
+            );
+        };
+        let ty = pending.remove(index);
+        let rust = match ty {
+            RawType::Record { name, .. }
+            | RawType::Variant { name, .. }
+            | RawType::Opaque { name } => name.clone(),
+        };
+        lines.push(emit_type(ty, &names)?);
+        emitted.insert(rust);
+    }
+    Ok(Known { lines, names })
+}
+
+fn refs_of(ty: &RawType) -> Vec<String> {
+    let mut out = Vec::new();
+    match ty {
+        RawType::Record { fields, .. } => {
+            for (_, field) in fields {
+                idents(field, &mut out);
+            }
+        }
+        RawType::Variant { cases, .. } => {
+            for case in cases {
+                match case {
+                    RawCase::Unit(_) => {}
+                    RawCase::Tuple(_, types) => {
+                        for ty in types {
+                            idents(ty, &mut out);
+                        }
+                    }
+                    RawCase::Fields(_, fields) => {
+                        for (_, field) in fields {
+                            idents(field, &mut out);
+                        }
+                    }
+                }
+            }
+        }
+        RawType::Opaque { .. } => {}
+    }
+    out
+}
+
+fn idents(ty: &str, out: &mut Vec<String>) {
+    let mut current = String::new();
+    for c in ty.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            current.push(c);
+        } else if !current.is_empty() {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+}
+
+fn emit_type(ty: &RawType, names: &HashMap<String, String>) -> Result<String, String> {
+    let hex_of = |rust: &str| hex_type_known(rust, names);
+    match ty {
+        RawType::Opaque { name } => {
+            let hex = names[name].as_str();
+            Ok(format!("pub opaque type {hex} = {{ handle: int }}\n"))
+        }
+        RawType::Record { name, fields } => {
+            let hex = names[name].as_str();
+            let mut parts = Vec::new();
+            for (field, ty) in fields {
+                parts.push(format!("{field}: {}", hex_of(ty)?));
+            }
+            Ok(format!("pub type {hex} = {{ {} }}\n", parts.join(", ")))
+        }
+        RawType::Variant { name, cases } => {
+            let hex = names[name].as_str();
+            let mut parts = Vec::new();
+            for case in cases {
+                parts.push(match case {
+                    RawCase::Unit(case) => format!("| {case}"),
+                    RawCase::Tuple(case, types) => {
+                        let types = types
+                            .iter()
+                            .map(|ty| hex_of(ty))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        format!("| {case}({})", types.join(", "))
+                    }
+                    RawCase::Fields(case, fields) => {
+                        let mut shown = Vec::new();
+                        for (field, ty) in fields {
+                            shown.push(format!("{field}: {}", hex_of(ty)?));
+                        }
+                        format!("| {case}({{{}}})", shown.join(", "))
+                    }
+                });
+            }
+            Ok(format!("pub type {hex} =\n  {}\n", parts.join("\n  ")))
+        }
+    }
+}
+
+fn hex_type_name(rust: &str) -> String {
+    let mut chars = rust.chars();
+    let Some(first) = chars.next() else {
+        return rust.to_string();
+    };
+    let mut out: String = first.to_lowercase().collect();
+    out.push_str(chars.as_str());
+    out
+}
+
+fn scan_exports(
+    path: &Path,
+    clean: &str,
+    known: &HashMap<String, String>,
+) -> Result<Vec<Export>, String> {
     let mut exports = Vec::new();
     let mut offset = 0usize;
-    while let Some(abs) = find_plain_export(&clean, offset) {
+    while let Some(abs) = find_plain_export(clean, offset) {
         let after = abs + "#[export]".len();
-        if cfg_test_on_item(&clean, abs) {
+        if cfg_test_on_item(clean, abs) {
             offset = after;
             continue;
         }
-        let header = skip_ws_and_attrs(&clean, after);
-        let parsed = parse_fn(&clean, header)
-            .map_err(|message| format!("`{}`: {message}", display_at(path, &clean, abs)))?;
-        let ret = hex_type(&parsed.ret).map_err(|message| {
+        let header = skip_ws_and_attrs(clean, after);
+        let parsed = parse_fn(clean, header)
+            .map_err(|message| format!("`{}`: {message}", display_at(path, clean, abs)))?;
+        let ret = hex_type_known(&parsed.ret, known).map_err(|message| {
             format!(
                 "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
-                display_at(path, &clean, parsed.name_at)
+                display_at(path, clean, parsed.name_at)
             )
         })?;
         let mut params = Vec::new();
         for ty in &parsed.params {
-            params.push(hex_type(ty).map_err(|message| {
+            params.push(hex_type_known(ty, known).map_err(|message| {
                 format!(
                     "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
-                    display_at(path, &clean, parsed.name_at)
+                    display_at(path, clean, parsed.name_at)
                 )
             })?);
         }
@@ -236,7 +616,7 @@ fn scan_file(path: &Path) -> Result<Vec<Export>, String> {
             hex_name: native::camel(&parsed.name),
             params,
             ret,
-            at: display_at(path, &clean, parsed.name_at),
+            at: display_at(path, clean, parsed.name_at),
         });
         offset = parsed.end;
     }
@@ -247,7 +627,7 @@ fn scan_file(path: &Path) -> Result<Vec<Export>, String> {
         } else {
             "write `#[export]` with no arguments"
         };
-        return Err(format!("`{}`: {message}", display_at(path, &clean, at)));
+        return Err(format!("`{}`: {message}", display_at(path, clean, at)));
     }
     Ok(exports)
 }
@@ -362,12 +742,22 @@ fn split_params(list: &str) -> Result<Vec<String>, String> {
     Ok(params)
 }
 
+#[cfg(test)]
 fn hex_type(ty: &str) -> Result<String, String> {
+    hex_type_known(ty, &HashMap::new())
+}
+
+fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, String> {
     let ty = ty.trim().trim_end_matches(',').trim();
     if ty.starts_with('&') {
         let inner = reference(ty).unwrap_or("");
         if inner == "str" && !ty.contains("mut") {
             return Ok("string".to_string());
+        }
+        if !ty.contains("mut") {
+            if let Some(hex) = known.get(inner) {
+                return Ok(hex.clone());
+            }
         }
         return Err(format!("`{ty}`"));
     }
@@ -381,7 +771,7 @@ fn hex_type(ty: &str) -> Result<String, String> {
         if args.len() != n {
             return Err(format!("`{ty}`"));
         }
-        args.iter().map(|arg| hex_type(arg)).collect()
+        args.iter().map(|arg| hex_type_known(arg, known)).collect()
     };
     Ok(match name {
         "String" if args.is_empty() => "string".to_string(),
@@ -398,6 +788,12 @@ fn hex_type(ty: &str) -> Result<String, String> {
             name.to_string()
         }
         "f64" if args.is_empty() => "float".to_string(),
+        _ if args.is_empty() => {
+            if let Some(hex) = known.get(name) {
+                return Ok(hex.clone());
+            }
+            return Err(format!("`{ty}`"));
+        }
         _ => return Err(format!("`{ty}`")),
     })
 }
@@ -437,9 +833,15 @@ fn path_type(ty: &str) -> (&str, &str) {
     (name, args)
 }
 
-fn bindings(package: &str, exports: &[Export]) -> String {
+fn bindings(package: &str, scanned: &Scanned) -> String {
     let mut out = format!("{MARKER} {package}\n");
-    for export in exports {
+    for ty in &scanned.types {
+        out.push_str(ty);
+        if !ty.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    for export in &scanned.exports {
         let params = match export.params.as_slice() {
             [] => "()".to_string(),
             [one] => one.clone(),

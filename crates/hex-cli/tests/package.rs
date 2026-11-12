@@ -1468,3 +1468,103 @@ fn dev_watches_the_native_crate() {
     wait_for(&stderr, "change detected");
     wait_for(&stdout, "two");
 }
+
+#[test]
+fn native_records_variants_and_opaque_drop_once() {
+    // T109: a record and a variant use the runtime layout, and an opaque
+    // value's Rust Drop runs once, when Hex releases it.
+    runtime();
+    let root = TempDir::new("native-types");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::sync::atomic::{AtomicUsize, Ordering};
+use hex_ffi::{export, opaque, record, variant};
+
+#[record]
+pub struct Point { pub x: f64, pub y: f64 }
+
+#[variant]
+pub enum Shape { Circle(f64), Square(f64) }
+
+#[opaque]
+pub struct Ticket { label: String }
+
+static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+impl Drop for Ticket {
+    fn drop(&mut self) { DROPS.fetch_add(1, Ordering::Relaxed); }
+}
+
+#[export]
+pub fn make_point(x: f64, y: f64) -> Point { Point { x, y } }
+
+#[export]
+pub fn circle(radius: f64) -> Shape { Shape::Circle(radius) }
+
+#[export]
+pub fn issue(label: String) -> Ticket { Ticket { label } }
+
+#[export]
+pub fn dropped() -> i64 { DROPS.load(Ordering::Relaxed) as i64 }
+"#,
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let p = Native.makePoint(3.0, 4.0)\n  \
+         if p.x == 3.0 && p.y == 4.0 { Console.log(\"point\") } else { Console.log(\"bad point\") }\n  \
+         switch Native.circle(2.0) {\n  \
+         | Native.Circle(r) => if r == 2.0 { Console.log(\"circle\") } else { Console.log(\"bad circle\") }\n  \
+         | Native.Square(_) => Console.log(\"square\")\n  \
+         }\n  \
+         let t = Native.issue(\"cat\")\n  \
+         let _ = t\n  \
+         if Native.dropped() == 1i64 { Console.log(\"once\") } else { Console.log(\"early\") }\n  \
+         Ok()\n}\n",
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let bindings = std::fs::read_to_string(app.join("src/native.hex")).unwrap();
+    assert!(
+        bindings.contains("pub type point = { x: float, y: float }\n"),
+        "{bindings}"
+    );
+    assert!(
+        bindings.contains("pub type shape =\n  | Circle(float)\n  | Square(float)\n"),
+        "{bindings}"
+    );
+    assert!(
+        bindings.contains("pub opaque type ticket = { handle: int }\n"),
+        "{bindings}"
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "stdout:\n{}stderr:\n{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "point\ncircle\nonce\n"
+    );
+}

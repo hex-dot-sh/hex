@@ -1,8 +1,46 @@
 //! `#[export]` turns one Rust function into the C entry Hex calls.
+//! `#[record]`, `#[variant]` and `#[opaque]` give that value the Hex layout.
 
 use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::{format_ident, quote};
+
+mod types;
+
+/// A struct Hex sees as a record. Fields are stored in the runtime's slots.
+#[proc_macro_attribute]
+pub fn record(attr: TokenStream, item: TokenStream) -> TokenStream {
+    finish(attr, item, types::expand_record)
+}
+
+/// An enum Hex sees as a variant. Cases are numbered in declaration order.
+#[proc_macro_attribute]
+pub fn variant(attr: TokenStream, item: TokenStream) -> TokenStream {
+    finish(attr, item, types::expand_variant)
+}
+
+/// A struct Hex cannot inspect. Its `Drop` runs when the last Hex holder
+/// is released.
+#[proc_macro_attribute]
+pub fn opaque(attr: TokenStream, item: TokenStream) -> TokenStream {
+    finish(attr, item, types::expand_opaque)
+}
+
+fn finish(
+    attr: TokenStream,
+    item: TokenStream,
+    expand: fn(proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream>,
+) -> TokenStream {
+    if !attr.is_empty() {
+        return syn::Error::new(Span::call_site(), "write this attribute with no arguments")
+            .to_compile_error()
+            .into();
+    }
+    match expand(item.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
 
 /// Builds the C entry Hex calls for this function.
 ///
@@ -272,7 +310,12 @@ fn classify_path(path: &syn::TypePath) -> syn::Result<Abi> {
             classify(err, Place::Nested)?;
             Ok(Abi::Object)
         }
-        _ => Err(unsupported(path)),
+        // A `#[record]`, `#[variant]`, or `#[opaque]` type. It implements
+        // `HexValue`; a missing impl is reported when this crate is compiled.
+        _ => {
+            no_args(seg)?;
+            Ok(Abi::Object)
+        }
     }
 }
 
