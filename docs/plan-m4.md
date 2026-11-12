@@ -587,12 +587,34 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - **Pemeriksaan:** tes paket lolos, clippy pada `hex-types`,
       `hex-cli` dan `hex-lsp` lolos. Runtime tidak berubah, jadi
       penjaga statistik dan Linux tidak dijalankan.
-- [ ] **T106: `hex add`.**
+- [x] **T106: `hex add`.**
   - **Bentuk:** `hex add hex/postgres`, `hex add name@2.3`, dan `hex add
     --path ../x`. Perintah ini menulis `hex.toml` tanpa mengubah format
     baris lain, lalu `hex.lock`.
   - **Test:** snapshot `hex.toml` sebelum dan sesudahnya, dengan paket
     yang tidak ada, versi yang tidak ada, dan paket yang sudah ada.
+  - **Catatan hasil.**
+    - **Bentuk:** `hex add greet` menulis syarat kompatibel dari rilis
+      terbaru (`1.2` kalau rilisnya `1.2.0`). `hex add greet@1.0` menulis
+      syarat itu apa adanya. `hex add --path ../side` memakai nama di
+      `hex.toml` paket itu: `side = { path = "../side" }`. Id yang
+      mengandung `/` dikutip (`"acme/widget"`).
+    - **Penyisipan:** baris lain disalin apa adanya, termasuk komentar
+      dan spasi. Kalau `[dependencies]` sudah ada, baris baru diletakkan
+      setelah entri terakhir di seksi itu. Kalau belum, seksi ditambahkan
+      di akhir file.
+    - **Ditolak, file tidak berubah:** paket tidak ada di registry,
+      syarat yang tidak cocok dengan versi mana pun, dan dependency yang
+      sudah tercantum. Tanpa `[registry]`, `hex add` versi juga ditolak.
+    - **Lock:** sesudah `hex.toml` tertulis, resolusi yang sama dengan
+      build memperbarui `hex.lock`. Kalau resolusi gagal, `hex.toml`
+      dikembalikan.
+    - **Test:** snapshot sebelum dan sesudah untuk `greet`,
+      `acme/widget@1.0`, dan `--path`; snapshot error untuk paket yang
+      sudah ada, paket yang tidak ada, dan `greet@9.9`.
+    - **Pemeriksaan:** tes paket lolos, clippy pada `hex-types`,
+      `hex-cli` dan `hex-lsp` lolos. Runtime tidak berubah, jadi
+      penjaga statistik dan Linux tidak dijalankan.
 
 ### F3. Jembatan Rust (reference §13, Native code from Rust)
 

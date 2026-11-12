@@ -1065,3 +1065,133 @@ fn dev_watches_a_path_dependency() {
     wait_for(&stderr, "change detected");
     wait_for(&stdout, "two");
 }
+
+#[test]
+fn add_inserts_a_dependency_without_touching_other_lines() {
+    // T106: `hex add`, `hex add name@2.3`, and `hex add --path`. The rest
+    // of hex.toml stays byte for byte. Missing packages, missing versions,
+    // and a dependency that is already listed do not change the file.
+    runtime();
+    let root = TempDir::new("add");
+    let reg = root.path().join("reg");
+    let cache = root.path().join("cache");
+    let greet = root.path().join("greet");
+    let side = root.path().join("side");
+    write_pkg(
+        &greet,
+        "greet",
+        "",
+        &[("src/hi.hex", "pub let hi = (): string => \"hi\"\n")],
+    );
+    let publish = |dir: &Path, version: &str, name: Option<&str>| {
+        std::fs::write(
+            dir.join("hex.toml"),
+            format!("[package]\nname = \"greet\"\nversion = \"{version}\"\nhex = \"0.1\"\n"),
+        )
+        .unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hex"));
+        cmd.args(["publish", "--registry"])
+            .arg(&reg)
+            .current_dir(dir);
+        if let Some(name) = name {
+            cmd.args(["--name", name]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    publish(&greet, "1.0.0", None);
+    publish(&greet, "1.2.0", None);
+    publish(&greet, "1.0.0", Some("acme/widget"));
+    write_pkg(
+        &side,
+        "side",
+        "",
+        &[("src/there.hex", "pub let there = 1\n")],
+    );
+
+    let app = root.path().join("app");
+    let before = "\
+[package]
+name = \"app\"
+version = \"0.1.0\"
+hex = \"0.1\"
+
+# registry stays where it was
+[registry]
+path = \"../reg\"
+";
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("hex.toml"), before).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("add")
+            .args(args)
+            .current_dir(&app)
+            .env("HEX_CACHE", &cache)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (status, stderr) = run(&["greet"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let already = run(&["greet@1.0"]);
+    assert_eq!(already.0, Some(1), "{}", already.1);
+    assert!(already.1.contains("already a dependency"), "{}", already.1);
+    let after_greet = std::fs::read_to_string(app.join("hex.toml")).unwrap();
+    let (status, stderr) = run(&["acme/widget@1.0"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let (status, stderr) = run(&["--path", "../side"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let after = std::fs::read_to_string(app.join("hex.toml")).unwrap();
+    insta::assert_snapshot!(format!(
+        "before:\n{before}\nafter greet:\n{after_greet}\nafter:\n{after}"
+    ));
+    let lock = std::fs::read_to_string(app.join("hex.lock")).unwrap();
+    assert!(lock.contains("[greet]"), "{lock}");
+    assert!(lock.contains("version = \"1.2.0\""), "{lock}");
+    assert!(lock.contains("[acme/widget]"), "{lock}");
+    assert!(lock.contains("version = \"1.0.0\""), "{lock}");
+
+    let unchanged = after.clone();
+    let missing = run(&["missing"]);
+    assert_eq!(missing.0, Some(1));
+    assert!(
+        missing.1.contains("no package `missing`") || missing.1.contains("has no package"),
+        "{}",
+        missing.1
+    );
+    assert_eq!(
+        std::fs::read_to_string(app.join("hex.toml")).unwrap(),
+        unchanged
+    );
+    let version = run(&["greet@9.9"]);
+    assert_eq!(version.0, Some(1));
+    assert!(
+        version.1.contains("no version") || version.1.contains("matching"),
+        "{}",
+        version.1
+    );
+    assert_eq!(
+        std::fs::read_to_string(app.join("hex.toml")).unwrap(),
+        unchanged
+    );
+    insta::assert_snapshot!(
+        "errors",
+        format!(
+            "already:\n{}\nmissing:\n{}\nversion:\n{}",
+            already.1, missing.1, version.1
+        )
+    );
+}

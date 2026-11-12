@@ -1,0 +1,12 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "format!(\"already:\\n{}\\nmissing:\\n{}\\nversion:\\n{}\", already.1, missing.1,\nversion.1)"
+---
+already:
+hex add: `greet` is already a dependency; edit `hex.toml` to change it
+
+missing:
+hex add: registry has no package `missing`
+
+version:
+hex add: registry has no version of `greet` matching `9.9`

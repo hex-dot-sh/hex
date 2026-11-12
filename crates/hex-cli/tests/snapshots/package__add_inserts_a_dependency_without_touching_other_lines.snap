@@ -1,0 +1,39 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "format!(\"before:\\n{before}\\nafter greet:\\n{after_greet}\\nafter:\\n{after}\")"
+---
+before:
+[package]
+name = "app"
+version = "0.1.0"
+hex = "0.1"
+
+# registry stays where it was
+[registry]
+path = "../reg"
+
+after greet:
+[package]
+name = "app"
+version = "0.1.0"
+hex = "0.1"
+
+# registry stays where it was
+[registry]
+path = "../reg"
+[dependencies]
+greet = "1.2"
+
+after:
+[package]
+name = "app"
+version = "0.1.0"
+hex = "0.1"
+
+# registry stays where it was
+[registry]
+path = "../reg"
+[dependencies]
+greet = "1.2"
+"acme/widget" = "1.0"
+side = { path = "../side" }

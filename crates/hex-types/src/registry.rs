@@ -482,6 +482,20 @@ fn newest(catalog: &BTreeMap<String, Release>, needs: &[Need]) -> Option<String>
     best.map(|(_, version)| version)
 }
 
+/// The newest `x.y.z` published for `id`.
+pub fn latest_version(registry: &Registry, id: &str) -> Result<String, String> {
+    let index = parse_index(&read_index(registry, id)?)?;
+    newest(&index, &[]).ok_or_else(|| format!("`{id}` has no published versions"))
+}
+
+/// Whether `text` (`2.3` or `2.3.1`) matches a published version of `id`.
+pub fn has_match(registry: &Registry, id: &str, text: &str) -> Result<bool, String> {
+    let spec =
+        requirement(text).map_err(|_| format!("version `{text}` must be `2.3` or `2.3.1`"))?;
+    let index = parse_index(&read_index(registry, id)?)?;
+    Ok(index.keys().any(|version| spec.matches(version)))
+}
+
 fn load_catalog(
     cache: &mut HashMap<String, BTreeMap<String, Release>>,
     registry: &Registry,

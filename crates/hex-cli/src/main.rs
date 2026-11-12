@@ -7,6 +7,7 @@
 
 use std::process::ExitCode;
 
+mod add;
 mod build;
 mod cli;
 mod dev;
@@ -20,6 +21,7 @@ const USAGE: &str = "\
 hex - the Hex language toolchain
 
 Usage:
+  hex add <package>[@<version>]      Add a dependency, then update hex.lock
   hex build [--release] [<file.hex>]  Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-v] [-run <pattern>]     Run the package's tests
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
             println!("hex {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Some("add") => add::run(&args[1..]),
         Some("build") => build::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
             None => cli::help(USAGE),
+            Some("add") => cli::help(add::HELP),
             Some("build") => cli::help(build::HELP),
             Some("dev") => cli::help(dev::HELP),
             Some("test") => cli::help(test::HELP),

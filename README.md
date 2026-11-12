@@ -56,7 +56,7 @@ Yang ada sekarang:
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test`, `hex fmt`, dan `hex lsp` untuk editor.
 
-Yang belum ada: `hex add` (M4), klien
+Yang belum ada: jembatan Rust, `hex doc`, dan LSP lengkap (M4), klien
 HTTP, TLS, HTTP/2 dan driver database (M5).
 
 ## Mulai
@@ -87,7 +87,8 @@ sebagai `Left`, dan hanya item `pub` yang terlihat. `hex publish
 --registry <dir>` menulis paket ke registry lokal; `"greet" = "1.0.0"`
 dengan `[registry]` mengunduh versi itu. `"2.3"` memilih rilis
 kompatibel terbaru sebelum `3.0.0`, dan `hex.lock` mengunci versi
-persis beserta checksum-nya.
+persis beserta checksum-nya. `hex add greet` menulis syarat itu ke
+`hex.toml` tanpa mengubah baris lain, lalu memperbarui `hex.lock`.
 
 ```bash
 cd examples/todo-api
