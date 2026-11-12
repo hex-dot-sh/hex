@@ -411,6 +411,61 @@ hex-lsp     completion, signature help, rename, workspace symbol,
   - Alias transparan ditolak, karena ia bukan tipe sendiri: pakai
     record, variant, atau `opaque`.
   - **Test:** snapshot error dan e2e.
+  - **Catatan hasil.**
+    - **Atribut:** `@noShow` dan `@noEq` tanpa argumen, pada item `type`.
+      Keduanya disimpan di `TypeDecl` (`no_show`, `no_eq`). Alias
+      transparan (bukan `opaque`) ditolak: "`@noEq` needs a type of its
+      own", dengan saran record, variant, atau `opaque type`. Atribut
+      tidak menempel pada alias itu. Dengan tanda kurung: "`@noShow`
+      takes no arguments". Pada `let` atau field: "`@noShow` belongs on
+      a type". Bantuan atribut yang tidak dikenal kini menyebut keduanya.
+    - **`@noEq`, checker:** `mark_no_eq` bekerja seperti
+      `mark_incomparable`. Mulanya tipe yang membawa atribut, lalu setiap
+      tipe yang badannya memuatnya: field record, payload variant, record
+      inline lewat id konstruktor, badan alias, dan argumen tipe.
+      Hasilnya `Subst::no_eq`. Tipe di sana hanya punya `Show` struktural,
+      di lengan yang sama dengan tipe yang memuat fungsi. `satisfy` tidak
+      membuka alias `opaque` yang ada di himpunan itu, juga di filenya
+      sendiri, jadi trait representasinya (misalnya `string`) tidak kembali.
+      `through_impls` tetap lebih dulu, jadi `impl Eq`, `Ord` atau `Hash`
+      mengembalikan trait itu. D78 tidak berubah: `impl Eq` tidak
+      mengembalikan `Ord` dan `Hash`; errornya pesan D78, bukan pesan
+      `@noEq`. `@noShow` tidak menghapus `Eq`.
+    - **Error `@noEq`:**
+      - tipe yang sendiri beratribut: "`key` has `@noEq`, so it cannot be
+        compared or hashed", dengan saran `impl Eq for key`;
+      - tipe yang memuatnya (`user`, `bag`, variant, record inline):
+        "`user` holds `key`, which has `@noEq`";
+      - `array`, tuple, `option` dan generik seperti `box<key>`: "it
+        contains `key`", dan bantuan yang sama pada `key`. Kunci `Map`
+        butuh `Ord`, kunci `HashMap` butuh `Hash` dan `Eq`; keduanya lewat
+        jalur ini.
+    - **`@noShow`, lowering:** `is_hidden` mengikuti tipe bernama dan
+      aliasnya, termasuk `opaque`, dan berhenti di `no_show`. `show`
+      (`Console.log`, interpolasi) mencoba `impl Show` lebih dulu, lalu
+      memakai konstanta `<hidden>`. `show_into` (di dalam record, variant,
+      array, tuple dan `option`) mencoba `impl` lebih dulu, lalu menulis
+      `<hidden>` ke buffer. Jadi field atau payload tercetak `<hidden>`,
+      dan `impl Show` pada tipe itu menggantikan teksnya juga di dalam
+      nilai lain. Tipe `@noEq` tetap memakai `Show` struktural.
+    - **Test:**
+      - snapshot `opt_outs_keep_show`: `@noShow` tetap punya `Show` dan
+        `Eq`, `impl Show` dan `impl Eq` diterima, `?` mengonversi error
+        yang disembunyikan;
+      - snapshot `opt_out_errors` untuk aturan di atas;
+      - e2e di kedua backend, dengan leak check: `<hidden>` di dalam
+        record, array, tuple, `option` dan variant; alias `opaque` dari
+        `string` tetap tersembunyi; `impl Show` menggantikan teks di
+        tingkat atas, di dalam record, dan di interpolasi; dua nilai
+        berbeda tetap dibandingkan; `impl Eq` pada record `@noEq`;
+      - snapshot IR `derived_eq_ord_and_show` tidak berubah.
+    - **Pemeriksaan:**
+      - macOS: suite `hex-types` dan `hex-codegen`, e2e program baru di
+        Cranelift dan LLVM `--release`, dan clippy lolos. Suite e2e
+        Cranelift lolos; satu tes penerimaan M2 gagal karena tidak
+        menemukan proses anak `hex dev`, lalu lolos saat dijalankan ulang;
+      - penjaga `--stats-only` tidak menemukan regresi. Baseline tidak
+        diubah. Linux tidak dijalankan, karena runtime tidak berubah.
 
 ### F2. Paket dan registry (reference §13, overview: `hex add`)
 
