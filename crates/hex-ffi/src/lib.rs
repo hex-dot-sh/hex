@@ -10,7 +10,7 @@
 //! and float types cross the boundary. Strings and arrays are copied.
 //! `#[record]` and `#[variant]` become Hex records and variants.
 //! `#[opaque]` is a value Hex cannot look inside; its Rust `Drop` runs
-//! when the last Hex holder is released.
+//! when the last Hex holder is released. Rust borrows it back as `&T`.
 //! Argument objects stay with the caller; the caller owns the returned
 //! object.
 
@@ -18,6 +18,7 @@ mod value;
 
 pub use hex_ffi_macros::{export, opaque, record, variant};
 pub use value::{
-    alloc_tagged, field_mode, guard, guard_blocking, placeholder, read_field, read_ptr, release,
-    tag_of, write_field, write_ptr, DropFn, Header, HexValue,
+    alloc_heap_tagged, alloc_tagged, drop_guarded, field_mode, guard, guard_blocking, placeholder,
+    read_field, read_ptr, release, tag_of, write_field, write_ptr, DropFn, Header, HexOpaque,
+    HexValue,
 };

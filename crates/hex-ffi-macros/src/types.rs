@@ -30,6 +30,7 @@ pub fn expand_record(item: TokenStream) -> syn::Result<TokenStream> {
     let mut reads = Vec::new();
     let mut writes = Vec::new();
     let mut drops = Vec::new();
+    let field_types: Vec<&syn::Type> = fields.named.iter().map(|f| &f.ty).collect();
     for field in &fields.named {
         let name = field.ident.as_ref().expect("named field");
         let slot = slot_of(&field.ty)?;
@@ -57,6 +58,8 @@ pub fn expand_record(item: TokenStream) -> syn::Result<TokenStream> {
             const OBJECT: bool = true;
             const ELEM: u64 = 8;
             const SLOT: u64 = 8;
+            const HOLDS_OPAQUE: bool =
+                false #(|| <#field_types as ::hex_ffi::HexValue>::HOLDS_OPAQUE)*;
 
             unsafe fn from_abi(value: *mut ::hex_ffi::Header) -> Self {
                 Self { #(#reads),* }
@@ -98,6 +101,9 @@ pub fn expand_variant(item: TokenStream) -> syn::Result<TokenStream> {
     let mut from_arms = Vec::new();
     let mut drop_arms = Vec::new();
     let mut any_object = false;
+    let payload_types: Vec<&syn::Type> = (enm.variants.iter())
+        .flat_map(|variant| variant.fields.iter().map(|f| &f.ty))
+        .collect();
     for (index, variant) in enm.variants.iter().enumerate() {
         if variant.discriminant.is_some() {
             return Err(syn::Error::new_spanned(
@@ -141,6 +147,8 @@ pub fn expand_variant(item: TokenStream) -> syn::Result<TokenStream> {
             const OBJECT: bool = true;
             const ELEM: u64 = 8;
             const SLOT: u64 = 8;
+            const HOLDS_OPAQUE: bool =
+                false #(|| <#payload_types as ::hex_ffi::HexValue>::HOLDS_OPAQUE)*;
 
             unsafe fn from_abi(value: *mut ::hex_ffi::Header) -> Self {
                 match unsafe { ::hex_ffi::tag_of(value) } {
@@ -176,13 +184,21 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
     reject_generics(&strukt.generics)?;
     let name = &strukt.ident;
     let drop_name = format_ident!("__hex_drop_{}", name);
+    let type_name = name.to_string();
     Ok(quote! {
         #strukt
 
+        // Hex may share the value between tasks, so it is borrowed and
+        // dropped on any thread (D79).
+        const _: fn() = || {
+            fn send_and_sync<T: Send + Sync>() {}
+            send_and_sync::<#name>();
+        };
+
         #[allow(non_snake_case)]
         unsafe extern "C" fn #drop_name(object: *mut ::hex_ffi::Header, mode: u64) {
-            // Share and promote keep the same box. The arena abandons the
-            // original without dropping it, so the copy still owns the box.
+            // Sharing keeps the same box. The object is on the heap, never
+            // in an arena, so it is not copied by a promotion.
             if mode != 0 {
                 return;
             }
@@ -192,7 +208,7 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
             }
             unsafe {
                 ::hex_ffi::write_ptr(object, 0, std::ptr::null_mut());
-                drop(Box::from_raw(ptr));
+                ::hex_ffi::drop_guarded(Box::from_raw(ptr), #type_name);
             }
         }
 
@@ -200,34 +216,32 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
             const HEX_DROP: Option<::hex_ffi::DropFn> = Some(#drop_name);
         }
 
+        impl ::hex_ffi::HexOpaque for #name {
+            unsafe fn borrow<'a>(object: *mut ::hex_ffi::Header) -> &'a Self {
+                unsafe { &*(::hex_ffi::read_ptr(object, 0) as *const Self) }
+            }
+        }
+
         impl ::hex_ffi::HexValue for #name {
             type Abi = *mut ::hex_ffi::Header;
             const OBJECT: bool = true;
             const ELEM: u64 = 8;
             const SLOT: u64 = 8;
+            const HOLDS_OPAQUE: bool = true;
 
-            unsafe fn from_abi(value: *mut ::hex_ffi::Header) -> Self {
-                let ptr = unsafe { ::hex_ffi::read_ptr(value, 0) } as *mut Self;
-                if ptr.is_null() {
-                    panic!("this opaque value was already moved out");
-                }
-                unsafe {
-                    ::hex_ffi::write_ptr(value, 0, std::ptr::null_mut());
-                    *Box::from_raw(ptr)
-                }
+            unsafe fn from_abi(_: *mut ::hex_ffi::Header) -> Self {
+                unreachable!("an opaque value is only borrowed, which `#[export]` checks")
             }
 
             fn into_abi(self) -> *mut ::hex_ffi::Header {
                 let ptr = Box::into_raw(Box::new(self)) as *mut u8;
-                let object = ::hex_ffi::alloc_tagged(8, 0, Self::HEX_DROP);
+                let object = ::hex_ffi::alloc_heap_tagged(8, 0, Self::HEX_DROP);
                 unsafe { ::hex_ffi::write_ptr(object, 0, ptr) };
                 object
             }
 
-            unsafe fn read_elem(ptr: *const u8) -> Self {
-                Self::from_abi(std::ptr::read_unaligned(
-                    ptr as *const *mut ::hex_ffi::Header,
-                ))
+            unsafe fn read_elem(_: *const u8) -> Self {
+                unreachable!("an opaque value is only borrowed, which `#[export]` checks")
             }
 
             unsafe fn write_elem(ptr: *mut u8, value: Self) {

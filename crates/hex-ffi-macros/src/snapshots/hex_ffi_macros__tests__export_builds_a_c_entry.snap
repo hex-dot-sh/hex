@@ -14,6 +14,9 @@ pub fn slugify(title: String) -> String {
 pub unsafe extern "C" fn hex_export_native_slugify(
     title: *mut ::hex_ffi::Header,
 ) -> *mut ::hex_ffi::Header {
+    const _: () = if <String as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
+        panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+    };
     match ::hex_ffi::guard(|| {
         let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
         let __hex_result = slugify(__hex_arg0);
@@ -38,6 +41,9 @@ pub unsafe extern "C" fn hex_export_native_resizeImage(
     bytes: *mut ::hex_ffi::Header,
     width: u32,
 ) -> *mut ::hex_ffi::Header {
+    const _: () = if <Vec<u8> as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
+        panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+    };
     match ::hex_ffi::guard(|| {
         let __hex_arg0 = unsafe { <Vec<u8> as ::hex_ffi::HexValue>::from_abi(bytes) };
         let __hex_arg1 = unsafe { <u32 as ::hex_ffi::HexValue>::from_abi(width) };
@@ -81,6 +87,9 @@ pub fn first(values: Option<Vec<String>>) -> Option<String> {
 pub unsafe extern "C" fn hex_export_native_first(
     values: *mut ::hex_ffi::Header,
 ) -> *mut ::hex_ffi::Header {
+    const _: () = if <Option<Vec<String>> as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
+        panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+    };
     match ::hex_ffi::guard(|| {
         let __hex_arg0 = unsafe { <Option<Vec<String>> as ::hex_ffi::HexValue>::from_abi(values) };
         let __hex_result = first(__hex_arg0);

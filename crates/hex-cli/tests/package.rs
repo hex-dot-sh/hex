@@ -1221,7 +1221,8 @@ fn write_native_crate(dir: &Path, cargo_name: &str, body: &str) {
 fn a_native_crate_is_linked_into_the_program() {
     // T108: `hex build` compiles [native] with cargo, writes src/native.hex
     // only when it changes, and links the staticlib. A dependency's native
-    // crate is built from source too. Cranelift and, with --release, LLVM.
+    // crate is built from source too. Cranelift and, with --release, LLVM;
+    // narrow integers are extended as the C convention asks.
     runtime();
     let root = TempDir::new("native-link");
     let ffi_body = "\
@@ -1239,6 +1240,11 @@ pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
     } else {
         Ok(bytes)
     }
+}
+
+#[export]
+pub fn widen(x: i8, y: u16, z: i16) -> i64 {
+    x as i64 + y as i64 * 1000 + z as i64 * 1000000
 }
 ";
     let app = root.path().join("app");
@@ -1271,6 +1277,7 @@ pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
          | Ok(_) => Console.log(\"ok\")\n  \
          | Error(message) => Console.log(message)\n  \
          }\n  \
+         Console.log(Native.widen(-1i8, 65535u16, -2i16))\n  \
          Ok()\n}\n",
     )
     .unwrap();
@@ -1315,7 +1322,7 @@ pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
     );
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "hello\npong\nwidth must be positive\n"
+        "hello\npong\nwidth must be positive\n63534999\n"
     );
     let modified = app
         .join("src/native.hex")
@@ -1356,7 +1363,7 @@ pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
     );
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "hello\npong\nwidth must be positive\n"
+        "hello\npong\nwidth must be positive\n63534999\n"
     );
 }
 
@@ -1509,6 +1516,12 @@ pub fn issue(label: String) -> Ticket { Ticket { label } }
 
 #[export]
 pub fn dropped() -> i64 { DROPS.load(Ordering::Relaxed) as i64 }
+
+#[export]
+pub fn label(t: &Ticket) -> String { t.label.clone() }
+
+#[export(blocking)]
+pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as usize) }
 "#,
     );
     std::fs::create_dir_all(app.join("src")).unwrap();
@@ -1529,6 +1542,12 @@ pub fn dropped() -> i64 { DROPS.load(Ordering::Relaxed) as i64 }
          let t = Native.issue(\"cat\")\n  \
          let _ = t\n  \
          if Native.dropped() == 1i64 { Console.log(\"once\") } else { Console.log(\"early\") }\n  \
+         let u = Native.issue(\"dog\")\n  \
+         Console.log(Native.label(u))\n  \
+         Console.log(Native.labelSlowly(u, 2u32))\n  \
+         let kept = Arena.scope(() => Native.issue(\"arena\"))\n  \
+         Console.log(Native.label(kept))\n  \
+         Console.log(Native.label(u))\n  \
          Ok()\n}\n",
     )
     .unwrap();
@@ -1563,10 +1582,29 @@ pub fn dropped() -> i64 { DROPS.load(Ordering::Relaxed) as i64 }
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
+    // D79: Rust borrows an opaque value, which Hex keeps, also through a
+    // blocking call and out of an arena.
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "point\ncircle\nonce\n"
+        "point\ncircle\nonce\ndog\ndogdog\narena\ndog\n"
     );
+
+    // Taking it by value, or in a record, is an error that says to borrow.
+    std::fs::write(
+        app.join("native/src/lib.rs"),
+        "use hex_ffi::{export, opaque};\n\n#[opaque]\npub struct Ticket { label: String }\n\n\
+         #[export]\npub fn take(t: Ticket) -> String { t.label }\n",
+    )
+    .unwrap();
+    let by_value = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&by_value.stderr);
+    assert!(!by_value.status.success(), "{stderr}");
+    assert!(stderr.contains("which Hex keeps"), "{stderr}");
 }
 
 #[test]

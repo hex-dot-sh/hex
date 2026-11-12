@@ -104,6 +104,7 @@ fn expand_in(
     let mut raw_lets = Vec::new();
     let mut blocking_binds = Vec::new();
     let mut call = Vec::new();
+    let mut checks = Vec::new();
     for (index, arg) in func.sig.inputs.iter().enumerate() {
         let syn::FnArg::Typed(typed) = arg else {
             return Err(syn::Error::new_spanned(
@@ -129,8 +130,29 @@ fn expand_in(
                 });
                 call.push(quote!(#binding.as_str()));
             }
+            Abi::Borrow => {
+                let syn::Type::Reference(refer) = strip(&typed.ty) else {
+                    unreachable!("a borrow is a reference");
+                };
+                let ty = &*refer.elem;
+                binds.push(quote! {
+                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(#name) };
+                });
+                raw_lets.push(quote! { let #raw = #name as usize; });
+                blocking_binds.push(quote! {
+                    let #name = #raw as #c_ty;
+                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(#name) };
+                });
+                call.push(quote!(#binding));
+            }
             Abi::Object => {
                 let ty = &*typed.ty;
+                // Hex keeps an opaque value; Rust only borrows it (D79).
+                checks.push(quote::quote_spanned! {ty_span(ty)=>
+                    const _: () = if <#ty as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
+                        panic!("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+                    };
+                });
                 binds.push(quote! {
                     let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
                 });
@@ -167,7 +189,7 @@ fn expand_in(
         }
     };
     let fallback = match ret_abi {
-        Abi::Object | Abi::Str => quote!(unsafe { ::hex_ffi::placeholder() }),
+        Abi::Object | Abi::Str | Abi::Borrow => quote!(unsafe { ::hex_ffi::placeholder() }),
         Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
     };
     let body = if blocking {
@@ -209,6 +231,7 @@ fn expand_in(
         #[allow(non_snake_case)]
         #[no_mangle]
         pub unsafe extern "C" fn #export_name(#(#c_args),*) -> #c_ret {
+            #(#checks)*
             #body
         }
     })
@@ -281,12 +304,27 @@ enum Place {
 enum Abi {
     Object,
     Str,
+    /// `&T` for an `#[opaque]` type `T`, borrowed for the call (D79).
+    Borrow,
     Scalar,
+}
+
+/// `ty` without parentheses or invisible groups.
+fn strip(ty: &syn::Type) -> &syn::Type {
+    match ty {
+        syn::Type::Paren(inner) => strip(&inner.elem),
+        syn::Type::Group(inner) => strip(&inner.elem),
+        _ => ty,
+    }
+}
+
+fn ty_span(ty: &syn::Type) -> Span {
+    syn::spanned::Spanned::span(ty)
 }
 
 fn c_type(ty: &syn::Type, abi: Abi) -> proc_macro2::TokenStream {
     match abi {
-        Abi::Object | Abi::Str => quote!(*mut ::hex_ffi::Header),
+        Abi::Object | Abi::Str | Abi::Borrow => quote!(*mut ::hex_ffi::Header),
         Abi::Scalar => quote!(#ty),
     }
 }
@@ -302,6 +340,24 @@ fn classify(ty: &syn::Type, place: Place) -> syn::Result<Abi> {
 }
 
 fn classify_ref(refer: &syn::TypeReference, place: Place) -> syn::Result<Abi> {
+    if !is_str(&refer.elem) && matches!(&*refer.elem, syn::Type::Path(_)) {
+        // `&T` for an `#[opaque]` type; the `HexOpaque` bound says which.
+        return match (place, refer.mutability) {
+            (_, Some(_)) => Err(syn::Error::new_spanned(
+                refer,
+                "take `&T`. Hex may share the value between tasks, so Rust cannot change it",
+            )),
+            (Place::Param, None) => Ok(Abi::Borrow),
+            (Place::Return, None) => Err(syn::Error::new_spanned(
+                refer,
+                "return the value itself. A reference does not outlive the call",
+            )),
+            (Place::Nested, None) => Err(syn::Error::new_spanned(
+                refer,
+                "a borrowed opaque value is only a parameter. Pass it on its own, as `&T`",
+            )),
+        };
+    }
     if refer.mutability.is_some() || !is_str(&refer.elem) {
         return Err(if is_str(&refer.elem) {
             syn::Error::new_spanned(refer, "take `&str` or `String`. The bridge copies the text")

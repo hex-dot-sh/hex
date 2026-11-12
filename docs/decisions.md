@@ -1728,3 +1728,67 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   satu `impl Eq`, dan kode yang salah tidak bisa terjadi diam-diam.
 - **Keputusan:** (a) `impl Eq` menghapus `Ord` dan `Hash` struktural.
 - **Status:** diputuskan (Damaera, 2026-11-12)
+
+## [2026-11-12] D79. Nilai opaque yang dikirim kembali ke Rust (perbaikan T109)
+- **Konteks:** reference §13: `Drop` sebuah `#[hex::opaque] struct` berjalan
+  saat pemegang Hex terakhir selesai. Spec tidak menulis bagaimana nilai
+  opaque dikirim kembali ke fungsi Rust. T109 menerimanya by value
+  (`label(t: Ticket)`), yang memindahkan isinya keluar dari objek Hex:
+  panggilan kedua panic, `Drop` berjalan terlalu cepat, dan dua task yang
+  memanggilnya bersamaan membebaskan memori dua kali. Nilai opaque bisa
+  dibagi antar task (D10), jadi bisa dipakai dari beberapa thread.
+- **Opsi:**
+  - (a) **Hanya `&Ticket`.** Rust meminjam isinya selama panggilan; Hex
+    tetap pemiliknya. `Ticket` by value, dan opaque di dalam record,
+    variant atau `Vec` yang dikirim ke Rust, adalah error dari macro
+    dengan saran `&Ticket`. Tipe opaque wajib `Send + Sync`, karena
+    `Drop` dan pinjaman bisa terjadi di thread mana pun.
+  - (b) Seperti (a), ditambah by value untuk tipe `Clone`: Rust mendapat
+    salinan.
+  - (c) `&mut Ticket` juga boleh. Tidak aman, karena nilai Hex bisa
+    dibagi.
+- **Usulan:** (a). (b) bisa ditambah nanti tanpa merusak kode lama.
+- **Keputusan:** (a) hanya `&Ticket`; by value dan opaque di dalam argumen
+  adalah error macro; tipe opaque wajib `Send + Sync`.
+- **Status:** diputuskan (Damaera, 2026-11-12)
+
+## [2026-11-12] D80. Dependency transitif sebagai modul (perbaikan T103)
+- **Konteks:** D73 memberi nama modul untuk dependency, dan bentrokan
+  adalah error dengan `as` di `hex.toml`. D73 tidak menulis dependency
+  milik dependency. T103 menjadikan semuanya modul tingkat atas program:
+  app bisa memakai paket yang tidak dideklarasikannya, dan bentrokan
+  dengan dependency transitif menunjuk ke `hex.toml` di dalam cache, yang
+  tidak bisa diubah pengguna.
+- **Opsi:**
+  - (a) **Setiap paket hanya melihat dependency-nya sendiri.** Modul
+    dependency `left` milik app tidak terlihat dari paket lain, dan
+    dependency milik `left` tidak terlihat dari app. Bentrokan hanya dicek
+    di dalam satu paket, jadi selalu bisa diperbaiki dengan `as` di
+    `hex.toml` paket itu. Satu versi per paket di seluruh program (T105)
+    tetap berlaku.
+  - (b) Seperti sekarang: semua modul tingkat atas, satu ruang nama.
+- **Usulan:** (a), seperti Go dan Cargo.
+- **Keputusan:** (a) setiap paket hanya melihat dependency-nya sendiri.
+- **Status:** diputuskan (Damaera, 2026-11-12)
+
+## [2026-11-12] D81. Format dan tambahan yang ditulis di T104–T105
+- **Konteks:** plan M4 meminta format persis `hex.lock` dan indeks
+  registry diputuskan di tugasnya, dengan pertanyaan kalau perlu. T104 dan
+  T105 menuliskannya hanya di catatan plan, ditambah hal di luar D72:
+  - URL `file://`, bagian `[registry]` di `hex.toml`, `hex publish
+    --name`, dan variabel `HEX_CACHE` untuk lokasi cache;
+  - versi `0.y` kompatibel sampai minor berikutnya (`"0.2"` berarti `>=
+    0.2.0, < 0.3.0`), dan `"1.2.3"` berarti versi itu saja;
+  - `hex.lock` dan indeks mirip TOML tetapi bukan TOML yang sah
+    (`[acme/widget]`, `[1.2.3]`, nilai tanpa tanda kutip).
+- **Opsi:**
+  - (a) **Terima tambahan itu; ubah kedua file menjadi TOML yang sah**
+    (`[[package]]` dengan `name`, `version`, `checksum` bertanda kutip),
+    dibaca dengan parser TOML kecil yang sudah ada untuk `hex.toml`.
+  - (b) Terima semuanya apa adanya.
+  - (c) Buang tambahan yang tidak ada di D72.
+- **Usulan:** (a). File yang terlihat seperti TOML akan dibuka orang
+  dengan alat TOML.
+- **Keputusan:** (a) tambahan diterima; `hex.lock` dan indeks menjadi TOML
+  yang sah.
+- **Status:** diputuskan (Damaera, 2026-11-12)

@@ -50,6 +50,7 @@ const PROMOTE: u64 = 2;
 
 extern "C" {
     fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Header;
+    fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header;
     fn hex_dec(object: *mut Header);
     fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
@@ -196,6 +197,16 @@ pub fn alloc_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mut Hea
     alloc_variant(slot_bytes, tag, drop)
 }
 
+/// [`alloc_tagged`], always on the heap: for an `#[opaque]` value, whose
+/// box an arena's promotion must not copy (D79).
+pub fn alloc_heap_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
+    unsafe {
+        let object = hex_alloc_heap(FIELDS as u64 + slot_bytes, drop);
+        ptr::write((object as *mut u8).add(TAG) as *mut u64, tag);
+        object
+    }
+}
+
 /// The tag of `object`.
 ///
 /// # Safety
@@ -280,6 +291,31 @@ fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
     object
 }
 
+/// An `#[opaque]` value Rust borrows from Hex for one call (D79).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an `#[opaque]` type, so Rust cannot borrow it from Hex",
+    label = "take this by value, or mark the type `#[opaque]`",
+    note = "only `&str` and `&T` for an `#[opaque]` type `T` are borrowed across the bridge"
+)]
+pub trait HexOpaque: Sized + Send + Sync {
+    /// # Safety
+    ///
+    /// `object` is a live Hex value of this type, which the caller keeps
+    /// for as long as the reference is used.
+    unsafe fn borrow<'a>(object: *mut Header) -> &'a Self;
+}
+
+/// Runs the `Drop` of an opaque value. A panic there cannot unwind into
+/// the runtime, which releases objects from C; it ends the program as a
+/// panic in `main` does (status 101).
+pub fn drop_guarded<T>(value: Box<T>, type_name: &str) {
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(value))) {
+        let message = panic_message(&payload);
+        eprintln!("panic: {message} (in the `Drop` of `{type_name}`)");
+        std::process::exit(101);
+    }
+}
+
 /// A Rust value that can cross into Hex.
 ///
 /// Object values are copied. `from_abi` borrows a Hex value the caller
@@ -294,6 +330,10 @@ pub trait HexValue: Sized {
     /// The width of one variant slot. Wider than [`ELEM`](Self::ELEM) for
     /// a number narrower than 8 bytes, and 16 for a 128-bit number.
     const SLOT: u64;
+    /// `true` when the value holds an `#[opaque]` one, which Hex keeps:
+    /// Rust only borrows it, as `&T` (D79), so it is never an argument by
+    /// value.
+    const HOLDS_OPAQUE: bool = false;
 
     /// # Safety
     ///
@@ -382,6 +422,7 @@ impl HexValue for String {
 }
 
 impl<T: HexValue> HexValue for Vec<T> {
+    const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
     const ELEM: u64 = 8;
@@ -424,6 +465,7 @@ impl<T: HexValue> HexValue for Vec<T> {
 }
 
 impl<T: HexValue> HexValue for Option<T> {
+    const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
     const ELEM: u64 = 8;
@@ -454,6 +496,7 @@ impl<T: HexValue> HexValue for Option<T> {
 }
 
 impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
+    const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE || E::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
     const ELEM: u64 = 8;

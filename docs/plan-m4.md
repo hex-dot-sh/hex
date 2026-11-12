@@ -851,3 +851,31 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 - **Masih terbuka dari sebelumnya:** D25 (`Fs.open`), dan Doc spec yang
   perlu diperbarui untuk D60, D63, D65 dan target Performance plan
   (`docs/bench/m3.md`).
+
+### F5. Perbaikan setelah tinjauan T102–T113 (2026-11-12)
+
+Tinjauan T102–T113 (dikerjakan agen lain) menemukan bug yang lolos dari
+test. Keputusan baru: D79, D80, D81.
+
+- [x] **R1: Jembatan Rust** (D79).
+  - **Opaque dipinjam:** Rust menerima nilai opaque hanya sebagai `&T`
+    (`HexOpaque::borrow`), juga di `#[export(blocking)]`. Mengambilnya by
+    value, atau di dalam record, variant, `Vec`, `Option` atau `Result`,
+    gagal saat compile lewat konstanta `HOLDS_OPAQUE`: "this holds an
+    `#[opaque]` value, which Hex keeps". Sebelumnya isinya dipindahkan
+    keluar: panggilan kedua panic, dan dua task bisa membebaskannya dua
+    kali.
+  - **Tipe opaque wajib `Send + Sync`**, karena dipinjam dan di-drop di
+    thread mana pun.
+  - **Heap, bukan arena:** objek opaque selalu dibuat dengan
+    `hex_alloc_heap`. Di arena, promosi menyalin pointer `Box` lalu drop
+    aslinya membebaskannya (use-after-free).
+  - **Panic di `Drop`** ditangkap; program berhenti dengan pesan panic dan
+    status 101, karena unwinding tidak bisa melewati runtime.
+  - **Integer sempit:** Cranelift kini meng-extend `bool`, `i8`, `i16`,
+    `u8` dan `u16` di konvensi C, seperti LLVM. Test lama tidak
+    menunjukkan kesalahan (rustc meng-extend sendiri), tetapi ABI arm64
+    macOS memintanya.
+  - **Test:** `label(&Ticket)` dua kali, lewat panggilan blocking, dan
+    untuk nilai yang keluar dari `Arena.scope`, tanpa leak; error compile
+    untuk by value; `widen(-1i8, 65535u16, -2i16)` di kedua backend.

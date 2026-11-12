@@ -245,13 +245,37 @@ impl Backend<'_> {
     fn signature(&self, params: &[Ty], ret: Ty, conv: Conv) -> Signature {
         let pointer = self.pointer();
         let mut signature = Signature::new(self.call_conv(conv));
+        // Across the C convention a narrow integer or `bool` is extended by
+        // the caller, as arm64 macOS asks and as rustc assumes for an
+        // exported Rust function (T108); the LLVM backend does the same.
+        let param = |ty: Ty, t: types::Type| {
+            let param = AbiParam::new(t);
+            match (conv, ty) {
+                (
+                    Conv::C,
+                    Ty::Bool
+                    | Ty::Int {
+                        bits: 8 | 16,
+                        signed: false,
+                    },
+                ) => param.uext(),
+                (
+                    Conv::C,
+                    Ty::Int {
+                        bits: 8 | 16,
+                        signed: true,
+                    },
+                ) => param.sext(),
+                _ => param,
+            }
+        };
         for ty in params {
             if let Some(t) = clif_type(*ty, pointer) {
-                signature.params.push(AbiParam::new(t));
+                signature.params.push(param(*ty, t));
             }
         }
         if let Some(t) = clif_type(ret, pointer) {
-            signature.returns.push(AbiParam::new(t));
+            signature.returns.push(param(ret, t));
         }
         signature
     }
