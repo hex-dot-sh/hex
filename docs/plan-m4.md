@@ -912,3 +912,34 @@ test. Keputusan baru: D79, D80, D81.
   - **Test:** file cache yang diubah; paket registry dengan `[native]`
     dipakai lewat versinya (arsip tanpa `target/`), dua kali build; unit
     test header `[dependencies]`.
+- [x] **R3: Resolusi versi dan format lock** (T104, T105, D81).
+  - **Dependency `path` boleh meminta versi.** Kebutuhan versi dari
+    `hex.toml` program dan dari setiap paket yang dicapai lewat `path`
+    diselesaikan bersama dan dikunci di `hex.lock` program, dengan
+    registry program. Sebelumnya kebutuhan itu dilewati diam-diam, jadi
+    modulnya "tidak ada". Error ditaruh di `hex.toml` yang memuatnya.
+    Checksum manifest di `hex.lock` mencakup semua file itu.
+  - **Solver dengan backtracking:** versi terbaru dicoba lebih dulu,
+    lalu versi yang lebih lama kalau versi itu membuat kebutuhan lain
+    mustahil (batas 10.000 percobaan). Sebelumnya `extra` 1.1.0 yang
+    meminta `base` 2.x membuat build gagal walau `extra` 1.0.0 cocok.
+  - **`hex.lock` sebagai preferensi:** kalau `hex.toml` berubah, versi
+    yang terkunci tetap dipakai selama masih cocok, jadi `hex add` tidak
+    menaikkan paket lain. Versi terkunci yang checksum-nya berbeda di
+    registry selalu ditolak, juga saat `hex.toml` berubah.
+  - **Pesan konflik** menyebut rantainya ("`app` → `mid` 1.0.0 → `tool`
+    1.0.0 requires `2.0`") dan versi yang terbit, dan menunjuk dependency
+    program yang membawanya (bukan baris 1). `hex add` dengan versi yang
+    tidak ada menyebut versi yang terbit.
+  - **TOML yang sah (D81):** `hex.lock` berisi `manifest` dan
+    `[[package]]` (`name`, `version`, `checksum`); indeks berisi
+    `[[release]]` (`version`, `checksum`, `dependencies = { "a/b" = "1.0"
+    }`). Dibaca dengan parser kecil yang menolak field asing dan entri
+    ganda. `major + 1` tidak lagi bisa overflow.
+  - **Editor:** LSP memakai `hex.lock` dan cache saja; tidak mengunduh,
+    tidak membaca registry, dan tidak menulis lock di setiap pengecekan.
+  - **Test:** unit test kebutuhan versi (termasuk `0.y`), vektor sha256
+    (kosong, 448 bit, sejuta `a`), format lock dan indeks, backtracking,
+    rantai konflik, preferensi lock; e2e dependency `path` yang meminta
+    versi (dan error di file-nya), dan arsip registry dengan dependency
+    `path` yang ditolak.

@@ -91,12 +91,17 @@ pub fn parse(text: &str) -> Result<Parsed, Vec<Diagnostic>> {
 /// path dependencies are `deps`. A package is mounted once, the first time
 /// it is reached. A cycle, a missing package, or two modules with one name
 /// is an error.
+///
+/// For an editor (`editor`), versions come from `hex.lock` and packages
+/// from the cache only: nothing is downloaded or written, as a check runs
+/// on every change.
 pub fn mounts(
     dir: &Path,
     name: &str,
     file: &SourceFile,
     deps: &[DepDecl],
     registry: Option<&RegistryDecl>,
+    editor: bool,
 ) -> Result<Vec<DepRoot>, Vec<ManifestFile>> {
     let mut errors = Vec::new();
     let mut out = Vec::new();
@@ -131,14 +136,10 @@ pub fn mounts(
             registry,
             resolved: std::collections::BTreeMap::new(),
             lock_write: None,
+            editor,
         };
-        if deps
-            .iter()
-            .any(|dep| matches!(dep.source, DepSource::Version { .. }))
-        {
-            if let Some(registry) = walk.registry.clone() {
-                resolve_versions(dir, file, deps, &registry, &mut walk);
-            }
+        if let Some(registry) = walk.registry.clone() {
+            resolve_versions(&root, file, name, deps, &registry, &mut walk);
         }
         walk_deps(&root, file, deps, false, &mut walk);
         walk.lock_write.clone()
@@ -174,6 +175,8 @@ struct Walk<'a> {
     registry: Option<crate::registry::Registry>,
     /// Exact versions already chosen for the whole program (T105).
     resolved: std::collections::BTreeMap<String, crate::registry::Solved>,
+    /// For an editor: no download, no `hex.lock` written.
+    editor: bool,
     /// Written when `hex.toml` changed or there is no lock yet (T105).
     lock_write: Option<(
         String,
@@ -193,15 +196,29 @@ struct Frame {
     name: String,
 }
 
+/// Chooses the exact versions for the whole program (T105): the version
+/// requirements of its `hex.toml` and of every package reached through
+/// `path` dependencies, which use the program's registry. `hex.lock`
+/// keeps them while those files do not change, and is preferred when
+/// they do.
 fn resolve_versions(
-    dir: &Path,
+    root: &Path,
     file: &SourceFile,
+    name: &str,
     deps: &[DepDecl],
     registry: &crate::registry::Registry,
     walk: &mut Walk<'_>,
 ) {
-    let manifest = crate::registry::digest(file.text().as_bytes());
-    let lock_path = dir.join("hex.lock");
+    let mut files = vec![(file.clone(), name.to_string())];
+    let mut reqs: Vec<(usize, DepDecl)> = Vec::new();
+    let mut seen = vec![root.to_path_buf()];
+    collect_requirements(root, deps, 0, &mut files, &mut reqs, &mut seen);
+    if reqs.is_empty() {
+        return;
+    }
+    let texts: Vec<&str> = files.iter().map(|(f, _)| f.text()).collect();
+    let manifest = crate::registry::digest(texts.join("\0").as_bytes());
+    let lock_path = root.join("hex.lock");
     let lock = match crate::registry::read_lock(&lock_path) {
         Ok(lock) => lock,
         Err(message) => {
@@ -214,31 +231,79 @@ fn resolve_versions(
             return;
         }
     };
-    let locked = lock.as_ref().is_some_and(|lock| lock.manifest == manifest);
-    let roots: Vec<crate::registry::RootReq<'_>> = deps
+    if walk.editor {
+        if let Some(lock) = lock {
+            walk.resolved = lock.packages;
+        }
+        return;
+    }
+    let roots: Vec<crate::registry::RootReq<'_>> = reqs
         .iter()
-        .filter_map(|dep| match &dep.source {
+        .filter_map(|(origin, dep)| match &dep.source {
             DepSource::Version { version, span } => Some(crate::registry::RootReq {
                 id: &dep.key,
                 version,
                 span: *span,
+                origin: *origin,
+                package: &files[*origin].1,
             }),
             DepSource::Path { .. } => None,
         })
         .collect();
-    let pins = if locked {
-        lock.as_ref().map(|lock| &lock.packages)
-    } else {
-        None
+    let pins = match &lock {
+        Some(lock) if lock.manifest == manifest => crate::registry::Pins::Exact(&lock.packages),
+        Some(lock) => crate::registry::Pins::Prefer(&lock.packages),
+        None => crate::registry::Pins::None,
     };
+    let current = matches!(pins, crate::registry::Pins::Exact(_));
     match crate::registry::solve(registry, &roots, pins) {
         Ok(solved) => {
-            if !locked {
+            if !current {
                 walk.lock_write = Some((manifest, solved.clone()));
             }
             walk.resolved = solved;
         }
-        Err(diagnostic) => note(walk.errors, file, diagnostic),
+        Err(error) => {
+            let origin = files[error.origin].0.clone();
+            note(walk.errors, &origin, error.diagnostic);
+        }
+    }
+}
+
+/// The version requirements in `deps` and in the packages its `path`
+/// dependencies reach, each with the index of its file in `files`.
+/// Problems in those files are left to [`walk_deps`], which reports them.
+fn collect_requirements(
+    dir: &Path,
+    deps: &[DepDecl],
+    origin: usize,
+    files: &mut Vec<(SourceFile, String)>,
+    reqs: &mut Vec<(usize, DepDecl)>,
+    seen: &mut Vec<PathBuf>,
+) {
+    for dep in deps {
+        let DepSource::Path { path, .. } = &dep.source else {
+            reqs.push((origin, dep.clone()));
+            continue;
+        };
+        let Ok(child) = dir.join(path).canonicalize() else {
+            continue;
+        };
+        if seen.contains(&child) {
+            continue;
+        }
+        seen.push(child.clone());
+        let manifest = child.join("hex.toml");
+        let Ok(text) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let child_file = SourceFile::new(manifest.display().to_string(), strip_bom(text));
+        let Ok(parsed) = parse(child_file.text()) else {
+            continue;
+        };
+        files.push((child_file, parsed.name.clone()));
+        let index = files.len() - 1;
+        collect_requirements(&child, &parsed.dependencies, index, files, reqs, seen);
     }
 }
 
@@ -321,9 +386,27 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], fetched: bool, wa
                     continue;
                 };
                 let Some(solved) = walk.resolved.get(&dep.key) else {
+                    // Choosing the versions failed, and said why; an
+                    // editor without `hex.lock` waits for a build.
+                    if walk.errors.is_empty() && !walk.editor {
+                        note(
+                            walk.errors,
+                            file,
+                            Diagnostic::error(
+                                format!("no version of `{}` was chosen", dep.key),
+                                *span,
+                            )
+                            .with_help("delete `hex.lock` to resolve versions again"),
+                        );
+                    }
                     continue;
                 };
-                match crate::registry::fetch(&registry, &dep.key, &solved.version, *span) {
+                let fetched = if walk.editor {
+                    crate::registry::cached(&dep.key, &solved.version)
+                } else {
+                    crate::registry::fetch(&registry, &dep.key, &solved.version, *span)
+                };
+                match fetched {
                     Ok(dir) => dir,
                     Err(diagnostic) => {
                         note(walk.errors, file, diagnostic);

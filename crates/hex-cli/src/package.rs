@@ -70,6 +70,7 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Package>, u8> {
         &file,
         &parsed.dependencies,
         parsed.registry.as_ref(),
+        false,
     ) {
         Ok(deps) => deps,
         Err(files) => return Err(show(&files)),

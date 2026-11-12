@@ -10,3 +10,4 @@ hex add: registry has no package `missing`
 
 version:
 hex add: registry has no version of `greet` matching `9.9`
+  = help: the registry has 1.0.0, 1.2.0; ask for one of those

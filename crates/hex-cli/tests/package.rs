@@ -1041,6 +1041,160 @@ fn a_range_picks_the_newest_compatible_version_and_the_lock_holds_it() {
     );
 }
 
+/// Publishes `lib` (with its `hex.toml`) to `reg`.
+fn publish(lib: &Path, reg: &Path) {
+    let published = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["publish", "--registry"])
+        .arg(reg)
+        .current_dir(lib)
+        .output()
+        .unwrap();
+    assert!(
+        published.status.success(),
+        "{}",
+        String::from_utf8_lossy(&published.stderr)
+    );
+}
+
+#[test]
+fn a_path_dependency_may_require_versions() {
+    // The version requirements of a path dependency are solved and locked
+    // with the program's own; it uses the program's registry.
+    runtime();
+    let root = TempDir::new("path-versions");
+    let (greet, reg, cache) = (
+        root.path().join("greet"),
+        root.path().join("reg"),
+        root.path().join("cache"),
+    );
+    write_pkg(
+        &greet,
+        "greet",
+        "",
+        &[(
+            "src/hi.hex",
+            "pub let hi = (): string => \"hi from greet\"\n",
+        )],
+    );
+    std::fs::write(
+        greet.join("hex.toml"),
+        "[package]\nname = \"greet\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    publish(&greet, &reg);
+    let left = root.path().join("left");
+    write_pkg(
+        &left,
+        "left",
+        "\n[dependencies]\ngreet = \"1.0\"\n",
+        &[("src/say.hex", "pub let say = (): string => Greet.Hi.hi()\n")],
+    );
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nleft = { path = \"../left\" }\n\n[registry]\npath = \"../reg\"\n",
+        &[("src/main.hex", "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(Left.Say.say())\n  Ok()\n}\n")],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "hi from greet\n");
+    let lock = std::fs::read_to_string(app.join("hex.lock")).unwrap();
+    assert!(
+        lock.contains("name = \"greet\"\nversion = \"1.0.0\""),
+        "{lock}"
+    );
+
+    // A requirement no version meets is reported in the file that has it.
+    std::fs::write(
+        left.join("hex.toml"),
+        format!("{}\n[dependencies]\ngreet = \"4.0\"\n", manifest("left")),
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(!built.status.success());
+    assert!(stderr.contains("left/hex.toml"), "{stderr}");
+    assert!(
+        stderr.contains("`left` requires `4.0`; the registry has 1.0.0"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_registry_package_cannot_depend_on_a_path() {
+    // `hex publish` refuses path dependencies; an archive made another way
+    // that has one is refused when it is used.
+    runtime();
+    let root = TempDir::new("registry-path");
+    let (stage, reg, cache) = (
+        root.path().join("stage"),
+        root.path().join("reg"),
+        root.path().join("cache"),
+    );
+    write_pkg(&stage, "sneaky", "", &[("src/a.hex", "pub let a = 1\n")]);
+    std::fs::write(
+        stage.join("hex.toml"),
+        "[package]\nname = \"sneaky\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n\n[dependencies]\nhome = { path = \"/\" }\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(reg.join("sneaky")).unwrap();
+    let archive = reg.join("sneaky/1.0.0.tar.gz");
+    let tarred = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&stage)
+        .args(["hex.toml", "src/a.hex"])
+        .env("COPYFILE_DISABLE", "1")
+        .status()
+        .unwrap();
+    assert!(tarred.success());
+    let checksum = hex_types::registry::digest(&std::fs::read(&archive).unwrap());
+    std::fs::write(
+        reg.join("sneaky/index.toml"),
+        format!("[[release]]\nversion = \"1.0.0\"\nchecksum = \"{checksum}\"\n"),
+    )
+    .unwrap();
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nsneaky = \"1.0.0\"\n\n[registry]\npath = \"../reg\"\n",
+        &[("src/main.hex", &program("  Console.log(Sneaky.A.a)"))],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(!built.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("a package from the registry depends on the path `home`"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn dev_watches_a_path_dependency() {
     runtime();
@@ -1177,10 +1331,14 @@ path = \"../reg\"
         "before:\n{before}\nafter greet:\n{after_greet}\nafter:\n{after}"
     ));
     let lock = std::fs::read_to_string(app.join("hex.lock")).unwrap();
-    assert!(lock.contains("[greet]"), "{lock}");
-    assert!(lock.contains("version = \"1.2.0\""), "{lock}");
-    assert!(lock.contains("[acme/widget]"), "{lock}");
-    assert!(lock.contains("version = \"1.0.0\""), "{lock}");
+    assert!(
+        lock.contains("name = \"greet\"\nversion = \"1.2.0\""),
+        "{lock}"
+    );
+    assert!(
+        lock.contains("name = \"acme/widget\"\nversion = \"1.0.0\""),
+        "{lock}"
+    );
 
     let unchanged = after.clone();
     let missing = run(&["missing"]);

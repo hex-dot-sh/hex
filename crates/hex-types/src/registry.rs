@@ -7,10 +7,13 @@
 //! <registry>/<package-id>/<version>.tar.gz
 //! ```
 //!
-//! `index.toml` has one section per exact version (`1.2.3`, not a range).
-//! The archive is `hex.toml` and `src/` at its root. `hex publish` writes
-//! both. A download is stored under the user cache and never replaced;
-//! every use checks the archive's sha256 against the index.
+//! `index.toml` is TOML with one `[[release]]` per exact version (D81):
+//! its `version`, `checksum` (sha256 of the archive) and `dependencies`,
+//! a table of requirements. The archive holds `hex.toml`, `src/` and a
+//! `[native]` crate. `hex publish` writes both. A download is stored under
+//! the user cache and never replaced; every use checks the archive's
+//! sha256 against the index and each extracted file against what was
+//! extracted.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -282,6 +285,24 @@ pub fn fetch(
     Ok(extracted)
 }
 
+/// The extracted package for `id` at `version` if the cache has it, as
+/// checked as [`fetch`] checks it; for an editor, which never downloads.
+pub fn cached(id: &str, version: &str) -> Result<PathBuf, Diagnostic> {
+    let missing = || {
+        Diagnostic::error(
+            format!("`{id}` {version} is not downloaded yet"),
+            Span::empty(0),
+        )
+        .with_help("run `hex build` once to fetch it")
+    };
+    let rel = package_rel(id).map_err(|_| missing())?;
+    let extracted = cache_dir()?.join(rel).join(format!("@{version}"));
+    if !extracted.is_dir() || check_tree(&extracted).is_err() {
+        return Err(missing());
+    }
+    Ok(extracted)
+}
+
 /// The file in an extracted package that lists its files and their sha256.
 const TREE: &str = ".hex-files";
 
@@ -386,132 +407,289 @@ pub struct Solved {
     pub checksum: String,
 }
 
-/// A requirement from the root manifest: package id, version text, span.
+/// A version requirement written in a `hex.toml` of the program: its own,
+/// or a path dependency's. `origin` tells the caller which file, and
+/// `package` names the package that requires it.
 pub struct RootReq<'a> {
     pub id: &'a str,
     pub version: &'a str,
     pub span: Span,
+    pub origin: usize,
+    pub package: &'a str,
 }
 
-/// The newest version that satisfies every requirement, with one version
-/// per package. `pins` forces those exact versions (from `hex.lock`).
+/// What `hex.lock` says to [`solve`] (T105).
+#[derive(Clone, Copy)]
+pub enum Pins<'a> {
+    None,
+    /// `hex.toml` did not change: exactly these versions.
+    Exact(&'a BTreeMap<String, Solved>),
+    /// `hex.toml` changed: these versions are kept wherever they still
+    /// fit, so adding a dependency does not upgrade the others.
+    Prefer(&'a BTreeMap<String, Solved>),
+}
+
+/// A problem [`solve`] found, in the file of requirement `origin`.
+#[derive(Debug)]
+pub struct SolveError {
+    pub diagnostic: Diagnostic,
+    pub origin: usize,
+}
+
+/// One version per package, each the newest that every requirement
+/// allows, trying older versions of a package when a newer one makes
+/// another requirement impossible.
 pub fn solve(
     registry: &Registry,
     roots: &[RootReq<'_>],
-    pins: Option<&BTreeMap<String, Solved>>,
-) -> Result<BTreeMap<String, Solved>, Diagnostic> {
-    let mut catalogs: HashMap<String, BTreeMap<String, Release>> = HashMap::new();
-    let mut chosen: BTreeMap<String, Solved> = BTreeMap::new();
-    for _ in 0..32 {
-        let mut needs: HashMap<String, Vec<Need>> = HashMap::new();
-        for root in roots {
-            needs.entry(root.id.to_string()).or_default().push(Need {
-                spec: requirement(root.version).map_err(|_| {
-                    Diagnostic::error(
-                        format!("version `{}` must be `2.3` or `2.3.1`", root.version),
-                        root.span,
+    pins: Pins<'_>,
+) -> Result<BTreeMap<String, Solved>, SolveError> {
+    let mut needs = Vec::new();
+    for root in roots {
+        let spec = requirement(root.version).map_err(|()| SolveError {
+            diagnostic: Diagnostic::error(
+                format!("version `{}` must be `2.3` or `2.3.1`", root.version),
+                root.span,
+            )
+            .with_help("`2.3` means the newest `2.3.0` or later before `3.0.0`"),
+            origin: root.origin,
+        })?;
+        needs.push(Need {
+            id: root.id.to_string(),
+            spec,
+            text: root.version.to_string(),
+            chain: vec![format!("`{}`", root.package)],
+            span: root.span,
+            origin: root.origin,
+        });
+    }
+    let mut solver = Solver {
+        registry,
+        catalogs: HashMap::new(),
+        pins,
+        steps: 0,
+        failure: None,
+    };
+    let mut chosen = BTreeMap::new();
+    if solver.search(&mut chosen, &mut needs)? {
+        return Ok(chosen);
+    }
+    Err(solver.failure.unwrap_or_else(|| SolveError {
+        diagnostic: Diagnostic::error("cannot choose the versions", Span::empty(0))
+            .with_help("check the requirements in `hex.toml`"),
+        origin: 0,
+    }))
+}
+
+/// A requirement on `id`, and the packages that lead to it.
+#[derive(Clone)]
+struct Need {
+    id: String,
+    spec: Req,
+    text: String,
+    /// `app`, then `extra 1.1.0` for a requirement of that version.
+    chain: Vec<String>,
+    /// Where the program's own requirement that led here is written.
+    span: Span,
+    origin: usize,
+}
+
+impl Need {
+    fn because(&self) -> String {
+        format!("{} requires `{}`", self.chain.join(" → "), self.text)
+    }
+}
+
+/// How many versions the search may try before it gives up.
+const STEPS: usize = 10_000;
+
+struct Solver<'r, 'p> {
+    registry: &'r Registry,
+    catalogs: HashMap<String, BTreeMap<String, Release>>,
+    pins: Pins<'p>,
+    steps: usize,
+    /// The last dead end, reported when every choice fails.
+    failure: Option<SolveError>,
+}
+
+impl Solver<'_, '_> {
+    fn catalog(&mut self, need: &Need) -> Result<BTreeMap<String, Release>, SolveError> {
+        load_catalog(&mut self.catalogs, self.registry, &need.id, need.span).map_err(|diagnostic| {
+            SolveError {
+                diagnostic,
+                origin: need.origin,
+            }
+        })
+    }
+
+    /// Chooses a version for every package `needs` names, extending
+    /// `chosen`; `false` when no choice satisfies them all.
+    fn search(
+        &mut self,
+        chosen: &mut BTreeMap<String, Solved>,
+        needs: &mut Vec<Need>,
+    ) -> Result<bool, SolveError> {
+        let Some(next) = needs.iter().find(|need| !chosen.contains_key(&need.id)) else {
+            return Ok(true);
+        };
+        let id = next.id.clone();
+        let first = next.clone();
+        let catalog = self.catalog(&first)?;
+        let on_id: Vec<Need> = needs.iter().filter(|need| need.id == id).cloned().collect();
+        for version in self.candidates(&id, &catalog, &on_id)? {
+            self.steps += 1;
+            if self.steps > STEPS {
+                return Err(SolveError {
+                    diagnostic: Diagnostic::error(
+                        "the requirements have too many combinations to try",
+                        first.span,
                     )
-                    .with_help("`2.3` means the newest `2.3.0` or later before `3.0.0`")
-                })?,
-                because: format!("this package requires `{}`", root.version),
-                span: root.span,
-            });
-        }
-        for (id, solved) in &chosen {
-            let catalog = load_catalog(&mut catalogs, registry, id, Span::empty(0))?;
-            let Some(release) = catalog.get(&solved.version) else {
-                continue;
-            };
-            for (dep, req) in &release.dependencies {
-                let spec = requirement(req).map_err(|_| {
-                    Diagnostic::error(
-                        format!("`{id}` {} depends on `{dep}` version `{req}`, which is not `2.3` or `2.3.1`", solved.version),
-                        Span::empty(0),
-                    )
-                    .with_help("publish that package again with a version requirement")
-                })?;
-                needs.entry(dep.clone()).or_default().push(Need {
-                    spec,
-                    because: format!("`{id}` {} requires `{req}`", solved.version),
-                    span: roots
-                        .first()
-                        .map(|r| r.span)
-                        .unwrap_or_else(|| Span::empty(0)),
+                    .with_help("require narrower versions, such as `2.3.1`"),
+                    origin: first.origin,
                 });
             }
+            let release = &catalog[&version];
+            let mut added = Vec::new();
+            for (dep, text) in &release.dependencies {
+                let spec = requirement(text).map_err(|()| SolveError {
+                    diagnostic: Diagnostic::error(
+                        format!(
+                            "`{id}` {version} depends on `{dep}` version `{text}`, which is not \
+                             `2.3` or `2.3.1`"
+                        ),
+                        first.span,
+                    )
+                    .with_help("publish that package again with a version requirement"),
+                    origin: first.origin,
+                })?;
+                let mut chain = first.chain.clone();
+                chain.push(format!("`{id}` {version}"));
+                added.push(Need {
+                    id: dep.clone(),
+                    spec,
+                    text: text.clone(),
+                    chain,
+                    span: first.span,
+                    origin: first.origin,
+                });
+            }
+            // A requirement on a package chosen already must fit it.
+            if let Some(clash) = added.iter().find(|need| {
+                chosen
+                    .get(&need.id)
+                    .is_some_and(|solved| !need.spec.matches(&solved.version))
+            }) {
+                let all: Vec<Need> = needs
+                    .iter()
+                    .chain(&added)
+                    .filter(|need| need.id == clash.id)
+                    .cloned()
+                    .collect();
+                let catalog = self.catalog(clash)?;
+                self.failure = Some(conflict(&clash.id, &all, &catalog));
+                continue;
+            }
+            chosen.insert(
+                id.clone(),
+                Solved {
+                    version: version.clone(),
+                    checksum: release.checksum.clone(),
+                },
+            );
+            let before = needs.len();
+            needs.extend(added);
+            if self.search(chosen, needs)? {
+                return Ok(true);
+            }
+            needs.truncate(before);
+            chosen.remove(&id);
         }
-        let mut next = BTreeMap::new();
-        for (id, needs) in &needs {
-            let span = needs
-                .first()
-                .map(|n| n.span)
-                .unwrap_or_else(|| Span::empty(0));
-            let catalog = load_catalog(&mut catalogs, registry, id, span)?;
-            if let Some(pin) = pins.and_then(|pins| pins.get(id)) {
-                let Some(release) = catalog.get(&pin.version) else {
-                    return Err(Diagnostic::error(
+        Ok(false)
+    }
+
+    /// The versions of `id` to try, in order: what `hex.lock` keeps first,
+    /// then the newest first.
+    fn candidates(
+        &mut self,
+        id: &str,
+        catalog: &BTreeMap<String, Release>,
+        needs: &[Need],
+    ) -> Result<Vec<String>, SolveError> {
+        let first = &needs[0];
+        let fits = |version: &str| needs.iter().all(|need| need.spec.matches(version));
+        let pin = match self.pins {
+            Pins::None => None,
+            Pins::Exact(pins) | Pins::Prefer(pins) => pins.get(id),
+        };
+        if let Some(pin) = pin {
+            // A pinned version the registry changed is never accepted, also
+            // when `hex.toml` changed.
+            if let Some(release) = catalog.get(&pin.version) {
+                if release.checksum != pin.checksum {
+                    return Err(SolveError {
+                        diagnostic: Diagnostic::error(
+                            format!(
+                                "`hex.lock` checksum for `{id}` {} does not match the registry",
+                                pin.version
+                            ),
+                            first.span,
+                        )
+                        .with_help(
+                            "a published version must never change; if the registry was rebuilt \
+                             on purpose, delete `hex.lock` to resolve again",
+                        ),
+                        origin: first.origin,
+                    });
+                }
+            }
+        }
+        if let Pins::Exact(_) = self.pins {
+            let Some(pin) = pin else {
+                return Err(SolveError {
+                    diagnostic: Diagnostic::error(format!("`hex.lock` has no `{id}`"), first.span)
+                        .with_help("delete `hex.lock` to resolve versions again"),
+                    origin: first.origin,
+                });
+            };
+            if !catalog.contains_key(&pin.version) {
+                return Err(SolveError {
+                    diagnostic: Diagnostic::error(
                         format!(
                             "`hex.lock` lists `{id}` {}, which the registry does not have",
                             pin.version
                         ),
-                        span,
+                        first.span,
                     )
-                    .with_help("delete `hex.lock` if the registry was rebuilt"));
-                };
-                if release.checksum != pin.checksum {
-                    return Err(Diagnostic::error(
-                        format!("`hex.lock` checksum for `{id}` {} does not match the registry", pin.version),
-                        span,
-                    )
-                    .with_help("the lockfile is not updated when the registry disagrees; delete `hex.lock` to resolve again"));
-                }
-                if !needs.iter().all(|need| need.spec.matches(&pin.version)) {
-                    return Err(conflict(id, &pin.version, needs));
-                }
-                next.insert(id.clone(), pin.clone());
-                continue;
+                    .with_help("delete `hex.lock` if the registry was rebuilt"),
+                    origin: first.origin,
+                });
             }
-            let Some(version) = newest(&catalog, needs) else {
-                return Err(conflict(id, "", needs));
-            };
-            let release = &catalog[&version];
-            next.insert(
-                id.clone(),
-                Solved {
-                    version,
-                    checksum: release.checksum.clone(),
-                },
-            );
-        }
-        if let Some(pins) = pins {
-            for id in needs.keys() {
-                if !pins.contains_key(id) {
-                    let span = needs[id]
-                        .first()
-                        .map(|n| n.span)
-                        .unwrap_or_else(|| Span::empty(0));
-                    return Err(Diagnostic::error(format!("`hex.lock` has no `{id}`"), span)
-                        .with_help("delete `hex.lock` to resolve versions again"));
-                }
+            if !fits(&pin.version) {
+                self.failure = Some(conflict(id, needs, catalog));
+                return Ok(Vec::new());
             }
+            return Ok(vec![pin.version.clone()]);
         }
-        if next == chosen {
-            return Ok(chosen);
+        let mut versions: Vec<(Ver, &String)> = catalog
+            .keys()
+            .filter(|version| fits(version))
+            .filter_map(|version| parse_exact(version).ok().map(|v| (v, version)))
+            .collect();
+        versions.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+        let mut out: Vec<String> = versions.into_iter().map(|(_, v)| v.clone()).collect();
+        if let Some(pin) = pin.filter(|pin| out.contains(&pin.version)) {
+            out.retain(|v| *v != pin.version);
+            out.insert(0, pin.version.clone());
         }
-        chosen = next;
+        if out.is_empty() {
+            self.failure = Some(conflict(id, needs, catalog));
+        }
+        Ok(out)
     }
-    Err(Diagnostic::error(
-        "cannot decide one version for every package",
-        roots
-            .first()
-            .map(|r| r.span)
-            .unwrap_or_else(|| Span::empty(0)),
-    )
-    .with_help("the requirements keep changing the version of a package they depend on"))
 }
 
 /// `hex.lock` beside `hex.toml`: the manifest's checksum and one exact
-/// version per package (T105).
+/// version per package (T105, D81).
 #[derive(Clone, Debug)]
 pub struct Lock {
     pub manifest: String,
@@ -538,16 +716,18 @@ pub fn write_lock(
     manifest: &str,
     packages: &BTreeMap<String, Solved>,
 ) -> Result<(), String> {
-    let mut out = format!("manifest = \"{manifest}\"\n\n");
+    let mut out = format!(
+        "# Written by `hex build`: the exact version of each package.\n\
+         manifest = {}\n",
+        toml_string(manifest)
+    );
     for (id, solved) in packages {
-        out.push('[');
-        out.push_str(id);
-        out.push_str("]\n");
-        out.push_str("version = \"");
-        out.push_str(&solved.version);
-        out.push_str("\"\nchecksum = \"");
-        out.push_str(&solved.checksum);
-        out.push_str("\"\n\n");
+        out.push_str(&format!(
+            "\n[[package]]\nname = {}\nversion = {}\nchecksum = {}\n",
+            toml_string(id),
+            toml_string(&solved.version),
+            toml_string(&solved.checksum)
+        ));
     }
     // Through a rename, so a build that stops halfway leaves the old lock.
     let mut partial = path.as_os_str().to_owned();
@@ -560,56 +740,68 @@ pub fn write_lock(
         })
 }
 
-struct Need {
-    spec: Req,
-    because: String,
-    span: Span,
-}
-
-fn conflict(id: &str, locked: &str, needs: &[Need]) -> Diagnostic {
-    let span = needs
-        .first()
-        .map(|n| n.span)
-        .unwrap_or_else(|| Span::empty(0));
-    let why: Vec<&str> = needs.iter().map(|n| n.because.as_str()).collect();
-    let why = why.join("; ");
-    let message = if locked.is_empty() {
-        format!("no version of `{id}` satisfies every requirement")
+/// No version of `id` fits every one of `needs`: each says where it comes
+/// from, and the published versions are listed.
+fn conflict(id: &str, needs: &[Need], catalog: &BTreeMap<String, Release>) -> SolveError {
+    let first = &needs[0];
+    let mut published: Vec<(Ver, &String)> = catalog
+        .keys()
+        .filter_map(|v| parse_exact(v).ok().map(|p| (p, v)))
+        .collect();
+    published.sort();
+    let published: Vec<&str> = published.iter().map(|(_, v)| v.as_str()).collect();
+    let published = if published.is_empty() {
+        format!("`{id}` has no published versions")
     } else {
-        format!("`{id}` is locked at {locked}, which does not satisfy every requirement")
+        format!("the registry has {}", published.join(", "))
     };
-    Diagnostic::error(message, span)
-        .with_label("these requirements do not overlap")
-        .with_help(why)
-}
-
-fn newest(catalog: &BTreeMap<String, Release>, needs: &[Need]) -> Option<String> {
-    let mut best: Option<(Ver, String)> = None;
-    for version in catalog.keys() {
-        if needs.iter().all(|need| need.spec.matches(version)) {
-            let Ok(parsed) = parse_exact(version) else {
-                continue;
-            };
-            if best.as_ref().is_none_or(|(have, _)| parsed > *have) {
-                best = Some((parsed, version.clone()));
-            }
+    let mut reasons: Vec<String> = Vec::new();
+    for need in needs {
+        let because = need.because();
+        if !reasons.contains(&because) {
+            reasons.push(because);
         }
     }
-    best.map(|(_, version)| version)
+    let message = if reasons.len() == 1 {
+        format!("no published version of `{id}` matches `{}`", first.text)
+    } else {
+        format!("no version of `{id}` satisfies every requirement")
+    };
+    SolveError {
+        diagnostic: Diagnostic::error(message, first.span)
+            .with_label(format!("`{id}` is required through this dependency"))
+            .with_help(format!("{}; {published}", reasons.join("; "))),
+        origin: first.origin,
+    }
 }
 
 /// The newest `x.y.z` published for `id`.
 pub fn latest_version(registry: &Registry, id: &str) -> Result<String, String> {
     let index = parse_index(&read_index(registry, id)?)?;
-    newest(&index, &[]).ok_or_else(|| format!("`{id}` has no published versions"))
+    index
+        .keys()
+        .filter_map(|v| parse_exact(v).ok().map(|p| (p, v.clone())))
+        .max()
+        .map(|(_, v)| v)
+        .ok_or_else(|| format!("`{id}` has no published versions"))
 }
 
-/// Whether `text` (`2.3` or `2.3.1`) matches a published version of `id`.
-pub fn has_match(registry: &Registry, id: &str, text: &str) -> Result<bool, String> {
+/// Whether `text` (`2.3` or `2.3.1`) matches a published version of `id`;
+/// otherwise the versions it has.
+pub fn has_match(registry: &Registry, id: &str, text: &str) -> Result<Result<(), String>, String> {
     let spec =
-        requirement(text).map_err(|_| format!("version `{text}` must be `2.3` or `2.3.1`"))?;
+        requirement(text).map_err(|()| format!("version `{text}` must be `2.3` or `2.3.1`"))?;
     let index = parse_index(&read_index(registry, id)?)?;
-    Ok(index.keys().any(|version| spec.matches(version)))
+    if index.keys().any(|version| spec.matches(version)) {
+        return Ok(Ok(()));
+    }
+    let mut have: Vec<(Ver, &String)> = index
+        .keys()
+        .filter_map(|v| parse_exact(v).ok().map(|p| (p, v)))
+        .collect();
+    have.sort();
+    let have: Vec<&str> = have.iter().map(|(_, v)| v.as_str()).collect();
+    Ok(Err(have.join(", ")))
 }
 
 fn load_catalog(
@@ -634,17 +826,19 @@ fn load_catalog(
     Ok(index)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Ver {
     major: u64,
     minor: u64,
     patch: u64,
 }
 
+#[derive(Clone, Debug)]
 enum Req {
     /// `1.2.3` is that version only.
     Exact(Ver),
-    /// `2.3` is `>= 2.3.0, < 3.0.0` (D72). `0.2` is `>= 0.2.0, < 0.3.0`.
+    /// `2.3` is `>= 2.3.0, < 3.0.0` (D72). `0.2` is `>= 0.2.0, < 0.3.0`
+    /// (D81).
     Range { low: Ver, high: Ver },
 }
 
@@ -677,12 +871,12 @@ fn requirement(text: &str) -> Result<Req, ()> {
             let high = if low.major == 0 {
                 Ver {
                     major: 0,
-                    minor: low.minor + 1,
+                    minor: low.minor.checked_add(1).ok_or(())?,
                     patch: 0,
                 }
             } else {
                 Ver {
-                    major: low.major + 1,
+                    major: low.major.checked_add(1).ok_or(())?,
                     minor: 0,
                     patch: 0,
                 }
@@ -719,56 +913,208 @@ fn parse_numbers(text: &str) -> Result<Vec<u64>, ()> {
         .collect()
 }
 
-fn parse_lock(text: &str) -> Result<Lock, String> {
-    let mut manifest = None;
-    let mut current: Option<String> = None;
-    let mut version = None;
-    let mut checksum = None;
-    let mut packages = BTreeMap::new();
-    let flush = |packages: &mut BTreeMap<String, Solved>,
-                 current: &mut Option<String>,
-                 version: &mut Option<String>,
-                 checksum: &mut Option<String>|
-     -> Result<(), String> {
-        let Some(id) = current.take() else {
-            return Ok(());
-        };
-        let version = version
-            .take()
-            .ok_or_else(|| format!("`{id}` has no version"))?;
-        let checksum = checksum
-            .take()
-            .ok_or_else(|| format!("`{id}` has no checksum"))?;
-        packages.insert(id, Solved { version, checksum });
-        Ok(())
-    };
+/// A value in `hex.lock` or an index: a string, or an inline table of
+/// strings (D81).
+#[derive(Debug, PartialEq)]
+enum TomlValue {
+    Str(String),
+    Table(Vec<(String, String)>),
+}
+
+/// The fields of a small TOML file: those before the first `[[name]]`,
+/// then those of each `[[name]]`. Only strings and inline tables of
+/// strings, which is all `hex.lock` and an index hold.
+type Fields = Vec<(String, TomlValue)>;
+
+fn parse_toml(text: &str, array: &str) -> Result<(Fields, Vec<Fields>), String> {
+    let mut top = Vec::new();
+    let mut records: Vec<Fields> = Vec::new();
     for (number, raw) in text.lines().enumerate() {
-        let line = raw.trim();
+        let at = |message: String| format!("line {}: {message}", number + 1);
+        let line = raw.trim_start_matches('\u{feff}').trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            flush(&mut packages, &mut current, &mut version, &mut checksum)?;
-            current = Some(name.trim().to_string());
-            continue;
+        if line.starts_with('[') {
+            let inner = line
+                .strip_prefix("[[")
+                .and_then(|rest| rest.split_once("]]"))
+                .filter(|(_, rest)| rest.trim().is_empty() || rest.trim().starts_with('#'));
+            match inner {
+                Some((name, _)) if name.trim() == array => {
+                    records.push(Vec::new());
+                    continue;
+                }
+                _ => return Err(at(format!("expected `[[{array}]]`"))),
+            }
         }
-        let Some((key, value)) = line.split_once('=') else {
-            return Err(format!("line {}: expected `field = \"value\"`", number + 1));
+        let mut cursor = Cursor { text: line, i: 0 };
+        let key = cursor.key().map_err(at)?;
+        cursor.skip();
+        if !cursor.eat('=') {
+            return Err(at(format!("expected `=` after `{key}`")));
+        }
+        cursor.skip();
+        let value = if cursor.peek() == Some('{') {
+            TomlValue::Table(cursor.table().map_err(at)?)
+        } else {
+            TomlValue::Str(cursor.string().map_err(at)?)
         };
-        let key = key.trim();
-        let value = value.trim().trim_matches('"').to_string();
-        if current.is_none() && key == "manifest" {
-            manifest = Some(value);
-            continue;
+        cursor.skip();
+        if !cursor.done() {
+            return Err(at("expected the end of the line".to_string()));
         }
-        match key {
-            "version" => version = Some(value),
-            "checksum" => checksum = Some(value),
-            _ => return Err(format!("line {}: unknown field `{key}`", number + 1)),
+        let fields = records.last_mut().unwrap_or(&mut top);
+        if fields.iter().any(|(k, _)| *k == key) {
+            return Err(at(format!("`{key}` is written twice")));
+        }
+        fields.push((key, value));
+    }
+    Ok((top, records))
+}
+
+struct Cursor<'a> {
+    text: &'a str,
+    i: usize,
+}
+
+impl Cursor<'_> {
+    fn peek(&self) -> Option<char> {
+        self.text[self.i..].chars().next()
+    }
+
+    fn eat(&mut self, c: char) -> bool {
+        if self.peek() == Some(c) {
+            self.i += c.len_utf8();
+            true
+        } else {
+            false
         }
     }
-    flush(&mut packages, &mut current, &mut version, &mut checksum)?;
-    let manifest = manifest.ok_or("has no `manifest` checksum")?;
+
+    fn skip(&mut self) {
+        while self.peek().is_some_and(|c| c == ' ' || c == '\t') {
+            self.i += 1;
+        }
+    }
+
+    fn done(&self) -> bool {
+        let rest = self.text[self.i..].trim();
+        rest.is_empty() || rest.starts_with('#')
+    }
+
+    fn key(&mut self) -> Result<String, String> {
+        if self.peek() == Some('"') {
+            return self.string();
+        }
+        let start = self.i;
+        while self
+            .peek()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            self.i += 1;
+        }
+        if self.i == start {
+            return Err("expected a field name".to_string());
+        }
+        Ok(self.text[start..self.i].to_string())
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        if !self.eat('"') {
+            return Err("expected a string in double quotes".to_string());
+        }
+        let mut out = String::new();
+        loop {
+            let Some(c) = self.peek() else {
+                return Err("the string has no closing `\"`".to_string());
+            };
+            self.i += c.len_utf8();
+            match c {
+                '"' => return Ok(out),
+                '\\' => {
+                    let Some(next) = self.peek() else {
+                        return Err("the string has no closing `\"`".to_string());
+                    };
+                    self.i += next.len_utf8();
+                    match next {
+                        '"' => out.push('"'),
+                        '\\' => out.push('\\'),
+                        _ => return Err(format!("unknown escape `\\{next}`")),
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+    }
+
+    fn table(&mut self) -> Result<Vec<(String, String)>, String> {
+        self.eat('{');
+        let mut out = Vec::new();
+        loop {
+            self.skip();
+            if self.eat('}') {
+                return Ok(out);
+            }
+            if !out.is_empty() {
+                if !self.eat(',') {
+                    return Err("expected `,` or `}`".to_string());
+                }
+                self.skip();
+            }
+            let key = self.key()?;
+            self.skip();
+            if !self.eat('=') {
+                return Err(format!("expected `=` after `{key}`"));
+            }
+            self.skip();
+            out.push((key, self.string()?));
+        }
+    }
+}
+
+/// `text` as a TOML string.
+fn toml_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn field<'f>(fields: &'f Fields, key: &str) -> Option<&'f TomlValue> {
+    fields.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn string_field(fields: &Fields, key: &str, what: &str) -> Result<String, String> {
+    match field(fields, key) {
+        Some(TomlValue::Str(s)) => Ok(s.clone()),
+        Some(TomlValue::Table(_)) => Err(format!("{what}: `{key}` must be a string")),
+        None => Err(format!("{what} has no `{key}`")),
+    }
+}
+
+fn check_fields(fields: &Fields, allowed: &[&str], what: &str) -> Result<(), String> {
+    match fields.iter().find(|(k, _)| !allowed.contains(&k.as_str())) {
+        Some((k, _)) => Err(format!("{what}: unknown field `{k}`")),
+        None => Ok(()),
+    }
+}
+
+fn parse_lock(text: &str) -> Result<Lock, String> {
+    let (top, records) = parse_toml(text, "package")?;
+    check_fields(&top, &["manifest"], "the top")?;
+    let manifest = string_field(&top, "manifest", "`hex.lock`")?;
+    let mut packages = BTreeMap::new();
+    for record in &records {
+        check_fields(record, &["name", "version", "checksum"], "a `[[package]]`")?;
+        let name = string_field(record, "name", "a `[[package]]`")?;
+        let what = format!("package `{name}`");
+        let version = string_field(record, "version", &what)?;
+        let checksum = string_field(record, "checksum", &what)?;
+        if packages
+            .insert(name.clone(), Solved { version, checksum })
+            .is_some()
+        {
+            return Err(format!("lists `{name}` twice"));
+        }
+    }
     Ok(Lock { manifest, packages })
 }
 
@@ -958,109 +1304,64 @@ fn package_rel(id: &str) -> Result<PathBuf, String> {
 }
 
 fn parse_index(text: &str) -> Result<BTreeMap<String, Release>, String> {
+    let (top, records) = parse_toml(text, "release")?;
+    check_fields(&top, &[], "the top")?;
     let mut out = BTreeMap::new();
-    let mut version: Option<String> = None;
-    let mut checksum = None;
-    let mut dependencies = Vec::new();
-    let flush = |out: &mut BTreeMap<String, Release>,
-                 version: &mut Option<String>,
-                 checksum: &mut Option<String>,
-                 dependencies: &mut Vec<(String, String)>|
-     -> Result<(), String> {
-        let Some(version) = version.take() else {
-            return Ok(());
-        };
-        let checksum = checksum
-            .take()
-            .ok_or_else(|| format!("version `{version}` has no checksum"))?;
+    for record in &records {
+        check_fields(
+            record,
+            &["version", "checksum", "dependencies"],
+            "a `[[release]]`",
+        )?;
+        let version = string_field(record, "version", "a `[[release]]`")?;
+        if !is_exact_version(&version) {
+            return Err(format!("`{version}` is not a version `x.y.z`"));
+        }
+        let what = format!("version `{version}`");
+        let checksum = string_field(record, "checksum", &what)?;
         if checksum.len() != 64 || !checksum.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(format!("checksum of `{version}` is not 64 hex digits"));
         }
-        out.insert(
-            version,
-            Release {
-                checksum,
-                dependencies: std::mem::take(dependencies),
-            },
-        );
-        Ok(())
-    };
-    for (number, raw) in text.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            flush(&mut out, &mut version, &mut checksum, &mut dependencies)?;
-            let name = name.trim();
-            if !is_exact_version(name) {
-                return Err(format!(
-                    "line {}: `{name}` is not a version `x.y.z`",
-                    number + 1
-                ));
+        let dependencies = match field(record, "dependencies") {
+            None => Vec::new(),
+            Some(TomlValue::Table(entries)) => entries.clone(),
+            Some(TomlValue::Str(_)) => {
+                return Err(format!("{what}: `dependencies` must be a table"));
             }
-            version = Some(name.to_string());
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            return Err(format!("line {}: expected `field = \"value\"`", number + 1));
         };
-        let key = key.trim();
-        let value = value.trim().trim_matches('"').to_string();
-        match key {
-            "checksum" => checksum = Some(value),
-            "dependencies" => {
-                dependencies =
-                    parse_dependencies(&value).map_err(|e| format!("line {}: {e}", number + 1))?;
-            }
-            _ => {
-                return Err(format!("line {}: unknown field `{key}`", number + 1));
-            }
-        }
-    }
-    flush(&mut out, &mut version, &mut checksum, &mut dependencies)?;
-    Ok(out)
-}
-
-fn parse_dependencies(text: &str) -> Result<Vec<(String, String)>, String> {
-    if text.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for token in text.split_whitespace() {
-        let Some((name, version)) = token.rsplit_once('@') else {
-            return Err(format!("dependency `{token}` is not `name@version`"));
+        let release = Release {
+            checksum,
+            dependencies,
         };
-        if name.is_empty() || version.is_empty() {
-            return Err(format!("dependency `{token}` is not `name@version`"));
+        if out.insert(version.clone(), release).is_some() {
+            return Err(format!("lists `{version}` twice"));
         }
-        out.push((name.to_string(), version.to_string()));
     }
     Ok(out)
 }
 
 fn write_index(index: &BTreeMap<String, Release>) -> String {
-    let mut out = String::new();
-    for (version, release) in index {
-        out.push('[');
-        out.push_str(version);
-        out.push_str("]\n");
-        out.push_str("checksum = \"");
-        out.push_str(&release.checksum);
-        out.push_str("\"\n");
+    let mut versions: Vec<(Ver, &String)> = index
+        .keys()
+        .filter_map(|v| parse_exact(v).ok().map(|p| (p, v)))
+        .collect();
+    versions.sort();
+    let mut out = String::from("# Written by `hex publish`: the published versions.\n");
+    for (_, version) in versions {
+        let release = &index[version];
+        out.push_str(&format!(
+            "\n[[release]]\nversion = {}\nchecksum = {}\n",
+            toml_string(version),
+            toml_string(&release.checksum)
+        ));
         if !release.dependencies.is_empty() {
-            out.push_str("dependencies = \"");
-            for (i, (name, version)) in release.dependencies.iter().enumerate() {
-                if i > 0 {
-                    out.push(' ');
-                }
-                out.push_str(name);
-                out.push('@');
-                out.push_str(version);
-            }
-            out.push_str("\"\n");
+            let entries: Vec<String> = release
+                .dependencies
+                .iter()
+                .map(|(name, req)| format!("{} = {}", toml_string(name), toml_string(req)))
+                .collect();
+            out.push_str(&format!("dependencies = {{ {} }}\n", entries.join(", ")));
         }
-        out.push('\n');
     }
     out
 }
@@ -1155,5 +1456,251 @@ mod tests {
             hex_encode(&sha256(b"abc")),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn sha256_pads_across_blocks() {
+        // FIPS 180-2 vectors: empty, 448 bits (padding needs a second
+        // block), and a million `a`.
+        assert_eq!(
+            hex_encode(&sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex_encode(&sha256(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        assert_eq!(
+            hex_encode(&sha256(&vec![b'a'; 1_000_000])),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn requirements_match_compatible_versions() {
+        let matches = |req: &str, version: &str| requirement(req).unwrap().matches(version);
+        assert!(matches("2.3", "2.3.0"));
+        assert!(matches("2.3", "2.9.4"));
+        assert!(!matches("2.3", "2.2.9"));
+        assert!(!matches("2.3", "3.0.0"));
+        // `0.y` is compatible up to the next minor version (D81).
+        assert!(matches("0.2", "0.2.7"));
+        assert!(!matches("0.2", "0.3.0"));
+        // Three numbers are that version only.
+        assert!(matches("1.2.3", "1.2.3"));
+        assert!(!matches("1.2.3", "1.2.4"));
+        assert!(!matches("2.3", "2.3"));
+        for bad in ["", "2", "2.x", "1.2.3.4", "-1.0", "2..3"] {
+            assert!(requirement(bad).is_err(), "{bad}");
+        }
+        assert!(requirement(&format!("{}.0", u64::MAX)).is_err());
+        // Versions compare as numbers, not as text.
+        assert!(parse_exact("1.10.0").unwrap() > parse_exact("1.9.0").unwrap());
+    }
+
+    #[test]
+    fn lock_and_index_are_toml() {
+        let mut packages = BTreeMap::new();
+        packages.insert(
+            "acme/widget".to_string(),
+            Solved {
+                version: "1.2.3".to_string(),
+                checksum: "a".repeat(64),
+            },
+        );
+        let dir = std::env::temp_dir().join(format!("hex-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hex.lock");
+        write_lock(&path, "m", &packages).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("[[package]]\nname = \"acme/widget\"\n"),
+            "{text}"
+        );
+        let lock = read_lock(&path).unwrap().unwrap();
+        assert_eq!((lock.manifest.as_str(), lock.packages), ("m", packages));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut index = BTreeMap::new();
+        index.insert(
+            "1.10.0".to_string(),
+            Release {
+                checksum: "b".repeat(64),
+                dependencies: vec![("acme/base".to_string(), "1.0".to_string())],
+            },
+        );
+        index.insert(
+            "1.9.0".to_string(),
+            Release {
+                checksum: "c".repeat(64),
+                dependencies: Vec::new(),
+            },
+        );
+        let text = write_index(&index);
+        assert!(
+            text.find("1.9.0").unwrap() < text.find("1.10.0").unwrap(),
+            "{text}"
+        );
+        assert!(
+            text.contains("dependencies = { \"acme/base\" = \"1.0\" }"),
+            "{text}"
+        );
+        let parsed = parse_index(&text).unwrap();
+        assert_eq!(parsed["1.10.0"].dependencies, index["1.10.0"].dependencies);
+        assert!(parse_index("[1.0.0]\nchecksum = \"x\"\n").is_err());
+        assert!(
+            parse_index(&format!("{text}{text}")).is_err(),
+            "a version twice"
+        );
+    }
+
+    /// One release in a test registry: id, version, requirements.
+    type TestRelease<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+    /// A registry directory with these releases.
+    fn registry(name: &str, releases: &[TestRelease<'_>]) -> (Registry, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hex-solve-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut indexes: BTreeMap<&str, BTreeMap<String, Release>> = BTreeMap::new();
+        for (id, version, deps) in releases {
+            indexes.entry(id).or_default().insert(
+                version.to_string(),
+                Release {
+                    checksum: digest(format!("{id}{version}").as_bytes()),
+                    dependencies: deps
+                        .iter()
+                        .map(|(d, v)| (d.to_string(), v.to_string()))
+                        .collect(),
+                },
+            );
+        }
+        for (id, index) in indexes {
+            let path = dir.join(id);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("index.toml"), write_index(&index)).unwrap();
+        }
+        (Registry::Dir(dir.clone()), dir)
+    }
+
+    fn root<'a>(id: &'a str, version: &'a str) -> RootReq<'a> {
+        RootReq {
+            id,
+            version,
+            span: Span::empty(0),
+            origin: 0,
+            package: "app",
+        }
+    }
+
+    fn versions(solved: &BTreeMap<String, Solved>) -> Vec<(String, String)> {
+        solved
+            .iter()
+            .map(|(id, s)| (id.clone(), s.version.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn the_solver_tries_older_versions() {
+        // The newest `extra` needs `base` 2.x, which the program rules out;
+        // `extra` 1.0.0 works.
+        let (reg, dir) = registry(
+            "backtrack",
+            &[
+                ("extra", "1.0.0", &[("base", "1.0")]),
+                ("extra", "1.1.0", &[("base", "2.0")]),
+                ("base", "1.0.0", &[]),
+                ("base", "1.4.0", &[]),
+                ("base", "2.0.0", &[]),
+            ],
+        );
+        let solved = solve(
+            &reg,
+            &[root("extra", "1.0"), root("base", "1.0")],
+            Pins::None,
+        )
+        .unwrap();
+        assert_eq!(
+            versions(&solved),
+            [
+                ("base".into(), "1.4.0".into()),
+                ("extra".into(), "1.0.0".into())
+            ]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_conflict_names_the_chain_and_the_versions() {
+        let (reg, dir) = registry(
+            "conflict",
+            &[
+                ("mid", "1.0.0", &[("tool", "1.0")]),
+                ("tool", "1.0.0", &[("base", "2.0")]),
+                ("base", "1.0.0", &[]),
+                ("base", "2.0.0", &[]),
+            ],
+        );
+        let error =
+            solve(&reg, &[root("base", "1.0"), root("mid", "1.0")], Pins::None).unwrap_err();
+        let d = error.diagnostic;
+        assert_eq!(
+            d.message,
+            "no version of `base` satisfies every requirement"
+        );
+        let help = d.help.unwrap();
+        assert!(help.contains("`app` requires `1.0`"), "{help}");
+        assert!(
+            help.contains("`app` → `mid` 1.0.0 → `tool` 1.0.0 requires `2.0`"),
+            "{help}"
+        );
+        assert!(help.contains("the registry has 1.0.0, 2.0.0"), "{help}");
+
+        let error = solve(&reg, &[root("base", "5.0")], Pins::None).unwrap_err();
+        assert_eq!(
+            error.diagnostic.message,
+            "no published version of `base` matches `5.0`"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_changed_manifest_keeps_the_locked_versions_that_still_fit() {
+        let (reg, dir) = registry(
+            "prefer",
+            &[
+                ("greet", "1.0.0", &[]),
+                ("greet", "1.3.0", &[]),
+                ("other", "2.0.0", &[]),
+            ],
+        );
+        let mut pins = BTreeMap::new();
+        pins.insert(
+            "greet".to_string(),
+            Solved {
+                version: "1.0.0".to_string(),
+                checksum: digest(b"greet1.0.0"),
+            },
+        );
+        let solved = solve(
+            &reg,
+            &[root("greet", "1.0"), root("other", "2.0")],
+            Pins::Prefer(&pins),
+        )
+        .unwrap();
+        assert_eq!(solved["greet"].version, "1.0.0", "not upgraded to 1.3.0");
+        // A version the registry changed is refused, also then.
+        pins.get_mut("greet").unwrap().checksum = "0".repeat(64);
+        let error = solve(&reg, &[root("greet", "1.0")], Pins::Prefer(&pins)).unwrap_err();
+        assert!(
+            error
+                .diagnostic
+                .message
+                .contains("does not match the registry"),
+            "{:?}",
+            error.diagnostic
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

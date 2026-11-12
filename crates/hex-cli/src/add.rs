@@ -71,10 +71,16 @@ pub fn run(args: &[String]) -> ExitCode {
             };
             let version = match version {
                 Some(version) => match registry::has_match(&registry, package, version) {
-                    Ok(true) => version.clone(),
-                    Ok(false) => {
+                    Ok(Ok(())) => version.clone(),
+                    Ok(Err(have)) => {
+                        let help = if have.is_empty() {
+                            format!("`{package}` has no published versions yet")
+                        } else {
+                            format!("the registry has {have}; ask for one of those")
+                        };
                         eprintln!(
-                            "hex add: registry has no version of `{package}` matching `{version}`"
+                            "hex add: registry has no version of `{package}` matching `{version}`\n  \
+                             = help: {help}"
                         );
                         return ExitCode::from(FAILED);
                     }
@@ -152,6 +158,7 @@ pub fn run(args: &[String]) -> ExitCode {
         &written,
         &reread.dependencies,
         reread.registry.as_ref(),
+        false,
     ) {
         let _ = std::fs::write(manifest_path, &original);
         return show(&files);

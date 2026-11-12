@@ -548,6 +548,7 @@ fn dependencies_of(file: &Path) -> Vec<DepRoot> {
                 &source,
                 &parsed.dependencies,
                 parsed.registry.as_ref(),
+                true,
             )
             .unwrap_or_default();
         }
