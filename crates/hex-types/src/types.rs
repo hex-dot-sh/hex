@@ -271,6 +271,11 @@ impl Traits {
         }
     }
 
+    /// These traits without those in `other`.
+    pub fn without(self, other: Traits) -> Traits {
+        Traits(self.0 & !other.0)
+    }
+
     /// Takes `t` out, leaving the traits it implies.
     pub fn remove(&mut self, t: Trait) {
         self.0 &= !t.bit();
@@ -577,6 +582,11 @@ pub struct Subst {
     /// Types with `@noEq`, and types whose body holds one (T102). They
     /// have Show, and no structural Eq, Ord or Hash.
     pub no_eq: HashSet<DefId>,
+    /// The structural `Eq`, `Ord` and `Hash` each declared type lacks,
+    /// through its fields, with the `impl`s of the types it holds counted
+    /// (T101, T102, D78). What decides; `incomparable` and `no_eq` only
+    /// explain.
+    pub lacks: HashMap<DefId, Traits>,
     /// The `impl`s of declared traits checked so far (T100).
     pub impls: Vec<ImplHead>,
     /// The `impl`s of the built-in traits `Eq`, `Ord`, `Hash`, `Show` and
@@ -828,10 +838,8 @@ impl Subst {
                 let rest = self.through_impls(&ty, traits, origin)?;
                 return self.structural(&ty, rest, origin);
             }
-            Type::Con(TyCon::Named(id), args)
-                if self.incomparable.contains(id) || self.no_eq.contains(id) =>
-            {
-                (Traits::of(&[Trait::Show]), args.clone())
+            Type::Con(con @ TyCon::Named(id), args) if self.lacks.contains_key(id) => {
+                (con_traits(*con).without(self.lacks[id]), args.clone())
             }
             Type::Con(con, args) => (con_traits(*con), args.clone()),
             Type::Tuple(elements) => (
@@ -926,11 +934,7 @@ impl Subst {
         let Type::Con(con @ TyCon::Named(id), args) = ty else {
             unreachable!("a declared type");
         };
-        let has = if self.incomparable.contains(id) || self.no_eq.contains(id) {
-            Traits::of(&[Trait::Show])
-        } else {
-            con_traits(*con)
-        };
+        let has = con_traits(*con).without(self.lacks.get(id).copied().unwrap_or_default());
         self.satisfy_parts(ty, traits, has, args, origin)
     }
 

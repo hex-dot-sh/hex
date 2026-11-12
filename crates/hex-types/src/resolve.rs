@@ -2327,6 +2327,11 @@ fn example_output(
         .enumerate()
         .map(|(i, comment)| output_line(file, comment.span, i == 0))
         .collect();
+    // `// Output:` alone on its line starts the text on the next one.
+    let lines = match lines.split_first() {
+        Some((first, rest)) if first.is_empty() && !rest.is_empty() => rest.to_vec(),
+        _ => lines,
+    };
     Ok((lines.join("\n"), inside[index].span))
 }
 

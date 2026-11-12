@@ -1244,6 +1244,46 @@ let summed = (a, b) => Num.add(a, b)
 }
 
 #[test]
+fn impls_reach_the_types_that_hold_them() {
+    // An `impl Eq` gives `==` to the types that hold the type too: one
+    // with `@noEq`, and one that holds a function. Those types get no
+    // structural `Ord` or `Hash` from it (D78), also through fields.
+    insta::assert_snapshot!(dump(
+        r#"@noEq
+type money = {cents: int}
+
+impl Eq for money = {
+  let equal = (a, b) => a.cents == b.cents
+}
+
+type wallet = {m: money, owner: string}
+
+type handler = {name: string, run: int => int}
+
+impl Eq for handler = {
+  let equal = (a, b) => a.name == b.name
+}
+
+type routes = {main: handler, extra: array<handler>}
+
+type user = {id: int}
+
+impl Eq for user = {
+  let equal = (a, b) => a.id == b.id
+}
+
+type team = {lead: user}
+
+let sameWallet = (a: wallet, b: wallet) => a == b
+let sameRoutes = (a: routes, b: routes) => a == b
+let sameTeam = (a: team, b: team) => a == b
+let walletKey = (m: HashMap.t<wallet, int>, w: wallet) => m->HashMap.get(w)
+let teamOrder = (xs: array<team>) => xs->Array.sort
+"#
+    ));
+}
+
+#[test]
 fn builtin_impl_errors() {
     // T101 (D78): a type with its own Eq has no structural Ord or Hash;
     // Num and `for` suggest the `impl`; an `impl` twice, a wrong type,

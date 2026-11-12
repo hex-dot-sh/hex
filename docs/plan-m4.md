@@ -964,3 +964,22 @@ test. Keputusan baru: D79, D80, D81.
   - **Test:** e2e dengan dependency transitif, modul app yang bernama sama
     dengan dependency transitif, dua `Logger` berbeda, dan error untuk
     dependency transitif yang dipakai app.
+- [x] **R5: `impl` lewat field, dan `// Output:` multi-baris** (T101,
+  T102, T112).
+  - **Trait struktural per tipe:** `Subst::lacks` mencatat Eq, Ord dan
+    Hash struktural mana yang tidak dimiliki setiap tipe, dihitung lewat
+    field-fieldnya, dengan `impl` tipe yang dimuatnya ikut dihitung, dan
+    dihitung ulang setelah kepala `impl` didaftarkan. Sebelumnya penanda
+    `@noEq` dan "memuat fungsi" dihitung sebelum `impl` diketahui dan
+    menghapus ketiganya sekaligus: `{m: money}` dengan `@noEq type money`
+    yang punya `impl Eq` tidak bisa dibandingkan. Celah dari T101 juga
+    tertutup: record yang memuat `user` (punya `impl Eq`, tanpa `Hash`)
+    dulu tetap punya `Hash` struktural (D78 kini berlaku lewat field).
+  - **Pesan:** "`team` holds `user`, which has its own `Eq` but no `Ord`
+    to go with it", dengan saran `impl`.
+  - **`// Output:` sendirian** di barisnya memulai teks di baris
+    berikutnya (bentuk Go). Spasi di akhir baris tidak dihitung, di
+    komentar maupun di keluaran.
+  - **Test:** snapshot checker untuk tipe yang memuat `@noEq`, fungsi,
+    dan `impl Eq` tanpa `Ord`/`Hash`; e2e perbandingannya; contoh dengan
+    `// Output:` blok dan spasi di akhir baris.

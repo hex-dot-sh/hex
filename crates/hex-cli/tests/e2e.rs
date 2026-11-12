@@ -473,6 +473,47 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn impls_compare_the_types_that_hold_them() {
+    // T101, T102: a record that holds a `@noEq` type, or one that holds a
+    // function, compares through the held type's `impl Eq`.
+    let run = run(
+        "heldimpls",
+        r#"@noEq
+type money = {cents: int}
+
+impl Eq for money = {
+  let equal = (a, b) => a.cents == b.cents
+}
+
+type wallet = {m: money, owner: string}
+
+type handler = {name: string, run: int => int}
+
+impl Eq for handler = {
+  let equal = (a, b) => a.name == b.name
+}
+
+type routes = {main: handler, extra: array<handler>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let w = {m: {cents: 5}, owner: "a"}
+  Console.log(w == {m: {cents: 5}, owner: "a"})
+  Console.log(w == {m: {cents: 6}, owner: "a"})
+  let h = {name: "home", run: n => n}
+  let r = {main: h, extra: [h]}
+  Console.log(r == {main: {name: "home", run: n => n + 1}, extra: [h]})
+  Console.log(r == {main: h, extra: []})
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "true\nfalse\ntrue\nfalse\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn num_iterable_and_from_impls_run() {
     // T101 (§3, §6, §11, D77): `impl Num` gives the operators to a type,
     // also in generic code; `impl Iterable` gives `for`, with `continue`
@@ -4716,6 +4757,14 @@ let exampleLines = () => {
   Console.log("a")
   Console.log("b")
   // Output: a
+  // b
+}
+
+let exampleBlock = () => {
+  Console.log("a ")
+  Console.log("b")
+  // Output:
+  // a
   // b
 }
 

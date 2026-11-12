@@ -378,8 +378,11 @@ pub unsafe extern "C" fn hex_test_unequal(
 }
 
 /// `got` and `want` as `Test.equal` prints them. A trailing newline does
-/// not count: `Console.log` always writes one (T112).
+/// not count: `Console.log` always writes one (T112). Nor do spaces at
+/// the end of a line, which editors remove from the comment.
 fn normalize(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').map(str::trim_end).collect();
+    let text = lines.join("\n");
     let trimmed = text.trim_end_matches('\n');
     if trimmed.is_empty() {
         String::new()

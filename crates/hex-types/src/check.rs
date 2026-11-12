@@ -834,6 +834,14 @@ impl Checker<'_> {
                 "write `impl Num for {name} = {{ ... }}` next to the type to use `+`, `-`, \
                  `*`, `/`, `%` and unary `-` on it"
             )),
+            Trait::Ord | Trait::Hash if self.own_eq_inside(*id, missing).is_some() => {
+                let inner = self.own_eq_inside(*id, missing).expect("checked");
+                let inner = self.res.def(inner).name.clone();
+                Some(format!(
+                    "`{name}` holds `{inner}`, which has its own `Eq` but no `{t}` to go with it: \
+                     write `impl {t} for {inner} = {{ ... }}`, or for `{name}`"
+                ))
+            }
             Trait::Eq | Trait::Ord | Trait::Hash if self.named_no_eq(ty) => {
                 self.no_eq_help(ty, missing)
             }
@@ -848,6 +856,48 @@ impl Checker<'_> {
             }
             _ => None,
         }
+    }
+
+    /// A declared type that `id` holds through its fields, with its own
+    /// `impl Eq` and no `impl` of `missing` (D78).
+    fn own_eq_inside(&self, id: DefId, missing: Trait) -> Option<DefId> {
+        let has_impl = |t: Trait, id: DefId| {
+            (self.subst.builtin_impls.iter())
+                .any(|(of, s)| *of == t && matches!(s.ty, Type::Con(TyCon::Named(i), _) if i == id))
+        };
+        let mut stack = vec![id];
+        let mut seen = HashSet::new();
+        while let Some(at) = stack.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            if at != id && has_impl(Trait::Eq, at) && !has_impl(missing, at) {
+                return Some(at);
+            }
+            let Some(decl) = self.out.types.get(&at) else {
+                continue;
+            };
+            let mut held = Vec::new();
+            match &decl.body {
+                DeclBody::Alias(ty) => declared_in(ty, &mut held),
+                DeclBody::Record(fields) => {
+                    fields.iter().for_each(|f| declared_in(&f.ty, &mut held))
+                }
+                DeclBody::Variant(ctors) => {
+                    for ctor in ctors {
+                        match &ctor.payload {
+                            CtorPayload::Tuple(types) => {
+                                types.iter().for_each(|t| declared_in(t, &mut held))
+                            }
+                            CtorPayload::Record => held.push(ctor.id),
+                            CtorPayload::None => {}
+                        }
+                    }
+                }
+            }
+            stack.extend(held);
+        }
+        None
     }
 
     /// Requires the operand of `op` at `span` to implement `traits`.
@@ -928,6 +978,12 @@ impl Checker<'_> {
                 self.type_vars.clear();
                 self.impl_head(trait_ref, for_type, bounds);
             }
+        }
+        if items
+            .iter()
+            .any(|item| matches!(item.kind, ItemKind::Impl { .. }))
+        {
+            self.mark_lacks();
         }
         for item in items {
             self.type_vars.clear();
@@ -2562,6 +2618,84 @@ impl Checker<'_> {
         }
         self.mark_incomparable();
         self.mark_no_eq();
+        self.mark_lacks();
+    }
+
+    /// Which structural `Eq`, `Ord` and `Hash` each declared type lacks
+    /// ([`Subst::lacks`]): a function or `@noEq` takes all three, and a
+    /// field takes what its type lacks. A held type with an `impl` has that
+    /// trait whatever its fields are, and one with its own `Eq` has no
+    /// structural `Ord` or `Hash` (D78). Done again once the `impl`s of a
+    /// list of items are known.
+    fn mark_lacks(&mut self) {
+        let all = Traits::of(&[Trait::Eq, Trait::Ord, Trait::Hash]);
+        let mut lacks: HashMap<DefId, Traits> = HashMap::new();
+        for (id, decl) in &self.out.types {
+            let direct = match &decl.body {
+                DeclBody::Alias(ty) => holds_function(ty, &HashSet::new()),
+                DeclBody::Record(fields) => fields
+                    .iter()
+                    .any(|field| holds_function(&field.ty, &HashSet::new())),
+                DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
+                    CtorPayload::Tuple(types) => {
+                        types.iter().any(|ty| holds_function(ty, &HashSet::new()))
+                    }
+                    _ => false,
+                }),
+            };
+            if direct || decl.no_eq {
+                lacks.insert(*id, all);
+            }
+        }
+        let impls: Vec<(Trait, DefId)> = (self.subst.builtin_impls.iter())
+            .filter_map(|(t, scheme)| match &scheme.ty {
+                Type::Con(TyCon::Named(id), _) => Some((*t, *id)),
+                _ => None,
+            })
+            .collect();
+        let has_impl = |t: Trait, id: DefId| impls.contains(&(t, id));
+        loop {
+            let mut changed = false;
+            for (id, decl) in &self.out.types {
+                let mut found = lacks.get(id).copied().unwrap_or_default();
+                let add = |ty: &Type, found: &mut Traits| {
+                    *found = found.union(type_lacks(ty, &lacks, &has_impl));
+                };
+                match &decl.body {
+                    DeclBody::Alias(ty) => add(ty, &mut found),
+                    DeclBody::Record(fields) => {
+                        for field in fields {
+                            add(&field.ty, &mut found);
+                        }
+                    }
+                    DeclBody::Variant(ctors) => {
+                        for ctor in ctors {
+                            match &ctor.payload {
+                                CtorPayload::Tuple(types) => {
+                                    for ty in types {
+                                        add(ty, &mut found);
+                                    }
+                                }
+                                CtorPayload::Record => {
+                                    found = found
+                                        .union(lacks.get(&ctor.id).copied().unwrap_or_default());
+                                }
+                                CtorPayload::None => {}
+                            }
+                        }
+                    }
+                }
+                let found = found.without(Traits::of(&[Trait::Show]));
+                if !found.is_empty() && lacks.get(id) != Some(&found) {
+                    lacks.insert(*id, found);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.subst.lacks = lacks;
     }
 
     /// `@noShow` or `@noEq` on a transparent alias: the name is not a type
@@ -5796,5 +5930,58 @@ fn names_in(pattern: &Pattern, out: &mut Vec<Span>) {
         | PatternKind::Literal(_)
         | PatternKind::Range { .. }
         | PatternKind::Unit => {}
+    }
+}
+
+/// The structural `Eq`, `Ord` and `Hash` that a value of type `ty` lacks,
+/// given what each declared type lacks and which have `impl`s (T101).
+fn type_lacks(
+    ty: &Type,
+    lacks: &HashMap<DefId, Traits>,
+    has_impl: &dyn Fn(Trait, DefId) -> bool,
+) -> Traits {
+    let all = Traits::of(&[Trait::Eq, Trait::Ord, Trait::Hash]);
+    match ty {
+        Type::Fun(..) => all,
+        Type::Con(TyCon::Named(id), args) => {
+            let mut found = lacks.get(id).copied().unwrap_or_default();
+            for arg in args {
+                found = found.union(type_lacks(arg, lacks, has_impl));
+            }
+            if has_impl(Trait::Eq, *id) {
+                // D78: its own Eq, and only the Ord and Hash it implements.
+                found = Traits::of(&[Trait::Ord, Trait::Hash]);
+            }
+            for t in [Trait::Eq, Trait::Ord, Trait::Hash] {
+                if has_impl(t, *id) {
+                    found.remove(t);
+                }
+            }
+            found
+        }
+        Type::Con(_, args) | Type::Tuple(args) => {
+            args.iter().fold(Traits::default(), |found, arg| {
+                found.union(type_lacks(arg, lacks, has_impl))
+            })
+        }
+        Type::Var(_) | Type::Error => Traits::default(),
+    }
+}
+
+/// The declared types named in `ty`.
+fn declared_in(ty: &Type, out: &mut Vec<DefId>) {
+    match ty {
+        Type::Con(con, args) => {
+            if let TyCon::Named(id) = con {
+                out.push(*id);
+            }
+            args.iter().for_each(|arg| declared_in(arg, out));
+        }
+        Type::Tuple(types) => types.iter().for_each(|t| declared_in(t, out)),
+        Type::Fun(params, ret) => {
+            params.iter().for_each(|p| declared_in(&p.ty, out));
+            declared_in(ret, out);
+        }
+        Type::Var(_) | Type::Error => {}
     }
 }
