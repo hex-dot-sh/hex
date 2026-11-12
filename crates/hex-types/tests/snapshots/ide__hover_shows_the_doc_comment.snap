@@ -1,0 +1,72 @@
+---
+source: crates/hex-types/tests/ide.rs
+expression: "dump(\"\\\n/// The identity function.\n/// It gives its argument back.\nlet id = (x: int): int => x\n          ^param\n    ^def\nlet n = id(1)\n        ^use\n/// A color.\ntype color =\n     ^ty\n  | Red\ntrait Bag = {\n      ^trait\n  /// The first element.\n  let first: self => int\n      ^member\n}\n/// Not attached.\n\nlet orphan = 1\n    ^orphan\n\",)"
+---
+@69 param
+  hover: int
+  def: test.hex:3:11-3:12
+  type: -
+  refs:
+    test.hex:3:11-3:12
+    test.hex:3:27-3:28
+@63 def
+  hover: int => int
+  doc: The identity function.
+  doc: It gives its argument back.
+  def: test.hex:3:5-3:7
+  type: -
+  refs:
+    test.hex:3:5-3:7
+    test.hex:4:9-4:11
+@95 use
+  hover: int => int
+  doc: The identity function.
+  doc: It gives its argument back.
+  def: test.hex:3:5-3:7
+  type: -
+  refs:
+    test.hex:3:5-3:7
+    test.hex:4:9-4:11
+@119 ty
+  hover: color
+  doc: A color.
+  def: test.hex:6:6-6:11
+  type: test.hex:6:6-6:11
+  refs:
+    test.hex:6:6-6:11
+@141 trait
+  hover: trait Bag
+  def: test.hex:8:7-8:10
+  type: test.hex:8:7-8:10
+  refs:
+    test.hex:8:7-8:10
+@180 member
+  hover: self => int where self: Bag
+  doc: The first element.
+  def: test.hex:10:7-10:12
+  type: -
+  refs:
+    test.hex:10:7-10:12
+@224 orphan
+  hover: int
+  def: test.hex:14:5-14:11
+  type: -
+  refs:
+    test.hex:14:5-14:11
+diagnostics:
+warning: this doc comment is not followed by an item
+  --> test.hex:12:1
+   |
+12 | /// Not attached.
+   | ^^^^^^^^^^^^^^^^^ nothing for this comment to document
+   |
+   = help: put it on the line above the item it documents, with no blank line in between
+
+symbols:
+function id 3:5 id
+constant n 4:5 n
+variant color 6:6 color
+  constructor Red 7:5 Red
+trait Bag 8:7 Bag
+  function first 10:7 first
+constant orphan 14:5 orphan

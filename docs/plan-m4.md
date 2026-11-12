@@ -745,11 +745,31 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
 ### F4. Dokumentasi dan editor
 
-- [ ] **T111: Komentar dokumentasi.**
+- [x] **T111: Komentar dokumentasi.**
   - `///` menempel ke item berikutnya (reference §1), disimpan di AST, dan
     dipertahankan `hex fmt`.
   - Hover di LSP menampilkannya.
   - `///` yang tidak diikuti item memberi warning.
+  - **Catatan hasil.**
+    - **Tempel:** beberapa baris `///` berturut-turut, tanpa baris
+      kosong di antaranya atau sebelum item, menjadi satu komentar di
+      `Item.doc`. Komentar itu boleh di atas decorator atau di antara
+      decorator dan kata kunci. `////` tetap komentar biasa.
+    - **Hover:** nama yang diikat item itu, dan pemakaiannya,
+      menampilkan teks komentar tanpa `///`, di bawah tipe. Parameter
+      fungsi tidak ikut. Komentar pada `impl`, `open`, dan `include`
+      tersimpan di item untuk `hex doc`; item itu tidak punya nama
+      untuk di-hover.
+    - **Warning:** `///` di dalam fungsi, sesudah baris kosong, atau
+      tanpa item di bawahnya memberi
+      `this doc comment is not followed by an item`, dengan saran
+      menaruhnya langsung di atas item. Warning tidak menggagalkan
+      `hex fmt`.
+    - **Test:** snapshot parser, `hex fmt` yang mempertahankan `///`
+      termasuk yang menggantung, hover definisi dan pemakaian, dan
+      sesi LSP.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime dan codegen
+      tidak berubah, jadi penjaga statistik dan Linux tidak dijalankan.
 - [ ] **T112: Fungsi `example` di `hex test`** (stdlib §7).
   - Fungsi `example...` dijalankan, lalu keluarannya dibandingkan dengan
     komentar `// Output:` di akhir fungsi.

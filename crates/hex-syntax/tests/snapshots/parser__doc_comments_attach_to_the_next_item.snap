@@ -1,0 +1,32 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "docs(\"\\\n/// The port.\nlet port = 8080\n@deriving(json)\n/// After the decorator.\npub type user = { name: string }\n/// Before the decorator.\n@noShow\ntype hidden = int\n/// The module.\nmodule Box = {\n  /// The value.\n  let value = 1\n}\n/// The program.\nlet main = () => {\n  /// inside\n  let x = 1\n  x\n}\n\n/// detached\n\")"
+---
+DOC let port = 8080
+/// The port.
+DOC @deriving(json)
+/// After the decorator.
+DOC @noShow
+/// Before the decorator.
+DOC module Box = {
+/// The module.
+DOC let value = 1
+/// The value.
+DOC let main = () => {
+/// The program.
+
+warning: this doc comment is not followed by an item
+  --> test.hex:16:3
+   |
+16 |   /// inside
+   |   ^^^^^^^^^^ nothing for this comment to document
+   |
+   = help: put it on the line above the item it documents, with no blank line in between
+
+warning: this doc comment is not followed by an item
+  --> test.hex:21:1
+   |
+21 | /// detached
+   | ^^^^^^^^^^^^ nothing for this comment to document
+   |
+   = help: put it on the line above the item it documents, with no blank line in between

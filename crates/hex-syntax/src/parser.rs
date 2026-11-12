@@ -8,7 +8,7 @@ use crate::ast::*;
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{lex, unquote};
 use crate::source::{SourceFile, Span};
-use crate::token::{Token, TokenKind};
+use crate::token::{Comment, CommentKind, Token, TokenKind};
 
 /// The syntax tree of one file, plus every lexer and parser error.
 #[derive(Debug)]
@@ -34,9 +34,14 @@ pub fn parse(file: &SourceFile) -> Parsed {
 fn parse_here(file: &SourceFile) -> Parsed {
     let lexed = lex(file);
     let lex_errors = lexed.diagnostics.iter().map(|d| d.primary.span).collect();
+    let comments = lexed.comments;
+    let doc_used = vec![false; comments.len()];
     let mut parser = Parser {
         file,
         tokens: lexed.tokens,
+        comments,
+        doc_used,
+        doc_from: file.full_span().start,
         pos: 0,
         diagnostics: lexed.diagnostics,
         lex_errors,
@@ -48,6 +53,7 @@ fn parse_here(file: &SourceFile) -> Parsed {
         no_lambda: false,
     };
     let items = parser.items(false);
+    parser.warn_unused_docs();
     Parsed {
         module: SourceModule { items },
         diagnostics: parser.diagnostics,
@@ -71,6 +77,11 @@ struct Parser<'a> {
     file: &'a SourceFile,
     /// Owned so that `>=` can be split in two after a type (see `close_angle`).
     tokens: Vec<Token>,
+    comments: Vec<Comment>,
+    /// `comments[i]` was attached to an item.
+    doc_used: Vec<bool>,
+    /// Doc comments before this offset belong to an earlier item.
+    doc_from: u32,
     pos: usize,
     diagnostics: Vec<Diagnostic>,
     /// Where the lexer reported errors, such as a stray `&`.
@@ -327,6 +338,7 @@ impl Parser<'_> {
             let start = self.pos;
             match self.item() {
                 Ok(item) => {
+                    self.doc_from = item.span.end;
                     items.push(item);
                     if self.end_of_item(in_module).is_err() {
                         self.recover(in_module, start);
@@ -366,6 +378,16 @@ impl Parser<'_> {
         while self.at(TokenKind::At) {
             decorators.push(self.decorator()?);
         }
+        // A doc comment sits directly above the item, or between its
+        // decorators and the keyword (T111).
+        let head = self.peek().span.start;
+        let doc = self.find_doc(head).or_else(|| {
+            if head == start.start {
+                None
+            } else {
+                self.find_doc(start.start)
+            }
+        });
         let visibility = self.visibility()?;
         let kind = match self.peek().kind {
             TokenKind::Let => match self.let_binding(true)? {
@@ -425,12 +447,86 @@ impl Parser<'_> {
                 return Err(self.report(diagnostic));
             }
         };
+        if let Some((_, indexes)) = &doc {
+            for &index in indexes {
+                self.doc_used[index] = true;
+            }
+        }
         Ok(Item {
             decorators,
+            doc: doc.map(|(span, _)| span),
             visibility,
             kind,
             span: self.since(start),
         })
+    }
+
+    /// The `///` lines that end at `at`, with only whitespace and single
+    /// newlines between them and `at`. A blank line, or any other comment,
+    /// stops the group.
+    fn find_doc(&self, at: u32) -> Option<(Span, Vec<usize>)> {
+        let mut cursor = at;
+        let mut indexes = Vec::new();
+        for (index, comment) in self.comments.iter().enumerate().rev() {
+            if comment.span.end > cursor {
+                continue;
+            }
+            if comment.span.start < self.doc_from {
+                break;
+            }
+            if !self.tight(comment.span.end, cursor) || comment.kind != CommentKind::Doc {
+                break;
+            }
+            indexes.push(index);
+            cursor = comment.span.start;
+        }
+        let last = *indexes.first()?;
+        let first = *indexes.last()?;
+        Some((
+            self.comments[first].span.to(self.comments[last].span),
+            indexes,
+        ))
+    }
+
+    /// Whether `from..to` is whitespace with at most one newline.
+    fn tight(&self, from: u32, to: u32) -> bool {
+        if from > to {
+            return false;
+        }
+        let gap = self.file.slice(Span::new(from, to));
+        gap.chars().all(char::is_whitespace)
+            && gap.bytes().filter(|byte| *byte == b'\n').count() < 2
+    }
+
+    /// `///` that no item took: inside a function, after a blank line, or
+    /// with nothing after it.
+    fn warn_unused_docs(&mut self) {
+        let mut index = 0;
+        while index < self.comments.len() {
+            if self.comments[index].kind != CommentKind::Doc || self.doc_used[index] {
+                index += 1;
+                continue;
+            }
+            let start = index;
+            let mut end = index;
+            index += 1;
+            while index < self.comments.len()
+                && self.comments[index].kind == CommentKind::Doc
+                && !self.doc_used[index]
+                && self.tight(self.comments[end].span.end, self.comments[index].span.start)
+            {
+                end = index;
+                index += 1;
+            }
+            let span = self.comments[start].span.to(self.comments[end].span);
+            self.diagnostics.push(
+                Diagnostic::warning("this doc comment is not followed by an item", span)
+                    .with_label("nothing for this comment to document")
+                    .with_help(
+                        "put it on the line above the item it documents, with no blank line in between",
+                    ),
+            );
+        }
     }
 
     /// `pub`, `pub(package)`, or nothing.
@@ -1027,7 +1123,10 @@ impl Parser<'_> {
     fn item_body(&mut self, what: &str, head: Span) -> PResult<Vec<Item>> {
         self.expect(TokenKind::Eq, "`=`")?;
         let open = self.expect(TokenKind::LBrace, "`{`")?;
+        let saved = self.doc_from;
+        self.doc_from = open.span.end;
         let items = self.items(true);
+        self.doc_from = saved;
         if self.eat(TokenKind::RBrace).is_none() {
             self.report(
                 Diagnostic::error(format!("unclosed {what}"), open.span)

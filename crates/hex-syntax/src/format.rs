@@ -22,7 +22,7 @@ mod doc;
 
 use crate::ast::*;
 use crate::print::print_module;
-use crate::{lex, parse, Comment, CommentKind, Diagnostic, SourceFile, Span};
+use crate::{lex, parse, Comment, CommentKind, Diagnostic, Severity, SourceFile, Span};
 use doc::*;
 
 /// Why a file was not formatted.
@@ -37,8 +37,15 @@ pub enum FormatError {
 /// The formatted text of `file`.
 pub fn format(file: &SourceFile) -> Result<String, FormatError> {
     let parsed = parse(file);
-    if !parsed.diagnostics.is_empty() {
-        return Err(FormatError::Syntax(parsed.diagnostics));
+    // A doc comment with no item is a warning. It does not stop formatting.
+    let errors: Vec<Diagnostic> = parsed
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .cloned()
+        .collect();
+    if !errors.is_empty() {
+        return Err(FormatError::Syntax(errors));
     }
     let comments = lex(file).comments;
     let count = comments.len();
@@ -54,7 +61,11 @@ pub fn format(file: &SourceFile) -> Result<String, FormatError> {
 
     let again = SourceFile::new(file.name(), out.clone());
     let reparsed = parse(&again);
-    if let Some(d) = reparsed.diagnostics.first() {
+    if let Some(d) = reparsed
+        .diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error)
+    {
         return Err(FormatError::Internal(format!(
             "the formatted file does not parse:\n{}",
             d.render(&again)

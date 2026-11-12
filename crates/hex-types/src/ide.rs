@@ -41,6 +41,8 @@ pub struct SourceLoc {
 pub struct Hover {
     pub span: Span,
     pub text: String,
+    /// The item's `///` comment, with the markers removed (T111).
+    pub doc: Option<String>,
 }
 
 /// One row of a file's outline.
@@ -149,7 +151,13 @@ impl Analysis {
 pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
     let (span, hit) = at_offset(analysis, offset, true)?;
     let text = hover_text(analysis, span, hit)?;
-    Some(Hover { span, text })
+    // A use of a name is often covered by the expression span, which wins
+    // the hover. The doc still belongs to that name.
+    let doc = match hit {
+        Hit::Binding(id) | Hit::Use(id) => doc_text(analysis, id),
+        Hit::Expr => name_at(analysis, offset).and_then(|(_, id, _)| doc_text(analysis, id)),
+    };
+    Some(Hover { span, text, doc })
 }
 
 /// Where the name at `offset` is bound. `None` when the cursor is not on a
@@ -304,6 +312,23 @@ fn hit_rank(hit: Hit) -> u8 {
         Hit::Binding(_) => 0,
         Hit::Expr => 1,
         Hit::Use(_) => 2,
+    }
+}
+
+/// The doc comment of `id`, one line per `///`, without the marker.
+fn doc_text(analysis: &Analysis, id: DefId) -> Option<String> {
+    let span = *analysis.resolution.docs.get(&id)?;
+    let file = analysis.source(analysis.resolution.def(id).file)?;
+    let mut lines = Vec::new();
+    for line in file.slice(span).lines() {
+        let rest = line.trim_start().strip_prefix("///").unwrap_or(line);
+        lines.push(rest.strip_prefix(' ').unwrap_or(rest));
+    }
+    let text = lines.join("\n").trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
     }
 }
 

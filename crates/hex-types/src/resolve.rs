@@ -104,6 +104,8 @@ pub struct Resolution {
     pub uses: HashMap<Span, DefId>,
     /// The definition each binding creates, by the span of the bound name.
     pub bindings: HashMap<Span, DefId>,
+    /// The `///` comment of a definition, markers included (T111).
+    pub docs: HashMap<DefId, Span>,
     /// The members of each module, by the module's definition, and of
     /// each trait.
     pub modules: HashMap<DefId, Members>,
@@ -1240,7 +1242,7 @@ impl<'a> Resolver<'a> {
         let outer = std::mem::replace(&mut self.visibility, item.visibility);
         match &item.kind {
             ItemKind::Let(binding) => {
-                self.let_binding(binding, top_level);
+                self.let_binding(binding, top_level, item.doc);
                 // A stdlib function written in Hex may mark its parameters
                 // too, as `Task.spawn` does.
                 if self.res.stdlib_files.contains(&self.file) {
@@ -1251,7 +1253,14 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-            ItemKind::LetRec(bindings) => self.let_rec(bindings, top_level),
+            ItemKind::LetRec(bindings) => {
+                self.let_rec(bindings, top_level);
+                for binding in bindings {
+                    if let Some(&id) = self.res.bindings.get(&binding.name.span) {
+                        self.note_doc(id, item.doc);
+                    }
+                }
+            }
             ItemKind::LetDecl {
                 name,
                 annotation,
@@ -1270,6 +1279,7 @@ impl<'a> Resolver<'a> {
                         top_level,
                     },
                 );
+                self.note_doc(id, item.doc);
                 if self.res.stdlib_files.contains(&self.file) {
                     self.stdlib_marks(item, id);
                 }
@@ -1277,9 +1287,15 @@ impl<'a> Resolver<'a> {
             ItemKind::Type(type_item) => {
                 self.type_item(type_item);
                 self.derived_values(item, type_item);
+                for def in &type_item.defs {
+                    if let Some(&id) = self.res.bindings.get(&def.name.span) {
+                        self.note_doc(id, item.doc);
+                    }
+                }
             }
             ItemKind::Module { name, items } => {
                 let id = self.new_def(&name.text, DefKind::Module, Some(name.span));
+                self.note_doc(id, item.doc);
                 self.module_stack.push(id);
                 let members = self.items(items, top_level);
                 self.module_stack.pop();
@@ -1290,7 +1306,12 @@ impl<'a> Resolver<'a> {
                 name,
                 params,
                 members,
-            } => self.trait_item(name, params, members),
+            } => {
+                self.trait_item(name, params, members);
+                if let Some(&id) = self.res.bindings.get(&name.span) {
+                    self.note_doc(id, item.doc);
+                }
+            }
             ItemKind::Impl {
                 trait_ref,
                 for_type,
@@ -1449,7 +1470,13 @@ impl<'a> Resolver<'a> {
 
     /// `let pattern = value else { ... }`: the value and the else block
     /// cannot see the names the pattern binds.
-    fn let_binding(&mut self, binding: &Let, top_level: bool) {
+    fn note_doc(&mut self, id: DefId, doc: Option<Span>) {
+        if let Some(span) = doc {
+            self.res.docs.insert(id, span);
+        }
+    }
+
+    fn let_binding(&mut self, binding: &Let, top_level: bool, doc: Option<Span>) {
         if let Some(annotation) = &binding.annotation {
             self.type_expr(annotation);
         }
@@ -1459,6 +1486,9 @@ impl<'a> Resolver<'a> {
         }
         let mut binder = Binder::default();
         self.pattern(&binding.pattern, binding.mutable, top_level, &mut binder);
+        for (_, id, _) in &binder.names {
+            self.note_doc(*id, doc);
+        }
         self.bind(binder);
     }
 
@@ -1722,6 +1752,7 @@ impl<'a> Resolver<'a> {
                     top_level: true,
                 },
             );
+            self.note_doc(member_id, member.doc);
             member_ids.push(member_id);
         }
         let scope = self.scopes.pop().expect("pushed above");
@@ -1945,7 +1976,7 @@ impl<'a> Resolver<'a> {
         }
         for stmt in stmts {
             match &stmt.kind {
-                StmtKind::Let(binding) => self.let_binding(binding, false),
+                StmtKind::Let(binding) => self.let_binding(binding, false, None),
                 StmtKind::LetRec(bindings) => self.let_rec(bindings, false),
                 StmtKind::Open(path) => self.open(path, false),
                 StmtKind::Expr(e) => self.expr(e),

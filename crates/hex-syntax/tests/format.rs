@@ -117,6 +117,19 @@ let main=(_args:array<string>):result<unit,Error.t> =>{
 }
 
 #[test]
+fn doc_comments_stay_above_their_item() {
+    let once = fmt(
+        "/// Adds two numbers.\n/// The second line.\nlet add = (a: int, b: int): int => a + b\n",
+    );
+    assert!(
+        once.starts_with("/// Adds two numbers.\n/// The second line.\nlet add"),
+        "{once}"
+    );
+    assert_eq!(fmt(&once), once);
+    assert_eq!(fmt("/// nowhere\n"), "/// nowhere\n");
+}
+
+#[test]
 fn comments_stay_with_their_code() {
     insta::assert_snapshot!(fmt(r#"// The file's first comment.
 

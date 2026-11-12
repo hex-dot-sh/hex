@@ -37,6 +37,9 @@ pub struct SourceModule {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub decorators: Vec<Decorator>,
+    /// The `///` lines directly above this item, markers included (T111).
+    /// `None` when the item has no doc comment.
+    pub doc: Option<Span>,
     pub visibility: Visibility,
     pub kind: ItemKind,
     pub span: Span,

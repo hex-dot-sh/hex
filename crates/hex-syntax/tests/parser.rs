@@ -1,5 +1,6 @@
 //! Snapshot tests for the parser.
 
+use hex_syntax::ast::{Item, ItemKind};
 use hex_syntax::print::print_module;
 use hex_syntax::{parse, SourceFile};
 
@@ -122,5 +123,62 @@ fn unclosed_module() {
 fn decorator_without_item() {
     insta::assert_snapshot!(dump(
         "@deriving(json)\nConsole.log(1)\n@noShow pub\nlet a = 1\n"
+    ));
+}
+
+/// The doc attached to each item, then any warning for a `///` that was left.
+fn docs(text: &str) -> String {
+    let file = SourceFile::new("test.hex", text);
+    let parsed = parse(&file);
+    let mut out = String::new();
+    fn walk(file: &SourceFile, items: &[Item], out: &mut String) {
+        for item in items {
+            let head = file.slice(item.span).lines().next().unwrap_or("");
+            match item.doc {
+                Some(span) => out.push_str(&format!("DOC {head}\n{}\n", file.slice(span))),
+                None => out.push_str(&format!("(no doc) {head}\n")),
+            }
+            match &item.kind {
+                ItemKind::Module { items, .. }
+                | ItemKind::Trait { members: items, .. }
+                | ItemKind::Impl { items, .. } => walk(file, items, out),
+                _ => {}
+            }
+        }
+    }
+    walk(&file, &parsed.module.items, &mut out);
+    for diagnostic in &parsed.diagnostics {
+        out.push('\n');
+        out.push_str(&diagnostic.render(&file));
+    }
+    out
+}
+
+#[test]
+fn doc_comments_attach_to_the_next_item() {
+    insta::assert_snapshot!(docs(
+        "\
+/// The port.
+let port = 8080
+@deriving(json)
+/// After the decorator.
+pub type user = { name: string }
+/// Before the decorator.
+@noShow
+type hidden = int
+/// The module.
+module Box = {
+  /// The value.
+  let value = 1
+}
+/// The program.
+let main = () => {
+  /// inside
+  let x = 1
+  x
+}
+
+/// detached
+"
     ));
 }

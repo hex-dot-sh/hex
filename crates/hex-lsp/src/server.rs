@@ -326,6 +326,15 @@ impl World {
         }
     }
 
+    fn hover_markdown(hover: &hex_types::Hover) -> String {
+        let mut value = format!("```hex\n{}\n```", hover.text);
+        if let Some(doc) = &hover.doc {
+            value.push_str("\n\n");
+            value.push_str(doc);
+        }
+        value
+    }
+
     fn hover(&self, req: Request) -> Result<serde_json::Value, String> {
         let (_, params) = extract::<HoverParams>(req)?;
         let value = self.with_doc(
@@ -339,7 +348,7 @@ impl World {
                 hover(&doc.analysis, offset).map(|hover| Hover {
                     contents: HoverContents::Markup(MarkupContent {
                         kind: MarkupKind::Markdown,
-                        value: format!("```hex\n{}\n```", hover.text),
+                        value: Self::hover_markdown(&hover),
                     }),
                     range: Some(span_range(&doc.analysis.file, hover.span, self.encoding)),
                 })
@@ -915,6 +924,82 @@ mod tests {
         )));
         let shutdown = response(client.recv());
         assert!(shutdown.response_result.is_ok());
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hover_shows_a_doc_comment() {
+        let dir = std::env::temp_dir().join(format!("hex-lsp-doc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("main.hex");
+        let uri = file_uri(&path).unwrap();
+        let text = "/// The port.\nlet port = 8080\n/// nowhere\n";
+        let column = "let port".find("port").unwrap() as u32;
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        client.send(Message::Request(Request::new(
+            RequestId::from(1),
+            "initialize".into(),
+            json!({ "capabilities": {} }),
+        )));
+        assert!(response(client.recv()).response_result.is_ok());
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        client.send(Message::Notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "hex",
+                    "version": 1,
+                    "text": text,
+                }
+            }),
+        )));
+        let published = match client.recv() {
+            Message::Notification(note) => note,
+            other => panic!("expected diagnostics, got {other:?}"),
+        };
+        let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
+        assert!(
+            published
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("not followed by an item")),
+            "{:?}",
+            published.diagnostics
+        );
+
+        client.send(Message::Request(Request::new(
+            RequestId::from(2),
+            "textDocument/hover".into(),
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 1, "character": column }
+            }),
+        )));
+        let hover = response(client.recv()).response_result.unwrap();
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.contains("```hex\n"), "{value}");
+        assert!(value.contains("int"), "{value}");
+        assert!(value.contains("\n\nThe port."), "{value}");
+        assert!(!value.contains("///"), "{value}");
+
+        client.send(Message::Request(Request::new(
+            RequestId::from(3),
+            "shutdown".into(),
+            json!(null),
+        )));
+        assert!(response(client.recv()).response_result.is_ok());
         client.send(Message::Notification(Notification::new(
             "exit".into(),
             json!(null),

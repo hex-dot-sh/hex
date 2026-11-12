@@ -71,7 +71,14 @@ fn dump(text: &str) -> String {
         };
         out.push_str(&format!("@{offset}{title}\n"));
         match hover(&analysis, offset) {
-            Some(hover) => out.push_str(&format!("  hover: {}\n", hover.text)),
+            Some(hover) => {
+                out.push_str(&format!("  hover: {}\n", hover.text));
+                if let Some(doc) = &hover.doc {
+                    for line in doc.lines() {
+                        out.push_str(&format!("  doc: {line}\n"));
+                    }
+                }
+            }
             None => out.push_str("  hover: -\n"),
         }
         out.push_str(&format!(
@@ -174,6 +181,35 @@ let bump = () => {
 let bad: string = 1
 let (left, right) = (1, 2)
      ^left
+",
+    ));
+}
+
+#[test]
+fn hover_shows_the_doc_comment() {
+    insta::assert_snapshot!(dump(
+        "\
+/// The identity function.
+/// It gives its argument back.
+let id = (x: int): int => x
+          ^param
+    ^def
+let n = id(1)
+        ^use
+/// A color.
+type color =
+     ^ty
+  | Red
+trait Bag = {
+      ^trait
+  /// The first element.
+  let first: self => int
+      ^member
+}
+/// Not attached.
+
+let orphan = 1
+    ^orphan
 ",
     ));
 }
