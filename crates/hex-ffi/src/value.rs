@@ -1,0 +1,553 @@
+//! Copies between Rust values and Hex objects.
+//!
+//! A Hex object is the runtime header, then, for a variant, a `u64` tag
+//! and one slot per field. `None` and `Ok` are tag 0, `Some` and `Error`
+//! are tag 1. A `unit` payload is not representable here, so `None` is the
+//! only variant with no slot. Slots are 8 bytes, or 16 for `i128` and
+//! `u128`. Array elements use their natural width (`u8` is one byte).
+//!
+//! Argument objects are borrowed: the caller keeps them. A returned object
+//! has a count of 1, and the caller owns it. A variant whose payload is an
+//! object releases, shares, and promotes that one slot.
+
+use std::ptr;
+use std::slice;
+
+/// What the runtime calls when an object's count reaches zero, when the
+/// object is shared, or when a copy promotes its fields.
+pub type DropFn = unsafe extern "C" fn(*mut Header, u64);
+
+/// The Hex object header. The runtime reads these fields; the layout
+/// matches `hex-runtime`.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct Header {
+    rc: u64,
+    size: u64,
+    drop: Option<DropFn>,
+}
+
+const HEADER: usize = std::mem::size_of::<Header>();
+const TAG: usize = HEADER;
+const FIELDS: usize = HEADER + 8;
+const STRING_LEN: usize = HEADER;
+const STRING_DATA: usize = HEADER + 8;
+const ARRAY_LEN: usize = HEADER;
+const ARRAY_DATA: usize = HEADER + 16;
+#[cfg(test)]
+const ARRAY_ELEM: usize = HEADER + 32;
+#[cfg(test)]
+const ARRAY_OBJECTS: usize = HEADER + 36;
+
+/// `None` and `Ok`.
+const TAG_FIRST: u64 = 0;
+/// `Some` and `Error`.
+const TAG_SECOND: u64 = 1;
+
+const RELEASE: u64 = 0;
+const SHARE: u64 = 1;
+const PROMOTE: u64 = 2;
+
+extern "C" {
+    fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Header;
+    fn hex_dec(object: *mut Header);
+    fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header;
+    fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
+    fn hex_share(object: *mut Header);
+    fn hex_promote_field(field: *mut Header) -> *mut Header;
+}
+
+/// Releases `object`, which the caller owns.
+///
+/// # Safety
+///
+/// `object` is a live Hex object returned by [`HexValue::into_abi`] or by
+/// an exported entry, and it is not used again.
+pub unsafe fn release(object: *mut Header) {
+    hex_dec(object);
+}
+
+/// Marks `object` and everything it holds as shared.
+///
+/// # Safety
+///
+/// `object` is a live Hex object that no other thread can reach yet.
+#[cfg(test)]
+pub(crate) unsafe fn share(object: *mut Header) {
+    hex_share(object);
+}
+
+unsafe extern "C" fn drop_slot(object: *mut Header, mode: u64) {
+    let slot = fields(object) as *mut *mut Header;
+    let payload = ptr::read(slot);
+    if payload.is_null() {
+        return;
+    }
+    match mode {
+        RELEASE => hex_dec(payload),
+        SHARE => hex_share(payload),
+        PROMOTE => ptr::write(slot, hex_promote_field(payload)),
+        _ => {}
+    }
+}
+
+unsafe fn read_u64(object: *const Header, offset: usize) -> u64 {
+    ptr::read((object as *const u8).add(offset) as *const u64)
+}
+
+fn fields(object: *mut Header) -> *mut u8 {
+    (object as *mut u8).wrapping_add(FIELDS)
+}
+
+unsafe fn string_bytes<'a>(object: *const Header) -> &'a [u8] {
+    let len = read_u64(object, STRING_LEN) as usize;
+    slice::from_raw_parts((object as *const u8).add(STRING_DATA), len)
+}
+
+unsafe fn array_len(object: *const Header) -> u64 {
+    read_u64(object, ARRAY_LEN)
+}
+
+unsafe fn array_data(object: *const Header) -> *mut u8 {
+    ptr::read((object as *const u8).add(ARRAY_DATA) as *const *mut u8)
+}
+
+fn alloc_variant(slot: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
+    unsafe {
+        let object = hex_alloc(FIELDS as u64 + slot, drop);
+        ptr::write((object as *mut u8).add(TAG) as *mut u64, tag);
+        object
+    }
+}
+
+fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
+    let drop = if T::OBJECT {
+        Some(drop_slot as DropFn)
+    } else {
+        None
+    };
+    let object = alloc_variant(T::SLOT, tag, drop);
+    unsafe { T::write_elem(fields(object), value) };
+    object
+}
+
+/// A Rust value that can cross into Hex.
+///
+/// Object values are copied. `from_abi` borrows a Hex value the caller
+/// still owns; `into_abi` gives back a new value the caller owns.
+pub trait HexValue: Sized {
+    type Abi;
+
+    /// `true` when [`Abi`](Self::Abi) is a pointer to a heap object.
+    const OBJECT: bool;
+    /// The width of one array element.
+    const ELEM: u64;
+    /// The width of one variant slot. Wider than [`ELEM`](Self::ELEM) for
+    /// a number narrower than 8 bytes, and 16 for a 128-bit number.
+    const SLOT: u64;
+
+    /// # Safety
+    ///
+    /// `value` is a live Hex value of this type. An object is borrowed,
+    /// not released.
+    unsafe fn from_abi(value: Self::Abi) -> Self;
+
+    fn into_abi(self) -> Self::Abi;
+
+    /// # Safety
+    ///
+    /// `ptr` points at a readable element or slot of this type.
+    unsafe fn read_elem(ptr: *const u8) -> Self;
+
+    /// # Safety
+    ///
+    /// `ptr` points at writable memory of at least [`ELEM`](Self::ELEM)
+    /// bytes. An object element stores a new object the container owns.
+    unsafe fn write_elem(ptr: *mut u8, value: Self);
+}
+
+macro_rules! number {
+    ($ty:ty, $elem:expr, $slot:expr) => {
+        impl HexValue for $ty {
+            type Abi = $ty;
+            const OBJECT: bool = false;
+            const ELEM: u64 = $elem;
+            const SLOT: u64 = $slot;
+
+            unsafe fn from_abi(value: $ty) -> Self {
+                value
+            }
+
+            fn into_abi(self) -> $ty {
+                self
+            }
+
+            unsafe fn read_elem(ptr: *const u8) -> Self {
+                ptr::read_unaligned(ptr as *const $ty)
+            }
+
+            unsafe fn write_elem(ptr: *mut u8, value: Self) {
+                ptr::write_unaligned(ptr as *mut $ty, value);
+            }
+        }
+    };
+}
+
+number!(i8, 1, 8);
+number!(i16, 2, 8);
+number!(i32, 4, 8);
+number!(i64, 8, 8);
+number!(i128, 16, 16);
+number!(u8, 1, 8);
+number!(u16, 2, 8);
+number!(u32, 4, 8);
+number!(u64, 8, 8);
+number!(u128, 16, 16);
+number!(f32, 4, 8);
+number!(f64, 8, 8);
+
+impl HexValue for String {
+    type Abi = *mut Header;
+    const OBJECT: bool = true;
+    const ELEM: u64 = 8;
+    const SLOT: u64 = 8;
+
+    unsafe fn from_abi(value: *mut Header) -> Self {
+        match std::str::from_utf8(string_bytes(value)) {
+            Ok(text) => text.to_string(),
+            Err(_) => panic!("a Hex string must be UTF-8"),
+        }
+    }
+
+    fn into_abi(self) -> *mut Header {
+        unsafe { hex_string_new(self.as_ptr(), self.len() as u64) }
+    }
+
+    unsafe fn read_elem(ptr: *const u8) -> Self {
+        read_object::<Self>(ptr)
+    }
+
+    unsafe fn write_elem(ptr: *mut u8, value: Self) {
+        write_object(ptr, value);
+    }
+}
+
+impl<T: HexValue> HexValue for Vec<T> {
+    type Abi = *mut Header;
+    const OBJECT: bool = true;
+    const ELEM: u64 = 8;
+    const SLOT: u64 = 8;
+
+    unsafe fn from_abi(value: *mut Header) -> Self {
+        let count = array_len(value) as usize;
+        let stride = T::ELEM as usize;
+        let data = array_data(value);
+        let mut items = Vec::with_capacity(count);
+        for index in 0..count {
+            items.push(T::read_elem(data.add(index * stride)));
+        }
+        items
+    }
+
+    fn into_abi(self) -> *mut Header {
+        let count = self.len();
+        let object = unsafe { hex_array_new(count as u64, T::ELEM, T::OBJECT) };
+        if count == 0 {
+            return object;
+        }
+        unsafe {
+            let data = array_data(object);
+            let stride = T::ELEM as usize;
+            for (index, item) in self.into_iter().enumerate() {
+                T::write_elem(data.add(index * stride), item);
+            }
+        }
+        object
+    }
+
+    unsafe fn read_elem(ptr: *const u8) -> Self {
+        read_object::<Self>(ptr)
+    }
+
+    unsafe fn write_elem(ptr: *mut u8, value: Self) {
+        write_object(ptr, value);
+    }
+}
+
+impl<T: HexValue> HexValue for Option<T> {
+    type Abi = *mut Header;
+    const OBJECT: bool = true;
+    const ELEM: u64 = 8;
+    const SLOT: u64 = 8;
+
+    unsafe fn from_abi(value: *mut Header) -> Self {
+        match read_u64(value, TAG) {
+            TAG_FIRST => None,
+            TAG_SECOND => Some(T::read_elem(fields(value))),
+            tag => panic!("option tag {tag} is not 0 (None) or 1 (Some)"),
+        }
+    }
+
+    fn into_abi(self) -> *mut Header {
+        match self {
+            None => alloc_variant(0, TAG_FIRST, None),
+            Some(value) => alloc_payload(TAG_SECOND, value),
+        }
+    }
+
+    unsafe fn read_elem(ptr: *const u8) -> Self {
+        read_object::<Self>(ptr)
+    }
+
+    unsafe fn write_elem(ptr: *mut u8, value: Self) {
+        write_object(ptr, value);
+    }
+}
+
+impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
+    type Abi = *mut Header;
+    const OBJECT: bool = true;
+    const ELEM: u64 = 8;
+    const SLOT: u64 = 8;
+
+    unsafe fn from_abi(value: *mut Header) -> Self {
+        match read_u64(value, TAG) {
+            TAG_FIRST => Ok(T::read_elem(fields(value))),
+            TAG_SECOND => Err(E::read_elem(fields(value))),
+            tag => panic!("result tag {tag} is not 0 (Ok) or 1 (Error)"),
+        }
+    }
+
+    fn into_abi(self) -> *mut Header {
+        match self {
+            Ok(value) => alloc_payload(TAG_FIRST, value),
+            Err(value) => alloc_payload(TAG_SECOND, value),
+        }
+    }
+
+    unsafe fn read_elem(ptr: *const u8) -> Self {
+        read_object::<Self>(ptr)
+    }
+
+    unsafe fn write_elem(ptr: *mut u8, value: Self) {
+        write_object(ptr, value);
+    }
+}
+
+unsafe fn read_object<T: HexValue<Abi = *mut Header>>(ptr: *const u8) -> T {
+    T::from_abi(ptr::read_unaligned(ptr as *const *mut Header))
+}
+
+unsafe fn write_object<T: HexValue<Abi = *mut Header>>(ptr: *mut u8, value: T) {
+    ptr::write_unaligned(ptr as *mut *mut Header, value.into_abi());
+}
+
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        test_lock()
+    }
+
+    fn live() -> i64 {
+        hex_runtime::object::live_objects()
+    }
+
+    fn word<T>(value: T)
+    where
+        T: HexValue + Copy + PartialEq + std::fmt::Debug,
+    {
+        let before = live();
+        let back = unsafe { T::from_abi(value.into_abi()) };
+        assert_eq!(back, value);
+        assert_eq!(live(), before);
+    }
+
+    fn object<T>(value: T)
+    where
+        T: HexValue<Abi = *mut Header> + Clone + PartialEq + std::fmt::Debug,
+    {
+        let before = live();
+        let abi = value.clone().into_abi();
+        let back = unsafe { T::from_abi(abi) };
+        unsafe { release(abi) };
+        assert_eq!(back, value);
+        assert_eq!(live(), before, "{value:?}");
+    }
+
+    #[test]
+    fn header_matches_the_runtime() {
+        assert_eq!(HEADER, hex_runtime::object::HEADER_SIZE);
+        assert_eq!(HEADER, 24);
+        assert_eq!(
+            std::mem::offset_of!(Header, drop),
+            std::mem::offset_of!(hex_runtime::object::Header, drop)
+        );
+        assert_eq!(STRING_DATA, hex_runtime::string::STRING_DATA);
+        assert_eq!(ARRAY_LEN, hex_runtime::array::LEN);
+        assert_eq!(ARRAY_DATA, hex_runtime::array::DATA);
+        assert_eq!(RELEASE, hex_runtime::object::RELEASE);
+        assert_eq!(SHARE, hex_runtime::object::SHARE);
+        assert_eq!(PROMOTE, hex_runtime::object::PROMOTE);
+    }
+
+    #[test]
+    fn numbers_round_trip() {
+        let _lock = lock();
+        word(0i8);
+        word(i8::MIN);
+        word(i8::MAX);
+        word(i16::MIN);
+        word(i32::MIN);
+        word(i64::MIN);
+        word(i128::MIN);
+        word(i128::MAX);
+        word(0u8);
+        word(u8::MAX);
+        word(u16::MAX);
+        word(u32::MAX);
+        word(u64::MAX);
+        word(u128::MAX);
+        for value in [
+            0.0f32,
+            -0.0,
+            1.5,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ] {
+            let back = unsafe { f32::from_abi(value.into_abi()) };
+            assert_eq!(back.to_bits(), value.to_bits());
+        }
+        for value in [
+            0.0f64,
+            -0.0,
+            1.5,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            let back = unsafe { f64::from_abi(value.into_abi()) };
+            assert_eq!(back.to_bits(), value.to_bits());
+        }
+    }
+
+    #[test]
+    fn strings_and_collections_round_trip_without_leaks() {
+        let _lock = lock();
+        let before = live();
+        object(String::new());
+        object(String::from("héllo"));
+        object(String::from("a\0b"));
+        object(Vec::<u8>::new());
+        object(vec![0u8, 1, 255]);
+        object(vec![i32::MIN, 0, i32::MAX]);
+        object(vec![i64::MIN, i64::MAX]);
+        object(vec![i128::MIN, i128::MAX]);
+        object(vec![u16::MAX]);
+        object(vec![
+            String::new(),
+            String::from("one"),
+            String::from("two"),
+        ]);
+        object(None::<i32>);
+        object(Some(i32::MIN));
+        object(Some(i128::MIN));
+        object(None::<String>);
+        object(Some(String::from("yes")));
+        object(Ok::<i32, String>(7));
+        object(Err::<i32, String>(String::from("no")));
+        object(Ok::<String, String>(String::from("ok")));
+        object(Err::<String, String>(String::from("err")));
+        object(Some(vec![Ok::<String, i32>(String::from("a")), Err(3)]));
+        object(vec![None::<String>, Some(String::from("b"))]);
+        object(Ok::<Vec<u8>, String>(vec![9, 8, 7]));
+        object(Err::<Vec<u8>, String>(String::from("width")));
+        let nan = Some(f64::NAN);
+        let abi = nan.into_abi();
+        let back = unsafe { Option::<f64>::from_abi(abi) };
+        unsafe { release(abi) };
+        assert_eq!(back.unwrap().to_bits(), f64::NAN.to_bits());
+        assert_eq!(live(), before);
+    }
+
+    #[test]
+    fn copies_do_not_alias_and_tags_match_the_compiler() {
+        let _lock = lock();
+        let before = live();
+        let text = String::from("hello").into_abi();
+        let copied = unsafe { String::from_abi(text) };
+        unsafe {
+            *((text as *mut u8).add(STRING_DATA)) = b'H';
+        }
+        assert_eq!(copied, "hello");
+        unsafe { release(text) };
+
+        let bytes = vec![1u8, 2, 3].into_abi();
+        let copied = unsafe { Vec::<u8>::from_abi(bytes) };
+        unsafe {
+            *array_data(bytes) = 9;
+            assert_eq!(
+                ptr::read((bytes as *const u8).add(ARRAY_ELEM) as *const u32),
+                1
+            );
+            assert_eq!(
+                ptr::read((bytes as *const u8).add(ARRAY_OBJECTS) as *const u32),
+                0
+            );
+        }
+        assert_eq!(copied, vec![1, 2, 3]);
+        unsafe { release(bytes) };
+
+        let strings = vec![String::from("ab")].into_abi();
+        unsafe {
+            assert_eq!(
+                ptr::read((strings as *const u8).add(ARRAY_ELEM) as *const u32),
+                8
+            );
+            assert_eq!(
+                ptr::read((strings as *const u8).add(ARRAY_OBJECTS) as *const u32),
+                1
+            );
+            release(strings);
+        }
+
+        let none = None::<i32>.into_abi();
+        let some = Some(7i32).into_abi();
+        let wide = Some(i128::MIN).into_abi();
+        let held = Some(String::from("z")).into_abi();
+        unsafe {
+            assert_eq!(read_u64(none, TAG), TAG_FIRST);
+            assert_eq!(read_u64(none, 8), FIELDS as u64);
+            assert_eq!(read_u64(some, TAG), TAG_SECOND);
+            assert_eq!(read_u64(some, 8), (FIELDS + 8) as u64);
+            assert_eq!(ptr::read_unaligned(fields(some) as *const i32), 7);
+            assert_eq!(read_u64(some, 16), 0);
+            assert_eq!(read_u64(wide, 8), (FIELDS + 16) as u64);
+            assert_eq!(ptr::read_unaligned(fields(wide) as *const i128), i128::MIN);
+            assert_ne!(read_u64(held, 16), 0);
+            release(none);
+            release(some);
+            release(wide);
+            release(held);
+        }
+
+        let err = Result::<i32, String>::Err(String::from("no")).into_abi();
+        let ok = Result::<String, i32>::Ok(String::from("yes")).into_abi();
+        unsafe {
+            assert_eq!(read_u64(err, TAG), TAG_SECOND);
+            assert_eq!(read_u64(ok, TAG), TAG_FIRST);
+            share(ok);
+            release(err);
+            release(ok);
+        }
+        assert_eq!(live(), before);
+    }
+}

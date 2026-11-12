@@ -1,0 +1,441 @@
+//! `#[export]` turns one Rust function into the C entry Hex calls.
+
+use proc_macro::TokenStream;
+use proc_macro2::Span;
+use quote::{format_ident, quote};
+
+/// Builds the C entry Hex calls for this function.
+///
+/// The Hex name is lower camel case: `resize_image` becomes `resizeImage`.
+/// The symbol is `hex_export_<crate>_resizeImage`, where `<crate>` is the
+/// Cargo package name with every character that is not a letter or digit
+/// replaced by `_`. Strings and arrays are copied. The caller keeps the
+/// argument objects and owns the returned object.
+#[proc_macro_attribute]
+pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    match expand_in(&package, attr.into(), item.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// `resize_image` becomes `resizeImage`: the first word stays, and each
+/// later word starts with an uppercase letter.
+fn camel(name: &str) -> String {
+    let mut parts = name.split('_').filter(|part| !part.is_empty());
+    let Some(first) = parts.next() else {
+        return name.to_string();
+    };
+    let mut out = first.to_string();
+    for part in parts {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+fn package_ident(package: &str) -> String {
+    package
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+fn expand_in(
+    package: &str,
+    attr: proc_macro2::TokenStream,
+    item: proc_macro2::TokenStream,
+) -> syn::Result<proc_macro2::TokenStream> {
+    check_attr(attr)?;
+    let func: syn::ItemFn = syn::parse2(item)?;
+    check_fn(&func)?;
+    let camel = camel(&func.sig.ident.to_string());
+    let export_name = format_ident!(
+        "hex_export_{}_{}",
+        package_ident(package),
+        camel,
+        span = func.sig.ident.span()
+    );
+    let fn_name = &func.sig.ident;
+    let mut c_args = Vec::new();
+    let mut binds = Vec::new();
+    let mut call = Vec::new();
+    for (index, arg) in func.sig.inputs.iter().enumerate() {
+        let syn::FnArg::Typed(typed) = arg else {
+            return Err(syn::Error::new_spanned(
+                arg,
+                "export a free function. A method has no C entry of its own",
+            ));
+        };
+        let name = param_name(&typed.pat)?;
+        let abi = classify(&typed.ty, Place::Param)?;
+        let c_ty = c_type(&typed.ty, abi);
+        let binding = format_ident!("__hex_arg{index}");
+        c_args.push(quote!(#name: #c_ty));
+        match abi {
+            Abi::Str => {
+                binds.push(quote! {
+                    let #binding = unsafe { <String as ::hex_ffi::HexValue>::from_abi(#name) };
+                });
+                call.push(quote!(#binding.as_str()));
+            }
+            Abi::Object | Abi::Scalar => {
+                let ty = &*typed.ty;
+                binds.push(quote! {
+                    let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
+                });
+                call.push(quote!(#binding));
+            }
+        }
+    }
+    let (c_ret, ret_ty) = match &func.sig.output {
+        syn::ReturnType::Default => {
+            return Err(syn::Error::new_spanned(
+                &func.sig,
+                "write a return type Hex can hold, such as `String`, `Vec<u8>`, or `i32`",
+            ));
+        }
+        syn::ReturnType::Type(_, ty) => {
+            let abi = classify(ty, Place::Return)?;
+            (c_type(ty, abi), ty)
+        }
+    };
+    Ok(quote! {
+        #func
+
+        /// # Safety
+        ///
+        /// Object arguments are live Hex values and stay owned by the caller.
+        /// The caller owns the returned object.
+        #[allow(non_snake_case)]
+        #[no_mangle]
+        pub unsafe extern "C" fn #export_name(#(#c_args),*) -> #c_ret {
+            #(#binds)*
+            let __hex_result = #fn_name(#(#call),*);
+            <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
+        }
+    })
+}
+
+fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<()> {
+    if attr.is_empty() {
+        return Ok(());
+    }
+    if let Ok(ident) = syn::parse2::<syn::Ident>(attr.clone()) {
+        if ident == "blocking" {
+            return Err(syn::Error::new(
+                ident.span(),
+                "remove `blocking`. `#[export]` builds the direct entry",
+            ));
+        }
+    }
+    Err(syn::Error::new(
+        Span::call_site(),
+        "write `#[export]` with no arguments",
+    ))
+}
+
+fn check_fn(func: &syn::ItemFn) -> syn::Result<()> {
+    if !matches!(func.vis, syn::Visibility::Public(_)) {
+        return Err(syn::Error::new_spanned(
+            &func.sig.ident,
+            "mark this function `pub` so the generated entry can call it",
+        ));
+    }
+    if func.sig.asyncness.is_some() {
+        return Err(syn::Error::new_spanned(
+            func.sig.asyncness,
+            "export a function that returns a value. Move the async work behind a plain function",
+        ));
+    }
+    if func.sig.unsafety.is_some() {
+        return Err(syn::Error::new_spanned(
+            func.sig.unsafety,
+            "export a safe function. The generated entry is the unsafe boundary",
+        ));
+    }
+    if let Some(abi) = &func.sig.abi {
+        return Err(syn::Error::new_spanned(
+            abi,
+            "export a Rust function. The C entry is generated next to it",
+        ));
+    }
+    if !func.sig.generics.params.is_empty() || func.sig.generics.where_clause.is_some() {
+        return Err(syn::Error::new_spanned(
+            &func.sig.generics,
+            "write concrete types on this function. A generic function has no single entry Hex can call",
+        ));
+    }
+    Ok(())
+}
+
+fn param_name(pat: &syn::Pat) -> syn::Result<&syn::Ident> {
+    match pat {
+        syn::Pat::Ident(pat) => Ok(&pat.ident),
+        _ => Err(syn::Error::new_spanned(pat, "give this parameter a name")),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    Param,
+    Return,
+    Nested,
+}
+
+#[derive(Clone, Copy)]
+enum Abi {
+    Object,
+    Str,
+    Scalar,
+}
+
+fn c_type(ty: &syn::Type, abi: Abi) -> proc_macro2::TokenStream {
+    match abi {
+        Abi::Object | Abi::Str => quote!(*mut ::hex_ffi::Header),
+        Abi::Scalar => quote!(#ty),
+    }
+}
+
+fn classify(ty: &syn::Type, place: Place) -> syn::Result<Abi> {
+    match ty {
+        syn::Type::Paren(inner) => classify(&inner.elem, place),
+        syn::Type::Group(inner) => classify(&inner.elem, place),
+        syn::Type::Reference(refer) => classify_ref(refer, place),
+        syn::Type::Path(path) => classify_path(path),
+        _ => Err(unsupported(ty)),
+    }
+}
+
+fn classify_ref(refer: &syn::TypeReference, place: Place) -> syn::Result<Abi> {
+    if refer.mutability.is_some() || !is_str(&refer.elem) {
+        return Err(if is_str(&refer.elem) {
+            syn::Error::new_spanned(refer, "take `&str` or `String`. The bridge copies the text")
+        } else {
+            unsupported(refer)
+        });
+    }
+    match place {
+        Place::Param => Ok(Abi::Str),
+        Place::Return => Err(syn::Error::new_spanned(
+            refer,
+            "return a `String`. A reference does not outlive the call",
+        )),
+        Place::Nested => Err(syn::Error::new_spanned(
+            refer,
+            "`&str` is only a parameter. Use `String` inside `Vec`, `Option`, or `Result`",
+        )),
+    }
+}
+
+fn classify_path(path: &syn::TypePath) -> syn::Result<Abi> {
+    if path.qself.is_some() {
+        return Err(unsupported(path));
+    }
+    let Some(seg) = path.path.segments.last() else {
+        return Err(unsupported(path));
+    };
+    match seg.ident.to_string().as_str() {
+        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "f32"
+        | "f64" => {
+            no_args(seg)?;
+            Ok(Abi::Scalar)
+        }
+        "String" => {
+            no_args(seg)?;
+            Ok(Abi::Object)
+        }
+        "str" => Err(syn::Error::new_spanned(
+            seg,
+            "use `String`, or `&str` as a parameter. The bridge copies the text",
+        )),
+        "Vec" => {
+            let [inner] = one(seg, "`Vec` takes one type, such as `Vec<u8>`")?;
+            classify(inner, Place::Nested)?;
+            Ok(Abi::Object)
+        }
+        "Option" => {
+            let [inner] = one(seg, "`Option` takes one type, such as `Option<String>`")?;
+            classify(inner, Place::Nested)?;
+            Ok(Abi::Object)
+        }
+        "Result" => {
+            let [ok, err] = two(
+                seg,
+                "`Result` takes two types, such as `Result<Vec<u8>, String>`",
+            )?;
+            classify(ok, Place::Nested)?;
+            classify(err, Place::Nested)?;
+            Ok(Abi::Object)
+        }
+        _ => Err(unsupported(path)),
+    }
+}
+
+fn no_args(seg: &syn::PathSegment) -> syn::Result<()> {
+    if seg.arguments.is_none() {
+        Ok(())
+    } else {
+        Err(unsupported(seg))
+    }
+}
+
+fn type_args(seg: &syn::PathSegment) -> syn::Result<Vec<&syn::Type>> {
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return Err(syn::Error::new_spanned(
+            seg,
+            "write the type arguments in angle brackets",
+        ));
+    };
+    let mut types = Vec::new();
+    for arg in &args.args {
+        match arg {
+            syn::GenericArgument::Type(ty) => types.push(ty),
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    arg,
+                    "write a type argument. A lifetime or a const cannot cross the bridge",
+                ));
+            }
+        }
+    }
+    Ok(types)
+}
+
+fn one<'a>(seg: &'a syn::PathSegment, message: &str) -> syn::Result<[&'a syn::Type; 1]> {
+    let types = type_args(seg)?;
+    if types.len() == 1 {
+        Ok([types[0]])
+    } else {
+        Err(syn::Error::new_spanned(seg, message))
+    }
+}
+
+fn two<'a>(seg: &'a syn::PathSegment, message: &str) -> syn::Result<[&'a syn::Type; 2]> {
+    let types = type_args(seg)?;
+    if types.len() == 2 {
+        Ok([types[0], types[1]])
+    } else {
+        Err(syn::Error::new_spanned(seg, message))
+    }
+}
+
+fn is_str(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Paren(inner) => is_str(&inner.elem),
+        syn::Type::Group(inner) => is_str(&inner.elem),
+        syn::Type::Path(path) => {
+            path.qself.is_none()
+                && path.path.segments.len() == 1
+                && path.path.segments[0].ident == "str"
+                && path.path.segments[0].arguments.is_none()
+        }
+        _ => false,
+    }
+}
+
+fn unsupported(tokens: impl quote::ToTokens) -> syn::Error {
+    syn::Error::new_spanned(
+        tokens,
+        "this type cannot cross the bridge. Use `String`, `&str` (only as a parameter), \
+         `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number \
+         (`i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`)",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expand(attr: &str, item: &str) -> Result<String, String> {
+        let attr = if attr.is_empty() {
+            proc_macro2::TokenStream::new()
+        } else {
+            syn::parse_str(attr).unwrap()
+        };
+        let item = syn::parse_str(item).unwrap();
+        match expand_in("native", attr, item) {
+            Ok(tokens) => Ok(pretty(tokens)),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn pretty(tokens: proc_macro2::TokenStream) -> String {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-ffi-expand.rs");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, tokens.to_string()).unwrap();
+        let status = std::process::Command::new("rustfmt")
+            .args(["--edition", "2021"])
+            .arg(&path)
+            .status()
+            .expect("rustfmt");
+        assert!(status.success(), "rustfmt");
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn names_become_lower_camel_case() {
+        assert_eq!(camel("resize_image"), "resizeImage");
+        assert_eq!(camel("slugify"), "slugify");
+        assert_eq!(camel("decode_u8"), "decodeU8");
+        assert_eq!(package_ident("hex-ffi"), "hex_ffi");
+    }
+
+    #[test]
+    fn export_builds_a_c_entry() {
+        let item = r#"
+            pub fn slugify(title: String) -> String { title }
+        "#;
+        let image = r#"
+            pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
+                let _ = width;
+                Ok(bytes)
+            }
+        "#;
+        let text = r#"
+            pub fn len_of(title: &str) -> i64 { title.len() as i64 }
+        "#;
+        let nested = r#"
+            pub fn first(values: Option<Vec<String>>) -> Option<String> { None }
+        "#;
+        let ready = "pub fn ready() -> i32 { 1 }";
+        let mut out = String::new();
+        for item in [item, image, text, nested, ready] {
+            out.push_str(&expand("", item).unwrap());
+            out.push('\n');
+        }
+        insta::assert_snapshot!(out);
+    }
+
+    #[test]
+    fn export_rejects_what_cannot_cross() {
+        let cases = [
+            ("blocking", "blocking", "pub fn f(n: i32) -> i32 { n }"),
+            ("private", "", "fn f(n: i32) -> i32 { n }"),
+            ("generic", "", "pub fn f<T>(value: T) -> T { value }"),
+            ("unit", "", "pub fn f(n: i32) { let _ = n; }"),
+            ("reference", "", "pub fn f(title: &str) -> &str { title }"),
+            (
+                "nested reference",
+                "",
+                "pub fn f(parts: Vec<&str>) -> i32 { 0 }",
+            ),
+            ("bool", "", "pub fn f(value: bool) -> bool { value }"),
+            ("arguments", "name = \"x\"", "pub fn f(n: i32) -> i32 { n }"),
+        ];
+        let mut out = String::new();
+        for (name, attr, item) in cases {
+            let err = expand(attr, item).unwrap_err();
+            out.push_str(name);
+            out.push_str(":\n");
+            out.push_str(&err);
+            out.push_str("\n\n");
+        }
+        insta::assert_snapshot!(out);
+    }
+}

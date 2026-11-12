@@ -1,0 +1,86 @@
+---
+source: crates/hex-ffi-macros/src/lib.rs
+expression: out
+---
+pub fn slugify(title: String) -> String {
+    title
+}
+#[doc = r" # Safety"]
+#[doc = r""]
+#[doc = r" Object arguments are live Hex values and stay owned by the caller."]
+#[doc = r" The caller owns the returned object."]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_export_native_slugify(
+    title: *mut ::hex_ffi::Header,
+) -> *mut ::hex_ffi::Header {
+    let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
+    let __hex_result = slugify(__hex_arg0);
+    <String as ::hex_ffi::HexValue>::into_abi(__hex_result)
+}
+
+pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
+    let _ = width;
+    Ok(bytes)
+}
+#[doc = r" # Safety"]
+#[doc = r""]
+#[doc = r" Object arguments are live Hex values and stay owned by the caller."]
+#[doc = r" The caller owns the returned object."]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_export_native_resizeImage(
+    bytes: *mut ::hex_ffi::Header,
+    width: u32,
+) -> *mut ::hex_ffi::Header {
+    let __hex_arg0 = unsafe { <Vec<u8> as ::hex_ffi::HexValue>::from_abi(bytes) };
+    let __hex_arg1 = unsafe { <u32 as ::hex_ffi::HexValue>::from_abi(width) };
+    let __hex_result = resize_image(__hex_arg0, __hex_arg1);
+    <Result<Vec<u8>, String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
+}
+
+pub fn len_of(title: &str) -> i64 {
+    title.len() as i64
+}
+#[doc = r" # Safety"]
+#[doc = r""]
+#[doc = r" Object arguments are live Hex values and stay owned by the caller."]
+#[doc = r" The caller owns the returned object."]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_export_native_lenOf(title: *mut ::hex_ffi::Header) -> i64 {
+    let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
+    let __hex_result = len_of(__hex_arg0.as_str());
+    <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result)
+}
+
+pub fn first(values: Option<Vec<String>>) -> Option<String> {
+    None
+}
+#[doc = r" # Safety"]
+#[doc = r""]
+#[doc = r" Object arguments are live Hex values and stay owned by the caller."]
+#[doc = r" The caller owns the returned object."]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_export_native_first(
+    values: *mut ::hex_ffi::Header,
+) -> *mut ::hex_ffi::Header {
+    let __hex_arg0 = unsafe { <Option<Vec<String>> as ::hex_ffi::HexValue>::from_abi(values) };
+    let __hex_result = first(__hex_arg0);
+    <Option<String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
+}
+
+pub fn ready() -> i32 {
+    1
+}
+#[doc = r" # Safety"]
+#[doc = r""]
+#[doc = r" Object arguments are live Hex values and stay owned by the caller."]
+#[doc = r" The caller owns the returned object."]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_export_native_ready() -> i32 {
+    let __hex_result = ready();
+    <i32 as ::hex_ffi::HexValue>::into_abi(__hex_result)
+}

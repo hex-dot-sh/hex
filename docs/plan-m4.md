@@ -618,7 +618,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 
 ### F3. Jembatan Rust (reference §13, Native code from Rust)
 
-- [ ] **T107: Crate `hex-ffi` dan `#[export]`** (D74).
+- [x] **T107: Crate `hex-ffi` dan `#[export]`** (D74).
   - **Proc macro:** membuat fungsi C ABI untuk setiap fungsi yang
     di-export, dengan nilai sesuai tabel §13: `String`, `&str`, `Vec<T>`,
     `Option<T>`, `Result<T, E>` dan angka.
@@ -626,6 +626,34 @@ hex-lsp     completion, signature help, rename, workspace symbol,
   - **Salinan:** string dan array disalin di batas.
   - **Test:** unit test macro (snapshot kode yang dibuat), dan konversi
     bolak-balik setiap tipe tanpa leak.
+  - **Catatan hasil.**
+    - **Crate:** `hex-ffi` (`use hex_ffi::export`) dan proc macro
+      `hex-ffi-macros` (`syn`, `quote`, `proc-macro2`).
+      `#[export(blocking)]` ditolak di sini; pool-nya menyusul di T110.
+    - **Nama:** `resize_image` menjadi `resizeImage`. Simbol C-nya
+      `hex_export_<crate>_resizeImage`. `<crate>` adalah nama paket
+      Cargo; selain huruf dan angka menjadi `_` (`hex-ffi` menjadi
+      `hex_ffi`).
+    - **ABI:** konvensi C. `String`, `Vec`, `Option`, dan `Result` adalah
+      pointer ke header runtime (24 byte, tag `u64`, lalu slot). Angka
+      dilewatkan sebagai tipe C-nya, termasuk `i128`. Tag `None` dan `Ok`
+      adalah 0, `Some` dan `Error` adalah 1. `None` tidak punya slot.
+      Slot lain 8 byte, 16 untuk bilangan 128-bit. Elemen array selebar
+      alaminya: `u8` satu byte, `i32` empat, objek delapan, `i128` enam
+      belas.
+    - **Kepemilikan:** argumen objek dipinjam. Nilai kembali punya count
+      1 dan menjadi milik pemanggil. String dan array disalin. `&str`
+      hanya sebagai parameter, disalin ke `String` untuk panggilan itu.
+      `bool`, `char`, `unit`, dan fungsi generik ditolak.
+    - **Drop:** varian yang payload-nya objek melepas, men-share, atau
+      mempromosikan slot itu.
+    - **Test:** snapshot entri yang dibuat (`slugify`, `resize_image`,
+      `&str`, `Option<Vec<String>>`). Bolak-balik setiap angka, `String`,
+      `Vec`, `Option`, `Result`, dan yang bersarang, lalu count objek
+      kembali seperti semula. Entri C diuji dari crate pemakai.
+    - **Pemeriksaan:** tes kedua crate lolos, clippy `-D warnings` lolos.
+      Runtime tidak berubah, jadi penjaga statistik dan Linux tidak
+      dijalankan.
 - [ ] **T108: `[native]` di `hex build`.**
   - **Build:** `cargo build` untuk crate native sebagai staticlib, yang
     di-link dengan program; berlaku di Cranelift dan LLVM.

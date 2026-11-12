@@ -1,0 +1,27 @@
+---
+source: crates/hex-ffi-macros/src/lib.rs
+expression: out
+---
+blocking:
+remove `blocking`. `#[export]` builds the direct entry
+
+private:
+mark this function `pub` so the generated entry can call it
+
+generic:
+write concrete types on this function. A generic function has no single entry Hex can call
+
+unit:
+write a return type Hex can hold, such as `String`, `Vec<u8>`, or `i32`
+
+reference:
+return a `String`. A reference does not outlive the call
+
+nested reference:
+`&str` is only a parameter. Use `String` inside `Vec`, `Option`, or `Result`
+
+bool:
+this type cannot cross the bridge. Use `String`, `&str` (only as a parameter), `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number (`i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`)
+
+arguments:
+write `#[export]` with no arguments

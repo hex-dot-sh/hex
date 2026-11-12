@@ -549,6 +549,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hex-ffi"
+version = "0.0.1"
+dependencies = [
+ "hex-ffi-macros",
+ "hex-runtime",
+ "insta",
+]
+
+[[package]]
+name = "hex-ffi-macros"
+version = "0.0.1"
+dependencies = [
+ "insta",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "hex-lsp"
 version = "0.0.1"
 dependencies = [

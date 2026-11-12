@@ -7,6 +7,8 @@ members = [
     "crates/hex-runtime",
     "crates/hex-cli",
     "crates/hex-lsp",
+    "crates/hex-ffi",
+    "crates/hex-ffi-macros",
 ]
 
 [workspace.package]

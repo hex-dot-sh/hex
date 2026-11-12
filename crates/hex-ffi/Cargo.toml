@@ -1,0 +1,13 @@
+[package]
+name = "hex-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Rust bridge for Hex: #[export] and value conversion"
+
+[dependencies]
+hex-ffi-macros = { path = "../hex-ffi-macros" }
+
+[dev-dependencies]
+hex-runtime = { path = "../hex-runtime" }
+insta.workspace = true
