@@ -55,11 +55,12 @@ Yang ada sekarang:
   - Suite benchmark dengan penjaga regresi (`bench/check.sh`).
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test` (termasuk contoh `example` yang dicocokkan dengan `// Output:`),
-  `hex fmt`, dan `hex lsp` untuk editor. Komentar `///` menempel
-  ke item di bawahnya, tetap ada setelah `hex fmt`, dan tampil di hover.
+  `hex doc` (HTML di `target/doc/`), `hex fmt`, dan `hex lsp` untuk
+  editor. Komentar `///` menempel ke item di bawahnya, tetap ada setelah
+  `hex fmt`, dan tampil di hover.
 
-Yang belum ada: `hex doc` dan LSP lengkap (M4), klien HTTP, TLS, HTTP/2
-dan driver database (M5).
+Yang belum ada: LSP lengkap (M4), klien HTTP, TLS, HTTP/2 dan driver
+database (M5).
 
 ## Mulai
 ```bash

@@ -792,10 +792,22 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       yang salah gagal saat build.
     - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
       di macOS lolos (+0.0%). Linux tidak dijalankan di mesin ini.
-- [ ] **T113: `hex doc`** (D75).
+- [x] **T113: `hex doc`** (D75).
   - Dokumentasi dari item `pub` dengan signature, komentar `///` dan
     `example`-nya, untuk paket, dependency-nya, dan `std`.
   - **Test:** snapshot keluaran untuk paket kecil.
+  - **Catatan hasil.**
+    - **Keluaran:** HTML statis di `target/doc/` (D75). `index.html`
+      menaut ke satu halaman per modul: paket ini dulu, lalu
+      dependency, lalu `std`.
+    - **Isi:** item `pub` dengan signature, teks `///`, dan fungsi
+      `example...` dari `_test.hex` modul itu (`exampleHello` untuk
+      `hello`). Nama tipe di signature menaut ke halamannya.
+    - **Test:** snapshot `Greet.html` (dok, contoh, tautan `color`)
+      dan halaman dependency. Indeks memuat `std/Array.html`.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime dan codegen
+      tidak berubah, jadi penjaga statistik dan Linux tidak dijalankan.
+      Tampilan terminal untuk satu item (opsi D75) belum dibuat.
 - [ ] **T114: LSP, bagian 1:** completion dan signature help.
   - **Completion:** nama di scope, anggota modul setelah `.`, field
     record, fungsi yang cocok setelah `->` (argumen pertamanya bertipe

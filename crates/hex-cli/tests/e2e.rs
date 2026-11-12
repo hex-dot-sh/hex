@@ -4629,6 +4629,77 @@ fn hex_test_runs_tests_at_the_same_time() {
 }
 
 #[test]
+fn hex_doc_writes_pages_for_the_package_deps_and_std() {
+    // T113 (D75): `hex doc` writes one HTML page per module to `target/doc`,
+    // for this package, a path dependency, and `std`. A `pub` item shows
+    // its signature, its `///` comment, and the `example...` that names it.
+    let dir = workdir("hexdoc");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::create_dir_all(dir.join("side/src")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"guide\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\nside = { path = \"side\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("side/hex.toml"),
+        "[package]\nname = \"side\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("side/src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/greet.hex"),
+        "/// Greets someone by name.\n\
+         pub let hello = (name: string): string => `hi ${name}`\n\n\
+         /// A color.\n\
+         pub type color =\n  \
+         | Red\n  \
+         | Blue\n\n\
+         /// Gives the same color back.\n\
+         pub let paint = (c: color): color => c\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/greet_test.hex"),
+        "let exampleHello = () => {\n  \
+         Console.log(hello(\"Hex\"))\n  \
+         // Output: hi Hex\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("side/src/note.hex"),
+        "/// A short note.\npub let shout = (text: string): string => text\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("doc")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    assert_eq!(stderr, "", "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let index = std::fs::read_to_string(dir.join("target/doc/index.html")).unwrap();
+    assert!(index.contains("std/Array.html"), "{index}");
+    assert!(index.contains("guide/Greet.html"), "{index}");
+    let greet = std::fs::read_to_string(dir.join("target/doc/guide/Greet.html")).unwrap();
+    let note = std::fs::read_to_string(dir.join("target/doc/Side/Side.Note.html")).unwrap();
+    insta::assert_snapshot!(greet);
+    insta::assert_snapshot!(note);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn examples_are_checked_against_their_output() {
     // T112 (stdlib §7): `example...` runs, and what it prints is compared
     // with the `// Output:` comment at the end. A mismatch is a diff like

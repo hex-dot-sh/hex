@@ -253,6 +253,24 @@ pub fn resolve_program(
     resolver.res
 }
 
+/// Resolves every module in `modules` without its tests, for `hex doc`.
+/// A module's own dependencies are loaded when its items name them.
+pub fn resolve_modules(
+    root: &SourceFile,
+    loader: &mut dyn Loader,
+    modules: &[Vec<String>],
+) -> Resolution {
+    let base = root.full_span().end + 1;
+    let mut resolver = Resolver::new(loader, root.name().to_string(), base);
+    resolver.res.file_modules.push(String::new());
+    resolver.prelude();
+    let at = Span::empty(0);
+    for module in modules {
+        resolver.file_module(module, at);
+    }
+    resolver.res
+}
+
 /// Resolves the modules at `modules` for `hex test`, each with its tests
 /// (its `_test.hex` file), which see its private items. `root` is an
 /// empty file that stands for the test program itself.
@@ -2193,6 +2211,41 @@ impl<'a> Resolver<'a> {
                 .with_secondary(missing, format!("`{name}` is missing here"))
                 .with_help("every alternative of `|` must bind the same names"),
         );
+    }
+}
+
+/// The `example...` functions in `text`, each with the item it documents
+/// (`exampleSplit` documents `split`; `example` documents the module) and
+/// its source (T113).
+pub fn doc_examples(text: &str) -> Vec<(String, String)> {
+    let file = SourceFile::new("<example>", text.to_string());
+    let parsed = parse(&file);
+    let mut out = Vec::new();
+    fn walk(file: &SourceFile, items: &[Item], out: &mut Vec<(String, String)>) {
+        for item in items {
+            if let ItemKind::Let(binding) = &item.kind {
+                if let PatternKind::Var(name) = &binding.pattern.kind {
+                    if is_example_name(&name.text) && is_function(binding) {
+                        let documented = example_item_name(&name.text);
+                        out.push((documented, file.slice(item.span).to_string()));
+                    }
+                }
+            }
+        }
+    }
+    walk(&file, &parsed.module.items, &mut out);
+    out
+}
+
+/// `exampleSplit` documents `split`. `example` documents the whole module.
+fn example_item_name(name: &str) -> String {
+    let Some(rest) = name.strip_prefix("example") else {
+        return String::new();
+    };
+    let mut chars = rest.chars();
+    match chars.next() {
+        Some(first) => first.to_ascii_lowercase().to_string() + chars.as_str(),
+        None => String::new(),
     }
 }
 

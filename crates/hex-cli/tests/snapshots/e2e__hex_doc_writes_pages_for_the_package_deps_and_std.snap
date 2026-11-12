@@ -1,0 +1,35 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: greet
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Greet — guide</title>
+<style>
+body { font: 16px/1.5 sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+pre, code, h2 { font-family: ui-monospace, monospace; }
+h2 { font-size: 1rem; font-weight: 600; white-space: pre-wrap; }
+pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
+.doc { white-space: pre-wrap; }
+a { color: #0645ad; }
+</style>
+</head>
+<body>
+<p><a href="../index.html">guide</a> / guide</p>
+<h1>Greet</h1>
+<h2 id="hello">let hello: string =&gt; string</h2>
+<div class="doc">Greets someone by name.</div>
+<pre class="example">let exampleHello = () =&gt; {
+  Console.log(hello(&quot;Hex&quot;))
+  // Output: hi Hex
+}</pre>
+<h2 id="color">type color =
+  | Red
+  | Blue</h2>
+<div class="doc">A color.</div>
+<h2 id="paint">let paint: <a href="#color">Greet.color</a> =&gt; <a href="#color">Greet.color</a></h2>
+<div class="doc">Gives the same color back.</div>
+</body>
+</html>

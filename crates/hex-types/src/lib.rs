@@ -23,8 +23,8 @@ pub use ide::{
 };
 pub use loader::{module_name, DepRoot, DirLoader, Loader, MemoryLoader, NoFiles, PackageLoader};
 pub use resolve::{
-    is_test_name, resolve, resolve_program, resolve_tests, ClosureMark, Def, DefId, DefKind,
-    LoadedFile, Members, Resolution,
+    doc_examples, is_example_name, is_test_name, resolve, resolve_modules, resolve_program,
+    resolve_tests, ClosureMark, Def, DefId, DefKind, LoadedFile, Members, Resolution,
 };
 pub use types::{
     flag_name, CtorPayload, CtorType, DeclBody, FieldType, JsonDefault, JsonField, Printer, Scheme,
