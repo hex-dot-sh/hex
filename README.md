@@ -56,7 +56,7 @@ Yang ada sekarang:
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test`, `hex fmt`, dan `hex lsp` untuk editor.
 
-Yang belum ada: `hex.lock`, `hex add` (M4), klien
+Yang belum ada: `hex add` (M4), klien
 HTTP, TLS, HTTP/2 dan driver database (M5).
 
 ## Mulai
@@ -85,7 +85,9 @@ Paket (direktori dengan `hex.toml`, program di `src/main.hex`).
 Dependency `path` menjadi modul: `left = { path = "../left" }` dipakai
 sebagai `Left`, dan hanya item `pub` yang terlihat. `hex publish
 --registry <dir>` menulis paket ke registry lokal; `"greet" = "1.0.0"`
-dengan `[registry]` mengunduh versi itu.
+dengan `[registry]` mengunduh versi itu. `"2.3"` memilih rilis
+kompatibel terbaru sebelum `3.0.0`, dan `hex.lock` mengunci versi
+persis beserta checksum-nya.
 
 ```bash
 cd examples/todo-api

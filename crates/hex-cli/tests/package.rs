@@ -858,6 +858,172 @@ fn a_version_is_fetched_from_the_local_registry() {
 }
 
 #[test]
+fn a_range_picks_the_newest_compatible_version_and_the_lock_holds_it() {
+    // T105: `1.0` means >= 1.0.0, < 2.0.0. One version for the whole
+    // program. A second build does not move the lock, even after a newer
+    // compatible version is published.
+    runtime();
+    let root = TempDir::new("lock");
+    let reg = root.path().join("reg");
+    let cache = root.path().join("cache");
+    let base = root.path().join("base");
+    let extra = root.path().join("extra");
+    let publish = |dir: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["publish", "--registry"])
+            .arg(&reg)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let base_at = |version: &str| {
+        write_pkg(
+            &base,
+            "base",
+            "",
+            &[(
+                "src/hi.hex",
+                &format!("pub let hi = (): string => \"{version}\"\n"),
+            )],
+        );
+        std::fs::write(
+            base.join("hex.toml"),
+            format!("[package]\nname = \"base\"\nversion = \"{version}\"\nhex = \"0.1\"\n"),
+        )
+        .unwrap();
+        publish(&base);
+    };
+    base_at("1.0.0");
+    base_at("1.2.0");
+    base_at("2.0.0");
+    write_pkg(
+        &extra,
+        "extra",
+        "\n[dependencies]\nbase = \"1.0\"\n",
+        &[("src/who.hex", "pub let who = (): string => Base.Hi.hi()\n")],
+    );
+    std::fs::write(
+        extra.join("hex.toml"),
+        "[package]\nname = \"extra\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\nbase = \"1.0\"\n",
+    )
+    .unwrap();
+    publish(&extra);
+
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nbase = \"1.0\"\nextra = \"1.0.0\"\n\n[registry]\npath = \"../reg\"\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Base.Hi.hi())\n  \
+             Console.log(Extra.Who.who())\n  \
+             Ok()\n}\n",
+        )],
+    );
+    let build = |dir: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(dir)
+            .env("HEX_CACHE", &cache)
+            .output()
+            .unwrap()
+    };
+    let built = build(&app);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "1.2.0\n1.2.0\n");
+    let lock = std::fs::read(app.join("hex.lock")).unwrap();
+    assert!(std::str::from_utf8(&lock)
+        .unwrap()
+        .contains("version = \"1.2.0\""));
+    assert!(!std::str::from_utf8(&lock)
+        .unwrap()
+        .contains("version = \"2.0.0\""));
+
+    base_at("1.3.0");
+    let again = build(&app);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(std::fs::read(app.join("hex.lock")).unwrap(), lock);
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "1.2.0\n1.2.0\n");
+
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\nbase = \"1.3\"\nextra = \"1.0.0\"\n\n[registry]\npath = \"../reg\"\n",
+    )
+    .unwrap();
+    let built = build(&app);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let lock = String::from_utf8(std::fs::read(app.join("hex.lock")).unwrap()).unwrap();
+    assert!(lock.contains("version = \"1.3.0\""), "{lock}");
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "1.3.0\n1.3.0\n");
+
+    let tool = root.path().join("tool");
+    write_pkg(
+        &tool,
+        "tool",
+        "",
+        &[("src/ready.hex", "pub let ready = 1\n")],
+    );
+    std::fs::write(
+        tool.join("hex.toml"),
+        "[package]\nname = \"tool\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\nbase = \"2.0\"\n",
+    )
+    .unwrap();
+    publish(&tool);
+    let clash = root.path().join("clash");
+    write_pkg(
+        &clash,
+        "clash",
+        "\n[dependencies]\nbase = \"1.0\"\ntool = \"1.0.0\"\n\n[registry]\npath = \"../reg\"\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        )],
+    );
+    let built = build(&clash);
+    assert_eq!(built.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        stderr.contains("no version of `base`") && stderr.contains("requires `2.0`"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn dev_watches_a_path_dependency() {
     runtime();
     let root = TempDir::new("dev-dep");

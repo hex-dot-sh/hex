@@ -552,7 +552,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - **Pemeriksaan:** tes paket dan suite `hex-types` lolos, clippy
       pada `hex-types`, `hex-cli` dan `hex-lsp` lolos. Runtime tidak
       berubah, jadi penjaga statistik dan Linux tidak dijalankan.
-- [ ] **T105: Resolusi versi dan `hex.lock`.**
+- [x] **T105: Resolusi versi dan `hex.lock`.**
   - **Versi:** `"2.3"` berarti versi kompatibel terbaru (`>= 2.3.0, <
     3.0.0`), dan ada satu versi per paket di seluruh program.
   - **`hex.lock`:** mencatat versi persis dan checksum. Build memakai
@@ -561,6 +561,32 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     dependency-nya.
   - **Test:** resolusi dengan graf kecil, konflik, dan lock yang tidak
     berubah saat build diulang.
+  - **Catatan hasil.**
+    - **Syarat:** `2.3` adalah `>= 2.3.0, < 3.0.0` (D72). `0.2` adalah
+      `>= 0.2.0, < 0.3.0`, karena rilis `0.y` pecah di minor. `1.2.3`
+      tetap versi itu saja. Yang dipilih adalah yang terbaru di antara
+      semua syarat untuk paket yang sama. Tidak ada versi yang memenuhi
+      semuanya adalah error, dan bantuannya menyebut tiap syarat,
+      misalnya paket ini meminta `1.0` dan `extra` 1.0.0 meminta `2.0`.
+    - **Satu versi:** syarat dari `hex.toml` dan dari indeks dependency
+      digabung. Mengganti versi sebuah paket mengganti syarat yang
+      dibawanya, sampai grafnya diam, paling banyak 32 putaran.
+    - **`hex.lock`:** di sebelah `hex.toml`. Baris `manifest` adalah
+      sha256 isi `hex.toml`. Setiap paket punya seksi dengan `version`
+      dan `checksum`. Build yang `hex.toml`-nya tidak berubah memakai
+      versi terkunci dan tidak menulis ulang lock, juga kalau registry
+      mendapat versi kompatibel yang lebih baru. Checksum lock yang
+      tidak sama dengan indeks adalah error, lock tidak diubah. Kalau
+      `hex.toml` berubah, versi dihitung lagi dan lock ditulis ulang.
+      Paket yang hanya punya dependency `path` tidak mendapat lock.
+    - **Test:** `base` 1.0.0, 1.2.0 dan 2.0.0, `extra` 1.0.0 yang
+      meminta `base` `1.0`. Program yang meminta keduanya mendapat
+      1.2.0. Menerbitkan 1.3.0 tidak mengubah lock maupun program.
+      Mengganti syarat menjadi `1.3` mengunci 1.3.0. `tool` yang
+      meminta `base` `2.0` bentrok dengan syarat `1.0`.
+    - **Pemeriksaan:** tes paket lolos, clippy pada `hex-types`,
+      `hex-cli` dan `hex-lsp` lolos. Runtime tidak berubah, jadi
+      penjaga statistik dan Linux tidak dijalankan.
 - [ ] **T106: `hex add`.**
   - **Bentuk:** `hex add hex/postgres`, `hex add name@2.3`, dan `hex add
     --path ../x`. Perintah ini menulis `hex.toml` tanpa mengubah format

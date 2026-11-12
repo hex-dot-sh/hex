@@ -118,15 +118,43 @@ pub fn mounts(
         name: name.to_string(),
     }];
     let registry = resolve_registry(dir, registry, file, &mut errors);
-    let mut walk = Walk {
-        stack: &mut stack,
-        seen: &mut seen,
-        next: &mut next,
-        out: &mut out,
-        errors: &mut errors,
-        registry,
+    let lock_write = {
+        let mut walk = Walk {
+            stack: &mut stack,
+            seen: &mut seen,
+            next: &mut next,
+            out: &mut out,
+            errors: &mut errors,
+            registry,
+            resolved: std::collections::BTreeMap::new(),
+            lock_write: None,
+        };
+        if deps
+            .iter()
+            .any(|dep| matches!(dep.source, DepSource::Version { .. }))
+        {
+            if let Some(registry) = walk.registry.clone() {
+                resolve_versions(dir, file, deps, &registry, &mut walk);
+            }
+        }
+        walk_deps(&root, file, deps, &mut walk);
+        if walk.errors.is_empty() {
+            walk.lock_write.clone()
+        } else {
+            None
+        }
     };
-    walk_deps(&root, file, deps, &mut walk);
+    if let Some((manifest, solved)) = lock_write {
+        let path = dir.join("hex.lock");
+        if let Err(message) = crate::registry::write_lock(&path, &manifest, &solved) {
+            note(
+                &mut errors,
+                file,
+                Diagnostic::error(message, Span::empty(0))
+                    .with_help("the versions were chosen, but `hex.lock` could not be written"),
+            );
+        }
+    }
     collide_with_local(&root, &out, &mut errors);
     collide_with_each_other(&out, &mut errors);
     if errors.is_empty() {
@@ -144,6 +172,13 @@ struct Walk<'a> {
     errors: &'a mut Vec<ManifestFile>,
     /// The program's registry. Nested packages use this same one (T104).
     registry: Option<crate::registry::Registry>,
+    /// Exact versions already chosen for the whole program (T105).
+    resolved: std::collections::BTreeMap<String, crate::registry::Solved>,
+    /// Written when `hex.toml` changed or there is no lock yet (T105).
+    lock_write: Option<(
+        String,
+        std::collections::BTreeMap<String, crate::registry::Solved>,
+    )>,
 }
 
 struct Placed {
@@ -156,6 +191,55 @@ struct Placed {
 struct Frame {
     dir: PathBuf,
     name: String,
+}
+
+fn resolve_versions(
+    dir: &Path,
+    file: &SourceFile,
+    deps: &[DepDecl],
+    registry: &crate::registry::Registry,
+    walk: &mut Walk<'_>,
+) {
+    let manifest = crate::registry::digest(file.text().as_bytes());
+    let lock_path = dir.join("hex.lock");
+    let lock = match crate::registry::read_lock(&lock_path) {
+        Ok(lock) => lock,
+        Err(message) => {
+            note(
+                walk.errors,
+                file,
+                Diagnostic::error(message, Span::empty(0))
+                    .with_help("fix `hex.lock`, or delete it to resolve versions again"),
+            );
+            return;
+        }
+    };
+    let locked = lock.as_ref().is_some_and(|lock| lock.manifest == manifest);
+    let roots: Vec<crate::registry::RootReq<'_>> = deps
+        .iter()
+        .filter_map(|dep| match &dep.source {
+            DepSource::Version { version, span } => Some(crate::registry::RootReq {
+                id: &dep.key,
+                version,
+                span: *span,
+            }),
+            DepSource::Path { .. } => None,
+        })
+        .collect();
+    let pins = if locked {
+        lock.as_ref().map(|lock| &lock.packages)
+    } else {
+        None
+    };
+    match crate::registry::solve(registry, &roots, pins) {
+        Ok(solved) => {
+            if !locked {
+                walk.lock_write = Some((manifest, solved.clone()));
+            }
+            walk.resolved = solved;
+        }
+        Err(diagnostic) => note(walk.errors, file, diagnostic),
+    }
 }
 
 fn resolve_registry(
@@ -218,7 +302,10 @@ fn walk_deps(from: &Path, file: &SourceFile, deps: &[DepDecl], walk: &mut Walk<'
                     );
                     continue;
                 };
-                match crate::registry::fetch(&registry, &dep.key, version, *span) {
+                let Some(solved) = walk.resolved.get(&dep.key) else {
+                    continue;
+                };
+                match crate::registry::fetch(&registry, &dep.key, &solved.version, *span) {
                     Ok(dir) => dir,
                     Err(diagnostic) => {
                         note(walk.errors, file, diagnostic);
