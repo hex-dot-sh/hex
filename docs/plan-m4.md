@@ -903,6 +903,18 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       menyebut `hex build` saja.
     - `README.md` dan `CLAUDE.md` kini menyebut M5; rencana M5 belum
       disusun.
+    - **Pemeriksaan akhir M4:** suite macOS lolos (576 test, kedua
+      backend), clippy bersih, Linux arm64 dan x86-64 lolos (statistik
+      benchmark +0,0%). Penjaga waktu di macOS menandai `compile.hex.ms`
+      (4,5 → 6,1 detik) di kedua run, dengan rasio `rebuild` yang memburuk
+      karena build Go lebih cepat (`rebuild.hex` sendiri −13%). Bisect
+      dengan `hex` release dari T101 (yang dulu lolos penjaga), T113, R5
+      dan T116 pada proyek 100.000 baris yang sama, dijalankan
+      berselang-seling, memberi waktu yang sama untuk keempatnya (T101
+      5.969 ms, T116 6.077 ms, median dari tiga run, +1,8%). Mesin saat itu
+      terus sibuk (load 17–18, Spotlight `mds_stores` sekitar 260% CPU),
+      jadi kenaikan itu dari mesin, bukan kode. Baseline tidak diubah;
+      penjaga perlu dijalankan ulang saat mesin diam.
 
 ## Belum di M4
 
