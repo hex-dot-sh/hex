@@ -1568,3 +1568,130 @@ pub fn dropped() -> i64 { DROPS.load(Ordering::Relaxed) as i64 }
         "point\ncircle\nonce\n"
     );
 }
+
+#[test]
+fn native_panic_is_isolated_and_blocking_calls_park() {
+    // T110: a Rust panic becomes a Hex panic that `Task.isolate` catches.
+    // `#[export(blocking)]` runs on the pool, so one worker can still run
+    // other tasks, and cancelling the scope waits until those calls return.
+    runtime();
+    let root = TempDir::new("native-block");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
+use hex_ffi::export;
+
+static STARTED: AtomicUsize = AtomicUsize::new(0);
+static FINISHED: AtomicUsize = AtomicUsize::new(0);
+
+#[export]
+pub fn boom() -> i64 {
+    panic!("boom");
+}
+
+#[export(blocking)]
+pub fn hold() -> i64 {
+    STARTED.fetch_add(1, Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(400));
+    FINISHED.fetch_add(1, Ordering::SeqCst);
+    1
+}
+
+#[export]
+pub fn started() -> i64 {
+    STARTED.load(Ordering::SeqCst) as i64
+}
+
+#[export]
+pub fn finished() -> i64 {
+    FINISHED.load(Ordering::SeqCst) as i64
+}
+"#,
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  switch Task.isolate(() => { let _ = Native.boom() }) {
+  | Ok(_) => Console.log("missed")
+  | Error(caught) => Console.log(caught.message)
+  }
+  let _ = Task.isolate(() => {
+    Task.scope(s => {
+      s->Task.spawn(() => { let _ = Native.hold() })
+      s->Task.spawn(() => { let _ = Native.hold() })
+      s->Task.spawn(() => { let _ = Native.hold() })
+      let mut spins = 0
+      while Native.started() != 3i64 && spins < 50 {
+        Task.sleep(~ms=10)
+        spins = spins + 1
+      }
+      if Native.started() == 3i64 {
+        Console.log("parallel")
+      } else {
+        Console.log("blocked")
+      }
+      panic("stop")
+    })
+  })
+  if Native.finished() == 3i64 {
+    Console.log("waited")
+  } else {
+    Console.log("left")
+  }
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let build = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap()
+    };
+    let run = || {
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .env("HEX_WORKERS", "1")
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "status {:?}\nstdout:\n{}\nstderr:\n{}",
+            ran.status.code(),
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "boom\nparallel\nwaited\n"
+        );
+    };
+    let built = build(&["build"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let bindings = std::fs::read_to_string(app.join("src/native.hex")).unwrap();
+    assert!(bindings.contains("pub let hold: () => i64\n"), "{bindings}");
+    assert!(bindings.contains("pub let boom: () => i64\n"), "{bindings}");
+    run();
+    let released = build(&["build", "--release"]);
+    assert!(
+        released.status.success(),
+        "{}",
+        String::from_utf8_lossy(&released.stderr)
+    );
+    run();
+}

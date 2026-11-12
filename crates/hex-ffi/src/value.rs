@@ -55,6 +55,82 @@ extern "C" {
     fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
     fn hex_share(object: *mut Header);
     fn hex_promote_field(field: *mut Header) -> *mut Header;
+    fn hex_native_panic(message: *const u8, len: u64);
+    fn hex_native_placeholder() -> *mut Header;
+    fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
+}
+
+/// An immortal object returned when an exported function panics, so the
+/// caller can unwind without releasing a real value.
+///
+/// # Safety
+///
+/// The pointer stays valid for the process. Releasing it does nothing.
+pub unsafe fn placeholder() -> *mut Header {
+    unsafe { hex_native_placeholder() }
+}
+
+/// Runs `work` on this thread. A panic is recorded as a Hex panic and this
+/// returns `None`; the compiled code then unwinds the task.
+pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(value) => Some(value),
+        Err(payload) => {
+            fail(panic_message(&payload));
+            None
+        }
+    }
+}
+
+/// Runs `work` on the blocking pool while this Hex task parks. `true` means
+/// the call panicked and the message is already recorded on this thread.
+pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
+    match run_blocking(work) {
+        Ok(()) => false,
+        Err(message) => {
+            fail(message);
+            true
+        }
+    }
+}
+
+fn fail(message: String) {
+    unsafe { hex_native_panic(message.as_ptr(), message.len() as u64) };
+}
+
+fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        return (*message).to_string();
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return message.clone();
+    }
+    "rust panic".to_string()
+}
+
+fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let mut job = Box::new(Job {
+        work: Some(Box::new(work)),
+        send,
+    });
+    unsafe extern "C" fn trampoline<R: Send + 'static>(ctx: *mut u8) {
+        let job = unsafe { &mut *(ctx as *mut Job<R>) };
+        let work = job.work.take().expect("the blocking job runs once");
+        let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        let value = match value {
+            Ok(value) => Ok(value),
+            Err(payload) => Err(panic_message(&payload)),
+        };
+        let _ = job.send.send(value);
+    }
+    unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
+    receive.recv().expect("the blocking pool finished the call")
+}
+
+struct Job<R> {
+    work: Option<Box<dyn FnOnce() -> R + Send>>,
+    send: std::sync::mpsc::Sender<Result<R, String>>,
 }
 
 /// Releases `object`, which the caller owns.

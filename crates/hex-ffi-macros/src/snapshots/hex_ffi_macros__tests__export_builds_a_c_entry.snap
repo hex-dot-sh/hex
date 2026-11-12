@@ -14,9 +14,14 @@ pub fn slugify(title: String) -> String {
 pub unsafe extern "C" fn hex_export_native_slugify(
     title: *mut ::hex_ffi::Header,
 ) -> *mut ::hex_ffi::Header {
-    let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
-    let __hex_result = slugify(__hex_arg0);
-    <String as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    match ::hex_ffi::guard(|| {
+        let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
+        let __hex_result = slugify(__hex_arg0);
+        <String as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    }) {
+        Some(value) => value,
+        None => unsafe { ::hex_ffi::placeholder() },
+    }
 }
 
 pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
@@ -33,10 +38,15 @@ pub unsafe extern "C" fn hex_export_native_resizeImage(
     bytes: *mut ::hex_ffi::Header,
     width: u32,
 ) -> *mut ::hex_ffi::Header {
-    let __hex_arg0 = unsafe { <Vec<u8> as ::hex_ffi::HexValue>::from_abi(bytes) };
-    let __hex_arg1 = unsafe { <u32 as ::hex_ffi::HexValue>::from_abi(width) };
-    let __hex_result = resize_image(__hex_arg0, __hex_arg1);
-    <Result<Vec<u8>, String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    match ::hex_ffi::guard(|| {
+        let __hex_arg0 = unsafe { <Vec<u8> as ::hex_ffi::HexValue>::from_abi(bytes) };
+        let __hex_arg1 = unsafe { <u32 as ::hex_ffi::HexValue>::from_abi(width) };
+        let __hex_result = resize_image(__hex_arg0, __hex_arg1);
+        <Result<Vec<u8>, String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    }) {
+        Some(value) => value,
+        None => unsafe { ::hex_ffi::placeholder() },
+    }
 }
 
 pub fn len_of(title: &str) -> i64 {
@@ -49,9 +59,14 @@ pub fn len_of(title: &str) -> i64 {
 #[allow(non_snake_case)]
 #[no_mangle]
 pub unsafe extern "C" fn hex_export_native_lenOf(title: *mut ::hex_ffi::Header) -> i64 {
-    let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
-    let __hex_result = len_of(__hex_arg0.as_str());
-    <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    match ::hex_ffi::guard(|| {
+        let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
+        let __hex_result = len_of(__hex_arg0.as_str());
+        <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    }) {
+        Some(value) => value,
+        None => unsafe { std::mem::zeroed() },
+    }
 }
 
 pub fn first(values: Option<Vec<String>>) -> Option<String> {
@@ -66,9 +81,14 @@ pub fn first(values: Option<Vec<String>>) -> Option<String> {
 pub unsafe extern "C" fn hex_export_native_first(
     values: *mut ::hex_ffi::Header,
 ) -> *mut ::hex_ffi::Header {
-    let __hex_arg0 = unsafe { <Option<Vec<String>> as ::hex_ffi::HexValue>::from_abi(values) };
-    let __hex_result = first(__hex_arg0);
-    <Option<String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    match ::hex_ffi::guard(|| {
+        let __hex_arg0 = unsafe { <Option<Vec<String>> as ::hex_ffi::HexValue>::from_abi(values) };
+        let __hex_result = first(__hex_arg0);
+        <Option<String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    }) {
+        Some(value) => value,
+        None => unsafe { ::hex_ffi::placeholder() },
+    }
 }
 
 pub fn ready() -> i32 {
@@ -81,6 +101,35 @@ pub fn ready() -> i32 {
 #[allow(non_snake_case)]
 #[no_mangle]
 pub unsafe extern "C" fn hex_export_native_ready() -> i32 {
-    let __hex_result = ready();
-    <i32 as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    match ::hex_ffi::guard(|| {
+        let __hex_result = ready();
+        <i32 as ::hex_ffi::HexValue>::into_abi(__hex_result)
+    }) {
+        Some(value) => value,
+        None => unsafe { std::mem::zeroed() },
+    }
+}
+
+pub fn hold() -> i64 {
+    1
+}
+#[doc = r" # Safety"]
+#[doc = r""]
+#[doc = r" Object arguments are live Hex values and stay owned by the caller."]
+#[doc = r" The caller owns the returned object."]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_export_native_hold() -> i64 {
+    let mut __hex_slot = std::mem::MaybeUninit::<i64>::uninit();
+    let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
+    let __hex_panicked = ::hex_ffi::guard_blocking(move || {
+        let __hex_result = hold();
+        let __hex_abi = <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result);
+        unsafe { (__hex_slot_ptr as *mut i64).write(__hex_abi) };
+    });
+    if __hex_panicked {
+        unsafe { std::mem::zeroed() }
+    } else {
+        unsafe { __hex_slot.assume_init() }
+    }
 }

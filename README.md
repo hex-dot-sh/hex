@@ -56,8 +56,8 @@ Yang ada sekarang:
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test`, `hex fmt`, dan `hex lsp` untuk editor.
 
-Yang belum ada: `#[export(blocking)]`, `hex doc`, dan LSP lengkap (M4), klien
-HTTP, TLS, HTTP/2 dan driver database (M5).
+Yang belum ada: `hex doc` dan LSP lengkap (M4), klien HTTP, TLS, HTTP/2
+dan driver database (M5).
 
 ## Mulai
 ```bash
@@ -91,6 +91,9 @@ persis beserta checksum-nya. `hex add greet` menulis syarat itu ke
 `hex.toml` tanpa mengubah baris lain, lalu memperbarui `hex.lock`.
 `#[export]` di crate `hex-ffi` menyalin `String`, `Vec`, `Option`,
 `Result`, dan angka ke nilai Hex; `resize_image` menjadi `resizeImage`.
+`#[export(blocking)]` menjalankan fungsi di pool thread dan memarkir
+task, jadi scheduler tidak tertahan. Panic Rust di batas menjadi panic
+Hex yang bisa ditangkap `Task.isolate`.
 `[native] crate = "native"` membuat `hex build` mengompilasi crate itu
 dan menulis `src/native.hex`. `#[record]`, `#[variant]`, dan `#[opaque]`
 menjadi tipe Hex; `Drop` pada tipe opaque berjalan saat pegangan

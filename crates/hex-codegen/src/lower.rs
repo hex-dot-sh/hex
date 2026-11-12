@@ -1960,7 +1960,19 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         if let Some(symbol) = self.cx.native_symbol(id) {
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
-            return self.let_(ret, Value::Runtime(symbol, args));
+            let value = self.let_(ret, Value::Runtime(symbol, args));
+            // A Rust panic was caught at the boundary and recorded. Unwind
+            // this task; `Task.isolate` then sees it (T110).
+            let failed = self.let_(Ty::Bool, Value::Runtime("hex_native_failed", vec![]));
+            let (then, _) = self.nested(|s| {
+                s.leave(Stmt::Unwind);
+            });
+            self.push(Stmt::If {
+                cond: failed,
+                then,
+                else_: Vec::new(),
+            });
+            return value;
         }
         if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
             // `toJson` or `fromJson` of a type with `@deriving(json)`.

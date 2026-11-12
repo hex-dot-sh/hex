@@ -6,9 +6,17 @@
 //! 101. The built-in panics use fixed messages, such as `integer overflow`
 //! or `index 5 out of bounds for array of length 3`.
 
+use std::cell::Cell;
+
 use crate::io::write_stderr;
-use crate::object::Header;
+use crate::object::{Header, STATIC_RC};
 use crate::string;
+
+thread_local! {
+    /// Set when a Rust panic was caught at the native boundary and recorded
+    /// on this task. The compiled code asks [`hex_native_failed`] and unwinds.
+    static NATIVE_FAILED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// The exit status of a program that panicked.
 pub const PANIC_STATUS: i32 = 101;
@@ -108,6 +116,38 @@ pub unsafe extern "C" fn hex_panic_string(
     let message = String::from_utf8_lossy(string::bytes(message)).into_owned();
     let file = text(file, file_len);
     record(&message, Some((file, line, col)))
+}
+
+/// Records a panic caught at the Rust boundary (T110). The compiled code
+/// then unwinds, so `Task.isolate` can catch it.
+///
+/// # Safety
+///
+/// `message` must point to `len` bytes of UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn hex_native_panic(message: *const u8, len: u64) {
+    NATIVE_FAILED.with(|failed| failed.set(true));
+    let message = text(message, len);
+    record(message, None);
+}
+
+/// Whether [`hex_native_panic`] just recorded a panic on this thread.
+/// Clears the flag; the task's failure stays for the unwind.
+#[no_mangle]
+pub extern "C" fn hex_native_failed() -> bool {
+    NATIVE_FAILED.with(|failed| failed.replace(false))
+}
+
+/// An immortal object a native call returns when it panicked, so releasing
+/// the dummy does nothing.
+#[no_mangle]
+pub extern "C" fn hex_native_placeholder() -> *mut Header {
+    static PLACEHOLDER: Header = Header {
+        rc: STATIC_RC,
+        size: 0,
+        drop: None,
+    };
+    std::ptr::from_ref(&PLACEHOLDER).cast_mut()
 }
 
 unsafe fn text<'a>(bytes: *const u8, len: u64) -> &'a str {

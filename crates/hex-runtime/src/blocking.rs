@@ -40,6 +40,25 @@ fn pool() -> &'static Mutex<Sender<Job>> {
     })
 }
 
+/// Runs `work` on the pool while the Hex task that called it parks (T110).
+///
+/// Cancellation does not stop `work`: [`blocking`] waits until the pool
+/// thread finishes, then the task can unwind.
+///
+/// # Safety
+///
+/// `work` must be safe to call once with `ctx`, and `ctx` must stay alive
+/// until this function returns.
+#[no_mangle]
+pub unsafe extern "C" fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8) {
+    let work = work as usize;
+    let ctx = ctx as usize;
+    blocking(move || {
+        let work: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(work) };
+        unsafe { work(ctx as *mut u8) };
+    });
+}
+
 /// Runs `work` on the pool and returns its result. A task of the scheduler
 /// parks meanwhile; any other caller runs `work` itself.
 #[inline(never)]

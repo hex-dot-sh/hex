@@ -18,6 +18,6 @@ mod value;
 
 pub use hex_ffi_macros::{export, opaque, record, variant};
 pub use value::{
-    alloc_tagged, field_mode, read_field, read_ptr, release, tag_of, write_field, write_ptr,
-    DropFn, Header, HexValue,
+    alloc_tagged, field_mode, guard, guard_blocking, placeholder, read_field, read_ptr, release,
+    tag_of, write_field, write_ptr, DropFn, Header, HexValue,
 };

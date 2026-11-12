@@ -588,7 +588,11 @@ fn scan_exports(
     let mut exports = Vec::new();
     let mut offset = 0usize;
     while let Some(abs) = find_plain_export(clean, offset) {
-        let after = abs + "#[export]".len();
+        let after = if clean[abs..].starts_with("#[export(blocking)]") {
+            abs + "#[export(blocking)]".len()
+        } else {
+            abs + "#[export]".len()
+        };
         if cfg_test_on_item(clean, abs) {
             offset = after;
             continue;
@@ -620,22 +624,31 @@ fn scan_exports(
         });
         offset = parsed.end;
     }
-    if let Some(at) = clean.find("#[export(") {
-        let inside = &clean[at..];
-        let message = if inside.starts_with("#[export(blocking)") {
-            "remove `blocking`; `#[export]` builds the direct entry"
-        } else {
-            "write `#[export]` with no arguments"
-        };
-        return Err(format!("`{}`: {message}", display_at(path, clean, at)));
+    let mut at = 0;
+    while let Some(found) = clean[at..].find("#[export(") {
+        let abs = at + found;
+        if !clean[abs..].starts_with("#[export(blocking)]") {
+            return Err(format!(
+                "`{}`: write `#[export]` or `#[export(blocking)]`",
+                display_at(path, clean, abs)
+            ));
+        }
+        at = abs + "#[export(blocking)]".len();
     }
     Ok(exports)
 }
 
 fn find_plain_export(text: &str, from: usize) -> Option<usize> {
-    // `#[export]` includes the closing bracket, so `#[export(blocking)]`
-    // does not match.
-    text[from..].find("#[export]").map(|at| from + at)
+    let rest = &text[from..];
+    let blocking = rest.find("#[export(blocking)]").map(|at| from + at);
+    // `#[export]` includes the bracket, so it is not a prefix of
+    // `#[export(blocking)]`.
+    let plain = rest.find("#[export]").map(|at| from + at);
+    match (blocking, plain) {
+        (Some(blocking), Some(plain)) => Some(blocking.min(plain)),
+        (Some(at), None) | (None, Some(at)) => Some(at),
+        (None, None) => None,
+    }
 }
 
 fn display_at(path: &Path, text: &str, index: usize) -> String {

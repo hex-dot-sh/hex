@@ -88,7 +88,7 @@ fn expand_in(
     attr: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> syn::Result<proc_macro2::TokenStream> {
-    check_attr(attr)?;
+    let blocking = check_attr(attr)?;
     let func: syn::ItemFn = syn::parse2(item)?;
     check_fn(&func)?;
     let camel = camel(&func.sig.ident.to_string());
@@ -101,6 +101,8 @@ fn expand_in(
     let fn_name = &func.sig.ident;
     let mut c_args = Vec::new();
     let mut binds = Vec::new();
+    let mut raw_lets = Vec::new();
+    let mut blocking_binds = Vec::new();
     let mut call = Vec::new();
     for (index, arg) in func.sig.inputs.iter().enumerate() {
         let syn::FnArg::Typed(typed) = arg else {
@@ -113,24 +115,46 @@ fn expand_in(
         let abi = classify(&typed.ty, Place::Param)?;
         let c_ty = c_type(&typed.ty, abi);
         let binding = format_ident!("__hex_arg{index}");
+        let raw = format_ident!("__hex_raw{index}");
         c_args.push(quote!(#name: #c_ty));
         match abi {
             Abi::Str => {
                 binds.push(quote! {
                     let #binding = unsafe { <String as ::hex_ffi::HexValue>::from_abi(#name) };
                 });
+                raw_lets.push(quote! { let #raw = #name as usize; });
+                blocking_binds.push(quote! {
+                    let #name = #raw as #c_ty;
+                    let #binding = unsafe { <String as ::hex_ffi::HexValue>::from_abi(#name) };
+                });
                 call.push(quote!(#binding.as_str()));
             }
-            Abi::Object | Abi::Scalar => {
+            Abi::Object => {
                 let ty = &*typed.ty;
                 binds.push(quote! {
                     let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
+                });
+                raw_lets.push(quote! { let #raw = #name as usize; });
+                blocking_binds.push(quote! {
+                    let #name = #raw as #c_ty;
+                    let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
+                });
+                call.push(quote!(#binding));
+            }
+            Abi::Scalar => {
+                let ty = &*typed.ty;
+                binds.push(quote! {
+                    let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
+                });
+                raw_lets.push(quote! { let #raw = #name; });
+                blocking_binds.push(quote! {
+                    let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#raw) };
                 });
                 call.push(quote!(#binding));
             }
         }
     }
-    let (c_ret, ret_ty) = match &func.sig.output {
+    let (c_ret, ret_ty, ret_abi) = match &func.sig.output {
         syn::ReturnType::Default => {
             return Err(syn::Error::new_spanned(
                 &func.sig,
@@ -139,7 +163,40 @@ fn expand_in(
         }
         syn::ReturnType::Type(_, ty) => {
             let abi = classify(ty, Place::Return)?;
-            (c_type(ty, abi), ty)
+            (c_type(ty, abi), ty, abi)
+        }
+    };
+    let fallback = match ret_abi {
+        Abi::Object | Abi::Str => quote!(unsafe { ::hex_ffi::placeholder() }),
+        Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
+    };
+    let body = if blocking {
+        quote! {
+            #(#raw_lets)*
+            let mut __hex_slot = std::mem::MaybeUninit::<#c_ret>::uninit();
+            let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
+            let __hex_panicked = ::hex_ffi::guard_blocking(move || {
+                #(#blocking_binds)*
+                let __hex_result = #fn_name(#(#call),*);
+                let __hex_abi = <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result);
+                unsafe { (__hex_slot_ptr as *mut #c_ret).write(__hex_abi) };
+            });
+            if __hex_panicked {
+                #fallback
+            } else {
+                unsafe { __hex_slot.assume_init() }
+            }
+        }
+    } else {
+        quote! {
+            match ::hex_ffi::guard(|| {
+                #(#binds)*
+                let __hex_result = #fn_name(#(#call),*);
+                <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
+            }) {
+                Some(value) => value,
+                None => #fallback,
+            }
         }
     };
     Ok(quote! {
@@ -152,28 +209,23 @@ fn expand_in(
         #[allow(non_snake_case)]
         #[no_mangle]
         pub unsafe extern "C" fn #export_name(#(#c_args),*) -> #c_ret {
-            #(#binds)*
-            let __hex_result = #fn_name(#(#call),*);
-            <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
+            #body
         }
     })
 }
 
-fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<()> {
+fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<bool> {
     if attr.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     if let Ok(ident) = syn::parse2::<syn::Ident>(attr.clone()) {
         if ident == "blocking" {
-            return Err(syn::Error::new(
-                ident.span(),
-                "remove `blocking`. `#[export]` builds the direct entry",
-            ));
+            return Ok(true);
         }
     }
     Err(syn::Error::new(
         Span::call_site(),
-        "write `#[export]` with no arguments",
+        "write `#[export]` or `#[export(blocking)]`",
     ))
 }
 
@@ -310,6 +362,7 @@ fn classify_path(path: &syn::TypePath) -> syn::Result<Abi> {
             classify(err, Place::Nested)?;
             Ok(Abi::Object)
         }
+        "bool" | "char" | "isize" | "usize" => Err(unsupported(seg)),
         // A `#[record]`, `#[variant]`, or `#[opaque]` type. It implements
         // `HexValue`; a missing impl is reported when this crate is compiled.
         _ => {
@@ -408,9 +461,13 @@ mod tests {
     }
 
     fn pretty(tokens: proc_macro2::TokenStream) -> String {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-ffi-expand.rs");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "hex-ffi-expand-{}-{}.rs",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::write(&path, tokens.to_string()).unwrap();
         let status = std::process::Command::new("rustfmt")
             .args(["--edition", "2021"])
@@ -418,7 +475,9 @@ mod tests {
             .status()
             .expect("rustfmt");
         assert!(status.success(), "rustfmt");
-        std::fs::read_to_string(path).unwrap()
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        text
     }
 
     #[test]
@@ -447,9 +506,17 @@ mod tests {
             pub fn first(values: Option<Vec<String>>) -> Option<String> { None }
         "#;
         let ready = "pub fn ready() -> i32 { 1 }";
+        let hold = "pub fn hold() -> i64 { 1 }";
         let mut out = String::new();
-        for item in [item, image, text, nested, ready] {
-            out.push_str(&expand("", item).unwrap());
+        for (attr, item) in [
+            ("", item),
+            ("", image),
+            ("", text),
+            ("", nested),
+            ("", ready),
+            ("blocking", hold),
+        ] {
+            out.push_str(&expand(attr, item).unwrap());
             out.push('\n');
         }
         insta::assert_snapshot!(out);
@@ -458,7 +525,6 @@ mod tests {
     #[test]
     fn export_rejects_what_cannot_cross() {
         let cases = [
-            ("blocking", "blocking", "pub fn f(n: i32) -> i32 { n }"),
             ("private", "", "fn f(n: i32) -> i32 { n }"),
             ("generic", "", "pub fn f<T>(value: T) -> T { value }"),
             ("unit", "", "pub fn f(n: i32) { let _ = n; }"),

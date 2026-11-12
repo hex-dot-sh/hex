@@ -713,7 +713,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       `once`, dengan `HEX_LEAK_CHECK`.
     - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime tidak berubah,
       jadi penjaga statistik dan Linux tidak dijalankan.
-- [ ] **T110: Panic di batas dan `#[export(blocking)]`.**
+- [x] **T110: Panic di batas dan `#[export(blocking)]`.**
   - **Panic:** panic Rust ditangkap di batas dan menjadi panic Hex biasa
     (D22), termasuk di dalam `Task.isolate`.
   - **Blocking:** `#[export(blocking)]` berjalan di pool thread terpisah
@@ -721,6 +721,27 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     menunggu panggilan Rust selesai.
   - **Test:** panic Rust tertangkap, dan banyak panggilan blocking
     berjalan bersamaan sementara task lain tetap jalan.
+  - **Catatan hasil.**
+    - **Panic:** wrapper menangkap panic sebelum melewati frame
+      Cranelift atau LLVM. `hex_native_panic` mencatat pesannya di
+      thread task (pool hanya mengirim teksnya), lalu kode Hex
+      memanggil `hex_native_failed` dan `unwind`. `Task.isolate`
+      melihat pesan itu, misalnya `boom`. Nilai yang tidak sempat
+      jadi adalah placeholder abadi (`STATIC_RC`) untuk objek, atau
+      nol untuk angka, supaya pelepasan saat unwind tidak menyentuh
+      nilai sungguhan.
+    - **Blocking:** `#[export(blocking)]` memakai pool yang sudah ada
+      (`hex_blocking`). Task Hex parkir sampai panggilan selesai, jadi
+      satu worker tetap menjalankan task lain. Pembatalan tidak
+      memotong panggilan Rust: scope menunggu tasknya selesai, dan
+      pool baru membangunkan task setelah pekerjaan itu beres.
+    - **Test:** `boom` di dalam `Task.isolate` mencetak `boom`. Tiga
+      `hold` tidur 400ms; dengan `HEX_WORKERS=1` task lain melihat
+      ketiganya sudah mulai (`parallel`), lalu pembatalan scope
+      menunggu sampai ketiganya selesai (`waited`). Cranelift dan
+      `--release`, dengan `HEX_LEAK_CHECK`.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
+      di macOS lolos (+0.0%). Linux tidak dijalankan di mesin ini.
 
 ### F4. Dokumentasi dan editor
 
