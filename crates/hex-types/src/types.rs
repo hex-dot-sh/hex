@@ -320,8 +320,9 @@ fn con_traits(con: TyCon) -> Traits {
             Traits::of(&[Ord, Hash, Show, Integer])
         }
         Float | F32 => Traits::of(&[Ord, Hash, Show, Num]),
-        // Declared types get the automatic traits structurally (§8); `@noEq`
-        // and `@noShow` come with declarations in T24.
+        // Declared types get the automatic traits structurally (§8).
+        // `@noEq` removes Eq, Ord and Hash (T102); `@noShow` only changes
+        // how Show prints the type.
         Bool | Char | String | Unit | Array | Option | Result | Named(_) => {
             Traits::of(&[Ord, Hash, Show])
         }
@@ -366,6 +367,19 @@ pub fn holds_function(ty: &Type, incomparable: &HashSet<DefId>) -> bool {
     }
 }
 
+/// Whether `ty` is a `@noEq` type, or holds one, directly or through its
+/// arguments (T102). `no_eq` is the set built like [`holds_function`].
+pub fn holds_no_eq(ty: &Type, no_eq: &HashSet<DefId>) -> bool {
+    match ty {
+        Type::Con(TyCon::Named(id), args) => {
+            no_eq.contains(id) || args.iter().any(|arg| holds_no_eq(arg, no_eq))
+        }
+        Type::Con(_, args) => args.iter().any(|arg| holds_no_eq(arg, no_eq)),
+        Type::Tuple(elements) => elements.iter().any(|element| holds_no_eq(element, no_eq)),
+        Type::Fun(..) | Type::Var(_) | Type::Error => false,
+    }
+}
+
 /// A type with variables to replace by fresh ones at each use, such as
 /// `'a => option<'a>` for `Some`, and the traits those variables need.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -399,6 +413,13 @@ pub struct TypeDecl {
     /// Declared `opaque`: outside its file, an alias is a new type and a
     /// record's fields are private (§9, D29).
     pub opaque: bool,
+    /// `@noShow`: Show prints this type as `<hidden>`, including inside
+    /// another value (T102). An `impl Show` replaces that text.
+    pub no_show: bool,
+    /// `@noEq`: Eq, Ord and Hash are not derived (T102). An `impl` can
+    /// give them back. A transparent alias cannot carry this: it is not
+    /// a type of its own.
+    pub no_eq: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -553,6 +574,9 @@ pub struct Subst {
     /// Declared types that hold a function somewhere in their body. Like a
     /// function they can be shown, but never compared or hashed (§8).
     pub incomparable: HashSet<DefId>,
+    /// Types with `@noEq`, and types whose body holds one (T102). They
+    /// have Show, and no structural Eq, Ord or Hash.
+    pub no_eq: HashSet<DefId>,
     /// The `impl`s of declared traits checked so far (T100).
     pub impls: Vec<ImplHead>,
     /// The `impl`s of the built-in traits `Eq`, `Ord`, `Hash`, `Show` and
@@ -570,6 +594,12 @@ impl Subst {
             ty = self.shallow(&body);
         }
         ty
+    }
+
+    /// Whether `ty` is a named type whose Eq, Ord and Hash were removed
+    /// by `@noEq`, directly or because it holds such a type (T102).
+    fn no_eq_type(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Con(TyCon::Named(id), _) if self.no_eq.contains(id))
     }
 
     /// The representation of `ty` if it is an `opaque` alias that is
@@ -787,7 +817,10 @@ impl Subst {
                 return Ok(());
             }
             Type::Error => return Ok(()),
-            Type::Con(..) if self.unfold(&ty).is_some() => {
+            // `@noEq` stays on the named type even where an `opaque` alias
+            // is transparent, so the representation's traits do not leak
+            // back in (T102).
+            Type::Con(..) if self.unfold(&ty).is_some() && !self.no_eq_type(&ty) => {
                 let body = self.unfold(&ty).expect("checked");
                 return self.satisfy(&body, traits, origin);
             }
@@ -795,7 +828,9 @@ impl Subst {
                 let rest = self.through_impls(&ty, traits, origin)?;
                 return self.structural(&ty, rest, origin);
             }
-            Type::Con(TyCon::Named(id), args) if self.incomparable.contains(id) => {
+            Type::Con(TyCon::Named(id), args)
+                if self.incomparable.contains(id) || self.no_eq.contains(id) =>
+            {
                 (Traits::of(&[Trait::Show]), args.clone())
             }
             Type::Con(con, args) => (con_traits(*con), args.clone()),
@@ -891,7 +926,7 @@ impl Subst {
         let Type::Con(con @ TyCon::Named(id), args) = ty else {
             unreachable!("a declared type");
         };
-        let has = if self.incomparable.contains(id) {
+        let has = if self.incomparable.contains(id) || self.no_eq.contains(id) {
             Traits::of(&[Trait::Show])
         } else {
             con_traits(*con)

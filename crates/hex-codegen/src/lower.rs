@@ -513,6 +513,34 @@ impl<'a> Lowerer<'a> {
         ty
     }
 
+    /// Whether Show prints `ty` as `<hidden>` (T102). The attribute sticks
+    /// to the named type, and to an alias of one, including an `opaque`
+    /// alias seen as its representation. An `impl Show` is tried first.
+    pub(super) fn is_hidden(&self, ty: &Type) -> bool {
+        let mut ty = ty.clone();
+        let mut seen = HashSet::new();
+        loop {
+            let Type::Con(TyCon::Named(id), args) = &ty else {
+                return false;
+            };
+            let (id, args) = (*id, args.clone());
+            if !seen.insert(id) {
+                return false;
+            }
+            let Some(decl) = self.checked.types.get(&id) else {
+                return false;
+            };
+            if decl.no_show {
+                return true;
+            }
+            let target = match &decl.body {
+                DeclBody::Alias(target) => target.clone(),
+                _ => return false,
+            };
+            ty = substitute(&target, &decl.args_map(&args));
+        }
+    }
+
     /// The operation `member` of the `impl` of the built-in trait
     /// `trait_name` for the concrete type `ty` (T101), as the instance for
     /// `ty`; `None` when `ty` has no such `impl`, so the structural one
@@ -1575,6 +1603,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             if let Some(func) = self.own_impl("Show", "show", ty, span) {
                 return Some(self.let_(Ty::Obj, Value::Call(func, vec![value])));
             }
+        }
+        if self.cx.is_hidden(ty) {
+            let id = self.cx.string("<hidden>");
+            return Some(self.let_(Ty::Obj, Value::Const(Const::Str(id))));
         }
         if let Some(text) = self.collection_text(value, ty, span, false) {
             return Some(text);

@@ -1,0 +1,208 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"@noEq\\n\\\n         type key = {id: int}\\n\\\n         @noShow\\n\\\n         type password = string\\n\\\n         @noEq\\n\\\n         type id = int\\n\\\n         @noShow()\\n\\\n         type t = {x: int}\\n\\\n         @noEq\\n\\\n         let n = 1\\n\\\n         type bad = {@noShow value: string}\\n\\\n         type user = {name: string, key: key}\\n\\\n         type bag = {keys: array<key>}\\n\\\n         type wrap = Wrap(key) | Missing\\n\\\n         type inline = Named({id: key})\\n\\\n         type box<'a> = {value: 'a}\\n\\\n         @noEq\\n\\\n         type hide<'a> = {value: 'a}\\n\\\n         @noEq\\n\\\n         type money = {cents: int}\\n\\\n         impl Eq for money = {\\n  let equal = (a, b) => a.cents == b.cents\\n}\\n\\\n         let eq = (k: key) => k == k\\n\\\n         let less = (k: key) => k < k\\n\\\n         let ordered = (k: key) => compare(k, k)\\n\\\n         let mapped = (k: key) => Map.empty()->Map.set(k, 1)\\n\\\n         let hashed = (k: key) => HashMap.fromArray([(k, 1)])\\n\\\n         let held = (u: user) => u == u\\n\\\n         let bagged = (b: bag) => b == b\\n\\\n         let listed = (xs: array<key>) => xs == xs\\n\\\n         let paired = (p: (key, int)) => p == p\\n\\\n         let wrapped = (w: wrap) => w == w\\n\\\n         let inlined = (x: inline) => x == x\\n\\\n         let optional = (o: option<key>) => o == o\\n\\\n         let boxed = (b: box<key>) => b == b\\n\\\n         let hidden = (h: hide<int>) => h == h\\n\\\n         let shown = (k: key) => `${k}`\\n\\\n         let same = (a: money, b: money) => a == b\\n\\\n         let order = (a: money) => a < a\\n\\\n         @noEq\\n\\\n         opaque type token = string\\n\\\n         let tokens = (a: token) => a == a\\n\\\n         let asString = (a: token): string => a\\n\")"
+---
+n: int
+eq: key => bool
+less: key => bool
+ordered: key => int
+mapped: key => Map.t<_, int>
+hashed: key => HashMap.t<_, 'a>
+held: user => bool
+bagged: bag => bool
+listed: array<key> => bool
+paired: ((key, int)) => bool
+wrapped: wrap => bool
+inlined: inline => bool
+optional: option<key> => bool
+boxed: box<key> => bool
+hidden: hide<int> => bool
+shown: key => string
+same: (money, money) => bool
+order: money => bool
+tokens: token => bool
+asString: token => string
+
+error: `@noShow` needs a type of its own
+ --> test.hex:3:1
+  |
+3 | @noShow
+  | ^^^^^^^ `password` is another name for a type
+  |
+  = help: use a record, a variant, or `opaque type password = ...`
+
+error: `@noEq` needs a type of its own
+ --> test.hex:5:1
+  |
+5 | @noEq
+  | ^^^^^ `id` is another name for a type
+  |
+  = help: use a record, a variant, or `opaque type id = ...`
+
+error: `@noShow` takes no arguments
+ --> test.hex:7:1
+  |
+7 | @noShow()
+  | ^^^^^^^^^ nothing goes in the parentheses
+  |
+  = help: write `@noShow` above the type
+
+error: `@noEq` belongs on a type
+ --> test.hex:9:1
+  |
+9 | @noEq
+  | ^^^^^ not a type
+  |
+  = help: write `@noEq` on the line above a type, as in `type secret = {value: string}`
+
+error: `@noShow` belongs on a type
+  --> test.hex:11:13
+   |
+11 | type bad = {@noShow value: string}
+   |             ^^^^^^^ not a type
+   |
+   = help: write `@noShow` on the line above a type, as in `type secret = {value: string}`
+
+error: cannot use `==` on `key`
+  --> test.hex:24:22
+   |
+24 | let eq = (k: key) => k == k
+   |                      ^ `key` does not implement `Eq`
+   |                        -- `==` needs `Eq`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for key = { ... }` to compare it another way
+
+error: cannot use `<` on `key`
+  --> test.hex:25:24
+   |
+25 | let less = (k: key) => k < k
+   |                        ^ `key` does not implement `Ord`
+   |                          - `<` needs `Ord`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Ord for key = { ... }` to compare it another way
+
+error: `key` does not implement `Ord`
+  --> test.hex:26:35
+   |
+26 | let ordered = (k: key) => compare(k, k)
+   |                           ------- the parameter's type comes from here
+   |                                   ^ expected a type that implements `Ord`, found `key`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Ord for key = { ... }` to compare it another way
+
+error: `key` does not implement `Ord`
+  --> test.hex:27:47
+   |
+27 | let mapped = (k: key) => Map.empty()->Map.set(k, 1)
+   |                                       ------- the parameter's type comes from here
+   |                                               ^ expected a type that implements `Ord`, found `key`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Ord for key = { ... }` to compare it another way
+
+error: `key` does not implement `Eq`
+  --> test.hex:28:44
+   |
+28 | let hashed = (k: key) => HashMap.fromArray([(k, 1)])
+   |                          ----------------- the parameter's type comes from here
+   |                                            ^^^^^^^^ expected a type that implements `Eq`, found `array<(key, int)>`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for key = { ... }` to compare it another way
+
+error: cannot use `==` on `user`
+  --> test.hex:29:25
+   |
+29 | let held = (u: user) => u == u
+   |                         ^ `user` does not implement `Eq`
+   |                           -- `==` needs `Eq`
+   |
+   = help: `user` holds `key`, which has `@noEq`, so it cannot be compared or hashed; write `impl Eq for user = { ... }` to compare it another way
+
+error: cannot use `==` on `bag`
+  --> test.hex:30:26
+   |
+30 | let bagged = (b: bag) => b == b
+   |                          ^ `bag` does not implement `Eq`
+   |                            -- `==` needs `Eq`
+   |
+   = help: `bag` holds `key`, which has `@noEq`, so it cannot be compared or hashed; write `impl Eq for bag = { ... }` to compare it another way
+
+error: cannot use `==` on `array<key>`
+  --> test.hex:31:34
+   |
+31 | let listed = (xs: array<key>) => xs == xs
+   |                                  ^^ it contains `key`, which does not implement `Eq`
+   |                                     -- `==` needs `Eq`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for key = { ... }` to compare it another way
+
+error: cannot use `==` on `(key, int)`
+  --> test.hex:32:33
+   |
+32 | let paired = (p: (key, int)) => p == p
+   |                                 ^ it contains `key`, which does not implement `Eq`
+   |                                   -- `==` needs `Eq`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for key = { ... }` to compare it another way
+
+error: cannot use `==` on `wrap`
+  --> test.hex:33:28
+   |
+33 | let wrapped = (w: wrap) => w == w
+   |                            ^ `wrap` does not implement `Eq`
+   |                              -- `==` needs `Eq`
+   |
+   = help: `wrap` holds `key`, which has `@noEq`, so it cannot be compared or hashed; write `impl Eq for wrap = { ... }` to compare it another way
+
+error: cannot use `==` on `inline`
+  --> test.hex:34:30
+   |
+34 | let inlined = (x: inline) => x == x
+   |                              ^ `inline` does not implement `Eq`
+   |                                -- `==` needs `Eq`
+   |
+   = help: `inline` holds `key`, which has `@noEq`, so it cannot be compared or hashed; write `impl Eq for inline = { ... }` to compare it another way
+
+error: cannot use `==` on `option<key>`
+  --> test.hex:35:36
+   |
+35 | let optional = (o: option<key>) => o == o
+   |                                    ^ it contains `key`, which does not implement `Eq`
+   |                                      -- `==` needs `Eq`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for key = { ... }` to compare it another way
+
+error: cannot use `==` on `box<key>`
+  --> test.hex:36:30
+   |
+36 | let boxed = (b: box<key>) => b == b
+   |                              ^ it contains `key`, which does not implement `Eq`
+   |                                -- `==` needs `Eq`
+   |
+   = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for key = { ... }` to compare it another way
+
+error: cannot use `==` on `hide<int>`
+  --> test.hex:37:32
+   |
+37 | let hidden = (h: hide<int>) => h == h
+   |                                ^ `hide<int>` does not implement `Eq`
+   |                                  -- `==` needs `Eq`
+   |
+   = help: `hide<int>` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for hide<int> = { ... }` to compare it another way
+
+error: cannot use `<` on `money`
+  --> test.hex:40:27
+   |
+40 | let order = (a: money) => a < a
+   |                           ^ `money` does not implement `Ord`
+   |                             - `<` needs `Ord`
+   |
+   = help: `money` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for money = { ... }` next to the type
+
+error: cannot use `==` on `token`
+  --> test.hex:43:28
+   |
+43 | let tokens = (a: token) => a == a
+   |                            ^ `token` does not implement `Eq`
+   |                              -- `==` needs `Eq`
+   |
+   = help: `token` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for token = { ... }` to compare it another way

@@ -402,11 +402,14 @@ hex-lsp     completion, signature help, rename, workspace symbol,
         `Test.equal`;
       - statistik `HEX_STATS` program dengan operator lewat `impl` sama
         persis dengan versi fungsi tulisan tangan.
-- [ ] **T102: `@noShow` dan `@noEq`** (reference §8).
+- [x] **T102: `@noShow` dan `@noEq`** (reference §8).
   - **`@noShow`:** tipe dicetak `<hidden>`, juga di dalam tipe lain.
+    `impl Show` menggantikan teks itu.
   - **`@noEq`:** menghapus Eq, Ord dan Hash. Pemakaiannya, termasuk
     sebagai kunci `Map` atau lewat tipe yang memuatnya, menjadi error
-    yang jelas.
+    yang jelas. `impl` bisa mengembalikan trait yang dihapus.
+  - Alias transparan ditolak, karena ia bukan tipe sendiri: pakai
+    record, variant, atau `opaque`.
   - **Test:** snapshot error dan e2e.
 
 ### F2. Paket dan registry (reference §13, overview: `hex add`)

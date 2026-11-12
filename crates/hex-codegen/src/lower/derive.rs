@@ -303,6 +303,10 @@ impl Builder<'_, '_> {
             self.let_(Ty::Unit, Value::Borrow(func, vec![value, buf]));
             return;
         }
+        // `@noShow`, including a field or payload of another type (T102).
+        if self.cx.is_hidden(ty) {
+            return self.text(buf, "<hidden>");
+        }
         if let Some(shown) = self.collection_text(value, ty, at, true) {
             self.let_(Ty::Unit, Value::Runtime("hex_buf_text", vec![buf, shown]));
             self.push(Stmt::Dec(shown));

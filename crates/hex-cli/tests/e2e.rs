@@ -1762,6 +1762,106 @@ sum: 30
 }
 
 #[test]
+fn no_show_and_no_eq() {
+    // T102: `@noShow` prints `<hidden>`, including inside another value,
+    // and an `impl Show` replaces that. `@noEq` removes comparison unless
+    // an `impl Eq` gives it back. An `opaque` alias of a string stays hidden.
+    let run = run(
+        "opt-out",
+        r#"@noShow
+type secret = {value: string}
+
+@noShow
+opaque type apiKey = string
+
+type token = {text: string}
+
+impl Show for token = {
+  let show = t => `token ${t.text}`
+}
+
+@noShow
+type hiddenToken = {text: string}
+
+@noShow
+type labeled = {text: string}
+
+impl Show for labeled = {
+  let show = t => `labeled ${t.text}`
+}
+
+type holder = {inner: labeled}
+
+type user = {name: string, password: secret}
+
+type wrapped = Held(secret) | Empty
+
+@noEq
+type money = {cents: int}
+
+impl Eq for money = {
+  let equal = (a, b) => a.cents == b.cents
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let s = {value: "p@ss"}
+  Console.log(s)
+  Console.log(s == s)
+  Console.log({name: "ada", password: s})
+  Console.log([s, {value: "other"}])
+  Console.log((s, 1))
+  Console.log(Some(s))
+  Console.log(Held(s))
+  Console.log(Empty)
+  let key: apiKey = "sk-live"
+  Console.log(key)
+  Console.log(`key ${key}`)
+  let plain: token = {text: "abc"}
+  Console.log(plain)
+  let hidden: hiddenToken = {text: "abc"}
+  Console.log(hidden)
+  let paid = {cents: 10}
+  Console.log(paid == {cents: 10})
+  Console.log(paid == {cents: 11})
+  Console.log(paid)
+  Console.log({value: "a"} == {value: "b"})
+  let label: labeled = {text: "abc"}
+  Console.log(label)
+  Console.log({inner: label})
+  Console.log(`see ${label}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"<hidden>
+true
+{name: "ada", password: <hidden>}
+[<hidden>, <hidden>]
+(<hidden>, 1)
+Some(<hidden>)
+Held(<hidden>)
+Empty
+<hidden>
+key <hidden>
+token abc
+<hidden>
+true
+false
+{cents: 10}
+false
+labeled abc
+{inner: labeled abc}
+see labeled abc
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn closures_sharing_let_mut() {
     // A closure that only reads a variable another one changes copies it
     // (D34); nested closures, `mut` parameters, closures in records, and a

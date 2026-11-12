@@ -1337,6 +1337,82 @@ fn impls_live_with_their_trait_or_type() {
 }
 
 #[test]
+fn opt_outs_keep_show() {
+    // T102: `@noShow` still has Show and Eq. `@noEq` still has Show, and an
+    // `impl Eq` gives equality back. `?` can convert a hidden error.
+    insta::assert_snapshot!(dump(
+        "@noShow\n\
+         type secret = {value: string}\n\
+         @noShow\n\
+         opaque type apiKey = string\n\
+         @noEq\n\
+         type money = {cents: int}\n\
+         impl Eq for money = {\n  let equal = (a, b) => a.cents == b.cents\n}\n\
+         impl Show for secret = {\n  let show = _ => \"secret\"\n}\n\
+         type user = {name: string, password: secret}\n\
+         let shown = (s: secret) => `${s}`\n\
+         let same = (s: secret) => s == s\n\
+         let key = (k: apiKey) => `${k}`\n\
+         let paid = (a: money, b: money) => a == b\n\
+         let person = (u: user) => u == u\n\
+         let fail = (s: secret): result<int, secret> => Error(s)\n\
+         let run = (): result<int, Error.t> => {\n  let n = fail({value: \"x\"})?\n  Ok(n)\n}\n"
+    ));
+}
+
+#[test]
+fn opt_out_errors() {
+    // T102: `@noEq` removes Eq, Ord and Hash, including through a type that
+    // holds one, and as a `Map` or `HashMap` key. A transparent alias is
+    // not a type of its own. The attributes belong on a type, with no
+    // arguments. An `impl Eq` does not restore Ord (D78).
+    insta::assert_snapshot!(dump(
+        "@noEq\n\
+         type key = {id: int}\n\
+         @noShow\n\
+         type password = string\n\
+         @noEq\n\
+         type id = int\n\
+         @noShow()\n\
+         type t = {x: int}\n\
+         @noEq\n\
+         let n = 1\n\
+         type bad = {@noShow value: string}\n\
+         type user = {name: string, key: key}\n\
+         type bag = {keys: array<key>}\n\
+         type wrap = Wrap(key) | Missing\n\
+         type inline = Named({id: key})\n\
+         type box<'a> = {value: 'a}\n\
+         @noEq\n\
+         type hide<'a> = {value: 'a}\n\
+         @noEq\n\
+         type money = {cents: int}\n\
+         impl Eq for money = {\n  let equal = (a, b) => a.cents == b.cents\n}\n\
+         let eq = (k: key) => k == k\n\
+         let less = (k: key) => k < k\n\
+         let ordered = (k: key) => compare(k, k)\n\
+         let mapped = (k: key) => Map.empty()->Map.set(k, 1)\n\
+         let hashed = (k: key) => HashMap.fromArray([(k, 1)])\n\
+         let held = (u: user) => u == u\n\
+         let bagged = (b: bag) => b == b\n\
+         let listed = (xs: array<key>) => xs == xs\n\
+         let paired = (p: (key, int)) => p == p\n\
+         let wrapped = (w: wrap) => w == w\n\
+         let inlined = (x: inline) => x == x\n\
+         let optional = (o: option<key>) => o == o\n\
+         let boxed = (b: box<key>) => b == b\n\
+         let hidden = (h: hide<int>) => h == h\n\
+         let shown = (k: key) => `${k}`\n\
+         let same = (a: money, b: money) => a == b\n\
+         let order = (a: money) => a < a\n\
+         @noEq\n\
+         opaque type token = string\n\
+         let tokens = (a: token) => a == a\n\
+         let asString = (a: token): string => a\n"
+    ));
+}
+
+#[test]
 fn not_supported_yet() {
     insta::assert_snapshot!(dump(
         "trait Describe = {\n  let describe: self => string\n}\n\
@@ -1344,7 +1420,6 @@ fn not_supported_yet() {
          @deriving(json)\ntype a = {x: int}\n\
          @deriving(from, sql, eq, nope)\ntype b = Wrap(string)\n\
          type c = {@json.key(\"id\") x: int}\n\
-         @noShow\ntype d = {secret: string}\n\
          @memo\nlet e = 1\n"
     ));
 }

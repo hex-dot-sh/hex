@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\\n         impl Show for int = {\\n  let show = (n: int) => \\\"n\\\"\\n}\\n\\\n         @deriving(json)\\ntype a = {x: int}\\n\\\n         @deriving(from, sql, eq, nope)\\ntype b = Wrap(string)\\n\\\n         type c = {@json.key(\\\"id\\\") x: int}\\n\\\n         @noShow\\ntype d = {secret: string}\\n\\\n         @memo\\nlet e = 1\\n\")"
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\\n         impl Show for int = {\\n  let show = (n: int) => \\\"n\\\"\\n}\\n\\\n         @deriving(json)\\ntype a = {x: int}\\n\\\n         @deriving(from, sql, eq, nope)\\ntype b = Wrap(string)\\n\\\n         type c = {@json.key(\\\"id\\\") x: int}\\n\\\n         @memo\\nlet e = 1\\n\")"
 ---
 e: int
 
@@ -44,18 +44,10 @@ error: `@json.key` needs `@deriving(json)`
    |
    = help: add `@deriving(json)` above the type, or remove the attribute
 
-error: `@noShow` is not supported yet
+error: unknown attribute `@memo`
   --> test.hex:12:1
    |
-12 | @noShow
-   | ^^^^^^^ planned for a later milestone
-   |
-   = help: remove it for now
-
-error: unknown attribute `@memo`
-  --> test.hex:14:1
-   |
-14 | @memo
+12 | @memo
    | ^^^^^ not an attribute Hex knows
    |
-   = help: Hex has `@deriving(from)`, `@deriving(flags)` and `@deriving(json)`
+   = help: Hex has `@deriving(from)`, `@deriving(flags)`, `@deriving(json)`, `@noShow` and `@noEq`

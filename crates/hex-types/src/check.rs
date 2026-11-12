@@ -77,9 +77,9 @@ use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitud
 use crate::resolve::{DefId, DefKind, Resolution};
 use crate::suggest::closest;
 use crate::types::{
-    collect_vars, flag_name, holds_function, overlaps, positional, substitute, CtorPayload,
-    CtorType, DeclBody, FieldType, ImplHead, Mismatch, Param, Printer, Scheme, Subst, Trait,
-    Traits, TyCon, TyVar, Type, TypeDecl,
+    collect_vars, flag_name, holds_function, holds_no_eq, overlaps, positional, substitute,
+    CtorPayload, CtorType, DeclBody, FieldType, ImplHead, Mismatch, Param, Printer, Scheme, Subst,
+    Trait, Traits, TyCon, TyVar, Type, TypeDecl,
 };
 
 /// The `let` level of a top-level binding's value, where the type variables
@@ -818,6 +818,9 @@ impl Checker<'_> {
                 "write `impl Num for {name} = {{ ... }}` next to the type to use `+`, `-`, \
                  `*`, `/`, `%` and unary `-` on it"
             )),
+            Trait::Eq | Trait::Ord | Trait::Hash if self.named_no_eq(ty) => {
+                self.no_eq_help(ty, missing)
+            }
             Trait::Eq | Trait::Ord | Trait::Hash
                 if self.subst.incomparable.contains(id)
                     && self.holds_handle(ty, &mut HashSet::new()).is_none() =>
@@ -913,7 +916,8 @@ impl Checker<'_> {
         for item in items {
             self.type_vars.clear();
             if !stdlib {
-                self.decorators(&item.decorators, derives_json(&item.decorators));
+                let on_type = matches!(item.kind, ItemKind::Type(_));
+                self.decorators(&item.decorators, derives_json(&item.decorators), on_type);
             }
             match &item.kind {
                 ItemKind::Let(binding) => self.let_binding(binding),
@@ -955,7 +959,7 @@ impl Checker<'_> {
                     if !stdlib && !json {
                         self.field_decorators(type_item);
                     }
-                    self.type_item(type_item);
+                    self.type_item(type_item, &item.decorators);
                     if json {
                         self.derive_json(item, type_item);
                     }
@@ -1487,8 +1491,8 @@ impl Checker<'_> {
 
     /// Checks the decorators of an item. `@deriving(from)`, `flags` and
     /// `json` work, with `@json.case` on a type that derives `json`; `sql`
-    /// is M5.
-    fn decorators(&mut self, decorators: &[Decorator], json: bool) {
+    /// is M5. `@noShow` and `@noEq` belong on a type (T102).
+    fn decorators(&mut self, decorators: &[Decorator], json: bool, on_type: bool) {
         for decorator in decorators {
             let name: Vec<&str> = decorator
                 .name
@@ -1498,6 +1502,18 @@ impl Checker<'_> {
                 .collect();
             let name = name.join(".");
             if json && name == "json.case" {
+                continue;
+            }
+            if name == "noShow" || name == "noEq" {
+                if !on_type {
+                    self.unsupported_decorator(&name, decorator.span);
+                } else if decorator.args.is_some() {
+                    self.report(
+                        Diagnostic::error(format!("`@{name}` takes no arguments"), decorator.span)
+                            .with_label("nothing goes in the parentheses")
+                            .with_help(format!("write `@{name}` above the type")),
+                    );
+                }
                 continue;
             }
             if name != "deriving" {
@@ -1583,19 +1599,25 @@ impl Checker<'_> {
             );
             return;
         }
-        let milestone = match name {
-            "noShow" | "noEq" => Some("a later milestone"),
-            _ => None,
-        };
-        let diagnostic = match milestone {
-            Some(milestone) => Diagnostic::error(format!("`@{name}` is not supported yet"), span)
-                .with_label(format!("planned for {milestone}"))
-                .with_help("remove it for now"),
-            None => Diagnostic::error(format!("unknown attribute `@{name}`"), span)
+        if name == "noShow" || name == "noEq" {
+            self.report(
+                Diagnostic::error(format!("`@{name}` belongs on a type"), span)
+                    .with_label("not a type")
+                    .with_help(format!(
+                        "write `@{name}` on the line above a type, as in \
+                         `type secret = {{value: string}}`"
+                    )),
+            );
+            return;
+        }
+        self.report(
+            Diagnostic::error(format!("unknown attribute `@{name}`"), span)
                 .with_label("not an attribute Hex knows")
-                .with_help("Hex has `@deriving(from)`, `@deriving(flags)` and `@deriving(json)`"),
-        };
-        self.report(diagnostic);
+                .with_help(
+                    "Hex has `@deriving(from)`, `@deriving(flags)`, `@deriving(json)`, \
+                     `@noShow` and `@noEq`",
+                ),
+        );
     }
 
     fn bind_def(&mut self, span: Span, ty: Type) {
@@ -2419,7 +2441,8 @@ impl Checker<'_> {
     /// definitions can use each other, so all of them are registered before
     /// any body is read; aliases are expanded in dependency order, and an
     /// alias that expands into itself is an error.
-    fn type_item(&mut self, type_item: &TypeItem) {
+    fn type_item(&mut self, type_item: &TypeItem, decorators: &[Decorator]) {
+        let (no_show, no_eq) = type_opt_outs(decorators);
         let mut ids = Vec::new();
         for def in &type_item.defs {
             let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
@@ -2444,11 +2467,19 @@ impl Checker<'_> {
             };
             let name = def.name.text.clone();
             let opaque = type_item.opaque;
+            // A transparent alias is expanded away, so the attribute would
+            // have nothing of its own to hide or to make incomparable.
+            let alias = matches!(def.body, TypeBody::Alias(_)) && !opaque;
+            if alias && (no_show || no_eq) {
+                self.reject_alias_opt_out(decorators, def);
+            }
             let decl = TypeDecl {
                 name,
                 params,
                 body,
                 opaque,
+                no_show: no_show && !alias,
+                no_eq: no_eq && !alias,
             };
             self.out.types.insert(id, decl);
             ids.push((id, def));
@@ -2473,6 +2504,28 @@ impl Checker<'_> {
             self.declare_body(*id, None);
         }
         self.mark_incomparable();
+        self.mark_no_eq();
+    }
+
+    /// `@noShow` or `@noEq` on a transparent alias: the name is not a type
+    /// of its own, so neither attribute can stick to it (T102).
+    fn reject_alias_opt_out(&mut self, decorators: &[Decorator], def: &TypeDef) {
+        for decorator in decorators {
+            let Some(name) = single_decorator(decorator) else {
+                continue;
+            };
+            if decorator.args.is_some() || (name != "noShow" && name != "noEq") {
+                continue;
+            }
+            let text = def.name.text.clone();
+            self.report(
+                Diagnostic::error(format!("`@{name}` needs a type of its own"), decorator.span)
+                    .with_label(format!("`{text}` is another name for a type"))
+                    .with_help(format!(
+                        "use a record, a variant, or `opaque type {text} = ...`"
+                    )),
+            );
+        }
     }
 
     /// Finds the declared types that hold a function, directly or through
@@ -2506,6 +2559,111 @@ impl Checker<'_> {
                 return;
             }
             self.subst.incomparable.extend(found);
+        }
+    }
+
+    /// Types with `@noEq`, and every declared type that holds one, so Eq,
+    /// Ord and Hash reject them the way they reject a function (T102).
+    fn mark_no_eq(&mut self) {
+        let mut no_eq: HashSet<DefId> = self
+            .out
+            .types
+            .iter()
+            .filter(|(_, decl)| decl.no_eq)
+            .map(|(id, _)| *id)
+            .collect();
+        loop {
+            let found: Vec<DefId> = self
+                .out
+                .types
+                .iter()
+                .filter(|(id, _)| !no_eq.contains(id))
+                .filter(|(_, decl)| match &decl.body {
+                    DeclBody::Alias(ty) => holds_no_eq(ty, &no_eq),
+                    DeclBody::Record(fields) => {
+                        fields.iter().any(|field| holds_no_eq(&field.ty, &no_eq))
+                    }
+                    DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
+                        CtorPayload::None => false,
+                        CtorPayload::Tuple(types) => types.iter().any(|ty| holds_no_eq(ty, &no_eq)),
+                        CtorPayload::Record => no_eq.contains(&ctor.id),
+                    }),
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            no_eq.extend(found);
+        }
+        self.subst.no_eq = no_eq;
+    }
+
+    /// Whether `ty` is a declared type that `@noEq` removed Eq, Ord and
+    /// Hash from, itself or through a type it holds.
+    fn named_no_eq(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Con(TyCon::Named(id), _) if self.subst.no_eq.contains(id))
+    }
+
+    /// Why `ty` cannot be compared or hashed, and the `impl` that would
+    /// give `missing` back (T102).
+    fn no_eq_help(&mut self, ty: &Type, missing: Trait) -> Option<String> {
+        let Type::Con(TyCon::Named(id), _) = ty else {
+            return None;
+        };
+        let [name] = self.show(&[ty]).try_into().expect("one");
+        let trait_name = missing.name();
+        let own = self.out.types.get(id).is_some_and(|decl| decl.no_eq);
+        let why = if own {
+            format!("`{name}` has `@noEq`, so it cannot be compared or hashed")
+        } else if let Some(cause) = self.no_eq_cause(ty, &mut HashSet::new()) {
+            let [inner] = self.show(&[&cause]).try_into().expect("one");
+            format!(
+                "`{name}` holds `{inner}`, which has `@noEq`, so it cannot be compared or hashed"
+            )
+        } else {
+            format!("`{name}` has `@noEq`, so it cannot be compared or hashed")
+        };
+        Some(format!(
+            "{why}; write `impl {trait_name} for {name} = {{ ... }}` to compare it another way"
+        ))
+    }
+
+    /// The `@noEq` type inside `ty`, if `ty` is not one itself.
+    fn no_eq_cause(&self, ty: &Type, seen: &mut HashSet<DefId>) -> Option<Type> {
+        match ty {
+            Type::Con(TyCon::Named(id), args) => {
+                let id = *id;
+                if self.out.types.get(&id).is_some_and(|decl| decl.no_eq) {
+                    return Some(ty.clone());
+                }
+                if let Some(found) = args.iter().find_map(|arg| self.no_eq_cause(arg, seen)) {
+                    return Some(found);
+                }
+                if !seen.insert(id) {
+                    return None;
+                }
+                let body = self.out.types.get(&id)?.body.clone();
+                match body {
+                    DeclBody::Alias(inner) => self.no_eq_cause(&inner, seen),
+                    DeclBody::Record(fields) => fields
+                        .iter()
+                        .find_map(|field| self.no_eq_cause(&field.ty, seen)),
+                    DeclBody::Variant(ctors) => ctors.iter().find_map(|ctor| match &ctor.payload {
+                        CtorPayload::None => None,
+                        CtorPayload::Tuple(types) => {
+                            types.iter().find_map(|ty| self.no_eq_cause(ty, seen))
+                        }
+                        CtorPayload::Record => {
+                            self.no_eq_cause(&Type::Con(TyCon::Named(ctor.id), Vec::new()), seen)
+                        }
+                    }),
+                }
+            }
+            Type::Con(_, args) | Type::Tuple(args) => {
+                args.iter().find_map(|arg| self.no_eq_cause(arg, seen))
+            }
+            _ => None,
         }
     }
 
@@ -2821,6 +2979,8 @@ impl Checker<'_> {
                         params,
                         body,
                         opaque: false,
+                        no_show: false,
+                        no_eq: false,
                     };
                     self.out.types.insert(id, decl);
                     let record = Type::Con(TyCon::Named(id), args.clone());
@@ -5453,6 +5613,25 @@ fn flag_type_ok(ty: &Type, optional: bool) -> bool {
         Type::Con(TyCon::Option, args) => args.first().is_some_and(scalar),
         other => scalar(other),
     }
+}
+
+/// The name of a one-segment decorator, such as `noShow`.
+fn single_decorator(decorator: &Decorator) -> Option<&str> {
+    if decorator.name.segments.len() == 1 {
+        Some(decorator.name.segments[0].text.as_str())
+    } else {
+        None
+    }
+}
+
+/// `@noShow` and `@noEq` written without arguments (T102).
+fn type_opt_outs(decorators: &[Decorator]) -> (bool, bool) {
+    let has = |wanted: &str| {
+        decorators.iter().any(|decorator| {
+            decorator.args.is_none() && single_decorator(decorator) == Some(wanted)
+        })
+    };
+    (has("noShow"), has("noEq"))
 }
 
 /// Whether `@deriving(...)` lists `flags`.
