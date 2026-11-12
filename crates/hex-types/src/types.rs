@@ -271,6 +271,11 @@ impl Traits {
         }
     }
 
+    /// Takes `t` out, leaving the traits it implies.
+    pub fn remove(&mut self, t: Trait) {
+        self.0 &= !t.bit();
+    }
+
     pub fn contains(self, t: Trait) -> bool {
         self.0 & t.bit() != 0
     }
@@ -550,6 +555,10 @@ pub struct Subst {
     pub incomparable: HashSet<DefId>,
     /// The `impl`s of declared traits checked so far (T100).
     pub impls: Vec<ImplHead>,
+    /// The `impl`s of the built-in traits `Eq`, `Ord`, `Hash`, `Show` and
+    /// `Num` (T101): the type each is for, generic in the `impl`'s
+    /// variables with their bounds. One replaces the structural trait.
+    pub builtin_impls: Vec<(Trait, Scheme)>,
 }
 
 impl Subst {
@@ -682,22 +691,37 @@ impl Subst {
             }
             _ => {
                 let resolved = self.resolve(&ty);
-                let mut covering = self.impls.iter().filter(|head| {
-                    head.trait_def == missing && overlaps(&head.scheme.ty, &resolved)
-                });
-                let Some(head) = covering.next().cloned() else {
-                    return Err(Mismatch::Declared { ty, missing });
-                };
-                if covering.next().is_some() {
-                    return Err(Mismatch::Ambiguous { ty, missing });
+                let mut covering: Vec<ImplHead> = (self.impls.iter())
+                    .filter(|head| {
+                        head.trait_def == missing && overlaps(&head.scheme.ty, &resolved)
+                    })
+                    .cloned()
+                    .collect();
+                // `From` has an `impl` for each type it converts (T101):
+                // the arguments choose.
+                if covering.len() > 1 {
+                    let args: Vec<Type> = args.iter().map(|a| self.resolve(a)).collect();
+                    covering
+                        .retain(|head| head.args.iter().zip(&args).all(|(a, b)| overlaps(a, b)));
                 }
-                let fresh = self.fresh_map(&head.scheme, origin);
-                let instance = substitute(&head.scheme.ty, &fresh);
+                let head = match covering.as_slice() {
+                    [] => return Err(Mismatch::Declared { ty, missing }),
+                    [head] => head.clone(),
+                    _ => return Err(Mismatch::Ambiguous { ty, missing }),
+                };
+                let (instance, known) = self.instantiate_head(&head, origin);
                 self.unify(&instance, &ty)?;
-                let known: Vec<Type> = head.args.iter().map(|a| substitute(a, &fresh)).collect();
                 self.unify_all(&known, args)
             }
         }
+    }
+
+    /// The type and trait arguments of `head`, with fresh variables that
+    /// have its bounds.
+    pub fn instantiate_head(&mut self, head: &ImplHead, origin: Option<Span>) -> (Type, Vec<Type>) {
+        let fresh = self.fresh_map(&head.scheme, origin);
+        let args = head.args.iter().map(|a| substitute(a, &fresh)).collect();
+        (substitute(&head.scheme.ty, &fresh), args)
     }
 
     fn unify_all(&mut self, xs: &[Type], ys: &[Type]) -> Result<(), Mismatch> {
@@ -767,6 +791,10 @@ impl Subst {
                 let body = self.unfold(&ty).expect("checked");
                 return self.satisfy(&body, traits, origin);
             }
+            Type::Con(TyCon::Named(_), _) if !self.builtin_impls.is_empty() => {
+                let rest = self.through_impls(&ty, traits, origin)?;
+                return self.structural(&ty, rest, origin);
+            }
             Type::Con(TyCon::Named(id), args) if self.incomparable.contains(id) => {
                 (Traits::of(&[Trait::Show]), args.clone())
             }
@@ -778,17 +806,97 @@ impl Subst {
             // Functions can be shown (as `<function>`), never compared.
             Type::Fun(..) => (Traits::of(&[Trait::Show]), Vec::new()),
         };
+        self.satisfy_parts(&ty, traits, has, &parts, origin)
+    }
+
+    /// `traits` of `ty`, which has `has` itself when its `parts` have the
+    /// structural ones.
+    fn satisfy_parts(
+        &mut self,
+        ty: &Type,
+        traits: Traits,
+        has: Traits,
+        parts: &[Type],
+        origin: Option<Span>,
+    ) -> Result<(), Mismatch> {
         if let Some(missing) = first_missing(traits, has) {
-            return Err(Mismatch::Trait { ty, missing });
+            return Err(Mismatch::Trait {
+                ty: ty.clone(),
+                missing,
+            });
         }
         let mut structural = Traits::default();
         for t in traits.iter().filter(|t| t.structural()) {
             structural.insert(t);
         }
-        for part in &parts {
+        for part in parts {
             self.satisfy(part, structural, origin)?;
         }
         Ok(())
+    }
+
+    /// Satisfies through their `impl`s the traits of `traits` that the
+    /// declared type `ty` has one for (T101), giving the others. Each
+    /// `impl` is instantiated, so its bounds apply to the parts of `ty`.
+    /// A type with its own `Eq` has no structural `Ord` or `Hash` (D78).
+    fn through_impls(
+        &mut self,
+        ty: &Type,
+        traits: Traits,
+        origin: Option<Span>,
+    ) -> Result<Traits, Mismatch> {
+        let resolved = self.resolve(ty);
+        let mut rest = traits;
+        for t in traits.iter() {
+            let Some(scheme) = self.builtin_impl(t, &resolved) else {
+                continue;
+            };
+            let fresh = self.fresh_map(&scheme, origin);
+            self.unify(&substitute(&scheme.ty, &fresh), ty)?;
+            rest.remove(t);
+        }
+        if self.builtin_impl(Trait::Eq, &resolved).is_some() {
+            if let Some(missing) = [Trait::Ord, Trait::Hash]
+                .into_iter()
+                .find(|t| rest.contains(*t))
+            {
+                return Err(Mismatch::Trait {
+                    ty: ty.clone(),
+                    missing,
+                });
+            }
+        }
+        Ok(rest)
+    }
+
+    /// The `impl` of the built-in trait `t` that covers `ty`, if any.
+    pub fn builtin_impl(&self, t: Trait, ty: &Type) -> Option<Scheme> {
+        self.builtin_impls
+            .iter()
+            .find(|(of, scheme)| *of == t && overlaps(&scheme.ty, ty))
+            .map(|(_, scheme)| scheme.clone())
+    }
+
+    /// The structural `traits` of the declared type `ty`, as for a type
+    /// without `impl`s.
+    fn structural(
+        &mut self,
+        ty: &Type,
+        traits: Traits,
+        origin: Option<Span>,
+    ) -> Result<(), Mismatch> {
+        if traits.is_empty() {
+            return Ok(());
+        }
+        let Type::Con(con @ TyCon::Named(id), args) = ty else {
+            unreachable!("a declared type");
+        };
+        let has = if self.incomparable.contains(id) {
+            Traits::of(&[Trait::Show])
+        } else {
+            con_traits(*con)
+        };
+        self.satisfy_parts(ty, traits, has, args, origin)
     }
 
     /// `ty` with its outermost variables followed, compressing paths.

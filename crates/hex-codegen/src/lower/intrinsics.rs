@@ -108,8 +108,28 @@ impl Builder<'_, '_> {
         Some(match ((module, name), args) {
             // `compare(a, b)` from Ord (D12).
             (("", "compare"), [a, b]) => self.ordering(*a, *b, &types[0], span),
-            // `hash(value)` from Hash (D40, T58).
+            // `hash(value)` from Hash (D40, T58), also as `Hash.hash`
+            // (T101); `Ord.compare` is `compare`.
             (("", "hash"), [value]) => self.hash_value(*value, &types[0], span),
+            // The structural operations of the built-in traits, called
+            // through them for a type without an `impl` (D70, T101).
+            (("", "equal"), [a, b]) => self.equal(*a, *b, &types[0], span),
+            (("", "show"), [value]) => self.show(*value, &types[0], span)?,
+            (("", "add" | "subtract" | "multiply" | "divide" | "remainder"), [a, b]) => {
+                let op = match name {
+                    "add" => ArithOp::Add,
+                    "subtract" => ArithOp::Sub,
+                    "multiply" => ArithOp::Mul,
+                    "divide" => ArithOp::Div,
+                    _ => ArithOp::Rem,
+                };
+                let at = self.cx.loc(span);
+                self.let_(stored, Value::Arith(op, *a, *b, at))
+            }
+            (("", "negate"), [value]) => {
+                let at = self.cx.loc(span);
+                self.let_(stored, Value::Neg(*value, at))
+            }
             // `Flag.read`, the body of `Flag.parse` (D39, T59).
             (("Flag", "read"), [args, defaults]) => {
                 self.flag_read(*args, *defaults, &types[1], span)
@@ -470,6 +490,7 @@ impl Builder<'_, '_> {
                 });
                 self.cx.wrappers.insert(key, code);
                 let mut inner = Builder::new(self.cx, label, self.subst.clone());
+                inner.file = self.file;
                 let mut params = vec![inner.var(Ty::Obj)];
                 params.extend(stored.iter().map(|t| inner.var(*t)));
                 let lowered =

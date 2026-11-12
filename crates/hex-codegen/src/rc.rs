@@ -349,6 +349,39 @@ pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
         if !uncounted.contains(&id) {
             insert(function, &modes);
         }
+        lend(&mut function.body, &function.vars, &modes, uncounted);
+    }
+}
+
+/// Gives a reference to each object a borrowing call passes to a counted
+/// function's owned parameter: a derived function calls an `impl`'s
+/// operation so (T101), with the modes inferred for it, which it could
+/// not know as it was written.
+fn lend(stmts: &mut Vec<Stmt>, vars: &[Ty], modes: &Modes, uncounted: &HashSet<FuncId>) {
+    let mut i = 0;
+    while i < stmts.len() {
+        match &mut stmts[i] {
+            Stmt::If { then, else_, .. } => {
+                lend(then, vars, modes, uncounted);
+                lend(else_, vars, modes, uncounted);
+            }
+            Stmt::Loop { body, step, .. } => {
+                lend(body, vars, modes, uncounted);
+                lend(step, vars, modes, uncounted);
+            }
+            Stmt::Block { body, .. } => lend(body, vars, modes, uncounted),
+            Stmt::Let(_, Value::Borrow(callee, args)) if !uncounted.contains(callee) => {
+                let incs: Vec<Stmt> = (args.iter().enumerate())
+                    .filter(|(k, v)| modes.owns(*callee, *k) && vars[v.0 as usize] == Ty::Obj)
+                    .map(|(_, v)| Stmt::Inc(*v))
+                    .collect();
+                let n = incs.len();
+                stmts.splice(i..i, incs);
+                i += n;
+            }
+            _ => {}
+        }
+        i += 1;
     }
 }
 

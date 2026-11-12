@@ -4,13 +4,13 @@ expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\
 ---
 e: int
 
-error: `impl` blocks for built-in traits are not supported yet
+error: a program cannot implement `Show` for `int`
  --> test.hex:4:6
   |
 4 | impl Show for int = {
-  |      ^^^^ planned for M4
+  |      ^^^^ `Show` and `int` both come with Hex
   |
-  = help: Eq, Ord, Hash and Show come automatically for now
+  = help: wrap it in a type of your own, as in `type wrapped = Wrapped(int)`, and implement `Show` for that
 
 error: `@deriving(sql)` is not supported yet
  --> test.hex:9:17

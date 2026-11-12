@@ -1673,3 +1673,58 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   - **Ukuran:** ukuran binary program Hex sebelum dan sesudahnya dicatat
     di T97.
 - **Status:** diputuskan (Damaera, 2026-11-11)
+
+## [2026-11-12] D77. Anggota trait bawaan untuk `impl` (T101)
+- **Konteks:** reference §8 hanya menulis anggota `Show` (`let show: self
+  => string`) dan `From` (`From.from(e)` di §11). Prelude sudah punya
+  `compare: ('a, 'a) => int` (D12) dan `hash: 'a => int`. Nama anggota
+  `Eq`, `Num` dan `Iterable` tidak ditulis di mana pun. D71: anggota
+  tanpa isi bawaan, jadi `impl` harus menulis semua anggota.
+- **Yang hampir pasti (dari spec dan prelude):**
+  - `Eq`: `let equal: (self, self) => bool`; `!=` adalah kebalikannya.
+  - `Ord`: `let compare: (self, self) => int` (negatif, nol, positif);
+    `<`, `<=`, `>`, `>=` lewat `compare`.
+  - `Hash`: `let hash: self => int`.
+  - `Show`: `let show: self => string`.
+  - `From<'a>`: `let from: 'a => self`.
+  - Lewat D70, `Eq`, `Ord`, `Hash`, `Show` dan `Num` bisa dipanggil untuk
+    tipe apa pun yang memilikinya (`Show.show(3)`, `Ord.compare(a, b)`);
+    `Iterable` dan `From` hanya untuk tipe dengan `impl`.
+- **`Num`, opsi:**
+  - (a) **Kata lengkap:** `add`, `subtract`, `multiply`, `divide`,
+    `remainder` (semuanya `(self, self) => self`) dan `negate` (`self =>
+    self`). Sesuai gaya nama stdlib (`String.startsWith`).
+  - (b) Singkat: `add`, `sub`, `mul`, `div`, `rem`, `neg`.
+- **`Iterable<'a>`, opsi:**
+  - (a) **`let toArray: self => array<'a>`.** `for` memanggilnya sekali,
+    lalu berjalan seperti `for` di array. Koleksi yang membungkus array
+    tidak menyalin apa pun (hanya reference count). `break`, `continue`
+    dan `return` bekerja seperti biasa. Tidak bisa malas (lazy): pohon
+    dibangun dulu menjadi array.
+  - (b) `let next: self => option<('a, self)>`. Malas, dan bisa tak
+    terbatas, tetapi setiap langkah membuat tuple dan option, dan tipe
+    itu sendiri menjadi kursornya.
+- **Usulan:** `Num` (a), `Iterable` (a).
+- **Keputusan:** `Num` (a) kata lengkap; `Iterable` (a) `toArray`; anggota
+  `Eq`, `Ord`, `Hash`, `Show` dan `From` seperti di atas.
+- **Status:** diputuskan (Damaera, 2026-11-12)
+
+## [2026-11-12] D78. `impl Eq` dan `Hash` / `Ord` struktural (T101)
+- **Konteks:** §8: `impl` trait otomatis menggantikan versi strukturalnya,
+  misalnya membandingkan user lewat id. Kalau hanya `Eq` diganti, `Hash`
+  struktural masih memakai semua field, jadi dua user yang `==` bisa punya
+  hash berbeda, dan `HashMap` salah. Hal yang sama untuk `Ord`
+  (`compare(a, b) != 0` padahal `a == b`).
+- **Opsi:**
+  - (a) **`impl Eq` menghapus `Ord` dan `Hash` struktural tipe itu.**
+    Keduanya hanya ada lewat `impl` sendiri. Memakainya tanpa `impl`
+    (kunci `HashMap`, `Array.sort`) adalah error di tempat pemakaian:
+    "`user` has its own `Eq`, so it needs its own `Hash`" dengan saran
+    `impl`. `impl Ord` atau `impl Hash` saja (tanpa `impl Eq`) boleh,
+    misalnya mengurutkan menurut nama.
+  - (b) Bebas, tanpa aturan; ketidakcocokan didokumentasikan.
+  - (c) `impl` salah satu dari `Eq`, `Ord`, `Hash` mewajibkan ketiganya.
+- **Usulan:** (a). Kode yang tidak memakai hash atau urutan tetap cukup
+  satu `impl Eq`, dan kode yang salah tidak bisa terjadi diam-diam.
+- **Keputusan:** (a) `impl Eq` menghapus `Ord` dan `Hash` struktural.
+- **Status:** diputuskan (Damaera, 2026-11-12)

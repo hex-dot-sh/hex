@@ -1,0 +1,9 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testDifferent
+    src/money_test.hex:3:27: Test.equal
+      got:  5 cents
+      want: 6 cents
+FAIL  money  1 of 2 tests failed  <t>

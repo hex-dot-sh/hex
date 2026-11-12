@@ -27,6 +27,11 @@ Yang ada sekarang:
   `let mut` dengan copy-on-write, closure, argumen berlabel dan opsional,
   partial application, modul dan `pub`, serta trait bawaan Eq, Ord, Hash,
   Show dan Num. `@deriving(json, from, flags)`.
+- **Trait (M4):** `trait` dan `impl` buatan pengguna, juga untuk tipe
+  generik dengan `where`; panggilan lewat nama trait (`p->Describe.describe`)
+  yang menjadi panggilan langsung. `impl` untuk trait bawaan menggantikan
+  versi strukturalnya: Eq, Ord, Hash, Show, Num untuk operator, Iterable
+  untuk `for`, dan From untuk `?`.
 - **Runtime (M2):** green thread dengan stack 1 MB dan guard page,
   scheduler M:N, io lewat `mio`, reference count atomik hanya untuk nilai
   yang dibagi, unwinding saat panic, dan pembatalan.
@@ -50,8 +55,8 @@ Yang ada sekarang:
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test`, `hex fmt`, dan `hex lsp` untuk editor.
 
-Yang belum ada: trait dan `impl` buatan pengguna, `hex add` dan registry
-(M4), klien HTTP, TLS, HTTP/2 dan driver database (M5).
+Yang belum ada: `@noShow` dan `@noEq`, `hex add` dan registry (M4), klien
+HTTP, TLS, HTTP/2 dan driver database (M5).
 
 ## Mulai
 ```bash

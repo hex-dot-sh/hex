@@ -28,4 +28,5 @@ expression: "dump(\"type id = int\\n\\\n         type rec tree<'a> = Leaf | Node
 7:22 'a -> type var 7:15
 7:27 'a -> type var 7:15
 7:36 'a -> type var 7:15
+7:40 Ord -> trait std/prelude.hex:11:11
 7:47 a -> value 7:12

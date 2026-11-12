@@ -117,6 +117,7 @@ impl<'a> Lowerer<'a> {
                 .into_iter()
                 .filter_map(|name| b.cx.res.bindings.get(&name.span).copied())
                 .collect();
+            b.file = bound.first().map(|id| b.cx.res.def(*id).file);
             b.let_binding(binding);
             for id in bound {
                 if let (Some(&global), Some(&var)) = (b.cx.globals.get(&id), b.locals.get(&id)) {

@@ -30,14 +30,6 @@ error: `'b` is not a variable of the `impl`'s type
    |
    = help: bound a variable of the type, or remove `'b` from `where`
 
-error: `impl` blocks for built-in traits are not supported yet
-  --> test.hex:34:6
-   |
-34 | impl Show for point = {
-   |      ^^^^ planned for M4
-   |
-   = help: Eq, Ord, Hash and Show come automatically for now
-
 error: `Container` takes 1 type argument, but 0 were given
   --> test.hex:42:6
    |

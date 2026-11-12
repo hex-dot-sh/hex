@@ -62,6 +62,10 @@ pub fn place_on_stack(program: &mut Program, modes: &Modes, uncounted: &HashSet<
 pub struct Stays {
     /// By function, then by parameter.
     stays: Vec<Vec<bool>>,
+    /// The uncounted functions that call a counted one through a borrow,
+    /// themselves or through others: the derived functions that reach an
+    /// `impl`'s operation (T101), which may let an argument out.
+    reaching: HashSet<FuncId>,
 }
 
 impl Stays {
@@ -74,10 +78,34 @@ impl Stays {
             .unwrap_or(false)
     }
 
+    /// Whether a borrowing call of `function` may let its arguments out.
+    fn reaches(&self, function: FuncId) -> bool {
+        self.reaching.contains(&function)
+    }
+
     /// The parameters that stay (see the module).
     pub fn infer(program: &Program, modes: &Modes, uncounted: &HashSet<FuncId>) -> Stays {
         let functions = &program.functions;
+        let mut reaching = HashSet::new();
+        loop {
+            let before = reaching.len();
+            for &id in uncounted {
+                each_block(&functions[id.0 as usize].body, &mut |stmts| {
+                    for stmt in stmts {
+                        if let Stmt::Let(_, Value::Borrow(callee, _)) = stmt {
+                            if !uncounted.contains(callee) || reaching.contains(callee) {
+                                reaching.insert(id);
+                            }
+                        }
+                    }
+                });
+            }
+            if reaching.len() == before {
+                break;
+            }
+        }
         let mut stays = Stays {
+            reaching,
             stays: (functions.iter().enumerate())
                 .map(|(i, function)| {
                     let id = FuncId(i as u32);
@@ -192,7 +220,9 @@ fn let_out(stmt: &Stmt, modes: &Modes, stays: &Stays) -> Vec<VarId> {
         // Copy-on-write's check reads the count only.
         Stmt::Let(_, Value::Runtime("hex_is_unique", _)) => Vec::new(),
         Stmt::Let(_, Value::Runtime(_, args)) => args.clone(),
-        // The derived Eq, Ord and Show only read.
+        // The derived Eq, Ord and Show only read, unless they reach the
+        // operation of an `impl` (T101).
+        Stmt::Let(_, Value::Borrow(callee, args)) if stays.reaches(*callee) => args.clone(),
         Stmt::Let(_, Value::Borrow(..)) => Vec::new(),
         _ => (uses(stmt, modes).into_iter())
             .filter(|(_, consumed)| *consumed)

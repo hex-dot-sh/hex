@@ -336,7 +336,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       compiler sebelum dan sesudah T100 identik byte demi byte, jadi angka
       itu noise. Baseline tidak diubah. Linux tidak dijalankan, karena
       runtime tidak berubah.
-- [ ] **T101: `impl` untuk trait bawaan** (reference §8, tabel trait).
+- [x] **T101: `impl` untuk trait bawaan** (reference §8, tabel trait).
   - **Eq, Ord, Hash, Show:** `impl` menggantikan versi struktural di
     semua tempat: `==` dan `compare`, kode turunan tipe yang memuatnya,
     kunci `Map` dan `HashMap`, interpolasi `${}`, `Console.log`, dan diff
@@ -348,6 +348,60 @@ hex-lsp     completion, signature help, rename, workspace symbol,
   - **Test:** e2e untuk setiap trait, termasuk penggantian di dalam
     record dan variant, dan statistik `HEX_STATS` yang sama dengan
     fungsi tulisan tangan.
+  - **Catatan hasil** (D77, D78).
+    - **Deklarasi:** ketujuh trait bawaan kini dideklarasikan di
+      `lib/std/prelude.hex`, dengan anggota D77. Resolver memasukkannya ke
+      scope prelude, jadi `impl Show`, `where 'a: Show` dan `Show.show`
+      menemukannya seperti trait buatan sendiri.
+    - **Checker:**
+      - `Eq`, `Ord`, `Hash`, `Show` dan `Num` tetap memakai obligasi
+        `Traits`. `impl`-nya didaftarkan di `Subst::builtin_impls`;
+      - saat tipe bernama harus punya trait, `impl`-nya dipakai lebih
+        dulu (di-instantiate, jadi bound `where`-nya berlaku untuk isinya),
+        lalu sisanya struktural;
+      - D78: tipe dengan `impl Eq` sendiri tidak punya `Ord` dan `Hash`
+        struktural. Pesan error menyarankan `impl`-nya;
+      - `Iterable` dan `From` memakai obligasi trait buatan (T100).
+        `From` boleh punya satu `impl` per tipe argumen: coherence dan
+        pemilihan `impl` ikut membandingkan argumen trait;
+      - `impl From` dan `@deriving(from)` untuk pasangan yang sama adalah
+        error;
+      - `Iterable` dan `From` tidak bisa ditulis di `where`, karena
+        argumennya tidak bisa ditulis di sana (T100);
+      - pesan baru: `impl` untuk trait dan tipe bawaan ("wrap it in a type
+        of your own"), saran `impl Num`, `impl Iterable`, dan `impl Eq`
+        untuk tipe yang memuat fungsi.
+    - **Lowering:**
+      - `equal`, `ordering`, `hash_value` dan `show` (titik masuk semua
+        pemakaian struktural) memanggil anggota `impl` kalau tipenya punya;
+        `==`, `<`, `+`, unary `-`, `for` dan `?` juga;
+      - di kode biasa, panggilan itu langsung. Snapshot IR membuktikan
+        `a + b == b` sama dengan panggilan fungsi biasa;
+      - fungsi turunan (yang menghitung reference sendiri) memanggilnya
+        lewat pembungkus `eq[money]` dengan `borrow call`. Sesudah
+        inferensi mode (T82), rc memberi `inc` hanya untuk parameter yang
+        owned, jadi mode anggota `impl` tidak dipaksa owned;
+      - analisis escape (T86) menganggap argumen fungsi turunan yang
+        menjangkau anggota `impl` bisa keluar, karena kode pengguna bisa
+        menyimpannya;
+      - hasil `compare` dari `impl` dinormalisasi ke -1, 0, 1 (D12), dan
+        hasil `hash` dicampur seperti `int` supaya tidak negatif (D40).
+        `Ord.compare` dan `Hash.hash` sama dengan `compare` dan `hash`;
+      - anggota yang diikat ke nilai lain (`let toArray = walk`) mendapat
+        fungsi penerus yang memanggil nilai itu;
+      - di file milik tipe `opaque`, operasi langsung memakai
+        representasinya, seperti checker (D29). Tanpa ini, `let add = (a,
+        b) => a + b` memanggil dirinya sendiri.
+    - **Test:**
+      - snapshot checker untuk `impl` yang benar dan error-nya;
+      - snapshot IR untuk operator lewat `impl`;
+      - e2e di kedua backend tanpa leak: Eq, Ord, Hash dan Show di dalam
+        tuple, array, record, variant, `Map` dan `HashMap`, Num juga
+        lewat fungsi generik, Iterable dengan `continue` dan `return`, From
+        dengan dua tipe error, tipe `opaque` berbasis `int`, dan
+        `Test.equal`;
+      - statistik `HEX_STATS` program dengan operator lewat `impl` sama
+        persis dengan versi fungsi tulisan tangan.
 - [ ] **T102: `@noShow` dan `@noEq`** (reference §8).
   - **`@noShow`:** tipe dicetak `<hidden>`, juga di dalam tipe lain.
   - **`@noEq`:** menghapus Eq, Ord dan Hash. Pemakaiannya, termasuk

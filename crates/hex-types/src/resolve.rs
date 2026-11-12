@@ -20,7 +20,6 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
-use crate::check::BUILT_IN_TRAITS;
 use crate::loader::{module_name, Loader, NoFiles};
 use crate::stdlib;
 use crate::suggest::closest;
@@ -510,6 +509,8 @@ impl<'a> Resolver<'a> {
         scope.values.extend(members.values);
         scope.types.extend(members.types);
         scope.constructors.extend(members.constructors);
+        // The built-in traits (D77).
+        scope.modules.extend(members.modules);
     }
 
     fn scope(&mut self) -> &mut Scope {
@@ -1521,26 +1522,22 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The trait an `impl` names (T99): a trait declared in the program,
-    /// found as a module is. A built-in trait is left to the checker.
+    /// The trait an `impl` or a `where` names (T99): found as a module is.
+    /// The built-in traits are the prelude's (D77).
     fn trait_use(&mut self, path: &Path) {
         let last = path.last();
-        if path.segments.len() == 1 && BUILT_IN_TRAITS.contains(&last.text.as_str()) {
-            return;
-        }
         let id = match path.segments.split_last() {
             Some((_, [])) => match self.find(Ns::Module, &last.text) {
                 Some(id) => id,
                 None => {
                     let text = &last.text;
-                    let mut traits: Vec<&str> = self
+                    let traits: Vec<&str> = self
                         .scopes
                         .iter()
                         .flat_map(|scope| scope.modules.iter())
                         .filter(|(_, id)| self.res.defs[id.0 as usize].kind == DefKind::Trait)
                         .map(|(n, _)| n.as_str())
                         .collect();
-                    traits.extend(["Eq", "Ord", "Hash", "Show", "Num"]);
                     let help = match closest(text, traits) {
                         Some(c) => format!("did you mean `{c}`?"),
                         None => format!(

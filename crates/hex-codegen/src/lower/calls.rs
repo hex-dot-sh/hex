@@ -286,6 +286,7 @@ impl Builder<'_, '_> {
             borrowed: Vec::new(),
         });
         let mut inner = Builder::new(self.cx, name, self.subst.clone());
+        inner.file = self.file;
         let env = inner.var(Ty::Obj);
         inner.shape(env, &stored);
         let mut fields = captured

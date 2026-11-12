@@ -162,6 +162,8 @@ pub struct TraitSig {
 pub struct ImplRecord {
     pub trait_def: DefId,
     pub for_type: Type,
+    /// The trait's type arguments, as in `impl From<dbError> for ...`.
+    pub args: Vec<Type>,
     /// Each operation of the trait, with the `let` of the `impl` for it.
     pub members: Vec<(DefId, DefId)>,
     /// The trait in `impl Trait for type`.
@@ -755,6 +757,9 @@ impl Checker<'_> {
             return format!("add `where {name}: {}` {place}", missing.name());
         }
         let ty = self.subst.shallow(ty);
+        if let Some(help) = self.impl_help(&ty, missing) {
+            return help;
+        }
         match missing {
             Trait::Integer => "the wrapping operators `+%`, `-%` and `*%` work only on integer \
                                types; use `+`, `-` or `*` otherwise"
@@ -788,6 +793,41 @@ impl Checker<'_> {
             _ => {
                 "functions cannot be compared or hashed; compare their results instead".to_string()
             }
+        }
+    }
+
+    /// The `impl` that would give the program's own type `ty` the trait
+    /// `missing` (T101), or the one D78 asks for.
+    fn impl_help(&mut self, ty: &Type, missing: Trait) -> Option<String> {
+        let Type::Con(TyCon::Named(id), _) = ty else {
+            return None;
+        };
+        if self.res.stdlib_files.contains(&self.res.def(*id).file) {
+            return None;
+        }
+        let resolved = self.subst.resolve(ty);
+        let [name] = self.show(&[ty]).try_into().expect("one");
+        let t = missing.name();
+        let own_eq = self.subst.builtin_impl(Trait::Eq, &resolved).is_some();
+        match missing {
+            Trait::Ord | Trait::Hash if own_eq => Some(format!(
+                "`{name}` has its own `Eq`, so it needs its own `{t}` too: write `impl {t} for \
+                 {name} = {{ ... }}` next to the type"
+            )),
+            Trait::Num => Some(format!(
+                "write `impl Num for {name} = {{ ... }}` next to the type to use `+`, `-`, \
+                 `*`, `/`, `%` and unary `-` on it"
+            )),
+            Trait::Eq | Trait::Ord | Trait::Hash
+                if self.subst.incomparable.contains(id)
+                    && self.holds_handle(ty, &mut HashSet::new()).is_none() =>
+            {
+                Some(format!(
+                    "`{name}` holds a function, which cannot be compared or hashed; write \
+                     `impl {t} for {name} = {{ ... }}` to compare it another way"
+                ))
+            }
+            _ => None,
         }
     }
 
@@ -958,7 +998,8 @@ impl Checker<'_> {
             params,
             members: Vec::new(),
         };
-        if BUILT_IN_TRAITS.contains(&name.text.as_str()) {
+        let builtin = self.is_prelude(trait_id);
+        if BUILT_IN_TRAITS.contains(&name.text.as_str()) && !builtin {
             let text = &name.text;
             self.report(
                 Diagnostic::error(format!("`{text}` is a built-in trait"), name.span)
@@ -1008,13 +1049,40 @@ impl Checker<'_> {
                 sig.members.push((id, ty.clone()));
             }
             // A call through the trait needs an `impl` for `self` (T100),
-            // which decides the trait's arguments.
-            let params = sig.params.iter().map(|p| Type::Var(*p)).collect();
-            self.subst.add_declared(self_var, trait_id, params);
+            // which decides the trait's arguments. One through Eq, Ord,
+            // Hash, Show or Num needs the trait as an operator does (T101).
+            match self.builtin_trait(trait_id) {
+                Some(t) => self.subst.add_bound(self_var, t),
+                None => {
+                    let params = sig.params.iter().map(|p| Type::Var(*p)).collect();
+                    self.subst.add_declared(self_var, trait_id, params);
+                }
+            }
             self.bind_def(member_name.span, ty);
             self.generalize(&[member_name.span]);
         }
         self.out.traits.insert(trait_id, sig);
+    }
+
+    /// Whether `id` is defined in the prelude: a built-in trait (D77).
+    fn is_prelude(&self, id: DefId) -> bool {
+        let file = self.res.def(id).file;
+        self.res.stdlib_files.contains(&file)
+            && self
+                .res
+                .file_modules
+                .get(file as usize)
+                .is_some_and(|m| m.is_empty())
+    }
+
+    /// The built-in trait `Eq`, `Ord`, `Hash`, `Show` or `Num` that the
+    /// prelude's trait `id` is (T101); `Iterable` and `From` work as
+    /// declared traits do.
+    fn builtin_trait(&self, id: DefId) -> Option<Trait> {
+        if !self.is_prelude(id) {
+            return None;
+        }
+        Trait::from_name(&self.res.def(id).name)
     }
 
     /// `impl Trait for type = { let ... }` (§8, T99): each operation of the
@@ -1024,15 +1092,7 @@ impl Checker<'_> {
     fn impl_head(&mut self, trait_ref: &TraitRef, for_type: &TypeExpr, bounds: &[Bound]) {
         let last = trait_ref.path.last();
         let Some(&trait_id) = self.res.uses.get(&last.span) else {
-            if trait_ref.path.segments.len() == 1 && BUILT_IN_TRAITS.contains(&last.text.as_str()) {
-                self.not_yet(
-                    "`impl` blocks for built-in traits",
-                    trait_ref.span,
-                    "M4",
-                    "Eq, Ord, Hash and Show come automatically for now",
-                );
-            }
-            // Otherwise the resolver reported it.
+            // The resolver reported it.
             return;
         };
         let Some(info) = self.res.impls.get(&trait_ref.span).cloned() else {
@@ -1050,9 +1110,11 @@ impl Checker<'_> {
             self.wrong_arity(&trait_name, sig.params.len(), args.len(), trait_ref.span);
             return;
         }
+        let trait_args = args.clone();
         let mut map: HashMap<TyVar, Type> = sig.params.iter().copied().zip(args).collect();
         map.insert(sig.self_var, for_ty.clone());
-        self.coherence(trait_id, &trait_name, &for_ty, trait_ref.span, info.module);
+        let head = (trait_id, for_ty.clone(), trait_args.clone());
+        self.coherence(head, &trait_name, trait_ref.span, info.module);
         // As unification sees it: generic in the variables of its type,
         // with their bounds (T100).
         let mut vars = Vec::new();
@@ -1074,11 +1136,14 @@ impl Checker<'_> {
             ty: for_ty.clone(),
         };
         let args = sig.params.iter().map(|p| map[p].clone()).collect();
-        self.subst.impls.push(ImplHead {
-            trait_def: trait_id,
-            scheme,
-            args,
-        });
+        match self.builtin_trait(trait_id) {
+            Some(t) => self.subst.builtin_impls.push((t, scheme)),
+            None => self.subst.impls.push(ImplHead {
+                trait_def: trait_id,
+                scheme,
+                args,
+            }),
+        }
         self.impl_states.insert(
             trait_ref.span,
             ImplState {
@@ -1093,6 +1158,7 @@ impl Checker<'_> {
         self.out.impls.push(ImplRecord {
             trait_def: trait_id,
             for_type: for_ty,
+            args: trait_args,
             members: Vec::new(),
             span: trait_ref.span,
         });
@@ -1259,6 +1325,10 @@ impl Checker<'_> {
             if let Some(t) = Trait::from_name(&name) {
                 self.subst.add_bound(var, t);
             } else if let Some(&trait_id) = self.res.uses.get(&bound.trait_name.last().span) {
+                if self.is_prelude(trait_id) {
+                    self.not_in_where(&name, bound.trait_name.span);
+                    continue;
+                }
                 let args = self.bound_args(trait_id);
                 self.subst.add_declared(var, trait_id, args);
             }
@@ -1318,12 +1388,12 @@ impl Checker<'_> {
     /// type, and covers no type another `impl` of the trait covers.
     fn coherence(
         &mut self,
-        trait_id: DefId,
+        (trait_id, for_ty, args): (DefId, Type, Vec<Type>),
         trait_name: &str,
-        for_ty: &Type,
         span: Span,
         module: Option<DefId>,
     ) {
+        let for_ty = &for_ty;
         let place = |checker: &Self, id: DefId| {
             let module = checker.res.enclosing.get(&id).copied().flatten();
             (checker.res.def(id).file, module)
@@ -1335,9 +1405,28 @@ impl Checker<'_> {
             _ => None,
         };
         let home = type_def.is_some_and(|id| place(self, id) == here);
-        if place(self, trait_id) != here && !home {
+        let own_type =
+            type_def.is_some_and(|id| !self.res.stdlib_files.contains(&self.res.def(id).file));
+        if place(self, trait_id) != here && !home && self.is_prelude(trait_id) && !own_type {
+            let [shown] = self.show(&[for_ty]).try_into().expect("one type");
+            self.report(
+                Diagnostic::error(
+                    format!("a program cannot implement `{trait_name}` for `{shown}`"),
+                    span,
+                )
+                .with_label(format!("`{trait_name}` and `{shown}` both come with Hex"))
+                .with_help(format!(
+                    "wrap it in a type of your own, as in `type wrapped = Wrapped({shown})`, \
+                     and implement `{trait_name}` for that"
+                )),
+            );
+        } else if place(self, trait_id) != here && !home {
             let [shown] = self.show(&[for_ty]).try_into().expect("one type");
             let help = match type_def {
+                Some(_) if self.is_prelude(trait_id) => format!(
+                    "move it to the module of `{shown}`: an `impl` of a built-in trait lives \
+                     with its type"
+                ),
                 Some(_) => format!(
                     "move it to the module of `{trait_name}` or of `{shown}`: a type has one \
                      `impl` of a trait, next to one of them"
@@ -1358,33 +1447,42 @@ impl Checker<'_> {
                 .with_help(help),
             );
         }
+        // A type has one `impl` of a trait, except `From`: one for each
+        // type it converts (T101).
+        let by_args = self.prelude_trait("From") == Some(trait_id);
+        let args: Vec<Type> = args.iter().map(|a| self.subst.resolve(a)).collect();
         let earlier = self
             .out
             .impls
             .iter()
-            .find(|i| i.trait_def == trait_id && overlaps(&i.for_type, &resolved))
+            .find(|i| {
+                i.trait_def == trait_id
+                    && overlaps(&i.for_type, &resolved)
+                    && (!by_args || i.args.iter().zip(&args).all(|(a, b)| overlaps(a, b)))
+            })
             .map(|i| i.span);
         if let Some(first) = earlier {
             let [shown] = self.show(&[for_ty]).try_into().expect("one type");
+            let named = if by_args {
+                let shown: Vec<String> = self.show(&args.iter().collect::<Vec<_>>());
+                format!("{trait_name}<{}>", shown.join(", "))
+            } else {
+                trait_name.to_string()
+            };
             self.report(
                 Diagnostic::error(
-                    format!("`{trait_name}` is implemented twice for `{shown}`"),
+                    format!("`{named}` is implemented twice for `{shown}`"),
                     span,
                 )
                 .with_label("implemented again here")
                 .with_secondary(first, "first implemented here")
-                .with_help("remove one of them: a program has one `impl` of a trait for a type"),
+                .with_help(if by_args {
+                    format!("remove one of them: a program has one `impl` of `{named}` for a type")
+                } else {
+                    "remove one of them: a program has one `impl` of a trait for a type".to_string()
+                }),
             );
         }
-    }
-
-    /// Reports a feature of the spec that comes in a later milestone.
-    fn not_yet(&mut self, what: &str, span: Span, milestone: &str, help: &str) {
-        self.report(
-            Diagnostic::error(format!("{what} are not supported yet"), span)
-                .with_label(format!("planned for {milestone}"))
-                .with_help(help),
-        );
     }
 
     /// Checks the decorators of an item. `@deriving(from)`, `flags` and
@@ -2769,7 +2867,27 @@ impl Checker<'_> {
                 if payload == Type::Error {
                     continue;
                 }
-                if let Some((_, first)) = seen.iter().find(|(ty, _)| *ty == payload) {
+                if let Some(span) = self.conversion_impl(id, &payload) {
+                    let [shown, to] = self
+                        .show(&[&payload, &self.declared_type(id)])
+                        .try_into()
+                        .expect("two");
+                    self.report(
+                        Diagnostic::error(
+                            format!("`From<{shown}>` is implemented twice for `{to}`"),
+                            constructor.name.span,
+                        )
+                        .with_label(format!(
+                            "`@deriving(from)` implements it through `{}`",
+                            constructor.name.text
+                        ))
+                        .with_secondary(span, "and this `impl` implements it too")
+                        .with_help(
+                            "a program has one conversion for a pair of types: remove the \
+                             `impl`, or wrap another type in the constructor",
+                        ),
+                    );
+                } else if let Some((_, first)) = seen.iter().find(|(ty, _)| *ty == payload) {
                     let [shown] = self.show(&[&payload]).try_into().expect("one");
                     self.report(
                         Diagnostic::error(
@@ -2788,6 +2906,34 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// The `impl From<payload>` for the declared type `id`, which
+    /// `@deriving(from)` would implement again (T101).
+    fn conversion_impl(&mut self, id: DefId, payload: &Type) -> Option<Span> {
+        let from_trait = self.prelude_trait("From")?;
+        let own = self.declared_type(id);
+        (self.out.impls.iter())
+            .find(|i| {
+                i.trait_def == from_trait
+                    && overlaps(&i.for_type, &own)
+                    && i.args.first().is_some_and(|a| overlaps(a, payload))
+            })
+            .map(|i| i.span)
+    }
+
+    /// The declared type `id` with its parameters.
+    fn declared_type(&self, id: DefId) -> Type {
+        let params = self
+            .out
+            .types
+            .get(&id)
+            .map(|d| d.params.clone())
+            .unwrap_or_default();
+        Type::Con(
+            TyCon::Named(id),
+            params.into_iter().map(Type::Var).collect(),
+        )
     }
 
     /// The payload type of a constructor of `type_id` with exactly one
@@ -2902,6 +3048,9 @@ impl Checker<'_> {
         if self.try_unify(from, to) {
             return;
         }
+        if self.converts_through_impl(from, to, span) {
+            return;
+        }
         if let Type::Con(TyCon::Named(id), args) = self.subst.shallow(to) {
             if self.from_types.contains(&id) {
                 let decl = self.out.types[&id].clone();
@@ -2953,6 +3102,30 @@ impl Checker<'_> {
             );
         }
         self.report(diagnostic.with_help(help));
+    }
+
+    /// Whether an `impl From<from> for to` converts the error (§11, T101).
+    /// Each `impl` that could is tried; one that fits binds the types.
+    fn converts_through_impl(&mut self, from: &Type, to: &Type, span: Span) -> bool {
+        let Some(from_trait) = self.prelude_trait("From") else {
+            return false;
+        };
+        if !matches!(self.subst.shallow(to), Type::Con(TyCon::Named(_), _)) {
+            return false;
+        }
+        let heads: Vec<ImplHead> = (self.subst.impls.iter())
+            .filter(|head| head.trait_def == from_trait)
+            .cloned()
+            .collect();
+        for head in heads {
+            let saved = self.subst.clone();
+            let (for_ty, args) = self.subst.instantiate_head(&head, Some(span));
+            if self.subst.unify(&for_ty, to).is_ok() && self.subst.unify(&args[0], from).is_ok() {
+                return true;
+            }
+            self.subst = saved;
+        }
+        false
     }
 
     /// Unifies `a` and `b` when they can be, and otherwise changes nothing.
@@ -3085,6 +3258,10 @@ impl Checker<'_> {
                         return self.for_body(pattern, args[0].clone(), body);
                     }
                 }
+                // A type of the program with an `impl Iterable` (T101).
+                if let Some(element) = self.iterable(&ty, items.span) {
+                    return self.for_body(pattern, element, body);
+                }
                 // An `opaque` alias is its representation in its own file,
                 // so `for x in map` works for `opaque type t = array<...>`.
                 match self.subst.represent(&ty) {
@@ -3099,13 +3276,23 @@ impl Checker<'_> {
                     }
                     other => {
                         let [shown] = self.show(&[&other]).try_into().expect("one");
+                        let help = match &other {
+                            Type::Con(TyCon::Named(id), _)
+                                if !self.res.stdlib_files.contains(&self.res.def(*id).file) =>
+                            {
+                                format!(
+                                    "write `impl Iterable<...> for {shown} = {{ let toArray = \
+                                     ... }}` next to the type, giving its elements as an array"
+                                )
+                            }
+                            _ => "`for` loops over an array, a range such as `0 to 9`, the \
+                                  receiver of a channel, or a type with `impl Iterable`"
+                                .to_string(),
+                        };
                         self.report(
                             Diagnostic::error("`for` cannot loop over this value", items.span)
                                 .with_label(format!("this is `{shown}`"))
-                                .with_help(
-                                    "`for` loops over an array, a range such as `0 to 9`, \
-                                     or the receiver of a channel",
-                                ),
+                                .with_help(help),
                         );
                         Type::Error
                     }
@@ -3113,6 +3300,44 @@ impl Checker<'_> {
             }
         };
         self.for_body(pattern, element, body)
+    }
+
+    /// The element type of `ty` when an `impl Iterable` covers it (T101,
+    /// D77): `for` walks the array its `toArray` gives.
+    fn iterable(&mut self, ty: &Type, span: Span) -> Option<Type> {
+        let shallow = self.subst.shallow(ty);
+        if !matches!(shallow, Type::Con(TyCon::Named(_), _)) {
+            return None;
+        }
+        let iterable = self.prelude_trait("Iterable")?;
+        let resolved = self.subst.resolve(&shallow);
+        let covered = (self.subst.impls.iter())
+            .any(|head| head.trait_def == iterable && overlaps(&head.scheme.ty, &resolved));
+        if !covered {
+            return None;
+        }
+        let element = self.subst.fresh();
+        let args = [element.clone()];
+        match self.subst.require_declared(ty, iterable, &args, Some(span)) {
+            Ok(()) => Some(element),
+            Err(Mismatch::Trait { ty: inner, missing }) => {
+                let message = self.lacks(&inner, missing);
+                let help = self.trait_help(&inner, missing, None);
+                self.report(
+                    Diagnostic::error(message, span)
+                        .with_label("its `impl Iterable` needs this")
+                        .with_help(help),
+                );
+                Some(Type::Error)
+            }
+            Err(_) => Some(Type::Error),
+        }
+    }
+
+    /// The prelude's trait `name` (D77).
+    fn prelude_trait(&self, name: &str) -> Option<DefId> {
+        (self.res.traits.keys().copied())
+            .find(|id| self.res.def(*id).name == name && self.is_prelude(*id))
     }
 
     /// The pattern of a `for` loop, matching each `element`, and its body.
@@ -4358,7 +4583,9 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            if let Some(&trait_id) = self.res.uses.get(&path.last().span) {
+            let declared =
+                (self.res.uses.get(&path.last().span).copied()).filter(|id| !self.is_prelude(*id));
+            if let Some(trait_id) = declared {
                 if let Some(id) = self.res.uses.get(&bound.var.span) {
                     if let Type::Var(var) = self.rigid(*id) {
                         let args = self.bound_args(trait_id);
@@ -4371,18 +4598,24 @@ impl Checker<'_> {
                 // The resolver reported it.
                 continue;
             }
-            let help = match closest(&name, TRAITS) {
-                Some(suggestion) => format!("did you mean `{suggestion}`?"),
-                None => "the traits that can be used here are `Eq`, `Ord`, `Hash`, `Show` \
-                         and `Num`"
-                    .to_string(),
-            };
-            self.report(
-                Diagnostic::error(format!("cannot use `{name}` in `where`"), path.span)
-                    .with_label("not a built-in trait")
-                    .with_help(help),
-            );
+            self.not_in_where(&name, path.span);
         }
+    }
+
+    /// `where 'a: Iterable` or `From`: their arguments cannot be written
+    /// there (T100), so a generic function cannot use them.
+    fn not_in_where(&mut self, name: &str, span: Span) {
+        let help = match closest(name, TRAITS) {
+            Some(suggestion) => format!("did you mean `{suggestion}`?"),
+            None => "the built-in traits that can be used here are `Eq`, `Ord`, `Hash`, \
+                     `Show` and `Num`"
+                .to_string(),
+        };
+        self.report(
+            Diagnostic::error(format!("cannot use `{name}` in `where`"), span)
+                .with_label("not a trait `where` can name")
+                .with_help(help),
+        );
     }
 
     /// A call `callee(args)`, or `first->callee(args)` (§5). Positional

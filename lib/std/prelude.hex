@@ -1,6 +1,44 @@
 // Available in every file without a module name (T33).
 // `panic` (D21.6) and the error types of later milestones are built in.
 
+// The built-in traits (§8, D77). Eq, Ord, Hash and Show come structurally
+// for every type, and Num with the numbers; an `impl` replaces them for a
+// type (T101). An `impl Eq` takes away the structural Ord and Hash (D78).
+pub trait Eq = {
+  let equal: (self, self) => bool
+}
+
+pub trait Ord = {
+  let compare: (self, self) => int
+}
+
+pub trait Hash = {
+  let hash: self => int
+}
+
+pub trait Show = {
+  let show: self => string
+}
+
+pub trait Num = {
+  let add: (self, self) => self
+  let subtract: (self, self) => self
+  let multiply: (self, self) => self
+  let divide: (self, self) => self
+  let remainder: (self, self) => self
+  let negate: self => self
+}
+
+// `for x in` over a type of the program (D77): the loop walks the array.
+pub trait Iterable<'a> = {
+  let toArray: self => array<'a>
+}
+
+// What `?` converts errors with (§11); `@deriving(from)` writes these.
+pub trait From<'a> = {
+  let from: 'a => self
+}
+
 pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
 
 // `Task.timeout` (D49).

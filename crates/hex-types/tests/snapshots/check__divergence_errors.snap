@@ -78,7 +78,7 @@ error: `for` cannot loop over this value
 26 |   for x in "abc" { () }
    |            ^^^^^ this is `string`
    |
-   = help: `for` loops over an array, a range such as `0 to 9`, or the receiver of a channel
+   = help: `for` loops over an array, a range such as `0 to 9`, the receiver of a channel, or a type with `impl Iterable`
 
 error: this pattern might not match
   --> test.hex:29:7

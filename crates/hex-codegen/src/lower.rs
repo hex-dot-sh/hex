@@ -316,7 +316,9 @@ impl<'a> Lowerer<'a> {
                 _ => (Vec::new(), Type::Error),
             };
             let name = self.program.functions[func.0 as usize].name.clone();
+            let file = self.res.def(id).file;
             let mut builder = Builder::new(self, name, subst);
+            builder.file = Some(file);
             builder.ret = ret;
             let params = builder.params(function, &param_types);
             builder.tail(&function.body);
@@ -511,6 +513,150 @@ impl<'a> Lowerer<'a> {
         ty
     }
 
+    /// The operation `member` of the `impl` of the built-in trait
+    /// `trait_name` for the concrete type `ty` (T101), as the instance for
+    /// `ty`; `None` when `ty` has no such `impl`, so the structural one
+    /// applies. An alias is followed, and an `opaque` type is tried before
+    /// its representation.
+    pub(super) fn builtin_impl(
+        &mut self,
+        trait_name: &str,
+        member: &str,
+        ty: &Type,
+        at: Span,
+    ) -> Option<FuncId> {
+        self.builtin_operation(trait_name, member, ty, at)
+            .map(|(func, _)| func)
+    }
+
+    /// [`Lowerer::builtin_impl`], with the operation's concrete type.
+    pub(super) fn builtin_operation(
+        &mut self,
+        trait_name: &str,
+        member: &str,
+        ty: &Type,
+        at: Span,
+    ) -> Option<(FuncId, Type)> {
+        let checked = self.checked;
+        let (_, sig) = checked.traits.iter().find(|(id, _)| {
+            let def = self.res.def(**id);
+            def.name == trait_name
+                && self.res.stdlib_files.contains(&def.file)
+                && self.res.file_modules[def.file as usize].is_empty()
+        })?;
+        let (member_id, _) = *sig
+            .members
+            .iter()
+            .find(|(id, _)| self.res.def(*id).name == member)?;
+        let mut ty = ty.clone();
+        loop {
+            let found = checked.impls.iter().find(|record| {
+                record.members.iter().any(|(m, _)| *m == member_id) && covers(&record.for_type, &ty)
+            });
+            if let Some(record) = found {
+                // The operations of an `impl` are generic in the variables
+                // of its type (T99).
+                let (_, operation) = *record.members.iter().find(|(m, _)| *m == member_id)?;
+                let mut subst = HashMap::new();
+                bind(&record.for_type, &ty, &mut subst);
+                let concrete = substitute(&checked.def_types[&operation].ty, &subst);
+                let func = self.operation_function(operation, subst, &concrete, at);
+                return Some((func, concrete));
+            }
+            let Type::Con(TyCon::Named(id), args) = &ty else {
+                return None;
+            };
+            let decl = checked.types.get(id)?;
+            let DeclBody::Alias(target) = &decl.body else {
+                return None;
+            };
+            ty = substitute(target, &decl.args_map(args));
+        }
+    }
+
+    /// The `from` of the `impl From<from> for to` (T101): of all the
+    /// `impl`s of `From` for `to`, the one whose argument is `from`.
+    pub(super) fn conversion_impl(&mut self, from: &Type, to: &Type, at: Span) -> Option<FuncId> {
+        let checked = self.checked;
+        let (trait_id, _) = checked.traits.iter().find(|(id, _)| {
+            let def = self.res.def(**id);
+            def.name == "From"
+                && self.res.stdlib_files.contains(&def.file)
+                && self.res.file_modules[def.file as usize].is_empty()
+        })?;
+        let (from, to) = (self.unfold(from), self.unfold(to));
+        let record = checked.impls.iter().find(|record| {
+            let mut subst = HashMap::new();
+            bind(&record.for_type, &to, &mut subst);
+            record.trait_def == *trait_id
+                && covers(&record.for_type, &to)
+                && record.args.first().is_some_and(|arg| {
+                    format!("{:?}", self.unfold(&substitute(arg, &subst))) == format!("{from:?}")
+                })
+        })?;
+        let (_, operation) = *record.members.first()?;
+        let mut subst = HashMap::new();
+        bind(&record.for_type, &to, &mut subst);
+        let concrete = substitute(&checked.def_types[&operation].ty, &subst);
+        Some(self.operation_function(operation, subst, &concrete, at))
+    }
+
+    /// The function for the operation `operation` of an `impl`, of the
+    /// concrete type `concrete`: its instance, or for one bound to another
+    /// value (`let toArray = walk`), a function that calls that value.
+    fn operation_function(
+        &mut self,
+        operation: DefId,
+        subst: HashMap<TyVar, Type>,
+        concrete: &Type,
+        at: Span,
+    ) -> FuncId {
+        if self.bodies.contains_key(&operation) {
+            return self.instance(operation, subst, at);
+        }
+        let key = format!("operation {operation:?} {concrete:?}");
+        if let Some(func) = self.wrappers.get(&key) {
+            return *func;
+        }
+        let Type::Fun(params, ret) = self.unfold(concrete) else {
+            unreachable!("an operation of a built-in trait is a function");
+        };
+        let param_tys = self.param_tys(&params, at);
+        let ret_ty = self.ty(&ret, at);
+        let name = format!("{}<value>", self.res.def(operation).name);
+        let func = self.add(Function {
+            name,
+            export: None,
+            conv: Conv::Hex,
+            params: (0..param_tys.len() as u32).map(VarId).collect(),
+            ret: ret_ty,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        self.wrappers.insert(key, func);
+        let global = self.globals.get(&operation).copied();
+        let lazy = self.top_lazy.get(&operation).cloned();
+        let file = self.res.def(operation).file;
+        let mut b = Builder::new(self, String::new(), subst);
+        b.file = Some(file);
+        b.vars = param_tys.clone();
+        let closure = match (global, lazy) {
+            (Some(global), _) => b.let_(Ty::Obj, Value::Global(global)),
+            (None, Some(lazy)) => b.expr(&lazy.value),
+            (None, None) => unreachable!("an operation is a function or a value"),
+        };
+        let args = (0..param_tys.len() as u32).map(VarId).collect();
+        let result = b.let_(ret_ty, Value::CallClosure(closure, args));
+        b.leave(Stmt::Return(result));
+        let (vars, body) = (b.vars, b.body);
+        let target = &mut self.program.functions[func.0 as usize];
+        target.vars = vars;
+        target.body = body;
+        func
+    }
+
     /// The tag and fields of the record type `ty`, in declaration order.
     /// An inline record is stored as its variant's object (§7), so it has
     /// its constructor's tag; any other record has tag 0.
@@ -622,6 +768,12 @@ struct Builder<'a, 'b> {
     /// The shapes told so far in the list being built and the lists around
     /// it, for `switch` to tell them again in its cases' bodies (T84).
     shapes: Vec<Shape>,
+    /// Whether [`crate::rc`] counts the function's references; a derived
+    /// function counts its own (see `derive`).
+    counted: bool,
+    /// The source file of the code being lowered, where its `opaque` types
+    /// are their representation (D29); none for generated functions.
+    file: Option<u32>,
 }
 
 /// A variable whose object has a known shape, as [`Stmt::Shape`] tells it.
@@ -646,7 +798,35 @@ impl<'a, 'b> Builder<'a, 'b> {
             labels: 0,
             gives_back: None,
             shapes: Vec::new(),
+            counted: true,
+            file: None,
         }
+    }
+
+    /// The operation `member` of the `impl` of `trait_name` for `ty`, as
+    /// [`Lowerer::builtin_operation`] finds it, except in the file of an
+    /// `opaque` type, which sees its representation (D29) as the type
+    /// checker does: there `+` on the type is the representation's.
+    fn own_operation(
+        &mut self,
+        trait_name: &str,
+        member: &str,
+        ty: &Type,
+        at: Span,
+    ) -> Option<(FuncId, Type)> {
+        if let (Type::Con(TyCon::Named(id), _), Some(file)) = (ty, self.file) {
+            let opaque = self.cx.checked.types.get(id).is_some_and(|d| d.opaque);
+            if opaque && self.cx.res.def(*id).file == file {
+                return None;
+            }
+        }
+        self.cx.builtin_operation(trait_name, member, ty, at)
+    }
+
+    /// [`Builder::own_operation`], without the type.
+    fn own_impl(&mut self, trait_name: &str, member: &str, ty: &Type, at: Span) -> Option<FuncId> {
+        self.own_operation(trait_name, member, ty, at)
+            .map(|(func, _)| func)
     }
 
     fn var(&mut self, ty: Ty) -> VarId {
@@ -1219,6 +1399,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             (UnaryOp::Neg, _) => {
                 let value = self.expr(operand);
+                let operand_ty = self.type_at(expr.span);
+                if let Some(func) = self.own_impl("Num", "negate", &operand_ty, expr.span) {
+                    return self.let_(ty, Value::Call(func, vec![value]));
+                }
                 let at = self.cx.loc(expr.span);
                 self.let_(ty, Value::Neg(value, at))
             }
@@ -1290,9 +1474,18 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         let a = self.expr(lhs);
         let b = self.expr(rhs);
-        if let (Some(op), Ty::Obj) = (cmp, self.vars[a.0 as usize]) {
-            // Strings and compound values compare structurally (§8).
+        // Strings and compound values compare structurally (§8), and a
+        // type with an `impl` of Eq or Ord through it (T101).
+        let structural = cmp.and_then(|op| {
             let ty = self.type_at(lhs.span);
+            let kind = match op {
+                CmpOp::Eq | CmpOp::Ne => derive::Derive::Eq,
+                _ => derive::Derive::Compare,
+            };
+            let own = self.operation(kind, &ty, op_span).is_some();
+            (own || self.vars[a.0 as usize] == Ty::Obj).then_some((op, ty))
+        });
+        if let Some((op, ty)) = structural {
             return match op {
                 CmpOp::Eq => self.equal(a, b, &ty, op_span),
                 CmpOp::Ne => {
@@ -1305,6 +1498,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                     self.let_(Ty::Bool, Value::Compare(op, order, zero))
                 }
             };
+        }
+        // `+`, `-`, `*`, `/` and `%` through an `impl Num` (T101).
+        let member = match op {
+            BinaryOp::Add => Some("add"),
+            BinaryOp::Sub => Some("subtract"),
+            BinaryOp::Mul => Some("multiply"),
+            BinaryOp::Div => Some("divide"),
+            BinaryOp::Rem => Some("remainder"),
+            _ => None,
+        };
+        if let Some(member) = member {
+            let operand_ty = self.type_at(expr.span);
+            if let Some(func) = self.own_impl("Num", member, &operand_ty, op_span) {
+                let ty = self.ty_at(expr.span);
+                return self.let_(ty, Value::Call(func, vec![a, b]));
+            }
         }
         match (arith, cmp) {
             (Some(op), _) => {
@@ -1362,6 +1571,11 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// `value` as a string, as Show writes it at the top level: a string
     /// or char as it is, anything else as inside a structure (D6).
     fn show(&mut self, value: VarId, ty: &Type, span: Span) -> Option<VarId> {
+        if self.counted {
+            if let Some(func) = self.own_impl("Show", "show", ty, span) {
+                return Some(self.let_(Ty::Obj, Value::Call(func, vec![value])));
+            }
+        }
         if let Some(text) = self.collection_text(value, ty, span, false) {
             return Some(text);
         }
@@ -1737,6 +1951,16 @@ impl Builder<'_, '_> {
         else {
             return id;
         };
+        // `Ord.compare` is `compare`, which gives -1, 0 or 1 (D12), and
+        // `Hash.hash` is `hash`, never negative (D40): their intrinsics,
+        // like those of `Eq` and `Show`, call an `impl` themselves (T101).
+        let def = self.cx.res.def(*trait_id);
+        if self.cx.res.stdlib_files.contains(&def.file)
+            && self.cx.res.file_modules[def.file as usize].is_empty()
+            && matches!(def.name.as_str(), "Eq" | "Ord" | "Hash" | "Show")
+        {
+            return id;
+        }
         let used = self.type_at(span);
         let mut subst = HashMap::new();
         bind(&checked.def_types[&id].ty, &used, &mut subst);

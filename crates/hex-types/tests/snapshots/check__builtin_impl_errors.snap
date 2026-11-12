@@ -1,0 +1,108 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type user = {id: int}\n\nimpl Eq for user = {\n  let equal = (a, b) => a.id == b.id\n}\n\nimpl Eq for user = {\n  let equal = (_, _) => true\n}\n\nimpl Show for user = {\n  let show = u => u.id\n}\n\ntype money = {cents: int}\n\nimpl Ord for money = {\n}\n\ntype bag = {items: array<int>}\n\ntype dbError = Timeout\ntype appError = Db(string)\n\nimpl From<dbError> for appError = {\n  let from = _ => Db(\"a\")\n}\n\nimpl From<dbError> for appError = {\n  let from = _ => Db(\"b\")\n}\n\n@deriving(from)\ntype wrapped = Wrapped(dbError)\n\nimpl From<dbError> for wrapped = {\n  let from = e => Wrapped(e)\n}\n\ntype box<'a> = {value: 'a}\n\nimpl Iterable<'a> for box<'a> where 'a: Eq = {\n  let toArray = b => [b.value]\n}\n\nlet sorted = (xs: array<user>) => xs->Array.sort\nlet lookup = (m: HashMap.t<user, int>, u: user) => m->HashMap.get(u)\nlet sum = (a: bag, b: bag) => a + b\nlet walk = (b: bag) => {\n  for x in b {\n    Console.log(x)\n  }\n}\nlet generic = (x: 'a): unit where 'a: Iterable => ()\nlet functions = () => {\n  for f in ({value: (x: int) => x}) {\n    Console.log(f(1))\n  }\n}\n\"#)"
+---
+sorted: array<user> => array<_>
+lookup: (HashMap.t<user, int>, user) => option<'a>
+sum: (bag, bag) => bag
+walk: bag => unit
+generic: 'a => unit
+functions: () => unit
+
+error: `Eq` is implemented twice for `user`
+ --> test.hex:7:6
+  |
+3 | impl Eq for user = {
+  |      -- first implemented here
+...
+7 | impl Eq for user = {
+  |      ^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: `From<dbError>` is implemented twice for `appError`
+  --> test.hex:29:6
+   |
+25 | impl From<dbError> for appError = {
+   |      ------------- first implemented here
+...
+29 | impl From<dbError> for appError = {
+   |      ^^^^^^^^^^^^^ implemented again here
+   |
+   = help: remove one of them: a program has one `impl` of `From<dbError>` for a type
+
+error: mismatched types
+  --> test.hex:12:19
+   |
+12 |   let show = u => u.id
+   |                   ^^^^ expected `string`, found `int`
+
+error: `impl Ord for money` does not define `compare`
+  --> test.hex:17:6
+   |
+17 | impl Ord for money = {
+   |      ^^^ `compare` is missing
+   |
+   = help: add `let compare = ...`, of type `(money, money) => int`
+
+error: `From<dbError>` is implemented twice for `wrapped`
+  --> test.hex:34:16
+   |
+34 | type wrapped = Wrapped(dbError)
+   |                ^^^^^^^ `@deriving(from)` implements it through `Wrapped`
+...
+36 | impl From<dbError> for wrapped = {
+   |      ------------- and this `impl` implements it too
+   |
+   = help: a program has one conversion for a pair of types: remove the `impl`, or wrap another type in the constructor
+
+error: `user` does not implement `Ord`
+  --> test.hex:46:35
+   |
+46 | let sorted = (xs: array<user>) => xs->Array.sort
+   |                                   ^^ expected a type that implements `Ord`, found `array<user>`
+   |                                       ---------- the parameter's type comes from here
+   |
+   = help: `user` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for user = { ... }` next to the type
+
+error: `user` does not implement `Hash`
+  --> test.hex:47:52
+   |
+47 | let lookup = (m: HashMap.t<user, int>, u: user) => m->HashMap.get(u)
+   |                                                    ^ expected a type that implements `Hash`, found `HashMap.t<user, int>`
+   |                                                       ----------- the parameter's type comes from here
+   |
+   = help: `user` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for user = { ... }` next to the type
+
+error: cannot use `+` on `bag`
+  --> test.hex:48:31
+   |
+48 | let sum = (a: bag, b: bag) => a + b
+   |                               ^ `bag` does not implement `Num`
+   |                                 - `+` needs `Num`
+   |
+   = help: write `impl Num for bag = { ... }` next to the type to use `+`, `-`, `*`, `/`, `%` and unary `-` on it
+
+error: `for` cannot loop over this value
+  --> test.hex:50:12
+   |
+50 |   for x in b {
+   |            ^ this is `bag`
+   |
+   = help: write `impl Iterable<...> for bag = { let toArray = ... }` next to the type, giving its elements as an array
+
+error: cannot use `Iterable` in `where`
+  --> test.hex:54:39
+   |
+54 | let generic = (x: 'a): unit where 'a: Iterable => ()
+   |                                       ^^^^^^^^ not a trait `where` can name
+   |
+   = help: the built-in traits that can be used here are `Eq`, `Ord`, `Hash`, `Show` and `Num`
+
+error: `int => int` does not implement `Eq`
+  --> test.hex:56:12
+   |
+56 |   for f in ({value: (x: int) => x}) {
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^ its `impl Iterable` needs this
+   |
+   = help: functions cannot be compared or hashed; compare their results instead

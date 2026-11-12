@@ -438,6 +438,7 @@ impl Builder<'_, '_> {
             borrowed: Vec::new(),
         });
         let mut inner = Builder::new(self.cx, name, subst);
+        inner.file = self.file;
         inner.lazy = self.lazy.clone();
         inner.ret = ret_type;
         let env = inner.var(Ty::Obj);

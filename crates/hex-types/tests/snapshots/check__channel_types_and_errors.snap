@@ -41,4 +41,4 @@ error: `for` cannot loop over this value
 12 | let overSender = (tx: Channel.sender<int>) => for x in tx { Console.log(x) }
    |                                                        ^^ this is `Channel.sender<int>`
    |
-   = help: `for` loops over an array, a range such as `0 to 9`, or the receiver of a channel
+   = help: `for` loops over an array, a range such as `0 to 9`, the receiver of a channel, or a type with `impl Iterable`

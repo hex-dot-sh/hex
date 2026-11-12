@@ -160,6 +160,10 @@ impl Builder<'_, '_> {
         if self.cx.is_error_t(to) {
             return self.as_error_value(error, from, at);
         }
+        // An `impl From<from> for to` (§11, T101).
+        if let Some(func) = self.cx.conversion_impl(from, to, at) {
+            return self.let_(Ty::Obj, Value::Call(func, vec![error]));
+        }
         // The constructor `@deriving(from)` made: the one whose only
         // payload is the error's type.
         for ctor in self.cx.constructors(to) {

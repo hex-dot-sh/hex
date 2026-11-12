@@ -382,6 +382,367 @@ fn a_changed_impl_is_built_again() {
 }
 
 #[test]
+fn builtin_impls_replace_the_structural_ones() {
+    // T101 (§8, D77, D78): `impl`s of Eq, Ord, Hash and Show replace the
+    // structural traits everywhere: `==`, `compare` and sorting, keys of
+    // `Map` and `HashMap`, interpolation and `Console.log`, and inside
+    // tuples, arrays, records and variants that hold the type. A generic
+    // `impl` passes its bound on, and the built-in traits can be called
+    // by name for any type.
+    let run = run(
+        "builtinimpls",
+        r#"type user = {id: int, name: string}
+
+impl Eq for user = {
+  let equal = (a, b) => a.id == b.id
+}
+
+impl Hash for user = {
+  let hash = u => hash(u.id)
+}
+
+impl Ord for user = {
+  let compare = (a, b) => b.id - a.id
+}
+
+type point = {x: int, y: int}
+
+impl Show for point = {
+  let show = p => `<${p.x}|${p.y}>`
+}
+
+type box<'a> = {value: 'a, tag: string}
+
+impl Show for box<'a> where 'a: Show = {
+  let show = b => `[${b.tag}: ${b.value}]`
+}
+
+type shape = Dot(point) | Line(point, point)
+type team = {lead: user, size: int}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a = {id: 1, name: "a"}
+  let b = {id: 1, name: "b"}
+  let c = {id: 7, name: "c"}
+  Console.log(a == b)
+  Console.log(a != c)
+  Console.log((a, 1) == (b, 1))
+  Console.log([a] == [b])
+  Console.log({lead: a, size: 2} == {lead: b, size: 2})
+  Console.log(Some(a) == Some(c))
+  Console.log(compare(a, c))
+  Console.log(a < c)
+  Console.log([a, c, b]->Array.sort->Array.map(u => u.name))
+  Console.log(hash(a) == hash(b))
+  let mut byUser = HashMap.make()
+  byUser->HashMap.set(a, "first")
+  byUser->HashMap.set(b, "second")
+  Console.log(byUser->HashMap.get({id: 1, name: "z"}))
+  Console.log(byUser->HashMap.length)
+  let ordered = Map.empty()->Map.set(c, 3)->Map.set(a, 1)->Map.set(b, 2)
+  Console.log(ordered->Map.keys->Array.map(u => u.name))
+  let p = {x: 1, y: 2}
+  Console.log(p)
+  Console.log(`p is ${p}`)
+  Console.log(Line(p, {x: 3, y: 4}))
+  Console.log({value: p, tag: "t"})
+  Console.log({value: {value: 5, tag: "inner"}, tag: "outer"})
+  Console.log([Some(p)])
+  Console.log((p, "and", Dot(p)))
+  Console.log(Show.show(p))
+  Console.log(Show.show(3))
+  Console.log([p]->Array.map(Show.show))
+  Console.log(Eq.equal(a, b))
+  Console.log(Ord.compare(1, 2))
+  Console.log(Hash.hash(a) == hash(b))
+  Console.log(Ord.compare(a, c))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "true\ntrue\ntrue\ntrue\ntrue\nfalse\n1\nfalse\n[\"c\", \"a\", \"b\"]\ntrue\n\
+         Some(\"second\")\n1\n[\"c\", \"b\"]\n<1|2>\np is <1|2>\nLine(<1|2>, <3|4>)\n\
+         [t: <1|2>]\n[outer: [inner: 5]]\n[Some(<1|2>)]\n(<1|2>, \"and\", Dot(<1|2>))\n\
+         <1|2>\n3\n[\"<1|2>\"]\ntrue\n-1\ntrue\n1\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn num_iterable_and_from_impls_run() {
+    // T101 (§3, §6, §11, D77): `impl Num` gives the operators to a type,
+    // also in generic code; `impl Iterable` gives `for`, with `continue`
+    // and `return`, also when the operation is another function; `impl
+    // From` converts errors with `?`, one `impl` for each error type.
+    let run = run(
+        "numiterfrom",
+        r#"type money = {cents: int}
+
+impl Num for money = {
+  let add = (a, b) => {cents: a.cents + b.cents}
+  let subtract = (a, b) => {cents: a.cents - b.cents}
+  let multiply = (a, b) => {cents: a.cents * b.cents / 100}
+  let divide = (a, b) => {cents: a.cents * 100 / b.cents}
+  let remainder = (a, b) => {cents: a.cents % b.cents}
+  let negate = m => {cents: -m.cents}
+}
+
+let sum = (xs: array<'a>, zero: 'a): 'a where 'a: Num =>
+  xs->Array.reduce(zero, (acc, x) => acc + x)
+
+type stack<'a> = {items: array<'a>}
+
+impl Iterable<'a> for stack<'a> = {
+  let toArray = s => s.items
+}
+
+type rec tree = Leaf | Node(tree, int, tree)
+
+let rec walk = (t: tree): array<int> =>
+  switch t {
+  | Leaf => []
+  | Node(l, v, r) => walk(l)->Array.concat([v])->Array.concat(walk(r))
+  }
+
+impl Iterable<int> for tree = {
+  let toArray = walk
+}
+
+let firstLong = (s: stack<string>): option<string> => {
+  for word in s {
+    if String.length(word) > 3 {
+      return Some(word)
+    }
+  }
+  None
+}
+
+type dbError = NotFound(int) | Timeout
+type httpProblem = {status: int}
+type appError = Database(string) | Http(int)
+
+impl From<dbError> for appError = {
+  let from = e =>
+    switch e {
+    | NotFound(id) => Database(`missing ${id}`)
+    | Timeout => Database("timeout")
+    }
+}
+
+impl From<httpProblem> for appError = {
+  let from = p => Http(p.status)
+}
+
+let load = (id: int): result<int, dbError> => if id > 0 { Ok(id) } else { Error(NotFound(id)) }
+let fetch = (ok: bool): result<string, httpProblem> => if ok { Ok("body") } else { Error({status: 503}) }
+
+let both = (id: int, ok: bool): result<string, appError> => {
+  let n = load(id)?
+  let body = fetch(ok)?
+  Ok(`${body} ${n}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a = {cents: 150}
+  let b = {cents: 275}
+  Console.log([a + b, b - a, -a, a * {cents: 200}, b / {cents: 50}, b % a])
+  Console.log(sum([a, b, a], {cents: 0}))
+  Console.log(sum([1, 2, 3], 0))
+  Console.log([Num.add(a, b)]->Array.map(Num.negate))
+  Console.log(Num.multiply(6, 7))
+  let s = {items: ["a", "bb", "ccc"]}
+  for x in s {
+    if x == "bb" {
+      continue
+    }
+    Console.log(x)
+  }
+  Console.log(firstLong({items: ["ab", "abcd", "abcde"]}))
+  let mut total = 0
+  for v in Node(Node(Leaf, 1, Leaf), 2, Node(Leaf, 3, Leaf)) {
+    total = total + v
+  }
+  Console.log(total)
+  Console.log([both(1, true), both(0, true), both(1, false)])
+  let converted: appError = From.from(Timeout)
+  Console.log(converted)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[{cents: 425}, {cents: 125}, {cents: -150}, {cents: 300}, {cents: 550}, {cents: 125}]\n\
+         {cents: 575}\n6\n[{cents: -425}]\n42\na\nccc\nSome(\"abcd\")\n6\n\
+         [Ok(\"body 1\"), Error(Database(\"missing 0\")), Error(Http(503))]\n\
+         Database(\"timeout\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn impls_of_an_opaque_type_see_its_representation() {
+    // T101 (D29): in its own file an `opaque` type is its representation,
+    // as for the type checker, so `a + b` there is the `int`'s; elsewhere
+    // the `impl`s apply, also to a number stored without an object. An
+    // `impl Eq` compares a record that holds a function.
+    let dir = workdir("opaqueimpls");
+    std::fs::write(
+        dir.join("cents.hex"),
+        r#"pub opaque type t = int
+
+pub let make = (n: int): t => n
+
+impl Num for t = {
+  let add = (a, b) => a + b
+  let subtract = (a, b) => a - b
+  let multiply = (a, b) => a * b
+  let divide = (a, b) => a / b
+  let remainder = (a, b) => a % b
+  let negate = a => -a
+}
+
+impl Show for t = {
+  let show = c => `${c} cents`
+}
+
+impl Eq for t = {
+  let equal = (a, b) => a / 10 == b / 10
+}
+
+impl Hash for t = {
+  let hash = c => c / 10
+}
+
+pub type handler = {name: string, run: int => int}
+
+impl Eq for handler = {
+  let equal = (a, b) => a.name == b.name
+}
+"#,
+    )
+    .unwrap();
+    let file = dir.join("opaqueimpls.hex");
+    std::fs::write(
+        &file,
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a = Cents.make(12)
+  let b = Cents.make(15)
+  Console.log(a + b)
+  Console.log(-a)
+  Console.log([a, b])
+  Console.log(a == b)
+  Console.log((a, 1) == (b, 1))
+  Console.log(Some(a))
+  let mut m = HashMap.make()
+  m->HashMap.set(a, "x")
+  Console.log(m->HashMap.get(b))
+  let h1 = {name: "h", run: n => n}
+  let h2 = {name: "h", run: n => n + 1}
+  Console.log(h1 == h2)
+  Console.log([h1] == [h2])
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "27 cents\n-12 cents\n[12 cents, 15 cents]\ntrue\ntrue\nSome(12 cents)\n\
+         Some(\"x\")\ntrue\ntrue\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn operators_through_impls_count_as_plain_calls_do() {
+    // T101: a program that uses `==`, `+` and `${}` through `impl`s makes
+    // the same allocations and reference counts as one that calls plain
+    // functions for them.
+    let via_impl = r#"type money = {cents: int, label: string}
+
+impl Eq for money = {
+  let equal = (a, b) => a.cents == b.cents
+}
+
+impl Num for money = {
+  let add = (a, b) => {cents: a.cents + b.cents, label: a.label}
+  let subtract = (a, b) => {cents: a.cents - b.cents, label: a.label}
+  let multiply = (a, b) => {cents: a.cents * b.cents, label: a.label}
+  let divide = (a, b) => {cents: a.cents / b.cents, label: a.label}
+  let remainder = (a, b) => {cents: a.cents % b.cents, label: a.label}
+  let negate = m => {cents: -m.cents, label: m.label}
+}
+
+impl Show for money = {
+  let show = m => `${m.cents} ${m.label}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut total = {cents: 0, label: "usd"}
+  let mut same = 0
+  for i in 1 to 1000 {
+    let m = {cents: i % 7, label: "usd"}
+    total = total + m
+    if m == ({cents: 3, label: "eur"}) {
+      same = same + 1
+    }
+  }
+  Console.log(`${total} ${same}`)
+  Ok()
+}
+"#;
+    let by_hand = r#"type money = {cents: int, label: string}
+
+let equal = (a: money, b: money): bool => a.cents == b.cents
+let add = (a: money, b: money): money => {cents: a.cents + b.cents, label: a.label}
+let show = (m: money): string => `${m.cents} ${m.label}`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut total = {cents: 0, label: "usd"}
+  let mut same = 0
+  for i in 1 to 1000 {
+    let m = {cents: i % 7, label: "usd"}
+    total = add(total, m)
+    if equal(m, {cents: 3, label: "eur"}) {
+      same = same + 1
+    }
+  }
+  Console.log(`${show(total)} ${same}`)
+  Ok()
+}
+"#;
+    let stats = |name: &str, source: &str| {
+        let dir = workdir(name);
+        let file = dir.join(format!("{name}.hex"));
+        std::fs::write(&file, source).unwrap();
+        let built = hex_build(&dir, &file);
+        assert!(built.status.success(), "{}", text(&built).1);
+        let output = Command::new(dir.join(name))
+            .env("HEX_STATS", "1")
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(output.status.success());
+        text(&output)
+    };
+    let (impl_out, impl_stats) = stats("viaimpl", via_impl);
+    let (hand_out, hand_stats) = stats("byhand", by_hand);
+    assert_eq!(impl_out, "3003 usd 143\n");
+    assert_eq!(impl_out, hand_out);
+    assert_eq!(impl_stats, hand_stats);
+}
+
+#[test]
 fn command_line_errors() {
     for (args, message) in [
         (vec!["build"], "give one file"),
@@ -3995,6 +4356,32 @@ fn hex_test_raw(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
 const CALC_MAIN: &str = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(Calc.add(1, 2))\n  Ok()\n}\n";
 const CALC: &str =
     "pub let add = (a: int, b: int): int => a + b\nlet secret = (n: int): int => n * 2\n";
+
+#[test]
+fn test_equal_uses_builtin_impls() {
+    // T101: `Test.equal` compares through an `impl Eq`, and shows the two
+    // values of a failure through an `impl Show`.
+    let money = "pub type t = {cents: int, note: string}\n\n\
+                 impl Eq for t = {\n  let equal = (a, b) => a.cents == b.cents\n}\n\n\
+                 impl Show for t = {\n  let show = m => `${m.cents} cents`\n}\n";
+    let tests = "let testSame = () => Test.equal({cents: 5, note: \"a\"}, {cents: 5, note: \"b\"})\n\n\
+                 let testDifferent = () => Test.equal({cents: 5, note: \"a\"}, {cents: 6, note: \"a\"})\n";
+    let run = hex_test(
+        "money",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/money.hex", money),
+            ("src/money_test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stdout);
+}
 
 #[test]
 fn hex_test_reports_failures() {

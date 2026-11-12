@@ -1160,6 +1160,161 @@ fn calls_through_traits_errors() {
 }
 
 #[test]
+fn builtin_impls_are_checked() {
+    // T101 (D77, D78): `impl`s of the built-in traits. Eq gives `==` to a
+    // type that holds a function; Ord alone keeps the structural Eq; Num
+    // gives the operators; Iterable gives `for`; From gives `?`. Calls
+    // through the built-in traits need the trait, as an operator does.
+    insta::assert_snapshot!(dump(
+        r#"type user = {id: int, name: string}
+
+impl Eq for user = {
+  let equal = (a, b) => a.id == b.id
+}
+
+impl Hash for user = {
+  let hash = u => hash(u.id)
+}
+
+type withFn = {run: int => int}
+
+impl Eq for withFn = {
+  let equal = (_, _) => true
+}
+
+type byName = {name: string, id: int}
+
+impl Ord for byName = {
+  let compare = (a, b) => compare(a.name, b.name)
+}
+
+type money = {cents: int}
+
+impl Num for money = {
+  let add = (a, b) => {cents: a.cents + b.cents}
+  let subtract = (a, b) => {cents: a.cents - b.cents}
+  let multiply = (a, b) => {cents: a.cents * b.cents}
+  let divide = (a, b) => {cents: a.cents / b.cents}
+  let remainder = (a, b) => {cents: a.cents % b.cents}
+  let negate = m => {cents: -m.cents}
+}
+
+type stack<'a> = {items: array<'a>}
+
+impl Iterable<'a> for stack<'a> = {
+  let toArray = s => s.items
+}
+
+type dbError = Timeout
+type appError = Db(string) | Other(int)
+
+impl From<dbError> for appError = {
+  let from = _ => Db("timeout")
+}
+
+impl From<int> for appError = {
+  let from = n => Other(n)
+}
+
+let load = (): result<int, dbError> => Error(Timeout)
+let code = (): result<int, int> => Error(3)
+
+let sameUser = (a: user, b: user) => a == b
+let lookup = (m: HashMap.t<user, int>, u: user) => m->HashMap.get(u)
+let sameFns = (a: withFn, b: withFn) => a != b
+let sortNames = (xs: array<byName>) => xs->Array.sort
+let total = (a: money, b: money) => -(a + b) * b
+let firstWord = (s: stack<string>) => {
+  for word in s {
+    return Some(word)
+  }
+  None
+}
+let both = (): result<int, appError> => {
+  let a = load()?
+  let b = code()?
+  Ok(a + b)
+}
+let shown = x => Show.show(x)
+let equalVia = (a, b) => Eq.equal(a, b)
+let ordered = (a: user, b: user) => Hash.hash(a) + Ord.compare(1, 2)
+let summed = (a, b) => Num.add(a, b)
+"#
+    ));
+}
+
+#[test]
+fn builtin_impl_errors() {
+    // T101 (D78): a type with its own Eq has no structural Ord or Hash;
+    // Num and `for` suggest the `impl`; an `impl` twice, a wrong type,
+    // a missing operation; `From` twice for one pair, also with
+    // `@deriving(from)`; `Iterable` in `where`; a generic `impl`'s bound
+    // that fails in `for`.
+    insta::assert_snapshot!(dump(
+        r#"type user = {id: int}
+
+impl Eq for user = {
+  let equal = (a, b) => a.id == b.id
+}
+
+impl Eq for user = {
+  let equal = (_, _) => true
+}
+
+impl Show for user = {
+  let show = u => u.id
+}
+
+type money = {cents: int}
+
+impl Ord for money = {
+}
+
+type bag = {items: array<int>}
+
+type dbError = Timeout
+type appError = Db(string)
+
+impl From<dbError> for appError = {
+  let from = _ => Db("a")
+}
+
+impl From<dbError> for appError = {
+  let from = _ => Db("b")
+}
+
+@deriving(from)
+type wrapped = Wrapped(dbError)
+
+impl From<dbError> for wrapped = {
+  let from = e => Wrapped(e)
+}
+
+type box<'a> = {value: 'a}
+
+impl Iterable<'a> for box<'a> where 'a: Eq = {
+  let toArray = b => [b.value]
+}
+
+let sorted = (xs: array<user>) => xs->Array.sort
+let lookup = (m: HashMap.t<user, int>, u: user) => m->HashMap.get(u)
+let sum = (a: bag, b: bag) => a + b
+let walk = (b: bag) => {
+  for x in b {
+    Console.log(x)
+  }
+}
+let generic = (x: 'a): unit where 'a: Iterable => ()
+let functions = () => {
+  for f in ({value: (x: int) => x}) {
+    Console.log(f(1))
+  }
+}
+"#
+    ));
+}
+
+#[test]
 fn impls_are_checked() {
     // T99: each operation has the trait's type with `self` the type,
     // which guides inference; generic types with `where`, trait arguments.
@@ -1170,8 +1325,8 @@ fn impls_are_checked() {
 fn impl_errors() {
     // T99: a wrong type, an operation the trait does not declare or one
     // missing, an `impl` twice, a missing bound, a bound off the type, an
-    // operation twice, an unknown trait, a built-in trait (T101), and the
-    // trait's type arguments.
+    // operation twice, an unknown trait, and the trait's type arguments.
+    // An `impl` of a built-in trait is fine since T101.
     insta::assert_snapshot!(dump("trait Describe = {\n  let describe: self => string\n  let named: (self, string) => self\n}\n\ntype point = {x: int, y: int}\ntype box<'a> = {value: 'a}\n\nimpl Describe for point = {\n  let describe = p => p.x\n  let extra = 1\n}\n\nimpl Describe for point = {\n  let describe = p => \"again\"\n  let named = (p, _) => p\n}\n\nimpl Describe for box<'a> = {\n  let describe = b => `box ${b.value}`\n  let named = (b, _) => b\n}\n\nimpl Describe for int where 'b: Show = {\n  let describe = n => \"int\"\n  let describe = n => \"twice\"\n  let named = (n, _) => n\n}\n\nimpl Describes for point = {\n  let describe = p => \"x\"\n}\n\nimpl Show for point = {\n  let show = p => \"p\"\n}\n\ntrait Container<'a> = {\n  let first: self => option<'a>\n}\n\nimpl Container for array<int> = {\n  let first = xs => xs->Array.get(0)\n}\n"));
 }
 

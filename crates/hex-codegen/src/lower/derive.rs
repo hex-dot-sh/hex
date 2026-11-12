@@ -36,6 +36,18 @@ pub(super) enum Derive {
     Hash,
 }
 
+impl Derive {
+    /// The built-in trait and operation an `impl` gives it with (T101).
+    fn member(self) -> (&'static str, &'static str) {
+        match self {
+            Derive::Eq => ("Eq", "equal"),
+            Derive::Compare => ("Ord", "compare"),
+            Derive::Show => ("Show", "show"),
+            Derive::Hash => ("Hash", "hash"),
+        }
+    }
+}
+
 /// A part of a tuple, record or constructor payload.
 struct Part {
     /// The field's name, for a record.
@@ -69,6 +81,9 @@ impl Lowerer<'_> {
     /// and `Compare`, the value and the buffer for `Show`. `Hash` takes
     /// the value and returns an `int`.
     pub(super) fn derived(&mut self, kind: Derive, ty: &Type, at: Span) -> FuncId {
+        if let Some(operation) = self.operation(kind, ty, at) {
+            return self.through_impl(kind, ty, operation, at);
+        }
         let ty = self.unfold(ty);
         let key = (kind, format!("{ty:?}"));
         if let Some(func) = self.derived.get(&key) {
@@ -104,12 +119,86 @@ impl Lowerer<'_> {
         self.derived.insert(key, func);
         self.uncounted.insert(func);
         let mut builder = Builder::new(self, String::new(), HashMap::new());
+        builder.counted = false;
         builder.vars = if kind == Derive::Hash {
             vec![Ty::Obj]
         } else {
             vec![Ty::Obj, Ty::Obj]
         };
         builder.derive(kind, &ty, at);
+        let (vars, body) = (builder.vars, builder.body);
+        let target = &mut self.program.functions[func.0 as usize];
+        target.vars = vars;
+        target.body = body;
+        func
+    }
+
+    /// The operation of the `impl` that replaces the structural `kind`
+    /// for `ty` (T101), if `ty` has one.
+    pub(super) fn operation(&mut self, kind: Derive, ty: &Type, at: Span) -> Option<FuncId> {
+        let (trait_name, member) = kind.member();
+        self.builtin_impl(trait_name, member, ty, at)
+    }
+
+    /// The derived function for `kind` of `ty` that calls `operation`,
+    /// the `impl`'s (T101). Like the structural ones, it borrows its
+    /// arguments and counts its own references. It calls the operation as
+    /// borrowing, and [`crate::rc`] gives a reference to each argument the
+    /// operation's inferred mode takes over. A hash is mixed as an
+    /// `int`'s is, so it is never negative (D40).
+    fn through_impl(&mut self, kind: Derive, ty: &Type, operation: FuncId, at: Span) -> FuncId {
+        let key = (kind, format!("impl {ty:?}"));
+        if let Some(func) = self.derived.get(&key) {
+            return *func;
+        }
+        let stored = self.ty(ty, at);
+        let (vars, ret) = match kind {
+            Derive::Eq => (vec![stored, stored], Ty::Bool),
+            Derive::Compare => (vec![stored, stored], I64),
+            Derive::Show => (vec![stored, Ty::Obj], Ty::Unit),
+            Derive::Hash => (vec![stored], I64),
+        };
+        let params: Vec<VarId> = (0..vars.len() as u32).map(VarId).collect();
+        let func = self.add(Function {
+            name: format!("{kind:?}[{}]", self.show(ty)).to_lowercase(),
+            export: None,
+            conv: Conv::Hex,
+            params,
+            ret,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        self.derived.insert(key, func);
+        self.uncounted.insert(func);
+        let mut builder = Builder::new(self, String::new(), HashMap::new());
+        builder.counted = false;
+        builder.vars = vars;
+        let values = match kind {
+            Derive::Show | Derive::Hash => vec![VarId(0)],
+            Derive::Eq | Derive::Compare => vec![VarId(0), VarId(1)],
+        };
+        let result_ty = match kind {
+            Derive::Show => Ty::Obj,
+            Derive::Hash => I64,
+            _ => ret,
+        };
+        let result = builder.let_(result_ty, Value::Borrow(operation, values));
+        let result = match kind {
+            Derive::Show => {
+                builder.let_(
+                    Ty::Unit,
+                    Value::Runtime("hex_buf_text", vec![VarId(1), result]),
+                );
+                builder.push(Stmt::Dec(result));
+                builder.let_(Ty::Unit, Value::Const(Const::Unit))
+            }
+            Derive::Hash => builder.hash_bits(result),
+            Derive::Compare => builder.sign(result, at),
+            Derive::Eq => result,
+        };
+        builder.leave(Stmt::Return(result));
         let (vars, body) = (builder.vars, builder.body);
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
@@ -151,6 +240,9 @@ impl Lowerer<'_> {
 impl Builder<'_, '_> {
     /// Whether `a` equals `b`, two values of the concrete type `ty`.
     pub(super) fn equal(&mut self, a: VarId, b: VarId, ty: &Type, at: Span) -> VarId {
+        if let Some(result) = self.impl_call(Derive::Eq, &[a, b], ty, at) {
+            return result;
+        }
         match self.vars[a.0 as usize] {
             Ty::Obj if self.is_string(ty) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_string_eq", vec![a, b]))
@@ -166,6 +258,9 @@ impl Builder<'_, '_> {
     /// -1, 0 or 1 as `a` sorts before, with or after `b`, two values of the
     /// concrete type `ty` (D12).
     pub(super) fn ordering(&mut self, a: VarId, b: VarId, ty: &Type, at: Span) -> VarId {
+        if let Some(result) = self.impl_call(Derive::Compare, &[a, b], ty, at) {
+            return result;
+        }
         match self.vars[a.0 as usize] {
             Ty::Obj if self.is_string(ty) => {
                 self.let_(I64, Value::Runtime("hex_string_compare", vec![a, b]))
@@ -203,6 +298,11 @@ impl Builder<'_, '_> {
     /// Adds `value`, of the concrete type `ty`, to the buffer `buf` as Show
     /// writes it inside a structure (D6).
     pub(super) fn show_into(&mut self, value: VarId, ty: &Type, buf: VarId, at: Span) {
+        if self.operation(Derive::Show, ty, at).is_some() {
+            let func = self.cx.derived(Derive::Show, ty, at);
+            self.let_(Ty::Unit, Value::Borrow(func, vec![value, buf]));
+            return;
+        }
         if let Some(shown) = self.collection_text(value, ty, at, true) {
             self.let_(Ty::Unit, Value::Runtime("hex_buf_text", vec![buf, shown]));
             self.push(Stmt::Dec(shown));
@@ -257,6 +357,36 @@ impl Builder<'_, '_> {
         let buf = self.let_(Ty::Obj, Value::Runtime("hex_buf_new", Vec::new()));
         self.show_into(value, ty, buf, at);
         self.let_(Ty::Obj, Value::Runtime("hex_buf_finish", vec![buf]))
+    }
+
+    /// `kind` of `args` through the `impl` of `ty` (T101), if it has one:
+    /// a direct call where references are counted, else the derived
+    /// function that counts them.
+    fn impl_call(&mut self, kind: Derive, args: &[VarId], ty: &Type, at: Span) -> Option<VarId> {
+        let operation = self.operation(kind, ty, at)?;
+        let ret = if kind == Derive::Eq { Ty::Bool } else { I64 };
+        if !self.counted {
+            let func = self.cx.derived(kind, ty, at);
+            return Some(self.let_(ret, Value::Borrow(func, args.to_vec())));
+        }
+        let result = self.let_(ret, Value::Call(operation, args.to_vec()));
+        Some(match kind {
+            Derive::Compare => self.sign(result, at),
+            _ => result,
+        })
+    }
+
+    /// [`Lowerer::operation`], as this code sees `ty` ([`Builder::own_operation`]).
+    pub(super) fn operation(&mut self, kind: Derive, ty: &Type, at: Span) -> Option<FuncId> {
+        let (trait_name, member) = kind.member();
+        self.own_impl(trait_name, member, ty, at)
+    }
+
+    /// -1, 0 or 1 for the result of an `impl`'s `compare`, which may be
+    /// any negative or positive number: `compare` gives only those (D12).
+    fn sign(&mut self, order: VarId, at: Span) -> VarId {
+        let zero = self.let_(I64, Value::Const(Const::Int(0)));
+        self.ordering(order, zero, &Type::con(TyCon::Int), at)
     }
 
     fn is_string(&self, ty: &Type) -> bool {
@@ -615,6 +745,10 @@ impl Builder<'_, '_> {
     /// negative. Equal values, including NaN and `0.0` with `-0.0`, hash
     /// the same.
     pub(super) fn hash_value(&mut self, value: VarId, ty: &Type, at: Span) -> VarId {
+        if self.operation(Derive::Hash, ty, at).is_some() {
+            let func = self.cx.derived(Derive::Hash, ty, at);
+            return self.let_(I64, Value::Borrow(func, vec![value]));
+        }
         if self.cx.is_hash_map(ty) {
             let func = self.cx.derived(Derive::Hash, ty, at);
             return self.let_(I64, Value::Borrow(func, vec![value]));

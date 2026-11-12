@@ -102,12 +102,29 @@ impl Builder<'_, '_> {
                 return self.receive_loop(pattern, items, body, &ty, element);
             }
         }
-        let Some(element) = self.cx.element_type(&ty) else {
-            self.cx
-                .unsupported("a `for` over this value", "a later milestone", items.span);
-            return self.unit();
+        // A type with `impl Iterable` walks the array of its `toArray`
+        // (T101, D77).
+        let to_array = self.own_operation("Iterable", "toArray", &ty, items.span);
+        let (element, value) = match to_array {
+            Some((func, Type::Fun(_, array))) => {
+                let Some(element) = self.cx.element_type(&array) else {
+                    unreachable!("`toArray` gives an array");
+                };
+                let collection = self.expr(items);
+                (
+                    element,
+                    self.let_(Ty::Obj, Value::Call(func, vec![collection])),
+                )
+            }
+            _ => {
+                let Some(element) = self.cx.element_type(&ty) else {
+                    self.cx
+                        .unsupported("a `for` over this value", "a later milestone", items.span);
+                    return self.unit();
+                };
+                (element, self.expr(items))
+            }
         };
-        let value = self.expr(items);
         // A variable of its own, which assigning to `items` in the body does
         // not change.
         let array = self.var(Ty::Obj);

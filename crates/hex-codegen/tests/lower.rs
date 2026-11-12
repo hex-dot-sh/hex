@@ -256,3 +256,44 @@ fn calls_through_a_trait_are_direct_calls() {
         body("viaPlain")
     );
 }
+
+#[test]
+fn operators_through_builtin_impls_are_direct_calls() {
+    // T101: `==` and `+` on a type with `impl Eq` and `impl Num` call the
+    // `impl`'s operations directly, as calls to plain functions do. Inside
+    // a record the derived Eq calls it through a function that takes a
+    // reference for it, since derived functions count their own (T43).
+    let text = "type money = {cents: int}\n\
+                impl Eq for money = {\n  let equal = (a, b) => a.cents == b.cents\n}\n\
+                impl Num for money = {\n  let add = (a, b) => {cents: a.cents + b.cents}\n  \
+                let subtract = (a, b) => a\n  let multiply = (a, b) => a\n  \
+                let divide = (a, b) => a\n  let remainder = (a, b) => a\n  let negate = a => a\n}\n\
+                let same = (a: money, b: money) => a.cents == b.cents\n\
+                let plus = (a: money, b: money) => {cents: a.cents + b.cents}\n\
+                let viaImpl = (a: money, b: money) => a + b == b\n\
+                let viaPlain = (a: money, b: money) => same(plus(a, b), b)\n\
+                type wallet = {m: money}\n\
+                let inRecord = (a: wallet, b: wallet) => a == b\n\
+                pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                let m = {cents: 1}\n  \
+                Console.log(viaImpl(m, m))\n  Console.log(viaPlain(m, m))\n  \
+                Console.log(inRecord({m: m}, {m: m}))\n  Ok()\n}\n";
+    let lowered = ir(text);
+    insta::assert_snapshot!(lowered);
+    let body = |name: &str| {
+        let start = lowered.find(&format!("fn Main.{name}(")).expect(name);
+        let end = lowered[start..]
+            .find("\n\n")
+            .map_or(lowered.len(), |e| start + e);
+        lowered[start..end]
+            .split_once('\n')
+            .map(|(_, body)| body.to_string())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        body("viaImpl")
+            .replace("Main.Num[money].add", "Main.plus")
+            .replace("Main.Eq[money].equal", "Main.same"),
+        body("viaPlain")
+    );
+}
