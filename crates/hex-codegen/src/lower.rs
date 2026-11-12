@@ -223,6 +223,21 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 ItemKind::Module { name, items } => self.index(items, &qualify(&name.text)),
+                // The operations of an `impl`, named after it: `Describe[point].describe`
+                // (T100).
+                ItemKind::Impl {
+                    trait_ref,
+                    for_type,
+                    items,
+                    ..
+                } => {
+                    let head = match &for_type.kind {
+                        TypeExprKind::Named { path, .. } => path.last().text.clone(),
+                        _ => "_".to_string(),
+                    };
+                    let name = format!("{}[{head}]", trait_ref.path.last().text);
+                    self.index(items, &qualify(&name));
+                }
                 ItemKind::Let(binding) => self.values.push((binding, module.to_string())),
                 _ => {}
             }
@@ -1658,6 +1673,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             self.cx.unsupported("this function", "T46", callee.span);
             return self.unit();
         };
+        let id = self.through_trait(id, callee.span);
         if self.locals.contains_key(&id) || self.lazy.contains_key(&id) {
             return self.call_value(expr, callee, &values);
         }
@@ -1709,6 +1725,32 @@ impl<'a, 'b> Builder<'a, 'b> {
 }
 
 impl Builder<'_, '_> {
+    /// For an operation of a trait used at `span`, the operation of the
+    /// `impl` that covers the type `self` is there; that is what a call
+    /// through a trait calls, directly (D70, T100). Other ids as they are.
+    pub(super) fn through_trait(&mut self, id: DefId, span: Span) -> DefId {
+        let checked = self.cx.checked;
+        let Some((trait_id, sig)) = checked
+            .traits
+            .iter()
+            .find(|(_, sig)| sig.members.iter().any(|(m, _)| *m == id))
+        else {
+            return id;
+        };
+        let used = self.type_at(span);
+        let mut subst = HashMap::new();
+        bind(&checked.def_types[&id].ty, &used, &mut subst);
+        let Some(self_ty) = subst.get(&sig.self_var) else {
+            return id;
+        };
+        checked
+            .impls
+            .iter()
+            .filter(|record| record.trait_def == *trait_id && covers(&record.for_type, self_ty))
+            .find_map(|record| record.members.iter().find(|(m, _)| *m == id))
+            .map_or(id, |(_, operation)| *operation)
+    }
+
     /// The instance of the function `id` that `callee` calls: the callee's
     /// type at the call gives its type arguments.
     fn instance_at(&mut self, callee: &Expr, id: DefId) -> FuncId {
@@ -1818,6 +1860,25 @@ fn order_ty() -> Ty {
     Ty::Int {
         bits: 64,
         signed: true,
+    }
+}
+
+/// Whether `concrete` is `general` with its variables replaced.
+fn covers(general: &Type, concrete: &Type) -> bool {
+    match (general, concrete) {
+        (Type::Var(_), _) => true,
+        (Type::Con(x, xs), Type::Con(y, ys)) => {
+            x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| covers(a, b))
+        }
+        (Type::Tuple(xs), Type::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| covers(a, b))
+        }
+        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+            ps.len() == qs.len()
+                && ps.iter().zip(qs).all(|(p, q)| covers(&p.ty, &q.ty))
+                && covers(r, s)
+        }
+        _ => false,
     }
 }
 

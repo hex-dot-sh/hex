@@ -550,6 +550,7 @@ impl Builder<'_, '_> {
 
     /// The value of the variable or function `id`, used at `expr`.
     pub(super) fn value_of(&mut self, expr: &Expr, id: DefId) -> VarId {
+        let id = self.through_trait(id, expr.span);
         if let Some(&var) = self.locals.get(&id) {
             return if self.boxes.contains(&id) {
                 self.read_box(var, id)

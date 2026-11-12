@@ -1145,13 +1145,18 @@ fn trait_declaration_errors() {
 }
 
 #[test]
-fn trait_operations_are_not_called_yet() {
-    // T98: calls and `where` bounds come with `impl` (T99, T100).
-    insta::assert_snapshot!(dump(
-        "trait Describe = {\n  let describe: self => string\n}\n\
-         let useIt = (p: int) => Describe.describe(p)\n\
-         let bound = (x: 'a): string where 'a: Describe => \"x\"\n"
-    ));
+fn calls_through_traits() {
+    // T100, D70: through the trait's name, with `where` or bounds inferred,
+    // `impl`s of generic types whose bounds pass on, and trait arguments
+    // the type decides.
+    insta::assert_snapshot!(dump("trait Describe = {\n  let describe: self => string\n  let named: (self, string) => self\n}\n\ntype point = {x: int, y: int, label: string}\n\nimpl Describe for point = {\n  let describe = p => `${p.label}(${p.x}, ${p.y})`\n  let named = (p, label) => {...p, label}\n}\n\nimpl Describe for int = {\n  let describe = n => `int ${n}`\n  let named = (n, _) => n\n}\n\ntype box<'a> = {value: 'a}\n\nimpl Describe for box<'a> where 'a: Describe = {\n  let describe = b => `box of ${b.value->Describe.describe}`\n  let named = (b, label) => {value: b.value->Describe.named(label)}\n}\n\nlet twice = (x: 'a): string where 'a: Describe => `${Describe.describe(x)} ${x->Describe.describe}`\n\nlet inferred = x => Describe.describe(Describe.named(x, \"renamed\"))\n\ntrait Container<'a> = {\n  let first: self => option<'a>\n}\n\nimpl Container<int> for array<int> = {\n  let first = xs => xs->Array.get(0)\n}\n"));
+}
+
+#[test]
+fn calls_through_traits_errors() {
+    // T100: a type with no `impl`, a variable without `where`, an `impl`'s
+    // bound that fails inside, and a trait argument the type decides.
+    insta::assert_snapshot!(dump("trait Describe = {\n  let describe: self => string\n}\n\ntype point = {x: int}\ntype box<'a> = {value: 'a}\n\nimpl Describe for point = {\n  let describe = p => `point ${p.x}`\n}\n\nimpl Describe for box<'a> where 'a: Describe = {\n  let describe = b => `box of ${b.value->Describe.describe}`\n}\n\ntrait Container<'a> = {\n  let first: self => option<'a>\n}\n\nimpl Container<int> for array<int> = {\n  let first = xs => xs->Array.get(0)\n}\n\nlet noImpl = () => Describe.describe(\"text\")\n\nlet noBound = (x: 'a): string => Describe.describe(x)\n\nlet deep = () => Describe.describe({value: \"inner\"})\n\nlet wrongArg = (): option<string> => [1]->Container.first\n"));
 }
 
 #[test]

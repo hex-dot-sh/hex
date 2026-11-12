@@ -227,6 +227,7 @@ impl Builder<'_, '_> {
     fn callee(&mut self, callee: &Expr) -> Callee {
         if let ExprKind::Var(path) = &callee.kind {
             if let Some(&id) = self.cx.res.uses.get(&path.last().span) {
+                let id = self.through_trait(id, callee.span);
                 let local = self.locals.contains_key(&id) || self.lazy.contains_key(&id);
                 if !local && self.cx.bodies.contains_key(&id) {
                     let scheme = self.cx.checked.def_types[&id].clone();

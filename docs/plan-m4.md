@@ -275,7 +275,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
       - `array<int>` dan `array<string>` boleh punya `impl` masing-masing.
     - **Belum:** anggota `impl` belum menghasilkan kode, karena belum ada
       yang memanggilnya (T100).
-- [ ] **T100: Memanggil anggota trait dan bound `where`** (D70).
+- [x] **T100: Memanggil anggota trait dan bound `where`** (D70).
   - **Pemanggilan:** anggota dipanggil dengan sintaks D70, dan `where 'a:
     Trait` berlaku untuk trait buatan pengguna. Generalisasi menyimpulkan
     bound, seperti untuk trait bawaan sekarang.
@@ -289,6 +289,53 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - snapshot IR: panggilan lewat trait sama dengan panggilan langsung ke
       fungsi `impl`-nya;
     - cache monomorphization (T95) tetap benar setelah `impl` berubah.
+  - **Catatan hasil.**
+    - **Obligasi:**
+      - setiap variabel tipe di `Subst` membawa trait buatan sendiri yang
+        dibutuhkannya, beserta argumen trait-nya, seperti `Traits` untuk
+        trait bawaan;
+      - ikut di-generalize dan di-instantiate lewat `Scheme::declared`;
+      - setiap anggota trait membawa "`self`: Trait<params>".
+    - **Saat terikat:**
+      - variabel rigid harus punya bound itu di `where`;
+      - tipe lain membutuhkan satu kepala `impl` (`Subst::impls`) yang
+        menutupinya. Kepala itu di-instantiate dan diunifikasi, sehingga
+        bound `where` milik `impl` berlaku untuk bagian-bagian tipenya,
+        dan argumen trait mengikuti `impl`;
+      - satu tipe punya satu `impl` per trait (coherence), jadi tipe
+        menentukan argumennya;
+      - tanpa `impl`, hasilnya error "`string` does not implement
+        `Describe`" dengan saran `impl`;
+      - lebih dari satu `impl` yang mungkin memberi error "cannot tell
+        which `impl`".
+    - **Pra-langkah:** kepala `impl` didaftarkan sebelum isi item lain
+      dicek, jadi kode di atas sebuah `impl` tetap bisa memakainya.
+    - **Inferensi:** fungsi tanpa anotasi mendapat bound yang
+      disimpulkan (`'a => string where 'a: Describe`). Printer skema
+      mencetak bound trait buatan sendiri, juga di hover.
+    - **`where`:**
+      - nama trait di `where` kini diselesaikan oleh resolver, dengan
+        saran yang juga menyebut trait bawaan;
+      - `where 'a: Container` belum bisa menulis argumen trait. Argumennya
+        menjadi variabel anotasi baru, jadi fungsi generik belum bisa
+        menghubungkan argumen trait ke tipe lain di signature-nya. Dengan
+        inferensi, hal ini sudah bisa.
+    - **Lowering:**
+      - anggota `impl` diberi nama `Describe[point].describe` dan masuk ke
+        `bodies`;
+      - di tiga titik pengambilan fungsi (panggilan, panggilan berlabel,
+        dan nilai fungsi), `through_trait` memilih anggota `impl` yang
+        menutupi tipe `self` di titik itu;
+      - snapshot IR membuktikan panggilan lewat trait sama dengan
+        panggilan langsung.
+    - **Test:** snapshot checker untuk panggilan dan error-nya, snapshot
+      IR, e2e di kedua backend (termasuk `Array.map(Describe.describe)` dan
+      leak check), serta rebuild dengan cache setelah isi `impl` berubah.
+    - **Penjaga:** dengan load 12–29, penjaga menandai HTTP plaintext 64
+      koneksi (rasio −6%) di kedua run. Binary server benchmark buatan
+      compiler sebelum dan sesudah T100 identik byte demi byte, jadi angka
+      itu noise. Baseline tidak diubah. Linux tidak dijalankan, karena
+      runtime tidak berubah.
 - [ ] **T101: `impl` untuk trait bawaan** (reference §8, tabel trait).
   - **Eq, Ord, Hash, Show:** `impl` menggantikan versi struktural di
     semua tempat: `==` dan `compare`, kode turunan tipe yang memuatnya,

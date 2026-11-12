@@ -367,6 +367,9 @@ pub fn holds_function(ty: &Type, incomparable: &HashSet<DefId>) -> bool {
 pub struct Scheme {
     pub vars: Vec<TyVar>,
     pub bounds: Vec<(TyVar, Traits)>,
+    /// The traits declared in the program that variables need, with the
+    /// traits' type arguments (T100).
+    pub declared: Vec<(TyVar, DefId, Vec<Type>)>,
     pub ty: Type,
 }
 
@@ -375,6 +378,7 @@ impl Scheme {
         Scheme {
             vars: Vec::new(),
             bounds: Vec::new(),
+            declared: Vec::new(),
             ty,
         }
     }
@@ -470,6 +474,42 @@ pub enum Mismatch {
     /// `ty` does not implement `missing`. For an annotation variable, its
     /// `where` clause does not list it.
     Trait { ty: Type, missing: Trait },
+    /// No `impl` of the declared trait `missing` covers `ty`; for an
+    /// annotation variable, its `where` clause does not list it (T100).
+    Declared { ty: Type, missing: DefId },
+    /// More than one `impl` of `missing` could cover `ty`, which inference
+    /// left partly open.
+    Ambiguous { ty: Type, missing: DefId },
+}
+
+/// An `impl` of a declared trait as unification sees it (T100): the type
+/// it is for, generic in the `impl`'s variables with their bounds.
+#[derive(Clone, Debug)]
+pub struct ImplHead {
+    pub trait_def: DefId,
+    pub scheme: Scheme,
+    /// The trait's type arguments, in the scheme's variables.
+    pub args: Vec<Type>,
+}
+
+/// Whether some type is both `a` and `b`, the variables of either being
+/// any type: two `impl`s of one trait for them would overlap (§8).
+pub fn overlaps(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Var(_), _) | (_, Type::Var(_)) | (Type::Error, _) | (_, Type::Error) => true,
+        (Type::Con(x, xs), Type::Con(y, ys)) => {
+            x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+        }
+        (Type::Tuple(xs), Type::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+        }
+        (Type::Fun(xs, x), Type::Fun(ys, y)) => {
+            xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|(a, b)| overlaps(&a.ty, &b.ty))
+                && overlaps(x, y)
+        }
+        _ => false,
+    }
 }
 
 /// What [`Subst`] knows about one variable.
@@ -489,6 +529,10 @@ struct VarInfo {
     /// The code that first required a trait, for an error when the type
     /// is never found (D21.9).
     origin: Option<Span>,
+    /// The traits declared in the program it must implement, with their
+    /// type arguments (T100). One type has one `impl` of a trait (§8), so
+    /// the type decides the arguments.
+    declared: Vec<(DefId, Vec<Type>)>,
 }
 
 /// The bindings of unification variables (a union-find with the
@@ -504,6 +548,8 @@ pub struct Subst {
     /// Declared types that hold a function somewhere in their body. Like a
     /// function they can be shown, but never compared or hashed (§8).
     pub incomparable: HashSet<DefId>,
+    /// The `impl`s of declared traits checked so far (T100).
+    pub impls: Vec<ImplHead>,
 }
 
 impl Subst {
@@ -546,6 +592,7 @@ impl Subst {
             rigid,
             traits: Traits::default(),
             origin: None,
+            declared: Vec::new(),
         });
         Type::Var(var)
     }
@@ -588,6 +635,76 @@ impl Subst {
 
     pub fn traits(&self, var: TyVar) -> Traits {
         self.vars[var.0 as usize].traits
+    }
+
+    /// Records that the annotation variable `var` implements the declared
+    /// trait `t`, as its `where` says (T100).
+    pub fn add_declared(&mut self, var: TyVar, t: DefId, args: Vec<Type>) {
+        let declared = &mut self.vars[var.0 as usize].declared;
+        if !declared.iter().any(|(d, _)| *d == t) {
+            declared.push((t, args));
+        }
+    }
+
+    /// The declared traits `var` must implement (T100).
+    pub fn declared(&self, var: TyVar) -> &[(DefId, Vec<Type>)] {
+        &self.vars[var.0 as usize].declared
+    }
+
+    /// Requires `ty` to implement the declared trait `missing` (T100). A
+    /// variable remembers it; an annotation variable must list it in its
+    /// `where`; another type needs the one `impl` that covers it, whose
+    /// variables then get that `impl`'s bounds.
+    pub fn require_declared(
+        &mut self,
+        ty: &Type,
+        missing: DefId,
+        args: &[Type],
+        origin: Option<Span>,
+    ) -> Result<(), Mismatch> {
+        let ty = self.shallow(ty);
+        match &ty {
+            Type::Error => Ok(()),
+            Type::Var(var) => {
+                let info = &mut self.vars[var.0 as usize];
+                if let Some((_, known)) = info.declared.iter().find(|(d, _)| *d == missing) {
+                    let known = known.clone();
+                    return self.unify_all(&known, args);
+                }
+                if info.rigid.is_some() {
+                    return Err(Mismatch::Declared { ty, missing });
+                }
+                info.declared.push((missing, args.to_vec()));
+                if info.origin.is_none() {
+                    info.origin = origin;
+                }
+                Ok(())
+            }
+            _ => {
+                let resolved = self.resolve(&ty);
+                let mut covering = self.impls.iter().filter(|head| {
+                    head.trait_def == missing && overlaps(&head.scheme.ty, &resolved)
+                });
+                let Some(head) = covering.next().cloned() else {
+                    return Err(Mismatch::Declared { ty, missing });
+                };
+                if covering.next().is_some() {
+                    return Err(Mismatch::Ambiguous { ty, missing });
+                }
+                let fresh = self.fresh_map(&head.scheme, origin);
+                let instance = substitute(&head.scheme.ty, &fresh);
+                self.unify(&instance, &ty)?;
+                let known: Vec<Type> = head.args.iter().map(|a| substitute(a, &fresh)).collect();
+                self.unify_all(&known, args)
+            }
+        }
+    }
+
+    fn unify_all(&mut self, xs: &[Type], ys: &[Type]) -> Result<(), Mismatch> {
+        for (x, y) in xs.iter().zip(ys) {
+            self.unify(x, y)?;
+        }
+        Ok(())
     }
 
     pub fn origin(&self, var: TyVar) -> Option<Span> {
@@ -711,18 +828,20 @@ impl Subst {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
             (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
-                let VarInfo {
-                    level,
-                    traits,
-                    origin,
-                    ..
-                } = self.vars[var.0 as usize];
+                let info = &self.vars[var.0 as usize];
+                let (level, traits, origin) = (info.level, info.traits, info.origin);
+                let declared = info.declared.clone();
                 if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
                 // After an error the variable becomes `Error`, so the same
                 // mistake is not reported again at each use.
-                let result = self.satisfy(other, traits, origin);
+                let mut result = self.satisfy(other, traits, origin);
+                for (missing, args) in declared {
+                    if result.is_ok() {
+                        result = self.require_declared(other, missing, &args, origin);
+                    }
+                }
                 let ty = if result.is_ok() {
                     other.clone()
                 } else {
@@ -795,20 +914,52 @@ impl Subst {
             .map(|var| (*var, self.traits(*var)))
             .filter(|(_, traits)| !traits.is_empty())
             .collect();
-        Scheme { vars, bounds, ty }
+        let mut declared = Vec::new();
+        for var in &vars {
+            for (t, args) in self.declared(*var).to_vec() {
+                let args = args.iter().map(|a| self.resolve(a)).collect();
+                declared.push((*var, t, args));
+            }
+        }
+        Scheme {
+            vars,
+            bounds,
+            declared,
+            ty,
+        }
     }
 
     /// A copy of the scheme's type with fresh variables, used at `span`.
     pub fn instantiate(&mut self, scheme: &Scheme, span: Span) -> Type {
+        self.instantiate_at(scheme, Some(span))
+    }
+
+    fn instantiate_at(&mut self, scheme: &Scheme, span: Option<Span>) -> Type {
+        let fresh = self.fresh_map(scheme, span);
+        substitute(&scheme.ty, &fresh)
+    }
+
+    /// A fresh variable for each of `scheme`'s, with its bounds.
+    fn fresh_map(&mut self, scheme: &Scheme, span: Option<Span>) -> HashMap<TyVar, Type> {
         let fresh: HashMap<TyVar, Type> = scheme.vars.iter().map(|v| (*v, self.fresh())).collect();
         for (var, traits) in &scheme.bounds {
             if let Some(Type::Var(new)) = fresh.get(var) {
                 let info = &mut self.vars[new.0 as usize];
                 info.traits = *traits;
-                info.origin = Some(span);
+                info.origin = span;
             }
         }
-        substitute(&scheme.ty, &fresh)
+        for (var, t, args) in &scheme.declared {
+            if let Some(Type::Var(new)) = fresh.get(var) {
+                let args = args.iter().map(|a| substitute(a, &fresh)).collect();
+                let info = &mut self.vars[new.0 as usize];
+                if !info.declared.iter().any(|(d, _)| d == t) {
+                    info.declared.push((*t, args));
+                }
+                info.origin = info.origin.or(span);
+            }
+        }
+        fresh
     }
 }
 
@@ -890,6 +1041,11 @@ impl<'a> Printer<'a> {
                     .map(move |t| format!("{var}: {}", t.name()))
             })
             .collect();
+        let mut bounds = bounds;
+        for (var, t, _) in &scheme.declared {
+            let var = self.write(&Type::Var(*var));
+            bounds.push(format!("{var}: {}", (self.type_name)(*t)));
+        }
         if bounds.is_empty() {
             ty
         } else {

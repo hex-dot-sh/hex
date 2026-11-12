@@ -343,6 +343,45 @@ fn impls_build() {
 }
 
 #[test]
+fn calls_through_traits_run() {
+    // T100, D70: calls through a trait, with `where`, inferred bounds, an
+    // `impl` of a generic type whose bound passes on, trait arguments, and
+    // an operation as a function value.
+    let run = run("traitcalls", "trait Describe = {\n  let describe: self => string\n  let named: (self, string) => self\n}\n\ntype point = {x: int, y: int, label: string}\n\nimpl Describe for point = {\n  let describe = p => `${p.label}(${p.x}, ${p.y})`\n  let named = (p, label) => {...p, label}\n}\n\nimpl Describe for int = {\n  let describe = n => `int ${n}`\n  let named = (n, _) => n\n}\n\ntype box<'a> = {value: 'a}\n\nimpl Describe for box<'a> where 'a: Describe = {\n  let describe = b => `box of ${b.value->Describe.describe}`\n  let named = (b, label) => {value: b.value->Describe.named(label)}\n}\n\nlet twice = (x: 'a): string where 'a: Describe => `${Describe.describe(x)} ${x->Describe.describe}`\n\nlet inferred = x => Describe.describe(Describe.named(x, \"renamed\"))\n\ntrait Container<'a> = {\n  let first: self => option<'a>\n}\n\nimpl Container<int> for array<int> = {\n  let first = xs => xs->Array.get(0)\n}\n\npub let main = (_args: array<string>): result<unit, Error.t> => {\n  let p = {x: 1, y: 2, label: \"p\"}\n  Console.log(p->Describe.describe)\n  Console.log(twice(7))\n  Console.log(inferred(p))\n  Console.log({value: {value: 3}}->Describe.describe)\n  Console.log([p, {...p, x: 5}]->Array.map(Describe.describe))\n  Console.log([4, 5]->Container.first)\n  Ok()\n}\n", &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "p(1, 2)\nint 7 int 7\nrenamed(1, 2)\nbox of box of int 3\n\
+         [\"p(1, 2)\", \"p(5, 2)\"]\nSome(4)\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_changed_impl_is_built_again() {
+    // T100 with the cache of T95: a rebuild after an `impl` changed runs
+    // the new code.
+    if release() {
+        return;
+    }
+    let dir = workdir("implcache");
+    let source = |word: &str| {
+        format!(
+            "trait Describe = {{\n  let describe: self => string\n}}\n\
+             type point = {{x: int}}\n\
+             impl Describe for point = {{\n  let describe = p => `{word} ${{p.x}}`\n}}\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             Console.log({{x: 1}}->Describe.describe)\n  Ok()\n}}\n"
+        )
+    };
+    std::fs::write(dir.join("app.hex"), source("first")).unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "first 1\n");
+    std::fs::write(dir.join("app.hex"), source("second")).unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "second 1\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn command_line_errors() {
     for (args, message) in [
         (vec!["build"], "give one file"),

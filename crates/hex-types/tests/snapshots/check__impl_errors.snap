@@ -11,6 +11,41 @@ error: cannot find trait `Describes`
    |
    = help: did you mean `Describe`?
 
+error: `Describe` is implemented twice for `point`
+  --> test.hex:14:6
+   |
+ 9 | impl Describe for point = {
+   |      -------- first implemented here
+...
+14 | impl Describe for point = {
+   |      ^^^^^^^^ implemented again here
+   |
+   = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: `'b` is not a variable of the `impl`'s type
+  --> test.hex:24:29
+   |
+24 | impl Describe for int where 'b: Show = {
+   |                             ^^ not in the type after `for`
+   |
+   = help: bound a variable of the type, or remove `'b` from `where`
+
+error: `impl` blocks for built-in traits are not supported yet
+  --> test.hex:34:6
+   |
+34 | impl Show for point = {
+   |      ^^^^ planned for M4
+   |
+   = help: Eq, Ord, Hash and Show come automatically for now
+
+error: `Container` takes 1 type argument, but 0 were given
+  --> test.hex:42:6
+   |
+42 | impl Container for array<int> = {
+   |      ^^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `Container<'a>`
+
 error: mismatched types
   --> test.hex:10:23
    |
@@ -33,17 +68,6 @@ error: `impl Describe for point` does not define `named`
   |
   = help: add `let named = ...`, of type `(point, string) => point`
 
-error: `Describe` is implemented twice for `point`
-  --> test.hex:14:6
-   |
- 9 | impl Describe for point = {
-   |      -------- first implemented here
-...
-14 | impl Describe for point = {
-   |      ^^^^^^^^ implemented again here
-   |
-   = help: remove one of them: a program has one `impl` of a trait for a type
-
 error: cannot use `${}` on `'a`
   --> test.hex:20:30
    |
@@ -51,14 +75,6 @@ error: cannot use `${}` on `'a`
    |                              ^^^^^^^ `'a` might not implement `Show`
    |
    = help: add `where 'a: Show` after the type of the `impl`
-
-error: `'b` is not a variable of the `impl`'s type
-  --> test.hex:24:29
-   |
-24 | impl Describe for int where 'b: Show = {
-   |                             ^^ not in the type after `for`
-   |
-   = help: bound a variable of the type, or remove `'b` from `where`
 
 error: `describe` is defined twice in this `impl`
   --> test.hex:26:7
@@ -69,19 +85,3 @@ error: `describe` is defined twice in this `impl`
    |       ^^^^^^^^ defined again here
    |
    = help: remove one of them
-
-error: `impl` blocks for built-in traits are not supported yet
-  --> test.hex:34:6
-   |
-34 | impl Show for point = {
-   |      ^^^^ planned for M4
-   |
-   = help: Eq, Ord, Hash and Show come automatically for now
-
-error: `Container` takes 1 type argument, but 0 were given
-  --> test.hex:42:6
-   |
-42 | impl Container for array<int> = {
-   |      ^^^^^^^^^ wrong number of type arguments
-   |
-   = help: write `Container<'a>`

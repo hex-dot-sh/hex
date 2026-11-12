@@ -16,7 +16,7 @@ expression: "dump(\"\\\ntrait Container<'a> = {\n      ^trait\n                ^
     test.hex:1:17-1:19
     test.hex:2:29-2:31
 @30 member
-  hover: self => option<'a>
+  hover: self => option<'a> where self: Container
   def: test.hex:2:7-2:12
   type: -
   refs:
@@ -37,7 +37,7 @@ expression: "dump(\"\\\ntrait Container<'a> = {\n      ^trait\n                ^
     test.hex:1:17-1:19
     test.hex:2:29-2:31
 @62 two
-  hover: (self, string) => self
+  hover: (self, string) => self where self: Container
   def: test.hex:3:7-3:12
   type: -
   refs:

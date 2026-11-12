@@ -225,3 +225,34 @@ fn channel_receive_loop() {
          Ok()\n}\n"
     ));
 }
+
+#[test]
+fn calls_through_a_trait_are_direct_calls() {
+    // T100, D70: `p->Describe.describe` calls the `impl`'s operation for
+    // the type, directly, as a call to a plain function does: the two
+    // functions below lower to the same body.
+    let text = "trait Describe = {\n  let describe: self => string\n}\n\
+                type point = {x: int}\n\
+                impl Describe for point = {\n  let describe = p => `point ${p.x}`\n}\n\
+                let plain = (p: point) => `point ${p.x}`\n\
+                let viaTrait = (p: point) => p->Describe.describe\n\
+                let viaPlain = (p: point) => p->plain\n\
+                pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                Console.log(viaTrait({x: 1}))\n  Console.log(viaPlain({x: 1}))\n  Ok()\n}\n";
+    let lowered = ir(text);
+    insta::assert_snapshot!(lowered);
+    let body = |name: &str| {
+        let start = lowered.find(&format!("fn Main.{name}(")).expect(name);
+        let end = lowered[start..]
+            .find("\n\n")
+            .map_or(lowered.len(), |e| start + e);
+        lowered[start..end]
+            .split_once('\n')
+            .map(|(_, body)| body.to_string())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        body("viaTrait").replace("Main.Describe[point].describe", "Main.plain"),
+        body("viaPlain")
+    );
+}

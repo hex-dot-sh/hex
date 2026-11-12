@@ -1,0 +1,42 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\ntype point = {x: int}\\ntype box<'a> = {value: 'a}\\n\\nimpl Describe for point = {\\n  let describe = p => `point ${p.x}`\\n}\\n\\nimpl Describe for box<'a> where 'a: Describe = {\\n  let describe = b => `box of ${b.value->Describe.describe}`\\n}\\n\\ntrait Container<'a> = {\\n  let first: self => option<'a>\\n}\\n\\nimpl Container<int> for array<int> = {\\n  let first = xs => xs->Array.get(0)\\n}\\n\\nlet noImpl = () => Describe.describe(\\\"text\\\")\\n\\nlet noBound = (x: 'a): string => Describe.describe(x)\\n\\nlet deep = () => Describe.describe({value: \\\"inner\\\"})\\n\\nlet wrongArg = (): option<string> => [1]->Container.first\\n\")"
+---
+noImpl: () => string
+noBound: 'a => string
+deep: () => string
+wrongArg: () => option<string>
+
+error: `string` does not implement `Describe`
+  --> test.hex:24:38
+   |
+24 | let noImpl = () => Describe.describe("text")
+   |                    ----------------- the parameter's type comes from here
+   |                                      ^^^^^^ expected a type that implements `Describe`, found `string`
+   |
+   = help: write `impl Describe for string = { ... }` next to `Describe`
+
+error: `'a` might not implement `Describe`
+  --> test.hex:26:52
+   |
+26 | let noBound = (x: 'a): string => Describe.describe(x)
+   |                                  ----------------- the parameter's type comes from here
+   |                                                    ^ expected a type that implements `Describe`, found `'a`
+   |
+   = help: add `where 'a: Describe` to the function's signature
+
+error: `string` does not implement `Describe`
+  --> test.hex:28:36
+   |
+28 | let deep = () => Describe.describe({value: "inner"})
+   |                  ----------------- the parameter's type comes from here
+   |                                    ^^^^^^^^^^^^^^^^ expected a type that implements `Describe`, found `box<string>`
+   |
+   = help: write `impl Describe for string = { ... }` next to `Describe`
+
+error: mismatched types
+  --> test.hex:30:38
+   |
+30 | let wrongArg = (): option<string> => [1]->Container.first
+   |                    -------------- the return type is declared here
+   |                                      ^^^^^^^^^^^^^^^^^^^^ expected `option<string>`, found `option<int>`

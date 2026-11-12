@@ -9,6 +9,22 @@ unused: 'a => 'a
 typo: 'a => 'a
 unknown: 'a => 'a
 
+error: cannot find trait `Ordd`
+ --> test.hex:5:34
+  |
+5 | let typo = (a: 'a): 'a where 'a: Ordd => a
+  |                                  ^^^^ not found
+  |
+  = help: did you mean `Ord`?
+
+error: cannot find trait `Display`
+ --> test.hex:6:37
+  |
+6 | let unknown = (a: 'a): 'a where 'a: Display => a
+  |                                     ^^^^^^^ not found
+  |
+  = help: the built-in traits are `Eq`, `Ord`, `Hash`, `Show` and `Num`; declare others with `trait Display = { ... }`
+
 error: `'b` does not appear in the function's signature
  --> test.hex:4:32
   |
@@ -16,19 +32,3 @@ error: `'b` does not appear in the function's signature
   |                                ^^ not used by any parameter or the return type
   |
   = help: use `'b` in a parameter's type, or remove this bound
-
-error: cannot use `Ordd` in `where`
- --> test.hex:5:34
-  |
-5 | let typo = (a: 'a): 'a where 'a: Ordd => a
-  |                                  ^^^^ not a built-in trait
-  |
-  = help: did you mean `Ord`?
-
-error: cannot use `Display` in `where`
- --> test.hex:6:37
-  |
-6 | let unknown = (a: 'a): 'a where 'a: Display => a
-  |                                     ^^^^^^^ not a built-in trait
-  |
-  = help: the traits that can be used here are `Eq`, `Ord`, `Hash`, `Show` and `Num`

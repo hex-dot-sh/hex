@@ -1191,6 +1191,7 @@ impl<'a> Resolver<'a> {
                 self.type_expr(annotation);
                 for bound in bounds {
                     self.type_var(&bound.var);
+                    self.trait_use(&bound.trait_name);
                 }
                 let id = self.define(
                     Ns::Value,
@@ -1232,6 +1233,7 @@ impl<'a> Resolver<'a> {
                 self.type_expr(for_type);
                 for bound in bounds {
                     self.type_var(&bound.var);
+                    self.trait_use(&bound.trait_name);
                 }
                 // `self` is written without a declaration, so it has no span.
                 let self_id = self.new_def("self", DefKind::TypeVar, None);
@@ -1531,18 +1533,19 @@ impl<'a> Resolver<'a> {
                 Some(id) => id,
                 None => {
                     let text = &last.text;
-                    let traits: Vec<&str> = self
+                    let mut traits: Vec<&str> = self
                         .scopes
                         .iter()
                         .flat_map(|scope| scope.modules.iter())
                         .filter(|(_, id)| self.res.defs[id.0 as usize].kind == DefKind::Trait)
                         .map(|(n, _)| n.as_str())
                         .collect();
+                    traits.extend(["Eq", "Ord", "Hash", "Show", "Num"]);
                     let help = match closest(text, traits) {
                         Some(c) => format!("did you mean `{c}`?"),
                         None => format!(
-                            "declare it with `trait {text} = {{ ... }}`, or name a trait of \
-                             another module, as in `Shapes.{text}`"
+                            "the built-in traits are `Eq`, `Ord`, `Hash`, `Show` and `Num`; \
+                             declare others with `trait {text} = {{ ... }}`"
                         ),
                     };
                     self.report(
@@ -1625,6 +1628,7 @@ impl<'a> Resolver<'a> {
             self.type_expr(annotation);
             for bound in bounds {
                 self.type_var(&bound.var);
+                self.trait_use(&bound.trait_name);
             }
             let earlier = self
                 .scope()
@@ -1926,6 +1930,7 @@ impl<'a> Resolver<'a> {
         }
         for bound in &function.bounds {
             self.type_var(&bound.var);
+            self.trait_use(&bound.trait_name);
         }
         self.expr(&function.body);
         self.scopes.pop();
