@@ -178,7 +178,7 @@ Hex's main runtime costs are reference counting and allocation, so the plan atta
 
 ### Request arenas
 
-Each HTTP handler runs with its own arena: everything the request allocates goes there and is freed in one step when the response is sent, with no per-object counting. Escape analysis, which the compiler already runs to choose stack or heap, finds values that outlive the request (sent on a channel, stored in a `Shared` value, put in a cache) and allocates those on the normal heap instead. Handlers need no annotations, and `Arena.scope(f)` gives the same behaviour to other request-shaped work such as queue consumers.
+Each HTTP handler runs with its own arena: everything the request allocates goes there and is freed in one step when the response is sent, with no per-object freeing. Escape analysis, which the compiler already runs to choose stack or heap, finds values that outlive the request (sent on a channel, stored in a `Shared` value, put in a cache) and allocates those on the normal heap instead. Handlers need no annotations, and `Arena.scope(f)` gives the same behaviour to other request-shaped work such as queue consumers.
 
 ### Data layout
 

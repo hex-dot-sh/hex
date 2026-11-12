@@ -1311,6 +1311,10 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** (a): tetap D22, `modify` selalu menyalin (dangkal
   setelah Perceus). Kalimat "in place" di reference §12 perlu diubah di
   Doc spec.
+- **Dampak ke spec:** `docs/spec/reference.md` §12 diperbarui pada
+  2026-11-13: butir "In place when possible" menjadi "All or nothing"
+  (salinan dangkal, panic meninggalkan nilai lama). Doc spec perlu isi
+  yang sama.
 - **Status:** diputuskan (Damaera, 2026-11-06)
 
 ## [2026-11-07] D64. Closure saat borrow inference (T82)
@@ -1411,6 +1415,9 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** (a): arena dinamis per task, objek arena tetap dihitung,
   salinan dalam ke heap di titik keluar, dan objek lama tidak unik selama
   arena aktif. Kalimat spec diubah di Doc spec.
+- **Dampak ke spec:** `docs/spec/overview.md` (Request arenas)
+  diperbarui pada 2026-11-13: "with no per-object counting" menjadi "with
+  no per-object freeing". Doc spec perlu isi yang sama.
 - **Status:** diputuskan (Damaera, 2026-11-10)
 
 ## [2026-11-11] D66. Deque work-stealing untuk scheduler (T89)

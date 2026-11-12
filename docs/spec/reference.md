@@ -492,7 +492,7 @@ Task.scope(s => {
 | `for x in rx` | Receives until the last sender is dropped |
 
 - **Reads never wait.** `get` returns an immutable snapshot, so readers and writers never block each other; updates to one `Shared` value run one at a time.
-- **In place when possible.** `modify` changes the value in place when no reader still holds an old snapshot, and copies it otherwise.
+- **All or nothing.** `modify` gives `f` a copy to change and stores it when `f` returns, so a panic in `f` leaves the old value. The copy is shallow: only the parts `f` changes are copied.
 - **Hex picks the method.** A number updates with a single atomic instruction and larger values with a short internal lock; code never sees a lock.
 - **Crossing tasks:** a task may capture immutable values, `Shared` values and channels; `let mut` variables cannot cross.
 - **Cancellation** takes effect at io calls and other suspension points.

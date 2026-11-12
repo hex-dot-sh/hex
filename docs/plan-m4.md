@@ -937,9 +937,12 @@ hex-lsp     completion, signature help, rename, workspace symbol,
 - **Registry:** layanan registry di hex.sh. M4 membuat format, klien dan
   `hex publish` ke registry lokal (sesuai D72).
 - **Tooling:** `hex prof` dan `hex html-to-hex` (M5).
-- **Masih terbuka dari sebelumnya:** D25 (`Fs.open`), dan Doc spec yang
-  perlu diperbarui untuk D60, D63, D65 dan target Performance plan
-  (`docs/bench/m3.md`).
+- **Masih terbuka dari sebelumnya:** D25 (`Fs.open`), dan target
+  Performance plan (`docs/bench/m3.md`, D62), yang dimasukkan ke spec oleh
+  pemiliknya.
+- **Spec (2026-11-13):** `docs/spec/` kini memuat D63 (reference §12, "All
+  or nothing") dan D65 (overview, "no per-object freeing"). D60 tidak
+  mengubah teks `docs/spec/`. Doc spec di luar repo perlu isi yang sama.
 
 ### F5. Perbaikan setelah tinjauan T102–T113 (2026-11-12)
 
