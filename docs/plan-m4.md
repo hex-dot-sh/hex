@@ -654,7 +654,7 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - **Pemeriksaan:** tes kedua crate lolos, clippy `-D warnings` lolos.
       Runtime tidak berubah, jadi penjaga statistik dan Linux tidak
       dijalankan.
-- [ ] **T108: `[native]` di `hex build`.**
+- [x] **T108: `[native]` di `hex build`.**
   - **Build:** `cargo build` untuk crate native sebagai staticlib, yang
     di-link dengan program; berlaku di Cranelift dan LLVM.
   - **Binding:** `src/native.hex` ditulis ulang hanya kalau isinya
@@ -664,6 +664,31 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     yang jelas.
   - **Paket:** paket dependency yang punya `[native]` di-build dari
     sumber (D74).
+  - **Catatan hasil.**
+    - **Build:** `cargo rustc --crate-type staticlib`. Arsip itu di-link
+      sesudah objek program dan sebelum `libhex_runtime.a`, di Cranelift
+      dan LLVM (`--release` juga membangun crate-nya dengan
+      `cargo --release`). Dependency `path` dan yang dari registry
+      diperlakukan sama.
+    - **Binding:** `src/native.hex` diawali `// hex-native: <paket>`.
+      `resize_image` menjadi `resizeImage`, dan simbol C-nya
+      `hex_export_<paket>_resizeImage` seperti T107. Berkas itu ditulis
+      ulang hanya kalau teksnya berubah.
+    - **Panggilan:** deklarasi tanpa badan di berkas itu menjadi panggilan
+      C. Argumen objek tetap milik pemanggil; nilai kembali milik
+      pemanggil.
+    - **Error:** tanpa `Cargo.toml`, `cargo` tidak ada, tipe yang tidak
+      bisa menyeberang (misalnya `bool`), dan kegagalan `cargo` disebut
+      dengan nama crate-nya.
+    - **`hex dev`:** mengawasi `.rs`, `Cargo.toml`, dan `Cargo.lock` di
+      direktori crate, dan melewatkan `target/`.
+    - **Test:** `slugify`, `resizeImage`, dan `ping` dari dependency,
+      Cranelift dan `--release`, tanpa sisa objek. `hex dev` melihat
+      perubahan sumber Rust. Snapshot `hex.toml` untuk `[native]` yang
+      belum lengkap.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime tidak berubah.
+      Penjaga statistik di macOS lolos. Linux tidak dijalankan di mesin
+      ini.
 - [ ] **T109: `#[hex::record]`, `#[hex::variant]`, `#[hex::opaque]`.**
   - **Record dan variant:** menjadi tipe Hex dengan tata letak runtime.
   - **Opaque:** menjadi tipe opaque, dan `Drop` Rust berjalan saat

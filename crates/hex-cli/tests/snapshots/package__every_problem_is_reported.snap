@@ -1,6 +1,6 @@
 ---
 source: crates/hex-cli/tests/package.rs
-expression: "manifest_error(\"e-all\",\n\"[package]\\n\\\n         name = \\\"a/b\\\"\\n\\\n         version = \\\"\\\"\\n\\\n         hex = \\\"9\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"hex/postgres\\\" = \\\"2.3\\\"\\n\\\n         \\n\\\n         [native]\\n\\\n         crate = \\\"native\\\"\\n\")"
+expression: "manifest_error(\"e-all\",\n\"[package]\\n\\\n         name = \\\"a/b\\\"\\n\\\n         version = \\\"\\\"\\n\\\n         hex = \\\"9\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"hex/postgres\\\" = \\\"2.3\\\"\\n\\\n         \\n\\\n         [native]\\n\\\n         extra = \\\"no\\\"\\n\")"
 ---
 error: `a/b` is not a valid package name
  --> hex.toml:2:8
@@ -26,12 +26,20 @@ error: unknown Hex language version `9`
   |
   = help: this compiler supports `hex = "0.1"`
 
-error: native code from Rust is planned for M4
+error: `[native]` needs `crate`
  --> hex.toml:9:1
   |
 9 | [native]
   | ^^^^^^^^
   |
-  = help: remove this section; Hex code cannot call Rust yet
+  = help: add `crate = "native"`, the Cargo package directory
 
-hex: could not read `hex.toml` (4 errors)
+error: unknown native field `extra`
+  --> hex.toml:10:1
+   |
+10 | extra = "no"
+   | ^^^^^
+   |
+   = help: `[native]` has `crate`, the Cargo package directory
+
+hex: could not read `hex.toml` (5 errors)

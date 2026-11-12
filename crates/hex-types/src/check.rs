@@ -679,6 +679,22 @@ impl Checker<'_> {
         }
     }
 
+    /// `native.hex` written by `hex build`: its `pub let` lines have a type
+    /// and no body, and they call the Rust crate (T108).
+    fn native_binding(&self) -> bool {
+        let Some(name) = self.res.file_names.get(self.file as usize) else {
+            return false;
+        };
+        if !crate::native::is_bindings(name) {
+            return false;
+        }
+        self.res
+            .files
+            .iter()
+            .find(|file| file.id == self.file)
+            .is_some_and(|file| crate::native::package_of(file.file.text()).is_some())
+    }
+
     /// The module and name of the stdlib type `ty`, such as `("Shared",
     /// "t")`.
     fn stdlib_type(&self, ty: &Type) -> Option<(&str, &str)> {
@@ -927,7 +943,16 @@ impl Checker<'_> {
                     annotation,
                     bounds,
                 } => {
-                    if !stdlib {
+                    let native = self.native_binding();
+                    if native && !matches!(annotation.kind, TypeExprKind::Function { .. }) {
+                        let text = &name.text;
+                        self.report(
+                            Diagnostic::error(format!("`{text}` is not a function"), name.span)
+                                .with_label("a native binding is a function")
+                                .with_help(format!("write `pub let {text}: a => b`")),
+                        );
+                    }
+                    if !stdlib && !native {
                         let text = &name.text;
                         self.report(
                             Diagnostic::error(format!("`{text}` has no value"), name.span)

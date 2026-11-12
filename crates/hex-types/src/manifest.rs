@@ -45,6 +45,9 @@ pub struct Parsed {
     pub dependencies: Vec<DepDecl>,
     /// `[registry]`, if the file has one (T104).
     pub registry: Option<RegistryDecl>,
+    /// `[native] crate`, the Cargo package directory relative to this
+    /// file, if the section is present (T108).
+    pub native: Option<String>,
 }
 
 /// `path` is a directory; `url` is `https://` or `file://`.
@@ -572,6 +575,7 @@ enum Section {
     Package,
     Dependencies,
     Registry,
+    Native,
     /// A section this compiler does not read. Its fields are skipped.
     Skip,
 }
@@ -591,6 +595,8 @@ struct Parser<'a> {
     opened_registry: bool,
     registry_path: Option<(String, Span)>,
     registry_url: Option<(String, Span)>,
+    native_header: Option<Span>,
+    native_crate: Option<(String, Span)>,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -613,6 +619,8 @@ impl<'a> Parser<'a> {
             opened_registry: false,
             registry_path: None,
             registry_url: None,
+            native_header: None,
+            native_crate: None,
             dep_keys: Vec::new(),
             deps: Vec::new(),
         }
@@ -621,6 +629,7 @@ impl<'a> Parser<'a> {
     fn finish(mut self) -> Result<Parsed, Vec<Diagnostic>> {
         self.require();
         let registry = self.registry_decl();
+        let native = self.native_decl();
         self.diagnostics.sort_by_key(|d| d.primary.span.start);
         if self.diagnostics.is_empty() {
             Ok(Parsed {
@@ -630,6 +639,7 @@ impl<'a> Parser<'a> {
                 version: self.version.unwrap_or_default(),
                 dependencies: self.deps,
                 registry,
+                native,
             })
         } else {
             Err(self.diagnostics)
@@ -756,12 +766,25 @@ impl<'a> Parser<'a> {
             self.section = Section::Skip;
             return;
         }
-        // Reference §13: Rust code behind `#[hex::export]` (D54).
-        if name == "native" || name.starts_with("native.") {
+        if name == "native" {
+            if self.native_header.is_some() {
+                self.error(
+                    "duplicate section `[native]`",
+                    span,
+                    "keep a single `[native]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.native_header = Some(span);
+                self.section = Section::Native;
+            }
+            return;
+        }
+        if name.starts_with("native.") {
             self.error(
-                "native code from Rust is planned for M4",
+                format!("`[{name}]` is not how the native crate is written"),
                 span,
-                "remove this section; Hex code cannot call Rust yet",
+                "write `[native]` and `crate = \"native\"`",
             );
             self.section = Section::Skip;
             return;
@@ -772,7 +795,7 @@ impl<'a> Parser<'a> {
             self.error(
                 format!("unknown section `[{name}]`"),
                 span,
-                "remove it; `hex.toml` has `[package]`, `[dependencies]` and `[registry]`",
+                "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[registry]` and `[native]`",
             );
         }
         self.section = Section::Skip;
@@ -803,6 +826,12 @@ impl<'a> Parser<'a> {
             let value = self.string_value();
             self.finish_line();
             self.set_registry(&key, key_span, value);
+            return;
+        }
+        if self.section == Section::Native {
+            let value = self.string_value();
+            self.finish_line();
+            self.set_native(&key, key_span, value);
             return;
         }
         let value = self.string_value();
@@ -1027,6 +1056,50 @@ impl<'a> Parser<'a> {
             return;
         }
         *slot = Some((text, span));
+    }
+
+    fn set_native(&mut self, key: &str, key_span: Span, value: Option<(String, Span)>) {
+        if key != "crate" {
+            self.error(
+                format!("unknown native field `{key}`"),
+                key_span,
+                "`[native]` has `crate`, the Cargo package directory",
+            );
+            return;
+        }
+        let Some((text, span)) = value else {
+            return;
+        };
+        if text.is_empty() {
+            self.error(
+                "`crate` must not be empty",
+                span,
+                "write the Cargo package directory, as in `crate = \"native\"`",
+            );
+            return;
+        }
+        if self.native_crate.is_some() {
+            self.error(
+                "`crate` is set twice",
+                key_span,
+                "keep a single `crate` line",
+            );
+            return;
+        }
+        self.native_crate = Some((text, span));
+    }
+
+    fn native_decl(&mut self) -> Option<String> {
+        let header = self.native_header?;
+        let Some((path, _)) = self.native_crate.clone() else {
+            self.error(
+                "`[native]` needs `crate`",
+                header,
+                "add `crate = \"native\"`, the Cargo package directory",
+            );
+            return None;
+        };
+        Some(path)
     }
 
     fn registry_decl(&mut self) -> Option<RegistryDecl> {

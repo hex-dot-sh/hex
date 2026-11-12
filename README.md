@@ -56,7 +56,7 @@ Yang ada sekarang:
 - **Tooling:** `hex build` (`--release` dengan LLVM), `hex dev`, `hex
   test`, `hex fmt`, dan `hex lsp` untuk editor.
 
-Yang belum ada: `[native]` di `hex build`, `hex doc`, dan LSP lengkap (M4), klien
+Yang belum ada: `#[hex::record]`, `#[export(blocking)]`, `hex doc`, dan LSP lengkap (M4), klien
 HTTP, TLS, HTTP/2 dan driver database (M5).
 
 ## Mulai
@@ -91,6 +91,8 @@ persis beserta checksum-nya. `hex add greet` menulis syarat itu ke
 `hex.toml` tanpa mengubah baris lain, lalu memperbarui `hex.lock`.
 `#[export]` di crate `hex-ffi` menyalin `String`, `Vec`, `Option`,
 `Result`, dan angka ke nilai Hex; `resize_image` menjadi `resizeImage`.
+`[native] crate = "native"` membuat `hex build` mengompilasi crate itu
+dan menulis `src/native.hex`.
 
 ```bash
 cd examples/todo-api

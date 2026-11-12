@@ -136,10 +136,10 @@ fn version_dependencies_need_a_registry() {
 }
 
 #[test]
-fn native_is_planned_for_m4() {
+fn native_needs_a_crate_directory() {
     insta::assert_snapshot!(manifest_error(
-        "e-native-m4",
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n"
+        "e-native",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\n"
     ));
 }
 
@@ -246,7 +246,7 @@ fn every_problem_is_reported() {
          \"hex/postgres\" = \"2.3\"\n\
          \n\
          [native]\n\
-         crate = \"native\"\n"
+         extra = \"no\"\n"
     ));
 }
 
@@ -1194,4 +1194,277 @@ path = \"../reg\"
             already.1, missing.1, version.1
         )
     );
+}
+
+fn hex_ffi() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../hex-ffi")
+        .canonicalize()
+        .unwrap()
+}
+
+fn write_native_crate(dir: &Path, cargo_name: &str, body: &str) {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"{cargo_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nhex-ffi = {{ path = \"{}\" }}\n",
+            hex_ffi().display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/lib.rs"), body).unwrap();
+}
+
+#[test]
+fn a_native_crate_is_linked_into_the_program() {
+    // T108: `hex build` compiles [native] with cargo, writes src/native.hex
+    // only when it changes, and links the staticlib. A dependency's native
+    // crate is built from source too. Cranelift and, with --release, LLVM.
+    runtime();
+    let root = TempDir::new("native-link");
+    let ffi_body = "\
+use hex_ffi::export;
+
+#[export]
+pub fn slugify(title: String) -> String {
+    title.to_lowercase()
+}
+
+#[export]
+pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
+    if width == 0 {
+        Err(String::from(\"width must be positive\"))
+    } else {
+        Ok(bytes)
+    }
+}
+";
+    let app = root.path().join("app");
+    let side = root.path().join("side");
+    write_native_crate(&app.join("native"), "native", ffi_body);
+    write_native_crate(
+        &side.join("native"),
+        "side",
+        "use hex_ffi::export;\n\n#[export]\npub fn ping() -> String { String::from(\"pong\") }\n",
+    );
+    std::fs::create_dir_all(side.join("src")).unwrap();
+    std::fs::write(
+        side.join("hex.toml"),
+        "[package]\nname = \"side\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\nside = { path = \"../side\" }\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Native.slugify(\"Hello\"))\n  \
+         Console.log(Side.Native.ping())\n  \
+         switch Native.resizeImage([1u8, 2u8], 0u32) {\n  \
+         | Ok(_) => Console.log(\"ok\")\n  \
+         | Error(message) => Console.log(message)\n  \
+         }\n  \
+         Ok()\n}\n",
+    )
+    .unwrap();
+    let build = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap()
+    };
+    let built = build(&["build"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let bindings = std::fs::read_to_string(app.join("src/native.hex")).unwrap();
+    assert!(
+        bindings.starts_with("// hex-native: native\n"),
+        "{bindings}"
+    );
+    assert!(
+        bindings.contains("pub let slugify: string => string\n"),
+        "{bindings}"
+    );
+    assert!(
+        bindings.contains("pub let resizeImage: (array<u8>, u32) => result<array<u8>, string>\n"),
+        "{bindings}"
+    );
+    let side_bindings = std::fs::read_to_string(side.join("src/native.hex")).unwrap();
+    assert!(
+        side_bindings.contains("pub let ping: () => string\n"),
+        "{side_bindings}"
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "stdout:\n{}stderr:\n{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "hello\npong\nwidth must be positive\n"
+    );
+    let modified = app
+        .join("src/native.hex")
+        .metadata()
+        .unwrap()
+        .modified()
+        .unwrap();
+    let again = build(&["build"]);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(
+        app.join("src/native.hex")
+            .metadata()
+            .unwrap()
+            .modified()
+            .unwrap(),
+        modified,
+        "src/native.hex is rewritten only when its text changes"
+    );
+
+    let released = build(&["build", "--release"]);
+    assert!(
+        released.status.success(),
+        "{}",
+        String::from_utf8_lossy(&released.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "hello\npong\nwidth must be positive\n"
+    );
+}
+
+#[test]
+fn native_build_errors_name_the_crate() {
+    runtime();
+    let root = TempDir::new("native-err");
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"missing\"\n",
+    )
+    .unwrap();
+    let missing = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(!missing.status.success(), "{stderr}");
+    assert!(stderr.contains("no `Cargo.toml`"), "{stderr}");
+
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n#[export]\npub fn flag(value: bool) -> bool { value }\n",
+    );
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    let bad = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(!bad.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("cannot cross the bridge") && stderr.contains("bool"),
+        "{stderr}"
+    );
+
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n#[export]\npub fn slugify(title: String) -> String { title }\n",
+    );
+    let no_cargo = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .env("PATH", root.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&no_cargo.stderr);
+    assert!(!no_cargo.status.success(), "{stderr}");
+    assert!(stderr.contains("cannot run `cargo`"), "{stderr}");
+}
+
+#[test]
+fn dev_watches_the_native_crate() {
+    runtime();
+    let root = TempDir::new("native-dev");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n#[export]\npub fn word() -> String { String::from(\"one\") }\n",
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Native.word())\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("dev")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("hex runs");
+    let stdout = lines(child.stdout.take().unwrap());
+    let stderr = lines(child.stderr.take().unwrap());
+    let _running = Running(child);
+    wait_for(&stdout, "one");
+    std::fs::write(
+        app.join("native/src/lib.rs"),
+        "use hex_ffi::export;\n\n#[export]\npub fn word() -> String { String::from(\"two\") }\n",
+    )
+    .unwrap();
+    wait_for(&stderr, "change detected");
+    wait_for(&stdout, "two");
 }

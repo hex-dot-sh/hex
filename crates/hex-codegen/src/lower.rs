@@ -130,6 +130,25 @@ fn lower_as(
 }
 
 impl Lowerer<'_> {
+    /// The C symbol of a generated native binding, or `None` when `id` is
+    /// an ordinary function. The symbol string lives for the process.
+    fn native_symbol(&mut self, id: DefId) -> Option<&'static str> {
+        let def = self.res.def(id);
+        let path = self.res.file_names.get(def.file as usize)?;
+        if !hex_types::native::is_bindings(path) {
+            return None;
+        }
+        let text = self
+            .files
+            .iter()
+            .find(|file| file.name() == path)
+            .map(|file| file.text())
+            .unwrap_or("");
+        let package = hex_types::native::package_of(text)?;
+        let symbol = format!("hex_export_{package}_{}", def.name);
+        Some(Box::leak(symbol.into_boxed_str()))
+    }
+
     /// The program, with its counts inserted, or the errors.
     fn finish(self) -> Result<Program, Vec<Diagnostic>> {
         if !self.diagnostics.is_empty() {
@@ -1938,6 +1957,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             let func = self.instance_at(callee, id);
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             return self.let_(ret, Value::Call(func, args));
+        }
+        if let Some(symbol) = self.cx.native_symbol(id) {
+            let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
+            return self.let_(ret, Value::Runtime(symbol, args));
         }
         if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
             // `toJson` or `fromJson` of a type with `@deriving(json)`.

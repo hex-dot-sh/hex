@@ -8,8 +8,8 @@
 //! behavior (D19) and does not read `hex.toml`.
 //!
 //! `[dependencies]` names other packages (T103). A `path` is a package on
-//! disk. A version is downloaded from `[registry]` (T104). `[native]` is
-//! still rejected (D54).
+//! disk. A version is downloaded from `[registry]` (T104). `[native]` is a
+//! Cargo crate built and linked by `hex build` (T108).
 
 use std::path::{Path, PathBuf};
 

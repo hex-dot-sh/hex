@@ -13,6 +13,7 @@ mod cli;
 mod dev;
 mod fmt;
 mod lsp;
+mod native;
 mod package;
 mod publish;
 mod test;

@@ -75,8 +75,15 @@ pub fn run(args: &[String]) -> ExitCode {
         println!("?     {}  no test files", pkg.name);
         return ExitCode::SUCCESS;
     }
+    let natives = match crate::native::prepare(Path::new("."), &pkg.deps, false) {
+        Ok(natives) => natives,
+        Err(message) => {
+            eprintln!("hex: {message}");
+            return ExitCode::from(FAILED);
+        }
+    };
     let binary = std::env::temp_dir().join(format!("hex-test-{}-{}", std::process::id(), pkg.name));
-    if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary, &pkg.deps) {
+    if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary, &pkg.deps, &natives) {
         return ExitCode::from(status);
     }
     let mut command = Command::new(&binary);
@@ -142,6 +149,7 @@ fn build_tests(
     name: &str,
     binary: &Path,
     deps: &[DepRoot],
+    natives: &[PathBuf],
 ) -> Result<(), u8> {
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
@@ -174,7 +182,7 @@ fn build_tests(
     })?;
     // The package is the working directory.
     let stem = format!("{name}-test");
-    build::emit(&program, &stem, Opt::None, binary, Path::new("")).map_err(|message| {
+    build::emit(&program, &stem, Opt::None, binary, Path::new(""), natives).map_err(|message| {
         eprintln!("hex: {message}");
         FAILED
     })

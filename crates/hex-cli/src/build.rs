@@ -38,7 +38,8 @@ to the file.
 
 With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex` and modules are found in `src/`. The binary is named after
-the package, so package `todo-api` writes `./todo-api`.
+the package, so package `todo-api` writes `./todo-api`. `[native]` builds
+that Cargo crate and links it; `src/native.hex` is the generated bindings.
 
 A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
@@ -120,7 +121,7 @@ pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
 
 /// Builds `path` into a binary in the directory `dir`, named after the file.
 pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
-    compile(path, opt, dir, None, &[])
+    compile(path, opt, dir, None, &[], &[])
 }
 
 /// Builds `path` into `dir`, naming the binary `name` (a package build).
@@ -132,7 +133,16 @@ pub(crate) fn build_named(
     name: &str,
     deps: &[DepRoot],
 ) -> Result<PathBuf, u8> {
-    compile(path, opt, dir, Some(name), deps)
+    let package_dir = path
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(Path::new("."));
+    let natives =
+        crate::native::prepare(package_dir, deps, opt == Opt::Speed).map_err(|message| {
+            eprintln!("hex: {message}");
+            FAILED
+        })?;
+    compile(path, opt, dir, Some(name), deps, &natives)
 }
 
 /// Builds `path` into a binary in the directory `dir`.
@@ -142,6 +152,7 @@ fn compile(
     dir: &Path,
     name: Option<&str>,
     deps: &[DepRoot],
+    natives: &[PathBuf],
 ) -> Result<PathBuf, u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
@@ -223,7 +234,15 @@ fn compile(
         Some(_) => path.parent().and_then(Path::parent),
         None => path.parent(),
     };
-    emit(&program, &stem, opt, &output, root.unwrap_or(Path::new(""))).map_err(fail)?;
+    emit(
+        &program,
+        &stem,
+        opt,
+        &output,
+        root.unwrap_or(Path::new("")),
+        natives,
+    )
+    .map_err(fail)?;
     Ok(output)
 }
 
@@ -241,6 +260,7 @@ pub(crate) fn emit(
     opt: Opt,
     output: &Path,
     root: &Path,
+    natives: &[PathBuf],
 ) -> Result<(), String> {
     let object = match opt {
         Opt::None => {
@@ -268,7 +288,7 @@ pub(crate) fn emit(
             cli::io_text(&e)
         )
     })?;
-    let linked = link(&object_path, &runtime, output);
+    let linked = link(&object_path, &runtime, natives, output);
     let _ = std::fs::remove_file(&object_path);
     linked
 }
@@ -337,9 +357,14 @@ fn runtime_lib() -> Result<PathBuf, String> {
 }
 
 /// Links the program's object with the runtime into `output` with `cc`.
-fn link(object: &Path, runtime: &Path, output: &Path) -> Result<(), String> {
+/// `natives` are static libraries from `[native]` crates (T108).
+fn link(object: &Path, runtime: &Path, natives: &[PathBuf], output: &Path) -> Result<(), String> {
     let mut cc = Command::new("cc");
-    cc.arg(object).arg(runtime).arg("-o").arg(output);
+    cc.arg(object);
+    for native in natives {
+        cc.arg(native);
+    }
+    cc.arg(runtime).arg("-o").arg(output);
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     if cfg!(target_os = "macos") {

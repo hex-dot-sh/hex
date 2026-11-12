@@ -33,7 +33,8 @@ in memory starts fresh. When the build fails, its errors are shown and
 `hex dev` waits for the next change. Stop it with Ctrl-C.
 
 With no file, in a directory that has `hex.toml`, the program is
-`src/main.hex`.
+`src/main.hex`. A `[native]` crate is watched too, so a change to its
+Rust sources rebuilds the program.
 ";
 
 /// How often the files are looked at.
@@ -49,15 +50,24 @@ pub fn snapshot(root: &Path) -> Snapshot {
 }
 
 /// The `.hex` files under every directory in `roots`.
+#[cfg(test)]
 pub fn snapshot_all(roots: &[PathBuf]) -> Snapshot {
+    snapshot_dev(roots, &[])
+}
+
+/// `.hex` files under `roots`, plus Rust sources under `native_dirs`.
+fn snapshot_dev(roots: &[PathBuf], native_dirs: &[PathBuf]) -> Snapshot {
     let mut files = Snapshot::new();
     for root in roots {
-        walk(root, &mut files);
+        walk(root, &mut files, false);
+    }
+    for dir in native_dirs {
+        walk(dir, &mut files, true);
     }
     files
 }
 
-fn walk(dir: &Path, files: &mut Snapshot) {
+fn walk(dir: &Path, files: &mut Snapshot, code: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -70,9 +80,14 @@ fn walk(dir: &Path, files: &mut Snapshot) {
         };
         if meta.is_dir() {
             if !name.starts_with('.') && name != "target" {
-                walk(&path, files);
+                walk(&path, files, code);
             }
-        } else if path.extension().is_some_and(|e| e == "hex") {
+        } else if path.extension().is_some_and(|e| e == "hex")
+            || (code
+                && (name == "Cargo.toml"
+                    || name == "Cargo.lock"
+                    || path.extension().is_some_and(|e| e == "rs")))
+        {
             files.insert(path, (meta.modified().ok(), meta.len()));
         }
     }
@@ -130,6 +145,11 @@ pub fn run(args: &[String]) -> ExitCode {
     for dep in &deps {
         watch.push(dep.src.clone());
     }
+    let native_dirs = if name.is_some() {
+        crate::native::crate_dirs(root.parent().unwrap_or(Path::new(".")), &deps)
+    } else {
+        Vec::new()
+    };
     let mut dev = Dev {
         path,
         name,
@@ -138,12 +158,14 @@ pub fn run(args: &[String]) -> ExitCode {
         args: program_args.to_vec(),
         child: None,
     };
-    let mut seen = snapshot_all(&watch);
     dev.restart();
+    // After the first build, so a generated `src/native.hex` is already
+    // part of what we compare (T108).
+    let mut seen = snapshot_dev(&watch, &native_dirs);
     loop {
         std::thread::sleep(POLL);
         dev.check_exit();
-        let now = snapshot_all(&watch);
+        let now = snapshot_dev(&watch, &native_dirs);
         if now == seen {
             continue;
         }
@@ -152,7 +174,7 @@ pub fn run(args: &[String]) -> ExitCode {
         seen = now;
         loop {
             std::thread::sleep(POLL);
-            let now = snapshot_all(&watch);
+            let now = snapshot_dev(&watch, &native_dirs);
             if now == seen {
                 break;
             }
