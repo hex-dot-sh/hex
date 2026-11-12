@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: "hints.join(\"\\n\")"
+---
+let total<: int>
+let double = (n<: int>
+  let sum<: int>
+  | Some(v<: int>
+  let inner = x<: 'a>

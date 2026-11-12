@@ -432,7 +432,7 @@ pub enum Pins<'a> {
 /// A problem [`solve`] found, in the file of requirement `origin`.
 #[derive(Debug)]
 pub struct SolveError {
-    pub diagnostic: Diagnostic,
+    pub diagnostic: Box<Diagnostic>,
     pub origin: usize,
 }
 
@@ -447,11 +447,13 @@ pub fn solve(
     let mut needs = Vec::new();
     for root in roots {
         let spec = requirement(root.version).map_err(|()| SolveError {
-            diagnostic: Diagnostic::error(
-                format!("version `{}` must be `2.3` or `2.3.1`", root.version),
-                root.span,
-            )
-            .with_help("`2.3` means the newest `2.3.0` or later before `3.0.0`"),
+            diagnostic: Box::new(
+                Diagnostic::error(
+                    format!("version `{}` must be `2.3` or `2.3.1`", root.version),
+                    root.span,
+                )
+                .with_help("`2.3` means the newest `2.3.0` or later before `3.0.0`"),
+            ),
             origin: root.origin,
         })?;
         needs.push(Need {
@@ -475,8 +477,10 @@ pub fn solve(
         return Ok(chosen);
     }
     Err(solver.failure.unwrap_or_else(|| SolveError {
-        diagnostic: Diagnostic::error("cannot choose the versions", Span::empty(0))
-            .with_help("check the requirements in `hex.toml`"),
+        diagnostic: Box::new(
+            Diagnostic::error("cannot choose the versions", Span::empty(0))
+                .with_help("check the requirements in `hex.toml`"),
+        ),
         origin: 0,
     }))
 }
@@ -516,7 +520,7 @@ impl Solver<'_, '_> {
     fn catalog(&mut self, need: &Need) -> Result<BTreeMap<String, Release>, SolveError> {
         load_catalog(&mut self.catalogs, self.registry, &need.id, need.span).map_err(|diagnostic| {
             SolveError {
-                diagnostic,
+                diagnostic: Box::new(diagnostic),
                 origin: need.origin,
             }
         })
@@ -540,11 +544,13 @@ impl Solver<'_, '_> {
             self.steps += 1;
             if self.steps > STEPS {
                 return Err(SolveError {
-                    diagnostic: Diagnostic::error(
-                        "the requirements have too many combinations to try",
-                        first.span,
-                    )
-                    .with_help("require narrower versions, such as `2.3.1`"),
+                    diagnostic: Box::new(
+                        Diagnostic::error(
+                            "the requirements have too many combinations to try",
+                            first.span,
+                        )
+                        .with_help("require narrower versions, such as `2.3.1`"),
+                    ),
                     origin: first.origin,
                 });
             }
@@ -552,14 +558,16 @@ impl Solver<'_, '_> {
             let mut added = Vec::new();
             for (dep, text) in &release.dependencies {
                 let spec = requirement(text).map_err(|()| SolveError {
-                    diagnostic: Diagnostic::error(
-                        format!(
+                    diagnostic: Box::new(
+                        Diagnostic::error(
+                            format!(
                             "`{id}` {version} depends on `{dep}` version `{text}`, which is not \
                              `2.3` or `2.3.1`"
                         ),
-                        first.span,
-                    )
-                    .with_help("publish that package again with a version requirement"),
+                            first.span,
+                        )
+                        .with_help("publish that package again with a version requirement"),
+                    ),
                     origin: first.origin,
                 })?;
                 let mut chain = first.chain.clone();
@@ -627,7 +635,7 @@ impl Solver<'_, '_> {
             if let Some(release) = catalog.get(&pin.version) {
                 if release.checksum != pin.checksum {
                     return Err(SolveError {
-                        diagnostic: Diagnostic::error(
+                        diagnostic: Box::new(Diagnostic::error(
                             format!(
                                 "`hex.lock` checksum for `{id}` {} does not match the registry",
                                 pin.version
@@ -637,7 +645,7 @@ impl Solver<'_, '_> {
                         .with_help(
                             "a published version must never change; if the registry was rebuilt \
                              on purpose, delete `hex.lock` to resolve again",
-                        ),
+                        )),
                         origin: first.origin,
                     });
                 }
@@ -646,21 +654,25 @@ impl Solver<'_, '_> {
         if let Pins::Exact(_) = self.pins {
             let Some(pin) = pin else {
                 return Err(SolveError {
-                    diagnostic: Diagnostic::error(format!("`hex.lock` has no `{id}`"), first.span)
-                        .with_help("delete `hex.lock` to resolve versions again"),
+                    diagnostic: Box::new(
+                        Diagnostic::error(format!("`hex.lock` has no `{id}`"), first.span)
+                            .with_help("delete `hex.lock` to resolve versions again"),
+                    ),
                     origin: first.origin,
                 });
             };
             if !catalog.contains_key(&pin.version) {
                 return Err(SolveError {
-                    diagnostic: Diagnostic::error(
-                        format!(
-                            "`hex.lock` lists `{id}` {}, which the registry does not have",
-                            pin.version
-                        ),
-                        first.span,
-                    )
-                    .with_help("delete `hex.lock` if the registry was rebuilt"),
+                    diagnostic: Box::new(
+                        Diagnostic::error(
+                            format!(
+                                "`hex.lock` lists `{id}` {}, which the registry does not have",
+                                pin.version
+                            ),
+                            first.span,
+                        )
+                        .with_help("delete `hex.lock` if the registry was rebuilt"),
+                    ),
                     origin: first.origin,
                 });
             }
@@ -768,9 +780,11 @@ fn conflict(id: &str, needs: &[Need], catalog: &BTreeMap<String, Release>) -> So
         format!("no version of `{id}` satisfies every requirement")
     };
     SolveError {
-        diagnostic: Diagnostic::error(message, first.span)
-            .with_label(format!("`{id}` is required through this dependency"))
-            .with_help(format!("{}; {published}", reasons.join("; "))),
+        diagnostic: Box::new(
+            Diagnostic::error(message, first.span)
+                .with_label(format!("`{id}` is required through this dependency"))
+                .with_help(format!("{}; {published}", reasons.join("; "))),
+        ),
         origin: first.origin,
     }
 }

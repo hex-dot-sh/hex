@@ -284,7 +284,7 @@ fn resolve_versions(
         }
         Err(error) => {
             let origin = files[error.origin].0.clone();
-            note(walk.errors, &origin, error.diagnostic);
+            note(walk.errors, &origin, *error.diagnostic);
         }
     }
 }

@@ -1,0 +1,10 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: "[format!(\"{decl}let a = resize($0\"),\nformat!(\"{decl}let a = resize([1u8], $0)\"),\nformat!(\"{decl}let a = resize([1u8], ~height=$0\"),\nformat!(\"{decl}let a = [1u8]->resize(~wid$0\"),\n\"let a = Geometry.distance(Geometry.origin, $0)\".to_string(),\n\"let a = (\\\"x\\\")\".to_string() +\n\"$0\",].iter().map(|s| signature(s)).collect::<Vec<_>>().join(\"\\n\")"
+---
+resize([array<u8>], ~width: int, ~height: int=?) => string
+resize(array<u8>, [~width: int], ~height: int=?) => string
+resize(array<u8>, ~width: int, [~height: int=?]) => string
+resize(array<u8>, [~width: int], ~height: int=?) => string
+Geometry.distance(Geometry.point, [Geometry.point]) => float
+none

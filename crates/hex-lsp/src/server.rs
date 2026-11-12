@@ -9,8 +9,9 @@ use hex_syntax::format::{self, FormatError};
 use hex_syntax::{Diagnostic as HexDiagnostic, Severity, SourceFile, Span};
 use hex_types::loader::DepRoot;
 use hex_types::{
-    analyze, definition, document_symbols, hover, references, type_definition, Analysis, Loader,
-    NoFiles, PackageLoader, SourceLoc, Symbol, SymbolKind as HexSymbolKind,
+    analyze, complete, definition, definition_place, document_symbols, file_symbols, hover,
+    inlay_hints, occurrences, references, signature_help, type_definition, Analysis, Loader,
+    NoFiles, PackageLoader, Place, SourceLoc, Symbol, SymbolKind as HexSymbolKind,
 };
 use lsp_server::{Connection, ErrorCode, Message, Notification, ProtocolError, Request, Response};
 use lsp_types::notification::{
@@ -18,8 +19,9 @@ use lsp_types::notification::{
     PublishDiagnostics,
 };
 use lsp_types::request::{
-    DocumentSymbolRequest, Formatting, GotoDefinition, GotoTypeDefinition, HoverRequest,
-    References, Request as _,
+    CodeActionRequest, Completion, DocumentSymbolRequest, Formatting, GotoDefinition,
+    GotoTypeDefinition, HoverRequest, InlayHintRequest, References, Rename, Request as _,
+    SignatureHelpRequest, WorkspaceSymbolRequest,
 };
 use lsp_types::{
     Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeTextDocumentParams,
@@ -57,6 +59,7 @@ pub fn serve(connection: Connection) -> Result<(), ProtocolError> {
     let mut world = World {
         docs: HashMap::new(),
         encoding,
+        roots: workspace_roots(&params),
     };
     for msg in &connection.receiver {
         match msg {
@@ -95,6 +98,19 @@ fn capabilities(encoding: Encoding) -> ServerCapabilities {
         references_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
+        completion_provider: Some(lsp_types::CompletionOptions {
+            trigger_characters: Some(vec![".".to_string(), ">".to_string()]),
+            ..lsp_types::CompletionOptions::default()
+        }),
+        rename_provider: Some(OneOf::Left(true)),
+        workspace_symbol_provider: Some(OneOf::Left(true)),
+        code_action_provider: Some(lsp_types::CodeActionProviderCapability::Simple(true)),
+        inlay_hint_provider: Some(OneOf::Left(true)),
+        signature_help_provider: Some(lsp_types::SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+            retrigger_characters: Some(vec!["~".to_string()]),
+            ..lsp_types::SignatureHelpOptions::default()
+        }),
         ..ServerCapabilities::default()
     }
 }
@@ -113,6 +129,8 @@ struct Doc {
 struct World {
     docs: HashMap<String, Doc>,
     encoding: Encoding,
+    /// The workspace folders, searched by rename and workspace symbols.
+    roots: Vec<PathBuf>,
 }
 
 impl World {
@@ -126,6 +144,12 @@ impl World {
             References::METHOD => self.refs(req),
             DocumentSymbolRequest::METHOD => self.symbols(req),
             Formatting::METHOD => self.format(req),
+            Completion::METHOD => self.completion(req),
+            SignatureHelpRequest::METHOD => self.signature(req),
+            Rename::METHOD => self.rename(req),
+            WorkspaceSymbolRequest::METHOD => self.workspace_symbols(req),
+            CodeActionRequest::METHOD => self.code_actions(req),
+            InlayHintRequest::METHOD => self.inlay(req),
             _ => {
                 let _ = connection
                     .sender
@@ -335,6 +359,264 @@ impl World {
         value
     }
 
+    /// Every `.hex` file to search, with its text: the open copy, or the
+    /// one on disk. The workspace folders, and the package of `extra`.
+    fn workspace_files(&self, extra: Option<&Path>) -> Vec<(PathBuf, String)> {
+        let mut roots = self.roots.clone();
+        if let Some(dir) = extra.and_then(package_dir) {
+            if !roots.iter().any(|root| dir.starts_with(root)) {
+                roots.push(dir);
+            }
+        }
+        let open = open_texts(&self.docs);
+        let mut paths = Vec::new();
+        for root in &roots {
+            hex_files(root, &mut paths, 0);
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let key = key_path(&path);
+                let text = match open.get(&key).or_else(|| open.get(&path)) {
+                    Some(text) => text.clone(),
+                    None => std::fs::read_to_string(&path).ok()?,
+                };
+                Some((path, text))
+            })
+            .collect()
+    }
+
+    /// Renames the definition at the cursor and all its uses, in every
+    /// file of the workspace and of the packages it uses (T115).
+    // `WorkspaceEdit` keys its changes by `Uri`, which clippy calls mutable.
+    #[allow(clippy::mutable_key_type)]
+    fn rename(&self, req: Request) -> Result<serde_json::Value, String> {
+        let (_, params) = extract::<lsp_types::RenameParams>(req)?;
+        let at = params.text_document_position;
+        let new_name = params.new_name;
+        let (target, old_name, path) = self
+            .with_doc(&at.text_document.uri, |doc| {
+                let offset = offset_in(doc, at.position, self.encoding);
+                let place = definition_place(&doc.analysis, offset)?;
+                let source = doc
+                    .analysis
+                    .resolution
+                    .files
+                    .iter()
+                    .find(|f| f.file.name() == place.file)
+                    .map(|f| f.file.text().to_string())
+                    .unwrap_or_else(|| doc.text.clone());
+                let old = source
+                    .get(place.span.start as usize..place.span.end as usize)?
+                    .to_string();
+                Some((place, old, doc.path.clone()))
+            })
+            .flatten()
+            .ok_or("there is no name of the program here to rename")?;
+        valid_rename(&old_name, &new_name)?;
+        let open = open_texts(&self.docs);
+        let mut places: Vec<Place> = Vec::new();
+        for (file, text) in self.workspace_files(path.as_deref()) {
+            let analysis = check_file(Some(&file), &text, &open);
+            places.extend(occurrences(&analysis, &target));
+        }
+        let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
+        let mut seen = std::collections::HashSet::new();
+        for place in places {
+            let full = key_path(Path::new(&place.file));
+            if !seen.insert((full.clone(), place.span.start)) {
+                continue;
+            }
+            let Some(uri) = self.uri_of_path(&full).or_else(|| file_uri(&full)) else {
+                continue;
+            };
+            let text = match open.get(&full) {
+                Some(text) => text.clone(),
+                None => std::fs::read_to_string(&full).unwrap_or_default(),
+            };
+            let file = SourceFile::new(place.file.clone(), text);
+            changes.entry(uri).or_default().push(TextEdit {
+                range: span_range(&file, place.span, self.encoding),
+                new_text: new_name.clone(),
+            });
+        }
+        json(Some(lsp_types::WorkspaceEdit {
+            changes: Some(changes),
+            ..lsp_types::WorkspaceEdit::default()
+        }))
+    }
+
+    /// The items of every workspace file whose name contains the query.
+    fn workspace_symbols(&self, req: Request) -> Result<serde_json::Value, String> {
+        let (_, params) = extract::<lsp_types::WorkspaceSymbolParams>(req)?;
+        let query = params.query.to_lowercase();
+        let mut out = Vec::new();
+        for (path, text) in self.workspace_files(None) {
+            let Some(uri) = file_uri(&path) else {
+                continue;
+            };
+            let file = SourceFile::new(path.display().to_string(), text);
+            let mut stack: Vec<(Symbol, Option<String>)> =
+                file_symbols(&file).into_iter().map(|s| (s, None)).collect();
+            while let Some((symbol, container)) = stack.pop() {
+                if symbol.name.to_lowercase().contains(&query) {
+                    #[allow(deprecated)]
+                    out.push(lsp_types::SymbolInformation {
+                        name: symbol.name.clone(),
+                        kind: lsp_kind(symbol.kind),
+                        tags: None,
+                        deprecated: None,
+                        location: Location::new(
+                            uri.clone(),
+                            span_range(&file, symbol.selection, self.encoding),
+                        ),
+                        container_name: container.clone(),
+                    });
+                }
+                for child in symbol.children {
+                    stack.push((child, Some(symbol.name.clone())));
+                }
+            }
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.truncate(500);
+        json(Some(lsp_types::WorkspaceSymbolResponse::Flat(out)))
+    }
+
+    /// The quick fixes of the diagnostics in the range: only those whose
+    /// fix is certain (T115).
+    #[allow(clippy::mutable_key_type)]
+    fn code_actions(&self, req: Request) -> Result<serde_json::Value, String> {
+        let (_, params) = extract::<lsp_types::CodeActionParams>(req)?;
+        let actions = self.with_doc(&params.text_document.uri, |doc| {
+            let start = offset_in(doc, params.range.start, self.encoding);
+            let end = offset_in(doc, params.range.end, self.encoding);
+            let mut out = Vec::new();
+            for diagnostic in &doc.analysis.diagnostics {
+                let span = diagnostic.primary.span;
+                if !doc.analysis.file.contains(span.start) || span.end < start || span.start > end {
+                    continue;
+                }
+                for fix in diagnostic.fixes() {
+                    let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
+                    for (span, text) in &fix.edits {
+                        let Some(file) = doc.analysis.file_of(span.start) else {
+                            continue;
+                        };
+                        let (Some(uri), Some(source)) =
+                            (self.uri_for(doc, file), doc.analysis.source(file))
+                        else {
+                            continue;
+                        };
+                        changes.entry(uri).or_default().push(TextEdit {
+                            range: span_range(source, *span, self.encoding),
+                            new_text: text.clone(),
+                        });
+                    }
+                    out.push(lsp_types::CodeActionOrCommand::CodeAction(
+                        lsp_types::CodeAction {
+                            title: fix.title.clone(),
+                            kind: Some(lsp_types::CodeActionKind::QUICKFIX),
+                            diagnostics: Some(vec![self.lsp_diagnostic(doc, 0, diagnostic)]),
+                            edit: Some(lsp_types::WorkspaceEdit {
+                                changes: Some(changes.into_iter().collect()),
+                                ..lsp_types::WorkspaceEdit::default()
+                            }),
+                            is_preferred: Some(true),
+                            ..lsp_types::CodeAction::default()
+                        },
+                    ));
+                }
+            }
+            out
+        });
+        json(actions)
+    }
+
+    /// The inferred types of the names in the range (T115).
+    fn inlay(&self, req: Request) -> Result<serde_json::Value, String> {
+        let (_, params) = extract::<lsp_types::InlayHintParams>(req)?;
+        let hints = self.with_doc(&params.text_document.uri, |doc| {
+            let start = offset_in(doc, params.range.start, self.encoding);
+            let end = offset_in(doc, params.range.end, self.encoding);
+            inlay_hints(&doc.analysis, start, end)
+                .into_iter()
+                .map(|hint| lsp_types::InlayHint {
+                    position: pos::offset_to_position(&doc.text, hint.offset, self.encoding),
+                    label: lsp_types::InlayHintLabel::String(hint.label),
+                    kind: Some(lsp_types::InlayHintKind::TYPE),
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: None,
+                    padding_right: None,
+                    data: None,
+                })
+                .collect::<Vec<_>>()
+        });
+        json(hints)
+    }
+
+    /// Names at the cursor (T114), from the text as it is now.
+    fn completion(&self, req: Request) -> Result<serde_json::Value, String> {
+        let (_, params) = extract::<lsp_types::CompletionParams>(req)?;
+        let at = params.text_document_position;
+        let open = open_texts(&self.docs);
+        let items = self.with_doc(&at.text_document.uri, |doc| {
+            let offset = offset_in(doc, at.position, self.encoding);
+            let name = doc.analysis.file.name().to_string();
+            let mut loader = loader_for(doc.path.as_deref(), &open);
+            let modules = module_names(doc.path.as_deref(), &loader);
+            complete(&doc.text, offset, &name, &mut loader, &modules)
+                .into_iter()
+                .map(|item| lsp_types::CompletionItem {
+                    label: item.label,
+                    kind: Some(completion_kind(item.kind)),
+                    detail: item.detail,
+                    insert_text: Some(item.insert),
+                    ..lsp_types::CompletionItem::default()
+                })
+                .collect::<Vec<_>>()
+        });
+        json(items.map(lsp_types::CompletionResponse::Array))
+    }
+
+    /// The call around the cursor and its parameter (T114).
+    fn signature(&self, req: Request) -> Result<serde_json::Value, String> {
+        let (_, params) = extract::<lsp_types::SignatureHelpParams>(req)?;
+        let at = params.text_document_position_params;
+        let open = open_texts(&self.docs);
+        let help = self.with_doc(&at.text_document.uri, |doc| {
+            let offset = offset_in(doc, at.position, self.encoding);
+            let name = doc.analysis.file.name().to_string();
+            let mut loader = loader_for(doc.path.as_deref(), &open);
+            signature_help(&doc.text, offset, &name, &mut loader).map(|help| {
+                let parameters = help
+                    .params
+                    .iter()
+                    .map(|(start, end)| lsp_types::ParameterInformation {
+                        label: lsp_types::ParameterLabel::Simple(
+                            help.label[*start as usize..*end as usize].to_string(),
+                        ),
+                        documentation: None,
+                    })
+                    .collect();
+                lsp_types::SignatureHelp {
+                    signatures: vec![lsp_types::SignatureInformation {
+                        label: help.label.clone(),
+                        documentation: None,
+                        parameters: Some(parameters),
+                        active_parameter: help.active.map(|i| i as u32),
+                    }],
+                    active_signature: Some(0),
+                    active_parameter: help.active.map(|i| i as u32),
+                }
+            })
+        });
+        json(help.flatten())
+    }
+
     fn hover(&self, req: Request) -> Result<serde_json::Value, String> {
         let (_, params) = extract::<HoverParams>(req)?;
         let value = self.with_doc(
@@ -475,22 +757,141 @@ fn check_file(path: Option<&Path>, text: &str, open: &HashMap<PathBuf, String>) 
         .unwrap_or_else(|| "untitled.hex".to_string());
     let file = SourceFile::new(name, text.to_string());
     match path {
-        Some(path) => {
-            let root = path
-                .parent()
-                .map(Path::to_path_buf)
-                .filter(|root| !root.as_os_str().is_empty())
-                .unwrap_or_else(|| PathBuf::from("."));
-            let mut loader = OpenLoader {
-                modules: PackageLoader {
-                    root,
-                    deps: dependencies_of(path),
-                },
-                open,
-            };
-            analyze(file, &mut loader)
-        }
+        Some(_) => analyze(file, &mut loader_for(path, open)),
         None => analyze(file, &mut NoFiles),
+    }
+}
+
+/// The modules the file at `path` loads: those next to it, the editor's
+/// open copies first, and its package's dependencies.
+fn loader_for<'a>(path: Option<&Path>, open: &'a HashMap<PathBuf, String>) -> OpenLoader<'a> {
+    let root = path
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .filter(|root| !root.as_os_str().is_empty())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let deps = path.map(dependencies_of).unwrap_or_default();
+    OpenLoader {
+        modules: PackageLoader { root, deps },
+        open,
+    }
+}
+
+/// The module names a path in the file at `path` may start with besides
+/// those in scope: the files beside it and its package's dependencies.
+fn module_names(path: Option<&Path>, loader: &OpenLoader<'_>) -> Vec<String> {
+    let mut out: Vec<String> = (loader.modules.deps.iter())
+        .flat_map(|dep| dep.imported.iter())
+        .filter(|(importer, _)| *importer == 0)
+        .map(|(_, name)| name.clone())
+        .collect();
+    if let Some(Ok(entries)) = path.and_then(Path::parent).map(std::fs::read_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let stem = match name.strip_suffix(".hex") {
+                Some(stem) if !stem.ends_with("_test") => stem,
+                None if entry.path().is_dir() && !name.starts_with('.') => name,
+                _ => continue,
+            };
+            let module = hex_types::module_name(stem);
+            if !module.is_empty() && !out.contains(&module) {
+                out.push(module);
+            }
+        }
+    }
+    out
+}
+
+/// The folders the editor opened, from `initialize`.
+fn workspace_roots(params: &InitializeParams) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = (params.workspace_folders.iter())
+        .flatten()
+        .filter_map(|folder| path_of(&folder.uri))
+        .collect();
+    #[allow(deprecated)]
+    if let Some(root) = params.root_uri.as_ref().and_then(path_of) {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+/// The directory of the package that has the file at `path`.
+fn package_dir(path: &Path) -> Option<PathBuf> {
+    let mut dir = path.parent()?;
+    loop {
+        if dir.join("hex.toml").is_file() {
+            return Some(dir.to_path_buf());
+        }
+        dir = dir.parent()?;
+    }
+}
+
+/// The `.hex` files under `dir`, without `target/` and hidden folders.
+fn hex_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+    if depth > 8 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || name == "target" || name == "node_modules" {
+            continue;
+        }
+        if path.is_dir() {
+            hex_files(&path, out, depth + 1);
+        } else if name.ends_with(".hex") {
+            out.push(key_path(&path));
+        }
+    }
+}
+
+/// Whether `new` can replace the name `old`: a name of the same kind,
+/// lowercase for values and fields, uppercase for constructors and
+/// modules, and not a keyword.
+fn valid_rename(old: &str, new: &str) -> Result<(), String> {
+    let plain = !new.is_empty()
+        && new.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !new.starts_with(|c: char| c.is_ascii_digit());
+    if !plain {
+        return Err(format!(
+            "`{new}` is not a name: use letters, digits and `_`"
+        ));
+    }
+    if hex_syntax::TokenKind::keyword(new).is_some() {
+        return Err(format!("`{new}` is a keyword"));
+    }
+    let upper = |s: &str| s.starts_with(|c: char| c.is_ascii_uppercase());
+    if upper(old) != upper(new) {
+        return Err(if upper(old) {
+            format!("`{old}` starts with an uppercase letter, so `{new}` must too")
+        } else {
+            format!("`{old}` starts with a lowercase letter, so `{new}` must too")
+        });
+    }
+    Ok(())
+}
+
+fn completion_kind(kind: HexSymbolKind) -> lsp_types::CompletionItemKind {
+    use lsp_types::CompletionItemKind as K;
+    match kind {
+        HexSymbolKind::Function => K::FUNCTION,
+        HexSymbolKind::Constant => K::CONSTANT,
+        HexSymbolKind::Variable => K::VARIABLE,
+        HexSymbolKind::Type | HexSymbolKind::Record | HexSymbolKind::Variant => K::STRUCT,
+        HexSymbolKind::Constructor => K::ENUM_MEMBER,
+        HexSymbolKind::Field => K::FIELD,
+        HexSymbolKind::Module => K::MODULE,
+        HexSymbolKind::Trait => K::INTERFACE,
+        HexSymbolKind::Impl => K::CLASS,
     }
 }
 
@@ -518,6 +919,14 @@ impl Loader for OpenLoader<'_> {
 
     fn package(&mut self, path: &[String]) -> u32 {
         self.modules.package(path)
+    }
+
+    fn dependency(&mut self, importer: u32, name: &str) -> Option<String> {
+        self.modules.dependency(importer, name)
+    }
+
+    fn is_dependency(&mut self, name: &str) -> bool {
+        self.modules.is_dependency(name)
     }
 }
 
@@ -1001,6 +1410,213 @@ mod tests {
             json!(null),
         )));
         assert!(response(client.recv()).response_result.is_ok());
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Sends request `id` and gives its result.
+    fn ask(client: &Client, id: i32, method: &str, params: serde_json::Value) -> serde_json::Value {
+        client.send(Message::Request(Request::new(
+            RequestId::from(id),
+            method.into(),
+            params,
+        )));
+        loop {
+            match client.recv() {
+                Message::Response(response) => {
+                    return response
+                        .response_result
+                        .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
+                }
+                Message::Notification(_) => continue,
+                other => panic!("expected a response, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn editing_a_package_with_a_dependency() {
+        // T114, T115: completion, signature help, rename across packages,
+        // workspace symbols, quick fixes and inlay hints, in a package with
+        // a path dependency.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-deps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (app, left) = (dir.join("app"), dir.join("left"));
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::create_dir_all(left.join("src")).unwrap();
+        std::fs::write(
+            left.join("hex.toml"),
+            "[package]\nname = \"left\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            left.join("src/greet.hex"),
+            "pub let greet = (name: string, ~loud: bool): string => if loud { name } else { name }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("hex.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [dependencies]\nleft = { path = \"../left\" }\n",
+        )
+        .unwrap();
+        let main = app.join("src/main.hex");
+        let text = "let total = 1\nlet hi = Left.Greet.greet(\"a\", ~loud=true)\nlet bad = totl\n";
+        std::fs::write(&main, text).unwrap();
+        let uri = file_uri(&key_path(&main)).unwrap();
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        let root = file_uri(&key_path(&dir)).unwrap();
+        let init = ask(
+            &client,
+            1,
+            "initialize",
+            json!({
+                "capabilities": { "general": { "positionEncodings": ["utf-8"] } },
+                "workspaceFolders": [{ "uri": root, "name": "work" }]
+            }),
+        );
+        for capability in [
+            "completionProvider",
+            "signatureHelpProvider",
+            "renameProvider",
+            "workspaceSymbolProvider",
+            "codeActionProvider",
+            "inlayHintProvider",
+        ] {
+            assert!(!init["capabilities"][capability].is_null(), "{capability}");
+        }
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        client.send(Message::Notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({ "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": text } }),
+        )));
+        let position = |needle: &str, extra: usize| {
+            let at = text.find(needle).unwrap() + extra;
+            let line = text[..at].matches('\n').count();
+            let character = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+            json!({ "line": line, "character": character })
+        };
+        let doc = json!({ "uri": uri });
+
+        // A dependency's module and its members complete.
+        let items = ask(
+            &client,
+            2,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("Greet.greet", "Greet.".len()) }),
+        );
+        let labels: Vec<&str> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect();
+        assert!(labels.contains(&"greet"), "{labels:?}");
+        let items = ask(
+            &client,
+            3,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("Left.", 2) }),
+        );
+        let labels: Vec<&str> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect();
+        assert!(labels.contains(&"Left"), "{labels:?}");
+
+        // The labeled argument is the active one.
+        let help = ask(
+            &client,
+            4,
+            "textDocument/signatureHelp",
+            json!({ "textDocument": doc, "position": position("~loud", 3) }),
+        );
+        assert_eq!(help["activeParameter"], 1, "{help}");
+        assert!(
+            help["signatures"][0]["label"]
+                .as_str()
+                .unwrap()
+                .contains("~loud: bool"),
+            "{help}"
+        );
+
+        // Renaming `greet` from its use edits both packages.
+        let edit = ask(
+            &client,
+            5,
+            "textDocument/rename",
+            json!({ "textDocument": doc, "position": position("greet(", 1), "newName": "welcome" }),
+        );
+        let changes = edit["changes"].as_object().unwrap();
+        assert_eq!(changes.len(), 2, "{edit}");
+        assert!(
+            changes.keys().any(|k| k.ends_with("left/src/greet.hex")),
+            "{edit}"
+        );
+        assert!(
+            changes
+                .values()
+                .all(|edits| edits[0]["newText"] == "welcome"),
+            "{edit}"
+        );
+        let refused = Request::new(
+            RequestId::from(6),
+            "textDocument/rename".into(),
+            json!({ "textDocument": doc, "position": position("greet(", 1), "newName": "Welcome" }),
+        );
+        client.send(Message::Request(refused));
+        let refused = response(client.recv());
+        assert!(refused.response_result.is_err());
+
+        // Workspace symbols find the dependency's items too.
+        let symbols = ask(&client, 7, "workspace/symbol", json!({ "query": "gre" }));
+        assert!(
+            symbols
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == "greet"),
+            "{symbols}"
+        );
+
+        // The misspelled name has one certain fix.
+        let line = json!({ "start": position("totl", 0), "end": position("totl", 4) });
+        let actions = ask(
+            &client,
+            8,
+            "textDocument/codeAction",
+            json!({ "textDocument": doc, "range": line, "context": { "diagnostics": [] } }),
+        );
+        let action = &actions.as_array().unwrap()[0];
+        assert_eq!(action["title"], "Change to `total`", "{actions}");
+
+        // `total` gets its inferred type.
+        let hints = ask(
+            &client,
+            9,
+            "textDocument/inlayHint",
+            json!({ "textDocument": doc, "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 3, "character": 0 } } }),
+        );
+        assert!(
+            hints
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h["label"] == ": int"),
+            "{hints}"
+        );
+
+        ask(&client, 10, "shutdown", json!(null));
         client.send(Message::Notification(Notification::new(
             "exit".into(),
             json!(null),

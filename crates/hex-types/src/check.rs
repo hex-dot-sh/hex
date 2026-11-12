@@ -2262,7 +2262,12 @@ impl Checker<'_> {
                     )
                     .with_label("unknown field");
                     if let Some(s) = closest(text, names) {
-                        diagnostic = diagnostic.with_help(format!("did you mean `{s}`?"));
+                        diagnostic = diagnostic
+                            .with_fix(
+                                format!("Change to `{s}`"),
+                                vec![(field.name.span, s.to_string())],
+                            )
+                            .with_help(format!("did you mean `{s}`?"));
                     }
                     self.report(diagnostic);
                     Type::Error
@@ -3831,9 +3836,17 @@ impl Checker<'_> {
         } else {
             format!("copy it into a mutable variable first: `let mut {name} = {name}`")
         };
+        let declared = self.param_names.contains(&id) || self.let_names.contains(&id);
         let mut diagnostic = Diagnostic::error(message, span).with_label(label);
         if let Some(def) = self.res.def(id).span {
             diagnostic = diagnostic.with_secondary(def, "declared here without `mut`");
+            if declared {
+                let at = Span::new(def.start, def.start);
+                diagnostic = diagnostic.with_fix(
+                    format!("Make `{name}` mutable"),
+                    vec![(at, "mut ".to_string())],
+                );
+            }
         }
         self.report(diagnostic.with_help(help));
     }
@@ -3960,14 +3973,12 @@ impl Checker<'_> {
                     Some(s) => format!("did you mean `{s}`?"),
                     None => format!("remove it, or use a type that has a field `{text}`"),
                 };
-                self.report(
-                    Diagnostic::error(
-                        format!("`{}` has no field `{text}`", decl.name),
-                        field.name.span,
-                    )
-                    .with_label("unknown field")
-                    .with_help(help),
-                );
+                let diagnostic = Diagnostic::error(
+                    format!("`{}` has no field `{text}`", decl.name),
+                    field.name.span,
+                )
+                .with_label("unknown field");
+                self.report(with_suggestion(diagnostic, field.name.span, help));
                 let ty = self.field_value(field, None);
                 self.unknown(&ty);
                 continue;
@@ -4098,7 +4109,12 @@ impl Checker<'_> {
                 Diagnostic::error(format!("no type has a field `{text}`"), first.span)
                     .with_label("unknown field");
             if let Some(s) = closest(text, known) {
-                diagnostic = diagnostic.with_help(format!("did you mean `{s}`?"));
+                diagnostic = diagnostic
+                    .with_fix(
+                        format!("Change to `{s}`"),
+                        vec![(first.span, s.to_string())],
+                    )
+                    .with_help(format!("did you mean `{s}`?"));
             }
             self.report(diagnostic);
             return None;
@@ -4264,11 +4280,10 @@ impl Checker<'_> {
                     and_list(&quoted)
                 }),
             };
-            self.report(
+            let diagnostic =
                 Diagnostic::error(format!("`{decl_name}` has no field `{text}`"), name.span)
-                    .with_label("unknown field")
-                    .with_help(help),
-            );
+                    .with_label("unknown field");
+            self.report(with_suggestion(diagnostic, name.span, help));
             return Type::Error;
         };
         let ty = substitute(&field.ty, &decl.args_map(&args));
@@ -5984,4 +5999,14 @@ fn declared_in(ty: &Type, out: &mut Vec<DefId>) {
         }
         Type::Var(_) | Type::Error => {}
     }
+}
+
+/// `diagnostic` with `help`, and with a quick fix when the help is a name
+/// to write instead of the one at `span` (T115).
+fn with_suggestion(diagnostic: Diagnostic, span: Span, help: String) -> Diagnostic {
+    let diagnostic = match crate::resolve::suggested_name(&help) {
+        Some(near) => diagnostic.with_fix(format!("Change to `{near}`"), vec![(span, near)]),
+        None => diagnostic,
+    };
+    diagnostic.with_help(help)
 }

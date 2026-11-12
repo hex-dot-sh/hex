@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: "fixes.join(\"\\n\")"
+---
+Change to `Array.length`: "lenght" -> "length"
+Change to `name`: "nme" -> "name"
+Change to `total`: "totl" -> "total"
+Make `count` mutable: "" -> "mut "
+Put the record in parentheses: "" -> "(", "" -> ")"

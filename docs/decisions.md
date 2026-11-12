@@ -1792,3 +1792,17 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** (a) tambahan diterima; `hex.lock` dan indeks menjadi TOML
   yang sah.
 - **Status:** diputuskan (Damaera, 2026-11-12)
+
+## [2026-11-13] D82. Daftar code action di LSP (T115)
+- **Konteks:** plan M4 meminta daftar persis code action diputuskan di
+  T115: hanya dari diagnostik yang saran perbaikannya pasti.
+- **Keputusan (diambil di tugas, tanpa pertanyaan: daftar ini kecil dan
+  bisa ditambah tanpa merusak apa pun):**
+  - nama, field, modul atau anggota modul yang salah ketik, kalau saran
+    "did you mean `x`?" hanya satu nama: ganti dengan nama itu;
+  - assign ke `let` atau parameter yang tidak `mut`: sisipkan `mut ` di
+    deklarasinya;
+  - record di kepala `if`/`while`/`switch`/`for`: bungkus dengan `( )`.
+- **Bukan code action:** saran yang butuh keputusan (tipe yang salah,
+  `where` yang kurang, kasus `switch` yang hilang, `impl` yang kurang).
+- **Status:** diputuskan di T115 (2026-11-13); bisa ditinjau ulang.

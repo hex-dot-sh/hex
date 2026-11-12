@@ -2044,6 +2044,16 @@ impl Parser<'_> {
             if restricted {
                 self.report(
                     Diagnostic::error("a record here needs parentheses", record.span)
+                        .with_fix(
+                            "Put the record in parentheses",
+                            vec![
+                                (
+                                    Span::new(record.span.start, record.span.start),
+                                    "(".to_string(),
+                                ),
+                                (Span::new(record.span.end, record.span.end), ")".to_string()),
+                            ],
+                        )
                         .with_label("record literal")
                         .with_help(
                             "a `{` ends the head of `if`, `while`, `switch` and `for`; \

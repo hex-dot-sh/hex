@@ -162,6 +162,10 @@ pub struct Resolution {
     /// not at the end; the diagnostic is already recorded.
     pub examples: Vec<Example>,
     pub diagnostics: Vec<Diagnostic>,
+    /// For completion (T114): the names in scope where the name at the
+    /// probe offset of [`resolve_program_at`] is used, innermost first,
+    /// once each.
+    pub scope_at: Option<Vec<(String, DefId)>>,
 }
 
 impl Resolution {
@@ -238,8 +242,21 @@ pub fn resolve_program(
     module: &SourceModule,
     loader: &mut dyn Loader,
 ) -> Resolution {
+    resolve_program_at(root, module, loader, None, &[])
+}
+
+/// [`resolve_program`], recording the names in scope at `probe`, an
+/// offset in `root` on a name ([`Resolution::scope_at`], T114).
+pub fn resolve_program_at(
+    root: &SourceFile,
+    module: &SourceModule,
+    loader: &mut dyn Loader,
+    probe: Option<u32>,
+    preload: &[Vec<String>],
+) -> Resolution {
     let base = root.full_span().end + 1;
     let mut resolver = Resolver::new(loader, root.name().to_string(), base);
+    resolver.probe = probe;
     let name = module_name(root.name());
     resolver.res.file_modules.push(name.clone());
     resolver.prelude();
@@ -249,6 +266,9 @@ pub fn resolve_program(
         .file_state
         .insert(vec![name.clone()], FileState::Loading(root_def));
     resolver.stack.push((vec![name], None));
+    for path in preload {
+        resolver.file_module(path, Span::empty(0));
+    }
     resolver.items(&module.items, true);
     resolver.res
 }
@@ -458,6 +478,8 @@ struct Resolver<'a> {
     self_type: SelfType,
     /// The `module` items being resolved, innermost last.
     module_stack: Vec<DefId>,
+    /// The offset in the main file whose scope completion asks for.
+    probe: Option<u32>,
 }
 
 /// What `self` names in a type.
@@ -527,6 +549,7 @@ impl<'a> Resolver<'a> {
             test_file: None,
             self_type: SelfType::Nothing,
             module_stack: Vec::new(),
+            probe: None,
         }
     }
 
@@ -633,6 +656,21 @@ impl<'a> Resolver<'a> {
 
     // Lookup.
 
+    /// Every name the current scopes give, innermost first, once each.
+    fn visible_names(&self) -> Vec<(String, DefId)> {
+        let mut out: Vec<(String, DefId)> = Vec::new();
+        for scope in self.scopes.iter().rev() {
+            for ns in [Ns::Value, Ns::Constructor, Ns::Module, Ns::Type] {
+                for (name, id) in scope.get(ns).iter().rev() {
+                    if !out.iter().any(|(n, _)| n == name) {
+                        out.push((name.clone(), *id));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn find(&self, ns: Ns, name: &str) -> Option<DefId> {
         self.scopes.iter().rev().find_map(|scope| {
             scope
@@ -656,6 +694,13 @@ impl<'a> Resolver<'a> {
 
     /// Resolves a use of `path`, which may go through modules.
     fn use_path(&mut self, ns: Ns, path: &Path) {
+        if self.file == 0
+            && self
+                .probe
+                .is_some_and(|at| path.span.start <= at && at <= path.span.end)
+        {
+            self.res.scope_at = Some(self.visible_names());
+        }
         let Some((name, modules)) = path.segments.split_last() else {
             return;
         };
@@ -813,9 +858,13 @@ impl<'a> Resolver<'a> {
                 self.res.file_names[0]
             ),
         };
-        Diagnostic::error(format!("cannot find module `{text}`"), name.span)
-            .with_label("not found")
-            .with_help(help)
+        let mut diagnostic = Diagnostic::error(format!("cannot find module `{text}`"), name.span)
+            .with_label("not found");
+        if let Some(near) = suggested_name(&help) {
+            diagnostic =
+                diagnostic.with_fix(format!("Change to `{near}`"), vec![(name.span, near)]);
+        }
+        diagnostic.with_help(help)
     }
 
     /// The member `name` of `module`, which `path` named.
@@ -840,7 +889,12 @@ impl<'a> Resolver<'a> {
             .map(|(n, _)| n.as_str())
             .collect();
             if let Some(c) = closest(text, candidates) {
-                diagnostic = diagnostic.with_help(format!("did you mean `{module_text}.{c}`?"));
+                diagnostic = diagnostic
+                    .with_fix(
+                        format!("Change to `{module_text}.{c}`"),
+                        vec![(name.span, c.to_string())],
+                    )
+                    .with_help(format!("did you mean `{module_text}.{c}`?"));
             }
             self.report(diagnostic);
             return None;
@@ -1149,6 +1203,9 @@ impl<'a> Resolver<'a> {
         let mut diagnostic = Diagnostic::error(format!("cannot find {word} `{name}`"), span)
             .with_label("not found in this scope");
         if let Some(help) = self.suggestion(ns, name) {
+            if let Some(near) = suggested_name(&help) {
+                diagnostic = diagnostic.with_fix(format!("Change to `{near}`"), vec![(span, near)]);
+            }
             diagnostic = diagnostic.with_help(help);
         }
         self.report(diagnostic);
@@ -2416,4 +2473,12 @@ fn collect_names(pattern: &Pattern, names: &mut Vec<Name>) {
         | PatternKind::Range { .. }
         | PatternKind::Unit => {}
     }
+}
+
+/// The name in a help that is exactly "did you mean `name`?", which a
+/// quick fix writes in place of the name (T115).
+pub(crate) fn suggested_name(help: &str) -> Option<String> {
+    let name = help.strip_prefix("did you mean `")?.strip_suffix("`?")?;
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    plain.then(|| name.to_string())
 }

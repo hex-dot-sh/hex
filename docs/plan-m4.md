@@ -808,17 +808,65 @@ hex-lsp     completion, signature help, rename, workspace symbol,
     - **Pemeriksaan:** clippy `-D warnings` lolos. Runtime dan codegen
       tidak berubah, jadi penjaga statistik dan Linux tidak dijalankan.
       Tampilan terminal untuk satu item (opsi D75) belum dibuat.
-- [ ] **T114: LSP, bagian 1:** completion dan signature help.
+- [x] **T114: LSP, bagian 1:** completion dan signature help.
   - **Completion:** nama di scope, anggota modul setelah `.`, field
     record, fungsi yang cocok setelah `->` (argumen pertamanya bertipe
     nilai di kiri), anggota trait, dan modul dependency.
   - **Signature help:** di dalam argumen, termasuk argumen berlabel.
-- [ ] **T115: LSP, bagian 2:**
+  - **Catatan hasil.**
+    - **Cara kerja:** kode yang sedang diketik sering tidak bisa
+      di-parse, jadi konteksnya dibaca dari teks sebelum kursor: nama
+      polos, `Modul.`, `nilai.`, `nilai->`, atau `(` sebuah panggilan.
+      Kalau belum ada yang diketik, nama pengganti disisipkan supaya
+      barisnya bisa di-parse. File lalu dicek seperti biasa, dan resolver
+      mencatat nama-nama dalam scope di titik itu (`Resolution::scope_at`,
+      lewat `resolve_program_at`).
+    - **Completion** (`hex_types::complete`): nama dalam scope (lokal,
+      parameter, item, konstruktor, modul file, stdlib dan dependency);
+      anggota publik modul dan trait setelah `.`; field record setelah
+      `nilai.`; setelah `->`, fungsi dalam scope dan di modul yang dimuat
+      (Array, String, Option, Result, Int, Float dimuat lebih dulu) yang
+      argumen pertamanya bertipe nilai di kiri.
+    - **Signature help** (`hex_types::signature_help`): parameter aktif
+      dari jumlah argumen posisional sebelum kursor, label `~nama` (juga
+      yang baru diketik sebagian), dan sesudah argumen posisional habis,
+      label pertama yang belum diisi; panggilan lewat `->` dihitung.
+      Panggilan yang belum ditutup ditutup di belakang kursor.
+    - **LSP:** `textDocument/completion` (pemicu `.` dan `>`) dan
+      `textDocument/signatureHelp` (pemicu `(` dan `,`).
+    - **Perbaikan di jalan:** loader LSP tidak meneruskan `dependency` dan
+      `is_dependency` (D80, R4), jadi modul dependency tidak ditemukan di
+      editor sejak R4.
+    - **Test:** snapshot dan unit test untuk setiap konteks, dan sesi LSP
+      pada paket dengan dependency `path`.
+- [x] **T115: LSP, bagian 2:**
   - rename lintas file dan paket;
   - workspace symbol;
   - code action dari diagnostik yang saran perbaikannya pasti;
   - inlay hint untuk tipe yang disimpulkan;
   - proyek dengan dependency.
+  - **Catatan hasil** (D82).
+    - **Rename:** definisi di bawah kursor dikenali lewat file kanonis
+      dan span-nya di file itu (`hex_types::Place`), sama di setiap
+      analisis. Setiap file `.hex` di folder workspace dan di paket file
+      itu dicek, dan semua binding serta pemakaiannya diganti
+      (`occurrences`), juga di dependency. Nama baru harus nama yang sah,
+      bukan keyword, dan berhuruf awal sama besar-kecilnya. Stdlib,
+      prelude dan modul file tidak bisa di-rename.
+    - **Workspace symbol:** outline setiap file workspace dari parse saja
+      (`file_symbols`), dicari tanpa membedakan huruf besar.
+    - **Code action:** `Diagnostic::fixes` (`with_fix`) membawa edit yang
+      pasti; daftarnya di D82. LSP memberi quick fix untuk diagnostik di
+      rentang yang diminta.
+    - **Inlay hint:** `: tipe` sesudah nama yang tipenya disimpulkan:
+      `let` lokal, parameter, nama di pola, dan nilai top-level yang bukan
+      fungsi. Nama beranotasi, fungsi yang diikat `let`, dan nama dengan
+      `_` tidak.
+    - **Test:** unit test kemunculan lintas file, inlay hint dan quick fix;
+      sesi LSP pada paket dengan dependency `path`: completion modul
+      dependency, signature help berlabel, rename yang mengubah kedua
+      paket (dan penolakan nama berhuruf besar), workspace symbol, quick
+      fix dan inlay hint.
 
 ### F5. Penutup
 

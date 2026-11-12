@@ -393,14 +393,14 @@ fn declared_type(analysis: &Analysis, id: DefId) -> String {
     }
 }
 
-fn print_type(analysis: &Analysis, ty: &Type) -> String {
+pub(crate) fn print_type(analysis: &Analysis, ty: &Type) -> String {
     let type_name = |id: DefId| type_label(analysis, id);
     Printer::new(&type_name)
         .with_names(analysis.checked.var_names.clone())
         .print(ty)
 }
 
-fn print_scheme(analysis: &Analysis, scheme: &Scheme) -> String {
+pub(crate) fn print_scheme(analysis: &Analysis, scheme: &Scheme) -> String {
     let type_name = |id: DefId| type_label(analysis, id);
     Printer::new(&type_name)
         .with_names(analysis.checked.var_names.clone())
@@ -649,4 +649,123 @@ fn collect_names(pattern: &Pattern, names: &mut Vec<Name>) {
         | PatternKind::Unit
         | PatternKind::Constructor { args: None, .. } => {}
     }
+}
+
+/// The outline of `file` from parsing alone, for a workspace search
+/// (T115), where checking every file would be slow.
+pub fn file_symbols(file: &SourceFile) -> Vec<Symbol> {
+    item_symbols(file, &parse(file).module.items)
+}
+
+/// A place in a file named as the loader names it, with a span relative
+/// to that file's start: the same across analyses of different files.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub file: String,
+    pub span: Span,
+}
+
+impl Analysis {
+    /// `loc` as a [`Place`].
+    pub fn place(&self, loc: SourceLoc) -> Option<Place> {
+        let source = self.source(loc.file)?;
+        let base = source.base();
+        // One file can be named two ways (`src/../src/a.hex`); its
+        // canonical path is the same in every analysis.
+        let name = source.name();
+        let file = std::fs::canonicalize(name)
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| name.to_string());
+        Some(Place {
+            file,
+            span: Span::new(loc.span.start - base, loc.span.end - base),
+        })
+    }
+}
+
+/// Where the name at `offset` is defined, as a [`Place`], when the
+/// program defines it: not the prelude, the stdlib, or a file module.
+pub fn definition_place(analysis: &Analysis, offset: u32) -> Option<Place> {
+    let (_, id, _) = name_at(analysis, offset)?;
+    let def = analysis.resolution.def(id);
+    if analysis.resolution.stdlib_files.contains(&def.file) || def.kind == DefKind::Module {
+        return None;
+    }
+    analysis.place(loc_of_def(analysis, id)?)
+}
+
+/// Every place in `analysis` that names the definition at `target`: its
+/// binding and its uses, in any file the analysis loaded.
+pub fn occurrences(analysis: &Analysis, target: &Place) -> Vec<Place> {
+    let res = &analysis.resolution;
+    let ids: Vec<DefId> = (0..res.defs.len() as u32)
+        .map(DefId)
+        .filter(|id| {
+            loc_of_def(analysis, *id)
+                .and_then(|loc| analysis.place(loc))
+                .as_ref()
+                == Some(target)
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (span, id) in res.uses.iter().chain(&res.bindings) {
+        if ids.contains(id) {
+            if let Some(place) = loc_of_span(analysis, *span).and_then(|loc| analysis.place(loc)) {
+                out.push(place);
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.file, a.span.start).cmp(&(&b.file, b.span.start)));
+    out.dedup();
+    out
+}
+
+/// A type an editor shows after a name whose type was inferred (T115).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlayHint {
+    /// Where the hint goes: the end of the name.
+    pub offset: u32,
+    /// `: int`.
+    pub label: String,
+}
+
+/// The inferred types of the names bound in the analyzed file, between
+/// `start` and `end`: local `let`s, parameters and pattern names written
+/// without a type, and top-level values that are not functions.
+pub fn inlay_hints(analysis: &Analysis, start: u32, end: u32) -> Vec<InlayHint> {
+    let text = analysis.file.text();
+    let mut out = Vec::new();
+    for (span, id) in &analysis.resolution.bindings {
+        if span.start < start || span.end > end || !analysis.file.contains(span.start) {
+            continue;
+        }
+        let def = analysis.resolution.def(*id);
+        let DefKind::Value { top_level, .. } = def.kind else {
+            continue;
+        };
+        if def.name.starts_with('_') {
+            continue;
+        }
+        // Written with a type: `x: int`, `(n: int) =>`.
+        let after = text[span.end as usize..].trim_start();
+        if after.starts_with(':') {
+            continue;
+        }
+        let Some(scheme) = analysis.checked.def_types.get(id) else {
+            continue;
+        };
+        if scheme.ty == Type::Error || (top_level && matches!(scheme.ty, Type::Fun(..))) {
+            continue;
+        }
+        // A function bound with `let` shows its type on hover instead.
+        if !top_level && matches!(scheme.ty, Type::Fun(..)) && after.starts_with('=') {
+            continue;
+        }
+        out.push(InlayHint {
+            offset: span.end,
+            label: format!(": {}", print_scheme(analysis, scheme)),
+        });
+    }
+    out.sort_by_key(|hint| hint.offset);
+    out
 }

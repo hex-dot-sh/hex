@@ -3,6 +3,7 @@
 //! Spec: docs/spec/reference.md, sections 4–11.
 
 pub mod check;
+pub mod complete;
 mod escape;
 mod exhaustive;
 pub mod ide;
@@ -17,9 +18,11 @@ mod suggest;
 pub mod types;
 
 pub use check::{check, check_main, Checked};
+pub use complete::{complete, signature_help, Completion, SignatureHelp};
 pub use ide::{
-    analyze, definition, document_symbols, hover, references, type_definition, Analysis, Hover,
-    SourceLoc, Symbol, SymbolKind,
+    analyze, definition, definition_place, document_symbols, file_symbols, hover, inlay_hints,
+    occurrences, references, type_definition, Analysis, Hover, InlayHint, Place, SourceLoc, Symbol,
+    SymbolKind,
 };
 pub use loader::{module_name, DepRoot, DirLoader, Loader, MemoryLoader, NoFiles, PackageLoader};
 pub use resolve::{

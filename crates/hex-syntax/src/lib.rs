@@ -10,7 +10,7 @@ pub mod print;
 pub mod source;
 pub mod token;
 
-pub use diagnostic::{Diagnostic, Label, Severity};
+pub use diagnostic::{Diagnostic, Fix, Label, Severity};
 pub use lexer::{lex, unquote, Lexed};
 pub use parser::{parse, Parsed};
 pub use source::{LineCol, SourceFile, Span};

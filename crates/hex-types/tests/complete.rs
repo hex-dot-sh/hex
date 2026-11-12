@@ -1,0 +1,235 @@
+//! Completion and signature help (T114). `$0` marks the cursor.
+
+use std::collections::HashMap;
+
+use hex_types::{complete, signature_help, MemoryLoader};
+
+fn loader() -> MemoryLoader {
+    let mut files = HashMap::new();
+    files.insert(
+        "geometry.hex".to_string(),
+        "/// A point in the plane.\npub type point = {x: float, y: float}\n\
+         pub let origin = {x: 0.0, y: 0.0}\n\
+         pub let distance = (a: point, b: point): float => a.x - b.x\n\
+         let hidden = 1\n"
+            .to_string(),
+    );
+    MemoryLoader { files }
+}
+
+/// The completions at `$0`, one per line: label, kind and type.
+fn completions(source: &str) -> String {
+    let offset = source.find("$0").expect("a cursor") as u32;
+    let text = source.replace("$0", "");
+    let items = complete(
+        &text,
+        offset,
+        "main.hex",
+        &mut loader(),
+        &["Geometry".to_string()],
+    );
+    items
+        .iter()
+        .map(|item| {
+            let detail = item.detail.as_deref().unwrap_or("");
+            let insert = if item.insert == item.label {
+                String::new()
+            } else {
+                format!(" -> {}", item.insert)
+            };
+            format!("{} ({}){insert}: {detail}", item.label, item.kind.label())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn labels(source: &str) -> Vec<String> {
+    completions(source)
+        .lines()
+        .map(|line| line.split(' ').next().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn names_in_scope() {
+    // Locals, parameters, top-level items and modules; the prefix filters.
+    let source = "let total = 3\n\
+                  let twice = (count: int) => {\n  let tally = count * 2\n  t$0\n}\n";
+    insta::assert_snapshot!(completions(source));
+    // With nothing typed, every name in scope is offered.
+    let all = labels("let total = 3\nlet f = (count: int) => $0\n");
+    // `f` is not in scope in its own body: it is not `let rec`.
+    for name in ["total", "count", "Some", "Array", "Geometry"] {
+        assert!(all.contains(&name.to_string()), "{name} in {all:?}");
+    }
+}
+
+#[test]
+fn members_of_a_module_and_a_trait() {
+    // The public members after `Module.`, also of a file module and of a
+    // trait; private ones are left out.
+    insta::assert_snapshot!(completions("let p = Geometry.$0\n"));
+    let trait_items = labels(
+        "trait Describe = {\n  let describe: self => string\n  let short: self => string\n}\n\
+         let d = Describe.de$0\n",
+    );
+    assert_eq!(trait_items, ["describe"]);
+    let array = labels("let n = Array.len$0\n");
+    assert_eq!(array, ["length"]);
+}
+
+#[test]
+fn fields_of_a_record() {
+    let source = "type user = {name: string, age: int}\n\
+                  let show = (u: user) => u.$0\n";
+    insta::assert_snapshot!(completions(source));
+}
+
+#[test]
+fn functions_that_take_the_piped_value() {
+    // After `->`: functions whose first argument takes the value on the
+    // left, in scope and in the modules.
+    let source = "type user = {name: string}\n\
+                  let greet = (u: user): string => u.name\n\
+                  let count = (n: int): int => n\n\
+                  let go = (u: user) => u->$0\n";
+    let items = labels(source);
+    assert!(items.contains(&"greet".to_string()), "{items:?}");
+    assert!(!items.contains(&"count".to_string()), "{items:?}");
+    let on_array = labels("let go = (xs: array<int>) => xs->$0\n");
+    assert!(on_array.contains(&"Array.map".to_string()), "{on_array:?}");
+    // After `->Array.` it is the module's members.
+    let members = labels("let go = (xs: array<int>) => xs->Array.ma$0\n");
+    assert!(members.contains(&"map".to_string()), "{members:?}");
+    let on_string = labels("let go = (s: string) => s->$0\n");
+    assert!(
+        on_string.contains(&"String.length".to_string()),
+        "{on_string:?}"
+    );
+    assert!(
+        !on_string.contains(&"Array.map".to_string()),
+        "{on_string:?}"
+    );
+}
+
+/// The signature at `$0`, with the active parameter in brackets.
+fn signature(source: &str) -> String {
+    let offset = source.find("$0").expect("a cursor") as u32;
+    let text = source.replace("$0", "");
+    let Some(help) = signature_help(&text, offset, "main.hex", &mut loader()) else {
+        return "none".to_string();
+    };
+    match help.active {
+        Some(i) => {
+            let (start, end) = help.params[i];
+            let (start, end) = (start as usize, end as usize);
+            format!(
+                "{}[{}]{}",
+                &help.label[..start],
+                &help.label[start..end],
+                &help.label[end..]
+            )
+        }
+        None => help.label,
+    }
+}
+
+#[test]
+fn signature_help_marks_the_argument() {
+    let decl =
+        "let resize = (bytes: array<u8>, ~width: int, ~height: option<int>=?): string => \"\"\n";
+    insta::assert_snapshot!([
+        format!("{decl}let a = resize($0"),
+        format!("{decl}let a = resize([1u8], $0)"),
+        format!("{decl}let a = resize([1u8], ~height=$0"),
+        format!("{decl}let a = [1u8]->resize(~wid$0"),
+        "let a = Geometry.distance(Geometry.origin, $0)".to_string(),
+        "let a = (\"x\")".to_string() + "$0",
+    ]
+    .iter()
+    .map(|s| signature(s))
+    .collect::<Vec<_>>()
+    .join("\n"));
+}
+
+/// Analyzes `text` as `main.hex` next to `geometry.hex`.
+fn analysis(text: &str) -> hex_types::Analysis {
+    hex_types::analyze(hex_syntax::SourceFile::new("main.hex", text), &mut loader())
+}
+
+#[test]
+fn inlay_hints_show_inferred_types() {
+    // T115: names written without a type get one; annotated names and
+    // functions bound with `let` do not.
+    let text = "let total = 3\n\
+                let typed: int = 4\n\
+                let double = (n, m: int) => {\n  let sum = n + m\n  switch Some(sum) {\n  | Some(v) => v\n  | None => 0\n  }\n}\n\
+                let local = () => {\n  let inner = x => x\n  inner(1)\n}\n";
+    let analysis = analysis(text);
+    let hints: Vec<String> = hex_types::inlay_hints(&analysis, 0, text.len() as u32)
+        .iter()
+        .map(|hint| {
+            let line = text[..hint.offset as usize].lines().last().unwrap_or("");
+            format!("{line}<{}>", hint.label)
+        })
+        .collect();
+    insta::assert_snapshot!(hints.join("\n"));
+}
+
+#[test]
+fn occurrences_are_found_across_files() {
+    // T115: the uses of `Geometry.distance` in this file and its binding
+    // in `geometry.hex`, by file name and a span inside that file.
+    let text = "let a = Geometry.distance(Geometry.origin, Geometry.origin)\n\
+                let b = Geometry.distance\n";
+    let analysis = analysis(text);
+    let offset = text.find("distance").unwrap() as u32;
+    let target = hex_types::definition_place(&analysis, offset).expect("a definition");
+    assert_eq!(target.file, "geometry.hex");
+    let found: Vec<(String, u32)> = hex_types::occurrences(&analysis, &target)
+        .into_iter()
+        .map(|p| (p.file, p.span.start))
+        .collect();
+    let second = text.rfind("distance").unwrap() as u32;
+    assert_eq!(
+        found,
+        [
+            ("geometry.hex".to_string(), target.span.start),
+            ("main.hex".to_string(), offset),
+            ("main.hex".to_string(), second),
+        ]
+    );
+    // The stdlib cannot be renamed.
+    let text = "let n = Array.length([1])\n";
+    let analysis = self::analysis(text);
+    let offset = text.find("length").unwrap() as u32;
+    assert_eq!(hex_types::definition_place(&analysis, offset), None);
+}
+
+#[test]
+fn quick_fixes_are_certain_fixes() {
+    // T115: a misspelled name, field or module member, a `let` that is
+    // assigned to, and a record that needs parentheses.
+    let text = "type user = {name: string}\n\
+                let total = 1\n\
+                let f = (u: user) => {\n  let count = 0\n  count = totl\n  Console.log(u.nme)\n  Array.lenght([1])\n  if u == {name: \"a\"} { () }\n}\n";
+    let analysis = analysis(text);
+    let mut fixes: Vec<String> = Vec::new();
+    for diagnostic in &analysis.diagnostics {
+        for fix in diagnostic.fixes() {
+            let edits: Vec<String> = fix
+                .edits
+                .iter()
+                .map(|(span, new)| {
+                    format!(
+                        "{:?} -> {new:?}",
+                        &text[span.start as usize..span.end as usize]
+                    )
+                })
+                .collect();
+            fixes.push(format!("{}: {}", fix.title, edits.join(", ")));
+        }
+    }
+    fixes.sort();
+    insta::assert_snapshot!(fixes.join("\n"));
+}

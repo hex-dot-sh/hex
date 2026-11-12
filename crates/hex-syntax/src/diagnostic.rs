@@ -40,6 +40,20 @@ pub struct Diagnostic {
     pub primary: Label,
     pub secondary: Vec<Label>,
     pub help: Option<String>,
+    /// Changes that certainly fix the problem, for an editor's quick fix
+    /// (T115). Most diagnostics have none: their help needs a decision.
+    /// Behind one pointer, so a diagnostic stays small in a `Result`.
+    fixes: Option<Box<Fixes>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Fixes(Vec<Fix>);
+
+/// One quick fix: what it is called and the text it writes over spans.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub title: String,
+    pub edits: Vec<(Span, String)>,
 }
 
 impl Diagnostic {
@@ -53,6 +67,7 @@ impl Diagnostic {
             },
             secondary: Vec::new(),
             help: None,
+            fixes: None,
         }
     }
 
@@ -81,6 +96,20 @@ impl Diagnostic {
     pub fn with_help(mut self, help: impl Into<String>) -> Diagnostic {
         self.help = Some(help.into());
         self
+    }
+
+    /// Adds a quick fix that writes `text` over each span.
+    pub fn with_fix(mut self, title: impl Into<String>, edits: Vec<(Span, String)>) -> Diagnostic {
+        self.fixes.get_or_insert_with(Box::default).0.push(Fix {
+            title: title.into(),
+            edits,
+        });
+        self
+    }
+
+    /// The quick fixes ([`Diagnostic::with_fix`]).
+    pub fn fixes(&self) -> &[Fix] {
+        self.fixes.as_ref().map_or(&[], |fixes| fixes.0.as_slice())
     }
 
     /// Renders the diagnostic as plain text, for example:

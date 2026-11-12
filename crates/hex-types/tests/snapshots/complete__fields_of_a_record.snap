@@ -1,0 +1,6 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: completions(source)
+---
+age (field): int
+name (field): string

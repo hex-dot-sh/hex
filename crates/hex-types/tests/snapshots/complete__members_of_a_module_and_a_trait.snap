@@ -1,0 +1,7 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: "completions(\"let p = Geometry.$0\\n\")"
+---
+distance (function): (Geometry.point, Geometry.point) => float
+origin (variable): Geometry.point
+point (type):
