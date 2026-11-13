@@ -24,8 +24,6 @@ use crate::ir::{ArithOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 /// function, which borrows its arguments and returns a new object.
 const RUNTIME: &[(&str, &str, &str)] = &[
     ("Array", "join", "hex_array_join"),
-    ("Int", "isDecimal", "hex_int_is_decimal"),
-    ("Int", "fromDecimal", "hex_int_from_decimal"),
     ("Float", "sqrt", "hex_float_sqrt"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),
@@ -102,6 +100,74 @@ const CONSTANTS: &[(&str, &str, f64)] = &[
 ];
 
 impl Builder<'_, '_> {
+    /// The bodiless declarations of the integer modules (T149, D92), the
+    /// same for every width: bit operations, shifts, conversions with
+    /// their bits kept, and parsing and formatting in a radix through the
+    /// runtime, which carries every width as the bits of an `i128`.
+    fn integer_intrinsic(
+        &mut self,
+        int: &hex_types::stdlib::IntegerType,
+        name: &str,
+        args: &[VarId],
+        span: Span,
+    ) -> Option<VarId> {
+        let wide = Ty::Int {
+            bits: 128,
+            signed: true,
+        };
+        let int64 = Ty::Int {
+            bits: 64,
+            signed: true,
+        };
+        let own = Ty::Int {
+            bits: int.bits as u8,
+            signed: int.signed,
+        };
+        let at = self.cx.loc(span);
+        Some(match (name, args) {
+            ("parsesAs", [text, radix]) => {
+                let bits = self.let_(int64, Value::Const(Const::Int(i128::from(int.bits))));
+                let signed = self.let_(Ty::Bool, Value::Const(Const::Bool(int.signed)));
+                let args = vec![*text, *radix, bits, signed];
+                self.let_(Ty::Bool, Value::Runtime("hex_int_parses", args))
+            }
+            ("parsedAs", [text, radix]) => {
+                let bits = self.let_(int64, Value::Const(Const::Int(i128::from(int.bits))));
+                let signed = self.let_(Ty::Bool, Value::Const(Const::Bool(int.signed)));
+                let args = vec![*text, *radix, bits, signed];
+                let value = self.let_(wide, Value::Runtime("hex_int_parsed", args));
+                self.let_(own, Value::IntToInt(value))
+            }
+            ("formatted", [n, radix]) => {
+                let value = self.let_(wide, Value::IntToInt(*n));
+                let signed = self.let_(Ty::Bool, Value::Const(Const::Bool(int.signed)));
+                let args = vec![value, *radix, signed];
+                self.let_(Ty::Obj, Value::Runtime("hex_int_format", args))
+            }
+            ("bitAnd", [a, b]) => self.let_(own, Value::Arith(ArithOp::BitAnd, *a, *b, at)),
+            ("bitOr", [a, b]) => self.let_(own, Value::Arith(ArithOp::BitOr, *a, *b, at)),
+            ("bitXor", [a, b]) => self.let_(own, Value::Arith(ArithOp::BitXor, *a, *b, at)),
+            ("bitNot", [a]) => {
+                let ones = self.let_(own, Value::Const(Const::Int(-1)));
+                self.let_(own, Value::Arith(ArithOp::BitXor, *a, ones, at))
+            }
+            ("shiftedLeft" | "shiftedRight", [n, places]) => {
+                // The places, checked to be within the width, in the
+                // type of the number, as LLVM's shifts want.
+                let places = self.let_(own, Value::IntToInt(*places));
+                let op = if name == "shiftedLeft" {
+                    ArithOp::ShiftLeft
+                } else {
+                    ArithOp::ShiftRight
+                };
+                self.let_(own, Value::Arith(op, *n, places, at))
+            }
+            ("wrapFromInt", [n]) => self.let_(own, Value::IntToInt(*n)),
+            ("wrapToInt", [n]) => self.let_(int64, Value::IntToInt(*n)),
+            _ => return None,
+        })
+    }
+
     /// The call of the bodiless stdlib declaration `module.name` with
     /// `args` of types `types`, giving a `ret`; `None` when it has no
     /// lowering yet.
@@ -114,6 +180,14 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Option<VarId> {
         let stored = self.cx.ty(ret, span);
+        if let Some(int) = hex_types::stdlib::INTEGER_TYPES
+            .iter()
+            .find(|int| int.module == module)
+        {
+            if let Some(value) = self.integer_intrinsic(int, name, args, span) {
+                return Some(value);
+            }
+        }
         Some(match ((module, name), args) {
             // `compare(a, b)` from Ord (D12).
             (("", "compare"), [a, b]) => self.ordering(*a, *b, &types[0], span),

@@ -1,0 +1,35 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let parse8 = I8.parse\nlet format = U64.toString\nlet narrow = I32.fromInt\nlet wide = I64.fromInt\nlet back = U64.toInt\nlet small = U16.toInt\nlet shift = I128.shiftLeft\nlet checked = U8.checkedMul\nlet range = (Int.minValue, U128.maxValue)\nlet bits = Int.bitXor(Int.bitAnd(12, 10), Int.bitNot(0))\nlet parsed = [\"1\", \"x\"]->Array.map(Int.parse(_))\nlet wrong = [\"1\"]->Array.map(Int.parse)\nlet mixed = I8.bitAnd(1i8, 1)\n\"#)"
+---
+parse8: (string, ~radix?: int) => option<i8>
+format: (u64, ~radix?: int) => string
+narrow: int => option<i32>
+wide: int => i64
+back: u64 => option<int>
+small: u16 => int
+shift: (i128, int) => i128
+checked: (u8, u8) => option<u8>
+range: (int, u128)
+bits: int
+parsed: array<option<int>>
+wrong: array<unit>
+mixed: i8
+
+error: mismatched types
+  --> test.hex:12:30
+   |
+12 | let wrong = ["1"]->Array.map(Int.parse)
+   |                    --------- the parameter's type comes from here
+   |                              ^^^^^^^^^ expected `string => 'a`, found `(string, ~radix?: int) => option<int>`
+   |
+   = help: this function also takes `~radix`, which is optional; pass it with `_`, as in `Int.parse(_)`, to leave it out
+
+error: mismatched types
+  --> test.hex:13:28
+   |
+13 | let mixed = I8.bitAnd(1i8, 1)
+   |             --------- the parameter's type comes from here
+   |                            ^ expected `i8`, found `int`
+   |
+   = help: for `i8`, write `1i8`

@@ -16,7 +16,7 @@ let rec check = (t: tree): int =>
 let rec pow2 = (n: int): int => if n == 0 { 1 } else { 2 * pow2(n - 1) }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let n = args->Array.get(0)->Option.flatMap(Int.parse)->Option.getOr(18)
+  let n = args->Array.get(0)->Option.getOr("18")->Int.parse->Option.getOr(18)
   let maxDepth = if n < 6 { 6 } else { n }
   let stretch = maxDepth + 1
   Console.log(`stretch tree of depth ${stretch}\t check: ${check(make(stretch))}`)

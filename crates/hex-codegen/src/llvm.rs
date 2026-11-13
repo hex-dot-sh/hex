@@ -1268,6 +1268,11 @@ impl<'ctx> Emit<'_, 'ctx> {
                     b.build_float_mul(x, y, "").map_err(err)?.into()
                 }
                 ArithOp::Div => b.build_float_div(x, y, "").map_err(err)?.into(),
+                ArithOp::BitAnd
+                | ArithOp::BitOr
+                | ArithOp::BitXor
+                | ArithOp::ShiftLeft
+                | ArithOp::ShiftRight => unreachable!("bit operations are on integers"),
                 ArithOp::Rem => {
                     let symbol = if ty == Ty::F32 {
                         "hex_f32_rem"
@@ -1286,6 +1291,11 @@ impl<'ctx> Emit<'_, 'ctx> {
             ArithOp::WrappingAdd => b.build_int_add(x, y, "").map_err(err)?.into(),
             ArithOp::WrappingSub => b.build_int_sub(x, y, "").map_err(err)?.into(),
             ArithOp::WrappingMul => b.build_int_mul(x, y, "").map_err(err)?.into(),
+            ArithOp::BitAnd => b.build_and(x, y, "").map_err(err)?.into(),
+            ArithOp::BitOr => b.build_or(x, y, "").map_err(err)?.into(),
+            ArithOp::BitXor => b.build_xor(x, y, "").map_err(err)?.into(),
+            ArithOp::ShiftLeft => b.build_left_shift(x, y, "").map_err(err)?.into(),
+            ArithOp::ShiftRight => b.build_right_shift(x, y, signed, "").map_err(err)?.into(),
             ArithOp::Mul if wide => {
                 // As the Cranelift backend: the runtime checks 128 bits.
                 let symbol = if signed {

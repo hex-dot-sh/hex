@@ -1,0 +1,167 @@
+// The template of the integer modules (T149, D92): `Int` and `I8` to
+// `U128`. The compiler writes one module from it for each type, with
+// `{M}` the module, `{t}` the type, `{z}` and `{o}` its zero and one,
+// `{min}` and `{max}` its range and `{bits}` its width. A line that starts
+// with a marker is kept only for some types:
+//
+//   #signed, #unsigned          by sign
+//   #int, #fixed                `Int` itself, or a fixed width
+//   #to-total, #to-option       whether every value fits in an `int`
+//   #from-total, #from-option   whether every `int` fits in the type
+//
+// Names and behaviour follow JavaScript's `Number` (D92); what JS returns
+// as `NaN` or throws is an `option` here, or a panic for a broken
+// contract (a radix outside 2..36, a shift outside the width).
+
+/// The smallest `{t}`.
+pub let minValue: {t} = {min}
+/// The largest `{t}`.
+pub let maxValue: {t} = {max}
+
+// A radix of 2 to 36, as `parseInt` and `toString` take in JS.
+let radixOf = (radix: option<int>): int =>
+  switch radix {
+  | None => 10
+  | Some(r) if r >= 2 && r <= 36 => r
+  | Some(r) => panic(`radix ${r} is outside 2..36`)
+  }
+
+// Whether the text is digits of the radix with an optional sign, within
+// the range of the type; and the value of such a text.
+let parsesAs: (string, int) => bool
+let parsedAs: (string, int) => {t}
+
+/// The `{t}` the text writes in base `radix` (10 by default): digits with
+/// an optional sign, and nothing else. Stricter than JS's `parseInt`:
+/// `"42px"` gives `None`, as does a number out of range.
+pub let parse = (text: string, ~radix: option<int>=?): option<{t}> => {
+  let radix = radixOf(radix)
+  if parsesAs(text, radix) { Some(parsedAs(text, radix)) } else { None }
+}
+
+let formatted: ({t}, int) => string
+
+/// The text of `n` in base `radix` (10 by default), with lowercase digits,
+/// as JS writes it; base 10 is the same text as `${n}`.
+pub let toString = (n: {t}, ~radix: option<int>=?): string => formatted(n, radixOf(radix))
+
+#signed /// `n` without its sign; panics for `minValue`, which has no positive.
+#signed pub let abs = (n: {t}): {t} => if n < {z} { -n } else { n }
+#unsigned /// `n` itself: an unsigned number has no sign.
+#unsigned pub let abs = (n: {t}): {t} => n
+
+/// `n` to the power `exp` (`n ** exp` in JS); panics when the result does
+/// not fit, or for a negative `exp`.
+pub let pow = (n: {t}, exp: int): {t} => {
+  if exp < 0 {
+    panic(`negative exponent ${exp}`)
+  }
+  let mut result = {o}
+  let mut base = n
+  let mut e = exp
+  while e > 0 {
+    if e % 2 == 1 {
+      result = result * base
+    }
+    e = e / 2
+    if e > 0 {
+      base = base * base
+    }
+  }
+  result
+}
+
+/// The sum of the numbers; panics when it does not fit.
+pub let sum = (xs: array<{t}>): {t} => xs->Array.reduce({z}, (total, x) => total + x)
+
+#signed /// `a + b`, or `None` when it does not fit.
+#signed pub let checkedAdd = (a: {t}, b: {t}): option<{t}> => {
+#signed   let sum = a +% b
+#signed   // Only two numbers of one sign overflow, and then the sum has the other.
+#signed   if (a < {z}) == (b < {z}) && (sum < {z}) != (a < {z}) { None } else { Some(sum) }
+#signed }
+#unsigned /// `a + b`, or `None` when it does not fit.
+#unsigned pub let checkedAdd = (a: {t}, b: {t}): option<{t}> => {
+#unsigned   let sum = a +% b
+#unsigned   if sum < a { None } else { Some(sum) }
+#unsigned }
+
+#signed /// `a - b`, or `None` when it does not fit.
+#signed pub let checkedSub = (a: {t}, b: {t}): option<{t}> => {
+#signed   let difference = a -% b
+#signed   if (a < {z}) != (b < {z}) && (difference < {z}) != (a < {z}) { None } else { Some(difference) }
+#signed }
+#unsigned /// `a - b`, or `None` when it does not fit.
+#unsigned pub let checkedSub = (a: {t}, b: {t}): option<{t}> =>
+#unsigned   if b > a { None } else { Some(a -% b) }
+
+/// `a * b`, or `None` when it does not fit.
+pub let checkedMul = (a: {t}, b: {t}): option<{t}> =>
+  if a == {z} || b == {z} {
+    Some({z})
+#signed   } else if (a == -{o} && b == minValue) || (b == -{o} && a == minValue) {
+#signed     None
+  } else {
+    let product = a *% b
+    if product / b == a { Some(product) } else { None }
+  }
+
+/// `a / b` rounded toward zero, or `None` when `b` is zero or the result
+/// does not fit.
+pub let checkedDiv = (a: {t}, b: {t}): option<{t}> =>
+  if b == {z} {
+    None
+#signed   } else if a == minValue && b == -{o} {
+#signed     None
+  } else {
+    Some(a / b)
+  }
+
+/// The bits set in both (`a & b` in JS).
+pub let bitAnd: ({t}, {t}) => {t}
+/// The bits set in either (`a | b`).
+pub let bitOr: ({t}, {t}) => {t}
+/// The bits set in one only (`a ^ b`).
+pub let bitXor: ({t}, {t}) => {t}
+/// Every bit flipped (`~a`).
+pub let bitNot: {t} => {t}
+
+let shiftedLeft: ({t}, int) => {t}
+let shiftedRight: ({t}, int) => {t}
+
+// A shift of 0 to `{bits} - 1` places.
+let placesOf = (places: int): int =>
+  if places < 0 || places >= {bits} {
+    panic(`cannot shift a {t} by ${places} places; use 0 to {bits} - 1`)
+  } else {
+    places
+  }
+
+/// `n << places`; the bits shifted out are lost.
+pub let shiftLeft = (n: {t}, places: int): {t} => shiftedLeft(n, placesOf(places))
+/// `n >> places`: arithmetic for a signed type, keeping the sign, and
+/// logical for an unsigned one (`>>>` in JS).
+pub let shiftRight = (n: {t}, places: int): {t} => shiftedRight(n, placesOf(places))
+
+#int pub let toFloat: int => float
+
+#fixed // The value with its bits kept, cut down or extended by its sign.
+#fixed let wrapFromInt: int => {t}
+#fixed let wrapToInt: {t} => int
+
+#to-total /// The `int` with this value.
+#to-total pub let toInt = (n: {t}): int => wrapToInt(n)
+#to-option /// The `int` with this value, or `None` when it does not fit.
+#to-option pub let toInt = (n: {t}): option<int> => {
+#to-option   let wide = wrapToInt(n)
+#unsigned #to-option   if wide < 0 { return None }
+#to-option   if wrapFromInt(wide) == n { Some(wide) } else { None }
+#to-option }
+#from-total /// The `{t}` with this value.
+#from-total pub let fromInt = (n: int): {t} => wrapFromInt(n)
+#from-option /// The `{t}` with this value, or `None` when it does not fit.
+#from-option pub let fromInt = (n: int): option<{t}> => {
+#unsigned #from-option   if n < 0 { return None }
+#from-option   let narrow = wrapFromInt(n)
+#from-option   if wrapToInt(narrow) == n { Some(narrow) } else { None }
+#from-option }

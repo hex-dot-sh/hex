@@ -574,7 +574,9 @@ impl Checker<'_> {
             Err(mismatch @ (Mismatch::Types | Mismatch::Rigid { .. })) => {
                 let help = match mismatch {
                     Mismatch::Rigid { var, other } => Some(self.rigid_help(var, &other)),
-                    _ => self.number_help(span, expected, found),
+                    _ => self
+                        .number_help(span, expected, found)
+                        .or_else(|| self.optional_help(expected, found)),
                 };
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
@@ -4599,6 +4601,33 @@ impl Checker<'_> {
     /// How to fix a mismatch between two number types (§2: nothing converts
     /// implicitly): a literal can take another suffix, an `int` converts with
     /// `Int.toFloat`.
+    /// A function with optional labeled arguments given where a function
+    /// without them is expected, as `Option.flatMap(Int.parse)` with
+    /// `Int.parse(text, ~radix=?)` (T149): `Int.parse(_)` leaves them out.
+    fn optional_help(&mut self, expected: &Type, found: &Type) -> Option<String> {
+        let (Type::Fun(want, _), Type::Fun(have, _)) =
+            (self.subst.shallow(expected), self.subst.shallow(found))
+        else {
+            return None;
+        };
+        let required = have.iter().filter(|p| !p.optional).count();
+        let optional: Vec<String> = have
+            .iter()
+            .filter(|p| p.optional)
+            .filter_map(|p| p.label.as_ref().map(|l| format!("`~{l}`")))
+            .collect();
+        if optional.is_empty() || required != want.len() {
+            return None;
+        }
+        Some(format!(
+            "this function also takes {}, which {} optional; pass it with `_`, as in \
+             `Int.parse(_)`, to leave {} out",
+            and_list(&optional),
+            if optional.len() == 1 { "is" } else { "are" },
+            if optional.len() == 1 { "it" } else { "them" },
+        ))
+    }
+
     fn number_help(&mut self, span: Span, expected: &Type, found: &Type) -> Option<String> {
         let (Type::Con(want, _), Type::Con(have, _)) =
             (self.subst.shallow(expected), self.subst.shallow(found))

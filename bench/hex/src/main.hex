@@ -2,7 +2,7 @@
 // printed on every request, as the rules ask.
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args->Array.get(0)->Option.flatMap(Int.parse)->Option.getOr(8080)
+  let port = args->Array.get(0)->Option.getOr("8080")->Int.parse->Option.getOr(8080)
   let app: Http.router<string> =
     Http.router()
     ->Http.get("/plaintext", _ => Ok(Http.text("Hello, World!")))

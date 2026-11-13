@@ -382,6 +382,74 @@ fn a_changed_impl_is_built_again() {
 }
 
 #[test]
+fn integer_modules_for_every_width() {
+    // T149 (D92): `Int` and `I8` to `U128` from one template: ranges, parse
+    // and toString in a radix, abs, pow, sum, checked arithmetic, bits,
+    // shifts and conversions to and from `int`, on both backends.
+    let run = run(
+        "integers",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log([Int.minValue, Int.maxValue])
+  Console.log((I8.minValue, I8.maxValue, U8.maxValue, U16.maxValue))
+  Console.log((I128.minValue, U128.maxValue))
+  Console.log((Int.parse("ff", ~radix=16), U8.parse("256"), I8.parse("-128"), U64.parse("18446744073709551615")))
+  Console.log((Int.toString(255, ~radix=16), I8.toString(-128i8, ~radix=2), U128.toString(U128.maxValue, ~radix=36)))
+  Console.log((Int.abs(-5), Int.pow(2, 10), I8.pow(2i8, 6), Int.sum([1, 2, 3])))
+  Console.log((I8.checkedAdd(100i8, 27i8), I8.checkedAdd(100i8, 28i8), U8.checkedSub(1u8, 2u8), I32.checkedMul(65536i32, 32768i32), I8.checkedDiv(-128i8, -1i8), Int.checkedDiv(7, 0), Int.checkedDiv(7, 2)))
+  Console.log((Int.bitAnd(12, 10), Int.bitOr(12, 10), Int.bitXor(12, 10), Int.bitNot(0), U8.bitNot(0u8)))
+  Console.log((Int.shiftLeft(1, 62), I8.shiftRight(-128i8, 7), U8.shiftRight(128u8, 7), U128.shiftLeft(1u128, 127)))
+  Console.log((I32.fromInt(300), I32.fromInt(5000000000), U8.fromInt(-1), I64.fromInt(-7), U64.toInt(18446744073709551615u64), I8.toInt(-3i8), U128.toInt(5u128)))
+  Console.log(["12", "x", "7"]->Array.map(Int.parse(_)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"[-9223372036854775808, 9223372036854775807]
+(-128, 127, 255, 65535)
+(-170141183460469231731687303715884105728, 340282366920938463463374607431768211455)
+(Some(255), None, Some(-128), Some(18446744073709551615))
+("ff", "-10000000", "f5lxx1zz5pnorynqglhzmsp33")
+(5, 1024, 64, 6)
+(Some(127), None, None, None, None, None, Some(3))
+(8, 14, 6, -1, 255)
+(4611686018427387904, -1, 1, 170141183460469231731687303715884105728)
+(Some(300), None, None, -7, None, -3, Some(5))
+[Some(12), None, Some(7)]
+"#
+    );
+    assert_eq!(run.status, 0);
+
+    // A broken contract panics, as JS throws a RangeError.
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  switch args->Array.get(0) {
+  | Some("shift") => Console.log(Int.shiftLeft(1, 64))
+  | Some("radix") => Console.log(Int.toString(5, ~radix=37))
+  | Some("pow") => Console.log(Int.pow(2, -1))
+  | Some("abs") => Console.log(I8.abs(I8.minValue))
+  | Some("overflow") => Console.log(I8.pow(2i8, 7))
+  | _ => ()
+  }
+  Ok()
+}
+"#;
+    for (arg, message) in [
+        ("shift", "cannot shift a int by 64 places; use 0 to 64 - 1"),
+        ("radix", "radix 37 is outside 2..36"),
+        ("pow", "negative exponent -1"),
+        ("abs", "integer overflow"),
+        ("overflow", "integer overflow"),
+    ] {
+        let failed = self::run("integerpanics", source, &[arg]);
+        assert_eq!(failed.status, 101, "{arg}: {}", failed.stderr);
+        assert!(failed.stderr.contains(message), "{arg}: {}", failed.stderr);
+    }
+}
+
+#[test]
 fn patterns_take_apart_loop_items_and_parameters() {
     // T148 (reference §5, §6, D92): a tuple or record pattern in `for`
     // and in a lambda's parameter, as JavaScript destructures:
@@ -2118,7 +2186,7 @@ fn int_float_and_string() {
   Console.log(`${"hex.toml"->String.endsWith(".toml")} ${"hex"->String.startsWith("he")} ${"hex"->String.startsWith("hex!")}`)
   Console.log("héllo"->String.chars)
   Console.log(`${"héllo"->String.slice(0, 1)}|${"héllo"->String.slice(1, 3)}|${"héllo"->String.slice(6, 6)}`)
-  Console.log(Array.map(["1", "x", "3"], Int.parse))
+  Console.log(Array.map(["1", "x", "3"], Int.parse(_)))
   Ok()
 }
 "#,
@@ -2182,7 +2250,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let bad: result<int, string> = Error("no")
   Console.log(`${good->Result.map(x => x + 1)} ${bad->Result.map(x => x + 1)} ${good->Result.flatMap(x => Error(`got ${x}`))} ${bad->Result.mapError(String.length)} ${bad->Result.getOr(0)}`)
   Console.log(`${Result.all([good, Ok(3)])} ${Result.all([good, bad, Error("later")])} ${Result.all([])}`)
-  Console.log(["1", "2", "x"]->Array.map(Int.parse))
+  Console.log(["1", "2", "x"]->Array.map(Int.parse(_)))
   Ok()
 }
 "#,

@@ -86,9 +86,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::ir::{
-    object_slots, Alloc, ArithOp, Conv, FuncId, Function, Program, Stmt, Ty, Value, VarId,
-};
+use crate::ir::{object_slots, Alloc, Conv, FuncId, Function, Program, Stmt, Ty, Value, VarId};
 
 pub(crate) type Live = BTreeSet<VarId>;
 
@@ -853,13 +851,7 @@ fn may_panic(stmt: &Stmt, vars: &[Ty]) -> bool {
         Stmt::Panic(..) | Stmt::Unwind => true,
         Stmt::Let(_, value) => match value {
             Value::Call(..) | Value::CallClosure(..) | Value::Borrow(..) => true,
-            Value::Arith(op, a, _, _) => {
-                is_int(a)
-                    && !matches!(
-                        op,
-                        ArithOp::WrappingAdd | ArithOp::WrappingSub | ArithOp::WrappingMul
-                    )
-            }
+            Value::Arith(op, a, _, _) => is_int(a) && !op.total(),
             Value::Neg(v, _) => is_int(v),
             _ => false,
         },

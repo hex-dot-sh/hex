@@ -4,7 +4,7 @@
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let path = args->Array.get(0)->Option.getOr("data.json")
-  let rounds = args->Array.get(1)->Option.flatMap(Int.parse)->Option.getOr(20)
+  let rounds = args->Array.get(1)->Option.getOr("20")->Int.parse->Option.getOr(20)
   let text = Fs.readText(path)->Error.context(`reading ${path}`)?
   let mut printed = 0
   for _ in 1 to rounds {

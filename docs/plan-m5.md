@@ -193,7 +193,7 @@ mengikuti urutan keputusan, bukan urutan kerja.
       `for (k, v) in m->Map.entries`, `((n, s)) => ...`, `({x, y}) =>
       ...`, `for {x, y} in ...` dan pattern bersarang, di Cranelift dan
       LLVM, tanpa leak.
-- [ ] **T149: Integer dan float berlebar tetap** (reference §2, stdlib §3,
+- [x] **T149: Integer dan float berlebar tetap** (reference §2, stdlib §3,
   D92). Satu template di `lib/std/` dibangkitkan untuk `Int`,
   `I8`…`I128`, `U8`…`U128` (dan `Float`/`F32` untuk bagian float):
   - **Konstanta:** `minValue`, `maxValue`.
@@ -204,6 +204,41 @@ mengikuti urutan keputusan, bukan urutan kerja.
   - **Konversi:** `toInt`/`fromInt`, total atau `option` sesuai lebar.
   - **Test:** batas setiap lebar, overflow, dan radix 2–36.
   - Bench (T81) dijalankan sebelum commit.
+  - **Catatan hasil.**
+    - **Template:** `lib/std/integer.hex`, dengan placeholder `{t}`, `{z}`,
+      `{o}`, `{min}`, `{max}`, `{bits}` dan penanda baris (`#signed`,
+      `#unsigned`, `#int`, `#fixed`, `#to-total`/`#to-option`,
+      `#from-total`/`#from-option`). `stdlib::integer_module` menulis
+      sebelas modul (`Int`, `I8`…`I128`, `U8`…`U128`); baris yang tidak
+      berlaku menjadi baris kosong, jadi nomor baris sama dengan template
+      dan error menunjuk ke `std/integer.hex`. `lib/std/int.hex` dihapus.
+      `F32` dan bagian float pindah ke T150 bersama `Float`.
+    - **Ditulis dalam Hex:** `minValue`/`maxValue`, `abs` (panic untuk
+      `minValue`), `pow` (kuadrat berulang, panic saat overflow atau
+      eksponen negatif), `sum`, `checkedAdd`/`Sub`/`Mul`/`Div`, konversi
+      `toInt`/`fromInt` (total atau `option` menurut lebar, lewat
+      `wrapToInt`/`wrapFromInt` dan uji bolak-balik), dan pemeriksaan
+      radix 2–36 serta jarak geser (panic, seperti `RangeError` di JS).
+    - **Intrinsic generik** untuk semua modul integer
+      (`integer_intrinsic`): `bitAnd`, `bitOr`, `bitXor`, `bitNot` (XOR
+      dengan semua bit 1), geser, dan konversi yang menjaga bit. IR
+      mendapat `ArithOp::BitAnd`/`BitOr`/`BitXor`/`ShiftLeft`/
+      `ShiftRight` (aritmetik untuk tipe bertanda, logis untuk tak
+      bertanda), di Cranelift dan LLVM; `ArithOp::total` menandai
+      operasi yang tidak pernah panic.
+    - **Runtime:** `hex_int_parses`, `hex_int_parsed` dan
+      `hex_int_format`, yang membawa setiap lebar sebagai bit `i128`.
+      Parse ketat: digit radix, tanda opsional (`-` hanya untuk tipe
+      bertanda), tanpa spasi atau awalan; `"42px"` memberi `None`.
+    - **Parameter opsional sebagai nilai:** dengan `~radix=?`,
+      `Option.flatMap(Int.parse)` tidak lagi cocok dengan `string => ...`.
+      Pemakainya (bench, test) ditulis `Int.parse(_)`, dan error tipenya
+      kini menyarankan bentuk itu ("this function also takes `~radix`,
+      which is optional").
+    - **Test:** unit test template (semua placeholder terisi, jumlah baris
+      sama) dan runtime (radix, batas `i128`/`u128`); snapshot checker
+      untuk tanda tangan dan error; e2e semua lebar di kedua backend,
+      dan lima panic.
 - [ ] **T150: `Math`, `Float` dan `Char`** (stdlib §3, D92).
   - **`Math`:** fungsi float seperti JS (`round` setengah ke arah +∞),
     `min`/`max`/`clamp` lewat `Ord`, `pi` dan `e`. `Float.sqrt` dan

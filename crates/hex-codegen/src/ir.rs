@@ -287,6 +287,31 @@ pub enum ArithOp {
     WrappingAdd,
     WrappingSub,
     WrappingMul,
+    /// Bit operations on integers (T149); none of them panics. A shift's
+    /// amount is in `0..width`, which the stdlib checks first, and a right
+    /// shift keeps the sign of a signed type.
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
+}
+
+impl ArithOp {
+    /// Whether the operation never panics: the wrapping and bit ones.
+    pub fn total(self) -> bool {
+        matches!(
+            self,
+            ArithOp::WrappingAdd
+                | ArithOp::WrappingSub
+                | ArithOp::WrappingMul
+                | ArithOp::BitAnd
+                | ArithOp::BitOr
+                | ArithOp::BitXor
+                | ArithOp::ShiftLeft
+                | ArithOp::ShiftRight
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

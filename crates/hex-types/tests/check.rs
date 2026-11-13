@@ -1164,6 +1164,30 @@ fn calls_through_traits_errors() {
 }
 
 #[test]
+fn integer_modules_have_one_shape() {
+    // T149 (D92): every integer module is written from one template; the
+    // conversions to and from `int` are total or an `option` by width, and
+    // a function with an optional argument, given as a value, says to use
+    // `_`.
+    insta::assert_snapshot!(dump(
+        r#"let parse8 = I8.parse
+let format = U64.toString
+let narrow = I32.fromInt
+let wide = I64.fromInt
+let back = U64.toInt
+let small = U16.toInt
+let shift = I128.shiftLeft
+let checked = U8.checkedMul
+let range = (Int.minValue, U128.maxValue)
+let bits = Int.bitXor(Int.bitAnd(12, 10), Int.bitNot(0))
+let parsed = ["1", "x"]->Array.map(Int.parse(_))
+let wrong = ["1"]->Array.map(Int.parse)
+let mixed = I8.bitAnd(1i8, 1)
+"#
+    ));
+}
+
+#[test]
 fn builtin_impls_are_checked() {
     // T101 (D77, D78): `impl`s of the built-in traits. Eq gives `==` to a
     // type that holds a function; Ord alone keeps the structural Eq; Num

@@ -396,6 +396,12 @@ impl Backend<'_> {
             ArithOp::WrappingAdd => b.ins().iadd(x, y),
             ArithOp::WrappingSub => b.ins().isub(x, y),
             ArithOp::WrappingMul => b.ins().imul(x, y),
+            ArithOp::BitAnd => b.ins().band(x, y),
+            ArithOp::BitOr => b.ins().bor(x, y),
+            ArithOp::BitXor => b.ins().bxor(x, y),
+            ArithOp::ShiftLeft => b.ins().ishl(x, y),
+            ArithOp::ShiftRight if signed => b.ins().sshr(x, y),
+            ArithOp::ShiftRight => b.ins().ushr(x, y),
             ArithOp::Mul if t == types::I128 => {
                 // Cranelift checks multiplication only up to 64 bits.
                 let symbol = if signed {
@@ -498,6 +504,11 @@ impl Backend<'_> {
             ArithOp::Sub | ArithOp::WrappingSub => b.ins().fsub(x, y),
             ArithOp::Mul | ArithOp::WrappingMul => b.ins().fmul(x, y),
             ArithOp::Div => b.ins().fdiv(x, y),
+            ArithOp::BitAnd
+            | ArithOp::BitOr
+            | ArithOp::BitXor
+            | ArithOp::ShiftLeft
+            | ArithOp::ShiftRight => unreachable!("bit operations are on integers"),
             ArithOp::Rem => {
                 let symbol = if ty == Ty::F32 {
                     "hex_f32_rem"
