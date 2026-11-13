@@ -140,6 +140,13 @@ menjaga pesan error untuk nama lama: memakai `HashMap`, `Float.sqrt`,
 `Array.sortBy` atau `Math.random` menunjuk ke penggantinya. Nomor tugas
 mengikuti urutan keputusan, bukan urutan kerja.
 
+**Status F0 (2026-11-14):** T147–T152 selesai dan lolos di macOS (kedua
+backend, test, clippy, penjaga). Linux arm64/amd64 (D47) untuk tugas
+runtime T149–T152 belum jalan: Docker di mesin ini tidak menjawab sejak
+disk sempat penuh. Jalankan `scripts/linux.sh` dan
+`scripts/linux.sh --platform linux/amd64` dari HEAD setelah Docker hidup
+lagi. D93 (satuan pad dan `$` di `replace`) masih menunggu konfirmasi.
+
 - [x] **T147: `Map` dan `Set` seperti JS** (stdlib §3, reference §7, D92).
   - **Ganti nama:** `HashMap` → `Map` dan `HashSet` → `Set`, dengan API JS:
     `make`, `fromEntries`, `get`, `set`, `has`, `delete`, `clear`, `size`,
