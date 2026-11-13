@@ -301,6 +301,12 @@ mengikuti urutan keputusan, bukan urutan kerja.
       membaca template sebagai Hex biasa, dan test format integer di
       runtime yang tidak membebaskan string-nya sehingga hitungan objek
       test lain kadang meleset.
+    - **Penjaga (T81):** waktu run dan jumlah alokasi tidak berubah.
+      `compile.hex.ms` ditandai +26% di kedua putaran, tetapi A/B langsung
+      di mesin yang sama (binary T149 dan T150 bergantian, proyek
+      100.000 baris) memberi ~5,7 detik untuk keduanya: mesin sedang
+      sibuk (load 17), bukan regresi. `rebuild.hex.ms` sendiri 21% lebih
+      cepat; hanya rasionya terhadap Go yang naik.
 
 - [ ] **T151: `String` seperti JS** (stdlib §3, D92):
   - `trimStart`, `trimEnd`, `includes`, `indexOf`, `lastIndexOf`.
