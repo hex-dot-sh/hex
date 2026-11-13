@@ -1,6 +1,6 @@
 # Rencana M5: web lengkap
 
-**Status: aktif** (disetujui 2026-11-13; keputusan D83–D91). Rencana M4
+**Status: aktif** (disetujui 2026-11-13; keputusan D83–D92). Rencana M4
 ada di `docs/plan-m4.md`.
 
 Sumber:
@@ -12,7 +12,8 @@ Sumber:
 - reference §13 (Native code from Rust: `Bytes`, binary jadi);
 - overview (`hex build --target`, `hex prof`, `hex html-to-hex`,
   Benchmarks and targets);
-- D39 (sisa `Flag`), D44 (klien HTTP), D74 (binary jadi, `Bytes`).
+- D39 (sisa `Flag`), D44 (klien HTTP), D74 (binary jadi, `Bytes`);
+- D92 (stdlib primitif ala JS, `Map`/`Set`, `Date`).
 
 ## Titik awal
 
@@ -83,6 +84,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D89 | Binary jadi paket native di dalam arsip paket, per target | T145 |
 | D90 | `Bytes` sebagai objek runtime sendiri, tanpa salinan di jembatan | T117 |
 | D91 | Fuzz berbasis generator dengan shrinking | T138 |
+| D92 | Stdlib primitif dengan nama dan perilaku JS; `HashMap`/`HashSet` menjadi `Map`/`Set`, koleksi terurut dan `List` dihapus; `Date` seperti JS | T147–T153 |
 
 Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 
@@ -305,6 +307,87 @@ packages/
   tanpa toolchain Rust, dicek checksum-nya seperti file lain. Test: paket
   native dipakai di Docker tanpa `cargo`.
 
+### F7b. Stdlib primitif ala JS (D92)
+
+Nama dan perilaku mengikuti JS (stdlib §1 prinsip 5, §3 "JavaScript
+names"); daftar lengkap per modul ada di D92. T147–T149 dikerjakan lebih
+dulu, karena `Encoding` (T118) dan `Crypto` (T121) memakai operasi bit dan
+`Map` baru. Setiap tugas menjaga pesan error untuk nama lama: memakai
+`HashMap`, `Float.sqrt`, `Array.sortBy` atau `Math.random` menunjuk ke
+penggantinya.
+
+- [ ] **T147: `Map` dan `Set` seperti JS** (stdlib §3, reference §7, D92).
+  - **Ganti nama:** `HashMap` → `Map` dan `HashSet` → `Set`, dengan API JS:
+    `make`, `fromEntries`, `get`, `set`, `has`, `delete`, `clear`, `size`,
+    `keys`, `values`, `entries` dan `forEach`; untuk `Set` juga `add`,
+    `union`, `intersection`, `difference` dan `isSubsetOf`.
+  - **Hapus:** `Map` terurut yang sekarang (`lib/std/map.hex`) dihapus,
+    dan `Fs.withMemory` pindah ke `Map` baru.
+  - **Ikut diubah:** contoh, bench dan snapshot.
+  - **Test:** urutan sisip, kunci float (NaN, `-0.0`), copy-on-write, dan
+    pesan error untuk nama lama.
+- [ ] **T148: Pattern di `for` dan parameter lambda** (reference §5, §6,
+  D92): `for (k, v) in m->Map.entries` dan `((k, v)) => ...`. Yang
+  diterima hanya pattern yang selalu cocok (tuple, record); pattern lain
+  ditolak dengan pesan yang menyarankan `switch`.
+  - **Test:** snapshot parser dan pesan error, serta kedua backend.
+- [ ] **T149: Integer dan float berlebar tetap** (reference §2, stdlib §3,
+  D92). Satu template di `lib/std/` dibangkitkan untuk `Int`,
+  `I8`…`I128`, `U8`…`U128` (dan `Float`/`F32` untuk bagian float):
+  - **Konstanta:** `minValue`, `maxValue`.
+  - **Teks:** `parse(s, ~radix=?)`, `toString(n, ~radix=?)`.
+  - **Aritmetika:** `checkedAdd`/`Sub`/`Mul`/`Div`, `abs`, `pow`, `sum`.
+  - **Bit:** `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`,
+    `shiftRight`.
+  - **Konversi:** `toInt`/`fromInt`, total atau `option` sesuai lebar.
+  - **Test:** batas setiap lebar, overflow, dan radix 2–36.
+  - Bench (T81) dijalankan sebelum commit.
+- [ ] **T150: `Math`, `Float` dan `Char`** (stdlib §3, D92).
+  - **`Math`:** fungsi float seperti JS (`round` setengah ke arah +∞),
+    `min`/`max`/`clamp` lewat `Ord`, `pi` dan `e`. `Float.sqrt` dan
+    `Float.pi` pindah ke `Math`, dan pemakainya diperbarui.
+  - **`Float`:** `infinity`, `epsilon`, `isFinite`, `isInteger`,
+    `toString`, `toFixed`, `toPrecision`, `toExponential` (teks sama
+    dengan JS), `toInt -> option`, `sum` (penjumlahan teliti), dan
+    `F32.toFloat`/`F32.fromFloat`.
+  - **`Char`:** `codePoint`, `fromCodePoint`, kategori dan kasus, dari
+    `char` milik Rust.
+  - **Test:** keluaran `toFixed`/`toPrecision` dibandingkan dengan Node,
+    serta NaN dan `-0.0`.
+- [ ] **T151: `String` seperti JS** (stdlib §3, D92):
+  - `trimStart`, `trimEnd`, `includes`, `indexOf`, `lastIndexOf`.
+  - `replace`, `replaceAll`, `toUpperCase`, `toLowerCase` (Unicode penuh),
+    `repeat`, `padStart`, `padEnd`, `fromCodePoint`.
+  - `slice` dengan indeks negatif dan rentang yang dipotong; tetap panic
+    di tengah karakter.
+  - **Test:** teks non-ASCII dan offset byte.
+- [ ] **T152: `Array`, `Option` dan `Result` seperti JS** (stdlib §3,
+  reference §7, D92).
+  - **Mengubah `let mut` (D9):** `pop`, `shift`, `unshift`,
+    `sort(xs, cmp)`, `reverse`, `fill`.
+  - **Mengembalikan array baru:** `toSorted`, `toReversed`, `with`,
+    `slice`, `flat`, `flatMap`.
+  - **Lainnya:** `at`, `entries`, `fromInitializer`, `findIndex`,
+    `findLast`, `findLastIndex`, `indexOf`, `lastIndexOf`, `includes`,
+    `some`, `every`, `reduceRight`, `mapWithIndex`, `forEachWithIndex`,
+    `zip`, `chunk`, `filterMap`.
+  - **Dihapus:** `Array.sort(xs)` dan `sortBy`.
+  - **`Option`/`Result`:** `isSome`, `isNone`, `filter`, `orElse`,
+    `isOk`, `isError`, `forEach`.
+  - **Test:** setiap fungsi yang mengubah, dipanggil pada `let` biasa,
+    memberi error yang menyarankan `let mut` atau bentuk `to...`.
+  - Bench (T81) dijalankan sebelum commit.
+- [ ] **T153: `Date`** (stdlib §4, D92), di `std`:
+  - **Fungsi:** `now`, `make`, `fromTime`, `fromString` (ISO 8601,
+    `option`), `local`, `utc`, getter dan setter lokal dan UTC (setter
+    lewat D9, nilai dinormalkan seperti JS), `getTimezoneOffset`,
+    `toISOString`, dan `Time.toDate`.
+  - **Zona lokal:** dibaca dari `TZ` dan database zona sistem. Crate
+    (mis. `tz-rs`) atau parser TZif sendiri ditanyakan dulu sebelum
+    mulai.
+  - **Test:** dibandingkan dengan `Date` di Node untuk beberapa zona
+    (`TZ=...`), di macOS dan Linux.
+
 ### F8. Penutup
 
 - [ ] **T146: Penerimaan M5.** Aplikasi contoh `examples/m5/` jalan persis
@@ -316,7 +399,9 @@ packages/
     Docker;
   - `Http.fetch` ke layanan lain, dengan `Http.withMock` di test;
   - `Crypto` untuk token sesi;
-  - test dengan `bench` dan `fuzz`, dan satu pemakaian `hex prof`.
+  - test dengan `bench` dan `fuzz`, dan satu pemakaian `hex prof`;
+  - stdlib dengan nama JS (D92), termasuk `Map`, `Array.toSorted` dan
+    `Date`.
 
   Suite dan penjaganya lolos, angka akhir dibandingkan dengan target di
   overview, dan `README.md` serta bagian milestone di `CLAUDE.md`
@@ -324,8 +409,8 @@ packages/
 
 ## Belum di M5
 
-- **Stdlib:** `Path`, `Process`, `Toml`, `Regex`, `Compress`, `Char`,
-  `Math`, `List`, `Set`, `Iter` (stdlib §3, §4, §6), dan `Fs.open` dengan
+- **Stdlib:** `Path`, `Process`, `Toml`, `Regex`, `Compress`, `Iter`
+  (stdlib §3, §4, §6), zona waktu bernama di `Date` (stdlib §9), dan `Fs.open` dengan
   handle file (D25 masih terbuka).
 - **Test:** `Test.golden`, `Test.serial`, `hex test -cover`, `hex test
   ./sub/...`, dan override `Time.withFixed`, `Env.withVars`, `Log.collect`

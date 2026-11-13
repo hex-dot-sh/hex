@@ -53,11 +53,11 @@ type shape =
 
 let area = s =>
   switch s {
-  | Circle({radius}) => Float.pi * radius * radius
+  | Circle({radius}) => Math.pi * radius * radius
   | Rect({w, h}) => w * h
   }
 
-let total = shapes => shapes->Array.map(area)->Array.sum
+let total = shapes => shapes->Array.map(area)->Float.sum
 ```
 
 ### Types

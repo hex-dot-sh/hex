@@ -2,7 +2,7 @@
 
 Oct 26, 2026 · @Damaera
 
-Hex ships one standard library large enough to build and test a production backend service with no dependencies. Module names follow ReScript Core, and every io function returns a typed `result`.
+Hex ships one standard library large enough to build and test a production backend service with no dependencies. Names and behaviour follow JavaScript, so code reads familiar to anyone coming from JS, and every io function returns a typed `result`.
 
 ## 1. Principles
 
@@ -12,7 +12,7 @@ Six rules shape every module, and a new API that breaks one needs a written reas
 2. **Fakes ship with the real thing.** Every io module provides test overrides that replace it in tests (section 7).
 3. **Resources close themselves.** Files, sockets and connections close when their last reference drops; there is no `defer` or `close()` to forget.
 4. **One calling style.** There are no callback, promise or sync variants: calls suspend the task, and concurrency is `Task` (Language reference, section 12).
-5. **Data first, familiar names.** The main value is always the first argument, so `->` reads left to right, and names follow ReScript Core: `Array.map`, `String.split`, `Option.getOr`.
+5. **Data first, JavaScript names.** The main value is always the first argument, so `->` reads left to right, and names and behaviour follow JavaScript: `xs.at(-1)` becomes `xs->Array.at(-1)`, `Math.floor(x)` stays `Math.floor(x)`. Where JavaScript returns `undefined`, `null` or `-1`, Hex returns `option`; where it throws, `result` (D92).
 6. **Stable within a major version.** As with Go's compatibility promise, std never breaks existing code; new APIs start marked `@experimental`.
 
 ## 2. Layers
@@ -33,19 +33,38 @@ Modules in `core` and `std` are used by name (`Fs.readText`) with no import. Kee
 
 | Module | Contents |
 | --- | --- |
-| `Int`, `Float`, `I32`, `U8`, ... | Parsing, formatting, checked and wrapping arithmetic, conversions |
-| `Char` | Unicode categories, case mapping |
-| `String` | Split, trim, search, replace, `chars`, `slice`, UTF-8 validation; joining is `Array.join` |
+| `Int`, `Float`, `I32`, `U8`, ... | Like JS `Number`: `parse`, `toString`, `toFixed`, `isNaN`, `isFinite`; plus checked arithmetic, bit operations and conversions |
+| `Math` | Like JS `Math`: `floor`, `ceil`, `round`, `trunc`, `abs`, `sqrt`, `pow`, `log`, trigonometry, `min`, `max`, `pi`; plus `clamp` |
+| `Char` | Code points, Unicode categories, case mapping |
+| `String` | Like JS `String`: `split`, `trim`, `includes`, `indexOf`, `replaceAll`, `padStart`, `toUpperCase`, `slice`; plus `chars`. Joining is `Array.join`; UTF-8 validation is `Bytes.toString` |
 | `Bytes` | Immutable byte buffers; `Bytes.Builder` builds them through `let mut` |
-| `Math` | `sqrt`, `pow`, trigonometry, `min`, `max`, `clamp` |
-| `Option`, `Result` | `map`, `flatMap`, `getOr`, `okOr`, `mapError`, `all` |
-| `Array` | `map`, `filter`, `reduce`, `sort`, `find`, `zip`, `chunk`, `join` and more |
-| `List` | Persistent linked list for the rare code that shares tails; a plain module with no special syntax |
-| `Map`, `Set` | Persistent sorted collections; keys use the built-in `Ord` |
-| `HashMap`, `HashSet` | Hash tables, changed in place through `let mut` |
+| `Option`, `Result` | `map`, `flatMap`, `getOr`, `okOr`, `mapError`, `all`, `isSome`, `isOk` |
+| `Array` | Like JS `Array`: `map`, `filter`, `reduce`, `find`, `findLast`, `includes`, `at`, `slice`, `toSorted`, `join`; `push`, `pop`, `sort` change a `let mut` array in place; plus `zip`, `chunk` |
+| `Map`, `Set` | Like JS `Map` and `Set`: hash tables in insertion order, changed in place through `let mut`; keys use the built-in `Hash` and `Eq` |
 | `Iter` | Lazy iterators over collections, ranges and channels, fused into plain loops at compile time |
 | Standard traits | `Eq`, `Ord`, `Hash`, `Show`, `Num`, `Iterable`, `From` (Language reference, section 8) |
 | `Error` | Application errors: a message with a chain of causes, built with context and fail (see Errors below) |
+
+### JavaScript names
+
+Primitive modules use the JavaScript name and behaviour for everything JavaScript has, and differ only where the type system asks for it. The full list is in D92.
+
+| JavaScript | Hex | Why |
+| --- | --- | --- |
+| `xs.find(f)` gives `undefined` | `xs->Array.find(f)` gives `option` | No null |
+| `s.indexOf(t)` gives `-1` | `s->String.indexOf(t)` gives `option<int>` | No sentinel values |
+| `new Date("x")` gives `Invalid Date` | `Date.fromString("x")` gives `None` | No invalid values |
+| `Number` | `Int`, `Float`, `I32`, `U8`, ... | Fixed-size number types (Language reference, section 2) |
+| `xs.map((x, i) => ...)` | `xs->Array.mapWithIndex((x, i) => ...)` | Functions are called with every argument |
+| `xs.sort()` sorts as text | `xs->Array.sort(compare)`; the comparator is required | Sorting numbers as text is never wanted |
+| `s.length` counts UTF-16 units | `String.length` counts bytes (D13) | Strings are UTF-8 |
+| `Math.random()` | Secure random in `Crypto` (section 6) | `core` has no runtime; tests seed it with `Crypto.withSeed` |
+| Object as a dictionary | `Map` | Records have fixed fields |
+
+- **In place or new.** As in JavaScript, `push`, `pop`, `shift`, `unshift`, `sort`, `reverse` and `fill` change the array, and `Date` setters change the date, while `toSorted`, `toReversed` and `with` return a new array. The changing forms need a `let mut` variable; on a plain `let` the compiler suggests `let mut` or the `to...` form.
+- **Indexes** work as in JavaScript: `at` and `slice` count negative indexes from the end, and `slice` clamps a range that runs past either end. `String.slice` still panics on a byte offset inside a character.
+- **Names are lowercase,** because values must be (Language reference, section 1): `Math.pi`, `Int.maxValue`.
+- **Tuples** stand where JavaScript uses two-element arrays: `Map.entries`, `Array.entries` and `Array.zip` give `(a, b)` pairs, destructured with `let (k, v) = pair` or `for (k, v) in ...`.
 
 ### Errors
 
@@ -88,7 +107,8 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 | `Path` | Join, split, normalize, extension; pure | Nothing |
 | `Env` | Environment variables, working directory | Nothing; lookups return `option` |
 | `Process` | Run subprocesses, pipes, exit codes, signals | `processError` |
-| `Time`, `Duration` | Wall clock, monotonic `Instant`, `Duration`, time zones, formatting | `timeError` for zone loading |
+| `Time`, `Duration` | Wall clock and monotonic clock for measuring, `Duration`, formatting | Nothing |
+| `Date` | Calendar dates like JS `Date`: `Date.make()`, `getFullYear`, `getMonth`, `setDate`, `toISOString`; local time and UTC | Nothing; `Date.fromString` returns `option` |
 | `Console` | stdout, stderr, reading stdin lines | Nothing |
 | `Log` | Structured logging: levels, fields, text or JSON output | Nothing |
 
@@ -107,6 +127,10 @@ let commit = Process.run("git", ["rev-parse", "HEAD"])?.stdout
 let home = Env.get("HOME")->Option.getOr("/tmp")
 let started = Time.now()
 Log.info(`ready at ${commit} in ${Time.since(started)}`)
+
+let mut due = Date.make()
+due->Date.setDate(Date.getDate(due) + 30)   // rolls into the next month, as in JS
+Log.info(`invoice due ${due->Date.toISOString}`)
 ```
 
 ## 5. Network modules
@@ -316,7 +340,7 @@ Every io module also ships test overrides that replace the real implementation f
 ```rescript
 // cleanup_test.hex
 let testRemovesCompressedLogs = () => {
-  let files = Map.fromArray([("logs/a.gz", ""), ("logs/b.txt", "")])
+  let files = Map.fromEntries([("logs/a.gz", ""), ("logs/b.txt", "")])
   let (_, after) = Fs.withMemory(files, () => Cleanup.run("logs"))
   Test.equal(after->Map.keys, ["logs/b.txt"])
 }
@@ -343,3 +367,4 @@ Drivers and fast-moving protocols live outside `std`. The Hex team maintains the
 - Should `Http.live` ship in v0.1, or wait until HTML over the wire is proven?
 - Are WebSockets common enough in backend work to belong in `std`?
 - Which log format is the default: text in development and JSON in production, or one format everywhere?
+- When does `Date` get named time zones beyond local time and UTC, and where does the zone database come from?

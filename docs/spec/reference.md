@@ -156,6 +156,7 @@ let read = (path: string): result<string, fsError> => Fs.readText(path)
 - **Optional arguments** take a default (`~greeting="Hello"`) or arrive as `option` when declared with `=?`.
 - **Signature order:** parameters, then return type, then trait bounds after `where`.
 - **Closures** capture values by reference count. A closure may change a `let mut` variable when the function it is passed to neither stores it nor runs it on another task, as with `Array.forEach`, `Array.sort` or `Shared.modify`. The compiler infers this for every function parameter, with no annotation, and `hex doc` shows it. Other closures capture the variable's value at the moment they are created.
+- **Tuple parameters:** a parameter can be a tuple pattern, so pairs read as in JavaScript's `([k, v]) => ...`: ``m->Map.entries->Array.map(((k, v)) => `${k}=${v}`)``.
 - **Tail calls** never grow the stack, including mutual recursion, so recursion is a safe replacement for loops.
 
 ```rescript
@@ -207,10 +208,11 @@ let route = (req: request) =>
 for i in 0 to 9 { Console.log(i) }            // inclusive
 for i in 9 downto 0 { Console.log(i) }
 for user in users { Console.log(user.name) }  // any Iterable: arrays, maps, ranges, channels
+for (key, count) in counts->Map.entries { Console.log(`${key}: ${count}`) }  // a tuple pattern
 while Time.now() < deadline { poll() }
 ```
 
-Loops have type `unit`, and `break` and `continue` work in all of them. A loop usually updates `let mut` variables, does io or sends on channels.
+The name after `for` can be any pattern that always matches, such as a tuple or a record. Loops have type `unit`, and `break` and `continue` work in all of them. A loop usually updates `let mut` variables, does io or sends on channels.
 
 ## 7. Data types
 
@@ -245,13 +247,12 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 | `result<'a, 'e>` | `Ok(x)`, `Error(e)` | Errors as values |
 | Tuple | `(1, "a")` | Fixed size, by position |
 | `array<'a>` | `[1, 2, 3]` | Contiguous; grows and changes through `let mut` |
-| `Map.t<'k, 'v>`, `Set.t<'a>` | `Map.fromArray(...)` | Persistent sorted collections |
-| `HashMap.t<'k, 'v>` | `HashMap.make()` | Changes through `let mut`; keys need `Hash` |
+| `Map.t<'k, 'v>`, `Set.t<'a>` | `Map.make()`, `Map.fromEntries(...)` | Hash tables in insertion order, like JavaScript's `Map` and `Set`; change through `let mut`; keys need `Hash` |
 
 - **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
 - **Type spread:** `{...user, perms: array<string>}` copies the fields of another record type, with their `mut`, `?` and field attributes, into a new type. The new type is still nominal: an `admin` is not a `user`, and converting one into the other is an ordinary function. A field may appear only once, and an `opaque` type from another module cannot be spread.
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
-- **Indexing:** `a[i]` panics when out of bounds, while `a->Array.get(i)` returns `option`.
+- **Indexing:** `a[i]` panics when out of bounds, while `a->Array.get(i)` returns `option`, and `a->Array.at(-1)` counts from the end as in JavaScript.
 - **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
 
 ## 8. Traits
@@ -282,7 +283,7 @@ type appError = Database(dbError) | Network(httpError)
 | --- | --- | --- |
 | `Eq` | `==`, `!=` | Automatically for all types except functions |
 | `Ord` | `<`, `<=`, `>`, `>=`, `compare` | Automatically: records by field order, variants by case order |
-| `Hash` | Keys for `HashMap` and `HashSet` | Automatically for all types except functions |
+| `Hash` | Keys for `Map` and `Set` | Automatically for all types except functions |
 | `Show` | `${}` interpolation, `Console.log` | Automatically; functions print as `<function>` |
 | `Num` | `+`, `-`, `*`, `/`, `%`, unary `-` | Built-in numeric types; other types by `impl` |
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
@@ -294,12 +295,13 @@ type appError = Database(dbError) | Network(httpError)
 - **Left out of v0.1:** associated types, trait objects (`dyn`) and specialization.
 - **Speed:** monomorphization specializes every use, so derived comparisons run as fast as hand-written code.
 
-**Floats** follow one rule for `Eq`, `Ord` and `Hash`: every NaN equals every other NaN, `0.0` equals `-0.0` and hashes the same, and NaN sorts after infinity. This is the SameValueZero rule JavaScript's `Map` uses, so `Map`, `HashMap`, `Set` and sorting stay correct even for records that contain floats. `Float.ieeeEqual` and `Float.isNaN` give plain IEEE behaviour when it is needed.
+**Floats** follow one rule for `Eq`, `Ord` and `Hash`: every NaN equals every other NaN, `0.0` equals `-0.0` and hashes the same, and NaN sorts after infinity. This is the SameValueZero rule JavaScript's `Map` uses, so `Map`, `Set` and sorting stay correct even for records that contain floats. `Float.ieeeEqual` and `Float.isNaN` give plain IEEE behaviour when it is needed.
 
 ```rescript
-let labels = Map.empty()->Map.set(Float.nan, "empty")
-labels->Map.get(Float.nan)               // Some("empty")
-[3.0, Float.nan, 1.0]->Array.sort        // [1.0, 3.0, NaN]
+let mut labels = Map.make()
+labels->Map.set(Float.nan, "empty")
+labels->Map.get(Float.nan)                    // Some("empty")
+[3.0, Float.nan, 1.0]->Array.toSorted(compare) // [1.0, 3.0, NaN]
 Float.ieeeEqual(Float.nan, Float.nan)    // false
 ```
 
@@ -395,7 +397,7 @@ let sum = (xs: array<int>) => xs->Array.reduce(0, (a, b) => a + b)
 // sum only reads xs: no count updates, and a temporary array passed in can stay on the stack
 
 let normalize = (mut v: array<float>) => {
-  let len = v->Array.reduce(0.0, (acc, x) => acc + x * x)->Float.sqrt
+  let len = v->Array.reduce(0.0, (acc, x) => acc + x * x)->Math.sqrt
   for i in 0 to v->Array.length - 1 { v[i] = v[i] / len }
   v
 }

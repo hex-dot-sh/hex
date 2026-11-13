@@ -21,6 +21,9 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - `panic` hanya menghentikan task-nya; di `main` keluar dengan status 101.
 - Float: NaN == NaN dan diurutkan paling akhir; 0.0 == -0.0 (SameValueZero).
 - Generik: monomorphization. Debug lewat Cranelift, release lewat LLVM.
+- Stdlib: nama dan perilaku mengikuti JS (`Math.floor`, `Array.at`,
+  `Map`, `Date`); yang di JS `undefined`/`null`/`-1` menjadi `option`, yang
+  melempar menjadi `result` (D92).
 
 ## Milestone sekarang: M5 (web lengkap)
 M1 (bahasa inti), M2 (server), M3 (cepat) dan M4 (ekosistem) selesai di
@@ -33,8 +36,9 @@ R1–R5; keputusan D70–D82). Dari roadmap untuk M5:
 - TLS, HTTP/2, cross-compile (termasuk Windows)
 - klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 - binary jadi per platform untuk paket native, dan `Bytes` (D74)
+- stdlib primitif ala JS, `Map`/`Set` dan `Date` (D92)
 
-Lihat `docs/plan-m5.md` (T117–T146; keputusan D83–D91), disetujui
+Lihat `docs/plan-m5.md` (T117–T153; keputusan D83–D92), disetujui
 2026-11-13.
 - Suite benchmark dan penjaganya (`bench/check.sh`, T81) tetap dijalankan
   sebelum commit tugas yang menyentuh codegen atau runtime.

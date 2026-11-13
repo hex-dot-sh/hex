@@ -1979,3 +1979,360 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Usulan:** (a) di M5; (b) bisa menyusul tanpa mengubah API.
 - **Keputusan:** (a) berbasis generator dengan shrinking.
 - **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-13] D92. Stdlib primitif yang familiar untuk orang JS
+- **Konteks:** stdlib §3 hanya mendaftar isi modul primitif secara garis
+  besar, dan yang ada sekarang adalah set minimal M1 dari D12 plus `Bytes`
+  (D90). Arah yang diminta: orang yang datang dari JavaScript harus
+  langsung merasa di rumah. Stdlib §1 prinsip 5 sekarang berbunyi "nama
+  mengikuti ReScript Core"; ReScript Core sendiri kebanyakan memakai nama
+  JS, jadi perubahannya lebih ke penegasan daripada pembalikan. Celah yang
+  ada sekarang:
+  - `I8`…`I128`, `U8`…`U128`, `F32`, `Char`, `Math` dan `Date` belum ada.
+    Reference §2 memakai `I32.fromInt(n)`.
+  - Reference §3 menjanjikan operasi bit sebagai fungsi library, tetapi
+    belum ada tempatnya. `Encoding` (T118) dan `Crypto` (T121) akan
+    membutuhkannya.
+  - stdlib §3 menaruh `sqrt` di `Math`, sedangkan reference §10, overview
+    dan `examples/m1/shapes.hex` memakai `Float.sqrt` dan `Float.pi`.
+  - overview memakai `Array.sum`, yang ditunda di D12.
+
+- **Pertanyaan 0: prinsip nama.**
+  - (a) **Nama dan perilaku mengikuti JS** (`Math.floor`,
+    `String.padStart`, `Array.findLast`, `Date.getFullYear`), ditulis
+    data-first: `xs.at(-1)` di JS menjadi `xs->Array.at(-1)`. Ada empat
+    pengecualian, dan pesan error compiler menunjukkan padanannya:
+    - Yang di JS mengembalikan `undefined`, `null`, `-1` atau
+      `NaN`/`Invalid Date` mengembalikan `option`.
+    - Yang di JS melempar exception mengembalikan `result`, atau `panic`
+      untuk pelanggaran kontrak.
+    - Satu tipe angka JS dipecah ke `Int`, `Float` dan modul lebar tetap.
+    - Callback tidak menerima indeks sebagai argumen kedua, karena fungsi
+      Hex tidak bisa dipanggil dengan argumen kurang (reference §5).
+      Penggantinya varian `...WithIndex` dan `Array.entries`.
+  - (b) Tetap ReScript Core apa adanya.
+  - Kalau (a): stdlib §1 prinsip 5 diubah menjadi "names and behaviour
+    follow JavaScript; where JS returns undefined, null, -1 or throws, Hex
+    returns option or result".
+  - **Usulan:** (a).
+
+- **Pertanyaan 1: integer dan float berlebar tetap.**
+  - (a) **Satu modul per tipe** (`I8`…`I128`, `U8`…`U128`, `F32`) dengan
+    nama yang sama dengan `Int` atau `Float`, dari satu template di
+    `lib/std/` yang dibangkitkan compiler untuk setiap lebar.
+  - (b) Satu modul generik lewat trait `Num` (mengubah reference §8).
+  - **Usulan:** (a).
+
+- **Pertanyaan 2: `Math`.**
+  - (a) **Seperti JS:** semua fungsi float ada di `Math` (`Math.sqrt`,
+    `Math.floor`, `Math.pi`). `Float.sqrt` dan `Float.pi` dihapus, lalu
+    reference §8 dan §10, overview, `examples/m1/shapes.hex` serta test
+    yang memakainya diperbarui. Konstanta ditulis huruf kecil (`Math.pi`,
+    bukan `Math.PI`), karena nama nilai harus huruf kecil (reference §1).
+  - (b) Fungsi float tetap di `Float`, `Math` hanya `min`/`max`/`clamp`.
+  - **Usulan:** (a): ini yang pertama dicari orang JS.
+
+- **Pertanyaan 3: angka ke teks.**
+  - (a) **Seperti JS:** `Int.toString(n, ~radix=?)`, `Float.toString`,
+    `Float.toFixed(x, digits)`, `Float.toPrecision(x, digits)`,
+    `Float.toExponential(x, ~digits=?)`. Teksnya sama dengan `Show`, jadi
+    `${n}` tetap jalan.
+  - (b) Hanya `Show` ditambah format radix/presisi.
+  - **Usulan:** (a).
+
+- **Pertanyaan 4: array yang berubah di tempat.** Di JS, `sort`,
+  `reverse`, `fill`, `push`, `pop`, `shift` dan `unshift` mengubah array;
+  `toSorted`, `toReversed` dan `with` (ES2023) mengembalikan array baru.
+  - (a) **Persis JS:** fungsi yang di JS mengubah array, di Hex mengubah
+    variabel `let mut` pemanggil lewat mekanisme `Array.push` (D9).
+    Memanggilnya pada `let` biasa adalah error yang menyarankan `let mut`
+    atau `toSorted`. `Array.sort` sekarang (mengembalikan array baru)
+    menjadi `Array.toSorted`, dan contoh di reference §8 diperbarui.
+  - (b) Semua mengembalikan array baru (seperti sekarang), dengan nama JS
+    yang tidak mengubah (`toSorted`, `toReversed`).
+  - **Usulan:** (a).
+
+- **Pertanyaan 5: comparator `sort`.**
+  - (a) **Seperti JS, comparator wajib:**
+    `xs->Array.toSorted((a, b) => a - b)`, dan urutan bawaan ditulis
+    `xs->Array.toSorted(compare)` dengan `compare` dari prelude.
+    `sortBy` dihapus. Tanpa comparator, JS mengurutkan sebagai string,
+    perilaku yang memang tidak ingin ditiru. `a - b` hanya untuk `int`;
+    untuk float dipakai `compare`.
+  - (b) Dua nama: `toSorted(xs)` lewat `Ord` dan `toSortedBy(xs, cmp)`.
+  - **Usulan:** (a).
+
+- **Pertanyaan 6: indeks negatif dan rentang.**
+  - (a) **Seperti JS:** `at` dan `slice` menerima indeks negatif (dihitung
+    dari belakang), dan `slice` memotong rentang yang keluar batas tanpa
+    panic. `String.slice` tetap panic kalau batasnya jatuh di tengah
+    karakter (offset byte, D13). Ini mengubah D12, yang memutuskan panic
+    di luar batas.
+  - (b) Tetap panic di luar batas, tanpa indeks negatif.
+  - **Usulan:** (a).
+
+- **Pertanyaan 7: operasi bit.** JS memakai operator (`&`, `|`, `^`, `~`,
+  `<<`, `>>`, `>>>`).
+  - (a) **Fungsi di setiap modul integer:** `bitAnd`, `bitOr`, `bitXor`,
+    `bitNot`, `shiftLeft`, `shiftRight` (aritmetik untuk tipe bertanda,
+    logis untuk tanpa tanda). Ini sesuai reference §3.
+  - (b) Operator JS kecuali `|`, yang sudah dipakai untuk pattern. Ini
+    mengubah reference §3, dan hasilnya tetap setengah familiar.
+  - **Usulan:** (a).
+
+- **Pertanyaan 8: `Date`.** Spec sekarang hanya punya `Time` dan
+  `Duration` gaya Go (stdlib §4). `Time` adalah satu momen dengan jam
+  monotonic, dan belum punya tanggal, kalender atau zona.
+  - (a) **Modul `Date` dengan nama dan perilaku `Date` JS:**
+    - `Date.now()` memberi milidetik (`int`), dan `Date.make()` memberi
+      momen sekarang.
+    - Getter: `getFullYear`, `getMonth` (0–11, sama seperti JS supaya kode
+      hasil port berperilaku sama), `getDate`, `getDay`, `getHours`, …,
+      ditambah varian `getUTC…`.
+    - Setter mengubah variabel `let mut`, seperti Pertanyaan 4.
+    - Kalau tidak ada zona yang disebut, yang dipakai zona lokal dan UTC,
+      seperti JS.
+    - `Time` dan `Duration` tetap untuk mengukur waktu dan log.
+  - (b) Gaya Temporal (JS baru): `Instant`, `PlainDate`, `PlainDateTime`,
+    `ZonedDateTime`, bulan 1–12, immutable, dan zona eksplisit. Lebih
+    bersih, tetapi lebih sedikit orang JS yang sudah memakainya.
+  - (c) Tanpa `Date`: `Time` diperluas dengan field kalender, seperti Go.
+  - Waktu lokal butuh membaca database zona waktu sistem, dan Rust std
+    tidak punya ini. Jadi perlu crate kecil (mis. `tz-rs`) atau parser
+    TZif sendiri (CLAUDE.md: dependency besar ditanyakan dulu).
+  - **Usulan:** (a) di `std` (butuh runtime), dengan zona selain lokal dan
+    UTC menyusul.
+
+- **Pertanyaan 9: `Array.sum`.** JS tidak punya; orang JS memakai `reduce`.
+  - (a) `zero` di trait `Num`, lalu `Array.sum` generik (cocok dengan
+    overview).
+  - (b) **Per tipe:** `Int.sum`, `Float.sum` (penjumlahan teliti, seperti
+    `Math.sumPrecise` di ES2026); overview diubah.
+  - (c) Tidak ada; pakai `reduce` seperti di JS.
+  - **Usulan:** (b).
+
+- **Pertanyaan 10: `Object`.** Di JS, object dipakai untuk dua hal:
+  sebagai struct dan sebagai kamus.
+  - **Sebagai struct**, padanannya record, dan yang paling sering dipakai
+    sudah sama dengan JS. Tidak ada modul `Object` untuk peran ini:
+    - `{...u, id: 99}` (reference §7) menggantikan spread dan
+      `Object.assign`.
+    - Field opsional (`age?`) dan destructuring `{name, age}` di pattern
+      sudah ada.
+    - `Object.freeze` dan `structuredClone` tidak perlu, karena data
+      immutable dan copy-on-write.
+    - `Object.is` digantikan `==` (SameValueZero, §8) dan
+      `Float.ieeeEqual`.
+    - `Object.keys`/`entries` atas record butuh refleksi, yang baru
+      datang setelah v0.1 (reference §8, custom deriving). Sampai saat
+      itu, pakai `@deriving(json)` atau fungsi biasa.
+  - **Sebagai kamus** (`counts[k] = ...`, `Object.entries`, `key in obj`,
+    `delete obj[k]`), padanan JS modern-nya adalah `Map`. `HashMap` Hex
+    sudah menyimpan urutan sisip seperti `Map` JS, tetapi namanya
+    berbeda:
+    - (a) **Hanya `Map` dan `Set` seperti JS:** `HashMap` → `Map` dan
+      `HashSet` → `Set`, dengan API `Map`/`Set` JS. Koleksi terurut yang
+      persisten (`Map`/`Set` sekarang; `Set` belum dibuat) dan `List`
+      dihapus dari `core` (stdlib §3, reference §7). Untuk urutan kunci
+      ditulis `m->Map.keys->Array.toSorted(compare)`. Kalau nanti
+      dibutuhkan, keduanya bisa menjadi paket resmi.
+      - Yang hilang: snapshot murah. Dengan copy-on-write, tulisan
+        pertama ke `Map` yang masih dipegang nama lain menyalin seluruh
+        isinya (O(n)), sedangkan map persisten hanya O(log n).
+      - Pemakai `Map` terurut sekarang: `lib/std/fs.hex` (pengganti `Fs`
+        untuk test, stdlib §7), contoh di stdlib §7, overview dan
+        reference §8, serta beberapa test.
+    - (b) Seperti Rust (hash ditambah terurut, `HashMap` + `BTreeMap`):
+      `HashMap` → `Map`, `HashSet` → `Set`, dan yang terurut menjadi
+      `SortedMap`/`SortedSet`.
+    - (c) Nama modul tetap, hanya nama fungsinya mengikuti JS (`has`,
+      `delete`, `size`, `entries`, `forEach`).
+  - Pesan error untuk `Object.keys(x)` menunjuk ke `Map.keys` atau ke
+    record.
+  - **Usulan:** (a).
+
+- **Pertanyaan 11: tuple.** JS tidak punya tuple; ia memakai array
+  (`[k, v]` dari `Object.entries`, `const [a, b] = useState()`). Hex punya
+  `(a, b)`, dengan destructuring `let (a, b) = ...` dan pattern tuple
+  (reference §4, §6).
+  - (a) **Tanpa modul `Tuple`:** destructuring sudah sepadan dengan
+    `const [a, b] = ...`. Fungsi yang di JS memberi pasangan array
+    (`entries`, `zip`, `Map.entries`) memberi tuple. Pesan error untuk
+    `let [a, b] = pair` dan `pair[0]` pada tuple menyarankan
+    `let (a, b) = pair`.
+  - (b) Akses posisi `pair.0`, `pair.1` (seperti Rust dan Swift). Ini
+    sintaks baru, jadi mengubah reference.
+  - (c) Fungsi `Tuple.first`, `Tuple.second` untuk pipe.
+  - **Ambigu di spec, perlu diputuskan sekalian:** reference §6 hanya
+    menunjukkan `for x in ...` dengan satu nama. JS menulis
+    `for (const [k, v] of m.entries())` dan `([k, v]) => ...`. Usulannya:
+    `for (k, v) in m->Map.entries` dan parameter lambda boleh berupa
+    pattern tuple (`((k, v)) => ...`), karena tanpa itu tuple terasa
+    canggung dipakai.
+  - **Usulan:** (a), ditambah pattern tuple di `for` dan parameter
+    lambda.
+
+- **Daftar yang diusulkan** (mengikuti usulan di atas; ✓ = sudah ada;
+  "bukan JS" = tambahan Hex yang dijanjikan spec atau tidak punya padanan
+  JS):
+  - **Prelude:** `compare` ✓, `hash` ✓; tidak berubah.
+  - **`Int`** (dan `I8`…`I128`, `U8`…`U128` lewat template; `T` adalah
+    tipe modulnya). JS: `Number`.
+    - Konstanta: `maxValue`, `minValue`.
+    - Teks:
+      - `parse(s, ~radix=?) -> option<T>` (✓ tanpa radix). Ketat, tidak
+        seperti `parseInt` JS: `"42px"` memberi `None`.
+      - `toString(n, ~radix=?)`.
+    - Aritmetika:
+      - `abs`.
+      - `pow(n, exp)` untuk `n ** exp` (panic saat overflow).
+      - `sum`.
+      - Bukan JS: `checkedAdd` ✓, `checkedSub`, `checkedMul`,
+        `checkedDiv`, semuanya `-> option<T>`. Versi wrapping tetap
+        operator `+%`, `-%` dan `*%`.
+    - Bit: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`,
+      `shiftRight`. Geser di luar `0..lebar-1` → panic.
+    - Konversi (reference §2: widening total, narrowing `option`):
+      - `Int.toFloat` ✓.
+      - Setiap modul lebar tetap punya `toInt` dan `fromInt`. Arah yang
+        selalu muat mengembalikan nilai langsung, arah yang bisa tidak muat
+        mengembalikan `option` (`I32.fromInt: int => option<i32>`,
+        `U64.toInt: u64 => option<int>`).
+  - **`Float`** (dan `F32` lewat template). JS: `Number`.
+    - Konstanta: `nan` ✓, `infinity`, `epsilon`.
+    - Pemeriksaan: `isNaN` ✓, `isFinite`, `isInteger`; bukan JS:
+      `ieeeEqual` ✓.
+    - Teks:
+      - `parse` ✓.
+      - `toString`, `toFixed`, `toPrecision`, `toExponential`.
+    - Konversi:
+      - `toInt -> option<int>`: dipotong ke arah nol, `None` untuk NaN, tak
+        hingga, atau di luar batas `int`.
+      - `F32.toFloat` dan `F32.fromFloat`.
+    - `sum`.
+  - **`Math`** (JS: `Math`):
+    - Konstanta: `pi`, `e`.
+    - Pembulatan: `floor`, `ceil`, `round` (setengah ke arah +∞, persis
+      JS: `round(-2.5) = -2`), `trunc`.
+    - Lainnya: `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`,
+      `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
+      `atan2`, `hypot`. Semuanya untuk `float`; untuk `int` ada `Int.abs`
+      dan `Int.pow`, dan error tipenya menyarankan keduanya.
+    - `min` dan `max: ('a, 'a) => 'a where 'a: Ord`. Hanya dua argumen,
+      karena Hex tidak punya spread.
+    - Bukan JS: `clamp(x, low, high)`.
+    - `Math.random` tidak ada di `core`: angka acak ada di `Crypto`
+      (T121, dengan `Crypto.withSeed` untuk test). Pesan error untuk
+      `Math.random` menunjuk ke sana.
+  - **`Char`** (bukan JS; JS tidak punya tipe karakter):
+    - `codePoint(c) -> int`, `fromCodePoint(n) -> option<char>` (seperti
+      `codePointAt` dan `String.fromCodePoint`).
+    - `toUpperCase`, `toLowerCase`: satu-ke-satu saja.
+    - Kategori: `isLetter`, `isDigit` (ASCII 0–9), `isNumeric` (Unicode),
+      `isAlphanumeric`, `isWhitespace`, `isUpperCase`, `isLowerCase`,
+      `isControl`, `isAscii`.
+    - Semua dari `char` milik Rust di runtime.
+  - **`String`** (JS: `String`; offset dalam byte, D13, bukan UTF-16 seperti
+    JS):
+    - `length` ✓ (byte), `chars` ✓ (`[...s]`).
+    - `slice` ✓ (aturan Pertanyaan 6), `split` ✓.
+    - `trim` ✓, `trimStart`, `trimEnd`.
+    - `startsWith` ✓, `endsWith` ✓, `includes`,
+      `indexOf -> option<int>`, `lastIndexOf -> option<int>`.
+    - `replace`, `replaceAll`, `toUpperCase`, `toLowerCase` (Unicode
+      penuh), `repeat`.
+    - `padStart`, `padEnd`: panjang target dalam karakter.
+    - `fromCodePoint -> option<string>`.
+    - Tidak ada `at`/`charAt` (reference §2: tidak ada indeks integer),
+      tidak ada `concat` (pakai interpolasi), `localeCompare`,
+      `normalize` dan regex.
+    - "UTF-8 validation" di stdlib §3 dipenuhi oleh `Bytes.toString`
+      (D90).
+  - **`Array`** (JS: `Array`):
+    - Membuat:
+      - `make(n, v)` ✓ (`new Array(n).fill(v)`).
+      - `fromInitializer(~length, f)` (`Array.from({length}, f)`).
+    - Membaca:
+      - `length` ✓, `get` ✓ (reference §7), `at` (negatif dari belakang),
+        `entries -> array<(int, 'a)>`.
+    - Mengubah `let mut` (D9): `push` ✓, `pop`/`shift -> option<'a>`,
+      `unshift`, `sort(xs, cmp)`, `reverse`, `fill`.
+    - Mengembalikan baru:
+      - `toSorted(xs, cmp)` (pengganti `sort` ✓ dan `sortBy` ✓),
+        `toReversed`, `with(xs, i, v)`.
+      - `concat` ✓, `slice`, `flat`, `flatMap`, `join` ✓.
+    - Menelusuri: `map` ✓, `filter` ✓, `forEach` ✓,
+      `reduce(xs, init, f)` ✓, `reduceRight`, `mapWithIndex`,
+      `forEachWithIndex`.
+      - Urutan argumen `reduce` mengikuti data-first, berbeda dengan
+        `reduce(f, init)` di JS.
+    - Mencari: `find` ✓, `findIndex`, `findLast`, `findLastIndex`,
+      `indexOf`, `lastIndexOf`, `includes`, `some`, `every`.
+      - `find…` dan `indexOf` mengembalikan `option`.
+      - `includes` memakai SameValueZero, sama dengan JS dan dengan `==`
+        di Hex (§8).
+    - Bukan JS (stdlib §3): `zip`, `chunk`, `filterMap`.
+  - **`Option`, `Result`** (bukan JS; padanan JS-nya `??` dan `?.`):
+    - `Option`: `map` ✓, `flatMap` ✓, `getOr` ✓ (`??`), `okOr` ✓,
+      ditambah `isSome`, `isNone`, `forEach`, `filter`, `orElse`.
+    - `Result`: `map` ✓, `flatMap` ✓, `mapError` ✓, `getOr` ✓, `all` ✓,
+      ditambah `isOk`, `isError`, `forEach`.
+  - **`Date`** (std, Pertanyaan 8 (a); JS: `Date`):
+    - Membuat:
+      - `now() -> int` (ms), `make()` (sekarang).
+      - `fromTime(ms)` (`new Date(ms)`).
+      - `fromString(s) -> option<t>`: hanya ISO 8601; JS memberi
+        `Invalid Date`.
+      - `local(~year, ~month, ~date=1, ~hours=0, ~minutes=0, ~seconds=0,
+        ~milliseconds=0)` (`new Date(y, m, ...)`) dan `utc(...)` dengan
+        label yang sama (`Date.UTC`). Namanya tidak `make`, karena Hex
+        tidak punya overloading dan `make()` sudah berarti "sekarang".
+    - Membaca:
+      - `getTime`, `getFullYear`, `getMonth`, `getDate`, `getDay`,
+        `getHours`, `getMinutes`, `getSeconds`, `getMilliseconds`.
+      - Varian `getUTC…` untuk semua di atas.
+      - `getTimezoneOffset`.
+    - Mengubah `let mut` (D9): `setTime`, `setFullYear`, `setMonth`,
+      `setDate`, `setHours`, `setMinutes`, `setSeconds`,
+      `setMilliseconds`, dan varian `setUTC…`. Nilai yang lewat batas
+      dinormalkan seperti JS: `setDate(32)` pindah ke bulan berikutnya,
+      jadi `d->Date.setDate(Date.getDate(d) + 1)` menambah satu hari.
+    - Teks:
+      - `toISOString` (UTC, milidetik); `Show` memakai bentuk yang sama.
+      - Tidak ada `toLocale…` (tanpa `Intl`).
+    - Eq, Ord dan Hash menurut waktunya. Selisih ditulis
+      `Date.getTime(a) - Date.getTime(b)`.
+    - `Time.toDate(t)` menghubungkan keduanya.
+  - **`Map`** (Pertanyaan 10 (a); sekarang `HashMap`; JS: `Map`). Urutan
+    sisip; kunci butuh `Hash` dan `Eq`.
+    - Membuat: `make()` ✓ (`new Map()`), `fromEntries(array<('k, 'v)>)`
+      (sekarang `fromArray` ✓).
+    - Membaca: `get -> option<'v>` ✓, `has`, `size` (sekarang
+      `length` ✓), `keys` ✓, `values` ✓, `entries`, `forEach`.
+    - Mengubah `let mut` (D9): `set` ✓, `delete -> bool` (sekarang
+      `remove` ✓), `clear`.
+  - **`Set`** (sekarang `HashSet`; JS: `Set`):
+    - `make()` ✓, `fromArray` ✓, `add` ✓, `has` ✓, `delete` (sekarang
+      `remove` ✓), `clear`, `size` (sekarang `length` ✓), `values`
+      (sekarang `toArray` ✓), `forEach`.
+    - Seperti ES2025: `union`, `intersection`, `difference`,
+      `isSubsetOf`.
+  - **Dihapus dari `core`:** `Map`/`Set` terurut yang sekarang, dan `List`.
+  - **`Bool`, `unit`:** tidak ada modul.
+  - **Tidak ada modul `Object` dan `Tuple`** (Pertanyaan 10 dan 11).
+  - **Di luar draf ini:** `Iter` dan `Bytes`, lewat keputusan terpisah
+    dengan prinsip yang sama.
+
+- **Usulan:** (a) untuk Pertanyaan 0–8, 10 dan 11, dan (b) untuk
+  Pertanyaan 9, dengan daftar di atas. Kalau disetujui:
+  - stdlib §1, §3 dan §4, reference §2, §7, §8 dan §10, overview, contoh
+    dan test yang memakai `Float.sqrt`, `Float.pi`, `Array.sort`,
+    `sortBy`, `HashMap`, `HashSet`, `Map` serta `Set` diperbarui; reference
+    §6 menambah pattern tuple di `for` dan parameter lambda.
+  - Pekerjaannya masuk `docs/plan-m5.md` sebagai tugas baru: template
+    lebar tetap dan bit, `Math`/`Float`/`Char`, `String`, `Array`,
+    `Option`/`Result`, `Map`/`Set`, pattern tuple, `Date`.
+- **Keputusan:** semua usulan: (a) untuk Pertanyaan 0–8, 10 dan 11, (b)
+  untuk Pertanyaan 9, dengan daftar di atas. Hanya `Map` dan `Set` seperti
+  JS; `Map`/`Set` terurut dan `List` dihapus dari `core`.
+- **Status:** diputuskan (Damaera, 2026-11-13)
