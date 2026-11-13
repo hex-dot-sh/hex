@@ -1,0 +1,53 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let round = Math.round\nlet hyp = Math.hypot(3.0, 4.0)\nlet small = Math.min(1, 2)\nlet word = Math.clamp(\"m\", \"a\", \"k\")\nlet fixed = Float.toFixed(1.5, 2)\nlet exp = Float.toExponential(1.5, ~digits=1)\nlet whole = Float.toInt(2.5)\nlet narrow = F32.fromFloat(0.1)\nlet wide = F32.toFloat(0.5f32)\nlet total = F32.sum([0.5f32])\nlet code = Char.fromCodePoint(65)\nlet upper = Char.toUpperCase('a')\nlet old = Float.pi\nlet root = Float.sqrt(2.0)\nlet random = Math.random()\nlet wrong = Math.abs(3)\n\"#)"
+---
+round: float => float
+hyp: float
+small: int
+word: string
+fixed: string
+exp: string
+whole: option<int>
+narrow: f32
+wide: float
+total: f32
+code: option<char>
+upper: char
+old: _
+root: _
+random: _
+wrong: float
+
+error: `Float` has no value `pi`
+  --> test.hex:13:17
+   |
+13 | let old = Float.pi
+   |                 ^^ not found in `Float`
+   |
+   = help: `Float.pi` is now `Math.pi`, as in JavaScript
+
+error: `Float` has no value `sqrt`
+  --> test.hex:14:18
+   |
+14 | let root = Float.sqrt(2.0)
+   |                  ^^^^ not found in `Float`
+   |
+   = help: `Float.sqrt` is now `Math.sqrt`, as in JavaScript
+
+error: `Math` has no value `random`
+  --> test.hex:15:19
+   |
+15 | let random = Math.random()
+   |                   ^^^^^^ not found in `Math`
+   |
+   = help: there is no `Math.random`: random numbers come from `Crypto`, which is secure by default
+
+error: mismatched types
+  --> test.hex:16:22
+   |
+16 | let wrong = Math.abs(3)
+   |             -------- the parameter's type comes from here
+   |                      ^ expected `float`, found `int`
+   |
+   = help: for `float`, write `3.0`

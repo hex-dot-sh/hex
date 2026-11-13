@@ -65,6 +65,11 @@ fn formatting_twice_changes_nothing() {
     for dir in ["examples/m1", "examples/todo-api/src", "lib/std"] {
         for path in hex_files(dir) {
             let text = std::fs::read_to_string(&path).unwrap();
+            // The templates of the number modules, with `#marker` lines and
+            // `{t}` placeholders, are Hex only once the compiler fills them.
+            if dir == "lib/std" && text.lines().any(|line| line.starts_with('#')) {
+                continue;
+            }
             idempotent(&path.display().to_string(), &text);
             count += 1;
         }

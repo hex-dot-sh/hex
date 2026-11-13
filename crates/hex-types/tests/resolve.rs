@@ -180,7 +180,7 @@ fn duplicate_and_or_pattern_bindings() {
 #[test]
 fn open_defers_unknown_names() {
     insta::assert_snapshot!(dump(
-        "let a = {\n  open Float\n  pi\n}\nlet b = pi\nopen Int\nlet c = parse(\"1\")\n"
+        "let a = {\n  open Math\n  pi\n}\nlet b = pi\nopen Int\nlet c = parse(\"1\")\n"
     ));
 }
 

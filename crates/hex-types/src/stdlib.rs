@@ -18,9 +18,14 @@ pub const PRELUDE: (&str, &str) = (
 
 const MODULES: &[(&str, &str, &str)] = &[
     (
-        "Float",
-        "std/float.hex",
-        include_str!("../../../lib/std/float.hex"),
+        "Math",
+        "std/math.hex",
+        include_str!("../../../lib/std/math.hex"),
+    ),
+    (
+        "Char",
+        "std/char.hex",
+        include_str!("../../../lib/std/char.hex"),
     ),
     (
         "String",
@@ -181,6 +186,10 @@ const fn integer(
 /// and each line whose markers do not hold for `ty` left empty, so lines
 /// keep their numbers in `lib/std/integer.hex`.
 pub fn integer_module(ty: &IntegerType) -> String {
+    integer_module_from(INTEGER.1, ty)
+}
+
+fn integer_module_from(template: &str, ty: &IntegerType) -> String {
     let fixed = ty.module != "Int";
     // Every value fits in an `int`; every `int` fits in the type.
     let to_total = if ty.signed {
@@ -200,34 +209,113 @@ pub fn integer_module(ty: &IntegerType) -> String {
         };
         ("0".to_string(), format!("{max}"))
     };
+    let keep = |marker: &str| match marker {
+        "signed" => ty.signed,
+        "unsigned" => !ty.signed,
+        "int" => !fixed,
+        "fixed" => fixed,
+        "to-total" => fixed && to_total,
+        "to-option" => fixed && !to_total,
+        "from-total" => fixed && from_total,
+        "from-option" => fixed && !from_total,
+        _ => false,
+    };
+    fill(
+        template,
+        keep,
+        &[
+            ("{M}", ty.module.to_string()),
+            ("{t}", ty.name.to_string()),
+            ("{z}", format!("0{}", ty.suffix)),
+            ("{o}", format!("1{}", ty.suffix)),
+            ("{min}", format!("{min}{}", ty.suffix)),
+            ("{max}", format!("{max}{}", ty.suffix)),
+            ("{bits}", ty.bits.to_string()),
+        ],
+    )
+}
+
+/// The template of the float modules (T150, D92).
+const FLOAT: (&str, &str) = ("std/float.hex", include_str!("../../../lib/std/float.hex"));
+
+/// `Float` and `F32`, each a module written from [`FLOAT`]: module and
+/// type.
+pub const FLOAT_TYPES: &[(&str, &str)] = &[("Float", "float"), ("F32", "f32")];
+
+/// The text of the float module `module` of type `ty`, as
+/// [`integer_module`] writes the integer ones.
+pub fn float_module(module: &str, ty: &str) -> String {
+    float_module_from(FLOAT.1, module, ty)
+}
+
+fn float_module_from(template: &str, module: &str, ty: &str) -> String {
+    let keep = |marker: &str| match marker {
+        "float" => module == "Float",
+        "f32" => module == "F32",
+        _ => false,
+    };
+    let zero = if module == "Float" { "0.0" } else { "0.0f32" };
+    fill(
+        template,
+        keep,
+        &[("{t}", ty.to_string()), ("{z}", zero.to_string())],
+    )
+}
+
+/// The markers a template line may start with.
+#[cfg(test)]
+const MARKERS: &[&str] = &[
+    "signed",
+    "unsigned",
+    "int",
+    "fixed",
+    "to-total",
+    "to-option",
+    "from-total",
+    "from-option",
+    "float",
+    "f32",
+];
+
+/// What an editor checks for a template it opened (`lib/std/integer.hex`
+/// or `lib/std/float.hex`): the buffer written as the module of the
+/// template's first type, `Int` or `Float`, so lines keep their numbers.
+pub fn template_instance(path: &str, text: &str) -> Option<String> {
+    if !is_source(path) {
+        return None;
+    }
+    let file = std::path::Path::new(path).file_name()?.to_str()?;
+    if file == file_name(INTEGER.0) {
+        Some(integer_module_from(text, &INTEGER_TYPES[0]))
+    } else if file == file_name(FLOAT.0) {
+        Some(float_module_from(text, "Float", "float"))
+    } else {
+        None
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// A template with the placeholders filled, and each line whose `#marker`s
+/// do not all hold left empty, so lines keep their numbers. An unknown
+/// marker never holds (a test checks the embedded templates have none).
+fn fill(template: &str, keep: impl Fn(&str) -> bool, placeholders: &[(&str, String)]) -> String {
     let mut out = String::new();
-    for line in INTEGER.1.lines() {
+    for line in template.lines() {
         let mut rest = line;
-        let mut keep = true;
+        let mut kept = true;
         while let Some(marked) = rest.strip_prefix('#') {
             let (marker, after) = marked.split_once(' ').unwrap_or((marked, ""));
-            keep &= match marker {
-                "signed" => ty.signed,
-                "unsigned" => !ty.signed,
-                "int" => !fixed,
-                "fixed" => fixed,
-                "to-total" => fixed && to_total,
-                "to-option" => fixed && !to_total,
-                "from-total" => fixed && from_total,
-                "from-option" => fixed && !from_total,
-                _ => panic!("unknown marker `#{marker}` in std/integer.hex"),
-            };
+            kept &= keep(marker);
             rest = after;
         }
-        if keep {
-            let filled = rest
-                .replace("{M}", ty.module)
-                .replace("{t}", ty.name)
-                .replace("{z}", &format!("0{}", ty.suffix))
-                .replace("{o}", &format!("1{}", ty.suffix))
-                .replace("{min}", &format!("{min}{}", ty.suffix))
-                .replace("{max}", &format!("{max}{}", ty.suffix))
-                .replace("{bits}", &ty.bits.to_string());
+        if kept {
+            let mut filled = rest.to_string();
+            for (placeholder, value) in placeholders {
+                filled = filled.replace(placeholder, value);
+            }
             out.push_str(&filled);
         }
         out.push('\n');
@@ -235,21 +323,28 @@ pub fn integer_module(ty: &IntegerType) -> String {
     out
 }
 
-/// The integer modules, written once.
-fn integer_modules() -> &'static [(&'static str, String)] {
-    static MODULES: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
+/// The modules written from templates, once: module, file and text.
+fn generated_modules() -> &'static [(&'static str, &'static str, String)] {
+    static MODULES: std::sync::OnceLock<Vec<(&'static str, &'static str, String)>> =
+        std::sync::OnceLock::new();
     MODULES.get_or_init(|| {
-        INTEGER_TYPES
+        let integers = INTEGER_TYPES
             .iter()
-            .map(|ty| (ty.module, integer_module(ty)))
-            .collect()
+            .map(|ty| (ty.module, INTEGER.0, integer_module(ty)));
+        let floats = FLOAT_TYPES
+            .iter()
+            .map(|(module, ty)| (*module, FLOAT.0, float_module(module, ty)));
+        integers.chain(floats).collect()
     })
 }
 
 /// The file name and text of the stdlib module `name`, if it ships.
 pub fn module(name: &str) -> Option<(&'static str, &'static str)> {
-    if let Some((_, text)) = integer_modules().iter().find(|(module, _)| *module == name) {
-        return Some((INTEGER.0, text.as_str()));
+    if let Some((_, file, text)) = generated_modules()
+        .iter()
+        .find(|(module, ..)| *module == name)
+    {
+        return Some((file, text.as_str()));
     }
     MODULES
         .iter()
@@ -298,6 +393,8 @@ pub fn is_prelude_source(path: &str) -> bool {
 
 fn known_file(file: &str) -> bool {
     file == "prelude.hex"
+        || file == file_name(INTEGER.0)
+        || file == file_name(FLOAT.0)
         || MODULES.iter().any(|(_, name, _)| {
             std::path::Path::new(name)
                 .file_name()
@@ -346,5 +443,48 @@ mod integer_tests {
             "{int}"
         );
         assert!(!int.contains("fromInt"), "{int}");
+    }
+
+    #[test]
+    fn both_float_modules_are_filled_in_and_keep_the_lines() {
+        let lines = FLOAT.1.lines().count();
+        for (module, ty) in FLOAT_TYPES {
+            let text = float_module(module, ty);
+            assert_eq!(text.lines().count(), lines, "{module}");
+            assert!(!text.contains("{t}") && !text.contains("{z}"), "{module}");
+            assert!(!text.lines().any(|line| line.starts_with('#')), "{module}");
+            assert_eq!(module_file(module), Some("std/float.hex"));
+        }
+        let f32 = float_module("F32", "f32");
+        assert!(f32.contains("pub let fromFloat: float => f32"), "{f32}");
+        assert!(!f32.contains("let fixed"), "{f32}");
+        let float = float_module("Float", "float");
+        assert!(!float.contains("fromFloat"), "{float}");
+    }
+
+    #[test]
+    fn templates_use_known_markers_and_open_in_an_editor() {
+        for template in [INTEGER.1, FLOAT.1] {
+            for line in template.lines() {
+                let mut rest = line;
+                while let Some(marked) = rest.strip_prefix('#') {
+                    let (marker, after) = marked.split_once(' ').unwrap_or((marked, ""));
+                    assert!(MARKERS.contains(&marker), "unknown marker in {line}");
+                    rest = after;
+                }
+            }
+        }
+        let int = template_instance("/x/lib/std/integer.hex", INTEGER.1);
+        assert_eq!(
+            int.as_deref(),
+            Some(integer_module(&INTEGER_TYPES[0]).as_str())
+        );
+        assert!(template_instance("/x/lib/std/float.hex", FLOAT.1).is_some());
+        assert!(template_instance("/x/src/float.hex", FLOAT.1).is_none());
+        assert!(template_instance("/x/lib/std/math.hex", "").is_none());
+    }
+
+    fn module_file(name: &str) -> Option<&'static str> {
+        module(name).map(|(file, _)| file)
     }
 }

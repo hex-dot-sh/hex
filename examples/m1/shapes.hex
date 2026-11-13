@@ -6,7 +6,7 @@ type shape =
 
 let area = (s: shape): float =>
   switch s {
-  | Circle({radius}) => Float.pi * radius * radius
+  | Circle({radius}) => Math.pi * radius * radius
   | Rect({w, h}) => w * h
   | Square(side) => side * side
   }

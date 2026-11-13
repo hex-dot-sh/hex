@@ -1,0 +1,41 @@
+// Char: one Unicode scalar value (§2). JavaScript has no character type;
+// the names follow its `String` methods on a one-character string, and the
+// categories are Unicode's, as Rust's `char` reads them.
+
+/// The code point of `c` (`codePointAt(0)` in JS).
+pub let codePoint: char => int
+
+let unchecked: int => char
+
+/// The char with this code point, or `None` for a surrogate (0xD800 to
+/// 0xDFFF) or a number outside 0 to 0x10FFFF, where JS's
+/// `String.fromCodePoint` throws.
+pub let fromCodePoint = (n: int): option<char> =>
+  if n < 0 || n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF) { None } else { Some(unchecked(n)) }
+
+/// The upper case of `c`, when that is one char; otherwise `c` itself:
+/// `'ß'` stays `'ß'`, where `String.toUpperCase` gives `"SS"`.
+pub let toUpperCase: char => char
+/// The lower case of `c`, when that is one char; otherwise `c` itself.
+pub let toLowerCase: char => char
+
+/// Whether `c` is a letter of any script (Unicode Alphabetic).
+pub let isLetter: char => bool
+/// Whether `c` is an ASCII digit, `'0'` to `'9'`.
+pub let isDigit = (c: char): bool => c >= '0' && c <= '9'
+/// Whether `c` is a number of any script (Unicode Nd, Nl and No: `'٣'`,
+/// `'½'`).
+pub let isNumeric: char => bool
+/// Whether `c` is a letter or a number.
+pub let isAlphanumeric: char => bool
+/// Whether `c` is white space (Unicode White_Space), as `String.trim`
+/// removes.
+pub let isWhitespace: char => bool
+/// Whether `c` is an upper-case letter (Unicode Uppercase).
+pub let isUpperCase: char => bool
+/// Whether `c` is a lower-case letter (Unicode Lowercase).
+pub let isLowerCase: char => bool
+/// Whether `c` is a control character (Unicode Cc).
+pub let isControl: char => bool
+/// Whether `c` is ASCII, below 128.
+pub let isAscii = (c: char): bool => codePoint(c) < 128

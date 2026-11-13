@@ -243,7 +243,7 @@ mengikuti urutan keputusan, bukan urutan kerja.
       memakai `Int.parse` tanpa closure. Satu-satunya tanda adalah rasio
       `rebuild.hex.ms`: Hex sendiri 13,8% lebih cepat (3.798 → 3.275 ms),
       tetapi acuan Go 23,8% lebih cepat, jadi bukan regresi Hex.
-- [ ] **T150: `Math`, `Float` dan `Char`** (stdlib §3, D92).
+- [x] **T150: `Math`, `Float` dan `Char`** (stdlib §3, D92).
   - **`Math`:** fungsi float seperti JS (`round` setengah ke arah +∞),
     `min`/`max`/`clamp` lewat `Ord`, `pi` dan `e`. `Float.sqrt` dan
     `Float.pi` pindah ke `Math`, dan pemakainya diperbarui.
@@ -255,6 +255,53 @@ mengikuti urutan keputusan, bukan urutan kerja.
     `char` milik Rust.
   - **Test:** keluaran `toFixed`/`toPrecision` dibandingkan dengan Node,
     serta NaN dan `-0.0`.
+  - **Catatan hasil:**
+    - **`Math` (`lib/std/math.hex`):** `pi`, `e`, `floor`, `ceil`, `round`,
+      `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`,
+      `log10`, trigonometri, `atan2`, `hypot` lewat runtime. `round` seperti
+      JS: seri ke arah +∞ dan tanda nol dijaga (`Math.round(-0.4)` adalah
+      `-0.0`); `pow` memberi NaN untuk `1 ** NaN` dan `(-1) ** ∞`.
+      `min`/`max`/`clamp` generik lewat `Ord`, jadi NaN dianggap paling
+      besar (`Math.max(Float.nan, 1.0)` adalah NaN, `Math.min` memberi
+      `1.0`); `clamp` panic kalau batas bawah di atas batas atas.
+    - **Nama lama:** `Float.pi` dan `Float.sqrt` memberi error dengan
+      perbaikan ke `Math.pi`/`Math.sqrt` (tabel nama lama dari T147
+      sekarang bisa memindahkan nama ke modul lain); `Math.random`
+      menunjuk ke `Crypto`. `examples/m1/shapes.hex` dan test diperbarui.
+    - **`Float` dan `F32` dari satu template** (`lib/std/float.hex`,
+      penanda `#float`/`#f32`, mekanisme yang sama dengan
+      `integer.hex`): `nan`, `infinity`, `epsilon`, `isNaN`, `isFinite`,
+      `isInteger`, `parse`, `toString` (sama dengan `${x}`), `toFixed`
+      (0–100), `toPrecision` (1–100), `toExponential(~digits=?)`,
+      `toInt -> option<int>` (dipotong ke arah nol; `None` untuk NaN, ∞
+      dan di luar jangkauan), dan `sum` (Shewchuk, seperti
+      `Math.sumPrecise`: `Float.sum([0.1, 0.2, 0.3])` adalah `0.6`).
+      Digit di luar jangkauan panic seperti `RangeError`. `F32` bekerja
+      lewat `Float` (`toFloat`/`fromFloat` di runtime), kecuali `nan`,
+      `infinity`, `epsilon`, `ieeeEqual` dan `parse` (dibaca langsung
+      sebagai `f32`).
+    - **Teks angka:** nilai desimal tepat (`{:.1100}`) dibulatkan setengah
+      menjauhi nol seperti spesifikasi JS, jadi `Float.toFixed(1.005, 2)`
+      adalah `"1.00"`; mulai 1e21 `toFixed` memakai teks `toString` JS
+      (`"1e+21"`). 35 angka × 10 bentuk dibandingkan dengan keluaran
+      Node 24, termasuk NaN, ±∞, `-0.0`, subnormal dan `MAX_VALUE`.
+    - **`Char` (`lib/std/char.hex`):** `codePoint`, `fromCodePoint ->
+      option` (surrogate dan di atas 0x10FFFF memberi `None`),
+      `toUpperCase`/`toLowerCase` satu-ke-satu (`'ß'` tetap `'ß'`), dan
+      `isLetter`, `isDigit` (ASCII), `isNumeric`, `isAlphanumeric`,
+      `isWhitespace`, `isUpperCase`, `isLowerCase`, `isControl`,
+      `isAscii`, dari `char` milik Rust.
+    - **Editor:** template yang dibuka di editor (dan `float.hex` yang
+      dibaca sebagai modul tetangga dari `lib/std`) diperiksa sebagai
+      modul tipe pertamanya, `Int` atau `Float`, dengan nomor baris yang
+      sama.
+    - **Perbaikan dari T149:** beberapa test ternyata gagal setelah T149
+      dan diperbaiki di sini: snapshot modul dan IR (`std/integer.hex`,
+      global `Int.minValue`/`maxValue`), test formatter dan LSP yang
+      membaca template sebagai Hex biasa, dan test format integer di
+      runtime yang tidak membebaskan string-nya sehingga hitungan objek
+      test lain kadang meleset.
+
 - [ ] **T151: `String` seperti JS** (stdlib §3, D92):
   - `trimStart`, `trimEnd`, `includes`, `indexOf`, `lastIndexOf`.
   - `replace`, `replaceAll`, `toUpperCase`, `toLowerCase` (Unicode penuh),

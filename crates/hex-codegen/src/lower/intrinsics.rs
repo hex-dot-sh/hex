@@ -8,7 +8,7 @@
 //! serves a call and a function value (`xs->Array.forEach(Console.log)`).
 //! `Array.push` changes a place (D9), so it is lowered from its argument
 //! expressions instead (see `Builder::push_element`). A few declarations
-//! are constants (`Float.pi`).
+//! are constants (`Math.pi`).
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
@@ -24,10 +24,49 @@ use crate::ir::{ArithOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 /// function, which borrows its arguments and returns a new object.
 const RUNTIME: &[(&str, &str, &str)] = &[
     ("Array", "join", "hex_array_join"),
-    ("Float", "sqrt", "hex_float_sqrt"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),
     ("Float", "fromDecimal", "hex_float_from_decimal"),
+    ("Float", "fixed", "hex_float_to_fixed"),
+    ("Float", "precision", "hex_float_to_precision"),
+    ("Float", "exponential", "hex_float_to_exponential"),
+    ("Float", "truncated", "hex_float_trunc_int"),
+    ("Float", "sum", "hex_float_sum"),
+    ("F32", "ieeeEqual", "hex_f32_ieee_equal"),
+    ("F32", "isDecimal", "hex_f32_is_decimal"),
+    ("F32", "fromDecimal", "hex_f32_from_decimal"),
+    ("F32", "toFloat", "hex_f32_to_f64"),
+    ("F32", "fromFloat", "hex_f64_to_f32"),
+    ("Math", "floor", "hex_math_floor"),
+    ("Math", "ceil", "hex_math_ceil"),
+    ("Math", "round", "hex_math_round"),
+    ("Math", "trunc", "hex_math_trunc"),
+    ("Math", "abs", "hex_math_abs"),
+    ("Math", "sign", "hex_math_sign"),
+    ("Math", "sqrt", "hex_math_sqrt"),
+    ("Math", "cbrt", "hex_math_cbrt"),
+    ("Math", "pow", "hex_math_pow"),
+    ("Math", "exp", "hex_math_exp"),
+    ("Math", "log", "hex_math_log"),
+    ("Math", "log2", "hex_math_log2"),
+    ("Math", "log10", "hex_math_log10"),
+    ("Math", "sin", "hex_math_sin"),
+    ("Math", "cos", "hex_math_cos"),
+    ("Math", "tan", "hex_math_tan"),
+    ("Math", "asin", "hex_math_asin"),
+    ("Math", "acos", "hex_math_acos"),
+    ("Math", "atan", "hex_math_atan"),
+    ("Math", "atan2", "hex_math_atan2"),
+    ("Math", "hypot", "hex_math_hypot"),
+    ("Char", "toUpperCase", "hex_char_upper"),
+    ("Char", "toLowerCase", "hex_char_lower"),
+    ("Char", "isLetter", "hex_char_is_letter"),
+    ("Char", "isNumeric", "hex_char_is_numeric"),
+    ("Char", "isAlphanumeric", "hex_char_is_alphanumeric"),
+    ("Char", "isWhitespace", "hex_char_is_whitespace"),
+    ("Char", "isUpperCase", "hex_char_is_upper"),
+    ("Char", "isLowerCase", "hex_char_is_lower"),
+    ("Char", "isControl", "hex_char_is_control"),
     ("String", "length", "hex_string_length"),
     ("String", "trim", "hex_string_trim"),
     ("String", "split", "hex_string_split"),
@@ -93,10 +132,17 @@ const I64: Ty = Ty::Int {
     signed: true,
 };
 
-/// The declarations that are values, not functions.
+/// The declarations that are values, not functions; those of `F32` are
+/// rounded to `f32`.
 const CONSTANTS: &[(&str, &str, f64)] = &[
-    ("Float", "pi", std::f64::consts::PI),
+    ("Math", "pi", std::f64::consts::PI),
+    ("Math", "e", std::f64::consts::E),
     ("Float", "nan", f64::NAN),
+    ("Float", "infinity", f64::INFINITY),
+    ("Float", "epsilon", f64::EPSILON),
+    ("F32", "nan", f64::NAN),
+    ("F32", "infinity", f64::INFINITY),
+    ("F32", "epsilon", f32::EPSILON as f64),
 ];
 
 impl Builder<'_, '_> {
@@ -222,6 +268,10 @@ impl Builder<'_, '_> {
             // A `char` is its code point; `Json.charOf` is only given valid
             // ones (T60).
             (("Json", "codeOf" | "charOf"), [value]) => self.let_(stored, Value::IntToInt(*value)),
+            // `Char.fromCodePoint` checks the number first.
+            (("Char", "codePoint" | "unchecked"), [value]) => {
+                self.let_(stored, Value::IntToInt(*value))
+            }
             // Any value with Show, as text (D12).
             (("Console", "log" | "error"), [value]) => {
                 let symbol = if name == "log" {
@@ -556,7 +606,8 @@ impl Builder<'_, '_> {
             .iter()
             .find(|(m, n, _)| (*m, *n) == (module.as_str(), name.as_str()))
         {
-            return self.let_(Ty::F64, Value::Const(Const::Float(*value)));
+            let ty = if module == "F32" { Ty::F32 } else { Ty::F64 };
+            return self.let_(ty, Value::Const(Const::Float(*value)));
         }
         let used = self.type_at(expr.span);
         let Type::Fun(params, ret) = self.cx.unfold(&used) else {

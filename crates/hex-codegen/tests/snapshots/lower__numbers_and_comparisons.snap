@@ -5,6 +5,8 @@ expression: "ir(\"let ints = (a: int, b: u8) => {\\n  let x = -a + 2 * a / 3 % 4
 str0 = "error: "
 str1 = "  caused by: "
 str2 = "\n"
+g0: i64 = Int.minValue
+g1: i64 = Int.maxValue
 
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 1
@@ -21,33 +23,44 @@ fn Main.main(v0: borrowed obj) -> obj {
 
 export fn hex_main(v0: obj) -> i32 {
   on panic dec v0
-  v1: obj = call Main.main(v0)
+  v1: unit = call init()
+  on panic dec v0
+  v2: obj = call Main.main(v0)
   dec v0
-  v2: i32 = tag v1
-  v3: i32 = 1
-  v4: bool = eq v2, v3
-  if v4 {
-    v5: obj = peek v1.0
-    v12: bool = runtime hex_is_unique(v1)
-    if v12 {
-      free v1
+  v3: i32 = tag v2
+  v4: i32 = 1
+  v5: bool = eq v3, v4
+  if v5 {
+    v6: obj = peek v2.0
+    v13: bool = runtime hex_is_unique(v2)
+    if v13 {
+      free v2
     } else {
-      inc v5
-      dec v1
+      inc v6
+      dec v2
     }
-    on panic dec v5
-    v6: obj = call Error.text(v5)
-    dec v5
-    v7: obj = str0
-    v8: obj = runtime hex_string_concat(v7, v6)
-    dec v7
+    on panic dec v6
+    v7: obj = call Error.text(v6)
     dec v6
-    v9: unit = runtime hex_console_error_string(v8)
+    v8: obj = str0
+    v9: obj = runtime hex_string_concat(v8, v7)
     dec v8
+    dec v7
+    v10: unit = runtime hex_console_error_string(v9)
+    dec v9
   } else {
-    dec v1
+    dec v2
   }
-  v10: unit = call hex_release_globals()
+  v11: unit = call hex_release_globals()
+  return v3
+}
+
+fn init() -> unit {
+  v0: i64 = -9223372036854775808
+  set g0 = v0
+  v1: i64 = 9223372036854775807
+  set g1 = v1
+  v2: unit = ()
   return v2
 }
 

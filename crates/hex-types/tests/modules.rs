@@ -77,7 +77,7 @@ fn modules_across_files() {
          let label = Geometry.show(i)\n\
          let near = close(1.0, 1.0)\n\
          let first = Net.Http.port\n\
-         let total = Float.pi\n\
+         let total = Math.pi\n\
          let json = (User.toJson, User.fromJson, User.createFromJson)\n",
         &[
             ("geometry.hex", GEOMETRY),

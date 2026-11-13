@@ -326,13 +326,13 @@ fn definition_of_a_name_in_another_file() {
 
 #[test]
 fn definition_of_a_stdlib_value_points_at_its_file() {
-    let source = "let n = Float.pi\n";
+    let source = "let n = Math.pi\n";
     let file = SourceFile::new("test.hex", source);
     let analysis = analyze(file, &mut NoFiles);
     let pi = source.find("pi").unwrap() as u32;
     let def = definition(&analysis, pi).expect("pi is defined in the stdlib");
     let name = analysis.file_name(def.file).unwrap();
-    assert!(name.ends_with("float.hex"), "{name}");
+    assert!(name.ends_with("math.hex"), "{name}");
     assert_eq!(analysis.source(def.file).unwrap().slice(def.span), "pi");
 }
 

@@ -55,8 +55,11 @@ const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
     ),
 ];
 
-/// Members of standard modules that D92 renamed: module, old name, new name.
+/// Members of standard modules that D92 renamed: module, old name, and the
+/// new name, with its module when it moved to another one.
 const RENAMED_MEMBERS: &[(&str, &str, &str)] = &[
+    ("Float", "pi", "Math.pi"),
+    ("Float", "sqrt", "Math.sqrt"),
     ("Map", "fromArray", "fromEntries"),
     ("Map", "length", "size"),
     ("Map", "remove", "delete"),
@@ -956,14 +959,27 @@ impl<'a> Resolver<'a> {
                 .iter()
                 .find(|(m, old, _)| stdlib && *m == module_text && old == text);
             if let Some((_, _, new)) = renamed {
+                // A member that moved to another module replaces the whole
+                // path; a renamed one, only its name.
+                let (span, full) = if new.contains('.') {
+                    let start = path.first().map_or(name.span.start, |m| m.span.start);
+                    (Span::new(start, name.span.end), new.to_string())
+                } else {
+                    (name.span, format!("{module_text}.{new}"))
+                };
                 let diagnostic = diagnostic
-                    .with_fix(
-                        format!("Change to `{module_text}.{new}`"),
-                        vec![(name.span, new.to_string())],
-                    )
+                    .with_fix(format!("Change to `{full}`"), vec![(span, new.to_string())])
                     .with_help(format!(
-                        "`{module_text}.{text}` is now `{module_text}.{new}`, as in JavaScript"
+                        "`{module_text}.{text}` is now `{full}`, as in JavaScript"
                     ));
+                self.report(diagnostic);
+                return None;
+            }
+            if stdlib && module_text == "Math" && text == "random" {
+                let diagnostic = diagnostic.with_help(
+                    "there is no `Math.random`: random numbers come from `Crypto`, which is \
+                     secure by default",
+                );
                 self.report(diagnostic);
                 return None;
             }
@@ -1068,8 +1084,10 @@ impl<'a> Resolver<'a> {
         let (file_name, text, stdlib) = match self.loader.file(path) {
             // A sibling read from `lib/std/*.hex` is the same embedded
             // source, so it keeps the stdlib's rules.
+            // `float.hex` there is the template of `Float`, filled in.
             Some((file_name, text)) => {
                 let stdlib = stdlib::is_source(&file_name);
+                let text = stdlib::template_instance(&file_name, &text).unwrap_or(text);
                 (file_name, text, stdlib)
             }
             // A module that has only tests.

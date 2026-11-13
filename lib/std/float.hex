@@ -1,16 +1,111 @@
-// Float: the 64-bit `float` (D12).
+// The template of the float modules (T150, D92): `Float` and `F32`. The
+// compiler writes one module from it for each type, with `{t}` the type
+// and `{z}` its zero. A line that starts with `#float` is kept only for
+// `Float`, and one with `#f32` only for `F32`, which works through
+// `Float` where it can.
+//
+// Names and behaviour follow JavaScript's `Number` (D92). The functions of
+// `Math.floor`, `Math.sqrt` and the like are in `Math`, as in JS.
 
-pub let pi: float
-pub let nan: float
-pub let sqrt: float => float
-// IEEE 754 equality, where NaN is not equal to itself (unlike `==`).
-pub let ieeeEqual: (float, float) => bool
-pub let isNaN = (x: float): bool => !ieeeEqual(x, x)
+/// Not a number, as `0.0 / 0.0` gives. Unlike in JS, `==` finds it equal
+/// to itself, and it sorts after every other number (§2).
+pub let nan: {t}
+/// Positive infinity; `-Float.infinity` is negative infinity.
+pub let infinity: {t}
+/// The gap between `1.0` and the next `{t}` (`Number.EPSILON` in JS).
+pub let epsilon: {t}
+
+/// IEEE 754 equality, where NaN is not equal to itself and `0.0` equals
+/// `-0.0`, as `===` in JS.
+pub let ieeeEqual: ({t}, {t}) => bool
+/// Whether `x` is NaN.
+pub let isNaN = (x: {t}): bool => !ieeeEqual(x, x)
+/// Whether `x` is neither NaN nor infinite.
+pub let isFinite = (x: {t}): bool => ieeeEqual(x - x, {z})
+
+#f32 /// The `float` with the same value: every `f32` is one exactly.
+#f32 pub let toFloat: f32 => float
+#f32 /// The `f32` nearest to `x`; infinite when `x` is beyond its range.
+#f32 pub let fromFloat: float => f32
+
+#float /// Whether `x` is a whole number (`Number.isInteger` in JS).
+#float pub let isInteger = (x: float): bool => isFinite(x) && Math.trunc(x) == x
+#f32 /// Whether `x` is a whole number (`Number.isInteger` in JS).
+#f32 pub let isInteger = (x: f32): bool => Float.isInteger(toFloat(x))
 
 // Whether the text is a decimal number, or `NaN`, `Infinity` or
 // `-Infinity` as Show writes them (D6); and the value of such a text.
 let isDecimal: string => bool
-let fromDecimal: string => float
+let fromDecimal: string => {t}
 
-pub let parse = (text: string): option<float> =>
+/// The `{t}` the text writes: a decimal number, or `NaN`, `Infinity` or
+/// `-Infinity`. Stricter than JS's `parseFloat`: `"1.5kg"` gives `None`.
+pub let parse = (text: string): option<{t}> =>
   if isDecimal(text) { Some(fromDecimal(text)) } else { None }
+
+/// The text of `x`, the same as `${x}`: the shortest digits that read back
+/// as `x`, always with a point or an exponent (`1.0`, `0.1`, `1e21`).
+pub let toString = (x: {t}): string => `${x}`
+
+#float let fixed: (float, int) => string
+#float let precision: (float, int) => string
+#float let exponential: (float, int) => string
+
+#float /// `x` with `digits` digits after the point, 0 to 100, as JS's
+#float /// `toFixed` writes it: the exact value rounded half away from zero, so
+#float /// `Float.toFixed(1.005, 2)` is `"1.00"`, because 1.005 is a little less.
+#float /// From 1e21 up, the text of JS's `toString` (`"1e+21"`).
+#float pub let toFixed = (x: float, digits: int): string => {
+#float   if digits < 0 || digits > 100 {
+#float     panic(`toFixed takes 0 to 100 digits, not ${digits}`)
+#float   }
+#float   fixed(x, digits)
+#float }
+#f32 /// `F32.toFloat(x)->Float.toFixed(digits)`.
+#f32 pub let toFixed = (x: f32, digits: int): string => Float.toFixed(toFloat(x), digits)
+
+#float /// `x` with `digits` significant digits, 1 to 100, as JS's
+#float /// `toPrecision` writes it: with an exponent when that is shorter
+#float /// (`Float.toPrecision(123456.0, 2)` is `"1.2e+5"`).
+#float pub let toPrecision = (x: float, digits: int): string => {
+#float   if digits < 1 || digits > 100 {
+#float     panic(`toPrecision takes 1 to 100 digits, not ${digits}`)
+#float   }
+#float   precision(x, digits)
+#float }
+#f32 /// `F32.toFloat(x)->Float.toPrecision(digits)`.
+#f32 pub let toPrecision = (x: f32, digits: int): string => Float.toPrecision(toFloat(x), digits)
+
+#float /// `x` with one digit before the point, `digits` after it (0 to 100)
+#float /// and an exponent, as JS's `toExponential` writes it
+#float /// (`"1.50e+3"`); without `digits`, as many as `x` needs.
+#float pub let toExponential = (x: float, ~digits: option<int>=?): string =>
+#float   switch digits {
+#float   | None => exponential(x, -1)
+#float   | Some(d) if d >= 0 && d <= 100 => exponential(x, d)
+#float   | Some(d) => panic(`toExponential takes 0 to 100 digits, not ${d}`)
+#float   }
+#f32 /// `F32.toFloat(x)->Float.toExponential(~digits)`.
+#f32 pub let toExponential = (x: f32, ~digits: option<int>=?): string =>
+#f32   switch digits {
+#f32   | None => Float.toExponential(toFloat(x))
+#f32   | Some(d) => Float.toExponential(toFloat(x), ~digits=d)
+#f32   }
+
+#float let truncated: float => int
+
+#float /// `x` rounded toward zero, as an `int`; `None` for NaN, an infinity, or
+#float /// a number beyond the range of `int`.
+#float pub let toInt = (x: float): option<int> =>
+#float   if x >= -9223372036854775808.0 && x < 9223372036854775808.0 { Some(truncated(x)) } else { None }
+#f32 /// `x` rounded toward zero, as an `int`; `None` for NaN, an infinity, or
+#f32 /// a number beyond the range of `int`.
+#f32 pub let toInt = (x: f32): option<int> => Float.toInt(toFloat(x))
+
+#float /// The sum of the numbers, rounded once from the exact sum, as
+#float /// `Math.sumPrecise` in JS: `Float.sum([0.1, 0.2, 0.3])` is `0.6`, where
+#float /// adding them in turn gives `0.6000000000000001`.
+#float pub let sum: array<float> => float
+#f32 /// The sum of the numbers, added exactly as floats and then rounded to
+#f32 /// an `f32`.
+#f32 pub let sum = (xs: array<f32>): f32 => fromFloat(Float.sum(xs->Array.map(toFloat)))

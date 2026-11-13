@@ -1074,7 +1074,7 @@ fn stdlib_signatures() {
          let f = (r: result<int, string>) => r->Result.mapError(String.length)\n\
          let g = Fs.readText(\"x.txt\")\n\
          let h = compare(\"a\", \"b\")\n\
-         let i = Float.sqrt(Float.pi)\n\
+         let i = Math.sqrt(Math.pi)\n\
          let j = Error.make(\"boom\")->Error.message\n\
          let k = switch Fs.readText(\"x\") {\n| Ok(t) => t\n| Error(NotFound(p) | PermissionDenied(p)) => p\n| Error(Other(m)) => m\n}\n\
          let grow = (n: int) => {\n  let mut xs = []\n  for i in 1 to n { xs->Array.push(i) }\n  [0]->Array.forEach(x => xs->Array.push(x))\n  xs\n}\n\
@@ -1183,6 +1183,32 @@ let bits = Int.bitXor(Int.bitAnd(12, 10), Int.bitNot(0))
 let parsed = ["1", "x"]->Array.map(Int.parse(_))
 let wrong = ["1"]->Array.map(Int.parse)
 let mixed = I8.bitAnd(1i8, 1)
+"#
+    ));
+}
+
+#[test]
+fn math_float_and_char_signatures() {
+    // T150 (D92): `Math` as in JS, with `min`/`max`/`clamp` by Ord; `Float`
+    // and `F32` from one template; `Char`. `Float.pi` and `Float.sqrt`
+    // moved to `Math`, and `Math.random` points to `Crypto`.
+    insta::assert_snapshot!(dump(
+        r#"let round = Math.round
+let hyp = Math.hypot(3.0, 4.0)
+let small = Math.min(1, 2)
+let word = Math.clamp("m", "a", "k")
+let fixed = Float.toFixed(1.5, 2)
+let exp = Float.toExponential(1.5, ~digits=1)
+let whole = Float.toInt(2.5)
+let narrow = F32.fromFloat(0.1)
+let wide = F32.toFloat(0.5f32)
+let total = F32.sum([0.5f32])
+let code = Char.fromCodePoint(65)
+let upper = Char.toUpperCase('a')
+let old = Float.pi
+let root = Float.sqrt(2.0)
+let random = Math.random()
+let wrong = Math.abs(3)
 "#
     ));
 }

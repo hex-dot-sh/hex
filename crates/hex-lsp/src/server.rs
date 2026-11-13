@@ -755,7 +755,10 @@ fn check_file(path: Option<&Path>, text: &str, open: &HashMap<PathBuf, String>) 
     let name = path
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "untitled.hex".to_string());
-    let file = SourceFile::new(name, text.to_string());
+    // A stdlib template is checked as the module of its first type.
+    let text =
+        hex_types::stdlib::template_instance(&name, text).unwrap_or_else(|| text.to_string());
+    let file = SourceFile::new(name, text);
     match path {
         Some(_) => analyze(file, &mut loader_for(path, open)),
         None => analyze(file, &mut NoFiles),

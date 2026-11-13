@@ -450,6 +450,77 @@ fn integer_modules_for_every_width() {
 }
 
 #[test]
+fn math_float_and_char_like_javascript() {
+    // T150 (D92): `Math`, the texts of `Float` as JS writes them, `F32`
+    // through `Float`, and `Char` from Unicode.
+    let run = run(
+        "mathfloat",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log([Math.round(2.5), Math.round(-2.5), Math.round(-0.4), Math.floor(-1.5), Math.ceil(1.2), Math.trunc(-1.7)])
+  Console.log([Math.abs(-3.0), Math.sign(-2.0), Math.sqrt(16.0), Math.cbrt(27.0), Math.pow(2.0, 10.0), Math.hypot(3.0, 4.0)])
+  Console.log([Math.exp(0.0), Math.log(Math.e), Math.log2(8.0), Math.log10(1000.0), Math.atan2(1.0, 1.0) * 4.0, Math.cos(Math.pi)])
+  Console.log((Math.min(3, 7), Math.max(3, 7), Math.clamp(12, 0, 10), Math.min("b", "a"), Math.max(Float.nan, 1.0)))
+  Console.log((Float.toFixed(1.005, 2), Float.toFixed(-0.4, 0), Float.toFixed(1e21, 2), Float.toFixed(123.456, 1)))
+  Console.log((Float.toPrecision(123456.0, 2), Float.toPrecision(0.000001234, 2), Float.toPrecision(1.5, 4)))
+  Console.log((Float.toExponential(1500.0), Float.toExponential(1500.0, ~digits=2), Float.toExponential(-0.00015, ~digits=0)))
+  Console.log((Float.toString(1.0), Float.toString(0.1), Float.toString(Float.infinity), Float.toString(-Float.infinity)))
+  Console.log((Float.isFinite(1.0), Float.isFinite(Float.nan), Float.isFinite(-Float.infinity), Float.isInteger(3.0), Float.isInteger(3.5), Float.isInteger(Float.infinity)))
+  Console.log((Float.toInt(-3.9), Float.toInt(1e19), Float.toInt(Float.nan), Float.toInt(-9223372036854775808.0)))
+  Console.log((Float.sum([0.1, 0.2, 0.3]), [0.1, 0.2, 0.3]->Array.reduce(0.0, (a, b) => a + b), Float.sum([]), Float.epsilon))
+  Console.log((F32.toFloat(0.5f32), F32.fromFloat(0.1), F32.parse("1.5"), F32.isNaN(F32.nan), F32.toFixed(0.1f32, 10), F32.sum([0.5f32, 0.25f32]), F32.toInt(-2.5f32)))
+  Console.log((Char.codePoint('A'), Char.fromCodePoint(233), Char.fromCodePoint(0xD800), Char.fromCodePoint(0x110000), Char.toUpperCase('é'), Char.toUpperCase('ß'), Char.toLowerCase('Σ')))
+  Console.log(['a', 'Z', '7', '٣', ' ', '\n', 'é']->Array.map(c => (Char.isLetter(c), Char.isDigit(c), Char.isNumeric(c), Char.isWhitespace(c), Char.isUpperCase(c), Char.isControl(c), Char.isAscii(c))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"[3.0, -2.0, -0.0, -2.0, 2.0, -1.0]
+[3.0, -1.0, 4.0, 3.0, 1024.0, 5.0]
+[1.0, 1.0, 3.0, 3.0, 3.141592653589793, -1.0]
+(3, 7, 10, "a", NaN)
+("1.00", "-0", "1e+21", "123.5")
+("1.2e+5", "0.0000012", "1.500")
+("1.5e+3", "1.50e+3", "-1e-4")
+("1.0", "0.1", "Infinity", "-Infinity")
+(true, false, false, true, false, false)
+(Some(-3), None, None, Some(-9223372036854775808))
+(0.6, 0.6000000000000001, 0.0, 2.220446049250313e-16)
+(0.5, 0.1, Some(1.5), true, "0.1000000015", 0.75, Some(-2))
+(65, Some('é'), None, None, 'É', 'ß', 'σ')
+[(true, false, false, false, false, false, true), (true, false, false, false, true, false, true), (false, true, true, false, false, false, true), (false, false, true, false, false, false, false), (false, false, false, true, false, false, true), (false, false, false, true, false, true, true), (true, false, false, false, false, false, false)]
+"#
+    );
+    assert_eq!(run.status, 0);
+
+    // A broken contract panics, as JS throws a RangeError.
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  switch args->Array.get(0) {
+  | Some("fixed") => Console.log(Float.toFixed(1.0, 101))
+  | Some("precision") => Console.log(Float.toPrecision(1.0, 0))
+  | Some("exponential") => Console.log(Float.toExponential(1.0, ~digits=-1))
+  | Some("clamp") => Console.log(Math.clamp(5, 10, 0))
+  | _ => ()
+  }
+  Ok()
+}
+"#;
+    for (arg, message) in [
+        ("fixed", "toFixed takes 0 to 100 digits, not 101"),
+        ("precision", "toPrecision takes 1 to 100 digits, not 0"),
+        ("exponential", "toExponential takes 0 to 100 digits, not -1"),
+        ("clamp", "Math.clamp: the low bound is above the high one"),
+    ] {
+        let failed = self::run("floatpanics", source, &[arg]);
+        assert_eq!(failed.status, 101, "{arg}: {}", failed.stderr);
+        assert!(failed.stderr.contains(message), "{arg}: {}", failed.stderr);
+    }
+}
+
+#[test]
 fn patterns_take_apart_loop_items_and_parameters() {
     // T148 (reference §5, §6, D92): a tuple or record pattern in `for`
     // and in a lambda's parameter, as JavaScript destructures:
@@ -2176,7 +2247,7 @@ fn int_float_and_string() {
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log([Int.parse("42"), Int.parse("-7"), Int.parse("+3"), Int.parse(""), Int.parse("1_000"), Int.parse("9223372036854775808")])
   Console.log(`${Int.toFloat(3)} ${Int.checkedAdd(1, 2)} ${Int.checkedAdd(9223372036854775807, 1)} ${Int.checkedAdd(-9223372036854775807, -1)} ${Int.checkedAdd(-9223372036854775807, -2)}`)
-  Console.log(`${Float.pi} ${Float.nan} ${Float.sqrt(2.0)} ${Float.isNaN(Float.nan)} ${Float.isNaN(1.0)}`)
+  Console.log(`${Math.pi} ${Float.nan} ${Math.sqrt(2.0)} ${Float.isNaN(Float.nan)} ${Float.isNaN(1.0)}`)
   Console.log(`${Float.ieeeEqual(Float.nan, Float.nan)} ${Float.nan == Float.nan} ${Float.ieeeEqual(0.0, -0.0)}`)
   Console.log([Float.parse("1.5"), Float.parse("-2e3"), Float.parse("Infinity"), Float.parse("inf"), Float.parse("x")])
   let s = "  héllo, wörld  "
