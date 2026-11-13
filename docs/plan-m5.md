@@ -150,6 +150,33 @@ mengikuti urutan keputusan, bukan urutan kerja.
   - **Ikut diubah:** contoh, bench dan snapshot.
   - **Test:** urutan sisip, kunci float (NaN, `-0.0`), copy-on-write, dan
     pesan error untuk nama lama.
+  - **Catatan hasil** (commit `904bac0`).
+    - **Modul:** `lib/std/hashmap.hex` dan `hashset.hex` menjadi
+      `lib/std/map.hex` dan `set.hex`. `Map` terurut yang persisten
+      dihapus; `Map` kini tabel hash dengan urutan sisip, seperti `Map`
+      di JS.
+    - **API `Map`:** `make`, `fromEntries`, `get`, `set`, `has`, `delete`,
+      `clear`, `size`, `keys`, `values`, `entries`, `forEach` (callback
+      menerima `(value, key)`, seperti JS).
+    - **API `Set`:** `make`, `add`, `has`, `delete`, `clear`, `size`,
+      `values`, `forEach`, `union`, `intersection`, `difference`,
+      `isSubsetOf`.
+    - **Mengubah di tempat:** `set`, `delete` dan `clear` (juga `Set.add`)
+      mengubah tempat `let mut` milik pemanggil, seperti `set` sebelumnya
+      (D9). Lowering-nya ada di `lower/collections.rs` (`update`,
+      `without`, `cleared`).
+    - **Pemakai lain:** `Fs.withMemory` dan `Json` memakai `Map` baru;
+      `examples/todo-api` ikut diubah.
+    - **Nama lama:** `HashMap`, `HashSet` dan `List` sebagai modul, serta
+      `Map.fromArray`, `length`, `remove`, `toArray`, `empty` dan
+      padanannya di `Set`, memberi error "renamed to" atau "removed"
+      dengan quick fix (D82) ke nama barunya.
+    - **Test:** snapshot checker untuk tanda tangan dan error nama lama;
+      e2e yang dulu menguji `Map` terurut kini menguji urutan sisip,
+      `has`, `forEach`, `clear` dengan copy-on-write, dan operasi `Set`.
+    - **Pemeriksaan:** jumlah alokasi sama dengan baseline. A/B dengan
+      commit sebelumnya: json −1%, compile sama, rebuild +3,9% (di bawah
+      batas 5%). Runtime tidak berubah, jadi Linux tidak dijalankan.
 - [ ] **T148: Pattern di `for` dan parameter lambda** (reference §5, §6,
   D92): `for (k, v) in m->Map.entries` dan `((k, v)) => ...`. Yang
   diterima hanya pattern yang selalu cocok (tuple, record); pattern lain
