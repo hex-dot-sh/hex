@@ -382,6 +382,41 @@ fn a_changed_impl_is_built_again() {
 }
 
 #[test]
+fn patterns_take_apart_loop_items_and_parameters() {
+    // T148 (reference §5, §6, D92): a tuple or record pattern in `for`
+    // and in a lambda's parameter, as JavaScript destructures:
+    // `for (k, v) in m->Map.entries` and `((k, v)) => ...`, also nested.
+    let run = run(
+        "destructure",
+        r#"type point = {x: int, y: int}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut m = Map.make()
+  m->Map.set("a", 1)
+  m->Map.set("b", 2)
+  for (k, v) in m->Map.entries {
+    Console.log(`${k}=${v}`)
+  }
+  let pairs = [(1, "one"), (2, "two")]
+  Console.log(pairs->Array.map(((n, s)) => `${s}:${n}`))
+  Console.log([{x: 1, y: 2}]->Array.map(({x, y}) => x + y))
+  for {x, y} in [{x: 3, y: 4}] {
+    Console.log(x * y)
+  }
+  for ((a, b), {x}) in [((1, 2), {x: 5, y: 0})] {
+    Console.log(a + b + x)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "a=1\nb=2\n[\"one:1\", \"two:2\"]\n[3]\n12\n8\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn builtin_impls_replace_the_structural_ones() {
     // T101 (§8, D77, D78): `impl`s of Eq, Ord, Hash and Show replace the
     // structural traits everywhere: `==`, `compare` and sorting, keys of

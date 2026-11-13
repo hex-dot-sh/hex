@@ -177,11 +177,22 @@ mengikuti urutan keputusan, bukan urutan kerja.
     - **Pemeriksaan:** jumlah alokasi sama dengan baseline. A/B dengan
       commit sebelumnya: json −1%, compile sama, rebuild +3,9% (di bawah
       batas 5%). Runtime tidak berubah, jadi Linux tidak dijalankan.
-- [ ] **T148: Pattern di `for` dan parameter lambda** (reference §5, §6,
+- [x] **T148: Pattern di `for` dan parameter lambda** (reference §5, §6,
   D92): `for (k, v) in m->Map.entries` dan `((k, v)) => ...`. Yang
   diterima hanya pattern yang selalu cocok (tuple, record); pattern lain
   ditolak dengan pesan yang menyarankan `switch`.
   - **Test:** snapshot parser dan pesan error, serta kedua backend.
+  - **Catatan hasil.**
+    - **Sudah ada sejak M1:** parser menerima pattern di `for` dan di
+      parameter (`patterns.rs`: `((a, b), {x}: point, [first, ..._]) =>
+      a`), checker menolak pattern yang bisa gagal dengan "this pattern
+      might not match" atau "this parameter pattern might not match" dan
+      saran `switch` (snapshot `check__pattern_errors`), dan lowering
+      mengikat bagian-bagiannya. T148 tidak perlu kode baru.
+    - **Test baru:** e2e `patterns_take_apart_loop_items_and_parameters`:
+      `for (k, v) in m->Map.entries`, `((n, s)) => ...`, `({x, y}) =>
+      ...`, `for {x, y} in ...` dan pattern bersarang, di Cranelift dan
+      LLVM, tanpa leak.
 - [ ] **T149: Integer dan float berlebar tetap** (reference §2, stdlib §3,
   D92). Satu template di `lib/std/` dibangkitkan untuk `Int`,
   `I8`…`I128`, `U8`…`U128` (dan `Float`/`F32` untuk bagian float):
