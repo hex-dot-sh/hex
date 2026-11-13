@@ -1992,6 +1992,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             {
                 return self.push_element(place, value);
             }
+            if module == "Array" {
+                let ret = self.type_at(expr.span);
+                if let Some(value) = self.array_inout(&name, &values, &ret, expr.span) {
+                    return value;
+                }
+            }
             if let (("Bytes", "push"), [place, value]) =
                 ((module.as_str(), name.as_str()), &values[..])
             {

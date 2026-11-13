@@ -195,6 +195,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         record_patterns: HashMap::new(),
         let_names: HashSet::new(),
         param_names: HashSet::new(),
+        new_form: None,
         from_types: HashSet::new(),
         flag_calls: Vec::new(),
         flag_refs: Vec::new(),
@@ -367,6 +368,9 @@ struct Checker<'a> {
     /// `mut` when one is assigned to.
     let_names: HashSet<DefId>,
     param_names: HashSet<DefId>,
+    /// While checking the array of `Array.sort` or `Array.reverse`, the
+    /// function that returns a new array instead (D92), for the help.
+    new_form: Option<&'static str>,
     /// Variants with `@deriving(from)`, which `?` converts errors into
     /// (D16).
     from_types: HashSet<DefId>,
@@ -592,13 +596,19 @@ impl Checker<'_> {
             }
             Err(Mismatch::Trait { ty, missing }) => {
                 let message = self.lacks(&ty, missing);
-                let [found] = self.show(&[found]).try_into().expect("one");
+                let [name, found] = self.show(&[&ty, found]).try_into().expect("two");
                 let wants = match missing {
                     Trait::Integer => "an integer type".to_string(),
                     t => format!("a type that implements `{}`", t.name()),
                 };
-                let mut diagnostic = Diagnostic::error(message, span)
-                    .with_label(format!("expected {wants}, found `{found}`"));
+                // A part of the value's type lacks it, as the elements do
+                // for `compare` given to `Array.toSorted`.
+                let label = match missing {
+                    _ if name == found => format!("expected {wants}, found `{found}`"),
+                    Trait::Integer => format!("this needs `{name}` to be an integer type"),
+                    t => format!("this needs `{name}` to implement `{}`", t.name()),
+                };
+                let mut diagnostic = Diagnostic::error(message, span).with_label(label);
                 if let Some(origin) = origin {
                     diagnostic = diagnostic.with_secondary(origin.span, origin.label);
                 }
@@ -615,9 +625,12 @@ impl Checker<'_> {
                 } else {
                     format!("`{name}` does not implement `{trait_name}`")
                 };
-                let mut diagnostic = Diagnostic::error(message, span).with_label(format!(
-                    "expected a type that implements `{trait_name}`, found `{found}`"
-                ));
+                let label = if name == found {
+                    format!("expected a type that implements `{trait_name}`, found `{found}`")
+                } else {
+                    format!("this needs `{name}` to implement `{trait_name}`")
+                };
+                let mut diagnostic = Diagnostic::error(message, span).with_label(label);
                 if let Some(origin) = origin {
                     diagnostic = diagnostic.with_secondary(origin.span, origin.label);
                 }
@@ -3822,11 +3835,18 @@ impl Checker<'_> {
                 self.mutable_place(value, whole);
             }
             ExprKind::Index { value, .. } => self.mutable_place(value, whole),
-            _ => self.report(
-                Diagnostic::error("cannot change a part of a temporary value", place.span)
-                    .with_label("this value is not stored in a variable")
-                    .with_help("store it in a `let mut` variable first, then change that"),
-            ),
+            _ => {
+                let mut help =
+                    "store it in a `let mut` variable first, then change that".to_string();
+                if let Some(new) = self.new_form {
+                    help.push_str(&format!(", or use `{new}`, which returns a new array"));
+                }
+                self.report(
+                    Diagnostic::error("cannot change a part of a temporary value", place.span)
+                        .with_label("this value is not stored in a variable")
+                        .with_help(help),
+                )
+            }
         }
     }
 
@@ -3851,6 +3871,10 @@ impl Checker<'_> {
             format!("declare it with `let mut {name} = ...`")
         } else {
             format!("copy it into a mutable variable first: `let mut {name} = {name}`")
+        };
+        let help = match self.new_form {
+            Some(new) => format!("{help}, or use `{new}`, which returns a new array"),
+            None => help,
         };
         let declared = self.param_names.contains(&id) || self.let_names.contains(&id);
         let mut diagnostic = Diagnostic::error(message, span).with_label(label);
@@ -5588,6 +5612,25 @@ impl Checker<'_> {
         self.report(diagnostic);
     }
 
+    /// Whether `callee` names the stdlib function `module.name`.
+    fn is_stdlib(&self, callee: &Expr, module: &str, name: &str) -> bool {
+        let ExprKind::Var(path) = &callee.kind else {
+            return false;
+        };
+        let Some(&id) = self.res.uses.get(&path.last().span) else {
+            return false;
+        };
+        let def = self.res.def(id);
+        def.name == name
+            && self.res.stdlib_files.contains(&def.file)
+            && self
+                .res
+                .file_modules
+                .get(def.file as usize)
+                .map(String::as_str)
+                == Some(module)
+    }
+
     /// Reports a label `callee` does not take; returns the label it
     /// suggests instead, if any.
     /// Checks that the arguments a stdlib function changes in place, such
@@ -5604,11 +5647,19 @@ impl Checker<'_> {
         else {
             return;
         };
+        self.new_form = if self.is_stdlib(callee, "Array", "sort") {
+            Some("Array.toSorted")
+        } else if self.is_stdlib(callee, "Array", "reverse") {
+            Some("Array.toReversed")
+        } else {
+            None
+        };
         for index in indices.clone() {
             if let Some(Some(arg)) = args.get(index) {
                 self.mutable_place(arg, arg);
             }
         }
+        self.new_form = None;
     }
 
     fn unknown_label(&mut self, callee: &Expr, label: &Name, params: &[Param]) -> Option<String> {
@@ -5665,7 +5716,12 @@ impl Checker<'_> {
                 callee.span,
                 format!("takes {expected} {}", plural(expected)),
             )
-            .with_help(if found < expected {
+            .with_help(if found == 1 && self.is_stdlib(callee, "Array", "sort") {
+                "`Array.sort` takes a comparator and sorts a `let mut` array in place, as in \
+                 JavaScript: `xs->Array.sort(compare)`, or `xs->Array.toSorted(compare)` for a \
+                 new array"
+                    .to_string()
+            } else if found < expected {
                 "pass the missing arguments, or write `...` last for partial application"
                     .to_string()
             } else if !labels.is_empty() {

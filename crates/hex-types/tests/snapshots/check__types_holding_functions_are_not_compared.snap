@@ -23,7 +23,7 @@ error: `handlers` does not implement `Eq`
   |
 7 | let b = (x: handlers) => Map.fromEntries([(x, 1)])
   |                          --------------- the parameter's type comes from here
-  |                                          ^^^^^^^^ expected a type that implements `Eq`, found `array<(handlers, int)>`
+  |                                          ^^^^^^^^ this needs `handlers` to implement `Eq`
   |
   = help: `handlers` holds a function, which cannot be compared or hashed; write `impl Eq for handlers = { ... }` to compare it another way
 
@@ -41,7 +41,7 @@ error: `inline` does not implement `Eq`
   |
 9 | let d = (x: inline) => Set.fromArray([x])
   |                        ------------- the parameter's type comes from here
-  |                                      ^^^ expected a type that implements `Eq`, found `array<inline>`
+  |                                      ^^^ this needs `inline` to implement `Eq`
   |
   = help: `inline` holds a function, which cannot be compared or hashed; write `impl Eq for inline = { ... }` to compare it another way
 

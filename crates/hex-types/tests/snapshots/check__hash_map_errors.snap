@@ -64,6 +64,6 @@ error: `int => int` does not implement `Eq`
   |
 3 | let hashed = (f: int => int) => Map.fromEntries([(f, 1)])
   |                                 --------------- the parameter's type comes from here
-  |                                                 ^^^^^^^^ expected a type that implements `Eq`, found `array<(int => int, int)>`
+  |                                                 ^^^^^^^^ this needs `int => int` to implement `Eq`
   |
   = help: functions cannot be compared or hashed; compare their results instead

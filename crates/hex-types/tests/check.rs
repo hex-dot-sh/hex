@@ -1067,7 +1067,7 @@ fn types_holding_functions_are_not_compared() {
 fn stdlib_signatures() {
     insta::assert_snapshot!(dump(
         "let a = Int.parse(\"42\")\n\
-         let b = [3, 1, 2]->Array.sort\n\
+         let b = [3, 1, 2]->Array.toSorted(compare)\n\
          let c = [1, 2]->Array.map(x => x * 2)->Array.reduce(0, (acc, x) => acc + x)\n\
          let d = \"a,b\"->String.split(\",\")->Array.join(\"-\")\n\
          let e = Some(1)->Option.map(x => x + 1)->Option.getOr(0)\n\
@@ -1087,7 +1087,7 @@ fn stdlib_errors() {
     insta::assert_snapshot!(dump(
         "let a = Int.parse(42)\n\
          let b = Array.lenght([1])\n\
-         let c = [(x: int) => x]->Array.sort\n\
+         let c = [(x: int) => x]->Array.toSorted(compare)\n\
          let d = Console.log(x => x)\n\
          let e = () => {\n  let xs = [1]\n  xs->Array.push(2)\n}\n\
          let f = () => [1]->Array.push(2)\n\
@@ -1188,6 +1188,36 @@ let mixed = I8.bitAnd(1i8, 1)
 }
 
 #[test]
+fn arrays_change_in_place_like_javascript() {
+    // T152 (D92): the functions that change an array need a `let mut`,
+    // and suggest the `to...` form; `Array.sort(xs)` and `sortBy` say
+    // what replaced them.
+    insta::assert_snapshot!(dump(
+        r#"let popped = () => {
+  let mut xs = [1, 2]
+  let last = xs->Array.pop
+  xs->Array.sort((a, b) => a - b)
+  (last, xs->Array.shift, xs->Array.at(-1), xs->Array.toSorted(compare))
+}
+let plain = () => {
+  let xs = [2, 1]
+  xs->Array.sort(compare)
+  xs
+}
+let temporary = () => [2, 1]->Array.reverse
+let filled = () => {
+  let ys = [1]
+  ys->Array.fill(0)
+}
+let old = [2, 1]->Array.sort
+let older = [2, 1]->Array.sortBy(compare)
+let found = ["a"]->Array.indexOf("a")
+let pairs = [1]->Array.entries
+"#
+    ));
+}
+
+#[test]
 fn math_float_and_char_signatures() {
     // T150 (D92): `Math` as in JS, with `min`/`max`/`clamp` by Ord; `Float`
     // and `F32` from one template; `Char`. `Float.pi` and `Float.sqrt`
@@ -1276,7 +1306,7 @@ let code = (): result<int, int> => Error(3)
 let sameUser = (a: user, b: user) => a == b
 let lookup = (m: Map.t<user, int>, u: user) => m->Map.get(u)
 let sameFns = (a: withFn, b: withFn) => a != b
-let sortNames = (xs: array<byName>) => xs->Array.sort
+let sortNames = (xs: array<byName>) => xs->Array.toSorted(compare)
 let total = (a: money, b: money) => -(a + b) * b
 let firstWord = (s: stack<string>) => {
   for word in s {
@@ -1332,7 +1362,7 @@ let sameWallet = (a: wallet, b: wallet) => a == b
 let sameRoutes = (a: routes, b: routes) => a == b
 let sameTeam = (a: team, b: team) => a == b
 let walletKey = (m: Map.t<wallet, int>, w: wallet) => m->Map.get(w)
-let teamOrder = (xs: array<team>) => xs->Array.sort
+let teamOrder = (xs: array<team>) => xs->Array.toSorted(compare)
 "#
     ));
 }
@@ -1390,7 +1420,7 @@ impl Iterable<'a> for box<'a> where 'a: Eq = {
   let toArray = b => [b.value]
 }
 
-let sorted = (xs: array<user>) => xs->Array.sort
+let sorted = (xs: array<user>) => xs->Array.toSorted(compare)
 let lookup = (m: Map.t<user, int>, u: user) => m->Map.get(u)
 let sum = (a: bag, b: bag) => a + b
 let walk = (b: bag) => {

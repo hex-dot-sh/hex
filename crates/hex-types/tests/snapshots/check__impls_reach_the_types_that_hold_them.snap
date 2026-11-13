@@ -1,27 +1,27 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"@noEq\ntype money = {cents: int}\n\nimpl Eq for money = {\n  let equal = (a, b) => a.cents == b.cents\n}\n\ntype wallet = {m: money, owner: string}\n\ntype handler = {name: string, run: int => int}\n\nimpl Eq for handler = {\n  let equal = (a, b) => a.name == b.name\n}\n\ntype routes = {main: handler, extra: array<handler>}\n\ntype user = {id: int}\n\nimpl Eq for user = {\n  let equal = (a, b) => a.id == b.id\n}\n\ntype team = {lead: user}\n\nlet sameWallet = (a: wallet, b: wallet) => a == b\nlet sameRoutes = (a: routes, b: routes) => a == b\nlet sameTeam = (a: team, b: team) => a == b\nlet walletKey = (m: Map.t<wallet, int>, w: wallet) => m->Map.get(w)\nlet teamOrder = (xs: array<team>) => xs->Array.sort\n\"#)"
+expression: "dump(r#\"@noEq\ntype money = {cents: int}\n\nimpl Eq for money = {\n  let equal = (a, b) => a.cents == b.cents\n}\n\ntype wallet = {m: money, owner: string}\n\ntype handler = {name: string, run: int => int}\n\nimpl Eq for handler = {\n  let equal = (a, b) => a.name == b.name\n}\n\ntype routes = {main: handler, extra: array<handler>}\n\ntype user = {id: int}\n\nimpl Eq for user = {\n  let equal = (a, b) => a.id == b.id\n}\n\ntype team = {lead: user}\n\nlet sameWallet = (a: wallet, b: wallet) => a == b\nlet sameRoutes = (a: routes, b: routes) => a == b\nlet sameTeam = (a: team, b: team) => a == b\nlet walletKey = (m: Map.t<wallet, int>, w: wallet) => m->Map.get(w)\nlet teamOrder = (xs: array<team>) => xs->Array.toSorted(compare)\n\"#)"
 ---
 sameWallet: (wallet, wallet) => bool
 sameRoutes: (routes, routes) => bool
 sameTeam: (team, team) => bool
 walletKey: (Map.t<wallet, int>, wallet) => option<'a>
-teamOrder: array<team> => array<_>
+teamOrder: array<team> => array<team>
 
 error: `wallet` does not implement `Hash`
   --> test.hex:29:55
    |
 29 | let walletKey = (m: Map.t<wallet, int>, w: wallet) => m->Map.get(w)
-   |                                                       ^ expected a type that implements `Hash`, found `Map.t<wallet, int>`
+   |                                                       ^ this needs `wallet` to implement `Hash`
    |                                                          ------- the parameter's type comes from here
    |
    = help: `wallet` holds `money`, which has its own `Eq` but no `Hash` to go with it: write `impl Hash for money = { ... }`, or for `wallet`
 
 error: `team` does not implement `Ord`
-  --> test.hex:30:38
+  --> test.hex:30:57
    |
-30 | let teamOrder = (xs: array<team>) => xs->Array.sort
-   |                                      ^^ expected a type that implements `Ord`, found `array<team>`
-   |                                          ---------- the parameter's type comes from here
+30 | let teamOrder = (xs: array<team>) => xs->Array.toSorted(compare)
+   |                                          -------------- the parameter's type comes from here
+   |                                                         ^^^^^^^ this needs `team` to implement `Ord`
    |
    = help: `team` holds `user`, which has its own `Eq` but no `Ord` to go with it: write `impl Ord for user = { ... }`, or for `team`

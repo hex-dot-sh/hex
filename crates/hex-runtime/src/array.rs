@@ -199,6 +199,51 @@ pub unsafe extern "C" fn hex_array_push_slot(object: *mut Header) -> u64 {
     count
 }
 
+/// Makes room for one more element at the start of `object`, which must be
+/// unique, moving the others up (`Array.unshift`); the compiler then stores
+/// the element at index 0.
+///
+/// # Safety
+///
+/// `object` must be a live array for which [`hex_array_is_unique`] holds.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_unshift_slot(object: *mut Header) -> u64 {
+    let count = hex_array_push_slot(object);
+    let size = size(object);
+    if count > 0 && size > 0 {
+        let base = data(object);
+        std::ptr::copy(base, base.add(size), count as usize * size);
+    }
+    0
+}
+
+/// Removes the element at `index` of `object`, which must be unique: the
+/// element is released and the ones after it move down (`Array.pop` and
+/// `Array.shift`). Nothing happens for an index outside the array.
+///
+/// # Safety
+///
+/// `object` must be a live array for which [`hex_array_is_unique`] holds.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_remove(object: *mut Header, index: i64) {
+    let count = len(object);
+    let Ok(at) = u64::try_from(index) else {
+        return;
+    };
+    if at >= count {
+        return;
+    }
+    if objects(object) {
+        hex_dec(object_at(object, at));
+    }
+    let size = size(object);
+    if size > 0 {
+        let place = data(object).add(at as usize * size);
+        std::ptr::copy(place.add(size), place, (count - 1 - at) as usize * size);
+    }
+    field::<u64>(object, LEN).write(count - 1);
+}
+
 /// The panic message for `index` outside an array of length `len` (D7).
 #[no_mangle]
 pub extern "C" fn hex_index_message(index: i64, len: u64) -> *mut Header {
@@ -367,6 +412,46 @@ mod tests {
             hex_dec(last);
             assert_eq!(bytes(object_at(copy, 0)), b"c");
             hex_dec(copy);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn remove_and_unshift_change_the_array_in_place() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let array = of_objects(&strings(&["a", "b", "c"]));
+            let texts = |array| {
+                (0..len(array))
+                    .map(|i| bytes(object_at(array, i)).to_vec())
+                    .collect::<Vec<_>>()
+            };
+            hex_array_remove(array, 2);
+            hex_array_remove(array, 5);
+            hex_array_remove(array, -1);
+            assert_eq!(texts(array), [b"a".to_vec(), b"b".to_vec()]);
+            hex_array_remove(array, 0);
+            assert_eq!(texts(array), [b"b".to_vec()]);
+            let index = hex_array_unshift_slot(array);
+            let z = strings(&["z"])[0];
+            (data(array) as *mut *mut Header)
+                .add(index as usize)
+                .write(z);
+            assert_eq!(texts(array), [b"z".to_vec(), b"b".to_vec()]);
+            hex_dec(array);
+            // Not objects: four-byte elements.
+            let ints = hex_array_new(3, 4, false);
+            let raw = data(ints) as *mut u32;
+            for i in 0..3 {
+                raw.add(i).write(i as u32 + 1);
+            }
+            hex_array_remove(ints, 1);
+            assert_eq!((len(ints), raw.read(), raw.add(1).read()), (2, 1, 3));
+            hex_array_unshift_slot(ints);
+            let raw = data(ints) as *mut u32;
+            assert_eq!((len(ints), raw.add(1).read(), raw.add(2).read()), (3, 1, 3));
+            hex_dec(ints);
         }
         assert_eq!(live_objects(), live);
     }

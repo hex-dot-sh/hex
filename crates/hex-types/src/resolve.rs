@@ -58,6 +58,7 @@ const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
 /// Members of standard modules that D92 renamed: module, old name, and the
 /// new name, with its module when it moved to another one.
 const RENAMED_MEMBERS: &[(&str, &str, &str)] = &[
+    ("Array", "sortBy", "toSorted"),
     ("Float", "pi", "Math.pi"),
     ("Float", "sqrt", "Math.sqrt"),
     ("Map", "fromArray", "fromEntries"),

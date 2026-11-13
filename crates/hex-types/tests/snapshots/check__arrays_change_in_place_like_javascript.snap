@@ -1,0 +1,65 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let popped = () => {\n  let mut xs = [1, 2]\n  let last = xs->Array.pop\n  xs->Array.sort((a, b) => a - b)\n  (last, xs->Array.shift, xs->Array.at(-1), xs->Array.toSorted(compare))\n}\nlet plain = () => {\n  let xs = [2, 1]\n  xs->Array.sort(compare)\n  xs\n}\nlet temporary = () => [2, 1]->Array.reverse\nlet filled = () => {\n  let ys = [1]\n  ys->Array.fill(0)\n}\nlet old = [2, 1]->Array.sort\nlet older = [2, 1]->Array.sortBy(compare)\nlet found = [\"a\"]->Array.indexOf(\"a\")\nlet pairs = [1]->Array.entries\n\"#)"
+---
+popped: () => (option<int>, option<int>, option<int>, array<int>)
+plain: () => array<int>
+temporary: () => unit
+filled: () => unit
+old: unit
+older: _
+found: option<int>
+pairs: array<(int, int)>
+
+error: `Array` has no value `sortBy`
+  --> test.hex:18:27
+   |
+18 | let older = [2, 1]->Array.sortBy(compare)
+   |                           ^^^^^^ not found in `Array`
+   |
+   = help: `Array.sortBy` is now `Array.toSorted`, as in JavaScript
+
+error: cannot change `xs`, which is not mutable
+ --> test.hex:9:3
+  |
+8 |   let xs = [2, 1]
+  |       -- declared here without `mut`
+9 |   xs->Array.sort(compare)
+  |   ^^ changed here
+  |
+  = help: declare it with `let mut xs = ...`, or use `Array.toSorted`, which returns a new array
+
+error: cannot change a part of a temporary value
+  --> test.hex:12:23
+   |
+12 | let temporary = () => [2, 1]->Array.reverse
+   |                       ^^^^^^ this value is not stored in a variable
+   |
+   = help: store it in a `let mut` variable first, then change that, or use `Array.toReversed`, which returns a new array
+
+error: cannot change `ys`, which is not mutable
+  --> test.hex:15:3
+   |
+14 |   let ys = [1]
+   |       -- declared here without `mut`
+15 |   ys->Array.fill(0)
+   |   ^^ changed here
+   |
+   = help: declare it with `let mut ys = ...`
+
+error: cannot change a part of a temporary value
+  --> test.hex:17:11
+   |
+17 | let old = [2, 1]->Array.sort
+   |           ^^^^^^ this value is not stored in a variable
+   |
+   = help: store it in a `let mut` variable first, then change that, or use `Array.toSorted`, which returns a new array
+
+error: this function takes 2 arguments, but 1 was given
+  --> test.hex:17:11
+   |
+17 | let old = [2, 1]->Array.sort
+   |           ^^^^^^^^^^^^^^^^^^ 1 argument
+   |                   ---------- takes 2 arguments
+   |
+   = help: `Array.sort` takes a comparator and sorts a `let mut` array in place, as in JavaScript: `xs->Array.sort(compare)`, or `xs->Array.toSorted(compare)` for a new array

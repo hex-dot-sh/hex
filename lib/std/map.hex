@@ -217,7 +217,7 @@ let byKey = (left: ('k, 'v), right: ('k, 'v)): int where 'k: Ord => {
 
 // Sorted by key, so it agrees with `same`: equal maps compare as 0.
 let order = (a: t<'k, 'v>, b: t<'k, 'v>): int where 'k: Ord, 'v: Ord =>
-  compare(entries(a)->Array.sortBy(byKey), entries(b)->Array.sortBy(byKey))
+  compare(entries(a)->Array.toSorted(byKey), entries(b)->Array.toSorted(byKey))
 
 // Adding each entry's hash is independent of insertion order, like `same`.
 let hashOf = (map: t<'k, 'v>): int where 'k: Hash, 'v: Hash => {

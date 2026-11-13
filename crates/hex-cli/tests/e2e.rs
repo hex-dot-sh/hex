@@ -606,7 +606,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Some(a) == Some(c))
   Console.log(compare(a, c))
   Console.log(a < c)
-  Console.log([a, c, b]->Array.sort->Array.map(u => u.name))
+  Console.log([a, c, b]->Array.toSorted(compare)->Array.map(u => u.name))
   Console.log(hash(a) == hash(b))
   let mut byUser = Map.make()
   byUser->Map.set(a, "first")
@@ -2331,7 +2331,7 @@ fn slicing_a_string_wrongly_panics_at_the_call() {
 #[test]
 fn array_option_and_result() {
     // The M1 functions of `Array`, `Option` and `Result` (D12), written in
-    // Hex; `sortBy` is stable, and `sort` puts NaN last (§8).
+    // Hex; `toSorted` is stable, and `compare` puts NaN last (§8).
     let run = run(
         "collections",
         r#"type user = {name: string, age: int}
@@ -2340,13 +2340,14 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let xs = [5, 3, 8, 1]
   Console.log(`${xs->Array.get(0)} ${xs->Array.get(4)} ${xs->Array.get(-1)} ${Array.make(3, "x")} ${Array.make(0, 1)} ${Array.make(-2, 1)}`)
   Console.log(`${xs->Array.filter(x => x > 2)} ${Array.concat(xs, [9])} ${xs->Array.find(x => x > 4)} ${xs->Array.find(x => x > 9)}`)
-  Console.log(`${xs->Array.sort} ${xs} ${[3.0, Float.nan, 1.0, -0.0]->Array.sort} ${["pear", "apple", "fig"]->Array.sort} ${[]->Array.sort}`)
+  Console.log(`${xs->Array.toSorted(compare)} ${xs} ${[3.0, Float.nan, 1.0, -0.0]->Array.toSorted(compare)} ${["pear", "apple", "fig"]->Array.toSorted(compare)} ${[]->Array.toSorted(compare)}`)
   let users = [{name: "b", age: 30}, {name: "a", age: 20}, {name: "c", age: 30}, {name: "d", age: 20}]
-  Console.log(users->Array.sortBy((u, v) => compare(u.age, v.age))->Array.map(u => u.name)->Array.join(""))
-  Console.log(xs->Array.sortBy((a, b) => b - a))
+  Console.log(users->Array.toSorted((u, v) => compare(u.age, v.age))->Array.map(u => u.name)->Array.join(""))
+  Console.log(xs->Array.toSorted((a, b) => b - a))
   let mut big = []
   for i in 1 to 100000 { big->Array.push((i * 7919) % 100003) }
-  let sorted = Array.sort(big)
+  let mut sorted = big
+  sorted->Array.sort(compare)
   let mut ok = true
   for i in 1 to Array.length(sorted) - 1 { if sorted[i - 1] > sorted[i] { ok = false } }
   Console.log(`${ok} ${Array.length(sorted)}`)
@@ -2377,6 +2378,106 @@ Ok([2, 3]) Error("no") Ok([])
 "#
     );
     assert_eq!(run.status, 0);
+}
+
+#[test]
+fn arrays_options_and_results_like_javascript() {
+    // T152 (D92): the in-place functions change a `let mut` array, through
+    // a field too; the others return a new array.
+    let run = run(
+        "arrayjs",
+        r#"type stack = {mut items: array<string>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut xs = [3, 1, 2]
+  let shared = xs
+  xs->Array.push(4)
+  Console.log((xs->Array.pop, xs->Array.shift, xs, shared))
+  xs->Array.unshift(9)
+  xs->Array.sort(compare)
+  Console.log(xs)
+  xs->Array.reverse
+  Console.log(xs)
+  xs->Array.fill(0)
+  Console.log((xs, shared))
+  let mut empty: array<int> = []
+  Console.log((empty->Array.pop, empty->Array.shift, empty))
+  let mut s = {items: ["a", "b"]}
+  s.items->Array.unshift("z")
+  Console.log((s.items->Array.pop, s.items))
+  let mut words = ["pear", "fig", "apple"]
+  let mut calls = 0
+  words->Array.sort((a, b) => {
+    calls = calls + 1
+    compare(String.length(a), String.length(b))
+  })
+  Console.log((words, calls > 0))
+  let ys = [5, 3, 8, 1, 3]
+  Console.log((ys->Array.at(-1), ys->Array.at(-9), ys->Array.at(1), ys->Array.toSorted((a, b) => b - a), ys->Array.toReversed, ys->Array.with(-1, 0), ys))
+  Console.log((ys->Array.slice(1, 3), ys->Array.slice(-2, 99), ys->Array.slice(3, 1), ys->Array.entries))
+  Console.log((ys->Array.findIndex(x => x > 4), ys->Array.findLast(x => x < 5), ys->Array.findLastIndex(x => x == 9), ys->Array.indexOf(3), ys->Array.lastIndexOf(3), ys->Array.includes(8)))
+  Console.log((ys->Array.some(x => x > 7), ys->Array.every(x => x > 0), []->Array.every(x => x > 0), [Float.nan]->Array.includes(Float.nan)))
+  Console.log((ys->Array.reduceRight("", (acc, x) => `${acc}${x}`), ys->Array.mapWithIndex((x, i) => x * i), Array.fromInitializer(4, i => i * i)))
+  let mut seen = []
+  ys->Array.forEachWithIndex((x, i) => seen->Array.push(`${i}:${x}`))
+  Console.log(seen->Array.join(" "))
+  Console.log((Array.zip([1, 2, 3], ["a", "b"]), ys->Array.chunk(2), [[1], [], [2, 3]]->Array.flat, [1, 2]->Array.flatMap(x => [x, x * 10])))
+  Console.log(["1", "x", "3"]->Array.filterMap(Int.parse(_)))
+  Console.log((Some(1)->Option.isSome, None->Option.isNone, Some(4)->Option.filter(x => x > 5), Some(6)->Option.filter(x => x > 5), None->Option.orElse(Some(2)), Some(1)->Option.orElse(Some(2))))
+  let good: result<int, string> = Ok(1)
+  let bad: result<int, string> = Error("no")
+  Some(3)->Option.forEach(x => Console.log(`some ${x}`))
+  good->Result.forEach(x => Console.log(`ok ${x}`))
+  bad->Result.forEach(x => Console.log(`never ${x}`))
+  Console.log((good->Result.isOk, bad->Result.isError, bad->Result.isOk))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"(Some(4), Some(3), [1, 2], [3, 1, 2])
+[1, 2, 9]
+[9, 2, 1]
+([0, 0, 0], [3, 1, 2])
+(None, None, [])
+(Some("b"), ["z", "a"])
+(["fig", "pear", "apple"], true)
+(Some(3), None, Some(3), [8, 5, 3, 3, 1], [3, 1, 8, 3, 5], [5, 3, 8, 1, 0], [5, 3, 8, 1, 3])
+([3, 8], [1, 3], [], [(0, 5), (1, 3), (2, 8), (3, 1), (4, 3)])
+(Some(0), Some(3), None, Some(1), Some(4), true)
+(true, true, true, true)
+("31835", [0, 3, 16, 3, 12], [0, 1, 4, 9])
+0:5 1:3 2:8 3:1 4:3
+([(1, "a"), (2, "b")], [[5, 3], [8, 1], [3]], [1, 2, 3], [1, 10, 2, 20])
+[1, 3]
+(true, true, None, Some(6), Some(2), Some(1))
+some 3
+ok 1
+(true, true, false)
+"#
+    );
+    assert_eq!(run.status, 0);
+
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  switch args->Array.get(0) {
+  | Some("with") => Console.log([1, 2]->Array.with(2, 0))
+  | Some("chunk") => Console.log([1, 2]->Array.chunk(0))
+  | _ => ()
+  }
+  Ok()
+}
+"#;
+    for (arg, message) in [
+        ("with", "index 2 out of bounds for array of length 2"),
+        ("chunk", "chunk size 0 must be positive"),
+    ] {
+        let failed = self::run("arraypanics", source, &[arg]);
+        assert_eq!(failed.status, 101, "{arg}: {}", failed.stderr);
+        assert!(failed.stderr.contains(message), "{arg}: {}", failed.stderr);
+    }
 }
 
 #[test]

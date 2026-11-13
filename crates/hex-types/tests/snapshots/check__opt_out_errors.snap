@@ -94,7 +94,7 @@ error: `key` does not implement `Eq`
    |
 27 | let hashed = (k: key) => Map.fromEntries([(k, 1)])
    |                          --------------- the parameter's type comes from here
-   |                                          ^^^^^^^^ expected a type that implements `Eq`, found `array<(key, int)>`
+   |                                          ^^^^^^^^ this needs `key` to implement `Eq`
    |
    = help: `key` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for key = { ... }` to compare it another way
 

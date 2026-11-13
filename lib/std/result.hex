@@ -35,3 +35,20 @@ pub let all = (rs: array<result<'a, 'e>>): result<array<'a>, 'e> => {
   }
   Ok(values)
 }
+
+/// Whether it is an `Ok`.
+pub let isOk = (r: result<'a, 'e>): bool =>
+  switch r {
+  | Ok(_) => true
+  | Error(_) => false
+  }
+
+/// Whether it is an `Error`.
+pub let isError = (r: result<'a, 'e>): bool => !isOk(r)
+
+/// Runs `f` on the value, if it is an `Ok`.
+pub let forEach = (r: result<'a, 'e>, f: 'a => unit): unit =>
+  switch r {
+  | Ok(x) => f(x)
+  | Error(_) => ()
+  }

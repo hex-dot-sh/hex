@@ -1,10 +1,10 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"let a = Int.parse(42)\\n\\\n         let b = Array.lenght([1])\\n\\\n         let c = [(x: int) => x]->Array.sort\\n\\\n         let d = Console.log(x => x)\\n\\\n         let e = () => {\\n  let xs = [1]\\n  xs->Array.push(2)\\n}\\n\\\n         let f = () => [1]->Array.push(2)\\n\\\n         let g = () => {\\n  let mut ys = [1]\\n  let add = () => ys->Array.push(1)\\n  ys\\n}\\n\\\n         let h: int\\n\")"
+expression: "dump(\"let a = Int.parse(42)\\n\\\n         let b = Array.lenght([1])\\n\\\n         let c = [(x: int) => x]->Array.toSorted(compare)\\n\\\n         let d = Console.log(x => x)\\n\\\n         let e = () => {\\n  let xs = [1]\\n  xs->Array.push(2)\\n}\\n\\\n         let f = () => [1]->Array.push(2)\\n\\\n         let g = () => {\\n  let mut ys = [1]\\n  let add = () => ys->Array.push(1)\\n  ys\\n}\\n\\\n         let h: int\\n\")"
 ---
 a: option<int>
 b: _
-c: array<_>
+c: array<int => int>
 d: unit
 e: () => unit
 f: () => unit
@@ -27,11 +27,11 @@ error: mismatched types
   |                   ^^ expected `string`, found `int`
 
 error: `int => int` does not implement `Ord`
- --> test.hex:3:9
+ --> test.hex:3:41
   |
-3 | let c = [(x: int) => x]->Array.sort
-  |         ^^^^^^^^^^^^^^^ expected a type that implements `Ord`, found `array<int => int>`
-  |                          ---------- the parameter's type comes from here
+3 | let c = [(x: int) => x]->Array.toSorted(compare)
+  |                          -------------- the parameter's type comes from here
+  |                                         ^^^^^^^ this needs `int => int` to implement `Ord`
   |
   = help: functions cannot be compared or hashed; compare their results instead
 

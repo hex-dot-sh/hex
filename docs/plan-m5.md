@@ -339,8 +339,12 @@ mengikuti urutan keputusan, bukan urutan kerja.
       Panic "out of bounds" dan "starts after it ends" hilang.
     - **Test:** unit test runtime (offset byte non-ASCII, pad dengan
       karakter dua byte, pola kosong) dan e2e untuk semuanya.
+    - **Penjaga (T81):** sama dengan T150: hanya `compile.hex.ms`
+      (5.735 ms, sama dengan 5.730 ms di T150 yang A/B-nya sama dengan
+      T149) dan rasio `rebuild.hex.ms` (Hex sendiri 21% lebih cepat)
+      ditandai. Baseline 4.544 ms tidak cocok lagi dengan keadaan mesin.
 
-- [ ] **T152: `Array`, `Option` dan `Result` seperti JS** (stdlib §3,
+- [x] **T152: `Array`, `Option` dan `Result` seperti JS** (stdlib §3,
   reference §7, D92).
   - **Mengubah `let mut` (D9):** `pop`, `shift`, `unshift`,
     `sort(xs, cmp)`, `reverse`, `fill`.
@@ -356,6 +360,46 @@ mengikuti urutan keputusan, bukan urutan kerja.
   - **Test:** setiap fungsi yang mengubah, dipanggil pada `let` biasa,
     memberi error yang menyarankan `let mut` atau bentuk `to...`.
   - Bench (T81) dijalankan sebelum commit.
+  - **Catatan hasil:**
+    - **Di tempat (`@inout(0)`, D9):** `pop` dan `shift` membaca elemen
+      lewat `Array.get` (jadi `option`), lalu runtime
+      `hex_array_remove` membuangnya dari array yang sudah unik (`pop`
+      O(1)); `unshift` memakai `hex_array_unshift_slot`; `sort`,
+      `reverse` dan `fill` memanggil `toSorted`, `toReversed` dan
+      `filled` lalu menyimpan hasilnya ke tempat asal, seperti `Map.set`.
+      Semua bekerja lewat tempat apa pun (`s.items->Array.unshift(...)`)
+      dengan copy-on-write; comparator `sort` boleh mengubah `let mut`.
+    - **Fungsi baru (Hex):** `at`, `fromInitializer`, `mapWithIndex`,
+      `forEachWithIndex`, `entries`, `filterMap`, `reduceRight`, `flat`,
+      `flatMap`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`,
+      `lastIndexOf`, `includes` (NaN ditemukan, karena `==`), `some`,
+      `every`, `toSorted`, `toReversed`, `with` (indeks negatif; panic di
+      luar array seperti `RangeError`), `slice` (indeks negatif dan
+      dipotong), `zip` dan `chunk` (panic untuk ukuran ≤ 0).
+    - **Dihapus:** `Array.sortBy` (error nama lama dengan perbaikan ke
+      `toSorted`) dan `Array.sort(xs)`: dengan satu argumen, error
+      jumlah argumen menjelaskan bentuk baru. Pemakainya (`map.hex`,
+      `examples/todo-api`, test) diperbarui.
+    - **Error `let mut`:** `sort` dan `reverse` pada `let` biasa atau
+      nilai sementara menyarankan `let mut` atau `Array.toSorted`/
+      `Array.toReversed`.
+    - **`Option`/`Result`:** `isSome`, `isNone`, `filter`, `orElse`,
+      `forEach`, `isOk`, `isError`, `forEach`.
+    - **Label error trait:** dengan `xs->Array.toSorted(compare)`, error
+      Ord dulu berbunyi "found `(_, _) => int`" (tipe `compare` itu
+      sendiri). Kalau tipe yang kurang trait hanya bagian dari tipe
+      ekspresi, label sekarang menyebut bagian itu: "this needs `user` to
+      implement `Ord`". Tujuh snapshot lain ikut lebih jelas.
+    - **Test:** unit test runtime (`remove` dan `unshift` untuk elemen
+      objek dan bukan objek, tanpa bocor), snapshot checker untuk
+      error-nya, dan e2e untuk semua fungsi dengan pemeriksa kebocoran
+      (`HEX_LEAK_CHECK`) dan copy-on-write.
+    - **Penjaga (T81), sebelum commit:** jumlah alokasi dan waktu run
+      tidak berubah; `compile.hex.ms` 5.747 ms (T150: 5.730, T151: 5.735)
+      dan rasio `rebuild.hex.ms` (Hex sendiri 20% lebih cepat) ditandai
+      seperti di T150, jadi bukan regresi tugas ini. Baseline compile
+      perlu diambil ulang di mesin yang tenang.
+
 ### F1. Fondasi byte dan jaringan
 
 - [x] **T117: `Bytes` dan `Bytes.Builder`** (stdlib §3, D90).

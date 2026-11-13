@@ -1,31 +1,84 @@
-// Array (D12). Every function here runs the closures it is given on the
-// spot, so they may change `let mut` variables (§5, D10). Each returns a
-// new array; only `push` changes its argument.
+// Array: like JavaScript's `Array` (D12, D92). Every function here runs the
+// closures it is given on the spot, so they may change `let mut` variables
+// (§5, D10). As in JS, `push`, `pop`, `shift`, `unshift`, `sort`,
+// `reverse` and `fill` change the caller's array, which must be a `let mut`
+// (D9); every other function returns a new array, such as `toSorted`.
+// Callbacks take no index: the `...WithIndex` forms and `entries` give it.
 
+/// The number of elements.
 pub let length: array<'a> => int
-// Changes the caller's array in place (D9).
+/// Adds `value` at the end.
 @inout(0)
 pub let push: (array<'a>, 'a) => unit
+/// Takes the last element away and gives it; `None` when the array is
+/// empty.
+@inout(0)
+pub let pop: array<'a> => option<'a>
+/// Takes the first element away and gives it; `None` when the array is
+/// empty.
+@inout(0)
+pub let shift: array<'a> => option<'a>
+/// Adds `value` at the start.
+@inout(0)
+pub let unshift: (array<'a>, 'a) => unit
+/// Sorts the array by `cmp`, with `compare`'s convention: negative when
+/// the first goes first. The sort is stable; `xs->Array.sort(compare)`
+/// sorts by Ord, with NaN after every other float (§8).
+@inout(0)
+pub let sort: (array<'a>, ('a, 'a) => int) => unit
+/// Reverses the order of the elements.
+@inout(0)
+pub let reverse: array<'a> => unit
+/// Sets every element to `value`.
+@inout(0)
+pub let fill: (array<'a>, 'a) => unit
+
+/// The texts joined with `sep` between them.
 pub let join: (array<string>, string) => string
 // An empty array with room for `n` elements, for the functions below.
 let withCapacity: int => array<'a>
 
 let smaller = (a: int, b: int): int => if a < b { a } else { b }
 
-// `None` when `i` is not an index of `xs`, where `xs[i]` would panic.
+/// The element at `i`, or `None` when `i` is not an index of `xs`, where
+/// `xs[i]` would panic.
 pub let get = (xs: array<'a>, i: int): option<'a> =>
   if i >= 0 && i < length(xs) { Some(xs[i]) } else { None }
 
-// `n` copies of `value`; empty when `n` is not positive.
+/// The element at `i`, counting from the end when `i` is negative:
+/// `xs->Array.at(-1)` is the last one. `None` outside the array.
+pub let at = (xs: array<'a>, i: int): option<'a> =>
+  if i < 0 { get(xs, length(xs) + i) } else { get(xs, i) }
+
+/// `n` copies of `value`; empty when `n` is not positive.
 pub let make = (n: int, value: 'a): array<'a> => {
   let mut out = withCapacity(n)
   for _ in 1 to n { out->push(value) }
   out
 }
 
+/// `[f(0), f(1), ..., f(n - 1)]`; empty when `n` is not positive
+/// (`Array.from({length: n}, (_, i) => f(i))` in JS).
+pub let fromInitializer = (n: int, f: int => 'a): array<'a> => {
+  let mut out = withCapacity(n)
+  for i in 0 to n - 1 { out->push(f(i)) }
+  out
+}
+
 pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> => {
   let mut out = withCapacity(length(xs))
   for x in xs { out->push(f(x)) }
+  out
+}
+
+/// `map` with the index of each element.
+pub let mapWithIndex = (xs: array<'a>, f: ('a, int) => 'b): array<'b> => {
+  let mut out = withCapacity(length(xs))
+  let mut i = 0
+  for x in xs {
+    out->push(f(x, i))
+    i = i + 1
+  }
   out
 }
 
@@ -37,15 +90,50 @@ pub let filter = (xs: array<'a>, keep: 'a => bool): array<'a> => {
   out
 }
 
+/// The values `f` gives as `Some`, in order.
+pub let filterMap = (xs: array<'a>, f: 'a => option<'b>): array<'b> => {
+  let mut out = []
+  for x in xs {
+    switch f(x) {
+    | Some(y) => out->push(y)
+    | None => ()
+    }
+  }
+  out
+}
+
 pub let reduce = (xs: array<'a>, init: 'b, f: ('b, 'a) => 'b): 'b => {
   let mut acc = init
   for x in xs { acc = f(acc, x) }
   acc
 }
 
+/// `reduce` from the last element to the first.
+pub let reduceRight = (xs: array<'a>, init: 'b, f: ('b, 'a) => 'b): 'b => {
+  let mut acc = init
+  let mut i = length(xs) - 1
+  while i >= 0 {
+    acc = f(acc, xs[i])
+    i = i - 1
+  }
+  acc
+}
+
 pub let forEach = (xs: array<'a>, f: 'a => unit): unit => {
   for x in xs { f(x) }
 }
+
+/// `forEach` with the index of each element.
+pub let forEachWithIndex = (xs: array<'a>, f: ('a, int) => unit): unit => {
+  let mut i = 0
+  for x in xs {
+    f(x, i)
+    i = i + 1
+  }
+}
+
+/// Each element with its index, as `(index, element)` pairs.
+pub let entries = (xs: array<'a>): array<(int, 'a)> => mapWithIndex(xs, (x, i) => (i, x))
 
 pub let concat = (xs: array<'a>, ys: array<'a>): array<'a> => {
   let mut out = withCapacity(length(xs) + length(ys))
@@ -54,7 +142,25 @@ pub let concat = (xs: array<'a>, ys: array<'a>): array<'a> => {
   out
 }
 
-// The first element for which `test` holds.
+/// The arrays one after the other (`flat()` in JS, one level deep).
+pub let flat = (xss: array<array<'a>>): array<'a> => {
+  let mut out = []
+  for xs in xss {
+    for x in xs { out->push(x) }
+  }
+  out
+}
+
+/// `map`, then `flat`.
+pub let flatMap = (xs: array<'a>, f: 'a => array<'b>): array<'b> => {
+  let mut out = []
+  for x in xs {
+    for y in f(x) { out->push(y) }
+  }
+  out
+}
+
+/// The first element for which `test` holds.
 pub let find = (xs: array<'a>, test: 'a => bool): option<'a> => {
   for x in xs {
     if test(x) { return Some(x) }
@@ -62,9 +168,60 @@ pub let find = (xs: array<'a>, test: 'a => bool): option<'a> => {
   None
 }
 
-// With `compare`'s convention: negative, zero or positive. The sort is a
-// merge sort and stable: equal elements keep their order.
-pub let sortBy = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
+/// The index of the first element for which `test` holds (`-1` in JS).
+pub let findIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
+  let mut i = 0
+  for x in xs {
+    if test(x) { return Some(i) }
+    i = i + 1
+  }
+  None
+}
+
+/// The index of the last element for which `test` holds.
+pub let findLastIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
+  let mut i = length(xs) - 1
+  while i >= 0 {
+    if test(xs[i]) { return Some(i) }
+    i = i - 1
+  }
+  None
+}
+
+/// The last element for which `test` holds.
+pub let findLast = (xs: array<'a>, test: 'a => bool): option<'a> =>
+  switch findLastIndex(xs, test) {
+  | Some(i) => Some(xs[i])
+  | None => None
+  }
+
+/// The index of the first element equal to `value`.
+pub let indexOf = (xs: array<'a>, value: 'a): option<int> where 'a: Eq =>
+  findIndex(xs, x => x == value)
+/// The index of the last element equal to `value`.
+pub let lastIndexOf = (xs: array<'a>, value: 'a): option<int> where 'a: Eq =>
+  findLastIndex(xs, x => x == value)
+/// Whether an element equals `value`. Unlike JS, NaN is found, since
+/// `==` finds it equal to itself (§2).
+pub let includes = (xs: array<'a>, value: 'a): bool where 'a: Eq =>
+  switch indexOf(xs, value) {
+  | Some(_) => true
+  | None => false
+  }
+
+/// Whether `test` holds for some element; `false` for an empty array.
+pub let some = (xs: array<'a>, test: 'a => bool): bool =>
+  switch findIndex(xs, test) {
+  | Some(_) => true
+  | None => false
+  }
+
+/// Whether `test` holds for every element; `true` for an empty array.
+pub let every = (xs: array<'a>, test: 'a => bool): bool => !some(xs, x => !test(x))
+
+/// A new array sorted by `cmp`, with `compare`'s convention; the sort is a
+/// merge sort and stable: equal elements keep their order.
+pub let toSorted = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
   let n = length(xs)
   let mut from = xs
   // Runs of `width` elements are sorted; each pass merges them in pairs.
@@ -103,5 +260,75 @@ pub let sortBy = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
   from
 }
 
-// A new, sorted array, by Ord: NaN after every other float (§8).
-pub let sort = (xs: array<'a>): array<'a> where 'a: Ord => sortBy(xs, compare)
+/// A new array with the elements in reverse order.
+pub let toReversed = (xs: array<'a>): array<'a> => {
+  let mut out = withCapacity(length(xs))
+  let mut i = length(xs) - 1
+  while i >= 0 {
+    out->push(xs[i])
+    i = i - 1
+  }
+  out
+}
+
+/// A new array with `value` at `i`, counting from the end when negative;
+/// panics outside the array, where JS throws a RangeError.
+pub let with = (xs: array<'a>, i: int, value: 'a): array<'a> => {
+  let n = length(xs)
+  let at = if i < 0 { n + i } else { i }
+  if at < 0 || at >= n {
+    panic(`index ${i} out of bounds for array of length ${n}`)
+  }
+  let mut out = xs
+  out[at] = value
+  out
+}
+
+// An index as JS's `slice` reads it: from the end when negative, and
+// clamped to the array.
+let indexIn = (index: int, n: int): int =>
+  if index < 0 {
+    if n + index < 0 { 0 } else { n + index }
+  } else if index > n {
+    n
+  } else {
+    index
+  }
+
+/// The elements from `start` to `end` (not included), as JS's `slice`: a
+/// negative index counts from the end, and an index past either end is
+/// clamped.
+pub let slice = (xs: array<'a>, start: int, end: int): array<'a> => {
+  let from = indexIn(start, length(xs))
+  let until = indexIn(end, length(xs))
+  let mut out = withCapacity(until - from)
+  for i in from to until - 1 { out->push(xs[i]) }
+  out
+}
+
+/// The elements in pairs, as long as the shorter array.
+pub let zip = (xs: array<'a>, ys: array<'b>): array<('a, 'b)> => {
+  let n = smaller(length(xs), length(ys))
+  let mut out = withCapacity(n)
+  for i in 0 to n - 1 { out->push((xs[i], ys[i])) }
+  out
+}
+
+/// The elements in arrays of `size`, the last one shorter when they do not
+/// divide evenly; panics when `size` is not positive.
+pub let chunk = (xs: array<'a>, size: int): array<array<'a>> => {
+  if size <= 0 {
+    panic(`chunk size ${size} must be positive`)
+  }
+  let mut out = []
+  let mut start = 0
+  while start < length(xs) {
+    out->push(slice(xs, start, start + size))
+    start = start + size
+  }
+  out
+}
+
+// The helpers of the in-place functions above: the compiler stores what
+// they give back in the caller's variable (D9).
+let filled = (xs: array<'a>, value: 'a): array<'a> => make(length(xs), value)

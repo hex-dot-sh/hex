@@ -30,7 +30,7 @@ error: `string` does not implement `Describe`
    |
 28 | let deep = () => Describe.describe({value: "inner"})
    |                  ----------------- the parameter's type comes from here
-   |                                    ^^^^^^^^^^^^^^^^ expected a type that implements `Describe`, found `box<string>`
+   |                                    ^^^^^^^^^^^^^^^^ this needs `string` to implement `Describe`
    |
    = help: write `impl Describe for string = { ... }` next to `Describe`
 

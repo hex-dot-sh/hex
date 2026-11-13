@@ -1,5 +1,6 @@
 //! Arrays (§7, T44): literals, `a[i]`, `for` over an array, and the parts
-//! of `Array` that work on the layout itself (`length`, `push`).
+//! of `Array` that work on the layout itself (`length`, `push`, and the
+//! other functions that change an array in place).
 //!
 //! An array is an object pointing to its elements, each stored at its
 //! natural size; `[x, ...rest]` takes `rest` as a slice of the same buffer
@@ -238,6 +239,100 @@ impl Builder<'_, '_> {
             if s.vars[value.0 as usize] != Ty::Unit {
                 s.push(Stmt::StoreElement(array, index, value));
             }
+        });
+        self.unit()
+    }
+
+    /// `Array.pop`, `shift`, `unshift`, `sort`, `reverse` and `fill` (D92):
+    /// they change the place's array, as `push` does (D9); `None` for any
+    /// other function. `ret` is the type of the call.
+    pub(super) fn array_inout(
+        &mut self,
+        name: &str,
+        values: &[&Expr],
+        ret: &Type,
+        span: Span,
+    ) -> Option<VarId> {
+        Some(match (name, values) {
+            ("pop", [place]) => self.take_element(place, true, ret, span),
+            ("shift", [place]) => self.take_element(place, false, ret, span),
+            ("unshift", [place, value]) => {
+                let value = self.expr(value);
+                self.modify(place, &mut |s, array, _| {
+                    s.make_array_unique(array);
+                    let slot = Value::Runtime("hex_array_unshift_slot", vec![array]);
+                    let index = s.let_(I64, slot);
+                    if s.vars[value.0 as usize] != Ty::Unit {
+                        s.push(Stmt::StoreElement(array, index, value));
+                    }
+                });
+                self.unit()
+            }
+            ("sort", [place, cmp]) => self.replace_array(place, "toSorted", &[cmp], span),
+            ("reverse", [place]) => self.replace_array(place, "toReversed", &[], span),
+            ("fill", [place, value]) => self.replace_array(place, "filled", &[value], span),
+            _ => return None,
+        })
+    }
+
+    /// `pop` (the last element) or `shift` (the first): `Array.get` gives
+    /// it as an `option`, then the unique array loses it in place.
+    fn take_element(&mut self, place: &Expr, last: bool, ret: &Type, span: Span) -> VarId {
+        let array_ty = self.type_at(place.span);
+        let stored = self.cx.ty(ret, span);
+        let got = self.var(stored);
+        let concrete = Type::Fun(
+            vec![
+                Param::positional(array_ty),
+                Param::positional(Type::con(TyCon::Int)),
+            ],
+            Box::new(ret.clone()),
+        );
+        let Some(get) = self.cx.stdlib_instance("Array", "get", &concrete, span) else {
+            self.cx.unsupported("`Array.get`", "T152", span);
+            return got;
+        };
+        let at = self.cx.loc(span);
+        self.modify(place, &mut |s, array, _| {
+            s.make_array_unique(array);
+            let index = if last {
+                let n = s.let_(I64, Value::Length(array));
+                let one = s.let_(I64, Value::Const(Const::Int(1)));
+                s.let_(I64, Value::Arith(ArithOp::Sub, n, one, at))
+            } else {
+                s.let_(I64, Value::Const(Const::Int(0)))
+            };
+            let element = s.let_(stored, Value::Call(get, vec![array, index]));
+            s.push(Stmt::Assign(got, element));
+            s.let_(
+                Ty::Unit,
+                Value::Runtime("hex_array_remove", vec![array, index]),
+            );
+        });
+        got
+    }
+
+    /// Calls the Hex function `helper` on the place's array and the
+    /// arguments, and stores the new array it returns in the place.
+    fn replace_array(&mut self, place: &Expr, helper: &str, args: &[&Expr], span: Span) -> VarId {
+        let array_ty = self.type_at(place.span);
+        let mut params = vec![Param::positional(array_ty.clone())];
+        let mut computed = Vec::new();
+        for arg in args {
+            params.push(Param::positional(self.type_at(arg.span)));
+            computed.push(self.expr(arg));
+        }
+        let concrete = Type::Fun(params, Box::new(array_ty));
+        let Some(func) = self.cx.stdlib_instance("Array", helper, &concrete, span) else {
+            self.cx
+                .unsupported(&format!("`Array.{helper}`"), "T152", span);
+            return self.unit();
+        };
+        self.modify(place, &mut |s, var, _| {
+            let mut call = vec![var];
+            call.extend(computed.iter().copied());
+            let updated = s.let_(Ty::Obj, Value::Call(func, call));
+            s.push(Stmt::Assign(var, updated));
         });
         self.unit()
     }
