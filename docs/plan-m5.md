@@ -145,7 +145,15 @@ backend, test, clippy, penjaga). Linux arm64/amd64 (D47) untuk tugas
 runtime T149–T152 belum jalan: Docker di mesin ini tidak menjawab sejak
 disk sempat penuh. Jalankan `scripts/linux.sh` dan
 `scripts/linux.sh --platform linux/amd64` dari HEAD setelah Docker hidup
-lagi. D93 (satuan pad dan `$` di `replace`) masih menunggu konfirmasi.
+lagi (VM Linux Docker Desktop mati; backend-nya masih jalan). D93 (satuan
+pad dan `$` di `replace`) masih menunggu konfirmasi.
+
+Tanda `compile.hex.ms` dan rasio `rebuild.hex.ms` di penjaga T150–T152
+diperiksa dengan A/B langsung, binary T148 (sebelum modul angka F0)
+melawan HEAD, bergantian di mesin yang sama dengan proyek 100.000 baris:
+build dingin 5.705–5.794 ms melawan 5.728–5.747 ms, rebuild 2.987–3.045 ms
+melawan 2.993–3.022 ms. F0 tidak memperlambat compile; baseline 4.544 ms
+diambil saat mesin lebih tenang dan perlu diambil ulang.
 
 - [x] **T147: `Map` dan `Set` seperti JS** (stdlib §3, reference §7, D92).
   - **Ganti nama:** `HashMap` → `Map` dan `HashSet` → `Set`, dengan API JS:
