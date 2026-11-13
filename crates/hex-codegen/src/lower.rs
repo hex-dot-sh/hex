@@ -27,6 +27,7 @@ use crate::rc;
 use patterns::Case;
 
 mod arrays;
+mod bytes;
 mod calls;
 mod closures;
 mod collections;
@@ -501,9 +502,12 @@ impl<'a> Lowerer<'a> {
                 TyCon::Unit => Ty::Unit,
                 // M1 keeps every compound value in an object; storing small
                 // ones inline comes later (§7).
-                TyCon::String | TyCon::Array | TyCon::Option | TyCon::Result | TyCon::Named(_) => {
-                    Ty::Obj
-                }
+                TyCon::String
+                | TyCon::Bytes
+                | TyCon::Array
+                | TyCon::Option
+                | TyCon::Result
+                | TyCon::Named(_) => Ty::Obj,
             },
             Type::Tuple(_) | Type::Fun(..) => Ty::Obj,
             Type::Var(_) | Type::Error => {
@@ -1987,6 +1991,16 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ((module.as_str(), name.as_str()), &values[..])
             {
                 return self.push_element(place, value);
+            }
+            if let (("Bytes", "push"), [place, value]) =
+                ((module.as_str(), name.as_str()), &values[..])
+            {
+                return self.push_byte(place, value, expr.span);
+            }
+            if let (("Bytes", "append"), [place, value]) =
+                ((module.as_str(), name.as_str()), &values[..])
+            {
+                return self.append_bytes(place, value);
             }
             if let Some(value) = self.collection_inout(&module, &name, &values, expr.span) {
                 return value;

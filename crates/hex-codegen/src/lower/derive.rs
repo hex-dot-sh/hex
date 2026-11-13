@@ -247,6 +247,9 @@ impl Builder<'_, '_> {
             Ty::Obj if self.is_string(ty) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_string_eq", vec![a, b]))
             }
+            Ty::Obj if self.is_bytes(ty) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_bytes_eq", vec![a, b]))
+            }
             Ty::Obj => {
                 let func = self.cx.derived(Derive::Eq, ty, at);
                 self.let_(Ty::Bool, Value::Borrow(func, vec![a, b]))
@@ -264,6 +267,9 @@ impl Builder<'_, '_> {
         match self.vars[a.0 as usize] {
             Ty::Obj if self.is_string(ty) => {
                 self.let_(I64, Value::Runtime("hex_string_compare", vec![a, b]))
+            }
+            Ty::Obj if self.is_bytes(ty) => {
+                self.let_(I64, Value::Runtime("hex_bytes_compare", vec![a, b]))
             }
             Ty::Obj => {
                 let func = self.cx.derived(Derive::Compare, ty, at);
@@ -314,6 +320,7 @@ impl Builder<'_, '_> {
         }
         let (symbol, value) = match self.vars[value.0 as usize] {
             Ty::Obj if self.is_string(ty) => ("hex_buf_string", value),
+            Ty::Obj if self.is_bytes(ty) => ("hex_buf_bytes", value),
             Ty::Obj if matches!(self.cx.unfold(ty), Type::Fun(..)) => {
                 return self.text(buf, "<function>");
             }
@@ -395,6 +402,10 @@ impl Builder<'_, '_> {
 
     fn is_string(&self, ty: &Type) -> bool {
         matches!(self.cx.unfold(ty), Type::Con(TyCon::String, _))
+    }
+
+    fn is_bytes(&self, ty: &Type) -> bool {
+        matches!(self.cx.unfold(ty), Type::Con(TyCon::Bytes, _))
     }
 
     fn set(&mut self, var: VarId, n: i128) {
@@ -760,6 +771,9 @@ impl Builder<'_, '_> {
         match self.vars[value.0 as usize] {
             Ty::Obj if self.is_string(ty) => {
                 self.let_(I64, Value::Runtime("hex_hash_string", vec![value]))
+            }
+            Ty::Obj if self.is_bytes(ty) => {
+                self.let_(I64, Value::Runtime("hex_hash_bytes", vec![value]))
             }
             Ty::Obj if matches!(self.cx.unfold(ty), Type::Fun(..)) => self.hash_const(0),
             Ty::Obj => {

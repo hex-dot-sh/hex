@@ -15,6 +15,7 @@ pub mod alloc;
 pub mod arena;
 pub mod array;
 pub mod blocking;
+pub mod bytes;
 pub mod channel;
 pub mod clock;
 pub mod entry;

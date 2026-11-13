@@ -125,7 +125,7 @@ packages/
 
 ### F0. Fondasi byte dan jaringan
 
-- [ ] **T117: `Bytes` dan `Bytes.Builder`** (stdlib §3, D90).
+- [x] **T117: `Bytes` dan `Bytes.Builder`** (stdlib §3, D90).
   - **Tipe:** objek runtime sendiri; `slice` tanpa salinan, `length`,
     `get`, `concat`, `fromString`, `toString` (UTF-8, `result`),
     `fromArray`, `toArray`. `Bytes.Builder` lewat `let mut`, dengan
@@ -136,6 +136,45 @@ packages/
     §13); `Vec<u8>` tetap `array<u8>`.
   - **Test:** e2e di kedua backend tanpa leak, dan statistik yang
     menunjukkan slice tidak menyalin.
+  - **Catatan hasil.**
+    - **Objek:** `bytes` menyimpan header, panjang, kapasitas, alamat
+      byte, pemilik, dan penanda alokator. Byte-nya di buffer sendiri
+      (mimalloc, seperti array). `slice` menunjuk ke dalam buffer
+      pemiliknya dan menahan pemilik itu, jadi yang dialokasikan hanya
+      objek slice yang kecil. Ukuran payload buffer yang baru
+      ditambahkan ke hitungan `bytes` di `HEX_STATS`, supaya tes bisa
+      melihat bahwa slice tidak menyalin.
+    - **Modul:** `length`, `get` (`option<int>`, 0–255 atau `None` di
+      luar rentang), `slice` (panik kalau di luar buffer atau mundur,
+      pesannya seperti `String.slice`), `concat`, `fromString`,
+      `toString` (`result<string, string>`, pesan
+      `invalid UTF-8 at byte N`), `fromArray`, dan `toArray`.
+    - **Builder:** `Bytes.Builder.withCapacity`, `push`, dan `append`
+      mengubah tempat lewat `@inout`. `push` panik kalau angkanya di
+      luar 0–255, dengan pesan `byte N is outside 0 to 255`. Perubahan
+      di tempat hanya kalau objek itu pemilik buffernya dan tidak ada
+      referensi lain; kalau tidak, disalin dulu. `append` ke diri
+      sendiri menyalin sumbernya lebih dulu, supaya buffer yang tumbuh
+      tidak merusak byte yang sedang disalin.
+    - **Trait:** `Eq`, `Ord`, dan `Hash` mengikuti byte. `Show` hex
+      kecil tanpa spasi (`hi` menjadi `6869`).
+    - **Jembatan:** parameter `&[u8]` dipinjam lewat `bytes_of`, tanpa
+      salinan. `hex_ffi::Bytes` menyerahkan alokasi `Vec`-nya lewat
+      `hex_bytes_adopt`, juga tanpa salinan; membacanya kembali
+      menyalin, karena pemanggil tetap memegang objek Hex. `Vec<u8>`
+      tetap `array<u8>`. Nama `Bytes` yang dideklarasikan crate itu
+      sendiri (record, variant, atau opaque) tidak tertimpa.
+    - **Test:** unit runtime (slice berbagi pointer yang sama, builder
+      tumbuh, append ke diri sendiri, adopt mempertahankan alokasi,
+      UTF-8, array, urutan, dan salinan saat promosi keluar dari
+      arena). FFI: pointer `into_abi` sama dengan `Vec`-nya, dan
+      peminjaman `&[u8]` tidak menambah objek. E2e `bytebuf` (termasuk
+      copy-on-write dan `HashMap`), panic untuk slice dan `push`, serta
+      50 slice dari satu buffer 8000 byte: hitungan `bytes` di bawah
+      100.000 dan `freed` sama dengan `allocated`. Cranelift dan
+      `--release`, dengan `HEX_LEAK_CHECK`.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
+      dan Linux tidak dijalankan di mesin ini.
 - [ ] **T118: `Encoding`** (stdlib §6): base64, base64url, hex, UTF-16,
   dengan `Bytes`. Test: vektor RFC 4648 dan input yang rusak.
 - [ ] **T119: `Net`** (stdlib §5): `Net.listen`, `Net.connect`, baca dan

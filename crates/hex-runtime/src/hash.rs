@@ -101,7 +101,20 @@ pub extern "C" fn hex_hash_finish(hash: i64) -> i64 {
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_hash_string(object: *const Header) -> i64 {
-    let data = crate::string::bytes(object);
+    hash_slice(crate::string::bytes(object))
+}
+
+/// The hash of the bytes of `object`.
+///
+/// # Safety
+///
+/// `object` must be a live `bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_hash_bytes(object: *const Header) -> i64 {
+    hash_slice(crate::bytes::bytes(object))
+}
+
+fn hash_slice(data: &[u8]) -> i64 {
     let mut hash = mix(seed(), data.len() as u64);
     let (chunks, rest) = data.as_chunks::<8>();
     for chunk in chunks {

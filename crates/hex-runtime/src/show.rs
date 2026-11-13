@@ -159,6 +159,23 @@ pub unsafe extern "C" fn hex_buf_text(object: *const Header, text: *const Header
     buf(object).extend_from_slice(bytes(text));
 }
 
+/// Adds `value` as lowercase hex, with no spaces (`Show` of `bytes`).
+///
+/// # Safety
+///
+/// `object` must be a live buffer and `value` a live `bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_buf_bytes(object: *const Header, value: *const Header) {
+    let data = crate::bytes::bytes(value);
+    let out = buf(object);
+    for byte in data {
+        out.push(HEX[(byte >> 4) as usize]);
+        out.push(HEX[(byte & 0xf) as usize]);
+    }
+}
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
 /// Adds the string `text` as a Hex literal: `"say \"hi\""`.
 ///
 /// # Safety

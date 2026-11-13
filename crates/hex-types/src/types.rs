@@ -103,6 +103,8 @@ pub enum TyCon {
     Bool,
     Char,
     String,
+    /// An immutable byte buffer (`bytes`, D90).
+    Bytes,
     Unit,
     Array,
     Option,
@@ -133,6 +135,7 @@ impl TyCon {
             "bool" => (Bool, 0),
             "char" => (Char, 0),
             "string" => (String, 0),
+            "bytes" => (Bytes, 0),
             "unit" => (Unit, 0),
             "array" => (Array, 1),
             "option" => (Option, 1),
@@ -160,6 +163,7 @@ impl TyCon {
             Bool => "bool",
             Char => "char",
             String => "string",
+            Bytes => "bytes",
             Unit => "unit",
             Array => "array",
             Option => "option",
@@ -328,7 +332,7 @@ fn con_traits(con: TyCon) -> Traits {
         // Declared types get the automatic traits structurally (§8).
         // `@noEq` removes Eq, Ord and Hash (T102); `@noShow` only changes
         // how Show prints the type.
-        Bool | Char | String | Unit | Array | Option | Result | Named(_) => {
+        Bool | Char | String | Bytes | Unit | Array | Option | Result | Named(_) => {
             Traits::of(&[Ord, Hash, Show])
         }
     }

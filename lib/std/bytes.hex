@@ -1,0 +1,40 @@
+// Bytes: an immutable byte buffer (stdlib §3, D90). `slice` shares the
+// buffer. `Bytes.Builder` grows one through `let mut`, and copies on the
+// first write when something else still holds it.
+
+pub let length: bytes => int
+let at: (bytes, int) => int
+
+// The byte at `i`, from 0 to 255, or `None` when `i` is outside.
+pub let get = (b: bytes, i: int): option<int> =>
+  if i >= 0 && i < length(b) { Some(at(b, i)) } else { None }
+
+// The bytes from `start` to `end`. Panics when the range is outside the
+// buffer or backwards. The result shares the buffer.
+pub let slice: (bytes, int, int) => bytes
+pub let concat: (bytes, bytes) => bytes
+pub let fromString: string => bytes
+
+let utf8: bytes => bool
+let text: bytes => string
+// Where the bytes stop being UTF-8, for the error below.
+let utf8Message: bytes => string
+
+// The bytes as text, or an error that names the first byte that is not
+// UTF-8.
+pub let toString = (b: bytes): result<string, string> =>
+  if utf8(b) { Ok(text(b)) } else { Error(utf8Message(b)) }
+
+pub let fromArray: array<u8> => bytes
+pub let toArray: bytes => array<u8>
+
+pub module Builder = {
+  // An empty buffer with room for `n` bytes. A negative `n` leaves no room.
+  pub let withCapacity: int => bytes
+  // Changes the caller's buffer in place (D9). Panics when `byte` is not
+  // in 0 to 255; use a value in that range.
+  @inout(0)
+  pub let push: (bytes, int) => unit
+  @inout(0)
+  pub let append: (bytes, bytes) => unit
+}

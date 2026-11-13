@@ -130,6 +130,17 @@ fn expand_in(
                 });
                 call.push(quote!(#binding.as_str()));
             }
+            Abi::Bytes => {
+                binds.push(quote! {
+                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(#name) };
+                });
+                raw_lets.push(quote! { let #raw = #name as usize; });
+                blocking_binds.push(quote! {
+                    let #name = #raw as #c_ty;
+                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(#name) };
+                });
+                call.push(quote!(#binding));
+            }
             Abi::Borrow => {
                 let syn::Type::Reference(refer) = strip(&typed.ty) else {
                     unreachable!("a borrow is a reference");
@@ -189,7 +200,9 @@ fn expand_in(
         }
     };
     let fallback = match ret_abi {
-        Abi::Object | Abi::Str | Abi::Borrow => quote!(unsafe { ::hex_ffi::placeholder() }),
+        Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => {
+            quote!(unsafe { ::hex_ffi::placeholder() })
+        }
         Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
     };
     let body = if blocking {
@@ -304,6 +317,8 @@ enum Place {
 enum Abi {
     Object,
     Str,
+    /// `&[u8]`, borrowed for the call. The bytes are not copied (D90).
+    Bytes,
     /// `&T` for an `#[opaque]` type `T`, borrowed for the call (D79).
     Borrow,
     Scalar,
@@ -324,7 +339,7 @@ fn ty_span(ty: &syn::Type) -> Span {
 
 fn c_type(ty: &syn::Type, abi: Abi) -> proc_macro2::TokenStream {
     match abi {
-        Abi::Object | Abi::Str | Abi::Borrow => quote!(*mut ::hex_ffi::Header),
+        Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => quote!(*mut ::hex_ffi::Header),
         Abi::Scalar => quote!(#ty),
     }
 }
@@ -340,6 +355,25 @@ fn classify(ty: &syn::Type, place: Place) -> syn::Result<Abi> {
 }
 
 fn classify_ref(refer: &syn::TypeReference, place: Place) -> syn::Result<Abi> {
+    if is_byte_slice(&refer.elem) {
+        if refer.mutability.is_some() {
+            return Err(syn::Error::new_spanned(
+                refer,
+                "take `&[u8]`. The bridge borrows the bytes and cannot change them",
+            ));
+        }
+        return match place {
+            Place::Param => Ok(Abi::Bytes),
+            Place::Return => Err(syn::Error::new_spanned(
+                refer,
+                "return `hex_ffi::Bytes`. A reference does not outlive the call",
+            )),
+            Place::Nested => Err(syn::Error::new_spanned(
+                refer,
+                "`&[u8]` is only a parameter. Use `hex_ffi::Bytes` inside `Vec`, `Option`, or `Result`",
+            )),
+        };
+    }
     if !is_str(&refer.elem) && matches!(&*refer.elem, syn::Type::Path(_)) {
         // `&T` for an `#[opaque]` type; the `HexOpaque` bound says which.
         return match (place, refer.mutability) {
@@ -473,6 +507,23 @@ fn two<'a>(seg: &'a syn::PathSegment, message: &str) -> syn::Result<[&'a syn::Ty
         Ok([types[0], types[1]])
     } else {
         Err(syn::Error::new_spanned(seg, message))
+    }
+}
+
+fn is_byte_slice(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Paren(inner) => is_byte_slice(&inner.elem),
+        syn::Type::Group(inner) => is_byte_slice(&inner.elem),
+        syn::Type::Slice(slice) => match &*slice.elem {
+            syn::Type::Path(path) => {
+                path.qself.is_none()
+                    && path.path.segments.len() == 1
+                    && path.path.segments[0].ident == "u8"
+                    && path.path.segments[0].arguments.is_none()
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 

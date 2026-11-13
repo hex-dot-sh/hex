@@ -5978,3 +5978,130 @@ fn hex_stats_counts_allocations_and_counts() {
     assert!(counts["atomic_inc"] > 0 && counts["shared"] > 0, "{line}");
     assert_eq!(text(&quiet).1, "", "nothing without HEX_STATS");
 }
+
+#[test]
+fn bytes_share_slice_and_compare() {
+    // T117: `Bytes` is its own buffer. Show is lowercase hex. A slice
+    // shares it, `Builder` copies on the first write when another name
+    // still holds the buffer, and Eq, Ord and Hash follow the bytes.
+    let run = run(
+        "bytebuf",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let hi = Bytes.fromString("hi")
+  Console.log(hi)
+  Console.log(hi->Bytes.length())
+  Console.log(hi->Bytes.get(1))
+  Console.log(hi->Bytes.get(2))
+  let part = hi->Bytes.slice(1, 2)
+  Console.log(part)
+  Console.log(part == Bytes.fromString("i"))
+  Console.log(hi->Bytes.slice(2, 2)->Bytes.length())
+  let joined = hi->Bytes.concat(part)
+  Console.log(joined)
+  Console.log(joined->Bytes.toString())
+  Console.log(Bytes.fromArray([255u8])->Bytes.toString())
+  let mut buf = Bytes.Builder.withCapacity(1)
+  buf->Bytes.Builder.push(65)
+  let saved = buf
+  buf->Bytes.Builder.push(66)
+  buf->Bytes.Builder.append(part)
+  Console.log(`${saved} ${buf}`)
+  let mut map = HashMap.make()
+  map->HashMap.set(hi, 1)
+  map->HashMap.set(Bytes.fromString("hi"), 2)
+  Console.log(map->HashMap.get(Bytes.fromString("hi")))
+  Console.log(Bytes.fromArray([1u8, 2u8])->Bytes.toArray())
+  Console.log(`${Bytes.fromString("a") < Bytes.fromString("b")} ${Bytes.fromString("a") < Bytes.fromString("ab")} ${compare(Bytes.fromString("b"), Bytes.fromString("a"))}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "\
+6869
+2
+Some(105)
+None
+69
+true
+0
+686969
+Ok(\"hii\")
+Error(\"invalid UTF-8 at byte 0\")
+41 414269
+Some(2)
+[1, 2]
+true true 1
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn slicing_bytes_checks_the_range() {
+    panics(
+        "bytes_slice",
+        "  let b = Bytes.fromString(\"hi\")\n  let _ = b->Bytes.slice(0, 3)",
+        "slice 0..3 out of bounds for bytes of length 2",
+        11,
+    );
+    panics(
+        "bytes_back",
+        "  let b = Bytes.fromString(\"hi\")\n  let _ = b->Bytes.slice(2, 1)",
+        "slice 2..1 starts after it ends",
+        11,
+    );
+    panics(
+        "bytes_push",
+        "  let mut b = Bytes.Builder.withCapacity(0)\n  b->Bytes.Builder.push(256)",
+        "byte 256 is outside 0 to 255",
+        3,
+    );
+}
+
+#[test]
+fn slicing_bytes_does_not_copy() {
+    // Fifty slices of one 8000-byte buffer. A copy would add 8000 bytes
+    // to the `bytes` count each time; a slice adds only its small object.
+    let source = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let raw = Array.make(8000, 7u8)\n  \
+                  let big = Bytes.fromArray(raw)\n  \
+                  let mut n = 0\n  \
+                  let mut view = big\n  \
+                  for _ in 1 to 50 {\n    \
+                  view = view->Bytes.slice(0, Bytes.length(view))\n    \
+                  n = n + view->Bytes.length()\n  \
+                  }\n  \
+                  Console.log(n)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("bytesslice");
+    let file = dir.join("bytesslice.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("bytesslice"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(stdout, "400000\n");
+    let line = stderr.lines().next().unwrap_or("");
+    let counts: std::collections::HashMap<&str, u64> = line
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    assert!(
+        counts["bytes"] < 100_000,
+        "a slice copied the buffer: {stderr}"
+    );
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}

@@ -512,6 +512,7 @@ const PRELUDE_TYPES: &[&str] = &[
     "bool",
     "char",
     "string",
+    "bytes",
     "unit",
     "array",
     "option",

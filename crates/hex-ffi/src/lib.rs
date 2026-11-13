@@ -6,8 +6,10 @@
 //! Cargo name, with every character that is not a letter or digit written
 //! as `_`.
 //!
-//! `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, and the integer
-//! and float types cross the boundary. Strings and arrays are copied.
+//! `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, `&[u8]`,
+//! [`Bytes`], and the integer and float types cross the boundary. Strings
+//! and arrays are copied. `&[u8]` is borrowed, and [`Bytes`] is returned
+//! without copying its buffer.
 //! `#[record]` and `#[variant]` become Hex records and variants.
 //! `#[opaque]` is a value Hex cannot look inside; its Rust `Drop` runs
 //! when the last Hex holder is released. Rust borrows it back as `&T`.
@@ -18,7 +20,7 @@ mod value;
 
 pub use hex_ffi_macros::{export, opaque, record, variant};
 pub use value::{
-    alloc_heap_tagged, alloc_tagged, drop_guarded, field_mode, guard, guard_blocking, placeholder,
-    read_field, read_ptr, release, tag_of, write_field, write_ptr, DropFn, Header, HexOpaque,
-    HexValue,
+    alloc_heap_tagged, alloc_tagged, bytes_of, drop_guarded, field_mode, guard, guard_blocking,
+    placeholder, read_field, read_ptr, release, tag_of, write_field, write_ptr, Bytes, DropFn,
+    Header, HexOpaque, HexValue,
 };

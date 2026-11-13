@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hex_ffi::{export, opaque, record, release, variant, HexValue};
+use hex_ffi::{export, opaque, record, release, variant, Bytes, HexValue};
 
 #[export]
 pub fn slugify(title: String) -> String {
@@ -21,6 +21,16 @@ pub fn resize_image(bytes: Vec<u8>, width: u32) -> Result<Vec<u8>, String> {
 #[export]
 pub fn length(title: &str) -> i64 {
     title.len() as i64
+}
+
+#[export]
+pub fn sum_bytes(data: &[u8]) -> i64 {
+    data.iter().map(|byte| *byte as i64).sum()
+}
+
+#[export]
+pub fn echo_bytes(data: &[u8]) -> Bytes {
+    Bytes::from(data.to_vec())
 }
 
 #[test]
@@ -55,6 +65,23 @@ fn exported_entries_copy_and_do_not_leak() {
     let len = unsafe { hex_export_hex_ffi_length(word) };
     unsafe { release(word) };
     assert_eq!(len, 6);
+
+    let mut raw = vec![1u8, 2, 3];
+    let ptr = raw.as_mut_ptr();
+    let buffer = Bytes::from(raw).into_abi();
+    assert_eq!(unsafe { hex_ffi::bytes_of(buffer) }.as_ptr(), ptr);
+    let during = hex_runtime::object::live_objects();
+    let sum = unsafe { hex_export_hex_ffi_sumBytes(buffer) };
+    assert_eq!(sum, 6);
+    // Borrowing `&[u8]` does not allocate another object.
+    assert_eq!(hex_runtime::object::live_objects(), during);
+    let echoed = unsafe { hex_export_hex_ffi_echoBytes(buffer) };
+    let echoed_bytes = unsafe { Bytes::from_abi(echoed) };
+    assert_eq!(echoed_bytes.as_slice(), &[1, 2, 3]);
+    unsafe {
+        release(echoed);
+        release(buffer);
+    }
     assert_eq!(hex_runtime::object::live_objects(), before);
 }
 

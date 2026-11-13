@@ -33,6 +33,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/std/string.hex"),
     ),
     (
+        "Bytes",
+        "std/bytes.hex",
+        include_str!("../../../lib/std/bytes.hex"),
+    ),
+    (
         "Array",
         "std/array.hex",
         include_str!("../../../lib/std/array.hex"),

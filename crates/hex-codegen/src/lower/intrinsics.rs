@@ -36,6 +36,15 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("String", "startsWith", "hex_string_starts_with"),
     ("String", "endsWith", "hex_string_ends_with"),
     ("String", "chars", "hex_string_chars"),
+    ("Bytes", "at", "hex_bytes_at"),
+    ("Bytes", "concat", "hex_bytes_concat"),
+    ("Bytes", "fromString", "hex_bytes_from_string"),
+    ("Bytes", "utf8", "hex_bytes_utf8_ok"),
+    ("Bytes", "text", "hex_bytes_as_string"),
+    ("Bytes", "utf8Message", "hex_bytes_utf8_message"),
+    ("Bytes", "fromArray", "hex_bytes_from_array"),
+    ("Bytes", "toArray", "hex_bytes_to_array"),
+    ("Bytes", "withCapacity", "hex_bytes_with_capacity"),
     ("Fs", "read", "hex_fs_read"),
     ("Fs", "write", "hex_fs_write"),
     ("Fs", "status", "hex_fs_status"),
@@ -150,6 +159,26 @@ impl Builder<'_, '_> {
                 self.let_(stored, Value::Runtime(symbol, vec![text]))
             }
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
+            (("Bytes", "length"), [bytes]) => self.let_(stored, Value::Length(*bytes)),
+            // The bytes from `start` to `end`, sharing the buffer. Panics
+            // here, at the call, when the range is not part of it.
+            (("Bytes", "slice"), [bytes, start, end]) => {
+                let args = vec![*bytes, *start, *end];
+                let ok = Value::Runtime("hex_bytes_slice_ok", args.clone());
+                let ok = self.let_(Ty::Bool, ok);
+                let at = self.cx.loc(span);
+                let (refused, _) = self.nested(|s| {
+                    let message = Value::Runtime("hex_bytes_slice_message", args.clone());
+                    let message = s.let_(Ty::Obj, message);
+                    s.leave(Stmt::Panic(message, at));
+                });
+                self.push(Stmt::If {
+                    cond: ok,
+                    then: Vec::new(),
+                    else_: refused,
+                });
+                self.let_(Ty::Obj, Value::Runtime("hex_bytes_slice", args))
+            }
             // Any error as an `Error.t` (D16), for `Error.context`.
             (("Error", "from"), [error]) => self.as_error_value(*error, &types[0], span),
             // The bytes from `start` to `end`; panics here, at the call,

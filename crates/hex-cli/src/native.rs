@@ -762,10 +762,16 @@ fn hex_type(ty: &str) -> Result<String, String> {
 
 fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, String> {
     let ty = ty.trim().trim_end_matches(',').trim();
+    if ty == "hex_ffi::Bytes" {
+        return Ok("bytes".to_string());
+    }
     if ty.starts_with('&') {
         let inner = reference(ty).unwrap_or("");
         if inner == "str" && !ty.contains("mut") {
             return Ok("string".to_string());
+        }
+        if inner == "[u8]" && !ty.contains("mut") {
+            return Ok("bytes".to_string());
         }
         if !ty.contains("mut") {
             if let Some(hex) = known.get(inner) {
@@ -788,6 +794,14 @@ fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, S
     };
     Ok(match name {
         "String" if args.is_empty() => "string".to_string(),
+        // `hex_ffi::Bytes` is handled above. A bare `Bytes` is that type
+        // unless this crate declared its own (a record, variant, or opaque).
+        "Bytes" if args.is_empty() => {
+            if let Some(hex) = known.get(name) {
+                return Ok(hex.clone());
+            }
+            "bytes".to_string()
+        }
         "str" => return Err(format!("`{ty}`; use `String` or `&str`")),
         "Vec" => format!("array<{}>", one(&hex_args(1)?, ty)?),
         "Option" => format!("option<{}>", one(&hex_args(1)?, ty)?),
@@ -1251,6 +1265,15 @@ mod tests {
         assert_eq!(hex_type("&str").unwrap(), "string");
         assert_eq!(hex_type("&'a str").unwrap(), "string");
         assert_eq!(hex_type("Vec<u8>").unwrap(), "array<u8>");
+        assert_eq!(hex_type("&[u8]").unwrap(), "bytes");
+        assert_eq!(hex_type("&'a [u8]").unwrap(), "bytes");
+        assert_eq!(hex_type("hex_ffi::Bytes").unwrap(), "bytes");
+        assert_eq!(hex_type("Bytes").unwrap(), "bytes");
+        let mut known = HashMap::new();
+        known.insert("Bytes".to_string(), "imageBytes".to_string());
+        assert_eq!(hex_type_known("Bytes", &known).unwrap(), "imageBytes");
+        assert_eq!(hex_type_known("hex_ffi::Bytes", &known).unwrap(), "bytes");
+        assert!(hex_type("&mut [u8]").is_err());
         assert_eq!(
             hex_type("Result<Vec<u8>, String>").unwrap(),
             "result<array<u8>, string>"

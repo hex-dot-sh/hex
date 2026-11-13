@@ -34,6 +34,8 @@ const STRING_LEN: usize = HEADER;
 const STRING_DATA: usize = HEADER + 8;
 const ARRAY_LEN: usize = HEADER;
 const ARRAY_DATA: usize = HEADER + 16;
+const BYTES_LEN: usize = HEADER;
+const BYTES_DATA: usize = HEADER + 16;
 #[cfg(test)]
 const ARRAY_ELEM: usize = HEADER + 32;
 #[cfg(test)]
@@ -54,6 +56,7 @@ extern "C" {
     fn hex_dec(object: *mut Header);
     fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
+    fn hex_bytes_adopt(ptr: *mut u8, len: u64, cap: u64) -> *mut Header;
     fn hex_share(object: *mut Header);
     fn hex_promote_field(field: *mut Header) -> *mut Header;
     fn hex_native_panic(message: *const u8, len: u64);
@@ -187,6 +190,48 @@ unsafe fn array_len(object: *const Header) -> u64 {
 
 unsafe fn array_data(object: *const Header) -> *mut u8 {
     ptr::read((object as *const u8).add(ARRAY_DATA) as *const *mut u8)
+}
+
+/// The bytes of `object`, borrowed. The caller keeps the object alive for
+/// `'a` (D90). An empty buffer is an empty slice.
+///
+/// # Safety
+///
+/// `object` is a live `bytes` value.
+pub unsafe fn bytes_of<'a>(object: *const Header) -> &'a [u8] {
+    let len = read_u64(object, BYTES_LEN) as usize;
+    if len == 0 {
+        return &[];
+    }
+    let data = ptr::read((object as *const u8).add(BYTES_DATA) as *const *const u8);
+    slice::from_raw_parts(data, len)
+}
+
+/// An owned byte buffer. Turning it into a Hex value takes the `Vec`'s
+/// allocation as it is; reading one back copies, because the caller keeps
+/// the Hex value (D90). `&[u8]` is the borrow that does not copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bytes {
+    data: Vec<u8>,
+}
+
+impl Bytes {
+    /// The bytes.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(data: Vec<u8>) -> Self {
+        Self { data }
+    }
+}
+
+impl From<Bytes> for Vec<u8> {
+    fn from(bytes: Bytes) -> Self {
+        bytes.data
+    }
 }
 
 /// A Hex object with `tag` and `slot_bytes` of payload after it.
@@ -421,6 +466,36 @@ impl HexValue for String {
     }
 }
 
+impl HexValue for Bytes {
+    type Abi = *mut Header;
+    const OBJECT: bool = true;
+    const ELEM: u64 = 8;
+    const SLOT: u64 = 8;
+
+    unsafe fn from_abi(value: *mut Header) -> Self {
+        Self {
+            data: bytes_of(value).to_vec(),
+        }
+    }
+
+    fn into_abi(self) -> *mut Header {
+        let mut data = self.data;
+        let ptr = data.as_mut_ptr();
+        let len = data.len() as u64;
+        let cap = data.capacity() as u64;
+        std::mem::forget(data);
+        unsafe { hex_bytes_adopt(ptr, len, cap) }
+    }
+
+    unsafe fn read_elem(ptr: *const u8) -> Self {
+        read_object::<Self>(ptr)
+    }
+
+    unsafe fn write_elem(ptr: *mut u8, value: Self) {
+        write_object(ptr, value);
+    }
+}
+
 impl<T: HexValue> HexValue for Vec<T> {
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
@@ -585,6 +660,8 @@ mod tests {
         assert_eq!(STRING_DATA, hex_runtime::string::STRING_DATA);
         assert_eq!(ARRAY_LEN, hex_runtime::array::LEN);
         assert_eq!(ARRAY_DATA, hex_runtime::array::DATA);
+        assert_eq!(BYTES_LEN, hex_runtime::bytes::LEN);
+        assert_eq!(BYTES_DATA, hex_runtime::bytes::DATA);
         assert_eq!(RELEASE, hex_runtime::object::RELEASE);
         assert_eq!(SHARE, hex_runtime::object::SHARE);
         assert_eq!(PROMOTE, hex_runtime::object::PROMOTE);
@@ -740,6 +817,27 @@ mod tests {
             release(err);
             release(ok);
         }
+        assert_eq!(live(), before);
+    }
+
+    #[test]
+    fn bytes_cross_without_a_copy() {
+        let _lock = lock();
+        let before = live();
+        let mut data = vec![1u8, 2, 3, 4];
+        let ptr = data.as_mut_ptr();
+        let object = Bytes::from(data).into_abi();
+        let view = unsafe { bytes_of(object) };
+        assert_eq!(view.as_ptr(), ptr);
+        assert_eq!(view, &[1, 2, 3, 4]);
+        let back = unsafe { Bytes::from_abi(object) };
+        assert_eq!(back.as_slice(), &[1, 2, 3, 4]);
+        // Reading it back copied; the Hex value still owns the original.
+        assert_eq!(unsafe { bytes_of(object) }.as_ptr(), ptr);
+        unsafe { release(object) };
+        let empty = Bytes::from(Vec::new()).into_abi();
+        assert!(unsafe { bytes_of(empty) }.is_empty());
+        unsafe { release(empty) };
         assert_eq!(live(), before);
     }
 }
