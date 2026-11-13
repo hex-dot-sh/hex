@@ -147,3 +147,52 @@ pub fn module(name: &str) -> Option<(&'static str, &'static str)> {
         .find(|(module, ..)| *module == name)
         .map(|(_, file, text)| (*file, *text))
 }
+
+/// Whether `path` is one of the sources embedded above, on disk as
+/// `lib/std/<file>.hex`. The editor checks that buffer with the same rules
+/// as the embedded copy: a declaration without a body, and `@inout`, are
+/// allowed there. A program's own `bytes.hex` is not under `lib/std`, so it
+/// stays an ordinary file.
+pub fn is_source(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    let Some(file) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !known_file(file) {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Some(std_dir) = parent.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(lib_dir) = parent
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    std_dir == "std" && lib_dir == "lib"
+}
+
+/// Whether `path` is `lib/std/prelude.hex`, which is the prelude itself
+/// rather than a module a program names.
+pub fn is_prelude_source(path: &str) -> bool {
+    is_source(path)
+        && std::path::Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            == Some("prelude.hex")
+}
+
+fn known_file(file: &str) -> bool {
+    file == "prelude.hex"
+        || MODULES.iter().any(|(_, name, _)| {
+            std::path::Path::new(name)
+                .file_name()
+                .and_then(|name| name.to_str())
+                == Some(file)
+        })
+}

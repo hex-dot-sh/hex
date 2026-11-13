@@ -1624,4 +1624,69 @@ mod tests {
         thread.join().unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Opening `lib/std/*.hex` uses the stdlib's rules, so a declaration
+    /// without a body and `@inout` are not errors. A real type error still
+    /// is, and a program outside that directory still has to give a value.
+    #[test]
+    fn stdlib_sources_are_not_errors() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std");
+        let mut files = 0;
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("hex") {
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            let analysis = check_file(Some(&path), &text, &HashMap::new());
+            let errors = error_messages(&analysis);
+            assert!(
+                errors.is_empty(),
+                "{}\n{}",
+                path.display(),
+                errors.join("\n")
+            );
+        }
+        assert!(files > 20, "expected the stdlib sources, found {files}");
+
+        let console = root.join("console.hex");
+        let broken = "pub let log: 'a => unit where 'a: Show\nlet bad: string = 1\n";
+        let analysis = check_file(Some(&console), broken, &HashMap::new());
+        let errors = error_messages(&analysis);
+        assert!(
+            errors.iter().any(|message| message.contains("mismatched")),
+            "{errors:?}"
+        );
+        assert!(
+            errors
+                .iter()
+                .all(|message| !message.contains("has no value")),
+            "{errors:?}"
+        );
+
+        let program =
+            std::env::temp_dir().join(format!("hex-not-stdlib-{}.hex", std::process::id()));
+        let analysis = check_file(
+            Some(&program),
+            "let length: bytes => int\n",
+            &HashMap::new(),
+        );
+        let errors = error_messages(&analysis);
+        assert!(
+            errors
+                .iter()
+                .any(|message| message.contains("has no value")),
+            "{errors:?}"
+        );
+    }
+
+    fn error_messages(analysis: &Analysis) -> Vec<String> {
+        analysis
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect()
+    }
 }

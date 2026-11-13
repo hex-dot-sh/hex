@@ -258,14 +258,32 @@ pub fn resolve_program_at(
     let mut resolver = Resolver::new(loader, root.name().to_string(), base);
     resolver.probe = probe;
     let name = module_name(root.name());
-    resolver.res.file_modules.push(name.clone());
+    // `lib/std/bytes.hex` and the other embedded sources are the standard
+    // library, including when an editor opens them. `lib/std/prelude.hex`
+    // is the prelude itself: its module path stays empty so its traits
+    // stay the built-in ones.
+    let editing_prelude = stdlib::is_prelude_source(root.name());
+    let editing_stdlib = editing_prelude || stdlib::is_source(root.name());
+    resolver.root_is_prelude = editing_prelude;
+    if editing_prelude {
+        resolver.res.file_modules.push(String::new());
+    } else {
+        resolver.res.file_modules.push(name.clone());
+    }
+    if editing_stdlib {
+        resolver.res.stdlib_files.insert(0);
+        resolver.file_packages[0] = STDLIB_PACKAGE;
+    }
     resolver.prelude();
     // The main file is a module too, so a file it uses cannot use it back.
-    let root_def = resolver.new_def(&name, DefKind::Module, None);
-    resolver
-        .file_state
-        .insert(vec![name.clone()], FileState::Loading(root_def));
-    resolver.stack.push((vec![name], None));
+    // The prelude has no such module name.
+    if !editing_prelude {
+        let root_def = resolver.new_def(&name, DefKind::Module, None);
+        resolver
+            .file_state
+            .insert(vec![name.clone()], FileState::Loading(root_def));
+        resolver.stack.push((vec![name], None));
+    }
     for path in preload {
         resolver.file_module(path, Span::empty(0));
     }
@@ -480,6 +498,9 @@ struct Resolver<'a> {
     module_stack: Vec<DefId>,
     /// The offset in the main file whose scope completion asks for.
     probe: Option<u32>,
+    /// The file being resolved is `lib/std/prelude.hex` itself, so its
+    /// items are the prelude and the embedded copy is not read again.
+    root_is_prelude: bool,
 }
 
 /// What `self` names in a type.
@@ -551,6 +572,7 @@ impl<'a> Resolver<'a> {
             self_type: SelfType::Nothing,
             module_stack: Vec::new(),
             probe: None,
+            root_is_prelude: false,
         }
     }
 
@@ -577,6 +599,11 @@ impl<'a> Resolver<'a> {
         }
         self.file = file;
         self.visibility = Visibility::Private;
+        // The open file is the prelude, so its own items are checked
+        // instead of this embedded copy.
+        if self.root_is_prelude {
+            return;
+        }
         // The stdlib's prelude file: its items join the prelude scope.
         let (file_name, text) = stdlib::PRELUDE;
         let def = self.load(&[], None, file_name.to_string(), text.to_string(), true);
@@ -978,7 +1005,12 @@ impl<'a> Resolver<'a> {
         // A file of the program comes first, then a directory, then the
         // stdlib (D29).
         let (file_name, text, stdlib) = match self.loader.file(path) {
-            Some((file_name, text)) => (file_name, text, false),
+            // A sibling read from `lib/std/*.hex` is the same embedded
+            // source, so it keeps the stdlib's rules.
+            Some((file_name, text)) => {
+                let stdlib = stdlib::is_source(&file_name);
+                (file_name, text, stdlib)
+            }
             // A module that has only tests.
             None if self.tests && self.loader.test_file(path).is_some() => (
                 format!("{}.hex", crate::loader::module_file(path)),
