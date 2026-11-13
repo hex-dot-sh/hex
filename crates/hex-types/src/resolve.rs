@@ -29,11 +29,42 @@ use crate::suggest::closest;
 /// their signatures, names in them are not checked.
 pub const STDLIB_MODULES: &[&str] = &[
     "Int", "Float", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32",
-    "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "List", "Map", "Set",
-    "HashMap", "HashSet", "Iter", "Error", "Fs", "Path", "Env", "Process", "Time", "Duration",
-    "Console", "Log", "Net", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Json", "Toml",
-    "Encoding", "Regex", "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared",
-    "Channel", "Arena",
+    "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "Map", "Set", "Iter", "Error",
+    "Fs", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Http", "Tls",
+    "Url", "Html", "Attr", "Htmx", "Json", "Toml", "Encoding", "Regex", "Compress", "Crypto",
+    "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
+];
+
+/// Standard modules that D92 renamed or removed: the old name, its
+/// replacement (if any), and the help shown when a program names it.
+const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
+    (
+        "HashMap",
+        Some("Map"),
+        "`HashMap` is now `Map`, with JavaScript's names: `has`, `delete`, `size`, `fromEntries`",
+    ),
+    (
+        "HashSet",
+        Some("Set"),
+        "`HashSet` is now `Set`, with JavaScript's names: `has`, `delete`, `size`, `values`",
+    ),
+    (
+        "List",
+        None,
+        "there is no `List`; use an array, whose `[first, ...rest]` pattern shares memory",
+    ),
+];
+
+/// Members of standard modules that D92 renamed: module, old name, new name.
+const RENAMED_MEMBERS: &[(&str, &str, &str)] = &[
+    ("Map", "fromArray", "fromEntries"),
+    ("Map", "length", "size"),
+    ("Map", "remove", "delete"),
+    ("Map", "toArray", "entries"),
+    ("Map", "empty", "make"),
+    ("Set", "length", "size"),
+    ("Set", "remove", "delete"),
+    ("Set", "toArray", "values"),
 ];
 
 /// The file id of the prelude's definitions.
@@ -869,6 +900,20 @@ impl<'a> Resolver<'a> {
 
     fn no_module(&mut self, name: &Name) -> Diagnostic {
         let text = &name.text;
+        if let Some((_, new, help)) = RENAMED_MODULES.iter().find(|(old, ..)| old == text) {
+            let mut diagnostic =
+                Diagnostic::error(format!("cannot find module `{text}`"), name.span);
+            diagnostic = match new {
+                Some(new) => diagnostic
+                    .with_label(format!("renamed to `{new}`"))
+                    .with_fix(
+                        format!("Change to `{new}`"),
+                        vec![(name.span, new.to_string())],
+                    ),
+                None => diagnostic.with_label("removed"),
+            };
+            return diagnostic.with_help(*help);
+        }
         let file = crate::loader::module_file(std::slice::from_ref(text));
         let mut candidates: Vec<&str> = STDLIB_MODULES.to_vec();
         for scope in &self.scopes {
@@ -906,6 +951,22 @@ impl<'a> Resolver<'a> {
             let mut diagnostic =
                 Diagnostic::error(format!("`{module_text}` has no {word} `{text}`"), name.span)
                     .with_label(format!("not found in `{module_text}`"));
+            let stdlib = self.res.stdlib_files.contains(&self.res.def(module).file);
+            let renamed = RENAMED_MEMBERS
+                .iter()
+                .find(|(m, old, _)| stdlib && *m == module_text && old == text);
+            if let Some((_, _, new)) = renamed {
+                let diagnostic = diagnostic
+                    .with_fix(
+                        format!("Change to `{module_text}.{new}`"),
+                        vec![(name.span, new.to_string())],
+                    )
+                    .with_help(format!(
+                        "`{module_text}.{text}` is now `{module_text}.{new}`, as in JavaScript"
+                    ));
+                self.report(diagnostic);
+                return None;
+            }
             let candidates: Vec<&str> = match ns {
                 Ns::Value => &members.values,
                 Ns::Type => &members.types,

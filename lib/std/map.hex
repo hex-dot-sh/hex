@@ -1,114 +1,236 @@
-// Map (D49, T58). A persistent sorted array of pairs. `set` and `remove`
-// return a new map; the one passed in is left as it was. B-tree comes in
-// M3. Show is `Map.fromArray([(1, "a")])` (D48).
+// Map (D40, D49, T58, D92): JavaScript's `Map`, a hash table in insertion
+// order, changed in place through `let mut` (D9). Open addressing: `slots`
+// holds `-1` (empty), `-2` (a tombstone) or an index into `entries`, which
+// stays in insertion order. A removed entry becomes `None`, so removing
+// does not shift the others; `rehash` drops those holes (T59a).
+//
+// `set`, `delete` and `clear` are declarations. The compiler calls
+// `update`, `without` and `cleared`, which return the map, and writes that
+// back to the caller's place. `same`, `order`, `hashOf` and `text` are the
+// derived Eq, Ord, Hash and Show (D48, D49): equality ignores insertion
+// order, Show does not.
 
-pub opaque type t<'k, 'v> = array<('k, 'v)>
+type entry<'k, 'v> = {key: 'k, value: 'v}
 
-pub let empty = (): t<'k, 'v> => []
+pub opaque type t<'k, 'v> = {
+  mut slots: array<int>,
+  mut entries: array<option<entry<'k, 'v>>>,
+  mut used: int,
+  mut count: int,
+}
 
-pub let length = (map: t<'k, 'v>): int => Array.length(map)
+pub let make = (): t<'k, 'v> => {slots: [], entries: [], used: 0, count: 0}
 
-pub let toArray = (map: t<'k, 'v>): array<('k, 'v)> => map
+let holds = (item: option<entry<'k, 'v>>, key: 'k): bool where 'k: Eq =>
+  switch item {
+  | Some(entry) => entry.key == key
+  | None => false
+  }
 
-pub let keys = (map: t<'k, 'v>): array<'k> => {
+// The entries still in the map, in insertion order.
+let live = (map: t<'k, 'v>): array<entry<'k, 'v>> => {
   let mut out = []
-  for pair in map {
-    let (key, _) = pair
-    out->Array.push(key)
+  for item in map.entries {
+    let Some(entry) = item else { continue }
+    out->Array.push(entry)
   }
   out
 }
 
-pub let values = (map: t<'k, 'v>): array<'v> => {
-  let mut out = []
-  for pair in map {
-    let (_, value) = pair
-    out->Array.push(value)
-  }
-  out
-}
-
-// Where `key` is, or the index at which it would be inserted.
-let search = (map: t<'k, 'v>, key: 'k): (bool, int) where 'k: Ord => {
-  let mut lo = 0
-  let mut hi = Array.length(map)
-  while lo < hi {
-    let mid = (lo + hi) / 2
-    let (at, _) = map[mid]
-    if at < key {
-      lo = mid + 1
-    } else if at > key {
-      hi = mid
-    } else {
-      return (true, mid)
+// `slot` is where `key` lives, or where it should be inserted. `index` is
+// its place in `entries`, or `-1` when it is absent.
+let locate = (map: t<'k, 'v>, key: 'k): (int, int) where 'k: Hash, 'k: Eq => {
+  let n = Array.length(map.slots)
+  if n == 0 { return (-1, -1) }
+  let mut i = hash(key) % n
+  let mut steps = 0
+  let mut tomb = -1
+  while steps < n {
+    let at = map.slots[i]
+    if at == -1 {
+      let slot = if tomb >= 0 { tomb } else { i }
+      return (slot, -1)
     }
-  }
-  (false, lo)
-}
-
-pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Ord => {
-  let (found, index) = search(map, key)
-  if found {
-    let (_, value) = map[index]
-    Some(value)
-  } else {
-    None
-  }
-}
-
-// `replace` overwrites the element at `index`; otherwise `value` is
-// inserted before it. `index == length` appends.
-let edit = (
-  map: t<'k, 'v>,
-  index: int,
-  value: ('k, 'v),
-  replace: bool,
-): t<'k, 'v> => {
-  let mut out = []
-  let mut i = 0
-  let n = Array.length(map)
-  while i < n {
-    if i == index {
-      out->Array.push(value)
-      if !replace { out->Array.push(map[i]) }
-    } else {
-      out->Array.push(map[i])
+    if at == -2 {
+      if tomb < 0 { tomb = i }
+    } else if holds(map.entries[at], key) {
+      return (i, at)
     }
     i = i + 1
+    if i == n { i = 0 }
+    steps = steps + 1
   }
-  if index == n { out->Array.push(value) }
-  out
+  (tomb, -1)
 }
 
-pub let set = (map: t<'k, 'v>, key: 'k, value: 'v): t<'k, 'v> where 'k: Ord => {
-  let (found, index) = search(map, key)
-  edit(map, index, (key, value), found)
-}
-
-pub let remove = (map: t<'k, 'v>, key: 'k): t<'k, 'v> where 'k: Ord => {
-  let (found, index) = search(map, key)
-  if !found { return map }
-  let mut out = []
-  let mut i = 0
-  for pair in map {
-    if i != index { out->Array.push(pair) }
-    i = i + 1
+// Rebuilds `slots` and `entries` so tombstones and holes disappear. `size`
+// is at least 8 and larger than the number of entries, so a free slot
+// always remains.
+let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> where 'k: Hash => {
+  let mut size = cap
+  if size <= map.count { size = map.count * 2 }
+  if size < 8 { size = 8 }
+  let mut slots = Array.make(size, -1)
+  let mut entries = []
+  for item in map.entries {
+    let Some(entry) = item else { continue }
+    let mut slot = hash(entry.key) % size
+    while slots[slot] != -1 {
+      slot = slot + 1
+      if slot == size { slot = 0 }
+    }
+    slots[slot] = Array.length(entries)
+    entries->Array.push(item)
   }
-  out
-}
-
-// A later pair with the same key replaces the earlier one.
-pub let fromArray = (pairs: array<('k, 'v)>): t<'k, 'v> where 'k: Ord => {
-  let mut map = empty()
-  for pair in pairs {
-    let (key, value) = pair
-    map = map->set(key, value)
-  }
+  map.slots = slots
+  map.entries = entries
+  map.used = map.count
   map
+}
+
+// Grows when the table is empty or more than about 70% full.
+let ensure = (mut map: t<'k, 'v>): t<'k, 'v> where 'k: Hash => {
+  let cap = Array.length(map.slots)
+  if cap != 0 && map.used * 10 < cap * 7 { return map }
+  let next = if cap == 0 {
+    8
+  } else if map.count * 2 >= cap {
+    cap * 2
+  } else {
+    cap
+  }
+  rehash(map, next)
+}
+
+let update = (
+  mut map: t<'k, 'v>,
+  key: 'k,
+  value: 'v,
+): t<'k, 'v> where 'k: Hash, 'k: Eq => {
+  map = ensure(map)
+  let (slot, index) = locate(map, key)
+  // An existing key is replaced too, as in `Map.set`.
+  if index >= 0 {
+    map.entries[index] = Some({key, value})
+    return map
+  }
+  let at = Array.length(map.entries)
+  map.entries->Array.push(Some({key, value}))
+  let previous = map.slots[slot]
+  map.slots[slot] = at
+  map.count = map.count + 1
+  if previous == -1 { map.used = map.used + 1 }
+  map
+}
+
+// What `clear` writes back: an empty map.
+let cleared = (_map: t<'k, 'v>): t<'k, 'v> => make()
+
+let without = (
+  mut map: t<'k, 'v>,
+  key: 'k,
+): (t<'k, 'v>, bool) where 'k: Hash, 'k: Eq => {
+  let (slot, index) = locate(map, key)
+  if index < 0 { return (map, false) }
+  map.slots[slot] = -2
+  map.entries[index] = None
+  map.count = map.count - 1
+  // Compacting once holes outnumber entries keeps removal O(1) on average.
+  let holes = Array.length(map.entries) - map.count
+  if holes > 8 && holes > map.count {
+    map = rehash(map, Array.length(map.slots))
+  }
+  (map, true)
+}
+
+pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq => {
+  let (_, index) = locate(map, key)
+  if index < 0 { return None }
+  switch map.entries[index] {
+  | Some(entry) => Some(entry.value)
+  | None => None
+  }
+}
+
+@inout(0)
+pub let set: (t<'k, 'v>, 'k, 'v) => unit where 'k: Hash, 'k: Eq
+
+// Whether `key` was there.
+@inout(0)
+pub let delete: (t<'k, 'v>, 'k) => bool where 'k: Hash, 'k: Eq
+
+@inout(0)
+pub let clear: t<'k, 'v> => unit
+
+pub let has = (map: t<'k, 'v>, key: 'k): bool where 'k: Hash, 'k: Eq => {
+  let (_, index) = locate(map, key)
+  index >= 0
+}
+
+pub let keys = (map: t<'k, 'v>): array<'k> =>
+  live(map)->Array.map((entry: entry<'k, 'v>) => entry.key)
+
+pub let values = (map: t<'k, 'v>): array<'v> =>
+  live(map)->Array.map((entry: entry<'k, 'v>) => entry.value)
+
+pub let entries = (map: t<'k, 'v>): array<('k, 'v)> =>
+  live(map)->Array.map((entry: entry<'k, 'v>) => (entry.key, entry.value))
+
+// The value comes first, as in JavaScript.
+pub let forEach = (map: t<'k, 'v>, f: ('v, 'k) => unit): unit => {
+  for entry in live(map) { f(entry.value, entry.key) }
+}
+
+pub let size = (map: t<'k, 'v>): int => map.count
+
+// A later pair with the same key replaces the earlier value and keeps the
+// first one's place, as `new Map(pairs)` does.
+pub let fromEntries = (
+  pairs: array<('k, 'v)>,
+): t<'k, 'v> where 'k: Hash, 'k: Eq => {
+  let mut map = make()
+  for (key, value) in pairs { map->set(key, value) }
+  map
+}
+
+// Order does not matter (D49): the same keys and values, whatever the
+// insertion order.
+let same = (
+  a: t<'k, 'v>,
+  b: t<'k, 'v>,
+): bool where 'k: Hash, 'k: Eq, 'v: Eq => {
+  if a.count != b.count { return false }
+  for entry in live(a) {
+    switch get(b, entry.key) {
+    | Some(value) if value == entry.value => ()
+    | _ => return false
+    }
+  }
+  true
+}
+
+let byKey = (left: ('k, 'v), right: ('k, 'v)): int where 'k: Ord => {
+  let (lk, _) = left
+  let (rk, _) = right
+  compare(lk, rk)
+}
+
+// Sorted by key, so it agrees with `same`: equal maps compare as 0.
+let order = (a: t<'k, 'v>, b: t<'k, 'v>): int where 'k: Ord, 'v: Ord =>
+  compare(entries(a)->Array.sortBy(byKey), entries(b)->Array.sortBy(byKey))
+
+// Adding each entry's hash is independent of insertion order, like `same`.
+let hashOf = (map: t<'k, 'v>): int where 'k: Hash, 'v: Hash => {
+  let mut acc = 0
+  for entry in live(map) {
+    acc = acc +% hash(entry.key) *% 31 +% hash(entry.value)
+  }
+  acc +% map.count
 }
 
 let showPairs = (xs: array<('k, 'v)>): string where 'k: Show, 'v: Show =>
   `${xs}`
 
+// `Map.fromEntries([(1, "a")])`, in insertion order (D48).
 let text = (map: t<'k, 'v>): string where 'k: Show, 'v: Show =>
-  `Map.fromArray(${showPairs(map)})`
+  `Map.fromEntries(${showPairs(entries(map))})`

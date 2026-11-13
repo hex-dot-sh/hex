@@ -1,36 +1,36 @@
 // Store di memori, dipakai bersama oleh semua request.
 
-type state = {mut nextId: int, mut items: HashMap.t<int, Todo.t>}
+type state = {mut nextId: int, mut items: Map.t<int, Todo.t>}
 
 pub opaque type t = Shared.t<state>
 
 let byId = (a: Todo.t, b: Todo.t) => compare(a.id, b.id)
 
-pub let make = (): t => Shared.make({nextId: 1, items: HashMap.make()})
+pub let make = (): t => Shared.make({nextId: 1, items: Map.make()})
 
 // Membaca mengambil snapshot dan tidak pernah menunggu.
 pub let all = (store: t): array<Todo.t> =>
-  Shared.get(store).items->HashMap.values->Array.sortBy(byId)
+  Shared.get(store).items->Map.values->Array.sortBy(byId)
 
 pub let get = (store: t, id: int): option<Todo.t> =>
-  Shared.get(store).items->HashMap.get(id)
+  Shared.get(store).items->Map.get(id)
 
 // Menulis mengubah state di tempat, satu per satu.
 pub let add = (store: t, title: string): Todo.t =>
   store->Shared.modify((mut s) => {
     let todo: Todo.t = {id: s.nextId, title, done: false}
     s.nextId = s.nextId + 1
-    s.items->HashMap.set(todo.id, todo)
+    s.items->Map.set(todo.id, todo)
     todo
   })
 
 pub let update = (store: t, id: int, f: Todo.t => Todo.t): option<Todo.t> =>
   store->Shared.modify((mut s) => {
-    let Some(old) = s.items->HashMap.get(id) else { return None }
+    let Some(old) = s.items->Map.get(id) else { return None }
     let todo = f(old)
-    s.items->HashMap.set(id, todo)
+    s.items->Map.set(id, todo)
     Some(todo)
   })
 
 pub let remove = (store: t, id: int): bool =>
-  store->Shared.modify((mut s) => s.items->HashMap.remove(id))
+  store->Shared.modify((mut s) => s.items->Map.delete(id))

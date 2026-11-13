@@ -1,10 +1,11 @@
-//! `HashMap` and `HashSet` change the caller's place (D9, T58).
+//! `Map` and `Set` change the caller's place (D9, T58, D92).
 //!
-//! `set`, `remove` and `add` are declared without a body. The functions
-//! that do the work (`update`, `without`, `included`, `excluded`) return
-//! the collection, and the call writes that value back, so a shared one is
-//! copied first (D9). Show of `Map`, `HashMap` and `HashSet` is the
-//! `fromArray` text from D48, written by `text` in each module; Show of
+//! `set`, `add`, `delete` and `clear` are declared without a body. The
+//! functions that do the work (`update`, `included`, `without`,
+//! `excluded`, `cleared`) return the collection, and the call writes that
+//! value back, so a shared one is copied first (D9). Show of `Map` and
+//! `Set` is the `fromEntries` / `fromArray` text from D48, written by
+//! `text` in each module; Show of
 //! `Json.t` and `Json.decodeError` is `Json.text` and `Json.errorText`.
 
 use hex_syntax::ast::Expr;
@@ -51,7 +52,7 @@ impl Lowerer<'_> {
         Some((module.as_str(), def.name.as_str()))
     }
 
-    /// Whether `ty` is a `HashMap`, unfolding `HashSet` which is one.
+    /// Whether `ty` is a `Map`, unfolding `Set` which is one.
     pub(super) fn is_hash_map(&self, ty: &Type) -> bool {
         let ty = self.unfold(ty);
         let Type::Con(TyCon::Named(id), _) = ty else {
@@ -65,7 +66,7 @@ impl Lowerer<'_> {
                 .res
                 .file_modules
                 .get(self.res.def(id).file as usize)
-                .is_some_and(|module| module == "HashMap")
+                .is_some_and(|module| module == "Map")
     }
 
     /// The stdlib module and function that write Show of `ty`, for the
@@ -78,9 +79,7 @@ impl Lowerer<'_> {
         let decl = self.checked.types.get(id)?;
         let module = self.res.file_modules.get(self.res.def(*id).file as usize)?;
         let function = match (module.as_str(), decl.name.as_str()) {
-            ("HashMap" | "HashSet" | "Map" | "Json" | "Shared" | "Time" | "Duration", "t") => {
-                "text"
-            }
+            ("Map" | "Set" | "Json" | "Shared" | "Time" | "Duration", "t") => "text",
             ("Json", "decodeError") => "errorText",
             ("Channel", "sender") => "senderText",
             ("Channel", "receiver") => "receiverText",
@@ -100,8 +99,8 @@ fn fun(params: Vec<Type>, ret: Type) -> Type {
 }
 
 impl Builder<'_, '_> {
-    /// `HashMap.set` / `remove` and `HashSet.add` / `remove`: `Some` when
-    /// `(module, name)` is one of them.
+    /// `Map.set` / `delete` / `clear` and `Set.add` / `delete` / `clear`:
+    /// `Some` when `(module, name)` is one of them.
     pub(super) fn collection_inout(
         &mut self,
         module: &str,
@@ -110,19 +109,19 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Option<VarId> {
         Some(match (module, name, values) {
-            ("HashMap", "set", [place, key, value]) => {
-                self.write_map("HashMap", "update", place, &[key, value], span)
+            ("Map", "set", [place, key, value]) => {
+                self.write_map("Map", "update", place, &[key, value], span)
             }
-            ("HashMap", "remove", [place, key]) => {
-                self.flag_map("HashMap", "without", place, key, span)
+            ("Map", "delete", [place, key]) => self.flag_map("Map", "without", place, key, span),
+            ("Map", "clear", [place]) => self.write_map("Map", "cleared", place, &[], span),
+            ("Set", "add", [place, value]) => {
+                self.write_map("Set", "included", place, &[value], span)
             }
-            ("HashSet", "add", [place, value]) => {
-                self.write_map("HashSet", "included", place, &[value], span)
+            ("Set", "delete", [place, value]) => {
+                self.flag_map("Set", "excluded", place, value, span)
             }
-            ("HashSet", "remove", [place, value]) => {
-                self.flag_map("HashSet", "excluded", place, value, span)
-            }
-            ("HashMap", "set" | "remove", _) | ("HashSet", "add" | "remove", _) => {
+            ("Set", "clear", [place]) => self.write_map("Set", "cleared", place, &[], span),
+            ("Map", "set" | "delete" | "clear", _) | ("Set", "add" | "delete" | "clear", _) => {
                 self.cx
                     .unsupported(&format!("`{module}.{name}`"), "T58", span);
                 self.unit()
@@ -220,11 +219,11 @@ impl Builder<'_, '_> {
         flag
     }
 
-    /// The type `helper` is checked against. `HashMap` helpers see through
-    /// `HashSet`, which is a `HashMap` of `()`.
+    /// The type `helper` is checked against. `Map` helpers see through
+    /// `Set`, which is a `Map` of `()`.
     fn helper_map(&mut self, module: &str, place: &Expr) -> Type {
         let ty = self.type_at(place.span);
-        if module == "HashMap" {
+        if module == "Map" {
             self.cx.unfold(&ty)
         } else {
             ty

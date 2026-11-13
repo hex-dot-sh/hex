@@ -1,11 +1,11 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"type withFn = {f: int => int}\\n\\\n         type handlers = {all: array<int => int>}\\n\\\n         type wrapped = Wrap(withFn) | Empty\\n\\\n         type inline = Named({run: () => unit})\\n\\\n         type box<'a> = {value: 'a}\\n\\\n         let a = (x: withFn) => x == x\\n\\\n         let b = (x: handlers) => HashMap.fromArray([(x, 1)])\\n\\\n         let c = (x: wrapped) => compare(x, x)\\n\\\n         let d = (x: inline) => HashSet.fromArray([x])\\n\\\n         let e = (x: box<int => int>) => x == x\\n\\\n         let fine = (x: box<int>, y: wrapped) => (x == x, `${y}`)\\n\")"
+expression: "dump(\"type withFn = {f: int => int}\\n\\\n         type handlers = {all: array<int => int>}\\n\\\n         type wrapped = Wrap(withFn) | Empty\\n\\\n         type inline = Named({run: () => unit})\\n\\\n         type box<'a> = {value: 'a}\\n\\\n         let a = (x: withFn) => x == x\\n\\\n         let b = (x: handlers) => Map.fromEntries([(x, 1)])\\n\\\n         let c = (x: wrapped) => compare(x, x)\\n\\\n         let d = (x: inline) => Set.fromArray([x])\\n\\\n         let e = (x: box<int => int>) => x == x\\n\\\n         let fine = (x: box<int>, y: wrapped) => (x == x, `${y}`)\\n\")"
 ---
 a: withFn => bool
-b: handlers => HashMap.t<_, 'a>
+b: handlers => Map.t<_, 'a>
 c: wrapped => int
-d: inline => HashSet.t<_>
+d: inline => Set.t<_>
 e: (box<int => int>) => bool
 fine: (box<int>, wrapped) => (bool, string)
 
@@ -19,11 +19,11 @@ error: cannot use `==` on `withFn`
   = help: `withFn` holds a function, which cannot be compared or hashed; write `impl Eq for withFn = { ... }` to compare it another way
 
 error: `handlers` does not implement `Eq`
- --> test.hex:7:44
+ --> test.hex:7:42
   |
-7 | let b = (x: handlers) => HashMap.fromArray([(x, 1)])
-  |                          ----------------- the parameter's type comes from here
-  |                                            ^^^^^^^^ expected a type that implements `Eq`, found `array<(handlers, int)>`
+7 | let b = (x: handlers) => Map.fromEntries([(x, 1)])
+  |                          --------------- the parameter's type comes from here
+  |                                          ^^^^^^^^ expected a type that implements `Eq`, found `array<(handlers, int)>`
   |
   = help: `handlers` holds a function, which cannot be compared or hashed; write `impl Eq for handlers = { ... }` to compare it another way
 
@@ -37,11 +37,11 @@ error: `wrapped` does not implement `Ord`
   = help: `wrapped` holds a function, which cannot be compared or hashed; write `impl Ord for wrapped = { ... }` to compare it another way
 
 error: `inline` does not implement `Eq`
- --> test.hex:9:42
+ --> test.hex:9:38
   |
-9 | let d = (x: inline) => HashSet.fromArray([x])
-  |                        ----------------- the parameter's type comes from here
-  |                                          ^^^ expected a type that implements `Eq`, found `array<inline>`
+9 | let d = (x: inline) => Set.fromArray([x])
+  |                        ------------- the parameter's type comes from here
+  |                                      ^^^ expected a type that implements `Eq`, found `array<inline>`
   |
   = help: `inline` holds a function, which cannot be compared or hashed; write `impl Eq for inline = { ... }` to compare it another way
 

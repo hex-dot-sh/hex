@@ -64,19 +64,14 @@ const MODULES: &[(&str, &str, &str)] = &[
     ),
     ("Fs", "std/fs.hex", include_str!("../../../lib/std/fs.hex")),
     (
-        "HashMap",
-        "std/hashmap.hex",
-        include_str!("../../../lib/std/hashmap.hex"),
-    ),
-    (
-        "HashSet",
-        "std/hashset.hex",
-        include_str!("../../../lib/std/hashset.hex"),
-    ),
-    (
         "Map",
         "std/map.hex",
         include_str!("../../../lib/std/map.hex"),
+    ),
+    (
+        "Set",
+        "std/set.hex",
+        include_str!("../../../lib/std/set.hex"),
     ),
     (
         "Flag",

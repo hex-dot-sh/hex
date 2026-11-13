@@ -251,7 +251,7 @@ and list = (cs: array<char>, at: int, depth: int): result<(node, int), problem> 
 // A key that appears twice keeps its first place and its last value (D48).
 and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem> => {
   let mut members = []
-  let mut places = HashMap.make()
+  let mut places = Map.make()
   let mut i = skip(cs, at)
   if i < Array.length(cs) && cs[i] == '}' { return Ok((Fields(members), i + 1)) }
   while true {
@@ -263,10 +263,10 @@ and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem
     if i >= Array.length(cs) { return Error(ended(cs)) }
     if cs[i] != ':' { return Error((i, "expected `:`")) }
     let (item, after) = value(cs, i + 1, depth)?
-    switch places->HashMap.get(key) {
+    switch places->Map.get(key) {
     | Some(place) => members[place] = (key, item)
     | None => {
-        places->HashMap.set(key, Array.length(members))
+        places->Map.set(key, Array.length(members))
         members->Array.push((key, item))
       }
     }

@@ -93,7 +93,7 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
     ),
     (
         "reference.md",
-        "let labels = Map.empty()",
+        "let mut labels = Map.make()",
         Mode::Statements,
         "§8 float examples",
     ),

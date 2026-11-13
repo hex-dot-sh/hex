@@ -966,31 +966,35 @@ fn closures_passed_by_label() {
 #[test]
 fn hash_map_signatures() {
     insta::assert_snapshot!(dump(
-        "let m = HashMap.fromArray([(1, \"a\")])\n\
-         let got = m->HashMap.get(1)\n\
-         let keys = m->HashMap.keys\n\
+        "let m = Map.fromEntries([(1, \"a\")])\n\
+         let got = m->Map.get(1)\n\
+         let keys = m->Map.keys\n\
          let fill = () => {\n  \
-         let mut map = HashMap.make()\n  \
-         map->HashMap.set(1, \"a\")\n  \
+         let mut map = Map.make()\n  \
+         map->Map.set(1, \"a\")\n  \
          map\n}\n\
-         let set = HashSet.fromArray([1, 1, 2])\n\
-         let has = set->HashSet.has(1)\n\
-         let map = Map.fromArray([(2, \"b\"), (1, \"a\")])\n\
-         let value = map->Map.get(1)\n\
+         let set = Set.fromArray([1, 1, 2])\n\
+         let has = set->Set.has(1)\n\
+         let pairs = Map.fromEntries([(2, \"b\"), (1, \"a\")])->Map.entries\n\
+         let both = Set.fromArray([1])->Set.union(Set.fromArray([2]))\n\
+         let seen = (m: Map.t<int, string>) => m->Map.forEach((value, key) => Console.log(`${key}${value}`))\n\
          let h = hash((1, \"a\"))\n\
-         let put = (mut map: HashMap.t<'k, 'v>, key: 'k, value: 'v): unit where 'k: Hash, 'k: Eq => {\n  \
-         map->HashMap.set(key, value)\n}\n"
+         let put = (mut map: Map.t<'k, 'v>, key: 'k, value: 'v): unit where 'k: Hash, 'k: Eq => {\n  \
+         map->Map.set(key, value)\n}\n"
     ));
 }
 
 #[test]
 fn hash_map_errors() {
     insta::assert_snapshot!(dump(
-        "let fixed = HashMap.fromArray([(1, \"a\")])\n\
-         let rejected = () => fixed->HashMap.set(2, \"b\")\n\
-         let hashed = (f: int => int) => HashMap.fromArray([(f, 1)])\n\
-         let ordered = (f: int => int) => Map.fromArray([(f, 1)])\n\
-         let missing = HashMap.lenght\n"
+        "let fixed = Map.fromEntries([(1, \"a\")])\n\
+         let rejected = () => fixed->Map.set(2, \"b\")\n\
+         let hashed = (f: int => int) => Map.fromEntries([(f, 1)])\n\
+         let missing = Map.lenght\n\
+         let old = HashMap.make()\n\
+         let gone = List.empty\n\
+         let sized = Map.length\n\
+         let listed = Set.toArray\n"
     ));
 }
 
@@ -1051,9 +1055,9 @@ fn types_holding_functions_are_not_compared() {
          type inline = Named({run: () => unit})\n\
          type box<'a> = {value: 'a}\n\
          let a = (x: withFn) => x == x\n\
-         let b = (x: handlers) => HashMap.fromArray([(x, 1)])\n\
+         let b = (x: handlers) => Map.fromEntries([(x, 1)])\n\
          let c = (x: wrapped) => compare(x, x)\n\
-         let d = (x: inline) => HashSet.fromArray([x])\n\
+         let d = (x: inline) => Set.fromArray([x])\n\
          let e = (x: box<int => int>) => x == x\n\
          let fine = (x: box<int>, y: wrapped) => (x == x, `${y}`)\n"
     ));
@@ -1220,7 +1224,7 @@ let load = (): result<int, dbError> => Error(Timeout)
 let code = (): result<int, int> => Error(3)
 
 let sameUser = (a: user, b: user) => a == b
-let lookup = (m: HashMap.t<user, int>, u: user) => m->HashMap.get(u)
+let lookup = (m: Map.t<user, int>, u: user) => m->Map.get(u)
 let sameFns = (a: withFn, b: withFn) => a != b
 let sortNames = (xs: array<byName>) => xs->Array.sort
 let total = (a: money, b: money) => -(a + b) * b
@@ -1277,7 +1281,7 @@ type team = {lead: user}
 let sameWallet = (a: wallet, b: wallet) => a == b
 let sameRoutes = (a: routes, b: routes) => a == b
 let sameTeam = (a: team, b: team) => a == b
-let walletKey = (m: HashMap.t<wallet, int>, w: wallet) => m->HashMap.get(w)
+let walletKey = (m: Map.t<wallet, int>, w: wallet) => m->Map.get(w)
 let teamOrder = (xs: array<team>) => xs->Array.sort
 "#
     ));
@@ -1337,7 +1341,7 @@ impl Iterable<'a> for box<'a> where 'a: Eq = {
 }
 
 let sorted = (xs: array<user>) => xs->Array.sort
-let lookup = (m: HashMap.t<user, int>, u: user) => m->HashMap.get(u)
+let lookup = (m: Map.t<user, int>, u: user) => m->Map.get(u)
 let sum = (a: bag, b: bag) => a + b
 let walk = (b: bag) => {
   for x in b {
@@ -1431,8 +1435,7 @@ fn opt_out_errors() {
          let eq = (k: key) => k == k\n\
          let less = (k: key) => k < k\n\
          let ordered = (k: key) => compare(k, k)\n\
-         let mapped = (k: key) => Map.empty()->Map.set(k, 1)\n\
-         let hashed = (k: key) => HashMap.fromArray([(k, 1)])\n\
+         let hashed = (k: key) => Map.fromEntries([(k, 1)])\n\
          let held = (u: user) => u == u\n\
          let bagged = (b: bag) => b == b\n\
          let listed = (xs: array<key>) => xs == xs\n\

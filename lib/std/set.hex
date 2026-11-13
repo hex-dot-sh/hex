@@ -1,0 +1,90 @@
+// Set (D40, D49, T58, D92): JavaScript's `Set`, a `Map` whose value is
+// `()`, in insertion order. `add`, `delete` and `clear` are declarations;
+// the compiler calls `included`, `excluded` and `cleared` and writes the
+// set back (D9). Show follows the collection form in D48.
+
+pub opaque type t<'a> = Map.t<'a, unit>
+
+pub let make = (): t<'a> => Map.make()
+
+let included = (mut set: t<'a>, value: 'a): t<'a> where 'a: Hash, 'a: Eq => {
+  set->Map.set(value, ())
+  set
+}
+
+let excluded = (
+  mut set: t<'a>,
+  value: 'a,
+): (t<'a>, bool) where 'a: Hash, 'a: Eq => {
+  let removed = set->Map.delete(value)
+  (set, removed)
+}
+
+// What `clear` writes back: an empty set.
+let cleared = (_set: t<'a>): t<'a> => make()
+
+@inout(0)
+pub let add: (t<'a>, 'a) => unit where 'a: Hash, 'a: Eq
+
+// Whether `value` was there.
+@inout(0)
+pub let delete: (t<'a>, 'a) => bool where 'a: Hash, 'a: Eq
+
+@inout(0)
+pub let clear: t<'a> => unit
+
+pub let has = (set: t<'a>, value: 'a): bool where 'a: Hash, 'a: Eq =>
+  Map.has(set, value)
+
+pub let size = (set: t<'a>): int => Map.size(set)
+
+// The values in insertion order.
+pub let values = (set: t<'a>): array<'a> => Map.keys(set)
+
+pub let forEach = (set: t<'a>, f: 'a => unit): unit => {
+  for value in values(set) { f(value) }
+}
+
+pub let fromArray = (values: array<'a>): t<'a> where 'a: Hash, 'a: Eq => {
+  let mut set = make()
+  for value in values { set->add(value) }
+  set
+}
+
+// The values of `a`, then those of `b` that `a` lacks (ES2025).
+pub let union = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
+  let mut out = a
+  for value in values(b) { out->add(value) }
+  out
+}
+
+// The values of `a` that are also in `b`, in `a`'s order.
+pub let intersection = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
+  let mut out = make()
+  for value in values(a) {
+    if has(b, value) { out->add(value) }
+  }
+  out
+}
+
+// The values of `a` that are not in `b`, in `a`'s order.
+pub let difference = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
+  let mut out = make()
+  for value in values(a) {
+    if !has(b, value) { out->add(value) }
+  }
+  out
+}
+
+pub let isSubsetOf = (a: t<'a>, b: t<'a>): bool where 'a: Hash, 'a: Eq => {
+  for value in values(a) {
+    if !has(b, value) { return false }
+  }
+  true
+}
+
+let showElems = (xs: array<'a>): string where 'a: Show => `${xs}`
+
+// `Set.fromArray([1, 2])`, in insertion order.
+let text = (set: t<'a>): string where 'a: Show =>
+  `Set.fromArray(${showElems(values(set))})`

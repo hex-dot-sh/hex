@@ -434,13 +434,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(a < c)
   Console.log([a, c, b]->Array.sort->Array.map(u => u.name))
   Console.log(hash(a) == hash(b))
-  let mut byUser = HashMap.make()
-  byUser->HashMap.set(a, "first")
-  byUser->HashMap.set(b, "second")
-  Console.log(byUser->HashMap.get({id: 1, name: "z"}))
-  Console.log(byUser->HashMap.length)
-  let ordered = Map.empty()->Map.set(c, 3)->Map.set(a, 1)->Map.set(b, 2)
-  Console.log(ordered->Map.keys->Array.map(u => u.name))
+  let mut byUser = Map.make()
+  byUser->Map.set(a, "first")
+  byUser->Map.set(b, "second")
+  Console.log(byUser->Map.get({id: 1, name: "z"}))
+  Console.log(byUser->Map.size)
+  let mut byKey = Map.make()
+  byKey->Map.set(c, 3)
+  byKey->Map.set(a, 1)
+  byKey->Map.set(b, 2)
+  Console.log(byKey->Map.keys->Array.map(u => u.name))
   let p = {x: 1, y: 2}
   Console.log(p)
   Console.log(`p is ${p}`)
@@ -681,9 +684,9 @@ impl Eq for handler = {
   Console.log(a == b)
   Console.log((a, 1) == (b, 1))
   Console.log(Some(a))
-  let mut m = HashMap.make()
-  m->HashMap.set(a, "x")
-  Console.log(m->HashMap.get(b))
+  let mut m = Map.make()
+  m->Map.set(a, "x")
+  Console.log(m->Map.get(b))
   let h1 = {name: "h", run: n => n}
   let h2 = {name: "h", run: n => n + 1}
   Console.log(h1 == h2)
@@ -2386,81 +2389,88 @@ fn hash_map_set_and_map() {
         "hashmap",
         r#"type point = {x: int, y: int}
 type box = {n: float}
-type holder = {name: string, mut items: HashMap.t<string, int>}
+type holder = {name: string, mut items: Map.t<string, int>}
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(`${hash(0.0) == hash(-0.0)} ${hash(0.0 / 0.0) == hash(0.0 / 0.0)} ${hash(1) == hash(1)} ${hash(1) != hash(2)}`)
   Console.log(`${hash(1) >= 0} ${hash(-5) >= 0} ${hash("a") == hash("a")} ${hash([1, 2]) == hash([1, 2])} ${hash([1, 2]) != hash([2, 1])}`)
   Console.log(`${hash(1i128) == hash(1i128)} ${hash(1u128) >= 0} ${hash({x: 1, y: 2}) == hash({x: 1, y: 2})} ${hash({x: 1, y: 2}) != hash({x: 2, y: 1})}`)
-  let empty: HashMap.t<int, int> = HashMap.make()
-  let noSet: HashSet.t<int> = HashSet.make()
-  let noMap: Map.t<int, int> = Map.empty()
+  let empty: Map.t<int, int> = Map.make()
+  let noSet: Set.t<int> = Set.make()
   Console.log(empty)
   Console.log(noSet)
-  Console.log(noMap)
-  let mut m = HashMap.fromArray([(2, "b"), (1, "a")])
+  let mut m = Map.fromEntries([(2, "b"), (1, "a")])
   Console.log(m)
-  m->HashMap.set(1, "z")
+  m->Map.set(1, "z")
   Console.log(m)
-  Console.log(`${m->HashMap.get(1)} ${m->HashMap.get(3)} ${m->HashMap.length} ${m->HashMap.keys} ${m->HashMap.values}`)
-  Console.log(`${m->HashMap.remove(2)} ${m} ${m->HashMap.remove(2)}`)
-  let mut grown = HashMap.make()
-  for i in 1 to 20 { grown->HashMap.set(i, i * 10) }
+  Console.log(`${m->Map.get(1)} ${m->Map.get(3)} ${m->Map.size} ${m->Map.keys} ${m->Map.values}`)
+  Console.log(`${m->Map.delete(2)} ${m} ${m->Map.delete(2)}`)
+  let mut grown = Map.make()
+  for i in 1 to 20 { grown->Map.set(i, i * 10) }
   let mut found = 0
   for i in 1 to 20 {
-    if grown->HashMap.get(i) == Some(i * 10) { found = found + 1 }
+    if grown->Map.get(i) == Some(i * 10) { found = found + 1 }
   }
-  for i in 1 to 10 { let _ = grown->HashMap.remove(i) }
-  grown->HashMap.set(10, 7)
-  Console.log(`${found} ${grown->HashMap.length} ${grown->HashMap.get(10)} ${grown->HashMap.get(11)} ${grown->HashMap.get(1)}`)
-  let mut floats = HashMap.make()
-  floats->HashMap.set(-0.0, "neg")
-  floats->HashMap.set(0.0, "pos")
-  floats->HashMap.set(0.0 / 0.0, "nan")
-  floats->HashMap.set(0.0 / 0.0, "nan2")
-  Console.log(`${floats->HashMap.get(0.0)} ${floats->HashMap.get(0.0 / 0.0)} ${floats->HashMap.length}`)
-  let a = HashMap.fromArray([(1, "a"), (2, "b")])
-  let b = HashMap.fromArray([(2, "b"), (1, "a")])
-  let c = HashMap.fromArray([(1, "a")])
-  Console.log(`${a == b} ${a == c} ${compare(a, b)} ${compare(c, a)} ${compare(a, HashMap.fromArray([(1, "c"), (2, "b")]))}`)
-  let mut cow = HashMap.fromArray([("x", 1)])
+  for i in 1 to 10 { let _ = grown->Map.delete(i) }
+  grown->Map.set(10, 7)
+  Console.log(`${found} ${grown->Map.size} ${grown->Map.get(10)} ${grown->Map.get(11)} ${grown->Map.get(1)}`)
+  let mut floats = Map.make()
+  floats->Map.set(-0.0, "neg")
+  floats->Map.set(0.0, "pos")
+  floats->Map.set(0.0 / 0.0, "nan")
+  floats->Map.set(0.0 / 0.0, "nan2")
+  Console.log(`${floats->Map.get(0.0)} ${floats->Map.get(0.0 / 0.0)} ${floats->Map.size}`)
+  let a = Map.fromEntries([(1, "a"), (2, "b")])
+  let b = Map.fromEntries([(2, "b"), (1, "a")])
+  let c = Map.fromEntries([(1, "a")])
+  Console.log(`${a == b} ${a == c} ${compare(a, b)} ${compare(c, a)} ${compare(a, Map.fromEntries([(1, "c"), (2, "b")]))}`)
+  let mut cow = Map.fromEntries([("x", 1)])
   let saved = cow
-  cow->HashMap.set("y", 2)
+  cow->Map.set("y", 2)
   Console.log(`${saved} ${cow}`)
-  let mut xs = [HashMap.make()]
-  xs[0]->HashMap.set(1, "a")
+  let mut xs = [Map.make()]
+  xs[0]->Map.set(1, "a")
   let shared = xs[0]
-  xs[0]->HashMap.set(2, "b")
+  xs[0]->Map.set(2, "b")
   Console.log(`${shared} ${xs[0]}`)
-  let mut boxes = HashMap.make()
-  boxes->HashMap.set({n: 0.0}, "z")
-  boxes->HashMap.set({n: -0.0}, "zz")
-  boxes->HashMap.set({n: 0.0 / 0.0}, "nan")
-  Console.log(`${boxes->HashMap.get({n: 0.0})} ${boxes->HashMap.get({n: 0.0 / 0.0})} ${boxes->HashMap.length}`)
-  let left = HashMap.fromArray([(1, "a"), (2, "b")])
-  let right = HashMap.fromArray([(2, "b"), (1, "a")])
-  let mut outer = HashMap.make()
-  outer->HashMap.set(left, "yes")
-  let mut key = HashMap.fromArray([(1, "a")])
-  outer->HashMap.set(key, "one")
-  key->HashMap.set(3, "c")
-  Console.log(`${outer->HashMap.get(right)} ${outer->HashMap.get(HashMap.fromArray([(1, "a")]))} ${outer->HashMap.get(key)}`)
-  let mut set = HashSet.fromArray([1, 2, 2, 3])
-  set->HashSet.add(3)
-  set->HashSet.add(4)
-  Console.log(`${set} ${set->HashSet.has(2)} ${set->HashSet.remove(2)} ${set} ${set->HashSet.has(2)} ${HashSet.length(set)}`)
-  Console.log(`${HashSet.fromArray([3, 1]) == HashSet.fromArray([1, 3, 3])}`)
-  let map = Map.fromArray([(5, "e"), (1, "a"), (3, "c"), (3, "c2"), (4, "d")])
-  let map2 = map->Map.set(2, "b")
-  let map3 = map->Map.remove(5)
-  let map4 = map->Map.remove(9)
-  Console.log(map)
-  Console.log(map2)
-  Console.log(`${map3} ${map == map4} ${map->Map.get(3)} ${map->Map.get(2)} ${map2->Map.get(2)} ${map->Map.keys} ${map->Map.values} ${map->Map.length}`)
-  Console.log(`${map < map2} ${compare(Map.fromArray([(1, "a")]), Map.fromArray([(1, "b")]))}`)
-  let mut holder = {name: "a", items: HashMap.fromArray([("x", 1)])}
+  let mut boxes = Map.make()
+  boxes->Map.set({n: 0.0}, "z")
+  boxes->Map.set({n: -0.0}, "zz")
+  boxes->Map.set({n: 0.0 / 0.0}, "nan")
+  Console.log(`${boxes->Map.get({n: 0.0})} ${boxes->Map.get({n: 0.0 / 0.0})} ${boxes->Map.size}`)
+  let left = Map.fromEntries([(1, "a"), (2, "b")])
+  let right = Map.fromEntries([(2, "b"), (1, "a")])
+  let mut outer = Map.make()
+  outer->Map.set(left, "yes")
+  let mut key = Map.fromEntries([(1, "a")])
+  outer->Map.set(key, "one")
+  key->Map.set(3, "c")
+  Console.log(`${outer->Map.get(right)} ${outer->Map.get(Map.fromEntries([(1, "a")]))} ${outer->Map.get(key)}`)
+  let mut set = Set.fromArray([1, 2, 2, 3])
+  set->Set.add(3)
+  set->Set.add(4)
+  Console.log(`${set} ${set->Set.has(2)} ${set->Set.delete(2)} ${set} ${set->Set.has(2)} ${Set.size(set)}`)
+  Console.log(`${Set.fromArray([3, 1]) == Set.fromArray([1, 3, 3])}`)
+  let mut js = Map.fromEntries([(5, "e"), (1, "a"), (3, "c"), (3, "c2")])
+  let mut total = 0
+  js->Map.forEach((value, key) => total = total + key + String.length(value))
+  Console.log(`${js} ${js->Map.has(3)} ${js->Map.has(9)} ${js->Map.entries} ${total}`)
+  Console.log(`${js->Map.delete(1)} ${js->Map.delete(1)} ${js->Map.size}`)
+  let kept = js
+  js->Map.clear
+  Console.log(`${js} ${js->Map.size} ${kept->Map.size} ${kept}`)
+  let evens = Set.fromArray([2, 4, 6])
+  let small = Set.fromArray([1, 2, 3, 4])
+  Console.log(`${evens->Set.union(small)} ${evens->Set.intersection(small)} ${evens->Set.difference(small)} ${evens}`)
+  Console.log(`${Set.fromArray([2, 4])->Set.isSubsetOf(evens)} ${small->Set.isSubsetOf(evens)} ${small->Set.values}`)
+  let mut seen = []
+  small->Set.forEach(x => seen->Array.push(x * 10))
+  let mut emptied = small
+  emptied->Set.clear
+  Console.log(`${seen} ${emptied} ${small->Set.size}`)
+  let mut holder = {name: "a", items: Map.fromEntries([("x", 1)])}
   let old = holder
-  holder.items->HashMap.set("y", 2)
+  holder.items->Map.set("y", 2)
   Console.log(`${old} ${holder}`)
   Ok()
 }
@@ -2474,27 +2484,28 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 true true true true
 true true true true true
 true true true true
-HashMap.fromArray([])
-HashSet.fromArray([])
-Map.fromArray([])
-HashMap.fromArray([(2, \"b\"), (1, \"a\")])
-HashMap.fromArray([(2, \"b\"), (1, \"z\")])
+Map.fromEntries([])
+Set.fromArray([])
+Map.fromEntries([(2, \"b\"), (1, \"a\")])
+Map.fromEntries([(2, \"b\"), (1, \"z\")])
 Some(\"z\") None 2 [2, 1] [\"b\", \"z\"]
-true HashMap.fromArray([(1, \"z\")]) false
+true Map.fromEntries([(1, \"z\")]) false
 20 11 Some(7) Some(110) None
 Some(\"pos\") Some(\"nan2\") 2
 true false 0 -1 -1
-HashMap.fromArray([(\"x\", 1)]) HashMap.fromArray([(\"x\", 1), (\"y\", 2)])
-HashMap.fromArray([(1, \"a\")]) HashMap.fromArray([(1, \"a\"), (2, \"b\")])
+Map.fromEntries([(\"x\", 1)]) Map.fromEntries([(\"x\", 1), (\"y\", 2)])
+Map.fromEntries([(1, \"a\")]) Map.fromEntries([(1, \"a\"), (2, \"b\")])
 Some(\"zz\") Some(\"nan\") 2
 Some(\"yes\") Some(\"one\") None
-HashSet.fromArray([1, 2, 3, 4]) true true HashSet.fromArray([1, 3, 4]) false 3
+Set.fromArray([1, 2, 3, 4]) true true Set.fromArray([1, 3, 4]) false 3
 true
-Map.fromArray([(1, \"a\"), (3, \"c2\"), (4, \"d\"), (5, \"e\")])
-Map.fromArray([(1, \"a\"), (2, \"b\"), (3, \"c2\"), (4, \"d\"), (5, \"e\")])
-Map.fromArray([(1, \"a\"), (3, \"c2\"), (4, \"d\")]) true Some(\"c2\") None Some(\"b\") [1, 3, 4, 5] [\"a\", \"c2\", \"d\", \"e\"] 4
-false -1
-{name: \"a\", items: HashMap.fromArray([(\"x\", 1)])} {name: \"a\", items: HashMap.fromArray([(\"x\", 1), (\"y\", 2)])}
+Map.fromEntries([(5, \"e\"), (1, \"a\"), (3, \"c2\")]) true false [(5, \"e\"), (1, \"a\"), (3, \"c2\")] 13
+true false 2
+Map.fromEntries([]) 0 2 Map.fromEntries([(5, \"e\"), (3, \"c2\")])
+Set.fromArray([2, 4, 6, 1, 3]) Set.fromArray([2, 4]) Set.fromArray([6]) Set.fromArray([2, 4, 6])
+true false [1, 2, 3, 4]
+[10, 20, 30, 40] Set.fromArray([]) 4
+{name: \"a\", items: Map.fromEntries([(\"x\", 1)])} {name: \"a\", items: Map.fromEntries([(\"x\", 1), (\"y\", 2)])}
 "
     );
     assert_eq!(run.status, 0);
@@ -2507,24 +2518,24 @@ fn hash_map_remove_keeps_order() {
     let run = run(
         "hashremove",
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let mut m = HashMap.make()
-  for i in 1 to 100 { m->HashMap.set(i, i * 10) }
-  for i in 1 to 90 { let _ = m->HashMap.remove(i) }
-  Console.log(`${m->HashMap.keys} ${m->HashMap.length} ${m->HashMap.get(95)} ${m->HashMap.get(5)}`)
-  let _ = m->HashMap.remove(93)
-  m->HashMap.set(93, 0)
-  m->HashMap.set(1, 1)
-  Console.log(m->HashMap.keys)
+  let mut m = Map.make()
+  for i in 1 to 100 { m->Map.set(i, i * 10) }
+  for i in 1 to 90 { let _ = m->Map.delete(i) }
+  Console.log(`${m->Map.keys} ${m->Map.size} ${m->Map.get(95)} ${m->Map.get(5)}`)
+  let _ = m->Map.delete(93)
+  m->Map.set(93, 0)
+  m->Map.set(1, 1)
+  Console.log(m->Map.keys)
   let saved = m
-  let _ = m->HashMap.remove(94)
-  Console.log(`${saved->HashMap.length} ${m->HashMap.length} ${saved == m}`)
-  let mut z = HashMap.fromArray([(-0.0, "a")])
-  z->HashMap.set(0.0, "b")
+  let _ = m->Map.delete(94)
+  Console.log(`${saved->Map.size} ${m->Map.size} ${saved == m}`)
+  let mut z = Map.fromEntries([(-0.0, "a")])
+  z->Map.set(0.0, "b")
   Console.log(z)
-  let mut churn = HashMap.make()
+  let mut churn = Map.make()
   for i in 1 to 1000 {
-    churn->HashMap.set(i % 3, i)
-    let _ = churn->HashMap.remove((i + 1) % 3)
+    churn->Map.set(i % 3, i)
+    let _ = churn->Map.delete((i + 1) % 3)
   }
   Console.log(churn)
   Ok()
@@ -2539,8 +2550,8 @@ fn hash_map_remove_keeps_order() {
 [91, 92, 93, 94, 95, 96, 97, 98, 99, 100] 10 Some(950) None
 [91, 92, 94, 95, 96, 97, 98, 99, 100, 93, 1]
 11 10 false
-HashMap.fromArray([(0.0, \"b\")])
-HashMap.fromArray([(0, 999), (1, 1000)])
+Map.fromEntries([(0.0, \"b\")])
+Map.fromEntries([(0, 999), (1, 1000)])
 "
     );
     assert_eq!(run.status, 0);
@@ -4864,12 +4875,12 @@ fn fs_with_memory_is_per_task() {
                  let n = Fs.readText(path)?->Int.parse->Option.getOr(0)\n  \
                  Task.sleep(~ms=50)\n  \
                  Fs.writeText(path, `${n + 1}`)?\n  Ok(n + 1)\n}\n";
-    let tests = r#"let files = (n: string) => Map.fromArray([("count", n), ("other", "x")])
+    let tests = r#"let files = (n: string) => Map.fromEntries([("count", n), ("other", "x")])
 
 let testA = () => {
   let (got, after) = Fs.withMemory(files("1"), () => bump("count"))
   Test.equal(got, Ok(2))
-  Test.equal(after->Map.toArray, [("count", "2"), ("other", "x")])
+  Test.equal(after->Map.entries, [("count", "2"), ("other", "x")])
 }
 
 let testB = () => {
@@ -4883,14 +4894,14 @@ let testB = () => {
 }
 
 let testMissing = () => {
-  let (got, _) = Fs.withMemory(Map.empty(), () => Fs.readText("count"))
+  let (got, _) = Fs.withMemory(Map.make(), () => Fs.readText("count"))
   Test.equal(got, Error(NotFound("count")))
   // Outside, the disk again: there is no `count` here.
   Test.equal(Fs.readText("count"), Error(NotFound("count")))
 }
 
 let testPanicGoesOn = () => {
-  let _ = Fs.withMemory(Map.empty(), () => {
+  let _ = Fs.withMemory(Map.make(), () => {
     let xs = [1]
     xs[2]
   })
@@ -6006,10 +6017,10 @@ fn bytes_share_slice_and_compare() {
   buf->Bytes.Builder.push(66)
   buf->Bytes.Builder.append(part)
   Console.log(`${saved} ${buf}`)
-  let mut map = HashMap.make()
-  map->HashMap.set(hi, 1)
-  map->HashMap.set(Bytes.fromString("hi"), 2)
-  Console.log(map->HashMap.get(Bytes.fromString("hi")))
+  let mut map = Map.make()
+  map->Map.set(hi, 1)
+  map->Map.set(Bytes.fromString("hi"), 2)
+  Console.log(map->Map.get(Bytes.fromString("hi")))
   Console.log(Bytes.fromArray([1u8, 2u8])->Bytes.toArray())
   Console.log(`${Bytes.fromString("a") < Bytes.fromString("b")} ${Bytes.fromString("a") < Bytes.fromString("ab")} ${compare(Bytes.fromString("b"), Bytes.fromString("a"))}`)
   Ok()

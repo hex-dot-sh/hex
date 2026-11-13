@@ -76,5 +76,5 @@ pub let withMemory = (
   for i in 0 to Array.length(paths) - 1 {
     pairs->Array.push((paths[i], texts[i]))
   }
-  (value, Map.fromArray(pairs))
+  (value, Map.fromEntries(pairs))
 }

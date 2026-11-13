@@ -830,7 +830,7 @@ impl Builder<'_, '_> {
         self.hash_bits(value)
     }
 
-    /// Eq, Ord or Hash of a `HashMap`, including a `HashSet`. The body
+    /// Eq, Ord or Hash of a `Map`, including a `Set`. The body
     /// calls the Hex helper, which owns the references it is given.
     fn derive_hash_map(&mut self, kind: Derive, ty: &Type, at: Span) {
         let a = VarId(0);
@@ -846,8 +846,8 @@ impl Builder<'_, '_> {
             vec![Param::positional(ty.clone()), Param::positional(ty.clone())]
         };
         let concrete = Type::Fun(params, Box::new(ret));
-        let Some(func) = self.cx.stdlib_instance("HashMap", name, &concrete, at) else {
-            self.cx.unsupported(&format!("`HashMap.{name}`"), "T58", at);
+        let Some(func) = self.cx.stdlib_instance("Map", name, &concrete, at) else {
+            self.cx.unsupported(&format!("`Map.{name}`"), "T58", at);
             let done = self.hash_const(0);
             self.leave(Stmt::Return(done));
             return;

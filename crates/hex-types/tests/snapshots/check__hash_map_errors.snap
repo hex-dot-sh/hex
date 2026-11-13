@@ -1,45 +1,69 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"let fixed = HashMap.fromArray([(1, \\\"a\\\")])\\n\\\n         let rejected = () => fixed->HashMap.set(2, \\\"b\\\")\\n\\\n         let hashed = (f: int => int) => HashMap.fromArray([(f, 1)])\\n\\\n         let ordered = (f: int => int) => Map.fromArray([(f, 1)])\\n\\\n         let missing = HashMap.lenght\\n\")"
+expression: "dump(\"let fixed = Map.fromEntries([(1, \\\"a\\\")])\\n\\\n         let rejected = () => fixed->Map.set(2, \\\"b\\\")\\n\\\n         let hashed = (f: int => int) => Map.fromEntries([(f, 1)])\\n\\\n         let missing = Map.lenght\\n\\\n         let old = HashMap.make()\\n\\\n         let gone = List.empty\\n\\\n         let sized = Map.length\\n\\\n         let listed = Set.toArray\\n\")"
 ---
-fixed: HashMap.t<int, string>
+fixed: Map.t<int, string>
 rejected: () => unit
-hashed: (int => int) => HashMap.t<_, 'a>
-ordered: (int => int) => Map.t<_, 'a>
+hashed: (int => int) => Map.t<_, 'a>
 missing: _
+old: _
+gone: _
+sized: _
+listed: _
 
-error: `HashMap` has no value `lenght`
- --> test.hex:5:23
+error: `Map` has no value `lenght`
+ --> test.hex:4:19
   |
-5 | let missing = HashMap.lenght
-  |                       ^^^^^^ not found in `HashMap`
+4 | let missing = Map.lenght
+  |                   ^^^^^^ not found in `Map`
+
+error: cannot find module `HashMap`
+ --> test.hex:5:11
   |
-  = help: did you mean `HashMap.length`?
+5 | let old = HashMap.make()
+  |           ^^^^^^^ renamed to `Map`
+  |
+  = help: `HashMap` is now `Map`, with JavaScript's names: `has`, `delete`, `size`, `fromEntries`
+
+error: cannot find module `List`
+ --> test.hex:6:12
+  |
+6 | let gone = List.empty
+  |            ^^^^ removed
+  |
+  = help: there is no `List`; use an array, whose `[first, ...rest]` pattern shares memory
+
+error: `Map` has no value `length`
+ --> test.hex:7:17
+  |
+7 | let sized = Map.length
+  |                 ^^^^^^ not found in `Map`
+  |
+  = help: `Map.length` is now `Map.size`, as in JavaScript
+
+error: `Set` has no value `toArray`
+ --> test.hex:8:18
+  |
+8 | let listed = Set.toArray
+  |                  ^^^^^^^ not found in `Set`
+  |
+  = help: `Set.toArray` is now `Set.values`, as in JavaScript
 
 error: cannot change `fixed`, which is not mutable
  --> test.hex:2:22
   |
-1 | let fixed = HashMap.fromArray([(1, "a")])
+1 | let fixed = Map.fromEntries([(1, "a")])
   |     ----- declared here without `mut`
-2 | let rejected = () => fixed->HashMap.set(2, "b")
+2 | let rejected = () => fixed->Map.set(2, "b")
   |                      ^^^^^ changed here
   |
   = help: declare it with `let mut fixed = ...`
 
 error: `int => int` does not implement `Eq`
- --> test.hex:3:51
+ --> test.hex:3:49
   |
-3 | let hashed = (f: int => int) => HashMap.fromArray([(f, 1)])
-  |                                 ----------------- the parameter's type comes from here
-  |                                                   ^^^^^^^^ expected a type that implements `Eq`, found `array<(int => int, int)>`
-  |
-  = help: functions cannot be compared or hashed; compare their results instead
-
-error: `int => int` does not implement `Ord`
- --> test.hex:4:48
-  |
-4 | let ordered = (f: int => int) => Map.fromArray([(f, 1)])
-  |                                  ------------- the parameter's type comes from here
-  |                                                ^^^^^^^^ expected a type that implements `Ord`, found `array<(int => int, int)>`
+3 | let hashed = (f: int => int) => Map.fromEntries([(f, 1)])
+  |                                 --------------- the parameter's type comes from here
+  |                                                 ^^^^^^^^ expected a type that implements `Eq`, found `array<(int => int, int)>`
   |
   = help: functions cannot be compared or hashed; compare their results instead

@@ -140,7 +140,7 @@ menjaga pesan error untuk nama lama: memakai `HashMap`, `Float.sqrt`,
 `Array.sortBy` atau `Math.random` menunjuk ke penggantinya. Nomor tugas
 mengikuti urutan keputusan, bukan urutan kerja.
 
-- [ ] **T147: `Map` dan `Set` seperti JS** (stdlib §3, reference §7, D92).
+- [x] **T147: `Map` dan `Set` seperti JS** (stdlib §3, reference §7, D92).
   - **Ganti nama:** `HashMap` → `Map` dan `HashSet` → `Set`, dengan API JS:
     `make`, `fromEntries`, `get`, `set`, `has`, `delete`, `clear`, `size`,
     `keys`, `values`, `entries` dan `forEach`; untuk `Set` juga `add`,

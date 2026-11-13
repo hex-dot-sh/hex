@@ -1,14 +1,15 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"let m = HashMap.fromArray([(1, \\\"a\\\")])\\n\\\n         let got = m->HashMap.get(1)\\n\\\n         let keys = m->HashMap.keys\\n\\\n         let fill = () => {\\n  \\\n         let mut map = HashMap.make()\\n  \\\n         map->HashMap.set(1, \\\"a\\\")\\n  \\\n         map\\n}\\n\\\n         let set = HashSet.fromArray([1, 1, 2])\\n\\\n         let has = set->HashSet.has(1)\\n\\\n         let map = Map.fromArray([(2, \\\"b\\\"), (1, \\\"a\\\")])\\n\\\n         let value = map->Map.get(1)\\n\\\n         let h = hash((1, \\\"a\\\"))\\n\\\n         let put = (mut map: HashMap.t<'k, 'v>, key: 'k, value: 'v): unit where 'k: Hash, 'k: Eq => {\\n  \\\n         map->HashMap.set(key, value)\\n}\\n\")"
+expression: "dump(\"let m = Map.fromEntries([(1, \\\"a\\\")])\\n\\\n         let got = m->Map.get(1)\\n\\\n         let keys = m->Map.keys\\n\\\n         let fill = () => {\\n  \\\n         let mut map = Map.make()\\n  \\\n         map->Map.set(1, \\\"a\\\")\\n  \\\n         map\\n}\\n\\\n         let set = Set.fromArray([1, 1, 2])\\n\\\n         let has = set->Set.has(1)\\n\\\n         let pairs = Map.fromEntries([(2, \\\"b\\\"), (1, \\\"a\\\")])->Map.entries\\n\\\n         let both = Set.fromArray([1])->Set.union(Set.fromArray([2]))\\n\\\n         let seen = (m: Map.t<int, string>) => m->Map.forEach((value, key) => Console.log(`${key}${value}`))\\n\\\n         let h = hash((1, \\\"a\\\"))\\n\\\n         let put = (mut map: Map.t<'k, 'v>, key: 'k, value: 'v): unit where 'k: Hash, 'k: Eq => {\\n  \\\n         map->Map.set(key, value)\\n}\\n\")"
 ---
-m: HashMap.t<int, string>
+m: Map.t<int, string>
 got: option<string>
 keys: array<int>
-fill: () => HashMap.t<int, string>
-set: HashSet.t<int>
+fill: () => Map.t<int, string>
+set: Set.t<int>
 has: bool
-map: Map.t<int, string>
-value: option<string>
+pairs: array<(int, string)>
+both: Set.t<int>
+seen: Map.t<int, string> => unit
 h: int
-put: (HashMap.t<'k, 'v>, 'k, 'v) => unit where 'k: Eq, 'k: Hash
+put: (Map.t<'k, 'v>, 'k, 'v) => unit where 'k: Eq, 'k: Hash
