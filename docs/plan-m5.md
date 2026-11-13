@@ -239,6 +239,10 @@ mengikuti urutan keputusan, bukan urutan kerja.
       sama) dan runtime (radix, batas `i128`/`u128`); snapshot checker
       untuk tanda tangan dan error; e2e semua lebar di kedua backend,
       dan lima panic.
+    - **Penjaga (T81):** jumlah alokasi sama dengan baseline setelah bench
+      memakai `Int.parse` tanpa closure. Satu-satunya tanda adalah rasio
+      `rebuild.hex.ms`: Hex sendiri 13,8% lebih cepat (3.798 → 3.275 ms),
+      tetapi acuan Go 23,8% lebih cepat, jadi bukan regresi Hex.
 - [ ] **T150: `Math`, `Float` dan `Char`** (stdlib §3, D92).
   - **`Math`:** fungsi float seperti JS (`round` setengah ke arah +∞),
     `min`/`max`/`clamp` lewat `Ord`, `pi` dan `e`. `Float.sqrt` dan
