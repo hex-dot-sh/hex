@@ -942,7 +942,8 @@ hex-lsp     completion, signature help, rename, workspace symbol,
   (overview, Benchmarks and targets) pada 2026-11-13, disetujui pemiliknya.
   Angka akhir M4: HTTP plaintext 0,96–1,01× Go, JSON 0,94–1,03× Go;
   binary trees 0,81× Rust; JSON parse dan print 1,67× Rust; build debug
-  1,49× Go; rebuild 0,77× Go.
+  1,49× Go; rebuild 0,77× Go. Run suite penuh sesudahnya, beserta
+  pembanding Bun dan Node, ada di `docs/bench/m4.md` (Akhir M4).
 - **Spec (2026-11-13):** `docs/spec/` kini memuat D63 (reference §12, "All
   or nothing"), D65 (overview, "no per-object freeing") dan target D62.
   D60 tidak mengubah teks `docs/spec/`. Doc spec di luar repo perlu isi
