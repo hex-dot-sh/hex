@@ -1,0 +1,17 @@
+(executable
+ (name trees)
+ (modules trees))
+
+(executable
+ (name empty)
+ (modules empty))
+
+(executable
+ (name json)
+ (modules json)
+ (libraries yojson))
+
+(executable
+ (name server)
+ (modules server)
+ (libraries yojson cohttp-eio eio_main))
