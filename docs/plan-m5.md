@@ -98,6 +98,7 @@ Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 ```
 hex-runtime
   bytes     objek Bytes dan Bytes.Builder (D90)
+  date      zona lokal dari TZ dan database zona sistem (D92)
   net       TCP, UDP, DNS di atas mio (Net)
   tls       rustls di atas socket Net (D83)
   http      klien: pool per host, redirect, timeout; server dan klien
@@ -106,6 +107,9 @@ hex-runtime
   prof      sampler untuk hex prof
   platform  stack, pergantian konteks, signal: Unix dan Windows (D88)
 lib/std
+  int dan float  satu template untuk Int, I8…U128, Float, F32 (D92)
+  math, char, string, array, option, result, map, set (D92)
+  date (D92)
   bytes, encoding, net, url, tls, crypto, html, attr, htmx, sql, bench
 hex-types
   deriving  @deriving(sql); sisa @deriving(flags)
@@ -125,196 +129,16 @@ packages/
 
 ## Tugas
 
-### F0. Fondasi byte dan jaringan
+### F0. Stdlib core ala JS (D92)
 
-- [x] **T117: `Bytes` dan `Bytes.Builder`** (stdlib §3, D90).
-  - **Tipe:** objek runtime sendiri; `slice` tanpa salinan, `length`,
-    `get`, `concat`, `fromString`, `toString` (UTF-8, `result`),
-    `fromArray`, `toArray`. `Bytes.Builder` lewat `let mut`, dengan
-    copy-on-write seperti array.
-  - **Trait:** Eq, Ord, Hash dan Show struktural (Show sebagai hex
-    singkat).
-  - **Jembatan:** `&[u8]` dan `hex_ffi::Bytes` tanpa salinan (reference
-    §13); `Vec<u8>` tetap `array<u8>`.
-  - **Test:** e2e di kedua backend tanpa leak, dan statistik yang
-    menunjukkan slice tidak menyalin.
-  - **Catatan hasil.**
-    - **Objek:** `bytes` menyimpan header, panjang, kapasitas, alamat
-      byte, pemilik, dan penanda alokator. Byte-nya di buffer sendiri
-      (mimalloc, seperti array). `slice` menunjuk ke dalam buffer
-      pemiliknya dan menahan pemilik itu, jadi yang dialokasikan hanya
-      objek slice yang kecil. Ukuran payload buffer yang baru
-      ditambahkan ke hitungan `bytes` di `HEX_STATS`, supaya tes bisa
-      melihat bahwa slice tidak menyalin.
-    - **Modul:** `length`, `get` (`option<int>`, 0–255 atau `None` di
-      luar rentang), `slice` (panik kalau di luar buffer atau mundur,
-      pesannya seperti `String.slice`), `concat`, `fromString`,
-      `toString` (`result<string, string>`, pesan
-      `invalid UTF-8 at byte N`), `fromArray`, dan `toArray`.
-    - **Builder:** `Bytes.Builder.withCapacity`, `push`, dan `append`
-      mengubah tempat lewat `@inout`. `push` panik kalau angkanya di
-      luar 0–255, dengan pesan `byte N is outside 0 to 255`. Perubahan
-      di tempat hanya kalau objek itu pemilik buffernya dan tidak ada
-      referensi lain; kalau tidak, disalin dulu. `append` ke diri
-      sendiri menyalin sumbernya lebih dulu, supaya buffer yang tumbuh
-      tidak merusak byte yang sedang disalin.
-    - **Trait:** `Eq`, `Ord`, dan `Hash` mengikuti byte. `Show` hex
-      kecil tanpa spasi (`hi` menjadi `6869`).
-    - **Jembatan:** parameter `&[u8]` dipinjam lewat `bytes_of`, tanpa
-      salinan. `hex_ffi::Bytes` menyerahkan alokasi `Vec`-nya lewat
-      `hex_bytes_adopt`, juga tanpa salinan; membacanya kembali
-      menyalin, karena pemanggil tetap memegang objek Hex. `Vec<u8>`
-      tetap `array<u8>`. Nama `Bytes` yang dideklarasikan crate itu
-      sendiri (record, variant, atau opaque) tidak tertimpa.
-    - **Test:** unit runtime (slice berbagi pointer yang sama, builder
-      tumbuh, append ke diri sendiri, adopt mempertahankan alokasi,
-      UTF-8, array, urutan, dan salinan saat promosi keluar dari
-      arena). FFI: pointer `into_abi` sama dengan `Vec`-nya, dan
-      peminjaman `&[u8]` tidak menambah objek. E2e `bytebuf` (termasuk
-      copy-on-write dan `HashMap`), panic untuk slice dan `push`, serta
-      50 slice dari satu buffer 8000 byte: hitungan `bytes` di bawah
-      100.000 dan `freed` sama dengan `allocated`. Cranelift dan
-      `--release`, dengan `HEX_LEAK_CHECK`.
-    - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
-      dan Linux tidak dijalankan di mesin ini.
-- [ ] **T118: `Encoding`** (stdlib §6): base64, base64url, hex, UTF-16,
-  dengan `Bytes`. Test: vektor RFC 4648 dan input yang rusak.
-- [ ] **T119: `Net`** (stdlib §5): `Net.listen`, `Net.connect`, baca dan
-  tulis `Bytes`, UDP, `Net.lookup` (DNS lewat resolver sistem di pool
-  blocking); `netError`; socket ditutup saat referensi terakhir hilang
-  (stdlib §1, prinsip 3). Test: echo server lokal, timeout, pembatalan
-  task saat membaca.
-- [ ] **T120: `Url`** (stdlib §5): parse dan bangun URL, query string,
-  percent-encoding, murni dalam Hex; `urlError`. Test: vektor WHATWG yang
-  relevan dan snapshot error.
-
-### F1. Keamanan
-
-- [ ] **T121: `Crypto`** (stdlib §6, D85): SHA-256, SHA-512, HMAC, random
-  yang aman, AES-GCM, Ed25519, perbandingan constant-time;
-  `Crypto.withSeed(n, f)` (stdlib §7). Test: vektor NIST dan RFC 8032.
-- [ ] **T122: `Tls` untuk klien** (stdlib §5, D83): `Tls.connect` di atas
-  `Net`, TLS 1.2 dan 1.3, akar sertifikat dari sistem, SNI dan ALPN,
-  `tlsError` dengan pesan yang jelas (sertifikat kedaluwarsa, nama tidak
-  cocok). Test: server TLS lokal dengan CA buatan test.
-- [ ] **T123: `Tls` untuk server dan `Http.serve(~tls)`**:
-  `Tls.fromFiles(cert, key)`, handshake di task milik koneksi, ALPN
-  `http/1.1`. Test: `Http.serve` lewat TLS, sertifikat yang salah, dan
-  shutdown rapi.
-
-### F2. Klien HTTP
-
-- [ ] **T124: `Http.fetch`** (stdlib §5, D44): HTTP/1.1 dan `https://`,
-  pool koneksi per host, redirect (dengan batas), `~timeout`, `~method`,
-  `~headers`, `~body`; `Http.Response` (`status`, `header`, `text`,
-  `bytes`, `json`). Test: server lokal, redirect berulang, timeout,
-  koneksi yang dipakai ulang (statistik pool).
-- [ ] **T125: `Http.withMock`** (stdlib §7): respons tetap per URL dan log
-  request, hanya di task yang sedang berjalan, jadi test paralel tidak
-  saling melihat. Test: dua test paralel dengan mock berbeda.
-
-### F3. HTTP/2
-
-- [ ] **T126: Server HTTP/2** (stdlib §5, D84): lewat ALPN `h2` di atas
-  TLS; setiap stream di task sendiri, seperti request HTTP/1.1; header dan
-  batas ukuran yang sama dengan HTTP/1.1; shutdown rapi (GOAWAY). Test:
-  klien `h2` di test, banyak stream paralel, flow control, dan
-  benchmark plaintext lewat TLS.
-- [ ] **T127: Klien HTTP/2** (D84): `Http.fetch` memilih HTTP/2 lewat ALPN
-  dan memakai ulang satu koneksi untuk banyak stream (stdlib §5). Test:
-  request paralel ke satu host membuka satu koneksi.
-
-### F4. Halaman HTML
-
-- [ ] **T128: `Html`, `Attr`, `Htmx`** (stdlib §5): elemen sebagai fungsi
-  `name(attributes, children)`, `text` yang selalu di-escape, `Html.raw`,
-  `Attr` (termasuk `type_` dan `Attr.custom`), helper `Htmx` bertipe
-  (`swap(BeforeEnd)`); `Html.t` mengimplementasikan Eq. Ditulis dalam Hex.
-  Test: snapshot render, escape (XSS), dan `Test.equal` pada `Html.t`.
-- [ ] **T129: `Http.html`, body streaming, dan form** (stdlib §5): render
-  langsung ke respons dengan chunked transfer, jadi browser mulai
-  menggambar sebelum halaman selesai; `Http.Request.form` dan `Form.get`
-  (`application/x-www-form-urlencoded`, dan `multipart/form-data` untuk
-  field teks). Test: halaman besar yang mulai terkirim sebelum selesai
-  dirender, dan form dengan karakter khusus.
-- [ ] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
-  menjadi kode Hex yang memakai `Html`/`Attr`/`Htmx`, sudah di-format.
-  Test: snapshot untuk elemen, atribut htmx, teks, dan HTML yang rusak.
-
-### F5. Database
-
-- [ ] **T131: Antarmuka `Sql`** (stdlib §6): `Sql.t` sebagai record fungsi
-  milik driver; pool koneksi, prepared statement, transaksi
-  (`Sql.transaction(db, f)`, rollback saat `Error` atau panic),
-  `Sql.query` dan `Sql.exec`; `sqlError`.
-- [ ] **T132: `@deriving(sql)`** (stdlib §6): konversi baris ke record dan
-  parameter dari record; aturannya diputuskan di tugas ini. Test:
-  snapshot error untuk tipe yang tidak bisa jadi kolom.
-- [ ] **T133: `Sql.connect` dan driver** (D87): `[sql] schemes` di
-  `hex.toml` paket driver; `hex build` meneruskan skema URL ke driver
-  dependency yang cocok. Skema tanpa driver memberi error yang menyarankan
-  `hex add`. Test: dua driver palsu dalam paket `path`.
-- [ ] **T134: `hex/sqlite`** (stdlib §8, D86): `rusqlite` dengan SQLite
-  bawaan lewat `#[export(blocking)]`, di `packages/sqlite`, diterbitkan ke
-  `packages/registry`. Test: CRUD, transaksi, error constraint, tanpa
-  leak.
-- [ ] **T135: `hex/postgres`** (stdlib §8, D86): protokol wire v3 dalam
-  Hex di atas `Net` dan `Tls`, autentikasi SCRAM-SHA-256, prepared
-  statement, pool. Test: PostgreSQL di Docker, query paralel dari banyak
-  task, koneksi putus.
-- [ ] **T136: Benchmark database** (overview, Benchmarks and targets):
-  single dan multiple query gaya TechEmpower, Hex lawan Go dengan
-  PostgreSQL yang sama, masuk `bench/suite.sh` dan penjaganya.
-
-### F6. Test, profil dan CLI
-
-- [ ] **T137: `Bench` dan `hex test -bench`** (stdlib §6–7): fungsi
-  `bench...` dengan `Bench.loop`, waktu per iterasi dan alokasi per
-  iterasi (dari `HEX_STATS`), seperti Go. Test: snapshot keluaran dengan
-  waktu yang disamarkan.
-- [ ] **T138: `hex test -fuzz`** (stdlib §7, D91): input dari tipe
-  parameter, shrinking, korpus di `testdata/fuzz/` yang dijalankan ulang
-  sebagai test biasa. Test: target yang gagal untuk string tertentu
-  ditemukan dan diperkecil, lalu korpusnya dijalankan ulang.
-- [ ] **T139: `hex prof`** (overview, Performance plan): sampler di runtime
-  (timer per worker, stack Hex lewat frame pointer dan tabel kode), fungsi
-  terpanas, dan salinan besar yang tidak terduga dari statistik
-  copy-on-write. Format keluaran diputuskan di tugas ini. Test: program
-  dengan satu fungsi panas yang muncul di urutan pertama.
-- [ ] **T140: Sisa `Flag`** (stdlib §6, D39): yang di luar subset D39,
-  diputuskan di tugas ini. Test: snapshot `--help` dan error.
-
-### F7. Platform
-
-- [ ] **T141: `hex build --target` untuk macOS dan Linux** (overview, D88):
-  triple target, codegen per target (Cranelift dan LLVM), `zig cc` sebagai
-  linker silang, runtime per target, Linux silang dengan musl statis.
-  Error yang jelas kalau `zig` atau runtime target tidak ada. Test: build
-  silang ke keempat target Unix, dijalankan di Docker dan macOS.
-- [ ] **T142: Lapisan platform di runtime** (D88): stack, guard page,
-  pergantian konteks, signal dan path di balik satu modul `platform`,
-  tanpa mengubah perilaku Unix. Test: suite lengkap dan penjaga di macOS
-  dan Linux.
-- [ ] **T143: Runtime untuk Windows x86-64** (D88): stack `VirtualAlloc`
-  dengan guard page, pergantian konteks Windows x64, Ctrl+C dan
-  penutupan konsol sebagai pengganti SIGTERM, `mio` dengan IOCP, path.
-  Test: suite runtime di bawah Wine di Docker.
-- [ ] **T144: Program untuk Windows** (D88): `hex build --target
-  x86_64-windows`, konvensi panggilan dan objek COFF di kedua backend,
-  unwinding panic, `examples/m1` dan `examples/todo-api` di bawah Wine.
-- [ ] **T145: Binary jadi untuk paket native** (reference §13, D89):
-  `hex publish --native-targets`, prebuilt per target di arsip, dipakai
-  tanpa toolchain Rust, dicek checksum-nya seperti file lain. Test: paket
-  native dipakai di Docker tanpa `cargo`.
-
-### F7b. Stdlib primitif ala JS (D92)
-
-Nama dan perilaku mengikuti JS (stdlib §1 prinsip 5, §3 "JavaScript
-names"); daftar lengkap per modul ada di D92. T147–T149 dikerjakan lebih
-dulu, karena `Encoding` (T118) dan `Crypto` (T121) memakai operasi bit dan
-`Map` baru. Setiap tugas menjaga pesan error untuk nama lama: memakai
-`HashMap`, `Float.sqrt`, `Array.sortBy` atau `Math.random` menunjuk ke
-penggantinya.
+Dikerjakan pertama, sebelum tugas lain di M5: semua kode M5 sesudahnya
+(`Encoding`, `Crypto`, `Http`, `Sql`, contoh) langsung ditulis dengan
+nama baru, dan `Encoding` (T118) serta `Crypto` (T121) memakai operasi
+bit dan `Map` baru. Nama dan perilaku mengikuti JS (stdlib §1 prinsip 5,
+§3 "JavaScript names"); daftar lengkap per modul ada di D92. Setiap tugas
+menjaga pesan error untuk nama lama: memakai `HashMap`, `Float.sqrt`,
+`Array.sortBy` atau `Math.random` menunjuk ke penggantinya. Nomor tugas
+mengikuti urutan keputusan, bukan urutan kerja.
 
 - [ ] **T147: `Map` dan `Set` seperti JS** (stdlib §3, reference §7, D92).
   - **Ganti nama:** `HashMap` → `Map` dan `HashSet` → `Set`, dengan API JS:
@@ -377,6 +201,190 @@ penggantinya.
   - **Test:** setiap fungsi yang mengubah, dipanggil pada `let` biasa,
     memberi error yang menyarankan `let mut` atau bentuk `to...`.
   - Bench (T81) dijalankan sebelum commit.
+### F1. Fondasi byte dan jaringan
+
+- [x] **T117: `Bytes` dan `Bytes.Builder`** (stdlib §3, D90).
+  - **Tipe:** objek runtime sendiri; `slice` tanpa salinan, `length`,
+    `get`, `concat`, `fromString`, `toString` (UTF-8, `result`),
+    `fromArray`, `toArray`. `Bytes.Builder` lewat `let mut`, dengan
+    copy-on-write seperti array.
+  - **Trait:** Eq, Ord, Hash dan Show struktural (Show sebagai hex
+    singkat).
+  - **Jembatan:** `&[u8]` dan `hex_ffi::Bytes` tanpa salinan (reference
+    §13); `Vec<u8>` tetap `array<u8>`.
+  - **Test:** e2e di kedua backend tanpa leak, dan statistik yang
+    menunjukkan slice tidak menyalin.
+  - **Catatan hasil.**
+    - **Objek:** `bytes` menyimpan header, panjang, kapasitas, alamat
+      byte, pemilik, dan penanda alokator. Byte-nya di buffer sendiri
+      (mimalloc, seperti array). `slice` menunjuk ke dalam buffer
+      pemiliknya dan menahan pemilik itu, jadi yang dialokasikan hanya
+      objek slice yang kecil. Ukuran payload buffer yang baru
+      ditambahkan ke hitungan `bytes` di `HEX_STATS`, supaya tes bisa
+      melihat bahwa slice tidak menyalin.
+    - **Modul:** `length`, `get` (`option<int>`, 0–255 atau `None` di
+      luar rentang), `slice` (panik kalau di luar buffer atau mundur,
+      pesannya seperti `String.slice`), `concat`, `fromString`,
+      `toString` (`result<string, string>`, pesan
+      `invalid UTF-8 at byte N`), `fromArray`, dan `toArray`.
+    - **Builder:** `Bytes.Builder.withCapacity`, `push`, dan `append`
+      mengubah tempat lewat `@inout`. `push` panik kalau angkanya di
+      luar 0–255, dengan pesan `byte N is outside 0 to 255`. Perubahan
+      di tempat hanya kalau objek itu pemilik buffernya dan tidak ada
+      referensi lain; kalau tidak, disalin dulu. `append` ke diri
+      sendiri menyalin sumbernya lebih dulu, supaya buffer yang tumbuh
+      tidak merusak byte yang sedang disalin.
+    - **Trait:** `Eq`, `Ord`, dan `Hash` mengikuti byte. `Show` hex
+      kecil tanpa spasi (`hi` menjadi `6869`).
+    - **Jembatan:** parameter `&[u8]` dipinjam lewat `bytes_of`, tanpa
+      salinan. `hex_ffi::Bytes` menyerahkan alokasi `Vec`-nya lewat
+      `hex_bytes_adopt`, juga tanpa salinan; membacanya kembali
+      menyalin, karena pemanggil tetap memegang objek Hex. `Vec<u8>`
+      tetap `array<u8>`. Nama `Bytes` yang dideklarasikan crate itu
+      sendiri (record, variant, atau opaque) tidak tertimpa.
+    - **Test:** unit runtime (slice berbagi pointer yang sama, builder
+      tumbuh, append ke diri sendiri, adopt mempertahankan alokasi,
+      UTF-8, array, urutan, dan salinan saat promosi keluar dari
+      arena). FFI: pointer `into_abi` sama dengan `Vec`-nya, dan
+      peminjaman `&[u8]` tidak menambah objek. E2e `bytebuf` (termasuk
+      copy-on-write dan `HashMap`), panic untuk slice dan `push`, serta
+      50 slice dari satu buffer 8000 byte: hitungan `bytes` di bawah
+      100.000 dan `freed` sama dengan `allocated`. Cranelift dan
+      `--release`, dengan `HEX_LEAK_CHECK`.
+    - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
+      dan Linux tidak dijalankan di mesin ini.
+- [ ] **T118: `Encoding`** (stdlib §6): base64, base64url, hex, UTF-16,
+  dengan `Bytes`. Test: vektor RFC 4648 dan input yang rusak.
+- [ ] **T119: `Net`** (stdlib §5): `Net.listen`, `Net.connect`, baca dan
+  tulis `Bytes`, UDP, `Net.lookup` (DNS lewat resolver sistem di pool
+  blocking); `netError`; socket ditutup saat referensi terakhir hilang
+  (stdlib §1, prinsip 3). Test: echo server lokal, timeout, pembatalan
+  task saat membaca.
+- [ ] **T120: `Url`** (stdlib §5): parse dan bangun URL, query string,
+  percent-encoding, murni dalam Hex; `urlError`. Test: vektor WHATWG yang
+  relevan dan snapshot error.
+
+### F2. Keamanan
+
+- [ ] **T121: `Crypto`** (stdlib §6, D85): SHA-256, SHA-512, HMAC, random
+  yang aman, AES-GCM, Ed25519, perbandingan constant-time;
+  `Crypto.withSeed(n, f)` (stdlib §7). Test: vektor NIST dan RFC 8032.
+- [ ] **T122: `Tls` untuk klien** (stdlib §5, D83): `Tls.connect` di atas
+  `Net`, TLS 1.2 dan 1.3, akar sertifikat dari sistem, SNI dan ALPN,
+  `tlsError` dengan pesan yang jelas (sertifikat kedaluwarsa, nama tidak
+  cocok). Test: server TLS lokal dengan CA buatan test.
+- [ ] **T123: `Tls` untuk server dan `Http.serve(~tls)`**:
+  `Tls.fromFiles(cert, key)`, handshake di task milik koneksi, ALPN
+  `http/1.1`. Test: `Http.serve` lewat TLS, sertifikat yang salah, dan
+  shutdown rapi.
+
+### F3. Klien HTTP
+
+- [ ] **T124: `Http.fetch`** (stdlib §5, D44): HTTP/1.1 dan `https://`,
+  pool koneksi per host, redirect (dengan batas), `~timeout`, `~method`,
+  `~headers`, `~body`; `Http.Response` (`status`, `header`, `text`,
+  `bytes`, `json`). Test: server lokal, redirect berulang, timeout,
+  koneksi yang dipakai ulang (statistik pool).
+- [ ] **T125: `Http.withMock`** (stdlib §7): respons tetap per URL dan log
+  request, hanya di task yang sedang berjalan, jadi test paralel tidak
+  saling melihat. Test: dua test paralel dengan mock berbeda.
+
+### F4. HTTP/2
+
+- [ ] **T126: Server HTTP/2** (stdlib §5, D84): lewat ALPN `h2` di atas
+  TLS; setiap stream di task sendiri, seperti request HTTP/1.1; header dan
+  batas ukuran yang sama dengan HTTP/1.1; shutdown rapi (GOAWAY). Test:
+  klien `h2` di test, banyak stream paralel, flow control, dan
+  benchmark plaintext lewat TLS.
+- [ ] **T127: Klien HTTP/2** (D84): `Http.fetch` memilih HTTP/2 lewat ALPN
+  dan memakai ulang satu koneksi untuk banyak stream (stdlib §5). Test:
+  request paralel ke satu host membuka satu koneksi.
+
+### F5. Halaman HTML
+
+- [ ] **T128: `Html`, `Attr`, `Htmx`** (stdlib §5): elemen sebagai fungsi
+  `name(attributes, children)`, `text` yang selalu di-escape, `Html.raw`,
+  `Attr` (termasuk `type_` dan `Attr.custom`), helper `Htmx` bertipe
+  (`swap(BeforeEnd)`); `Html.t` mengimplementasikan Eq. Ditulis dalam Hex.
+  Test: snapshot render, escape (XSS), dan `Test.equal` pada `Html.t`.
+- [ ] **T129: `Http.html`, body streaming, dan form** (stdlib §5): render
+  langsung ke respons dengan chunked transfer, jadi browser mulai
+  menggambar sebelum halaman selesai; `Http.Request.form` dan `Form.get`
+  (`application/x-www-form-urlencoded`, dan `multipart/form-data` untuk
+  field teks). Test: halaman besar yang mulai terkirim sebelum selesai
+  dirender, dan form dengan karakter khusus.
+- [ ] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
+  menjadi kode Hex yang memakai `Html`/`Attr`/`Htmx`, sudah di-format.
+  Test: snapshot untuk elemen, atribut htmx, teks, dan HTML yang rusak.
+
+### F6. Database
+
+- [ ] **T131: Antarmuka `Sql`** (stdlib §6): `Sql.t` sebagai record fungsi
+  milik driver; pool koneksi, prepared statement, transaksi
+  (`Sql.transaction(db, f)`, rollback saat `Error` atau panic),
+  `Sql.query` dan `Sql.exec`; `sqlError`.
+- [ ] **T132: `@deriving(sql)`** (stdlib §6): konversi baris ke record dan
+  parameter dari record; aturannya diputuskan di tugas ini. Test:
+  snapshot error untuk tipe yang tidak bisa jadi kolom.
+- [ ] **T133: `Sql.connect` dan driver** (D87): `[sql] schemes` di
+  `hex.toml` paket driver; `hex build` meneruskan skema URL ke driver
+  dependency yang cocok. Skema tanpa driver memberi error yang menyarankan
+  `hex add`. Test: dua driver palsu dalam paket `path`.
+- [ ] **T134: `hex/sqlite`** (stdlib §8, D86): `rusqlite` dengan SQLite
+  bawaan lewat `#[export(blocking)]`, di `packages/sqlite`, diterbitkan ke
+  `packages/registry`. Test: CRUD, transaksi, error constraint, tanpa
+  leak.
+- [ ] **T135: `hex/postgres`** (stdlib §8, D86): protokol wire v3 dalam
+  Hex di atas `Net` dan `Tls`, autentikasi SCRAM-SHA-256, prepared
+  statement, pool. Test: PostgreSQL di Docker, query paralel dari banyak
+  task, koneksi putus.
+- [ ] **T136: Benchmark database** (overview, Benchmarks and targets):
+  single dan multiple query gaya TechEmpower, Hex lawan Go dengan
+  PostgreSQL yang sama, masuk `bench/suite.sh` dan penjaganya.
+
+### F7. Test, profil dan CLI
+
+- [ ] **T137: `Bench` dan `hex test -bench`** (stdlib §6–7): fungsi
+  `bench...` dengan `Bench.loop`, waktu per iterasi dan alokasi per
+  iterasi (dari `HEX_STATS`), seperti Go. Test: snapshot keluaran dengan
+  waktu yang disamarkan.
+- [ ] **T138: `hex test -fuzz`** (stdlib §7, D91): input dari tipe
+  parameter, shrinking, korpus di `testdata/fuzz/` yang dijalankan ulang
+  sebagai test biasa. Test: target yang gagal untuk string tertentu
+  ditemukan dan diperkecil, lalu korpusnya dijalankan ulang.
+- [ ] **T139: `hex prof`** (overview, Performance plan): sampler di runtime
+  (timer per worker, stack Hex lewat frame pointer dan tabel kode), fungsi
+  terpanas, dan salinan besar yang tidak terduga dari statistik
+  copy-on-write. Format keluaran diputuskan di tugas ini. Test: program
+  dengan satu fungsi panas yang muncul di urutan pertama.
+- [ ] **T140: Sisa `Flag`** (stdlib §6, D39): yang di luar subset D39,
+  diputuskan di tugas ini. Test: snapshot `--help` dan error.
+
+### F8. Platform
+
+- [ ] **T141: `hex build --target` untuk macOS dan Linux** (overview, D88):
+  triple target, codegen per target (Cranelift dan LLVM), `zig cc` sebagai
+  linker silang, runtime per target, Linux silang dengan musl statis.
+  Error yang jelas kalau `zig` atau runtime target tidak ada. Test: build
+  silang ke keempat target Unix, dijalankan di Docker dan macOS.
+- [ ] **T142: Lapisan platform di runtime** (D88): stack, guard page,
+  pergantian konteks, signal dan path di balik satu modul `platform`,
+  tanpa mengubah perilaku Unix. Test: suite lengkap dan penjaga di macOS
+  dan Linux.
+- [ ] **T143: Runtime untuk Windows x86-64** (D88): stack `VirtualAlloc`
+  dengan guard page, pergantian konteks Windows x64, Ctrl+C dan
+  penutupan konsol sebagai pengganti SIGTERM, `mio` dengan IOCP, path.
+  Test: suite runtime di bawah Wine di Docker.
+- [ ] **T144: Program untuk Windows** (D88): `hex build --target
+  x86_64-windows`, konvensi panggilan dan objek COFF di kedua backend,
+  unwinding panic, `examples/m1` dan `examples/todo-api` di bawah Wine.
+- [ ] **T145: Binary jadi untuk paket native** (reference §13, D89):
+  `hex publish --native-targets`, prebuilt per target di arsip, dipakai
+  tanpa toolchain Rust, dicek checksum-nya seperti file lain. Test: paket
+  native dipakai di Docker tanpa `cargo`.
+
+### F9. `Date` (D92)
+
 - [ ] **T153: `Date`** (stdlib §4, D92), di `std`:
   - **Fungsi:** `now`, `make`, `fromTime`, `fromString` (ISO 8601,
     `option`), `local`, `utc`, getter dan setter lokal dan UTC (setter
@@ -388,7 +396,7 @@ penggantinya.
   - **Test:** dibandingkan dengan `Date` di Node untuk beberapa zona
     (`TZ=...`), di macOS dan Linux.
 
-### F8. Penutup
+### F10. Penutup
 
 - [ ] **T146: Penerimaan M5.** Aplikasi contoh `examples/m5/` jalan persis
   seperti ditulis, dengan kedua backend, di macOS dan Linux, dan binary
