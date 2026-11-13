@@ -308,13 +308,38 @@ mengikuti urutan keputusan, bukan urutan kerja.
       sibuk (load 17), bukan regresi. `rebuild.hex.ms` sendiri 21% lebih
       cepat; hanya rasionya terhadap Go yang naik.
 
-- [ ] **T151: `String` seperti JS** (stdlib §3, D92):
+- [x] **T151: `String` seperti JS** (stdlib §3, D92):
   - `trimStart`, `trimEnd`, `includes`, `indexOf`, `lastIndexOf`.
   - `replace`, `replaceAll`, `toUpperCase`, `toLowerCase` (Unicode penuh),
     `repeat`, `padStart`, `padEnd`, `fromCodePoint`.
   - `slice` dengan indeks negatif dan rentang yang dipotong; tetap panic
     di tengah karakter.
   - **Test:** teks non-ASCII dan offset byte.
+  - **Catatan hasil:**
+    - **Runtime:** `trimStart`, `trimEnd`, `replace` (yang pertama),
+      `replaceAll` (pola kosong menyisip di antara setiap karakter, seperti
+      JS), `toUpperCase`/`toLowerCase` dengan pemetaan Unicode penuh
+      (`"straße"` menjadi `"STRASSE"`, sigma akhir menjadi `ς`), `repeat`,
+      pad, dan pencarian offset.
+    - **Ditulis dalam Hex:** `includes`, `indexOf`/`lastIndexOf` (offset
+      byte, `None` menggantikan `-1`), `repeat` (panic untuk jumlah
+      negatif), `padStart`/`padEnd`, `fromCodePoint -> option<string>`
+      (lewat `Char.fromCodePoint`).
+    - **D93 (usulan dipakai, menunggu konfirmasi):** panjang target pad
+      dihitung dalam karakter, sehingga `"é"->String.padStart(3, " ")`
+      memberi `"  é"`; teks pengganti `replace` dipakai apa adanya, tanpa
+      pola `$&` JS. Argumen pad wajib diberikan, karena argumen opsional
+      di Hex selalu berlabel (`"7"->String.padStart(3, "0")` tetap sama
+      dengan JS).
+    - **`slice` seperti JS:** indeks negatif dihitung dari belakang,
+      rentang dipotong, dan `start >= end` memberi `""`. Resolusi indeks
+      ada di runtime, jadi panic untuk batas di tengah karakter tetap
+      menunjuk baris pemanggil, dengan offset yang sudah diresolusi
+      (`slice 0..2 cuts the character at byte 2` untuk `slice(0, -4)`).
+      Panic "out of bounds" dan "starts after it ends" hilang.
+    - **Test:** unit test runtime (offset byte non-ASCII, pad dengan
+      karakter dua byte, pola kosong) dan e2e untuk semuanya.
+
 - [ ] **T152: `Array`, `Option` dan `Result` seperti JS** (stdlib §3,
   reference §7, D92).
   - **Mengubah `let mut` (D9):** `pop`, `shift`, `unshift`,

@@ -2284,14 +2284,48 @@ h|é|
 }
 
 #[test]
+fn strings_like_javascript() {
+    // T151 (D92, D93): the `String` functions of JS, with byte offsets
+    // (D13) and padding counted in characters.
+    let run = run(
+        "strings",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let s = "  héllo, wörld  "
+  Console.log((s->String.trimStart, s->String.trimEnd))
+  Console.log((s->String.includes("wö"), s->String.includes("x"), s->String.indexOf("l"), s->String.lastIndexOf("l"), s->String.indexOf("x")))
+  Console.log(("a-b-c"->String.replace("-", "+"), "a-b-c"->String.replaceAll("-", "+"), "ab"->String.replaceAll("", "."), "$1"->String.replace("1", "$&")))
+  Console.log(("straße"->String.toUpperCase, "ΣΑΣ"->String.toLowerCase, "ab"->String.repeat(3), "x"->String.repeat(0)))
+  Console.log(("7"->String.padStart(3, "0"), "é"->String.padStart(3, " "), "ab"->String.padEnd(5, "xy"), "long"->String.padStart(2, "0"), "a"->String.padEnd(3, "")))
+  Console.log((String.fromCodePoint(0x1F600), String.fromCodePoint(0xD800), String.fromCodePoint(-1)))
+  let t = "héllo"
+  Console.log((t->String.slice(1, 3), t->String.slice(-3, 6), t->String.slice(0, 99), t->String.slice(4, 2), t->String.slice(-99, 1)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"("héllo, wörld  ", "  héllo, wörld")
+(true, false, Some(5), Some(14), None)
+("a+b-c", "a+b+c", ".a.b.", "$$&")
+("STRASSE", "σας", "ababab", "")
+("007", "  é", "abxyx", "long", "a")
+(Some("😀"), None, None)
+("é", "llo", "héllo", "", "h")
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn slicing_a_string_wrongly_panics_at_the_call() {
     let body = |range: &str| format!("  let s = \"héllo\"\n  let _ = s->String.slice({range})");
     let message = "slice 0..2 cuts the character at byte 2";
     panics("slice_inside", &body("0, 2"), message, 11);
-    let message = "slice 2..9 out of bounds for string of length 6";
-    panics("slice_past", &body("2, 9"), message, 11);
-    let message = "slice 3..1 starts after it ends";
-    panics("slice_backwards", &body("3, 1"), message, 11);
+    // A negative index counts from the end (D92), and may cut one too.
+    panics("slice_negative", &body("0, -4"), message, 11);
 }
 
 #[test]

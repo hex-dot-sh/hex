@@ -2336,3 +2336,27 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   untuk Pertanyaan 9, dengan daftar di atas. Hanya `Map` dan `Set` seperti
   JS; `Map`/`Set` terurut dan `List` dihapus dari `core`.
 - **Status:** diputuskan (Damaera, 2026-11-13)
+
+## [2026-11-14] D93. Satuan `padStart`/`padEnd` dan `$` di `replace` (T151)
+- **Konteks:** D92 meminta nama dan perilaku JS untuk `String`. Ada dua
+  hal yang tidak bisa ditiru langsung:
+  - Di JS, panjang target `padStart`/`padEnd` dihitung dalam satuan
+    UTF-16. Di Hex, `String.length` menghitung byte (D13), dan menambah
+    pad per byte bisa memotong karakter di tengah.
+  - Di JS, teks pengganti `replace`/`replaceAll` membaca pola `$&`,
+    `` $` ``, `$'` dan `$$`, bahkan kalau polanya string biasa.
+- **Pertanyaan 1: satuan pad.**
+  - (a) **Karakter (code point):** `"é"->String.padStart(3, " ")`
+    memberi `"  é"`, jadi teks tetap rata. Pad yang tidak muat dipotong per
+    karakter, seperti JS.
+  - (b) Byte, sama dengan `String.length`; pad dipotong di batas karakter,
+    jadi hasilnya bisa lebih pendek dari target.
+  - **Usulan:** (a). Indeks `indexOf`, `lastIndexOf` dan `slice` tetap
+    byte (D13), karena hasilnya dipakai sebagai offset untuk `slice`.
+- **Pertanyaan 2: `$` di teks pengganti.**
+  - (a) **Teks pengganti dipakai apa adanya;** pola `$` JS tidak dibaca.
+    Pola dengan `$&` menunggu `Regex`.
+  - (b) Seperti JS, `$&` dan kawan-kawan dibaca.
+  - **Usulan:** (a): perilaku JS ini jarang disengaja dan mudah
+    mengejutkan.
+- **Status:** usulan dipakai di T151; menunggu konfirmasi.

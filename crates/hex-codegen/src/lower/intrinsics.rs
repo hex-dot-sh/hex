@@ -73,6 +73,16 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("String", "startsWith", "hex_string_starts_with"),
     ("String", "endsWith", "hex_string_ends_with"),
     ("String", "chars", "hex_string_chars"),
+    ("String", "trimStart", "hex_string_trim_start"),
+    ("String", "trimEnd", "hex_string_trim_end"),
+    ("String", "found", "hex_string_index_of"),
+    ("String", "foundLast", "hex_string_last_index_of"),
+    ("String", "replace", "hex_string_replace"),
+    ("String", "replaceAll", "hex_string_replace_all"),
+    ("String", "toUpperCase", "hex_string_upper"),
+    ("String", "toLowerCase", "hex_string_lower"),
+    ("String", "repeated", "hex_string_repeat"),
+    ("String", "padded", "hex_string_pad"),
     ("Bytes", "at", "hex_bytes_at"),
     ("Bytes", "concat", "hex_bytes_concat"),
     ("Bytes", "fromString", "hex_bytes_from_string"),
@@ -305,8 +315,9 @@ impl Builder<'_, '_> {
             }
             // Any error as an `Error.t` (D16), for `Error.context`.
             (("Error", "from"), [error]) => self.as_error_value(*error, &types[0], span),
-            // The bytes from `start` to `end`; panics here, at the call,
-            // when they are not a part of the string (D12).
+            // The bytes from `start` to `end`, read as JS does (D92);
+            // panics here, at the call, when a bound cuts a character
+            // (D13).
             (("String", "slice"), [text, start, end]) => {
                 let args = vec![*text, *start, *end];
                 let ok = Value::Runtime("hex_string_slice_ok", args.clone());

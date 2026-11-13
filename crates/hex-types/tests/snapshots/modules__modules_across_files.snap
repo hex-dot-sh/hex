@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"open Geometry\\n\\\n         let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})\\n\\\n         let q: Geometry.point = Geometry.Vec.double(p)\\n\\\n         let i = Geometry.makeId(1)->Geometry.next\\n\\\n         let label = Geometry.show(i)\\n\\\n         let near = close(1.0, 1.0)\\n\\\n         let first = Net.Http.port\\n\\\n         let total = Math.pi\\n\\\n         let json = (User.toJson, User.fromJson, User.createFromJson)\\n\",\n&[(\"geometry.hex\", GEOMETRY),\n(\"user.hex\",\n\"@deriving(json)\\npub type t = {name: string}\\n\\\n                 @deriving(json)\\npub type create = {name: string}\\n\",),\n(\"net/http.hex\", \"pub let port = 8080\\n\"),\n(\"unused.hex\", \"let broken: int = \\\"never read\\\"\\n\"),],)"
 ---
-loaded: [std/prelude.hex, geometry.hex, net/http.hex, std/math.hex, std/array.hex, std/string.hex, std/integer.hex, std/float.hex, std/option.hex, std/map.hex, std/json.hex, user.hex]
+loaded: [std/prelude.hex, geometry.hex, net/http.hex, std/math.hex, std/array.hex, std/char.hex, std/option.hex, std/string.hex, std/integer.hex, std/float.hex, std/map.hex, std/json.hex, user.hex]
 p: Geometry.point
 q: Geometry.point
 i: Geometry.id

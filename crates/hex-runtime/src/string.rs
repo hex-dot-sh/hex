@@ -173,23 +173,33 @@ pub unsafe extern "C" fn hex_string_chars(object: *const Header) -> *mut Header 
     array
 }
 
+/// An index of `String.slice` as JS reads it: from the end when
+/// negative, and clamped to `0..=len` (D92).
+fn index_in(index: i64, len: i64) -> i64 {
+    if index < 0 {
+        (len + index).max(0)
+    } else {
+        index.min(len)
+    }
+}
+
+/// The byte range `String.slice(object, start, end)` takes; empty when the
+/// start is not before the end.
+unsafe fn slice_range(object: *const Header, start: i64, end: i64) -> (usize, usize) {
+    let len = text(object).len() as i64;
+    let (from, to) = (index_in(start, len), index_in(end, len));
+    (from as usize, to.max(from) as usize)
+}
+
 /// Why `String.slice(object, start, end)` cannot be taken, if it cannot:
-/// the range is outside the string, backwards, or cuts a character.
+/// a bound cuts a character.
 unsafe fn slice_problem(object: *const Header, start: i64, end: i64) -> Option<String> {
     let whole = text(object);
-    let len = whole.len() as i64;
-    if start < 0 || end > len {
-        return Some(format!(
-            "slice {start}..{end} out of bounds for string of length {len}"
-        ));
-    }
-    if start > end {
-        return Some(format!("slice {start}..{end} starts after it ends"));
-    }
-    for at in [start, end] {
-        if !whole.is_char_boundary(at as usize) {
+    let (from, to) = slice_range(object, start, end);
+    for at in [from, to] {
+        if !whole.is_char_boundary(at) {
             return Some(format!(
-                "slice {start}..{end} cuts the character at byte {at}"
+                "slice {from}..{to} cuts the character at byte {at}"
             ));
         }
     }
@@ -232,8 +242,139 @@ pub unsafe extern "C" fn hex_string_slice(
     start: i64,
     end: i64,
 ) -> *mut Header {
-    let part = &bytes(object)[start as usize..end as usize];
+    let (from, to) = slice_range(object, start, end);
+    let part = &bytes(object)[from..to];
     hex_string_new(part.as_ptr(), part.len() as u64)
+}
+
+/// `String.trimStart`.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_trim_start(object: *const Header) -> *mut Header {
+    string(text(object).trim_start())
+}
+
+/// `String.trimEnd`.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_trim_end(object: *const Header) -> *mut Header {
+    string(text(object).trim_end())
+}
+
+/// The byte offset of the first `part` in `object`, or -1.
+///
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_index_of(object: *const Header, part: *const Header) -> i64 {
+    text(object).find(text(part)).map_or(-1, |at| at as i64)
+}
+
+/// The byte offset of the last `part` in `object`, or -1.
+///
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_last_index_of(
+    object: *const Header,
+    part: *const Header,
+) -> i64 {
+    text(object).rfind(text(part)).map_or(-1, |at| at as i64)
+}
+
+/// `object` with the first `pattern` replaced by `with`, taken as it is
+/// (D93).
+///
+/// # Safety
+///
+/// All three must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_replace(
+    object: *const Header,
+    pattern: *const Header,
+    with: *const Header,
+) -> *mut Header {
+    string(&text(object).replacen(text(pattern), text(with), 1))
+}
+
+/// `object` with every `pattern` replaced by `with`; an empty pattern
+/// matches between every two characters and at both ends, as in JS.
+///
+/// # Safety
+///
+/// All three must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_replace_all(
+    object: *const Header,
+    pattern: *const Header,
+    with: *const Header,
+) -> *mut Header {
+    string(&text(object).replace(text(pattern), text(with)))
+}
+
+/// `String.toUpperCase`: Unicode's full mapping, so `"ß"` gives `"SS"`.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_upper(object: *const Header) -> *mut Header {
+    string(&text(object).to_uppercase())
+}
+
+/// `String.toLowerCase`, with a final sigma as `ς`.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_lower(object: *const Header) -> *mut Header {
+    string(&text(object).to_lowercase())
+}
+
+/// `object` `count` times; the caller checked that `count` is not negative.
+///
+/// # Safety
+///
+/// `object` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_repeat(object: *const Header, count: i64) -> *mut Header {
+    string(&text(object).repeat(count as usize))
+}
+
+/// `object` padded with `pad`, repeated and cut, to `length` characters
+/// (D93): at the start for `padStart`, at the end for `padEnd`. Unchanged
+/// when it is that long already or `pad` is empty.
+///
+/// # Safety
+///
+/// Both must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_pad(
+    object: *const Header,
+    length: i64,
+    pad: *const Header,
+    at_start: bool,
+) -> *mut Header {
+    let (whole, pad) = (text(object), text(pad));
+    let have = whole.chars().count() as i64;
+    if have >= length || pad.is_empty() {
+        return string(whole);
+    }
+    let fill: String = pad.chars().cycle().take((length - have) as usize).collect();
+    if at_start {
+        string(&format!("{fill}{whole}"))
+    } else {
+        string(&format!("{whole}{fill}"))
+    }
 }
 
 /// The bytes of the string `object`, which the caller keeps alive.
@@ -318,18 +459,52 @@ mod tests {
                 owned(hex_string_slice_message(he, 0, 2)),
                 "slice 0..2 cuts the character at byte 2"
             );
+            // As in JS: negative from the end, clamped, empty backwards.
+            assert_eq!(owned(hex_string_slice(he, 1, 9)), "é");
+            assert_eq!(owned(hex_string_slice(he, -2, 3)), "é");
+            assert_eq!(owned(hex_string_slice(he, -9, 1)), "h");
+            assert_eq!(owned(hex_string_slice(he, 2, 1)), "");
+            assert!(!hex_string_slice_ok(he, 0, -1));
             assert_eq!(
-                owned(hex_string_slice_message(he, 1, 9)),
-                "slice 1..9 out of bounds for string of length 3"
+                owned(hex_string_slice_message(he, 0, -1)),
+                "slice 0..2 cuts the character at byte 2"
             );
-            assert_eq!(
-                owned(hex_string_slice_message(he, 2, 1)),
-                "slice 2..1 starts after it ends"
-            );
-            assert_eq!(
-                owned(hex_string_slice_message(he, -1, 1)),
-                "slice -1..1 out of bounds for string of length 3"
-            );
+            let ab = string("añb");
+            let checks = [(&ab, 0, -1, "añ"), (&ab, -1, 9, "b")];
+            for (text, start, end, part) in checks {
+                assert_eq!(owned(hex_string_slice(*text, start, end)), part);
+            }
+            let x = string("x");
+            let pairs = [
+                (hex_string_trim_start(s), "héllo, wörld \n"),
+                (hex_string_trim_end(s), "  héllo, wörld"),
+                (hex_string_upper(ab), "AÑB"),
+                (hex_string_replace(s, comma, x), "  héllox wörld \n"),
+                (hex_string_repeat(x, 3), "xxx"),
+                (hex_string_pad(x, 3, he, true), "héx"),
+                (hex_string_pad(x, 4, he, false), "xhéh"),
+                (hex_string_pad(ab, 2, x, true), "añb"),
+                (hex_string_pad(x, 3, empty, true), "x"),
+                (hex_string_replace_all(he, empty, x), "xhxéx"),
+            ];
+            for (made, expected) in pairs {
+                assert_eq!(owned(made), expected);
+            }
+            let csv = string("a,b,,c");
+            let pair = string(",,");
+            assert_eq!(hex_string_index_of(csv, pair), 3);
+            assert_eq!(hex_string_last_index_of(csv, comma), 4);
+            assert_eq!(hex_string_index_of(csv, x), -1);
+            assert_eq!(hex_string_index_of(csv, empty), 0);
+            assert_eq!(hex_string_last_index_of(csv, empty), 6);
+            // Byte offsets (D13): `ö` is after the two bytes of `é`.
+            let o = string("ö");
+            assert_eq!(hex_string_index_of(s, o), 11);
+            for object in [csv, pair, o] {
+                hex_dec(object);
+            }
+            hex_dec(x);
+            hex_dec(ab);
             for object in [s, comma, empty, he] {
                 hex_dec(object);
             }
