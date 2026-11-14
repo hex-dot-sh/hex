@@ -1088,6 +1088,18 @@ dan `rustls-native-certs` membaca akar dari berkas sistem di Linux.
         sebelum T124. `examples/todo-api` tetap sekitar +12 ms karena
         modul prelude.
 
+
+**Status F3 dan F4 (2026-11-14): selesai.** T124–T127 lolos di macOS:
+643 test, clippy, dan penjaga tanpa regresi. Penjaga lolos untuk
+pertama kali sejak F0, karena checker kini lebih cepat dari baseline
+(`compile.hex.ms` 5.529 ms). Di Linux (D47), `scripts/linux.sh` arm64
+lolos dari 9c87242 dan `--platform linux/amd64` dari 1d96932: fmt,
+clippy, 643 test tanpa gagal, contoh dengan kedua backend, dan
+statistik tanpa regresi. Di amd64 lewat QEMU, dua test HTTP/2 ternyata
+bergantung pada timing; keduanya diperbaiki (1d96932 dan commit
+sebelumnya). Perbaikan itu hanya menyentuh test, jadi arm64 tidak
+diulang.
+
 ### F5. Halaman HTML
 
 - [ ] **T128: `Html`, `Attr`, `Htmx`** (stdlib §5): elemen sebagai fungsi
