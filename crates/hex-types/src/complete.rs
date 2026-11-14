@@ -106,7 +106,7 @@ pub fn complete(
     let lower = prefix.to_lowercase();
     out.retain(|item| item.label.to_lowercase().starts_with(&lower) && item.label != PLACEHOLDER);
     out.sort_by(|a, b| a.label.cmp(&b.label));
-    out.dedup_by(|a, b| a.label == b.label && a.insert == b.insert);
+    out.dedup_by(|a, b| a.label == b.label && a.insert == b.insert && a.kind == b.kind);
     out
 }
 
@@ -200,7 +200,10 @@ fn scope_items(analysis: &Analysis, modules: &[String]) -> Vec<Completion> {
     let mut extra: Vec<&str> = STDLIB_MODULES.to_vec();
     extra.extend(modules.iter().map(String::as_str));
     for module in extra {
-        if out.iter().any(|c| c.label == module) {
+        if out
+            .iter()
+            .any(|c| c.label == module && c.kind == SymbolKind::Module)
+        {
             continue;
         }
         out.push(Completion {

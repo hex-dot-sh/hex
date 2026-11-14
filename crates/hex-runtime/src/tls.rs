@@ -361,7 +361,11 @@ fn warn_unchecked() {
 
 /// The client settings for `ca` (the system's roots when empty), `alpn`
 /// and `reject`.
-fn client_config(ca: &str, alpn: Vec<Vec<u8>>, reject: bool) -> Result<ClientConfig, String> {
+pub(crate) fn client_config(
+    ca: &str,
+    alpn: Vec<Vec<u8>>,
+    reject: bool,
+) -> Result<ClientConfig, String> {
     let builder = ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;

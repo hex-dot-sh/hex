@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let sum = (xs: array<int>) => {\\n  let mut total = 0\\n  \\\n         xs->Lib.each(x => total = total + x)\\n  \\\n         Lib.register(() => total = 0)\\n  total\\n}\\n\",\n&[(\"lib.hex\",\n\"pub let each = (xs: array<int>, f: int => unit) => xs->Array.forEach(f)\\n\\\n             let handlers = (f: () => unit) => [f]\\n\\\n             pub let register = (f: () => unit) => {\\n  let _ = handlers(f)\\n  ()\\n}\\n\",)],)"
 ---
-loaded: [std/prelude.hex, std/array.hex, lib.hex]
+loaded: [std/prelude.hex, std/char.hex, std/option.hex, std/string.hex, std/array.hex, std/duration.hex, std/log.hex, std/net.hex, std/map.hex, std/fs.hex, std/bytes.hex, std/tls.hex, lib.hex]
 sum: array<int> => int
 
 error: `Lib.register` may keep this closure and call it after this function returns

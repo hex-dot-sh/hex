@@ -122,7 +122,25 @@ fn run_file(dir: &Path, file: &Path, args: &[&str]) -> Run {
     run_built(dir, file, args, &[])
 }
 
+/// [`run`], with more environment variables.
+fn run_with_env(name: &str, source: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
+    let dir = workdir(name);
+    let file = dir.join(format!("{name}.hex"));
+    std::fs::write(&file, source).unwrap();
+    run_built_env(&dir, &file, args, &[], env)
+}
+
 fn run_built(dir: &Path, file: &Path, args: &[&str], flags: &[&str]) -> Run {
+    run_built_env(dir, file, args, flags, &[])
+}
+
+fn run_built_env(
+    dir: &Path,
+    file: &Path,
+    args: &[&str],
+    flags: &[&str],
+    env: &[(&str, &str)],
+) -> Run {
     let built = hex_build_with(dir, file, flags);
     let (_, stderr) = text(&built);
     assert!(built.status.success(), "hex build failed:\n{stderr}");
@@ -130,6 +148,7 @@ fn run_built(dir: &Path, file: &Path, args: &[&str], flags: &[&str]) -> Run {
     let output = Command::new(dir.join(stem))
         .args(args)
         .env("HEX_LEAK_CHECK", "1")
+        .envs(env.iter().copied())
         .output()
         .expect("the program runs");
     let (stdout, stderr) = text(&output);
@@ -4466,7 +4485,9 @@ let toResponse = (e: error): Http.response =>
 
 let tag = (name: string): Http.middleware => (req, next) => {
   let res = next(req)
-  {...res, headers: Array.concat(res.headers, [("x-mw", name)])}
+  let mut headers = res.headers
+  headers->Http.Headers.append("x-mw", name)
+  {...res, headers}
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
@@ -5264,7 +5285,7 @@ fn http_test_turns_a_panic_into_500() {
   ->Http.get("/hi/:name", req => Ok(Http.text(`hi ${req->Http.param("name")}`)))
 "#;
     let tests = r#"let testRoutes = () => {
-  Test.equal(Http.test(app(), Http.Request.get("/hi/ann?x=1")).body, "hi ann")
+  Test.equal(Http.test(app(), Http.Request.get("/hi/ann?x=1"))->Http.Response.text, "hi ann")
   Test.equal(Http.test(app(), Http.Request.get("/boom")).status, 500)
   Test.equal(Http.test(app(), Http.Request.delete("/hi/ann")).status, 405)
 }
@@ -7379,4 +7400,418 @@ Error(cannot read {dir}/missing.pem: not found)
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
     assert_eq!(server.status, 0, "{}", server.stderr);
+}
+
+/// A plain HTTP/1.1 server for `Http.fetch`, in the test's own process: it
+/// answers by path and counts the connections it accepted.
+struct Origin {
+    port: u16,
+    connections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Origin {
+    fn start() -> Origin {
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = connections.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let counted = counted.clone();
+                std::thread::spawn(move || Origin::serve(stream, port, &counted));
+            }
+        });
+        Origin { port, connections }
+    }
+
+    fn serve(
+        mut stream: std::net::TcpStream,
+        port: u16,
+        connections: &std::sync::atomic::AtomicUsize,
+    ) {
+        use std::io::{Read, Write};
+        let mut buf = Vec::new();
+        loop {
+            let end = loop {
+                if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break at + 4;
+                }
+                let mut chunk = [0u8; 4096];
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..end]).to_string();
+            buf.drain(..end);
+            let mut lines = head.split("\r\n");
+            let mut start = lines.next().unwrap().split(' ');
+            let (method, path) = (start.next().unwrap(), start.next().unwrap());
+            let headers: Vec<(String, String)> = lines
+                .filter_map(|l| l.split_once(':'))
+                .map(|(n, v)| (n.trim().to_ascii_lowercase(), v.trim().to_string()))
+                .collect();
+            let header = |name: &str| {
+                headers
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map_or("-".to_string(), |(_, v)| v.clone())
+            };
+            let length: usize = header("content-length").parse().unwrap_or(0);
+            while buf.len() < length {
+                let mut chunk = [0u8; 4096];
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let body: Vec<u8> = buf.drain(..length).collect();
+            let ok = |text: &str| {
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\n\r\n{text}",
+                    text.len()
+                )
+                .into_bytes()
+            };
+            let moved = |status: &str, to: &str| {
+                format!("HTTP/1.1 {status}\r\nlocation: {to}\r\ncontent-length: 0\r\n\r\n")
+                    .into_bytes()
+            };
+            let answer = match path {
+                "/hello" => ok("hello"),
+                "/echo" => ok(&format!(
+                    "{method} type={} auth={} agent={} accept={} x-a={} body={}",
+                    header("content-type"),
+                    header("authorization"),
+                    header("user-agent"),
+                    header("accept"),
+                    header("x-a"),
+                    String::from_utf8_lossy(&body)
+                )),
+                "/count" => ok(&connections
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .to_string()),
+                "/loop" => moved("302 Found", "/loop"),
+                "/see-other" => moved("303 See Other", "/echo"),
+                "/moved" => moved("301 Moved Permanently", "/echo"),
+                "/kept" => moved("307 Temporary Redirect", "echo"),
+                "/away" => moved(
+                    "308 Permanent Redirect",
+                    &format!("http://localhost:{port}/echo"),
+                ),
+                "/slow" => {
+                    std::thread::sleep(Duration::from_secs(3));
+                    ok("late")
+                }
+                "/chunked" => b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n\
+                    3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n"
+                    .to_vec(),
+                "/close" => {
+                    let _ = stream.write_all(b"HTTP/1.0 200 OK\r\n\r\nuntil the end");
+                    return;
+                }
+                "/headers" => b"HTTP/1.1 204 No Content\r\nset-cookie: a=1\r\nX-Multi: 1\r\n\
+                    set-cookie: b=2\r\nx-multi: 2\r\n\r\n"
+                    .to_vec(),
+                "/bytes" => b"HTTP/1.1 500 Oops\r\ncontent-length: 3\r\n\r\n\xff\x00A".to_vec(),
+                "/garbage" => b"NOT HTTP AT ALL\r\n\r\n".to_vec(),
+                p if p.starts_with("/to/") => {
+                    let n: u32 = p[4..].parse().unwrap_or(0);
+                    if n == 0 {
+                        ok("arrived")
+                    } else {
+                        moved("302 Found", &format!("/to/{}", n - 1))
+                    }
+                }
+                _ => b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n".to_vec(),
+            };
+            if stream.write_all(&answer).is_err() {
+                return;
+            }
+        }
+    }
+
+    fn connections(&self) -> usize {
+        self.connections.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn fetch_like_whatwg() {
+    // T124 (stdlib §5, D44, D95, D100): `Http.fetch` against a server in
+    // this process. Connections are kept and used again; redirects are
+    // followed (up to 20), changed to GET as the fetch standard says, and
+    // lose credentials on another origin; `~redirect` and `~timeout`;
+    // bodies of each kind with JS's content-type; 4xx and 5xx are `Ok`.
+    let origin = Origin::start();
+    let closed = free_port();
+    let run = run(
+        "fetchplain",
+        r#"let shown = (r: result<Http.response, httpError>): string =>
+  switch r {
+  | Ok(res) => `${res.status} "${res.statusText}" ok=${res->Http.Response.ok} redirected=${res.redirected} ${res.url} | ${res->Http.Response.text}`
+  | Error(e) => `error ${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = `http://127.0.0.1:${args[0]}`
+  let say = (name: string, r: result<Http.response, httpError>) => Console.log(`${name}: ${shown(r)}`)
+  say("hello", Http.fetch(`${base}/hello`))
+  say("hello", Http.fetch(`${base}/hello#top`))
+  say("count", Http.fetch(`${base}/count`))
+  say("text", Http.fetch(`${base}/echo`, ~method="post", ~body=Http.Text("hi"), ~headers=[("X-A", " 1 ")]))
+  say("json", Http.fetch(`${base}/echo`, ~method="PUT", ~body=Http.Json(Json.object([("n", Json.int(7))]))))
+  say("form", Http.fetch(`${base}/echo`, ~method="POST", ~body=Http.Form(Url.SearchParams.fromEntries([("a", "1"), ("b", "x y")]))))
+  say("bytes", Http.fetch(`${base}/echo`, ~method="patch", ~body=Http.Bytes(Bytes.fromString("raw")), ~headers=[("content-type", "app/x"), ("accept", "text/plain"), ("user-agent", "me")]))
+  say("empty", Http.fetch(`${base}/echo`, ~method="DELETE"))
+  say("chain", Http.fetch(`${base}/to/3`))
+  say("twenty", Http.fetch(`${base}/to/20`))
+  say("loop", Http.fetch(`${base}/loop`))
+  say("manual", Http.fetch(`${base}/to/1`, ~redirect=Http.Redirect.Manual))
+  say("refused", Http.fetch(`${base}/to/1`, ~redirect=Http.Redirect.Error))
+  say("303", Http.fetch(`${base}/see-other`, ~method="POST", ~body=Http.Text("gone")))
+  say("301", Http.fetch(`${base}/moved`, ~method="POST", ~body=Http.Text("gone")))
+  say("307", Http.fetch(`${base}/kept`, ~method="POST", ~body=Http.Text("kept"), ~headers=[("authorization", "secret")]))
+  say("308", Http.fetch(`${base}/away`, ~method="POST", ~body=Http.Text("kept"), ~headers=[("authorization", "secret")]))
+  say("chunked", Http.fetch(`${base}/chunked`))
+  say("close", Http.fetch(`${base}/close`))
+  say("missing", Http.fetch(`${base}/nothing`))
+  say("bytes", Http.fetch(`${base}/bytes`))
+  switch Http.fetch(`${base}/headers`) {
+  | Ok(res) => {
+      Console.log(res.headers->Http.Headers.get("X-MULTI"))
+      Console.log(res.headers->Http.Headers.get("set-cookie"))
+      Console.log(res.headers->Http.Headers.has("nope"))
+      Console.log(res.headers->Http.Headers.entries)
+      Console.log(res->Http.Response.bytes->Bytes.length)
+    }
+  | Error(e) => Console.log(e)
+  }
+  say("garbage", Http.fetch(`${base}/garbage`))
+  say("timeout", Http.fetch(`${base}/slow`, ~timeout=Duration.milliseconds(300)))
+  Console.log(Task.timeout(~ms=300, () => shown(Http.fetch(`${base}/slow`))))
+  say("closed", Http.fetch(`http://127.0.0.1:${args[1]}/`))
+  say("unknown", Http.fetch("http://no-such-host.invalid/"))
+  say("url", Http.fetch("not a url"))
+  say("scheme", Http.fetch("ftp://example.com/x"))
+  say("user", Http.fetch(`http://me:pw@127.0.0.1:${args[0]}/hello`))
+  say("count", Http.fetch(`${base}/count`))
+  let panics = (f: () => result<Http.response, httpError>) =>
+    switch Task.isolate(f) {
+    | Ok(_) => Console.log("no panic")
+    | Error(p) => Console.log(p.message)
+    }
+  panics(() => Http.fetch(`${base}/echo`, ~body=Http.Text("x")))
+  panics(() => Http.fetch(`${base}/echo`, ~headers=[("x-a", "1\u{d}\nx-b: 2")]))
+  panics(() => Http.fetch(`${base}/echo`, ~headers=[("x a", "1")]))
+  panics(() => Http.fetch(`${base}/echo`, ~method="GET /x"))
+  Ok()
+}
+"#,
+        &[&origin.port.to_string(), &closed.to_string()],
+    );
+    let base = format!("http://127.0.0.1:{}", origin.port);
+    let echo = format!("{base}/echo");
+    let away = format!("http://localhost:{}/echo", origin.port);
+    assert_eq!(
+        run.stdout,
+        format!(
+            "\
+hello: 200 \"OK\" ok=true redirected=false {base}/hello | hello
+hello: 200 \"OK\" ok=true redirected=false {base}/hello | hello
+count: 200 \"OK\" ok=true redirected=false {base}/count | 1
+text: 200 \"OK\" ok=true redirected=false {echo} | POST type=text/plain;charset=UTF-8 auth=- agent=hex accept=*/* x-a=1 body=hi
+json: 200 \"OK\" ok=true redirected=false {echo} | PUT type=application/json auth=- agent=hex accept=*/* x-a=- body={{\"n\":7}}
+form: 200 \"OK\" ok=true redirected=false {echo} | POST type=application/x-www-form-urlencoded;charset=UTF-8 auth=- agent=hex accept=*/* x-a=- body=a=1&b=x+y
+bytes: 200 \"OK\" ok=true redirected=false {echo} | patch type=app/x auth=- agent=me accept=text/plain x-a=- body=raw
+empty: 200 \"OK\" ok=true redirected=false {echo} | DELETE type=- auth=- agent=hex accept=*/* x-a=- body=
+chain: 200 \"OK\" ok=true redirected=true {base}/to/0 | arrived
+twenty: 200 \"OK\" ok=true redirected=true {base}/to/0 | arrived
+loop: error TooManyRedirects(\"{base}/loop\")
+manual: 302 \"Found\" ok=false redirected=false {base}/to/1 | 
+refused: error RedirectNotAllowed(\"{base}/to/1\")
+303: 200 \"OK\" ok=true redirected=true {echo} | GET type=- auth=- agent=hex accept=*/* x-a=- body=
+301: 200 \"OK\" ok=true redirected=true {echo} | GET type=- auth=- agent=hex accept=*/* x-a=- body=
+307: 200 \"OK\" ok=true redirected=true {echo} | POST type=text/plain;charset=UTF-8 auth=secret agent=hex accept=*/* x-a=- body=kept
+308: 200 \"OK\" ok=true redirected=true {away} | POST type=text/plain;charset=UTF-8 auth=- agent=hex accept=*/* x-a=- body=kept
+chunked: 200 \"OK\" ok=true redirected=false {base}/chunked | hello
+close: 200 \"OK\" ok=true redirected=false {base}/close | until the end
+missing: 404 \"Not Found\" ok=false redirected=false {base}/nothing | 
+bytes: 500 \"Oops\" ok=false redirected=false {base}/bytes | \u{fffd}\u{0}A
+Some(\"1, 2\")
+Some(\"a=1, b=2\")
+false
+[(\"set-cookie\", \"a=1\"), (\"set-cookie\", \"b=2\"), (\"x-multi\", \"1, 2\")]
+0
+garbage: error InvalidResponse(\"the answer is not HTTP: invalid HTTP version\")
+timeout: error TimedOut
+Error(Timeout)
+closed: error Network(connect ECONNREFUSED 127.0.0.1:{closed})
+unknown: error Network(getaddrinfo ENOTFOUND no-such-host.invalid)
+url: error InvalidUrl(\"Failed to parse URL from not a url\")
+scheme: error InvalidUrl(\"fetch cannot load ftp://example.com/x: the scheme must be http: or https:\")
+user: error InvalidUrl(\"http://me:pw@127.0.0.1:{port}/hello includes credentials: send them in a header instead\")
+count: 200 \"OK\" ok=true redirected=false {base}/count | {count}
+Http.fetch: a GET request cannot have a body
+Http.fetch: \"1\\r\\nx-b: 2\" is an invalid header value
+Http.fetch: \"x a\" is an invalid header name
+Http.fetch: 'GET /x' is not a valid HTTP method
+",
+            closed = closed,
+            port = origin.port,
+            count = 6,
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert!(origin.connections() >= 6);
+}
+
+#[test]
+fn fetch_over_https() {
+    // T124 (D83, D95): `Http.fetch("https://...")` to `Http.serve(~tls)`,
+    // trusting the test CA through `SSL_CERT_FILE` as the system's roots
+    // do; an expired certificate fails with `Tls`, and a plain request to
+    // a TLS port gets an answer that is not HTTP.
+    let dir = tls_dir();
+    let served = Served::start_with(
+        "fetchtlsserver",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let app =
+    Http.router()
+    ->Http.get("/", _ => Ok(Http.text("secure home")))
+    ->Http.post("/json", req => Ok(Http.json(req->Http.Request.json?)))
+  Console.log("listening")
+  Http.serve(app, ~port, ~tls)?
+  Console.log("stopped")
+  Ok()
+}
+"#,
+        &[("HEX_TLS_DIR", dir.as_str())],
+    );
+    let expired = tls_server("fetchexpired", "expired.pem", None);
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "fetchtls",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let home = Http.fetch(`https://localhost:${args[0]}/`)?
+  Console.log(`${home.status} ${home->Http.Response.text} ${home.url}`)
+  let json = Http.fetch(`https://127.0.0.1:${args[0]}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))?
+  Console.log(json->Http.Response.json)
+  Console.log(Http.fetch(`https://localhost:${args[1]}/`))
+  Console.log(Http.fetch(`http://localhost:${args[0]}/`))
+  Ok()
+}
+"#,
+        &[&served.port.to_string(), &expired.port.to_string()],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    let port = served.port;
+    let server = served.stop();
+    let _ = expired.stop();
+    assert_eq!(
+        run.stdout,
+        format!(
+            "\
+200 secure home https://localhost:{port}/
+Ok([1,2])
+Error(Tls(certificate has expired))
+Error(InvalidResponse(\"the answer is not HTTP: invalid HTTP version\"))
+",
+            port = port
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+}
+
+#[test]
+fn http_with_mock_is_per_task() {
+    // T125 (stdlib §7, D100): `Http.withMock` answers `Http.fetch` from
+    // canned responses by URL, on the test's task and the tasks it starts,
+    // and gives the requests made. Two tests run at the same time with
+    // different answers for the same URL, and never see each other's; a
+    // redirect in a mock is followed; a URL with no answer panics; outside,
+    // the network is used again.
+    let client = r#"pub let version = (): result<string, httpError> => {
+  let res = Http.fetch("https://api.example.com/version", ~headers=[("authorization", "token")])?
+  if !(res->Http.Response.ok) {
+    return Ok(`failed with ${res.status}`)
+  }
+  Task.sleep(~ms=50)
+  Ok(res->Http.Response.text)
+}
+"#;
+    let tests = r#"let testA = () => {
+  let (got, sent) = Http.withMock([("https://api.example.com/version", Http.text("1.0"))], version)
+  Test.equal(got, Ok("1.0"))
+  Test.equal(Array.length(sent), 1)
+  Test.equal(sent[0].method, "GET")
+  Test.equal(sent[0].url, "https://api.example.com/version")
+  Test.equal(sent[0].headers->Http.Headers.get("Authorization"), Some("token"))
+}
+
+let testB = () => {
+  let routes = [
+    ("https://api.example.com/version", Http.text("down", ~status=503)),
+  ]
+  let (got, _) = Http.withMock(routes, () => {
+    let (a, b) = Task.both(version, version)
+    (a, b)
+  })
+  Test.equal(got, (Ok("failed with 503"), Ok("failed with 503")))
+}
+
+let testRedirect = () => {
+  let moved = {...Http.noContent(), status: 302, headers: Http.Headers.fromArray([("location", "/new?x=1")])}
+  let routes = [
+    ("https://old.example.com", moved),
+    ("https://old.example.com/new?x=1", Http.json(Json.string("here"))),
+  ]
+  let (got, sent) = Http.withMock(routes, () => Http.fetch("https://old.example.com", ~method="POST", ~body=Http.Text("hi")))
+  switch got {
+  | Ok(res) => {
+      Test.equal(res->Http.Response.json, Ok(Json.string("here")))
+      Test.equal((res.url, res.redirected), ("https://old.example.com/new?x=1", true))
+    }
+  | Error(e) => Test.error(`${e}`)
+  }
+  Test.equal(sent->Array.map(s => `${s.method} ${s.url} ${Bytes.length(s.body)}`), ["POST https://old.example.com/ 2", "GET https://old.example.com/new?x=1 0"])
+}
+
+let testUnmocked = () => {
+  let _ = Http.withMock([("https://a.example.com/", Http.text("a"))], () => Http.fetch("https://b.example.com/x"))
+}
+
+let testOutside = () => {
+  // Outside, the network: nothing listens on port 1.
+  switch Http.fetch("http://127.0.0.1:1/") {
+  | Error(Network(_)) => ()
+  | other => Test.error(`${other}`)
+  }
+}
+"#;
+    let run = hex_test(
+        "httpmock",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/client.hex", client),
+            ("src/client_test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stdout);
 }

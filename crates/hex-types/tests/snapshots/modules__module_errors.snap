@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let a = Geometry.epsilon\\n\\\n         let b = Geometry.Vec.scale\\n\\\n         let c = Geometry.Vec.ad\\n\\\n         let d = Geomtry.close\\n\\\n         let e = Shapes.area\\n\\\n         let f: Geometry.id = 1\\n\\\n         let g = Geometry.next(5)\\n\\\n         let h = Store.Empty\\n\\\n         let i = (s: Store.t) => s.count\\n\\\n         let j = (b: Store.box) => switch b {\\n| Store.Box(n) => n\\n}\\n\\\n         let k: Store.t = {count: 1}\\n\\\n         let l = Net.port\\n\\\n         let m = Net\\n\\\n         let n = {\\n  open Store\\n  count\\n}\\n\\\n         let o = count\\n\",\n&[(\"geometry.hex\", GEOMETRY),\n(\"store.hex\",\n\"pub opaque type t = {count: int}\\n\\\n                 pub opaque type box = Box(int) | Empty\\n\\\n                 pub let count = 0\\n\\\n                 pub let make = (): t => {count: 0}\\n\\\n                 pub let size = (s: t) => s.count\\n\",),\n(\"net/http.hex\", \"pub let port = 8080\\n\"),],)"
 ---
-loaded: [std/prelude.hex, geometry.hex, store.hex]
+loaded: [std/prelude.hex, std/char.hex, std/option.hex, std/string.hex, std/array.hex, std/duration.hex, std/log.hex, std/net.hex, std/map.hex, std/fs.hex, std/bytes.hex, std/tls.hex, geometry.hex, store.hex]
 a: _
 b: _
 c: _

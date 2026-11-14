@@ -44,15 +44,6 @@ pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
 // `Task.timeout` (D49).
 pub type taskError = Timeout
 
-// `Http` (D49). Show is the ordinary variant text (D48).
-pub type httpError =
-  | InvalidJson(string)
-  | BodyTooLarge(int)
-  | ReadTimeout
-  | ConnectionClosed
-  | Bind({port: int, message: string})
-  | Io(string)
-
 // `Flag.parse` (D39, D49). Show is the ordinary variant text (D48).
 pub type flagError =
   | UnknownFlag(string)
@@ -67,3 +58,21 @@ pub let compare: ('a, 'a) => int where 'a: Ord
 // A process-keyed hash (D40, D49). Equal values hash the same, including
 // every NaN and `0.0` with `-0.0` (§8).
 pub let hash: 'a => int where 'a: Hash
+
+// `Http` (D49): the server's errors, then those of `Http.fetch` (D100).
+// Show is the ordinary variant text (D48). Last in the prelude: `Net`
+// and `Tls` see the prelude above it.
+pub type httpError =
+  | InvalidJson(string)
+  | BodyTooLarge(int)
+  | ReadTimeout
+  | ConnectionClosed
+  | Bind({port: int, message: string})
+  | Io(string)
+  | Network(Net.netError)
+  | Tls(Tls.tlsError)
+  | TimedOut
+  | TooManyRedirects(string)
+  | RedirectNotAllowed(string)
+  | InvalidUrl(string)
+  | InvalidResponse(string)

@@ -1838,3 +1838,30 @@ let wrong = Tls.connect(~host="localhost", ~port=443, ~socket="x")
 "#
     ));
 }
+
+#[test]
+fn fetch_signatures_like_whatwg() {
+    // T124, T125 (D95, D100): `Http.fetch` like WHATWG's `fetch`, with one
+    // `Http.Response.t` for the server, the client and mocks; `httpError`
+    // has the client's errors, with `Net` and `Tls` errors inside.
+    insta::assert_snapshot!(dump(
+        r#"let got = Http.fetch("https://hex.sh", ~method="POST", ~body=Http.Json(Json.int(1)), ~redirect=Http.Redirect.Manual, ~timeout=Duration.seconds(5))
+let ok = Http.Response.ok
+let text = Http.Response.text
+let json = Http.Response.json
+let raw = Http.Response.bytes
+let header = (r: Http.Response.t) => r.headers->Http.Headers.get("content-type")
+let entries = Http.Headers.entries
+let made = Http.Headers.fromArray([("a", "1")])
+let mocked = Http.withMock([("https://hex.sh/", Http.text("ok"))], () => 1)
+let kind = (e: httpError) =>
+  switch e {
+  | Network(n) => Net.code(n)
+  | Tls(t) => Tls.message(t)
+  | TimedOut => "timeout"
+  | _ => "other"
+  }
+let wrong = Http.fetch("https://hex.sh", ~body="text")
+"#
+    ));
+}

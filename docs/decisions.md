@@ -2766,3 +2766,56 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   kedua keadaan itu, dan `send` yang menunggu tetap sama. (c) atau (d)
   bisa ditambah di atasnya nanti tanpa merusak kode lama.
 - **Status:** terbuka
+
+## [2026-11-14] D100. `Http.Response`, `httpError` dan `Http.withMock` untuk klien (T124–T125)
+- **Konteks:** D95 memberi `Http.fetch` bentuk WHATWG, dengan
+  `Http.Response` berisi `status`, `ok`, `statusText`, `url`,
+  `redirected` dan `headers` (`Http.Headers`). Tetapi `Http.response`
+  sudah ada untuk server: record `{status, headers: array<(string,
+  string)>, body: string}`, dan `Http.Response.json` sudah dipakai test
+  server (`examples/todo-api`). Contoh stdlib §5 juga memakai
+  `Http.Response.json` untuk hasil `fetch`. Selain itu `httpError` (D49)
+  hanya punya error server, dan bentuk `withMock` belum ditulis.
+- **Pertanyaan 1: tipe respons.**
+  - (a) **Satu tipe untuk server dan klien,** seperti `Response` di
+    Deno, Bun dan Workers: `Http.response` = `Http.Response.t` = `{status,
+    statusText, headers: Http.Headers.t, body: bytes, url, redirected}`.
+    `Http.Response.ok`, `text`, `json` dan `bytes` membaca keduanya.
+    `Http.text`, `Http.json` dan `Http.noContent` tetap membuatnya, dan
+    mock memakainya juga. Kode yang menulis record respons sendiri atau
+    membaca `.body` sebagai `string` harus diubah.
+  - (b) Dua tipe: `Http.response` server tetap, dan `Http.Response.t`
+    baru untuk klien. `Http.Response.json` hanya untuk salah satunya,
+    jadi test server atau contoh stdlib §5 harus memakai nama lain.
+  - **Usulan:** (a).
+- **Pertanyaan 2: `httpError` untuk klien.** Ditambah:
+  `Network(Net.netError)`, `Tls(Tls.tlsError)`, `Timeout` (dari
+  `~timeout`), `TooManyRedirects(string)` (lebih dari 20),
+  `RedirectNotAllowed(string)` (`~redirect=Error`), `InvalidUrl(string)`
+  dan `InvalidResponse(string)` (jawaban yang bukan HTTP yang sah). Error
+  server yang lama tetap.
+  - **Usulan:** ditambah seperti ini.
+- **Pertanyaan 3: `Http.withMock(routes, f)`.**
+  - (a) `routes: array<(string, Http.Response.t)>`, URL lengkap ke
+    respons, dan hasilnya `('a, array<Http.sent>)` dengan `sent = {method,
+    url, headers, body}`. URL yang tidak ada di mock membuat `panic` yang
+    menyebut URL itu dan daftar URL mock, karena di test itu salah tulis.
+    Redirect di mock diikuti seperti biasa.
+  - (b) Sama, tetapi URL yang tidak ada memberi
+    `Error(Network(ConnectionRefused(...)))`.
+  - **Usulan:** (a).
+- **Keputusan:** usulan diterima:
+  - satu tipe respons `Http.Response.t` (= `Http.response`) untuk server,
+    klien dan mock, dengan `body: bytes` dan `headers: Http.Headers.t`;
+  - `httpError` ditambah `Network`, `Tls`, `Timeout`, `TooManyRedirects`,
+    `RedirectNotAllowed`, `InvalidUrl` dan `InvalidResponse`;
+  - `Http.withMock` dengan URL lengkap ke respons, log `Http.sent`, dan
+    `panic` untuk URL yang tidak ada di mock.
+- **Catatan pelaksanaan (T124):**
+  - Varian timeout `fetch` bernama `TimedOut`, karena `Timeout` sudah
+    milik `taskError` di prelude yang sama, dan konstruktor di satu modul
+    harus berbeda (D27).
+  - Pilihan `~redirect` ditulis `Http.Redirect.Follow`, `Manual` dan
+    `Error`, di modul `Http.Redirect`: konstruktor `Error` di tingkat atas
+    `Http` akan menutupi `Error` milik `result` di seluruh `http.hex`.
+- **Status:** diputuskan (Damaera, 2026-11-14)

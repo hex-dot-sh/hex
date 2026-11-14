@@ -44,7 +44,7 @@ let cancelled: () => bool
 let stop: () => unit
 
 // The error for a `status` and its `problem`.
-let failure = (code: int, message: string): tlsError =>
+pub(package) let failure = (code: int, message: string): tlsError =>
   switch code {
   | 11 => CertificateExpired(message)
   | 12 => HostnameMismatch(message)

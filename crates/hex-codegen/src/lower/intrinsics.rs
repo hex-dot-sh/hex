@@ -154,6 +154,21 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "setBody", "hex_http_set_body"),
     ("Http", "decode", "hex_http_decode"),
     ("Http", "problem", "hex_http_problem"),
+    ("Http", "lossy", "hex_http_lossy"),
+    ("Http", "fetchRaw", "hex_http_fetch"),
+    ("Http", "deadlineRaw", "hex_http_deadline"),
+    ("Http", "fetchStatus", "hex_net_status"),
+    ("Http", "fetchProblem", "hex_net_problem"),
+    ("Http", "answerStatus", "hex_http_answer_status"),
+    ("Http", "answerReason", "hex_http_answer_reason"),
+    ("Http", "answerHeaders", "hex_http_answer_headers"),
+    ("Http", "answerBody", "hex_http_answer_body"),
+    ("Http", "mockNew", "hex_http_mock_new"),
+    ("Http", "mockAdd", "hex_http_mock_add"),
+    ("Http", "mockCount", "hex_http_mock_count"),
+    ("Http", "mockText", "hex_http_mock_sent"),
+    ("Http", "mockList", "hex_http_mock_sent"),
+    ("Http", "mockBody", "hex_http_mock_body"),
     ("Crypto", "digest", "hex_crypto_digest"),
     ("Crypto", "hmac", "hex_crypto_hmac"),
     ("Crypto", "pbkdf2", "hex_crypto_pbkdf2"),
@@ -476,6 +491,15 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_fs_memory_run", vec![*memory, *closure, call]),
                 )
             }
+            // `Http.withMock` (T125): the same, with a mock answering.
+            (("Http", "mockRun"), [mock, closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_http_mock_run", vec![*mock, *closure, call]),
+                )
+            }
             // `Crypto.withSeed` (T121): the same, with a seeded generator.
             (("Crypto", "seededRun"), [seeded, closure]) => {
                 let call = self.cx.closure_caller(false);
@@ -658,14 +682,17 @@ impl Builder<'_, '_> {
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,
-            (("Fs" | "Shared" | "Net" | "Dns" | "Dgram" | "Tls", "cancelled"), []) => {
+            (("Fs" | "Shared" | "Net" | "Dns" | "Dgram" | "Tls" | "Http", "cancelled"), []) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs" | "Crypto", "unwind"), [])
+            (("Task", "rethrow") | ("Fs" | "Crypto" | "Http", "unwind"), [])
             | (
-                ("Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram" | "Tls", "stop"),
+                (
+                    "Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram" | "Tls" | "Http",
+                    "stop",
+                ),
                 [],
             ) => self.leave(Stmt::Unwind),
             // An empty array with room for `n` elements, for the stdlib.

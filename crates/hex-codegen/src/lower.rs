@@ -2009,6 +2009,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return self.replace_with("Url", place, helper, args, expr.span);
                 }
             }
+            if module == "Http" {
+                let helper = arrays::HTTP_INOUT.iter().find(|(n, _)| *n == name);
+                if let (Some((_, helper)), [place, args @ ..]) = (helper, &values[..]) {
+                    return self.replace_with("Http", place, helper, args, expr.span);
+                }
+            }
             if let Some(value) = self.collection_inout(&module, &name, &values, expr.span) {
                 return value;
             }

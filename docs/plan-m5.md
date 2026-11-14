@@ -894,7 +894,7 @@ dan `rustls-native-certs` membaca akar dari berkas sistem di Linux.
 
 ### F3. Klien HTTP, seperti `fetch` (D95)
 
-- [ ] **T124: `Http.fetch`** (stdlib §5, D44, D95):
+- [x] **T124: `Http.fetch`** (stdlib §5, D44, D95):
   - `Http.fetch(url, ~method=?, ~headers=?, ~body=?, ~redirect=?,
     ~timeout=?) -> result<Http.Response.t, httpError>`, untuk HTTP/1.1
     dan `https://`.
@@ -912,10 +912,97 @@ dan `rustls-native-certs` membaca akar dari berkas sistem di Linux.
   - **Test:** server lokal, redirect berulang dan terlalu banyak,
     timeout, body tiap jenis, dan koneksi yang dipakai ulang (statistik
     pool).
-- [ ] **T125: `Http.withMock`** (stdlib §7): respons tetap per URL dan log
+  - **Catatan hasil (2026-11-14):**
+    - **Keputusan D100:** satu tipe respons untuk server, klien dan
+      mock: `Http.response` = `Http.Response.t` dengan `status`,
+      `statusText`, `headers: Http.Headers.t`, `body: bytes`, `url` dan
+      `redirected`.
+      - `Http.Response.ok`, `text` (U+FFFD untuk byte yang bukan UTF-8,
+        seperti JS), `json` dan `bytes` membaca respons dari ketiganya.
+      - `Http.Headers` seperti `Headers` JS: `fromArray`, `get` (nilai
+        digabung `, `), `has`, `entries` (urut nama, `set-cookie`
+        terpisah), lalu `append`, `set` dan `delete` di tempat
+        (`@inout`, lewat helper murni seperti `Url`).
+      - Kode yang membaca `.body` sebagai `string` atau menyusun
+        `headers` sebagai array diubah (dua test e2e).
+    - **`httpError`** ditambah `Network(Net.netError)`,
+      `Tls(Tls.tlsError)`, `TimedOut`, `TooManyRedirects`,
+      `RedirectNotAllowed`, `InvalidUrl` dan `InvalidResponse`.
+      - `TimedOut`, bukan `Timeout` seperti di D100, karena `Timeout`
+        sudah milik `taskError` di prelude yang sama.
+      - Agar prelude bisa menyebut `Net` dan `Tls`, resolver sekarang
+        memberi modul yang dimuat dari prelude bagian prelude di atasnya,
+        dan checker memeriksa prelude lebih dulu. `httpError` pindah ke
+        akhir prelude.
+    - **`~redirect`** ditulis `Http.Redirect.Follow | Manual | Error`:
+      konstruktor `Error` di tingkat atas `Http` akan menutupi `Error`
+      milik `result` di seluruh `http.hex`. Body:
+      `Http.Text | Bytes | Json | Form`.
+    - **Pembagian kerja:**
+      - Hex (`lib/std/http.hex`) mengurai URL lewat `Url`, menormalkan
+        method seperti JS (enam method diubah ke huruf besar, `patch`
+        tidak), dan mengikuti redirect seperti standar fetch: 303, atau
+        301/302 dari POST, menjadi GET tanpa body; origin lain tidak
+        mendapat `authorization`, `cookie` dan `proxy-authorization`.
+      - Runtime (`hex-runtime/src/http/client.rs`) mengirim satu request
+        dan membaca seluruh jawabannya (panjang, chunked, atau sampai
+        koneksi ditutup) dengan `httparse`.
+    - **Pool:** koneksi disimpan per skema, host dan port, paling banyak
+      16, masing-masing 4 detik seperti agent Node. Koneksi yang ditutup
+      server dikenali (`peek`) sebelum dipakai. Koneksi simpanan yang
+      gagal sebelum byte pertama jawaban diganti sekali untuk method
+      idempoten.
+    - **TLS:** HTTPS memakai akar sistem, termasuk `SSL_CERT_FILE` dari
+      `rustls-native-certs`; test memakai CA test lewat variabel itu.
+    - **Header bawaan:** `host`, `accept: */*` dan `user-agent: hex`,
+      kecuali `~headers` punya sendiri. `content-length` ditulis runtime.
+    - **Timeout dan pembatalan:** `~timeout` membatasi semuanya,
+      termasuk redirect, dan memberi `TimedOut`. Task yang dibatalkan
+      (`Task.timeout`) menghentikan fetch-nya.
+    - **Panic, bukan error, untuk kesalahan program**, seperti `TypeError`
+      di JS: GET atau HEAD dengan body, method yang bukan token, dan nama
+      atau nilai header yang tidak sah. Nilai dengan baris baru ditolak,
+      jadi tidak bisa menyisipkan header atau request lain.
+    - **Stdlib dan modul program:** file stdlib sekarang selalu mendapat
+      modul stdlib (`Net`), juga saat program punya `net.hex` atau
+      direktori `net/` sendiri. Masalah ini sudah ada untuk `Tls`, tetapi
+      sekarang setiap program memuat `Net` lewat prelude. Saran nama di
+      editor menampilkan modul dan konstruktor bernama sama (`Tls`).
+    - **Biaya prelude:** setiap program sekarang memeriksa 11 modul
+      stdlib yang dipakai `Net` dan `Tls`. Build `examples/todo-api` naik
+      sekitar 10 ms (sekitar 6%) dibanding HEAD.
+    - **Penjaga:** menandai `compile.hex.ms` (6.214 ms, dalam rentang
+      run sebelumnya), rasio `rebuild.hex.ms`, dan `json.hex.ms` (+5%).
+      A/B `json` bergantian dengan HEAD di mesin yang sama: keduanya
+      sekitar 200 ms, jadi tanpa regresi. Mesin sedang lebih lambat dari
+      saat baseline diambil. Throughput HTTP biasa tetap (159–170 ribu
+      req/s).
+    - **Test:**
+      - `fetch_like_whatwg`, dengan server di proses test yang menghitung
+        koneksi: lebih dari 80 request memakai 6 koneksi, karena koneksi
+        baru hanya dibuka setelah jawaban yang menutup koneksi, setelah
+        timeout, atau untuk host lain (`localhost`);
+      - `fetch_over_https`, dengan `Http.serve(~tls)`;
+      - snapshot `fetch_signatures_like_whatwg`;
+      - unit test penulisan request.
+- [x] **T125: `Http.withMock`** (stdlib §7): respons tetap per URL dan log
   request, hanya di task yang sedang berjalan, jadi test paralel tidak
   saling melihat. Respons mock dibuat dengan bentuk yang sama dengan
   `Http.Response`. Test: dua test paralel dengan mock berbeda.
+  - **Catatan hasil (2026-11-14):**
+    - **Bentuk (D100):** `Http.withMock(routes, f)` dengan `routes:
+      array<(string, Http.Response.t)>`, dan hasilnya `('a,
+      array<Http.sent>)`, dengan `sent = {method, url, headers, body}`.
+    - **Cara kerja:** mock dipasang sebagai konteks scope, seperti
+      `Fs.withMemory`, jadi berlaku di task itu dan task yang dimulainya.
+      Runtime menjawab dari mock sebelum membuka koneksi.
+    - **URL:** dinormalkan lewat `Url` (`https://a.com` sama dengan
+      `https://a.com/`). Redirect di mock diikuti seperti biasa.
+    - **URL tanpa mock:** `panic` yang menyebut URL itu dan daftar URL
+      mock.
+    - **Test:** `http_with_mock_is_per_task`, dengan dua test paralel
+      untuk URL yang sama, redirect, URL tanpa mock, dan jaringan lagi di
+      luar mock.
 
 ### F4. HTTP/2
 

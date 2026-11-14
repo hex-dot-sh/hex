@@ -23,6 +23,7 @@
 //!   handshake on its own task, within the idle time, with ALPN
 //!   `http/1.1`; a handshake that fails closes the connection.
 
+pub mod client;
 pub mod hex;
 pub mod parse;
 

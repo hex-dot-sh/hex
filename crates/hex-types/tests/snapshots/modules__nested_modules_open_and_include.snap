@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"module Shapes = {\\n  pub type shape = Circle(float) | Square(float)\\n  \\\n         let pi = 3.14\\n  \\\n         pub let area = (s: shape) => switch s {\\n  | Circle(r) => pi * r * r\\n  | Square(w) => w * w\\n  }\\n}\\n\\\n         let a = Shapes.area(Shapes.Circle(1.0))\\n\\\n         let hidden = Shapes.pi\\n\\\n         let local = {\\n  open Shapes\\n  area(Square(2.0))\\n}\\n\\\n         module More = {\\n  include Shapes\\n  pub let perimeter = (s: shape) => switch s {\\n  | Circle(r) => 2.0 * r\\n  | Square(w) => 4.0 * w\\n  }\\n}\\n\\\n         let b = More.area(More.Square(1.0)) + More.perimeter(Shapes.Circle(1.0))\\n\\\n         let kind = (s: Shapes.shape) => switch s {\\n| Shapes.Circle(_) => \\\"circle\\\"\\n| Shapes.Square(_) => \\\"square\\\"\\n}\\n\",\n&[],)"
 ---
-loaded: [std/prelude.hex]
+loaded: [std/prelude.hex, std/char.hex, std/option.hex, std/string.hex, std/array.hex, std/duration.hex, std/log.hex, std/net.hex, std/map.hex, std/fs.hex, std/bytes.hex, std/tls.hex]
 a: float
 hidden: float
 local: float

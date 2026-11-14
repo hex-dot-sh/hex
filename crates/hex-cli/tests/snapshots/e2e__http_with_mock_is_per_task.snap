@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testUnmocked
+    panic: Http.withMock: no mock for GET https://b.example.com/x; the mocked URLs are: https://a.example.com/
+      at std/http.hex:603:19
+FAIL  httpmock  1 of 5 tests failed  <t>

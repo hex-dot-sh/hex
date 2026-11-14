@@ -77,6 +77,10 @@ const RENAMED_MEMBERS: &[(&str, &str, &str)] = &[
     ("Set", "toArray", "values"),
 ];
 
+/// The first segment of the key of a stdlib module read apart from the
+/// program's module of the same name; not a name a module can have.
+const STD_COPY: &str = "#std";
+
 /// The file id of the prelude's definitions.
 pub const PRELUDE_FILE: u32 = u32::MAX;
 
@@ -315,9 +319,10 @@ pub fn resolve_program_at(
         resolver.res.stdlib_files.insert(0);
         resolver.file_packages[0] = STDLIB_PACKAGE;
     }
-    resolver.prelude();
     // The main file is a module too, so a file it uses cannot use it back.
-    // The prelude has no such module name.
+    // The prelude has no such module name. Known before the prelude is
+    // read, so that a stdlib file open in an editor (`map.hex`) is not
+    // read a second time for the modules the prelude names.
     if !editing_prelude {
         let root_def = resolver.new_def(&name, DefKind::Module, None);
         resolver
@@ -325,10 +330,14 @@ pub fn resolve_program_at(
             .insert(vec![name.clone()], FileState::Loading(root_def));
         resolver.stack.push((vec![name], None));
     }
+    resolver.prelude();
     for path in preload {
         resolver.file_module(path, Span::empty(0));
     }
+    // The prelude open in an editor names modules as the embedded one does.
+    resolver.loading_prelude = editing_prelude;
     resolver.items(&module.items, true);
+    resolver.loading_prelude = false;
     resolver.res
 }
 
@@ -542,6 +551,12 @@ struct Resolver<'a> {
     /// The file being resolved is `lib/std/prelude.hex` itself, so its
     /// items are the prelude and the embedded copy is not read again.
     root_is_prelude: bool,
+    /// The prelude file is being read: a module it names (`Net.netError`
+    /// in `httpError`) sees the prelude items above that name.
+    loading_prelude: bool,
+    /// A stdlib module is being read for the stdlib while the program has
+    /// a module of the same name (`net.hex` and `Net`): it is kept apart.
+    std_copy: bool,
 }
 
 /// What `self` names in a type.
@@ -614,6 +629,8 @@ impl<'a> Resolver<'a> {
             module_stack: Vec::new(),
             probe: None,
             root_is_prelude: false,
+            loading_prelude: false,
+            std_copy: false,
         }
     }
 
@@ -647,7 +664,14 @@ impl<'a> Resolver<'a> {
         }
         // The stdlib's prelude file: its items join the prelude scope.
         let (file_name, text) = stdlib::PRELUDE;
+        self.loading_prelude = true;
+        let first = self.res.files.len();
         let def = self.load(&[], None, file_name.to_string(), text.to_string(), true);
+        self.loading_prelude = false;
+        // The prelude is checked before the modules it names, which use it.
+        if let Some(prelude) = self.res.files.pop() {
+            self.res.files.insert(first, prelude);
+        }
         let members = self.res.modules[&def].clone();
         let scope = &mut self.scopes[0];
         scope.values.extend(members.values);
@@ -829,6 +853,10 @@ impl<'a> Resolver<'a> {
         let Some(first) = path.first() else {
             return FileState::Missing;
         };
+        // The stdlib names its own modules, whatever the program's are.
+        if importer == STDLIB_PACKAGE && path.len() == 1 && stdlib::module(first).is_some() {
+            return self.stdlib_module(first, at);
+        }
         if importer != STDLIB_PACKAGE {
             if let Some(mounted) = self.loader.dependency(importer, first) {
                 let mut mapped = path.to_vec();
@@ -1095,10 +1123,55 @@ impl<'a> Resolver<'a> {
 
     /// What the module path `path` is in the root directory, loading and
     /// resolving its file the first time. `at` is where it is named.
+    /// Whether the prelude, being read, names the open file's own module:
+    /// a stdlib file open in an editor. Its items are not known yet, which
+    /// is no cycle of the program's.
+    fn prelude_names_root(&self, path: &[String]) -> bool {
+        self.loading_prelude
+            && self
+                .stack
+                .first()
+                .is_some_and(|(root, at)| at.is_none() && root.as_slice() == path)
+    }
+
+    /// The stdlib module `name` as the stdlib names it: the program's
+    /// module when it is the same source, or else a copy of its own.
+    fn stdlib_module(&mut self, name: &str, at: Span) -> FileState {
+        let key = vec![STD_COPY.to_string(), name.to_string()];
+        if let Some(&state) = self.file_state.get(&key) {
+            if let FileState::Loading(_) = state {
+                self.cycle(&key, at);
+            }
+            return state;
+        }
+        let path = vec![name.to_string()];
+        let shadowed = match self.loader.file(&path) {
+            Some((file_name, _)) => !stdlib::is_source(&file_name),
+            None => self.loader.dir(&path),
+        };
+        if !shadowed {
+            return self.file_module(&path, at);
+        }
+        let Some((file_name, text)) = stdlib::module(name) else {
+            return FileState::Missing;
+        };
+        self.std_copy = true;
+        let def = self.load(
+            &path,
+            Some(at),
+            file_name.to_string(),
+            text.to_string(),
+            true,
+        );
+        FileState::Done(def)
+    }
+
     fn file_module(&mut self, path: &[String], at: Span) -> FileState {
         if let Some(&state) = self.file_state.get(path) {
             if let FileState::Loading(_) = state {
-                self.cycle(path, at);
+                if !self.prelude_names_root(path) {
+                    self.cycle(path, at);
+                }
             }
             return state;
         }
@@ -1172,10 +1245,17 @@ impl<'a> Resolver<'a> {
         let name = path.last().map_or("Prelude", String::as_str);
         let def = self.new_def(name, DefKind::Module, None);
         self.visibility = Visibility::Private;
+        // The key it is known by: its path, or apart for a stdlib copy.
+        let key = if std::mem::take(&mut self.std_copy) {
+            let mut key = vec![STD_COPY.to_string()];
+            key.extend(path.iter().cloned());
+            key
+        } else {
+            path.to_vec()
+        };
         if !path.is_empty() {
-            self.file_state
-                .insert(path.to_vec(), FileState::Loading(def));
-            self.stack.push((path.to_vec(), at));
+            self.file_state.insert(key.clone(), FileState::Loading(def));
+            self.stack.push((key.clone(), at));
         }
 
         let parsed = parse(&file);
@@ -1202,6 +1282,18 @@ impl<'a> Resolver<'a> {
         }
         // A file sees only the prelude, not the scopes of the file using it.
         let outer_scopes = self.scopes.split_off(1);
+        // While the prelude is read, what it has defined so far.
+        if self.loading_prelude && !path.is_empty() {
+            if let Some(prelude) = outer_scopes.first() {
+                self.scopes.push(Scope {
+                    values: prelude.values.clone(),
+                    types: prelude.types.clone(),
+                    constructors: prelude.constructors.clone(),
+                    modules: prelude.modules.clone(),
+                    ..Scope::default()
+                });
+            }
+        }
         let outer_type_vars =
             std::mem::replace(&mut self.type_vars, TypeVars::Implicit(Vec::new()));
         let outer_test = std::mem::replace(
@@ -1212,6 +1304,7 @@ impl<'a> Resolver<'a> {
         );
         let members = self.items(&items, true);
         self.test_file = outer_test;
+        self.scopes.truncate(1);
         self.scopes.extend(outer_scopes);
         self.type_vars = outer_type_vars;
         self.file = outer_file;
@@ -1265,7 +1358,7 @@ impl<'a> Resolver<'a> {
         }
         if !path.is_empty() {
             self.stack.pop();
-            self.file_state.insert(path.to_vec(), FileState::Done(def));
+            self.file_state.insert(key, FileState::Done(def));
         }
         def
     }

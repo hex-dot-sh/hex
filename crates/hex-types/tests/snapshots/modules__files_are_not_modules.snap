@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let x = ApiTest.run\\nlet y = HttpClient.get\\n\",\n&[(\"api_test.hex\", \"pub let run = 1\\n\"),\n(\"http_client.hex\", \"pub let get = \\\"GET\\\"\\n\"),],)"
 ---
-loaded: [std/prelude.hex, http_client.hex]
+loaded: [std/prelude.hex, std/char.hex, std/option.hex, std/string.hex, std/array.hex, std/duration.hex, std/log.hex, std/net.hex, std/map.hex, std/fs.hex, std/bytes.hex, std/tls.hex, http_client.hex]
 x: _
 y: string
 

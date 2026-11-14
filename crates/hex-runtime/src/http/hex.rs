@@ -152,10 +152,10 @@ pub unsafe extern "C" fn hex_http_add_header(
 
 /// # Safety
 ///
-/// `raw` must be a live raw request, `body` a live string.
+/// `raw` must be a live raw request, `body` live bytes.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_set_body(raw: *mut Header, body: *const Header) {
-    let body = unsafe { bytes(body) }.to_vec();
+    let body = unsafe { crate::bytes::bytes(body) }.to_vec();
     unsafe { with(raw, |inner| inner.body = body) }
 }
 

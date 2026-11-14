@@ -364,3 +364,11 @@ pub(super) const URL_INOUT: &[(&str, &str)] = &[
     ("delete", "paramsDeleted"),
     ("sort", "paramsSorted"),
 ];
+
+/// The in-place functions of `Http.Headers` (T124, D100) and the pure
+/// helper of `lib/std/http.hex` that each one stores the result of.
+pub(super) const HTTP_INOUT: &[(&str, &str)] = &[
+    ("append", "headersAppended"),
+    ("set", "headersSet"),
+    ("delete", "headersDeleted"),
+];

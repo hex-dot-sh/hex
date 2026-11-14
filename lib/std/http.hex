@@ -11,11 +11,73 @@
 // detail leaks (stdlib §3). A panic anywhere becomes a 500 too (see
 // `hex-runtime/src/http/hex.rs`). The server itself is
 // `hex-runtime/src/http/mod.rs`.
+//
+// The client, `Http.fetch`, is WHATWG's `fetch` (D95, T124): this file
+// parses the URL and follows redirects, and
+// `hex-runtime/src/http/client.rs` sends each request and reads its
+// answer. One `response` type serves the server, the client and
+// `Http.withMock` (D100).
 
+/// HTTP headers, as JS's `Headers` (`Http.Headers`): names lowercased, in
+/// the order they came.
+pub opaque type headers = HeaderList(array<(string, string)>)
+
+/// An answer, as JS's `Response`: what a handler gives, what `Http.fetch`
+/// and `Http.test` give, and what `Http.withMock` answers with. `url` and
+/// `redirected` are those of `Http.fetch`, empty and `false` otherwise.
 pub type response = {
   status: int,
-  headers: array<(string, string)>,
-  body: string,
+  statusText: string,
+  headers: headers,
+  body: bytes,
+  url: string,
+  redirected: bool,
+}
+
+let lower = (name: string): string => name->String.toLowerCase
+
+let pairsOf = (h: headers): array<(string, string)> =>
+  switch h {
+  | HeaderList(pairs) => pairs
+  }
+
+// The values of `name`, in order.
+let valuesOf = (h: headers, name: string): array<string> => {
+  let key = lower(name)
+  pairsOf(h)->Array.filter(((n, _)) => n == key)->Array.map(((_, v)) => v)
+}
+
+// What `Headers.append`, `set` and `delete` store. Values lose the spaces
+// around them, as in JS.
+let headersAppended = (h: headers, name: string, value: string): headers =>
+  HeaderList(Array.concat(pairsOf(h), [(lower(name), String.trim(value))]))
+
+let headersDeleted = (h: headers, name: string): headers => {
+  let key = lower(name)
+  HeaderList(pairsOf(h)->Array.filter(((n, _)) => n != key))
+}
+
+let headersSet = (h: headers, name: string, value: string): headers => {
+  let key = lower(name)
+  let mut pairs = []
+  let mut placed = false
+  for (n, v) in pairsOf(h) {
+    if n != key {
+      pairs->Array.push((n, v))
+    } else if !placed {
+      pairs->Array.push((key, String.trim(value)))
+      placed = true
+    }
+  }
+  if !placed { pairs->Array.push((key, String.trim(value))) }
+  HeaderList(pairs)
+}
+
+let headersOf = (pairs: array<(string, string)>): headers =>
+  HeaderList(pairs->Array.map(((n, v)) => (lower(n), String.trim(v))))
+
+impl Show for headers = {
+  let show = h => `${pairsOf(h)}`
 }
 
 // The runtime's request, never built or read in Hex. It holds a function
@@ -53,7 +115,7 @@ let rawBody: raw => string
 let rawNew: (string, string, string) => raw
 let setStatus: (raw, int) => unit
 let addHeader: (raw, string, string) => unit
-let setBody: (raw, string) => unit
+let setBody: (raw, bytes) => unit
 let decode: string => string
 // Serves on the port until a shutdown, running the closure for each
 // request on that request's connection task: 0 then, 1 when the port
@@ -64,23 +126,39 @@ let serveRaw: (int, raw => unit) => int
 @onTask(2)
 let serveTlsRaw: (int, Tls.context, raw => unit) => int
 let problem: () => string
+let lossy: bytes => string
 
-// A plain text answer.
-pub let text = (body: string, ~status: option<int>=?): response => {
-  status: status->Option.getOr(200),
-  headers: [("content-type", "text/plain; charset=utf-8")],
+let made = (
+  status: int,
+  headers: array<(string, string)>,
+  body: bytes,
+): response => {
+  status,
+  statusText: "",
+  headers: HeaderList(headers),
   body,
+  url: "",
+  redirected: false,
 }
 
-// A JSON answer, printed compactly (D48).
-pub let json = (body: Json.t, ~status: option<int>=?): response => {
-  status: status->Option.getOr(200),
-  headers: [("content-type", "application/json")],
-  body: Json.print(body),
-}
+/// A plain text answer.
+pub let text = (body: string, ~status: option<int>=?): response =>
+  made(
+    status->Option.getOr(200),
+    [("content-type", "text/plain; charset=utf-8")],
+    Bytes.fromString(body),
+  )
 
-// An empty answer: 204, with no body.
-pub let noContent = (): response => {status: 204, headers: [], body: ""}
+/// A JSON answer, printed compactly (D48).
+pub let json = (body: Json.t, ~status: option<int>=?): response =>
+  made(
+    status->Option.getOr(200),
+    [("content-type", "application/json")],
+    Bytes.fromString(Json.print(body)),
+  )
+
+/// An empty answer: 204, with no body.
+pub let noContent = (): response => made(204, [], Bytes.alloc(0))
 
 // The body as JSON, or `InvalidJson` with what is wrong with it.
 let parseJson = (text: string): result<Json.t, httpError> =>
@@ -302,9 +380,10 @@ let route = (r: router<'e>, req: request): response where 'e: Show => {
       let res = text("method not allowed", ~status=405)
       {
         ...res,
-        headers: Array.concat(
+        headers: headersAppended(
           res.headers,
-          [("allow", allowed->Array.join(", "))],
+          "allow",
+          allowed->Array.join(", "),
         ),
       }
     }
@@ -325,7 +404,7 @@ let pipeline = (r: router<'e>): (request => response) where 'e: Show => {
 
 let reply = (raw: raw, res: response): unit => {
   setStatus(raw, res.status)
-  for (name, value) in res.headers { addHeader(raw, name, value) }
+  for (name, value) in pairsOf(res.headers) { addHeader(raw, name, value) }
   setBody(raw, res.body)
 }
 
@@ -372,6 +451,312 @@ pub let serve = (
   }
 }
 
+/// What `Http.fetch` sends (`~body`). Without a `content-type` in
+/// `~headers`, it gets JS's: `text/plain;charset=UTF-8` for `Text`,
+/// `application/json` for `Json`, and
+/// `application/x-www-form-urlencoded;charset=UTF-8` for `Form`.
+pub type body =
+  | Text(string)
+  | Bytes(bytes)
+  | Json(Json.t)
+  | Form(Url.searchParams)
+
+pub module Redirect = {
+  /// What `Http.fetch` does with a redirect, as `fetch`'s `redirect`:
+  /// follows it (`Follow`, at most 20), gives it as the answer (`Manual`),
+  /// or fails with `RedirectNotAllowed` (`Error`).
+  pub type t = Follow | Manual | Error
+}
+
+/// A request made under `Http.withMock`.
+pub type sent = {method: string, url: string, headers: headers, body: bytes}
+
+// One request of `fetch`, as `hex-runtime/src/http/client.rs` sends it:
+// method, URL, header names and values, body, and deadline.
+type answer = Answer(() => unit)
+type strings = array<string>
+let fetchRaw: (string, string, strings, strings, bytes, int) => answer
+let deadlineRaw: Duration.t => int
+let fetchStatus: () => int
+let fetchProblem: () => string
+let cancelled: () => bool
+let stop: () => unit
+let answerStatus: answer => int
+let answerReason: answer => string
+let answerHeaders: (answer, bool) => array<string>
+let answerBody: answer => bytes
+
+// The error for a status of `fetchRaw` and its problem.
+let fetchFailure = (code: int, message: string): httpError =>
+  if code == 16 {
+    TimedOut
+  } else if code == 17 {
+    InvalidResponse(message)
+  } else if code >= 11 && code <= 15 {
+    Tls(Tls.failure(code, message))
+  } else {
+    Network(Net.failure(code, message))
+  }
+
+// The URL `fetch` asks for: without its fragment, and only `http:` or
+// `https:` with no credentials.
+let hrefOf = (u: Url.t): result<string, httpError> => {
+  let scheme = Url.protocol(u)
+  let mut bare = u
+  bare->Url.setHash("")
+  let href = Url.href(bare)
+  if scheme != "http:" && scheme != "https:" {
+    return Error(
+      InvalidUrl(
+        `fetch cannot load ${href}: the scheme must be http: or https:`,
+      ),
+    )
+  }
+  if Url.username(u) != "" || Url.password(u) != "" {
+    return Error(
+      InvalidUrl(`${href} includes credentials: send them in a header instead`),
+    )
+  }
+  Ok(href)
+}
+
+// The method as JS normalizes it: these six in uppercase, others as given.
+let normalized = (method: string): string => {
+  let upper = method->String.toUpperCase
+  if ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]
+  ->Array.includes(upper) {
+    upper
+  } else {
+    method
+  }
+}
+
+let encoded = (b: body): (bytes, string) =>
+  switch b {
+  | Text(t) => (Bytes.fromString(t), "text/plain;charset=UTF-8")
+  | Bytes(data) => (data, "")
+  | Json(j) => (Bytes.fromString(Json.print(j)), "application/json")
+  | Form(p) => (
+    Bytes.fromString(Url.SearchParams.toString(p)),
+    "application/x-www-form-urlencoded;charset=UTF-8",
+  )
+  }
+
+let isRedirect = (status: int): bool =>
+  status == 301
+    || status == 302
+    || status == 303
+    || status == 307
+    || status == 308
+
+// What a request carries, which a redirect may change.
+type outgoing = {method: string, headers: headers, body: bytes}
+
+// The request after a redirect with `status` from `from` to `to`, as the
+// fetch standard has it: a 303, or a 301 or 302 of a POST, becomes a GET
+// without a body; another origin gets no credentials.
+let afterRedirect = (
+  req: outgoing,
+  status: int,
+  previous: string,
+  next: Url.t,
+): outgoing => {
+  let mut out = req
+  if status == 303 && req.method != "HEAD"
+    || (status == 301 || status == 302) && req.method == "POST" {
+    out = {method: "GET", headers: req.headers, body: Bytes.alloc(0)}
+    for name in [
+      "content-type",
+      "content-length",
+      "content-encoding",
+      "content-language",
+      "content-location",
+    ] { out = {...out, headers: headersDeleted(out.headers, name)} }
+  }
+  let origin = switch Url.parse(previous) {
+  | Ok(u) => Url.origin(u)
+  | Error(_) => ""
+  }
+  if Url.origin(next) != origin {
+    for name in ["authorization", "cookie", "proxy-authorization"] {
+      out = {...out, headers: headersDeleted(out.headers, name)}
+    }
+  }
+  out
+}
+
+let rec follow = (
+  at: Url.t,
+  req: outgoing,
+  mode: Redirect.t,
+  deadline: int,
+  hops: int,
+  first: string,
+): result<response, httpError> => {
+  let href = hrefOf(at)?
+  let pairs = pairsOf(req.headers)
+  let names = pairs->Array.map(((n, _)) => n)
+  let values = pairs->Array.map(((_, v)) => v)
+  let raw = fetchRaw(req.method, href, names, values, req.body, deadline)
+  let code = fetchStatus()
+  if cancelled() { stop() }
+  if code == 18 { panic(`Http.withMock: ${fetchProblem()}`) }
+  if code == 19 { panic(`Http.fetch: ${fetchProblem()}`) }
+  if code != 0 { return Error(fetchFailure(code, fetchProblem())) }
+  let res = {
+    status: answerStatus(raw),
+    statusText: answerReason(raw),
+    headers: HeaderList(
+      Array.zip(answerHeaders(raw, true), answerHeaders(raw, false)),
+    ),
+    body: answerBody(raw),
+    url: href,
+    redirected: hops > 0,
+  }
+  let location = valuesOf(res.headers, "location")->Array.at(0)
+  switch (isRedirect(res.status), location) {
+  | (true, Some(target)) =>
+    switch mode {
+    | Redirect.Manual => Ok(res)
+    | Redirect.Error => Error(RedirectNotAllowed(href))
+    | Redirect.Follow =>
+      if hops == 20 {
+        Error(TooManyRedirects(first))
+      } else {
+        switch Url.parse(target, ~base=href) {
+        | Ok(next) =>
+          follow(
+            next,
+            afterRedirect(req, res.status, href, next),
+            mode,
+            deadline,
+            hops + 1,
+            first,
+          )
+        | Error(_) =>
+          Error(
+            InvalidUrl(`the redirect from ${href} to ${target} is not a URL`),
+          )
+        }
+      }
+    }
+  | _ => Ok(res)
+  }
+}
+
+/// Sends a request to `url` and gives the answer, as WHATWG's `fetch`
+/// (D95): a 4xx or 5xx answer is `Ok` too, as `Response.ok` tells.
+/// `Error` is for the network, TLS, `~timeout` and redirects:
+/// - `~method` is `GET` without it, and JS's six methods are uppercased;
+/// - `~headers` are added to `host`, `accept: */*` and `user-agent: hex`,
+///   and replace them;
+/// - `~redirect` follows up to 20 redirects without it;
+/// - `~timeout` bounds all of it, redirects included, with `TimedOut`.
+/// Connections are kept per host and used again. A cancelled task stops
+/// its fetch. A GET or HEAD with a body, and a method or header that is
+/// not valid, panic, where JS throws a `TypeError`.
+pub let fetch = (
+  url: string,
+  ~method: option<string>=?,
+  ~headers: option<array<(string, string)>>=?,
+  ~body: option<body>=?,
+  ~redirect: option<Redirect.t>=?,
+  ~timeout: option<Duration.t>=?,
+): result<response, httpError> => {
+  let at = switch Url.parse(url) {
+  | Ok(u) => u
+  | Error(_) => return Error(InvalidUrl(`Failed to parse URL from ${url}`))
+  }
+  let verb = normalized(method->Option.getOr("GET"))
+  let mut sentHeaders = headersOf(headers->Option.getOr([]))
+  let payload = switch body {
+  | Some(b) => {
+    if verb == "GET" || verb == "HEAD" {
+      panic(`Http.fetch: a ${verb} request cannot have a body`)
+    }
+    let (data, contentType) = encoded(b)
+    if contentType != "" && valuesOf(sentHeaders, "content-type") == [] {
+      sentHeaders = headersAppended(sentHeaders, "content-type", contentType)
+    }
+    data
+  }
+  | None => Bytes.alloc(0)
+  }
+  let deadline = deadlineRaw(timeout->Option.getOr(Duration.seconds(0)))
+  follow(
+    at,
+    {method: verb, headers: sentHeaders, body: payload},
+    redirect->Option.getOr(Redirect.Follow),
+    deadline,
+    0,
+    url,
+  )
+}
+
+// `Http.withMock` (T125, D100): the runtime's mock, and how `mockRun`
+// went, as in `Fs.withMemory`.
+type mock = Mock(() => unit)
+type ran<'a> = Stopped | Ran('a)
+let mockNew: () => mock
+let mockAdd: (mock, string, int, string, strings, strings, bytes) => unit
+let mockRun: (mock, () => ran<'a>) => ran<'a>
+let mockCount: mock => int
+let mockText: (mock, int, int) => string
+let mockList: (mock, int, int) => array<string>
+let mockBody: (mock, int) => bytes
+let unwind: () => 'a
+
+/// Runs `f` with `routes` answering its `Http.fetch` calls, and those of
+/// the tasks it starts, instead of the network: each URL, as `fetch`
+/// writes it, gets its answer, and a redirect in one is followed. Other
+/// tasks still use the network (stdlib §7). Gives what `f` gives and the
+/// requests it made, in order. A URL with no answer panics.
+pub let withMock = (
+  routes: array<(string, response)>,
+  f: () => 'a,
+): ('a, array<sent>) => {
+  let mock = mockNew()
+  for (url, res) in routes {
+    let key = switch Url.parse(url) {
+    | Ok(u) => {
+      let mut bare = u
+      bare->Url.setHash("")
+      Url.href(bare)
+    }
+    | Error(_) => url
+    }
+    let pairs = pairsOf(res.headers)
+    mockAdd(
+      mock,
+      key,
+      res.status,
+      res.statusText,
+      pairs->Array.map(((n, _)) => n),
+      pairs->Array.map(((_, v)) => v),
+      res.body,
+    )
+  }
+  let value = switch mockRun(mock, () => Ran(f())) {
+  | Ran(v) => v
+  | Stopped => unwind()
+  }
+  let mut log = []
+  for i in 0 to mockCount(mock) - 1 {
+    log
+    ->Array.push(
+      {
+        method: mockText(mock, i, 0),
+        url: mockText(mock, i, 1),
+        headers: HeaderList(
+          Array.zip(mockList(mock, i, 2), mockList(mock, i, 3)),
+        ),
+        body: mockBody(mock, i),
+      },
+    )
+  }
+  (value, log)
+}
+
 // A request with no connection, for `Http.test` (T77).
 let made = (method: string, target: string, body: string): request => {
   let raw = rawNew(method, target, body)
@@ -393,9 +778,78 @@ pub module Request = {
 }
 
 pub module Response = {
-  // The answer's body as JSON, as a test reads it.
+  /// An answer.
+  pub type t = response
+
+  /// Whether the status is from 200 to 299, as JS's `response.ok`.
+  pub let ok = (res: response): bool => res.status >= 200 && res.status <= 299
+
+  /// The body as text; bytes that are not UTF-8 read as U+FFFD, as in JS.
+  pub let text = (res: response): string => lossy(res.body)
+
+  /// The body as JSON, or `InvalidJson` with what is wrong with it.
   pub let json = (res: response): result<Json.t, httpError> =>
-    parseJson(res.body)
+    parseJson(lossy(res.body))
+
+  /// The body.
+  pub let bytes = (res: response): bytes => res.body
+}
+
+pub module Headers = {
+  /// HTTP headers.
+  pub type t = headers
+
+  /// Headers from name and value pairs, as `new Headers(pairs)`.
+  pub let fromArray = (pairs: array<(string, string)>): headers =>
+    headersOf(pairs)
+
+  /// Every value of `name`, in any case, joined with `, `; `None` when
+  /// there is none.
+  pub let get = (h: headers, name: string): option<string> => {
+    let values = valuesOf(h, name)
+    if Array.length(values) == 0 {
+      None
+    } else {
+      Some(values->Array.join(", "))
+    }
+  }
+
+  /// Whether `name`, in any case, has a value.
+  pub let has = (h: headers, name: string): bool =>
+    Array.length(valuesOf(h, name)) > 0
+
+  /// The headers sorted by name, the values of a name joined as `get`
+  /// joins them, but each `set-cookie` on its own, as JS's `entries`.
+  pub let entries = (h: headers): array<(string, string)> => {
+    let sorted = pairsOf(h)->Array.toSorted(((a, _), (b, _)) => compare(a, b))
+    let mut out = []
+    for (name, value) in sorted {
+      let last = Array.length(out) - 1
+      if last >= 0 && name != "set-cookie" {
+        let (previous, joined) = out[last]
+        if previous == name {
+          out[last] = (name, `${joined}, ${value}`)
+        } else {
+          out->Array.push((name, value))
+        }
+      } else {
+        out->Array.push((name, value))
+      }
+    }
+    out
+  }
+
+  /// Adds a value of `name` after the others.
+  @inout(0)
+  pub let append: (headers, string, string) => unit
+
+  /// Makes `value` the only value of `name`.
+  @inout(0)
+  pub let set: (headers, string, string) => unit
+
+  /// Removes every value of `name`.
+  @inout(0)
+  pub let delete: (headers, string) => unit
 }
 
 pub module Middleware = {

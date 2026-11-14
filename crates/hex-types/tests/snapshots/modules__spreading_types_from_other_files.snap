@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"type admin = {...Users.user, perms: array<string>}\\n\\\n         type secret = {...Users.token, note: string}\\n\\\n         let ada: admin = {id: 1, name: \\\"Ada\\\", perms: []}\\n\",\n&[(\"users.hex\",\n\"pub type user = {id: int, @json.key(\\\"full_name\\\") name: string}\\n\\\n             pub opaque type token = {value: string}\\n\",)],)"
 ---
-loaded: [std/prelude.hex, users.hex]
+loaded: [std/prelude.hex, std/char.hex, std/option.hex, std/string.hex, std/array.hex, std/duration.hex, std/log.hex, std/net.hex, std/map.hex, std/fs.hex, std/bytes.hex, std/tls.hex, users.hex]
 ada: admin
 
 error: `@json.key` needs `@deriving(json)`

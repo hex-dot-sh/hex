@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let got = Http.fetch(\"https://hex.sh\", ~method=\"POST\", ~body=Http.Json(Json.int(1)), ~redirect=Http.Redirect.Manual, ~timeout=Duration.seconds(5))\nlet ok = Http.Response.ok\nlet text = Http.Response.text\nlet json = Http.Response.json\nlet raw = Http.Response.bytes\nlet header = (r: Http.Response.t) => r.headers->Http.Headers.get(\"content-type\")\nlet entries = Http.Headers.entries\nlet made = Http.Headers.fromArray([(\"a\", \"1\")])\nlet mocked = Http.withMock([(\"https://hex.sh/\", Http.text(\"ok\"))], () => 1)\nlet kind = (e: httpError) =>\n  switch e {\n  | Network(n) => Net.code(n)\n  | Tls(t) => Tls.message(t)\n  | TimedOut => \"timeout\"\n  | _ => \"other\"\n  }\nlet wrong = Http.fetch(\"https://hex.sh\", ~body=\"text\")\n\"#)"
+---
+got: result<Http.response, httpError>
+ok: Http.response => bool
+text: Http.response => string
+json: Http.response => result<Json.t, httpError>
+raw: Http.response => bytes
+header: Http.response => option<string>
+entries: Http.headers => array<(string, string)>
+made: Http.headers
+mocked: (int, array<Http.sent>)
+kind: httpError => string
+wrong: result<Http.response, httpError>
+
+error: mismatched types
+  --> test.hex:17:48
+   |
+17 | let wrong = Http.fetch("https://hex.sh", ~body="text")
+   |             ---------- the parameter's type comes from here
+   |                                                ^^^^^^ expected `Http.body`, found `string`
