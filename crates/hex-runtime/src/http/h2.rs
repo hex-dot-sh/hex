@@ -789,6 +789,8 @@ mod tests {
     /// Serves HTTPS with `handler`, runs `client` with the port and a way
     /// to stop the server on a task of its own, then stops the server.
     fn serve(handler: Handler, client: impl FnOnce(u16, &super::super::Shutdown) + Send + 'static) {
+        // The servers' objects would show in other tests' counts.
+        let _lock = crate::object::test_lock();
         let outcome = Arc::new(Mutex::new(None));
         let seen = outcome.clone();
         crate::sched::run(4, move || {
@@ -811,11 +813,15 @@ mod tests {
         }
     }
 
+    /// How many `/slow` requests the handler has started.
+    static SLOW: AtomicUsize = AtomicUsize::new(0);
+
     /// Answers `METHOD target`, the body's length and `x-test`, after
     /// `/slow` waits 300 ms; `/big` is 3 MB.
     fn echo() -> Handler {
         Arc::new(|request: &Request| {
             if request.target == "/slow" {
+                SLOW.fetch_add(1, Ordering::AcqRel);
                 crate::reactor::sleep(Duration::from_millis(300));
             }
             if request.target == "/big" {
@@ -936,6 +942,7 @@ mod tests {
     fn a_shutdown_lets_streams_finish() {
         serve(echo(), |port, stop| {
             let client = connect(port);
+            let before = SLOW.load(Ordering::Acquire);
             let slow = {
                 let client = client.clone();
                 let done = Arc::new(Mutex::new(None));
@@ -947,9 +954,14 @@ mod tests {
                 .unwrap();
                 done
             };
-            crate::reactor::sleep(Duration::from_millis(100));
-            stop.shutdown();
+            // Once the handler runs the stream, not before: a stream the
+            // server has not taken yet is refused by GOAWAY.
             let started = Instant::now();
+            while SLOW.load(Ordering::Acquire) == before {
+                assert!(started.elapsed() < Duration::from_secs(5), "never started");
+                crate::reactor::sleep(Duration::from_millis(5));
+            }
+            stop.shutdown();
             while lock(&slow).is_none() {
                 assert!(started.elapsed() < Duration::from_secs(5), "stuck");
                 crate::reactor::sleep(Duration::from_millis(5));
