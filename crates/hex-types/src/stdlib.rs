@@ -183,6 +183,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/alpine.hex",
         include_str!("../../../lib/std/alpine.hex"),
     ),
+    (
+        "Form",
+        "std/form.hex",
+        include_str!("../../../lib/std/form.hex"),
+    ),
 ];
 
 /// The template of the integer modules (T149, D92).

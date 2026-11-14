@@ -73,26 +73,150 @@ unsafe fn str_of<'a>(s: *const Header) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(bytes(s)) }
 }
 
-/// A raw request with no connection, for `Http.test` (T77).
+/// A raw request with no connection, for `Http.test` (T77), with the
+/// headers `names[i]: values[i]` (T129).
 ///
 /// # Safety
 ///
-/// The arguments must be live strings.
+/// The arguments must be live strings and arrays of strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_raw_new(
     method: *const Header,
     target: *const Header,
     body: *const Header,
+    names: *const Header,
+    values: *const Header,
 ) -> *mut Header {
+    use crate::array::{len, object_at};
     let request = unsafe {
         Request {
             method: str_of(method).to_string(),
             target: str_of(target).to_string(),
-            headers: Vec::new(),
+            headers: (0..len(names).min(len(values)))
+                .map(|i| {
+                    (
+                        str_of(object_at(names, i)).to_ascii_lowercase(),
+                        str_of(object_at(values, i)).to_string(),
+                    )
+                })
+                .collect(),
             body: bytes(body).to_vec(),
         }
     };
     new_raw(&request)
+}
+
+/// The body of the request, as bytes (T129).
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_body_bytes(raw: *mut Header) -> *mut Header {
+    unsafe {
+        with(raw, |inner| {
+            let body = &inner.request.body;
+            crate::bytes::hex_bytes_new(body.as_ptr(), body.len() as u64)
+        })
+    }
+}
+
+/// The header names (`names`), lowercased, or values of the request, in
+/// order.
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_request_headers(raw: *mut Header, names: bool) -> *mut Header {
+    unsafe {
+        with(raw, |inner| {
+            let items: Vec<*mut Header> = inner
+                .request
+                .headers
+                .iter()
+                .map(|(n, v)| text(if names { n } else { v }))
+                .collect();
+            crate::array::of_objects(&items)
+        })
+    }
+}
+
+/// The fields of the request's form (`Http.Request.formData`): their names
+/// (`field` 0) or values (1), or, for 2, why the body is not a form, in
+/// an array of one, empty when it is.
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_form(raw: *mut Header, field: i64) -> *mut Header {
+    unsafe {
+        with(raw, |inner| {
+            let content_type = inner
+                .request
+                .headers
+                .iter()
+                .find(|(n, _)| n == "content-type")
+                .map_or("", |(_, v)| v.as_str());
+            let parsed = super::form::fields(content_type, &inner.request.body);
+            let items: Vec<*mut Header> = match (parsed, field) {
+                (Ok(fields), 0) => fields.iter().map(|(n, _)| text(n)).collect(),
+                (Ok(fields), 1) => fields.iter().map(|(_, v)| text(v)).collect(),
+                (Err(problem), 2) => vec![text(&problem)],
+                _ => Vec::new(),
+            };
+            crate::array::of_objects(&items)
+        })
+    }
+}
+
+/// Whether the request's answer can be written as it is made
+/// (`Http.html`, T129): not under `Http.test`, nor to HTTP/1.0.
+#[no_mangle]
+pub extern "C" fn hex_http_streamable() -> bool {
+    super::stream_slot().is_some()
+}
+
+/// Writes the answer's head of `status` and the headers `names[i]:
+/// values[i]` first, then `part`; gives whether it went out.
+///
+/// # Safety
+///
+/// The arrays must be live arrays of strings, `part` live bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_stream_write(
+    status: i64,
+    names: *const Header,
+    values: *const Header,
+    part: *const Header,
+) -> bool {
+    use crate::array::{len, object_at};
+    let Some(slot) = super::stream_slot() else {
+        return false;
+    };
+    let headers: Vec<(String, String)> = unsafe {
+        (0..len(names).min(len(values)))
+            .map(|i| {
+                (
+                    str_of(object_at(names, i)).to_string(),
+                    str_of(object_at(values, i)).to_string(),
+                )
+            })
+            .collect()
+    };
+    let status = u16::try_from(status).unwrap_or(0);
+    let part = unsafe { crate::bytes::bytes(part) };
+    slot.with(|stream| stream.write(status, &headers, part))
+        .unwrap_or(false)
+}
+
+/// Ends the answer written with [`hex_http_stream_write`].
+#[no_mangle]
+pub extern "C" fn hex_http_stream_end() -> bool {
+    super::stream_slot()
+        .and_then(|slot| slot.with(|stream| stream.finish()))
+        .unwrap_or(false)
 }
 
 /// # Safety

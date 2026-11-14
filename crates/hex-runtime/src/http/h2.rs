@@ -433,14 +433,104 @@ fn respond_to(
         headers,
         body,
     };
-    let response = handler(&request);
-    answer(respond, &response, head_only);
+    let mut chunks = Chunks {
+        respond: Some(respond),
+        send: None,
+        head_only,
+        bodiless: false,
+        failed: false,
+        finished: false,
+    };
+    let response = super::with_stream(handler, &request, &mut chunks);
+    match chunks.respond.take() {
+        Some(respond) => answer(respond, &response, head_only),
+        // Written as it went: a body that did not end is reset.
+        None => {
+            if !chunks.finished {
+                if let Some(send) = chunks.send.as_mut() {
+                    send.send_reset(h2::Reason::INTERNAL_ERROR);
+                }
+            }
+        }
+    }
+}
+
+/// An answer written as it is made, in data frames (T129).
+struct Chunks {
+    /// Until the head is sent.
+    respond: Option<h2::server::SendResponse<Bytes>>,
+    send: Option<h2::SendStream<Bytes>>,
+    head_only: bool,
+    bodiless: bool,
+    failed: bool,
+    finished: bool,
+}
+
+impl super::Stream for Chunks {
+    fn write(&mut self, status: u16, headers: &[(String, String)], part: &[u8]) -> bool {
+        if self.failed || self.finished {
+            return false;
+        }
+        if let Some(mut respond) = self.respond.take() {
+            self.bodiless = matches!(status, 204 | 304);
+            let Some(head) = head_of(status, headers, None) else {
+                // A head that could split the answer: a plain 500.
+                answer(
+                    respond,
+                    &Response::text(500, "internal server error"),
+                    self.head_only,
+                );
+                self.failed = true;
+                return false;
+            };
+            let end = self.head_only || self.bodiless;
+            match respond.send_response(head, end) {
+                Ok(send) => self.send = Some(send),
+                Err(_) => self.failed = true,
+            }
+            self.finished = end;
+        }
+        if !self.head_only && !self.bodiless && !part.is_empty() {
+            match self.send.as_mut() {
+                Some(send) => {
+                    if send.send_data(Bytes::copy_from_slice(part), false).is_err() {
+                        self.failed = true;
+                    }
+                }
+                None => self.failed = true,
+            }
+        }
+        !self.failed
+    }
+
+    fn finish(&mut self) -> bool {
+        if self.failed || self.respond.is_some() {
+            return false;
+        }
+        if !self.finished {
+            self.finished = true;
+            if let Some(send) = self.send.as_mut() {
+                if send.send_data(Bytes::new(), true).is_err() {
+                    self.failed = true;
+                }
+            }
+        }
+        !self.failed
+    }
 }
 
 /// Sends `response`, or a plain 500 when it cannot be sent as it is.
 fn answer(mut respond: h2::server::SendResponse<Bytes>, response: &Response, head_only: bool) {
-    let built = head_of(response, head_only)
-        .or_else(|| head_of(&Response::text(500, "internal server error"), head_only));
+    let whole = |r: &Response| {
+        let head = head_of(r.status, &r.headers, Some(r.body.len()))?;
+        let body = if head_only || matches!(r.status, 204 | 304) {
+            Vec::new()
+        } else {
+            r.body.clone()
+        };
+        Some((head, body))
+    };
+    let built = whole(response).or_else(|| whole(&Response::text(500, "internal server error")));
     let Some((head, body)) = built else {
         return;
     };
@@ -453,15 +543,19 @@ fn answer(mut respond: h2::server::SendResponse<Bytes>, response: &Response, hea
     }
 }
 
-/// The head and body of `response` in HTTP/2, as `render` writes them in
-/// HTTP/1.1; `None` when a header could split it or the status is not
-/// from 200 to 599.
-fn head_of(response: &Response, head_only: bool) -> Option<(http::Response<()>, Vec<u8>)> {
-    if !(200..=599).contains(&response.status) {
+/// The head of an answer in HTTP/2, as `head_of` writes it in HTTP/1.1,
+/// with `content-length` when `length` is known; `None` when a header
+/// could split it or the status is not from 200 to 599.
+fn head_of(
+    status: u16,
+    headers: &[(String, String)],
+    length: Option<usize>,
+) -> Option<http::Response<()>> {
+    if !(200..=599).contains(&status) {
         return None;
     }
-    let mut builder = http::Response::builder().status(response.status);
-    for (name, value) in &response.headers {
+    let mut builder = http::Response::builder().status(status);
+    for (name, value) in headers {
         let lower = name.to_ascii_lowercase();
         if super::OWN.contains(&lower.as_str()) || CONNECTION_SPECIFIC.contains(&lower.as_str()) {
             continue;
@@ -474,16 +568,10 @@ fn head_of(response: &Response, head_only: bool) -> Option<(http::Response<()>, 
         "date",
         crate::clock::http_date(crate::clock::hex_time_wall()),
     );
-    let bodiless = matches!(response.status, 204 | 304);
-    if !bodiless {
-        builder = builder.header("content-length", response.body.len());
+    if let (Some(n), false) = (length, matches!(status, 204 | 304)) {
+        builder = builder.header("content-length", n);
     }
-    let body = if head_only || bodiless {
-        Vec::new()
-    } else {
-        response.body.clone()
-    };
-    Some((builder.body(()).ok()?, body))
+    builder.body(()).ok()
 }
 
 // The client (T127).
@@ -976,6 +1064,40 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_secs(5), "still open");
                 crate::reactor::sleep(Duration::from_millis(10));
             }
+        });
+    }
+
+    #[test]
+    fn answers_stream_in_data_frames() {
+        // T129: a handler that writes as it goes sends the head, then each
+        // part as data; one that stops in the middle resets the stream.
+        let handler: Handler = Arc::new(|request: &Request| {
+            let slot = crate::http::stream_slot().expect("a stream");
+            let headers = vec![("content-type".to_string(), "text/html".to_string())];
+            slot.with(|stream| {
+                for part in ["<p>one</p>", "<p>two</p>", "<p>three</p>"] {
+                    assert!(stream.write(201, &headers, part.as_bytes()));
+                }
+                if request.target == "/whole" {
+                    assert!(stream.finish());
+                }
+            });
+            Response::text(500, "not sent")
+        });
+        serve(handler, |port, _| {
+            let client = connect(port);
+            let whole = client
+                .exchange(&ask(port, "GET", "/whole", b""))
+                .ok()
+                .unwrap();
+            assert_eq!(whole.status, 201);
+            assert_eq!(whole.body, b"<p>one</p><p>two</p><p>three</p>");
+            assert!(whole
+                .headers
+                .iter()
+                .any(|(n, v)| n == "content-type" && v == "text/html"));
+            assert!(!whole.headers.iter().any(|(n, _)| n == "content-length"));
+            assert!(client.exchange(&ask(port, "GET", "/cut", b"")).is_err());
         });
     }
 

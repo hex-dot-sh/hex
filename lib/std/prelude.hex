@@ -76,3 +76,4 @@ pub type httpError =
   | RedirectNotAllowed(string)
   | InvalidUrl(string)
   | InvalidResponse(string)
+  | InvalidForm(string)

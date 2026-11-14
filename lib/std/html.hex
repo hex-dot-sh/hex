@@ -235,76 +235,104 @@ let escapeAttribute = (s: string): string =>
     s
   }
 
-let attributes = (
-  parts: array<string>,
-  attrs: array<Attr.t>,
-): array<string> => {
-  let mut out = parts
+let attributeText = (attrs: array<Attr.t>): string => {
+  let mut out = []
   for a in attrs {
     switch Attr.parts(a) {
-    | Some((name, Some(value))) => {
-      out->Array.push(" ")
-      out->Array.push(name)
-      out->Array.push("=\"")
-      out->Array.push(escapeAttribute(value))
-      out->Array.push("\"")
-    }
-    | Some((name, None)) => {
-      out->Array.push(" ")
-      out->Array.push(name)
-    }
+    | Some((name, Some(value))) =>
+      out->Array.push(` ${name}="${escapeAttribute(value)}"`)
+    | Some((name, None)) => out->Array.push(` ${name}`)
     | None => ()
     }
   }
-  out
+  out->Array.join("")
 }
 
-// The parts of `node`'s HTML after `parts`; `script` says the text is in
-// a `script` or `style`.
-let rec write = (
+// Where rendered HTML goes: `flush` gets the text so far once it is
+// `limit` characters long.
+type sink = {flush: string => unit, limit: int}
+
+// `parts` with `text` after them, `size` characters long; flushed when
+// the sink's limit is reached.
+let push = (
   parts: array<string>,
+  size: int,
+  text: string,
+  out: sink,
+): (array<string>, int) => {
+  let mut more = parts
+  more->Array.push(text)
+  let total = size + String.length(text)
+  if total >= out.limit {
+    out.flush(more->Array.join(""))
+    ([], 0)
+  } else {
+    (more, total)
+  }
+}
+
+// The HTML of `node` after `parts`; `script` says the text is in a
+// `script` or `style`.
+let rec emit = (
+  parts: array<string>,
+  size: int,
   node: t,
   script: bool,
-): array<string> => {
-  let mut out = parts
+  out: sink,
+): (array<string>, int) =>
   switch node {
   | Text(s) =>
-    out
-    ->Array.push(
+    push(
+      parts,
+      size,
       if script { s->String.replaceAll("</", "<\\/") } else { escapeText(s) },
+      out,
     )
-  | Raw(s) => out->Array.push(s)
-  | Fragment(children) =>
-    for child in children { out = write(out, child, script) }
-  | Void(name, attrs) => {
-    out->Array.push("<")
-    out->Array.push(name)
-    out = attributes(out, attrs)
-    out->Array.push(">")
+  | Raw(s) => push(parts, size, s, out)
+  | Fragment(children) => {
+    let mut state = (parts, size)
+    for child in children {
+      let (p, n) = state
+      state = emit(p, n, child, script, out)
+    }
+    state
   }
+  | Void(name, attrs) =>
+    push(parts, size, `<${name}${attributeText(attrs)}>`, out)
   | Element(name, attrs, children) => {
-    out->Array.push("<")
-    out->Array.push(name)
-    out = attributes(out, attrs)
-    out->Array.push(">")
+    let opening = `<${name}${attributeText(attrs)}>`
+    let mut state = push(parts, size, opening, out)
     let inner = name == "script" || name == "style"
-    for child in children { out = write(out, child, inner) }
-    out->Array.push("</")
-    out->Array.push(name)
-    out->Array.push(">")
+    for child in children {
+      let (p, n) = state
+      state = emit(p, n, child, inner, out)
+    }
+    let (p, n) = state
+    push(p, n, `</${name}>`, out)
   }
   }
-  out
-}
+
+let doctype = (node: t): string =>
+  switch node {
+  | Element("html", _, _) => "<!DOCTYPE html>"
+  | _ => ""
+  }
 
 /// The HTML of `node`, as a browser reads it. A page whose root is `html`
 /// starts with `<!DOCTYPE html>`.
 pub let toString = (node: t): string => {
-  let start = switch node {
-  | Element("html", _, _) => ["<!DOCTYPE html>"]
-  | _ => []
-  }
-  write(start, node, false)->Array.join("")
+  let out = {flush: _ => (), limit: Int.maxValue}
+  let (parts, _) = emit([doctype(node)], 0, node, false, out)
+  parts->Array.join("")
+}
+
+// Renders `node` in parts of about 16 KB, each given to `flush`, and the
+// last one too, even when empty: `Http.html` writes them as it goes
+// (T129).
+pub(package) let stream = (node: t, flush: string => unit): unit => {
+  let out = {flush, limit: 16384}
+  let (parts, _) = emit([doctype(node)], 0, node, false, out)
+  flush(parts->Array.join(""))
 }
 
 impl Show for t = {

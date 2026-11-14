@@ -27,6 +27,7 @@
 //!   same handler and limits.
 
 pub mod client;
+pub mod form;
 pub(crate) mod h2;
 pub mod hex;
 pub mod parse;
@@ -111,6 +112,121 @@ impl Response {
 
 /// What runs each request, on its connection's task.
 pub type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
+
+/// Where a handler can write its answer as it makes it (T129, D104): the
+/// head, then the body in parts, instead of returning it whole.
+pub trait Stream {
+    /// Writes the head of `status` and `headers` first, then `part`; gives
+    /// `false` once the connection failed or the head was refused.
+    fn write(&mut self, status: u16, headers: &[(String, String)], part: &[u8]) -> bool;
+    /// Ends the body; gives whether it all went out.
+    fn finish(&mut self) -> bool;
+}
+
+/// The stream of the request running, which [`stream_slot`] finds: a
+/// context of the request's scope, so it follows the task to any worker.
+pub struct StreamSlot(Mutex<Option<*mut (dyn Stream + 'static)>>);
+
+// SAFETY: the stream is used only by the request's own task, while the
+// server holds it (see `with_stream`), and the pointer is cleared first.
+unsafe impl Send for StreamSlot {}
+unsafe impl Sync for StreamSlot {}
+
+impl StreamSlot {
+    /// Runs `f` with the stream, if the request still has one.
+    pub fn with<T>(&self, f: impl FnOnce(&mut dyn Stream) -> T) -> Option<T> {
+        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: set by `with_stream` to a stream that outlives the slot
+        // being set; the lock keeps it from being cleared meanwhile.
+        slot.map(|stream| f(unsafe { &mut *stream }))
+    }
+}
+
+/// The stream of the request running on this task, if its server can
+/// stream.
+pub fn stream_slot() -> Option<Arc<StreamSlot>> {
+    crate::scope::context::<StreamSlot>()
+}
+
+/// Runs `handler` for `request` with `stream` as where it may write as it
+/// goes.
+fn with_stream(handler: &Handler, request: &Request, stream: &mut dyn Stream) -> Response {
+    // SAFETY: only the lifetime changes; the slot is cleared below, before
+    // `stream` goes.
+    let stream: *mut (dyn Stream + 'static) = unsafe { std::mem::transmute(stream) };
+    let slot = Arc::new(StreamSlot(Mutex::new(Some(stream))));
+    let scope = Cancel::with_context(slot.clone());
+    let answer = scope.run(|| handler(request));
+    *slot.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    answer
+}
+
+/// An answer written as it is made, with chunked transfer (HTTP/1.1).
+struct Chunks<'a> {
+    conn: &'a mut Conn,
+    /// Whether the server is shutting down, which closes the connection
+    /// after this answer, as of when its head is written.
+    stopping: &'a AtomicBool,
+    write_time: Duration,
+    head_only: bool,
+    keep: bool,
+    started: bool,
+    /// The status had no body, so no chunks either.
+    bodiless: bool,
+    failed: bool,
+    finished: bool,
+}
+
+impl Stream for Chunks<'_> {
+    fn write(&mut self, status: u16, headers: &[(String, String)], part: &[u8]) -> bool {
+        if self.failed || self.finished {
+            return false;
+        }
+        let mut out = Vec::new();
+        if !self.started {
+            self.started = true;
+            self.bodiless = bodiless(status);
+            self.keep = self.keep && !self.stopping.load(Ordering::Acquire);
+            match head_of(status, headers, self.keep, None) {
+                Some(head) => out.extend_from_slice(head.as_bytes()),
+                None => {
+                    // A head that could split the answer: a plain 500.
+                    let plain = Response::text(500, "internal server error");
+                    out = render(&plain, self.head_only, false);
+                    self.keep = false;
+                    let deadline = Instant::now() + self.write_time;
+                    let _ = self.conn.write_all(&out, deadline);
+                    self.failed = true;
+                    return false;
+                }
+            }
+        }
+        if !self.head_only && !bodiless(status) && !part.is_empty() {
+            out.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
+            out.extend_from_slice(part);
+            out.extend_from_slice(b"\r\n");
+        }
+        let deadline = Instant::now() + self.write_time;
+        if self.conn.write_all(&out, deadline).is_err() {
+            self.failed = true;
+        }
+        !self.failed
+    }
+
+    fn finish(&mut self) -> bool {
+        if self.failed || self.finished || !self.started {
+            return false;
+        }
+        self.finished = true;
+        if !self.head_only && !self.bodiless {
+            let deadline = Instant::now() + self.write_time;
+            if self.conn.write_all(b"0\r\n\r\n", deadline).is_err() {
+                self.failed = true;
+            }
+        }
+        !self.failed
+    }
+}
 
 /// A bound server, not yet serving.
 pub struct Server {
@@ -599,7 +715,30 @@ fn request(
         headers: head.headers,
         body,
     };
-    let answer = handler(&request);
+    // HTTP/1.0 has no chunked transfer: its answers are whole.
+    let answer = if head.minor >= 1 {
+        let mut chunks = Chunks {
+            conn: &mut *conn,
+            stopping: &state.stopping,
+            write_time: limits.write_time,
+            head_only,
+            keep: head.keep_alive,
+            started: false,
+            bodiless: false,
+            failed: false,
+            finished: false,
+        };
+        let answer = with_stream(handler, &request, &mut chunks);
+        if chunks.started {
+            // Written as it went: a body that did not end is cut off by
+            // closing the connection.
+            return Ok(chunks.keep && chunks.finished && !chunks.failed);
+        }
+        answer
+    } else {
+        handler(&request)
+    };
+    // A shutdown that began while the handler ran closes the connection.
     let keep = head.keep_alive && !state.stopping.load(Ordering::Acquire);
     let bytes = render(&answer, head_only, keep);
     let deadline = Instant::now() + limits.write_time;
@@ -610,22 +749,24 @@ fn request(
 /// The headers the server writes itself.
 const OWN: &[&str] = &["content-length", "transfer-encoding", "connection", "date"];
 
-/// The bytes of `answer`: without its body for `HEAD`, and with
-/// `connection: close` unless `keep`.
-fn render(answer: &Response, head_only: bool, keep: bool) -> Vec<u8> {
-    let valid = (200..=599).contains(&answer.status)
-        && answer.headers.iter().all(|(name, value)| {
+/// The head of an answer: `None` when the status is not from 200 to 599
+/// or a header could split it. With `length`, `content-length`; without,
+/// `transfer-encoding: chunked`. With `connection: close` unless `keep`.
+fn head_of(
+    status: u16,
+    headers: &[(String, String)],
+    keep: bool,
+    length: Option<usize>,
+) -> Option<String> {
+    let valid = (200..=599).contains(&status)
+        && headers.iter().all(|(name, value)| {
             token(name) && value.bytes().all(|b| b != b'\r' && b != b'\n' && b != 0)
         });
     if !valid {
-        return render(
-            &Response::text(500, "internal server error"),
-            head_only,
-            keep,
-        );
+        return None;
     }
-    let mut out = format!("HTTP/1.1 {} {}\r\n", answer.status, reason(answer.status));
-    for (name, value) in &answer.headers {
+    let mut out = format!("HTTP/1.1 {} {}\r\n", status, reason(status));
+    for (name, value) in headers {
         if !OWN.contains(&name.to_ascii_lowercase().as_str()) {
             out.push_str(&format!("{name}: {value}\r\n"));
         }
@@ -635,16 +776,42 @@ fn render(answer: &Response, head_only: bool, keep: bool) -> Vec<u8> {
         crate::clock::http_date(crate::clock::hex_time_wall())
     ));
     // RFC 9110 §8.6: no length on a 204 or 304, which have no body.
-    let bodiless = matches!(answer.status, 204 | 304);
-    if !bodiless {
-        out.push_str(&format!("content-length: {}\r\n", answer.body.len()));
+    if !bodiless(status) {
+        match length {
+            Some(n) => out.push_str(&format!("content-length: {n}\r\n")),
+            None => out.push_str("transfer-encoding: chunked\r\n"),
+        }
     }
     if !keep {
         out.push_str("connection: close\r\n");
     }
     out.push_str("\r\n");
-    let mut bytes = out.into_bytes();
-    if !head_only && !bodiless {
+    Some(out)
+}
+
+/// Whether an answer of `status` has no body (RFC 9110 §8.6).
+fn bodiless(status: u16) -> bool {
+    matches!(status, 204 | 304)
+}
+
+/// The bytes of `answer`: without its body for `HEAD`, and with
+/// `connection: close` unless `keep`; a plain 500 when its head is not
+/// valid.
+fn render(answer: &Response, head_only: bool, keep: bool) -> Vec<u8> {
+    let Some(head) = head_of(
+        answer.status,
+        &answer.headers,
+        keep,
+        Some(answer.body.len()),
+    ) else {
+        return render(
+            &Response::text(500, "internal server error"),
+            head_only,
+            keep,
+        );
+    };
+    let mut bytes = head.into_bytes();
+    if !head_only && !bodiless(answer.status) {
         bytes.extend_from_slice(&answer.body);
     }
     bytes

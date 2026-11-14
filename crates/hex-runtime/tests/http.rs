@@ -483,3 +483,62 @@ fn shutdown_waits_only_the_grace_time() {
     );
     assert_eq!(cancelled.load(Ordering::Acquire), 1);
 }
+
+/// Writes `/whole` and `/cut` in three parts as it goes (T129); `/cut`
+/// stops without ending its body.
+fn streaming() -> Handler {
+    Arc::new(|request: &Request| {
+        let Some(slot) = hex_runtime::http::stream_slot() else {
+            return Response::text(200, "whole");
+        };
+        let headers = vec![("x-part".to_string(), "yes".to_string())];
+        slot.with(|stream| {
+            for part in ["aa", "bbb", "c"] {
+                assert!(stream.write(200, &headers, part.as_bytes()));
+            }
+            if request.target == "/whole" {
+                assert!(stream.finish());
+            }
+        });
+        Response::text(500, "not sent")
+    })
+}
+
+#[test]
+fn answers_stream_in_chunks() {
+    // T129 (D104): a handler that writes as it goes sends chunks, and the
+    // connection stays open after a body that ended; one cut short closes
+    // it, with no last chunk; HTTP/1.0 gets the whole answer.
+    serve(Limits::default(), streaming(), |port| {
+        let mut stream = connect(port);
+        stream
+            .write_all(
+                b"GET /whole HTTP/1.1\r\nhost: x\r\n\r\nGET /cut HTTP/1.1\r\nhost: x\r\n\r\n",
+            )
+            .unwrap();
+        let mut got = Vec::new();
+        let _ = stream.read_to_end(&mut got);
+        let text = String::from_utf8(got).unwrap();
+        let answers: Vec<&str> = text.split("HTTP/1.1 ").skip(1).collect();
+        assert_eq!(answers.len(), 2, "{text}");
+        for answer in &answers {
+            assert!(
+                answer.starts_with("200 OK\r\nx-part: yes\r\ndate: "),
+                "{answer}"
+            );
+            assert!(answer
+                .contains("transfer-encoding: chunked\r\n\r\n2\r\naa\r\n3\r\nbbb\r\n1\r\nc\r\n"));
+        }
+        assert!(
+            answers[0].ends_with("1\r\nc\r\n0\r\n\r\n"),
+            "{}",
+            answers[0]
+        );
+        assert!(answers[1].ends_with("1\r\nc\r\n"), "{}", answers[1]);
+        let mut old = connect(port);
+        old.write_all(b"GET /whole HTTP/1.0\r\n\r\n").unwrap();
+        let mut got = String::new();
+        let _ = old.read_to_string(&mut got);
+        assert!(got.ends_with("\r\n\r\nwhole"), "{got}");
+    });
+}

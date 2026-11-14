@@ -22,6 +22,13 @@
 /// the order they came.
 pub opaque type headers = HeaderList(array<(string, string)>)
 
+pub module Body = {
+  /// An answer's body (D104): its bytes, or a page the server renders
+  /// straight into the connection as it sends it (`Http.html`). Read it
+  /// with `Http.Response.bytes`, `text` or `json`, which render a page.
+  pub type t = Full(bytes) | Html(Html.t)
+}
+
 /// An answer, as JS's `Response`: what a handler gives, what `Http.fetch`
 /// and `Http.test` give, and what `Http.withMock` answers with. `url` and
 /// `redirected` are those of `Http.fetch`, empty and `false` otherwise.
@@ -29,10 +36,17 @@ pub type response = {
   status: int,
   statusText: string,
   headers: headers,
-  body: bytes,
+  body: Body.t,
   url: string,
   redirected: bool,
 }
+
+// The bytes of a body, a page rendered.
+let bodyBytes = (body: Body.t): bytes =>
+  switch body {
+  | Body.Full(data) => data
+  | Body.Html(page) => Bytes.fromString(Html.toString(page))
+  }
 
 let lower = (name: string): string => name->String.toLowerCase
 
@@ -111,8 +125,17 @@ pub opaque type router<'e> = {
 let rawMethod: raw => string
 let rawPath: raw => string
 let rawBody: raw => string
+let rawBodyBytes: raw => bytes
+let rawHeaders: (raw, bool) => array<string>
+// The fields of the request's form, as `hex-runtime/src/http/form.rs`
+// reads them: names (0), values (1), or why it is no form (2).
+let formRaw: (raw, int) => array<string>
+// Writing an answer as it is made (T129, D104).
+let streamable: () => bool
+let streamWrite: (int, array<string>, array<string>, bytes) => bool
+let streamEnd: () => bool
 // A raw request with no connection: method, target and body.
-let rawNew: (string, string, string) => raw
+let rawNew: (string, string, string, array<string>, array<string>) => raw
 let setStatus: (raw, int) => unit
 let addHeader: (raw, string, string) => unit
 let setBody: (raw, bytes) => unit
@@ -136,7 +159,7 @@ let made = (
   status,
   statusText: "",
   headers: HeaderList(headers),
-  body,
+  body: Body.Full(body),
   url: "",
   redirected: false,
 }
@@ -159,6 +182,18 @@ pub let json = (body: Json.t, ~status: option<int>=?): response =>
 
 /// An empty answer: 204, with no body.
 pub let noContent = (): response => made(204, [], Bytes.alloc(0))
+
+/// A page (`text/html; charset=utf-8`). The server renders it straight
+/// into the connection as it sends it, in parts, so the browser starts
+/// drawing before the page is all written (D104).
+pub let html = (page: Html.t, ~status: option<int>=?): response => {
+  status: status->Option.getOr(200),
+  statusText: "",
+  headers: HeaderList([("content-type", "text/html; charset=utf-8")]),
+  body: Body.Html(page),
+  url: "",
+  redirected: false,
+}
 
 // The body as JSON, or `InvalidJson` with what is wrong with it.
 let parseJson = (text: string): result<Json.t, httpError> =>
@@ -484,9 +519,22 @@ let pipeline = (r: router<'e>): (request => response) where 'e: Show => {
 }
 
 let reply = (raw: raw, res: response): unit => {
-  setStatus(raw, res.status)
-  for (name, value) in pairsOf(res.headers) { addHeader(raw, name, value) }
-  setBody(raw, res.body)
+  let pairs = pairsOf(res.headers)
+  switch res.body {
+  | Body.Html(page) if streamable() => {
+    let names = pairs->Array.map(((n, _)) => n)
+    let values = pairs->Array.map(((_, v)) => v)
+    Html.stream(page, part => {
+      let _ = streamWrite(res.status, names, values, Bytes.fromString(part))
+    })
+    let _ = streamEnd()
+  }
+  | body => {
+    setStatus(raw, res.status)
+    for (name, value) in pairs { addHeader(raw, name, value) }
+    setBody(raw, bodyBytes(body))
+  }
+  }
 }
 
 // The answer `app` gives `req`, as the server would give it, with no
@@ -690,7 +738,7 @@ let rec follow = (
     headers: HeaderList(
       Array.zip(answerHeaders(raw, true), answerHeaders(raw, false)),
     ),
-    body: answerBody(raw),
+    body: Body.Full(answerBody(raw)),
     url: href,
     redirected: hops > 0,
   }
@@ -814,7 +862,7 @@ pub let withMock = (
       res.statusText,
       pairs->Array.map(((n, _)) => n),
       pairs->Array.map(((_, v)) => v),
-      res.body,
+      bodyBytes(res.body),
     )
   }
   let value = switch mockRun(mock, () => Ran(f())) {
@@ -838,24 +886,70 @@ pub let withMock = (
   (value, log)
 }
 
-// A request with no connection, for `Http.test` (T77).
-let made = (method: string, target: string, body: string): request => {
-  let raw = rawNew(method, target, body)
+// A request with no connection, for `Http.test` (T77), with its headers.
+let made = (
+  method: string,
+  target: string,
+  body: string,
+  headers: option<array<(string, string)>>,
+): request => {
+  let pairs = headers->Option.getOr([])
+  let raw = rawNew(
+    method,
+    target,
+    body,
+    pairs->Array.map(((n, _)) => n),
+    pairs->Array.map(((_, v)) => v),
+  )
   {raw, method, path: rawPath(raw), params: []}
 }
 
 pub module Request = {
-  // The request's body as JSON.
+  /// The request's body as JSON.
   pub let json = (req: request): result<Json.t, httpError> =>
     parseJson(rawBody(req.raw))
 
-  // Requests for `Http.test`: the target is a path, with its query if any.
-  pub let get = (target: string): request => made("GET", target, "")
-  pub let post = (target: string, ~body: option<string>=?): request =>
-    made("POST", target, body->Option.getOr(""))
-  pub let patch = (target: string, ~body: option<string>=?): request =>
-    made("PATCH", target, body->Option.getOr(""))
-  pub let delete = (target: string): request => made("DELETE", target, "")
+  /// The request's body.
+  pub let bytes = (req: request): bytes => rawBodyBytes(req.raw)
+
+  /// The request's body as text; bytes that are not UTF-8 read as U+FFFD.
+  pub let text = (req: request): string => rawBody(req.raw)
+
+  /// The request's headers, names lowercased.
+  pub let headers = (req: request): headers =>
+    HeaderList(Array.zip(rawHeaders(req.raw, true), rawHeaders(req.raw, false)))
+
+  /// The fields of the request's form, as JS's `request.formData()`: an
+  /// `application/x-www-form-urlencoded` body, or the text fields of a
+  /// `multipart/form-data` one. `InvalidForm` for another content-type or
+  /// a malformed body (D104).
+  pub let formData = (req: request): result<Form.t, httpError> =>
+    switch formRaw(req.raw, 2)->Array.at(0) {
+    | Some(problem) => Error(InvalidForm(problem))
+    | None =>
+      Ok(Form.fromEntries(Array.zip(formRaw(req.raw, 0), formRaw(req.raw, 1))))
+    }
+
+  /// Requests for `Http.test`: the target is a path, with its query if
+  /// any, and `~headers` are the request's.
+  pub let get = (
+    target: string,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => made("GET", target, "", headers)
+  pub let post = (
+    target: string,
+    ~body: option<string>=?,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => made("POST", target, body->Option.getOr(""), headers)
+  pub let patch = (
+    target: string,
+    ~body: option<string>=?,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => made("PATCH", target, body->Option.getOr(""), headers)
+  pub let delete = (
+    target: string,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => made("DELETE", target, "", headers)
 }
 
 pub module Response = {
@@ -866,14 +960,14 @@ pub module Response = {
   pub let ok = (res: response): bool => res.status >= 200 && res.status <= 299
 
   /// The body as text; bytes that are not UTF-8 read as U+FFFD, as in JS.
-  pub let text = (res: response): string => lossy(res.body)
+  pub let text = (res: response): string => lossy(bodyBytes(res.body))
 
   /// The body as JSON, or `InvalidJson` with what is wrong with it.
   pub let json = (res: response): result<Json.t, httpError> =>
-    parseJson(lossy(res.body))
+    parseJson(lossy(bodyBytes(res.body)))
 
-  /// The body.
-  pub let bytes = (res: response): bytes => res.body
+  /// The body, a page rendered.
+  pub let bytes = (res: response): bytes => bodyBytes(res.body)
 }
 
 pub module Headers = {

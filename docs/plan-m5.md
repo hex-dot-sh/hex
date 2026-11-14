@@ -1208,7 +1208,7 @@ diulang.
         untuk nama yang salah;
       - `html_values_in_tests`: `Test.equal` pada `Html.t`;
       - `html_htmx_and_alpine_are_typed`: tipe dan error compile.
-- [ ] **T129: `Http.html`, body streaming, dan form** (stdlib §5): render
+- [x] **T129: `Http.html`, body streaming, dan form** (stdlib §5): render
   langsung ke respons dengan chunked transfer, jadi browser mulai
   menggambar sebelum halaman selesai. Form dibaca seperti `FormData`:
   `Http.Request.formData` memberi `Form.t` dengan `get -> option`,
@@ -1216,6 +1216,48 @@ diulang.
   `multipart/form-data` untuk field teks). Body request dan respons
   menjadi `bytes` atau stream, tidak lagi `string`. Test: halaman besar yang mulai terkirim sebelum selesai
   dirender, dan form dengan karakter khusus.
+  - **Catatan hasil (2026-11-14):**
+    - **Body (D104):** `Http.Response.t` memakai `body: Http.Body.t =
+      Full(bytes) | Html(Html.t)`.
+      - `Http.text`, `json`, `noContent` dan `fetch` memberi `Full`;
+        `Http.html(page, ~status=?)` memberi `Html` dengan
+        `text/html; charset=utf-8`.
+      - `Http.Response.bytes`, `text` dan `json` merender halaman;
+        `withMock` juga.
+    - **Streaming:**
+      - Server menaruh tempat menulis (`http::Stream`) sebagai konteks
+        scope request, seperti `Fs.withMemory`, jadi tipe `Handler` tetap
+        dan tempat itu ikut task ke worker mana pun.
+      - `Http.serve` merender halaman lewat `Html.stream` per sekitar 16 KB
+        dan menulis tiap potongan begitu siap.
+      - HTTP/1.1 memakai chunked transfer; HTTP/2 mengirim tiap potongan
+        sebagai frame data.
+      - HTTP/1.0 dan `Http.test` mendapat halaman utuh; `HEAD` mendapat
+        kepalanya saja.
+      - Body yang berhenti di tengah, misalnya karena panic, memutus
+        koneksi HTTP/1.1 tanpa chunk terakhir, atau me-reset stream
+        HTTP/2. Klien jadi tahu halamannya terpotong.
+      - `toString` dan `stream` memakai satu fungsi render.
+    - **Form:** `Http.Request.formData` memberi `result<Form.t,
+      httpError>`.
+      - `Form.t` seperti `FormData`: `get -> option`, `getAll`, `has`,
+        `entries`, `keys`, `values`, dan `Form.fromEntries`.
+      - Dibaca di runtime (`http/form.rs`): urlencoded (`+` menjadi spasi,
+        `%XX`), dan field teks multipart. Field file dilewati.
+      - Content-type lain, atau multipart yang rusak, memberi
+        `InvalidForm(pesan)`. Ini varian baru di `httpError`, padanan
+        `TypeError` di JS.
+    - **Request:** ditambah `Http.Request.bytes`, `text` dan `headers`.
+      Request untuk `Http.test` menerima `~headers`, jadi form bisa diuji
+      tanpa socket.
+    - **Test:**
+      - `html_pages_stream_and_forms_read`: halaman 200.000 baris datang
+        dalam lebih dari 100 chunk, kepalanya tiba sebelum seperempat
+        waktu total. Juga HTTP/1.0, `HEAD`, form urlencoded dan multipart
+        dengan `& < > é ✓` dan baris baru, dan JSON yang ditolak.
+      - `html_and_forms_in_http_test`.
+      - Unit test runtime: streaming HTTP/1.1 (chunk, body yang terpotong,
+        HTTP/1.0) dan HTTP/2 (frame data, reset), dan parser form.
 - [ ] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
   menjadi kode Hex yang memakai `Html`/`Attr`/`Htmx`, sudah di-format.
   Test: snapshot untuk elemen, atribut htmx, teks, dan HTML yang rusak.

@@ -8086,3 +8086,182 @@ let testDifferent = () => Test.equal(greeting("Bob"), p([class("hi")], [text("He
     assert_eq!(run.status, 1);
     insta::assert_snapshot!(run.stdout);
 }
+
+#[test]
+fn html_pages_stream_and_forms_read() {
+    // T129 (stdlib §5, D104): `Http.html` renders the page into the
+    // connection in parts with chunked transfer, so a large page starts
+    // arriving long before it is all written; HTTP/1.0 and `HEAD` get the
+    // page whole or no body. `Http.Request.formData` reads urlencoded and
+    // multipart forms, and refuses other bodies with `InvalidForm`.
+    let served = Served::start(
+        "htmlstream",
+        r#"open Html
+
+let rows = (n: int) =>
+  html([], [body([], [ul([], Array.fromInitializer(n, i => li([class("row")], [text(`row ${i} <&>`)])))])])
+
+let fields = (req: Http.request): result<Http.response, httpError> => {
+  let form = req->Http.Request.formData?
+  let shown = form->Form.entries->Array.map(((n, v)) => `${n}=${v}`)->Array.join("|")
+  Ok(Http.text(`${shown} has(b)=${form->Form.has("b")} all(a)=${form->Form.getAll("a")}`))
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app =
+    Http.router(~onError=(e: httpError) => Http.text(`${e}`, ~status=400))
+    ->Http.get("/big", _ => Ok(Http.html(rows(200000))))
+    ->Http.get("/small", _ => Ok(Http.html(p([], [text("hi")]), ~status=201)))
+    ->Http.post("/form", fields)
+  Console.log("listening")
+  Http.serve(app, ~port)?
+  Console.log("stopped")
+  Ok()
+}
+"#,
+    );
+    use std::io::{Read, Write};
+    // The large page, chunk by chunk, timed.
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let started = Instant::now();
+    stream
+        .write_all(b"GET /big HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .unwrap();
+    let mut got = Vec::new();
+    let mut first = None;
+    let mut chunk = [0u8; 65536];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                got.extend_from_slice(&chunk[..n]);
+                if first.is_none() && got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    first = Some(started.elapsed());
+                }
+            }
+        }
+    }
+    let total = started.elapsed();
+    let text = String::from_utf8_lossy(&got).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(head.contains("transfer-encoding: chunked"), "{head}");
+    assert!(
+        head.contains("content-type: text/html; charset=utf-8"),
+        "{head}"
+    );
+    assert!(!head.contains("content-length"), "{head}");
+    // Unchunk the body.
+    let mut page = String::new();
+    let mut rest = body;
+    let mut chunks = 0;
+    loop {
+        let (size, after) = rest.split_once("\r\n").unwrap();
+        let size = usize::from_str_radix(size, 16).unwrap();
+        if size == 0 {
+            break;
+        }
+        chunks += 1;
+        page.push_str(&after[..size]);
+        rest = &after[size + 2..];
+    }
+    assert!(page
+        .starts_with("<!DOCTYPE html><html><body><ul><li class=\"row\">row 0 &lt;&amp;&gt;</li>"));
+    assert!(page.ends_with("<li class=\"row\">row 199999 &lt;&amp;&gt;</li></ul></body></html>"));
+    assert_eq!(page.matches("<li").count(), 200000);
+    assert!(chunks > 100, "{chunks} chunks");
+    // The head came while the rest was still being rendered.
+    let first = first.unwrap();
+    assert!(first * 4 < total, "first part after {first:?} of {total:?}");
+    // HTTP/1.0, which has no chunks: the page whole, with its length.
+    let old = served.send("GET /small HTTP/1.0\r\nhost: x\r\n\r\n");
+    assert!(old.starts_with("HTTP/1.1 201 Created\n"), "{old}");
+    assert!(old.contains("content-length: 9\n"), "{old}");
+    assert!(old.ends_with("\n<p>hi</p>"), "{old}");
+    // HEAD: the head of a page, and no body.
+    let head = served.get("HEAD", "/small");
+    assert!(head.contains("transfer-encoding: chunked"), "{head}");
+    assert!(head.ends_with("connection: close\n\n"), "{head:?}");
+    // Forms.
+    let form = |content_type: &str, body: &str| {
+        served.send(&format!(
+            "POST /form HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: {content_type}\r\n\
+             content-length: {}\r\n\r\n{body}",
+            body.len()
+        ))
+    };
+    let body = |answer: String| answer.split_once("\n\n").unwrap().1.to_string();
+    assert_eq!(
+        body(form(
+            "application/x-www-form-urlencoded",
+            "a=1&b=caf%C3%A9+%26+%3Ctea%3E&a=%E2%9C%93"
+        )),
+        "a=1|b=café & <tea>|a=✓ has(b)=true all(a)=[\"1\", \"✓\"]"
+    );
+    assert_eq!(
+        body(form(
+            "multipart/form-data; boundary=----x",
+            "------x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nline\r\nnext & <b>\r\n\
+             ------x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f.txt\"\r\n\r\nfile\r\n\
+             ------x--\r\n"
+        )),
+        // `send` reads lines; Hex shows a carriage return as `\u{D}`.
+        "a=line\nnext & <b> has(b)=false all(a)=[\"line\\u{D}\\nnext & <b>\"]"
+    );
+    assert_eq!(
+        body(form("application/json", "{}")),
+        "InvalidForm(\"content-type application/json is not a form: a form is \
+         application/x-www-form-urlencoded or multipart/form-data\")"
+    );
+    let server = served.stop();
+    assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+    assert_eq!(server.status, 0, "{}", server.stderr);
+}
+
+#[test]
+fn html_and_forms_in_http_test() {
+    // T129: `Http.test` reads a page whole, and requests for it carry
+    // headers, so a form can be tested with no socket.
+    let api = r#"open Html
+
+pub let app = (): Http.router<httpError> =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(p([], [text("<home>")]))))
+  ->Http.post("/hi", req => {
+      let name = req->Http.Request.formData?->Form.get("name")->Option.getOr("nobody")
+      Ok(Http.html(p([], [text(`hi ${name}`)])))
+    })
+"#;
+    let tests = r#"let urlencoded = [("content-type", "application/x-www-form-urlencoded")]
+
+let testPages = () => {
+  let home = Http.test(app(), Http.Request.get("/"))
+  Test.equal(home->Http.Response.text, "<p>&lt;home&gt;</p>")
+  Test.equal(home.headers->Http.Headers.get("content-type"), Some("text/html; charset=utf-8"))
+  let hi = Http.test(app(), Http.Request.post("/hi", ~body="name=Ann+Lee", ~headers=urlencoded))
+  Test.equal(hi->Http.Response.text, "<p>hi Ann Lee</p>")
+  let req = Http.Request.post("/hi", ~body="x", ~headers=[("X-Id", "7")])
+  Test.equal(req->Http.Request.headers->Http.Headers.get("x-id"), Some("7"))
+  Test.equal(req->Http.Request.bytes->Bytes.length, 1)
+  Test.equal(Http.test(app(), Http.Request.post("/hi", ~body="name=Bo")).status, 500)
+}
+"#;
+    let run = hex_test(
+        "htmlhttptest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/api.hex", api),
+            ("src/api_test.hex", tests),
+        ],
+        &["-v"],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("--- PASS: testPages"), "{}", run.stdout);
+}
