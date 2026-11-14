@@ -4,7 +4,7 @@
 use hex_syntax::SourceFile;
 use hex_types::{
     analyze, definition, document_symbols, hover, references, type_definition, MemoryLoader,
-    NoFiles, SourceLoc, Symbol,
+    NoFiles, PackageLoader, SourceLoc, Symbol,
 };
 
 /// `source` with probe lines removed. A probe is a line whose first
@@ -322,6 +322,60 @@ fn definition_of_a_name_in_another_file() {
     assert_eq!(refs.len(), 3, "{refs:?}");
     let hover = hover(&analysis, origin).expect("hover");
     assert_eq!(hover.text, "Geometry.point");
+}
+
+#[test]
+fn a_stdlib_value_hover_shows_its_doc_comment() {
+    let source = "let n = Array.length([])\nlet t = Array.join([\"a\"], \",\")\n";
+    let file = SourceFile::new("test.hex", source);
+    let analysis = analyze(file, &mut NoFiles);
+    for (name, doc) in [
+        ("length", "The number of elements."),
+        ("join", "The texts joined with `sep` between them."),
+    ] {
+        let at = source.find(name).unwrap() as u32;
+        let hover = hover(&analysis, at).unwrap_or_else(|| panic!("{name} has no hover"));
+        assert_eq!(
+            hover.doc.as_deref(),
+            Some(doc),
+            "{name} text={} doc={:?}",
+            hover.text,
+            hover.doc
+        );
+    }
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/array.hex");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let file = SourceFile::new(path.display().to_string(), text.clone());
+    let mut loader = PackageLoader {
+        root: path.parent().unwrap().to_path_buf(),
+        deps: Vec::new(),
+    };
+    let analysis = analyze(file, &mut loader);
+    let at = text.find("pub let length").unwrap() + "pub let ".len();
+    let on_length = hover(&analysis, at as u32).expect("length in its file");
+    assert_eq!(
+        on_length.doc.as_deref(),
+        Some("The number of elements."),
+        "in file text={} doc={:?} errors={}",
+        on_length.text,
+        on_length.doc,
+        analysis
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
+    let at = text.find("pub let push").unwrap() + "pub let ".len();
+    let on_push = hover(&analysis, at as u32).expect("push in its file");
+    assert_eq!(
+        on_push.doc.as_deref(),
+        Some("Adds `value` at the end."),
+        "push text={} doc={:?}",
+        on_push.text,
+        on_push.doc
+    );
 }
 
 #[test]
