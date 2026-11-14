@@ -60,6 +60,9 @@ let decode: string => string
 // cannot be bound, 2 for another error, whose text is `problem()`.
 @onTask(1)
 let serveRaw: (int, raw => unit) => int
+// The same over TLS, with the certificate of a `Tls` context.
+@onTask(2)
+let serveTlsRaw: (int, Tls.context, raw => unit) => int
 let problem: () => string
 
 // A plain text answer.
@@ -351,12 +354,17 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
 pub let serve = (
   app: router<'e>,
   ~port: int,
+  ~tls: option<Tls.context>=?,
 ): result<unit, httpError> where 'e: Show => {
   let handle = pipeline(app)
-  let status = serveRaw(port, raw => {
+  let respond = (raw: raw): unit => {
     let req = {raw, method: rawMethod(raw), path: rawPath(raw), params: []}
     reply(raw, handle(req))
-  })
+  }
+  let status = switch tls {
+  | Some(context) => serveTlsRaw(port, context, respond)
+  | None => serveRaw(port, respond)
+  }
   switch status {
   | 0 => Ok()
   | 1 => Error(Bind({port, message: problem()}))

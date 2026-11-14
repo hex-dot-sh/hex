@@ -7278,3 +7278,105 @@ Ok(\"HELLO\")
         assert_eq!(server.status, 0, "{}", server.stderr);
     }
 }
+
+#[test]
+fn http_serves_over_tls() {
+    // T123 (D95): `Http.serve(~tls)` with a context from `Tls.fromFiles`.
+    // Requests over TLS, keep-alive and `connection: close`, ALPN
+    // `http/1.1`; a client that refuses the certificate, and one that
+    // speaks plain HTTP, leave the server serving; SIGTERM stops it.
+    let dir = tls_dir();
+    let served = Served::start_with(
+        "httpstls",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let app =
+    Http.router()
+    ->Http.get("/", _ => Ok(Http.text("secure home")))
+    ->Http.get("/users/:id", req => Ok(Http.text(`user ${req->Http.param("id")}`)))
+  Console.log("listening")
+  Http.serve(app, ~port, ~tls)?
+  Console.log("stopped")
+  Ok()
+}
+"#,
+        &[("HEX_TLS_DIR", dir.as_str())],
+    );
+    // Plain HTTP to the TLS port: no answer in HTTP.
+    {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+            .unwrap();
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        assert!(!answer.starts_with(b"HTTP/"), "{answer:?}");
+    }
+    let run = run(
+        "httpsclient",
+        r#"let answer = (s: Tls.socket, request: string): result<string, Tls.tlsError> => {
+  s->Tls.Socket.write(Bytes.fromString(request))?
+  let mut got = Bytes.alloc(0)
+  let mut going = true
+  while going {
+    switch s->Tls.Socket.read? {
+    | Some(part) => {
+        got->Bytes.append(part)
+        let text = got->Bytes.toString->Result.getOr("")
+        // One whole answer: its head and a body as long as it says.
+        going = !(text->String.includes("\u{d}\n\u{d}\n") && (text->String.endsWith("home") || text->String.endsWith("7")))
+      }
+    | None => going = false
+    }
+  }
+  let text = got->Bytes.toString->Result.getOr("")
+  let lines = text->String.split("\u{d}\n")
+  let body = lines->Array.at(-1)->Option.getOr("")
+  Ok(`${lines[0]} | ${body} | ${text->String.includes("connection: close")}`)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let dir = args[1]
+  let ca = Fs.readText(`${dir}/ca.pem`)?
+  switch Tls.connect(~host="localhost", ~port, ~ca=Fs.readText(`${dir}/other-ca.pem`)?) {
+  | Ok(_) => Console.log("other CA: connected")
+  | Error(e) => Console.log(`other CA: ${e}`)
+  }
+  let s = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2", "http/1.1"])?
+  Console.log(s->Tls.Socket.alpnProtocol)
+  Console.log(answer(s, "GET / HTTP/1.1\u{d}\nhost: localhost\u{d}\n\u{d}\n")?)
+  Console.log(answer(s, "GET /users/7 HTTP/1.1\u{d}\nhost: localhost\u{d}\nconnection: close\u{d}\n\u{d}\n")?)
+  Console.log(s->Tls.Socket.read?)
+  Console.log(Tls.fromFiles(`${dir}/missing.pem`, `${dir}/server-key.pem`))
+  Ok()
+}
+"#,
+        &[&served.port.to_string(), &dir],
+    );
+    let server = served.stop();
+    assert_eq!(
+        run.stdout,
+        format!(
+            "\
+other CA: unable to verify the first certificate
+Some(\"http/1.1\")
+HTTP/1.1 200 OK | secure home | false
+HTTP/1.1 200 OK | user 7 | true
+None
+Error(cannot read {dir}/missing.pem: not found)
+"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+    assert_eq!(server.status, 0, "{}", server.stderr);
+}

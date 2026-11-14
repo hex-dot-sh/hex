@@ -131,7 +131,11 @@ pub let fromFiles = (cert: string, key: string): result<context, tlsError> => {
   let read = (path: string): result<string, tlsError> =>
     switch Fs.readText(path) {
     | Ok(text) => Ok(text)
-    | Error(e) => Error(InvalidCertificate(`cannot read ${path}: ${e}`))
+    | Error(NotFound(_)) =>
+      Error(InvalidCertificate(`cannot read ${path}: not found`))
+    | Error(PermissionDenied(_)) =>
+      Error(InvalidCertificate(`cannot read ${path}: permission denied`))
+    | Error(Other(m)) => Error(InvalidCertificate(`cannot read ${path}: ${m}`))
     }
   createSecureContext(~key=read(key)?, ~cert=read(cert)?)
 }

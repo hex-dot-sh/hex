@@ -851,7 +851,7 @@ sementara tanpa credential helper, dengan plugin buildx dari
       penjaga hanya menandai `compile.hex.ms` (5.830 ms) dan rasio
       `rebuild.hex.ms`, seperti sebelumnya; throughput HTTP tidak
       berubah.
-- [ ] **T123: `Tls` untuk server dan `Http.serve(~tls)`** (D95):
+- [x] **T123: `Tls` untuk server dan `Http.serve(~tls)`** (D95):
   - `Tls.createSecureContext(~key, ~cert, ~ca=?)` dari teks PEM, dan
     `Tls.fromFiles(cert, key)` sebagai singkatan.
   - `Tls.serve(handler, ~port, ~context)`, seperti `tls.createServer`.
@@ -859,6 +859,31 @@ sementara tanpa credential helper, dengan plugin buildx dari
     dengan ALPN `http/1.1`.
   - **Test:** `Http.serve` lewat TLS, sertifikat yang salah, dan
     shutdown rapi.
+  - **Catatan hasil.**
+    - `Tls.createSecureContext`, `Tls.fromFiles` dan `Tls.serve` sudah
+      dibuat di T122 untuk test klien. `Tls.fromFiles` memberi
+      `InvalidCertificate("cannot read cert.pem: not found")` kalau
+      berkasnya tidak bisa dibaca.
+    - **`Http.serve(app, ~port, ~tls=?)`** menerima `Tls.context`. Server
+      HTTP (`http/mod.rs`) memakai `read`, `write` dan `close` TLS yang
+      sama dengan `Tls.Socket`: `Conn` menyimpan koneksi rustls kalau
+      ada. Handshake jalan di task milik koneksi dalam batas waktu idle
+      (60 detik), dengan ALPN `http/1.1`. Sebelum menutup, server
+      mengirim `close_notify`. Jalur HTTP biasa tidak berubah.
+    - **Test:** e2e `http_serves_over_tls`. Klien HTTP biasa ke port TLS
+      tidak mendapat jawaban HTTP, klien dengan CA lain ditolak,
+      kemudian permintaan keep-alive dan `connection: close` lewat TLS
+      dengan ALPN `http/1.1`, dan `Tls.fromFiles` untuk berkas yang tidak
+      ada. Setelah itu server berhenti rapi dengan SIGTERM.
+    - **Pemeriksaan:**
+      - clippy bersih, dan `cargo test` lolos (633 test). Satu kali
+        `a_version_is_fetched_from_the_local_registry` (test paket) gagal
+        dengan "already published with a different checksum", lalu lolos
+        saat diulang, sendiri maupun dengan seluruh suite. Test itu tidak
+        menyentuh TLS; kemungkinan flaky.
+      - Penjaga hanya menandai `compile.hex.ms` (5.791 ms) dan rasio
+        `rebuild.hex.ms`. Throughput HTTP biasa tetap (plaintext
+        173–178 ribu req/s).
 
 ### F3. Klien HTTP, seperti `fetch` (D95)
 

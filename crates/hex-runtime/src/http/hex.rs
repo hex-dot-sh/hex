@@ -232,6 +232,34 @@ unsafe impl Sync for Closure {}
 /// `closure` must be a live closure that `call` runs with a raw request.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u64) -> i64 {
+    serve(port, None, closure, call)
+}
+
+/// `Http.serve(~tls)`: [`hex_http_serve`] over TLS, with the certificate
+/// of the `Tls` context `context`. Takes over the context and the closure.
+///
+/// # Safety
+///
+/// As for [`hex_http_serve`]; `context` must be a live `Tls` context.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_serve_tls(
+    port: i64,
+    context: *mut Header,
+    closure: *mut Header,
+    call: u64,
+) -> i64 {
+    let config = crate::tls::config_of(context);
+    hex_dec(context);
+    serve(port, Some(config), closure, call)
+}
+
+/// Serves on `port`, over TLS with `tls`, as [`hex_http_serve`] says.
+unsafe fn serve(
+    port: i64,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    closure: *mut Header,
+    call: u64,
+) -> i64 {
     // A server runs until it is stopped: what the program printed before,
     // such as `listening on :8080`, must not wait in the buffer until then
     // when standard output is a pipe (T79).
@@ -261,6 +289,10 @@ pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u
             unsafe { hex_dec(closure) };
             return fail(1, error);
         }
+    };
+    let server = match &tls {
+        Some(config) => server.with_tls(config),
+        None => server,
     };
     let handler = Arc::new(move |request: &Request| run(shared, request));
     let served = server.serve(Limits::default(), handler);

@@ -19,6 +19,9 @@
 //!   which stops at its next suspension point (T69).
 //! - **Addresses** (D59.3): `[::]`, which takes IPv4 too, or `0.0.0.0`
 //!   where IPv6 is missing.
+//! - **HTTPS** (T123): with a `Tls` context, each connection does its TLS
+//!   handshake on its own task, within the idle time, with ALPN
+//!   `http/1.1`; a handshake that fails closes the connection.
 
 pub mod hex;
 pub mod parse;
@@ -108,6 +111,7 @@ pub type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 pub struct Server {
     listener: TcpListener,
     state: Arc<State>,
+    tls: Option<Arc<rustls::ServerConfig>>,
 }
 
 /// Stops a server from another task or thread.
@@ -189,7 +193,11 @@ pub fn bind(port: u16) -> io::Result<Server> {
         stopping: AtomicBool::new(false),
         busy: AtomicUsize::new(0),
     });
-    Ok(Server { listener, state })
+    Ok(Server {
+        listener,
+        state,
+        tls: None,
+    })
 }
 
 /// A listener on `[::]` that takes IPv4 too.
@@ -240,6 +248,14 @@ impl Server {
         self.state.port
     }
 
+    /// Serves HTTPS with `config`, offering ALPN `http/1.1`.
+    pub fn with_tls(mut self, config: &rustls::ServerConfig) -> Server {
+        let mut config = config.clone();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        self.tls = Some(Arc::new(config));
+        self
+    }
+
     pub fn shutdown_handle(&self) -> Shutdown {
         Shutdown(self.state.clone())
     }
@@ -261,8 +277,9 @@ impl Server {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
                     let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
+                    let tls = self.tls.clone();
                     let spawned = crate::sched::spawn(move || {
-                        connection(stream, &state, &limits, &handler);
+                        connection(stream, tls, &state, &limits, &handler);
                     });
                     if spawned.is_err() {
                         // No memory for a task: the stream is dropped, and
@@ -306,12 +323,43 @@ struct Conn {
     registration: Registration,
     /// Bytes read and not used yet.
     buf: Vec<u8>,
+    /// The TLS connection over `stream`, for HTTPS.
+    tls: Option<Box<rustls::Connection>>,
+}
+
+/// Waits as a TLS step asks, until `deadline`.
+fn wait_tls(registration: &Registration, readable: bool, deadline: Instant) -> Result<(), Stop> {
+    let wait = if readable {
+        registration.wait_readable_until(deadline)
+    } else {
+        registration.wait_writable_until(deadline)
+    };
+    match wait {
+        Wait::Ready => Ok(()),
+        Wait::TimedOut => Err(Stop::TimedOut),
+        Wait::Cancelled => Err(Stop::Cancelled),
+    }
 }
 
 impl Conn {
     /// Reads more into `buf`, waiting until `deadline`.
     fn fill(&mut self, deadline: Instant) -> Result<usize, Stop> {
         let mut chunk = [0u8; 16 * 1024];
+        if let Some(tls) = self.tls.as_mut() {
+            loop {
+                match crate::tls::read(tls, &self.stream, &mut chunk) {
+                    crate::tls::Step::Ready(n) => {
+                        self.buf.extend_from_slice(&chunk[..n]);
+                        return Ok(n);
+                    }
+                    crate::tls::Step::Wait(readable) => {
+                        wait_tls(&self.registration, readable, deadline)?
+                    }
+                    crate::tls::Step::End => return Err(Stop::Closed),
+                    crate::tls::Step::Failed(_) => return Err(Stop::Failed),
+                }
+            }
+        }
         loop {
             match self.stream.read(&mut chunk) {
                 Ok(0) => return Err(Stop::Closed),
@@ -333,6 +381,18 @@ impl Conn {
     }
 
     fn write_all(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), Stop> {
+        if let Some(tls) = self.tls.as_mut() {
+            loop {
+                match crate::tls::write(tls, &self.stream, &mut bytes) {
+                    crate::tls::Step::Ready(_) => return Ok(()),
+                    crate::tls::Step::Wait(readable) => {
+                        wait_tls(&self.registration, readable, deadline)?
+                    }
+                    crate::tls::Step::End => return Err(Stop::Closed),
+                    crate::tls::Step::Failed(_) => return Err(Stop::Failed),
+                }
+            }
+        }
         while !bytes.is_empty() {
             match self.stream.write(bytes) {
                 Ok(0) => return Err(Stop::Closed),
@@ -355,8 +415,17 @@ impl Conn {
     /// writing, then reads what is left for a moment, so the close does not
     /// reset the connection and lose the answer.
     fn close(mut self) {
-        let _ = self.stream.shutdown(std::net::Shutdown::Write);
         let deadline = Instant::now() + Duration::from_millis(500);
+        if let Some(tls) = self.tls.as_mut() {
+            // TLS's own end first, so the client knows the answer is whole.
+            while let Some(crate::tls::Step::Wait(readable)) = crate::tls::close(tls, &self.stream)
+            {
+                if wait_tls(&self.registration, readable, deadline).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = self.stream.shutdown(std::net::Shutdown::Write);
         let mut drained = 0;
         while drained < 256 * 1024 {
             self.buf.clear();
@@ -384,14 +453,28 @@ impl Drop for Busy<'_> {
     }
 }
 
-fn connection(mut stream: TcpStream, state: &State, limits: &Limits, handler: &Handler) {
+fn connection(
+    mut stream: TcpStream,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    state: &State,
+    limits: &Limits,
+    handler: &Handler,
+) {
     let Ok(registration) = register(&mut stream, Interest::READABLE | Interest::WRITABLE) else {
         return;
+    };
+    let tls = match tls {
+        Some(config) => match rustls::ServerConnection::new(config) {
+            Ok(conn) => Some(Box::new(rustls::Connection::Server(conn))),
+            Err(_) => return,
+        },
+        None => None,
     };
     let mut conn = Conn {
         stream,
         registration,
         buf: Vec::new(),
+        tls,
     };
     loop {
         if conn.buf.is_empty() {

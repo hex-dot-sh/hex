@@ -553,6 +553,15 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_http_serve", vec![*port, *closure, call]),
                 )
             }
+            // `Http.serve(~tls)` (T123): the same, over TLS.
+            (("Http", "serveTlsRaw"), [port, context, closure]) => {
+                let call = self.cx.object_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    I64,
+                    Value::Runtime("hex_http_serve_tls", vec![*port, *context, *closure, call]),
+                )
+            }
             // `Net.serve` (T119): the runtime calls the closure with each
             // connection, on a task of its own.
             (("Net", "serveRaw"), [server, closure]) => {
