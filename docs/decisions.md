@@ -2362,3 +2362,142 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
 - **Keputusan:** kedua usulan: (a) untuk Pertanyaan 1 (pad dihitung
   dalam karakter) dan (a) untuk Pertanyaan 2 (teks pengganti apa adanya).
 - **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D94. API F1 mengikuti Node (`Bytes`, `Encoding`, `Net`, `Url`)
+- **Konteks:** D92 membuat stdlib primitif mengikuti JS. Untuk F1
+  (T117–T120) diminta API yang terasa seperti Node. Yang tetap berlaku:
+  - data-first;
+  - tanpa callback, event atau promise: panggilan menunda task (stdlib §1
+    prinsip 4), jadi `socket.on("data", ...)` menjadi `Net.Socket.read`
+    dan `net.createServer(cb)` menjadi `Net.serve(handler, ...)`, sejajar
+    dengan `Http.serve`;
+  - resource menutup diri (prinsip 3), jadi tidak ada `close`/`destroy`;
+  - error bertipe (prinsip 1), dan `option`/`result` menggantikan
+    `null`/`undefined`/throw (D92).
+  Yang ditiru dari Node adalah nama, bentuk data dan perilaku.
+
+- **Pertanyaan 1: `Bytes` (review T117).** Dibandingkan dengan `Buffer` dan
+  `Uint8Array`, ada lima hal yang berbeda:
+  - `slice` sekarang panik di luar rentang. `Buffer.subarray` dan
+    `Uint8Array.slice` membaca indeks negatif dari belakang dan memotong
+    rentang yang lewat ujung, sama seperti `Array.slice` dan
+    `String.slice` sejak D92.
+  - `concat(a, b)` menerima dua buffer. Node: `Buffer.concat(list)`.
+  - `Bytes.Builder` adalah submodul tersendiri, padahal sejak D92
+    `Array.push` mengubah variabel `let mut` di tempat. Builder sendiri
+    tidak punya tipe: `withCapacity` sudah mengembalikan `bytes`.
+  - Belum ada pencarian (`indexOf`, `includes`) dan pembacaan angka biner
+    (`readUInt32BE`, ...), padahal TLS, HTTP/2 dan protokol Postgres
+    membutuhkannya.
+  - `at` dengan indeks negatif belum ada (`Uint8Array.at`).
+  - **Opsi:**
+    - (a) **Samakan dengan Node:**
+      - `slice(b, start, end)` seperti JS (negatif dari belakang,
+        dipotong, mundur menjadi kosong), tetap tanpa salinan seperti
+        `subarray`.
+      - `at(b, i) -> option<int>`.
+      - `concat(array<bytes>)`.
+      - `indexOf(b, needle) -> option<int>` dan `includes`.
+      - `push` dan `append` pindah ke `Bytes` dan mengubah `let mut` di
+        tempat, seperti `Array.push`; `Bytes.Builder` dihapus.
+        `Bytes.alloc(n)` memberi n byte nol (seperti `Buffer.alloc`),
+        dan `Bytes.withCapacity(n)` tetap ada sebagai tambahan Hex.
+      - `readUInt8/16/32/64BE/LE` dan `readInt...` memberi `option`
+        (`None` di luar buffer). `writeUInt...BE/LE(b, offset, value)`
+        mengubah di tempat dan panik di luar buffer, seperti `RangeError`
+        di Node. 64-bit memakai `u64`/`i64`, jadi tanpa kata `Big` dari
+        Node.
+      - `get` dan `push` tetap memakai `int` (seperti `number` di Node),
+        karena literal `u8` butuh akhiran `255u8`.
+      - `toString` tetap `result` (stdlib §3: validasi UTF-8). `Show`
+        tetap hex rapat (`6869`).
+    - (b) Tetap seperti T117. Hanya `slice` disamakan dengan JS.
+  - Catatan: seperti `subarray` di Node, slice kecil menahan seluruh
+    buffer induknya. Ini perlu ditulis di dokumentasi.
+  - **Usulan:** (a). Stdlib §3 (`Bytes.Builder`) diperbarui.
+
+- **Pertanyaan 2: `Encoding`.**
+  - (a) **Nama JS standar di `Bytes`** (`Uint8Array.fromBase64`,
+    `toBase64`, `fromHex` dan `toHex`, ES2026, ada di Node 25):
+    - `Bytes.toBase64(b, ~alphabet=?, ~omitPadding=?)` dengan
+      `alphabet` `Base64 | Base64Url`;
+    - `Bytes.fromBase64(s, ~alphabet=?) -> result<bytes, encodingError>`;
+    - `Bytes.toHex`, dan `Bytes.fromHex -> result`;
+    - UTF-16 lewat `~encoding` di `fromString` dan `toString`
+      (`Utf8 | Utf16le | Latin1`), seperti `Buffer.from(s, "utf16le")`
+      dan `buf.toString("utf16le")`.
+    Modul `Encoding` dihapus dari stdlib §6, dan T118 menjadi "encoding
+    di `Bytes`".
+  - (b) Satu argumen `~encoding` untuk semuanya, seperti `Buffer`
+    (`Bytes.fromString(s, ~encoding=Base64)`). Masalahnya, `fromString`
+    harus selalu mengembalikan `result` karena base64 bisa gagal,
+    sedangkan `toString` hex tidak pernah gagal.
+  - (c) Modul `Encoding` sesuai spec (`Encoding.base64Encode(b)`). Ini
+    tidak seperti Node.
+  - **Usulan:** (a).
+
+- **Pertanyaan 3: `Net`, DNS dan UDP.** Node memisahkan `net` (TCP),
+  `dns` dan `dgram` (UDP). Stdlib §5 menaruh ketiganya di `Net`.
+  - **TCP, sama untuk semua opsi:**
+    - `Net.listen(~port, ~host=?) -> result<Net.Server.t, netError>`, dan
+      `Net.Server.address(s)` memberi `{address, family, port}`, seperti
+      `server.address()`. Port 0 memberi port bebas untuk test.
+    - `Net.Server.accept(s)` memberi satu socket.
+    - `Net.serve(handler, ~port, ~host=?)` menjalankan setiap koneksi di
+      task sendiri, seperti callback `net.createServer`.
+    - `Net.connect(~host, ~port, ~timeout=?)`.
+    - `Net.Socket.read -> result<option<bytes>, netError>`, dengan `None`
+      untuk event `end`.
+    - `write(s, bytes)`; `end(s)` untuk half-close.
+    - `remoteAddress` dan `localAddress`.
+    - `setNoDelay`, `setKeepAlive`, dan `setTimeout(s, duration)`: `read`
+      memberi `Error(TimedOut)`.
+  - **`netError`:**
+    - kode error Node dipetakan ke variant: `ConnectionRefused`,
+      `ConnectionReset`, `TimedOut`, `AddressInUse`, `NotFound(host)`,
+      `BrokenPipe`, `Unreachable`, dan `Other(string)`;
+    - `Show` mencetak seperti Node (`connect ECONNREFUSED
+      127.0.0.1:8080`);
+    - `Net.code(e)` memberi kodenya (`"ECONNREFUSED"`).
+  - **Opsi tempat DNS dan UDP:**
+    - (a) **Modul Node:**
+      - `Dns.lookup(host) -> result<{address, family}, netError>`;
+      - `Dns.lookupAll` untuk `{all: true}`;
+      - `Dgram.createSocket(Udp4 | Udp6)`, `bind(~port, ~address=?)`,
+        `send(s, msg, ~port, ~address)`, dan `receive(s)`, yang memberi
+        `(bytes, remoteInfo)` sebagai ganti event `message`.
+      Tabel stdlib §5 diperbarui.
+    - (b) Tetap di `Net` sesuai spec, dengan nama yang sama: `Net.lookup`
+      dan `Net.Udp.*`.
+    - (c) Gaya Go untuk semuanya (`Net.dial`, `conn.close`).
+  - **Usulan:** (a). Orang Node mencari `dns.lookup`, bukan
+    `net.lookup`.
+
+- **Pertanyaan 4: `Url`.**
+  - (a) **WHATWG `URL` dan `URLSearchParams` seperti JS:**
+    - `Url.parse(input, ~base=?) -> result<Url.t, urlError>`. Ini
+      `result`, bukan `option` seperti `URL.parse` di JS, karena spec
+      meminta `urlError` dengan alasannya (`new URL` melempar error).
+      `Url.canParse` juga ada.
+    - `Url.t` opaque, dengan getter bernama properti JS: `href`,
+      `protocol` (`"https:"`), `username`, `password`, `host`,
+      `hostname`, `port` (di JS string kosong, di Hex `option<int>`),
+      `pathname`, `search`, `hash`, `origin`, dan `toString`.
+    - Setter (`setPathname`, `setSearch`, `setHash`, `setPort`, ...)
+      mengubah `let mut` di tempat, seperti setter `Date` (D92), supaya
+      normalisasi tetap terjaga.
+    - `Url.SearchParams` seperti `URLSearchParams`: `fromString`,
+      `get -> option`, `getAll`, `has`, `size`, `entries`, `toString`.
+      `append`, `set`, `delete` dan `sort` mengubah di tempat.
+      `Url.searchParams(u)` dan `Url.setSearchParams(u, p)` juga ada.
+    - Percent-encoding memakai nama global JS: `Url.encodeURIComponent`,
+      `Url.decodeURIComponent -> result`, `Url.encodeURI` dan
+      `Url.decodeURI`.
+  - (b) Record dengan field biasa. Mengisi field langsung melewati
+    normalisasi dan percent-encoding.
+  - **Usulan:** (a).
+- **Keputusan:** semua usulan (a): `Bytes` disamakan dengan Node
+  (`Bytes.Builder` dihapus), encoding memakai nama JS standar di `Bytes`
+  (modul `Encoding` dihapus), DNS dan UDP di modul `Dns` dan `Dgram`, dan
+  `Url` mengikuti WHATWG `URL`/`URLSearchParams`.
+- **Status:** diputuskan (Damaera, 2026-11-14)

@@ -37,7 +37,7 @@ Modules in `core` and `std` are used by name (`Fs.readText`) with no import. Kee
 | `Math` | Like JS `Math`: `floor`, `ceil`, `round`, `trunc`, `abs`, `sqrt`, `pow`, `log`, trigonometry, `min`, `max`, `pi`; plus `clamp` |
 | `Char` | Code points, Unicode categories, case mapping |
 | `String` | Like JS `String`: `split`, `trim`, `includes`, `indexOf`, `replaceAll`, `padStart`, `toUpperCase`, `slice`; plus `chars`. Joining is `Array.join`; UTF-8 validation is `Bytes.toString` |
-| `Bytes` | Immutable byte buffers; `Bytes.Builder` builds them through `let mut` |
+| `Bytes` | Like Node `Buffer`: immutable byte buffers with `slice` (shared, no copy), `at`, `concat`, `indexOf`, `readUInt32BE` and the other binary reads; `alloc`, `push`, `append` and `writeUInt32BE` change a `let mut` buffer in place; base64, base64url and hex with the JS names `toBase64`, `fromBase64`, `toHex`, `fromHex`; UTF-8, UTF-16 and Latin-1 through `fromString` and `toString` (D94) |
 | `Option`, `Result` | `map`, `flatMap`, `getOr`, `okOr`, `mapError`, `all`, `isSome`, `isOk` |
 | `Array` | Like JS `Array`: `map`, `filter`, `reduce`, `find`, `findLast`, `includes`, `at`, `slice`, `toSorted`, `join`; `push`, `pop`, `sort` change a `let mut` array in place; plus `zip`, `chunk` |
 | `Map`, `Set` | Like JS `Map` and `Set`: hash tables in insertion order, changed in place through `let mut`; keys use the built-in `Hash` and `Eq` |
@@ -139,10 +139,12 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 
 | Module | Contents | Error type |
 | --- | --- | --- |
-| `Net` | TCP listeners and streams, UDP sockets, DNS lookup | `netError` |
+| `Net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `netError` |
+| `Dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `netError` |
+| `Dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `netError` |
 | `Http` | Client with pooling and redirects; server with router, middleware, streaming bodies and form parsing (`Form`); HTTP/1.1 and HTTP/2 | `httpError` |
 | `Tls` | TLS 1.2 and 1.3 for clients and servers, certificate loading | `tlsError` |
-| `Url` | Parse and build URLs, query strings, percent-encoding; pure | `urlError` |
+| `Url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `urlError` |
 | `Html` | Elements as plain functions, text (escaped) and raw; renders straight into a response | Nothing |
 | `Attr`, `Htmx` | HTML attributes, and typed helpers for htmx | Nothing |
 
@@ -248,7 +250,6 @@ The remaining `std` modules handle formats, cryptography and the pieces every se
 | --- | --- |
 | `Json` | Parse and print, a `Json.t` value type, typed conversion via `@deriving(json)` |
 | `Toml` | Parse and print; also reads `hex.toml` |
-| `Encoding` | Base64, base64url, hex, UTF-16 |
 | `Regex` | Linear-time regular expressions with RE2 semantics, no backtracking |
 | `Compress` | gzip and deflate streams |
 | `Crypto` | SHA-256 and SHA-512, HMAC, secure random, AES-GCM, Ed25519, constant-time compare |

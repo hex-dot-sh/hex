@@ -468,16 +468,67 @@ diambil saat mesin lebih tenang dan perlu diambil ulang.
       `--release`, dengan `HEX_LEAK_CHECK`.
     - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
       dan Linux tidak dijalankan di mesin ini.
-- [ ] **T118: `Encoding`** (stdlib §6): base64, base64url, hex, UTF-16,
-  dengan `Bytes`. Test: vektor RFC 4648 dan input yang rusak.
-- [ ] **T119: `Net`** (stdlib §5): `Net.listen`, `Net.connect`, baca dan
-  tulis `Bytes`, UDP, `Net.lookup` (DNS lewat resolver sistem di pool
-  blocking); `netError`; socket ditutup saat referensi terakhir hilang
-  (stdlib §1, prinsip 3). Test: echo server lokal, timeout, pembatalan
-  task saat membaca.
-- [ ] **T120: `Url`** (stdlib §5): parse dan bangun URL, query string,
-  percent-encoding, murni dalam Hex; `urlError`. Test: vektor WHATWG yang
-  relevan dan snapshot error.
+Tugas F1 sesudah T117 mengikuti D94: nama, bentuk data dan perilaku
+seperti Node (`Buffer`, `net`, `dns`, `dgram`, WHATWG `URL`), dengan
+panggilan yang menunda task sebagai ganti callback dan event. T117 sendiri
+lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
+
+- [ ] **T118: `Bytes` seperti Node, dan encoding** (stdlib §3, D94):
+  - **Perubahan dari T117:**
+    - `slice` seperti JS (indeks negatif dari belakang, rentang
+      dipotong, mundur menjadi kosong), tetap tanpa salinan;
+    - `at -> option<int>`; `concat(array<bytes>)`;
+    - `indexOf(b, needle) -> option<int>` dan `includes`;
+    - `Bytes.Builder` dihapus: `alloc(n)`, `withCapacity(n)`, lalu
+      `push` dan `append` mengubah `let mut` di tempat, seperti
+      `Array.push`. Pesan error untuk `Bytes.Builder.*` menunjuk ke nama
+      barunya.
+  - **Angka biner:**
+    - `readUInt8/16/32/64BE/LE` dan `readInt...` memberi `option`;
+    - `writeUInt...`/`writeInt...(b, offset, value)` mengubah di tempat
+      dan panik di luar buffer.
+  - **Encoding:**
+    - `toBase64(b, ~alphabet=?, ~omitPadding=?)` dan
+      `fromBase64(s, ~alphabet=?) -> result<bytes, encodingError>`;
+    - `toHex` dan `fromHex -> result`;
+    - `~encoding` (`Utf8 | Utf16le | Latin1`) di `fromString` dan
+      `toString`.
+    - Modul `Encoding` dihapus dari resolver.
+  - **Test:** vektor RFC 4648, input yang rusak (snapshot error), angka
+    biner di kedua urutan byte, dan e2e di kedua backend tanpa leak.
+- [ ] **T119: `Net`, `Dns` dan `Dgram`** (stdlib §5, D94):
+  - **TCP (`Net`):**
+    - `Net.listen(~port, ~host=?)`, `Net.Server.address` dan
+      `Net.Server.accept`;
+    - `Net.serve(handler, ~port, ~host=?)`, satu task per koneksi;
+    - `Net.connect(~host, ~port, ~timeout=?)`;
+    - `Net.Socket.read -> result<option<bytes>, netError>` (`None` di
+      akhir), `write`, dan `end` (half-close);
+    - `remoteAddress`, `localAddress`, `setNoDelay`, `setKeepAlive`, dan
+      `setTimeout`.
+  - **`netError`:** variant `ConnectionRefused`, `ConnectionReset`,
+    `TimedOut`, `AddressInUse`, `NotFound(host)`, `BrokenPipe`,
+    `Unreachable` dan `Other(string)`. `Show` mencetak seperti Node, dan
+    `Net.code(e)` memberi kodenya (`"ECONNREFUSED"`).
+  - **`Dns`:** `Dns.lookup` dan `Dns.lookupAll` lewat resolver sistem di
+    pool blocking.
+  - **`Dgram`:** `Dgram.createSocket(Udp4 | Udp6)`, `bind`, `send`, dan
+    `receive -> (bytes, remoteInfo)`.
+  - Socket ditutup saat referensi terakhir hilang (stdlib §1, prinsip 3).
+  - **Test:** echo server lokal di port 0, UDP lokal, `localhost` lewat
+    `Dns`, timeout, koneksi ditolak, dan pembatalan task saat membaca.
+- [ ] **T120: `Url`** (stdlib §5, D94), murni dalam Hex:
+  - `Url.parse(input, ~base=?) -> result<Url.t, urlError>` dan
+    `Url.canParse`.
+  - **Getter** bernama properti JS: `href`, `protocol`, `username`,
+    `password`, `host`, `hostname`, `port` (`option<int>`), `pathname`,
+    `search`, `hash`, `origin` dan `toString`.
+  - **Setter** `set...` mengubah `let mut` di tempat dan menjaga
+    normalisasi.
+  - **`Url.SearchParams`**, seperti `URLSearchParams`.
+  - **Percent-encoding:** `encodeURIComponent`, `decodeURIComponent`,
+    `encodeURI` dan `decodeURI`.
+  - **Test:** vektor WHATWG yang relevan, dan snapshot error.
 
 ### F2. Keamanan
 
