@@ -1258,11 +1258,51 @@ diulang.
       - `html_and_forms_in_http_test`.
       - Unit test runtime: streaming HTTP/1.1 (chunk, body yang terpotong,
         HTTP/1.0) dan HTTP/2 (frame data, reset), dan parser form.
-- [ ] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
+- [x] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
   menjadi kode Hex yang memakai `Html`/`Attr`/`Htmx`, sudah di-format.
   Test: snapshot untuk elemen, atribut htmx, teks, dan HTML yang rusak.
   Dengan D101, atribut `x-*` Alpine menjadi `Alpine.*`, atau
   `Alpine.unchecked` kalau tidak ada padanannya.
+  - **Catatan hasil (2026-11-14):**
+    - **Perintah:** `hex html-to-hex [file.html]` membaca file atau
+      standard input, lalu mencetak `let view = ...` yang sudah di-format
+      `hex fmt`, untuk dipakai sesudah `open Html`
+      (`hex-cli/src/html_to_hex.rs`).
+    - **Parser:** kecil, toleran, dan tanpa dependency baru.
+      - Komentar dan doctype dibuang; entity HTML umum dan angka
+        di-decode.
+      - Isi `script` dan `style` diambil apa adanya.
+      - Teks yang hanya spasi di antara elemen dibuang, kecuali di `pre`,
+        `textarea`, `script` dan `style`.
+      - HTML rusak: elemen yang tidak ditutup ditutup di akhir induknya,
+        dan tag penutup yang tidak menutup apa pun dibuang. Keduanya
+        dilaporkan di standard error dengan nomor barisnya.
+    - **Pemetaan:**
+      - Elemen yang ada di `Html` memakai fungsinya; elemen lain menjadi
+        `Html.node`.
+      - Atribut menjadi fungsi `Attr` dengan tipe nilainya (`required(true)`,
+        `maxlength(80)`). Nama yang bentrok menjadi `Attr.title`, dst.
+        `data-*` dan `aria-*` menjadi `data`/`aria`, dan sisanya
+        `Attr.custom` atau `Attr.flag`.
+      - htmx: `hx-get`/`post`/`patch`/`delete` menjadi
+        `Htmx.request(Http.Route.get("/x"))`. `hx-target`, `hx-indicator`,
+        `hx-swap`, `hx-trigger` (termasuk `delay:` dan `every`),
+        `hx-select`, `hx-confirm`, `hx-push-url`, `hx-boost` dan
+        `hx-swap-oob` menjadi bentuk bertipenya bila nilainya cocok; sisanya
+        `Attr.custom`.
+      - Alpine (D101): `x-data` dengan nilai sederhana menjadi
+        `let x = Alpine.state(...)` di atas `view` dan `Alpine.data`.
+        `x-show`, `x-model`, `x-text`, `x-cloak`, `@event`/`x-on:event`
+        dengan `v = !v` atau `v = literal`, dan `:class` dengan satu
+        class menjadi fungsi `Alpine`. Sisanya menjadi `Alpine.unchecked`.
+        Nama yang bentrok dengan kata kunci Hex mendapat `_` (`open_`).
+    - **Test:** `html_to_hex_turns_snippets_into_code`.
+      - Snapshot keluaran dan peringatan untuk satu potongan HTML yang
+        rusak dengan htmx, Alpine, custom element dan script; dari stdin
+        dan dari file hasilnya sama.
+      - Kode itu di-build dan dijalankan, dan snapshot HTML-nya sama
+        dengan aslinya.
+      - Juga unit test entity, string dan nama.
 
 ### F6. Database, seperti klien Turso (D95)
 

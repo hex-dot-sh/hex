@@ -1,4 +1,5 @@
-//! The `hex` command: build, dev, test, fmt, and `lsp` for editors. `build`
+//! The `hex` command: build, dev, test, fmt, `html-to-hex`, and `lsp` for
+//! editors. `build`
 //! and `dev` also run in a package directory (D45), `test` only there.
 //!
 //! Every command exits with 0 when it worked, 1 when the program has errors
@@ -13,6 +14,7 @@ mod cli;
 mod dev;
 mod doc;
 mod fmt;
+mod html_to_hex;
 mod lsp;
 mod native;
 mod package;
@@ -30,6 +32,7 @@ Usage:
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry
   hex fmt [files or directories...]  Format source files in place
+  hex html-to-hex [file.html]        Turn HTML into Hex code
   hex lsp                            Language server for editors
   hex help [command]                 Show this help, or a command's
   hex --version                      Print the version
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
         Some("add") => add::run(&args[1..]),
         Some("build") => build::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
+        Some("html-to-hex") => html_to_hex::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
         Some("test") => test::run(&args[1..]),
         Some("doc") => doc::run(&args[1..]),
@@ -62,6 +66,7 @@ fn main() -> ExitCode {
             Some("doc") => cli::help(doc::HELP),
             Some("publish") => cli::help(publish::HELP),
             Some("fmt") => cli::help(fmt::HELP),
+            Some("html-to-hex") => cli::help(html_to_hex::HELP),
             Some("lsp") => cli::help(lsp::HELP),
             _ => unknown(&args[1]),
         },

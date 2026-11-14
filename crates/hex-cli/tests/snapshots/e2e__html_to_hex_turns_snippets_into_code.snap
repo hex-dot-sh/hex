@@ -1,0 +1,78 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: "format!(\"{warnings}\\n{code}\")"
+---
+warning: <li> on line 8 was not closed; it ends before </ul>
+warning: </span> on line 20 closes nothing; it is left out
+
+let open_ = Alpine.state("open", false)
+let query = Alpine.state("query", "")
+let view = div(
+  [
+    Alpine.data([Alpine.declare(open_), Alpine.declare(query)]),
+    class("todos"),
+    data("count", "2"),
+  ],
+  [
+    h1([Attr.title("Todos")], [text("Todos & more")]),
+    button(
+      [Alpine.toggle(open_), Alpine.class("active", open_)],
+      [text("Menu")],
+    ),
+    ul(
+      [Alpine.show(open_), Alpine.cloak, id("list")],
+      [
+        li([], [text("One "), b([], [text("bold")])]),
+        li([], [text("Two\n  ")]),
+      ],
+    ),
+    form(
+      [
+        Htmx.request(Http.Route.post("/todos")),
+        Htmx.target(Htmx.Id("list")),
+        Htmx.swap(Htmx.BeforeEnd),
+        Htmx.trigger(Htmx.Submit, ~delay=Duration.milliseconds(300)),
+      ],
+      [
+        label([for_("title")], [text("Title")]),
+        input(
+          [
+            type_("text"),
+            name("title"),
+            required(true),
+            maxlength(80),
+            Alpine.model(query),
+          ],
+        ),
+        select(
+          [name("kind")],
+          [option([value("a"), selected(true)], [text("A")])],
+        ),
+        button([type_("submit"), disabled(true)], [text("Add")]),
+      ],
+    ),
+    a(
+      [
+        href("/todos/1"),
+        Htmx.request(Http.Route.get("/todos/1")),
+        Htmx.target(Htmx.Closest("li")),
+        Htmx.swap(Htmx.OuterHTML),
+      ],
+      [text("Edit")],
+    ),
+    span([Alpine.text(query)], []),
+    Html.node(
+      "my-widget",
+      [Attr.custom("size", "big"), hidden(true)],
+      [text("custom")],
+    ),
+    script([], [text("if (a < b) { go() }")]),
+    p(
+      [
+        Alpine.set(open_, false, ~on="keydown.escape"),
+        Attr.custom("onclick", "alert(1)"),
+      ],
+      [text("Bye")],
+    ),
+  ],
+)
