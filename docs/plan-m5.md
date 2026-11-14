@@ -561,7 +561,7 @@ callback dan event.
         `rebuild.hex.ms` (3.056 ms). Keduanya setara A/B F0 (5,7 s dan
         3,0 s), jadi yang menandainya baseline lama 4.544 ms.
       - Jumlah alokasi turun satu.
-      - Linux dijalankan bersama T119.
+      - Linux: lihat status F1 di bawah T120.
 - [x] **T119: `Net`, `Dns` dan `Dgram`** (stdlib §5, D94):
   - **TCP (`Net`):**
     - `Net.listen(~port, ~host=?)`, `Net.Server.address` dan
@@ -636,7 +636,7 @@ callback dan event.
       - Penjaga hanya menandai `compile.hex.ms` (5.843 ms, diukur sambil
         build lain berjalan) dan rasio `rebuild.hex.ms` (3.018 ms),
         sama dengan T118.
-      - Linux dijalankan bersama T118 dan T120.
+      - Linux: lihat status F1 di bawah T120.
 - [x] **T120: `Url`** (stdlib §5, D94), murni dalam Hex:
   - `Url.parse(input, ~base=?) -> result<Url.t, urlError>` dan
     `Url.canParse`.
@@ -694,6 +694,18 @@ callback dan event.
       - clippy bersih, dan `cargo test` lolos (619 test).
       - Penjaga hanya menandai `compile.hex.ms` (5.768 ms) dan rasio
         `rebuild.hex.ms` (3.006 ms), sama dengan F0.
+
+**Status F1 (2026-11-14): selesai.** T117–T120 lolos di macOS (kedua
+backend, test, clippy, penjaga) dan di Linux (D47) dari f0b0158:
+`scripts/linux.sh` (arm64) dan `scripts/linux.sh --platform linux/amd64`
+sama-sama lolos fmt, clippy, 619 test tanpa gagal, contoh T56 dengan kedua
+backend, dan statistik suite T80 tanpa regresi terhadap baseline
+`linux-aarch64` dan `linux-x86_64`.
+
+Image Docker sempat hilang semuanya dan perlu ditarik ulang. Penarikannya
+macet di `docker-credential-desktop`, jadi run ini memakai `DOCKER_CONFIG`
+sementara tanpa credential helper, dengan plugin buildx dari
+`~/.docker/cli-plugins`, ke socket Docker Desktop yang sama.
 
 ### F2. Keamanan (D95)
 
