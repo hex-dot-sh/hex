@@ -146,7 +146,7 @@ runtime T149–T152 belum jalan: Docker di mesin ini tidak menjawab sejak
 disk sempat penuh. Jalankan `scripts/linux.sh` dan
 `scripts/linux.sh --platform linux/amd64` dari HEAD setelah Docker hidup
 lagi (VM Linux Docker Desktop mati; backend-nya masih jalan). D93 (satuan
-pad dan `$` di `replace`) masih menunggu konfirmasi.
+pad dan `$` di `replace`) diputuskan sesuai usulan.
 
 Tanda `compile.hex.ms` dan rasio `rebuild.hex.ms` di penjaga T150–T152
 diperiksa dengan A/B langsung, binary T148 (sebelum modul angka F0)
@@ -340,7 +340,7 @@ diambil saat mesin lebih tenang dan perlu diambil ulang.
       byte, `None` menggantikan `-1`), `repeat` (panic untuk jumlah
       negatif), `padStart`/`padEnd`, `fromCodePoint -> option<string>`
       (lewat `Char.fromCodePoint`).
-    - **D93 (usulan dipakai, menunggu konfirmasi):** panjang target pad
+    - **D93 (diputuskan sesuai usulan):** panjang target pad
       dihitung dalam karakter, sehingga `"é"->String.padStart(3, " ")`
       memberi `"  é"`; teks pengganti `replace` dipakai apa adanya, tanpa
       pola `$&` JS. Argumen pad wajib diberikan, karena argumen opsional

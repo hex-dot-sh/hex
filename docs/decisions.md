@@ -2359,4 +2359,6 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   - (b) Seperti JS, `$&` dan kawan-kawan dibaca.
   - **Usulan:** (a): perilaku JS ini jarang disengaja dan mudah
     mengejutkan.
-- **Status:** usulan dipakai di T151; menunggu konfirmasi.
+- **Keputusan:** kedua usulan: (a) untuk Pertanyaan 1 (pad dihitung
+  dalam karakter) dan (a) untuk Pertanyaan 2 (teks pengganti apa adanya).
+- **Status:** diputuskan (Damaera, 2026-11-14)
