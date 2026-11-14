@@ -43,6 +43,13 @@ Masih di sini (2026-11-14):
 | D102 | terbuka | |
 | D103 | diputuskan | spec, lexer/parser, `hex fmt`, hover, `hex doc`, `lib/std` |
 | D104 | diputuskan | T129 (`Http.Body`, `formData`) |
+| D105 | diputuskan | M6: T154, T169–T174 |
+| D106 | diputuskan | M6: T166–T168, T175–T178 |
+| D107 | diputuskan | M6: T157–T159, T165 |
+| D108 | diputuskan | M6: T155, T157, T161 |
+| D109 | diputuskan | M6: T172 (menggantikan U3 di D105); empat pertanyaan masih terbuka |
+| D110 | diputuskan | M6: T187–T189 |
+| D111 | diputuskan | M6: T190 |
 
 ---
 
@@ -950,7 +957,8 @@ Masih di sini (2026-11-14):
   - penyimpanan `Date.t` di SQLite (teks ISO atau angka milidetik);
   - collation untuk perbandingan dan urutan `string`;
   - milestone: ukurannya setara satu milestone, sesudah M5 (M6 bersama
-    island, atau sesudahnya).
+    island, atau sesudahnya). **Dijawab:** M6, bersama island dan sisa
+    stdlib (Damaera, 2026-11-14; `docs/plan-m6.md`, F6).
 - **Yang harus diubah:** reference "Deriving" (`@deriving(table)` dan
   atribut `@table.*`), stdlib §6 (`Query` di atas `Sql`), overview
   (perintah `hex db`), dan roadmap.
@@ -1044,4 +1052,413 @@ Masih di sini (2026-11-14):
   ada di `Html`; (a) `Http.Request.formData`; (a) `body:
   Http.Body.t = Full(bytes) | Html(Html.t)`, dirender langsung ke
   socket.
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D105. Island: tipe tampilan, bentuk, panggilan ke server dan batasnya (M6, U1–U4)
+- **Konteks:** D101 memutuskan island ditulis dalam Hex dan dikompilasi ke
+  WASM di M6, tetapi spec hanya punya satu baris (stdlib §5, "Islands").
+  Ada empat hal yang perlu diputuskan sebelum T169–T174 (`docs/plan-m6.md`,
+  usulan U1–U4):
+  - view island butuh event yang membawa pesan, sedangkan `Html.t` di
+    server tidak punya event, dan Hex tidak punya tipe `never`;
+  - bentuk island dan cara memasangnya di halaman;
+  - cara island memanggil server;
+  - modul apa saja yang boleh dipakai kode island.
+- **Opsi:**
+  - U1: (a) satu tipe `Html.node<'msg>` dengan `Html.t = Html.node<unit>`,
+    atau (b) modul `View` terpisah.
+  - U2: (a) satu file per island, dengan `@client` di awal file, atau (b)
+    island sebagai nilai `Island.make`, jadi satu file boleh punya
+    beberapa island.
+  - U3: (a) `Cmd.fetch` dengan `Json.t`, atau (b) route bertipe yang
+    dipakai bersama oleh router dan island.
+  - U4: (a) hanya `core`, `Json`, `Html`, `Attr`, `Events`, `Cmd` dan
+    `Island`, atau (b) seperti (a), ditambah `Time`, `Date` dan `Log`
+    lewat API browser.
+- **Keputusan:**
+  - **U1 (a).** Fungsi elemen dan `Attr` menjadi generik dalam `'msg`, dan
+    `Html.t` adalah alias `Html.node<unit>`, jadi kode M5 tidak berubah.
+    `Events` (`onClick(msg)`, `onInput(s => msg)`, ...) hanya boleh di
+    kode island. Render di server bekerja untuk `node` apa pun, dan event
+    diabaikan saat SSR.
+  - **U2 (b).** Island adalah nilai:
+    `@client let counter = Island.make(~init, ~update, ~view)`, dengan
+    `init: 'props => ('model, Cmd.t<'msg>)`, `update: ('model, 'msg) =>
+    ('model, Cmd.t<'msg>)` dan `view: 'model => Html.node<'msg>`.
+    Hasilnya `Island.t<'props>`, dan `'props` wajib `@deriving(json)`.
+    Satu file boleh punya beberapa island. Di server,
+    `Island.mount(Widgets.counter, {start: 3})` memberi `Html.t`: hasil
+    SSR, penanda island, dan props dalam JSON. Nama island di penanda
+    adalah path modul dan nama nilainya.
+  - **U3 (b).** `Http.Route.json<'req, 'res>("/api/cart")` adalah nilai
+    yang dipakai router (`Http.onJson(route, (req: 'req) => result<'res,
+    _>)`) dan island (`Cmd.call(route, body, r => msg)`, dengan `r:
+    result<'res, Cmd.callError>`). Kedua tipe wajib `@deriving(json)`.
+    `Cmd` di v1: `none`, `batch`, `call` dan `after(duration, msg)`.
+    `Sub` menyusul setelah M6.
+    Bagian ini diganti oleh D109: route sebagai variant dengan
+    `@deriving(route)` dan `Reply.t<'a>`, dipanggil lewat `Cmd.call` dan
+    `Api.Client.*`.
+  - **U4 (b).** Kode island hanya boleh memakai `core` (stdlib §2),
+    `Json`, `Html`, `Attr`, `Events`, `Cmd`, `Island`, `Time`, `Date`
+    dan `Log`.
+    - `Time` dan `Date` memakai jam browser (`Date.now`,
+      `performance.now`), dan zona lokal browser.
+    - `Log` menulis ke `console`.
+    - Batas ini dicek dari semua fungsi yang dicapai `init`, `update` dan
+      `view` setiap island, bukan per file. Jadi satu file boleh berisi
+      island dan kode server.
+    - Pemakaian modul lain (`Sql`, `Fs`, `Net`, `Process`, `Task`,
+      `Shared`, `Channel`, `Crypto`, ...) adalah error. Error itu
+      menunjuk pemanggilnya dan rantai panggilan dari island.
+- **Yang harus diubah:** stdlib §5 (island, `Events`, `Cmd`, `Island`,
+  `Http.Route.json`), reference (atribut `@client`). Spec belum
+  diperbarui (T154).
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D106. Island: wasm, runtime, build dan test (M6, U5–U10)
+- **Konteks:** backend LLVM menganggap ada runtime penuh. Ia mengecek
+  stack dan budget di setiap fungsi (D30, D46), unwind lewat sistem
+  (D68), dan memakai tabel kode (D22). `hex-runtime` memakai `std`, `mio`
+  dan `mimalloc`. Eksperimen D101 menunjukkan format float lewat
+  `core::fmt` menambah sekitar 36 KB. Usulan U5–U10 di
+  `docs/plan-m6.md`.
+- **Keputusan:**
+  - **U5, panic.** Panic di island menjadi trap wasm. Semua island di
+    halaman berhenti, glue menulis pesannya ke console, dan HTML hasil
+    SSR tetap terlihat tetapi tidak interaktif. Tidak ada landing pad.
+    Unwinding lewat exception-handling wasm ditinjau lagi setelah M6.
+  - **U6, fitur wasm.** `tail-call` wajib, karena `musttail` adalah aturan
+    bahasa (Chrome 112, Firefox 121, Safari 18.2). Juga dipakai:
+    `bulk-memory`, `sign-ext`, `nontrapping-fptoint` dan
+    `mutable-globals`, tanpa SIMD dan threads. Browser yang lebih tua
+    menampilkan HTML hasil SSR tanpa hydrate, dan glue mencatatnya di
+    console.
+  - **U7, runtime.**
+    - Crate baru `hex-runtime-core` (`no_std`) berisi objek dan RC,
+      string, array, `Map`/`Set`, angka, `Show`, hash dan JSON, dan
+      dipakai `hex-runtime` serta `hex-runtime-wasm`.
+    - Float diformat dengan crate `ryu` dan di-parse dengan parser
+      sendiri, tanpa `core::fmt`.
+    - Di wasm, JSON di-parse dengan parser `no_std` sendiri. Server tetap
+      memakai `sonic-rs` (D76).
+    - `hex-runtime-wasm` menambahkan allocator size-class, jembatan DOM,
+      vdom dengan diff dan keyed list, dan `Cmd`.
+  - **U8, aset.** `hex build` menghasilkan satu `app.wasm` dan glue JS,
+    yang ditanam di binary server dalam versi raw dan terkompresi. Path-
+    nya bawaannya `/_hex/`, dan bisa diubah di `hex.toml` (misalnya
+    `[web] assets = "/static/hex"`, untuk app di belakang proxy dengan
+    prefix). Nama file memakai hash isi, dengan cache permanen.
+    `Island.mount` menulis tag `<script>` sekali per halaman.
+  - **U9, build debug.** Cranelift tidak menghasilkan wasm, jadi island
+    selalu dibuild lewat LLVM: `-O1` dengan cache monomorphization per
+    modul (D69) untuk build debug dan `hex dev`, dan `-Oz` untuk
+    `--release`. Batas ukuran hanya dicek di `--release`. Target rebuild
+    satu island kurang dari 1 detik.
+  - **U10, test.**
+    - `update` dan `view` diuji dengan `hex test` di host.
+    - `Island.test(island, props, msgs)` memberi model dan view
+      terakhir, dengan `Cmd.call` yang lewat `Http.test` dan
+      `Http.withMock`.
+    - Backend wasm diuji dengan `wasmi` sebagai dev-dependency.
+    - Test end-to-end jalan di Chromium headless di Docker, dan dilewati
+      dengan pesan jelas kalau Docker tidak ada.
+- **Dependency baru:** `ryu` (runtime), `wasmi` (dev-dependency).
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D107. Dependency dan cakupan `Compress`, `Regex`, `Toml` dan zona waktu (M6, U11)
+- **Konteks:** stdlib §6 meminta `Compress` (gzip dan deflate), `Regex`
+  (semantik RE2, linear) dan `Toml`, dan stdlib §9 menanyakan zona waktu
+  bernama. Padanannya di Node:
+  - `zlib` (gzip, deflate, deflateRaw, brotli; zstd eksperimental);
+  - `RegExp` di V8, yang memakai backtracking;
+  - tidak ada TOML bawaan (Bun punya `Bun.TOML.parse`, Deno punya
+    `@std/toml`);
+  - ICU yang ditanam untuk `Intl` dan `timeZone`.
+
+  Go membaca database zona sistem, dan data tanamnya opsional
+  (`time/tzdata`, sekitar 450 KB).
+- **Keputusan:**
+  - **`Compress`** seperti `zlib` di Node, termasuk brotli: `gzip`,
+    `gunzip`, `deflate`, `inflate`, `deflateRaw`, `inflateRaw`,
+    `brotliCompress` dan `brotliDecompress`, untuk `Bytes` dan untuk body
+    streaming. Implementasinya `flate2` (backend `miniz_oxide`, Rust
+    murni) dan crate `brotli` (Rust murni). Aset island (D106) disimpan
+    dalam gzip dan brotli. Ini mengubah stdlib §6 ("gzip and deflate").
+  - **`Regex`** di atas crate `regex`. Pola dengan backreference atau
+    lookaround memberi `Error` yang menyebut alasannya. Namanya mengikuti
+    D108.
+  - **`Toml`** tetap di `std`, dengan nama seperti Deno dan `JSON`:
+    `Toml.parse`, `Toml.stringify` dan nilai `Toml.t`. Implementasinya
+    crate `toml`, yang juga menggantikan parser `hex.toml` sendiri (D45).
+  - **Zona waktu bernama** seperti Go. Di Unix, database zona sistem
+    dibaca. Data tanam dipakai otomatis untuk target Windows, dan bisa
+    dipilih lewat `hex.toml` untuk target lain. Binary yang tidak memakai
+    zona bernama tidak bertambah besar. API-nya seperti `Intl`:
+    `~timeZone` di `toLocaleString` dan getter dengan zona.
+- **Dependency baru:** `regex`, `flate2`, `brotli`, `toml`, dan data zona
+  (crate atau hasil generate dari IANA tzdata; ditanyakan di T165).
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D108. Nama `Path`, `Process` dan `Regex` (M6, U12)
+- **Konteks:** plan-m5 menunda pertanyaan apakah `Fs`, `Path` dan
+  `Process` mengikuti nama Node. Prinsip 5 stdlib dan D92/D94 mengikuti
+  JS dan Node.
+- **Keputusan:**
+  - **`Path`** seperti `node:path`: `join`, `resolve`, `dirname`,
+    `basename`, `extname`, `normalize`, `relative`, `isAbsolute`, `parse`
+    dan `sep`. Aturan POSIX atau Windows mengikuti target build (D88).
+  - **`Process`**:
+    - `Process.run(cmd, args)` sesuai spec, ditambah `Process.spawn`
+      dengan pipe;
+    - opsinya mengikuti `child_process.spawn` (`~cwd`, `~env`,
+      `~stdin`);
+    - tidak ada `exec` lewat shell;
+    - error lewat `processError`, dan `Process.withMock` untuk test.
+  - **`Regex`** seperti `RegExp`: `Regex.make(pattern, ~flags)` memberi
+    `result`, lalu `test`, `exec`, `String.match`, `matchAll`,
+    `replaceRegex` dan `split`, dengan flag `g`, `i`, `m`, `s` dan `u`.
+    Grup bernama ada di hasil `exec`.
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D109. Routing bertipe dengan pattern matching: `@deriving(route)` dan `Reply.t<'a>`
+- **Konteks:** yang diinginkan adalah routing HTTP yang bertipe sampai ke
+  kliennya, seperti Elysia (Eden Treaty) dan Hono (`hc<typeof app>`),
+  tetapi ditulis dengan pattern matching.
+  - Hono dan Elysia membaca tipe dari implementasi server. Path seperti
+    `/users/:id` diurai di level tipe, dan route dikumpulkan di tipe
+    `app`. Hex tidak punya string di level tipe, `typeof`, atau tipe
+    struktural, jadi cara itu tidak bisa ditiru.
+  - Kalau semua route ditangani dengan satu `switch`, semua cabangnya
+    mengembalikan tipe yang sama. Padahal klien butuh tipe respons per
+    route. Biasanya ini butuh GADT, yang tidak ada di Hex.
+  - Yang sudah ada: `Http.get("/users/:id", ...)` dengan parameter
+    string (stdlib §5), `Http.Route.post` untuk htmx (M5, T128),
+    `Http.Route.json<'req, 'res>` dengan `Http.onJson` dan `Cmd.call`
+    (D105, U3), dan pattern array `[first, ...rest]` (reference §6).
+- **Opsi:**
+  - (a) **Endpoint sebagai nilai**, seperti ts-rest: setiap route adalah
+    nilai `Http.Endpoint.t<'params, 'body, 'res>`, dan setiap handler
+    didaftarkan sendiri. Bertipe, tetapi tanpa `switch` dan tanpa cek
+    bahwa semua route punya handler.
+  - (b) **Route sebagai variant, dengan `@deriving(route)` dan
+    `Reply.t<'a>`.** Tipe respons dibawa payload konstruktor, jadi
+    dispatch tetap satu `switch` dan setiap cabang tetap bertipe.
+  - (c) **Hanya pattern matching pada path**: `switch (req.method,
+    req.path) { | (Get, ["users", id]) => ... }`. Ini sudah bisa ditulis,
+    tetapi kliennya tidak bertipe.
+- **Usulan:** (b), dengan (c) tetap ada sebagai jalan keluar untuk route
+  yang tidak butuh klien bertipe.
+- **Contoh (b):**
+  ```rescript
+  // api.hex: kontrak yang dipakai server, island dan klien Hex lain
+  @deriving(json) type user = {id: int, name: string}
+  @deriving(json) type newUser = {name: string}
+
+  @deriving(route)
+  type api =
+    | @get("/users/:id") GetUser({id: int}, Reply.t<user>)
+    | @get("/users") ListUsers({q?: string}, Reply.t<array<user>>)
+    | @post("/users") CreateUser(newUser, Reply.t<user>)
+
+  // server
+  let handle = (req, route: api) =>
+    switch route {
+    | GetUser({id}, reply) =>
+      reply->Reply.json(store->Store.find(id)->Option.okOr(NotFound)?)
+    | ListUsers({q}, reply) => reply->Reply.json(store->Store.search(q))
+    | CreateUser(body, reply) => reply->Reply.json(store->Store.add(body))
+    }
+
+  Http.router()->Http.routes(Api.parse, handle)
+
+  // klien Hex
+  let u = Http.client(url)->Api.Client.getUser({id: 3})?   // result<user, Http.callError>
+
+  // island (D105)
+  | Load(id) => (m, Cmd.call(Api.Client.getUser({id}), r => Loaded(r)))
+
+  // link dan htmx
+  a([href(Api.href(GetUser({id: 3}, _)))], [text("Ana")])
+  ```
+- **Rincian (b):**
+  - **Bentuk konstruktor.**
+    - Payload pertama adalah record untuk parameter: field yang namanya
+      ada di path (`:id`) diambil dari path, dan sisanya dari query
+      string. Tanpa parameter, payload ini tidak ditulis.
+    - Untuk `@post`, `@put` dan `@patch`, payload berikutnya adalah body
+      JSON (`@deriving(json)`).
+    - Payload terakhir selalu `Reply.t<'res>`.
+  - **Cek saat compile.**
+    - Path adalah literal.
+    - Setiap `:nama` harus ada sebagai field record parameter, dengan
+      tipe yang bisa diurai dari teks: `int`, `string`, angka lain, dan
+      varian tanpa data.
+    - Dua route yang bisa cocok dengan request yang sama adalah error,
+      kecuali urutannya jelas.
+    - Error menunjuk literal path-nya.
+  - **`Reply.t<'a>`.** Handler mengembalikan `result<Reply.sent,
+    httpError>`. `Reply.sent` adalah tipe opaque yang hanya dibuat oleh
+    `Reply.json`, `Reply.html` (untuk `Reply.t<Html.t>`) dan `Reply.with`
+    (status dan header). Jadi setiap cabang wajib menjawab lewat reply
+    yang tipenya cocok. Error tetap lewat `?` dan `~onError` seperti
+    sekarang.
+  - **Exhaustive.** Karena dispatch adalah `switch`, route yang belum
+    punya cabang adalah error compiler. Hono dan Elysia tidak punya cek
+    ini.
+  - **Yang dibuat derive:**
+    - `Api.parse(req): option<api>` untuk dispatch;
+    - `Api.Client.<route>(params, body?)` yang memberi `Http.Call.t<'res>`,
+      untuk dijalankan lewat `Http.client(url)` di server atau
+      `Cmd.call` di island (D105);
+    - `Api.href(route)` untuk link dan htmx, dengan reply diisi `_`.
+  - **Klien di luar Hex.** Generate OpenAPI 3.1 atau klien TypeScript dari
+    tipe route (`hex api openapi`, `hex api ts`) bisa ditambahkan
+    setelah intinya ada.
+- **Pertanyaan terbuka:**
+  - nama derive dan atributnya (`@deriving(route)` dengan `@get`, atau
+    `@route.get`, seperti `@json.*` dan `@table.*`);
+  - apakah `Http.Route.post` dari M5 (htmx) dan `Http.get("/users/:id",
+    ...)` diganti oleh ini, atau tetap ada untuk route kecil;
+  - error bertipe per route (misalnya `Reply.t<user, notFound>`, dengan
+    `'err` yang `@deriving(json)`), atau cukup status HTTP di
+    `Http.callError`;
+  - apakah `hex api openapi` dan `hex api ts` masuk M6.
+- **Keputusan:** (b), dengan (c) tetap ada sebagai jalan keluar. Empat
+  pertanyaan terbuka di atas diputuskan sebelum T172 dimulai.
+- **Yang harus diubah:** reference "Deriving" (`@deriving(route)`), stdlib
+  §5 (routing, `Reply`, `Http.client`, `Http.Call`), dan D105 (U3
+  diganti). Spec belum diperbarui (T154).
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D110. Workspace untuk monorepo
+- **Konteks:** yang diinginkan adalah satu repo dengan beberapa paket
+  (misalnya `api/`, `web/` dan `contract/`), masing-masing dengan
+  `hex.toml`, yang saling memakai seperti workspace di Bun dan pnpm.
+  - Yang sudah ada: dependency `path` (`api = { path = "../api" }`,
+    D72), dan setiap paket hanya melihat dependency-nya sendiri (D80).
+  - Ketergantungan melingkar (`web` ke `api` dan `api` ke `web`) adalah
+    error, seperti di Cargo, Go dan pnpm.
+  - Yang belum ada:
+    - setiap paket punya `hex.lock` sendiri, jadi versi dependency bisa
+      berbeda antar-paket;
+    - belum ada perintah yang jalan dari root untuk semua paket;
+    - cache compile ada per binary (`target/cache/`, D69), jadi paket
+      bersama di-compile ulang untuk setiap member;
+    - LSP hanya memahami satu paket;
+    - `hex publish` tidak mengganti dependency `path` dengan versi.
+  - Paket dari registry sudah disimpan sekali per versi di
+    `~/.hex/cache` dan dibaca langsung oleh compiler. Hex tidak punya
+    `node_modules`, jadi tidak butuh store dan link seperti pnpm untuk
+    berhemat ruang.
+- **Opsi:**
+  - (a) **Workspace seperti Cargo dan Bun:** `[workspace] members` di
+    `hex.toml` root.
+  - (b) Tetap dependency `path`, ditambah perintah `hex` yang mencari
+    semua `hex.toml` di bawah direktori.
+  - (c) Tanpa workspace; monorepo memakai `path` saja.
+- **Usulan:** (a).
+  ```toml
+  # hex.toml di root
+  [workspace]
+  members = ["api", "web", "contract"]
+
+  # web/hex.toml
+  [dependencies]
+  contract = { workspace = true }   # seperti "workspace:*" di pnpm
+  "hex/postgres" = "2.3"
+  ```
+- **Rincian (a):**
+  - **Satu `hex.lock` di root.** Resolusi dilakukan sekali untuk semua
+    member, dan satu versi per paket berlaku di seluruh workspace.
+  - **Dependency antar-member** ditulis `{ workspace = true }` dan
+    dimuat dari direktori member. `path` tetap boleh.
+  - **Dependency melingkar tetap error.** Pesan error-nya menyarankan
+    memindahkan tipe bersama ke paket kontrak. Untuk API, kontraknya
+    adalah route `@deriving(route)` dan tipe `@deriving(json)` (D109),
+    yang dipakai `api` untuk handler dan `web` untuk `Contract.Client.*`.
+  - **Perintah dari root:** `hex build`, `hex test`, `hex fmt` dan `hex
+    check` jalan untuk semua member, atau untuk satu member dengan `-p
+    web`. `hex add` di dalam member menulis ke `hex.toml` member itu dan
+    ke lock di root.
+  - **Satu `target/` di root**, jadi cache compile dan monomorphization
+    untuk member bersama dipakai ulang.
+  - **LSP** membuka workspace sebagai satu kesatuan: go-to-definition,
+    referensi dan rename menjangkau semua member.
+  - **`hex publish`** mengganti `{ workspace = true }` dengan versi member
+    itu, dan menolak kalau member itu belum diterbitkan.
+  - **Root boleh juga paket** (punya `[package]`), seperti di Cargo.
+- **Pertanyaan terbuka:**
+  - milestone: M6 (cocok dengan D109, karena kontrak dipakai bersama) atau
+    sesudahnya;
+  - apakah `[workspace.dependencies]` untuk versi bersama ditambahkan,
+    seperti di Cargo;
+  - perintah untuk membersihkan cache (`hex cache clean`) dan mengunduh
+    lebih dulu (`hex fetch`, untuk build offline).
+- **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T187–T189). Dua
+  pertanyaan lainnya (`[workspace.dependencies]`, `hex cache clean` dan
+  `hex fetch`) diputuskan sebelum T187.
+- **Yang harus diubah:** reference §13 (workspace) dan overview (`hex`
+  dengan `-p`). Spec belum diperbarui (T154).
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D111. Dependency dari git (GitHub dan lainnya)
+- **Konteks:** sumber dependency sekarang hanya `path` dan versi dari
+  registry statis (D72). Opsi berbasis git di D72 sengaja tidak dipilih,
+  supaya test tidak butuh jaringan. Yang diinginkan: memasang paket
+  langsung dari GitHub. Cara yang lazim:
+  - **Cargo:** git adalah sumber tambahan (`{ git, tag | rev | branch }`).
+    Versi kompatibel tidak diresolusi, dan lock mencatat sha commit.
+  - **Go:** nama paket adalah path repo, dan tag semver adalah versinya.
+    Tidak ada registry; keamanannya bergantung pada proxy dan checksum
+    database (`proxy.golang.org`, `sum.golang.org`).
+- **Opsi:**
+  - (a) **Seperti Cargo**, di samping registry.
+  - (b) Seperti Go, menggantikan registry.
+  - (c) Tidak ada dependency git.
+- **Usulan:** (a).
+  ```toml
+  [dependencies]
+  slugify = { git = "https://github.com/ana/hex-slugify", tag = "v1.2.0" }
+  ```
+  (b) tidak dipilih karena:
+  - registry statis sudah ada dan menyimpan binary jadi untuk paket
+    native (D89);
+  - tanpa proxy dan checksum database, satu tag yang dipindah pemiliknya
+    bisa mengubah isi build orang lain diam-diam.
+- **Rincian (a):**
+  - **Sintaks:** `{ git = url, tag = ... }`, `{ git, rev = sha }` atau
+    `{ git, branch = ... }`, ditambah `as` (D73). Nama modul diambil dari
+    segmen terakhir URL dengan huruf besar (D73), atau dari `as`.
+  - **`hex.lock`** mencatat sha commit dan sha256 isi pohonnya, jadi build
+    bisa diulang persis dan isinya diverifikasi seperti paket registry.
+  - **Unduhan:**
+    - untuk host yang menyediakan arsip per commit (GitHub, GitLab,
+      Codeberg), arsip `tar.gz` diambil lewat HTTPS dengan `curl`, yang
+      sudah dipakai registry;
+    - untuk host lain dan repo privat, dipakai perintah `git` dengan
+      kredensial milik pengguna. Hex tidak menyimpan token.
+  - **Cache:** `~/.hex/cache/git/<host>/<path>/@<sha>`, tidak pernah
+    diubah, dan dipakai bersama semua proyek.
+  - **`hex update`** memindahkan `branch` ke commit terbaru. `tag` dan
+    `rev` tidak pernah berubah. Isi `tag` yang berubah di remote adalah
+    error, karena sha256-nya berbeda dari `hex.lock`.
+  - **Batasan:**
+    - paket yang punya dependency git tidak bisa di-`hex publish` ke
+      registry, seperti di Cargo;
+    - paket native dari git dibuild dari sumber, jadi butuh toolchain
+      Rust, karena binary jadi (D89) hanya ada di arsip registry.
+  - **Test** memakai repo git lokal (`file://`), tanpa jaringan.
+  - Tag semver yang dibaca sebagai versi, seperti Go, bisa ditambahkan
+    nanti tanpa mengubah format lock.
+- **Pertanyaan terbuka:**
+  - milestone;
+  - apakah `hex add github.com/ana/hex-slugify@v1.2.0` menulis bentuk di
+    atas;
+  - apakah `branch` diizinkan, atau hanya `tag` dan `rev`.
+- **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T190). Dua pertanyaan
+  lainnya (bentuk `hex add`, dan apakah `branch` diizinkan) diputuskan
+  sebelum T190.
+- **Yang harus diubah:** reference §13 (`[dependencies]` dengan `git`).
+  Spec belum diperbarui (T154).
 - **Status:** diputuskan (Damaera, 2026-11-14)

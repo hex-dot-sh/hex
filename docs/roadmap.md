@@ -40,11 +40,20 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - TLS, HTTP/2, cross-compile (termasuk Windows)
 - Klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 
-## M6 — Island WASM (D101)
-- Modul `@client` yang ditulis dalam Hex, dengan `init`, `update` dan
-  `view` seperti Elm, dikompilasi ke WebAssembly lewat LLVM
-- Props bertipe yang dicek di kedua sisi; SSR lalu hydrate; satu modul
-  wasm per app, di bawah 50 KB gzip untuk app biasa
+## M6 — Bertipe dari SQL sampai HTML (`docs/plan-m6.md`)
+- Island WASM (D101, D105): island yang ditulis dalam Hex sebagai nilai
+  `Island.make` dengan `init`, `update` dan `view` seperti Elm, dikompilasi ke WebAssembly
+  lewat LLVM. Props bertipe yang dicek di kedua sisi; SSR lalu hydrate;
+  satu modul wasm per app, di bawah 50 KB gzip untuk app biasa
+- SQL bertipe (D102): `@deriving(table)`, `Query` yang diterjemahkan ke
+  SQL saat build, migration lewat `hex db`; Postgres dan SQLite
+- Sisa stdlib: `Path`, `Process`, `Toml`, `Regex`, `Compress`, `Iter`,
+  `Fs.open` dengan `File`, zona waktu bernama; `Test.golden`,
+  `Test.serial`, `-cover`, override `Time`/`Env`/`Log`; `hex dev`
+  me-reload browser
+- Routing bertipe dengan pattern matching (D109): route sebagai variant
+  dengan `@deriving(route)`, klien bertipe untuk server dan island
+- Paket: workspace untuk monorepo (D110) dan dependency dari git (D111)
 
 ## Setelahnya
 WebSocket, select, dyn dan associated types, custom deriving, stack yang
