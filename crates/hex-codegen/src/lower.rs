@@ -1998,15 +1998,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return value;
                 }
             }
-            if let (("Bytes", "push"), [place, value]) =
-                ((module.as_str(), name.as_str()), &values[..])
-            {
-                return self.push_byte(place, value, expr.span);
-            }
-            if let (("Bytes", "append"), [place, value]) =
-                ((module.as_str(), name.as_str()), &values[..])
-            {
-                return self.append_bytes(place, value);
+            if module == "Bytes" {
+                if let Some(value) = self.bytes_inout(&name, &values, expr.span) {
+                    return value;
+                }
             }
             if let Some(value) = self.collection_inout(&module, &name, &values, expr.span) {
                 return value;

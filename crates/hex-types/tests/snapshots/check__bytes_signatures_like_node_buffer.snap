@@ -1,0 +1,44 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let b = Bytes.alloc(4)\nlet part = b->Bytes.slice(-2, 4)\nlet first = b->Bytes.at(-1)\nlet both = Bytes.concat([b, part])\nlet n = b->Bytes.readUInt32BE(0)\nlet big = b->Bytes.readUInt64LE(0)\nlet text = b->Bytes.toBase64(~alphabet=Bytes.Base64Url)\nlet back = Bytes.fromBase64(text)\nlet wide = Bytes.fromString(\"hi\", ~encoding=Bytes.Utf16le)\nlet decoded = wide->Bytes.toString(~encoding=Bytes.Utf16le)\nlet old = Bytes.Builder.withCapacity(1)\nlet encoded = Encoding.base64(b)\nlet fixed = () => b->Bytes.writeUInt8(0, 1)\n\"#)"
+---
+b: bytes
+part: bytes
+first: option<int>
+both: bytes
+n: option<int>
+big: option<u64>
+text: string
+back: result<bytes, Bytes.encodingError>
+wide: bytes
+decoded: result<string, string>
+old: _
+encoded: _
+fixed: () => unit
+
+error: `Bytes` has no module `Builder`
+  --> test.hex:11:17
+   |
+11 | let old = Bytes.Builder.withCapacity(1)
+   |                 ^^^^^^^ not found in `Bytes`
+   |
+   = help: `Bytes.Builder` is gone: `withCapacity`, `push` and `append` are in `Bytes`, and change a `let mut` buffer in place, as `Array.push` does
+
+error: cannot find module `Encoding`
+  --> test.hex:12:15
+   |
+12 | let encoded = Encoding.base64(b)
+   |               ^^^^^^^^ renamed to `Bytes`
+   |
+   = help: base64 and hex are in `Bytes`, with JavaScript's names: `Bytes.toBase64`, `Bytes.fromBase64`, `Bytes.toHex`, `Bytes.fromHex`
+
+error: cannot change `b`, which is not mutable
+  --> test.hex:13:19
+   |
+ 1 | let b = Bytes.alloc(4)
+   |     - declared here without `mut`
+...
+13 | let fixed = () => b->Bytes.writeUInt8(0, 1)
+   |                   ^ changed here
+   |
+   = help: declare it with `let mut b = ...`

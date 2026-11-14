@@ -83,9 +83,22 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("String", "toLowerCase", "hex_string_lower"),
     ("String", "repeated", "hex_string_repeat"),
     ("String", "padded", "hex_string_pad"),
-    ("Bytes", "at", "hex_bytes_at"),
-    ("Bytes", "concat", "hex_bytes_concat"),
-    ("Bytes", "fromString", "hex_bytes_from_string"),
+    ("Bytes", "byteAt", "hex_bytes_at"),
+    ("Bytes", "view", "hex_bytes_slice"),
+    ("Bytes", "found", "hex_bytes_index_of"),
+    ("Bytes", "zeros", "hex_bytes_alloc"),
+    ("Bytes", "utf8Bytes", "hex_bytes_from_string"),
+    ("Bytes", "encoded", "hex_bytes_encode"),
+    ("Bytes", "decodeProblem", "hex_bytes_decode_problem"),
+    ("Bytes", "decoded", "hex_bytes_decode"),
+    ("Bytes", "readRaw", "hex_bytes_read"),
+    ("Bytes", "readBits", "hex_bytes_read_u64"),
+    ("Bytes", "base64Text", "hex_bytes_to_base64"),
+    ("Bytes", "base64Problem", "hex_bytes_base64_problem"),
+    ("Bytes", "base64Bytes", "hex_bytes_from_base64"),
+    ("Bytes", "toHex", "hex_bytes_to_hex"),
+    ("Bytes", "hexProblem", "hex_bytes_hex_problem"),
+    ("Bytes", "hexBytes", "hex_bytes_from_hex"),
     ("Bytes", "utf8", "hex_bytes_utf8_ok"),
     ("Bytes", "text", "hex_bytes_as_string"),
     ("Bytes", "utf8Message", "hex_bytes_utf8_message"),
@@ -294,25 +307,6 @@ impl Builder<'_, '_> {
             }
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
             (("Bytes", "length"), [bytes]) => self.let_(stored, Value::Length(*bytes)),
-            // The bytes from `start` to `end`, sharing the buffer. Panics
-            // here, at the call, when the range is not part of it.
-            (("Bytes", "slice"), [bytes, start, end]) => {
-                let args = vec![*bytes, *start, *end];
-                let ok = Value::Runtime("hex_bytes_slice_ok", args.clone());
-                let ok = self.let_(Ty::Bool, ok);
-                let at = self.cx.loc(span);
-                let (refused, _) = self.nested(|s| {
-                    let message = Value::Runtime("hex_bytes_slice_message", args.clone());
-                    let message = s.let_(Ty::Obj, message);
-                    s.leave(Stmt::Panic(message, at));
-                });
-                self.push(Stmt::If {
-                    cond: ok,
-                    then: Vec::new(),
-                    else_: refused,
-                });
-                self.let_(Ty::Obj, Value::Runtime("hex_bytes_slice", args))
-            }
             // Any error as an `Error.t` (D16), for `Error.context`.
             (("Error", "from"), [error]) => self.as_error_value(*error, &types[0], span),
             // The bytes from `start` to `end`, read as JS does (D92);

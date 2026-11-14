@@ -6302,8 +6302,8 @@ fn hex_stats_counts_allocations_and_counts() {
 #[test]
 fn bytes_share_slice_and_compare() {
     // T117: `Bytes` is its own buffer. Show is lowercase hex. A slice
-    // shares it, `Builder` copies on the first write when another name
-    // still holds the buffer, and Eq, Ord and Hash follow the bytes.
+    // shares it, `push` copies on the first write when another name still
+    // holds the buffer (T118), and Eq, Ord and Hash follow the bytes.
     let run = run(
         "bytebuf",
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -6316,15 +6316,15 @@ fn bytes_share_slice_and_compare() {
   Console.log(part)
   Console.log(part == Bytes.fromString("i"))
   Console.log(hi->Bytes.slice(2, 2)->Bytes.length())
-  let joined = hi->Bytes.concat(part)
+  let joined = Bytes.concat([hi, part])
   Console.log(joined)
   Console.log(joined->Bytes.toString())
   Console.log(Bytes.fromArray([255u8])->Bytes.toString())
-  let mut buf = Bytes.Builder.withCapacity(1)
-  buf->Bytes.Builder.push(65)
+  let mut buf = Bytes.withCapacity(1)
+  buf->Bytes.push(65)
   let saved = buf
-  buf->Bytes.Builder.push(66)
-  buf->Bytes.Builder.append(part)
+  buf->Bytes.push(66)
+  buf->Bytes.append(part)
   Console.log(`${saved} ${buf}`)
   let mut map = Map.make()
   map->Map.set(hi, 1)
@@ -6361,23 +6361,110 @@ true true 1
 }
 
 #[test]
-fn slicing_bytes_checks_the_range() {
-    panics(
-        "bytes_slice",
-        "  let b = Bytes.fromString(\"hi\")\n  let _ = b->Bytes.slice(0, 3)",
-        "slice 0..3 out of bounds for bytes of length 2",
-        11,
+fn bytes_like_node_buffer() {
+    // T118 (D94): `slice` and `at` read indexes as JS does, binary numbers
+    // at an offset, base64 and hex with the names of `Uint8Array`, and
+    // UTF-16LE and Latin-1 as Node's `Buffer` stores them.
+    let run = run(
+        "nodebuffer",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let hi = Bytes.fromString("hello")
+  Console.log(hi->Bytes.slice(-3, 100)->Bytes.toString())
+  Console.log(hi->Bytes.slice(3, 1)->Bytes.length())
+  Console.log(`${hi->Bytes.at(-1)} ${hi->Bytes.at(5)}`)
+  Console.log(Bytes.concat([hi, Bytes.fromString(" "), Bytes.fromString("world")])->Bytes.toString())
+  Console.log(Bytes.concat([])->Bytes.length())
+  Console.log(`${hi->Bytes.indexOf(Bytes.fromString("ll"))} ${hi->Bytes.indexOf(Bytes.fromString("x"))} ${hi->Bytes.includes(Bytes.fromString("lo"))}`)
+  let mut b = Bytes.alloc(8)
+  let zero = b
+  b->Bytes.writeUInt32BE(0, 0xdeadbeef)
+  b->Bytes.writeInt16LE(4, -2)
+  b->Bytes.writeUInt8(6, 255)
+  b->Bytes.writeInt8(7, -1)
+  b->Bytes.push(7)
+  Console.log(`${zero} ${b}`)
+  Console.log(`${b->Bytes.readUInt32BE(0)} ${b->Bytes.readUInt32LE(0)} ${b->Bytes.readInt32BE(0)}`)
+  Console.log(`${b->Bytes.readInt16LE(4)} ${b->Bytes.readUInt16LE(4)} ${b->Bytes.readUInt16BE(4)} ${b->Bytes.readInt16BE(4)}`)
+  Console.log(`${b->Bytes.readUInt8(6)} ${b->Bytes.readInt8(7)} ${b->Bytes.readUInt32BE(6)} ${b->Bytes.readUInt8(-1)}`)
+  let mut w = Bytes.alloc(16)
+  w->Bytes.writeUInt64BE(0, 18446744073709551615u64)
+  w->Bytes.writeInt64LE(8, -5)
+  w->Bytes.writeUInt64LE(8, 258u64)
+  Console.log(`${w->Bytes.readUInt64BE(0)} ${w->Bytes.readInt64BE(0)} ${w->Bytes.readUInt64LE(8)} ${w->Bytes.readInt64LE(9)}`)
+  Console.log(Bytes.fromString("foobar")->Bytes.toBase64())
+  Console.log(Bytes.fromString("fo")->Bytes.toBase64(~omitPadding=true))
+  Console.log(Bytes.fromArray([251u8, 255u8])->Bytes.toBase64(~alphabet=Bytes.Base64Url))
+  Console.log(Bytes.fromBase64(" Zm9v\nYmE=")->Result.map(x => x->Bytes.toString()))
+  Console.log(Bytes.fromBase64("-_8", ~alphabet=Bytes.Base64Url))
+  Console.log(`${Bytes.fromBase64("Zm9v!")} ${Bytes.fromBase64("Zm9vY")} ${Bytes.fromBase64("-_8")}`)
+  Console.log(`${Bytes.fromHex("00ffAB")} ${Bytes.fromString("hi")->Bytes.toHex()} ${Bytes.fromHex("abc")} ${Bytes.fromHex("0x")}`)
+  let u = Bytes.fromString("h\u{e9}llo \u{1F600}", ~encoding=Bytes.Utf16le)
+  Console.log(`${u->Bytes.length()} ${u->Bytes.toString(~encoding=Bytes.Utf16le)}`)
+  Console.log(Bytes.fromString("\u{e9}\u{20ac}", ~encoding=Bytes.Latin1))
+  Console.log(Bytes.fromArray([233u8])->Bytes.toString(~encoding=Bytes.Latin1))
+  Console.log(Bytes.fromArray([0u8, 216u8])->Bytes.toString(~encoding=Bytes.Utf16le))
+  Console.log(Bytes.fromArray([65u8])->Bytes.toString(~encoding=Bytes.Utf16le))
+  Ok()
+}
+"#,
+        &[],
     );
-    panics(
-        "bytes_back",
-        "  let b = Bytes.fromString(\"hi\")\n  let _ = b->Bytes.slice(2, 1)",
-        "slice 2..1 starts after it ends",
-        11,
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "\
+Ok(\"llo\")
+0
+Some(111) None
+Ok(\"hello world\")
+0
+Some(2) None true
+0000000000000000 deadbeeffeffffff07
+Some(3735928559) Some(4022250974) Some(-559038737)
+Some(-2) Some(65534) Some(65279) Some(-257)
+Some(255) Some(-1) None None
+Some(18446744073709551615) Some(-1) Some(258) None
+Zm9vYmFy
+Zm8
+-_8=
+Ok(Ok(\"fooba\"))
+Ok(fbff)
+Error(InvalidCharacter(4)) Error(InvalidLength(5)) Error(InvalidCharacter(0))
+Ok(00ffab) 6869 Error(InvalidLength(3)) Error(InvalidCharacter(1))
+16 Ok(\"h\u{e9}llo \u{1F600}\")
+e9ac
+Ok(\"\u{e9}\")
+Error(\"invalid UTF-16 at byte 0\")
+Error(\"invalid UTF-16 at byte 0\")
+"
     );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn bytes_check_writes_and_sizes() {
     panics(
         "bytes_push",
-        "  let mut b = Bytes.Builder.withCapacity(0)\n  b->Bytes.Builder.push(256)",
+        "  let mut b = Bytes.withCapacity(0)\n  b->Bytes.push(256)",
         "byte 256 is outside 0 to 255",
+        3,
+    );
+    panics(
+        "bytes_offset",
+        "  let mut b = Bytes.alloc(2)\n  b->Bytes.writeUInt16BE(1, 5)",
+        "cannot write 2 bytes at offset 1 of bytes of length 2",
+        3,
+    );
+    panics(
+        "bytes_value",
+        "  let mut b = Bytes.alloc(2)\n  b->Bytes.writeUInt8(0, 256)",
+        "value 256 is outside 0 to 255",
+        3,
+    );
+    panics(
+        "bytes_signed",
+        "  let mut b = Bytes.alloc(2)\n  b->Bytes.writeInt16LE(0, 40000)",
+        "value 40000 is outside -32768 to 32767",
         3,
     );
 }

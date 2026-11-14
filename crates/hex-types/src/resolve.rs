@@ -31,8 +31,8 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Int", "Float", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32",
     "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "Map", "Set", "Iter", "Error",
     "Fs", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Http", "Tls",
-    "Url", "Html", "Attr", "Htmx", "Json", "Toml", "Encoding", "Regex", "Compress", "Crypto",
-    "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
+    "Url", "Html", "Attr", "Htmx", "Json", "Toml", "Regex", "Compress", "Crypto", "Flag", "Test",
+    "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
 ];
 
 /// Standard modules that D92 renamed or removed: the old name, its
@@ -47,6 +47,12 @@ const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
         "HashSet",
         Some("Set"),
         "`HashSet` is now `Set`, with JavaScript's names: `has`, `delete`, `size`, `values`",
+    ),
+    (
+        "Encoding",
+        Some("Bytes"),
+        "base64 and hex are in `Bytes`, with JavaScript's names: `Bytes.toBase64`, \
+         `Bytes.fromBase64`, `Bytes.toHex`, `Bytes.fromHex`",
     ),
     (
         "List",
@@ -973,6 +979,22 @@ impl<'a> Resolver<'a> {
                     .with_help(format!(
                         "`{module_text}.{text}` is now `{full}`, as in JavaScript"
                     ));
+                self.report(diagnostic);
+                return None;
+            }
+            if stdlib && module_text == "Bytes" && text == "Builder" {
+                // `Bytes.Builder.push` becomes `Bytes.push`: the fix drops
+                // `.Builder`.
+                let start = path.last().map_or(name.span.start, |m| m.span.end);
+                let diagnostic = diagnostic
+                    .with_fix(
+                        "Change to `Bytes`".to_string(),
+                        vec![(Span::new(start, name.span.end), String::new())],
+                    )
+                    .with_help(
+                        "`Bytes.Builder` is gone: `withCapacity`, `push` and `append` are in \
+                         `Bytes`, and change a `let mut` buffer in place, as `Array.push` does",
+                    );
                 self.report(diagnostic);
                 return None;
             }

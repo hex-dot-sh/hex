@@ -495,7 +495,7 @@ callback dan event.
     - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
       dan Linux tidak dijalankan di mesin ini.
     - **Linux:** lolos di arm64 dan amd64 bersama F0 (dari 46bb762).
-- [ ] **T118: `Bytes` seperti `Buffer`, dan encoding** (stdlib §3, D94):
+- [x] **T118: `Bytes` seperti `Buffer`, dan encoding** (stdlib §3, D94):
   - **Perubahan dari T117:**
     - `slice` seperti JS (indeks negatif dari belakang, rentang
       dipotong, mundur menjadi kosong), tetap tanpa salinan;
@@ -517,6 +517,51 @@ callback dan event.
     - Modul `Encoding` dihapus dari resolver.
   - **Test:** vektor RFC 4648, input yang rusak (snapshot error), angka
     biner di kedua urutan byte, dan e2e di kedua backend tanpa leak.
+  - **Catatan hasil.**
+    - **Modul:** `lib/std/bytes.hex` ditulis ulang. Yang ditulis dalam
+      Hex: `get`, `at`, `slice` (indeks seperti `Array.slice`, lalu
+      `view` di runtime tanpa salinan), `indexOf`, `includes`, `alloc`
+      (panik untuk ukuran negatif), `concat` (lewat `withCapacity` dan
+      `append`), `fromString`/`toString` dengan `~encoding`, `read...`,
+      `toBase64`, `fromBase64`, dan `fromHex`.
+    - **Tipe baru:** `Bytes.encoding` (`Utf8 | Utf16le | Latin1`),
+      `Bytes.alphabet` (`Base64 | Base64Url`), dan
+      `Bytes.encodingError`: `InvalidCharacter(offset)` untuk karakter
+      pertama yang tidak cocok, dan `InvalidLength(panjang)` untuk teks
+      yang berhenti di tengah byte.
+    - **Angka biner:** `read...` memberi `option<int>`, kecuali
+      `readUInt64BE/LE` yang memberi `option<u64>`. `write...` (14
+      fungsi) diturunkan di `lower/bytes.rs` lewat `write_shape`, yang
+      membaca lebar dan urutan byte dari nama fungsinya. Buffer dibuat
+      unik, ditulis di tempat, lalu panik di tempat panggilan kalau
+      offset di luar buffer (`cannot write 2 bytes at offset 1 of bytes
+      of length 2`) atau nilainya tidak muat (`value 256 is outside 0 to
+      255`).
+    - **Runtime:** `codec.rs` baru: angka biner, base64 seperti
+      `Uint8Array.fromBase64` (spasi dilewati, padding boleh tidak ada,
+      sisa bit tidak dicek), hex, UTF-16LE (surrogate yang tidak
+      berpasangan ditolak), Latin-1 (byte rendah setiap unit UTF-16,
+      seperti Node), dan pencarian. `hex_bytes_slice_ok` dan pesannya
+      dihapus.
+    - **Nama lama:** `Bytes.Builder` memberi error dengan quick fix yang
+      menghapus `.Builder`. `Encoding` memberi error "renamed to
+      `Bytes`" dengan daftar nama barunya.
+    - **Test:**
+      - unit runtime: vektor RFC 4648 di kedua alfabet, input rusak,
+        hex, rentang nilai, dan pencarian;
+      - e2e `bytes_like_node_buffer` (Cranelift dan LLVM, dengan
+        `HEX_LEAK_CHECK`) dan `bytes_check_writes_and_sizes` untuk empat
+        panic;
+      - snapshot checker `bytes_signatures_like_node_buffer`;
+      - e2e T117 diperbarui ke nama baru.
+    - **Pemeriksaan:**
+      - clippy `-D warnings` lolos di kedua konfigurasi, dan `cargo test`
+        lolos (612 test).
+      - Penjaga hanya menandai `compile.hex.ms` (5.774 ms) dan rasio
+        `rebuild.hex.ms` (3.056 ms). Keduanya setara A/B F0 (5,7 s dan
+        3,0 s), jadi yang menandainya baseline lama 4.544 ms.
+      - Jumlah alokasi turun satu.
+      - Linux dijalankan bersama T119.
 - [ ] **T119: `Net`, `Dns` dan `Dgram`** (stdlib §5, D94):
   - **TCP (`Net`):**
     - `Net.listen(~port, ~host=?)`, `Net.Server.address` dan

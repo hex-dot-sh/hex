@@ -1,14 +1,15 @@
-//! `Bytes` and `Bytes.Builder` (T117, D90).
+//! `Bytes` (T117, T118, D90, D94).
 //!
 //! A buffer is an object pointing at its bytes. `slice` shares that
-//! buffer. `push` and `append` change a place, and copy the buffer first
-//! unless it owns its bytes and nothing else refers to it.
+//! buffer. `push`, `append` and the `write...` functions change a place,
+//! and copy the buffer first unless it owns its bytes and nothing else
+//! refers to it.
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
 
 use super::Builder;
-use crate::ir::{Stmt, Ty, Value, VarId};
+use crate::ir::{CmpOp, Const, Stmt, Ty, Value, VarId};
 
 impl Builder<'_, '_> {
     /// Replaces the buffer in `var` with a copy unless it can be changed
@@ -26,8 +27,92 @@ impl Builder<'_, '_> {
         });
     }
 
-    /// `Bytes.Builder.push(place, byte)`. Panics at the call when `byte`
-    /// is outside 0 to 255.
+    /// The `Bytes` functions that change a place: `push`, `append`, and
+    /// `writeUInt32BE` and the others; `None` for any other function.
+    pub(super) fn bytes_inout(
+        &mut self,
+        name: &str,
+        values: &[&Expr],
+        span: Span,
+    ) -> Option<VarId> {
+        Some(match values {
+            [place, value] if name == "push" => self.push_byte(place, value, span),
+            [place, value] if name == "append" => self.append_bytes(place, value),
+            [place, offset, value] => {
+                let (width, flags) = write_shape(name)?;
+                self.write_number(place, offset, value, width, flags, span)
+            }
+            _ => return None,
+        })
+    }
+
+    /// `Bytes.writeUInt16BE(place, offset, value)` and the others: writes
+    /// in place, then panics at the call when the write was refused.
+    fn write_number(
+        &mut self,
+        place: &Expr,
+        offset: &Expr,
+        value: &Expr,
+        width: i64,
+        flags: i64,
+        span: Span,
+    ) -> VarId {
+        let offset = self.expr(offset);
+        let value = self.expr(value);
+        let width = self.let_(
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            },
+            Value::Const(Const::Int(width.into())),
+        );
+        let flags = self.let_(
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            },
+            Value::Const(Const::Int(flags.into())),
+        );
+        let status = self.var(Ty::Int {
+            bits: 64,
+            signed: true,
+        });
+        self.modify(place, &mut |s, buf, _| {
+            s.make_bytes_unique(buf);
+            let args = vec![buf, offset, width, flags, value];
+            let written = s.let_(
+                Ty::Int {
+                    bits: 64,
+                    signed: true,
+                },
+                Value::Runtime("hex_bytes_write", args),
+            );
+            s.push(Stmt::Assign(status, written));
+        });
+        let done = self.let_(
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            },
+            Value::Const(Const::Int(-1)),
+        );
+        let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, done));
+        let at = self.cx.loc(span);
+        let (refused, _) = self.nested(|s| {
+            let args = vec![status, offset, width, flags, value];
+            let message = s.let_(Ty::Obj, Value::Runtime("hex_bytes_write_message", args));
+            s.leave(Stmt::Panic(message, at));
+        });
+        self.push(Stmt::If {
+            cond: ok,
+            then: Vec::new(),
+            else_: refused,
+        });
+        self.unit()
+    }
+
+    /// `Bytes.push(place, byte)`. Panics at the call when `byte` is
+    /// outside 0 to 255.
     pub(super) fn push_byte(&mut self, place: &Expr, value: &Expr, span: Span) -> VarId {
         let value = self.expr(value);
         let args = vec![value];
@@ -50,7 +135,7 @@ impl Builder<'_, '_> {
         self.unit()
     }
 
-    /// `Bytes.Builder.append(place, bytes)`.
+    /// `Bytes.append(place, bytes)`.
     pub(super) fn append_bytes(&mut self, place: &Expr, value: &Expr) -> VarId {
         let value = self.expr(value);
         self.modify(place, &mut |s, buf, _| {
@@ -62,4 +147,30 @@ impl Builder<'_, '_> {
         });
         self.unit()
     }
+}
+
+/// The width in bytes and the flags (1 signed, 2 little-endian) of
+/// `writeUInt16BE` and the other `write...` functions.
+fn write_shape(name: &str) -> Option<(i64, i64)> {
+    let rest = name.strip_prefix("write")?;
+    let (signed, rest) = match rest.strip_prefix("UInt") {
+        Some(rest) => (0, rest),
+        None => (1, rest.strip_prefix("Int")?),
+    };
+    let (bits, little) = match rest {
+        "8" => ("8", 0),
+        _ => match (rest.strip_suffix("BE"), rest.strip_suffix("LE")) {
+            (Some(bits), _) => (bits, 0),
+            (_, Some(bits)) => (bits, 2),
+            _ => return None,
+        },
+    };
+    let width = match bits {
+        "8" => 1,
+        "16" => 2,
+        "32" => 4,
+        "64" => 8,
+        _ => return None,
+    };
+    Some((width, signed | little))
 }

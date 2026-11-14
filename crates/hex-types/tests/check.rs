@@ -1244,6 +1244,29 @@ let wrong = Math.abs(3)
 }
 
 #[test]
+fn bytes_signatures_like_node_buffer() {
+    // T118 (D94): `Bytes` as Node's `Buffer`. `Bytes.Builder` is gone and
+    // `Encoding` moved into `Bytes`; both point to the new names, and the
+    // `write...` functions need a `let mut` buffer.
+    insta::assert_snapshot!(dump(
+        r#"let b = Bytes.alloc(4)
+let part = b->Bytes.slice(-2, 4)
+let first = b->Bytes.at(-1)
+let both = Bytes.concat([b, part])
+let n = b->Bytes.readUInt32BE(0)
+let big = b->Bytes.readUInt64LE(0)
+let text = b->Bytes.toBase64(~alphabet=Bytes.Base64Url)
+let back = Bytes.fromBase64(text)
+let wide = Bytes.fromString("hi", ~encoding=Bytes.Utf16le)
+let decoded = wide->Bytes.toString(~encoding=Bytes.Utf16le)
+let old = Bytes.Builder.withCapacity(1)
+let encoded = Encoding.base64(b)
+let fixed = () => b->Bytes.writeUInt8(0, 1)
+"#
+    ));
+}
+
+#[test]
 fn builtin_impls_are_checked() {
     // T101 (D77, D78): `impl`s of the built-in traits. Eq gives `==` to a
     // type that holds a function; Ord alone keeps the structural Eq; Num

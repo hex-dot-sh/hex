@@ -82,7 +82,7 @@ fn count_payload(size: u64) {
 
 /// A new buffer of `cap` bytes that this object owns. `len` of them are in
 /// use; the caller fills them.
-unsafe fn owning(len: u64, cap: u64) -> *mut Header {
+pub(crate) unsafe fn owning(len: u64, cap: u64) -> *mut Header {
     let object = hex_alloc(OBJECT_SIZE as u64, Some(hex_drop_bytes));
     field::<u64>(object, LEN).write(len);
     field::<u64>(object, CAP).write(cap);
@@ -146,46 +146,8 @@ pub unsafe extern "C" fn hex_bytes_at(object: *const Header, index: i64) -> i64 
     data(object).add(index as usize).read() as i64
 }
 
-/// Whether `Bytes.slice(object, start, end)` can be taken.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_slice_ok(object: *const Header, start: i64, end: i64) -> bool {
-    slice_problem(object, start, end).is_none()
-}
-
-/// The panic message for a slice that [`hex_bytes_slice_ok`] refused.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_slice_message(
-    object: *const Header,
-    start: i64,
-    end: i64,
-) -> *mut Header {
-    let text = slice_problem(object, start, end).unwrap_or_default();
-    crate::string::string_of(text.as_bytes())
-}
-
-unsafe fn slice_problem(object: *const Header, start: i64, end: i64) -> Option<String> {
-    let count = len(object) as i64;
-    if start < 0 || end > count {
-        return Some(format!(
-            "slice {start}..{end} out of bounds for bytes of length {count}"
-        ));
-    }
-    if start > end {
-        return Some(format!("slice {start}..{end} starts after it ends"));
-    }
-    None
-}
-
-/// The bytes from `start` to `end`, a range [`hex_bytes_slice_ok`] accepted,
-/// sharing the buffer.
+/// The bytes from `start` to `end`, which `Bytes.slice` clamped to the
+/// buffer, sharing it.
 ///
 /// # Safety
 ///
@@ -313,7 +275,7 @@ pub unsafe extern "C" fn hex_bytes_to_array(object: *const Header) -> *mut Heade
 }
 
 /// An empty buffer with room for `cap` bytes. A negative `cap` is empty
-/// (`Bytes.Builder.withCapacity`).
+/// (`Bytes.withCapacity`).
 #[no_mangle]
 pub extern "C" fn hex_bytes_with_capacity(cap: i64) -> *mut Header {
     unsafe { owning(0, cap.max(0) as u64) }
@@ -636,7 +598,6 @@ mod tests {
             assert_eq!(hex_bytes_compare(c, a), 1);
             assert!(hex_byte_ok(255));
             assert!(!hex_byte_ok(256));
-            assert!(!hex_bytes_slice_ok(a, 0, 3));
             let empty = owned(b"");
             let empty_text = hex_bytes_as_string(empty);
             assert_eq!(crate::string::bytes(empty_text), b"");
