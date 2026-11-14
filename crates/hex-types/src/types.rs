@@ -597,6 +597,20 @@ pub struct Subst {
     /// `Num` (T101): the type each is for, generic in the `impl`'s
     /// variables with their bounds. One replaces the structural trait.
     pub builtin_impls: Vec<(Trait, Scheme)>,
+    /// While a [`Snapshot`] is open, each variable as it was before a
+    /// change, to put back on [`Subst::rollback`].
+    journal: Vec<(u32, VarInfo)>,
+    /// How many snapshots are open.
+    open: u32,
+}
+
+/// What [`Subst::rollback`] puts back: a trial unification that is undone
+/// costs what it changed, not a copy of every variable.
+#[must_use]
+pub struct Snapshot {
+    vars: usize,
+    journal: usize,
+    level: u32,
 }
 
 impl Subst {
@@ -635,6 +649,51 @@ impl Subst {
     /// `level`.
     pub fn fresh_rigid(&mut self, name: &str, level: u32) -> Type {
         self.new_var(level, Some(name.to_string()))
+    }
+
+    /// A variable to change, saved first while a snapshot is open.
+    fn var_mut(&mut self, index: usize) -> &mut VarInfo {
+        if self.open > 0 {
+            self.journal.push((index as u32, self.vars[index].clone()));
+        }
+        &mut self.vars[index]
+    }
+
+    /// Starts a trial: [`Subst::rollback`] undoes what changes from here,
+    /// [`Subst::commit`] keeps it.
+    pub fn snapshot(&mut self) -> Snapshot {
+        self.open += 1;
+        Snapshot {
+            vars: self.vars.len(),
+            journal: self.journal.len(),
+            level: self.level,
+        }
+    }
+
+    /// Undoes what changed since `snapshot`.
+    pub fn rollback(&mut self, snapshot: Snapshot) {
+        while self.journal.len() > snapshot.journal {
+            let (index, info) = self.journal.pop().expect("longer than the snapshot");
+            if let Some(slot) = self.vars.get_mut(index as usize) {
+                *slot = info;
+            }
+        }
+        self.vars.truncate(snapshot.vars);
+        self.level = snapshot.level;
+        self.close();
+    }
+
+    /// Keeps what changed since `snapshot`.
+    pub fn commit(&mut self, snapshot: Snapshot) {
+        let Snapshot { .. } = snapshot;
+        self.close();
+    }
+
+    fn close(&mut self) {
+        self.open -= 1;
+        if self.open == 0 {
+            self.journal.clear();
+        }
     }
 
     fn new_var(&mut self, level: u32, rigid: Option<String>) -> Type {
@@ -678,12 +737,12 @@ impl Subst {
     }
 
     pub fn set_traits(&mut self, var: TyVar, traits: Traits) {
-        self.vars[var.0 as usize].traits = traits;
+        self.var_mut(var.0 as usize).traits = traits;
     }
 
     /// Records a `where` bound on an annotation variable.
     pub fn add_bound(&mut self, var: TyVar, t: Trait) {
-        self.vars[var.0 as usize].traits.insert(t);
+        self.var_mut(var.0 as usize).traits.insert(t);
     }
 
     pub fn traits(&self, var: TyVar) -> Traits {
@@ -693,7 +752,7 @@ impl Subst {
     /// Records that the annotation variable `var` implements the declared
     /// trait `t`, as its `where` says (T100).
     pub fn add_declared(&mut self, var: TyVar, t: DefId, args: Vec<Type>) {
-        let declared = &mut self.vars[var.0 as usize].declared;
+        let declared = &mut self.var_mut(var.0 as usize).declared;
         if !declared.iter().any(|(d, _)| *d == t) {
             declared.push((t, args));
         }
@@ -719,7 +778,7 @@ impl Subst {
         match &ty {
             Type::Error => Ok(()),
             Type::Var(var) => {
-                let info = &mut self.vars[var.0 as usize];
+                let info = self.var_mut(var.0 as usize);
                 if let Some((_, known)) = info.declared.iter().find(|(d, _)| *d == missing) {
                     let known = known.clone();
                     return self.unify_all(&known, args);
@@ -798,7 +857,7 @@ impl Subst {
         collect_vars(&ty, &mut vars);
         for var in vars {
             if !self.is_rigid(var) {
-                self.vars[var.0 as usize].binding = Some(Type::Error);
+                self.var_mut(var.0 as usize).binding = Some(Type::Error);
             }
         }
     }
@@ -817,7 +876,7 @@ impl Subst {
         let ty = self.shallow(ty);
         let (has, parts): (Traits, Vec<Type>) = match &ty {
             Type::Var(var) => {
-                let info = &mut self.vars[var.0 as usize];
+                let info = self.var_mut(var.0 as usize);
                 if info.rigid.is_some() {
                     return match first_missing(traits, info.traits) {
                         Some(missing) => Err(Mismatch::Trait { ty, missing }),
@@ -948,7 +1007,7 @@ impl Subst {
             Type::Var(var) => match self.vars[var.0 as usize].binding.clone() {
                 Some(bound) => {
                     let root = self.shallow(&bound);
-                    self.vars[var.0 as usize].binding = Some(root.clone());
+                    self.var_mut(var.0 as usize).binding = Some(root.clone());
                     root
                 }
                 None => ty.clone(),
@@ -998,7 +1057,7 @@ impl Subst {
                 } else {
                     Type::Error
                 };
-                self.vars[var.0 as usize].binding = Some(ty);
+                self.var_mut(var.0 as usize).binding = Some(ty);
                 result
             }
             (Type::Var(var), other) | (other, Type::Var(var)) => Err(Mismatch::Rigid {
@@ -1039,7 +1098,7 @@ impl Subst {
     fn occurs(&mut self, var: TyVar, level: u32, ty: &Type) -> bool {
         match self.shallow(ty) {
             Type::Var(other) => {
-                let info = &mut self.vars[other.0 as usize];
+                let info = self.var_mut(other.0 as usize);
                 info.level = info.level.min(level);
                 other == var
             }
@@ -1095,7 +1154,7 @@ impl Subst {
         let fresh: HashMap<TyVar, Type> = scheme.vars.iter().map(|v| (*v, self.fresh())).collect();
         for (var, traits) in &scheme.bounds {
             if let Some(Type::Var(new)) = fresh.get(var) {
-                let info = &mut self.vars[new.0 as usize];
+                let info = self.var_mut(new.0 as usize);
                 info.traits = *traits;
                 info.origin = span;
             }
@@ -1103,7 +1162,7 @@ impl Subst {
         for (var, t, args) in &scheme.declared {
             if let Some(Type::Var(new)) = fresh.get(var) {
                 let args = args.iter().map(|a| substitute(a, &fresh)).collect();
-                let info = &mut self.vars[new.0 as usize];
+                let info = self.var_mut(new.0 as usize);
                 if !info.declared.iter().any(|(d, _)| d == t) {
                     info.declared.push((*t, args));
                 }

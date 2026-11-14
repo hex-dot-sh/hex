@@ -210,6 +210,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         test_function: false,
         in_impl: false,
         impl_states: HashMap::new(),
+        lacks_seen: HashSet::new(),
+        lacks_impls: 0,
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -397,6 +399,12 @@ struct Checker<'a> {
     in_impl: bool,
     /// The `impl`s whose head is checked and operations are not yet.
     impl_states: HashMap<Span, ImplState>,
+    /// The types [`Checker::mark_lacks`] has decided, and how many `impl`s
+    /// of Eq, Ord and Hash there were then: a type declared later cannot
+    /// change what an earlier one lacks, so only new types are decided
+    /// again, unless an `impl` was added.
+    lacks_seen: HashSet<DefId>,
+    lacks_impls: usize,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -2652,14 +2660,30 @@ impl Checker<'_> {
         // Without a type that holds a function, a `@noEq` type, or an
         // `impl` of Eq, Ord or Hash, every type has all three: the common
         // case, decided without going through every type again.
-        let comparing_impl = (self.subst.builtin_impls.iter())
-            .any(|(t, _)| matches!(t, Trait::Eq | Trait::Ord | Trait::Hash));
-        if self.subst.incomparable.is_empty() && self.subst.no_eq.is_empty() && !comparing_impl {
+        let comparing_impls = (self.subst.builtin_impls.iter())
+            .filter(|(t, _)| matches!(t, Trait::Eq | Trait::Ord | Trait::Hash))
+            .count();
+        if self.subst.incomparable.is_empty() && self.subst.no_eq.is_empty() && comparing_impls == 0
+        {
             self.subst.lacks.clear();
+            self.lacks_seen.clear();
             return;
         }
-        let mut lacks: HashMap<DefId, Traits> = HashMap::new();
-        for (id, decl) in &self.out.types {
+        // The types decided before keep what they lack, unless an `impl`
+        // came since.
+        if comparing_impls != self.lacks_impls {
+            self.lacks_seen.clear();
+            self.subst.lacks.clear();
+            self.lacks_impls = comparing_impls;
+        }
+        let seen = std::mem::take(&mut self.lacks_seen);
+        let fresh: Vec<DefId> = (self.out.types.keys())
+            .filter(|id| !seen.contains(*id))
+            .copied()
+            .collect();
+        let mut lacks: HashMap<DefId, Traits> = std::mem::take(&mut self.subst.lacks);
+        for id in &fresh {
+            let decl = &self.out.types[id];
             let direct = match &decl.body {
                 DeclBody::Alias(ty) => holds_function(ty, &HashSet::new()),
                 DeclBody::Record(fields) => fields
@@ -2676,6 +2700,9 @@ impl Checker<'_> {
                 lacks.insert(*id, all);
             }
         }
+        let mut seen = seen;
+        seen.extend(fresh.iter().copied());
+        self.lacks_seen = seen;
         let impls: Vec<(Trait, DefId)> = (self.subst.builtin_impls.iter())
             .filter_map(|(t, scheme)| match &scheme.ty {
                 Type::Con(TyCon::Named(id), _) => Some((*t, *id)),
@@ -2685,7 +2712,8 @@ impl Checker<'_> {
         let has_impl = |t: Trait, id: DefId| impls.contains(&(t, id));
         loop {
             let mut changed = false;
-            for (id, decl) in &self.out.types {
+            for id in &fresh {
+                let decl = &self.out.types[id];
                 let mut found = lacks.get(id).copied().unwrap_or_default();
                 let add = |ty: &Type, found: &mut Traits| {
                     *found = found.union(type_lacks(ty, &lacks, &has_impl));
@@ -3453,15 +3481,16 @@ impl Checker<'_> {
             }
             // Any error with Show converts into `Error.t` (D16).
             if Some(id) == self.res.error_type {
-                let saved = self.subst.clone();
+                let saved = self.subst.snapshot();
                 if self
                     .subst
                     .require(from, Traits::of(&[Trait::Show]), span)
                     .is_ok()
                 {
+                    self.subst.commit(saved);
                     return;
                 }
-                self.subst = saved;
+                self.subst.rollback(saved);
             }
         }
         let [from_shown, to_shown] = self.show(&[from, to]).try_into().expect("two");
@@ -3503,23 +3532,25 @@ impl Checker<'_> {
             .cloned()
             .collect();
         for head in heads {
-            let saved = self.subst.clone();
+            let saved = self.subst.snapshot();
             let (for_ty, args) = self.subst.instantiate_head(&head, Some(span));
             if self.subst.unify(&for_ty, to).is_ok() && self.subst.unify(&args[0], from).is_ok() {
+                self.subst.commit(saved);
                 return true;
             }
-            self.subst = saved;
+            self.subst.rollback(saved);
         }
         false
     }
 
     /// Unifies `a` and `b` when they can be, and otherwise changes nothing.
     fn try_unify(&mut self, a: &Type, b: &Type) -> bool {
-        let saved = self.subst.clone();
+        let saved = self.subst.snapshot();
         if self.subst.unify(a, b).is_ok() {
+            self.subst.commit(saved);
             return true;
         }
-        self.subst = saved;
+        self.subst.rollback(saved);
         false
     }
 
@@ -5542,15 +5573,23 @@ impl Checker<'_> {
         if slots.is_empty() {
             return hint.clone();
         }
-        let mut trial = self.subst.clone();
+        let trial = self.subst.snapshot();
+        let mut fits = true;
         for (slot, param) in slots.iter().zip(params) {
             if let Slot::Given(_, ty) = slot {
-                if trial.unify(ty, &param.ty).is_err() {
-                    return hint.clone();
+                if self.subst.unify(ty, &param.ty).is_err() {
+                    fits = false;
+                    break;
                 }
             }
         }
-        trial.resolve(hint)
+        let hinted = if fits {
+            self.subst.resolve(hint)
+        } else {
+            hint.clone()
+        };
+        self.subst.rollback(trial);
+        hinted
     }
 
     /// Checks that the closure `Shared.modify` changes the value with is
