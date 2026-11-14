@@ -885,6 +885,13 @@ sementara tanpa credential helper, dengan plugin buildx dari
         `rebuild.hex.ms`. Throughput HTTP biasa tetap (plaintext
         173–178 ribu req/s).
 
+**Status F2 (2026-11-14): selesai.** T121–T123 lolos di macOS (kedua
+backend, test, clippy, penjaga). Di Linux (D47), dari f0d439b,
+`scripts/linux.sh` (arm64) dan `--platform linux/amd64` sama-sama lolos
+fmt, clippy, 633 test tanpa gagal, contoh dengan kedua backend, dan
+statistik tanpa regresi. `ring` di-build dengan compiler C di image,
+dan `rustls-native-certs` membaca akar dari berkas sistem di Linux.
+
 ### F3. Klien HTTP, seperti `fetch` (D95)
 
 - [ ] **T124: `Http.fetch`** (stdlib §5, D44, D95):
