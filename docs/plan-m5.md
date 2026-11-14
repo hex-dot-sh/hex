@@ -562,7 +562,7 @@ callback dan event.
         3,0 s), jadi yang menandainya baseline lama 4.544 ms.
       - Jumlah alokasi turun satu.
       - Linux dijalankan bersama T119.
-- [ ] **T119: `Net`, `Dns` dan `Dgram`** (stdlib §5, D94):
+- [x] **T119: `Net`, `Dns` dan `Dgram`** (stdlib §5, D94):
   - **TCP (`Net`):**
     - `Net.listen(~port, ~host=?)`, `Net.Server.address` dan
       `Net.Server.accept`;
@@ -585,6 +585,58 @@ callback dan event.
     `Net.withMock` tidak ada; test memakai server lokal di port 0.
   - **Test:** echo server lokal di port 0, UDP lokal, `localhost` lewat
     `Dns`, timeout, koneksi ditolak, dan pembatalan task saat membaca.
+  - **Catatan hasil.**
+    - **Modul:** `lib/std/net.hex`, `dns.hex` dan `dgram.hex`, di atas
+      `crates/hex-runtime/src/net.rs`. Setiap panggilan runtime mencatat
+      status dan pesan per thread, yang dibaca Hex tepat sesudahnya,
+      seperti `Fs`. Pembatalan task saat menunggu membuat Hex berhenti
+      lewat `stop`.
+    - **Beda dari D94, ditulis di sini:**
+      - `netError` ada di `Net` (`Net.netError`), bukan di prelude,
+        karena prelude sudah punya constructor `NotFound` dan `Other`
+        milik `fsError`.
+      - Setiap variant membawa pesan Node, termasuk alamatnya, misalnya
+        `ConnectionRefused("connect ECONNREFUSED 127.0.0.1:8080")`.
+        `impl Show` mencetak pesan itu saja, `Net.message` memberinya,
+        dan `Net.code` memberi kodenya.
+      - Tipe socket bernama `Net.socket` dan `Net.server`, dengan alias
+        `Net.Socket.t` dan `Net.Server.t`; UDP memakai `Dgram.socket`.
+        Ketiganya opaque, dan menyimpan fungsi supaya Eq menolaknya.
+      - `family` berupa angka 4 atau 6, seperti `dns.lookup` di Node.
+    - **`Net.serve`:**
+      - handler memberi `result<unit, 'e>`, dan `Error` dicatat di log
+        (`connection failed`);
+      - panic satu koneksi juga dicatat dan tidak mengganggu yang lain;
+      - SIGTERM/SIGINT berhenti menerima koneksi lewat jalur sinyal yang
+        sama dengan `Http.serve`, menunggu koneksi yang masih terbuka
+        sampai 10 detik, lalu membatalkannya.
+    - **`Dgram`:**
+      - `send` mengikat socket ke port bebas kalau belum terikat, seperti
+        Node;
+      - `receive` sebelum terikat memberi
+        `ERR_SOCKET_DGRAM_NOT_RUNNING`, dan `bind` kedua kali memberi
+        `ERR_SOCKET_ALREADY_BOUND`.
+    - **Runtime:**
+      - SIGPIPE diabaikan begitu socket pertama dibuka, seperti di Node,
+        supaya menulis ke koneksi yang sudah ditutup memberi `EPIPE`.
+      - Dua task yang membaca, atau menulis, satu socket bersamaan
+        ditolak dengan `EBUSY`.
+      - Tunggu tanpa tenggat dipecah per jam, karena timeout poll di
+        reactor terbatas.
+    - **Test:**
+      - unit runtime untuk pesan error dan alamat;
+      - e2e `net_dns_and_dgram_like_node`: echo TCP, `EADDRINUSE`,
+        `ECONNREFUSED`, `Dns.lookup`/`lookupAll`, `ENOTFOUND`, UDP,
+        `ETIMEDOUT` lewat `setTimeout`, pembatalan lewat `Task.timeout`;
+      - e2e `net_serve_runs_a_task_per_connection`: tiga koneksi
+        paralel, `Error` yang dicatat, dan SIGTERM;
+      - snapshot checker `net_dns_and_dgram_signatures`.
+    - **Pemeriksaan:**
+      - clippy bersih, dan `cargo test` lolos (617 test).
+      - Penjaga hanya menandai `compile.hex.ms` (5.843 ms, diukur sambil
+        build lain berjalan) dan rasio `rebuild.hex.ms` (3.018 ms),
+        sama dengan T118.
+      - Linux dijalankan bersama T118 dan T120.
 - [ ] **T120: `Url`** (stdlib §5, D94), murni dalam Hex:
   - `Url.parse(input, ~base=?) -> result<Url.t, urlError>` dan
     `Url.canParse`.

@@ -1,0 +1,216 @@
+// Net: TCP like Node's `net` (stdlib §5, D94). Calls park the task
+// instead of taking callbacks: `Net.Socket.read` waits for data where Node
+// emits `data`, and `Net.serve` runs a handler on a task of its own for
+// each connection, as `net.createServer` calls its callback. Servers and
+// sockets close when their last reference goes (stdlib §1, principle 3).
+//
+// Each runtime call records how it went; `status` and `problem` are read
+// right after it, before any Hex function runs, since a task may move to
+// another thread when a function starts (T64).
+
+/// Why a network call failed, with Node's message, such as
+/// `connect ECONNREFUSED 127.0.0.1:8080`; `Net.code` gives the code.
+pub type netError =
+  | ConnectionRefused(string)
+  | ConnectionReset(string)
+  | TimedOut(string)
+  | AddressInUse(string)
+  | NotFound(string)
+  | BrokenPipe(string)
+  | Unreachable(string)
+  | Other(string)
+
+/// An address and port, as Node's `server.address()`; `family` is 4 or 6.
+pub type address = {address: string, family: int, port: int}
+
+/// A listening TCP server (`Net.listen`).
+pub opaque type server = ServerHandle(() => unit)
+
+/// A TCP connection (`Net.connect`, `Net.Server.accept`).
+pub opaque type socket = SocketHandle(() => unit)
+
+let status: () => int
+let problem: () => string
+let cancelled: () => bool
+let stop: () => unit
+
+// The error for a `status` and its `problem`.
+pub(package) let failure = (code: int, message: string): netError =>
+  switch code {
+  | 1 => ConnectionRefused(message)
+  | 2 => ConnectionReset(message)
+  | 3 => TimedOut(message)
+  | 4 => AddressInUse(message)
+  | 5 => NotFound(message)
+  | 6 => BrokenPipe(message)
+  | 7 => Unreachable(message)
+  | _ => Other(message)
+  }
+
+/// Node's message for the error, such as
+/// `connect ECONNREFUSED 127.0.0.1:8080`.
+pub let message = (e: netError): string =>
+  switch e {
+  | ConnectionRefused(m) => m
+  | ConnectionReset(m) => m
+  | TimedOut(m) => m
+  | AddressInUse(m) => m
+  | NotFound(m) => m
+  | BrokenPipe(m) => m
+  | Unreachable(m) => m
+  | Other(m) => m
+  }
+
+// An error shows as Node's message.
+impl Show for netError = {
+  let show = e => message(e)
+}
+
+/// Node's code for the error, such as `"ECONNREFUSED"` or `"ENOTFOUND"`.
+pub let code = (e: netError): string =>
+  message(e)->String.split(" ")->Array.at(1)->Option.getOr("")
+
+// An address as Node gives it, from its text and port.
+pub(package) let addressOf = (host: string, port: int): address => {
+  address: host,
+  family: if host->String.includes(":") { 6 } else { 4 },
+  port,
+}
+
+let listenRaw: (string, int) => server
+let serverHost: server => string
+let serverPort: server => int
+let acceptRaw: server => socket
+@onTask(1)
+let serveRaw: (server, socket => unit) => int
+let connectRaw: (string, int, Duration.t) => socket
+let readRaw: socket => bytes
+let writeRaw: (socket, bytes) => unit
+let endRaw: socket => unit
+let socketHost: (socket, bool) => string
+let socketPort: (socket, bool) => int
+let setTimeoutRaw: (socket, Duration.t) => unit
+let setNoDelayRaw: (socket, bool) => unit
+let setKeepAliveRaw: (socket, bool, Duration.t) => unit
+
+/// Listens for TCP connections on `port`, on `host` or on every address
+/// (IPv6 and IPv4) without it; port 0 picks a free one, which
+/// `Net.Server.address` tells.
+pub let listen = (~port: int, ~host: option<string>=?): result<server, netError> => {
+  let s = listenRaw(host->Option.getOr(""), port)
+  let code = status()
+  if cancelled() { stop() }
+  if code == 0 { Ok(s) } else { Error(failure(code, problem())) }
+}
+
+/// Listens on `port` and runs `handler` with each connection, each on a
+/// task of its own, as `net.createServer(handler).listen(port)`. Runs
+/// until SIGTERM or SIGINT, then waits up to 10 seconds for open
+/// connections. An `Error` from the handler is logged.
+pub let serve = (
+  handler: socket => result<unit, 'e>,
+  ~port: int,
+  ~host: option<string>=?,
+): result<unit, netError> where 'e: Show => {
+  let s = listenRaw(host->Option.getOr(""), port)
+  let code = status()
+  if code != 0 {
+    return Error(failure(code, problem()))
+  }
+  let code = serveRaw(s, socket =>
+    switch handler(socket) {
+    | Ok() => ()
+    | Error(e) => Log.error("connection failed", ~fields=[("error", `${e}`)])
+    }
+  )
+  if cancelled() { stop() }
+  if code == 0 { Ok() } else { Error(failure(code, problem())) }
+}
+
+/// A connection to `host` (`localhost` without it) and `port`, trying
+/// each of the host's addresses in turn; each try gives up after
+/// `~timeout`.
+pub let connect = (
+  ~host: option<string>=?,
+  ~port: int,
+  ~timeout: option<Duration.t>=?,
+): result<socket, netError> => {
+  let waits = switch timeout {
+  | Some(t) => t
+  | None => Duration.seconds(0)
+  }
+  let s = connectRaw(host->Option.getOr("localhost"), port, waits)
+  let code = status()
+  if cancelled() { stop() }
+  if code == 0 { Ok(s) } else { Error(failure(code, problem())) }
+}
+
+pub module Server = {
+  /// A listening TCP server.
+  pub type t = server
+
+  /// Where the server listens, as Node's `server.address()`.
+  pub let address = (s: server): address => addressOf(serverHost(s), serverPort(s))
+
+  /// The next connection, waiting for one.
+  pub let accept = (s: server): result<socket, netError> => {
+    let c = acceptRaw(s)
+    let code = status()
+    if cancelled() { stop() }
+    if code == 0 { Ok(c) } else { Error(failure(code, problem())) }
+  }
+}
+
+pub module Socket = {
+  /// A TCP connection.
+  pub type t = socket
+
+  /// What arrived next, waiting for it: up to 64 KiB, or `None` once the
+  /// other side has ended (Node's `end` event).
+  pub let read = (s: socket): result<option<bytes>, netError> => {
+    let b = readRaw(s)
+    let code = status()
+    if cancelled() { stop() }
+    switch code {
+    | 0 => Ok(Some(b))
+    | 10 => Ok(None)
+    | _ => Error(failure(code, problem()))
+    }
+  }
+
+  /// Sends all of `data`, waiting while the connection is full.
+  pub let write = (s: socket, data: bytes): result<unit, netError> => {
+    writeRaw(s, data)
+    let code = status()
+    if cancelled() { stop() }
+    if code == 0 { Ok() } else { Error(failure(code, problem())) }
+  }
+
+  /// Stops sending: the other side reads the end, and can still send, as
+  /// Node's `socket.end()`.
+  pub let end = (s: socket): unit => endRaw(s)
+
+  /// The other side's address and port.
+  pub let remoteAddress = (s: socket): address => addressOf(socketHost(s, true), socketPort(s, true))
+
+  /// This side's address and port.
+  pub let localAddress = (s: socket): address => addressOf(socketHost(s, false), socketPort(s, false))
+
+  /// A `read` or `write` that waits longer than `d` fails with
+  /// `TimedOut`; `Duration.seconds(0)` waits for ever, as at first.
+  pub let setTimeout = (s: socket, d: Duration.t): unit => setTimeoutRaw(s, d)
+
+  /// Whether small writes go out at once, without Nagle's algorithm.
+  pub let setNoDelay = (s: socket, on: bool): unit => setNoDelayRaw(s, on)
+
+  /// TCP keep-alive probes, the first after `~initialDelay` idle.
+  pub let setKeepAlive = (s: socket, on: bool, ~initialDelay: option<Duration.t>=?): unit =>
+    setKeepAliveRaw(
+      s,
+      on,
+      switch initialDelay {
+      | Some(d) => d
+      | None => Duration.seconds(0)
+      },
+    )
+}

@@ -1,0 +1,37 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let server = Net.listen(~port=0)\nlet served = Net.serve(conn => conn->Net.Socket.write(Bytes.alloc(1)), ~port=8080)\nlet conn = Net.connect(~port=80, ~timeout=Duration.seconds(1))\nlet read = (s: Net.Socket.t) => s->Net.Socket.read\nlet at = (s: Net.Server.t) => s->Net.Server.address\nlet code = (e: Net.netError) => Net.code(e)\nlet found = Dns.lookup(\"localhost\")\nlet all = Dns.lookupAll(\"localhost\")\nlet udp = Dgram.createSocket(Dgram.Udp4)\nlet got = udp->Dgram.receive\nlet same = (a: Net.socket, b: Net.socket) => a == b\nlet made = Net.SocketHandle(() => ())\n\"#)"
+---
+server: result<Net.server, Net.netError>
+served: result<unit, Net.netError>
+conn: result<Net.socket, Net.netError>
+read: Net.socket => result<option<bytes>, Net.netError>
+at: Net.server => Net.address
+code: Net.netError => string
+found: result<Dns.lookupAddress, Net.netError>
+all: result<array<Dns.lookupAddress>, Net.netError>
+udp: Dgram.socket
+got: result<(bytes, Dgram.remoteInfo), Net.netError>
+same: (Net.socket, Net.socket) => bool
+made: _
+
+error: constructor `SocketHandle` is private to `std/net.hex`
+  --> test.hex:12:16
+   |
+12 | let made = Net.SocketHandle(() => ())
+   |                ^^^^^^^^^^^^ private
+  ::: std/net.hex:30:26
+   |
+30 | pub opaque type socket = SocketHandle(() => unit)
+   |                          ------------ its type is `opaque`
+   |
+   = help: only `std/net.hex` can build or match `SocketHandle`; use the functions of its module
+
+error: cannot use `==` on `Net.socket`
+  --> test.hex:11:46
+   |
+11 | let same = (a: Net.socket, b: Net.socket) => a == b
+   |                                              ^ `Net.socket` does not implement `Eq`
+   |                                                -- `==` needs `Eq`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead

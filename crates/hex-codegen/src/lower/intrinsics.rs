@@ -105,6 +105,34 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Bytes", "fromArray", "hex_bytes_from_array"),
     ("Bytes", "toArray", "hex_bytes_to_array"),
     ("Bytes", "withCapacity", "hex_bytes_with_capacity"),
+    ("Net", "status", "hex_net_status"),
+    ("Net", "problem", "hex_net_problem"),
+    ("Net", "listenRaw", "hex_net_listen"),
+    ("Net", "serverHost", "hex_net_server_host"),
+    ("Net", "serverPort", "hex_net_server_port"),
+    ("Net", "acceptRaw", "hex_net_accept"),
+    ("Net", "connectRaw", "hex_net_connect"),
+    ("Net", "readRaw", "hex_net_read"),
+    ("Net", "writeRaw", "hex_net_write"),
+    ("Net", "endRaw", "hex_net_end"),
+    ("Net", "socketHost", "hex_net_socket_host"),
+    ("Net", "socketPort", "hex_net_socket_port"),
+    ("Net", "setTimeoutRaw", "hex_net_set_timeout"),
+    ("Net", "setNoDelayRaw", "hex_net_set_no_delay"),
+    ("Net", "setKeepAliveRaw", "hex_net_set_keep_alive"),
+    ("Dns", "status", "hex_net_status"),
+    ("Dns", "problem", "hex_net_problem"),
+    ("Dns", "lookupRaw", "hex_dns_lookup"),
+    ("Dgram", "status", "hex_net_status"),
+    ("Dgram", "problem", "hex_net_problem"),
+    ("Dgram", "createRaw", "hex_dgram_create"),
+    ("Dgram", "bindRaw", "hex_dgram_bind"),
+    ("Dgram", "sendRaw", "hex_dgram_send"),
+    ("Dgram", "receiveRaw", "hex_dgram_receive"),
+    ("Dgram", "senderHost", "hex_dgram_sender_host"),
+    ("Dgram", "senderPort", "hex_dgram_sender_port"),
+    ("Dgram", "boundHost", "hex_dgram_host"),
+    ("Dgram", "boundPort", "hex_dgram_port"),
     ("Fs", "read", "hex_fs_read"),
     ("Fs", "write", "hex_fs_write"),
     ("Fs", "status", "hex_fs_status"),
@@ -490,6 +518,16 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_http_serve", vec![*port, *closure, call]),
                 )
             }
+            // `Net.serve` (T119): the runtime calls the closure with each
+            // connection, on a task of its own.
+            (("Net", "serveRaw"), [server, closure]) => {
+                let call = self.cx.object_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    I64,
+                    Value::Runtime("hex_net_serve", vec![*server, *closure, call]),
+                )
+            }
             // How long ago a `Time.t` was, by its monotonic clock, its first
             // field (T72).
             (("Time", "since"), [start]) => {
@@ -567,13 +605,15 @@ impl Builder<'_, '_> {
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,
-            (("Fs" | "Shared", "cancelled"), []) => {
+            (("Fs" | "Shared" | "Net" | "Dns" | "Dgram", "cancelled"), []) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
             (("Task", "rethrow") | ("Fs", "unwind"), [])
-            | (("Fs" | "Shared" | "Channel" | "Test", "stop"), []) => self.leave(Stmt::Unwind),
+            | (("Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram", "stop"), []) => {
+                self.leave(Stmt::Unwind)
+            }
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;

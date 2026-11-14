@@ -30,9 +30,9 @@ use crate::suggest::closest;
 pub const STDLIB_MODULES: &[&str] = &[
     "Int", "Float", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32",
     "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "Map", "Set", "Iter", "Error",
-    "Fs", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Http", "Tls",
-    "Url", "Html", "Attr", "Htmx", "Json", "Toml", "Regex", "Compress", "Crypto", "Flag", "Test",
-    "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
+    "Fs", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns", "Dgram",
+    "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Json", "Toml", "Regex", "Compress", "Crypto",
+    "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
 ];
 
 /// Standard modules that D92 renamed or removed: the old name, its

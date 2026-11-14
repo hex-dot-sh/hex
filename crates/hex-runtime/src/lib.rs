@@ -27,6 +27,7 @@ pub mod http;
 pub mod io;
 pub mod json;
 pub mod log;
+pub mod net;
 pub mod num;
 pub mod object;
 pub mod panic;

@@ -1,0 +1,33 @@
+// Dns: name lookup like Node's `dns.lookup` (stdlib §5, D94), through the
+// system's resolver on the blocking pool, so `/etc/hosts` and the
+// system's settings apply.
+
+/// An address `Dns.lookup` found; `family` is 4 or 6.
+pub type lookupAddress = {address: string, family: int}
+
+let status: () => int
+let problem: () => string
+let cancelled: () => bool
+let stop: () => unit
+let lookupRaw: string => array<string>
+
+/// Every address of `host`, in the order the resolver gives them, as
+/// Node's `dns.lookup(host, {all: true})`.
+pub let lookupAll = (host: string): result<array<lookupAddress>, Net.netError> => {
+  let found = lookupRaw(host)
+  let code = status()
+  if cancelled() { stop() }
+  if code != 0 {
+    return Error(Net.failure(code, problem()))
+  }
+  Ok(found->Array.map(a => {address: a, family: Net.addressOf(a, 0).family}))
+}
+
+/// The first address of `host`, as Node's `dns.lookup(host)`.
+pub let lookup = (host: string): result<lookupAddress, Net.netError> => {
+  let all = lookupAll(host)?
+  switch all->Array.at(0) {
+  | Some(a) => Ok(a)
+  | None => Error(Net.NotFound(`getaddrinfo ENOTFOUND ${host}`))
+  }
+}

@@ -6470,6 +6470,209 @@ fn bytes_check_writes_and_sizes() {
 }
 
 #[test]
+fn net_dns_and_dgram_like_node() {
+    // T119 (D94): a TCP echo through `Net.listen`, `accept` and `connect`,
+    // errors with Node's codes, `Dns.lookup`, UDP through `Dgram`, a read
+    // that times out, and a read that a `Task.timeout` cancels. Nothing
+    // leaves this machine.
+    let run = run(
+        "netnode",
+        r#"let echo = (conn: Net.socket): result<unit, Net.netError> => {
+  let mut going = true
+  while going {
+    switch conn->Net.Socket.read? {
+    | Some(data) => conn->Net.Socket.write(data)?
+    | None => going = false
+    }
+  }
+  conn->Net.Socket.end
+  Ok()
+}
+
+let serveOne = (server: Net.server): result<unit, Net.netError> => {
+  let conn = server->Net.Server.accept?
+  echo(conn)
+}
+
+let client = (port: int): result<unit, Error.t> => {
+  let conn = Net.connect(~host="127.0.0.1", ~port, ~timeout=Duration.seconds(5))?
+  conn->Net.Socket.setNoDelay(true)
+  conn->Net.Socket.setKeepAlive(true, ~initialDelay=Duration.seconds(30))
+  let remote = conn->Net.Socket.remoteAddress
+  let local = conn->Net.Socket.localAddress
+  Console.log(`${remote.address} ${remote.port == port} ${local.address} ${local.family}`)
+  conn->Net.Socket.write(Bytes.fromString("hello "))?
+  conn->Net.Socket.write(Bytes.fromString("world"))?
+  conn->Net.Socket.end
+  let mut got = Bytes.alloc(0)
+  let mut going = true
+  while going {
+    switch conn->Net.Socket.read? {
+    | Some(part) => got->Bytes.append(part)
+    | None => going = false
+    }
+  }
+  Console.log(got->Bytes.toString?)
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let server = Net.listen(~port=0, ~host="127.0.0.1")?
+  let at = server->Net.Server.address
+  Console.log(`${at.address} ${at.family} ${at.port > 0}`)
+  Task.scope(s => {
+    s->Task.spawn(() =>
+      switch serveOne(server) {
+      | Ok() => ()
+      | Error(e) => Console.log(`server ${e}`)
+      }
+    )
+    client(at.port)
+  })?
+  switch Net.listen(~port=at.port, ~host="127.0.0.1") {
+  | Ok(_) => Console.log("listened twice")
+  | Error(e) => Console.log(`${Net.code(e)} ${Net.message(e) == `listen EADDRINUSE 127.0.0.1:${at.port}`}`)
+  }
+  let free = Net.listen(~port=0, ~host="127.0.0.1")?->Net.Server.address
+  switch Net.connect(~host="127.0.0.1", ~port=free.port) {
+  | Ok(_) => Console.log("connected to nothing")
+  | Error(Net.ConnectionRefused(m)) => Console.log(m == `connect ECONNREFUSED 127.0.0.1:${free.port}`)
+  | Error(e) => Console.log(`other ${e}`)
+  }
+  let local = Dns.lookup("localhost")?
+  Console.log(local.family == 4 || local.family == 6)
+  Console.log(Dns.lookupAll("127.0.0.1")?)
+  switch Dns.lookup("no such host") {
+  | Ok(_) => Console.log("found")
+  | Error(e) => Console.log(`${Net.code(e)} ${e}`)
+  }
+  let a = Dgram.createSocket(Dgram.Udp4)
+  a->Dgram.bind(~port=0, ~address="127.0.0.1")?
+  let b = Dgram.createSocket(Dgram.Udp4)
+  Console.log(b->Dgram.address.port)
+  b->Dgram.send(Bytes.fromString("ping"), ~port=a->Dgram.address.port, ~address="127.0.0.1")?
+  let (msg, from) = a->Dgram.receive?
+  Console.log(`${msg->Bytes.toString?} ${from.address} ${from.family} ${from.size} ${from.port == b->Dgram.address.port}`)
+  switch a->Dgram.bind(~port=0) {
+  | Ok() => Console.log("bound twice")
+  | Error(e) => Console.log(Net.code(e))
+  }
+  let quiet = Net.listen(~port=0, ~host="127.0.0.1")?
+  let port = quiet->Net.Server.address.port
+  let slow = Net.connect(~host="127.0.0.1", ~port)?
+  slow->Net.Socket.setTimeout(Duration.milliseconds(50))
+  switch slow->Net.Socket.read {
+  | Error(Net.TimedOut(m)) => Console.log(m)
+  | _ => Console.log("read something")
+  }
+  let waiting = Net.connect(~host="127.0.0.1", ~port)?
+  Console.log(Task.timeout(~ms=50, () => waiting->Net.Socket.read))
+  // A server closes when its last reference goes: these two were open
+  // until here.
+  Console.log(server->Net.Server.address.port == at.port && quiet->Net.Server.address.port == port)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "\
+127.0.0.1 4 true
+127.0.0.1 true 127.0.0.1 4
+hello world
+EADDRINUSE true
+true
+true
+[{address: \"127.0.0.1\", family: 4}]
+ENOTFOUND getaddrinfo ENOTFOUND no such host
+0
+ping 127.0.0.1 4 4 true
+ERR_SOCKET_ALREADY_BOUND
+read ETIMEDOUT 127.0.0.1:PORT
+Error(Timeout)
+true
+"
+        .replace("PORT", &port_of(&run.stdout))
+    );
+    assert_eq!(run.status, 0);
+}
+
+/// The port in the `read ETIMEDOUT` line, which the test cannot know.
+fn port_of(stdout: &str) -> String {
+    stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("read ETIMEDOUT 127.0.0.1:"))
+        .unwrap_or("")
+        .to_string()
+}
+
+#[test]
+fn net_serve_runs_a_task_per_connection() {
+    // T119: `Net.serve` runs the handler for each connection on a task of
+    // its own, logs an `Error` it gives, and stops on SIGTERM.
+    let served = Served::start(
+        "netserve",
+        r#"let shout = (conn: Net.socket): result<unit, string> => {
+  let mut got = Bytes.alloc(0)
+  let mut going = true
+  while going {
+    switch conn->Net.Socket.read {
+    | Ok(Some(part)) => got->Bytes.append(part)
+    | Ok(None) => going = false
+    | Error(e) => return Error(Net.message(e))
+    }
+  }
+  let text = got->Bytes.toString->Result.getOr("")
+  if text == "fail" {
+    return Error("asked to fail")
+  }
+  let _ = conn->Net.Socket.write(Bytes.fromString(text->String.toUpperCase))
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
+  Console.log("listening")
+  Net.serve(shout, ~port)?
+  Console.log("stopped")
+  Ok()
+}
+"#,
+    );
+    let talk = |message: &str| {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(message.as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let answers: Vec<String> = std::thread::scope(|s| {
+        let handles: Vec<_> = ["one", "two", "three"]
+            .iter()
+            .map(|m| s.spawn(move || talk(m)))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(answers, ["ONE", "TWO", "THREE"]);
+    assert_eq!(talk("fail"), "");
+    let run = served.stop();
+    assert_eq!(run.stdout, "listening\nstopped\n");
+    assert!(
+        run.stderr.contains("connection failed") && run.stderr.contains("asked to fail"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+#[test]
 fn slicing_bytes_does_not_copy() {
     // Fifty slices of one 8000-byte buffer. A copy would add 8000 bytes
     // to the `bytes` count each time; a slice adds only its small object.

@@ -133,6 +133,21 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/test.hex",
         include_str!("../../../lib/std/test.hex"),
     ),
+    (
+        "Net",
+        "std/net.hex",
+        include_str!("../../../lib/std/net.hex"),
+    ),
+    (
+        "Dns",
+        "std/dns.hex",
+        include_str!("../../../lib/std/dns.hex"),
+    ),
+    (
+        "Dgram",
+        "std/dgram.hex",
+        include_str!("../../../lib/std/dgram.hex"),
+    ),
 ];
 
 /// The template of the integer modules (T149, D92).

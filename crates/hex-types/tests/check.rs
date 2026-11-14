@@ -1267,6 +1267,28 @@ let fixed = () => b->Bytes.writeUInt8(0, 1)
 }
 
 #[test]
+fn net_dns_and_dgram_signatures() {
+    // T119 (D94): `Net`, `Dns` and `Dgram` as Node's `net`, `dns` and
+    // `dgram`, with calls that give a `result` instead of callbacks.
+    // Sockets are opaque, and hold a function so that Eq rejects them.
+    insta::assert_snapshot!(dump(
+        r#"let server = Net.listen(~port=0)
+let served = Net.serve(conn => conn->Net.Socket.write(Bytes.alloc(1)), ~port=8080)
+let conn = Net.connect(~port=80, ~timeout=Duration.seconds(1))
+let read = (s: Net.Socket.t) => s->Net.Socket.read
+let at = (s: Net.Server.t) => s->Net.Server.address
+let code = (e: Net.netError) => Net.code(e)
+let found = Dns.lookup("localhost")
+let all = Dns.lookupAll("localhost")
+let udp = Dgram.createSocket(Dgram.Udp4)
+let got = udp->Dgram.receive
+let same = (a: Net.socket, b: Net.socket) => a == b
+let made = Net.SocketHandle(() => ())
+"#
+    ));
+}
+
+#[test]
 fn builtin_impls_are_checked() {
     // T101 (D77, D78): `impl`s of the built-in traits. Eq gives `==` to a
     // type that holds a function; Ord alone keeps the structural Eq; Num

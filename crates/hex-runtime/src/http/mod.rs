@@ -145,8 +145,9 @@ impl Shutdown {
 /// The servers running, which a signal shuts down.
 static SERVERS: Mutex<Vec<Weak<State>>> = Mutex::new(Vec::new());
 
-/// Starts a graceful shutdown of every server; gives `false` when there is
-/// none to shut down, or every one is shutting down already.
+/// Starts a graceful shutdown of every server, `Net.serve` too; gives
+/// `false` when there is none to shut down, or every one is shutting down
+/// already.
 pub fn shutdown_all() -> bool {
     let servers: Vec<Arc<State>> = SERVERS
         .lock()
@@ -154,7 +155,7 @@ pub fn shutdown_all() -> bool {
         .iter()
         .filter_map(Weak::upgrade)
         .collect();
-    let mut any = false;
+    let mut any = crate::net::shutdown_all();
     for state in servers {
         if !state.stopping.load(Ordering::Acquire) {
             any = true;
@@ -162,6 +163,15 @@ pub fn shutdown_all() -> bool {
         }
     }
     any
+}
+
+/// A listener on `port` on every address, IPv6 and IPv4 when it can (D59.3),
+/// as `Net.listen` with no host uses it; 0 picks a free port.
+pub(crate) fn listen_any(port: u16) -> io::Result<TcpListener> {
+    match listen_v6(port) {
+        Ok(listener) => Ok(listener),
+        Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))),
+    }
 }
 
 /// Listens on `port` on every address (D59.3); 0 picks a free port.
