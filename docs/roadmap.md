@@ -37,7 +37,7 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 
 ## M5 — Web lengkap
 - Html/Attr/Htmx dan Alpine bertipe (D101), Sql + hex/postgres + hex/sqlite
-- TLS, HTTP/2, cross-compile (termasuk Windows)
+- TLS, HTTP/2, cross-compile antar macOS dan Linux (Windows ditunda, D113)
 - Klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 
 ## M6 — Bertipe dari SQL sampai HTML (`docs/plan-m6.md`)

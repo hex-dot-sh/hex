@@ -33,7 +33,7 @@ rencana disetujui.
   `hex/sqlite` dan `hex/postgres` (T134–T135). Query ditulis sebagai
   string SQL.
 - **Codegen:** Cranelift untuk debug dan LLVM 19 untuk `--release`, dengan
-  `--target` untuk macOS, Linux dan Windows x86-64 (T141–T144). Keluaran
+  `--target` untuk macOS dan Linux (T141; Windows ditunda, D113). Keluaran
   LLVM menganggap ada runtime penuh:
   - stack task dicek di awal setiap fungsi (D46), dan budget dihitung
     mundur (D30);
@@ -127,7 +127,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D101 | Island ditulis dalam Hex dan dikompilasi ke WASM lewat LLVM; satu modul wasm per app; di bawah 50 KB gzip; `Http.live` dihapus | F3–F5 |
 | D105 | `Html.node<'msg>` dengan `Html.t = node<unit>`; island sebagai nilai `@client let x = Island.make(~init, ~update, ~view)`, beberapa per file; `Island.mount`; panggilan ke server lewat `Cmd.call` dengan route bertipe (bentuknya di D109); kode island hanya memakai `core`, `Json`, `Html`, `Attr`, `Events`, `Cmd`, `Island`, `Time`, `Date` dan `Log`, dicek dari fungsi yang dicapainya | T169–T174 |
 | D106 | Panic menjadi trap untuk semua island; `tail-call` wajib; `hex-runtime-core` (`no_std`) dengan `ryu` dan parser float/JSON sendiri; aset ditanam di binary, path bawaan `/_hex/` dan bisa diubah di `hex.toml`; island selalu lewat LLVM (`-O1` dengan cache untuk debug); test dengan `Island.test`, `wasmi` dan Chromium di Docker | T166–T168, T175–T178 |
-| D107 | `Compress` seperti `zlib` Node termasuk brotli (`flate2`, `brotli`); `Regex` di atas crate `regex`; `Toml` di `std` lewat crate `toml`, menggantikan parser `hex.toml` (D45); zona waktu seperti Go (database sistem, data tanam untuk Windows atau lewat `hex.toml`) | T157–T159, T165 |
+| D107 | `Compress` seperti `zlib` Node termasuk brotli (`flate2`, `brotli`); `Regex` di atas crate `regex`; `Toml` di `std` lewat crate `toml`, menggantikan parser `hex.toml` (D45); zona waktu seperti Go (database sistem, atau data tanam lewat `hex.toml`) | T157–T159, T165 |
 | D108 | `Path` seperti `node:path`; `Process.run` dan `spawn` seperti `child_process.spawn`, tanpa shell; `Regex` seperti `RegExp` | T155, T157, T161 |
 | D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` dan `Api.href`; menggantikan `Http.Route.json` di D105. Empat pertanyaan (nama atribut, nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
@@ -149,7 +149,7 @@ hex-runtime-core (baru, no_std)
   fmt       format dan parse float lewat ryu, tanpa core::fmt (D106)
 hex-runtime
   memakai hex-runtime-core; scheduler, io, http, tls, crypto seperti M5
-  process   Process.run dan spawn, pipe, sinyal; Unix dan Windows
+  process   Process.run dan spawn, pipe, sinyal; Unix (D113)
   fs        File (D25)
   regex, compress, toml, tz
 hex-runtime-wasm (baru, no_std, wasm32)
@@ -200,7 +200,7 @@ hex-cli
 ### F1. Stdlib murni
 
 - [ ] **T155: `Path`** (stdlib §4, D108): fungsi murni seperti Node
-  `path`, dengan aturan POSIX dan Windows menurut target. Test: tabel
+  `path`, dengan aturan POSIX (Windows ditunda, D113). Test: tabel
   kasus dibandingkan dengan Node (`path.posix` dan `path.win32`).
 - [ ] **T156: `Iter`** (stdlib §3, reference §8):
   - Iterator malas atas array, `Map`, `Set`, range dan `Channel`:
@@ -235,7 +235,7 @@ hex-cli
   banyak task, dan tidak ada fd yang bocor.
 - [ ] **T161: `Process`** (stdlib §4, D108): `run` dan `spawn` dengan
   pipe, kode keluar, sinyal, `processError`, dan pengganti
-  `Process.withMock` untuk test (prinsip 2). Unix dan Windows (D88).
+  `Process.withMock` untuk test (prinsip 2). Hanya Unix (D113).
   Test: pipe dua arah, proses yang dibunuh, dan program yang tidak ada.
 - [ ] **T162: Override `Time`, `Env` dan `Log`** (stdlib §7):
   `Time.withFixed` (jam beku dan `sleep` yang dimajukan tangan),
@@ -254,8 +254,8 @@ hex-cli
   cabang yang tidak dijalankan. Cover tidak boleh mengubah hasil test.
 - [ ] **T165: Zona waktu bernama di `Date`** (stdlib §9, D107):
   `Date.toLocaleString(~timeZone)` dan getter dengan zona, seperti
-  `Intl`. Di Unix datanya dari database zona sistem; data tanam
-  dipakai untuk Windows dan lewat `hex.toml`. Crate atau data hasil
+  `Intl`. Datanya dari database zona sistem, atau data tanam lewat
+  `hex.toml`. Crate atau data hasil
   generate dari IANA ditanyakan sebelum mulai. Test: dibandingkan dengan Node
   untuk beberapa zona dan peralihan DST.
 
@@ -487,7 +487,7 @@ hex-cli
 ## Urutan dan ketergantungan
 
 - **Mulai setelah M5.** F6 butuh `Sql`, driver, dan `Date` (T131–T135,
-  T153). F3 butuh `--target` dan lapisan platform (T141–T142).
+  T153). F3 butuh `--target` (T141).
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
   `lib/std` dan modul runtime masing-masing. Sebaiknya T167 (pemecahan
   runtime) dikerjakan saat tidak ada tugas lain yang menyentuh
@@ -510,7 +510,7 @@ hex-cli
   ditulis di paket yang dipasang dengan `hex add` tetapi dibuild terpisah.
 - **SQL:** MySQL (`hex/mysql`), `Query.filter` satu ke banyak di dalam
   `map` (D102), dan `lateral` join.
-- **Platform:** Windows arm64 (D88).
+- **Platform:** Windows, x86-64 dan arm64 (D113).
 - **Setelah v0.1:** WebSocket, HTTP/3, `select`, `dyn`, associated
   types, dan mode embedded (overview, Non-goals).
 - **M7:** deriving buatan pengguna, di atas lapisan refleksi internal

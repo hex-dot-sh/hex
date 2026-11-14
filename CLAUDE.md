@@ -37,7 +37,8 @@ dengan kedua backend: Cranelift untuk build biasa, LLVM 19 untuk
 `--release`. Ringkasan M4 ada di `docs/plan-m4.md` (T97–T116, perbaikan
 R1–R5; keputusan D70–D82). Dari roadmap untuk M5:
 - Html/Attr/Htmx, Sql dengan hex/postgres dan hex/sqlite
-- TLS, HTTP/2, cross-compile (termasuk Windows)
+- TLS, HTTP/2, cross-compile antar macOS dan Linux (Windows ditunda di
+  semua milestone, D113)
 - klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 - binary jadi per platform untuk paket native, dan `Bytes` (D74)
 - stdlib primitif ala JS, `Map`/`Set` dan `Date` (D92)

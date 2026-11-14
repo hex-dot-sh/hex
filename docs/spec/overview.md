@@ -155,7 +155,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex doc` | Documentation generated from pub items and doc comments |
 | `hex lsp` | Language server for editors |
 
-The standard library ships HTTP/1.1 and HTTP/2, TLS, Elm-style HTML rendering, JSON via `@deriving(json)`, CLI parsing, logging, time and a common SQL interface. Database drivers ship as official packages. Native code is written in Rust and exposed with `#[hex::export]`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux, macOS and Windows on x86-64 and arm64.
+The standard library ships HTTP/1.1 and HTTP/2, TLS, Elm-style HTML rendering, JSON via `@deriving(json)`, CLI parsing, logging, time and a common SQL interface. Database drivers ship as official packages. Native code is written in Rust and exposed with `#[hex::export]`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113).
 
 ## Performance plan
 

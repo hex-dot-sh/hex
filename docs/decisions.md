@@ -51,6 +51,7 @@ Masih di sini (2026-11-14):
 | D110 | diputuskan | M6: T187–T189 |
 | D111 | diputuskan | M6: T190 |
 | D112 | diputuskan | M6: lapisan internal (T172, T179); M7: API pengguna |
+| D113 | diputuskan | M5: T142–T144 ditunda; M6: `Path`, `Process`, zona waktu tanpa Windows |
 
 ---
 
@@ -134,6 +135,9 @@ Masih di sini (2026-11-14):
 - **Keputusan:** (a) `zig cc` untuk build silang dan (c) Windows x86-64 (mingw) di M5,
   diuji dengan Wine; Linux silang statis dengan musl; Windows arm64
   menyusul.
+- **Diubah 2026-11-14 oleh D113:** Windows ditunda di semua milestone,
+  jadi bagian (c) tidak berlaku lagi; yang tersisa adalah opsi (d). Bagian
+  (a) dan Linux silang dengan musl tetap.
 - **Status:** diputuskan (Damaera, 2026-11-13)
 
 ## [2026-11-13] D89. Binary jadi untuk paket native (M5, dari D74)
@@ -1193,8 +1197,8 @@ Masih di sini (2026-11-14):
     `Toml.parse`, `Toml.stringify` dan nilai `Toml.t`. Implementasinya
     crate `toml`, yang juga menggantikan parser `hex.toml` sendiri (D45).
   - **Zona waktu bernama** seperti Go. Di Unix, database zona sistem
-    dibaca. Data tanam dipakai otomatis untuk target Windows, dan bisa
-    dipilih lewat `hex.toml` untuk target lain. Binary yang tidak memakai
+    dibaca. Data tanam bisa dipilih lewat `hex.toml`. (Data tanam
+    otomatis untuk Windows ditunda bersama Windows, D113.) Binary yang tidak memakai
     zona bernama tidak bertambah besar. API-nya seperti `Intl`:
     `~timeZone` di `toLocaleString` dan getter dengan zona.
 - **Dependency baru:** `regex`, `flate2`, `brotli`, `toml`, dan data zona
@@ -1208,7 +1212,8 @@ Masih di sini (2026-11-14):
 - **Keputusan:**
   - **`Path`** seperti `node:path`: `join`, `resolve`, `dirname`,
     `basename`, `extname`, `normalize`, `relative`, `isAbsolute`, `parse`
-    dan `sep`. Aturan POSIX atau Windows mengikuti target build (D88).
+    dan `sep`, dengan aturan POSIX. Aturan Windows ditunda bersama
+    Windows (D113).
   - **`Process`**:
     - `Process.run(cmd, args)` sesuai spec, ditambah `Process.spawn`
       dengan pipe;
@@ -1503,4 +1508,31 @@ Masih di sini (2026-11-14):
   §14 menyebut "after v0.1". Apakah M7 jatuh sebelum atau sesudah v0.1
   ditentukan saat rencana M7 ditulis; kalau sebelum, kedua bagian itu
   diubah.
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D113. Windows ditunda di semua milestone
+- **Konteks:** overview menargetkan Linux, macOS dan Windows untuk v1, dan
+  D88 memasukkan Windows x86-64 (mingw, diuji dengan Wine) ke M5
+  (T142–T144, dan binary silang di T146). Dari keputusan M6 ada juga
+  aturan Windows di `Path` dan `Process` (D108), dan data zona tanam untuk
+  Windows (D107). Port Windows besar: stack dan pergantian konteks
+  sendiri, IOCP, sinyal yang berbeda, COFF dan unwinding di kedua
+  backend, dan semua test lewat Wine.
+- **Keputusan:** untuk sekarang hanya macOS dan Linux, di arm64 dan
+  x86-64, di semua milestone.
+  - **M5:**
+    - T141 (build silang macOS dan Linux, `zig cc`, musl) tetap.
+    - T142 (lapisan platform, yang gunanya menyiapkan Windows), T143 dan
+      T144 ditunda, dengan nomor tetap.
+    - T145 dan T146 hanya untuk target macOS dan Linux.
+  - **M6:**
+    - `Path` hanya memakai aturan POSIX (D108);
+    - `Process` hanya untuk Unix;
+    - zona waktu hanya dari database sistem, atau data tanam lewat
+      `hex.toml` (D107).
+  - Windows (x86-64 dan arm64) kembali sebagai milestone atau fase
+    sendiri, dengan keputusan baru.
+- **Yang harus diubah:** overview ("v1 targets Linux, macOS and
+  Windows"), roadmap M5, `CLAUDE.md` (milestone M5), `docs/plan-m5.md` dan
+  `docs/plan-m6.md`.
 - **Status:** diputuskan (Damaera, 2026-11-14)

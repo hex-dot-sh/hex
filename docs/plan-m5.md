@@ -46,15 +46,16 @@ Sumber:
 M5 selesai kalau:
 
 - semua yang ada di roadmap M5 sudah dibuat: `Html`/`Attr`/`Htmx`,
-  `Sql` dengan `hex/postgres` dan `hex/sqlite`, TLS, HTTP/2, cross-compile
-  (termasuk Windows), klien `Http`, sisa `Flag`, `Crypto`, `hex prof`,
-  fuzz dan bench, binary jadi untuk paket native, `Bytes`, dan `Date`;
+  `Sql` dengan `hex/postgres` dan `hex/sqlite`, TLS, HTTP/2,
+  cross-compile antar macOS dan Linux (Windows ditunda, D113), klien
+  `Http`, sisa `Flag`, `Crypto`, `hex prof`, fuzz dan bench, binary
+  jadi untuk paket native, `Bytes`, dan `Date`;
 - API-nya mengikuti D92, D94 dan D95: orang yang datang dari Node
   mengenali nama dan perilakunya, dan nama lama memberi error yang
   menunjuk ke nama baru;
 - aplikasi contoh `examples/m5/` jalan persis seperti ditulis (T146), dengan
-  kedua backend, di macOS dan Linux, dan binary silangnya jalan di Linux
-  dan Windows;
+  kedua backend, di macOS dan Linux, dan binary silangnya jalan di macOS
+  dan Linux;
 - benchmark database (single dan multiple query) ada di suite, dan
   target di overview (Benchmarks and targets) dibandingkan dengan angka
   akhir;
@@ -84,7 +85,7 @@ Sama dengan M4, ditambah:
   Verifikasi sertifikat selalu aktif. Mematikannya lewat
   `~rejectUnauthorized=false` mencetak peringatan (D95).
 - **Platform baru diuji sungguhan.** Setiap tugas runtime diuji di macOS
-  dan Linux (arm64 dan x86-64); setelah T143, juga di Windows lewat Wine.
+  dan Linux (arm64 dan x86-64). Windows ditunda (D113).
 
 ## Keputusan
 
@@ -98,7 +99,8 @@ dipindah ke `docs/decisions/m5.md`):
 | D85 | `Crypto` lewat `ring`; `Crypto.withSeed` di test | T121 |
 | D86 | `hex/postgres` ditulis dalam Hex, `hex/sqlite` lewat `rusqlite`; paket di `packages/` | T134–T135 |
 | D87 | `Sql.connect` memilih driver saat build dari `[sql] schemes`; driver juga bisa dipanggil langsung | T133 |
-| D88 | Build silang lewat `zig cc`; Windows x86-64 (mingw) di M5, diuji dengan Wine; Linux silang statis dengan musl | T141–T144 |
+| D88 | Build silang lewat `zig cc`; Linux silang statis dengan musl. Windows ditunda (D113) | T141 |
+| D113 | Hanya macOS dan Linux di semua milestone; T142–T144 ditunda | T141–T146 |
 | D89 | Binary jadi paket native di dalam arsip paket, per target | T145 |
 | D90 | `Bytes` sebagai objek runtime sendiri, tanpa salinan di jembatan | T117 |
 | D91 | Fuzz berbasis generator dengan shrinking | T138 |
@@ -143,7 +145,6 @@ hex-runtime
             klien HTTP/2 lewat h2 (D84); body streaming; form
   crypto    ring (D85)
   prof      sampler untuk hex prof
-  platform  stack, pergantian konteks, signal: Unix dan Windows (D88)
 lib/std
   int dan float  satu template untuk Int, I8…U128, Float, F32 (D92)
   math, char, string, array, option, result, map, set (D92)
@@ -1365,17 +1366,20 @@ diulang.
   linker silang, runtime per target, Linux silang dengan musl statis.
   Error yang jelas kalau `zig` atau runtime target tidak ada. Test: build
   silang ke keempat target Unix, dijalankan di Docker dan macOS.
-- [ ] **T142: Lapisan platform di runtime** (D88): stack, guard page,
-  pergantian konteks, signal dan path di balik satu modul `platform`,
-  tanpa mengubah perilaku Unix. Test: suite lengkap dan penjaga di macOS
-  dan Linux.
-- [ ] **T143: Runtime untuk Windows x86-64** (D88): stack `VirtualAlloc`
-  dengan guard page, pergantian konteks Windows x64, Ctrl+C dan
-  penutupan konsol sebagai pengganti SIGTERM, `mio` dengan IOCP, path.
+- [ ] **T142: Lapisan platform di runtime** (D88). **Ditunda (D113)**
+  bersama Windows, karena lapisan ini hanya menyiapkan port Windows.
+  Isinya: stack, guard page, pergantian konteks, signal dan path di
+  balik satu modul `platform`, tanpa mengubah perilaku Unix. Test: suite
+  lengkap dan penjaga di macOS dan Linux.
+- [ ] **T143: Runtime untuk Windows x86-64** (D88). **Ditunda (D113).**
+  Isinya: stack `VirtualAlloc` dengan guard page, pergantian konteks
+  Windows x64, Ctrl+C dan penutupan konsol sebagai pengganti SIGTERM,
+  `mio` dengan IOCP, path.
   Test: suite runtime di bawah Wine di Docker.
-- [ ] **T144: Program untuk Windows** (D88): `hex build --target
-  x86_64-windows`, konvensi panggilan dan objek COFF di kedua backend,
-  unwinding panic, `examples/m1` dan `examples/todo-api` di bawah Wine.
+- [ ] **T144: Program untuk Windows** (D88). **Ditunda (D113).** Isinya:
+  `hex build --target x86_64-windows`, konvensi panggilan dan objek COFF
+  di kedua backend, unwinding panic, `examples/m1` dan
+  `examples/todo-api` di bawah Wine.
 - [ ] **T145: Binary jadi untuk paket native** (reference §13, D89):
   `hex publish --native-targets`, prebuilt per target di arsip, dipakai
   tanpa toolchain Rust, dicek checksum-nya seperti file lain. Test: paket
@@ -1398,7 +1402,7 @@ diulang.
 
 - [ ] **T146: Penerimaan M5.** Aplikasi contoh `examples/m5/` jalan persis
   seperti ditulis, dengan kedua backend, di macOS dan Linux, dan binary
-  silangnya jalan di Linux dan Windows (Wine). Aplikasi itu memakai:
+  silangnya jalan di macOS dan Linux. Aplikasi itu memakai:
   - halaman `Html`/`Htmx` dengan form, dirender lewat `Http.html`, dan
     `Alpine` bertipe (D101);
   - `Http.serve` lewat TLS dengan HTTP/2;
@@ -1427,7 +1431,7 @@ diulang.
   (stdlib §7).
 - **Tooling:** reload browser di `hex dev` (overview) dan layanan registry
   hex.sh (D72).
-- **Platform:** Windows arm64 (D88).
+- **Platform:** Windows, x86-64 dan arm64 (T142–T144, D113).
 - **Setelah v0.1:** WebSocket, HTTP/3, `select`, `dyn`, associated
   types, custom deriving. `Http.live` dihapus (D101).
 - **M6:** island yang ditulis dalam Hex dan dikompilasi ke WASM lewat
