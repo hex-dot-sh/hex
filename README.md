@@ -136,4 +136,6 @@ dilepas dan keluar dengan status 1.
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/bench/m4.md`  perubahan angka selama M4
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
+  yang masih terbuka atau belum selesai dibuat; yang sudah dibuat
+  diarsipkan per milestone di `docs/decisions/`
 - `PROMPTS.md`        prompt awal untuk Claude Code

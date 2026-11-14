@@ -4,7 +4,7 @@ Sumber: `CLAUDE.md`, `docs/roadmap.md` (M1) dan `docs/spec/`. M1 selesai kalau
 semua program di `examples/m1/` di-compile oleh `hex build`, jalan, dan
 keluarannya sama dengan tabel di bawah.
 
-Keputusan yang tidak tertulis di spec ada di `docs/decisions.md` dan dirujuk di
+Keputusan yang tidak tertulis di spec ada di `docs/decisions/m1.md` dan dirujuk di
 sini sebagai D1–D21; semuanya diputuskan pada 2026-10-28. D1 (operator bitwise
 dihapus) dan D2 (tanpa titik koma) mengubah isi spec, jadi doc spec perlu
 diperbarui dan diekspor ulang supaya tetap menjadi sumber kebenaran.

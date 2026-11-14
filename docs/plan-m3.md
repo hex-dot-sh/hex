@@ -36,7 +36,7 @@ Sama dengan M2, ditambah:
 
 ## Keputusan
 
-Sudah diputuskan (lihat `docs/decisions.md`):
+Sudah diputuskan (lihat `docs/decisions/m3.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |

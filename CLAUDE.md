@@ -10,6 +10,10 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Spec adalah sumber kebenaran. Jangan menambah fitur di luar spec.
 - Kalau spec ambigu atau bertentangan: jangan menebak. Catat di
   `docs/decisions.md` (pertanyaan + opsi + usulan), lalu tanya.
+- `docs/decisions.md` hanya berisi keputusan yang terbuka atau belum selesai
+  dibuat. Setelah tugasnya selesai, entri dipindah apa adanya ke
+  `docs/decisions/mN.md` (D1–D37 di m1, D38–D59 di m2, D60–D69 di m3,
+  D70–D82 di m4, D83 dan seterusnya di m5).
 
 ## Keputusan penting (ringkasan; detailnya di spec)
 - Tidak ada: null, exception/try-catch, effects (`! io`), async/await,

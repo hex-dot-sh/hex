@@ -59,7 +59,7 @@ Sama dengan M3, ditambah:
 
 ## Keputusan
 
-Sudah diputuskan (lihat `docs/decisions.md`):
+Sudah diputuskan (lihat `docs/decisions/m4.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |

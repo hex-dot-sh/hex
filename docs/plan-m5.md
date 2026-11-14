@@ -88,7 +88,8 @@ Sama dengan M4, ditambah:
 
 ## Keputusan
 
-Sudah diputuskan (lihat `docs/decisions.md`):
+Sudah diputuskan (lihat `docs/decisions.md`; yang tugasnya sudah selesai
+dipindah ke `docs/decisions/m5.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
@@ -116,6 +117,13 @@ Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
   tipe angka);
 - format keluaran `hex prof`;
 - daftar persis atribut di `Attr` dan helper di `Htmx`.
+
+Masih terbuka, diusulkan 2026-11-14 (lihat `docs/decisions.md`):
+
+| Keputusan | Isi | Tugas |
+| --- | --- | --- |
+| D101 | Web interaktif: htmx dan `Alpine` bertipe di M5, island yang ditulis dalam Hex dan dikompilasi ke WASM di M6, `Http.live` dihapus | T128, T130, T146 |
+| D102 | SQL bertipe yang ditulis dalam Hex: `@deriving(table)`, `Query` dan `hex db`, sesudah M5; `Sql` di F6 menjadi lapisan bawahnya | sesudah M5 |
 
 ## Arsitektur M5
 
@@ -1107,6 +1115,14 @@ diulang.
   `Attr` (termasuk `type_` dan `Attr.custom`), helper `Htmx` bertipe
   (`swap(BeforeEnd)`); `Html.t` mengimplementasikan Eq. Ditulis dalam Hex.
   Test: snapshot render, escape (XSS), dan `Test.equal` pada `Html.t`.
+  - **Kalau D101 diterima:** ditambah modul `Alpine` bertipe. Pengguna
+    tidak menulis ekspresi JS: `Alpine.state(v)` memberi
+    `Alpine.var<'a>`, dan atribut dibuat dari kosakata kecil yang bertipe
+    (`toggle` untuk `var<bool>`, `model` untuk `var<string>`, `show`,
+    `set`, `class`); sisanya lewat `Alpine.unchecked(expr)`. `Htmx`
+    menerima route dan id target sebagai nilai, bukan string bebas.
+    Daftar persisnya ditulis di sini. Test tambahan: snapshot atribut
+    `x-*` dan `hx-*`, dan escape nilai di dalamnya.
 - [ ] **T129: `Http.html`, body streaming, dan form** (stdlib §5): render
   langsung ke respons dengan chunked transfer, jadi browser mulai
   menggambar sebelum halaman selesai. Form dibaca seperti `FormData`:
@@ -1118,6 +1134,8 @@ diulang.
 - [ ] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
   menjadi kode Hex yang memakai `Html`/`Attr`/`Htmx`, sudah di-format.
   Test: snapshot untuk elemen, atribut htmx, teks, dan HTML yang rusak.
+  Kalau D101 diterima, atribut `x-*` Alpine menjadi `Alpine.*`, atau
+  `Alpine.unchecked` kalau tidak ada padanannya.
 
 ### F6. Database, seperti klien Turso (D95)
 
@@ -1214,7 +1232,8 @@ diulang.
 - [ ] **T146: Penerimaan M5.** Aplikasi contoh `examples/m5/` jalan persis
   seperti ditulis, dengan kedua backend, di macOS dan Linux, dan binary
   silangnya jalan di Linux dan Windows (Wine). Aplikasi itu memakai:
-  - halaman `Html`/`Htmx` dengan form, dirender lewat `Http.html`;
+  - halaman `Html`/`Htmx` dengan form, dirender lewat `Http.html`, dan
+    `Alpine` bertipe kalau D101 diterima;
   - `Http.serve` lewat TLS dengan HTTP/2;
   - `hex/sqlite` lewat `hex add`, dan `hex/postgres` di test yang memakai
     Docker;
@@ -1242,5 +1261,9 @@ diulang.
 - **Tooling:** reload browser di `hex dev` (overview) dan layanan registry
   hex.sh (D72).
 - **Platform:** Windows arm64 (D88).
-- **Setelah v0.1:** `Http.live`, WebSocket, HTTP/3, `select`, `dyn`,
-  associated types, custom deriving.
+- **Setelah v0.1:** `Http.live` (D101 mengusulkan menghapusnya),
+  WebSocket, HTTP/3, `select`, `dyn`, associated types, custom deriving.
+- **Usulan sesudah M5:** island yang ditulis dalam Hex dan dikompilasi ke
+  WASM lewat LLVM, di M6 (D101; eksperimen ukuran: sekitar 10 KB gzip
+  untuk dua island), dan SQL bertipe dengan `@deriving(table)`, `Query`
+  dan `hex db` (D102).
