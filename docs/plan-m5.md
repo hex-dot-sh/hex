@@ -779,6 +779,10 @@ sementara tanpa credential helper, dengan plugin buildx dari
         sekitar 1,2 MB pada `libhex_runtime.a`, build bersih dan rebuild
         proyek benchmark dibandingkan dengan compiler dari 4254eec,
         bergantian empat kali: sama (sekitar 6,2 s dan 3,3 s).
+      - Linux (D47) dari b399d2a: `scripts/linux.sh` (arm64) dan
+        `--platform linux/amd64` lolos fmt, clippy, 627 test, contoh
+        dengan kedua backend, dan statistik tanpa regresi. `ring`
+        di-build dengan compiler C di image yang sama.
 - [ ] **T122: `Tls` untuk klien** (stdlib §5, D83, D95):
   - `Tls.connect(~host, ~port, ~servername=?, ~ca=?, ~alpnProtocols=?,
     ~socket=?, ~rejectUnauthorized=?)` memberi `Tls.Socket`, dengan
