@@ -17,6 +17,11 @@
 //! noticed before it is used; one that fails before any byte of the answer
 //! is replaced once, for a method that may be sent twice.
 //!
+//! HTTPS offers ALPN `h2` and `http/1.1` (T127, D84). A host that chose
+//! `h2` gets one HTTP/2 connection ([`super::h2::Client`]) for all its
+//! requests, also those made at the same time: while it is being opened,
+//! the others wait for it.
+//!
 //! Under `Http.withMock` (stdlib §7), the mock of the running scope answers
 //! instead, and keeps a log of the requests.
 
@@ -94,8 +99,13 @@ struct Transport {
 fn waited(wait: Wait) {
     match wait {
         Wait::Cancelled => set_last(CANCELLED, String::new()),
-        _ => set_last(TIMEOUT, TIMEOUT_MESSAGE.to_string()),
+        _ => timed_out(),
     }
+}
+
+/// Records that the deadline of `~timeout` passed.
+pub(super) fn timed_out() {
+    set_last(TIMEOUT, TIMEOUT_MESSAGE.to_string());
 }
 
 /// Waits for `socket` as a step asks, until `deadline`.
@@ -213,13 +223,14 @@ impl Transport {
 }
 
 /// The settings of every HTTPS connection: the system's authorities (and
-/// `SSL_CERT_FILE`), with ALPN `http/1.1`.
+/// `SSL_CERT_FILE`), with ALPN `h2`, then `http/1.1`.
 fn client_config() -> Result<Arc<rustls::ClientConfig>, ()> {
     static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     if let Some(config) = CONFIG.get() {
         return Ok(config.clone());
     }
-    match crate::tls::client_config("", vec![b"http/1.1".to_vec()], true) {
+    let alpn = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    match crate::tls::client_config("", alpn, true) {
         Ok(config) => Ok(CONFIG.get_or_init(|| Arc::new(config)).clone()),
         Err(message) => {
             set_last(crate::tls::INVALID, message);
@@ -337,7 +348,7 @@ fn idempotent(method: &str) -> bool {
 }
 
 /// The headers the client writes itself, which the request's own replace.
-const OWN: &[&str] = &[
+pub(super) const OWN: &[&str] = &[
     "content-length",
     "transfer-encoding",
     "connection",
@@ -348,7 +359,7 @@ const OWN: &[&str] = &[
 
 /// The `host` header of `ask`: the host, in brackets for IPv6, and the
 /// port unless it is the scheme's own.
-fn authority(ask: &Ask<'_>) -> String {
+pub(super) fn authority(ask: &Ask<'_>) -> String {
     let host = if ask.host.contains(':') {
         format!("[{}]", ask.host)
     } else {
@@ -393,9 +404,123 @@ fn request_bytes(ask: &Ask<'_>) -> Vec<u8> {
     bytes
 }
 
+/// What is known of how a host speaks over TLS.
+enum Speaks {
+    /// The first connection is being opened: wait for it.
+    Opening,
+    Http2(Arc<super::h2::Client>),
+    Http1,
+}
+
+static HOSTS: Mutex<Option<HashMap<Key, Speaks>>> = Mutex::new(None);
+
+fn hosts() -> std::sync::MutexGuard<'static, Option<HashMap<Key, Speaks>>> {
+    HOSTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What is known of `key`: an HTTP/2 connection to use, or a wait.
+enum Known {
+    Http2(Arc<super::h2::Client>),
+    Opening,
+    Nothing,
+}
+
+fn known(key: &Key) -> Known {
+    let mut hosts = hosts();
+    let hosts = hosts.get_or_insert_with(HashMap::new);
+    match hosts.get(key) {
+        Some(Speaks::Http2(client)) if client.is_dead() => {
+            hosts.remove(key);
+            Known::Nothing
+        }
+        Some(Speaks::Http2(client)) => Known::Http2(client.clone()),
+        Some(Speaks::Opening) => Known::Opening,
+        Some(Speaks::Http1) | None => Known::Nothing,
+    }
+}
+
+/// Marks `key` as being opened until it is dropped or settled.
+struct Opening(Option<Key>);
+
+impl Opening {
+    /// Marks `key`, unless it is known to speak HTTP/1.1 or another task
+    /// marked it first.
+    fn start(key: &Key) -> Option<Opening> {
+        let mut hosts = hosts();
+        let hosts = hosts.get_or_insert_with(HashMap::new);
+        match hosts.get(key) {
+            Some(Speaks::Http1) => Some(Opening(None)),
+            Some(Speaks::Opening) => None,
+            _ => {
+                hosts.insert(key.clone(), Speaks::Opening);
+                Some(Opening(Some(key.clone())))
+            }
+        }
+    }
+
+    fn settle(mut self, speaks: Speaks) {
+        if let Some(key) = self.0.take() {
+            hosts().get_or_insert_with(HashMap::new).insert(key, speaks);
+        }
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        if let Some(key) = self.0.take() {
+            let mut hosts = hosts();
+            if let Some(hosts) = hosts.as_mut() {
+                if matches!(hosts.get(&key), Some(Speaks::Opening)) {
+                    hosts.remove(&key);
+                }
+            }
+        }
+    }
+}
+
+/// Waits a moment for another task to open a connection; `false` once the
+/// deadline or a cancellation is recorded.
+fn wait_a_moment(deadline: Option<Instant>) -> bool {
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        timed_out();
+        return false;
+    }
+    if crate::reactor::sleep_unless_cancelled(Duration::from_millis(1), true) {
+        set_last(CANCELLED, String::new());
+        return false;
+    }
+    true
+}
+
 /// Sends `ask` to its host and reads the answer.
 pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
     let key: Key = (ask.secure, ask.host.to_ascii_lowercase(), ask.port);
+    let mut refused = false;
+    // An HTTP/2 connection to the host, or one being opened.
+    let opening = loop {
+        if !ask.secure {
+            break Opening(None);
+        }
+        match known(&key) {
+            Known::Http2(client) => match client.exchange(ask) {
+                Ok(answer) => return Some(answer),
+                // Closed before it took the stream: once on a new one.
+                Err(super::h2::Failed::Refused) if !refused => refused = true,
+                Err(_) => return None,
+            },
+            Known::Opening => {
+                if !wait_a_moment(ask.deadline) {
+                    return None;
+                }
+            }
+            Known::Nothing => {
+                // Another task may have started opening one just now.
+                if let Some(opening) = Opening::start(&key) {
+                    break opening;
+                }
+            }
+        }
+    };
     let request = request_bytes(ask);
     let head_only = ask.method == "HEAD";
     if let Some(mut transport) = kept(&key) {
@@ -413,6 +538,26 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
         }
     }
     let mut transport = open(ask).ok()?;
+    let chose_h2 = transport
+        .tls
+        .as_ref()
+        .is_some_and(|tls| tls.alpn_protocol() == Some(b"h2"));
+    if chose_h2 {
+        let (Some(stream), Some(registration), Some(tls)) = (
+            transport.socket.stream.take(),
+            transport.socket.registration.take(),
+            transport.tls.take(),
+        ) else {
+            return None;
+        };
+        let client =
+            super::h2::Client::start(stream, registration, tls, ask.deadline, &transport.peer)?;
+        opening.settle(Speaks::Http2(client.clone()));
+        return client.exchange(ask).ok();
+    }
+    if ask.secure {
+        opening.settle(Speaks::Http1);
+    }
     match send(&mut transport, &request, head_only, ask.deadline) {
         Ok((answer, reusable)) => {
             if reusable {

@@ -733,7 +733,7 @@ unsafe extern "C" fn drop_context(object: *mut Header, mode: u64) {
     release::<Context>(object, mode);
 }
 
-fn server_config(key: &str, cert: &str, ca: &str) -> Result<ServerConfig, String> {
+pub(crate) fn server_config(key: &str, cert: &str, ca: &str) -> Result<ServerConfig, String> {
     let mut chain = certificates(cert, "~cert")?;
     if !ca.is_empty() {
         // The authorities that complete the chain, as OpenSSL builds it

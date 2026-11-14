@@ -30,3 +30,10 @@ ring = "0.17"
 # system's root certificates.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# HTTP/2 for `Http.serve` and `Http.fetch` (T126, T127, D84): `h2`, driven
+# on Hex's tasks by `http/h2.rs`; tokio brings only its io traits, no
+# runtime.
+h2 = "0.4"
+http = "1"
+bytes = "1"
+tokio = { version = "1", default-features = false, features = ["io-util"] }

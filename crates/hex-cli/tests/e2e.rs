@@ -7370,7 +7370,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   | Ok(_) => Console.log("other CA: connected")
   | Error(e) => Console.log(`other CA: ${e}`)
   }
-  let s = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2", "http/1.1"])?
+  let s = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["http/1.1"])?
   Console.log(s->Tls.Socket.alpnProtocol)
   Console.log(answer(s, "GET / HTTP/1.1\u{d}\nhost: localhost\u{d}\n\u{d}\n")?)
   Console.log(answer(s, "GET /users/7 HTTP/1.1\u{d}\nhost: localhost\u{d}\nconnection: close\u{d}\n\u{d}\n")?)
@@ -7814,4 +7814,145 @@ let testOutside = () => {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 1);
     insta::assert_snapshot!(run.stdout);
+}
+
+/// Forwards each connection to `target` on 127.0.0.1, byte for byte, and
+/// counts them: TLS passes through untouched.
+struct Proxy {
+    port: u16,
+    connections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Proxy {
+    fn start(target: u16) -> Proxy {
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = connections.clone();
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let Ok(server) = std::net::TcpStream::connect(("127.0.0.1", target)) else {
+                    continue;
+                };
+                let pipe = |mut from: std::net::TcpStream, mut to: std::net::TcpStream| {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut to);
+                        let _ = to.shutdown(std::net::Shutdown::Write);
+                    });
+                };
+                pipe(client.try_clone().unwrap(), server.try_clone().unwrap());
+                pipe(server, client);
+            }
+        });
+        Proxy { port, connections }
+    }
+
+    fn connections(&self) -> usize {
+        self.connections.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn http2_serves_and_fetches_over_one_connection() {
+    // T126, T127 (stdlib §5, D84): `Http.serve(~tls)` speaks HTTP/2 to a
+    // client that offers `h2`, each stream on a task of its own, and
+    // HTTP/1.1 to one that does not; `Http.fetch` chooses HTTP/2 and sends
+    // parallel requests to one host over one connection, counted by a
+    // proxy in between.
+    let dir = tls_dir();
+    let served = Served::start_with(
+        "h2server",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let app =
+    Http.router()
+    ->Http.get("/n/:n", req => {
+        Task.sleep(~ms=200)
+        Ok(Http.text(`stream ${req->Http.param("n")}`))
+      })
+    ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1000000))))
+    ->Http.post("/json", req => Ok(Http.json(req->Http.Request.json?, ~status=201)))
+  Console.log("listening")
+  Http.serve(app, ~port, ~tls)?
+  Console.log("stopped")
+  Ok()
+}
+"#,
+        &[("HEX_TLS_DIR", dir.as_str())],
+    );
+    let proxy = Proxy::start(served.port);
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "h2client",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = `https://localhost:${args[0]}`
+  let ns = Array.fromInitializer(20, i => i)
+  let started = Time.now()
+  let answers = ns->Task.map(n => Http.fetch(`${base}/n/${n}`))
+  Console.log(`parallel: ${Time.since(started) < Duration.milliseconds(2000)}`)
+  let mut texts = []
+  for r in answers {
+    switch r {
+    | Ok(res) => texts->Array.push(`${res.status} "${res.statusText}" ${res->Http.Response.text}`)
+    | Error(e) => texts->Array.push(`${e}`)
+    }
+  }
+  Console.log(texts[0])
+  Console.log(texts[19])
+  Console.log(texts->Array.filter(t => t->String.startsWith("200 ")) ->Array.length)
+  let big = Http.fetch(`${base}/big`)?
+  Console.log(`${big.status} ${big->Http.Response.bytes->Bytes.length} ${big.headers->Http.Headers.get("content-length")}`)
+  let posted = Http.fetch(`${base}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))?
+  Console.log(`${posted.status} ${posted->Http.Response.text}`)
+  Ok()
+}
+"#,
+        &[&proxy.port.to_string()],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    let connections = proxy.connections();
+    // HTTP/1.1 to the same server, for a client that offers only it.
+    let h1 = run_with_env(
+        "h2fallback",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args[1]
+  let ca = Fs.readText(`${dir}/ca.pem`)?
+  let s = Tls.connect(~host="localhost", ~port=args[0]->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["http/1.1"])?
+  Console.log(s->Tls.Socket.alpnProtocol)
+  let h2 = Tls.connect(~host="localhost", ~port=args[0]->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["h2", "http/1.1"])?
+  Console.log(h2->Tls.Socket.alpnProtocol)
+  Ok()
+}
+"#,
+        &[&served.port.to_string(), &dir],
+        &[],
+    );
+    let server = served.stop();
+    assert_eq!(
+        run.stdout,
+        "\
+parallel: true
+200 \"\" stream 0
+200 \"\" stream 19
+20
+200 1000000 Some(\"1000000\")
+201 [1,2]
+",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    // One connection for all of it.
+    assert_eq!(connections, 1);
+    assert_eq!(
+        h1.stdout, "Some(\"http/1.1\")\nSome(\"h2\")\n",
+        "{}",
+        h1.stderr
+    );
+    assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+    assert_eq!(server.status, 0, "{}", server.stderr);
 }

@@ -1,0 +1,1009 @@
+//! HTTP/2 (T126, T127, D84) through `h2`, without tokio's runtime: the
+//! futures of `h2` run on Hex's tasks.
+//!
+//! - [`block_on`] runs a future on the running task: it polls it, and
+//!   parks the task until the future's waker, the socket, the deadline or
+//!   a cancellation wakes it.
+//! - [`Io`] is a socket, plain or TLS, as `h2` reads and writes it
+//!   (tokio's `AsyncRead` and `AsyncWrite`): a read or write that would
+//!   block leaves the running task with the reactor, which wakes it.
+//! - The server ([`serve`]) drives each connection on the connection's
+//!   task, and runs each stream on a task of its own, as a request of
+//!   HTTP/1.1, with the same limits. A shutdown sends GOAWAY and lets the
+//!   streams in progress finish.
+//! - The client ([`Client`]) sends the streams of one host over one
+//!   connection. A task drives the connection while a request is in
+//!   flight, then stops, so a connection kept for later keeps no task (and
+//!   no program) running.
+
+use std::future::Future;
+use std::io::{self, ErrorKind, Read, Write};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake};
+use std::time::Instant;
+
+use bytes::Bytes;
+use mio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use super::{Handler, Limits, Request, Response, State};
+use crate::reactor::Registration;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Wakes the task in [`block_on`] from a `std::task::Waker`.
+struct Signal {
+    woken: AtomicBool,
+    /// The parked task, while it is parked.
+    task: Mutex<Option<crate::task::Waker>>,
+}
+
+impl Wake for Signal {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.woken.store(true, Ordering::Release);
+        // Under the lock: `block_on` takes the task back under it before
+        // the task goes on, so an ended task is never woken.
+        let mut task = lock(&self.task);
+        if let Some(task) = task.take() {
+            task.wake();
+        }
+    }
+}
+
+/// How [`block_on`] ended.
+pub(crate) enum Run<T> {
+    Done(T),
+    TimedOut,
+    /// The task was cancelled (T69).
+    Cancelled,
+}
+
+/// Runs `future` on the running task until it is done, `deadline` passes,
+/// or the task is cancelled.
+pub(crate) fn block_on<F: Future>(future: F, deadline: Option<Instant>) -> Run<F::Output> {
+    let mut future = std::pin::pin!(future);
+    let signal = Arc::new(Signal {
+        woken: AtomicBool::new(false),
+        task: Mutex::new(None),
+    });
+    let waker = std::task::Waker::from(signal.clone());
+    let mut cx = Context::from_waker(&waker);
+    let alarm = deadline.map(|d| {
+        let waker = waker.clone();
+        crate::reactor::after(d.saturating_duration_since(Instant::now()), move || {
+            waker.wake()
+        })
+    });
+    let result = loop {
+        signal.woken.store(false, Ordering::Release);
+        if let Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            break Run::Done(out);
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            break Run::TimedOut;
+        }
+        *lock(&signal.task) = crate::task::Waker::current();
+        if signal.woken.load(Ordering::Acquire) {
+            continue;
+        }
+        // Parks once: any wake polls again.
+        let mut parked = false;
+        if !crate::scope::park_until(|| std::mem::replace(&mut parked, true)) {
+            break Run::Cancelled;
+        }
+    };
+    *lock(&signal.task) = None;
+    if let Some(alarm) = alarm {
+        alarm.stop();
+    }
+    result
+}
+
+/// A connection as `h2` reads and writes it.
+pub(crate) struct Io {
+    stream: TcpStream,
+    registration: Arc<Registration>,
+    tls: Option<rustls::Connection>,
+    /// Plain bytes read before `h2` took the connection.
+    early: Vec<u8>,
+}
+
+impl Io {
+    pub(crate) fn new(
+        stream: TcpStream,
+        registration: Arc<Registration>,
+        tls: Option<rustls::Connection>,
+        early: Vec<u8>,
+    ) -> Io {
+        Io {
+            stream,
+            registration,
+            tls,
+            early,
+        }
+    }
+
+    fn read_some(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if !self.early.is_empty() {
+            let n = out.len().min(self.early.len());
+            out[..n].copy_from_slice(&self.early[..n]);
+            self.early.drain(..n);
+            return Ok(n);
+        }
+        let Some(tls) = &mut self.tls else {
+            return (&self.stream).read(out);
+        };
+        loop {
+            match tls.reader().read(out) {
+                Ok(n) => return Ok(n),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                // Closed without TLS's `close_notify`: an end all the same.
+                Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(0),
+                Err(e) => return Err(e),
+            }
+            // What the TLS layer has to say first, such as session tickets.
+            match flush_tls(tls, &self.stream) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
+            match tls.read_tls(&mut &self.stream) {
+                Ok(0) => return Ok(0),
+                Ok(_) => {
+                    if let Err(e) = tls.process_new_packets() {
+                        let _ = flush_tls(tls, &self.stream);
+                        return Err(io::Error::new(ErrorKind::InvalidData, e));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+/// Writes what `tls` has to send.
+fn flush_tls(tls: &mut rustls::Connection, stream: &TcpStream) -> io::Result<()> {
+    let mut stream = stream;
+    while tls.wants_write() {
+        tls.write_tls(&mut stream)?;
+    }
+    Ok(())
+}
+
+impl AsyncRead for Io {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        loop {
+            match this.read_some(buf.initialize_unfilled()) {
+                Ok(n) => {
+                    buf.advance(n);
+                    return Poll::Ready(Ok(()));
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    if !this.registration.poll_ready(true) {
+                        return Poll::Pending;
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Poll::Ready(Err(e)),
+            }
+        }
+    }
+}
+
+impl AsyncWrite for Io {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        loop {
+            let tried = match &mut this.tls {
+                None => (&this.stream).write(buf),
+                Some(tls) => {
+                    // Into rustls's buffer, then as much to the socket as
+                    // it takes.
+                    let n = tls.writer().write(buf)?;
+                    match flush_tls(tls, &this.stream) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                        Err(e) => return Poll::Ready(Err(e)),
+                    }
+                    if n > 0 || buf.is_empty() {
+                        Ok(n)
+                    } else {
+                        Err(ErrorKind::WouldBlock.into())
+                    }
+                }
+            };
+            match tried {
+                Ok(n) => return Poll::Ready(Ok(n)),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    if !this.registration.poll_ready(false) {
+                        return Poll::Pending;
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Poll::Ready(Err(e)),
+            }
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let Some(tls) = &mut this.tls else {
+            return Poll::Ready(Ok(()));
+        };
+        loop {
+            match flush_tls(tls, &this.stream) {
+                Ok(()) => return Poll::Ready(Ok(())),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    if !this.registration.poll_ready(false) {
+                        return Poll::Pending;
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Poll::Ready(Err(e)),
+            }
+        }
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Some(tls) = &mut self.tls {
+            tls.send_close_notify();
+        }
+        match self.as_mut().poll_flush(cx) {
+            Poll::Ready(_) => {
+                let _ = self.stream.shutdown(std::net::Shutdown::Write);
+                Poll::Ready(Ok(()))
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+// The server (T126).
+
+/// The most streams a client may have open on one connection.
+const MAX_STREAMS: u32 = 256;
+
+/// The headers of HTTP/1.1 that HTTP/2 does without (RFC 9113 §8.2.2).
+const CONNECTION_SPECIFIC: &[&str] = &[
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "transfer-encoding",
+    "upgrade",
+    "te",
+];
+
+/// Serves HTTP/2 on a connection whose TLS handshake chose `h2`, with the
+/// bytes already read in `early`, until the client goes, the connection
+/// stays idle, or the server shuts down.
+pub(super) fn serve(
+    stream: TcpStream,
+    registration: Registration,
+    tls: rustls::Connection,
+    early: Vec<u8>,
+    state: &Arc<State>,
+    limits: &Arc<Limits>,
+    handler: &Handler,
+) {
+    let io = Io::new(stream, Arc::new(registration), Some(tls), early);
+    let mut builder = h2::server::Builder::new();
+    builder
+        .max_header_list_size(u32::try_from(limits.header_bytes).unwrap_or(u32::MAX))
+        .max_concurrent_streams(MAX_STREAMS);
+    let deadline = Instant::now() + limits.header_time;
+    let handshake = state
+        .idle
+        .run(|| block_on(builder.handshake::<_, Bytes>(io), Some(deadline)));
+    let Run::Done(Ok(mut connection)) = handshake else {
+        return;
+    };
+    let active = Arc::new(AtomicUsize::new(0));
+    let mut closing = false;
+    loop {
+        let (scope, deadline) = if closing {
+            (&state.work, Instant::now() + limits.grace_time)
+        } else {
+            (&state.idle, Instant::now() + limits.idle_time)
+        };
+        let next = scope.run(|| {
+            block_on(
+                std::future::poll_fn(|cx| connection.poll_accept(cx)),
+                Some(deadline),
+            )
+        });
+        match next {
+            Run::Done(Some(Ok((request, respond)))) => {
+                active.fetch_add(1, Ordering::AcqRel);
+                let (state, limits, handler, open) = (
+                    state.clone(),
+                    limits.clone(),
+                    handler.clone(),
+                    active.clone(),
+                );
+                let spawned = crate::sched::spawn(move || {
+                    {
+                        let _busy = super::Busy::new(&state);
+                        state
+                            .work
+                            .run(|| respond_to(request, respond, &limits, &handler));
+                    }
+                    open.fetch_sub(1, Ordering::AcqRel);
+                });
+                if spawned.is_err() {
+                    // No memory for a task: the stream is reset as the
+                    // request is dropped.
+                    active.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+            Run::Done(_) => break,
+            // Idle with no stream open: GOAWAY, as the end of keep-alive.
+            Run::TimedOut if !closing => {
+                if active.load(Ordering::Acquire) == 0 {
+                    connection.graceful_shutdown();
+                    closing = true;
+                }
+            }
+            // The server stops: GOAWAY, then the streams in progress
+            // finish within the grace time.
+            Run::Cancelled if !closing => {
+                connection.graceful_shutdown();
+                closing = true;
+            }
+            Run::TimedOut | Run::Cancelled => break,
+        }
+    }
+}
+
+/// Reads one stream's request, runs the handler and sends its answer.
+fn respond_to(
+    request: http::Request<h2::RecvStream>,
+    respond: h2::server::SendResponse<Bytes>,
+    limits: &Limits,
+    handler: &Handler,
+) {
+    let (parts, mut body) = request.into_parts();
+    let head_only = parts.method == http::Method::HEAD;
+    let limit = limits.body_bytes;
+    let read = block_on(
+        async move {
+            let mut data = Vec::new();
+            while let Some(chunk) = body.data().await {
+                let chunk = chunk?;
+                let _ = body.flow_control().release_capacity(chunk.len());
+                if data.len() + chunk.len() > limit {
+                    return Ok(None);
+                }
+                data.extend_from_slice(&chunk);
+            }
+            Ok::<_, h2::Error>(Some(data))
+        },
+        Some(Instant::now() + limits.body_time),
+    );
+    let body = match read {
+        Run::Done(Ok(Some(data))) => data,
+        Run::Done(Ok(None)) => {
+            return answer(
+                respond,
+                &Response::text(413, "payload too large"),
+                head_only,
+            )
+        }
+        Run::TimedOut => {
+            return answer(respond, &Response::text(408, "request timeout"), head_only)
+        }
+        // Reset by the client, or cancelled: no one to answer.
+        Run::Done(Err(_)) | Run::Cancelled => return,
+    };
+    // `:authority` is HTTP/1.1's `host`.
+    let mut headers = Vec::with_capacity(parts.headers.len() + 1);
+    if let Some(authority) = parts.uri.authority() {
+        if !parts.headers.contains_key(http::header::HOST) {
+            headers.push(("host".to_string(), authority.to_string()));
+        }
+    }
+    for (name, value) in &parts.headers {
+        headers.push((
+            name.as_str().to_string(),
+            String::from_utf8_lossy(value.as_bytes()).into_owned(),
+        ));
+    }
+    let request = Request {
+        method: parts.method.as_str().to_string(),
+        target: parts
+            .uri
+            .path_and_query()
+            .map_or_else(|| "/".to_string(), |p| p.as_str().to_string()),
+        headers,
+        body,
+    };
+    let response = handler(&request);
+    answer(respond, &response, head_only);
+}
+
+/// Sends `response`, or a plain 500 when it cannot be sent as it is.
+fn answer(mut respond: h2::server::SendResponse<Bytes>, response: &Response, head_only: bool) {
+    let built = head_of(response, head_only)
+        .or_else(|| head_of(&Response::text(500, "internal server error"), head_only));
+    let Some((head, body)) = built else {
+        return;
+    };
+    let end = body.is_empty();
+    if let Ok(mut send) = respond.send_response(head, end) {
+        if !end {
+            // Buffered by `h2` and sent as flow control allows.
+            let _ = send.send_data(Bytes::from(body), true);
+        }
+    }
+}
+
+/// The head and body of `response` in HTTP/2, as `render` writes them in
+/// HTTP/1.1; `None` when a header could split it or the status is not
+/// from 200 to 599.
+fn head_of(response: &Response, head_only: bool) -> Option<(http::Response<()>, Vec<u8>)> {
+    if !(200..=599).contains(&response.status) {
+        return None;
+    }
+    let mut builder = http::Response::builder().status(response.status);
+    for (name, value) in &response.headers {
+        let lower = name.to_ascii_lowercase();
+        if super::OWN.contains(&lower.as_str()) || CONNECTION_SPECIFIC.contains(&lower.as_str()) {
+            continue;
+        }
+        let name = http::HeaderName::from_bytes(lower.as_bytes()).ok()?;
+        let value = http::HeaderValue::from_str(value).ok()?;
+        builder = builder.header(name, value);
+    }
+    builder = builder.header(
+        "date",
+        crate::clock::http_date(crate::clock::hex_time_wall()),
+    );
+    let bodiless = matches!(response.status, 204 | 304);
+    if !bodiless {
+        builder = builder.header("content-length", response.body.len());
+    }
+    let body = if head_only || bodiless {
+        Vec::new()
+    } else {
+        response.body.clone()
+    };
+    Some((builder.body(()).ok()?, body))
+}
+
+// The client (T127).
+
+/// One HTTP/2 connection of the client, shared by the streams to its host.
+pub(crate) struct Client {
+    send: h2::client::SendRequest<Bytes>,
+    driver: Mutex<Driver>,
+    registration: Arc<Registration>,
+    dead: AtomicBool,
+}
+
+/// Who drives the connection: a task while streams are in flight.
+struct Driver {
+    connection: Option<h2::client::Connection<Io, Bytes>>,
+    in_flight: usize,
+    running: bool,
+    /// The driving task's, to stop it when the last stream ends.
+    waker: Option<std::task::Waker>,
+}
+
+/// How a stream failed, once recorded.
+pub(crate) enum Failed {
+    /// The connection could not take the stream: another one may.
+    Refused,
+    Failed,
+}
+
+/// A stream in flight, which keeps the connection driven.
+struct Flight(Arc<Client>);
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        let mut driver = lock(&self.0.driver);
+        driver.in_flight -= 1;
+        if driver.in_flight == 0 {
+            if let Some(waker) = driver.waker.take() {
+                waker.wake();
+            }
+        }
+    }
+}
+
+/// Records an error of `h2`, as Node writes those of its HTTP/2 client.
+fn record_h2(error: &h2::Error, peer: &str) {
+    match error.get_io() {
+        Some(e) => crate::net::record("read", e, peer),
+        None => crate::net::set_last(crate::net::RESET, error.to_string()),
+    }
+}
+
+impl Client {
+    /// The client of a connection whose TLS handshake chose `h2`; `None`
+    /// once the failure is recorded.
+    pub(crate) fn start(
+        stream: TcpStream,
+        registration: Registration,
+        tls: rustls::Connection,
+        deadline: Option<Instant>,
+        peer: &str,
+    ) -> Option<Arc<Client>> {
+        let registration = Arc::new(registration);
+        let io = Io::new(stream, registration.clone(), Some(tls), Vec::new());
+        let handshake = block_on(h2::client::handshake(io), deadline);
+        registration.forget_waiters();
+        match handshake {
+            Run::Done(Ok((send, connection))) => Some(Arc::new(Client {
+                send,
+                driver: Mutex::new(Driver {
+                    connection: Some(connection),
+                    in_flight: 0,
+                    running: false,
+                    waker: None,
+                }),
+                registration,
+                dead: AtomicBool::new(false),
+            })),
+            Run::Done(Err(e)) => {
+                record_h2(&e, peer);
+                None
+            }
+            Run::TimedOut => {
+                super::client::timed_out();
+                None
+            }
+            Run::Cancelled => {
+                crate::net::set_last(crate::net::CANCELLED, String::new());
+                None
+            }
+        }
+    }
+
+    /// Whether the connection ended, or refused a stream.
+    pub(crate) fn is_dead(&self) -> bool {
+        self.dead.load(Ordering::Acquire)
+    }
+
+    fn begin(self: &Arc<Self>) -> Flight {
+        let mut driver = lock(&self.driver);
+        driver.in_flight += 1;
+        if !driver.running && driver.connection.is_some() {
+            driver.running = true;
+            let client = self.clone();
+            if crate::sched::spawn(move || client.drive()).is_err() {
+                driver.running = false;
+            }
+        }
+        Flight(self.clone())
+    }
+
+    /// Drives the connection until no stream is in flight, or it ends.
+    fn drive(self: Arc<Self>) {
+        let ended = block_on(
+            std::future::poll_fn(|cx| {
+                let mut driver = lock(&self.driver);
+                let closed = match driver.connection.as_mut() {
+                    Some(connection) => Pin::new(connection).poll(cx).is_ready(),
+                    None => true,
+                };
+                if closed {
+                    driver.connection = None;
+                } else if driver.in_flight > 0 {
+                    driver.waker = Some(cx.waker().clone());
+                    return Poll::Pending;
+                }
+                // Under the lock, so that a stream that starts now finds no
+                // driver and starts one: from here on the reactor wakes no
+                // one for this connection.
+                driver.running = false;
+                driver.waker = None;
+                self.registration.forget_waiters();
+                Poll::Ready(closed)
+            }),
+            None,
+        );
+        if !matches!(ended, Run::Done(false)) {
+            self.dead.store(true, Ordering::Release);
+        }
+    }
+
+    /// Sends `ask` as one stream and reads the whole answer.
+    pub(crate) fn exchange(
+        self: &Arc<Self>,
+        ask: &super::client::Ask<'_>,
+    ) -> Result<super::client::Answer, Failed> {
+        let Some(request) = request_of(ask) else {
+            crate::net::set_last(
+                super::client::INVALID_REQUEST,
+                "a header name or value is not valid".to_string(),
+            );
+            return Err(Failed::Failed);
+        };
+        let _flight = self.begin();
+        let send = self.send.clone();
+        let body = Bytes::copy_from_slice(ask.body);
+        let exchange = async move {
+            let mut send = send.ready().await.map_err(|e| (false, e))?;
+            let (response, mut stream) = send
+                .send_request(request, body.is_empty())
+                .map_err(|e| (false, e))?;
+            if !body.is_empty() {
+                stream.send_data(body, true).map_err(|e| (true, e))?;
+            }
+            let response = response.await.map_err(|e| (true, e))?;
+            let (parts, mut received) = response.into_parts();
+            let mut data = Vec::new();
+            while let Some(chunk) = received.data().await {
+                let chunk = chunk.map_err(|e| (true, e))?;
+                let _ = received.flow_control().release_capacity(chunk.len());
+                data.extend_from_slice(&chunk);
+            }
+            Ok::<_, (bool, h2::Error)>((parts, data))
+        };
+        let peer = format!("{}:{}", ask.host, ask.port);
+        match block_on(exchange, ask.deadline) {
+            Run::Done(Ok((parts, body))) => Ok(super::client::Answer {
+                status: parts.status.as_u16(),
+                // HTTP/2 has no reason phrase: `statusText` is empty, as in
+                // browsers.
+                reason: String::new(),
+                headers: parts
+                    .headers
+                    .iter()
+                    .map(|(n, v)| {
+                        (
+                            n.as_str().to_string(),
+                            String::from_utf8_lossy(v.as_bytes()).into_owned(),
+                        )
+                    })
+                    .collect(),
+                body,
+            }),
+            Run::Done(Err((started, e))) => {
+                record_h2(&e, &peer);
+                if started {
+                    Err(Failed::Failed)
+                } else {
+                    self.dead.store(true, Ordering::Release);
+                    Err(Failed::Refused)
+                }
+            }
+            Run::TimedOut => {
+                super::client::timed_out();
+                Err(Failed::Failed)
+            }
+            Run::Cancelled => {
+                crate::net::set_last(crate::net::CANCELLED, String::new());
+                Err(Failed::Failed)
+            }
+        }
+    }
+}
+
+/// The request of `ask` in HTTP/2: `:authority` instead of `host`, without
+/// the headers of HTTP/1.1's connections; `None` for a header that is not
+/// valid.
+fn request_of(ask: &super::client::Ask<'_>) -> Option<http::Request<()>> {
+    let scheme = if ask.secure { "https" } else { "http" };
+    let uri = format!("{scheme}://{}{}", super::client::authority(ask), ask.target);
+    let mut builder = http::Request::builder().method(ask.method).uri(uri);
+    let has = |wanted: &str| {
+        ask.headers
+            .iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case(wanted))
+    };
+    for (name, value) in &ask.headers {
+        let lower = name.to_ascii_lowercase();
+        if lower == "host"
+            || super::client::OWN.contains(&lower.as_str())
+            || CONNECTION_SPECIFIC.contains(&lower.as_str())
+        {
+            continue;
+        }
+        let name = http::HeaderName::from_bytes(lower.as_bytes()).ok()?;
+        let value = http::HeaderValue::from_str(value).ok()?;
+        builder = builder.header(name, value);
+    }
+    if !has("accept") {
+        builder = builder.header("accept", "*/*");
+    }
+    if !has("user-agent") {
+        builder = builder.header("user-agent", "hex");
+    }
+    if !ask.body.is_empty() || matches!(ask.method, "POST" | "PUT" | "PATCH") {
+        builder = builder.header("content-length", ask.body.len());
+    }
+    builder.body(()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::client::Ask;
+    use crate::http::{bind, Limits};
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    use std::time::Duration;
+
+    const CA: &str = include_str!("../../../hex-cli/tests/tls/ca.pem");
+    const CERT: &str = include_str!("../../../hex-cli/tests/tls/server.pem");
+    const KEY: &str = include_str!("../../../hex-cli/tests/tls/server-key.pem");
+
+    /// A connection to the test server on `port`, as `Http.fetch` opens
+    /// one, trusting the test CA and offering only `h2`.
+    fn connect(port: u16) -> Arc<Client> {
+        let config = crate::tls::client_config(CA, vec![b"h2".to_vec()], true).unwrap();
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let Ok(mut socket) = crate::net::connect_one(addr, None) else {
+            panic!("no connection to {addr}");
+        };
+        let (stream, registration) = (
+            socket.stream.take().unwrap(),
+            socket.registration.take().unwrap(),
+        );
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+        let mut tls = rustls::Connection::Client(conn);
+        loop {
+            match crate::tls::handshake(&mut tls, &stream) {
+                crate::tls::Step::Ready(_) => break,
+                crate::tls::Step::Wait(readable) => {
+                    crate::net::wait_for(&registration, readable, None);
+                }
+                _ => panic!("the TLS handshake failed"),
+            }
+        }
+        assert_eq!(tls.alpn_protocol(), Some(&b"h2"[..]));
+        Client::start(stream, registration, tls, None, "test").unwrap()
+    }
+
+    fn ask<'a>(port: u16, method: &'a str, target: &'a str, body: &'a [u8]) -> Ask<'a> {
+        Ask {
+            secure: true,
+            host: "localhost",
+            port,
+            method,
+            target,
+            headers: vec![("x-test".to_string(), "1".to_string())],
+            body,
+            deadline: Some(Instant::now() + Duration::from_secs(10)),
+        }
+    }
+
+    /// Serves HTTPS with `handler`, runs `client` with the port and a way
+    /// to stop the server on a task of its own, then stops the server.
+    fn serve(handler: Handler, client: impl FnOnce(u16, &super::super::Shutdown) + Send + 'static) {
+        let outcome = Arc::new(Mutex::new(None));
+        let seen = outcome.clone();
+        crate::sched::run(4, move || {
+            let config = crate::tls::server_config(KEY, CERT, "").unwrap();
+            let server = bind(0).unwrap().with_tls(&config);
+            let port = server.port();
+            let stop = server.shutdown_handle();
+            crate::sched::spawn(move || {
+                let result = catch_unwind(AssertUnwindSafe(|| client(port, &stop)));
+                stop.shutdown();
+                *lock(&seen) = Some(result);
+            })
+            .unwrap();
+            server.serve(Limits::default(), handler).unwrap();
+        })
+        .unwrap();
+        let result = lock(&outcome).take();
+        if let Some(Err(panic)) = result {
+            resume_unwind(panic);
+        }
+    }
+
+    /// Answers `METHOD target`, the body's length and `x-test`, after
+    /// `/slow` waits 300 ms; `/big` is 3 MB.
+    fn echo() -> Handler {
+        Arc::new(|request: &Request| {
+            if request.target == "/slow" {
+                crate::reactor::sleep(Duration::from_millis(300));
+            }
+            if request.target == "/big" {
+                return Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: vec![b'x'; 3 * 1024 * 1024],
+                };
+            }
+            let header = |name: &str| {
+                request
+                    .headers
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map_or("-", |(_, v)| v.as_str())
+                    .to_string()
+            };
+            Response {
+                status: 200,
+                headers: vec![("Content-Type".into(), "text/plain".into())],
+                body: format!(
+                    "{} {} {} host={} x-test={}",
+                    request.method,
+                    request.target,
+                    request.body.len(),
+                    header("host"),
+                    header("x-test")
+                )
+                .into_bytes(),
+            }
+        })
+    }
+
+    #[test]
+    fn streams_run_in_parallel_on_one_connection() {
+        serve(echo(), |port, _| {
+            let client = connect(port);
+            let done = Arc::new(AtomicUsize::new(0));
+            let started = Instant::now();
+            for i in 0..20 {
+                let (client, done) = (client.clone(), done.clone());
+                crate::sched::spawn(move || {
+                    let target = format!("/slow?n={i}");
+                    let answer = client
+                        .exchange(&ask(port, "GET", &target, b""))
+                        .ok()
+                        .unwrap();
+                    assert_eq!(answer.status, 200);
+                    assert_eq!(answer.reason, "");
+                    let body = String::from_utf8(answer.body).unwrap();
+                    assert_eq!(
+                        body,
+                        format!("GET {target} 0 host=localhost:{port} x-test=1")
+                    );
+                    assert!(answer
+                        .headers
+                        .iter()
+                        .any(|(n, v)| n == "content-type" && v == "text/plain"));
+                    assert!(answer.headers.iter().any(|(n, _)| n == "date"));
+                    done.fetch_add(1, Ordering::AcqRel);
+                })
+                .unwrap();
+            }
+            while done.load(Ordering::Acquire) < 20 {
+                assert!(started.elapsed() < Duration::from_secs(10), "stuck");
+                crate::reactor::sleep(Duration::from_millis(5));
+            }
+            // Twenty requests of 300 ms each, at the same time.
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{:?}",
+                started.elapsed()
+            );
+        });
+    }
+
+    #[test]
+    fn bodies_beyond_the_window_and_limits() {
+        serve(echo(), |port, _| {
+            let client = connect(port);
+            let big = client
+                .exchange(&ask(port, "GET", "/big", b""))
+                .ok()
+                .unwrap();
+            assert_eq!(big.body.len(), 3 * 1024 * 1024);
+            let posted = vec![b'y'; 900 * 1024];
+            let echoed = client
+                .exchange(&ask(port, "POST", "/echo", &posted))
+                .ok()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(echoed.body).unwrap(),
+                format!("POST /echo {} host=localhost:{port} x-test=1", 900 * 1024)
+            );
+            let too_big = vec![b'z'; 2 * 1024 * 1024];
+            let refused = client
+                .exchange(&ask(port, "PUT", "/echo", &too_big))
+                .ok()
+                .unwrap();
+            assert_eq!(refused.status, 413);
+            let head = client
+                .exchange(&ask(port, "HEAD", "/echo", b""))
+                .ok()
+                .unwrap();
+            assert_eq!(head.status, 200);
+            assert!(head.body.is_empty());
+            assert!(head.headers.iter().any(|(n, _)| n == "content-length"));
+            // The connection is still good after all of it.
+            let again = client
+                .exchange(&ask(port, "GET", "/again", b""))
+                .ok()
+                .unwrap();
+            assert_eq!(again.status, 200);
+        });
+    }
+
+    #[test]
+    fn a_shutdown_lets_streams_finish() {
+        serve(echo(), |port, stop| {
+            let client = connect(port);
+            let slow = {
+                let client = client.clone();
+                let done = Arc::new(Mutex::new(None));
+                let out = done.clone();
+                crate::sched::spawn(move || {
+                    let answer = client.exchange(&ask(port, "GET", "/slow", b""));
+                    *lock(&out) = Some(answer.map(|a| a.status).ok());
+                })
+                .unwrap();
+                done
+            };
+            crate::reactor::sleep(Duration::from_millis(100));
+            stop.shutdown();
+            let started = Instant::now();
+            while lock(&slow).is_none() {
+                assert!(started.elapsed() < Duration::from_secs(5), "stuck");
+                crate::reactor::sleep(Duration::from_millis(5));
+            }
+            // GOAWAY let the stream in progress finish.
+            assert_eq!(lock(&slow).take(), Some(Some(200)));
+            // Then the connection ends.
+            while !client.is_dead() {
+                if client.exchange(&ask(port, "GET", "/late", b"")).is_err() {
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(5), "still open");
+                crate::reactor::sleep(Duration::from_millis(10));
+            }
+        });
+    }
+
+    /// Requests per second of `GET /` with a short answer over HTTPS with
+    /// HTTP/2: 4 connections with 64 streams in flight on each. Run with
+    /// `cargo test --release -p hex-runtime -- --ignored --nocapture
+    /// throughput`.
+    #[test]
+    #[ignore]
+    fn throughput_over_tls() {
+        let handler: Handler = Arc::new(|_: &Request| Response {
+            status: 200,
+            headers: vec![("content-type".into(), "text/plain".into())],
+            body: b"Hello, World!".to_vec(),
+        });
+        serve(handler, |port, _| {
+            let count = Arc::new(AtomicUsize::new(0));
+            let running = Arc::new(AtomicUsize::new(0));
+            let until = Instant::now() + Duration::from_secs(5);
+            for _ in 0..4 {
+                let client = connect(port);
+                for _ in 0..64 {
+                    let (client, count, running) = (client.clone(), count.clone(), running.clone());
+                    running.fetch_add(1, Ordering::AcqRel);
+                    crate::sched::spawn(move || {
+                        while Instant::now() < until {
+                            if client.exchange(&ask(port, "GET", "/", b"")).is_ok() {
+                                count.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        running.fetch_sub(1, Ordering::AcqRel);
+                    })
+                    .unwrap();
+                }
+            }
+            while running.load(Ordering::Acquire) > 0 {
+                crate::reactor::sleep(Duration::from_millis(20));
+            }
+            let total = count.load(Ordering::Acquire);
+            println!("h2 over TLS: {} requests/s", total / 5);
+        });
+    }
+}

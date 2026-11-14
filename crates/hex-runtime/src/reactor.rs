@@ -427,6 +427,36 @@ impl Registration {
         result
     }
 
+    /// For a future (D84): takes the readiness that came since the last
+    /// wait, or else leaves the running task to be woken when it comes.
+    /// Gives whether the source may be ready now.
+    pub fn poll_ready(&self, read: bool) -> bool {
+        let mut ready = lock(&self.ready);
+        let flag = if read {
+            &mut ready.readable
+        } else {
+            &mut ready.writable
+        };
+        if std::mem::take(flag) {
+            return true;
+        }
+        let waker = Waker::current();
+        if read {
+            ready.reader = waker;
+        } else {
+            ready.writer = waker;
+        }
+        false
+    }
+
+    /// Wakes no task left by [`Registration::poll_ready`] from now on: the
+    /// task goes on without this source, and may end.
+    pub fn forget_waiters(&self) {
+        let mut ready = lock(&self.ready);
+        ready.reader = None;
+        ready.writer = None;
+    }
+
     /// Stops reporting `source`, which this registration was made for.
     pub fn deregister(self, source: &mut impl Source) -> io::Result<()> {
         reactor().registry.deregister(source)

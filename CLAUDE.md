@@ -38,7 +38,7 @@ R1–R5; keputusan D70–D82). Dari roadmap untuk M5:
 - binary jadi per platform untuk paket native, dan `Bytes` (D74)
 - stdlib primitif ala JS, `Map`/`Set` dan `Date` (D92)
 
-Lihat `docs/plan-m5.md` (T117–T153; keputusan D83–D97), disetujui
+Lihat `docs/plan-m5.md` (T117–T153; keputusan D83–D97 dan D100), disetujui
 2026-11-13 dan ditulis ulang 2026-11-14: API M5 mengikuti Node dan web
 (D94, D95), dengan `Sql` seperti klien Turso dan `Crypto` bernama pendek.
 - Suite benchmark dan penjaganya (`bench/check.sh`, T81) tetap dijalankan

@@ -107,6 +107,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D95 | `Crypto` dengan nama pendek, `Tls` seperti Node (`~rejectUnauthorized`), `Http.fetch` seperti WHATWG, `Sql` seperti klien Turso | T121–T125, T131–T135 |
 | D96 | Kunci `Crypto` bertipe sendiri, dengan `keyBytes`, `publicKeyBytes` dan `privateKeyBytes` | T121 |
 | D97 | `Crypto.seal` dan `unseal`, karena `open` adalah kata kunci | T121 |
+| D100 | Satu `Http.Response.t` untuk server, klien dan mock; `httpError` dengan error klien; `Http.withMock` per URL | T124–T125 |
 
 Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 
@@ -1006,14 +1007,86 @@ dan `rustls-native-certs` membaca akar dari berkas sistem di Linux.
 
 ### F4. HTTP/2
 
-- [ ] **T126: Server HTTP/2** (stdlib §5, D84): lewat ALPN `h2` di atas
+- [x] **T126: Server HTTP/2** (stdlib §5, D84): lewat ALPN `h2` di atas
   TLS; setiap stream di task sendiri, seperti request HTTP/1.1; header dan
   batas ukuran yang sama dengan HTTP/1.1; shutdown rapi (GOAWAY). Test:
   klien `h2` di test, banyak stream paralel, flow control, dan
   benchmark plaintext lewat TLS.
-- [ ] **T127: Klien HTTP/2** (D84): `Http.fetch` memilih HTTP/2 lewat ALPN
+  - **Catatan hasil (2026-11-14):**
+    - **Adaptor (D84), `hex-runtime/src/http/h2.rs`:**
+      - Dependency `h2`, `http`, `bytes`, dan `tokio` dengan fitur
+        `io-util` saja, tanpa runtime tokio.
+      - `block_on` menjalankan future `h2` di task Hex: poll, lalu parkir
+        sampai waker future, kesiapan socket, deadline, atau pembatalan
+        membangunkannya.
+      - `Io` adalah socket polos atau TLS sebagai `AsyncRead` dan
+        `AsyncWrite`. Baca atau tulis yang akan memblokir meninggalkan
+        task di reactor lewat `Registration::poll_ready`, yang baru.
+    - **Server:**
+      - `Http.serve(~tls)` menawarkan ALPN `h2` lalu `http/1.1`. Koneksi
+        yang memilih `h2` dilayani `h2::serve` setelah byte pertama.
+        Handler, router dan middleware sama.
+      - Setiap stream di task sendiri, dihitung sibuk seperti request
+        HTTP/1.1.
+      - Batas sama dengan HTTP/1.1: header 16 KB, body 1 MB (413), body
+        dalam 30 detik (408), koneksi diam 60 detik, paling banyak 256
+        stream sekaligus.
+      - `:authority` menjadi `host` untuk handler. Header khusus koneksi
+        HTTP/1.1 dibuang, dan header yang tidak sah menjadi 500 seperti
+        di HTTP/1.1.
+      - Shutdown, atau koneksi diam: GOAWAY. Stream yang sedang jalan
+        selesai dalam masa tenggang.
+      - Body jawaban dikirim sesuai flow control (`h2` menyimpannya).
+    - **Test:** unit test di runtime dengan klien `h2`:
+      - 20 stream 300 ms paralel di satu koneksi;
+      - body 3 MB, melewati window 64 KB;
+      - POST 900 KB, 2 MB menjadi 413, HEAD;
+      - GOAWAY membiarkan stream yang berjalan selesai.
+    - **Benchmark:** `throughput_over_tls` (diabaikan kecuali `--ignored`,
+      build release) dengan 4 koneksi × 64 stream memberi sekitar 125
+      ribu req/s lewat TLS di macOS, dengan pembangkit beban di
+      scheduler yang sama.
+- [x] **T127: Klien HTTP/2** (D84): `Http.fetch` memilih HTTP/2 lewat ALPN
   dan memakai ulang satu koneksi untuk banyak stream (stdlib §5). Test:
   request paralel ke satu host membuka satu koneksi.
+  - **Catatan hasil (2026-11-14):**
+    - **ALPN:** HTTPS menawarkan `h2` lalu `http/1.1`. Host yang memilih
+      `h2` mendapat satu koneksi untuk semua request-nya. Saat koneksi
+      pertama dibuka, request lain ke host itu menunggu, jadi request
+      paralel tetap memakai satu koneksi. Host HTTP/1.1 diingat dan
+      memakai pool T124.
+    - **Task pengendali:** koneksi dikendalikan oleh satu task selama ada
+      stream yang berjalan, lalu task itu berhenti. Koneksi yang disimpan
+      tidak menahan program dari keluar (scheduler menunggu semua task).
+    - **Koneksi yang ditutup:** koneksi yang menolak stream (sudah
+      ditutup atau GOAWAY) diganti sekali.
+    - **`statusText`** kosong untuk HTTP/2, seperti di browser, karena
+      HTTP/2 tidak punya reason phrase.
+    - Tanpa TLS tetap HTTP/1.1. h2c dari D84 tidak dibuat, karena belum
+      ada cara memintanya di `fetch`.
+    - **Test:** `http2_serves_and_fetches_over_one_connection`.
+      - Server Hex dengan `Http.serve(~tls)`.
+      - Proxy di proses test menghitung koneksi TCP: 20 `fetch` paralel
+        (masing-masing 200 ms, selesai dalam 2 detik), body 1 MB dan POST
+        JSON memakai satu koneksi.
+      - Klien yang hanya menawarkan `http/1.1` tetap mendapat HTTP/1.1.
+      - `http_serves_over_tls` sekarang menawarkan `http/1.1` saja, karena
+        ia menulis HTTP/1.1 sendiri.
+    - **Kecepatan checker:** setelah T124, penjaga menandai
+      `compile.hex.ms` (6.567 ms). A/B dengan HEAD sebelum T124 pada
+      proyek 100 ribu baris: 6,48 detik dibanding 6,05 detik. Profilnya
+      menunjuk dua hal di checker yang sudah ada sebelumnya, tetapi baru
+      terpicu karena prelude sekarang membawa tipe yang memegang fungsi
+      dan lebih banyak variabel tipe:
+      - `mark_lacks` menghitung ulang Eq/Ord/Hash untuk semua tipe di
+        setiap file. Sekarang hanya tipe baru yang dihitung, kecuali ada
+        `impl` baru.
+      - Unifikasi coba-coba (`hint_after`, `try_unify`, dan konversi `?`)
+        menyalin seluruh `Subst`. Sekarang memakai snapshot dengan jurnal
+        perubahan, yang dibatalkan dengan `rollback`.
+      - Hasilnya proyek besar 5,45–5,59 detik, dibanding 6,12–6,17 detik
+        sebelum T124. `examples/todo-api` tetap sekitar +12 ms karena
+        modul prelude.
 
 ### F5. Halaman HTML
 

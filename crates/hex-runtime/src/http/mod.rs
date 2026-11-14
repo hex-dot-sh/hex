@@ -20,10 +20,14 @@
 //! - **Addresses** (D59.3): `[::]`, which takes IPv4 too, or `0.0.0.0`
 //!   where IPv6 is missing.
 //! - **HTTPS** (T123): with a `Tls` context, each connection does its TLS
-//!   handshake on its own task, within the idle time, with ALPN
+//!   handshake on its own task, within the idle time, with ALPN `h2` and
 //!   `http/1.1`; a handshake that fails closes the connection.
+//! - **HTTP/2** (T126, D84): a connection whose handshake chose `h2` is
+//!   served by [`h2::serve`], each stream on a task of its own, with the
+//!   same handler and limits.
 
 pub mod client;
+pub(crate) mod h2;
 pub mod hex;
 pub mod parse;
 
@@ -249,10 +253,10 @@ impl Server {
         self.state.port
     }
 
-    /// Serves HTTPS with `config`, offering ALPN `http/1.1`.
+    /// Serves HTTPS with `config`, offering ALPN `h2`, then `http/1.1`.
     pub fn with_tls(mut self, config: &rustls::ServerConfig) -> Server {
         let mut config = config.clone();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         self.tls = Some(Arc::new(config));
         self
     }
@@ -457,8 +461,8 @@ impl Drop for Busy<'_> {
 fn connection(
     mut stream: TcpStream,
     tls: Option<Arc<rustls::ServerConfig>>,
-    state: &State,
-    limits: &Limits,
+    state: &Arc<State>,
+    limits: &Arc<Limits>,
     handler: &Handler,
 ) {
     let Ok(registration) = register(&mut stream, Interest::READABLE | Interest::WRITABLE) else {
@@ -477,6 +481,7 @@ fn connection(
         buf: Vec::new(),
         tls,
     };
+    let mut first = true;
     loop {
         if conn.buf.is_empty() {
             let deadline = Instant::now() + limits.idle_time;
@@ -484,6 +489,25 @@ fn connection(
             if state.idle.run(|| conn.fill(deadline)).is_err() || state.idle.is_cancelled() {
                 return;
             }
+        }
+        // The handshake is done with the first bytes: HTTP/2 when it chose
+        // `h2`.
+        if std::mem::take(&mut first)
+            && conn
+                .tls
+                .as_ref()
+                .is_some_and(|tls| tls.alpn_protocol() == Some(b"h2"))
+        {
+            let Conn {
+                stream,
+                registration,
+                buf,
+                tls,
+            } = conn;
+            if let Some(tls) = tls {
+                h2::serve(stream, registration, *tls, buf, state, limits, handler);
+            }
+            return;
         }
         let _busy = Busy::new(state);
         let keep = state
