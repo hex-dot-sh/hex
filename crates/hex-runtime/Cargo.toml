@@ -26,3 +26,7 @@ serde = "1"
 # `Crypto`: hashes, HMAC, PBKDF2, AES-GCM, Ed25519 and secure random
 # (T121, D85); TLS uses it too (D83).
 ring = "0.17"
+# `Tls`, and HTTPS in `Http` (T122, T123, D83): rustls on ring, with the
+# system's root certificates.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"

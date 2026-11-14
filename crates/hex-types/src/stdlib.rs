@@ -154,6 +154,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/std/crypto.hex"),
     ),
     (
+        "Tls",
+        "std/tls.hex",
+        include_str!("../../../lib/std/tls.hex"),
+    ),
+    (
         "Url",
         "std/url.hex",
         include_str!("../../../lib/std/url.hex"),

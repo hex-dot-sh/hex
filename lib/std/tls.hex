@@ -1,0 +1,255 @@
+// Tls: TLS 1.2 and 1.3 like Node's `tls` (stdlib §5, D83, D95), through
+// rustls over the sockets of `Net`. `Tls.connect` checks the server's
+// certificate against the system's authorities, or `~ca`; `Tls.serve`
+// answers with a context from `Tls.createSecureContext`. A `Tls.socket`
+// has the `read`, `write` and `end` of `Net.Socket`.
+//
+// Each runtime call records how it went, as in `Net`: 1 to 8 are the
+// network errors of `Net.netError`, 9 a cancellation, 10 the end of the
+// stream, then 11 an expired certificate, 12 a certificate for another
+// name, 13 an unknown authority, 14 another TLS failure and 15 a PEM text
+// that cannot be used.
+
+/// Why a TLS call failed, with Node's message, such as
+/// `certificate has expired`.
+pub type tlsError =
+  | CertificateExpired(string)
+  | HostnameMismatch(string)
+  | UnknownAuthority(string)
+  | HandshakeFailed(string)
+  | InvalidCertificate(string)
+  | Network(Net.netError)
+
+/// A TLS connection (`Tls.connect`, or the handler of `Tls.serve`).
+pub opaque type socket = TlsHandle(() => unit)
+
+/// A server's certificate chain and key (`Tls.createSecureContext`).
+pub opaque type context = ContextHandle(() => unit)
+
+/// The other side's certificate, as Node's `getPeerCertificate` gives it.
+pub type peerCertificate = {
+  subject: Map.t<string, string>,
+  issuer: Map.t<string, string>,
+  subjectAltName: string,
+  validFrom: string,
+  validTo: string,
+  serialNumber: string,
+  fingerprint256: string,
+  raw: bytes,
+}
+
+let status: () => int
+let problem: () => string
+let cancelled: () => bool
+let stop: () => unit
+
+// The error for a `status` and its `problem`.
+let failure = (code: int, message: string): tlsError =>
+  switch code {
+  | 11 => CertificateExpired(message)
+  | 12 => HostnameMismatch(message)
+  | 13 => UnknownAuthority(message)
+  | 14 => HandshakeFailed(message)
+  | 15 => InvalidCertificate(message)
+  | _ => Network(Net.failure(code, message))
+  }
+
+/// The message for the error, Node's where Node has one.
+pub let message = (e: tlsError): string =>
+  switch e {
+  | CertificateExpired(m) => m
+  | HostnameMismatch(m) => m
+  | UnknownAuthority(m) => m
+  | HandshakeFailed(m) => m
+  | InvalidCertificate(m) => m
+  | Network(n) => Net.message(n)
+  }
+
+impl Show for tlsError = {
+  let show = e => message(e)
+}
+
+let connectRaw: (string, int, string, string, array<string>, bool) => socket
+let secured: (Net.socket, string, string, string, array<string>, bool) => socket
+let readRaw: socket => bytes
+let writeRaw: (socket, bytes) => unit
+let endRaw: socket => unit
+let netOf: socket => Net.socket
+let alpnRaw: socket => string
+let certificateRaw: socket => bytes
+let certificateField: (bytes, int) => string
+let contextRaw: (string, string, string) => context
+@onTask(2)
+let serveRaw: (Net.server, context, socket => unit) => int
+
+/// A TLS connection to `host` and `port`, as Node's `tls.connect`:
+/// - the server's certificate must be for `~servername` (`host` without
+///   it) and come from one of the system's authorities, or of the PEM
+///   certificates in `~ca`;
+/// - `~alpnProtocols` are offered in order (`Socket.alpnProtocol`);
+/// - `~socket` upgrades an open `Net` connection instead of opening one,
+///   as `tls.connect({socket})`; `host` still names the server;
+/// - `~rejectUnauthorized=false` accepts any certificate, and says so once
+///   on standard error.
+pub let connect = (
+  ~host: string,
+  ~port: int,
+  ~servername: option<string>=?,
+  ~ca: option<string>=?,
+  ~alpnProtocols: option<array<string>>=?,
+  ~socket: option<Net.socket>=?,
+  ~rejectUnauthorized: option<bool>=?,
+): result<socket, tlsError> => {
+  let name = servername->Option.getOr("")
+  let authorities = ca->Option.getOr("")
+  let alpn = alpnProtocols->Option.getOr([])
+  let check = rejectUnauthorized->Option.getOr(true)
+  let s = switch socket {
+  | Some(net) => secured(net, host, name, authorities, alpn, check)
+  | None => connectRaw(host, port, name, authorities, alpn, check)
+  }
+  let code = status()
+  if cancelled() { stop() }
+  if code == 0 { Ok(s) } else { Error(failure(code, problem())) }
+}
+
+/// A server's settings from PEM texts, as Node's
+/// `tls.createSecureContext`: its private key, its certificate, and in
+/// `~ca` the authorities that complete the chain it sends.
+pub let createSecureContext = (
+  ~key: string,
+  ~cert: string,
+  ~ca: option<string>=?,
+): result<context, tlsError> => {
+  let c = contextRaw(key, cert, ca->Option.getOr(""))
+  let code = status()
+  if code == 0 { Ok(c) } else { Error(failure(code, problem())) }
+}
+
+/// A context from a certificate file and a key file, both PEM.
+pub let fromFiles = (cert: string, key: string): result<context, tlsError> => {
+  let read = (path: string): result<string, tlsError> =>
+    switch Fs.readText(path) {
+    | Ok(text) => Ok(text)
+    | Error(e) => Error(InvalidCertificate(`cannot read ${path}: ${e}`))
+    }
+  createSecureContext(~key=read(key)?, ~cert=read(cert)?)
+}
+
+/// Listens on `port` and runs `handler` with each connection once its
+/// handshake is done, each on a task of its own, as
+/// `tls.createServer(options, handler).listen(port)`. A connection whose
+/// handshake fails is closed. Runs until SIGTERM or SIGINT, then waits up
+/// to 10 seconds for open connections. An `Error` from the handler is
+/// logged.
+pub let serve = (
+  handler: socket => result<unit, 'e>,
+  ~port: int,
+  ~context: context,
+  ~host: option<string>=?,
+): result<unit, tlsError> where 'e: Show => {
+  let listened = switch host {
+  | Some(h) => Net.listen(~port, ~host=h)
+  | None => Net.listen(~port)
+  }
+  let server = switch listened {
+  | Ok(s) => s
+  | Error(e) => return Error(Network(e))
+  }
+  let code = serveRaw(server, context, socket =>
+    switch handler(socket) {
+    | Ok() => ()
+    | Error(e) => Log.error("connection failed", ~fields=[("error", `${e}`)])
+    })
+  if cancelled() { stop() }
+  if code == 0 { Ok() } else { Error(failure(code, problem())) }
+}
+
+// The `key=value` lines of a name as a map.
+let nameOf = (lines: string): Map.t<string, string> => {
+  let mut pairs = []
+  for line in lines->String.split("\n") {
+    switch line->String.indexOf("=") {
+    | Some(i) =>
+      pairs
+      ->Array.push(
+        (
+          line->String.slice(0, i),
+          line->String.slice(i + 1, String.length(line)),
+        ),
+      )
+    | None => ()
+    }
+  }
+  Map.fromEntries(pairs)
+}
+
+pub module Socket = {
+  /// A TLS connection.
+  pub type t = socket
+
+  /// The plain bytes that arrived next, waiting for them: up to 64 KiB, or
+  /// `None` once the other side has ended.
+  pub let read = (s: socket): result<option<bytes>, tlsError> => {
+    let b = readRaw(s)
+    let code = status()
+    if cancelled() { stop() }
+    switch code {
+    | 0 => Ok(Some(b))
+    | 10 => Ok(None)
+    | _ => Error(failure(code, problem()))
+    }
+  }
+
+  /// Sends all of `data`, encrypted.
+  pub let write = (s: socket, data: bytes): result<unit, tlsError> => {
+    writeRaw(s, data)
+    let code = status()
+    if cancelled() { stop() }
+    if code == 0 { Ok() } else { Error(failure(code, problem())) }
+  }
+
+  /// Ends the connection: TLS's `close_notify`, then the end of the
+  /// stream, as Node's `socket.end()`.
+  pub let end = (s: socket): unit => endRaw(s)
+
+  /// The protocol ALPN chose, or `None`.
+  pub let alpnProtocol = (s: socket): option<string> => {
+    let chosen = alpnRaw(s)
+    if chosen == "" { None } else { Some(chosen) }
+  }
+
+  /// The other side's certificate, or `None` when it sent none.
+  pub let getPeerCertificate = (s: socket): option<peerCertificate> => {
+    let der = certificateRaw(s)
+    if Bytes.length(der) == 0 {
+      None
+    } else {
+      Some(
+        {
+          subject: nameOf(certificateField(der, 0)),
+          issuer: nameOf(certificateField(der, 1)),
+          subjectAltName: certificateField(der, 2),
+          validFrom: certificateField(der, 3),
+          validTo: certificateField(der, 4),
+          serialNumber: certificateField(der, 5),
+          fingerprint256: certificateField(der, 6),
+          raw: der,
+        },
+      )
+    }
+  }
+
+  /// The other side's address and port.
+  pub let remoteAddress = (s: socket): Net.address =>
+    Net.Socket.remoteAddress(netOf(s))
+
+  /// This side's address and port.
+  pub let localAddress = (s: socket): Net.address =>
+    Net.Socket.localAddress(netOf(s))
+
+  /// A `read` or `write` that waits longer than `d` fails with
+  /// `TimedOut`; `Duration.seconds(0)` waits for ever.
+  pub let setTimeout = (s: socket, d: Duration.t): unit =>
+    Net.Socket.setTimeout(netOf(s), d)
+}

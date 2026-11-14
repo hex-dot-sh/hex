@@ -168,6 +168,18 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Crypto", "signRaw", "hex_crypto_sign"),
     ("Crypto", "verifyRaw", "hex_crypto_verify"),
     ("Crypto", "seededNew", "hex_crypto_seeded"),
+    ("Tls", "status", "hex_net_status"),
+    ("Tls", "problem", "hex_net_problem"),
+    ("Tls", "connectRaw", "hex_tls_connect"),
+    ("Tls", "secured", "hex_tls_upgrade"),
+    ("Tls", "readRaw", "hex_tls_read"),
+    ("Tls", "writeRaw", "hex_tls_write"),
+    ("Tls", "endRaw", "hex_tls_end"),
+    ("Tls", "netOf", "hex_tls_net_socket"),
+    ("Tls", "alpnRaw", "hex_tls_alpn"),
+    ("Tls", "certificateRaw", "hex_tls_peer_certificate"),
+    ("Tls", "certificateField", "hex_tls_certificate_field"),
+    ("Tls", "contextRaw", "hex_tls_context"),
     ("Fs", "memoryNew", "hex_fs_memory_new"),
     ("Arena", "enter", "hex_arena_enter"),
     ("Json", "printNode", "hex_json_print"),
@@ -551,6 +563,15 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_net_serve", vec![*server, *closure, call]),
                 )
             }
+            // `Tls.serve` (T122): the same, after each handshake.
+            (("Tls", "serveRaw"), [server, context, closure]) => {
+                let call = self.cx.object_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    I64,
+                    Value::Runtime("hex_tls_serve", vec![*server, *context, *closure, call]),
+                )
+            }
             // How long ago a `Time.t` was, by its monotonic clock, its first
             // field (T72).
             (("Time", "since"), [start]) => {
@@ -628,15 +649,16 @@ impl Builder<'_, '_> {
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,
-            (("Fs" | "Shared" | "Net" | "Dns" | "Dgram", "cancelled"), []) => {
+            (("Fs" | "Shared" | "Net" | "Dns" | "Dgram" | "Tls", "cancelled"), []) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
             (("Task", "rethrow") | ("Fs" | "Crypto", "unwind"), [])
-            | (("Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram", "stop"), []) => {
-                self.leave(Stmt::Unwind)
-            }
+            | (
+                ("Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram" | "Tls", "stop"),
+                [],
+            ) => self.leave(Stmt::Unwind),
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;

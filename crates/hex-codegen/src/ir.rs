@@ -360,6 +360,8 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_task_timeout",
     "hex_http_serve",
     "hex_net_serve",
+    "hex_tls_serve",
+    "hex_http_serve_tls",
     "hex_test_add",
     "hex_test_add_example",
     "hex_test_run",

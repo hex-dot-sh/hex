@@ -1818,3 +1818,23 @@ let wrong = Crypto.sign(pair.publicKey, Bytes.alloc(1))
 "#
     ));
 }
+
+#[test]
+fn tls_signatures_like_node() {
+    // T122 (D95): `Tls` like Node's `tls`, with labeled options; a
+    // `Tls.socket` has the reads and writes of `Net.Socket`, with
+    // `tlsError`, and `~socket` takes a `Net.socket`.
+    insta::assert_snapshot!(dump(
+        r#"let opened = Tls.connect(~host="localhost", ~port=443, ~alpnProtocols=["h2"])
+let upgrade = (s: Net.socket) => Tls.connect(~host="db", ~port=5432, ~socket=s, ~rejectUnauthorized=false)
+let read = Tls.Socket.read
+let write = Tls.Socket.write
+let chosen = (s: Tls.socket) => s->Tls.Socket.alpnProtocol
+let certificate = (s: Tls.socket) => s->Tls.Socket.getPeerCertificate
+let context = Tls.createSecureContext(~key="", ~cert="")
+let files = Tls.fromFiles("cert.pem", "key.pem")
+let message = Tls.message
+let wrong = Tls.connect(~host="localhost", ~port=443, ~socket="x")
+"#
+    ));
+}

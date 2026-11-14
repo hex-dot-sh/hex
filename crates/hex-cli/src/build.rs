@@ -372,6 +372,12 @@ fn link(object: &Path, runtime: &Path, natives: &[PathBuf], output: &Path) -> Re
     } else {
         cc.arg("-Wl,--gc-sections");
     }
+    // `Tls` reads the system's root certificates from the keychain (T122):
+    // programs that do not use it do not load the frameworks.
+    if cfg!(target_os = "macos") {
+        cc.args(["-framework", "Security", "-framework", "CoreFoundation"]);
+        cc.arg("-Wl,-dead_strip_dylibs");
+    }
     // What the Rust standard library in the runtime needs.
     if cfg!(target_os = "linux") {
         cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);

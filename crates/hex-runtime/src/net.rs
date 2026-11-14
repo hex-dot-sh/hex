@@ -30,20 +30,20 @@ use crate::scope::Cancel;
 use crate::unwind::{enter, take_failure, Entry};
 
 /// Worked.
-const OK: i64 = 0;
-const REFUSED: i64 = 1;
-const RESET: i64 = 2;
-const TIMED_OUT: i64 = 3;
-const IN_USE: i64 = 4;
-const NOT_FOUND: i64 = 5;
-const BROKEN_PIPE: i64 = 6;
-const UNREACHABLE: i64 = 7;
+pub(crate) const OK: i64 = 0;
+pub(crate) const REFUSED: i64 = 1;
+pub(crate) const RESET: i64 = 2;
+pub(crate) const TIMED_OUT: i64 = 3;
+pub(crate) const IN_USE: i64 = 4;
+pub(crate) const NOT_FOUND: i64 = 5;
+pub(crate) const BROKEN_PIPE: i64 = 6;
+pub(crate) const UNREACHABLE: i64 = 7;
 /// `Other`, any other error.
-const OTHER: i64 = 8;
+pub(crate) const OTHER: i64 = 8;
 /// The task was cancelled while it waited; the stdlib unwinds.
-const CANCELLED: i64 = 9;
+pub(crate) const CANCELLED: i64 = 9;
 /// A read found the end of the stream.
-const END: i64 = 10;
+pub(crate) const END: i64 = 10;
 
 thread_local! {
     /// How the last call went, and Node's message for it.
@@ -53,16 +53,16 @@ thread_local! {
 /// Sets the outcome for this thread. Not inlined: a caller that waited may
 /// be on another thread than before the wait.
 #[inline(never)]
-fn set_last(code: i64, message: String) {
+pub(crate) fn set_last(code: i64, message: String) {
     LAST.with(|l| *l.borrow_mut() = (code, message));
 }
 
-fn ok() {
+pub(crate) fn ok() {
     set_last(OK, String::new());
 }
 
 /// Records `error` from `call` on `address`, as Node writes it.
-fn record(call: &str, error: &io::Error, address: &str) {
+pub(crate) fn record(call: &str, error: &io::Error, address: &str) {
     let (status, code) = classify(error);
     let message = if address.is_empty() {
         format!("{call} {code}")
@@ -73,7 +73,7 @@ fn record(call: &str, error: &io::Error, address: &str) {
 }
 
 /// The status and Node's code for `error`.
-fn classify(error: &io::Error) -> (i64, &'static str) {
+pub(crate) fn classify(error: &io::Error) -> (i64, &'static str) {
     if let Some(errno) = error.raw_os_error() {
         let found = match errno {
             libc::ECONNREFUSED => Some((REFUSED, "ECONNREFUSED")),
@@ -108,40 +108,40 @@ fn classify(error: &io::Error) -> (i64, &'static str) {
 }
 
 /// Records how a wait that did not end `Ready` ended.
-fn record_wait(call: &str, wait: Wait, address: &str) {
+pub(crate) fn record_wait(call: &str, wait: Wait, address: &str) {
     match wait {
         Wait::Cancelled => set_last(CANCELLED, String::new()),
         _ => record(call, &io::Error::from(ErrorKind::TimedOut), address),
     }
 }
 
-fn text(s: &str) -> *mut Header {
+pub(crate) fn text(s: &str) -> *mut Header {
     crate::string::string_of(s.as_bytes())
 }
 
-unsafe fn str_of<'a>(s: *const Header) -> &'a str {
+pub(crate) unsafe fn str_of<'a>(s: *const Header) -> &'a str {
     std::str::from_utf8_unchecked(crate::string::bytes(s))
 }
 
 /// How Node writes an address and port: `127.0.0.1:80`, `::1:80`.
-fn shown(addr: &SocketAddr) -> String {
+pub(crate) fn shown(addr: &SocketAddr) -> String {
     format!("{}:{}", addr.ip(), addr.port())
 }
 
 /// No deadline.
-fn forever() -> Option<Instant> {
+pub(crate) fn forever() -> Option<Instant> {
     None
 }
 
 /// The deadline `ns` nanoseconds from now, or none for 0 or less.
-fn deadline_in(ns: i64) -> Option<Instant> {
+pub(crate) fn deadline_in(ns: i64) -> Option<Instant> {
     (ns > 0).then(|| Instant::now() + Duration::from_nanos(ns as u64))
 }
 
 /// Waits until `registration` may be readable (`read`) or writable, until
 /// `deadline` if there is one. The reactor's poll takes a bounded timeout,
 /// so a wait with no deadline is a series of waits of an hour.
-fn wait_for(registration: &Registration, read: bool, deadline: Option<Instant>) -> Wait {
+pub(crate) fn wait_for(registration: &Registration, read: bool, deadline: Option<Instant>) -> Wait {
     loop {
         let step = Instant::now() + Duration::from_secs(3600);
         let until = deadline.map_or(step, |d| d.min(step));
@@ -159,7 +159,7 @@ fn wait_for(registration: &Registration, read: bool, deadline: Option<Instant>) 
 
 /// Writing to a socket the peer closed must give `EPIPE`, not end the
 /// program, as in Node.
-fn ignore_sigpipe() {
+pub(crate) fn ignore_sigpipe() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     // SAFETY: setting a signal's disposition to ignore.
     ONCE.call_once(|| unsafe {
@@ -169,7 +169,7 @@ fn ignore_sigpipe() {
 
 /// The addresses of `host` and `port`, from the system's resolver on the
 /// blocking pool; a failure is recorded as Node's `ENOTFOUND`.
-fn resolve(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+pub(crate) fn resolve(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
     let name = host.to_string();
     let found = crate::blocking::blocking(move || {
         (name.as_str(), port)
@@ -186,7 +186,10 @@ fn resolve(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
 }
 
 /// An object holding `inner`, which its drop function `drop` frees.
-fn handle<T>(inner: Arc<T>, drop: unsafe extern "C" fn(*mut Header, u64)) -> *mut Header {
+pub(crate) fn handle<T>(
+    inner: Arc<T>,
+    drop: unsafe extern "C" fn(*mut Header, u64),
+) -> *mut Header {
     #[repr(C)]
     struct Handle {
         header: Header,
@@ -205,7 +208,7 @@ fn handle<T>(inner: Arc<T>, drop: unsafe extern "C" fn(*mut Header, u64)) -> *mu
 /// # Safety
 ///
 /// `object` must be a live handle made with a `T`.
-unsafe fn inner_of<T>(object: *const Header) -> Arc<T> {
+pub(crate) unsafe fn inner_of<T>(object: *const Header) -> Arc<T> {
     let raw = object.cast::<u8>().add(std::mem::size_of::<Header>()) as *const *const T;
     let raw = raw.read();
     Arc::increment_strong_count(raw);
@@ -217,7 +220,7 @@ unsafe fn inner_of<T>(object: *const Header) -> Arc<T> {
 /// # Safety
 ///
 /// `object` must be a handle made with a `T`, being freed.
-unsafe fn release<T>(object: *mut Header, mode: u64) {
+pub(crate) unsafe fn release<T>(object: *mut Header, mode: u64) {
     if mode == RELEASE {
         let raw = object.cast::<u8>().add(std::mem::size_of::<Header>()) as *const *const T;
         drop(Arc::from_raw(raw.read()));
@@ -225,7 +228,7 @@ unsafe fn release<T>(object: *mut Header, mode: u64) {
 }
 
 /// A listening TCP server, or the empty one a failed `listen` gives.
-struct Server {
+pub(crate) struct Server {
     // Dropped first: the reactor stops reporting before the socket closes.
     registration: Option<Registration>,
     listener: Option<TcpListener>,
@@ -237,23 +240,23 @@ unsafe extern "C" fn drop_server(object: *mut Header, mode: u64) {
 }
 
 /// A TCP connection, or the empty one a failed call gives.
-struct Socket {
-    registration: Option<Registration>,
-    stream: Option<TcpStream>,
-    local: Option<SocketAddr>,
-    peer: Option<SocketAddr>,
+pub(crate) struct Socket {
+    pub(crate) registration: Option<Registration>,
+    pub(crate) stream: Option<TcpStream>,
+    pub(crate) local: Option<SocketAddr>,
+    pub(crate) peer: Option<SocketAddr>,
     /// `setTimeout`, in nanoseconds; 0 for none.
-    timeout: AtomicI64,
-    reading: AtomicBool,
-    writing: AtomicBool,
+    pub(crate) timeout: AtomicI64,
+    pub(crate) reading: AtomicBool,
+    pub(crate) writing: AtomicBool,
 }
 
-unsafe extern "C" fn drop_socket(object: *mut Header, mode: u64) {
+pub(crate) unsafe extern "C" fn drop_socket(object: *mut Header, mode: u64) {
     release::<Socket>(object, mode);
 }
 
 impl Socket {
-    fn empty() -> Socket {
+    pub(crate) fn empty() -> Socket {
         Socket {
             registration: None,
             stream: None,
@@ -276,20 +279,20 @@ impl Socket {
         })
     }
 
-    fn peer_text(&self) -> String {
+    pub(crate) fn peer_text(&self) -> String {
         self.peer.as_ref().map(shown).unwrap_or_default()
     }
 
-    fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         deadline_in(self.timeout.load(Ordering::Acquire))
     }
 }
 
 /// Marks a direction of a socket busy while one task uses it.
-struct Busy<'a>(&'a AtomicBool);
+pub(crate) struct Busy<'a>(&'a AtomicBool);
 
 impl<'a> Busy<'a> {
-    fn take(flag: &'a AtomicBool, call: &str) -> Option<Busy<'a>> {
+    pub(crate) fn take(flag: &'a AtomicBool, call: &str) -> Option<Busy<'a>> {
         if flag.swap(true, Ordering::AcqRel) {
             set_last(
                 OTHER,
@@ -420,7 +423,7 @@ pub unsafe extern "C" fn hex_net_accept(server: *const Header) -> *mut Header {
 }
 
 /// One connection, or `None` for a failure worth trying again after.
-fn accept_one(
+pub(crate) fn accept_one(
     listener: &TcpListener,
     registration: &Registration,
     deadline: Option<Instant>,
@@ -496,6 +499,24 @@ pub unsafe extern "C" fn hex_net_serve(
     closure: *mut Header,
     call: u64,
 ) -> i64 {
+    serve_with(server, closure, call, |socket| {
+        Some(handle(Arc::new(socket), drop_socket))
+    })
+}
+
+/// `hex_net_serve`, where `open` turns each connection into the object the
+/// closure gets, on the connection's task; `None` drops the connection
+/// (`Tls.serve`, whose handshake failed).
+///
+/// # Safety
+///
+/// As for [`hex_net_serve`].
+pub(crate) unsafe fn serve_with(
+    server: *mut Header,
+    closure: *mut Header,
+    call: u64,
+    open: impl Fn(Socket) -> Option<*mut Header> + Clone + Send + 'static,
+) -> i64 {
     crate::io::flush_stdout();
     let inner = inner_of::<Server>(server);
     hex_dec(server);
@@ -529,9 +550,15 @@ pub unsafe extern "C" fn hex_net_serve(
         match accept_one(listener, registration, forever()) {
             Ok(Some(socket)) => {
                 let serving = serving.clone();
+                let open = open.clone();
                 serving.open.fetch_add(1, Ordering::AcqRel);
                 let spawned = crate::sched::spawn(move || {
-                    serving.work.run(|| connection(shared, socket));
+                    serving.work.run(|| {
+                        let peer = socket.peer_text();
+                        if let Some(object) = open(socket) {
+                            connection(shared, object, peer);
+                        }
+                    });
                     serving.open.fetch_sub(1, Ordering::AcqRel);
                 });
                 if spawned.is_err() {
@@ -553,10 +580,8 @@ pub unsafe extern "C" fn hex_net_serve(
 }
 
 /// Runs the closure for one connection; a panic is logged.
-fn connection(closure: Closure, socket: Socket) {
+fn connection(closure: Closure, object: *mut Header, peer: String) {
     let Closure(closure, call) = closure;
-    let peer = socket.peer_text();
-    let object = handle(Arc::new(socket), drop_socket);
     // SAFETY: the call takes over a reference to the closure and to the
     // socket.
     let finished = unsafe {
@@ -588,38 +613,45 @@ pub unsafe extern "C" fn hex_net_connect(
     port: i64,
     timeout: i64,
 ) -> *mut Header {
+    let socket = connect_to(str_of(host), port, timeout).unwrap_or_else(Socket::empty);
+    handle(Arc::new(socket), drop_socket)
+}
+
+/// A connection to `host` and `port`, trying each of its addresses in
+/// turn, each until `timeout` nanoseconds have passed (none for 0); `None`
+/// once the failure is recorded.
+pub(crate) fn connect_to(host: &str, port: i64, timeout: i64) -> Option<Socket> {
     ignore_sigpipe();
-    let empty = || handle(Arc::new(Socket::empty()), drop_socket);
-    let host = str_of(host).to_string();
     let Ok(port) = u16::try_from(port) else {
         set_last(OTHER, format!("connect ERR_SOCKET_BAD_PORT {port}"));
-        return empty();
+        return None;
     };
-    let Some(addrs) = resolve(&host, port) else {
-        return empty();
-    };
+    let addrs = resolve(host, port)?;
     let deadline = deadline_in(timeout);
     for (i, addr) in addrs.iter().enumerate() {
         let last = i + 1 == addrs.len();
         match connect_one(*addr, deadline) {
             Ok(socket) => {
                 ok();
-                return handle(Arc::new(socket), drop_socket);
+                return Some(socket);
             }
             Err(Some(wait)) => {
                 record_wait("connect", wait, &shown(addr));
-                return empty();
+                return None;
             }
-            Err(None) if last => return empty(),
+            Err(None) if last => return None,
             Err(None) => {}
         }
     }
-    empty()
+    None
 }
 
 /// Connects to `addr`; on failure, records it and gives `None`, or the
 /// wait that stopped it.
-fn connect_one(addr: SocketAddr, deadline: Option<Instant>) -> Result<Socket, Option<Wait>> {
+pub(crate) fn connect_one(
+    addr: SocketAddr,
+    deadline: Option<Instant>,
+) -> Result<Socket, Option<Wait>> {
     let fail = |error: io::Error| {
         record("connect", &error, &shown(&addr));
         None

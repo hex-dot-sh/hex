@@ -4,15 +4,14 @@
 // come from the system, or from `Crypto.withSeed` in tests (stdlib §7).
 
 /// Why a key was refused, or why `unseal` could not open the data.
-pub type cryptoError =
-  | InvalidKey(string)
-  | DecryptionFailed
+pub type cryptoError = InvalidKey(string) | DecryptionFailed
 
 /// The message for the error.
 pub let message = (e: cryptoError): string =>
   switch e {
   | InvalidKey(m) => m
-  | DecryptionFailed => "unable to authenticate data: the key, the additional data or the sealed bytes are wrong"
+  | DecryptionFailed =>
+    "unable to authenticate data: the key, the additional data or the sealed bytes are wrong"
   }
 
 impl Show for cryptoError = {
@@ -72,21 +71,22 @@ pub let hmacSha512 = (key: bytes, data: bytes): bytes => hmac(key, data, 1)
 /// PBKDF2-HMAC-SHA-256 and `~iterations` rounds. Panics when
 /// `~iterations` is not from 1 to 4294967295 or `~length` is negative,
 /// where Node throws a RangeError.
-pub let pbkdf2Sha256 = (password: bytes, salt: bytes, ~iterations: int, ~length: int): bytes => {
+pub let pbkdf2Sha256 = (
+  password: bytes,
+  salt: bytes,
+  ~iterations: int,
+  ~length: int,
+): bytes => {
   if iterations < 1 || iterations > 4294967295 {
     panic(`iterations ${iterations} must be from 1 to 4294967295`)
   }
-  if length < 0 {
-    panic(`length ${length} must not be negative`)
-  }
+  if length < 0 { panic(`length ${length} must not be negative`) }
   pbkdf2(password, salt, iterations, length)
 }
 
 /// `n` secure random bytes. Panics when `n` is negative.
 pub let randomBytes = (n: int): bytes => {
-  if n < 0 {
-    panic(`size ${n} must not be negative`)
-  }
+  if n < 0 { panic(`size ${n} must not be negative`) }
   randomRaw(n)
 }
 
@@ -94,9 +94,7 @@ pub let randomBytes = (n: int): bytes => {
 /// equally likely, as Node's `crypto.randomInt`. Panics when `max` is not
 /// above `min`.
 pub let randomInt = (min: int, max: int): int => {
-  if max <= min {
-    panic(`max ${max} must be greater than min ${min}`)
-  }
+  if max <= min { panic(`max ${max} must be greater than min ${min}`) }
   randomIntRaw(min, max)
 }
 
@@ -135,7 +133,11 @@ pub let seal = (k: key, data: bytes, ~additionalData: option<bytes>=?): bytes =>
 
 /// The data `seal` sealed under `k`, or `DecryptionFailed` when the key or
 /// `~additionalData` differ or a byte of `sealed` changed.
-pub let unseal = (k: key, sealed: bytes, ~additionalData: option<bytes>=?): result<bytes, cryptoError> => {
+pub let unseal = (
+  k: key,
+  sealed: bytes,
+  ~additionalData: option<bytes>=?,
+): result<bytes, cryptoError> => {
   let data = openRaw(keyBytes(k), sealed, noData(additionalData))
   if status() == 0 { Ok(data) } else { Error(DecryptionFailed) }
 }
@@ -152,7 +154,11 @@ pub let ed25519PrivateKey = (raw: bytes): result<privateKey, cryptoError> =>
   if Bytes.length(raw) == 32 {
     Ok(PrivateKey(raw))
   } else {
-    Error(InvalidKey(`an Ed25519 private key is 32 bytes, not ${Bytes.length(raw)}`))
+    Error(
+      InvalidKey(
+        `an Ed25519 private key is 32 bytes, not ${Bytes.length(raw)}`,
+      ),
+    )
   }
 
 /// The Ed25519 public key in `raw`, 32 bytes.
@@ -160,7 +166,9 @@ pub let ed25519PublicKey = (raw: bytes): result<publicKey, cryptoError> =>
   if Bytes.length(raw) == 32 {
     Ok(PublicKey(raw))
   } else {
-    Error(InvalidKey(`an Ed25519 public key is 32 bytes, not ${Bytes.length(raw)}`))
+    Error(
+      InvalidKey(`an Ed25519 public key is 32 bytes, not ${Bytes.length(raw)}`),
+    )
   }
 
 /// The 32 bytes of a public key, to send it to whoever verifies.
@@ -176,7 +184,8 @@ pub let privateKeyBytes = (k: privateKey): bytes =>
   }
 
 /// The 64-byte Ed25519 signature of `data`.
-pub let sign = (k: privateKey, data: bytes): bytes => signRaw(privateKeyBytes(k), data)
+pub let sign = (k: privateKey, data: bytes): bytes =>
+  signRaw(privateKeyBytes(k), data)
 
 /// Whether `signature` is the Ed25519 signature of `data` under `k`.
 pub let verify = (k: publicKey, data: bytes, signature: bytes): bool =>

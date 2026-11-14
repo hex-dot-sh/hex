@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let opened = Tls.connect(~host=\"localhost\", ~port=443, ~alpnProtocols=[\"h2\"])\nlet upgrade = (s: Net.socket) => Tls.connect(~host=\"db\", ~port=5432, ~socket=s, ~rejectUnauthorized=false)\nlet read = Tls.Socket.read\nlet write = Tls.Socket.write\nlet chosen = (s: Tls.socket) => s->Tls.Socket.alpnProtocol\nlet certificate = (s: Tls.socket) => s->Tls.Socket.getPeerCertificate\nlet context = Tls.createSecureContext(~key=\"\", ~cert=\"\")\nlet files = Tls.fromFiles(\"cert.pem\", \"key.pem\")\nlet message = Tls.message\nlet wrong = Tls.connect(~host=\"localhost\", ~port=443, ~socket=\"x\")\n\"#)"
+---
+opened: result<Tls.socket, Tls.tlsError>
+upgrade: Net.socket => result<Tls.socket, Tls.tlsError>
+read: Tls.socket => result<option<bytes>, Tls.tlsError>
+write: (Tls.socket, bytes) => result<unit, Tls.tlsError>
+chosen: Tls.socket => option<string>
+certificate: Tls.socket => option<Tls.peerCertificate>
+context: result<Tls.context, Tls.tlsError>
+files: result<Tls.context, Tls.tlsError>
+message: Tls.tlsError => string
+wrong: result<Tls.socket, Tls.tlsError>
+
+error: mismatched types
+  --> test.hex:10:63
+   |
+10 | let wrong = Tls.connect(~host="localhost", ~port=443, ~socket="x")
+   |             ----------- the parameter's type comes from here
+   |                                                               ^^^ expected `Net.socket`, found `string`

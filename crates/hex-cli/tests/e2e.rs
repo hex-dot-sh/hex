@@ -7105,3 +7105,176 @@ fn crypto_checks_its_arguments() {
         );
     }
 }
+
+/// The TLS server of the `Tls` tests: answers the first thing each
+/// connection sends in uppercase, with the certificate `HEX_TLS_CERT` and
+/// the chain `HEX_TLS_CA` from `HEX_TLS_DIR`.
+const TLS_SERVER: &str = r#"let shout = (conn: Tls.socket): result<unit, Tls.tlsError> => {
+  let got = conn->Tls.Socket.read?->Option.getOr(Bytes.alloc(0))
+  let text = got->Bytes.toString->Result.getOr("")
+  conn->Tls.Socket.write(Bytes.fromString(text->String.toUpperCase))?
+  conn->Tls.Socket.end
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let file = (name: string): result<string, Error.t> => Fs.readText(`${dir}/${name}`)->Error.context(name)
+  let key = file("server-key.pem")?
+  let cert = file(Env.get("HEX_TLS_CERT")->Option.getOr("server.pem"))?
+  let context = switch Env.get("HEX_TLS_CA") {
+  | Some(ca) => Tls.createSecureContext(~key, ~cert, ~ca=file(ca)?)?
+  | None => Tls.createSecureContext(~key, ~cert)?
+  }
+  Console.log("listening")
+  Tls.serve(shout, ~port, ~context)?
+  Console.log("stopped")
+  Ok()
+}
+"#;
+
+fn tls_dir() -> String {
+    format!("{}/tests/tls", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn tls_server(name: &str, cert: &str, ca: Option<&str>) -> Served {
+    let dir = tls_dir();
+    let mut env = vec![("HEX_TLS_DIR", dir.as_str()), ("HEX_TLS_CERT", cert)];
+    if let Some(ca) = ca {
+        env.push(("HEX_TLS_CA", ca));
+    }
+    Served::start_with(name, TLS_SERVER, &env)
+}
+
+#[test]
+fn tls_clients_check_certificates() {
+    // T122 (D83, D95): `Tls.connect` against servers with a test CA's
+    // certificates: one for localhost and 127.0.0.1, an expired one, and
+    // one signed by an intermediate the server sends from `~ca`. The
+    // server stays up after handshakes that fail; `~socket` upgrades a
+    // `Net` connection; `~rejectUnauthorized=false` warns once.
+    let good = tls_server("tlsgood", "server.pem", None);
+    let expired = tls_server("tlsexpired", "expired.pem", None);
+    let chained = tls_server("tlschained", "chained.pem", Some("inter.pem"));
+    let closed = free_port();
+    let run = run(
+        "tlsclient",
+        r#"let kind = (e: Tls.tlsError): string =>
+  switch e {
+  | Tls.CertificateExpired(_) => "CertificateExpired"
+  | Tls.HostnameMismatch(_) => "HostnameMismatch"
+  | Tls.UnknownAuthority(_) => "UnknownAuthority"
+  | Tls.HandshakeFailed(_) => "HandshakeFailed"
+  | Tls.InvalidCertificate(_) => "InvalidCertificate"
+  | Tls.Network(n) => `Network(${Net.code(n)})`
+  }
+
+let ask = (s: Tls.socket): result<string, Tls.tlsError> => {
+  s->Tls.Socket.write(Bytes.fromString("hello"))?
+  let mut got = Bytes.alloc(0)
+  let mut going = true
+  while going {
+    switch s->Tls.Socket.read? {
+    | Some(part) => got->Bytes.append(part)
+    | None => going = false
+    }
+  }
+  Ok(got->Bytes.toString->Result.getOr("?"))
+}
+
+let line = (name: string, r: result<Tls.socket, Tls.tlsError>): unit => {
+  let said = switch r {
+  | Ok(s) => switch ask(s) {
+    | Ok(answer) => answer
+    | Error(e) => `${kind(e)}: ${e}`
+    }
+  | Error(e) => `${kind(e)}: ${e}`
+  }
+  Console.log(`${name}: ${said}`)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = (i: int) => args->Array.at(i)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
+  let dir = args->Array.at(4)->Option.getOr(".")
+  let ca = Fs.readText(`${dir}/ca.pem`)?
+  let other = Fs.readText(`${dir}/other-ca.pem`)?
+  let (good, expired, chained, closed) = (port(0), port(1), port(2), port(3))
+
+  line("good", Tls.connect(~host="localhost", ~port=good, ~ca))
+  line("address", Tls.connect(~host="127.0.0.1", ~port=good, ~ca))
+  line("name", Tls.connect(~host="127.0.0.1", ~port=good, ~ca, ~servername="example.com"))
+  line("other", Tls.connect(~host="localhost", ~port=good, ~ca=other))
+  line("system", Tls.connect(~host="localhost", ~port=good))
+  line("expired", Tls.connect(~host="localhost", ~port=expired, ~ca))
+  line("unchecked", Tls.connect(~host="localhost", ~port=expired, ~rejectUnauthorized=false))
+  line("again", Tls.connect(~host="localhost", ~port=good, ~rejectUnauthorized=false))
+  line("chained", Tls.connect(~host="localhost", ~port=chained, ~ca))
+  line("closed", Tls.connect(~host="127.0.0.1", ~port=closed, ~ca))
+  line("pem", Tls.connect(~host="localhost", ~port=good, ~ca="nonsense"))
+
+  let net = Net.connect(~host="127.0.0.1", ~port=good)?
+  let upgraded = Tls.connect(~host="localhost", ~port=good, ~socket=net, ~ca, ~alpnProtocols=["h2"])?
+  Console.log(`upgraded: ${upgraded->Tls.Socket.alpnProtocol} ${upgraded->Tls.Socket.remoteAddress.port == good}`)
+  switch upgraded->Tls.Socket.getPeerCertificate {
+  | Some(c) => {
+      Console.log(`${c.subject->Map.get("CN")} ${c.issuer->Map.get("CN")} ${c.subject->Map.get("O")}`)
+      Console.log(c.subjectAltName)
+      Console.log(`${c.validFrom} | ${c.validTo} | ${c.serialNumber}`)
+      Console.log(c.fingerprint256)
+      Console.log(Bytes.length(c.raw) > 100)
+    }
+  | None => Console.log("no certificate")
+  }
+  Console.log(ask(upgraded))
+  Ok()
+}
+"#,
+        &[
+            &good.port.to_string(),
+            &expired.port.to_string(),
+            &chained.port.to_string(),
+            &closed.to_string(),
+            &tls_dir(),
+        ],
+    );
+    let servers: Vec<Run> = [good, expired, chained].map(Served::stop).into();
+    assert_eq!(
+        run.stdout,
+        format!(
+            "\
+good: HELLO
+address: HELLO
+name: HostnameMismatch: Hostname/IP does not match certificate's altnames: Host: example.com. is not in the cert's altnames: DNS:localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1
+other: UnknownAuthority: unable to verify the first certificate
+system: UnknownAuthority: unable to verify the first certificate
+expired: CertificateExpired: certificate has expired
+unchecked: HELLO
+again: HELLO
+chained: HELLO
+closed: Network(ECONNREFUSED): connect ECONNREFUSED 127.0.0.1:{closed}
+pem: InvalidCertificate: ~ca has no PEM certificate (-----BEGIN CERTIFICATE-----)
+upgraded: None true
+Some(\"localhost\") Some(\"Hex Test CA\") Some(\"Hex\")
+DNS:localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1
+Jan  1 00:00:00 2020 GMT | Jan  1 00:00:00 2126 GMT | 1001
+65:0F:A1:5E:6F:A5:E5:4A:EB:B9:79:9D:E8:6F:3A:9A:B1:4C:84:C6:13:34:1F:C6:41:89:5D:67:25:70:ED:DB
+true
+Ok(\"HELLO\")
+"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(
+        run.stderr.matches("~rejectUnauthorized=false").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    for server in servers {
+        assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+        assert_eq!(server.status, 0, "{}", server.stderr);
+    }
+}

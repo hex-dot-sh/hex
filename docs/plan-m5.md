@@ -783,7 +783,7 @@ sementara tanpa credential helper, dengan plugin buildx dari
         `--platform linux/amd64` lolos fmt, clippy, 627 test, contoh
         dengan kedua backend, dan statistik tanpa regresi. `ring`
         di-build dengan compiler C di image yang sama.
-- [ ] **T122: `Tls` untuk klien** (stdlib §5, D83, D95):
+- [x] **T122: `Tls` untuk klien** (stdlib §5, D83, D95):
   - `Tls.connect(~host, ~port, ~servername=?, ~ca=?, ~alpnProtocols=?,
     ~socket=?, ~rejectUnauthorized=?)` memberi `Tls.Socket`, dengan
     `read`, `write` dan `end` yang sama dengan `Net.Socket`, plus
@@ -796,6 +796,61 @@ sementara tanpa credential helper, dengan plugin buildx dari
     tidak cocok, CA tidak dikenal).
   - **Test:** server TLS lokal dengan CA buatan test, termasuk
     sertifikat yang salah dan upgrade dari `Net.Socket`.
+  - **Catatan hasil.**
+    - **Runtime:** `crates/hex-runtime/src/tls.rs` di atas `rustls` 0.23
+      dengan `ring` dan `rustls-native-certs` (D83). Koneksi TLS adalah
+      mesin keadaan rustls di atas socket non-blocking `Net`: `read`,
+      `write` dan `handshake` jalan sampai socket akan memblokir, lalu
+      memberi tahu arah tunggunya, jadi `Tls.Socket` dan HTTPS (T123)
+      memakai kode yang sama. `net.rs` membuka sebagian isinya ke crate,
+      dan `Net.connect` dan `Net.serve` dipecah supaya bisa dipakai ulang
+      (`connect_to`, `serve_with`).
+    - **Modul:** `lib/std/tls.hex`.
+      - `Tls.connect(~host, ~port, ~servername=?, ~ca=?,
+        ~alpnProtocols=?, ~socket=?, ~rejectUnauthorized=?)` seperti di
+        rencana. `~ca` (teks PEM) menggantikan akar dari sistem, seperti
+        Node. Akar sistem dibaca sekali di pool blocking.
+      - `Tls.Socket`: `read`, `write`, `end` (dengan `close_notify`),
+        `alpnProtocol`, `getPeerCertificate`, serta `remoteAddress`,
+        `localAddress` dan `setTimeout` lewat socket `Net` di bawahnya.
+      - `tlsError`: `CertificateExpired`, `HostnameMismatch`,
+        `UnknownAuthority`, `HandshakeFailed`, `InvalidCertificate`, dan
+        `Network(Net.netError)`. Pesannya pesan Node ("certificate has
+        expired", "Hostname/IP does not match certificate's altnames:
+        ...", "unable to verify the first certificate").
+      - `~rejectUnauthorized=false` masih memeriksa tanda tangan
+        handshake, dan mencetak satu peringatan ke stderr per proses.
+    - **`getPeerCertificate`** seperti Node: `subject` dan `issuer`
+      sebagai `Map`, `subjectAltName`, `validFrom`, `validTo`,
+      `serialNumber`, `fingerprint256` dan `raw`. Pembaca X.509 kecil di
+      runtime cukup untuk field ini; hasilnya sama dengan Node 24 untuk
+      sertifikat test.
+    - **Server ikut di T122:** test klien butuh server TLS, jadi
+      `Tls.createSecureContext`, `Tls.fromFiles` dan `Tls.serve` (T123)
+      sudah dibuat di sini. Handshake jalan di task milik koneksi dengan
+      batas 10 detik, dan koneksi yang gagal handshake ditutup. `~ca` di
+      server melengkapi rantai yang dikirim, seperti OpenSSL membangunnya
+      dari `ca` untuk Node.
+    - **Link di macOS:** program sekarang di-link dengan framework
+      Security dan CoreFoundation (akar sertifikat dari keychain),
+      dengan `-dead_strip_dylibs`, jadi program tanpa `Tls` tidak
+      memuatnya.
+    - **Test:**
+      - sertifikat test di `crates/hex-cli/tests/tls/`, dibuat ulang
+        dengan `make.sh` (OpenSSL 3.4+), berlaku sampai 2126;
+      - e2e `tls_clients_check_certificates`: tiga server Hex
+        (sertifikat baik, kedaluwarsa, dan dengan intermediate dari
+        `~ca`), lalu nama yang salah, CA lain, akar sistem, sertifikat
+        kedaluwarsa, `~rejectUnauthorized=false` (peringatan sekali),
+        port tertutup, `~ca` yang bukan PEM, upgrade dari `Net.Socket`,
+        dan `getPeerCertificate`. Server tetap melayani setelah
+        handshake yang gagal, dan berhenti rapi dengan SIGTERM;
+      - unit test runtime untuk pembaca sertifikat dan pemeriksaan PEM;
+      - snapshot checker `tls_signatures_like_node`.
+    - **Pemeriksaan:** clippy bersih, `cargo test` lolos (632 test), dan
+      penjaga hanya menandai `compile.hex.ms` (5.830 ms) dan rasio
+      `rebuild.hex.ms`, seperti sebelumnya; throughput HTTP tidak
+      berubah.
 - [ ] **T123: `Tls` untuk server dan `Http.serve(~tls)`** (D95):
   - `Tls.createSecureContext(~key, ~cert, ~ca=?)` dari teks PEM, dan
     `Tls.fromFiles(cert, key)` sebagai singkatan.
