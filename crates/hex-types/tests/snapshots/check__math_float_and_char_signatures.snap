@@ -41,7 +41,7 @@ error: `Math` has no value `random`
 15 | let random = Math.random()
    |                   ^^^^^^ not found in `Math`
    |
-   = help: there is no `Math.random`: random numbers come from `Crypto`, which is secure by default
+   = help: there is no `Math.random`: use `Crypto.randomInt(min, max)`, which is secure, or `Crypto.randomBytes(n)`
 
 error: mismatched types
   --> test.hex:16:22

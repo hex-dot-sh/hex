@@ -13,7 +13,7 @@ use crate::object::Header;
 const SIGNED: i64 = 1;
 const LITTLE: i64 = 2;
 
-unsafe fn filled(content: &[u8]) -> *mut Header {
+pub(crate) unsafe fn filled(content: &[u8]) -> *mut Header {
     let count = content.len() as u64;
     let object = owning(count, count);
     if count > 0 {

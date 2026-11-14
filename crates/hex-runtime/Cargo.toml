@@ -23,3 +23,6 @@ mio = { version = "1", features = ["os-poll", "net"] }
 # (T97, D76).
 sonic-rs = "0.5"
 serde = "1"
+# `Crypto`: hashes, HMAC, PBKDF2, AES-GCM, Ed25519 and secure random
+# (T121, D85); TLS uses it too (D83).
+ring = "0.17"

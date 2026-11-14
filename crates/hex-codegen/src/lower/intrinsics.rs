@@ -154,6 +154,20 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "setBody", "hex_http_set_body"),
     ("Http", "decode", "hex_http_decode"),
     ("Http", "problem", "hex_http_problem"),
+    ("Crypto", "digest", "hex_crypto_digest"),
+    ("Crypto", "hmac", "hex_crypto_hmac"),
+    ("Crypto", "pbkdf2", "hex_crypto_pbkdf2"),
+    ("Crypto", "randomRaw", "hex_crypto_random_bytes"),
+    ("Crypto", "randomIntRaw", "hex_crypto_random_int"),
+    ("Crypto", "uuid", "hex_crypto_uuid"),
+    ("Crypto", "equal", "hex_crypto_equal"),
+    ("Crypto", "status", "hex_crypto_status"),
+    ("Crypto", "sealRaw", "hex_crypto_seal"),
+    ("Crypto", "openRaw", "hex_crypto_open"),
+    ("Crypto", "ed25519Public", "hex_crypto_ed25519_public"),
+    ("Crypto", "signRaw", "hex_crypto_sign"),
+    ("Crypto", "verifyRaw", "hex_crypto_verify"),
+    ("Crypto", "seededNew", "hex_crypto_seeded"),
     ("Fs", "memoryNew", "hex_fs_memory_new"),
     ("Arena", "enter", "hex_arena_enter"),
     ("Json", "printNode", "hex_json_print"),
@@ -450,6 +464,15 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_fs_memory_run", vec![*memory, *closure, call]),
                 )
             }
+            // `Crypto.withSeed` (T121): the same, with a seeded generator.
+            (("Crypto", "seededRun"), [seeded, closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_crypto_seeded_run", vec![*seeded, *closure, call]),
+                )
+            }
             // `Test` (T76): the checks get the place of their call.
             (("Test", "equal"), [got, want]) => {
                 let at = self.call_place(span);
@@ -610,7 +633,7 @@ impl Builder<'_, '_> {
             }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs", "unwind"), [])
+            (("Task", "rethrow") | ("Fs" | "Crypto", "unwind"), [])
             | (("Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram", "stop"), []) => {
                 self.leave(Stmt::Unwind)
             }

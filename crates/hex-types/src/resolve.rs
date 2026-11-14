@@ -1000,8 +1000,8 @@ impl<'a> Resolver<'a> {
             }
             if stdlib && module_text == "Math" && text == "random" {
                 let diagnostic = diagnostic.with_help(
-                    "there is no `Math.random`: random numbers come from `Crypto`, which is \
-                     secure by default",
+                    "there is no `Math.random`: use `Crypto.randomInt(min, max)`, which is \
+                     secure, or `Crypto.randomBytes(n)`",
                 );
                 self.report(diagnostic);
                 return None;

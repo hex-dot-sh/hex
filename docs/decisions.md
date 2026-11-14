@@ -2636,3 +2636,133 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
     Argumen ditulis `[Sql.Int(id), Sql.Text(name)]`. Placeholder
     mengikuti driver.
 - **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D96. Mengambil byte kunci `Crypto` (T121)
+- **Konteks:** D95 memberi `Crypto.generateKey()` dan `ed25519KeyPair()`,
+  serta `key(bytes)`, `ed25519PrivateKey(bytes)` dan
+  `ed25519PublicKey(bytes)` untuk arah sebaliknya. Tidak ada cara
+  mengambil byte dari kunci yang sudah dibuat, padahal kunci publik
+  Ed25519 harus dikirim ke pihak lain, dan kunci yang dibuat
+  `generateKey` perlu disimpan supaya data bisa dibuka lagi nanti. Di
+  Node ini `keyObject.export()`.
+- **Opsi:**
+  - (a) Kunci tetap bertipe sendiri (`Crypto.key`,
+    `Crypto.publicKey`, `Crypto.privateKey`), ditambah `keyBytes`,
+    `publicKeyBytes` dan `privateKeyBytes` yang memberi `bytes` mentah
+    (32 byte). `Show` kunci tidak mencetak isinya.
+  - (b) Semua kunci berupa `bytes` biasa: `generateKey()` dan
+    `ed25519KeyPair()` memberi `bytes`, sedangkan `seal`, `open`, `sign`
+    dan `verify` memeriksa panjangnya sendiri (`seal` dan `sign` jadi
+    `result`).
+- **Usulan:** (a). Tipe sendiri mencegah kunci publik dipakai sebagai
+  kunci privat, dan isi kunci tidak bocor lewat log.
+- **Keputusan:** (a), tipe sendiri ditambah `keyBytes`, `publicKeyBytes`
+  dan `privateKeyBytes`.
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D97. `Crypto.open` bentrok dengan kata kunci `open` (T121)
+- **Konteks:** D95 menamai pasangan AES-GCM `seal` dan `open`. Tetapi
+  `open` adalah kata kunci (reference §1, `open Geometry`), jadi
+  `Crypto.open(k, sealed)` ditolak parser: "expected a field name after
+  `.`".
+- **Opsi:**
+  - (a) Ganti nama menjadi `unseal`, pasangan `seal`.
+  - (b) `encrypt` dan `decrypt`, seperti nama umum di Node dan Web Crypto.
+  - (c) Bahasa mengizinkan kata kunci sebagai nama sesudah `Modul.` dan
+    sebagai nama `let` di stdlib, seperti `x.default` di JS. Ini
+    mengubah reference §1.
+- **Usulan:** (a). Perubahan terkecil, dan pasangannya tetap jelas.
+- **Keputusan:** (a), `seal` dan `unseal`.
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D98. Menerima satu nilai dari `Channel`
+- **Konteks:** reference §12 hanya memberi `Channel.bounded`, `send` dan
+  `for x in rx`. Tidak ada cara menerima satu nilai saja, padahal pola
+  request-reply (seperti `GenServer.call` di Elixir) butuh itu: task
+  mengirim pesan berisi channel balasan, lalu menunggu satu jawaban.
+  Sekarang hanya bisa ditulis dengan `for v in reply { ...; break }`.
+  `Shared.modify` cukup untuk state, tetapi tidak untuk actor yang
+  melakukan io (misalnya satu koneksi ke perangkat). `lib/std/channel.hex`
+  sudah punya `receive: receiver<'a> => option<'a>` yang dipakai `for`,
+  tetapi tidak `pub`. `select` dan `bounded(0)` dijadwalkan setelah v0.1
+  (D57, plan-m5).
+- **Opsi:**
+  - (a) **`pub let receive: receiver<'a> => option<'a>`.** Menunggu nilai
+    berikutnya; `None` kalau semua sender sudah dilepas. Pasangan `send`,
+    seperti `v, ok := <-ch` di Go. Batas waktu lewat
+    `Task.timeout(~ms, () => rx->Channel.receive)`, tanpa API baru.
+  - (b) Seperti (a), ditambah `tryReceive: receiver<'a> => option<'a>`
+    yang tidak menunggu. Tetapi `None` jadi punya dua arti (kosong atau
+    sudah berakhir), dan polling mendorong loop sibuk.
+  - (c) Tidak ditambah sekarang; tunggu `select` setelah v0.1.
+- **Contoh (a):**
+  ```rescript
+  type msg = Add(int) | Get(Channel.sender<int>)
+
+  let counter = (inbox: Channel.receiver<msg>) => {
+    let mut n = 0
+    for m in inbox {
+      switch m {
+      | Add(k) => n = n + k
+      | Get(reply) => reply->Channel.send(n)
+      }
+    }
+  }
+
+  let get = (tx: Channel.sender<msg>): option<int> => {
+    let (reply, answer) = Channel.bounded(1)
+    tx->Channel.send(Get(reply))
+    answer->Channel.receive
+  }
+  ```
+- **Usulan:** (a). Fungsinya sudah ada di stdlib, hanya dibuka; namanya
+  pasangan `send`; dan (b) maupun `select` bisa ditambah nanti tanpa
+  merusak kode lama.
+- **Status:** terbuka
+
+## [2026-11-14] D99. Mengirim ke `Channel` tanpa menunggu
+- **Konteks:** pubsub dibangun dari `Shared` berisi sender per subscriber,
+  dan `publish` mengirim ke setiap sender. `Channel.send` menunggu selama
+  channel penuh (reference §12), jadi satu subscriber yang lambat menahan
+  `publish` dan semua subscriber lain. Pubsub biasanya membuang pesan
+  untuk subscriber yang tertinggal, atau memutusnya. Selain itu, sender
+  milik subscriber yang receiver-nya sudah dilepas tetap ada di daftar:
+  `send` membuang nilainya tanpa memberi tahu (D49), dan tidak ada cara
+  mengetahui channel sudah ditutup. Runtime sudah membedakan kedua
+  keadaan itu di `send` (`hex-runtime/src/channel.rs`: `receivers == 0`
+  dan `items.len() < room`). Terkait D98 (`receive`).
+- **Opsi:**
+  - (a) **`trySend: (sender<'a>, 'a) => result<unit, sendError>`** dengan
+    `type sendError = Full | Closed`. Tidak pernah menunggu. `Full`:
+    antrean penuh, nilainya tidak dikirim. `Closed`: semua receiver sudah
+    dilepas, jadi publisher bisa menghapus subscriber itu dari daftar.
+    Seperti `try_send` di crossbeam dan Tokio.
+  - (b) `trySend` yang memberi `bool` (terkirim atau tidak). Lebih kecil,
+    tetapi penuh dan tertutup tidak bisa dibedakan, jadi masalah sender
+    yang tertinggal di daftar tetap ada.
+  - (c) Aturan saat penuh dipilih ketika channel dibuat:
+    `Channel.bounded(n, ~whenFull=Wait | DropNewest | DropOldest)`. `send`
+    tetap satu, tetapi perilakunya tersembunyi di tempat channel dibuat,
+    dan `Closed` tetap tidak terlihat.
+  - (d) Channel broadcast bawaan (`Channel.broadcast(n)`, seperti
+    `tokio::sync::broadcast`, dengan receiver yang tertinggal melewatkan
+    pesan). Pubsub jadi satu baris, tetapi API-nya jauh lebih besar.
+  - (e) Tidak ditambah sekarang; tunggu `select` dengan cabang default
+    setelah v0.1.
+- **Contoh (a):**
+  ```rescript
+  pub let publish = (ps: t<'a>, msg: 'a) => {
+    let state = ps->Shared.get
+    for (id, tx) in state.subs->Map.entries {
+      switch tx->Channel.trySend(msg) {
+      | Ok() => ()
+      | Error(Full) => Log.warn(`subscriber ${id} is behind; message dropped`)
+      | Error(Closed) => unsubscribe(ps, id)
+      }
+    }
+  }
+  ```
+- **Usulan:** (a). Menutup kedua masalah sekaligus, runtime sudah punya
+  kedua keadaan itu, dan `send` yang menunggu tetap sama. (c) atau (d)
+  bisa ditambah di atasnya nanti tanpa merusak kode lama.
+- **Status:** terbuka

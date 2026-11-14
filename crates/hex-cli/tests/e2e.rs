@@ -6967,3 +6967,141 @@ fn slicing_bytes_does_not_copy() {
     );
     assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
 }
+
+#[test]
+fn crypto_with_short_names() {
+    // T121 (D85, D95, D96): hashes against NIST's examples, HMAC against
+    // RFC 4231, PBKDF2 against RFC 7914, Ed25519 against RFC 8032; AES-GCM
+    // refuses a changed byte, other additional data and another key;
+    // `withSeed` repeats its values; keys never show their bytes.
+    let run = run(
+        "cryptoshort",
+        r#"let text = (s: string): bytes => Bytes.fromString(s)
+let hex = (s: string): bytes => Bytes.fromHex(s)->Result.getOr(Bytes.alloc(0))
+
+let draw = (): string => {
+  let k = Crypto.generateKey()
+  let pair = Crypto.ed25519KeyPair()
+  [
+    Crypto.randomBytes(4)->Bytes.toHex,
+    `${Crypto.randomInt(0, 1000)}`,
+    Crypto.uuid(),
+    k->Crypto.keyBytes->Bytes.toHex,
+    pair.publicKey->Crypto.publicKeyBytes->Bytes.toHex,
+    k->Crypto.seal(text("x"))->Bytes.toHex,
+  ]->Array.join(" ")
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Crypto.sha256(text("abc"))->Bytes.toHex)
+  Console.log(Crypto.sha256(text("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))->Bytes.toHex)
+  Console.log(Crypto.sha256(Bytes.alloc(0))->Bytes.toHex)
+  Console.log(Crypto.sha512(text("abc"))->Bytes.toHex)
+  Console.log(Crypto.hmacSha256(text("Jefe"), text("what do ya want for nothing?"))->Bytes.toHex)
+  Console.log(Crypto.hmacSha512(text("Jefe"), text("what do ya want for nothing?"))->Bytes.toHex)
+  Console.log(Crypto.pbkdf2Sha256(text("passwd"), text("salt"), ~iterations=1, ~length=64)->Bytes.toHex)
+  Console.log(Crypto.pbkdf2Sha256(text("Password"), text("NaCl"), ~iterations=80000, ~length=64)->Bytes.toHex)
+
+  let k = Crypto.generateKey()
+  let sealed = k->Crypto.seal(text("attack at dawn"), ~additionalData=text("id=7"))
+  Console.log(`${sealed->Bytes.length} ${k->Crypto.unseal(sealed, ~additionalData=text("id=7"))->Result.map(Bytes.toString(_))}`)
+  let mut changed = sealed
+  changed->Bytes.writeUInt8(20, (changed->Bytes.readUInt8(20)->Option.getOr(0) + 1) % 256)
+  Console.log(`${k->Crypto.unseal(changed, ~additionalData=text("id=7"))}`)
+  Console.log(`${k->Crypto.unseal(sealed)} ${Crypto.generateKey()->Crypto.unseal(sealed, ~additionalData=text("id=7"))}`)
+  Console.log(`${k->Crypto.unseal(Bytes.alloc(3))}`)
+  Console.log(`${Crypto.key(Bytes.alloc(16))} ${k}`)
+  let again = Crypto.key(k->Crypto.keyBytes)?
+  Console.log(again->Crypto.unseal(sealed, ~additionalData=text("id=7"))->Result.map(Bytes.toString(_)))
+
+  let secret = Crypto.ed25519PrivateKey(hex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"))?
+  let public = Crypto.ed25519PublicKey(hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"))?
+  let signature = secret->Crypto.sign(hex("72"))
+  Console.log(signature->Bytes.toHex)
+  Console.log(`${public->Crypto.verify(hex("72"), signature)} ${public->Crypto.verify(hex("73"), signature)}`)
+  let pair = Crypto.ed25519KeyPair()
+  let mine = pair.privateKey->Crypto.sign(text("hello"))
+  Console.log(`${pair.publicKey->Crypto.verify(text("hello"), mine)} ${public->Crypto.verify(text("hello"), mine)}`)
+  Console.log(`${Crypto.ed25519PublicKey(Bytes.alloc(31))} ${pair.publicKey} ${pair.privateKey}`)
+  Console.log(pair.privateKey->Crypto.privateKeyBytes->Bytes.length)
+
+  Console.log(`${Crypto.equal(text("token"), text("token"))} ${Crypto.equal(text("token"), text("tokem"))} ${Crypto.equal(text("token"), text("toke"))}`)
+  let ints = Array.fromInitializer(2000, _ => Crypto.randomInt(-2, 3))
+  Console.log(`${ints->Array.every(n => n >= -2 && n < 3)} ${ints->Array.includes(-2)} ${ints->Array.includes(2)}`)
+  let id = Crypto.uuid()
+  Console.log(`${id->String.length} ${id->String.slice(14, 15)} ${id != Crypto.uuid()}`)
+  Console.log(Crypto.randomBytes(0)->Bytes.length)
+
+  let first = Crypto.withSeed(42, draw)
+  let second = Crypto.withSeed(42, () => Task.map([0], _ => draw())[0])
+  let other = Crypto.withSeed(43, draw)
+  Console.log(`${first == second} ${first != other} ${first != draw()}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "\
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737
+55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783
+4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d
+42 Ok(Ok(\"attack at dawn\"))
+Error(unable to authenticate data: the key, the additional data or the sealed bytes are wrong)
+Error(unable to authenticate data: the key, the additional data or the sealed bytes are wrong) Error(unable to authenticate data: the key, the additional data or the sealed bytes are wrong)
+Error(unable to authenticate data: the key, the additional data or the sealed bytes are wrong)
+Error(an AES-256 key is 32 bytes, not 16) <AES-256 key>
+Ok(Ok(\"attack at dawn\"))
+92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00
+true false
+true false
+Error(an Ed25519 public key is 32 bytes, not 31) <Ed25519 public key> <Ed25519 private key>
+32
+true false false
+true true true
+36 4 true
+0
+true true true
+"
+    );
+}
+
+#[test]
+fn crypto_checks_its_arguments() {
+    // T121: a range Node refuses with a RangeError panics, with the values.
+    for (name, call, message) in [
+        (
+            "cryptoint",
+            "Crypto.randomInt(5, 5)",
+            "max 5 must be greater than min 5",
+        ),
+        (
+            "cryptosize",
+            "Crypto.randomBytes(-1)",
+            "size -1 must not be negative",
+        ),
+        (
+            "cryptorounds",
+            "Crypto.pbkdf2Sha256(Bytes.alloc(1), Bytes.alloc(1), ~iterations=0, ~length=32)",
+            "iterations 0 must be from 1 to 4294967295",
+        ),
+    ] {
+        let source = format!(
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  Console.log({call})\n  Ok()\n}}\n"
+        );
+        let run = run(name, &source, &[]);
+        assert_eq!(run.status, 101, "{}", run.stderr);
+        assert!(
+            run.stderr.starts_with(&format!("panic: {message}\n")),
+            "{}",
+            run.stderr
+        );
+    }
+}

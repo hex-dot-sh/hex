@@ -19,6 +19,7 @@ pub mod bytes;
 pub mod channel;
 pub mod clock;
 pub mod codec;
+pub mod crypto;
 pub mod entry;
 pub mod env;
 pub mod fs;

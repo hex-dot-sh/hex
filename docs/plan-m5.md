@@ -105,6 +105,8 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D93 | Pad dihitung dalam karakter; teks pengganti `replace` dipakai apa adanya | T151 |
 | D94 | `Bytes` seperti `Buffer` (tanpa `Bytes.Builder`), encoding dengan nama JS di `Bytes`, `Net`/`Dns`/`Dgram` seperti Node, `Url` seperti WHATWG | T118–T120 |
 | D95 | `Crypto` dengan nama pendek, `Tls` seperti Node (`~rejectUnauthorized`), `Http.fetch` seperti WHATWG, `Sql` seperti klien Turso | T121–T125, T131–T135 |
+| D96 | Kunci `Crypto` bertipe sendiri, dengan `keyBytes`, `publicKeyBytes` dan `privateKeyBytes` | T121 |
+| D97 | `Crypto.seal` dan `unseal`, karena `open` adalah kata kunci | T121 |
 
 Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 
@@ -709,7 +711,7 @@ sementara tanpa credential helper, dengan plugin buildx dari
 
 ### F2. Keamanan (D95)
 
-- [ ] **T121: `Crypto`** (stdlib §6, D85, D95), nama pendek:
+- [x] **T121: `Crypto`** (stdlib §6, D85, D95), nama pendek:
   - **Hash:** `sha256`, `sha512`, `hmacSha256`, `hmacSha512` dan
     `pbkdf2Sha256(password, salt, ~iterations, ~length)`, dari `bytes`
     ke `bytes`.
@@ -718,14 +720,65 @@ sementara tanpa credential helper, dengan plugin buildx dari
     memberi `false`.
   - **AES-256-GCM:** `generateKey()`, `key(bytes) -> result`,
     `seal(key, data, ~additionalData=?)` dengan IV acak di depan, dan
-    `open(key, sealed) -> result<bytes, cryptoError>`.
+    `unseal(key, sealed) -> result<bytes, cryptoError>` (D97: `open`
+    adalah kata kunci).
   - **Ed25519:** `ed25519KeyPair()`, `ed25519PrivateKey(bytes)` dan
     `ed25519PublicKey(bytes)` (`result`), `sign(privateKey, data)` dan
     `verify(publicKey, data, signature) -> bool`.
   - `Crypto.withSeed(n, f)` (stdlib §7). Petunjuk untuk `Math.random`
     menunjuk ke `Crypto.randomInt`.
   - **Test:** vektor NIST, RFC 4231 (HMAC), RFC 6070/7914 (PBKDF2) dan
-    RFC 8032 (Ed25519); `open` menolak data yang diubah satu byte.
+    RFC 8032 (Ed25519); `unseal` menolak data yang diubah satu byte.
+  - **Catatan hasil.**
+    - **Runtime:** `crates/hex-runtime/src/crypto.rs` di atas `ring`
+      0.17 (D85), dependency baru satu-satunya. Hash, HMAC, PBKDF2,
+      AES-256-GCM dan Ed25519 dari `ring`; perbandingan constant-time
+      ditulis sendiri (XOR yang dilipat, tanpa keluar lebih awal).
+    - **Modul:** `lib/std/crypto.hex` memeriksa argumen dulu, lalu
+      memanggil runtime:
+      - `pbkdf2Sha256`, `randomBytes` dan `randomInt` panik dengan
+        nilainya kalau Node melempar RangeError (`iterations` di luar 1
+        sampai 2^32−1, ukuran negatif, `max <= min`);
+      - `randomInt(min, max)` seperti Node: `max` tidak termasuk, setiap
+        nilai sama peluangnya (rejection sampling), dan seluruh rentang
+        `int` boleh;
+      - `uuid()` memberi UUID versi 4 huruf kecil.
+    - **Kunci (D96):** `Crypto.key`, `publicKey` dan `privateKey` adalah
+      tipe opaque, jadi kunci publik tidak bisa dipakai untuk `sign`.
+      `keyBytes`, `publicKeyBytes` dan `privateKeyBytes` memberi 32 byte
+      mentah; `Show` tidak mencetak isinya. `ed25519KeyPair()` memberi
+      `Crypto.keyPair` (`{publicKey, privateKey}`); kunci privat Ed25519
+      disimpan sebagai seed 32 byte, seperti kunci mentah Node.
+    - **AES-GCM:** `seal` memberi IV 12 byte, ciphertext, lalu tag 16
+      byte. `unseal` juga menerima `~additionalData`, karena data yang
+      disegel dengan additional data hanya bisa dibuka dengan data yang
+      sama. Kegagalannya `DecryptionFailed`; kunci yang salah panjang
+      `InvalidKey` dengan pesan.
+    - **`Crypto.withSeed(n, f)`:** seperti `Fs.withMemory`, scope yang
+      menjalankan `f` membawa generator, jadi task yang dimulai `f` ikut
+      memakainya. Generatornya SHA-256 dari seed dan penghitung (D85
+      hanya meminta yang bisa diulang); `generateKey`, `ed25519KeyPair`,
+      `uuid` dan IV `seal` juga lewat generator ini.
+    - **`Math.random`:** petunjuknya sekarang menyebut
+      `Crypto.randomInt(min, max)` dan `Crypto.randomBytes(n)`.
+    - **Test:**
+      - unit test runtime: vektor NIST (SHA-256, SHA-512), RFC 4231
+        (HMAC), RFC 7914 (PBKDF2) dan RFC 8032 (Ed25519), AES-GCM, dan
+        seed yang berulang;
+      - e2e `crypto_with_short_names` dengan nilai yang sama dan
+        PBKDF2 80.000 putaran (dicek dengan Node 24). `unseal` menolak
+        satu byte yang diubah, additional data lain, dan kunci lain.
+        `withSeed` memberi nilai yang sama juga di task lain;
+      - e2e `crypto_checks_its_arguments` untuk panik;
+      - snapshot checker `crypto_signatures_with_short_names`, termasuk
+        kunci publik yang dipakai untuk `sign`.
+    - **Pemeriksaan:**
+      - clippy bersih, dan `cargo test` lolos (627 test).
+      - Penjaga menandai `compile.hex.ms` (6.179 ms) dan rasio
+        `rebuild.hex.ms`, seperti di F0 dan F1. Karena `ring` menambah
+        sekitar 1,2 MB pada `libhex_runtime.a`, build bersih dan rebuild
+        proyek benchmark dibandingkan dengan compiler dari 4254eec,
+        bergantian empat kali: sama (sekitar 6,2 s dan 3,3 s).
 - [ ] **T122: `Tls` untuk klien** (stdlib §5, D83, D95):
   - `Tls.connect(~host, ~port, ~servername=?, ~ca=?, ~alpnProtocols=?,
     ~socket=?, ~rejectUnauthorized=?)` memberi `Tls.Socket`, dengan

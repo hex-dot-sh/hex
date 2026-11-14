@@ -252,7 +252,7 @@ The remaining `std` modules handle formats, cryptography and the pieces every se
 | `Toml` | Parse and print; also reads `hex.toml` |
 | `Regex` | Linear-time regular expressions with RE2 semantics, no backtracking |
 | `Compress` | gzip and deflate streams |
-| `Crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `open`, Ed25519 `sign` and `verify`, constant-time `equal` (D95) |
+| `Crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
 | `Flag` | Command-line parsing into a record via `@deriving(flags)` |
 | `Test`, `Bench` | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
 | `Sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(sql)` (D95) |

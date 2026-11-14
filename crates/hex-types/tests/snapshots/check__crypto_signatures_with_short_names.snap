@@ -1,0 +1,25 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let digest = Crypto.sha256\nlet mac = Crypto.hmacSha512\nlet derived = Crypto.pbkdf2Sha256(Bytes.alloc(1), Bytes.alloc(1), ~iterations=1, ~length=32)\nlet n = Crypto.randomInt(0, 6)\nlet id = Crypto.uuid()\nlet same = Crypto.equal\nlet k = Crypto.generateKey()\nlet sealed = Crypto.seal(k, Bytes.alloc(1))\nlet opened = Crypto.unseal(k, sealed, ~additionalData=Bytes.alloc(0))\nlet pair = Crypto.ed25519KeyPair()\nlet signature = Crypto.sign(pair.privateKey, Bytes.alloc(1))\nlet ok = Crypto.verify(pair.publicKey, Bytes.alloc(1), signature)\nlet seeded = Crypto.withSeed(1, () => Crypto.randomBytes(4))\nlet wrong = Crypto.sign(pair.publicKey, Bytes.alloc(1))\n\"#)"
+---
+digest: bytes => bytes
+mac: (bytes, bytes) => bytes
+derived: bytes
+n: int
+id: string
+same: (bytes, bytes) => bool
+k: Crypto.key
+sealed: bytes
+opened: result<bytes, Crypto.cryptoError>
+pair: Crypto.keyPair
+signature: bytes
+ok: bool
+seeded: bytes
+wrong: bytes
+
+error: mismatched types
+  --> test.hex:14:25
+   |
+14 | let wrong = Crypto.sign(pair.publicKey, Bytes.alloc(1))
+   |             ----------- the parameter's type comes from here
+   |                         ^^^^^^^^^^^^^^ expected `Crypto.privateKey`, found `Crypto.publicKey`

@@ -1795,3 +1795,26 @@ fn record_hints_take_the_arguments_before_them() {
          out->Array.push({id: 1, name: \"x\"})\n  out\n}\n"
     ));
 }
+
+#[test]
+fn crypto_signatures_with_short_names() {
+    // T121 (D95, D96): `Crypto` with short names; keys are their own types,
+    // so a public key cannot sign, and `open` gives a `result`.
+    insta::assert_snapshot!(dump(
+        r#"let digest = Crypto.sha256
+let mac = Crypto.hmacSha512
+let derived = Crypto.pbkdf2Sha256(Bytes.alloc(1), Bytes.alloc(1), ~iterations=1, ~length=32)
+let n = Crypto.randomInt(0, 6)
+let id = Crypto.uuid()
+let same = Crypto.equal
+let k = Crypto.generateKey()
+let sealed = Crypto.seal(k, Bytes.alloc(1))
+let opened = Crypto.unseal(k, sealed, ~additionalData=Bytes.alloc(0))
+let pair = Crypto.ed25519KeyPair()
+let signature = Crypto.sign(pair.privateKey, Bytes.alloc(1))
+let ok = Crypto.verify(pair.publicKey, Bytes.alloc(1), signature)
+let seeded = Crypto.withSeed(1, () => Crypto.randomBytes(4))
+let wrong = Crypto.sign(pair.publicKey, Bytes.alloc(1))
+"#
+    ));
+}
