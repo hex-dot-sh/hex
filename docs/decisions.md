@@ -2501,3 +2501,138 @@ Nomor D1–D21 dirujuk dari `docs/plan-m1.md`.
   (modul `Encoding` dihapus), DNS dan UDP di modul `Dns` dan `Dgram`, dan
   `Url` mengikuti WHATWG `URL`/`URLSearchParams`.
 - **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D95. Sisa M5 mengikuti Node (`Crypto`, `Tls`, `Http.fetch`, `Sql`)
+- **Konteks:** D94 menyamakan F1 dengan Node. Saat rencana M5 ditulis
+  ulang, empat modul M5 lain ternyata juga punya padanan di Node atau web:
+  - `node:crypto` untuk `Crypto`;
+  - `node:tls` untuk `Tls`;
+  - WHATWG `fetch` untuk `Http.fetch`;
+  - `node:sqlite` dan `pg` untuk `Sql`.
+  Modul lain tetap sesuai spec, karena tidak punya padanan langsung atau
+  memang sengaja mengikuti Go: `Html`, `Attr`, `Htmx`, `Bench`, fuzz,
+  `Flag` dan `hex prof` (stdlib §7: testing mengikuti Go). Prinsip D94
+  tetap berlaku: tanpa callback atau event, error bertipe, dan `option`
+  atau `result` sebagai ganti `null` atau throw.
+
+- **Pertanyaan 1: `Crypto`.**
+  - (a) **Nama Node:**
+    - **Hash:** `Crypto.hash(Sha256, data) -> bytes`, seperti
+      `crypto.hash`. Untuk data yang datang bertahap,
+      `Crypto.createHash(Sha256)` dipakai dengan `let mut`: `update`
+      mengubah di tempat, lalu `digest`. Algoritma ditulis sebagai variant
+      (`Sha256 | Sha512`), bukan string.
+    - **HMAC:** `Crypto.createHmac(Sha256, key)` dengan `update` dan
+      `digest`, plus `Crypto.hmac(Sha256, key, data)` sekali jalan.
+    - **Random:** `randomBytes(n)`, `randomInt(min, max)`, `randomUUID()`.
+    - **Perbandingan:** `timingSafeEqual(a, b) -> bool`. Panjang yang
+      berbeda memberi `false`, tidak melempar error seperti di Node.
+    - **`pbkdf2`:** `pbkdf2(password, salt, ~iterations, ~keylen,
+      ~digest)`, dibutuhkan SCRAM di `hex/postgres`. Belum ada di
+      stdlib §6, jadi ditambahkan.
+    - **AES-GCM:** `createCipheriv` + `getAuthTag` di Node mudah salah
+      pakai. Gantinya bentuk sekali jalan:
+      - `Crypto.createSecretKey(bytes)`;
+      - `Crypto.encrypt(key, data, ~additionalData=?)` membuat IV acak
+        dan mengembalikan IV, ciphertext dan tag dalam satu `bytes`;
+      - `Crypto.decrypt(...) -> result<bytes, cryptoError>`.
+    - **Ed25519:** `generateKeyPair(Ed25519)` memberi
+      `{publicKey, privateKey}`; `sign(data, privateKey)`;
+      `verify(data, publicKey, signature) -> bool`; dan
+      `createPrivateKey`/`createPublicKey` dari PEM (`result`).
+    - **Test:** `Crypto.withSeed` tetap seperti di spec.
+  - (b) Nama pendek sendiri (`Crypto.sha256(b)`, `Crypto.hmacSha256`).
+  - **Usulan:** (a).
+
+- **Pertanyaan 2: `Tls`.** Bagian yang sama untuk kedua opsi:
+  - **Klien:** `Tls.connect(~host, ~port, ~servername=?, ~ca=?,
+    ~alpnProtocols=?, ~socket=?)` memberi `Tls.Socket`, dengan `read`,
+    `write` dan `end` seperti `Net.Socket`, plus `alpnProtocol` dan
+    `getPeerCertificate`. `~socket` meng-upgrade `Net.Socket` yang sudah
+    terbuka, seperti `tls.connect({socket})`; Postgres membutuhkannya.
+  - **Server:**
+    - `Tls.createSecureContext(~key, ~cert, ~ca=?)` dari teks PEM;
+    - `Tls.fromFiles(cert, key)` tetap ada sebagai singkatan (contoh di
+      stdlib §5);
+    - `Tls.serve(handler, ~port, ~context)`, seperti `tls.createServer`;
+    - `Http.serve(app, ~port, ~tls)`.
+  Yang dipilih di sini hanya cara mematikan verifikasi sertifikat:
+  - (a) **Nama Node, `~rejectUnauthorized=false`,** dan peringatan
+    dicetak sekali ke stderr, seperti Node untuk
+    `NODE_TLS_REJECT_UNAUTHORIZED=0`.
+  - (b) Nama yang jelas berbahaya (`~dangerouslySkipVerification=true`),
+    sesuai aturan "Keamanan lebih dulu" di rencana M5.
+  - **Usulan:** (a). Orang Node langsung mengenalinya, dan peringatannya
+    tetap terlihat.
+
+- **Pertanyaan 3: `Http.fetch`.**
+  - (a) **WHATWG `fetch`:**
+    - `Http.fetch(url, ~method=?, ~headers=?, ~body=?, ~redirect=?,
+      ~timeout=?) -> result<Http.Response.t, httpError>`.
+    - Status 4xx/5xx tetap `Ok`, dicek lewat `ok`, seperti JS. `Error`
+      hanya untuk kegagalan jaringan, TLS, timeout atau redirect.
+    - **`Http.Response`:** `status`, `ok`, `statusText`, `url`,
+      `redirected` dan `headers`, dibaca dengan `Http.Headers.get ->
+      option` (tidak peka huruf besar-kecil), `has` dan `entries`. Body
+      dibaca dengan `text`, `json` dan `bytes`.
+    - **`~headers`:** array pasangan, bentuk yang juga diterima JS.
+    - **`~body`:** `Text(string) | Bytes(bytes) | Json(Json.t) |
+      Form(Url.SearchParams.t)`. Content-type diisi seperti JS (`Json`
+      memakai `application/json`).
+    - **`~redirect`:** `Follow | Manual | Error`, dengan batas 20.
+    - **Pembatalan:** lewat pembatalan task, dan `~timeout` menggantikan
+      `AbortSignal.timeout`.
+  - (b) Seperti rencana lama: `Http.Response.header`, `text`, `bytes`,
+    `json`, dengan nama sendiri.
+  - **Usulan:** (a).
+
+- **Pertanyaan 4: `Sql`.**
+  - (a) **Nama dari `node:sqlite` dan `pg`:**
+    - `Sql.query(db, sql, params) -> result<array<'row>, sqlError>`,
+      seperti `pool.query` di pg;
+    - `Sql.get -> result<option<'row>, sqlError>`, baris pertama;
+    - `Sql.run` memberi `{changes, lastInsertRowid: option<int>}`;
+    - `Sql.exec(db, sql)` untuk banyak statement tanpa parameter;
+    - `Sql.prepare` memberi statement dengan `query`, `get` dan `run`
+      yang sama;
+    - `Sql.transaction(db, f)`, seperti better-sqlite3.
+    - Placeholder mengikuti driver (`?` di SQLite, `$1` di Postgres),
+      seperti library Node, tanpa ditulis ulang.
+    - Bentuk parameter dan aturan `@deriving(sql)` tetap diputuskan di
+      T131 dan T132.
+  - (b) Hanya `Sql.query` dan `Sql.exec` seperti spec sekarang.
+  - **Usulan:** (a).
+- **Keputusan:**
+  - **`Crypto`:** (b), nama pendek sendiri:
+    - `sha256`, `sha512`, `hmacSha256`, `hmacSha512`, dan
+      `pbkdf2Sha256(password, salt, ~iterations, ~length)`, semuanya
+      dari `bytes` ke `bytes`, sekali jalan, tanpa bentuk bertahap di M5;
+    - `randomBytes(n)`, `randomInt(min, max)`, `uuid()`;
+    - `equal(a, b)`, perbandingan constant-time; panjang yang berbeda
+      memberi `false`;
+    - AES-256-GCM: `generateKey()` dan `key(bytes) -> result`, lalu
+      `seal(key, data, ~additionalData=?)`, yang menaruh IV acak di
+      depan, dan `open(key, sealed) -> result<bytes, cryptoError>`;
+    - Ed25519: `ed25519KeyPair()`, `ed25519PrivateKey(bytes)` dan
+      `ed25519PublicKey(bytes)` (`result`), `sign(privateKey, data)`,
+      dan `verify(publicKey, data, signature) -> bool`;
+    - `withSeed` tetap.
+  - **`Tls`:** (a), `~rejectUnauthorized=false` dengan peringatan sekali
+    di stderr.
+  - **`Http.fetch`:** (a), WHATWG `fetch`.
+  - **`Sql`:** bukan (a) atau (b), melainkan gaya Turso
+    (`@libsql/client`):
+    - `Sql.execute(db, sql, args) -> result<Sql.resultSet, sqlError>`,
+      dengan `ResultSet` berisi `columns`, `rowsAffected` dan
+      `lastInsertRowid: option<int>`;
+    - `Sql.rows(rs) -> result<array<'row>, sqlError>` memetakan baris
+      ke record lewat `@deriving(sql)`;
+    - `Sql.executeMultiple(db, sql)` untuk banyak statement tanpa
+      argumen;
+    - `Sql.batch(db, statements)` menjalankan beberapa statement dalam
+      satu transaksi;
+    - `Sql.transaction(db, tx => ...)` di-rollback saat `Error` atau
+      panic.
+    Argumen ditulis `[Sql.Int(id), Sql.Text(name)]`. Placeholder
+    mengikuti driver.
+- **Status:** diputuskan (Damaera, 2026-11-14)

@@ -1,7 +1,9 @@
 # Rencana M5: web lengkap
 
-**Status: aktif** (disetujui 2026-11-13; keputusan D83–D92). Rencana M4
-ada di `docs/plan-m4.md`.
+**Status: aktif.** Disetujui 2026-11-13 (D83–D92), lalu ditulis ulang
+2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
+untuk `Sql` dan nama pendek sendiri untuk `Crypto`. F0 (T147–T152) dan
+T117 sudah selesai. Rencana M4 ada di `docs/plan-m4.md`.
 
 Sumber:
 
@@ -13,19 +15,24 @@ Sumber:
 - overview (`hex build --target`, `hex prof`, `hex html-to-hex`,
   Benchmarks and targets);
 - D39 (sisa `Flag`), D44 (klien HTTP), D74 (binary jadi, `Bytes`);
-- D92 (stdlib primitif ala JS, `Map`/`Set`, `Date`).
+- D92 (stdlib primitif ala JS), D94 (F1 seperti Node) dan D95 (`Crypto`,
+  `Tls`, `Http.fetch`, `Sql`).
 
-## Titik awal
+## Keadaan sekarang (2026-11-14)
 
+- **Stdlib primitif:** selesai (F0, D92). Nama dan perilaku JS untuk
+  `Int`/`I8`…`U128`/`Float`/`F32`, `Math`, `Char`, `String`, `Array`,
+  `Option`, `Result`, `Map` dan `Set`. Semuanya lolos di macOS dan Linux.
+- **Byte:** `Bytes` ada sebagai objek runtime (T117, D90). API-nya masih
+  bentuk lama (`Bytes.Builder`, `slice` yang panik) sampai T118.
 - **Server HTTP:** HTTP/1.1 di atas `httparse` (D38), router, middleware,
-  `~onError`, `Http.json`, `Http.test`, arena per request. Belum ada TLS,
-  HTTP/2, body streaming, atau parsing form.
-- **Jaringan:** socket hanya di dalam server. Belum ada modul `Net`, `Url`
-  atau `Tls`, dan belum ada klien HTTP (D44).
-- **Byte:** belum ada `Bytes`; jembatan Rust menyalin `Vec<u8>` sebagai
-  `array<u8>` (D74).
-- **Stdlib:** `Html`, `Attr`, `Htmx`, `Sql`, `Crypto`, `Encoding`, `Bench`
-  baru berupa nama modul yang dikenal resolver, tanpa isi.
+  `~onError`, `Http.json`, `Http.test`, arena per request. Body masih
+  `string`. Belum ada TLS, HTTP/2, body streaming, atau parsing form.
+- **Jaringan:** socket hanya di dalam server. Belum ada `Net`, `Dns`,
+  `Dgram`, `Url` atau `Tls`, dan belum ada klien HTTP (D44).
+- **Stdlib lain:** `Html`, `Attr`, `Htmx`, `Sql`, `Crypto`, `Bench`
+  baru berupa nama modul yang dikenal resolver, tanpa isi. `Encoding`
+  masih dikenal resolver, tetapi dihapus di T118 (D94).
 - **Test:** `hex test` menjalankan `test...` dan `example...`; `bench` dan
   `fuzz` belum ada.
 - **Platform:** runtime hanya untuk Unix (stack `mmap`, signal, pergantian
@@ -41,7 +48,10 @@ M5 selesai kalau:
 - semua yang ada di roadmap M5 sudah dibuat: `Html`/`Attr`/`Htmx`,
   `Sql` dengan `hex/postgres` dan `hex/sqlite`, TLS, HTTP/2, cross-compile
   (termasuk Windows), klien `Http`, sisa `Flag`, `Crypto`, `hex prof`,
-  fuzz dan bench, binary jadi untuk paket native, dan `Bytes`;
+  fuzz dan bench, binary jadi untuk paket native, `Bytes`, dan `Date`;
+- API-nya mengikuti D92, D94 dan D95: orang yang datang dari Node
+  mengenali nama dan perilakunya, dan nama lama memberi error yang
+  menunjuk ke nama baru;
 - aplikasi contoh `examples/m5/` jalan persis seperti ditulis (T146), dengan
   kedua backend, di macOS dan Linux, dan binary silangnya jalan di Linux
   dan Windows;
@@ -51,12 +61,19 @@ M5 selesai kalau:
 - penerimaan M1–M4 tetap lolos, dan penjaga regresi (T81) tidak
   menemukan regresi.
 
-Penomoran tugas melanjutkan M4 (T117 dan seterusnya).
+Penomoran tugas melanjutkan M4 (T117 dan seterusnya). Nomor tidak diubah
+saat rencana ditulis ulang, jadi urutannya mengikuti fase, bukan nomor.
 
 ## Cara kerja
 
 Sama dengan M4, ditambah:
 
+- **Nama dari Node dan web.** Modul baru mengikuti padanannya
+  (`Buffer`, `net`, `dns`, `dgram`, `tls`, WHATWG `URL` dan `fetch`), dan
+  `Sql` mengikuti klien Turso. Pengecualiannya `Crypto`, yang memakai nama
+  pendek sendiri (D95). Bentuk callback, event dan promise diganti
+  panggilan yang menunda task (stdlib §1, prinsip 4). Kalau ada yang tidak
+  bisa ditiru, dicatat di `docs/decisions.md` dulu.
 - **Pengganti untuk test ikut modulnya** (stdlib §1, prinsip 2): modul io
   baru datang dengan override-nya di tugas yang sama (`Http.withMock`,
   `Crypto.withSeed`).
@@ -64,8 +81,8 @@ Sama dengan M4, ditambah:
   dijalankan secara lokal di test (PostgreSQL di Docker, seperti D47).
   Test tidak bergantung pada internet.
 - **Keamanan lebih dulu.** TLS dan `Crypto` tidak ditulis sendiri.
-  Verifikasi sertifikat selalu aktif; mematikannya hanya bisa lewat
-  parameter yang namanya jelas berbahaya.
+  Verifikasi sertifikat selalu aktif. Mematikannya lewat
+  `~rejectUnauthorized=false` mencetak peringatan (D95).
 - **Platform baru diuji sungguhan.** Setiap tugas runtime diuji di macOS
   dan Linux (arm64 dan x86-64); setelah T143, juga di Windows lewat Wine.
 
@@ -84,12 +101,16 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D89 | Binary jadi paket native di dalam arsip paket, per target | T145 |
 | D90 | `Bytes` sebagai objek runtime sendiri, tanpa salinan di jembatan | T117 |
 | D91 | Fuzz berbasis generator dengan shrinking | T138 |
-| D92 | Stdlib primitif dengan nama dan perilaku JS; `HashMap`/`HashSet` menjadi `Map`/`Set`, koleksi terurut dan `List` dihapus; `Date` seperti JS | T147–T153 |
+| D92 | Stdlib primitif dengan nama dan perilaku JS; `Map`/`Set` seperti JS; `Date` seperti JS | T147–T153 |
+| D93 | Pad dihitung dalam karakter; teks pengganti `replace` dipakai apa adanya | T151 |
+| D94 | `Bytes` seperti `Buffer` (tanpa `Bytes.Builder`), encoding dengan nama JS di `Bytes`, `Net`/`Dns`/`Dgram` seperti Node, `Url` seperti WHATWG | T118–T120 |
+| D95 | `Crypto` dengan nama pendek, `Tls` seperti Node (`~rejectUnauthorized`), `Http.fetch` seperti WHATWG, `Sql` seperti klien Turso | T121–T125, T131–T135 |
 
 Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 
 - sisa `Flag` di luar subset D39;
-- aturan `@deriving(sql)` (nama kolom, `option`, tipe angka);
+- bentuk argumen `Sql` dan aturan `@deriving(sql)` (nama kolom, `option`,
+  tipe angka);
 - format keluaran `hex prof`;
 - daftar persis atribut di `Attr` dan helper di `Htmx`.
 
@@ -97,20 +118,21 @@ Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 
 ```
 hex-runtime
-  bytes     objek Bytes dan Bytes.Builder (D90)
+  bytes     objek Bytes (D90), angka biner, base64/hex/UTF-16 (D94)
   date      zona lokal dari TZ dan database zona sistem (D92)
-  net       TCP, UDP, DNS di atas mio (Net)
+  net       TCP, UDP, DNS di atas mio (Net, Dgram, Dns)
   tls       rustls di atas socket Net (D83)
-  http      klien: pool per host, redirect, timeout; server dan klien
-            HTTP/2 lewat h2 (D84); body streaming; form
+  http      klien fetch: pool per host, redirect, timeout; server dan
+            klien HTTP/2 lewat h2 (D84); body streaming; form
   crypto    ring (D85)
   prof      sampler untuk hex prof
   platform  stack, pergantian konteks, signal: Unix dan Windows (D88)
 lib/std
   int dan float  satu template untuk Int, I8…U128, Float, F32 (D92)
   math, char, string, array, option, result, map, set (D92)
-  date (D92)
-  bytes, encoding, net, url, tls, crypto, html, attr, htmx, sql, bench
+  bytes, net, dns, dgram, url (D94)
+  tls, crypto, http (fetch), sql (D95)
+  date, html, attr, htmx, bench
 hex-types
   deriving  @deriving(sql); sisa @deriving(flags)
 hex-codegen
@@ -132,8 +154,8 @@ packages/
 ### F0. Stdlib core ala JS (D92)
 
 Dikerjakan pertama, sebelum tugas lain di M5: semua kode M5 sesudahnya
-(`Encoding`, `Crypto`, `Http`, `Sql`, contoh) langsung ditulis dengan
-nama baru, dan `Encoding` (T118) serta `Crypto` (T121) memakai operasi
+(`Bytes`, `Crypto`, `Http`, `Sql`, contoh) langsung ditulis dengan
+nama baru, dan encoding (T118) serta `Crypto` (T121) memakai operasi
 bit dan `Map` baru. Nama dan perilaku mengikuti JS (stdlib §1 prinsip 5,
 §3 "JavaScript names"); daftar lengkap per modul ada di D92. Setiap tugas
 menjaga pesan error untuk nama lama: memakai `HashMap`, `Float.sqrt`,
@@ -416,7 +438,11 @@ diambil saat mesin lebih tenang dan perlu diambil ulang.
       seperti di T150, jadi bukan regresi tugas ini. Baseline compile
       perlu diambil ulang di mesin yang tenang.
 
-### F1. Fondasi byte dan jaringan
+### F1. Byte dan jaringan, seperti Node (D94)
+
+Nama, bentuk data dan perilaku mengikuti Node (`Buffer`, `net`, `dns`,
+`dgram`, WHATWG `URL`), dengan panggilan yang menunda task sebagai ganti
+callback dan event.
 
 - [x] **T117: `Bytes` dan `Bytes.Builder`** (stdlib §3, D90).
   - **Tipe:** objek runtime sendiri; `slice` tanpa salinan, `length`,
@@ -468,12 +494,8 @@ diambil saat mesin lebih tenang dan perlu diambil ulang.
       `--release`, dengan `HEX_LEAK_CHECK`.
     - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
       dan Linux tidak dijalankan di mesin ini.
-Tugas F1 sesudah T117 mengikuti D94: nama, bentuk data dan perilaku
-seperti Node (`Buffer`, `net`, `dns`, `dgram`, WHATWG `URL`), dengan
-panggilan yang menunda task sebagai ganti callback dan event. T117 sendiri
-lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
-
-- [ ] **T118: `Bytes` seperti Node, dan encoding** (stdlib §3, D94):
+    - **Linux:** lolos di arm64 dan amd64 bersama F0 (dari 46bb762).
+- [ ] **T118: `Bytes` seperti `Buffer`, dan encoding** (stdlib §3, D94):
   - **Perubahan dari T117:**
     - `slice` seperti JS (indeks negatif dari belakang, rentang
       dipotong, mundur menjadi kosong), tetap tanpa salinan;
@@ -481,8 +503,7 @@ lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
     - `indexOf(b, needle) -> option<int>` dan `includes`;
     - `Bytes.Builder` dihapus: `alloc(n)`, `withCapacity(n)`, lalu
       `push` dan `append` mengubah `let mut` di tempat, seperti
-      `Array.push`. Pesan error untuk `Bytes.Builder.*` menunjuk ke nama
-      barunya.
+      `Array.push`. Nama lama memberi error yang menunjuk ke nama baru.
   - **Angka biner:**
     - `readUInt8/16/32/64BE/LE` dan `readInt...` memberi `option`;
     - `writeUInt...`/`writeInt...(b, offset, value)` mengubah di tempat
@@ -508,13 +529,15 @@ lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
       `setTimeout`.
   - **`netError`:** variant `ConnectionRefused`, `ConnectionReset`,
     `TimedOut`, `AddressInUse`, `NotFound(host)`, `BrokenPipe`,
-    `Unreachable` dan `Other(string)`. `Show` mencetak seperti Node, dan
-    `Net.code(e)` memberi kodenya (`"ECONNREFUSED"`).
+    `Unreachable` dan `Other(string)`. `Show` mencetak seperti Node
+    (`connect ECONNREFUSED 127.0.0.1:8080`), dan `Net.code(e)` memberi
+    kodenya.
   - **`Dns`:** `Dns.lookup` dan `Dns.lookupAll` lewat resolver sistem di
     pool blocking.
   - **`Dgram`:** `Dgram.createSocket(Udp4 | Udp6)`, `bind`, `send`, dan
     `receive -> (bytes, remoteInfo)`.
   - Socket ditutup saat referensi terakhir hilang (stdlib §1, prinsip 3).
+    `Net.withMock` tidak ada; test memakai server lokal di port 0.
   - **Test:** echo server lokal di port 0, UDP lokal, `localhost` lewat
     `Dns`, timeout, koneksi ditolak, dan pembatalan task saat membaca.
 - [ ] **T120: `Url`** (stdlib §5, D94), murni dalam Hex:
@@ -525,35 +548,78 @@ lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
     `search`, `hash`, `origin` dan `toString`.
   - **Setter** `set...` mengubah `let mut` di tempat dan menjaga
     normalisasi.
-  - **`Url.SearchParams`**, seperti `URLSearchParams`.
-  - **Percent-encoding:** `encodeURIComponent`, `decodeURIComponent`,
-    `encodeURI` dan `decodeURI`.
+  - **`Url.SearchParams`**, seperti `URLSearchParams`: `fromString`,
+    `get -> option`, `getAll`, `has`, `size`, `entries`, `toString`;
+    `append`, `set`, `delete` dan `sort` mengubah di tempat.
+  - **Percent-encoding:** `encodeURIComponent`, `decodeURIComponent`
+    (`result`), `encodeURI` dan `decodeURI`.
   - **Test:** vektor WHATWG yang relevan, dan snapshot error.
 
-### F2. Keamanan
+### F2. Keamanan (D95)
 
-- [ ] **T121: `Crypto`** (stdlib §6, D85): SHA-256, SHA-512, HMAC, random
-  yang aman, AES-GCM, Ed25519, perbandingan constant-time;
-  `Crypto.withSeed(n, f)` (stdlib §7). Test: vektor NIST dan RFC 8032.
-- [ ] **T122: `Tls` untuk klien** (stdlib §5, D83): `Tls.connect` di atas
-  `Net`, TLS 1.2 dan 1.3, akar sertifikat dari sistem, SNI dan ALPN,
-  `tlsError` dengan pesan yang jelas (sertifikat kedaluwarsa, nama tidak
-  cocok). Test: server TLS lokal dengan CA buatan test.
-- [ ] **T123: `Tls` untuk server dan `Http.serve(~tls)`**:
-  `Tls.fromFiles(cert, key)`, handshake di task milik koneksi, ALPN
-  `http/1.1`. Test: `Http.serve` lewat TLS, sertifikat yang salah, dan
-  shutdown rapi.
+- [ ] **T121: `Crypto`** (stdlib §6, D85, D95), nama pendek:
+  - **Hash:** `sha256`, `sha512`, `hmacSha256`, `hmacSha512` dan
+    `pbkdf2Sha256(password, salt, ~iterations, ~length)`, dari `bytes`
+    ke `bytes`.
+  - **Random:** `randomBytes(n)`, `randomInt(min, max)`, `uuid()`.
+  - **Perbandingan:** `equal(a, b)`, constant-time; panjang berbeda
+    memberi `false`.
+  - **AES-256-GCM:** `generateKey()`, `key(bytes) -> result`,
+    `seal(key, data, ~additionalData=?)` dengan IV acak di depan, dan
+    `open(key, sealed) -> result<bytes, cryptoError>`.
+  - **Ed25519:** `ed25519KeyPair()`, `ed25519PrivateKey(bytes)` dan
+    `ed25519PublicKey(bytes)` (`result`), `sign(privateKey, data)` dan
+    `verify(publicKey, data, signature) -> bool`.
+  - `Crypto.withSeed(n, f)` (stdlib §7). Petunjuk untuk `Math.random`
+    menunjuk ke `Crypto.randomInt`.
+  - **Test:** vektor NIST, RFC 4231 (HMAC), RFC 6070/7914 (PBKDF2) dan
+    RFC 8032 (Ed25519); `open` menolak data yang diubah satu byte.
+- [ ] **T122: `Tls` untuk klien** (stdlib §5, D83, D95):
+  - `Tls.connect(~host, ~port, ~servername=?, ~ca=?, ~alpnProtocols=?,
+    ~socket=?, ~rejectUnauthorized=?)` memberi `Tls.Socket`, dengan
+    `read`, `write` dan `end` yang sama dengan `Net.Socket`, plus
+    `alpnProtocol` dan `getPeerCertificate`.
+  - `~socket` meng-upgrade `Net.Socket` yang sudah terbuka, seperti
+    `tls.connect({socket})`.
+  - TLS 1.2 dan 1.3, akar sertifikat dari sistem, SNI dan ALPN.
+  - `~rejectUnauthorized=false` mencetak peringatan sekali ke stderr.
+  - `tlsError` dengan pesan yang jelas (sertifikat kedaluwarsa, nama
+    tidak cocok, CA tidak dikenal).
+  - **Test:** server TLS lokal dengan CA buatan test, termasuk
+    sertifikat yang salah dan upgrade dari `Net.Socket`.
+- [ ] **T123: `Tls` untuk server dan `Http.serve(~tls)`** (D95):
+  - `Tls.createSecureContext(~key, ~cert, ~ca=?)` dari teks PEM, dan
+    `Tls.fromFiles(cert, key)` sebagai singkatan.
+  - `Tls.serve(handler, ~port, ~context)`, seperti `tls.createServer`.
+  - `Http.serve(app, ~port, ~tls)`. Handshake di task milik koneksi,
+    dengan ALPN `http/1.1`.
+  - **Test:** `Http.serve` lewat TLS, sertifikat yang salah, dan
+    shutdown rapi.
 
-### F3. Klien HTTP
+### F3. Klien HTTP, seperti `fetch` (D95)
 
-- [ ] **T124: `Http.fetch`** (stdlib §5, D44): HTTP/1.1 dan `https://`,
-  pool koneksi per host, redirect (dengan batas), `~timeout`, `~method`,
-  `~headers`, `~body`; `Http.Response` (`status`, `header`, `text`,
-  `bytes`, `json`). Test: server lokal, redirect berulang, timeout,
-  koneksi yang dipakai ulang (statistik pool).
+- [ ] **T124: `Http.fetch`** (stdlib §5, D44, D95):
+  - `Http.fetch(url, ~method=?, ~headers=?, ~body=?, ~redirect=?,
+    ~timeout=?) -> result<Http.Response.t, httpError>`, untuk HTTP/1.1
+    dan `https://`.
+  - Status 4xx/5xx tetap `Ok`, dicek lewat `ok`. `Error` untuk jaringan,
+    TLS, timeout dan redirect.
+  - **`Http.Response`:** `status`, `ok`, `statusText`, `url`,
+    `redirected`, `headers` (`Http.Headers.get -> option`, tidak peka
+    huruf besar-kecil; `has`, `entries`), lalu `text`, `json` dan
+    `bytes`.
+  - **`~headers`:** array pasangan.
+  - **`~body`:** `Text | Bytes | Json | Form(Url.SearchParams.t)`, dengan
+    content-type seperti JS.
+  - **`~redirect`:** `Follow | Manual | Error`, dengan batas 20.
+  - Pool koneksi per host. Pembatalan lewat task.
+  - **Test:** server lokal, redirect berulang dan terlalu banyak,
+    timeout, body tiap jenis, dan koneksi yang dipakai ulang (statistik
+    pool).
 - [ ] **T125: `Http.withMock`** (stdlib §7): respons tetap per URL dan log
   request, hanya di task yang sedang berjalan, jadi test paralel tidak
-  saling melihat. Test: dua test paralel dengan mock berbeda.
+  saling melihat. Respons mock dibuat dengan bentuk yang sama dengan
+  `Http.Response`. Test: dua test paralel dengan mock berbeda.
 
 ### F4. HTTP/2
 
@@ -575,35 +641,48 @@ lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
   Test: snapshot render, escape (XSS), dan `Test.equal` pada `Html.t`.
 - [ ] **T129: `Http.html`, body streaming, dan form** (stdlib §5): render
   langsung ke respons dengan chunked transfer, jadi browser mulai
-  menggambar sebelum halaman selesai; `Http.Request.form` dan `Form.get`
-  (`application/x-www-form-urlencoded`, dan `multipart/form-data` untuk
-  field teks). Test: halaman besar yang mulai terkirim sebelum selesai
+  menggambar sebelum halaman selesai. Form dibaca seperti `FormData`:
+  `Http.Request.formData` memberi `Form.t` dengan `get -> option`,
+  `getAll` dan `has` (`application/x-www-form-urlencoded`, dan
+  `multipart/form-data` untuk field teks). Body request dan respons
+  menjadi `bytes` atau stream, tidak lagi `string`. Test: halaman besar yang mulai terkirim sebelum selesai
   dirender, dan form dengan karakter khusus.
 - [ ] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
   menjadi kode Hex yang memakai `Html`/`Attr`/`Htmx`, sudah di-format.
   Test: snapshot untuk elemen, atribut htmx, teks, dan HTML yang rusak.
 
-### F6. Database
+### F6. Database, seperti klien Turso (D95)
 
-- [ ] **T131: Antarmuka `Sql`** (stdlib §6): `Sql.t` sebagai record fungsi
-  milik driver; pool koneksi, prepared statement, transaksi
-  (`Sql.transaction(db, f)`, rollback saat `Error` atau panic),
-  `Sql.query` dan `Sql.exec`; `sqlError`.
-- [ ] **T132: `@deriving(sql)`** (stdlib §6): konversi baris ke record dan
-  parameter dari record; aturannya diputuskan di tugas ini. Test:
-  snapshot error untuk tipe yang tidak bisa jadi kolom.
+- [ ] **T131: Antarmuka `Sql`** (stdlib §6, D95):
+  - `Sql.t` adalah record fungsi milik driver.
+  - `Sql.execute(db, sql, args) -> result<Sql.resultSet, sqlError>`,
+    dengan `columns`, `rowsAffected` dan `lastInsertRowid: option<int>`.
+  - `Sql.executeMultiple(db, sql)` untuk banyak statement tanpa
+    argumen.
+  - `Sql.batch(db, statements)`: beberapa statement dalam satu transaksi.
+  - `Sql.transaction(db, tx => ...)`, yang di-rollback saat `Error` atau
+    panic.
+  - Pool koneksi, prepared statement yang di-cache per koneksi, dan
+    `sqlError`.
+  - Argumen ditulis `[Sql.Int(id), Sql.Text(name)]`. Bentuk persisnya
+    diputuskan di sini. Placeholder mengikuti driver.
+- [ ] **T132: `@deriving(sql)`** (stdlib §6): `Sql.rows(rs)` memetakan
+  baris ke record, dan argumen bisa dibuat dari record. Aturannya
+  diputuskan di tugas ini. Test: snapshot error untuk tipe yang tidak bisa
+  jadi kolom, dan kolom yang hilang saat dibaca.
 - [ ] **T133: `Sql.connect` dan driver** (D87): `[sql] schemes` di
   `hex.toml` paket driver; `hex build` meneruskan skema URL ke driver
   dependency yang cocok. Skema tanpa driver memberi error yang menyarankan
   `hex add`. Test: dua driver palsu dalam paket `path`.
 - [ ] **T134: `hex/sqlite`** (stdlib §8, D86): `rusqlite` dengan SQLite
   bawaan lewat `#[export(blocking)]`, di `packages/sqlite`, diterbitkan ke
-  `packages/registry`. Test: CRUD, transaksi, error constraint, tanpa
-  leak.
+  `packages/registry`. Skema `sqlite:` dan `file:`, seperti Turso. Test:
+  CRUD, `batch`, transaksi, error constraint, tanpa leak.
 - [ ] **T135: `hex/postgres`** (stdlib §8, D86): protokol wire v3 dalam
-  Hex di atas `Net` dan `Tls`, autentikasi SCRAM-SHA-256, prepared
-  statement, pool. Test: PostgreSQL di Docker, query paralel dari banyak
-  task, koneksi putus.
+  Hex di atas `Net` dan `Tls` (upgrade lewat `Tls.connect(~socket)`),
+  autentikasi SCRAM-SHA-256 (`Crypto.pbkdf2Sha256`, `hmacSha256`),
+  prepared statement, pool. Test: PostgreSQL di Docker, query paralel dari
+  banyak task, koneksi putus.
 - [ ] **T136: Benchmark database** (overview, Benchmarks and targets):
   single dan multiple query gaya TechEmpower, Hex lawan Go dengan
   PostgreSQL yang sama, masuk `bench/suite.sh` dan penjaganya.
@@ -672,10 +751,11 @@ lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
   - `hex/sqlite` lewat `hex add`, dan `hex/postgres` di test yang memakai
     Docker;
   - `Http.fetch` ke layanan lain, dengan `Http.withMock` di test;
-  - `Crypto` untuk token sesi;
+  - `Crypto` untuk token sesi, dan `Url`/`Bytes` untuk link dan
+    encoding;
   - test dengan `bench` dan `fuzz`, dan satu pemakaian `hex prof`;
-  - stdlib dengan nama JS (D92), termasuk `Map`, `Array.toSorted` dan
-    `Date`.
+  - stdlib dengan nama JS dan Node (D92, D94, D95), termasuk `Map`,
+    `Array.toSorted` dan `Date`.
 
   Suite dan penjaganya lolos, angka akhir dibandingkan dengan target di
   overview, dan `README.md` serta bagian milestone di `CLAUDE.md`
@@ -685,7 +765,9 @@ lolos di Linux arm64 dan amd64 bersama F0 (dari 46bb762).
 
 - **Stdlib:** `Path`, `Process`, `Toml`, `Regex`, `Compress`, `Iter`
   (stdlib §3, §4, §6), zona waktu bernama di `Date` (stdlib §9), dan `Fs.open` dengan
-  handle file (D25 masih terbuka).
+  handle file (D25 masih terbuka). Apakah `Fs`, `Path` dan `Process`
+  juga mengikuti nama Node (`readFile`, `child_process`) diputuskan saat
+  modul itu dikerjakan.
 - **Test:** `Test.golden`, `Test.serial`, `hex test -cover`, `hex test
   ./sub/...`, dan override `Time.withFixed`, `Env.withVars`, `Log.collect`
   (stdlib §7).

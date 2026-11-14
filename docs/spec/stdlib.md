@@ -142,8 +142,8 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 | `Net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `netError` |
 | `Dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `netError` |
 | `Dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `netError` |
-| `Http` | Client with pooling and redirects; server with router, middleware, streaming bodies and form parsing (`Form`); HTTP/1.1 and HTTP/2 | `httpError` |
-| `Tls` | TLS 1.2 and 1.3 for clients and servers, certificate loading | `tlsError` |
+| `Http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, middleware, streaming bodies and form parsing (`Form`); HTTP/1.1 and HTTP/2 | `httpError` |
+| `Tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading | `tlsError` |
 | `Url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `urlError` |
 | `Html` | Elements as plain functions, text (escaped) and raw; renders straight into a response | Nothing |
 | `Attr`, `Htmx` | HTML attributes, and typed helpers for htmx | Nothing |
@@ -252,10 +252,10 @@ The remaining `std` modules handle formats, cryptography and the pieces every se
 | `Toml` | Parse and print; also reads `hex.toml` |
 | `Regex` | Linear-time regular expressions with RE2 semantics, no backtracking |
 | `Compress` | gzip and deflate streams |
-| `Crypto` | SHA-256 and SHA-512, HMAC, secure random, AES-GCM, Ed25519, constant-time compare |
+| `Crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `open`, Ed25519 `sign` and `verify`, constant-time `equal` (D95) |
 | `Flag` | Command-line parsing into a record via `@deriving(flags)` |
 | `Test`, `Bench` | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
-| `Sql` | One interface for all drivers: connection pools, prepared statements, transactions, row decoding via `@deriving(sql)` |
+| `Sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(sql)` (D95) |
 | `Task`, `Shared`, `Channel` | Concurrency (Language reference, section 12) |
 | `Arena` | Request-shaped memory regions: Arena.scope(f) frees everything allocated inside f in one step (Overview, Performance plan) |
 
@@ -269,7 +269,7 @@ type user = {id: int, name: string}
 pub let main = args => {
   let opts = Flag.parse(args)?            // --port 8080 --verbose
   let db = Sql.connect(Env.get("DATABASE_URL")->Option.okOr(MissingDb)?)?
-  let users: array<user> = db->Sql.query("select id, name from users", [])?
+  let users: array<user> = db->Sql.execute("select id, name from users", [])?->Sql.rows?
   Console.log(`${users->Array.length} users, port ${opts.port}`)
   Ok()
 }
