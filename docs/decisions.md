@@ -40,13 +40,13 @@ Masih di sini (2026-11-14):
 | D98 | terbuka | |
 | D99 | terbuka | |
 | D101 | diputuskan | M5: T146; M6: island (F3–F5) |
-| D102 | terbuka | |
+| D102 | diputuskan | M5: T131–T132 (dialek, aturan kolom); M6: F6 |
 | D103 | diputuskan | M6: T191 (sintaks), T192 (isi stdlib) |
 | D105 | diputuskan | M6: T154, T169–T174 |
 | D106 | diputuskan | M6: T166–T168, T175–T178 |
 | D107 | diputuskan | M6: T157–T159, T165 |
 | D108 | diputuskan | M6: T155, T157, T161 |
-| D109 | diputuskan | M6: T172 (menggantikan U3 di D105); empat pertanyaan masih terbuka |
+| D109 | diputuskan | M6: T172 (menggantikan U3 di D105); tiga pertanyaan masih terbuka |
 | D110 | diputuskan | M6: T187–T189 |
 | D111 | diputuskan | M6: T190 |
 | D112 | diputuskan | M6: lapisan internal (T172, T179); M7: API pengguna |
@@ -964,10 +964,32 @@ Masih di sini (2026-11-14):
   - milestone: ukurannya setara satu milestone, sesudah M5 (M6 bersama
     island, atau sesudahnya). **Dijawab:** M6, bersama island dan sisa
     stdlib (Damaera, 2026-11-14; `docs/plan-m6.md`, F6).
+- **Keputusan:** (d), sesuai rincian di atas, dengan jawaban ini:
+  - **Atribut** memakai namespace: `@table.primary`, `@table.uuid`,
+    `@table.references` dan seterusnya, seperti `@json.*`. Aturan yang
+    sama berlaku untuk route di D109 (`@route.get`).
+  - **Tipe insert** diberi akhiran: `type user` membuat `userInsert`, dan
+    `type t` di modul `User` membuat `insert`.
+  - **`Date.t` di SQLite** disimpan sebagai teks ISO 8601 UTC dengan
+    milidetik (`"2026-11-14T10:00:00.000Z"`), seperti `Date.toISOString`.
+    Di Postgres `timestamptz`.
+  - **Collation per byte, seperti Hex.** Kolom string dibuat dengan
+    `collate "C"` di Postgres (SQLite memakai `BINARY`), jadi
+    perbandingan dan urutan `Query` sama dengan `Array.toSorted` dan
+    index tetap terpakai. Urutan menurut bahasa nanti lewat
+    `@table.collate(...)` per kolom, setelah v1.
+  - **Dampak ke M5:**
+    - `Sql.t` (T131) memberi tahu dialeknya, sebagai
+      `Sql.dialect(db): Sql.dialect`, supaya `Query` di M6 bisa memilih
+      SQL yang tepat;
+    - `@deriving(sql)` (T132) memakai aturan kolom yang sama dengan
+      `@deriving(table)`: tipe dasar, `option` sebagai `null`, `Date.t`
+      seperti di atas, dan varian tanpa data sebagai teks nama
+      konstruktornya.
 - **Yang harus diubah:** reference "Deriving" (`@deriving(table)` dan
   atribut `@table.*`), stdlib §6 (`Query` di atas `Sql`), overview
-  (perintah `hex db`), dan roadmap.
-- **Status:** terbuka
+  (perintah `hex db`), dan roadmap. Spec belum diperbarui (T154).
+- **Status:** diputuskan (Damaera, 2026-11-14)
 
 ## [2026-11-14] D103. Doc comment `/** */`, dan contoh di setiap item stdlib
 - **Konteks:** reference §1 menjadikan `///` doc comment yang menempel ke
@@ -1225,9 +1247,9 @@ Masih di sini (2026-11-14):
 
   @deriving(route)
   type api =
-    | @get("/users/:id") GetUser({id: int}, Reply.t<user>)
-    | @get("/users") ListUsers({q?: string}, Reply.t<array<user>>)
-    | @post("/users") CreateUser(newUser, Reply.t<user>)
+    | @route.get("/users/:id") GetUser({id: int}, Reply.t<user>)
+    | @route.get("/users") ListUsers({q?: string}, Reply.t<array<user>>)
+    | @route.post("/users") CreateUser(newUser, Reply.t<user>)
 
   // server
   let handle = (req, route: api) =>
@@ -1254,7 +1276,8 @@ Masih di sini (2026-11-14):
     - Payload pertama adalah record untuk parameter: field yang namanya
       ada di path (`:id`) diambil dari path, dan sisanya dari query
       string. Tanpa parameter, payload ini tidak ditulis.
-    - Untuk `@post`, `@put` dan `@patch`, payload berikutnya adalah body
+    - Untuk `@route.post`, `@route.put` dan `@route.patch`, payload
+      berikutnya adalah body
       JSON (`@deriving(json)`).
     - Payload terakhir selalu `Reply.t<'res>`.
   - **Cek saat compile.**
@@ -1284,7 +1307,9 @@ Masih di sini (2026-11-14):
     tipe route (`hex api openapi`, `hex api ts`) bisa ditambahkan
     setelah intinya ada.
 - **Pertanyaan terbuka:**
-  - nama derive dan atributnya (`@deriving(route)` dengan `@get`, atau
+  - **Dijawab 2026-11-14 (D102):** atribut memakai namespace,
+    `@route.get`. Pertanyaan aslinya: nama derive dan atributnya
+    (`@deriving(route)` dengan `@get`, atau
     `@route.get`, seperti `@json.*` dan `@table.*`);
   - apakah `Http.Route.post` dari M5 (htmx) dan `Http.get("/users/:id",
     ...)` diganti oleh ini, atau tetap ada untuk route kecil;
@@ -1292,8 +1317,9 @@ Masih di sini (2026-11-14):
     `'err` yang `@deriving(json)`), atau cukup status HTTP di
     `Http.callError`;
   - apakah `hex api openapi` dan `hex api ts` masuk M6.
-- **Keputusan:** (b), dengan (c) tetap ada sebagai jalan keluar. Empat
-  pertanyaan terbuka di atas diputuskan sebelum T172 dimulai.
+- **Keputusan:** (b), dengan (c) tetap ada sebagai jalan keluar.
+  Pertanyaan pertama dijawab oleh D102 (`@route.*`); tiga sisanya
+  diputuskan sebelum T172 dimulai.
 - **Yang harus diubah:** reference "Deriving" (`@deriving(route)`), stdlib
   §5 (routing, `Reply`, `Http.client`, `Http.Call`), dan D105 (U3
   diganti). Spec belum diperbarui (T154).
@@ -1458,7 +1484,7 @@ Masih di sini (2026-11-14):
 - **Keputusan:** (a).
   - **M6:** `@deriving(route)` (T172) dan `@deriving(table)` (T179)
     ditulis di atas satu lapisan refleksi internal di `hex-types`. Lapisan
-    itu memberi field, atribut (`@json.*`, `@table.*`, `@get`), varian,
+    itu memberi field, atribut (`@json.*`, `@table.*`, `@route.*`), varian,
     dan tipe payload. Derive bawaan lama (`json`, `from`, `flags`,
     `sql`) tidak wajib dipindah ke lapisan ini di M6. Tidak ada API baru
     untuk pengguna.

@@ -1320,9 +1320,14 @@ diulang.
     `sqlError`.
   - Argumen ditulis `[Sql.Int(id), Sql.Text(name)]`. Bentuk persisnya
     diputuskan di sini. Placeholder mengikuti driver.
+  - `Sql.dialect(db): Sql.dialect` (`Postgres | Sqlite`), diisi driver,
+    untuk `Query` di M6 (D102).
 - [ ] **T132: `@deriving(sql)`** (stdlib §6): `Sql.rows(rs)` memetakan
-  baris ke record, dan argumen bisa dibuat dari record. Aturannya
-  diputuskan di tugas ini. Test: snapshot error untuk tipe yang tidak bisa
+  baris ke record, dan argumen bisa dibuat dari record. Aturan kolomnya
+  sama dengan `@deriving(table)` di M6 (D102): tipe dasar, `option`
+  sebagai `null`, `Date.t` sebagai `timestamptz` di Postgres dan teks ISO
+  UTC di SQLite, dan varian tanpa data sebagai teks nama konstruktornya.
+  Sisanya diputuskan di tugas ini. Test: snapshot error untuk tipe yang tidak bisa
   jadi kolom, dan kolom yang hilang saat dibaca.
 - [ ] **T133: `Sql.connect` dan driver** (D87): `[sql] schemes` di
   `hex.toml` paket driver; `hex build` meneruskan skema URL ke driver

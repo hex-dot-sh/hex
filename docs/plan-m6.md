@@ -4,8 +4,8 @@
 berjalan). Cakupan dipilih 2026-11-14: island WASM (D101), SQL bertipe
 (D102), dan sisa stdlib yang belum masuk M5. Usulan U1–U12 diputuskan
 hari itu juga sebagai D105–D108. Sesudahnya ditambah routing bertipe
-(D109), workspace (D110) dan dependency git (D111). D25 dan sisa D102
-masih terbuka. Rencana M5 ada di `docs/plan-m5.md`.
+(D109), workspace (D110) dan dependency git (D111). D102 diputuskan
+hari itu juga. D25 masih terbuka. Rencana M5 ada di `docs/plan-m5.md`.
 
 Sumber:
 
@@ -127,13 +127,14 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
+| D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D101 | Island ditulis dalam Hex dan dikompilasi ke WASM lewat LLVM; satu modul wasm per app; di bawah 50 KB gzip; `Http.live` dihapus | F3–F5 |
 | D105 | `Html.node<'msg>` dengan `Html.t = node<unit>`; island sebagai nilai `@client let x = Island.make(~init, ~update, ~view)`, beberapa per file; `Island.mount`; panggilan ke server lewat `Cmd.call` dengan route bertipe (bentuknya di D109); kode island hanya memakai `core`, `Json`, `Html`, `Attr`, `Events`, `Cmd`, `Island`, `Time`, `Date` dan `Log`, dicek dari fungsi yang dicapainya | T169–T174 |
 | D106 | Panic menjadi trap untuk semua island; `tail-call` wajib; `hex-runtime-core` (`no_std`) dengan `ryu` dan parser float/JSON sendiri; aset ditanam di binary, path bawaan `/_hex/` dan bisa diubah di `hex.toml`; island selalu lewat LLVM (`-O1` dengan cache untuk debug); test dengan `Island.test`, `wasmi` dan Chromium di Docker | T166–T168, T175–T178 |
 | D107 | `Compress` seperti `zlib` Node termasuk brotli (`flate2`, `brotli`); `Regex` di atas crate `regex`; `Toml` di `std` lewat crate `toml`, menggantikan parser `hex.toml` (D45); zona waktu seperti Go (database sistem, atau data tanam lewat `hex.toml`) | T157–T159, T165 |
 | D108 | `Path` seperti `node:path`; `Process.run` dan `spawn` seperti `child_process.spawn`, tanpa shell; `Regex` seperti `RegExp` | T155, T157, T161 |
-| D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` dan `Api.href`; menggantikan `Http.Route.json` di D105. Empat pertanyaan (nama atribut, nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
+| D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` dan `Api.href`; menggantikan `Http.Route.json` di D105. Atribut memakai `@route.*` (D102); tiga pertanyaan lain (nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
@@ -144,7 +145,6 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | --- | --- | --- |
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
-| D102 | SQL bertipe: `@deriving(table)`, `Query`, `hex db`. Milestone-nya sudah dijawab: M6. Masih terbuka: usulan (d) sendiri, nama tipe insert, `@table.*` atau atribut pendek, `Date.t` di SQLite, dan collation | F6 |
 
 ## Arsitektur M6
 
@@ -195,8 +195,8 @@ Fase ini dikerjakan pertama. Semua kode M6 sesudahnya langsung memakai
 `/** */`, dan modul baru datang dengan dokumentasinya (lihat "Cara
 kerja").
 
-- [ ] **T154: Spec M6.** Spec diperbarui untuk D105–D108, setelah D25 dan
-  sisa D102 diputuskan:
+- [ ] **T154: Spec M6.** Spec diperbarui untuk D102 dan D105–D113,
+  setelah D25 diputuskan:
   - reference: `@client`, `@deriving(table)` dan atribut `@table.*`,
     `@deriving(route)`;
   - stdlib §5 (island, `Events`, `Cmd`, `Island`, routing dengan
@@ -356,7 +356,7 @@ kerja").
     `Island.test`).
   - **Link:** `Api.href(route)` untuk link dan htmx.
   - **`Cmd`:** `none`, `batch`, `after` dan `call`.
-  - Empat pertanyaan terbuka D109 diputuskan sebelum mulai.
+  - Tiga pertanyaan terbuka D109 diputuskan sebelum mulai.
   - Derive ini ditulis di atas lapisan refleksi internal (D112), yang
     dibuat di tugas ini atau di T179, mana yang lebih dulu.
 
