@@ -140,13 +140,14 @@ menjaga pesan error untuk nama lama: memakai `HashMap`, `Float.sqrt`,
 `Array.sortBy` atau `Math.random` menunjuk ke penggantinya. Nomor tugas
 mengikuti urutan keputusan, bukan urutan kerja.
 
-**Status F0 (2026-11-14):** T147–T152 selesai dan lolos di macOS (kedua
-backend, test, clippy, penjaga). Linux arm64/amd64 (D47) untuk tugas
-runtime T149–T152 belum jalan: Docker di mesin ini tidak menjawab sejak
-disk sempat penuh. Jalankan `scripts/linux.sh` dan
-`scripts/linux.sh --platform linux/amd64` dari HEAD setelah Docker hidup
-lagi (VM Linux Docker Desktop mati; backend-nya masih jalan). D93 (satuan
-pad dan `$` di `replace`) diputuskan sesuai usulan.
+**Status F0 (2026-11-14): selesai.** T147–T152 lolos di macOS (kedua
+backend, test, clippy, penjaga) dan di Linux (D47) dari 46bb762:
+`scripts/linux.sh` (arm64) dan `scripts/linux.sh --platform linux/amd64`
+sama-sama lolos fmt, clippy, 604 test tanpa gagal, contoh T56 dengan kedua
+backend, dan statistik suite T80 tanpa regresi terhadap baseline
+`linux-aarch64` dan `linux-x86_64`. Docker Desktop sempat mati setelah disk
+penuh dan dihidupkan ulang dulu. D93 (satuan pad dan `$` di `replace`)
+diputuskan sesuai usulan.
 
 Tanda `compile.hex.ms` dan rasio `rebuild.hex.ms` di penjaga T150–T152
 diperiksa dengan A/B langsung, binary T148 (sebelum modul angka F0)
