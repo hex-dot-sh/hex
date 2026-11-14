@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let parsed = Url.parse(\"https://example.com/a\", ~base=\"https://b/\")\nlet ok = Url.canParse(\"x\")\nlet port = (u: Url.t) => u->Url.port\nlet path = (u: Url.t) => u->Url.pathname\nlet params = Url.SearchParams.fromString(\"a=1\")\nlet first = params->Url.SearchParams.get(\"a\")\nlet decoded = Url.decodeURIComponent(\"%20\")\nlet encoded = Url.encodeURIComponent(\" \")\nlet fixed = (u: Url.t) => u->Url.setPathname(\"/x\")\nlet scheme = (u: Url.t) => u.scheme\n\"#)"
+---
+parsed: result<Url.t, Url.urlError>
+ok: bool
+port: Url.t => option<int>
+path: Url.t => string
+params: Url.searchParams
+first: option<string>
+decoded: result<string, Url.urlError>
+encoded: string
+fixed: Url.t => unit
+scheme: Url.t => _
+
+error: cannot change `u`, which is not mutable
+ --> test.hex:9:27
+  |
+9 | let fixed = (u: Url.t) => u->Url.setPathname("/x")
+  |              - declared here without `mut`
+  |                           ^ changed here
+  |
+  = help: make the parameter mutable: `mut u`
+
+error: the fields of `Url.t` are private to `std/url.hex`
+  --> test.hex:10:30
+   |
+10 | let scheme = (u: Url.t) => u.scheme
+   |                              ^^^^^^ `Url.t` is an opaque type
+   |
+   = help: use the functions of `Url` instead

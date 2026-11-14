@@ -637,7 +637,7 @@ callback dan event.
         build lain berjalan) dan rasio `rebuild.hex.ms` (3.018 ms),
         sama dengan T118.
       - Linux dijalankan bersama T118 dan T120.
-- [ ] **T120: `Url`** (stdlib §5, D94), murni dalam Hex:
+- [x] **T120: `Url`** (stdlib §5, D94), murni dalam Hex:
   - `Url.parse(input, ~base=?) -> result<Url.t, urlError>` dan
     `Url.canParse`.
   - **Getter** bernama properti JS: `href`, `protocol`, `username`,
@@ -651,6 +651,49 @@ callback dan event.
   - **Percent-encoding:** `encodeURIComponent`, `decodeURIComponent`
     (`result`), `encodeURI` dan `decodeURI`.
   - **Test:** vektor WHATWG yang relevan, dan snapshot error.
+  - **Catatan hasil.**
+    - **Modul:** `lib/std/url.hex`, seluruhnya dalam Hex, tanpa runtime
+      baru. Teks dibaca sebagai byte UTF-8: semua pemisah adalah ASCII,
+      jadi memotong di sana tidak pernah memotong karakter.
+    - **Parser** mengikuti parser WHATWG:
+      - skema khusus dan skema lain, `file:`, path opaque (`mailto:`), dan
+        URL relatif terhadap `~base`;
+      - host IPv4 (desimal, hex `0x`, oktal), IPv6 dengan `::` dan IPv4
+        di dalamnya, dan nama dengan huruf non-ASCII lewat Punycode
+        (`xn--`);
+      - `.` dan `..` (juga `%2e`), port bawaan dihapus, dan
+        percent-encoding dengan set WHATWG (fragment, query, query
+        khusus, path, userinfo).
+      Pemetaan Unicode UTS 46 di luar huruf kecil tidak dikerjakan.
+    - **API:**
+      - getter bernama properti JS, kecuali `port` yang memberi
+        `option<int>`;
+      - `impl Show` mencetak `href`;
+      - setter `setProtocol` sampai `setHash`, dan `setSearchParams`,
+        mengubah `let mut` di tempat dan, seperti JS, tidak mengubah
+        apa pun kalau nilainya tidak cocok;
+      - `setHref` tidak ada: `Url.parse` sudah memberi `result`.
+      - `Url.searchParams(u)` memberi salinan; JS memberi objek yang
+        tersambung ke URL-nya.
+    - **`Url.SearchParams`:** `make`, `fromString`, `fromEntries`, `get`,
+      `getAll`, `has`, `size`, `entries`, `keys`, `values`, `toString`;
+      `append`, `set`, `delete` dan `sort` mengubah di tempat. Byte
+      `%XX` yang bukan UTF-8 dibaca sebagai Latin-1, padahal WHATWG
+      memakai U+FFFD.
+    - **Mengubah di tempat:** `replace_array` di `lower/arrays.rs` menjadi
+      `replace_with(module, ...)`. Setter `Url` dan fungsi `SearchParams`
+      memakainya dengan helper murni dari tabel `URL_INOUT`, seperti
+      `Array.sort` dengan `toSorted`.
+    - **Test:**
+      - e2e `url_like_whatwg`: 44 URL, 18 URL relatif (termasuk contoh
+        RFC 3986), setter, `SearchParams` dan percent-encoding. Hasil
+        yang diharapkan adalah keluaran Node 24 untuk panggilan yang
+        sama; keduanya sama persis.
+      - snapshot checker `url_signatures_like_whatwg`.
+    - **Pemeriksaan:**
+      - clippy bersih, dan `cargo test` lolos (619 test).
+      - Penjaga hanya menandai `compile.hex.ms` (5.768 ms) dan rasio
+        `rebuild.hex.ms` (3.006 ms), sama dengan F0.
 
 ### F2. Keamanan (D95)
 

@@ -1,0 +1,1222 @@
+// Url: URLs as WHATWG's `URL` and `URLSearchParams`, which JS and Node
+// use (stdlib §5, D94), written in Hex. `Url.parse` follows the WHATWG
+// parser: schemes and hosts are lowercased, `.` and `..` segments are
+// resolved, default ports are dropped, IPv4 and IPv6 hosts are written
+// in their usual form, and what must be escaped is percent-encoded.
+// Hosts with letters outside ASCII are lowercased and written with
+// Punycode (`xn--`), without the rest of the Unicode mapping (UTS 46).
+//
+// The text is read as UTF-8 bytes: every delimiter is ASCII, so slicing
+// at one never cuts a character.
+
+/// Why a text is not a URL (`InvalidUrl`, Node's `ERR_INVALID_URL`), or
+/// why `decodeURIComponent` could not decode one (`MalformedUri`, JS's
+/// `URIError`). Each holds the text.
+pub type urlError = InvalidUrl(string) | MalformedUri(string)
+
+// A path is a list of segments, or opaque for a URL such as
+// `mailto:a@b.c` that cannot be a base.
+type path = Opaque(string) | Segments(array<string>)
+
+/// A parsed URL (`Url.parse`). Its parts are read with `protocol`,
+/// `hostname`, `pathname` and the other getters, and changed in place
+/// with `setPathname` and the other setters.
+pub opaque type t = {
+  scheme: string,
+  username: string,
+  password: string,
+  host: option<string>,
+  port: option<int>,
+  path: path,
+  query: option<string>,
+  fragment: option<string>,
+}
+
+// Bytes.
+
+let byteAt = (b: bytes, i: int): int => b->Bytes.readUInt8(i)->Option.getOr(-1)
+
+let textOf = (b: bytes, from: int, until: int): string =>
+  b->Bytes.slice(from, until)->Bytes.toString->Result.getOr("")
+
+let isAlpha = (c: int): bool => (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+let isDigit = (c: int): bool => c >= 48 && c <= 57
+let isHexDigit = (c: int): bool => isDigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+let hexValue = (c: int): int => if isDigit(c) { c - 48 } else if c >= 97 { c - 87 } else { c - 55 }
+let lowerByte = (c: int): int => if c >= 65 && c <= 90 { c + 32 } else { c }
+let upperHex = (n: int): int => if n < 10 { 48 + n } else { 55 + n }
+
+// The first index from `i` on, before `until`, whose byte `stop` accepts,
+// or `until`.
+let findFrom = (b: bytes, i: int, until: int, stop: int => bool): int => {
+  let mut at = i
+  while at < until && !stop(byteAt(b, at)) {
+    at = at + 1
+  }
+  at
+}
+
+let lastFrom = (b: bytes, from: int, until: int, c: int): int => {
+  let mut at = until - 1
+  while at >= from && byteAt(b, at) != c {
+    at = at - 1
+  }
+  at
+}
+
+// Percent-encoding (WHATWG URL, section 1.3). Each set says which bytes
+// are written as `%XX`; every byte outside ASCII is.
+
+let inC0Set = (c: int): bool => c < 32 || c > 126
+let inFragmentSet = (c: int): bool =>
+  inC0Set(c) || c == 32 || c == 34 || c == 60 || c == 62 || c == 96
+let inQuerySet = (c: int): bool =>
+  inC0Set(c) || c == 32 || c == 34 || c == 35 || c == 60 || c == 62
+let inSpecialQuerySet = (c: int): bool => inQuerySet(c) || c == 39
+let inPathSet = (c: int): bool =>
+  inQuerySet(c) || c == 63 || c == 94 || c == 96 || c == 123 || c == 125
+let inUserinfoSet = (c: int): bool =>
+  inPathSet(c) || c == 47 || c == 58 || c == 59 || c == 61 || c == 64 || (c >= 91 && c <= 93) || c == 124
+// What `encodeURIComponent` keeps: letters, digits and `-_.!~*'()`.
+let inComponentSet = (c: int): bool =>
+  !(isAlpha(c) || isDigit(c) || c == 45 || c == 95 || c == 46 || c == 33 || c == 126 || c == 42 || c == 39 || c == 40 || c == 41)
+// What `encodeURI` keeps: that, and `;,/?:@&=+$#`.
+let inUriSet = (c: int): bool =>
+  inComponentSet(c) && !(c == 59 || c == 44 || c == 47 || c == 63 || c == 58 || c == 64 || c == 38 || c == 61 || c == 43 || c == 36 || c == 35)
+
+let pushEscaped = (out: bytes, c: int): bytes => {
+  let mut more = out
+  more->Bytes.push(37)
+  more->Bytes.push(upperHex(c / 16))
+  more->Bytes.push(upperHex(c % 16))
+  more
+}
+
+let encodeBytes = (b: bytes, from: int, until: int, escape: int => bool): string => {
+  let mut out = Bytes.withCapacity(until - from)
+  for i in from to until - 1 {
+    let c = byteAt(b, i)
+    if escape(c) {
+      out = pushEscaped(out, c)
+    } else {
+      out->Bytes.push(c)
+    }
+  }
+  out->Bytes.toString->Result.getOr("")
+}
+
+let encode = (text: string, escape: int => bool): string => {
+  let b = Bytes.fromString(text)
+  encodeBytes(b, 0, Bytes.length(b), escape)
+}
+
+// The bytes with each valid `%XX` decoded.
+let percentDecode = (b: bytes, from: int, until: int): bytes => {
+  let mut out = Bytes.withCapacity(until - from)
+  let mut i = from
+  while i < until {
+    let c = byteAt(b, i)
+    if c == 37 && i + 2 < until && isHexDigit(byteAt(b, i + 1)) && isHexDigit(byteAt(b, i + 2)) {
+      out->Bytes.push(hexValue(byteAt(b, i + 1)) * 16 + hexValue(byteAt(b, i + 2)))
+      i = i + 3
+    } else {
+      out->Bytes.push(c)
+      i = i + 1
+    }
+  }
+  out
+}
+
+// Schemes.
+
+let isSpecial = (scheme: string): bool =>
+  scheme == "http" || scheme == "https" || scheme == "ws" || scheme == "wss" || scheme == "ftp" || scheme == "file"
+
+let defaultPort = (scheme: string): option<int> =>
+  switch scheme {
+  | "http" => Some(80)
+  | "ws" => Some(80)
+  | "https" => Some(443)
+  | "wss" => Some(443)
+  | "ftp" => Some(21)
+  | _ => None
+  }
+
+// The length of the scheme at the start of `b`, followed by `:`, or -1.
+let schemeLength = (b: bytes): int => {
+  let n = Bytes.length(b)
+  if n == 0 || !isAlpha(byteAt(b, 0)) {
+    return -1
+  }
+  let end = findFrom(b, 1, n, c => !(isAlpha(c) || isDigit(c) || c == 43 || c == 45 || c == 46))
+  if end < n && byteAt(b, end) == 58 { end } else { -1 }
+}
+
+// The input without leading and trailing C0 controls and spaces, and
+// without tabs and newlines.
+let cleaned = (input: string): bytes => {
+  let b = Bytes.fromString(input)
+  let n = Bytes.length(b)
+  let mut from = 0
+  while from < n && byteAt(b, from) <= 32 {
+    from = from + 1
+  }
+  let mut until = n
+  while until > from && byteAt(b, until - 1) <= 32 {
+    until = until - 1
+  }
+  let mut out = Bytes.withCapacity(until - from)
+  for i in from to until - 1 {
+    let c = byteAt(b, i)
+    if c != 9 && c != 10 && c != 13 {
+      out->Bytes.push(c)
+    }
+  }
+  out
+}
+
+// Hosts.
+
+// The value of one IPv4 part: decimal, hex after `0x`, or octal after a
+// leading `0`; -1 when it is not a number.
+let ipv4Number = (part: bytes): int => {
+  let n = Bytes.length(part)
+  let (radix, from) =
+    if n >= 2 && byteAt(part, 0) == 48 && lowerByte(byteAt(part, 1)) == 120 {
+      (16, 2)
+    } else if n >= 2 && byteAt(part, 0) == 48 {
+      (8, 1)
+    } else {
+      (10, 0)
+    }
+  let mut value = 0
+  let mut ok = n > 0
+  for i in from to n - 1 {
+    let c = byteAt(part, i)
+    let digit = if isHexDigit(c) { hexValue(c) } else { 99 }
+    if digit >= radix {
+      ok = false
+    } else if value < 4294967296 {
+      value = value * radix + digit
+    }
+  }
+  if ok { value } else { -1 }
+}
+
+let parts = (b: bytes, sep: int): array<bytes> => {
+  let n = Bytes.length(b)
+  let mut out = []
+  let mut from = 0
+  for i in 0 to n {
+    if i == n || byteAt(b, i) == sep {
+      out->Array.push(b->Bytes.slice(from, i))
+      from = i + 1
+    }
+  }
+  out
+}
+
+// Whether the last label of a host is a number, so the host is IPv4.
+let endsInNumber = (host: bytes): bool => {
+  let mut labels = parts(host, 46)
+  if Array.length(labels) > 1 && Bytes.length(labels[Array.length(labels) - 1]) == 0 {
+    let _ = labels->Array.pop
+  }
+  switch labels->Array.at(-1) {
+  | None => false
+  | Some(last) => {
+      let n = Bytes.length(last)
+      let digits = n > 0 && findFrom(last, 0, n, c => !isDigit(c)) == n
+      let hex = n >= 2 && byteAt(last, 0) == 48 && lowerByte(byteAt(last, 1)) == 120
+        && findFrom(last, 2, n, c => !isHexDigit(c)) == n
+      digits || hex
+    }
+  }
+}
+
+let ipv4 = (host: bytes): option<string> => {
+  let mut labels = parts(host, 46)
+  if Array.length(labels) > 1 && Bytes.length(labels[Array.length(labels) - 1]) == 0 {
+    let _ = labels->Array.pop
+  }
+  let count = Array.length(labels)
+  if count > 4 {
+    return None
+  }
+  let numbers = labels->Array.map(ipv4Number)
+  if numbers->Array.some(v => v < 0) {
+    return None
+  }
+  for i in 0 to count - 2 {
+    if numbers[i] > 255 {
+      return None
+    }
+  }
+  let mut limit = 1
+  for _ in 1 to 5 - count {
+    limit = limit * 256
+  }
+  if numbers[count - 1] >= limit {
+    return None
+  }
+  let mut value = numbers[count - 1]
+  for i in 0 to count - 2 {
+    let mut weight = 1
+    for _ in 1 to 3 - i {
+      weight = weight * 256
+    }
+    value = value + numbers[i] * weight
+  }
+  Some(`${value / 16777216}.${value / 65536 % 256}.${value / 256 % 256}.${value % 256}`)
+}
+
+// The eight pieces of an IPv6 address (WHATWG URL, section 3.5), or
+// `None`.
+let ipv6Pieces = (b: bytes): option<array<int>> => {
+  let n = Bytes.length(b)
+  let mut address = Array.make(8, 0)
+  let mut piece = 0
+  let mut compress = -1
+  let mut at = 0
+  if byteAt(b, 0) == 58 {
+    if byteAt(b, 1) != 58 {
+      return None
+    }
+    at = 2
+    piece = 1
+    compress = 1
+  }
+  let mut done = false
+  while at < n && !done {
+    if piece == 8 {
+      return None
+    }
+    if byteAt(b, at) == 58 {
+      if compress != -1 {
+        return None
+      }
+      at = at + 1
+      piece = piece + 1
+      compress = piece
+      continue
+    }
+    let mut value = 0
+    let mut length = 0
+    while length < 4 && isHexDigit(byteAt(b, at)) {
+      value = value * 16 + hexValue(byteAt(b, at))
+      at = at + 1
+      length = length + 1
+    }
+    if byteAt(b, at) == 46 {
+      if length == 0 || piece > 6 {
+        return None
+      }
+      at = at - length
+      let mut seen = 0
+      while at < n {
+        if seen > 0 {
+          if byteAt(b, at) == 46 && seen < 4 {
+            at = at + 1
+          } else {
+            return None
+          }
+        }
+        if !isDigit(byteAt(b, at)) {
+          return None
+        }
+        let mut part = -1
+        while isDigit(byteAt(b, at)) {
+          let digit = byteAt(b, at) - 48
+          if part == -1 {
+            part = digit
+          } else if part == 0 {
+            return None
+          } else {
+            part = part * 10 + digit
+          }
+          if part > 255 {
+            return None
+          }
+          at = at + 1
+        }
+        address[piece] = address[piece] * 256 + part
+        seen = seen + 1
+        if seen == 2 || seen == 4 {
+          piece = piece + 1
+        }
+      }
+      if seen != 4 {
+        return None
+      }
+      done = true
+    } else {
+      if byteAt(b, at) == 58 {
+        at = at + 1
+        if at >= n {
+          return None
+        }
+      } else if at < n {
+        return None
+      }
+      address[piece] = value
+      piece = piece + 1
+    }
+  }
+  if compress != -1 {
+    let mut swaps = piece - compress
+    piece = 7
+    while piece != 0 && swaps > 0 {
+      let other = compress + swaps - 1
+      let kept = address[piece]
+      address[piece] = address[other]
+      address[other] = kept
+      piece = piece - 1
+      swaps = swaps - 1
+    }
+  } else if piece != 8 {
+    return None
+  }
+  Some(address)
+}
+
+// An IPv6 address as WHATWG writes it: lowercase hex, the longest run of
+// two or more zero pieces as `::`.
+let ipv6Text = (address: array<int>): string => {
+  let mut best = -1
+  let mut bestLength = 1
+  let mut i = 0
+  while i < 8 {
+    if address[i] == 0 {
+      let mut j = i
+      while j < 8 && address[j] == 0 {
+        j = j + 1
+      }
+      if j - i > bestLength {
+        best = i
+        bestLength = j - i
+      }
+      i = j
+    } else {
+      i = i + 1
+    }
+  }
+  let mut out = []
+  let mut k = 0
+  while k < 8 {
+    if k == best {
+      out->Array.push(if k == 0 { "::" } else { ":" })
+      k = k + bestLength
+    } else {
+      out->Array.push(Int.toString(address[k], ~radix=16))
+      if k < 7 {
+        out->Array.push(":")
+      }
+      k = k + 1
+    }
+  }
+  out->Array.join("")
+}
+
+// Punycode (RFC 3492) for one label.
+let adapt = (delta: int, points: int, first: bool): int => {
+  let mut d = if first { delta / 700 } else { delta / 2 }
+  d = d + d / points
+  let mut k = 0
+  while d > 455 {
+    d = d / 35
+    k = k + 36
+  }
+  k + 36 * d / (d + 38)
+}
+
+let punyDigit = (d: int): int => if d < 26 { 97 + d } else { 22 + d }
+
+let punycode = (points: array<int>): string => {
+  let mut out = Bytes.withCapacity(Array.length(points) * 2)
+  for c in points {
+    if c < 128 {
+      out->Bytes.push(c)
+    }
+  }
+  let basic = Bytes.length(out)
+  if basic > 0 {
+    out->Bytes.push(45)
+  }
+  let total = Array.length(points)
+  let mut handled = basic
+  let mut n = 128
+  let mut delta = 0
+  let mut bias = 72
+  while handled < total {
+    let m = points->Array.reduce(1114112, (low, c) => if c >= n && c < low { c } else { low })
+    delta = delta + (m - n) * (handled + 1)
+    n = m
+    for c in points {
+      if c < n {
+        delta = delta + 1
+      }
+      if c == n {
+        let mut q = delta
+        let mut k = 36
+        let mut going = true
+        while going {
+          let t = if k <= bias { 1 } else if k >= bias + 26 { 26 } else { k - bias }
+          if q < t {
+            going = false
+          } else {
+            out->Bytes.push(punyDigit(t + (q - t) % (36 - t)))
+            q = (q - t) / (36 - t)
+            k = k + 36
+          }
+        }
+        out->Bytes.push(punyDigit(q))
+        bias = adapt(delta, handled + 1, handled == basic)
+        delta = 0
+        handled = handled + 1
+      }
+    }
+    delta = delta + 1
+    n = n + 1
+  }
+  out->Bytes.toString->Result.getOr("")
+}
+
+// A domain in ASCII: ASCII lowercased, other labels lowercased and in
+// Punycode.
+let domainToAscii = (domain: string): string =>
+  domain
+  ->String.split(".")
+  ->Array.map(label => {
+      let lowered = label->String.toLowerCase
+      let points = lowered->String.chars->Array.map(Char.codePoint)
+      if points->Array.every(c => c < 128) { lowered } else { `xn--${punycode(points)}` }
+    })
+  ->Array.join(".")
+
+let forbiddenHostByte = (c: int): bool =>
+  c == 0 || c == 9 || c == 10 || c == 13 || c == 32 || c == 35 || c == 47 || c == 58
+    || c == 60 || c == 62 || c == 63 || c == 64 || c == 91 || c == 92 || c == 93 || c == 94 || c == 124
+
+let forbiddenDomainByte = (c: int): bool =>
+  forbiddenHostByte(c) || c < 32 || c == 37 || c == 127
+
+// The host in `b[from, until)` as WHATWG serializes it, or `None`.
+let parseHost = (b: bytes, from: int, until: int, special: bool): option<string> => {
+  if from < until && byteAt(b, from) == 91 {
+    if byteAt(b, until - 1) != 93 {
+      return None
+    }
+    return ipv6Pieces(b->Bytes.slice(from + 1, until - 1))->Option.map(a => `[${ipv6Text(a)}]`)
+  }
+  if !special {
+    if findFrom(b, from, until, forbiddenHostByte) < until {
+      return None
+    }
+    return Some(encodeBytes(b, from, until, inC0Set))
+  }
+  let decoded = percentDecode(b, from, until)
+  let text = switch decoded->Bytes.toString {
+  | Ok(t) => t
+  | Error(_) => return None
+  }
+  let ascii = Bytes.fromString(domainToAscii(text))
+  let n = Bytes.length(ascii)
+  if n == 0 || findFrom(ascii, 0, n, forbiddenDomainByte) < n {
+    return None
+  }
+  if endsInNumber(ascii) {
+    return ipv4(ascii)
+  }
+  Some(textOf(ascii, 0, n))
+}
+
+// Paths.
+
+let isSeparator = (c: int, special: bool): bool => c == 47 || (special && c == 92)
+
+let isSingleDot = (s: string): bool => s == "." || s->String.toLowerCase == "%2e"
+
+let isDoubleDot = (s: string): bool => {
+  let low = s->String.toLowerCase
+  low == ".." || low == ".%2e" || low == "%2e." || low == "%2e%2e"
+}
+
+// The segments `start` becomes with the path in `b[from, until)`, read
+// as WHATWG's path state: `.` and `..` resolved, each segment
+// percent-encoded.
+let segmentsFrom = (start: array<string>, b: bytes, from: int, until: int, special: bool): array<string> => {
+  let mut out = start
+  let mut pieceStart = from
+  for i in from to until {
+    if i == until || isSeparator(byteAt(b, i), special) {
+      let piece = textOf(b, pieceStart, i)
+      let final = i == until
+      if isDoubleDot(piece) {
+        if Array.length(out) > 0 {
+          let _ = out->Array.pop
+        }
+        if final {
+          out->Array.push("")
+        }
+      } else if isSingleDot(piece) {
+        if final {
+          out->Array.push("")
+        }
+      } else {
+        out->Array.push(encodeBytes(b, pieceStart, i, inPathSet))
+      }
+      pieceStart = i + 1
+    }
+  }
+  out
+}
+
+// The path from `from`: a leading separator is skipped. A special URL
+// always has a path; another one may have none.
+let pathAt = (b: bytes, from: int, until: int, special: bool): array<string> => {
+  if from == until {
+    return if special { [""] } else { [] }
+  }
+  let skip = if isSeparator(byteAt(b, from), special) { 1 } else { 0 }
+  segmentsFrom([], b, from + skip, until, special)
+}
+
+// The query and fragment after the path, which ends at `at`.
+let tail = (b: bytes, at: int, special: bool): (option<string>, option<string>) => {
+  let n = Bytes.length(b)
+  let hash = findFrom(b, at, n, c => c == 35)
+  let query =
+    if at < n && byteAt(b, at) == 63 {
+      Some(encodeBytes(b, at + 1, hash, if special { inSpecialQuerySet } else { inQuerySet }))
+    } else {
+      None
+    }
+  let fragment = if hash < n { Some(encodeBytes(b, hash + 1, n, inFragmentSet)) } else { None }
+  (query, fragment)
+}
+
+let pathEnd = (b: bytes, from: int): int => findFrom(b, from, Bytes.length(b), c => c == 63 || c == 35)
+
+// A URL with an authority, read from `from`, just after its slashes.
+let withAuthority = (b: bytes, from: int, scheme: string): option<t> => {
+  let n = Bytes.length(b)
+  let special = isSpecial(scheme)
+  let end = findFrom(b, from, n, c => c == 47 || c == 63 || c == 35 || (special && c == 92))
+  let at = lastFrom(b, from, end, 64)
+  let (username, password, hostFrom) =
+    if at >= from && scheme != "file" {
+      let colon = findFrom(b, from, at, c => c == 58)
+      let user = encodeBytes(b, from, colon, inUserinfoSet)
+      let pass = if colon < at { encodeBytes(b, colon + 1, at, inUserinfoSet) } else { "" }
+      (user, pass, at + 1)
+    } else {
+      ("", "", from)
+    }
+  let bracket = if hostFrom < end && byteAt(b, hostFrom) == 91 { findFrom(b, hostFrom, end, c => c == 93) } else { hostFrom }
+  let colon = findFrom(b, bracket, end, c => c == 58)
+  if at >= from && colon == hostFrom {
+    return None
+  }
+  let port =
+    if colon < end && scheme != "file" {
+      let digits = textOf(b, colon + 1, end)
+      if digits == "" {
+        None
+      } else if findFrom(b, colon + 1, end, c => !isDigit(c)) < end {
+        return None
+      } else {
+        switch Int.parse(digits) {
+        | Some(p) if p <= 65535 => if Some(p) == defaultPort(scheme) { None } else { Some(p) }
+        | _ => return None
+        }
+      }
+    } else {
+      None
+    }
+  let hostUntil = if scheme == "file" { end } else { colon }
+  let host =
+    if hostFrom == hostUntil {
+      if special && scheme != "file" {
+        return None
+      }
+      ""
+    } else {
+      switch parseHost(b, hostFrom, hostUntil, special) {
+      | Some(h) => if scheme == "file" && h == "localhost" { "" } else { h }
+      | None => return None
+      }
+    }
+  let until = pathEnd(b, end)
+  let path = pathAt(b, end, until, special)
+  let (query, fragment) = tail(b, until, special)
+  Some({scheme, username, password, host: Some(host), port, path: Segments(path), query, fragment})
+}
+
+let segmentsOf = (u: t): array<string> =>
+  switch u.path {
+  | Segments(s) => s
+  | Opaque(_) => []
+  }
+
+// A URL without a scheme, read against `base` from `from`.
+let relativeTo = (b: bytes, from: int, base: t): option<t> => {
+  let n = Bytes.length(b)
+  let special = isSpecial(base.scheme)
+  let c = byteAt(b, from)
+  switch base.path {
+  | Opaque(_) =>
+    if c == 35 {
+      let (_, fragment) = tail(b, from, special)
+      return Some({...base, fragment})
+    } else {
+      return None
+    }
+  | Segments(_) => ()
+  }
+  if from < n && isSeparator(c, special) {
+    if from + 1 < n && isSeparator(byteAt(b, from + 1), special) {
+      return withAuthority(b, from + 2, base.scheme)
+    }
+    let until = pathEnd(b, from)
+    let (query, fragment) = tail(b, until, special)
+    return Some({...base, path: Segments(segmentsFrom([], b, from + 1, until, special)), query, fragment})
+  }
+  if from >= n {
+    return Some({...base, fragment: None})
+  }
+  if c == 63 || c == 35 {
+    let (query, fragment) = tail(b, from, special)
+    let query = if c == 35 { base.query } else { query }
+    return Some({...base, query, fragment})
+  }
+  let kept = segmentsOf(base)
+  let start = kept->Array.slice(0, Array.length(kept) - 1)
+  let until = pathEnd(b, from)
+  let (query, fragment) = tail(b, until, special)
+  Some({...base, path: Segments(segmentsFrom(start, b, from, until, special)), query, fragment})
+}
+
+let parsed = (b: bytes, base: option<t>): option<t> => {
+  let n = Bytes.length(b)
+  let length = schemeLength(b)
+  if length < 0 {
+    return switch base {
+    | Some(base) => relativeTo(b, 0, base)
+    | None => None
+    }
+  }
+  let scheme = textOf(b, 0, length)->String.toLowerCase
+  let rest = length + 1
+  let special = isSpecial(scheme)
+  if special {
+    switch base {
+    | Some(base) =>
+      if base.scheme == scheme && !isSeparator(byteAt(b, rest), true) {
+        return relativeTo(b, rest, base)
+      }
+    | None => ()
+    }
+    if scheme == "file" && !(isSeparator(byteAt(b, rest), true) && isSeparator(byteAt(b, rest + 1), true)) {
+      let until = pathEnd(b, rest)
+      let (query, fragment) = tail(b, until, true)
+      return Some({
+        scheme,
+        username: "",
+        password: "",
+        host: Some(""),
+        port: None,
+        path: Segments(pathAt(b, rest, until, true)),
+        query,
+        fragment,
+      })
+    }
+    // `file:` takes exactly two slashes before its host, which may be
+    // empty; the other special schemes skip any number.
+    let from = if scheme == "file" { rest + 2 } else { findFrom(b, rest, n, c => !isSeparator(c, true)) }
+    return withAuthority(b, from, scheme)
+  }
+  if byteAt(b, rest) == 47 && byteAt(b, rest + 1) == 47 {
+    return withAuthority(b, rest + 2, scheme)
+  }
+  let until = pathEnd(b, rest)
+  let (query, fragment) = tail(b, until, false)
+  let path =
+    if byteAt(b, rest) == 47 {
+      Segments(pathAt(b, rest, until, false))
+    } else {
+      Opaque(encodeBytes(b, rest, until, inC0Set))
+    }
+  Some({scheme, username: "", password: "", host: None, port: None, path, query, fragment})
+}
+
+/// The URL `input` writes, read against `~base` when it is relative, as
+/// `new URL(input, base)`; `InvalidUrl` where JS throws.
+pub let parse = (input: string, ~base: option<string>=?): result<t, urlError> => {
+  let against = switch base {
+  | Some(text) =>
+    switch parsed(cleaned(text), None) {
+    | Some(u) => Some(u)
+    | None => return Error(InvalidUrl(text))
+    }
+  | None => None
+  }
+  switch parsed(cleaned(input), against) {
+  | Some(u) => Ok(u)
+  | None => Error(InvalidUrl(input))
+  }
+}
+
+/// Whether `Url.parse` would accept `input`, as `URL.canParse`.
+pub let canParse = (input: string, ~base: option<string>=?): bool =>
+  switch base {
+  | Some(b) => parse(input, ~base=b)->Result.isOk
+  | None => parse(input)->Result.isOk
+  }
+
+// Getters, named as JS's properties.
+
+/// The scheme with its colon: `"https:"`.
+pub let protocol = (u: t): string => `${u.scheme}:`
+
+/// The user name, percent-encoded; `""` without one.
+pub let username = (u: t): string => u.username
+
+/// The password, percent-encoded; `""` without one.
+pub let password = (u: t): string => u.password
+
+/// The host without its port: `"example.com"`, `"[::1]"`; `""` without
+/// one.
+pub let hostname = (u: t): string => u.host->Option.getOr("")
+
+/// The port, or `None` without one or when it is the scheme's default.
+/// (JS gives a string, empty without one.)
+pub let port = (u: t): option<int> => u.port
+
+/// The host with its port: `"example.com:8080"`.
+pub let host = (u: t): string =>
+  switch u.port {
+  | Some(p) => `${hostname(u)}:${p}`
+  | None => hostname(u)
+  }
+
+/// The path: `"/a/b"`.
+pub let pathname = (u: t): string =>
+  switch u.path {
+  | Opaque(p) => p
+  | Segments(s) => s->Array.map(x => `/${x}`)->Array.join("")
+  }
+
+/// The query with its `?`, or `""` without one or when it is empty.
+pub let search = (u: t): string =>
+  switch u.query {
+  | Some(q) if q != "" => `?${q}`
+  | _ => ""
+  }
+
+/// The fragment with its `#`, or `""` without one or when it is empty.
+pub let hash = (u: t): string =>
+  switch u.fragment {
+  | Some(f) if f != "" => `#${f}`
+  | _ => ""
+  }
+
+/// The scheme, host and port for `http`, `https`, `ws`, `wss` and `ftp`;
+/// `"null"` for any other scheme.
+pub let origin = (u: t): string =>
+  if isSpecial(u.scheme) && u.scheme != "file" { `${u.scheme}://${host(u)}` } else { "null" }
+
+/// The whole URL, as JS's `href`.
+pub let href = (u: t): string => {
+  let mut out = [protocol(u)]
+  switch u.host {
+  | Some(h) => {
+      out->Array.push("//")
+      if u.username != "" || u.password != "" {
+        out->Array.push(u.username)
+        if u.password != "" {
+          out->Array.push(`:${u.password}`)
+        }
+        out->Array.push("@")
+      }
+      out->Array.push(h)
+      switch u.port {
+      | Some(p) => out->Array.push(`:${p}`)
+      | None => ()
+      }
+    }
+  | None =>
+    switch u.path {
+    | Segments(s) =>
+      if Array.length(s) > 1 && s[0] == "" {
+        out->Array.push("/.")
+      }
+    | Opaque(_) => ()
+    }
+  }
+  out->Array.push(pathname(u))
+  switch u.query {
+  | Some(q) => out->Array.push(`?${q}`)
+  | None => ()
+  }
+  switch u.fragment {
+  | Some(f) => out->Array.push(`#${f}`)
+  | None => ()
+  }
+  out->Array.join("")
+}
+
+/// The whole URL, as `href`.
+pub let toString = (u: t): string => href(u)
+
+// A URL shows as its `href`, as in JS's template strings.
+impl Show for t = {
+  let show = u => href(u)
+}
+
+// Setters. Each is in place on a `let mut` URL (D9), through the helper
+// below it, and like JS's setter it leaves the URL as it was when the
+// value does not fit.
+
+// Whether the URL can have a user, a password or a port.
+let hasCredentials = (u: t): bool =>
+  switch u.host {
+  | Some(h) => h != "" && u.scheme != "file"
+  | None => false
+  }
+
+let withProtocol = (u: t, value: string): t => {
+  let b = Bytes.fromString(`${value}:`)
+  let length = schemeLength(b)
+  if length < 0 {
+    return u
+  }
+  let scheme = textOf(b, 0, length)->String.toLowerCase
+  if isSpecial(scheme) != isSpecial(u.scheme) || (scheme == "file" && (hasCredentials(u) || u.port != None)) {
+    return u
+  }
+  let port = if u.port == defaultPort(scheme) { None } else { u.port }
+  {...u, scheme, port}
+}
+
+let withUsername = (u: t, value: string): t =>
+  if hasCredentials(u) { {...u, username: encode(value, inUserinfoSet)} } else { u }
+
+let withPassword = (u: t, value: string): t =>
+  if hasCredentials(u) { {...u, password: encode(value, inUserinfoSet)} } else { u }
+
+let withHostname = (u: t, value: string): t => {
+  switch u.path {
+  | Opaque(_) => return u
+  | Segments(_) => ()
+  }
+  let b = Bytes.fromString(value)
+  let special = isSpecial(u.scheme)
+  let end = findFrom(b, 0, Bytes.length(b), c => c == 47 || c == 63 || c == 35 || c == 58 || (special && c == 92))
+  if end == 0 {
+    return if special { u } else { {...u, host: Some("")} }
+  }
+  switch parseHost(b, 0, end, special) {
+  | Some(h) => {...u, host: Some(if u.scheme == "file" && h == "localhost" { "" } else { h })}
+  | None => u
+  }
+}
+
+let withPort = (u: t, value: option<int>): t =>
+  if !hasCredentials(u) {
+    u
+  } else {
+    switch value {
+    | None => {...u, port: None}
+    | Some(p) if p >= 0 && p <= 65535 => {...u, port: if Some(p) == defaultPort(u.scheme) { None } else { Some(p) }}
+    | Some(_) => u
+    }
+  }
+
+let withHost = (u: t, value: string): t => {
+  let b = Bytes.fromString(value)
+  let n = Bytes.length(b)
+  let bracket = if n > 0 && byteAt(b, 0) == 91 { findFrom(b, 0, n, c => c == 93) } else { 0 }
+  let colon = findFrom(b, bracket, n, c => c == 58)
+  let named = withHostname(u, textOf(b, 0, colon))
+  if colon >= n {
+    return named
+  }
+  let digits = textOf(b, colon + 1, findFrom(b, colon + 1, n, c => !isDigit(c)))
+  switch Int.parse(digits) {
+  | Some(p) => withPort(named, Some(p))
+  | None => named
+  }
+}
+
+let withPathname = (u: t, value: string): t =>
+  switch u.path {
+  | Opaque(_) => u
+  | Segments(_) => {
+      let b = Bytes.fromString(value)
+      {...u, path: Segments(pathAt(b, 0, Bytes.length(b), isSpecial(u.scheme)))}
+    }
+  }
+
+let withSearch = (u: t, value: string): t => {
+  let text = if value->String.startsWith("?") { value->String.slice(1, String.length(value)) } else { value }
+  if value == "" {
+    {...u, query: None}
+  } else {
+    {...u, query: Some(encode(text, if isSpecial(u.scheme) { inSpecialQuerySet } else { inQuerySet }))}
+  }
+}
+
+let withHash = (u: t, value: string): t => {
+  let text = if value->String.startsWith("#") { value->String.slice(1, String.length(value)) } else { value }
+  if value == "" { {...u, fragment: None} } else { {...u, fragment: Some(encode(text, inFragmentSet))} }
+}
+
+/// Changes the scheme, as JS's `url.protocol = value`; a special scheme
+/// (`http`, `https`, `ws`, `wss`, `ftp`, `file`) cannot become another
+/// kind.
+@inout(0)
+pub let setProtocol: (t, string) => unit
+/// Changes the user name, percent-encoded.
+@inout(0)
+pub let setUsername: (t, string) => unit
+/// Changes the password, percent-encoded.
+@inout(0)
+pub let setPassword: (t, string) => unit
+/// Changes the host and, when the value has one, the port.
+@inout(0)
+pub let setHost: (t, string) => unit
+/// Changes the host, keeping the port.
+@inout(0)
+pub let setHostname: (t, string) => unit
+/// Changes the port; `None` removes it, and the scheme's default port is
+/// removed too.
+@inout(0)
+pub let setPort: (t, option<int>) => unit
+/// Changes the path, resolving `.` and `..`.
+@inout(0)
+pub let setPathname: (t, string) => unit
+/// Changes the query; `""` removes it.
+@inout(0)
+pub let setSearch: (t, string) => unit
+/// Changes the fragment; `""` removes it.
+@inout(0)
+pub let setHash: (t, string) => unit
+
+// Percent-encoding with JS's global names.
+
+let hexOf = (c: int): string => {
+  let mut out = Bytes.withCapacity(3)
+  out = pushEscaped(out, c)
+  out->Bytes.toString->Result.getOr("")
+}
+
+/// The text with every byte except letters, digits and `-_.!~*'()`
+/// written as `%XX`, as JS's `encodeURIComponent`.
+pub let encodeURIComponent = (text: string): string => encode(text, inComponentSet)
+
+/// As `encodeURIComponent`, but also keeping `;,/?:@&=+$#`, as JS's
+/// `encodeURI`.
+pub let encodeURI = (text: string): string => encode(text, inUriSet)
+
+let decodeWith = (text: string, keep: int => bool): result<string, urlError> => {
+  let b = Bytes.fromString(text)
+  let n = Bytes.length(b)
+  let mut out = Bytes.withCapacity(n)
+  let mut i = 0
+  while i < n {
+    let c = byteAt(b, i)
+    if c == 37 {
+      if i + 2 >= n || !isHexDigit(byteAt(b, i + 1)) || !isHexDigit(byteAt(b, i + 2)) {
+        return Error(MalformedUri(text))
+      }
+      let value = hexValue(byteAt(b, i + 1)) * 16 + hexValue(byteAt(b, i + 2))
+      if value < 128 && keep(value) {
+        out->Bytes.append(b->Bytes.slice(i, i + 3))
+      } else {
+        out->Bytes.push(value)
+      }
+      i = i + 3
+    } else {
+      out->Bytes.push(c)
+      i = i + 1
+    }
+  }
+  switch out->Bytes.toString {
+  | Ok(t) => Ok(t)
+  | Error(_) => Error(MalformedUri(text))
+  }
+}
+
+/// The text with each `%XX` decoded, as JS's `decodeURIComponent`;
+/// `MalformedUri` where JS throws a `URIError`.
+pub let decodeURIComponent = (text: string): result<string, urlError> => decodeWith(text, _ => false)
+
+/// As `decodeURIComponent`, but leaving escapes of `;,/?:@&=+$#` as they
+/// are, as JS's `decodeURI`.
+pub let decodeURI = (text: string): result<string, urlError> =>
+  decodeWith(text, c => c == 59 || c == 44 || c == 47 || c == 63 || c == 58 || c == 64 || c == 38 || c == 61 || c == 43 || c == 36 || c == 35)
+
+// Query strings (`application/x-www-form-urlencoded`), as JS's
+// `URLSearchParams`.
+
+let formKeeps = (c: int): bool => isAlpha(c) || isDigit(c) || c == 42 || c == 45 || c == 46 || c == 95
+
+let formEncode = (text: string): string => {
+  let b = Bytes.fromString(text)
+  let mut out = Bytes.withCapacity(Bytes.length(b))
+  for i in 0 to Bytes.length(b) - 1 {
+    let c = byteAt(b, i)
+    if c == 32 {
+      out->Bytes.push(43)
+    } else if formKeeps(c) {
+      out->Bytes.push(c)
+    } else {
+      out = pushEscaped(out, c)
+    }
+  }
+  out->Bytes.toString->Result.getOr("")
+}
+
+let formDecode = (b: bytes, from: int, until: int): string => {
+  let mut plus = Bytes.withCapacity(until - from)
+  for i in from to until - 1 {
+    let c = byteAt(b, i)
+    plus->Bytes.push(if c == 43 { 32 } else { c })
+  }
+  let decoded = percentDecode(plus, 0, Bytes.length(plus))
+  // Bytes that are not UTF-8 are read as Latin-1, where WHATWG puts
+  // U+FFFD.
+  switch decoded->Bytes.toString {
+  | Ok(t) => t
+  | Error(_) => decoded->Bytes.toString(~encoding=Bytes.Latin1)->Result.getOr("")
+  }
+}
+
+/// Name and value pairs in order, as JS's `URLSearchParams`.
+pub opaque type searchParams = {pairs: array<(string, string)>}
+
+let paramsOf = (text: string): searchParams => {
+  let b = Bytes.fromString(text)
+  let n = Bytes.length(b)
+  let from = if n > 0 && byteAt(b, 0) == 63 { 1 } else { 0 }
+  let mut pairs = []
+  let mut start = from
+  for i in from to n {
+    if i == n || byteAt(b, i) == 38 {
+      if i > start {
+        let eq = findFrom(b, start, i, c => c == 61)
+        let value = if eq < i { formDecode(b, eq + 1, i) } else { "" }
+        pairs->Array.push((formDecode(b, start, eq), value))
+      }
+      start = i + 1
+    }
+  }
+  {pairs: pairs}
+}
+
+let paramsText = (p: searchParams): string =>
+  p.pairs->Array.map(((k, v)) => `${formEncode(k)}=${formEncode(v)}`)->Array.join("&")
+
+let paramsAppended = (p: searchParams, name: string, value: string): searchParams =>
+  {pairs: p.pairs->Array.concat([(name, value)])}
+
+let paramsSet = (p: searchParams, name: string, value: string): searchParams => {
+  let mut pairs = []
+  let mut placed = false
+  for (k, v) in p.pairs {
+    if k == name {
+      if !placed {
+        pairs->Array.push((k, value))
+        placed = true
+      }
+    } else {
+      pairs->Array.push((k, v))
+    }
+  }
+  if !placed {
+    pairs->Array.push((name, value))
+  }
+  {pairs: pairs}
+}
+
+let paramsDeleted = (p: searchParams, name: string): searchParams =>
+  {pairs: p.pairs->Array.filter(((k, _)) => k != name)}
+
+let paramsSorted = (p: searchParams): searchParams =>
+  {pairs: p.pairs->Array.toSorted(((a, _), (b, _)) => compare(a, b))}
+
+let withSearchParams = (u: t, p: searchParams): t => {
+  let text = paramsText(p)
+  if text == "" { {...u, query: None} } else { {...u, query: Some(text)} }
+}
+
+/// The query of the URL as search parameters, as JS's `url.searchParams`;
+/// a copy, which `setSearchParams` writes back.
+pub let searchParams = (u: t): searchParams => paramsOf(u.query->Option.getOr(""))
+
+/// Replaces the query with `p`.
+@inout(0)
+pub let setSearchParams: (t, searchParams) => unit
+
+// Search parameters show as their query string.
+impl Show for searchParams = {
+  let show = p => paramsText(p)
+}
+
+pub module SearchParams = {
+  /// Name and value pairs in order, as JS's `URLSearchParams`.
+  pub type t = searchParams
+
+  /// No pairs.
+  pub let make = (): searchParams => {pairs: []}
+
+  /// The pairs of a query string, with or without its `?`; `+` is a
+  /// space, and `%XX` is decoded.
+  pub let fromString = (text: string): searchParams => paramsOf(text)
+
+  /// The pairs, in order.
+  pub let fromEntries = (pairs: array<(string, string)>): searchParams => {pairs: pairs}
+
+  /// The first value of `name`, or `None`.
+  pub let get = (p: searchParams, name: string): option<string> =>
+    p.pairs->Array.find(((k, _)) => k == name)->Option.map(((_, v)) => v)
+
+  /// Every value of `name`, in order.
+  pub let getAll = (p: searchParams, name: string): array<string> =>
+    p.pairs->Array.filterMap(((k, v)) => if k == name { Some(v) } else { None })
+
+  /// Whether `name` has a value.
+  pub let has = (p: searchParams, name: string): bool => p.pairs->Array.some(((k, _)) => k == name)
+
+  /// The number of pairs.
+  pub let size = (p: searchParams): int => Array.length(p.pairs)
+
+  /// The pairs, in order.
+  pub let entries = (p: searchParams): array<(string, string)> => p.pairs
+
+  /// The names, in order, repeats included.
+  pub let keys = (p: searchParams): array<string> => p.pairs->Array.map(((k, _)) => k)
+
+  /// The values, in order.
+  pub let values = (p: searchParams): array<string> => p.pairs->Array.map(((_, v)) => v)
+
+  /// The pairs as a query string, without `?`: a space is `+`.
+  pub let toString = (p: searchParams): string => paramsText(p)
+
+  /// Adds a pair at the end.
+  @inout(0)
+  pub let append: (searchParams, string, string) => unit
+
+  /// Sets the first value of `name` and removes the others, or adds the
+  /// pair at the end.
+  @inout(0)
+  pub let set: (searchParams, string, string) => unit
+
+  /// Removes every pair of `name`.
+  @inout(0)
+  pub let delete: (searchParams, string) => unit
+
+  /// Sorts the pairs by name, keeping the order of equal names.
+  @inout(0)
+  pub let sort: searchParams => unit
+}

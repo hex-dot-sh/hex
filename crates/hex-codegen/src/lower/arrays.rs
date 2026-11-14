@@ -268,9 +268,9 @@ impl Builder<'_, '_> {
                 });
                 self.unit()
             }
-            ("sort", [place, cmp]) => self.replace_array(place, "toSorted", &[cmp], span),
-            ("reverse", [place]) => self.replace_array(place, "toReversed", &[], span),
-            ("fill", [place, value]) => self.replace_array(place, "filled", &[value], span),
+            ("sort", [place, cmp]) => self.replace_with("Array", place, "toSorted", &[cmp], span),
+            ("reverse", [place]) => self.replace_with("Array", place, "toReversed", &[], span),
+            ("fill", [place, value]) => self.replace_with("Array", place, "filled", &[value], span),
             _ => return None,
         })
     }
@@ -312,9 +312,17 @@ impl Builder<'_, '_> {
         got
     }
 
-    /// Calls the Hex function `helper` on the place's array and the
-    /// arguments, and stores the new array it returns in the place.
-    fn replace_array(&mut self, place: &Expr, helper: &str, args: &[&Expr], span: Span) -> VarId {
+    /// Calls the Hex function `helper` of the stdlib `module` on the
+    /// place's value and the arguments, and stores the new value it
+    /// returns in the place: an in-place function written as a pure one.
+    pub(super) fn replace_with(
+        &mut self,
+        module: &str,
+        place: &Expr,
+        helper: &str,
+        args: &[&Expr],
+        span: Span,
+    ) -> VarId {
         let array_ty = self.type_at(place.span);
         let mut params = vec![Param::positional(array_ty.clone())];
         let mut computed = Vec::new();
@@ -323,9 +331,9 @@ impl Builder<'_, '_> {
             computed.push(self.expr(arg));
         }
         let concrete = Type::Fun(params, Box::new(array_ty));
-        let Some(func) = self.cx.stdlib_instance("Array", helper, &concrete, span) else {
+        let Some(func) = self.cx.stdlib_instance(module, helper, &concrete, span) else {
             self.cx
-                .unsupported(&format!("`Array.{helper}`"), "T152", span);
+                .unsupported(&format!("`{module}.{helper}`"), "T152", span);
             return self.unit();
         };
         self.modify(place, &mut |s, var, _| {
@@ -337,3 +345,22 @@ impl Builder<'_, '_> {
         self.unit()
     }
 }
+
+/// The in-place functions of `Url` (T120, D94) and the pure helper of
+/// `lib/std/url.hex` that each one stores the result of.
+pub(super) const URL_INOUT: &[(&str, &str)] = &[
+    ("setProtocol", "withProtocol"),
+    ("setUsername", "withUsername"),
+    ("setPassword", "withPassword"),
+    ("setHost", "withHost"),
+    ("setHostname", "withHostname"),
+    ("setPort", "withPort"),
+    ("setPathname", "withPathname"),
+    ("setSearch", "withSearch"),
+    ("setHash", "withHash"),
+    ("setSearchParams", "withSearchParams"),
+    ("append", "paramsAppended"),
+    ("set", "paramsSet"),
+    ("delete", "paramsDeleted"),
+    ("sort", "paramsSorted"),
+];

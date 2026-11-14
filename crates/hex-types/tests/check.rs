@@ -1289,6 +1289,26 @@ let made = Net.SocketHandle(() => ())
 }
 
 #[test]
+fn url_signatures_like_whatwg() {
+    // T120 (D94): `Url` as WHATWG's `URL` and `URLSearchParams`. Getters
+    // are named as JS's properties, setters change a `let mut` URL in
+    // place, and `Url.t` is opaque.
+    insta::assert_snapshot!(dump(
+        r#"let parsed = Url.parse("https://example.com/a", ~base="https://b/")
+let ok = Url.canParse("x")
+let port = (u: Url.t) => u->Url.port
+let path = (u: Url.t) => u->Url.pathname
+let params = Url.SearchParams.fromString("a=1")
+let first = params->Url.SearchParams.get("a")
+let decoded = Url.decodeURIComponent("%20")
+let encoded = Url.encodeURIComponent(" ")
+let fixed = (u: Url.t) => u->Url.setPathname("/x")
+let scheme = (u: Url.t) => u.scheme
+"#
+    ));
+}
+
+#[test]
 fn builtin_impls_are_checked() {
     // T101 (D77, D78): `impl`s of the built-in traits. Eq gives `==` to a
     // type that holds a function; Ord alone keeps the structural Eq; Num

@@ -2003,6 +2003,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return value;
                 }
             }
+            if module == "Url" {
+                let helper = arrays::URL_INOUT.iter().find(|(n, _)| *n == name);
+                if let (Some((_, helper)), [place, args @ ..]) = (helper, &values[..]) {
+                    return self.replace_with("Url", place, helper, args, expr.span);
+                }
+            }
             if let Some(value) = self.collection_inout(&module, &name, &values, expr.span) {
                 return value;
             }

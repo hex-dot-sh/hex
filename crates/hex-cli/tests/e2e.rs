@@ -6673,6 +6673,258 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn url_like_whatwg() {
+    // T120 (D94): `Url.parse` as WHATWG's `URL`: special and other
+    // schemes, IPv4 and IPv6 hosts, Punycode, percent-encoding, `.` and
+    // `..`, and RFC 3986's relative examples; then the setters,
+    // `SearchParams`, and JS's `encodeURIComponent` and friends. The
+    // expected text is what Node 24 prints for the same calls.
+    let run = run(
+        "urlwhatwg",
+        r##"let show = (u: Url.t): string => {
+  let port = switch u->Url.port { | Some(p) => `${p}` | None => "" }
+  [u->Url.href, u->Url.protocol, u->Url.username, u->Url.password, u->Url.host, u->Url.hostname, port, u->Url.pathname, u->Url.search, u->Url.hash, u->Url.origin]->Array.join(" | ")
+}
+
+let line = (r: result<Url.t, Url.urlError>): string =>
+  switch r {
+  | Ok(u) => show(u)
+  | Error(_) => "invalid"
+  }
+
+let shown = (r: result<string, Url.urlError>): string =>
+  switch r {
+  | Ok(t) => t
+  | Error(_) => "URIError"
+  }
+
+let cases = [
+  "https://example.com",
+  "HTTPS://User:Pa ss@EXAMPLE.com:443/a/./b/../c?x=1 2&y='#frag ment",
+  "http://example.com:8080/path/to/file.html?q=a+b#top",
+  "http://[::1]:3000/x",
+  "http://[2001:DB8:0:0:0:0:0:1]/",
+  "http://[::ffff:192.168.1.1]/",
+  "http://192.168.0.257/",
+  "http://0x7f.1/",
+  "http://127.1/",
+  "http://2130706433/",
+  "http://例え.テスト/パス",
+  "http://bücher.de/",
+  "http://a/b/c/../../../../d",
+  "http://a/%2e%2E/b/%2e/c",
+  "http://example.com/a b/{c}^`",
+  "mailto:Joe@Example.COM",
+  "foo://host/path?q#f",
+  "foo://user@host:99/p",
+  "foo:/a/../b",
+  "file:///etc/passwd",
+  "file://localhost/x",
+  "file:foo",
+  "ws://a:80/",
+  "wss://a:443/x",
+  "ftp://a:21/",
+  "http://a:65536/",
+  "http://a b/",
+  "http://",
+  "http:/x/y",
+  "http:\\\\x\\y",
+  "//no/scheme",
+  "not a url",
+  "http://user@/x",
+  "data:text/plain,hi",
+  "http://a/?%41",
+  "http://a/#%41 b",
+  "http://[1:2:3:4:5:6:7::]/",
+  "http://[::1:2:3:4:5:6:7]/",
+  "http://[0:0:1:0:0:0:0:1]/",
+  "http://[1:0:0:2:0:0:0:3]/",
+  "http://[::1.2.3.4]/",
+  "http://[g::1]/",
+  "  http://trim.me/  ",
+  "http://ta\tb/x",
+]
+
+let relative = [
+  ("g", "http://a/b/c/d;p?q"),
+  ("./g", "http://a/b/c/d;p?q"),
+  ("g/", "http://a/b/c/d;p?q"),
+  ("/g", "http://a/b/c/d;p?q"),
+  ("//g", "http://a/b/c/d;p?q"),
+  ("?y", "http://a/b/c/d;p?q"),
+  ("g?y", "http://a/b/c/d;p?q"),
+  ("#s", "http://a/b/c/d;p?q"),
+  ("g#s", "http://a/b/c/d;p?q"),
+  ("", "http://a/b/c/d;p?q"),
+  (".", "http://a/b/c/d;p?q"),
+  ("..", "http://a/b/c/d;p?q"),
+  ("../g", "http://a/b/c/d;p?q"),
+  ("../../../../g", "http://a/b/c/d;p?q"),
+  ("http:g", "http://a/b/c/d;p?q"),
+  ("#x", "mailto:a@b"),
+  ("x", "mailto:a@b"),
+  ("/x", "file:///a/b"),
+]
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for c in cases {
+    Console.log(line(Url.parse(c)))
+  }
+  for (input, base) in relative {
+    Console.log(line(Url.parse(input, ~base)))
+  }
+  let mut u = Url.parse("https://user:pw@example.com:8443/a/b?x=1#h")?
+  u->Url.setPathname("/c/./d/../e f")
+  Console.log(u->Url.href)
+  u->Url.setSearch("?q=a b&r='")
+  Console.log(u->Url.href)
+  u->Url.setSearch("")
+  Console.log(u->Url.href)
+  u->Url.setHash("top x")
+  Console.log(u->Url.href)
+  u->Url.setHash("")
+  Console.log(u->Url.href)
+  u->Url.setPort(Some(443))
+  Console.log(u->Url.href)
+  u->Url.setPort(Some(99999))
+  Console.log(u->Url.href)
+  u->Url.setPort(Some(8080))
+  Console.log(u->Url.href)
+  u->Url.setHostname("EXAMPLE.org")
+  Console.log(u->Url.href)
+  u->Url.setHost("other.net:9090")
+  Console.log(u->Url.href)
+  u->Url.setUsername("a b")
+  u->Url.setPassword("p@ss")
+  Console.log(u->Url.href)
+  u->Url.setProtocol("http")
+  Console.log(u->Url.href)
+  u->Url.setProtocol("foo")
+  Console.log(u->Url.href)
+  u->Url.setPort(None)
+  Console.log(u->Url.href)
+  let mut p = Url.SearchParams.fromString("?a=1&b=2&a=3&c=x+y%20z&d")
+  let get = (name: string): string => switch p->Url.SearchParams.get(name) { | Some(v) => v | None => "null" }
+  Console.log(`${get("a")} ${get("zz")} ${p->Url.SearchParams.getAll("a")->Array.join(",")} ${p->Url.SearchParams.has("d")} ${p->Url.SearchParams.size} ${p->Url.SearchParams.toString}`)
+  p->Url.SearchParams.append("e", "\u{e9} &=")
+  p->Url.SearchParams.set("a", "9")
+  p->Url.SearchParams.delete("b")
+  Console.log(p->Url.SearchParams.toString)
+  p->Url.SearchParams.sort
+  Console.log(p->Url.SearchParams.toString)
+  Console.log(`${p->Url.SearchParams.keys->Array.join(",")} ${p->Url.SearchParams.values->Array.join(",")}`)
+  let mut v = Url.parse("http://h/p?x=1")?
+  let mut q = v->Url.searchParams
+  q->Url.SearchParams.append("y", "2 3")
+  v->Url.setSearchParams(q)
+  Console.log(v->Url.href)
+  Console.log(`${Url.encodeURIComponent("a b&c=d/\u{e9}?#'()*!~")} ${Url.encodeURI("http://h/a b?c=d&e=\u{e9}#f")}`)
+  Console.log(`${shown(Url.decodeURIComponent("a%20b%26%C3%A9"))} ${shown(Url.decodeURI("a%20b%26%2F%23"))}`)
+  for t in ["%", "%zz", "%C3"] {
+    Console.log(switch Url.decodeURIComponent(t) { | Ok(_) => "ok" | Error(_) => "URIError" })
+  }
+  Console.log(`${Url.canParse("http://x")} ${Url.canParse("nope")} ${Url.canParse("/a", ~base="http://h")}`)
+    Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        r##"https://example.com/ | https: |  |  | example.com | example.com |  | / |  |  | https://example.com
+https://User:Pa%20ss@example.com/a/c?x=1%202&y=%27#frag%20ment | https: | User | Pa%20ss | example.com | example.com |  | /a/c | ?x=1%202&y=%27 | #frag%20ment | https://example.com
+http://example.com:8080/path/to/file.html?q=a+b#top | http: |  |  | example.com:8080 | example.com | 8080 | /path/to/file.html | ?q=a+b | #top | http://example.com:8080
+http://[::1]:3000/x | http: |  |  | [::1]:3000 | [::1] | 3000 | /x |  |  | http://[::1]:3000
+http://[2001:db8::1]/ | http: |  |  | [2001:db8::1] | [2001:db8::1] |  | / |  |  | http://[2001:db8::1]
+http://[::ffff:c0a8:101]/ | http: |  |  | [::ffff:c0a8:101] | [::ffff:c0a8:101] |  | / |  |  | http://[::ffff:c0a8:101]
+invalid
+http://127.0.0.1/ | http: |  |  | 127.0.0.1 | 127.0.0.1 |  | / |  |  | http://127.0.0.1
+http://127.0.0.1/ | http: |  |  | 127.0.0.1 | 127.0.0.1 |  | / |  |  | http://127.0.0.1
+http://127.0.0.1/ | http: |  |  | 127.0.0.1 | 127.0.0.1 |  | / |  |  | http://127.0.0.1
+http://xn--r8jz45g.xn--zckzah/%E3%83%91%E3%82%B9 | http: |  |  | xn--r8jz45g.xn--zckzah | xn--r8jz45g.xn--zckzah |  | /%E3%83%91%E3%82%B9 |  |  | http://xn--r8jz45g.xn--zckzah
+http://xn--bcher-kva.de/ | http: |  |  | xn--bcher-kva.de | xn--bcher-kva.de |  | / |  |  | http://xn--bcher-kva.de
+http://a/d | http: |  |  | a | a |  | /d |  |  | http://a
+http://a/b/c | http: |  |  | a | a |  | /b/c |  |  | http://a
+http://example.com/a%20b/%7Bc%7D%5E%60 | http: |  |  | example.com | example.com |  | /a%20b/%7Bc%7D%5E%60 |  |  | http://example.com
+mailto:Joe@Example.COM | mailto: |  |  |  |  |  | Joe@Example.COM |  |  | null
+foo://host/path?q#f | foo: |  |  | host | host |  | /path | ?q | #f | null
+foo://user@host:99/p | foo: | user |  | host:99 | host | 99 | /p |  |  | null
+foo:/b | foo: |  |  |  |  |  | /b |  |  | null
+file:///etc/passwd | file: |  |  |  |  |  | /etc/passwd |  |  | null
+file:///x | file: |  |  |  |  |  | /x |  |  | null
+file:///foo | file: |  |  |  |  |  | /foo |  |  | null
+ws://a/ | ws: |  |  | a | a |  | / |  |  | ws://a
+wss://a/x | wss: |  |  | a | a |  | /x |  |  | wss://a
+ftp://a/ | ftp: |  |  | a | a |  | / |  |  | ftp://a
+invalid
+invalid
+invalid
+http://x/y | http: |  |  | x | x |  | /y |  |  | http://x
+http://x/y | http: |  |  | x | x |  | /y |  |  | http://x
+invalid
+invalid
+invalid
+data:text/plain,hi | data: |  |  |  |  |  | text/plain,hi |  |  | null
+http://a/?%41 | http: |  |  | a | a |  | / | ?%41 |  | http://a
+http://a/#%41%20b | http: |  |  | a | a |  | / |  | #%41%20b | http://a
+http://[1:2:3:4:5:6:7:0]/ | http: |  |  | [1:2:3:4:5:6:7:0] | [1:2:3:4:5:6:7:0] |  | / |  |  | http://[1:2:3:4:5:6:7:0]
+http://[0:1:2:3:4:5:6:7]/ | http: |  |  | [0:1:2:3:4:5:6:7] | [0:1:2:3:4:5:6:7] |  | / |  |  | http://[0:1:2:3:4:5:6:7]
+http://[0:0:1::1]/ | http: |  |  | [0:0:1::1] | [0:0:1::1] |  | / |  |  | http://[0:0:1::1]
+http://[1:0:0:2::3]/ | http: |  |  | [1:0:0:2::3] | [1:0:0:2::3] |  | / |  |  | http://[1:0:0:2::3]
+http://[::102:304]/ | http: |  |  | [::102:304] | [::102:304] |  | / |  |  | http://[::102:304]
+invalid
+http://trim.me/ | http: |  |  | trim.me | trim.me |  | / |  |  | http://trim.me
+http://tab/x | http: |  |  | tab | tab |  | /x |  |  | http://tab
+http://a/b/c/g | http: |  |  | a | a |  | /b/c/g |  |  | http://a
+http://a/b/c/g | http: |  |  | a | a |  | /b/c/g |  |  | http://a
+http://a/b/c/g/ | http: |  |  | a | a |  | /b/c/g/ |  |  | http://a
+http://a/g | http: |  |  | a | a |  | /g |  |  | http://a
+http://g/ | http: |  |  | g | g |  | / |  |  | http://g
+http://a/b/c/d;p?y | http: |  |  | a | a |  | /b/c/d;p | ?y |  | http://a
+http://a/b/c/g?y | http: |  |  | a | a |  | /b/c/g | ?y |  | http://a
+http://a/b/c/d;p?q#s | http: |  |  | a | a |  | /b/c/d;p | ?q | #s | http://a
+http://a/b/c/g#s | http: |  |  | a | a |  | /b/c/g |  | #s | http://a
+http://a/b/c/d;p?q | http: |  |  | a | a |  | /b/c/d;p | ?q |  | http://a
+http://a/b/c/ | http: |  |  | a | a |  | /b/c/ |  |  | http://a
+http://a/b/ | http: |  |  | a | a |  | /b/ |  |  | http://a
+http://a/b/g | http: |  |  | a | a |  | /b/g |  |  | http://a
+http://a/g | http: |  |  | a | a |  | /g |  |  | http://a
+http://a/b/c/g | http: |  |  | a | a |  | /b/c/g |  |  | http://a
+mailto:a@b#x | mailto: |  |  |  |  |  | a@b |  | #x | null
+invalid
+file:///x | file: |  |  |  |  |  | /x |  |  | null
+https://user:pw@example.com:8443/c/e%20f?x=1#h
+https://user:pw@example.com:8443/c/e%20f?q=a%20b&r=%27#h
+https://user:pw@example.com:8443/c/e%20f#h
+https://user:pw@example.com:8443/c/e%20f#top%20x
+https://user:pw@example.com:8443/c/e%20f
+https://user:pw@example.com/c/e%20f
+https://user:pw@example.com/c/e%20f
+https://user:pw@example.com:8080/c/e%20f
+https://user:pw@example.org:8080/c/e%20f
+https://user:pw@other.net:9090/c/e%20f
+https://a%20b:p%40ss@other.net:9090/c/e%20f
+http://a%20b:p%40ss@other.net:9090/c/e%20f
+http://a%20b:p%40ss@other.net:9090/c/e%20f
+http://a%20b:p%40ss@other.net/c/e%20f
+1 null 1,3 true 5 a=1&b=2&a=3&c=x+y+z&d=
+a=9&c=x+y+z&d=&e=%C3%A9+%26%3D
+a=9&c=x+y+z&d=&e=%C3%A9+%26%3D
+a,c,d,e 9,x y z,,é &=
+http://h/p?x=1&y=2+3
+a%20b%26c%3Dd%2F%C3%A9%3F%23'()*!~ http://h/a%20b?c=d&e=%C3%A9#f
+a b&é a b%26%2F%23
+URIError
+URIError
+URIError
+true false true
+"##
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn slicing_bytes_does_not_copy() {
     // Fifty slices of one 8000-byte buffer. A copy would add 8000 bytes
     // to the `bytes` count each time; a slice adds only its small object.

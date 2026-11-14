@@ -148,6 +148,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/dgram.hex",
         include_str!("../../../lib/std/dgram.hex"),
     ),
+    (
+        "Url",
+        "std/url.hex",
+        include_str!("../../../lib/std/url.hex"),
+    ),
 ];
 
 /// The template of the integer modules (T149, D92).
