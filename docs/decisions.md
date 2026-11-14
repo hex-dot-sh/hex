@@ -32,17 +32,16 @@ Masih di sini (2026-11-14):
 | D25 | terbuka | nama `Fs.open` |
 | D86 | diputuskan | T134–T135 |
 | D87 | diputuskan | T133 |
-| D88 | diputuskan | T141–T144 |
+| D88 | diputuskan | T141 (Windows ditunda, D113) |
 | D89 | diputuskan | T145 |
 | D91 | diputuskan | T138 |
 | D92 | diputuskan | T153 (`Date`) |
 | D95 | diputuskan | T131–T135 (`Sql`) |
 | D98 | terbuka | |
 | D99 | terbuka | |
-| D101 | diputuskan | T130 (`x-*` ke `Alpine`), T146 |
+| D101 | diputuskan | M5: T146; M6: island (F3–F5) |
 | D102 | terbuka | |
-| D103 | diputuskan | spec, lexer/parser, `hex fmt`, hover, `hex doc`, `lib/std` |
-| D104 | diputuskan | T129 (`Http.Body`, `formData`) |
+| D103 | diputuskan | M6: T191 (sintaks), T192 (isi stdlib) |
 | D105 | diputuskan | M6: T154, T169–T174 |
 | D106 | diputuskan | M6: T166–T168, T175–T178 |
 | D107 | diputuskan | M6: T157–T159, T165 |
@@ -52,6 +51,7 @@ Masih di sini (2026-11-14):
 | D111 | diputuskan | M6: T190 |
 | D112 | diputuskan | M6: lapisan internal (T172, T179); M7: API pengguna |
 | D113 | diputuskan | M5: T142–T144 ditunda; M6: `Path`, `Process`, zona waktu tanpa Windows |
+| D114 | terbuka | M6: sebelum T192 |
 
 ---
 
@@ -1016,47 +1016,9 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** reference §1; lexer, parser, `hex fmt`, hover dan
   `hex doc`; komentar `///` yang sudah ada, mulai dari `lib/std`. Spec
   belum diperbarui.
-- **Status:** diputuskan (Damaera, 2026-11-14)
-
-## [2026-11-14] D104. Bentuk `Html` dan `Http.html` di F5 (T128–T129)
-- **Konteks:** stdlib §5 memberi contoh halaman dengan `open Html` lalu
-  atribut tanpa awalan (`class`, `id`, `src`, `name`), `Http.html` yang
-  "writes straight into the response and can stream", dan
-  `req->Http.Request.form?`. Rencana T129 menyebut `Http.Request.formData`
-  seperti `FormData` JS. D100 membuat `body: bytes`.
-- **Pertanyaan 1: atribut setelah `open Html`.** Beberapa nama adalah
-  elemen sekaligus atribut (`title`, `style`, `form`, `label`, `span`,
-  `cite`, `data`, `slot`, `summary`).
-  - (a) **`Html` berisi elemen, `text`, `raw`, dan juga semua atribut
-    dari `Attr` yang namanya tidak bentrok.** Yang bentrok hanya ada
-    sebagai `Attr.title`, `Attr.style`, dan seterusnya. Contoh spec jalan
-    apa adanya.
-  - (b) Atribut hanya di `Attr`: contoh spec ditulis `Attr.class(...)`
-    atau dengan `open Attr` juga.
-  - **Usulan:** (a).
-- **Pertanyaan 2: nama pembaca form.**
-  - (a) **`Http.Request.formData`**, seperti `request.formData()` di JS,
-    memberi `Form.t` dengan `get`, `getAll` dan `has` (rencana T129).
-  - (b) `Http.Request.form`, seperti contoh spec.
-  - **Usulan:** (a), dan contoh spec diubah.
-- **Pertanyaan 3: streaming `Http.html`.** `Html.t` sudah dibangun
-  sebelum `Http.html` dipanggil, jadi yang bisa di-stream adalah
-  render-nya: server menulis halaman sambil merender, dengan chunked
-  transfer, tanpa membangun seluruh teks dulu.
-  - (a) **`body` menjadi `Http.Body.t = Full(bytes) | Html(Html.t)`.**
-    Server merender `Html` langsung ke socket per potongan;
-    `Http.Response.text`, `bytes` dan `json` merender seluruhnya.
-    `Http.text`, `json` dan `fetch` tetap memberi `Full`. Bentuk D100
-    berubah sedikit: membaca body lewat `Http.Response.bytes`, bukan
-    `res.body`.
-  - (b) `body` tetap `bytes`; `Http.html` merender seluruh halaman dulu
-    (cepat, satu buffer), tanpa streaming.
-  - **Usulan:** (a). Test T129 ("halaman besar yang mulai terkirim
-    sebelum selesai dirender") hanya bisa dipenuhi dengan (a).
-- **Keputusan:** usulan diterima: (a) atribut yang tidak bentrok juga
-  ada di `Html`; (a) `Http.Request.formData`; (a) `body:
-  Http.Body.t = Full(bytes) | Html(Html.t)`, dirender langsung ke
-  socket.
+- **Jadwal (2026-11-14):** dikerjakan di awal M6: sintaks di T191, isi
+  untuk semua item `pub` di `lib/std` di T192 (`docs/plan-m6.md`, F0).
+  Sisa M5 masih memakai `///`, yang diubah otomatis di T191.
 - **Status:** diputuskan (Damaera, 2026-11-14)
 
 ## [2026-11-14] D105. Island: tipe tampilan, bentuk, panggilan ke server dan batasnya (M6, U1–U4)
@@ -1536,3 +1498,26 @@ Masih di sini (2026-11-14):
   Windows"), roadmap M5, `CLAUDE.md` (milestone M5), `docs/plan-m5.md` dan
   `docs/plan-m6.md`.
 - **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D114. Apakah contoh di doc comment dijalankan `hex test`
+- **Konteks:** D103 mewajibkan contoh di bawah `## Examples` untuk setiap
+  item `pub` di `lib/std`, dan menyebutnya hanya untuk hover dan `hex
+  doc`, tanpa menggantikan fungsi `example` yang dijalankan `hex test`
+  (stdlib §7). Setelah T192 akan ada lebih dari 600 contoh. Kalau tidak
+  dijalankan, contoh yang salah atau basi tidak ketahuan saat API
+  berubah. Contohnya sudah ditulis sebagai ekspresi `... == nilai`.
+- **Opsi:**
+  - (a) **Dijalankan, seperti doctest di Rust.** Setiap pagar `hex` di
+    `## Examples` milik item `pub` menjadi test: setiap baris yang berupa
+    ekspresi `bool` harus `true`, dan kegagalan menunjuk baris di doc
+    comment. Berlaku untuk `lib/std` dan untuk paket pengguna. Pagar
+    `hex ignore` dilewati, untuk contoh yang butuh jaringan atau file.
+  - (b) Hanya di-type-check, tidak dijalankan.
+  - (c) Tidak dicek, sesuai D103 sekarang.
+- **Usulan:** (a). Contoh di dokumentasi adalah hal pertama yang disalin
+  orang, jadi harus benar. Fungsi `example` dengan `// Output:` tetap
+  ada untuk contoh yang mencetak.
+- **Yang harus diubah:** stdlib §7 (tabel prefix dan paragraf
+  dokumentasi) dan D103.
+- **Status:** terbuka
+

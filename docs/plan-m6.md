@@ -94,8 +94,8 @@ M6 selesai kalau:
 Penomoran tugas melanjutkan M5 (T154 dan seterusnya). Kalau M5 masih
 menambah tugas saat rencana ini disetujui, nomor di sini digeser dulu.
 Seperti di M5, nomor tidak diubah saat rencana ditambah, jadi urutannya
-mengikuti fase, bukan nomor: fase paket (T187–T190) ada sebelum
-penutup (T185–T186).
+mengikuti fase, bukan nomor: T191–T192 ada di F0, dan fase paket
+(T187–T190) ada sebelum penutup (T185–T186).
 
 ## Cara kerja
 
@@ -117,6 +117,9 @@ Sama dengan M5, ditambah:
   dengan `hex test` biasa di host, tanpa browser.
 - **Nama dari JS dan Node** untuk modul stdlib baru (D92, D94), kecuali
   ada alasan tertulis: `Path` seperti `path`, `Regex` seperti `RegExp`.
+- **Dokumentasi ikut di tugas yang sama.** Setelah T191 dan T192, setiap
+  item `pub` baru di stdlib datang dengan `/** */` dan contohnya, di tugas
+  yang membuatnya. Test T192 menjaganya.
 
 ## Keputusan
 
@@ -124,6 +127,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
+| D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D101 | Island ditulis dalam Hex dan dikompilasi ke WASM lewat LLVM; satu modul wasm per app; di bawah 50 KB gzip; `Http.live` dihapus | F3–F5 |
 | D105 | `Html.node<'msg>` dengan `Html.t = node<unit>`; island sebagai nilai `@client let x = Island.make(~init, ~update, ~view)`, beberapa per file; `Island.mount`; panggilan ke server lewat `Cmd.call` dengan route bertipe (bentuknya di D109); kode island hanya memakai `core`, `Json`, `Html`, `Attr`, `Events`, `Cmd`, `Island`, `Time`, `Date` dan `Log`, dicek dari fungsi yang dicapainya | T169–T174 |
 | D106 | Panic menjadi trap untuk semua island; `tail-call` wajib; `hex-runtime-core` (`no_std`) dengan `ryu` dan parser float/JSON sendiri; aset ditanam di binary, path bawaan `/_hex/` dan bisa diubah di `hex.toml`; island selalu lewat LLVM (`-O1` dengan cache untuk debug); test dengan `Island.test`, `wasmi` dan Chromium di Docker | T166–T168, T175–T178 |
@@ -139,6 +143,7 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
+| D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
 | D102 | SQL bertipe: `@deriving(table)`, `Query`, `hex db`. Milestone-nya sudah dijawab: M6. Masih terbuka: usulan (d) sendiri, nama tipe insert, `@table.*` atau atribut pendek, `Date.t` di SQLite, dan collation | F6 |
 
 ## Arsitektur M6
@@ -184,7 +189,11 @@ hex-cli
 
 ## Tugas
 
-### F0. Keputusan
+### F0. Keputusan dan dokumentasi stdlib
+
+Fase ini dikerjakan pertama. Semua kode M6 sesudahnya langsung memakai
+`/** */`, dan modul baru datang dengan dokumentasinya (lihat "Cara
+kerja").
 
 - [ ] **T154: Spec M6.** Spec diperbarui untuk D105–D108, setelah D25 dan
   sisa D102 diputuskan:
@@ -196,6 +205,32 @@ hex-cli
   - overview: `hex db`, dan wasm di urutan langkah compiler.
 
   Tidak ada kode di tugas ini.
+- [ ] **T191: Doc comment `/** */`** (D103):
+  - `/** */` menempel ke item berikutnya, termasuk di atas decorator,
+    dan `/***` di awal file adalah dokumen modul;
+  - `///` kembali menjadi komentar biasa, dan `///` langsung di atas item
+    adalah error yang menyarankan `/** */`;
+  - `hex fmt`, hover dan `hex doc` menampilkan teksnya tanpa `/**` dan
+    `*/`, termasuk contoh di bawah `## Examples`;
+  - reference §1 diperbarui;
+  - semua `///` di `lib/std`, `examples/`, `packages/`, `bench/` dan test
+    diubah otomatis, termasuk yang ditulis selama sisa M5.
+
+  Test: snapshot lexer dan parser, snapshot error untuk `///`, `hex fmt`
+  yang stabil, dan hover serta `hex doc` dengan contoh.
+- [ ] **T192: Deskripsi dan contoh untuk setiap item `pub` di `lib/std`**
+  (D103):
+  - bentuknya seperti stdlib ReScript: baris pertama menyebut
+    pemanggilan dalam backtick, lalu apa yang dilakukannya, tautan ke JS
+    atau Node kalau perilakunya sama, lalu `## Examples` dengan pagar
+    `hex`, ditulis dari luar modul dan dicek dengan `==`;
+  - mencakup semua modul yang ada setelah M5 (sekitar 544 item di 38 file
+    pada 2026-11-14, ditambah modul sisa M5);
+  - dikerjakan per modul, dan boleh dibagi ke beberapa sesi;
+  - satu test di repo gagal kalau ada item `pub` di `lib/std` tanpa
+    `/** */` atau tanpa `## Examples`;
+  - apakah contoh-contoh ini dijalankan `hex test` mengikuti D114, yang
+    diputuskan sebelum tugas ini dimulai.
 
 ### F1. Stdlib murni
 
@@ -462,8 +497,10 @@ hex-cli
 
 ### F8. Penutup
 
-- [ ] **T185: Dokumentasi.** `hex doc` untuk modul baru (contoh
-  `/** */`, D103), dan bagian island serta `Query` di `README.md`.
+- [ ] **T185: Dokumentasi.** Bagian island, `Query`, routing bertipe
+  dan workspace di `README.md`. Dokumentasi stdlib sudah dijaga sejak
+  T192, jadi di sini hanya diperiksa bahwa `hex doc` untuk semua modul
+  baru terbaca utuh.
 - [ ] **T186: Penerimaan M6.** Aplikasi contoh `examples/m6/` jalan
   persis seperti ditulis: server dengan kedua backend di macOS dan Linux,
   dan island-nya di Chromium. Aplikasi itu memakai:
@@ -488,6 +525,10 @@ hex-cli
 
 - **Mulai setelah M5.** F6 butuh `Sql`, driver, dan `Date` (T131–T135,
   T153). F3 butuh `--target` (T141).
+- **F0 dulu.** T191 selesai sebelum tugas lain di M6, karena menyentuh
+  lexer, `hex fmt` dan LSP, dan semua kode sesudahnya memakai `/** */`.
+  T192 boleh berjalan sejajar dengan F1–F3, asalkan modul yang sedang
+  diubah tugas lain tidak didokumentasikan bersamaan.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
   `lib/std` dan modul runtime masing-masing. Sebaiknya T167 (pemecahan
   runtime) dikerjakan saat tidak ada tugas lain yang menyentuh
