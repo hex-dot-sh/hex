@@ -39,9 +39,10 @@ Masih di sini (2026-11-14):
 | D95 | diputuskan | T131–T135 (`Sql`) |
 | D98 | terbuka | |
 | D99 | terbuka | |
-| D101 | terbuka | |
+| D101 | diputuskan | T130 (`x-*` ke `Alpine`), T146 |
 | D102 | terbuka | |
 | D103 | diputuskan | spec, lexer/parser, `hex fmt`, hover, `hex doc`, `lib/std` |
+| D104 | diputuskan | T129 (`Http.Body`, `formData`) |
 
 ---
 
@@ -809,7 +810,8 @@ Masih di sini (2026-11-14):
   live view, dan pertanyaan `Http.live` di §9), roadmap (M6 dan
   "Setelahnya"), serta plan-m5 (T128 ditambah `Alpine`, dan daftar
   "Setelah v0.1").
-- **Status:** terbuka
+- **Keputusan:** (a), sesuai rincian di atas.
+- **Status:** diputuskan (Damaera, 2026-11-14)
 
 ## [2026-11-14] D102. SQL bertipe yang ditulis dalam Hex: `@deriving(table)` dan `Query`
 - **Konteks:** tujuannya app web yang bertipe dari SQL sampai HTML (D101).
@@ -1001,4 +1003,45 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** reference §1; lexer, parser, `hex fmt`, hover dan
   `hex doc`; komentar `///` yang sudah ada, mulai dari `lib/std`. Spec
   belum diperbarui.
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D104. Bentuk `Html` dan `Http.html` di F5 (T128–T129)
+- **Konteks:** stdlib §5 memberi contoh halaman dengan `open Html` lalu
+  atribut tanpa awalan (`class`, `id`, `src`, `name`), `Http.html` yang
+  "writes straight into the response and can stream", dan
+  `req->Http.Request.form?`. Rencana T129 menyebut `Http.Request.formData`
+  seperti `FormData` JS. D100 membuat `body: bytes`.
+- **Pertanyaan 1: atribut setelah `open Html`.** Beberapa nama adalah
+  elemen sekaligus atribut (`title`, `style`, `form`, `label`, `span`,
+  `cite`, `data`, `slot`, `summary`).
+  - (a) **`Html` berisi elemen, `text`, `raw`, dan juga semua atribut
+    dari `Attr` yang namanya tidak bentrok.** Yang bentrok hanya ada
+    sebagai `Attr.title`, `Attr.style`, dan seterusnya. Contoh spec jalan
+    apa adanya.
+  - (b) Atribut hanya di `Attr`: contoh spec ditulis `Attr.class(...)`
+    atau dengan `open Attr` juga.
+  - **Usulan:** (a).
+- **Pertanyaan 2: nama pembaca form.**
+  - (a) **`Http.Request.formData`**, seperti `request.formData()` di JS,
+    memberi `Form.t` dengan `get`, `getAll` dan `has` (rencana T129).
+  - (b) `Http.Request.form`, seperti contoh spec.
+  - **Usulan:** (a), dan contoh spec diubah.
+- **Pertanyaan 3: streaming `Http.html`.** `Html.t` sudah dibangun
+  sebelum `Http.html` dipanggil, jadi yang bisa di-stream adalah
+  render-nya: server menulis halaman sambil merender, dengan chunked
+  transfer, tanpa membangun seluruh teks dulu.
+  - (a) **`body` menjadi `Http.Body.t = Full(bytes) | Html(Html.t)`.**
+    Server merender `Html` langsung ke socket per potongan;
+    `Http.Response.text`, `bytes` dan `json` merender seluruhnya.
+    `Http.text`, `json` dan `fetch` tetap memberi `Full`. Bentuk D100
+    berubah sedikit: membaca body lewat `Http.Response.bytes`, bukan
+    `res.body`.
+  - (b) `body` tetap `bytes`; `Http.html` merender seluruh halaman dulu
+    (cepat, satu buffer), tanpa streaming.
+  - **Usulan:** (a). Test T129 ("halaman besar yang mulai terkirim
+    sebelum selesai dirender") hanya bisa dipenuhi dengan (a).
+- **Keputusan:** usulan diterima: (a) atribut yang tidak bentrok juga
+  ada di `Html`; (a) `Http.Request.formData`; (a) `body:
+  Http.Body.t = Full(bytes) | Html(Html.t)`, dirender langsung ke
+  socket.
 - **Status:** diputuskan (Damaera, 2026-11-14)

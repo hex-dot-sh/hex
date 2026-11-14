@@ -1,0 +1,10 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testDifferent
+    src/page_test.hex:5:27: Test.equal
+      got:  <p class="hi">Hello, Bob</p>
+      want: <p class="hi">Hello, &lt;Bob&gt;</p>
+                                 ^
+FAIL  htmltest  1 of 2 tests failed  <t>

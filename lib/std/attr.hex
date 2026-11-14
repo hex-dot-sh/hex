@@ -1,0 +1,199 @@
+// Attr (stdlib §5, T128, D104): the attributes of HTML elements. Each is
+// a function from its value to an `Attr.t`; the value is escaped when the
+// page is rendered (`Html.toString`). A name that is a keyword gets a `_`:
+// `type_`, `for_`, `open_` and `as_`. They are in `Attr.Standard`, which
+// `Attr` and `Html` both include: `open Html` brings them too, except those
+// named like an element (`Attr.title`, `Attr.style`, `Attr.form`,
+// `Attr.label`, `Attr.span`, `Attr.cite` and `Attr.summary`).
+//
+// A URL in `href`, `src`, `action`, `formaction` or `poster` that would run
+// a script (`javascript:`, `vbscript:`) is rendered as `about:invalid`, as
+// Go's `html/template` does; `Attr.custom` writes any value as it is, only
+// escaped.
+
+/// An attribute of an element: a name with a value, or a boolean one that
+/// is there or not.
+pub opaque type t = Value(string, string) | Flag(string) | Absent
+
+// Whether `name` can be an attribute's name: letters, digits, `-`, `_`,
+// `:`, `.` and `@`, as htmx and Alpine use them, starting with a letter,
+// `_`, `:` or `@`.
+let validName = (name: string): bool => {
+  let codes = name->String.split("")
+  if Array.length(codes) == 0 { return false }
+  let mut ok = true
+  let mut first = true
+  for c in codes {
+    let letter = c >= "a" && c <= "z" || c >= "A" && c <= "Z"
+    let digit = c >= "0" && c <= "9"
+    let start = letter || c == "_" || c == ":" || c == "@"
+    let rest = start || digit || c == "-" || c == "." || c == "@"
+    if first {
+      if !start { ok = false }
+    } else if !rest {
+      ok = false
+    }
+    first = false
+  }
+  ok
+}
+
+// A URL that would run a script when followed: about:invalid instead.
+let safeUrl = (url: string): string => {
+  let scheme =
+    url
+    ->String.trim
+    ->String.toLowerCase
+    ->String.split("")
+    ->Array.filter(c => c != "\t" && c != "\n" && c != "\u{d}")
+    ->Array.join("")
+  if scheme->String.startsWith("javascript:")
+    || scheme->String.startsWith("vbscript:") {
+    "about:invalid"
+  } else {
+    url
+  }
+}
+
+/// `name="value"`, for an attribute `Attr` has no function for. Panics when
+/// `name` cannot be an attribute's name.
+pub let custom = (name: string, value: string): t => {
+  if !validName(name) {
+    panic(`Attr.custom: "${name}" is not an attribute name`)
+  }
+  Value(name, value)
+}
+
+/// A boolean attribute, such as `disabled`: there when `on`.
+pub let flag = (name: string, on: bool): t => {
+  if !validName(name) { panic(`Attr.flag: "${name}" is not an attribute name`) }
+  if on { Flag(name) } else { Absent }
+}
+
+/// No attribute: for a list that has one only sometimes.
+pub let none = Absent
+
+/// The name and value of `a`, `None` for a boolean one, or nothing.
+pub(package) let parts = (a: t): option<(string, option<string>)> =>
+  switch a {
+  | Value(n, v) => Some((n, Some(v)))
+  | Flag(n) => Some((n, None))
+  | Absent => None
+  }
+
+/// The attributes with a function of their own, which `Attr` and `Html`
+/// include.
+pub module Standard = {
+  // Global attributes.
+  pub let id = (v: string): t => Value("id", v)
+  pub let class = (v: string): t => Value("class", v)
+  pub let style = (v: string): t => Value("style", v)
+  pub let title = (v: string): t => Value("title", v)
+  pub let lang = (v: string): t => Value("lang", v)
+  pub let dir = (v: string): t => Value("dir", v)
+  pub let hidden = (on: bool): t => flag("hidden", on)
+  pub let tabindex = (n: int): t => Value("tabindex", `${n}`)
+  pub let role = (v: string): t => Value("role", v)
+  pub let slot = (v: string): t => Value("slot", v)
+  pub let draggable = (on: bool): t =>
+    Value("draggable", if on { "true" } else { "false" })
+  pub let contenteditable = (on: bool): t =>
+    Value("contenteditable", if on { "true" } else { "false" })
+  pub let spellcheck = (on: bool): t =>
+    Value("spellcheck", if on { "true" } else { "false" })
+
+  /// `data-name="value"`.
+  pub let data = (name: string, value: string): t =>
+    custom(`data-${name}`, value)
+
+  /// `aria-name="value"`.
+  pub let aria = (name: string, value: string): t =>
+    custom(`aria-${name}`, value)
+
+  /// The classes whose condition holds, as Elm's `classList`.
+  pub let classList = (classes: array<(string, bool)>): t =>
+    Value(
+      "class",
+      classes
+      ->Array.filter(((_, on)) => on)
+      ->Array.map(((c, _)) => c)
+      ->Array.join(" "),
+    )
+
+  // Links and media.
+  pub let href = (url: string): t => Value("href", safeUrl(url))
+  pub let src = (url: string): t => Value("src", safeUrl(url))
+  pub let alt = (v: string): t => Value("alt", v)
+  pub let rel = (v: string): t => Value("rel", v)
+  pub let target = (v: string): t => Value("target", v)
+  pub let download = (v: string): t => Value("download", v)
+  pub let hreflang = (v: string): t => Value("hreflang", v)
+  pub let width = (n: int): t => Value("width", `${n}`)
+  pub let height = (n: int): t => Value("height", `${n}`)
+  pub let loading = (v: string): t => Value("loading", v)
+  pub let poster = (url: string): t => Value("poster", safeUrl(url))
+  pub let controls = (on: bool): t => flag("controls", on)
+  pub let autoplay = (on: bool): t => flag("autoplay", on)
+  pub let loop = (on: bool): t => flag("loop", on)
+  pub let muted = (on: bool): t => flag("muted", on)
+  pub let srcset = (v: string): t => Value("srcset", v)
+  pub let sizes = (v: string): t => Value("sizes", v)
+  pub let as_ = (v: string): t => Value("as", v)
+  pub let crossorigin = (v: string): t => Value("crossorigin", v)
+  pub let integrity = (v: string): t => Value("integrity", v)
+  pub let defer = (on: bool): t => flag("defer", on)
+  pub let async_ = (on: bool): t => flag("async", on)
+
+  // The document's head.
+  pub let charset = (v: string): t => Value("charset", v)
+  pub let content = (v: string): t => Value("content", v)
+  pub let httpEquiv = (v: string): t => Value("http-equiv", v)
+  pub let name = (v: string): t => Value("name", v)
+
+  // Forms.
+  pub let action = (url: string): t => Value("action", safeUrl(url))
+  pub let method = (v: string): t => Value("method", v)
+  pub let enctype = (v: string): t => Value("enctype", v)
+  pub let type_ = (v: string): t => Value("type", v)
+  pub let value = (v: string): t => Value("value", v)
+  pub let placeholder = (v: string): t => Value("placeholder", v)
+  pub let for_ = (id: string): t => Value("for", id)
+  pub let form = (id: string): t => Value("form", id)
+  pub let label = (v: string): t => Value("label", v)
+  pub let disabled = (on: bool): t => flag("disabled", on)
+  pub let checked = (on: bool): t => flag("checked", on)
+  pub let selected = (on: bool): t => flag("selected", on)
+  pub let readonly = (on: bool): t => flag("readonly", on)
+  pub let required = (on: bool): t => flag("required", on)
+  pub let multiple = (on: bool): t => flag("multiple", on)
+  pub let autofocus = (on: bool): t => flag("autofocus", on)
+  pub let novalidate = (on: bool): t => flag("novalidate", on)
+  pub let autocomplete = (v: string): t => Value("autocomplete", v)
+  pub let min = (v: string): t => Value("min", v)
+  pub let max = (v: string): t => Value("max", v)
+  pub let step = (v: string): t => Value("step", v)
+  pub let pattern = (v: string): t => Value("pattern", v)
+  pub let minlength = (n: int): t => Value("minlength", `${n}`)
+  pub let maxlength = (n: int): t => Value("maxlength", `${n}`)
+  pub let size = (n: int): t => Value("size", `${n}`)
+  pub let rows = (n: int): t => Value("rows", `${n}`)
+  pub let cols = (n: int): t => Value("cols", `${n}`)
+  pub let wrap = (v: string): t => Value("wrap", v)
+  pub let accept = (v: string): t => Value("accept", v)
+  pub let formaction = (url: string): t => Value("formaction", safeUrl(url))
+  pub let list = (id: string): t => Value("list", id)
+  pub let inputmode = (v: string): t => Value("inputmode", v)
+
+  // Tables and the rest.
+  pub let colspan = (n: int): t => Value("colspan", `${n}`)
+  pub let rowspan = (n: int): t => Value("rowspan", `${n}`)
+  pub let headers = (v: string): t => Value("headers", v)
+  pub let scope = (v: string): t => Value("scope", v)
+  pub let open_ = (on: bool): t => flag("open", on)
+  pub let datetime = (v: string): t => Value("datetime", v)
+  pub let cite = (url: string): t => Value("cite", safeUrl(url))
+  pub let summary = (v: string): t => Value("summary", v)
+  pub let span = (n: int): t => Value("span", `${n}`)
+}
+
+include Standard

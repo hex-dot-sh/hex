@@ -559,15 +559,7 @@ impl Checker<'_> {
         let resolved: Vec<Type> = types.iter().map(|t| self.subst.resolve(t)).collect();
         let (res, file) = (self.res, self.file);
         // A type from another file is shown with its module: `Store.t`.
-        let type_name = |id: DefId| {
-            let def = res.def(id);
-            match res.file_modules.get(def.file as usize) {
-                Some(module) if def.file != file && !module.is_empty() => {
-                    format!("{module}.{}", def.name)
-                }
-                _ => def.name.clone(),
-            }
-        };
+        let type_name = |id: DefId| res.type_path(id, file);
         let mut printer = Printer::new(&type_name).with_names(self.subst.rigid_names());
         printer.print_all(&resolved)
     }

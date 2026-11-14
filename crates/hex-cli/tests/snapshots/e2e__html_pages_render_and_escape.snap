@@ -1,0 +1,58 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: "run.stdout.replace(\"><\", \">\\n<\")"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Todos &lt;&amp;&gt;</title>
+<script src="/htmx.min.js" defer>
+</script>
+</head>
+<body>
+<h1>2 todos</h1>
+<ul id="list">
+<li class="todo done">Buy &lt;milk&gt;</li>
+<li class="todo">Walk</li>
+</ul>
+<form hx-post="/todos" hx-target="#list" hx-swap="beforeend" hx-trigger="submit delay:300ms">
+<label for="title">Title</label>
+<input id="title" name="title" data-x="a&quot;b">
+<button>Add</button>
+</form>
+<a hx-get="/todos/7%20%2F%208" hx-target="closest li" title="O&#39;Brien">Seven</a>
+<div x-data="{ open: false, query: &quot;it&#39;s \&quot;quoted\&quot;&quot;, count: 3 }">
+<button x-on:click="open = !open" x-bind:class="{ &quot;active&quot;: open }">Menu</button>
+<ul x-show="open" x-cloak>
+<li>
+<a href="about:invalid">bad</a>
+<a href="/ok?a=1&amp;b=2">ok</a>
+</li>
+</ul>
+<input x-model="query" type="search" required>
+<span x-text="count">
+</span>
+<button x-on:keydown.escape="count = 0">Reset</button>
+<div @click.outside="open = false">
+</div>
+</div>
+<script>if (a < b) { x = '<\/script>
+<b>' }</script>
+<p>
+<b>trusted</b>&lt;b&gt;untrusted&lt;/b&gt;<br>after</p>
+<my-widget data-n="1">custom</my-widget>
+</body>
+</html>
+true
+false
+<div>a</div>
+/todos/a%20b
+Html.node: "bad name" is not an element name
+Html.node: <img> has no content, but was given children
+Attr.custom: "on click" is not an attribute name
+Htmx.target: "#list" is not an id a selector can name
+Alpine.state: "class" is not a JavaScript name
+Alpine.unchecked: "onclick" is not an Alpine directive
+Http.Route.path: the route /todos/:id needs ":id"
+Http.Route.path: the route /todos/:id has no ":extra"

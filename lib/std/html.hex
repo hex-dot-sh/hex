@@ -1,0 +1,312 @@
+// Html (stdlib §5, T128, D101, D104): pages as values, in the style of
+// Elm. Every element is `name(attributes, children)`, and an element that
+// has no content (`br`, `img`, `input`, `meta`, `link`, ...) is
+// `name(attributes)`. `text` always escapes; `Html.raw` inserts trusted
+// HTML as it is. `Html.t` has Eq, so tests compare pages with `Test.equal`.
+//
+// `Html` includes the attributes of `Attr.Standard`, so `open Html` brings
+// `class`, `id`, `href` and the rest. The element wins where both have a
+// name: `title`, `style`, `form`, `label`, `span`, `cite` and `summary`
+// are elements here, and `Attr.title` and so on are the attributes.
+//
+// Rendering escapes `&`, `<`, `>`, `"` and `'` in text and attribute
+// values. In `script` and `style`, whose text is not HTML, `text` is
+// written as it is, but `</` becomes `<\/`, so it cannot end the element.
+
+include Attr.Standard
+
+/// HTML: an element, text, or several of them.
+pub opaque type rec t =
+  | Element(string, array<Attr.t>, array<t>)
+  | Void(string, array<Attr.t>)
+  | Text(string)
+  | Raw(string)
+  | Fragment(array<t>)
+
+/// Text, escaped when rendered.
+pub let text = (s: string): t => Text(s)
+
+/// HTML written as it is, unescaped: only for HTML you trust.
+pub let raw = (html: string): t => Raw(html)
+
+/// Several nodes with no element around them; `fragment([])` is nothing.
+pub let fragment = (children: array<t>): t => Fragment(children)
+
+// The elements with no content and no end tag.
+let voidNames = [
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "wbr",
+]
+
+// Whether `name` can be an element's name: a letter, then letters, digits
+// and `-`, as custom elements have them.
+let validTag = (name: string): bool => {
+  let chars = name->String.split("")
+  if Array.length(chars) == 0 { return false }
+  let mut ok = true
+  let mut first = true
+  for c in chars {
+    let letter = c >= "a" && c <= "z" || c >= "A" && c <= "Z"
+    let digit = c >= "0" && c <= "9"
+    if first {
+      if !letter { ok = false }
+    } else if !(letter || digit || c == "-") {
+      ok = false
+    }
+    first = false
+  }
+  ok
+}
+
+/// An element `Html` has no function for, such as a custom element. Panics
+/// when `name` cannot be an element's name, or when an element with no
+/// content gets children.
+pub let node = (
+  name: string,
+  attributes: array<Attr.t>,
+  children: array<t>,
+): t => {
+  if !validTag(name) { panic(`Html.node: "${name}" is not an element name`) }
+  let lower = name->String.toLowerCase
+  if voidNames->Array.includes(lower) {
+    if Array.length(children) > 0 {
+      panic(`Html.node: <${lower}> has no content, but was given children`)
+    }
+    Void(lower, attributes)
+  } else {
+    Element(name, attributes, children)
+  }
+}
+
+// An element's attributes and children.
+type attrs = array<Attr.t>
+type nodes = array<t>
+
+// The document.
+pub let html = (a: attrs, c: nodes): t => Element("html", a, c)
+pub let head = (a: attrs, c: nodes): t => Element("head", a, c)
+pub let body = (a: attrs, c: nodes): t => Element("body", a, c)
+pub let title = (a: attrs, c: nodes): t => Element("title", a, c)
+pub let meta = (a: attrs): t => Void("meta", a)
+pub let link = (a: attrs): t => Void("link", a)
+pub let base = (a: attrs): t => Void("base", a)
+pub let script = (a: attrs, c: nodes): t => Element("script", a, c)
+pub let style = (a: attrs, c: nodes): t => Element("style", a, c)
+pub let noscript = (a: attrs, c: nodes): t => Element("noscript", a, c)
+pub let template = (a: attrs, c: nodes): t => Element("template", a, c)
+
+// Sections.
+pub let main = (a: attrs, c: nodes): t => Element("main", a, c)
+pub let header = (a: attrs, c: nodes): t => Element("header", a, c)
+pub let footer = (a: attrs, c: nodes): t => Element("footer", a, c)
+pub let nav = (a: attrs, c: nodes): t => Element("nav", a, c)
+pub let section = (a: attrs, c: nodes): t => Element("section", a, c)
+pub let article = (a: attrs, c: nodes): t => Element("article", a, c)
+pub let aside = (a: attrs, c: nodes): t => Element("aside", a, c)
+pub let address = (a: attrs, c: nodes): t => Element("address", a, c)
+pub let search = (a: attrs, c: nodes): t => Element("search", a, c)
+pub let hgroup = (a: attrs, c: nodes): t => Element("hgroup", a, c)
+pub let h1 = (a: attrs, c: nodes): t => Element("h1", a, c)
+pub let h2 = (a: attrs, c: nodes): t => Element("h2", a, c)
+pub let h3 = (a: attrs, c: nodes): t => Element("h3", a, c)
+pub let h4 = (a: attrs, c: nodes): t => Element("h4", a, c)
+pub let h5 = (a: attrs, c: nodes): t => Element("h5", a, c)
+pub let h6 = (a: attrs, c: nodes): t => Element("h6", a, c)
+
+// Blocks.
+pub let div = (a: attrs, c: nodes): t => Element("div", a, c)
+pub let p = (a: attrs, c: nodes): t => Element("p", a, c)
+pub let hr = (a: attrs): t => Void("hr", a)
+pub let pre = (a: attrs, c: nodes): t => Element("pre", a, c)
+pub let blockquote = (a: attrs, c: nodes): t => Element("blockquote", a, c)
+pub let ul = (a: attrs, c: nodes): t => Element("ul", a, c)
+pub let ol = (a: attrs, c: nodes): t => Element("ol", a, c)
+pub let li = (a: attrs, c: nodes): t => Element("li", a, c)
+pub let dl = (a: attrs, c: nodes): t => Element("dl", a, c)
+pub let dt = (a: attrs, c: nodes): t => Element("dt", a, c)
+pub let dd = (a: attrs, c: nodes): t => Element("dd", a, c)
+pub let figure = (a: attrs, c: nodes): t => Element("figure", a, c)
+pub let figcaption = (a: attrs, c: nodes): t => Element("figcaption", a, c)
+pub let details = (a: attrs, c: nodes): t => Element("details", a, c)
+pub let summary = (a: attrs, c: nodes): t => Element("summary", a, c)
+pub let dialog = (a: attrs, c: nodes): t => Element("dialog", a, c)
+
+// Text.
+pub let a = (a: attrs, c: nodes): t => Element("a", a, c)
+pub let span = (a: attrs, c: nodes): t => Element("span", a, c)
+pub let br = (a: attrs): t => Void("br", a)
+pub let wbr = (a: attrs): t => Void("wbr", a)
+pub let em = (a: attrs, c: nodes): t => Element("em", a, c)
+pub let strong = (a: attrs, c: nodes): t => Element("strong", a, c)
+pub let small = (a: attrs, c: nodes): t => Element("small", a, c)
+pub let b = (a: attrs, c: nodes): t => Element("b", a, c)
+pub let i = (a: attrs, c: nodes): t => Element("i", a, c)
+pub let u = (a: attrs, c: nodes): t => Element("u", a, c)
+pub let s = (a: attrs, c: nodes): t => Element("s", a, c)
+pub let mark = (a: attrs, c: nodes): t => Element("mark", a, c)
+pub let sub = (a: attrs, c: nodes): t => Element("sub", a, c)
+pub let sup = (a: attrs, c: nodes): t => Element("sup", a, c)
+pub let code = (a: attrs, c: nodes): t => Element("code", a, c)
+pub let kbd = (a: attrs, c: nodes): t => Element("kbd", a, c)
+pub let samp = (a: attrs, c: nodes): t => Element("samp", a, c)
+pub let abbr = (a: attrs, c: nodes): t => Element("abbr", a, c)
+pub let q = (a: attrs, c: nodes): t => Element("q", a, c)
+pub let cite = (a: attrs, c: nodes): t => Element("cite", a, c)
+pub let time = (a: attrs, c: nodes): t => Element("time", a, c)
+pub let del = (a: attrs, c: nodes): t => Element("del", a, c)
+pub let ins = (a: attrs, c: nodes): t => Element("ins", a, c)
+
+// Media.
+pub let img = (a: attrs): t => Void("img", a)
+pub let picture = (a: attrs, c: nodes): t => Element("picture", a, c)
+pub let source = (a: attrs): t => Void("source", a)
+pub let video = (a: attrs, c: nodes): t => Element("video", a, c)
+pub let audio = (a: attrs, c: nodes): t => Element("audio", a, c)
+pub let track = (a: attrs): t => Void("track", a)
+pub let iframe = (a: attrs, c: nodes): t => Element("iframe", a, c)
+pub let embed = (a: attrs): t => Void("embed", a)
+pub let canvas = (a: attrs, c: nodes): t => Element("canvas", a, c)
+
+// Tables.
+pub let table = (a: attrs, c: nodes): t => Element("table", a, c)
+pub let caption = (a: attrs, c: nodes): t => Element("caption", a, c)
+pub let colgroup = (a: attrs, c: nodes): t => Element("colgroup", a, c)
+pub let col = (a: attrs): t => Void("col", a)
+pub let thead = (a: attrs, c: nodes): t => Element("thead", a, c)
+pub let tbody = (a: attrs, c: nodes): t => Element("tbody", a, c)
+pub let tfoot = (a: attrs, c: nodes): t => Element("tfoot", a, c)
+pub let tr = (a: attrs, c: nodes): t => Element("tr", a, c)
+pub let th = (a: attrs, c: nodes): t => Element("th", a, c)
+pub let td = (a: attrs, c: nodes): t => Element("td", a, c)
+
+// Forms.
+pub let form = (a: attrs, c: nodes): t => Element("form", a, c)
+pub let label = (a: attrs, c: nodes): t => Element("label", a, c)
+pub let input = (a: attrs): t => Void("input", a)
+pub let button = (a: attrs, c: nodes): t => Element("button", a, c)
+pub let select = (a: attrs, c: nodes): t => Element("select", a, c)
+pub let option = (a: attrs, c: nodes): t => Element("option", a, c)
+pub let optgroup = (a: attrs, c: nodes): t => Element("optgroup", a, c)
+pub let textarea = (a: attrs, c: nodes): t => Element("textarea", a, c)
+pub let fieldset = (a: attrs, c: nodes): t => Element("fieldset", a, c)
+pub let legend = (a: attrs, c: nodes): t => Element("legend", a, c)
+pub let datalist = (a: attrs, c: nodes): t => Element("datalist", a, c)
+pub let output = (a: attrs, c: nodes): t => Element("output", a, c)
+pub let progress = (a: attrs, c: nodes): t => Element("progress", a, c)
+pub let meter = (a: attrs, c: nodes): t => Element("meter", a, c)
+
+// Escaping, with `&` first.
+let escapeText = (s: string): string =>
+  if s->String.includes("&")
+    || s->String.includes("<")
+    || s->String.includes(">") {
+    s
+    ->String.replaceAll("&", "&amp;")
+    ->String.replaceAll("<", "&lt;")
+    ->String.replaceAll(">", "&gt;")
+  } else {
+    s
+  }
+
+let escapeAttribute = (s: string): string =>
+  if s->String.includes("&")
+    || s->String.includes("\"")
+    || s->String.includes("'")
+    || s->String.includes("<")
+    || s->String.includes(">") {
+    s
+    ->String.replaceAll("&", "&amp;")
+    ->String.replaceAll("\"", "&quot;")
+    ->String.replaceAll("'", "&#39;")
+    ->String.replaceAll("<", "&lt;")
+    ->String.replaceAll(">", "&gt;")
+  } else {
+    s
+  }
+
+let attributes = (
+  parts: array<string>,
+  attrs: array<Attr.t>,
+): array<string> => {
+  let mut out = parts
+  for a in attrs {
+    switch Attr.parts(a) {
+    | Some((name, Some(value))) => {
+      out->Array.push(" ")
+      out->Array.push(name)
+      out->Array.push("=\"")
+      out->Array.push(escapeAttribute(value))
+      out->Array.push("\"")
+    }
+    | Some((name, None)) => {
+      out->Array.push(" ")
+      out->Array.push(name)
+    }
+    | None => ()
+    }
+  }
+  out
+}
+
+// The parts of `node`'s HTML after `parts`; `script` says the text is in
+// a `script` or `style`.
+let rec write = (
+  parts: array<string>,
+  node: t,
+  script: bool,
+): array<string> => {
+  let mut out = parts
+  switch node {
+  | Text(s) =>
+    out
+    ->Array.push(
+      if script { s->String.replaceAll("</", "<\\/") } else { escapeText(s) },
+    )
+  | Raw(s) => out->Array.push(s)
+  | Fragment(children) =>
+    for child in children { out = write(out, child, script) }
+  | Void(name, attrs) => {
+    out->Array.push("<")
+    out->Array.push(name)
+    out = attributes(out, attrs)
+    out->Array.push(">")
+  }
+  | Element(name, attrs, children) => {
+    out->Array.push("<")
+    out->Array.push(name)
+    out = attributes(out, attrs)
+    out->Array.push(">")
+    let inner = name == "script" || name == "style"
+    for child in children { out = write(out, child, inner) }
+    out->Array.push("</")
+    out->Array.push(name)
+    out->Array.push(">")
+  }
+  }
+  out
+}
+
+/// The HTML of `node`, as a browser reads it. A page whose root is `html`
+/// starts with `<!DOCTYPE html>`.
+pub let toString = (node: t): string => {
+  let start = switch node {
+  | Element("html", _, _) => ["<!DOCTYPE html>"]
+  | _ => []
+  }
+  write(start, node, false)->Array.join("")
+}
+
+impl Show for t = {
+  let show = node => toString(node)
+}

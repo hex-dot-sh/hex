@@ -224,19 +224,22 @@ let sameShape = (a: array<segment>, b: array<segment>): bool => {
   same
 }
 
-let add = (
+// The function that adds a route of `method`, for messages.
+let adder = (method: string): string =>
+  switch method {
+  | "GET" => "Http.get"
+  | "POST" => "Http.post"
+  | "PATCH" => "Http.patch"
+  | _ => "Http.delete"
+  }
+
+let addAs = (
   r: router<'e>,
   method: string,
   pattern: string,
   handler: request => result<response, 'e>,
+  caller: string,
 ): router<'e> => {
-  let lower = switch method {
-  | "GET" => "get"
-  | "POST" => "post"
-  | "PATCH" => "patch"
-  | _ => "delete"
-  }
-  let caller = `Http.${lower}`
   let segments = parse(pattern, caller)
   for route in r.routes {
     if route.method == method && sameShape(route.segments, segments) {
@@ -247,6 +250,13 @@ let add = (
   }
   {...r, routes: Array.concat(r.routes, [{method, pattern, segments, handler}])}
 }
+
+let add = (
+  r: router<'e>,
+  method: string,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => addAs(r, method, pattern, handler, adder(method))
 
 @stores(2)
 pub let get = (
@@ -275,6 +285,77 @@ pub let delete = (
   pattern: string,
   handler: request => result<response, 'e>,
 ): router<'e> => add(r, "DELETE", pattern, handler)
+
+pub module Route = {
+  /// A route as a value (D101): a method and a pattern such as
+  /// `/todos/:id`, written once for the router (`Http.on`) and the pages
+  /// that link to it (`Route.path`, `Htmx.request`).
+  pub opaque type t = {
+    method: string,
+    pattern: string,
+    segments: array<segment>,
+  }
+
+  let make = (method: string, pattern: string): t => {
+    method,
+    pattern,
+    segments: parse(pattern, `Http.Route.${method->String.toLowerCase}`),
+  }
+
+  /// A `GET` route. Panics, as `Http.get` does, on a pattern that is not
+  /// a route.
+  pub let get = (pattern: string): t => make("GET", pattern)
+  pub let post = (pattern: string): t => make("POST", pattern)
+  pub let patch = (pattern: string): t => make("PATCH", pattern)
+  pub let delete = (pattern: string): t => make("DELETE", pattern)
+
+  /// The route's method, such as `GET`.
+  pub let method = (route: t): string => route.method
+
+  /// The route's pattern, such as `/todos/:id`.
+  pub let pattern = (route: t): string => route.pattern
+
+  /// The path of `route` with each `:name` replaced by its value in
+  /// `~params`, percent-encoded: `/todos/7`. Panics when a parameter is
+  /// missing, or `~params` has one the route does not.
+  pub let path = (
+    route: t,
+    ~params: option<array<(string, string)>>=?,
+  ): string => {
+    let given = params->Option.getOr([])
+    let mut used = []
+    let mut parts = []
+    for segment in route.segments {
+      switch segment {
+      | Static(text) => parts->Array.push(text)
+      | Param(name) =>
+        switch given->Array.find(((n, _)) => n == name) {
+        | Some((_, value)) => {
+          parts->Array.push(Url.encodeURIComponent(value))
+          used->Array.push(name)
+        }
+        | None =>
+          panic(`Http.Route.path: the route ${route.pattern} needs ":${name}"`)
+        }
+      }
+    }
+    for (name, _) in given {
+      if !used->Array.includes(name) {
+        panic(`Http.Route.path: the route ${route.pattern} has no ":${name}"`)
+      }
+    }
+    `/${parts->Array.join("/")}`
+  }
+}
+
+/// Adds `route` with its handler, as `Http.get` and the others do for a
+/// pattern.
+@stores(2)
+pub let on = (
+  r: router<'e>,
+  route: Route.t,
+  handler: request => result<response, 'e>,
+): router<'e> => addAs(r, route.method, route.pattern, handler, "Http.on")
 
 // Adds a middleware, which runs after those added before it.
 @stores(1)

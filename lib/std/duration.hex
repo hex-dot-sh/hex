@@ -8,6 +8,9 @@ pub let seconds = (n: int): t => n * 1000000000
 
 pub let milliseconds = (n: int): t => n * 1000000
 
+// The length in nanoseconds, for other stdlib modules (`Htmx`).
+pub(package) let nanoseconds = (d: t): int => d
+
 // The text of a length in nanoseconds.
 let nanoText: int => string
 

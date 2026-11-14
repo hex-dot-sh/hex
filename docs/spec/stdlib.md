@@ -180,6 +180,9 @@ Server-rendered pages are built from plain functions, in the style of Elm: every
 ```rescript
 open Html
 
+let list = Htmx.Id("list")
+let addTodo = Http.Route.post("/todos")
+
 let layout = (~title: string, children: array<Html.t>) =>
   html([], [
     head([], [Html.title([], [text(title)]), script([src("/htmx.min.js")], [])]),
@@ -193,7 +196,7 @@ let todoPage = (todos: array<Todo.t>) =>
   layout(~title="Todos", [
     h1([], [text(`${todos->Array.length} todos`)]),
     ul([id("list")], todos->Array.map(todoItem)),
-    form([Htmx.post("/todos"), Htmx.target("#list"), Htmx.swap(BeforeEnd)], [
+    form([Htmx.request(addTodo), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd)], [
       input([name("title")]),
       button([], [text("Add")]),
     ]),
@@ -201,46 +204,25 @@ let todoPage = (todos: array<Todo.t>) =>
 
 // In the router
 ->Http.get("/", _ => Ok(Http.html(todoPage(store->Store.all))))
-->Http.post("/todos", req => {
-    let title = req->Http.Request.form?->Form.get("title")->Option.okOr(BadRequest)?
+->Http.on(addTodo, req => {
+    let title = req->Http.Request.formData?->Form.get("title")->Option.okOr(BadRequest)?
     Ok(Http.html(todoItem(store->Store.add(title))))   // a fragment for htmx to insert
   })
 ```
 
 - **Safe by default:** `text` always escapes; `Html.raw` inserts trusted HTML unchanged.
-- **Typed attributes:** `Attr` covers standard attributes (`type_`, because `type` is a keyword), `Attr.custom(name, value)` covers the rest, and `Htmx` gives typed helpers such as `swap(BeforeEnd)`.
-- **Fast rendering:** `Http.html` writes straight into the response and can stream, so the browser starts drawing before the page is finished; there is no virtual DOM on the server.
+- **Typed attributes:** `Attr` covers standard attributes (`type_`, because `type` is a keyword), `Attr.custom(name, value)` covers the rest. `open Html` brings the attributes too, except those named like an element (`Attr.title`, `Attr.style`); D104.
+- **Typed htmx and Alpine (D101):** `Htmx` takes routes and targets as values (`Htmx.request(route)`, `Htmx.target(Htmx.Id("list"))`, `Htmx.swap(Htmx.BeforeEnd)`), so a route is written once for the router and the page. `Alpine` gives typed state without JavaScript in strings: `Alpine.state("open", false)` is an `Alpine.var<bool>` for `Alpine.toggle`, `show`, `set`, `model` and `class`; `Alpine.unchecked` writes any other directive, visibly.
+- **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)` or `Html(Html.t)` (D104).
 - **Testable:** `Html.t` implements `Eq`, so tests compare rendered values directly with `Test.equal`.
 - **Tooling:** `hex html-to-hex` turns a pasted HTML snippet into Hex code, and `hex dev` reloads the browser after each change.
 
 | Level | How it works | Ships |
 | --- | --- | --- |
-| HTML over the wire | The server returns HTML fragments, and htmx or Alpine swaps them in | v0.1 |
-| Live views | `Http.live` keeps each visitor's state on the server and pushes HTML changes over a WebSocket, with `init`, `update` and `view` as in Elm | After v0.1 |
-| Islands | Highly interactive widgets are written in ReScript or TypeScript, and receive props as JSON through `@deriving(json)` | Any time |
+| HTML over the wire | The server returns HTML fragments, and htmx or Alpine swaps them in, both typed through `Htmx` and `Alpine` | v0.1 |
+| Islands | Highly interactive widgets are written in Hex as `@client` modules with `init`, `update` and `view` as in Elm, compiled to WebAssembly, with typed props checked on both sides (D101) | M6 |
 
-```rescript
-// Live view sketch (after v0.1)
-type model = {count: int}
-type msg = Increment | Decrement
-
-let init = () => {count: 0}
-
-let update = (model: model, msg: msg) =>
-  switch msg {
-  | Increment => {count: model.count + 1}
-  | Decrement => {count: model.count - 1}
-  }
-
-let view = (model: model) =>
-  div([], [
-    button([Live.onClick(Decrement)], [text("-")]),
-    text(`${model.count}`),
-    button([Live.onClick(Increment)], [text("+")]),
-  ])
-
-->Http.live("/counter", {init, update, view})
-```
+There are no server-held live views: each click would cost a round trip and each visitor a WebSocket (D101).
 
 ## 6. Data, security and tooling
 
@@ -365,7 +347,6 @@ Drivers and fast-moving protocols live outside `std`. The Hex team maintains the
 ## 9. Open questions
 
 - Should `Json` move into `core`, since parsing and printing are pure?
-- Should `Http.live` ship in v0.1, or wait until HTML over the wire is proven?
 - Are WebSockets common enough in backend work to belong in `std`?
 - Which log format is the default: text in development and JSON in production, or one format everywhere?
 - When does `Date` get named time zones beyond local time and UTC, and where does the zone database come from?

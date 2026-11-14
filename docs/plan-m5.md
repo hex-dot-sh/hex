@@ -118,11 +118,17 @@ Diputuskan di tugasnya, dengan pertanyaan kalau perlu:
 - format keluaran `hex prof`;
 - daftar persis atribut di `Attr` dan helper di `Htmx`.
 
-Masih terbuka, diusulkan 2026-11-14 (lihat `docs/decisions.md`):
+Diputuskan 2026-11-14:
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
 | D101 | Web interaktif: htmx dan `Alpine` bertipe di M5, island yang ditulis dalam Hex dan dikompilasi ke WASM di M6, `Http.live` dihapus | T128, T130, T146 |
+| D104 | Atribut juga di `Html`, `Http.Request.formData`, body `Full(bytes) \| Html(Html.t)` | T128, T129 |
+
+Masih terbuka, diusulkan 2026-11-14 (lihat `docs/decisions.md`):
+
+| Keputusan | Isi | Tugas |
+| --- | --- | --- |
 | D102 | SQL bertipe yang ditulis dalam Hex: `@deriving(table)`, `Query` dan `hex db`, sesudah M5; `Sql` di F6 menjadi lapisan bawahnya | sesudah M5 |
 
 ## Arsitektur M5
@@ -1110,12 +1116,12 @@ diulang.
 
 ### F5. Halaman HTML
 
-- [ ] **T128: `Html`, `Attr`, `Htmx`** (stdlib §5): elemen sebagai fungsi
+- [x] **T128: `Html`, `Attr`, `Htmx`** (stdlib §5): elemen sebagai fungsi
   `name(attributes, children)`, `text` yang selalu di-escape, `Html.raw`,
   `Attr` (termasuk `type_` dan `Attr.custom`), helper `Htmx` bertipe
   (`swap(BeforeEnd)`); `Html.t` mengimplementasikan Eq. Ditulis dalam Hex.
   Test: snapshot render, escape (XSS), dan `Test.equal` pada `Html.t`.
-  - **Kalau D101 diterima:** ditambah modul `Alpine` bertipe. Pengguna
+  - **Dengan D101:** ditambah modul `Alpine` bertipe. Pengguna
     tidak menulis ekspresi JS: `Alpine.state(v)` memberi
     `Alpine.var<'a>`, dan atribut dibuat dari kosakata kecil yang bertipe
     (`toggle` untuk `var<bool>`, `model` untuk `var<string>`, `show`,
@@ -1123,6 +1129,85 @@ diulang.
     menerima route dan id target sebagai nilai, bukan string bebas.
     Daftar persisnya ditulis di sini. Test tambahan: snapshot atribut
     `x-*` dan `hx-*`, dan escape nilai di dalamnya.
+  - **Catatan hasil (2026-11-14):** empat modul ditulis dalam Hex
+    (`lib/std/attr.hex`, `html.hex`, `htmx.hex`, `alpine.hex`), ditambah
+    `Http.Route` dan `Http.on`.
+    - **`Html` (D104):**
+      - `Html.t` opaque dan rekursif: elemen, elemen tanpa isi, teks,
+        `raw`, dan `fragment`. Eq dan Show-nya (HTML yang dirender)
+        otomatis, jadi `Test.equal` menunjukkan kedua halaman.
+      - Elemen biasa `name(attrs, children)`, elemen tanpa isi (`br`,
+        `img`, `input`, `meta`, `link`, `hr`, ...) `name(attrs)`.
+      - `Html.node(name, attrs, children)` untuk elemen lain, termasuk
+        custom element; nama yang tidak sah membuat panic.
+      - `Html.toString` menulis `<!DOCTYPE html>` di depan halaman yang
+        akarnya `html`.
+      - `include Attr.Standard`: `open Html` membawa atribut juga. Elemen
+        menang di `title`, `style`, `form`, `label`, `span`, `cite` dan
+        `summary`.
+    - **Escape:**
+      - teks dan nilai atribut di-escape (`& < > " '`);
+      - di `script` dan `style`, teks ditulis apa adanya, tetapi `</`
+        menjadi `<\/`;
+      - URL `javascript:` dan `vbscript:` di `href`, `src`, `action`,
+        `formaction`, `poster` dan `cite` menjadi `about:invalid`, seperti
+        `html/template` di Go;
+      - nama atribut di `Attr.custom` dan `Attr.flag` diperiksa.
+    - **`Attr`:**
+      - Atribut standar ada di `Attr.Standard`, yang di-`include` oleh
+        `Attr` dan `Html`. Nama yang bentrok dengan kata kunci ditulis
+        `type_`, `for_`, `open_` dan `as_`.
+      - Atribut boolean menerima `bool` dan hilang saat `false`.
+      - `data`, `aria`, `classList` (seperti Elm), `custom`, `flag` dan
+        `none`.
+    - **`Http.Route` (D101):**
+      - `Http.Route.get/post/patch/delete(pattern)` adalah route sebagai
+        nilai, dan `Http.on(router, route, handler)` memasangnya di router.
+      - `Http.Route.path(route, ~params)` mengisi `:name` dengan
+        percent-encoding. Parameter yang kurang atau lebih membuat panic.
+    - **`Htmx`:**
+      - `request(route, ~params)` memberi `hx-get`, `hx-post`, dan
+        seterusnya, menurut method route itu.
+      - `target` dan `indicator` menerima `This | Id | Closest | Find |
+        Next | Previous`; `Id` yang tidak bisa dipakai di selector membuat
+        panic.
+      - `swap(InnerHTML | OuterHTML | BeforeBegin | AfterBegin | BeforeEnd
+        | AfterEnd | Delete | NoSwap)`, `trigger(Click | Submit | Change |
+        Input | Load | Revealed | Intersect | Every(d) | Event(name),
+        ~delay)`.
+      - Juga `select`, `pushUrl`, `confirm`, `vals(Json.t)`, `headers`,
+        `boost` dan `swapOob`.
+      - Konstruktor ditulis dengan `Htmx.` (`Htmx.BeforeEnd`): Hex mencari
+        konstruktor menurut nama, jadi contoh spec diperbaiki.
+    - **`Alpine`:**
+      - `state(name, v)` memberi `var<'a>` untuk `bool`, `int`, `float`
+        dan `string`, lewat trait `Alpine.Literal`. Nama yang bukan nama
+        JavaScript, atau kata kunci JavaScript, membuat panic.
+      - `data([declare(v), ...])` menulis `x-data`.
+      - `toggle(var<bool>, ~on)`, `set(var<'a>, 'a, ~on)`,
+        `show(var<bool>)`, `model(var<string>)`, `text(var<'a>)`,
+        `class(name, var<bool>)` dan `cloak`.
+      - `unchecked(directive, expr)` hanya untuk `x-…`, `@…` dan `:…`.
+      - Tipe yang salah (`toggle` pada `var<string>`, `set` dengan nilai
+        lain) adalah error compile.
+    - **Perbaikan compiler yang ikut:**
+      - File test sekarang punya id paket, jadi `pub(package)` stdlib
+        bekerja saat modul stdlib pertama kali dimuat dari file test.
+      - Tumpukan modul bersarang dikosongkan saat file lain dimuat
+        (sebelumnya `encodingError` bisa tercatat di `Net.Socket`).
+      - Tipe di modul bersarang dicetak lengkap (`Http.Route.t`) di pesan,
+        hover dan `hex doc`.
+      - LSP tidak memeriksa `main` di file stdlib (`Html.main` adalah
+        elemen).
+    - **Doc comment:** memakai `///`. D103 (`/** */` dengan contoh) belum
+      dibuat di lexer, jadi komentar ini nanti diubah bersama stdlib
+      lainnya.
+    - **Test:**
+      - `html_pages_render_and_escape`: snapshot halaman dengan htmx,
+        Alpine, escape, `javascript:`, script, custom element, dan panic
+        untuk nama yang salah;
+      - `html_values_in_tests`: `Test.equal` pada `Html.t`;
+      - `html_htmx_and_alpine_are_typed`: tipe dan error compile.
 - [ ] **T129: `Http.html`, body streaming, dan form** (stdlib §5): render
   langsung ke respons dengan chunked transfer, jadi browser mulai
   menggambar sebelum halaman selesai. Form dibaca seperti `FormData`:
@@ -1134,7 +1219,7 @@ diulang.
 - [ ] **T130: `hex html-to-hex`** (stdlib §5, overview): potongan HTML
   menjadi kode Hex yang memakai `Html`/`Attr`/`Htmx`, sudah di-format.
   Test: snapshot untuk elemen, atribut htmx, teks, dan HTML yang rusak.
-  Kalau D101 diterima, atribut `x-*` Alpine menjadi `Alpine.*`, atau
+  Dengan D101, atribut `x-*` Alpine menjadi `Alpine.*`, atau
   `Alpine.unchecked` kalau tidak ada padanannya.
 
 ### F6. Database, seperti klien Turso (D95)
@@ -1233,7 +1318,7 @@ diulang.
   seperti ditulis, dengan kedua backend, di macOS dan Linux, dan binary
   silangnya jalan di Linux dan Windows (Wine). Aplikasi itu memakai:
   - halaman `Html`/`Htmx` dengan form, dirender lewat `Http.html`, dan
-    `Alpine` bertipe kalau D101 diterima;
+    `Alpine` bertipe (D101);
   - `Http.serve` lewat TLS dengan HTTP/2;
   - `hex/sqlite` lewat `hex add`, dan `hex/postgres` di test yang memakai
     Docker;
@@ -1261,9 +1346,9 @@ diulang.
 - **Tooling:** reload browser di `hex dev` (overview) dan layanan registry
   hex.sh (D72).
 - **Platform:** Windows arm64 (D88).
-- **Setelah v0.1:** `Http.live` (D101 mengusulkan menghapusnya),
-  WebSocket, HTTP/3, `select`, `dyn`, associated types, custom deriving.
-- **Usulan sesudah M5:** island yang ditulis dalam Hex dan dikompilasi ke
-  WASM lewat LLVM, di M6 (D101; eksperimen ukuran: sekitar 10 KB gzip
-  untuk dua island), dan SQL bertipe dengan `@deriving(table)`, `Query`
+- **Setelah v0.1:** WebSocket, HTTP/3, `select`, `dyn`, associated
+  types, custom deriving. `Http.live` dihapus (D101).
+- **M6:** island yang ditulis dalam Hex dan dikompilasi ke WASM lewat
+  LLVM (D101; eksperimen ukuran: sekitar 10 KB gzip untuk dua island).
+- **Usulan sesudah M5:** SQL bertipe dengan `@deriving(table)`, `Query`
   dan `hex db` (D102).

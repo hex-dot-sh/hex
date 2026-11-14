@@ -1,0 +1,38 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"open Html\nlet page = div([class(\"x\"), id(\"y\")], [text(\"hi\"), br([]), raw(\"<b>\")])\nlet field = input([name(\"q\"), type_(\"search\"), required(true)])\nlet heading = Html.title([Attr.title(\"t\")], [])\nlet route = Http.Route.get(\"/todos/:id\")\nlet link = a([Htmx.request(route, ~params=[(\"id\", \"1\")]), Htmx.target(Htmx.Id(\"list\"))], [])\nlet open_ = Alpine.state(\"open\", false)\nlet query = Alpine.state(\"query\", \"\")\nlet menu = div([Alpine.data([Alpine.declare(open_), Alpine.declare(query)]), Alpine.toggle(open_)], [])\nlet rendered = Html.toString(page)\nlet same = page == div([], [])\nlet wrongToggle = Alpine.toggle(query)\nlet wrongSet = Alpine.set(open_, \"yes\")\nlet wrongChild = div([], [class(\"x\")])\n\"#)"
+---
+page: Html.t
+field: Html.t
+heading: Html.t
+route: Http.Route.t
+link: Html.t
+open_: Alpine.var<bool>
+query: Alpine.var<string>
+menu: Html.t
+rendered: string
+same: bool
+wrongToggle: Attr.t
+wrongSet: Attr.t
+wrongChild: Html.t
+
+error: mismatched types
+  --> test.hex:12:33
+   |
+12 | let wrongToggle = Alpine.toggle(query)
+   |                   ------------- the parameter's type comes from here
+   |                                 ^^^^^ expected `Alpine.var<bool>`, found `Alpine.var<string>`
+
+error: mismatched types
+  --> test.hex:13:34
+   |
+13 | let wrongSet = Alpine.set(open_, "yes")
+   |                ---------- the parameter's type comes from here
+   |                                  ^^^^^ expected `bool`, found `string`
+
+error: mismatched types
+  --> test.hex:14:26
+   |
+14 | let wrongChild = div([], [class("x")])
+   |                  --- the parameter's type comes from here
+   |                          ^^^^^^^^^^^^ expected `array<Html.t>`, found `array<Attr.t>`

@@ -461,10 +461,7 @@ fn type_label(res: &Resolution, id: DefId) -> String {
     if def.file == PRELUDE_FILE {
         return def.name.clone();
     }
-    match res.file_modules.get(def.file as usize) {
-        Some(module) if !module.is_empty() => format!("{module}.{}", def.name),
-        _ => def.name.clone(),
-    }
+    res.type_path(id, u32::MAX)
 }
 
 fn index_page(package: &str, pages: &[Page]) -> String {

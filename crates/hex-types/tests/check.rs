@@ -15,13 +15,7 @@ fn dump(text: &str) -> String {
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
     // A type from a stdlib module is shown with it: `Error.t`.
-    let type_name = |id| {
-        let def = res.def(id);
-        match res.file_modules.get(def.file as usize) {
-            Some(module) if def.file != 0 && !module.is_empty() => format!("{module}.{}", def.name),
-            _ => def.name.clone(),
-        }
-    };
+    let type_name = |id| res.type_path(id, 0);
     let mut out = String::new();
     for item in &parsed.module.items {
         let names = match &item.kind {
@@ -1835,6 +1829,31 @@ let context = Tls.createSecureContext(~key="", ~cert="")
 let files = Tls.fromFiles("cert.pem", "key.pem")
 let message = Tls.message
 let wrong = Tls.connect(~host="localhost", ~port=443, ~socket="x")
+"#
+    ));
+}
+
+#[test]
+fn html_htmx_and_alpine_are_typed() {
+    // T128 (stdlib §5, D101, D104): elements take attributes and children,
+    // or only attributes; `open Html` brings the attributes; routes and
+    // targets are values for `Htmx`; `Alpine` checks the type of each
+    // variable, so a string cannot be toggled or set to a number.
+    insta::assert_snapshot!(dump(
+        r#"open Html
+let page = div([class("x"), id("y")], [text("hi"), br([]), raw("<b>")])
+let field = input([name("q"), type_("search"), required(true)])
+let heading = Html.title([Attr.title("t")], [])
+let route = Http.Route.get("/todos/:id")
+let link = a([Htmx.request(route, ~params=[("id", "1")]), Htmx.target(Htmx.Id("list"))], [])
+let open_ = Alpine.state("open", false)
+let query = Alpine.state("query", "")
+let menu = div([Alpine.data([Alpine.declare(open_), Alpine.declare(query)]), Alpine.toggle(open_)], [])
+let rendered = Html.toString(page)
+let same = page == div([], [])
+let wrongToggle = Alpine.toggle(query)
+let wrongSet = Alpine.set(open_, "yes")
+let wrongChild = div([], [class("x")])
 "#
     ));
 }

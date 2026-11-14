@@ -99,11 +99,14 @@ pub fn analyze(file: SourceFile, loader: &mut dyn Loader) -> Analysis {
     let mut diagnostics = parsed.diagnostics;
     diagnostics.extend(resolution.diagnostics.iter().cloned());
     diagnostics.extend(checked.diagnostics.iter().cloned());
-    diagnostics.extend(
-        check_main(&parsed.module, &resolution, &checked)
-            .into_iter()
-            .filter(|d| d.message != "this program has no `main`"),
-    );
+    // A stdlib file is no program: `Html.main` is an element.
+    if !crate::stdlib::is_source(file.name()) && !crate::stdlib::is_prelude_source(file.name()) {
+        diagnostics.extend(
+            check_main(&parsed.module, &resolution, &checked)
+                .into_iter()
+                .filter(|d| d.message != "this program has no `main`"),
+        );
+    }
     Analysis {
         file,
         module: parsed.module,
@@ -408,11 +411,7 @@ pub(crate) fn print_scheme(analysis: &Analysis, scheme: &Scheme) -> String {
 }
 
 fn type_label(analysis: &Analysis, id: DefId) -> String {
-    let def = analysis.resolution.def(id);
-    match analysis.resolution.file_modules.get(def.file as usize) {
-        Some(module) if def.file != 0 && !module.is_empty() => format!("{module}.{}", def.name),
-        _ => def.name.clone(),
-    }
+    analysis.resolution.type_path(id, 0)
 }
 
 fn loc_of_def(analysis: &Analysis, id: DefId) -> Option<SourceLoc> {

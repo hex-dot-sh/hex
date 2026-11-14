@@ -7813,7 +7813,16 @@ let testOutside = () => {
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 1);
-    insta::assert_snapshot!(run.stdout);
+    // Where in `std/http.hex` it panics moves as that file changes.
+    let stdout: String = run
+        .stdout
+        .lines()
+        .map(|l| match l.find("at std/http.hex:") {
+            Some(at) => format!("{}at std/http.hex:<line>\n", &l[..at]),
+            None => format!("{l}\n"),
+        })
+        .collect();
+    insta::assert_snapshot!(stdout);
 }
 
 /// Forwards each connection to `target` on 127.0.0.1, byte for byte, and
@@ -7956,4 +7965,124 @@ parallel: true
     );
     assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
     assert_eq!(server.status, 0, "{}", server.stderr);
+}
+
+#[test]
+fn html_pages_render_and_escape() {
+    // T128 (stdlib §5, D101, D104): pages built from `Html`, with the
+    // attributes of `Attr` brought by `open Html`, typed `Htmx` (routes and
+    // targets as values) and `Alpine` (state without JavaScript strings).
+    // Text and attribute values are escaped, `javascript:` URLs refused,
+    // `</` in a script cannot end it; `Html.t` compares with `==`; names
+    // that are not names panic.
+    let run = run(
+        "htmlpage",
+        r##"open Html
+
+type todo = {title: string, done: bool}
+
+let list = Htmx.Id("list")
+let addTodo = Http.Route.post("/todos")
+let showTodo = Http.Route.get("/todos/:id")
+
+let layout = (~title: string, children: array<Html.t>) =>
+  html([lang("en")], [
+    head([], [meta([charset("utf-8")]), Html.title([], [text(title)]), script([src("/htmx.min.js"), defer(true)], [])]),
+    body([], children),
+  ])
+
+let todoItem = (todo: todo) =>
+  li([classList([("todo", true), ("done", todo.done)])], [text(todo.title)])
+
+let menu = () => {
+  let open_ = Alpine.state("open", false)
+  let query = Alpine.state("query", "it's \"quoted\"")
+  let count = Alpine.state("count", 3)
+  div([Alpine.data([Alpine.declare(open_), Alpine.declare(query), Alpine.declare(count)])], [
+    button([Alpine.toggle(open_), Alpine.class("active", open_)], [text("Menu")]),
+    ul([Alpine.show(open_), Alpine.cloak], [li([], [a([href(" JavaScript:alert(1)")], [text("bad")]), a([href("/ok?a=1&b=2")], [text("ok")])])]),
+    input([Alpine.model(query), type_("search"), disabled(false), required(true)]),
+    span([Alpine.text(count)], []),
+    button([Alpine.set(count, 0, ~on="keydown.escape")], [text("Reset")]),
+    div([Alpine.unchecked("@click.outside", "open = false")], []),
+  ])
+}
+
+let todoPage = (todos: array<todo>) =>
+  layout(~title="Todos <&>", [
+    h1([], [text(`${todos->Array.length} todos`)]),
+    ul([id("list")], todos->Array.map(todoItem)),
+    form([Htmx.request(addTodo), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd), Htmx.trigger(Htmx.Submit, ~delay=Duration.milliseconds(300))], [
+      label([for_("title")], [text("Title")]),
+      input([id("title"), name("title"), Attr.custom("data-x", "a\"b")]),
+      button([], [text("Add")]),
+    ]),
+    a([Htmx.request(showTodo, ~params=[("id", "7 / 8")]), Htmx.target(Htmx.Closest("li")), Attr.title("O'Brien")], [text("Seven")]),
+    menu(),
+    script([], [text("if (a < b) { x = '</script><b>' }")]),
+    p([], [raw("<b>trusted</b>"), text("<b>untrusted</b>"), fragment([br([]), text("after")])]),
+    Html.node("my-widget", [Attr.data("n", "1")], [text("custom")]),
+  ])
+
+let panics = (f: () => Html.t) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let todos = [{title: "Buy <milk>", done: true}, {title: "Walk", done: false}]
+  let page = todoPage(todos)
+  Console.log(Html.toString(page))
+  Console.log(page == todoPage(todos))
+  Console.log(page == todoPage([]))
+  Console.log(div([], [text("a")]))
+  Console.log(Http.Route.path(showTodo, ~params=[("id", "a b")]))
+  panics(() => Html.node("bad name", [], []))
+  panics(() => Html.node("img", [], [text("x")]))
+  panics(() => div([Attr.custom("on click", "x")], []))
+  panics(() => div([Htmx.target(Htmx.Id("#list"))], []))
+  panics(() => div([Alpine.toggle(Alpine.state("class", true))], []))
+  panics(() => div([Alpine.unchecked("onclick", "x()")], []))
+  panics(() => a([Htmx.request(showTodo)], []))
+  panics(() => a([Htmx.request(showTodo, ~params=[("id", "1"), ("extra", "2")])], []))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    // One element per line, to read.
+    insta::assert_snapshot!(run.stdout.replace("><", ">\n<"));
+}
+
+#[test]
+fn html_values_in_tests() {
+    // T128: `Test.equal` on `Html.t` passes for equal pages and shows both
+    // pages rendered when they differ.
+    let page = r#"open Html
+
+pub let greeting = (name: string) => p([class("hi")], [text(`Hello, ${name}`)])
+"#;
+    let tests = r#"open Html
+
+let testSame = () => Test.equal(greeting("Ann"), p([class("hi")], [text("Hello, Ann")]))
+
+let testDifferent = () => Test.equal(greeting("Bob"), p([class("hi")], [text("Hello, <Bob>")]))
+"#;
+    let run = hex_test(
+        "htmltest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/page.hex", page),
+            ("src/page_test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stdout);
 }

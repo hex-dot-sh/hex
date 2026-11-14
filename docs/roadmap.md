@@ -36,10 +36,16 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - LSP lengkap (LSP dasar sudah ada lebih awal, D53), `hex doc`
 
 ## M5 — Web lengkap
-- Html/Attr/Htmx, Sql + hex/postgres + hex/sqlite
+- Html/Attr/Htmx dan Alpine bertipe (D101), Sql + hex/postgres + hex/sqlite
 - TLS, HTTP/2, cross-compile (termasuk Windows)
 - Klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 
+## M6 — Island WASM (D101)
+- Modul `@client` yang ditulis dalam Hex, dengan `init`, `update` dan
+  `view` seperti Elm, dikompilasi ke WebAssembly lewat LLVM
+- Props bertipe yang dicek di kedua sisi; SSR lalu hydrate; satu modul
+  wasm per app, di bawah 50 KB gzip untuk app biasa
+
 ## Setelahnya
-Http.live, WebSocket, select, dyn dan associated types, custom deriving,
-stack yang disalin, mode embedded.
+WebSocket, select, dyn dan associated types, custom deriving, stack yang
+disalin, mode embedded.

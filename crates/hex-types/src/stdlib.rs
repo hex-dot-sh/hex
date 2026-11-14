@@ -163,6 +163,26 @@ const MODULES: &[(&str, &str, &str)] = &[
         "std/url.hex",
         include_str!("../../../lib/std/url.hex"),
     ),
+    (
+        "Attr",
+        "std/attr.hex",
+        include_str!("../../../lib/std/attr.hex"),
+    ),
+    (
+        "Html",
+        "std/html.hex",
+        include_str!("../../../lib/std/html.hex"),
+    ),
+    (
+        "Htmx",
+        "std/htmx.hex",
+        include_str!("../../../lib/std/htmx.hex"),
+    ),
+    (
+        "Alpine",
+        "std/alpine.hex",
+        include_str!("../../../lib/std/alpine.hex"),
+    ),
 ];
 
 /// The template of the integer modules (T149, D92).

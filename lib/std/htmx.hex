@@ -1,0 +1,163 @@
+// Htmx (stdlib §5, T128, D101): htmx's attributes, typed. A request names
+// an `Http.Route.t`, the same value the router serves (`Http.on`), and a
+// target is a value of `Htmx.target`, so neither is a free string that
+// could drift from the page or the router. Each function gives an
+// `Attr.t`.
+
+/// Where the answer goes (`hx-swap`).
+pub type swap =
+  | InnerHTML
+  | OuterHTML
+  | BeforeBegin
+  | AfterBegin
+  | BeforeEnd
+  | AfterEnd
+  | Delete
+  | NoSwap
+
+/// The element a request acts on (`hx-target`, `hx-indicator`): the
+/// element itself, the one with an id, or the nearest, first, next or
+/// previous one a CSS selector matches.
+pub type target =
+  | This
+  | Id(string)
+  | Closest(string)
+  | Find(string)
+  | Next(string)
+  | Previous(string)
+
+/// What starts a request (`hx-trigger`); `Event` names any other event.
+pub type trigger =
+  | Click
+  | Submit
+  | Change
+  | Input
+  | Load
+  | Revealed
+  | Intersect
+  | Every(Duration.t)
+  | Event(string)
+
+// Whether `id` can follow `#` in a selector as it is: a letter, then
+// letters, digits, `-` and `_`.
+let validId = (id: string): bool => {
+  let chars = id->String.split("")
+  if Array.length(chars) == 0 { return false }
+  let mut ok = true
+  let mut first = true
+  for c in chars {
+    let letter = c >= "a" && c <= "z" || c >= "A" && c <= "Z"
+    let digit = c >= "0" && c <= "9"
+    if first {
+      if !letter { ok = false }
+    } else if !(letter || digit || c == "-" || c == "_") {
+      ok = false
+    }
+    first = false
+  }
+  ok
+}
+
+// htmx's text of a length: whole milliseconds.
+let millis = (d: Duration.t): string => `${Duration.nanoseconds(d) / 1000000}ms`
+
+let targetText = (t: target, caller: string): string =>
+  switch t {
+  | This => "this"
+  | Id(id) =>
+    if validId(id) {
+      `#${id}`
+    } else {
+      panic(`${caller}: "${id}" is not an id a selector can name`)
+    }
+  | Closest(selector) => `closest ${selector}`
+  | Find(selector) => `find ${selector}`
+  | Next(selector) => `next ${selector}`
+  | Previous(selector) => `previous ${selector}`
+  }
+
+/// A request to `route` when the element's event comes: `hx-get`,
+/// `hx-post`, `hx-patch` or `hx-delete` with its path, `:name` filled from
+/// `~params` as `Http.Route.path` fills it.
+pub let request = (
+  route: Http.Route.t,
+  ~params: option<array<(string, string)>>=?,
+): Attr.t => {
+  let path = switch params {
+  | Some(given) => Http.Route.path(route, ~params=given)
+  | None => Http.Route.path(route)
+  }
+  Attr.custom(`hx-${Http.Route.method(route)->String.toLowerCase}`, path)
+}
+
+/// Where the answer goes. Panics on an `Id` a selector cannot name.
+pub let target = (t: target): Attr.t =>
+  Attr.custom("hx-target", targetText(t, "Htmx.target"))
+
+/// How the answer goes in.
+pub let swap = (s: swap): Attr.t => Attr.custom("hx-swap", switch s {
+| InnerHTML => "innerHTML"
+| OuterHTML => "outerHTML"
+| BeforeBegin => "beforebegin"
+| AfterBegin => "afterbegin"
+| BeforeEnd => "beforeend"
+| AfterEnd => "afterend"
+| Delete => "delete"
+| NoSwap => "none"
+})
+
+/// What starts the request, after `~delay` when given.
+pub let trigger = (t: trigger, ~delay: option<Duration.t>=?): Attr.t => {
+  let event = switch t {
+  | Click => "click"
+  | Submit => "submit"
+  | Change => "change"
+  | Input => "input"
+  | Load => "load"
+  | Revealed => "revealed"
+  | Intersect => "intersect"
+  | Every(d) => `every ${millis(d)}`
+  | Event(name) => name
+  }
+  let text = switch delay {
+  | Some(d) => `${event} delay:${millis(d)}`
+  | None => event
+  }
+  Attr.custom("hx-trigger", text)
+}
+
+/// The element that shows while the request is in flight.
+pub let indicator = (t: target): Attr.t =>
+  Attr.custom("hx-indicator", targetText(t, "Htmx.indicator"))
+
+/// The part of the answer to swap in, by CSS selector.
+pub let select = (selector: string): Attr.t =>
+  Attr.custom("hx-select", selector)
+
+/// Whether the request's URL goes in the browser's history.
+pub let pushUrl = (on: bool): Attr.t =>
+  Attr.custom("hx-push-url", if on { "true" } else { "false" })
+
+/// A question the user confirms before the request is sent.
+pub let confirm = (question: string): Attr.t =>
+  Attr.custom("hx-confirm", question)
+
+/// Values sent with the request, as JSON.
+pub let vals = (values: Json.t): Attr.t =>
+  Attr.custom("hx-vals", Json.print(values))
+
+/// Headers sent with the request.
+pub let headers = (pairs: array<(string, string)>): Attr.t =>
+  Attr.custom(
+    "hx-headers",
+    Json.print(Json.object(pairs->Array.map(((n, v)) => (n, Json.string(v))))),
+  )
+
+/// Whether links and forms inside load through htmx.
+pub let boost = (on: bool): Attr.t =>
+  Attr.custom("hx-boost", if on { "true" } else { "false" })
+
+/// Marks an element of an answer that replaces the one with its id,
+/// wherever it is on the page.
+pub let swapOob = (on: bool): Attr.t =>
+  Attr.custom("hx-swap-oob", if on { "true" } else { "false" })

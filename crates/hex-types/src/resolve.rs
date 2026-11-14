@@ -31,8 +31,8 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Int", "Float", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32",
     "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "Map", "Set", "Iter", "Error",
     "Fs", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns", "Dgram",
-    "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Json", "Toml", "Regex", "Compress", "Crypto",
-    "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
+    "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Alpine", "Json", "Toml", "Regex", "Compress",
+    "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
 ];
 
 /// Standard modules that D92 renamed or removed: the old name, its
@@ -214,6 +214,32 @@ pub struct Resolution {
 }
 
 impl Resolution {
+    /// How a type is named from code in `file`: `t` in its own module,
+    /// `Store.t` from another file, and `Http.Route.t` for one in a nested
+    /// module.
+    pub fn type_path(&self, id: DefId, file: u32) -> String {
+        let def = self.def(id);
+        let nested = self
+            .enclosing
+            .get(&id)
+            .copied()
+            .flatten()
+            .map(|module| self.def(module).name.clone());
+        let module = self
+            .file_modules
+            .get(def.file as usize)
+            .filter(|m| def.file != file && !m.is_empty());
+        let mut parts: Vec<&str> = Vec::new();
+        if let Some(module) = module {
+            parts.push(module);
+        }
+        if let Some(nested) = &nested {
+            parts.push(nested);
+        }
+        parts.push(&def.name);
+        parts.join(".")
+    }
+
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.0 as usize]
     }
@@ -1272,6 +1298,8 @@ impl<'a> Resolver<'a> {
             self.next_base = test_file.full_span().end + 1;
             self.res.file_names.push(name);
             self.res.file_modules.push(path.join("."));
+            // Its module's package: every file id has one.
+            self.file_packages.push(package);
             let parsed = parse(&test_file);
             self.res.diagnostics.extend(parsed.diagnostics);
             (test_id, test_file, parsed.module)
@@ -1296,6 +1324,8 @@ impl<'a> Resolver<'a> {
         }
         let outer_type_vars =
             std::mem::replace(&mut self.type_vars, TypeVars::Implicit(Vec::new()));
+        // Nor is it in the nested module that named it.
+        let outer_modules = std::mem::take(&mut self.module_stack);
         let outer_test = std::mem::replace(
             &mut self.test_file,
             tests
@@ -1307,6 +1337,7 @@ impl<'a> Resolver<'a> {
         self.scopes.truncate(1);
         self.scopes.extend(outer_scopes);
         self.type_vars = outer_type_vars;
+        self.module_stack = outer_modules;
         self.file = outer_file;
         self.visibility = outer_visibility;
 
