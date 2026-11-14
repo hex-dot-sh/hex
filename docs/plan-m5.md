@@ -1067,8 +1067,8 @@ dan `rustls-native-certs` membaca akar dari berkas sistem di Linux.
     - **Test:** `http2_serves_and_fetches_over_one_connection`.
       - Server Hex dengan `Http.serve(~tls)`.
       - Proxy di proses test menghitung koneksi TCP: 20 `fetch` paralel
-        (masing-masing 200 ms, selesai dalam 2 detik), body 1 MB dan POST
-        JSON memakai satu koneksi.
+        (masing-masing 500 ms, selesai dalam 5 detik; berurutan butuh 10
+        detik), body 1 MB dan POST JSON memakai satu koneksi.
       - Klien yang hanya menawarkan `http/1.1` tetap mendapat HTTP/1.1.
       - `http_serves_over_tls` sekarang menawarkan `http/1.1` saja, karena
         ia menulis HTTP/1.1 sendiri.

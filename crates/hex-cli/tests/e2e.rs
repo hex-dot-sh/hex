@@ -7871,7 +7871,7 @@ fn http2_serves_and_fetches_over_one_connection() {
   let app =
     Http.router()
     ->Http.get("/n/:n", req => {
-        Task.sleep(~ms=200)
+        Task.sleep(~ms=500)
         Ok(Http.text(`stream ${req->Http.param("n")}`))
       })
     ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1000000))))
@@ -7893,7 +7893,8 @@ fn http2_serves_and_fetches_over_one_connection() {
   let ns = Array.fromInitializer(20, i => i)
   let started = Time.now()
   let answers = ns->Task.map(n => Http.fetch(`${base}/n/${n}`))
-  Console.log(`parallel: ${Time.since(started) < Duration.milliseconds(2000)}`)
+  // One after another they would take 10 s.
+  Console.log(`parallel: ${Time.since(started) < Duration.milliseconds(5000)}`)
   let mut texts = []
   for r in answers {
     switch r {
