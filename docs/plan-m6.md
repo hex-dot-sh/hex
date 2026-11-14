@@ -132,6 +132,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` dan `Api.href`; menggantikan `Http.Route.json` di D105. Empat pertanyaan (nama atribut, nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
+| D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
 
 Masih terbuka, diputuskan sebelum tugas yang memakainya:
 
@@ -321,6 +322,8 @@ hex-cli
   - **Link:** `Api.href(route)` untuk link dan htmx.
   - **`Cmd`:** `none`, `batch`, `after` dan `call`.
   - Empat pertanyaan terbuka D109 diputuskan sebelum mulai.
+  - Derive ini ditulis di atas lapisan refleksi internal (D112), yang
+    dibuat di tugas ini atau di T179, mana yang lebih dulu.
 
   Test:
   - snapshot error untuk `:param` tanpa field, tipe parameter yang tidak
@@ -373,7 +376,9 @@ hex-cli
 - [ ] **T179: `@deriving(table)`** (D102): nilai `Query.table<'a>`,
   atribut `@table.*`, tipe kolom per dialek, tipe insert, dan
   `@table.references`. Varian dengan data dan record bersarang adalah
-  error. Test: snapshot DDL untuk Postgres dan SQLite, dan snapshot error.
+  error. Ditulis di atas lapisan refleksi internal (D112): field,
+  atribut, varian dan tipe payload, untuk dibuka ke pengguna di M7.
+  Test: snapshot DDL untuk Postgres dan SQLite, dan snapshot error.
 - [ ] **T180: `Query` dan penerjemahan lambda** (D102):
   - Fungsi: `filter`, `sortBy`, `take`, `skip`, `map`, `first`,
     `count` dan `exists`.
@@ -507,4 +512,6 @@ hex-cli
   `map` (D102), dan `lateral` join.
 - **Platform:** Windows arm64 (D88).
 - **Setelah v0.1:** WebSocket, HTTP/3, `select`, `dyn`, associated
-  types, custom deriving, dan mode embedded (overview, Non-goals).
+  types, dan mode embedded (overview, Non-goals).
+- **M7:** deriving buatan pengguna, di atas lapisan refleksi internal
+  dari T172 dan T179 (D112).

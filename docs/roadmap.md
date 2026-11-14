@@ -55,6 +55,10 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   dengan `@deriving(route)`, klien bertipe untuk server dan island
 - Paket: workspace untuk monorepo (D110) dan dependency dari git (D111)
 
+## M7 — Deriving buatan pengguna (D112)
+- Derive ditulis sebagai kode Hex biasa yang membaca tipe saat compile
+  (reference §8), di atas lapisan refleksi internal dari M6
+
 ## Setelahnya
-WebSocket, select, dyn dan associated types, custom deriving, stack yang
-disalin, mode embedded.
+WebSocket, select, dyn dan associated types, stack yang disalin, mode
+embedded.

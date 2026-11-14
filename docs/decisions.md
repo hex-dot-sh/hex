@@ -50,6 +50,7 @@ Masih di sini (2026-11-14):
 | D109 | diputuskan | M6: T172 (menggantikan U3 di D105); empat pertanyaan masih terbuka |
 | D110 | diputuskan | M6: T187–T189 |
 | D111 | diputuskan | M6: T190 |
+| D112 | diputuskan | M6: lapisan internal (T172, T179); M7: API pengguna |
 
 ---
 
@@ -1461,4 +1462,45 @@ Masih di sini (2026-11-14):
   sebelum T190.
 - **Yang harus diubah:** reference §13 (`[dependencies]` dengan `git`).
   Spec belum diperbarui (T154).
+- **Status:** diputuskan (Damaera, 2026-11-14)
+
+## [2026-11-14] D112. Deriving buatan pengguna: M7, dengan lapisan refleksi internal di M6
+- **Konteks:** reference §8 ("Custom deriving") dan §14 menunda deriving
+  buatan pengguna sampai setelah v0.1. Bentuk yang dibayangkan spec:
+  derive adalah kode Hex biasa yang membaca field sebuah tipe saat compile
+  (`Type.fields<'a>()`, `where 'a: Record`), lalu monomorphization
+  menjadikannya kode khusus. Makro yang menulis ulang kode sumber sengaja
+  dihindari. Roadmap menaruhnya di "Setelahnya". Pertanyaannya: perlu di
+  M6 atau M7.
+  - M6 sudah memuat 37 tugas, dengan risiko terbesar di backend wasm
+    (T166–T167) dan penerjemahan `Query` (T180).
+  - Deriving buatan pengguna sendiri butuh evaluasi saat compile, API
+    refleksi, aturan monomorphization untuk kode itu, pesan error yang
+    menunjuk kode derive pengguna, dan dukungan LSP.
+  - Dua derive bawaan baru di M6 tidak bisa ditulis dengan refleksi
+    field saja. `@deriving(route)` (D109) mengurai literal path saat
+    compile, dan `@deriving(table)` dengan `Query` (D102) menerjemahkan
+    ekspresi lambda ke SQL. API refleksi yang dibuat sebelum keduanya jadi
+    kemungkinan besar harus diubah lagi.
+- **Opsi:**
+  - (a) **M7.** Di M6, derive bawaan baru ditulis di atas satu lapisan
+    refleksi internal di compiler, yang nanti dibuka untuk pengguna di
+    M7.
+  - (b) M6, sebagai fase tambahan.
+  - (c) Tetap setelah v0.1, seperti spec.
+- **Keputusan:** (a).
+  - **M6:** `@deriving(route)` (T172) dan `@deriving(table)` (T179)
+    ditulis di atas satu lapisan refleksi internal di `hex-types`. Lapisan
+    itu memberi field, atribut (`@json.*`, `@table.*`, `@get`), varian,
+    dan tipe payload. Derive bawaan lama (`json`, `from`, `flags`,
+    `sql`) tidak wajib dipindah ke lapisan ini di M6. Tidak ada API baru
+    untuk pengguna.
+  - **M7:** lapisan itu dibuka untuk pengguna sebagai deriving buatan
+    pengguna, sesuai bentuk di reference §8. Rinciannya dirancang dari
+    pengalaman derive bawaan M6, termasuk apakah ada cara aman untuk
+    membaca ekspresi seperti yang dibutuhkan `Query`.
+- **Yang harus diubah:** roadmap (M7, dan "Setelahnya"). Reference §8 dan
+  §14 menyebut "after v0.1". Apakah M7 jatuh sebelum atau sesudah v0.1
+  ditentukan saat rencana M7 ditulis; kalau sebelum, kedua bagian itu
+  diubah.
 - **Status:** diputuskan (Damaera, 2026-11-14)
