@@ -615,9 +615,17 @@ fn scan_exports(
                 )
             })?);
         }
+        let hex_name = native::camel(&parsed.name);
+        if hex_syntax::TokenKind::keyword(&hex_name).is_some() {
+            return Err(format!(
+                "`{}`: `{hex_name}` is a word of Hex's syntax, so Hex cannot call it; \
+                 rename the function",
+                display_at(path, clean, parsed.name_at)
+            ));
+        }
         exports.push(Export {
             rust_name: parsed.name.clone(),
-            hex_name: native::camel(&parsed.name),
+            hex_name,
             params,
             ret,
             at: display_at(path, clean, parsed.name_at),
@@ -744,6 +752,11 @@ fn split_params(list: &str) -> Result<Vec<String>, String> {
     let mut params = Vec::new();
     for part in split_top(list, ',') {
         let part = part.trim();
+        // The comma after the last parameter, as rustfmt writes a list
+        // that does not fit on one line.
+        if part.is_empty() {
+            continue;
+        }
         if part == "self" || part.starts_with("self:") || part.starts_with("&self") {
             return Err("export a free function. A method has no C entry of its own".to_string());
         }
@@ -903,6 +916,74 @@ fn in_path(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// The `hex-ffi` crate this compiler goes with, for native crates that
+/// name it by version (`hex-ffi = "0.0.1"`) rather than by path, as a
+/// package from a registry does (D117): `HEX_FFI_DIR`, a `hex-ffi`
+/// directory next to `hex`, or the compiler's own source.
+fn hex_ffi_dir() -> Result<Option<PathBuf>, String> {
+    let has_crate = |dir: &Path| dir.join("Cargo.toml").is_file();
+    if let Some(dir) = std::env::var_os("HEX_FFI_DIR") {
+        let dir = PathBuf::from(dir);
+        if !has_crate(&dir) {
+            return Err(format!(
+                "HEX_FFI_DIR is `{}`, which has no `Cargo.toml`; \
+                 set it to the `hex-ffi` crate's directory",
+                dir.display()
+            ));
+        }
+        return Ok(Some(dir));
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("hex-ffi")));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-ffi");
+    Ok([beside, Some(source)]
+        .into_iter()
+        .flatten()
+        .find(|dir| has_crate(dir))
+        .map(|dir| dir.canonicalize().unwrap_or(dir)))
+}
+
+/// Whether the crate of `manifest` names `hex-ffi` without a `path`, so
+/// cargo would look for it in a registry (D117).
+fn wants_hex_ffi_by_version(manifest: &Path) -> bool {
+    std::fs::read_to_string(manifest).is_ok_and(|text| names_hex_ffi_by_version(&text))
+}
+
+fn names_hex_ffi_by_version(text: &str) -> bool {
+    let mut section = String::new();
+    let (mut named, mut by_path) = (false, false);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.to_string();
+            continue;
+        }
+        if section == "[dependencies]" {
+            let key = line.split('=').next().unwrap_or("").trim();
+            if key == "hex-ffi" {
+                named = true;
+                by_path |= line.contains("path");
+            }
+        } else if section == "[dependencies.hex-ffi]" {
+            named = true;
+            by_path |= line.starts_with("path");
+        }
+    }
+    named && !by_path
+}
+
+/// `--config` for cargo: `hex-ffi` from `dir` wherever a crate asks for
+/// it by version.
+fn hex_ffi_patch(dir: &Path) -> String {
+    let path = dir
+        .display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!("patch.crates-io.hex-ffi.path=\"{path}\"")
+}
+
 fn cargo_staticlib(manifest: &Path, release: bool) -> Result<PathBuf, String> {
     let Some(cargo) = in_path("cargo") else {
         return Err(format!(
@@ -919,6 +1000,11 @@ fn cargo_staticlib(manifest: &Path, release: bool) -> Result<PathBuf, String> {
         .arg("staticlib")
         .arg("--message-format=json")
         .arg("--color=never");
+    if wants_hex_ffi_by_version(manifest) {
+        if let Some(dir) = hex_ffi_dir()? {
+            cmd.arg("--config").arg(hex_ffi_patch(&dir));
+        }
+    }
     if release {
         cmd.arg("--release");
     }
@@ -1258,6 +1344,41 @@ fn split_once_top(text: &str, sep: char) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trailing_comma_ends_the_parameters() {
+        assert_eq!(
+            split_params("\n    db: &Database,\n    sql: String,\n").unwrap(),
+            vec!["&Database".to_string(), "String".to_string()]
+        );
+    }
+
+    #[test]
+    fn hex_ffi_by_version_is_patched() {
+        // D117: only a crate that names `hex-ffi` without a path.
+        assert!(names_hex_ffi_by_version(
+            "[package]\nname = \"x\"\n\n[dependencies]\nhex-ffi = \"0.0.1\"\n"
+        ));
+        assert!(names_hex_ffi_by_version(
+            "[dependencies.hex-ffi]\nversion = \"0.0.1\"\n"
+        ));
+        assert!(!names_hex_ffi_by_version(
+            "[dependencies]\nhex-ffi = { path = \"../hex-ffi\" }\n"
+        ));
+        assert!(!names_hex_ffi_by_version(
+            "[dependencies.hex-ffi]\nversion = \"0.0.1\"\npath = \"../x\"\n"
+        ));
+        assert!(!names_hex_ffi_by_version(
+            "[dependencies]\nhex-ffi-macros = \"0.0.1\"\n"
+        ));
+        assert!(!names_hex_ffi_by_version(
+            "[dev-dependencies]\nhex-ffi = \"0.0.1\"\n"
+        ));
+        assert_eq!(
+            hex_ffi_patch(Path::new("/opt/hex \"x\"/hex-ffi")),
+            "patch.crates-io.hex-ffi.path=\"/opt/hex \\\"x\\\"/hex-ffi\""
+        );
+    }
 
     #[test]
     fn types_and_bindings_follow_the_table() {

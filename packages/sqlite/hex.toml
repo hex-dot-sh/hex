@@ -1,0 +1,10 @@
+[package]
+name = "sqlite"
+version = "0.1.0"
+hex = "0.1"
+
+[native]
+crate = "native"
+
+[sql]
+schemes = ["sqlite", "file"]

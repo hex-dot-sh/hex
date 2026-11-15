@@ -1448,10 +1448,64 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
         driver tanpa `Driver.connect` atau dengan tipe yang lain;
       - snapshot `sql_section_needs_schemes`: `[sql]` tanpa `schemes`,
         nilai yang bukan daftar, dan skema dengan `:`.
-- [ ] **T134: `hex/sqlite`** (stdlib §8, D86): `rusqlite` dengan SQLite
+- [x] **T134: `hex/sqlite`** (stdlib §8, D86): `rusqlite` dengan SQLite
   bawaan lewat `#[export(blocking)]`, di `packages/sqlite`, diterbitkan ke
   `packages/registry`. Skema `sqlite:` dan `file:`, seperti Turso. Test:
   CRUD, `batch`, transaksi, error constraint, tanpa leak.
+  - **Catatan hasil (2026-11-15):** `packages/sqlite` 0.1.0, diterbitkan
+    sebagai `hex/sqlite` ke `packages/registry`.
+    - **Crate** (`native/`, `rusqlite` 0.42 dengan `bundled`): opaque
+      `database` dan `transaction`, varian `value` tanpa `Bool` (dikirim
+      sebagai 0 dan 1, karena `bool` tidak menyeberang), dan record
+      `answer` dan `failure`. Semua panggilan memakai
+      `#[export(blocking)]`, kecuali `close`.
+      - **Koneksi:** database file punya pool berisi 2–8 koneksi
+        (menurut jumlah CPU), dengan `busy_timeout` 5 detik.
+        `:memory:` hanya punya satu koneksi, karena setiap koneksi
+        adalah database sendiri. Panggilan menunggu selama koneksinya
+        dipakai transaksi.
+      - **Transaksi:** dimulai dengan `BEGIN IMMEDIATE`, seperti
+        transaksi tulis Turso. Kalau dibuang tanpa `finish`, ia
+        di-rollback dan koneksinya kembali ke pool.
+      - **Argumen:** posisi untuk `?`. Argumen bernama mengisi `:name`,
+        `@name` atau `$name`, dan nama yang tidak dipakai pernyataan
+        dilewati, jadi satu `toSql` cukup untuk setiap pernyataan.
+        Jumlah argumen posisi yang salah memberi `SQLITE_RANGE`.
+      - **`lastInsertRowid`:** ada kalau pernyataan diawali `INSERT`
+        atau `REPLACE` dan mengubah baris.
+      - **Error:** kode diperpanjang SQLite, seperti
+        `SQLITE_CONSTRAINT_UNIQUE`, menjadi `Database`. File yang tidak
+        bisa dibuka atau database yang sudah ditutup menjadi
+        `Connection`.
+      - **URL:** `sqlite:app.db`, `file:app.db`, `file:///abs/a.db`,
+        dan `sqlite::memory:`. Query seperti `?mode=ro` diteruskan
+        sebagai URI ke SQLite.
+    - **`src/driver.hex`:** `connect` membungkus fungsi crate menjadi
+      `Sql.t` dan mengubah nilai antara `Native.value` dan `Sql.value`.
+      Di dalam transaksi, `begin` memberi error.
+    - **`hex-ffi` dari registry (D117):** crate menulis
+      `hex-ffi = "0.0.1"`. `hex build` menambah `--config
+      patch.crates-io.hex-ffi.path=...` hanya untuk crate seperti itu,
+      dengan jalur dari `HEX_FFI_DIR`, `hex-ffi/` di samping `hex`, atau
+      sumber compiler. Reference §13 mencatatnya.
+    - **Perbaikan `[native]`:**
+      - Koma setelah parameter terakhir (gaya rustfmt) dibaca.
+      - Fungsi yang namanya kata kunci Hex (`open`) ditolak dengan
+        saran mengganti namanya, alih-alih membuat `native.hex` rusak.
+    - **Test** (`package.rs`):
+      - `sqlite_driver_runs_statements`: CRUD dengan argumen posisi dan
+        bernama, `Sql.rows` ke record `@deriving(sql)`, error
+        constraint, tabel yang tidak ada, jumlah argumen yang salah,
+        `batch` dan `transaction` semua atau tidak sama sekali,
+        transaksi bersarang, database yang ditutup, delapan task
+        menulis satu file, dan URL yang salah, dengan
+        `HEX_LEAK_CHECK`;
+      - `sqlite_driver_from_the_registry`: `hex add hex/sqlite` dari
+        `packages/registry`, lalu build dari cache;
+      - unit test crate (URL, `INSERT`), `split_params`, dan deteksi
+        `hex-ffi` tanpa jalur.
+      - Crate dibangun di `target/hex-sqlite`, supaya SQLite tidak
+        dikompilasi ulang setiap kali test jalan.
 - [ ] **T135: `hex/postgres`** (stdlib §8, D86): protokol wire v3 dalam
   Hex di atas `Net` dan `Tls` (upgrade lewat `Tls.connect(~socket)`),
   autentikasi SCRAM-SHA-256 (`Crypto.pbkdf2Sha256`, `hmacSha256`),

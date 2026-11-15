@@ -1,0 +1,106 @@
+// SQLite as a `Sql.t` (T134, D86, D116). `Sql.connect` calls `connect`
+// for `sqlite:` and `file:` URLs, as `[sql] schemes` in `hex.toml` says;
+// it can also be called directly, as `Sqlite.Driver.connect(url)`.
+//
+// The work is in `native/` (`rusqlite`, with SQLite bundled), and each
+// call runs off the scheduler. Here the values are turned into `Sql`'s.
+
+let toNative = (v: Sql.value): Native.value =>
+  switch v {
+  | Sql.Null => Native.Null
+  | Sql.Int(n) => Native.Int(I64.fromInt(n))
+  | Sql.Float(f) => Native.Float(f)
+  | Sql.Text(s) => Native.Text(s)
+  | Sql.Blob(b) => Native.Blob(b)
+  | Sql.Bool(b) => Native.Int(if b { 1i64 } else { 0i64 })
+  }
+
+let fromNative = (v: Native.value): Sql.value =>
+  switch v {
+  | Native.Null => Sql.Null
+  | Native.Int(n) => Sql.Int(I64.toInt(n))
+  | Native.Float(f) => Sql.Float(f)
+  | Native.Text(s) => Sql.Text(s)
+  | Native.Blob(b) => Sql.Blob(b)
+  }
+
+// A failure with no code is one of reaching the database.
+let failed = (f: Native.failure): Sql.sqlError =>
+  if f.code == "" {
+    Sql.Connection(f.message)
+  } else {
+    Sql.Database({code: f.code, message: f.message})
+  }
+
+let answered = (
+  found: result<Native.answer, Native.failure>,
+): result<Sql.resultSet, Sql.sqlError> =>
+  switch found {
+  | Ok(a) =>
+    Ok({
+      columns: a.columns,
+      rows: a.rows->Array.map(row => row->Array.map(fromNative)),
+      rowsAffected: I64.toInt(a.changed),
+      lastInsertRowid: a.inserted->Option.map(I64.toInt),
+    })
+  | Error(f) => Error(failed(f))
+  }
+
+let done = (r: result<i64, Native.failure>): result<unit, Sql.sqlError> =>
+  switch r {
+  | Ok(_) => Ok()
+  | Error(f) => Error(failed(f))
+  }
+
+let args = (values: array<Sql.value>): array<Native.value> =>
+  values->Array.map(toNative)
+
+let names = (named: array<(string, Sql.value)>): array<string> =>
+  named->Array.map(((name, _)) => name)
+
+let values = (named: array<(string, Sql.value)>): array<Native.value> =>
+  named->Array.map(((_, v)) => toNative(v))
+
+// The database of one transaction's connection.
+let inTransaction = (tx: Native.transaction): Sql.t => {
+  dialect: "sqlite",
+  execute: (sql, given, named) =>
+    answered(Native.txExecute(tx, sql, args(given), names(named), values(named))),
+  executeMultiple: sql => done(Native.txExecuteMultiple(tx, sql)),
+  begin: () =>
+    Error(
+      Sql.Database({
+        code: "SQLITE_ERROR",
+        message: "cannot start a transaction within a transaction",
+      }),
+    ),
+  close: () => (),
+}
+
+let database = (db: Native.database): Sql.t => {
+  dialect: "sqlite",
+  execute: (sql, given, named) =>
+    answered(Native.execute(db, sql, args(given), names(named), values(named))),
+  executeMultiple: sql => done(Native.executeMultiple(db, sql)),
+  begin: () =>
+    switch Native.begin(db) {
+    | Ok(tx) => {
+        let finish = (commit: bool): result<unit, Sql.sqlError> =>
+          done(Native.finish(tx, if commit { 1i64 } else { 0i64 }))
+        Ok((inTransaction(tx), finish))
+      }
+    | Error(f) => Error(failed(f))
+    },
+  close: () => {
+    let _ = Native.close(db)
+  },
+}
+
+/// Opens the SQLite database at `url`, creating its file: `sqlite:app.db`,
+/// `file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one
+/// in memory, as Turso's client takes them.
+pub let connect = (url: string): result<Sql.t, Sql.sqlError> =>
+  switch Native.connect(url) {
+  | Ok(db) => Ok(database(db))
+  | Error(f) => Error(failed(f))
+  }

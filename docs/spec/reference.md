@@ -605,6 +605,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **`#[export(blocking)]`** runs a long call on a separate thread pool and parks the Hex task, so the scheduler never stalls.
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
+- **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
 - **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
 

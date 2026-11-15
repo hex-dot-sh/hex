@@ -1790,6 +1790,27 @@ fn native_build_errors_name_the_crate() {
         "{stderr}"
     );
 
+    // A name that is a keyword of Hex, such as `open`, cannot be called.
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n#[export]\npub fn open(path: String) -> String { path }\n",
+    );
+    let keyword = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&keyword.stderr);
+    assert!(!keyword.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "`open` is a word of Hex's syntax, so Hex cannot call it; rename the function"
+        ),
+        "{stderr}"
+    );
+
     write_native_crate(
         &app.join("native"),
         "native",
@@ -2256,4 +2277,248 @@ fn sql_connect_finds_drivers_by_scheme() {
         "{stderr}"
     );
     assert!(!stderr.contains("(D116)"), "{stderr}");
+}
+
+/// `packages/sqlite`, the `hex/sqlite` driver (T134).
+fn sqlite_package() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/sqlite")
+        .canonicalize()
+        .unwrap()
+}
+
+/// Where the native crates of the `hex/sqlite` tests are built, kept
+/// between runs, since SQLite takes a while to compile.
+fn sqlite_target() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-sqlite")
+}
+
+const SQLITE_APP: &str = r##"@deriving(sql)
+type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>}
+
+let everyone = (db: Sql.t): result<array<user>, Sql.sqlError> => {
+  let rs = db->Sql.execute("select id, name, email, admin, avatar from users order by id", [])?
+  rs->Sql.rows
+}
+
+let count = (db: Sql.t, table: string): int =>
+  switch db->Sql.execute(`select count(*) as n from ${table}`, []) {
+  | Ok(rs) =>
+    switch rs->Sql.get(0, "n") {
+    | Some(Sql.Int(n)) => n
+    | _ => -1
+    }
+  | Error(_) => -1
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = Sql.connect("sqlite::memory:")?
+  Console.log(db.dialect)
+  db->Sql.executeMultiple("create table users (id integer primary key, name text not null, email text unique not null, admin integer not null, avatar blob);")?
+  let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png"))}
+  let made = db->Sql.execute("insert into users (name, email, admin, avatar) values (:name, :email, :admin, :avatar)", [], ~named=userToSql(ann))?
+  Console.log((made.rowsAffected, made.lastInsertRowid))
+  let bo = db->Sql.execute("insert into users (name, email, admin) values (?, ?, ?)", [Sql.Text("Bo"), Sql.Text("bo@example.com"), Sql.Bool(false)])?
+  Console.log((bo.rowsAffected, bo.lastInsertRowid))
+  Console.log(everyone(db)?)
+  let changed = db->Sql.execute("update users set admin = 1 where id = ?", [Sql.Int(2)])?
+  Console.log((changed.rowsAffected, changed.lastInsertRowid))
+  let read = db->Sql.execute("select name, 1.5 as f, null as z from users where id = 2", [])?
+  Console.log((read.columns, read.rows, read.rowsAffected))
+  Console.log(db->Sql.execute("insert into users (name, email, admin) values ('C', 'ann@example.com', 0)", []))
+  Console.log(db->Sql.execute("select * from nowhere", []))
+  Console.log(db->Sql.execute("select ?", []))
+  Console.log(db->Sql.batch([
+    Sql.statement("insert into users (name, email, admin) values ('D', 'd@example.com', 0)"),
+    Sql.statement("insert into users (name) values ('E')"),
+  ]))
+  Console.log(count(db, "users"))
+  let sets = db->Sql.batch([
+    Sql.statement("insert into users (name, email, admin) values (?, ?, 0)", ~args=[Sql.Text("D"), Sql.Text("d@example.com")]),
+    Sql.statement("select count(*) as n from users"),
+  ])?
+  Console.log(sets->Array.map(s => s.rows))
+  let undone = db->Sql.transaction(tx =>
+    switch tx->Sql.execute("delete from users", []) {
+    | Ok(rs) => Error(`deleted ${rs.rowsAffected}, then changed my mind`)
+    | Error(e) => Error(Sql.message(e))
+    }
+  )
+  Console.log(undone)
+  Console.log(count(db, "users"))
+  let kept = db->Sql.transaction(tx =>
+    switch tx->Sql.execute("delete from users where id = ?", [Sql.Int(1)]) {
+    | Ok(rs) => Ok(rs.rowsAffected)
+    | Error(e) => Error(Sql.message(e))
+    }
+  )
+  Console.log(kept)
+  Console.log(count(db, "users"))
+  let nested = db->Sql.transaction(tx =>
+    switch tx.begin() {
+    | Ok(_) => Ok("nested")
+    | Error(e) => Error(Sql.message(e))
+    }
+  )
+  Console.log(nested)
+  db->Sql.close
+  Console.log(db->Sql.execute("select 1", []))
+
+  let url = Env.get("TEST_DB")->Option.getOr("sqlite::memory:")
+  let file = Sql.connect(url)?
+  file->Sql.executeMultiple("create table hits (task integer not null, n integer not null)")?
+  Task.scope(s => {
+    for t in 1 to 8 {
+      s->Task.spawn(() => {
+        for n in 1 to 25 {
+          switch file->Sql.execute("insert into hits values (?, ?)", [Sql.Int(t), Sql.Int(n)]) {
+          | Ok(_) => ()
+          | Error(e) => Console.log(e)
+          }
+        }
+      })
+    }
+  })
+  Console.log(count(file, "hits"))
+  file->Sql.close
+  let again = Sql.connect(url)?
+  Console.log(count(again, "hits"))
+  again->Sql.close
+  Console.log(Sql.connect("sqlite:"))
+  Console.log(Sql.connect("file:/no/such/dir/x.db"))
+  Ok()
+}
+"##;
+
+const SQLITE_OUT: &str = "sqlite
+(1, Some(1))
+(1, Some(2))
+[{id: 1, name: \"Ann\", email: \"ann@example.com\", admin: true, avatar: Some(706e67)}, {id: 2, name: \"Bo\", email: \"bo@example.com\", admin: false, avatar: None}]
+(1, None)
+([\"name\", \"f\", \"z\"], [[Text(\"Bo\"), Float(1.5), Null]], 0)
+Error(UNIQUE constraint failed: users.email (SQLITE_CONSTRAINT_UNIQUE))
+Error(no such table: nowhere (SQLITE_ERROR))
+Error(the statement takes 1 argument, and 0 were given (SQLITE_RANGE))
+Error(NOT NULL constraint failed: users.email (SQLITE_CONSTRAINT_NOTNULL))
+2
+[[], [[Int(3)]]]
+Ok(Error(\"deleted 3, then changed my mind\"))
+3
+Ok(Ok(1))
+2
+Ok(Error(\"cannot start a transaction within a transaction (SQLITE_ERROR)\"))
+Error(the database is closed)
+200
+200
+Error(\"sqlite:\" names no database file; write sqlite:app.db, or sqlite::memory: for one in memory)
+Error(cannot open /no/such/dir/x.db: unable to open database file (SQLITE_CANTOPEN))
+";
+
+#[test]
+fn sqlite_driver_runs_statements() {
+    // T134 (stdlib §8, D86, D117): `hex/sqlite` as a path dependency.
+    // `Sql.connect` finds it by `sqlite:`; CRUD with positional and named
+    // arguments; SQLite's errors with their codes; `batch` and
+    // `transaction` all or nothing; a closed database; eight tasks
+    // writing one file; and no leak. Its crate names `hex-ffi` by
+    // version, which `hex build` gives from this compiler.
+    runtime();
+    let root = TempDir::new("sqlite");
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        &format!(
+            "\n[dependencies]\nsqlite = {{ path = \"{}\" }}\n",
+            sqlite_package().display()
+        ),
+        &[("src/main.hex", SQLITE_APP)],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("CARGO_TARGET_DIR", sqlite_target())
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env(
+            "TEST_DB",
+            format!("file:{}", root.path().join("hits.db").display()),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), SQLITE_OUT);
+}
+
+#[test]
+fn sqlite_driver_from_the_registry() {
+    // T134 (D117): `hex add hex/sqlite` from `packages/registry`. The
+    // archive is opened in the cache, far from the compiler's source, and
+    // its crate still finds `hex-ffi`, which `hex build` gives cargo.
+    runtime();
+    let root = TempDir::new("sqlite-registry");
+    let app = root.path().join("app");
+    let registry = sqlite_package().join("../registry");
+    write_pkg(
+        &app,
+        "app",
+        &format!("\n[registry]\npath = \"{}\"\n", registry.display()),
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             let db = Sql.connect(\"file::memory:\")?\n  \
+             let rs = db->Sql.execute(\"select sqlite_version() like '3.%' as ok, ? + 1 as n\", [Sql.Int(41)])?\n  \
+             Console.log(rs.rows)\n  \
+             Ok()\n}\n",
+        )],
+    );
+    let added = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["add", "hex/sqlite"])
+        .current_dir(&app)
+        .env("HEX_CACHE", root.path().join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let manifest = std::fs::read_to_string(app.join("hex.toml")).unwrap();
+    assert!(manifest.contains("\"hex/sqlite\" = \"0.1\""), "{manifest}");
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", root.path().join("cache"))
+        .env("CARGO_TARGET_DIR", sqlite_target())
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "[[Int(1), Int(42)]]\n"
+    );
 }

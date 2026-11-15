@@ -54,6 +54,7 @@ Masih di sini (2026-11-14):
 | D114 | terbuka | M6: sebelum T192 |
 | D115 | diputuskan | T131–T132 (`Sql`, `@deriving(sql)`) |
 | D116 | diputuskan | T133–T135 (`Driver.connect`) |
+| D117 | diputuskan | T134 (`hex-ffi` untuk crate dari registry) |
 
 ---
 
@@ -1634,4 +1635,35 @@ Masih di sini (2026-11-14):
   driver.
 - **Keputusan:** (b): `connect` ada di `src/driver.hex` paket driver,
   dipanggil langsung sebagai `Postgres.Driver.connect(url)`.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D117. Bagaimana crate `[native]` dari registry menemukan `hex-ffi` (T134)
+- **Konteks:** T134 menerbitkan `hex/sqlite` (crate Rust lewat
+  `rusqlite`) ke `packages/registry`. Crate `[native]` bergantung pada
+  `hex-ffi`, yang tidak ada di crates.io. Selama ini `Cargo.toml`-nya
+  menulis `hex-ffi = { path = ... }`: jalur relatif di repo
+  (`examples/m4/shelf`) atau jalur absolut (test). Setelah `hex publish`,
+  arsipnya dibuka di cache pengguna, dan jalur itu tidak lagi menunjuk ke
+  `hex-ffi`. Akibatnya `hex add hex/sqlite` gagal dibangun. Binary jadi
+  per platform (T145) akan menghindari `cargo` sama sekali, tetapi T145
+  datang setelah T134 dan tetap butuh cara membangun dari sumber.
+- **Opsi:**
+  - (a) **`hex build` memberi `hex-ffi` lewat `[patch]`:** crate menulis
+    versinya, `hex-ffi = "0.0.1"`, tanpa jalur. `hex build` menjalankan
+    cargo dengan `--config 'patch.crates-io.hex-ffi.path="..."'`;
+    `hex-ffi-macros` ikut lewat jalur milik `hex-ffi` sendiri. Jalur itu
+    dari `HEX_FFI_DIR`, dari `hex-ffi/` di samping binary `hex` (seperti
+    `libhex_runtime.a`), atau dari sumber compiler saat dijalankan dari
+    repo. Crate dengan `path` tetap jalan seperti sekarang.
+  - (b) `hex publish` menyalin `hex-ffi` dan `hex-ffi-macros` ke dalam
+    arsip dan menulis ulang jalurnya. Arsip lebih besar, dan setiap paket
+    membawa salinan sendiri yang bisa berbeda versi dari compiler.
+  - (c) T134 hanya sebagai dependency `path` di repo; penerbitan ke
+    registry menunggu T145.
+- **Usulan:** (a). Satu `hex-ffi` yang sesuai dengan compiler yang
+  dipakai, dan T145 tinggal menambah binary jadi di atasnya.
+- **Keputusan:** (a). `hex build` menambah `--config
+  'patch.crates-io.hex-ffi.path="..."'` hanya untuk crate yang menulis
+  `hex-ffi` tanpa `path`. Jalurnya diambil dari `HEX_FFI_DIR`, lalu dari
+  `hex-ffi/` di samping `hex`, lalu dari sumber compiler.
 - **Status:** diputuskan (Damaera, 2026-11-15)
