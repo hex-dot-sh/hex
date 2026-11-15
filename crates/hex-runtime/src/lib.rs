@@ -23,6 +23,7 @@ pub mod codec;
 pub mod crypto;
 pub mod entry;
 pub mod env;
+pub mod flag;
 pub mod fs;
 pub mod fuzz;
 pub mod hash;

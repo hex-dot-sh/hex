@@ -95,6 +95,11 @@ pub unsafe extern "C" fn hex_start(
 ) -> i32 {
     // SAFETY: the compiler's table, which lives as long as the program.
     unsafe { crate::unwind::register(table) };
+    if argc > 0 && !argv.is_null() {
+        // SAFETY: `argv` holds `argc` C strings, as the caller promises.
+        let name = unsafe { std::ffi::CStr::from_ptr(*argv) };
+        crate::flag::set_program(&name.to_string_lossy());
+    }
     let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
     if std::env::var("HEX_STATS").is_ok_and(|v| !v.is_empty() && v != "0") {
         crate::stats::enable();

@@ -480,6 +480,22 @@ pub enum CtorPayload {
 }
 
 /// The flag name of a record field: `maxConn` becomes `max-conn` (D48).
+/// One field of a record with `@deriving(flags)`, after its attributes
+/// (D126, T140).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlagField {
+    /// The field's name in Hex.
+    pub name: String,
+    /// The flag after `--`: the name in kebab case, or `@flag.name`.
+    pub flag: String,
+    /// `@flag.short("p")`: the flag after `-`.
+    pub short: Option<String>,
+    /// `@flag.help("...")`.
+    pub help: String,
+    /// `@flag.rest`: the arguments that are not flags.
+    pub rest: bool,
+}
+
 pub fn flag_name(field: &str) -> String {
     let mut out = String::new();
     for (i, c) in field.chars().enumerate() {

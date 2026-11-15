@@ -1,61 +1,414 @@
-// Flag (D39, D48, D49, T59). `parse` reads a record derived with
-// `@deriving(flags)`. The compiler writes the parser; `pieces` only
-// splits each argument into a name and, when `=` is present, a value.
+// Flag (stdlib §6; D39, D126, T59, T140): `parse` reads the command line
+// into a record derived with `@deriving(flags)`.
+//
+// The compiler describes each field with a `spec`, and gives `run` the
+// record's JSON writer and reader. `run` reads the arguments into the JSON
+// form of the record, over the fields of `~defaults`, then reads the
+// record from it. `-h` and `--help` give `Help` with the text of `help`;
+// a `main` that returns it prints the text and exits with 0
+// (`reportMain`).
 
-type piece =
-  | Argument(string)
-  | Bare(string)
-  | WithValue(string, string)
-  | Positional(string)
-
-// The text after the first `=`, so `--config=a=b` keeps `a=b`.
-let valueAfter = (parts: array<string>): string => {
-  let mut out = ""
-  let mut i = 1
-  let n = Array.length(parts)
-  while i < n {
-    if i > 1 { out = `${out}=` }
-    out = `${out}${parts[i]}`
-    i = i + 1
-  }
-  out
+// What the compiler says about one field.
+type spec = {
+  // The field's key in the record's JSON form.
+  key: string,
+  // The flag after `--`, and the one after `-` or "".
+  name: string,
+  short: string,
+  help: string,
+  // "int", "float", "bool", "string" or "choice".
+  kind: string,
+  // A choice's constructors, each with how it is written.
+  choices: array<(string, string)>,
+  // An array: each use adds a value.
+  many: bool,
+  // An option: `None` when not given.
+  optional: bool,
+  // `@flag.rest`: the arguments that are not flags.
+  rest: bool,
 }
 
-let classify = (arg: string): piece => {
-  // Anything that is not a long flag stays an argument.
-  if !arg->String.startsWith("--") { return Argument(arg) }
-  let body = arg->String.slice(2, String.length(arg))
-  let parts = body->String.split("=")
-  if parts[0] == "" { return Argument(arg) }
-  if Array.length(parts) == 1 {
-    Bare(parts[0])
-  } else {
-    WithValue(parts[0], valueAfter(parts))
-  }
-}
+let specs = (): array<spec> => []
 
-// `--` ends the flags: every argument after it is positional (D52).
-let pieces = (args: array<string>): array<piece> => {
-  let mut out = []
-  let mut flags = true
-  for arg in args {
-    if !flags {
-      out->Array.push(Positional(arg))
-    } else if arg == "--" {
-      flags = false
-    } else {
-      out->Array.push(classify(arg))
+// `choices` is written `Debug=debug|Info=info`.
+let addSpec = (
+  mut xs: array<spec>,
+  key: string,
+  name: string,
+  short: string,
+  help: string,
+  kind: string,
+  choices: string,
+  many: bool,
+  optional: bool,
+  rest: bool,
+): array<spec> => {
+  let mut pairs = []
+  if choices != "" {
+    for choice in choices->String.split("|") {
+      let parts = choice->String.split("=")
+      pairs->Array.push((parts[0], parts[1]))
     }
   }
-  out
+  xs->Array.push({key, name, short, help, kind, choices: pairs, many, optional, rest})
+  xs
 }
 
-// Named here so the parser can call them; mentioning `Int` and `Float`
-// also loads those modules.
-let intValue = (text: string): option<int> => Int.parse(text)
-let floatValue = (text: string): option<float> => Float.parse(text)
+// The program's name, as it was run, without its directory.
+let program: () => string
 
-// `~defaults` may be left out. Inside, it is `None` then (D49).
+// Remembers the text of a `Help` for `reportMain`, and gives it back; ""
+// when there was none.
+let asked: string => unit
+let pending: () => string
+
+// What `main` does with its error (D7): the help it asked for goes to
+// standard output with status 0; any other error is `error: ...` with 1.
+let reportMain = (text: string): int => {
+  let help = pending()
+  if help != "" && (text == help || text->String.endsWith(`caused by: ${help}`)) {
+    Console.log(help)
+    0
+  } else {
+    Console.error(`error: ${text}`)
+    1
+  }
+}
+
+let words = (s: spec): array<string> =>
+  s.choices->Array.map(pair => {
+    let (_, word) = pair
+    word
+  })
+
+// How a choice's constructor is written.
+let wordOf = (s: spec, ctor: string): string => {
+  for pair in s.choices {
+    let (name, word) = pair
+    if name == ctor { return word }
+  }
+  ctor
+}
+
+let placeholder = (s: spec): string => {
+  let base = if s.kind == "bool" {
+    ""
+  } else if s.kind == "choice" {
+    ` <${words(s)->Array.join("|")}>`
+  } else {
+    ` <${s.kind}>`
+  }
+  if s.many { `${base}...` } else { base }
+}
+
+let lookup = (pairs: array<(string, Json.t)>, key: string): option<Json.t> => {
+  for pair in pairs {
+    let (name, value) = pair
+    if name == key { return Some(value) }
+  }
+  None
+}
+
+// A default worth showing: not `false`, `None` or `[]`.
+let shownDefault = (s: spec, defaults: array<(string, Json.t)>): option<string> =>
+  switch lookup(defaults, s.key) {
+  | None => None
+  | Some(value) => {
+    let text = Json.print(value)
+    if text == "false" || text == "null" || text == "[]" {
+      None
+    } else if s.kind == "choice" {
+      Some(wordOf(s, text->String.slice(1, String.length(text) - 1)))
+    } else {
+      Some(text)
+    }
+  }
+  }
+
+let required = (s: spec): bool => s.kind != "bool" && !s.optional && !s.many
+
+// The text of `--help`.
+let help = (specs: array<spec>, defaults: array<(string, Json.t)>): string => {
+  let mut usage = `Usage: ${program()} [flags]`
+  let mut rows: array<(string, string)> = []
+  for s in specs {
+    if s.rest {
+      usage = `${usage} [${s.name}...]`
+    } else {
+      let left = if s.short == "" { `    --${s.name}` } else { `-${s.short}, --${s.name}` }
+      let mut notes = []
+      if s.help != "" { notes->Array.push(s.help) }
+      switch shownDefault(s, defaults) {
+      | Some("true") if s.kind == "bool" =>
+        notes->Array.push(`(default true; --no-${s.name} turns it off)`)
+      | Some(text) => notes->Array.push(`(default ${text})`)
+      | None =>
+        if required(s) && lookup(defaults, s.key) == None { notes->Array.push("(required)") }
+      }
+      rows->Array.push((`${left}${placeholder(s)}`, notes->Array.join(" ")))
+    }
+  }
+  rows->Array.push(("-h, --help", "Show this help"))
+  let mut width = 0
+  for row in rows {
+    let (left, _) = row
+    width = Math.max(width, String.length(left))
+  }
+  let mut lines = [usage, "", "Flags:"]
+  for row in rows {
+    let (left, right) = row
+    lines->Array.push(`  ${left->String.padEnd(width + 2, " ")}${right}`->String.trimEnd)
+  }
+  lines->Array.join("\n")
+}
+
+// The edit distance of `a` and `b`, for "did you mean".
+let distance = (a: string, b: string): int => {
+  let xs = a->String.chars
+  let ys = b->String.chars
+  let n = Array.length(ys)
+  let mut row = []
+  let mut j = 0
+  while j <= n {
+    row->Array.push(j)
+    j = j + 1
+  }
+  let mut i = 1
+  while i <= Array.length(xs) {
+    let mut next = [i]
+    let mut j = 1
+    while j <= n {
+      let cost = if xs[i - 1] == ys[j - 1] { 0 } else { 1 }
+      next->Array.push(Math.min(Math.min(row[j] + 1, next[j - 1] + 1), row[j - 1] + cost))
+      j = j + 1
+    }
+    row = next
+    i = i + 1
+  }
+  row[n]
+}
+
+// The closest flag to the unknown long flag `name`, if one is close.
+let suggest = (specs: array<spec>, name: string): option<string> => {
+  let mut best = None
+  let mut least = 3
+  for s in specs {
+    if !s.rest {
+      let d = distance(name, s.name)
+      if d < least && d < String.length(s.name) {
+        least = d
+        best = Some(`--${s.name}`)
+      }
+    }
+  }
+  best
+}
+
+let unknown = (specs: array<spec>, flag: string, name: string): flagError =>
+  UnknownFlag({flag, suggestion: suggest(specs, name)})
+
+// The spec of `--name`, and whether it was written `--no-name`.
+let long = (specs: array<spec>, name: string): option<(int, bool)> => {
+  let mut k = 0
+  for s in specs {
+    if !s.rest && s.name == name { return Some((k, false)) }
+    if s.kind == "bool" && !s.rest && `no-${s.name}` == name { return Some((k, true)) }
+    k = k + 1
+  }
+  None
+}
+
+let short = (specs: array<spec>, name: string): option<int> => {
+  let mut k = 0
+  for s in specs {
+    if s.short != "" && s.short == name { return Some(k) }
+    k = k + 1
+  }
+  None
+}
+
+let isDigit = (c: char): bool => c >= '0' && c <= '9'
+
+// `-p` or `-p=8080`, but not `-`, `-5` or `-.5`.
+let isShort = (arg: string): bool => {
+  let cs = arg->String.chars
+  Array.length(cs) >= 2 && cs[0] == '-' && cs[1] != '-' && !isDigit(cs[1]) && cs[1] != '.'
+}
+
+// Whether the argument after a flag that needs a value can be that value.
+let takesAsValue = (specs: array<spec>, arg: string): bool => {
+  if arg == "--" || arg->String.startsWith("--") { return false }
+  if arg == "-h" { return false }
+  !(isShort(arg) && short(specs, arg->String.slice(1, 2)) != None)
+}
+
+// The value `text` of the flag `flag`, in the record's JSON form.
+let valueOf = (s: spec, flag: string, text: string): result<Json.t, flagError> => {
+  let invalid = (expected: string): result<Json.t, flagError> =>
+    Error(InvalidValue({flag, value: text, expected}))
+  if s.kind == "int" {
+    switch Int.parse(text) {
+    | Some(n) => Ok(Json.int(n))
+    | None => invalid("an int")
+    }
+  } else if s.kind == "float" {
+    switch Float.parse(text) {
+    | Some(x) => Ok(Json.float(x))
+    | None => invalid("a float")
+    }
+  } else if s.kind == "bool" {
+    if text == "true" {
+      Ok(Json.bool(true))
+    } else if text == "false" {
+      Ok(Json.bool(false))
+    } else {
+      invalid("true or false")
+    }
+  } else if s.kind == "choice" {
+    for pair in s.choices {
+      let (ctor, word) = pair
+      if word == text { return Ok(Json.string(ctor)) }
+    }
+    invalid(`one of ${words(s)->Array.join(", ")}`)
+  } else {
+    Ok(Json.string(text))
+  }
+}
+
+let identity = (json: Json.t): Json.t => json
+
+// Reads `args` into the record that `read` reads, over `defaults`.
+let run = (
+  args: array<string>,
+  defaults: option<'a>,
+  specs: array<spec>,
+  write: 'a => Json.t,
+  fields: (Json.t, string) => result<array<(string, Json.t)>, Json.decodeError>,
+  read: (Json.t, string) => result<'a, Json.decodeError>,
+): result<'a, flagError> => {
+  let base = switch defaults {
+  | Some(d) =>
+    switch fields(write(d), "$") {
+    | Ok(pairs) => pairs
+    | Error(_) => []
+    }
+  | None => []
+  }
+  let mut given: array<option<Json.t>> = specs->Array.map(_ => None)
+  let mut lists: array<array<Json.t>> = specs->Array.map(_ => [])
+  let mut rest = None
+  let mut k = 0
+  for s in specs {
+    if s.rest { rest = Some(k) }
+    k = k + 1
+  }
+  let n = Array.length(args)
+  let mut i = 0
+  let mut flags = true
+  while i < n {
+    let arg = args[i]
+    i = i + 1
+    let isLong = flags && arg->String.startsWith("--") && arg != "--"
+    if flags && arg == "--" {
+      flags = false
+    } else if flags && (arg == "-h" || arg == "--help") {
+      let text = help(specs, base)
+      asked(text)
+      return Error(Help(text))
+    } else if isLong || (flags && isShort(arg)) {
+      let start = if isLong { 2 } else { 1 }
+      let body = arg->String.slice(start, String.length(arg))
+      let (name, value) = switch body->String.indexOf("=") {
+      | Some(at) => (body->String.slice(0, at), Some(body->String.slice(at + 1, String.length(body))))
+      | None => (body, None)
+      }
+      let flag = if isLong { `--${name}` } else { `-${name}` }
+      let found = if isLong {
+        long(specs, name)
+      } else {
+        short(specs, name)->Option.map(k => (k, false))
+      }
+      let (k, negated) = switch found {
+      | Some(hit) => hit
+      | None => return Error(unknown(specs, flag, name))
+      }
+      let s = specs[k]
+      let json = if negated {
+        switch value {
+        | Some(text) => return Error(InvalidValue({flag, value: text, expected: "no value"}))
+        | None => Json.bool(false)
+        }
+      } else if s.kind == "bool" {
+        switch value {
+        | Some(text) =>
+          switch valueOf(s, flag, text) {
+          | Ok(json) => json
+          | Error(e) => return Error(e)
+          }
+        | None => Json.bool(true)
+        }
+      } else {
+        let text = switch value {
+        | Some(text) => text
+        | None => {
+          if i >= n || !takesAsValue(specs, args[i]) {
+            return Error(MissingValue(flag))
+          }
+          i = i + 1
+          args[i - 1]
+        }
+        }
+        switch valueOf(s, flag, text) {
+        | Ok(json) => json
+        | Error(e) => return Error(e)
+        }
+      }
+      if s.many {
+        lists[k] = lists[k]->Array.concat([json])
+      } else {
+        given[k] = Some(json)
+      }
+    } else {
+      switch rest {
+      | Some(r) => lists[r] = lists[r]->Array.concat([Json.string(arg)])
+      | None => return Error(UnexpectedArgument(arg))
+      }
+    }
+  }
+  let mut pairs = []
+  let mut k = 0
+  for s in specs {
+    let fallback = lookup(base, s.key)
+    if s.many {
+      if Array.length(lists[k]) > 0 || fallback == None {
+        pairs->Array.push((s.key, Json.array(lists[k], identity)))
+      } else {
+        pairs->Array.push((s.key, fallback->Option.getOr(Json.null)))
+      }
+    } else {
+      switch (given[k], fallback) {
+      | (Some(json), _) => pairs->Array.push((s.key, json))
+      | (None, Some(json)) => pairs->Array.push((s.key, json))
+      | (None, None) =>
+        if s.optional {
+          pairs->Array.push((s.key, Json.null))
+        } else if s.kind == "bool" {
+          pairs->Array.push((s.key, Json.bool(false)))
+        } else {
+          return Error(MissingFlag(`--${s.name}`))
+        }
+      }
+    }
+    k = k + 1
+  }
+  switch read(Json.object(pairs), "$") {
+  | Ok(value) => Ok(value)
+  | Error(e) => panic(`Flag.parse could not read the values it found: ${e}`)
+  }
+}
+
+// Written by the compiler for the record `'a`: `run` with its spec, writer
+// and reader. `~defaults` may be left out; inside, it is `None` then (D49).
 let read: (array<string>, option<'a>) => result<'a, flagError>
 
 pub let parse = (

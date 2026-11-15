@@ -257,6 +257,16 @@ pub let main = args => {
 }
 ```
 
+### Command-line flags
+
+`Flag.parse(args, ~defaults=...)` reads a record with `@deriving(flags)` (D126). Each field is a flag named in kebab case (`maxConn` is `--max-conn`), given as `--name value` or `--name=value`; arguments after `--` are never flags.
+
+- **Types:** `int`, `float`, `bool`, `string` or a choice (a variant whose constructors carry nothing, written in kebab case: `--level very-loud`), an `option` of one, or an `array` of one but `bool`, which each use adds to. A `bool` is set by `--verbose` and cleared by `--no-verbose`.
+- **Defaults:** a field missing from the command line takes its value from `~defaults`; without one, an `option` is `None`, an `array` is `[]`, a `bool` is `false`, and any other is an error.
+- **Attributes:** `@flag.short("p")` adds `-p`, `@flag.name("listen")` renames the flag, `@flag.help("...")` describes it, and `@flag.rest` collects the arguments that are not flags into an `array<string>`; without it they are an error.
+- **Errors:** `flagError` shows as a sentence, such as `unknown flag --prot; did you mean --port?`.
+- **Help:** `-h` and `--help` give `Error(Help(text))`, with a usage line and one line per flag with its type, help and default. A `main` that returns it, directly or as a cause, prints the text to standard output and exits with 0.
+
 ## 7. Testing
 
 Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. Tests run in parallel by default, because data races cannot compile.

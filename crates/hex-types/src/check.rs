@@ -69,6 +69,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+mod flags;
 mod fuzz;
 mod json;
 mod sql;
@@ -79,9 +80,9 @@ use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitud
 use crate::resolve::{DefId, DefKind, Resolution};
 use crate::suggest::closest;
 use crate::types::{
-    collect_vars, flag_name, holds_function, holds_no_eq, overlaps, positional, substitute,
-    CtorPayload, CtorType, DeclBody, FieldType, ImplHead, Mismatch, Param, Printer, Scheme, Subst,
-    Trait, Traits, TyCon, TyVar, Type, TypeDecl,
+    collect_vars, holds_function, holds_no_eq, overlaps, positional, substitute, CtorPayload,
+    CtorType, DeclBody, FieldType, ImplHead, Mismatch, Param, Printer, Scheme, Subst, Trait,
+    Traits, TyCon, TyVar, Type, TypeDecl,
 };
 
 /// The `let` level of a top-level binding's value, where the type variables
@@ -132,6 +133,8 @@ pub struct Checked {
     pub generic: HashSet<TyVar>,
     /// Records with `@deriving(flags)` (D39, T59).
     pub flags: HashSet<DefId>,
+    /// Their fields as flags, after their attributes (D126, T140).
+    pub flag_fields: HashMap<DefId, Vec<crate::types::FlagField>>,
     /// Types with `@deriving(json)`, and the inline records of their
     /// constructors, with the JSON form of each field of a record; a
     /// variant has none (T61).
@@ -1076,7 +1079,8 @@ impl Checker<'_> {
                     let json = derives_json(&item.decorators);
                     let sql = sql::derives_sql(&item.decorators);
                     if !stdlib {
-                        self.field_decorators(type_item, json, sql);
+                        let flags = derives_flags(&item.decorators);
+                        self.field_decorators(type_item, json, sql, flags);
                     }
                     self.type_item(type_item, &item.decorators);
                     if json {
@@ -1672,7 +1676,7 @@ impl Checker<'_> {
 
     /// The attributes of record fields, such as `@json.key("id")`: those of
     /// a derive the type has are checked by it, the others reported.
-    fn field_decorators(&mut self, type_item: &TypeItem, json: bool, sql: bool) {
+    fn field_decorators(&mut self, type_item: &TypeItem, json: bool, sql: bool, flags: bool) {
         let mut entries = Vec::new();
         for def in &type_item.defs {
             match &def.body {
@@ -1697,7 +1701,10 @@ impl Checker<'_> {
                         .map(|n| n.text.as_str())
                         .collect();
                     let name = name.join(".");
-                    if (json && name.starts_with("json.")) || (sql && name.starts_with("sql.")) {
+                    if (json && name.starts_with("json."))
+                        || (sql && name.starts_with("sql."))
+                        || (flags && name.starts_with("flag."))
+                    {
                         continue;
                     }
                     self.unsupported_decorator(&name, decorator.span);
@@ -1712,6 +1719,14 @@ impl Checker<'_> {
                 Diagnostic::error(format!("`@{name}` needs `@deriving(sql)`"), span)
                     .with_label("this type does not derive `sql`")
                     .with_help("add `@deriving(sql)` above the type, or remove the attribute"),
+            );
+            return;
+        }
+        if name.starts_with("flag.") {
+            self.report(
+                Diagnostic::error(format!("`@{name}` needs `@deriving(flags)`"), span)
+                    .with_label("this type does not derive `flags`")
+                    .with_help("add `@deriving(flags)` above the type, or remove the attribute"),
             );
             return;
         }
@@ -5627,82 +5642,6 @@ impl Checker<'_> {
 
     /// Checks `@deriving(flags)`: a concrete record whose fields are `int`,
     /// `float`, `bool`, `string`, or `option` of those (D39).
-    fn check_flags(&mut self, type_item: &TypeItem) {
-        for def in &type_item.defs {
-            let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
-                continue;
-            };
-            let Some(decl) = self.out.types.get(&id).cloned() else {
-                continue;
-            };
-            if !decl.params.is_empty() {
-                self.report(
-                    Diagnostic::error(
-                        "`@deriving(flags)` does not allow type parameters",
-                        def.name.span,
-                    )
-                    .with_label(format!("`{}` has type parameters", decl.name))
-                    .with_help("write a concrete record, as in `type options = {port: int}`"),
-                );
-                continue;
-            }
-            let DeclBody::Record(fields) = &decl.body else {
-                self.report(
-                    Diagnostic::error("`@deriving(flags)` needs a record", def.name.span)
-                        .with_label(format!("`{}` is not a record", decl.name))
-                        .with_help("declare a record, as in `type options = {port: int}`"),
-                );
-                continue;
-            };
-            let mut ok = true;
-            let mut used: Vec<(String, Span, String)> = Vec::new();
-            for field in fields {
-                if !flag_type_ok(&field.ty, field.optional) {
-                    ok = false;
-                    let stored = if field.optional {
-                        Type::Con(TyCon::Option, vec![field.ty.clone()])
-                    } else {
-                        field.ty.clone()
-                    };
-                    let [shown] = self.show(&[&stored]).try_into().expect("one");
-                    self.report(
-                        Diagnostic::error(
-                            format!("field `{}` cannot be a flag", field.name),
-                            field.span,
-                        )
-                        .with_label(format!(
-                            "`{shown}` is not `int`, `float`, `bool`, `string`, or `option` of \
-                             those"
-                        ))
-                        .with_help(format!("change `{}` to one of those types", field.name)),
-                    );
-                }
-                let flag = flag_name(&field.name);
-                if let Some((first, previous)) = used.iter().find_map(|(name, span, previous)| {
-                    (*name == flag).then_some((*span, previous.clone()))
-                }) {
-                    ok = false;
-                    self.report(
-                        Diagnostic::error(
-                            format!(
-                                "`{previous}` and `{}` both use the flag `--{flag}`",
-                                field.name
-                            ),
-                            field.span,
-                        )
-                        .with_label("this flag is already used")
-                        .with_secondary(first, format!("`{previous}` uses `--{flag}` too"))
-                        .with_help("rename one of the fields"),
-                    );
-                }
-                used.push((flag, field.span, field.name.clone()));
-            }
-            if ok {
-                self.out.flags.insert(id);
-            }
-        }
-    }
-
     /// `hint`, the type of the parameter after `slots`, with the types the
     /// arguments in `slots` give its variables when they match their
     /// parameters; as it is when they do not, so errors are found where
@@ -6081,22 +6020,6 @@ fn type_vars_in(ty: &TypeExpr, out: &mut Vec<Span>) {
 
 /// Whether a flag field may have type `ty`. An optional field (`name?: t`)
 /// passes `t` with `optional`; a plain `option<t>` passes the whole type.
-fn flag_type_ok(ty: &Type, optional: bool) -> bool {
-    let scalar = |ty: &Type| {
-        matches!(
-            ty,
-            Type::Con(TyCon::Int | TyCon::Float | TyCon::Bool | TyCon::String, _)
-        )
-    };
-    if optional {
-        return scalar(ty);
-    }
-    match ty {
-        Type::Con(TyCon::Option, args) => args.first().is_some_and(scalar),
-        other => scalar(other),
-    }
-}
-
 /// The name of a one-segment decorator, such as `noShow`.
 fn single_decorator(decorator: &Decorator) -> Option<&str> {
     if decorator.name.segments.len() == 1 {

@@ -1,0 +1,39 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+listening on :9090
+Error(membaca argumen
+  caused by: Usage: flags [flags]
+
+Flags:
+      --port <int>  (default 8080)
+  -h, --help        Show this help)
+2
+8080 false hex 1.5 None 4
+9 true Ada 2.5 Some("file") 8
+false
+Error(Usage: flags [flags]
+
+Flags:
+      --port <int>       (default 8080)
+      --verbose
+      --name <string>    (default "hex")
+      --rate <float>     (default 1.5)
+      --config <string>
+      --max-conn <int>   (default 4)
+  -h, --help             Show this help)
+Error(--port needs a value; run with --help to see the flags)
+Error(--port needs an int, not "abc")
+Error(unexpected argument "hello"; run with --help to see the flags)
+Error(unknown flag -p; run with --help to see the flags)
+Error(--port needs a value; run with --help to see the flags)
+-5 false - -0.5 None 4
+Error(--port needs an int, not "")
+7
+3
+Error(unexpected argument "--port"; run with --help to see the flags)
+Error(unexpected argument "-x"; run with --help to see the flags)
+Error(--port needs a value; run with --help to see the flags)
+Error(--port is required; run with --help to see the flags)
+Ok({verbose: false}) Ok({verbose: true})

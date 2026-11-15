@@ -69,7 +69,7 @@ impl Lowerer<'_> {
     }
 
     /// `Json.t` and `Json.decodeError`.
-    fn json_types(&self) -> (Type, Type) {
+    pub(super) fn json_types(&self) -> (Type, Type) {
         let find = |name: &str| {
             self.checked
                 .types
@@ -237,8 +237,19 @@ impl Builder<'_, '_> {
         let places = slots(&stored);
         let mut members = self.json_call("members", &[], at);
         for (i, field) in fields.iter().enumerate() {
-            let Some(config) = json.iter().find(|j| j.name == field.name) else {
-                continue;
+            // A record without `@deriving(json)`, written for `Flag.parse`
+            // (T140), has its fields' own names.
+            let plain = JsonField {
+                name: field.name.clone(),
+                key: field.name.clone(),
+                skip: false,
+                default: None,
+                as_string: false,
+            };
+            let config = match json.iter().find(|j| j.name == field.name) {
+                Some(config) => config,
+                None if json.is_empty() => &plain,
+                None => continue,
             };
             if config.skip {
                 continue;
@@ -593,7 +604,7 @@ impl Builder<'_, '_> {
     }
 
     /// The writer of `ty` as a closure.
-    fn writer_closure(&mut self, ty: &Type, text: bool, at: Span) -> VarId {
+    pub(super) fn writer_closure(&mut self, ty: &Type, text: bool, at: Span) -> VarId {
         let func = self.cx.json_codec(Role::Write, ty, text, at);
         let param = self.cx.ty(ty, at);
         self.closure_of(func, &[param])

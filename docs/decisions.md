@@ -1763,3 +1763,49 @@ Masih di sini (2026-11-14):
   dengan adil antar thread.
 - **Keputusan:** seperti usulan.
 - **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D126. Sisa `Flag` setelah subset D39 (T140)
+- **Konteks:** spec hanya menyebut "command-line parsing into a record via
+  `@deriving(flags)`" (stdlib §6) dan contoh `--port 8080 --verbose`. D39
+  membuat subsetnya di M2: field `int`, `float`, `bool`, `string` dan
+  `option`, bentuk `--name value` dan `--name=value`, `--`, dan
+  `~defaults`. Plan T140: sisanya diputuskan di tugas ini. Yang belum ada
+  sekarang:
+  - `--help` adalah `UnknownFlag("--help")`;
+  - error tampil apa adanya, seperti `error: UnknownFlag("--prot")`;
+  - belum ada nama pendek, ganti nama, flag berulang, argumen posisi,
+    atau pilihan dari varian.
+- **Usulan isi** (mengikuti Go `flag` dan derive `clap`, yang dibuat
+  compiler dari record):
+  1. **Bantuan:** `-h` dan `--help` memberi `Error(Help(text))`, sebuah
+     kasus baru di `flagError`. `text` dibuat dari record: baris usage,
+     lalu satu baris per flag dengan nama, tipe, default dari
+     `~defaults`, dan teks dari `@flag.help("...")`. Kalau `main`
+     mengembalikan error yang akarnya `Help`, programnya mencetak teks
+     itu ke stdout dan keluar dengan 0, seperti Go, bukan
+     `error: ...` dan 1.
+  2. **Pesan error yang jelas:** `Show` untuk `flagError` jadi kalimat,
+     seperti `unknown flag --prot; did you mean --port?` atau
+     `--port needs an int, not "abc"`, lalu
+     `run with --help to see the flags`.
+  3. **Atribut field:** `@flag.short("p")` untuk `-p 8080` dan
+     `-p=8080` (tanpa gabungan `-abc`), `@flag.name("listen")` untuk
+     mengganti nama, dan `@flag.help("...")`.
+  4. **`bool`:** `--no-verbose` juga ada, untuk mematikan default `true`.
+  5. **Berulang:** field `array<int|float|string>`, seperti
+     `--tag a --tag b`. Defaultnya `[]` kalau `~defaults` tidak
+     memberinya.
+  6. **Argumen posisi:** satu field `@flag.rest files: array<string>`
+     mengumpulkan argumen yang bukan flag. Tanpa field itu, argumen
+     seperti itu tetap `UnexpectedArgument`.
+  7. **Pilihan:** field bertipe varian tanpa payload (`type level = Debug
+     | Info`) dibaca dari `--level debug`, dengan nama kasus dalam
+     kebab-case. Error-nya menyebut pilihan yang ada.
+- **Tidak termasuk (nanti, kalau perlu):** subcommand, gabungan `-abc`,
+  nilai dari variabel lingkungan, angka lebar tetap (`i32`) dan
+  `duration`.
+- **Opsi lain:** (b) hanya 1–3 (bantuan, pesan, atribut), sisanya
+  ditunda.
+- **Keputusan:** usulan, ketujuhnya; `main` yang mengembalikan `Help`
+  mencetak teksnya ke stdout dan keluar dengan 0.
+- **Status:** diputuskan (Damaera, 2026-11-15)

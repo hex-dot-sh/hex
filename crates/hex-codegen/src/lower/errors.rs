@@ -18,7 +18,7 @@ use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{DefId, TyCon, Type};
 
-use super::arrays::U64;
+use super::arrays::{I64, U64};
 use super::{Builder, Lowerer};
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
@@ -83,6 +83,10 @@ impl Lowerer<'_> {
         let status = b.let_(I32, Value::Tag(result));
         let one = b.let_(I32, Value::Const(Const::Int(1)));
         let failed = b.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, one));
+        // A program that reads flags also prints the `--help` it was asked
+        // for, with status 0 (D126).
+        let flags =
+            b.cx.stdlib_instance("Flag", "reportMain", &Type::Error, Span::empty(0));
         let (report, _) = b.nested(|s| {
             let stored = s.cx.ty(&error_type, Span::empty(0));
             s.shape(result, &[stored]);
@@ -90,6 +94,12 @@ impl Lowerer<'_> {
             let Some(text) = s.show(error, &error_type, Span::empty(0)) else {
                 return;
             };
+            if let Some(report) = flags {
+                let reported = s.let_(I64, Value::Call(report, vec![text]));
+                let narrowed = s.let_(I32, Value::IntToInt(reported));
+                s.push(Stmt::Assign(status, narrowed));
+                return;
+            }
             let id = s.cx.string("error: ");
             let prefix = s.let_(Ty::Obj, Value::Const(Const::Str(id)));
             let line = s.let_(

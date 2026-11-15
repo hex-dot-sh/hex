@@ -2969,33 +2969,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         &[],
     );
     assert_eq!(run.stderr, "");
-    assert_eq!(
-        run.stdout,
-        "\
-listening on :9090
-Error(membaca argumen
-  caused by: UnknownFlag(\"--help\"))
-2
-8080 false hex 1.5 None 4
-9 true Ada 2.5 Some(\"file\") 8
-false
-Error(UnknownFlag(\"--help\"))
-Error(MissingValue(\"--port\"))
-Error(InvalidValue({flag: \"--port\", value: \"abc\", expected: \"int\"}))
-Error(UnexpectedArgument(\"hello\"))
-Error(UnknownFlag(\"-p\"))
-Error(MissingValue(\"--port\"))
--5 false - -0.5 None 4
-Error(InvalidValue({flag: \"--port\", value: \"\", expected: \"int\"}))
-7
-3
-Error(UnexpectedArgument(\"--port\"))
-Error(UnexpectedArgument(\"-x\"))
-Error(MissingValue(\"--port\"))
-Error(MissingFlag(\"--port\"))
-Ok({verbose: false}) Ok({verbose: true})
-"
-    );
+    insta::assert_snapshot!(run.stdout);
     assert_eq!(run.status, 0);
 }
 
@@ -8811,6 +8785,79 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn flags_from_the_command_line() {
+    // T140 (D126): short flags, renamed flags, `--no-...`, repeated flags,
+    // choices, the arguments that are not flags, `--help` (to standard
+    // output, with status 0) and the errors, as a program prints them.
+    let source = r#"type level = Debug | Info | VeryLoud
+
+@deriving(flags)
+type options = {
+  @flag.short("p") @flag.help("the port to listen on") port: int,
+  @flag.short("v") verbose: bool,
+  color: bool,
+  name: string,
+  @flag.name("rate-limit") rate: float,
+  config?: string,
+  tag: array<string>,
+  level: level,
+  @flag.rest files: array<string>,
+}
+
+let defaults = {
+  port: 8080,
+  verbose: false,
+  color: true,
+  name: "hex",
+  rate: 1.5,
+  tag: [],
+  level: Info,
+  files: [],
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let o = Flag.parse(args, ~defaults)->Error.context("reading the arguments")?
+  Console.log(o)
+  Ok()
+}
+"#;
+    let dir = workdir("flagcli");
+    let file = dir.join("serve.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut transcript = String::new();
+    for args in [
+        "",
+        "-p 9 -v --no-color --tag a --tag=b --level very-loud x y -- -z",
+        "-p=7 --name - --config c.toml --rate-limit 0.25",
+        "--help",
+        "-h",
+        "--prot 1",
+        "--level loud",
+        "--port",
+        "-q",
+        "--rate-limit abc",
+        "--verbose=maybe",
+        "--no-color=1",
+        "-p -v",
+    ] {
+        let output = Command::new(dir.join("serve"))
+            .args(args.split_whitespace())
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&output);
+        transcript.push_str(&format!(
+            "$ serve {args}\n{stdout}{stderr}[status {}]\n\n",
+            output.status.code().unwrap_or(-1)
+        ));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!(transcript);
 }
 
 #[test]

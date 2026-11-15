@@ -85,7 +85,6 @@ fn lower_as(
         strings: HashMap::new(),
         drops: HashMap::new(),
         derived: HashMap::new(),
-        flag_parsers: HashMap::new(),
         json_codecs: HashMap::new(),
         sql_codecs: HashMap::new(),
         sql_connect: None,
@@ -184,8 +183,6 @@ struct Lowerer<'a> {
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
     derived: HashMap<(derive::Derive, String), FuncId>,
-    /// The generated `Flag.parse` for each `@deriving(flags)` record.
-    flag_parsers: HashMap<DefId, FuncId>,
     /// The writers and readers of `@deriving(json)` (T61), by role,
     /// `@json.string` and type.
     json_codecs: HashMap<(bool, bool, bool, String), FuncId>,

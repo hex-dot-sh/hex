@@ -28,9 +28,9 @@ error: field `name` cannot be a flag
  --> test.hex:7:14
   |
 7 | type host = {name: point}
-  |              ^^^^ `point` is not `int`, `float`, `bool`, `string`, or `option` of those
+  |              ^^^^ `point` is not `int`, `float`, `bool`, `string` or a choice, nor an `option` or `array` of those
   |
-  = help: change `name` to one of those types
+  = help: change `name` to one of those types; a choice is a variant whose constructors carry nothing, as in `type level = Debug | Info`
 
 error: Flag.parse must be called directly
   --> test.hex:10:13

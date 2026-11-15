@@ -1,0 +1,85 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: transcript
+---
+$ serve 
+{port: 8080, verbose: false, color: true, name: "hex", rate: 1.5, config: None, tag: [], level: Info, files: []}
+[status 0]
+
+$ serve -p 9 -v --no-color --tag a --tag=b --level very-loud x y -- -z
+{port: 9, verbose: true, color: false, name: "hex", rate: 1.5, config: None, tag: ["a", "b"], level: VeryLoud, files: ["x", "y", "-z"]}
+[status 0]
+
+$ serve -p=7 --name - --config c.toml --rate-limit 0.25
+{port: 7, verbose: false, color: true, name: "-", rate: 0.25, config: Some("c.toml"), tag: [], level: Info, files: []}
+[status 0]
+
+$ serve --help
+Usage: serve [flags] [files...]
+
+Flags:
+  -p, --port <int>                    the port to listen on (default 8080)
+  -v, --verbose
+      --color                         (default true; --no-color turns it off)
+      --name <string>                 (default "hex")
+      --rate-limit <float>            (default 1.5)
+      --config <string>
+      --tag <string>...
+      --level <debug|info|very-loud>  (default info)
+  -h, --help                          Show this help
+[status 0]
+
+$ serve -h
+Usage: serve [flags] [files...]
+
+Flags:
+  -p, --port <int>                    the port to listen on (default 8080)
+  -v, --verbose
+      --color                         (default true; --no-color turns it off)
+      --name <string>                 (default "hex")
+      --rate-limit <float>            (default 1.5)
+      --config <string>
+      --tag <string>...
+      --level <debug|info|very-loud>  (default info)
+  -h, --help                          Show this help
+[status 0]
+
+$ serve --prot 1
+error: reading the arguments
+  caused by: unknown flag --prot; did you mean --port?
+[status 1]
+
+$ serve --level loud
+error: reading the arguments
+  caused by: --level needs one of debug, info, very-loud, not "loud"
+[status 1]
+
+$ serve --port
+error: reading the arguments
+  caused by: --port needs a value; run with --help to see the flags
+[status 1]
+
+$ serve -q
+error: reading the arguments
+  caused by: unknown flag -q; run with --help to see the flags
+[status 1]
+
+$ serve --rate-limit abc
+error: reading the arguments
+  caused by: --rate-limit needs a float, not "abc"
+[status 1]
+
+$ serve --verbose=maybe
+error: reading the arguments
+  caused by: --verbose needs true or false, not "maybe"
+[status 1]
+
+$ serve --no-color=1
+error: reading the arguments
+  caused by: --no-color needs no value, not "1"
+[status 1]
+
+$ serve -p -v
+error: reading the arguments
+  caused by: -p needs a value; run with --help to see the flags
+[status 1]

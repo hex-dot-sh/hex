@@ -1834,8 +1834,48 @@ statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
       setelah satu perubahan, lima kali: median 3,51 detik vs 3,46 detik;
       `trees` juga sama. Nama fungsi untuk `hex prof` hanya dikumpulkan
       saat `hex prof`, bukan di setiap build.
-- [ ] **T140: Sisa `Flag`** (stdlib §6, D39): yang di luar subset D39,
+- [x] **T140: Sisa `Flag`** (stdlib §6, D39): yang di luar subset D39,
   diputuskan di tugas ini. Test: snapshot `--help` dan error.
+  - **Catatan hasil (2026-11-15):** isi D126, ketujuhnya.
+    - **Fitur:**
+      - `-h`/`--help` memberi `Error(Help(text))`. `main` yang
+        mengembalikannya (langsung atau sebagai cause) mencetak teksnya
+        ke stdout dan keluar dengan 0.
+      - `flagError` tampil sebagai kalimat, dengan "did you mean" (jarak
+        edit ≤ 2) untuk flag panjang yang tidak dikenal.
+        `UnknownFlag` sekarang `{flag, suggestion}`.
+      - Atribut `@flag.short`, `@flag.name`, `@flag.help` dan
+        `@flag.rest`.
+      - `--no-x` untuk `bool`; field `array` untuk flag berulang; pilihan
+        dari varian tanpa payload, ditulis kebab-case.
+    - **Bentuk baru:** parser yang dulu ditulis tangan di IR (688 baris,
+      `lower/flags.rs`) sekarang Hex: `Flag.run` di `std/flag.hex`.
+      - Compiler hanya memberi `Flag.addSpec` per field, writer JSON
+        record (untuk `~defaults`), `Json.objectAt`, dan reader JSON
+        record.
+      - `run` membaca argumen ke bentuk JSON record di atas field
+        default, lalu reader membangun record-nya.
+      - Writer JSON sekarang juga menulis record tanpa
+        `@deriving(json)` dengan nama field-nya sendiri.
+    - **Runtime:** `hex_flag_program` (nama `argv[0]` tanpa direktori,
+      untuk baris usage), `hex_flag_asked`/`hex_flag_pending` (teks
+      bantuan yang diminta). `hex_main` memanggil `Flag.reportMain`
+      hanya kalau program memuat `Flag`.
+    - **Checker** (`check/flags.rs`): tipe yang boleh, atribut, nama
+      atau short yang dipakai dua field, dan `--help`/`-h` yang
+      dicadangkan. `@flag.*` tanpa `@deriving(flags)` adalah error.
+    - **Spec:** stdlib §6, subbagian Command-line flags.
+    - **Test:**
+      - checker `flag_attributes_and_types`;
+      - e2e `flags_from_the_command_line`: binary sungguhan dengan 13
+        baris perintah, termasuk `--help` dan semua error, sebagai
+        snapshot, dengan `HEX_LEAK_CHECK`;
+      - `flags_parse_without_a_server` sekarang snapshot dengan pesan
+        baru. Perilakunya sama.
+    - **Penjaga:** menandai compile, rebuild dan HTTP plaintext saat load
+      mesin 21; Go juga melambat. A/B binary HEAD dan T140: compile dari
+      nol median 7,96 vs 8,01 detik, rebuild 3,60 vs 3,62 detik. Tidak ada
+      program benchmark yang memakai `Flag`.
 
 ### F8. Platform
 

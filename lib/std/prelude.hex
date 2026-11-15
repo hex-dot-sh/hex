@@ -44,13 +44,31 @@ pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
 // `Task.timeout` (D49).
 pub type taskError = Timeout
 
-// `Flag.parse` (D39, D49). Show is the ordinary variant text (D48).
+// `Flag.parse` (D39, D49, D126). `Help` carries the text of `--help`; a
+// `main` that returns it prints the text and exits with 0.
 pub type flagError =
-  | UnknownFlag(string)
+  | UnknownFlag({flag: string, suggestion: option<string>})
   | MissingFlag(string)
   | MissingValue(string)
   | InvalidValue({flag: string, value: string, expected: string})
   | UnexpectedArgument(string)
+  | Help(string)
+
+// A sentence for each, as `main` prints it (D126).
+impl Show for flagError = {
+  let show = e => {
+    let hint = "; run with --help to see the flags"
+    switch e {
+    | UnknownFlag({flag, suggestion: Some(other)}) => `unknown flag ${flag}; did you mean ${other}?`
+    | UnknownFlag({flag, suggestion: None}) => `unknown flag ${flag}${hint}`
+    | MissingFlag(flag) => `${flag} is required${hint}`
+    | MissingValue(flag) => `${flag} needs a value${hint}`
+    | InvalidValue({flag, value, expected}) => `${flag} needs ${expected}, not "${value}"`
+    | UnexpectedArgument(arg) => `unexpected argument "${arg}"${hint}`
+    | Help(text) => text
+    }
+  }
+}
 
 // -1, 0 or 1 (D12).
 pub let compare: ('a, 'a) => int where 'a: Ord

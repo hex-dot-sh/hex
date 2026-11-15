@@ -1118,6 +1118,31 @@ fn flag_errors() {
 }
 
 #[test]
+fn flag_attributes_and_types() {
+    // T140 (D126): choices, arrays and `@flag.rest` are flags; the
+    // attributes are checked, and no two fields share a flag.
+    insta::assert_snapshot!(dump(
+        "type level = Debug | Info\n\
+         type shape = Circle(int) | Dot\n\
+         @deriving(flags)\ntype good = {@flag.short(\"p\") port: int, level: level, tag: array<string>, @flag.rest files: array<string>}\n\
+         @deriving(flags)\ntype bad = {\n\
+           @flag.short(\"port\") a: int,\n\
+           @flag.name(\"--b\") b: int,\n\
+           @flag.help(1) c: int,\n\
+           @flag.rest d: array<int>,\n\
+           @flag.loud e: int,\n\
+           f: array<bool>,\n\
+           g: shape,\n\
+           help: bool,\n\
+           @flag.short(\"x\") h: int,\n\
+           @flag.short(\"x\") i: int,\n\
+           @flag.name(\"h\") j: int,\n\
+         }\n\
+         type plain = {@flag.short(\"q\") quiet: bool}\n"
+    ));
+}
+
+#[test]
 fn traits_are_declared() {
     // T98: each operation gets its type, generic in `self` and the
     // trait's parameters.
