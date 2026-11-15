@@ -1,23 +1,42 @@
 #!/usr/bin/env bash
 # Run a command on Linux in Docker (D47). Later runtime tasks use this too.
 #
-#   scripts/linux.sh                         # T56 check on aarch64
+#   scripts/linux.sh                         # the full check on aarch64
 #   scripts/linux.sh cargo test -p hex-runtime
 #   scripts/linux.sh --platform linux/amd64  # x86-64, emulated on Apple Silicon
+#   scripts/linux.sh --quick                 # the check without its slow parts
+#   scripts/linux.sh --all [--quick]         # aarch64 and x86-64 at once
 #
 # The image is scripts/linux.Dockerfile (Rust and cc). Cargo's target
 # directories (the workspace's and bench/rust's) and registry live in Docker
 # volumes, so a macOS target/ is never reused, nor overwritten.
+#
+# Cargo builds with as many jobs as Docker has CPUs (half each with --all),
+# unless CARGO_BUILD_JOBS says otherwise. --quick skips the second run of
+# the end-to-end tests with --release, the examples built with --release,
+# and the suite's stats (scripts/linux-check.sh): for checking as work goes;
+# the full check ends each phase. --all runs both platforms side by side,
+# each into target/linux/<arch>.log, and gives a summary of both.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 platform=linux/arm64
+quick=0
+all=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --platform)
             platform=${2:?--platform needs a value, such as linux/arm64}
             shift 2
+            ;;
+        --quick)
+            quick=1
+            shift
+            ;;
+        --all)
+            all=1
+            shift
             ;;
         --)
             shift
@@ -28,6 +47,41 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+cpus=$(docker info --format '{{.NCPU}}' 2>/dev/null || echo 4)
+
+if [[ $all -eq 1 ]]; then
+    logs="$root/target/linux"
+    mkdir -p "$logs"
+    flags=()
+    if [[ $quick -eq 1 ]]; then
+        flags=(--quick)
+    fi
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(( cpus > 1 ? cpus / 2 : 1 ))}"
+    pids=()
+    for arch in arm64 amd64; do
+        "$0" --platform "linux/$arch" ${flags[@]+"${flags[@]}"} "$@" >"$logs/$arch.log" 2>&1 &
+        pids+=($!)
+        echo "linux/$arch: running, log in target/linux/$arch.log"
+    done
+    failed=0
+    for i in 0 1; do
+        arch=$([[ $i -eq 0 ]] && echo arm64 || echo amd64)
+        if wait "${pids[$i]}"; then
+            status=passed
+        else
+            status=FAILED
+            failed=1
+        fi
+        tests=$(grep -a '^test result' "$logs/$arch.log" \
+            | awk '{p += $4; f += $6} END {printf "%d passed, %d failed", p, f}')
+        echo "linux/$arch: $status ($tests)"
+        if [[ $status == FAILED ]]; then
+            grep -a -E 'FAILED|panicked|^error' "$logs/$arch.log" | head -20 || true
+        fi
+    done
+    exit "$failed"
+fi
 
 arch=${platform#linux/}
 image="hex-linux:${arch}"
@@ -51,7 +105,8 @@ exec docker run --rm \
     -v hex-linux-cargo-git:/usr/local/cargo/git \
     -w /src \
     -e CARGO_TERM_COLOR=always \
-    -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+    -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$cpus}" \
+    -e HEX_LINUX_QUICK="$quick" \
     -e RUSTUP_TOOLCHAIN=1.99.1 \
     "$image" \
     "$@"

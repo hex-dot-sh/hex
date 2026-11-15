@@ -52,6 +52,7 @@ Masih di sini (2026-11-14):
 | D112 | diputuskan | M6: lapisan internal (T172, T179); M7: API pengguna |
 | D113 | diputuskan | M5: T142–T144 ditunda; M6: `Path`, `Process`, zona waktu tanpa Windows |
 | D114 | terbuka | M6: sebelum T192 |
+| D115 | diputuskan | T131–T132 (`Sql`, `@deriving(sql)`) |
 
 ---
 
@@ -1547,3 +1548,49 @@ Masih di sini (2026-11-14):
   dokumentasi) dan D103.
 - **Status:** terbuka
 
+
+## [2026-11-15] D115. Bentuk `Sql` dan `@deriving(sql)` (T131–T132)
+- **Konteks:** D95 memberi `Sql` bentuk klien Turso (`execute`,
+  `executeMultiple`, `batch`, `transaction`, `rows`), dengan argumen
+  `[Sql.Int(id), Sql.Text(name)]`; bentuk persis nilai, error, dan aturan
+  `@deriving(sql)` diputuskan di T131 dan T132. D102 (M6) nanti memakai
+  `Sql.execute` di bawah `Query`, dan perlu tahu dialek driver.
+- **Pertanyaan 1: nilai kolom dan argumen.**
+  - (a) **Satu tipe `Sql.value = Null | Int(int) | Float(float) |
+    Text(string) | Blob(bytes) | Bool(bool)`** untuk argumen dan isi
+    baris, seperti `InValue`/`Value` Turso. `Date.t` ditambah setelah
+    `Date` ada (F9).
+  - (b) Tanpa `Bool`: boolean ditulis `Int(0/1)` seperti SQLite.
+  - **Usulan:** (a); driver SQLite menyimpan `Bool` sebagai 0/1.
+- **Pertanyaan 2: error.**
+  - (a) **`Sql.sqlError = Connection(string) | Database({code: string,
+    message: string}) | Decode(string) | NoDriver(string)`**, dengan `code`
+    dari database (`SQLITE_CONSTRAINT_UNIQUE`, SQLSTATE `23505`), seperti
+    `LibsqlError.code` di Turso; namanya mengikuti `Net.netError` dan
+    `Tls.tlsError`.
+  - (b) Satu record `{code, message}` untuk semuanya.
+  - **Usulan:** (a). D102 menulis `Sql.error`; disamakan ke
+    `Sql.sqlError`.
+- **Pertanyaan 3: nama kolom di `@deriving(sql)`.**
+  - (a) **Nama field apa adanya, dengan `@sql.case("snake_case")` untuk
+    seluruh tipe dan `@sql.column(name)` per field**, seperti
+    `@json.case` dan `@json.key`; `option` dan field opsional menerima
+    `NULL`; kolom yang hilang atau bertipe lain memberi `Decode` yang
+    menyebut kolomnya. Varian tanpa payload disimpan sebagai teks nama
+    konstruktornya, seperti JSON. Tipe lain (record bersarang, varian
+    dengan payload, fungsi) adalah error compile.
+  - (b) snake_case otomatis.
+  - **Usulan:** (a).
+- **Pertanyaan 4: argumen dari record.**
+  - (a) **`toSql(record)` memberi argumen bernama `array<(string,
+    Sql.value)>`, dipakai dengan `Sql.execute(db, sql, args, ~named=?)`
+    untuk placeholder `:name`**; driver Postgres menulis ulang `:name`
+    menjadi `$n`. Seperti `args` berbentuk objek di Turso.
+  - (b) `toSql(record)` memberi argumen urut menurut field
+    (`array<Sql.value>`), tanpa nama.
+  - **Usulan:** (a).
+- **Keputusan:** semua usulan diterima: (a) `Sql.value` dengan `Bool`;
+  (a) `Sql.sqlError` sebagai varian; (a) nama kolom seperti `@json`,
+  dengan `@sql.case` dan `@sql.column`; (a) `toSql` memberi argumen
+  bernama untuk `~named`.
+- **Status:** diputuskan (Damaera, 2026-11-15)

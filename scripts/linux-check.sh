@@ -18,8 +18,16 @@ cargo fmt --all -- --check
 echo "== cargo clippy =="
 cargo clippy --workspace --all-targets -- -D warnings
 
+# HEX_LINUX_QUICK=1 (`scripts/linux.sh --quick`): without the second run of
+# the end-to-end tests with --release, the examples built with --release,
+# and the suite's stats; the full check ends each phase.
+quick=${HEX_LINUX_QUICK:-0}
 echo "== cargo test =="
-cargo test --workspace
+if [[ $quick == 1 ]]; then
+    cargo test --workspace -- --skip every_test_passes_with_release_builds
+else
+    cargo test --workspace
+fi
 
 echo "== T56 examples =="
 hex=$PWD/target/debug/hex
@@ -36,7 +44,11 @@ expect shapes $'total area: 25.141592653589793\n'
 expect mutation $'total: 10\n[1, 2, 3] [99, 2, 3]\nhome: 1\nsum: 30\n'
 expect errors $'age: 42\nerror: BadAge(NotANumber("abc"))\n'
 
-for mode in debug release; do
+modes=(debug release)
+if [[ $quick == 1 ]]; then
+    modes=(debug)
+fi
+for mode in "${modes[@]}"; do
     args=()
     if [[ $mode == release ]]; then
         args=(--release)
@@ -74,6 +86,10 @@ done
 
 echo "== T56 passed =="
 
+if [[ $quick == 1 ]]; then
+    echo "== quick check passed (no --release runs, no stats) =="
+    exit 0
+fi
 echo "== T80 suite stats (LLVM) =="
 cargo build --release -p hex-cli -p hex-runtime
 bench/check.sh --stats-only
