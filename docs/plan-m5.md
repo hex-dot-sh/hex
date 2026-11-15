@@ -1808,6 +1808,11 @@ statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
       bukan `Hot.grow`. Karena itu `.cargo/config.toml` memasang
       `-C force-frame-pointers=yes` untuk target itu. macOS dan arm64
       sudah menyimpannya.
+    - **Linux** (arm64 dan amd64, dari worktree commit): `hex_prof` lulus
+      di debug dan release. Yang gagal saat kedua platform jalan
+      bersamaan, karena load: `m2_acceptance_todo_api` (batas 60 detik
+      `hex dev`), `shared_updates_run_one_at_a_time`, `http2` "parallel"
+      dan hitungan `Sql.Pool`. Dijalankan sendiri, semuanya lulus.
     - **`--release`:** LLVM meng-inline fungsi kecil, jadi waktunya
       tercatat di pemanggilnya, sampai ke `hex_main`. Ini dijelaskan di
       `--help` dan di spec (stdlib §7, Profiling).
