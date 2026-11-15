@@ -353,6 +353,15 @@ pub struct JsonField {
     pub as_string: bool,
 }
 
+/// A field of a record with `@deriving(sql)` (T132).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqlField {
+    /// The field's name in Hex.
+    pub name: String,
+    /// Its column, after `@sql.case` and `@sql.column`.
+    pub column: String,
+}
+
 /// The literal of a `@json.default`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum JsonDefault {

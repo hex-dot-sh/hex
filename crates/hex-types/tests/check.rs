@@ -1859,6 +1859,39 @@ let wrongChild = div([], [class("x")])
 }
 
 #[test]
+fn sql_deriving_checks_its_columns() {
+    // T132 (D115): `@deriving(sql)` gives a record `toSql` and `fromSql`;
+    // a field that cannot be a column, a variant, an unknown attribute, an
+    // attribute without the derive, and `Sql.rows` on a type without it or
+    // a type not known yet are errors.
+    insta::assert_snapshot!(dump(
+        r#"type status = Active | Deleted
+type shape = Circle(float) | Square(float)
+
+@deriving(sql)
+@sql.case("snake_case")
+type user = {id: int, fullName: string, status: status, @sql.column("seen") lastSeen?: float}
+
+let write = userToSql
+let read = userFromSql
+let all = (rs: Sql.resultSet): result<array<user>, Sql.sqlError> => rs->Sql.rows
+
+@deriving(sql)
+type bad = {tags: array<string>, shape: shape, @sql.colum("x") n: int, @sql.column(3) m: int}
+
+@deriving(sql)
+type kind = A | B
+
+type plain = {id: int, @sql.column("x") y: int}
+
+let noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows
+let unknown = (rs: Sql.resultSet) => rs->Sql.rows
+let asValue = Sql.rows
+"#
+    ));
+}
+
+#[test]
 fn sql_signatures_like_turso() {
     // T131 (D95, D115): `Sql` shaped like Turso's client, over a record of
     // a driver's functions; values and errors as variants.

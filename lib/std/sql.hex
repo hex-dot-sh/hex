@@ -208,3 +208,134 @@ pub module Pool = {
     }
   }
 }
+
+/// The rows of `rs` as records of a type with `@deriving(sql)` (T132,
+/// D115): each column by the field's name, after `@sql.case` and
+/// `@sql.column`. A column that is missing, or holds a value of another
+/// type, is `Decode`, naming the column; `NULL` fits only an `option`.
+pub let rows: resultSet => result<array<'a>, sqlError>
+
+// What `@deriving(sql)` compiles to (T132): `Sql.rows` hands each row to
+// the type's reader.
+pub(package) let rowsWith = (
+  rs: resultSet,
+  read: (array<string>, array<value>) => result<'a, sqlError>,
+): result<array<'a>, sqlError> => {
+  let mut out = []
+  for row in rs.rows { out->Array.push(read(rs.columns, row)?) }
+  Ok(out)
+}
+
+// Writers.
+pub(package) let ofInt = (n: int): value => Int(n)
+pub(package) let ofFloat = (f: float): value => Float(f)
+pub(package) let ofText = (s: string): value => Text(s)
+pub(package) let ofBool = (b: bool): value => Bool(b)
+pub(package) let ofBlob = (b: bytes): value => Blob(b)
+pub(package) let ofOption = (o: option<'a>, f: 'a => value): value =>
+  switch o {
+  | Some(v) => f(v)
+  | None => Null
+  }
+pub(package) let noFields = (): named => []
+pub(package) let put = (fields: named, column: string, v: value): named => {
+  let mut out = fields
+  out->Array.push((column, v))
+  out
+}
+
+// Readers.
+let kindOf = (v: value): string =>
+  switch v {
+  | Null => "NULL"
+  | Int(n) => `the int ${n}`
+  | Float(f) => `the float ${f}`
+  | Text(_) => "text"
+  | Blob(_) => "a blob"
+  | Bool(b) => `the bool ${b}`
+  }
+
+let mismatch = (column: string, wanted: string, got: value): sqlError => {
+  let hint = switch got {
+  | Null => "; make the field an `option` to read NULL"
+  | _ => ""
+  }
+  Decode(`column ${column} holds ${kindOf(got)}, not ${wanted}${hint}`)
+}
+
+pub(package) let cell = (
+  columns: array<string>,
+  row: array<value>,
+  column: string,
+): result<value, sqlError> =>
+  switch columns->Array.indexOf(column) {
+  | Some(i) =>
+    switch row->Array.at(i) {
+    | Some(v) => Ok(v)
+    | None => Error(Decode(`the row has no value for column ${column}`))
+    }
+  | None =>
+    Error(
+      Decode(
+        `the result has no column ${column}; its columns are ${columns->Array.join(", ")}`,
+      ),
+    )
+  }
+
+pub(package) let intAt = (v: value, column: string): result<int, sqlError> =>
+  switch v {
+  | Int(n) => Ok(n)
+  | other => Error(mismatch(column, "an int", other))
+  }
+
+pub(package) let floatAt = (
+  v: value,
+  column: string,
+): result<float, sqlError> =>
+  switch v {
+  | Float(f) => Ok(f)
+  | Int(n) => Ok(Int.toFloat(n))
+  | other => Error(mismatch(column, "a float", other))
+  }
+
+pub(package) let textAt = (
+  v: value,
+  column: string,
+): result<string, sqlError> =>
+  switch v {
+  | Text(s) => Ok(s)
+  | other => Error(mismatch(column, "text", other))
+  }
+
+pub(package) let blobAt = (v: value, column: string): result<bytes, sqlError> =>
+  switch v {
+  | Blob(b) => Ok(b)
+  | other => Error(mismatch(column, "a blob", other))
+  }
+
+// A bool, or SQLite's 0 and 1.
+pub(package) let boolAt = (v: value, column: string): result<bool, sqlError> =>
+  switch v {
+  | Bool(b) => Ok(b)
+  | Int(0) => Ok(false)
+  | Int(1) => Ok(true)
+  | other => Error(mismatch(column, "a bool", other))
+  }
+
+pub(package) let optionAt = (
+  v: value,
+  column: string,
+  read: (value, string) => result<'a, sqlError>,
+): result<option<'a>, sqlError> =>
+  switch v {
+  | Null => Ok(None)
+  | other => read(other, column)->Result.map(x => Some(x))
+  }
+
+// The error for text that names no constructor of the field's type.
+pub(package) let unknownName = (
+  column: string,
+  text: string,
+  names: string,
+): sqlError =>
+  Decode(`column ${column} holds "${text}", which is not one of ${names}`)

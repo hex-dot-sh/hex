@@ -281,10 +281,9 @@ impl Checker<'_> {
                 "the field attributes are `@json.key`, `@json.skip`, `@json.default` and \
                  `@json.string`",
             )),
-            _ => {
-                self.unsupported_decorator(&name, decorator.span);
-                return false;
-            }
+            // Another derive's attribute, or none: the type's field
+            // attributes are checked as a whole (`field_decorators`).
+            _ => return true,
         };
         match problem {
             Some(diagnostic) => {
@@ -345,7 +344,7 @@ impl Checker<'_> {
     }
 }
 
-fn decorator_name(decorator: &Decorator) -> String {
+pub(super) fn decorator_name(decorator: &Decorator) -> String {
     let parts: Vec<&str> = decorator
         .name
         .segments
@@ -356,7 +355,7 @@ fn decorator_name(decorator: &Decorator) -> String {
 }
 
 /// The only argument of `decorator`, a string literal.
-fn string_arg(decorator: &Decorator) -> Option<String> {
+pub(super) fn string_arg(decorator: &Decorator) -> Option<String> {
     match decorator.args.as_deref() {
         Some(
             [Expr {
@@ -430,7 +429,7 @@ fn is_other_number(con: TyCon) -> bool {
 }
 
 /// `name` in the case of `@json.case`. Field names are camelCase.
-fn rename(name: &str, case: Option<&str>) -> String {
+pub(super) fn rename(name: &str, case: Option<&str>) -> String {
     let separator = match case {
         Some("snake_case") => '_',
         Some("kebab-case") => '-',

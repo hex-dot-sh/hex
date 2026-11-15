@@ -497,6 +497,8 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_fs_memory_run", vec![*memory, *closure, call]),
                 )
             }
+            // `Sql.rows` (T132): `Sql.rowsWith` with the row type's reader.
+            (("Sql", "rows"), [rs]) => self.sql_rows(*rs, ret, span)?,
             // `Http.withMock` (T125): the same, with a mock answering.
             (("Http", "mockRun"), [mock, closure]) => {
                 let call = self.cx.closure_caller(false);

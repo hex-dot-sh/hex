@@ -1374,13 +1374,49 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
         task, paling banyak 2 koneksi sekaligus, 3 dibuka karena satu
         rusak);
       - snapshot `sql_signatures_like_turso`.
-- [ ] **T132: `@deriving(sql)`** (stdlib §6): `Sql.rows(rs)` memetakan
+- [x] **T132: `@deriving(sql)`** (stdlib §6): `Sql.rows(rs)` memetakan
   baris ke record, dan argumen bisa dibuat dari record. Aturan kolomnya
   sama dengan `@deriving(table)` di M6 (D102): tipe dasar, `option`
   sebagai `null`, `Date.t` sebagai `timestamptz` di Postgres dan teks ISO
   UTC di SQLite, dan varian tanpa data sebagai teks nama konstruktornya.
   Sisanya diputuskan di tugas ini. Test: snapshot error untuk tipe yang tidak bisa
   jadi kolom, dan kolom yang hilang saat dibaca.
+  - **Catatan hasil (2026-11-15):** aturannya D115.
+    - **Fungsi:** pada record, resolver membuat `userToSql` dan
+      `userFromSql` (`toSql` dan `fromSql` untuk tipe `t`), seperti
+      `@deriving(json)`.
+      - `toSql(record)` memberi `array<(string, Sql.value)>` untuk
+        `~named`; `None` ditulis `Null`.
+      - `fromSql(columns, row)` membaca satu baris.
+    - **Kolom:** bernama seperti field, dengan `@sql.case` di tipe dan
+      `@sql.column` di field.
+      - Isinya `int`, `float`, `string`, `bool`, `bytes`, `option`
+        salah satunya, atau varian tanpa payload (nama konstruktornya
+        sebagai teks). Field lain adalah error compile yang menunjuk
+        fieldnya dan menyarankan teks JSON.
+      - `bool` juga dibaca dari `0`/`1` SQLite, dan `float` dari `Int`.
+    - **`Sql.rows(rs)`:** intrinsik yang memanggil `Sql.rowsWith` dengan
+      `fromSql` tipe baris dari tipe hasilnya. Seperti `Flag.parse`,
+      checker meminta tipenya diketahui di tempat panggilan, record dengan
+      `@deriving(sql)`, dan `Sql.rows` dipanggil langsung.
+    - **Error baca:** kolom yang hilang (dengan daftar kolom yang ada),
+      `NULL` di field yang bukan `option` (dengan saran), dan nama varian
+      yang tidak dikenal memberi `Decode` yang menyebut kolomnya.
+    - **Implementasi:** seperti JSON. Checker
+      (`hex-types/src/check/sql.rs`) memeriksa field dan memberi tipe;
+      codegen (`hex-codegen/src/lower/sql.rs`) menulis badan fungsinya dari
+      fungsi kecil `pub(package)` di `std/sql.hex`.
+    - **Dua derive sekaligus:** tipe dengan `@deriving(json)` dan
+      `@deriving(sql)` membiarkan masing-masing memeriksa atribut field
+      miliknya.
+    - **Test:**
+      - `sql_rows_read_into_derived_records`: kedua arah, `option`,
+        field opsional, `bytes`, varian, dan ketiga error baca;
+      - snapshot `sql_deriving_checks_its_columns`: field yang tidak bisa
+        jadi kolom, varian yang menurunkan `sql`, atribut yang salah,
+        atribut tanpa derive, dan `Sql.rows` pada tipe tanpa derive atau
+        sebagai nilai.
+    - **Penjaga:** tanpa regresi (T132 menyentuh codegen).
 - [ ] **T133: `Sql.connect` dan driver** (D87): `[sql] schemes` di
   `hex.toml` paket driver; `hex build` meneruskan skema URL ke driver
   dependency yang cocok. Skema tanpa driver memberi error yang menyarankan

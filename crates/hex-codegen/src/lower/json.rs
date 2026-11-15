@@ -490,7 +490,7 @@ impl Builder<'_, '_> {
 
     /// The `Ok` value of `result`, of storage `stored`; an `Error` is
     /// returned as this function's error.
-    fn ok_or_return(&mut self, result: VarId, stored: Ty) -> VarId {
+    pub(super) fn ok_or_return(&mut self, result: VarId, stored: Ty) -> VarId {
         let tag = self.let_(I32, Value::Tag(result));
         let one = self.let_(I32, Value::Const(Const::Int(1)));
         let failed = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, one));
@@ -539,7 +539,7 @@ impl Builder<'_, '_> {
         self.closure_of(func, &[Ty::Obj, Ty::Obj])
     }
 
-    fn closure_of(&mut self, func: FuncId, params: &[Ty]) -> VarId {
+    pub(super) fn closure_of(&mut self, func: FuncId, params: &[Ty]) -> VarId {
         let code = self.cx.function_code(func, params, Ty::Obj);
         let address = self.let_(super::arrays::U64, Value::FuncAddr(code));
         self.construct_fields(0, vec![address])
@@ -562,7 +562,7 @@ impl Builder<'_, '_> {
         self.let_(ret, Value::Call(func, args.to_vec()))
     }
 
-    fn text_const(&mut self, text: &str) -> VarId {
+    pub(super) fn text_const(&mut self, text: &str) -> VarId {
         let id = self.cx.string(text);
         self.let_(Ty::Obj, Value::Const(Const::Str(id)))
     }

@@ -199,6 +199,11 @@ pub struct Resolution {
     pub json_values: HashMap<DefId, (Span, bool)>,
     /// The `Json` module, once a type derives `json` (T61).
     pub json_module: Option<DefId>,
+    /// The functions `@deriving(sql)` writes (T132): `toSql` and `fromSql`,
+    /// as `json_values` has them.
+    pub sql_values: HashMap<DefId, (Span, bool)>,
+    /// The `Sql` module, once a type derives `sql`.
+    pub sql_module: Option<DefId>,
     /// The test functions of `_test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
@@ -1748,43 +1753,64 @@ impl<'a> Resolver<'a> {
     /// The checker gives them their types (T61). Deriving loads `Json`, so
     /// their types can name `Json.t`.
     fn derived_values(&mut self, item: &Item, type_item: &TypeItem) {
-        let json = item.decorators.iter().find_map(|d| {
-            let derives = matches!(d.name.segments.as_slice(), [n] if n.text == "deriving");
-            d.args.iter().flatten().find(|arg| {
-                derives
-                    && matches!(&arg.kind, ExprKind::Var(path)
-                        if matches!(path.segments.as_slice(), [n] if n.text == "json"))
-            })
-        });
-        let Some(json) = json else {
-            return;
-        };
-        if self.res.json_module.is_none() {
-            if let FileState::Done(def) = self.file_module(&["Json".to_string()], json.span) {
-                self.res.json_module = Some(def);
-            }
-        }
-        for def in &type_item.defs {
-            let prefix = if def.name.text == "t" {
-                ""
-            } else {
-                &def.name.text
+        // `@deriving(json)`: `toJson` and `fromJson`; `@deriving(sql)`:
+        // `toSql` and `fromSql` (T132).
+        for (derive, module, to, from) in [
+            ("json", "Json", "ToJson", "FromJson"),
+            ("sql", "Sql", "ToSql", "FromSql"),
+        ] {
+            let found = item.decorators.iter().find_map(|d| {
+                let derives = matches!(d.name.segments.as_slice(), [n] if n.text == "deriving");
+                d.args.iter().flatten().find(|arg| {
+                    derives
+                        && matches!(&arg.kind, ExprKind::Var(path)
+                            if matches!(path.segments.as_slice(), [n] if n.text == derive))
+                })
+            });
+            let Some(found) = found else {
+                continue;
             };
-            for (suffix, writes) in [("ToJson", true), ("FromJson", false)] {
-                let name = if prefix.is_empty() {
-                    let mut s = suffix.to_string();
-                    s[..1].make_ascii_lowercase();
-                    s
+            let loaded = if derive == "json" {
+                &mut self.res.json_module
+            } else {
+                &mut self.res.sql_module
+            };
+            if loaded.is_none() {
+                if let FileState::Done(def) = self.file_module(&[module.to_string()], found.span) {
+                    if derive == "json" {
+                        self.res.json_module = Some(def);
+                    } else {
+                        self.res.sql_module = Some(def);
+                    }
+                }
+            }
+            for def in &type_item.defs {
+                let prefix = if def.name.text == "t" {
+                    ""
                 } else {
-                    format!("{prefix}{suffix}")
+                    &def.name.text
                 };
-                let kind = DefKind::Value {
-                    mutable: false,
-                    top_level: true,
-                };
-                let id = self.new_def(&name, kind, None);
-                self.res.json_values.insert(id, (def.name.span, writes));
-                self.scope().values.push((name, id));
+                for (suffix, writes) in [(to, true), (from, false)] {
+                    let name = if prefix.is_empty() {
+                        let mut s = suffix.to_string();
+                        s[..1].make_ascii_lowercase();
+                        s
+                    } else {
+                        format!("{prefix}{suffix}")
+                    };
+                    let kind = DefKind::Value {
+                        mutable: false,
+                        top_level: true,
+                    };
+                    let id = self.new_def(&name, kind, None);
+                    let values = if derive == "json" {
+                        &mut self.res.json_values
+                    } else {
+                        &mut self.res.sql_values
+                    };
+                    values.insert(id, (def.name.span, writes));
+                    self.scope().values.push((name, id));
+                }
             }
         }
     }

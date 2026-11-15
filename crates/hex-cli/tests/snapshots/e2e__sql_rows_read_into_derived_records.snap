@@ -1,0 +1,10 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+[("id", Int(1)), ("full_name", Text("Ann")), ("score", Float(1.5)), ("nick", Null), ("admin", Bool(true)), ("avatar", Blob(6869)), ("status", Text("Active")), ("created", Int(7))]
+[{id: 1, fullName: "Ann", score: Some(1.5), nick: None, admin: true, avatar: 6869, status: Active, createdAt: 7}, {id: 2, fullName: "Bo", score: None, nick: Some("b"), admin: false, avatar: , status: Deleted, createdAt: 8}]
+true
+Error(the result has no column full_name; its columns are id)
+Error(column full_name holds NULL, not text; make the field an `option` to read NULL)
+Error(column status holds "Gone", which is not one of Active, Deleted)

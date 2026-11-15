@@ -347,6 +347,23 @@ type user = {
 - `@json.key(name)` renames one field; `@json.skip` leaves an optional field out; `@json.default(value)` fills a missing key.
 - `@json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53.
 
+`@deriving(sql)` (D115) works on a record: `userToSql(user)` gives its fields as named arguments for `:name` placeholders (`array<(string, Sql.value)>`), and `Sql.rows` reads each row of a result into the record. A column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them (NULL is `None`), or a variant without payloads (the constructor's name as text); any other field is a compile error. Columns are named like the fields; `@sql.case("snake_case")` renames all of a type's columns and `@sql.column(name)` one. A missing column, or a value of another type, is `Sql.Decode`, naming the column.
+
+```rescript
+@deriving(sql)
+@sql.case("snake_case")
+type user = {
+  id: int,
+  fullName: string,                      // column full_name
+  @sql.column("seen") lastSeen?: float,  // NULL reads as None
+}
+
+let copy = (db: Sql.t, ann: user): result<array<user>, Sql.sqlError> => {
+  let _ = db->Sql.execute("insert into users values (:id, :full_name, :seen)", [], ~named=userToSql(ann))?
+  db->Sql.execute("select * from users", [])?->Sql.rows
+}
+```
+
 **Custom deriving** comes after v0.1, through compile-time reflection: a derive is ordinary Hex code that reads a type's fields while compiling, and monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
 
 ```rescript

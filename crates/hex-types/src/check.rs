@@ -70,6 +70,7 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
 mod json;
+mod sql;
 
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
@@ -137,6 +138,11 @@ pub struct Checked {
     /// The functions `@deriving(json)` writes, with their type and whether
     /// they write JSON (`toJson`) or read it (`fromJson`).
     pub json_values: HashMap<DefId, (DefId, bool)>,
+    /// Records with `@deriving(sql)` and their columns (T132).
+    pub sql: HashMap<DefId, Vec<crate::types::SqlField>>,
+    /// The functions `@deriving(sql)` writes, with their type and whether
+    /// they write (`toSql`) or read (`fromSql`).
+    pub sql_values: HashMap<DefId, (DefId, bool)>,
     /// The closures given to `Shared.modify`, by span: each gives back the
     /// last value of its `mut` parameter with its result (D56).
     pub gives_back: HashSet<Span>,
@@ -200,6 +206,9 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         flag_calls: Vec::new(),
         flag_refs: Vec::new(),
         flag_callees: HashSet::new(),
+        rows_calls: Vec::new(),
+        rows_refs: Vec::new(),
+        rows_callees: HashSet::new(),
         pending: HashMap::new(),
         visiting: Vec::new(),
         frames: vec![Frame {
@@ -382,6 +391,11 @@ struct Checker<'a> {
     /// directly with all their arguments: only those can be compiled.
     flag_refs: Vec<Span>,
     flag_callees: HashSet<Span>,
+    /// Calls of `Sql.rows`, uses of it, and the callees of the calls, as
+    /// for `Flag.parse` (T132).
+    rows_calls: Vec<Span>,
+    rows_refs: Vec<Span>,
+    rows_callees: HashSet<Span>,
     /// The records and variants of the `type` item being declared whose
     /// bodies are not read yet; a type spread reads its source first.
     pending: HashMap<DefId, TypeDef>,
@@ -489,6 +503,7 @@ impl Checker<'_> {
 
     fn finish(mut self) -> Checked {
         self.check_flag_calls();
+        self.check_rows_calls();
         self.default_leftovers();
         let types: Vec<(Span, Type)> = self.out.expr_types.drain().collect();
         for (span, ty) in types {
@@ -1004,7 +1019,12 @@ impl Checker<'_> {
             self.type_vars.clear();
             if !stdlib {
                 let on_type = matches!(item.kind, ItemKind::Type(_));
-                self.decorators(&item.decorators, derives_json(&item.decorators), on_type);
+                self.decorators(
+                    &item.decorators,
+                    derives_json(&item.decorators),
+                    sql::derives_sql(&item.decorators),
+                    on_type,
+                );
             }
             match &item.kind {
                 ItemKind::Let(binding) => self.let_binding(binding),
@@ -1052,12 +1072,16 @@ impl Checker<'_> {
                 ItemKind::Module { items, .. } => self.items(items),
                 ItemKind::Type(type_item) => {
                     let json = derives_json(&item.decorators);
-                    if !stdlib && !json {
-                        self.field_decorators(type_item);
+                    let sql = sql::derives_sql(&item.decorators);
+                    if !stdlib {
+                        self.field_decorators(type_item, json, sql);
                     }
                     self.type_item(type_item, &item.decorators);
                     if json {
                         self.derive_json(item, type_item);
+                    }
+                    if sql {
+                        self.derive_sql(item, type_item);
                     }
                     if derives_from(&item.decorators) {
                         self.derive_from(type_item);
@@ -1585,10 +1609,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks the decorators of an item. `@deriving(from)`, `flags` and
-    /// `json` work, with `@json.case` on a type that derives `json`; `sql`
-    /// is M5. `@noShow` and `@noEq` belong on a type (T102).
-    fn decorators(&mut self, decorators: &[Decorator], json: bool, on_type: bool) {
+    /// Checks the decorators of an item. `@deriving(from)`, `flags`, `json`
+    /// and `sql` work, with `@json.case` or `@sql.case` on a type that
+    /// derives it. `@noShow` and `@noEq` belong on a type (T102).
+    fn decorators(&mut self, decorators: &[Decorator], json: bool, sql: bool, on_type: bool) {
         for decorator in decorators {
             let name: Vec<&str> = decorator
                 .name
@@ -1597,7 +1621,7 @@ impl Checker<'_> {
                 .map(|n| n.text.as_str())
                 .collect();
             let name = name.join(".");
-            if json && name == "json.case" {
+            if (json && name == "json.case") || (sql && name == "sql.case") {
                 continue;
             }
             if name == "noShow" || name == "noEq" {
@@ -1621,9 +1645,8 @@ impl Checker<'_> {
                     continue;
                 };
                 let derive = path.last().text.as_str();
-                let milestone = match derive {
-                    "from" | "flags" | "json" => continue,
-                    "sql" => "M5",
+                match derive {
+                    "from" | "flags" | "json" | "sql" => {}
                     "eq" | "ord" | "hash" | "show" | "Eq" | "Ord" | "Hash" | "Show" => {
                         self.report(
                             Diagnostic::error(format!("`{derive}` needs no deriving"), arg.span)
@@ -1632,7 +1655,6 @@ impl Checker<'_> {
                                     "Eq, Ord, Hash and Show come with every type (§8); remove it",
                                 ),
                         );
-                        continue;
                     }
                     _ => {
                         self.report(
@@ -1640,23 +1662,15 @@ impl Checker<'_> {
                                 .with_label("unknown deriving")
                                 .with_help("Hex derives `from`, `json`, `flags` and `sql` (§8)"),
                         );
-                        continue;
                     }
-                };
-                self.report(
-                    Diagnostic::error(
-                        format!("`@deriving({derive})` is not supported yet"),
-                        arg.span,
-                    )
-                    .with_label(format!("planned for {milestone}"))
-                    .with_help("`@deriving(from)`, `flags` and `json` work; `sql` comes in M5"),
-                );
+                }
             }
         }
     }
 
-    /// The attributes of record fields, such as `@json.key("id")`.
-    fn field_decorators(&mut self, type_item: &TypeItem) {
+    /// The attributes of record fields, such as `@json.key("id")`: those of
+    /// a derive the type has are checked by it, the others reported.
+    fn field_decorators(&mut self, type_item: &TypeItem, json: bool, sql: bool) {
         let mut entries = Vec::new();
         for def in &type_item.defs {
             match &def.body {
@@ -1680,13 +1694,25 @@ impl Checker<'_> {
                         .iter()
                         .map(|n| n.text.as_str())
                         .collect();
-                    self.unsupported_decorator(&name.join("."), decorator.span);
+                    let name = name.join(".");
+                    if (json && name.starts_with("json.")) || (sql && name.starts_with("sql.")) {
+                        continue;
+                    }
+                    self.unsupported_decorator(&name, decorator.span);
                 }
             }
         }
     }
 
     fn unsupported_decorator(&mut self, name: &str, span: Span) {
+        if name.starts_with("sql.") {
+            self.report(
+                Diagnostic::error(format!("`@{name}` needs `@deriving(sql)`"), span)
+                    .with_label("this type does not derive `sql`")
+                    .with_help("add `@deriving(sql)` above the type, or remove the attribute"),
+            );
+            return;
+        }
         if name.starts_with("json.") {
             self.report(
                 Diagnostic::error(format!("`@{name}` needs `@deriving(json)`"), span)
@@ -4519,6 +4545,9 @@ impl Checker<'_> {
                 if self.is_flag_parse(expr) {
                     self.flag_refs.push(expr.span);
                 }
+                if self.is_stdlib(expr, "Sql", "rows") {
+                    self.rows_refs.push(expr.span);
+                }
                 self.name(path)
             }
             ExprKind::Constructor(path) => self.name(path),
@@ -5374,12 +5403,97 @@ impl Checker<'_> {
                     self.flag_calls.push(span);
                     self.flag_callees.insert(callee.span);
                 }
+                if self.is_stdlib(callee, "Sql", "rows") {
+                    self.rows_calls.push(span);
+                    self.rows_callees.insert(callee.span);
+                }
                 ret
             }
         }
     }
 
     /// Whether `callee` is `Flag.parse`.
+    /// `Sql.rows` reads each row with the `fromSql` of a record with
+    /// `@deriving(sql)`, which the compiler writes, so the record must be
+    /// known where it is called (T132).
+    fn check_rows_calls(&mut self) {
+        for span in std::mem::take(&mut self.rows_refs) {
+            if self.rows_callees.contains(&span) {
+                continue;
+            }
+            self.report(
+                Diagnostic::error("Sql.rows must be called directly", span)
+                    .with_label("used here as a value")
+                    .with_help("call it on a result set: `rs->Sql.rows`"),
+            );
+        }
+        for span in std::mem::take(&mut self.rows_calls) {
+            let Some(ty) = self.out.expr_types.get(&span).cloned() else {
+                continue;
+            };
+            let row = match self.subst.resolve(&ty) {
+                Type::Con(TyCon::Result, args) => match args.first().map(|a| self.subst.resolve(a))
+                {
+                    Some(Type::Con(TyCon::Array, items)) if !items.is_empty() => {
+                        self.subst.resolve(&items[0])
+                    }
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            self.require_sql_row(&row, span);
+        }
+    }
+
+    fn require_sql_row(&mut self, ty: &Type, span: Span) {
+        let ty = self.subst.shallow(ty);
+        if let Type::Var(var) = ty {
+            if self.generic.contains(&var) && !self.subst.is_rigid(var) {
+                return;
+            }
+            let (message, label, help) = if self.subst.is_rigid(var) {
+                (
+                    "Sql.rows needs a concrete record type",
+                    "the row type could be any type here",
+                    "call `Sql.rows` where the record is known; only records with \
+                     `@deriving(sql)` can be read",
+                )
+            } else {
+                (
+                    "Sql.rows needs to know the type of its rows",
+                    "the row type is not known yet",
+                    "annotate the result, as in `let users: array<user> = rs->Sql.rows?`",
+                )
+            };
+            self.report(
+                Diagnostic::error(message, span)
+                    .with_label(label)
+                    .with_help(help),
+            );
+            return;
+        }
+        if let Type::Con(TyCon::Named(id), _) = ty {
+            if self.out.sql.contains_key(&id) {
+                return;
+            }
+            let name = self.res.def(id).name.clone();
+            self.report(
+                Diagnostic::error(format!("`{name}` has no `@deriving(sql)`"), span)
+                    .with_label("Sql.rows reads rows into a record with `@deriving(sql)`")
+                    .with_help(format!("add `@deriving(sql)` above `type {name}`")),
+            );
+            return;
+        }
+        let [shown] = self.show(&[&ty]).try_into().expect("one");
+        self.report(
+            Diagnostic::error(format!("Sql.rows cannot read rows as `{shown}`"), span)
+                .with_label("not a record")
+                .with_help(
+                    "read rows into a record with `@deriving(sql)`, as in `type user = {id: int}`",
+                ),
+        );
+    }
+
     fn is_flag_parse(&self, callee: &Expr) -> bool {
         let ExprKind::Var(path) = &callee.kind else {
             return false;

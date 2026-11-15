@@ -31,5 +31,5 @@ pub use resolve::{
 };
 pub use types::{
     flag_name, CtorPayload, CtorType, DeclBody, FieldType, JsonDefault, JsonField, Printer, Scheme,
-    Trait, Traits, TyCon, TyVar, Type, TypeDecl,
+    SqlField, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
 };

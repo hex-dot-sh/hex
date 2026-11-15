@@ -1,0 +1,74 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type status = Active | Deleted\ntype shape = Circle(float) | Square(float)\n\n@deriving(sql)\n@sql.case(\"snake_case\")\ntype user = {id: int, fullName: string, status: status, @sql.column(\"seen\") lastSeen?: float}\n\nlet write = userToSql\nlet read = userFromSql\nlet all = (rs: Sql.resultSet): result<array<user>, Sql.sqlError> => rs->Sql.rows\n\n@deriving(sql)\ntype bad = {tags: array<string>, shape: shape, @sql.colum(\"x\") n: int, @sql.column(3) m: int}\n\n@deriving(sql)\ntype kind = A | B\n\ntype plain = {id: int, @sql.column(\"x\") y: int}\n\nlet noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows\nlet unknown = (rs: Sql.resultSet) => rs->Sql.rows\nlet asValue = Sql.rows\n\"#)"
+---
+write: user => array<(string, Sql.value)>
+read: (array<string>, array<Sql.value>) => result<user, Sql.sqlError>
+all: Sql.resultSet => result<array<user>, Sql.sqlError>
+noDerive: Sql.resultSet => result<array<plain>, Sql.sqlError>
+unknown: Sql.resultSet => result<array<'a>, Sql.sqlError>
+asValue: Sql.resultSet => result<array<'a>, Sql.sqlError>
+
+error: the field `tags` cannot be a column
+  --> test.hex:13:13
+   |
+13 | type bad = {tags: array<string>, shape: shape, @sql.colum("x") n: int, @sql.column(3) m: int}
+   |             ^^^^ `array<string>` has no SQL form
+   |
+   = help: a column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them, or a variant without payloads; store anything else as JSON text, with `Json.print`
+
+error: the field `shape` cannot be a column
+  --> test.hex:13:34
+   |
+13 | type bad = {tags: array<string>, shape: shape, @sql.colum("x") n: int, @sql.column(3) m: int}
+   |                                  ^^^^^ `shape` has no SQL form
+   |
+   = help: a column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them, or a variant without payloads; store anything else as JSON text, with `Json.print`
+
+error: unknown attribute `@sql.colum`
+  --> test.hex:13:48
+   |
+13 | type bad = {tags: array<string>, shape: shape, @sql.colum("x") n: int, @sql.column(3) m: int}
+   |                                                ^^^^^^^^^^^^^^^ not an SQL attribute
+   |
+   = help: the field attribute is `@sql.column`; `@sql.case` goes on the type
+
+error: `@sql.column` needs a column name
+  --> test.hex:13:72
+   |
+13 | type bad = {tags: array<string>, shape: shape, @sql.colum("x") n: int, @sql.column(3) m: int}
+   |                                                                        ^^^^^^^^^^^^^^ expected one string
+   |
+   = help: write `@sql.column("user_id")`
+
+error: `@deriving(sql)` is for records
+  --> test.hex:16:6
+   |
+16 | type kind = A | B
+   |      ^^^^ `kind` is not a record
+   |
+   = help: a row is a record, as in `type user = {id: int, name: string}`; a variant without payloads can be a field of one
+
+error: `@sql.column` needs `@deriving(sql)`
+  --> test.hex:18:24
+   |
+18 | type plain = {id: int, @sql.column("x") y: int}
+   |                        ^^^^^^^^^^^^^^^^ this type does not derive `sql`
+   |
+   = help: add `@deriving(sql)` above the type, or remove the attribute
+
+error: Sql.rows must be called directly
+  --> test.hex:22:15
+   |
+22 | let asValue = Sql.rows
+   |               ^^^^^^^^ used here as a value
+   |
+   = help: call it on a result set: `rs->Sql.rows`
+
+error: `plain` has no `@deriving(sql)`
+  --> test.hex:20:75
+   |
+20 | let noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows
+   |                                                                           ^^^^^^^^^^^^ Sql.rows reads rows into a record with `@deriving(sql)`
+   |
+   = help: add `@deriving(sql)` above `type plain`

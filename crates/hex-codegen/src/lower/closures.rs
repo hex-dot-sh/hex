@@ -617,6 +617,21 @@ impl Builder<'_, '_> {
             let address = self.let_(U64, Value::FuncAddr(code));
             return self.construct_fields(0, vec![address]);
         }
+        if let Some(&(ty, writes)) = self.cx.checked.sql_values.get(&id) {
+            // `users->Array.map(userToSql)`: the derived function's code.
+            let func = self.cx.sql_function(ty, writes, expr.span);
+            let params = if writes {
+                vec![self.cx.ty(
+                    &Type::Con(hex_types::TyCon::Named(ty), Vec::new()),
+                    expr.span,
+                )]
+            } else {
+                vec![Ty::Obj, Ty::Obj]
+            };
+            let code = self.cx.function_code(func, &params, Ty::Obj);
+            let address = self.let_(U64, Value::FuncAddr(code));
+            return self.construct_fields(0, vec![address]);
+        }
         if self.cx.res.stdlib_files.contains(&self.cx.res.def(id).file) {
             return self.intrinsic_value(expr, id);
         }

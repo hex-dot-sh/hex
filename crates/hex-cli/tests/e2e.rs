@@ -8464,3 +8464,60 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
 }
+
+#[test]
+fn sql_rows_read_into_derived_records() {
+    // T132 (stdlib §6, D115): `@deriving(sql)` with `@sql.case` and
+    // `@sql.column`: `toSql` gives named arguments, with `None` as NULL;
+    // `Sql.rows` reads rows back into records, SQLite's 0 and 1 as bools
+    // and variants by name; a missing column, NULL where no `option` is,
+    // and an unknown name are `Decode`, naming the column.
+    let run = run(
+        "sqlrows",
+        r##"type status = Active | Deleted
+
+@deriving(sql)
+@sql.case("snake_case")
+type user = {
+  id: int,
+  fullName: string,
+  score: option<float>,
+  nick?: string,
+  admin: bool,
+  avatar: bytes,
+  status: status,
+  @sql.column("created") createdAt: int,
+}
+
+let rs = (columns: array<string>, rows: array<array<Sql.value>>): Sql.resultSet => {
+  columns,
+  rows,
+  rowsAffected: 0,
+  lastInsertRowid: None,
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let ann = {id: 1, fullName: "Ann", score: Some(1.5), admin: true, avatar: Bytes.fromString("hi"), status: Active, createdAt: 7}
+  Console.log(userToSql(ann))
+  let cols = ["id", "full_name", "score", "nick", "admin", "avatar", "status", "created"]
+  let good = rs(cols, [
+    [Sql.Int(1), Sql.Text("Ann"), Sql.Float(1.5), Sql.Null, Sql.Int(1), Sql.Blob(Bytes.fromString("hi")), Sql.Text("Active"), Sql.Int(7)],
+    [Sql.Int(2), Sql.Text("Bo"), Sql.Null, Sql.Text("b"), Sql.Bool(false), Sql.Blob(Bytes.alloc(0)), Sql.Text("Deleted"), Sql.Int(8)],
+  ])
+  let users: array<user> = good->Sql.rows?
+  Console.log(users)
+  Console.log(users[0] == ann)
+  let missing: result<array<user>, Sql.sqlError> = rs(["id"], [[Sql.Int(1)]])->Sql.rows
+  Console.log(missing)
+  let nulled: result<array<user>, Sql.sqlError> = rs(cols, [[Sql.Int(1), Sql.Null, Sql.Null, Sql.Null, Sql.Int(1), Sql.Blob(Bytes.alloc(0)), Sql.Text("Active"), Sql.Int(1)]])->Sql.rows
+  Console.log(nulled)
+  let odd: result<array<user>, Sql.sqlError> = rs(cols, [[Sql.Int(1), Sql.Text("x"), Sql.Null, Sql.Null, Sql.Int(1), Sql.Blob(Bytes.alloc(0)), Sql.Text("Gone"), Sql.Int(1)]])->Sql.rows
+  Console.log(odd)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}

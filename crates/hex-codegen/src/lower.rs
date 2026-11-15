@@ -37,6 +37,7 @@ mod flags;
 mod intrinsics;
 mod json;
 mod patterns;
+mod sql;
 mod values;
 
 /// Lowers the program whose main file is `root`, parsed as `module`, with
@@ -85,6 +86,7 @@ fn lower_as(
         derived: HashMap::new(),
         flag_parsers: HashMap::new(),
         json_codecs: HashMap::new(),
+        sql_codecs: HashMap::new(),
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
         values: Vec::new(),
@@ -185,6 +187,8 @@ struct Lowerer<'a> {
     /// The writers and readers of `@deriving(json)` (T61), by role,
     /// `@json.string` and type.
     json_codecs: HashMap<(bool, bool, bool, String), FuncId>,
+    /// The writers and readers of `@deriving(sql)` (T132), by role and type.
+    sql_codecs: HashMap<(sql::Role, String), FuncId>,
     /// The code of the closures for named functions and constructors used
     /// as values.
     wrappers: HashMap<String, FuncId>,
@@ -1981,6 +1985,12 @@ impl<'a, 'b> Builder<'a, 'b> {
         if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
             // `toJson` or `fromJson` of a type with `@deriving(json)`.
             let func = self.cx.json_function(ty, writes, callee.span);
+            let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
+            return self.let_(ret, Value::Call(func, args));
+        }
+        if let Some(&(ty, writes)) = self.cx.checked.sql_values.get(&id) {
+            // `toSql` or `fromSql` of a record with `@deriving(sql)`.
+            let func = self.cx.sql_function(ty, writes, callee.span);
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             return self.let_(ret, Value::Call(func, args));
         }
