@@ -5,6 +5,8 @@
 #   JSON parse and print  Hex against Rust (serde_json): data layout, strings
 #   debug build           a generated 100,000-line project, Hex against Go
 #   HTTP plaintext, JSON  Hex against Go net/http (bench/run.sh, T78)
+#   database queries      hex/postgres against Go's pgx, on PostgreSQL in
+#                         Docker (bench/db/run.sh, T136)
 #
 # Prints a Markdown table, and writes every number to $RESULTS (one
 # `name<TAB>value<TAB>unit` line each) for the regression guard (T81).
@@ -16,7 +18,7 @@
 #                                   # JSON: no timing, the same everywhere
 #                                   # (bench/check.sh --stats-only, T81)
 #
-# Needs `go`, `cargo` and a release `hex` (cargo build --release -p hex-cli
+# Needs `go`, `cargo`, `docker` and a release `hex` (cargo build --release -p hex-cli
 # -p hex-runtime). Timings are medians of several runs on this machine.
 set -euo pipefail
 
@@ -117,6 +119,10 @@ record rebuild.go.ms "$(median "${times[@]}")" ms
 RESULTS_HTTP=$work/http.tsv "$root/bench/run.sh" >/dev/null
 cat "$work/http.tsv" >>"$results"
 
+# Database queries, with 64 connections (T136).
+CONNS=64 RESULTS_DB=$work/db.tsv "$root/bench/db/run.sh" >/dev/null
+cat "$work/db.tsv" >>"$results"
+
 value() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' "$results"; }
 ratio() { awk -v a="$1" -v b="$2" 'BEGIN { if (b > 0) printf "%.2f", a / b; else print "-" }'; }
 echo "| Benchmark | Hex | Against | Hex / against |"
@@ -131,6 +137,11 @@ for test in plaintext json; do
         g=$(value "http.$test.$c.go.rps")
         echo "| HTTP $test, $c connections (req/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
     done
+done
+for test in single queries20; do
+    h=$(value "db.$test.64.hex.rps")
+    g=$(value "db.$test.64.go.rps")
+    echo "| Database, $test, 64 connections (req/s) | $h | $g (Go, pgx) | $(ratio "$h" "$g") |"
 done
 echo
 echo "HEX_STATS:"
