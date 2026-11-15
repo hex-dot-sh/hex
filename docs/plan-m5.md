@@ -1888,6 +1888,37 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
   `Sql.Pool` "opened 3" kadang 2.
 - **Cara kerja baru:** per tugas `scripts/linux.sh --all --quick`;
   pemeriksaan penuh sekali di akhir fase.
+- **Test yang distabilkan** (2026-11-16): lima test yang lolos sendiri
+  tetapi gagal saat mesin sibuk (load 15–21) atau di emulasi amd64 kini
+  tidak bergantung waktu, dan tetap memeriksa hal yang sama:
+  - `sql_runs_statements_through_a_driver`: urutan `Sql.Pool` dibuat pasti
+    lewat channel. Pemakaian pertama menunggu pemakaian kedua masuk, lalu
+    rusak; yang kedua menunggu koneksi rusak itu kembali, jadi pemakaian
+    yang masih antre selalu membuka penggantinya ("opened 3, at most 2 at
+    once", snapshot tidak berubah).
+  - `sqlite_driver_runs_statements`: bug sungguhan di `hex/sqlite`,
+    diperbaiki di 0.1.4. Bacaan, termasuk `prepare` yang membaca skema di
+    koneksi baru, mengambil kunci baca SQLite tanpa giliran menulis; saat
+    penulis lain menulis beruntun, busy handler SQLite bisa terus meleset
+    sampai `busy_timeout` habis. Direproduksi dengan `busy_timeout` 30 ms
+    di bawah beban: 5 dari 15 run kehilangan tulisan, semuanya di
+    `prepare`. Kini bacaan di luar transaksi yang kena `SQLITE_BUSY`
+    menunggu giliran lalu diulang (ia belum mengubah apa pun); argumen
+    di-bind dengan pinjaman supaya bisa dipakai lagi. Setelahnya 25 dari
+    25 run lolos, juga dengan pembaca serentak.
+  - `shared_updates_run_one_at_a_time`: kunci ditahan lewat channel sampai
+    update yang menunggu kena timeout; update yang dihentikan saat `f`
+    berjalan kini tidur semenit, jauh di atas batas 30 detik untuk seluruh
+    run (dulu 5 detik melawan batas 3 detik).
+  - `m2_acceptance_todo_api`: menunggu `listening on` dan soketnya sampai
+    server hilang (pipa tertutup, atau `hex dev` menunggu perubahan),
+    bukan 60 dan 5 detik; batas 600 detik hanya penjaga kalau hang. Di run
+    `--release` pipa dibaca sampai habis, bukan `sleep` 200 ms.
+  - `http2_serves_and_fetches_over_one_connection`: tiap permintaan
+    dijawab setelah ke-20-nya tiba di server, dan yang menunggu sia-sia
+    menjawab `alone`; `parallel` dihitung dari jawaban, bukan stopwatch.
+  Kelimanya lolos di macOS pada load sampai 64. Di Linux, `--quick` lolos
+  penuh di arm64 dan amd64 (690 test masing-masing).
 
 ### F8. Platform
 
