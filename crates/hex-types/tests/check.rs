@@ -1859,6 +1859,29 @@ let wrongChild = div([], [class("x")])
 }
 
 #[test]
+fn sql_signatures_like_turso() {
+    // T131 (D95, D115): `Sql` shaped like Turso's client, over a record of
+    // a driver's functions; values and errors as variants.
+    insta::assert_snapshot!(dump(
+        r#"let run = (db: Sql.t) => db->Sql.execute("select * from t where id = ?", [Sql.Int(1)])
+let named = (db: Sql.t) => db->Sql.execute("insert into t values (:name)", [], ~named=[("name", Sql.Text("a"))])
+let many = Sql.executeMultiple
+let all = (db: Sql.t) => db->Sql.batch([Sql.statement("delete from t"), Sql.statement("insert into t values (?)", ~args=[Sql.Null])])
+let tx = (db: Sql.t) => db->Sql.transaction(tx => tx->Sql.execute("select 1", []))
+let cell = Sql.get
+let pool = Sql.Pool.make(~max=4, () => Ok(1))
+let used = pool->Sql.Pool.use(n => Ok(n + 1))
+let kind = (e: Sql.sqlError) =>
+  switch e {
+  | Sql.Database({code, message: _}) => code
+  | _ => "other"
+  }
+let wrong = (db: Sql.t) => db->Sql.execute("select 1", [1])
+"#
+    ));
+}
+
+#[test]
 fn fetch_signatures_like_whatwg() {
     // T124, T125 (D95, D100): `Http.fetch` like WHATWG's `fetch`, with one
     // `Http.Response.t` for the server, the client and mocks; `httpError`

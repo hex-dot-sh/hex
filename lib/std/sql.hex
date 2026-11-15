@@ -1,0 +1,210 @@
+// Sql (stdlib §6, D87, D95, D115): one interface for every database
+// driver, shaped like Turso's client (`@libsql/client`). A driver gives a
+// `Sql.t`, a record of its functions (D87); everything else here works the
+// same for every driver: `batch` and `transaction` run on one connection
+// of the driver's, and roll back on an `Error` or a panic.
+//
+// Statements are SQL text with the driver's placeholders (`?` in SQLite,
+// `$1` in Postgres), and arguments as `Sql.value`s; `~named` gives `:name`
+// placeholders their values, which `toSql` of `@deriving(sql)` writes
+// (T132). Rows come back as values, which `Sql.rows` turns into records.
+
+/// A value of a column, or of an argument, as Turso's `Value`.
+pub type value =
+  | Null
+  | Int(int)
+  | Float(float)
+  | Text(string)
+  | Blob(bytes)
+  | Bool(bool)
+
+/// Why a database call failed. `Database` carries the database's own code,
+/// such as `SQLITE_CONSTRAINT_UNIQUE` or the SQLSTATE `23505`.
+pub type sqlError =
+  | Connection(string)
+  | Database({code: string, message: string})
+  | Decode(string)
+  | NoDriver(string)
+
+/// The message of the error.
+pub let message = (e: sqlError): string =>
+  switch e {
+  | Connection(m) => m
+  | Database({code, message}) => `${message} (${code})`
+  | Decode(m) => m
+  | NoDriver(m) => m
+  }
+
+impl Show for sqlError = {
+  let show = e => message(e)
+}
+
+/// Named arguments: each `:name` placeholder's value.
+pub type named = array<(string, value)>
+
+/// What a statement gives, as Turso's `ResultSet`: the column names, the
+/// rows (each a value per column), how many rows it changed, and the id
+/// of the row it inserted, when it did.
+pub type resultSet = {
+  columns: array<string>,
+  rows: array<array<value>>,
+  rowsAffected: int,
+  lastInsertRowid: option<int>,
+}
+
+/// A statement with its arguments, for `Sql.batch`.
+pub type statement = {
+  sql: string,
+  args: array<value>,
+  named: array<(string, value)>,
+}
+
+/// A statement for `Sql.batch`.
+pub let statement = (
+  sql: string,
+  ~args: option<array<value>>=?,
+  ~named: option<array<(string, value)>>=?,
+): statement => {
+  sql,
+  args: args->Option.getOr([]),
+  named: named->Option.getOr([]),
+}
+
+/// A database, as a driver gives it (D87): the dialect of its SQL
+/// (`"sqlite"`, `"postgres"`), and its functions. `begin` gives the same
+/// functions on one connection inside a transaction, and how to end it
+/// (`true` to commit).
+pub type rec t = {
+  dialect: string,
+  execute: (string, array<value>, named) => result<resultSet, sqlError>,
+  executeMultiple: string => result<unit, sqlError>,
+  begin: () => result<(t, bool => result<unit, sqlError>), sqlError>,
+  close: () => unit,
+}
+
+/// Runs one statement with `args` for its placeholders, and `~named` for
+/// its `:name` ones, as Turso's `execute`.
+pub let execute = (
+  db: t,
+  sql: string,
+  args: array<value>,
+  ~named: option<array<(string, value)>>=?,
+): result<resultSet, sqlError> => db.execute(sql, args, named->Option.getOr([]))
+
+/// Runs several statements with no arguments, such as a schema, as
+/// Turso's `executeMultiple`.
+pub let executeMultiple = (db: t, sql: string): result<unit, sqlError> =>
+  db.executeMultiple(sql)
+
+/// Runs `f` with a database inside a transaction on one connection:
+/// committed when `f` gives `Ok`, rolled back when it gives `Error` or
+/// panics (the panic goes on).
+pub let transaction = (
+  db: t,
+  f: t => result<'a, 'e>,
+): result<result<'a, 'e>, sqlError> => {
+  let (tx, finish) = db.begin()?
+  switch Task.isolate(() => f(tx)) {
+  | Ok(Ok(v)) => {
+    finish(true)?
+    Ok(Ok(v))
+  }
+  | Ok(Error(e)) => {
+    finish(false)?
+    Ok(Error(e))
+  }
+  | Error(failure) => {
+    let _ = finish(false)
+    panic(failure.message)
+  }
+  }
+}
+
+/// Runs `statements` in order in one transaction, as Turso's `batch`: all
+/// of them, or none when one fails.
+pub let batch = (
+  db: t,
+  statements: array<statement>,
+): result<array<resultSet>, sqlError> =>
+  switch transaction(db, tx => {
+    let mut sets = []
+    for s in statements {
+      sets->Array.push(tx.execute(s.sql, s.args, s.named)?)
+    }
+    Ok(sets)
+  }) {
+  | Ok(Ok(sets)) => Ok(sets)
+  | Ok(Error(e)) => Error(e)
+  | Error(e) => Error(e)
+  }
+
+/// Closes the database and its connections.
+pub let close = (db: t): unit => db.close()
+
+/// The value of `column` in row `i`, or `None` when there is no such row
+/// or column.
+pub let get = (rs: resultSet, i: int, column: string): option<value> =>
+  switch rs.columns->Array.indexOf(column) {
+  | Some(at) => rs.rows->Array.at(i)->Option.flatMap(row => row->Array.at(at))
+  | None => None
+  }
+
+/// Connections shared by tasks, at most `max` open at once: for a driver
+/// that opens connections of its own, such as `hex/postgres`.
+pub opaque type pool<'c> = {
+  slots: Channel.sender<option<'c>>,
+  free: Channel.receiver<option<'c>>,
+  connect: () => result<'c, sqlError>,
+}
+
+pub module Pool = {
+  /// A pool that opens a connection with `connect` when no open one is free,
+  /// up to `max`, and otherwise waits for one.
+  pub let make = (~max: int, connect: () => result<'c, sqlError>): pool<'c> => {
+    if max < 1 {
+      panic(`Sql.Pool.make: ~max is ${max}; a pool needs at least 1`)
+    }
+    let (slots, free) = Channel.bounded(max)
+    for _ in 1 to max { slots->Channel.send(None) }
+    {slots, free, connect}
+  }
+
+  /// Runs `f` with a connection of the pool, then gives it back. A
+  /// connection whose call failed with `Connection`, or panicked, is
+  /// dropped; the next one is opened again.
+  pub let use = (
+    p: pool<'c>,
+    f: 'c => result<'a, sqlError>,
+  ): result<'a, sqlError> => {
+    let mut slot = None
+    for s in p.free {
+      slot = Some(s)
+      break
+    }
+    let held = switch slot {
+    | Some(Some(c)) => c
+    | _ =>
+      switch p.connect() {
+      | Ok(c) => c
+      | Error(e) => {
+        p.slots->Channel.send(None)
+        return Error(e)
+      }
+      }
+    }
+    switch Task.isolate(() => f(held)) {
+    | Ok(Error(Connection(m))) => {
+      p.slots->Channel.send(None)
+      Error(Connection(m))
+    }
+    | Ok(outcome) => {
+      p.slots->Channel.send(Some(held))
+      outcome
+    }
+    | Error(failure) => {
+      p.slots->Channel.send(None)
+      panic(failure.message)
+    }
+    }
+  }
+}

@@ -8353,3 +8353,114 @@ fn html_to_hex_turns_snippets_into_code() {
         .1
         .starts_with("hex: cannot read `no-such.html`"));
 }
+
+#[test]
+fn sql_runs_statements_through_a_driver() {
+    // T131 (stdlib §6, D87, D95, D115): `Sql` over a driver written in Hex,
+    // in memory: positional and named arguments, the database's error,
+    // `batch` all or nothing, `transaction` rolled back on `Error` and on a
+    // panic (which goes on), `Sql.get`, and a pool that opens at most its
+    // size and replaces a connection that broke.
+    let run = run(
+        "sqldriver",
+        r##"// A database in memory, as a driver would give one: one table of names.
+let fake = (): Sql.t => {
+  let rows = Shared.make([])
+  let rec db = (inTx: bool): Sql.t => {
+    dialect: "fake",
+    execute: (sql, args, named) =>
+      if sql == "insert" {
+        let name = switch named->Array.find(((n, _)) => n == "name") {
+        | Some((_, v)) => Some(v)
+        | None => args->Array.at(0)
+        }
+        switch name {
+        | Some(Sql.Text("")) => Error(Sql.Database({code: "CONSTRAINT", message: "empty name"}))
+        | Some(v) => {
+            let n = rows->Shared.update(rs => Array.concat(rs, [v]))->Array.length
+            Ok({columns: [], rows: [], rowsAffected: 1, lastInsertRowid: Some(n)})
+          }
+        | None => Error(Sql.Database({code: "MISUSE", message: "no name"}))
+        }
+      } else {
+        Ok({columns: ["name"], rows: rows->Shared.get->Array.map(v => [v]), rowsAffected: 0, lastInsertRowid: None})
+      },
+    executeMultiple: _ => Ok(),
+    begin: () => {
+      let saved = rows->Shared.get
+      Ok((db(true), commit => {
+        if !commit { let _ = rows->Shared.update(_ => saved) }
+        Ok()
+      }))
+    },
+    close: () => (),
+  }
+  db(false)
+}
+
+let names = (db: Sql.t) =>
+  switch db->Sql.execute("select", []) {
+  | Ok(rs) => rs.rows->Array.map(r => `${r}`)->Array.join(",")
+  | Error(e) => `${e}`
+  }
+
+let match_get = (db: Sql.t) =>
+  switch db->Sql.execute("select", []) {
+  | Ok(rs) => Console.log((rs->Sql.get(1, "name"), rs->Sql.get(9, "name"), rs->Sql.get(0, "nope")))
+  | Error(e) => Console.log(e)
+  }
+
+// A pool of at most 2 connections for 10 tasks; a connection that fails
+// with `Connection` is dropped.
+let poolCheck = () => {
+  let opened = Shared.make(0)
+  let busy = Shared.make(0)
+  let most = Shared.make(0)
+  let p = Sql.Pool.make(~max=2, () => Ok(opened->Shared.update(n => n + 1)))
+  let results = Array.fromInitializer(10, i => i)->Task.map(i =>
+    p->Sql.Pool.use(conn => {
+      let now = busy->Shared.update(n => n + 1)
+      let _ = most->Shared.update(m => if now > m { now } else { m })
+      Task.sleep(~ms=20)
+      let _ = busy->Shared.update(n => n - 1)
+      if i == 3 { Error(Sql.Connection(`connection ${conn} broke`)) } else { Ok(conn) }
+    }))
+  Console.log(`opened ${opened->Shared.get}, at most ${most->Shared.get} at once`)
+  let broken = results->Array.filter(r => switch r { | Error(Sql.Connection(_)) => true | _ => false })
+  Console.log(`${broken->Array.length} broke, ${results->Array.length} ran`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = fake()
+  Console.log(db->Sql.execute("insert", [Sql.Text("ann")]))
+  Console.log(db->Sql.execute("insert", [], ~named=[("name", Sql.Text("bob"))]))
+  Console.log(db->Sql.execute("insert", [Sql.Text("")]))
+  Console.log(names(db))
+  Console.log(db->Sql.batch([Sql.statement("insert", ~args=[Sql.Text("cy")]), Sql.statement("insert", ~args=[Sql.Text("")])]))
+  Console.log(names(db))
+  Console.log(db->Sql.batch([Sql.statement("insert", ~args=[Sql.Int(4)]), Sql.statement("insert", ~args=[Sql.Bool(true)])])->Result.map(sets => sets->Array.length))
+  Console.log(names(db))
+  let kept: result<result<int, string>, Sql.sqlError> = db->Sql.transaction(tx => {
+    let _ = tx->Sql.execute("insert", [Sql.Text("dee")])
+    Error("changed my mind")
+  })
+  Console.log(kept)
+  Console.log(names(db))
+  let panicked = Task.isolate(() => db->Sql.transaction(tx => {
+    let _ = tx->Sql.execute("insert", [Sql.Text("eve")])
+    let xs = [1]
+    Ok(xs[3])
+  }))
+  Console.log(panicked->Result.map(_ => "no panic")->Result.mapError(p => p.message))
+  Console.log(names(db))
+  match_get(db)
+  poolCheck()
+  Ok()
+}
+
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}

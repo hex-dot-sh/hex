@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let run = (db: Sql.t) => db->Sql.execute(\"select * from t where id = ?\", [Sql.Int(1)])\nlet named = (db: Sql.t) => db->Sql.execute(\"insert into t values (:name)\", [], ~named=[(\"name\", Sql.Text(\"a\"))])\nlet many = Sql.executeMultiple\nlet all = (db: Sql.t) => db->Sql.batch([Sql.statement(\"delete from t\"), Sql.statement(\"insert into t values (?)\", ~args=[Sql.Null])])\nlet tx = (db: Sql.t) => db->Sql.transaction(tx => tx->Sql.execute(\"select 1\", []))\nlet cell = Sql.get\nlet pool = Sql.Pool.make(~max=4, () => Ok(1))\nlet used = pool->Sql.Pool.use(n => Ok(n + 1))\nlet kind = (e: Sql.sqlError) =>\n  switch e {\n  | Sql.Database({code, message: _}) => code\n  | _ => \"other\"\n  }\nlet wrong = (db: Sql.t) => db->Sql.execute(\"select 1\", [1])\n\"#)"
+---
+run: Sql.t => result<Sql.resultSet, Sql.sqlError>
+named: Sql.t => result<Sql.resultSet, Sql.sqlError>
+many: (Sql.t, string) => result<unit, Sql.sqlError>
+all: Sql.t => result<array<Sql.resultSet>, Sql.sqlError>
+tx: Sql.t => result<result<Sql.resultSet, Sql.sqlError>, Sql.sqlError>
+cell: (Sql.resultSet, int, string) => option<Sql.value>
+pool: Sql.pool<int>
+used: result<int, Sql.sqlError>
+kind: Sql.sqlError => string
+wrong: Sql.t => result<Sql.resultSet, Sql.sqlError>
+
+error: mismatched types
+  --> test.hex:14:56
+   |
+14 | let wrong = (db: Sql.t) => db->Sql.execute("select 1", [1])
+   |                                ----------- the parameter's type comes from here
+   |                                                        ^^^ expected `array<Sql.value>`, found `array<int>`

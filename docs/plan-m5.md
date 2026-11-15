@@ -1321,7 +1321,7 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
 
 ### F6. Database, seperti klien Turso (D95)
 
-- [ ] **T131: Antarmuka `Sql`** (stdlib §6, D95):
+- [x] **T131: Antarmuka `Sql`** (stdlib §6, D95):
   - `Sql.t` adalah record fungsi milik driver.
   - `Sql.execute(db, sql, args) -> result<Sql.resultSet, sqlError>`,
     dengan `columns`, `rowsAffected` dan `lastInsertRowid: option<int>`.
@@ -1336,6 +1336,44 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
     diputuskan di sini. Placeholder mengikuti driver.
   - `Sql.dialect(db): Sql.dialect` (`Postgres | Sqlite`), diisi driver,
     untuk `Query` di M6 (D102).
+  - **Catatan hasil (2026-11-15):** `lib/std/sql.hex`, dengan bentuk D115.
+    - **Nilai:** `Sql.value = Null | Int | Float | Text | Blob | Bool`
+      untuk argumen dan isi baris.
+    - **Error:** `Sql.sqlError = Connection | Database({code, message}) |
+      Decode | NoDriver`, dengan `Sql.message` dan Show.
+    - **Hasil:** `Sql.resultSet = {columns, rows: array<array<value>>,
+      rowsAffected, lastInsertRowid: option<int>}`; `Sql.get(rs, i,
+      column)` membaca satu sel.
+    - **Driver (D87):** `Sql.t` adalah record fungsi milik driver:
+      - `dialect` (`"sqlite"`, `"postgres"`), yang dipakai D102 di M6;
+      - `execute(sql, args, named)` dan `executeMultiple`;
+      - `begin()`, yang memberi `Sql.t` pada satu koneksi di dalam
+        transaksi, dan fungsi untuk mengakhirinya (`true` untuk commit);
+      - `close`.
+    - **Ditulis sekali di `Sql` untuk semua driver:**
+      - `execute(db, sql, args, ~named=?)`, dengan `~named` untuk
+        placeholder `:name`;
+      - `transaction(db, tx => ...)`, yang memberi `result<result<'a, 'e>,
+        sqlError>`: commit saat `Ok`, rollback saat `Error`, dan rollback
+        lalu panic diteruskan saat panic;
+      - `batch(db, [Sql.statement(sql, ~args, ~named)])`, semua atau tidak
+        sama sekali, di atas `transaction`.
+    - **Pool:** `Sql.Pool.make(~max, connect)` dan `Sql.Pool.use(pool, c =>
+      ...)`, generik di atas `Channel`.
+      - Koneksi dibuka saat dibutuhkan, paling banyak `~max`; task lain
+        menunggu.
+      - Koneksi yang gagal dengan `Connection`, atau panic, dibuang dan
+        dibuka ulang nanti.
+      - Dipakai driver yang membuka koneksi sendiri (`hex/postgres`).
+        Cache prepared statement per koneksi ada di driver (T135), karena
+        bentuknya milik protokolnya.
+    - **Test:**
+      - `sql_runs_statements_through_a_driver`, dengan driver Hex di
+        memori: argumen urut dan bernama, error database, `batch`,
+        `transaction` dengan `Error` dan panic, `Sql.get`, dan pool (10
+        task, paling banyak 2 koneksi sekaligus, 3 dibuka karena satu
+        rusak);
+      - snapshot `sql_signatures_like_turso`.
 - [ ] **T132: `@deriving(sql)`** (stdlib §6): `Sql.rows(rs)` memetakan
   baris ke record, dan argumen bisa dibuat dari record. Aturan kolomnya
   sama dengan `@deriving(table)` di M6 (D102): tipe dasar, `option`

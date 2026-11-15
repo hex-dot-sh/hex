@@ -1,0 +1,19 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+Ok({columns: [], rows: [], rowsAffected: 1, lastInsertRowid: Some(1)})
+Ok({columns: [], rows: [], rowsAffected: 1, lastInsertRowid: Some(2)})
+Error(empty name (CONSTRAINT))
+[Text("ann")],[Text("bob")]
+Error(empty name (CONSTRAINT))
+[Text("ann")],[Text("bob")]
+Ok(2)
+[Text("ann")],[Text("bob")],[Int(4)],[Bool(true)]
+Ok(Error("changed my mind"))
+[Text("ann")],[Text("bob")],[Int(4)],[Bool(true)]
+Error("index 3 out of bounds for array of length 1")
+[Text("ann")],[Text("bob")],[Int(4)],[Bool(true)]
+(Some(Text("bob")), None, None)
+opened 3, at most 2 at once
+1 broke, 10 ran
