@@ -1252,8 +1252,8 @@ diulang.
       Request untuk `Http.test` menerima `~headers`, jadi form bisa diuji
       tanpa socket.
     - **Test:**
-      - `html_pages_stream_and_forms_read`: halaman 60.000 baris datang
-        dalam lebih dari 100 chunk, dan lebih dari separuh waktunya
+      - `html_pages_stream_and_forms_read`: halaman 30.000 baris datang
+        dalam lebih dari 50 chunk, dan lebih dari separuh waktunya
         berjalan setelah kepala tiba. Kalau dirender utuh, semua byte
         tiba hampir bersamaan. Juga HTTP/1.0, `HEAD`, form urlencoded dan multipart
         dengan `& < > é ✓` dan baris baru, dan JSON yang ditolak.

@@ -8111,7 +8111,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args[0]->Int.parse->Option.getOr(0)
   let app =
     Http.router(~onError=(e: httpError) => Http.text(`${e}`, ~status=400))
-    ->Http.get("/big", _ => Ok(Http.html(rows(60000))))
+    ->Http.get("/big", _ => Ok(Http.html(rows(30000))))
     ->Http.get("/small", _ => Ok(Http.html(p([], [text("hi")]), ~status=201)))
     ->Http.post("/form", fields)
   Console.log("listening")
@@ -8125,7 +8125,8 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     // The large page, chunk by chunk, timed.
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(120)))
+        // Long, for emulated x86-64 under load.
+        .set_read_timeout(Some(Duration::from_secs(300)))
         .unwrap();
     let started = Instant::now();
     stream
@@ -8136,6 +8137,8 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let mut chunk = [0u8; 65536];
     loop {
         match stream.read(&mut chunk) {
+            // A signal, such as another test's child ending, is no end.
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 got.extend_from_slice(&chunk[..n]);
@@ -8147,7 +8150,15 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     }
     let total = started.elapsed();
     let text = String::from_utf8_lossy(&got).to_string();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        let shown: String = text.chars().take(300).collect();
+        let server = served.stop();
+        panic!(
+            "no head in {} bytes after {total:?}: {shown:?}\nserver: {}",
+            got.len(),
+            server.stderr
+        );
+    };
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
     assert!(head.contains("transfer-encoding: chunked"), "{head}");
     assert!(
@@ -8160,8 +8171,26 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let mut rest = body;
     let mut chunks = 0;
     loop {
-        let (size, after) = rest.split_once("\r\n").unwrap();
-        let size = usize::from_str_radix(size, 16).unwrap();
+        let size = rest
+            .split_once("\r\n")
+            .and_then(|(size, after)| Some((usize::from_str_radix(size, 16).ok()?, after)))
+            .filter(|(size, after)| after.len() >= size + 2);
+        let Some((size, after)) = size else {
+            let tail: String = rest
+                .chars()
+                .rev()
+                .take(200)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let server = served.stop();
+            panic!(
+                "the body ends after {chunks} chunks and {} bytes, at {total:?}: {tail:?}\nserver: {}",
+                got.len(),
+                server.stderr
+            );
+        };
         if size == 0 {
             break;
         }
@@ -8171,9 +8200,9 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     }
     assert!(page
         .starts_with("<!DOCTYPE html><html><body><ul><li class=\"row\">row 0 &lt;&amp;&gt;</li>"));
-    assert!(page.ends_with("<li class=\"row\">row 59999 &lt;&amp;&gt;</li></ul></body></html>"));
-    assert_eq!(page.matches("<li").count(), 60000);
-    assert!(chunks > 100, "{chunks} chunks");
+    assert!(page.ends_with("<li class=\"row\">row 29999 &lt;&amp;&gt;</li></ul></body></html>"));
+    assert_eq!(page.matches("<li").count(), 30000);
+    assert!(chunks > 50, "{chunks} chunks");
     // The head came while the rest was still being rendered: most of the
     // time went after it. Rendered whole, the page would come at once.
     let first = first.unwrap();

@@ -460,7 +460,10 @@ fn shutdown_waits_only_the_grace_time() {
     // then is cancelled (T69).
     let cancelled = Arc::new(AtomicUsize::new(0));
     let count = cancelled.clone();
+    let started = Arc::new(AtomicUsize::new(0));
+    let begun = started.clone();
     let handler: Handler = Arc::new(move |_: &Request| {
+        begun.fetch_add(1, Ordering::AcqRel);
         while !hex_runtime::reactor::sleep_unless_cancelled(Duration::from_millis(20), true) {}
         count.fetch_add(1, Ordering::AcqRel);
         Response::text(200, "stopped")
@@ -469,10 +472,16 @@ fn shutdown_waits_only_the_grace_time() {
         grace_time: Duration::from_millis(300),
         ..Limits::default()
     };
-    let took = serve_until_shutdown(limits, handler, |port, shutdown| {
+    let took = serve_until_shutdown(limits, handler, move |port, shutdown| {
         let mut s = connect(port);
         s.write_all(GET).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        // Once the request runs, not after a fixed time, which an emulated
+        // machine may not reach.
+        let waited = Instant::now();
+        while started.load(Ordering::Acquire) == 0 {
+            assert!(waited.elapsed() < Duration::from_secs(10), "never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         shutdown();
         let mut rest = Vec::new();
         let _ = s.read_to_end(&mut rest);
