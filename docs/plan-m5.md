@@ -1802,6 +1802,12 @@ statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
         di-demangle.
       - Jarak geser ASLR dihitung dari alamat `hex_start` yang ditulis
         runtime.
+    - **Frame pointer di runtime:** di x86-64 Linux Rust tidak
+      menyimpannya secara bawaan. Akibatnya walk dari dalam runtime
+      kehilangan fungsi Hex pemanggilnya: salinan tercatat di `Hot.main`,
+      bukan `Hot.grow`. Karena itu `.cargo/config.toml` memasang
+      `-C force-frame-pointers=yes` untuk target itu. macOS dan arm64
+      sudah menyimpannya.
     - **`--release`:** LLVM meng-inline fungsi kecil, jadi waktunya
       tercatat di pemanggilnya, sampai ke `hex_main`. Ini dijelaskan di
       `--help` dan di spec (stdlib §7, Profiling).

@@ -2,3 +2,9 @@
 # LLVM 19 for the optional `llvm` feature (D60, T92): Homebrew's `llvm@19`
 # on Apple silicon. A value set in the environment, as Docker's, wins.
 LLVM_SYS_191_PREFIX = "/opt/homebrew/opt/llvm@19"
+
+# `hex prof` (T139, D125) walks frame pointers through the runtime's
+# functions too. Rust keeps them by default on macOS and on arm64, but not
+# on x86-64 Linux.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))']
+rustflags = ["-C", "force-frame-pointers=yes"]
