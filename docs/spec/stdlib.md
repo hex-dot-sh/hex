@@ -274,6 +274,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 - **Fixtures:** a `testdata/` folder beside the tests holds inputs and golden files; `Test.golden(name, output)` compares, and `hex test -update` rewrites them.
 - **Serial tests:** a test that touches shared real resources calls `Test.serial()`.
 - **Fuzz corpus:** failing inputs are saved under `testdata/fuzz/` and rerun as ordinary tests.
+- **Benchmarks:** as in Go, each prints its iterations, nanoseconds, bytes and allocations per iteration; `Bench.loop` runs once per benchmark, in rounds that grow until one lasts `-benchtime` (1 s).
 
 ```rescript
 // strings_test.hex
@@ -304,6 +305,7 @@ hex test                      # every package
 hex test ./net/...            # one subtree
 hex test -run Split           # tests whose name matches
 hex test -bench Split         # benchmarks
+hex test -bench . -benchtime 100x  # each benchmark 100 times (or 2s)
 hex test -fuzz fuzzSplitJoin  # fuzz until stopped
 hex test -cover               # coverage report
 ```

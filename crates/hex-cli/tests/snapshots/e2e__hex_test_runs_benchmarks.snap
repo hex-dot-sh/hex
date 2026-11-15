@@ -1,0 +1,16 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: bench_masked(&counted.stdout)
+---
+--- FAIL: testLoopOutside
+    panic: Bench.loop runs only in a benchmark, under "hex test -bench"
+      at std/bench.hex:16:5
+benchSplit 100 <ns> ns/op 196 B/op 5 allocs/op
+benchAdd 100 <ns> ns/op 0 B/op 0 allocs/op
+--- FAIL: benchChecked
+    src/words_test.hex:10:3: Test.equal
+      got:  2
+      want: 3
+--- FAIL: benchNothing
+    the benchmark did not call Bench.loop
+FAIL  benches  1 of 2 tests failed, 2 of 4 benchmarks failed  <t>

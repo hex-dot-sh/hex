@@ -4865,6 +4865,122 @@ fn test_equal_uses_builtin_impls() {
     insta::assert_snapshot!(run.stdout);
 }
 
+/// `hex test` output with each benchmark's time as `<ns>` and its columns
+/// joined by one space.
+fn bench_masked(stdout: &str) -> String {
+    stdout
+        .lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words.iter().position(|w| *w == "ns/op") {
+                Some(at) if at > 0 => {
+                    let mut words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+                    words[at - 1] = "<ns>".to_string();
+                    format!("{}\n", words.join(" "))
+                }
+                _ => format!("{line}\n"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn hex_test_runs_benchmarks() {
+    // T137 (stdlib §7): `bench...` functions with `Bench.loop`, run by
+    // `-bench` after the tests, one at a time, as Go's: iterations, time,
+    // bytes and allocations per iteration. `-benchtime 100x` runs 100; a
+    // time grows the rounds until one lasts it. A benchmark that never
+    // calls `Bench.loop`, or fails a check, fails; `Bench.loop` outside a
+    // benchmark panics. Without `-bench`, none run.
+    let words = "pub let split = (text: string): array<string> => text->String.split(\",\")\n\
+                 pub let add = (a: int, b: int): int => a + b\n";
+    let tests = r#"let testSplit = () => Test.equal(Words.split("a,b"), ["a", "b"])
+
+let testLoopOutside = () => Bench.loop(() => 1)
+
+let benchSplit = () => Bench.loop(() => Words.split("a,b,c,d"))
+
+let benchAdd = () => Bench.loop(() => Words.add(1, 2))
+
+let benchChecked = () => {
+  Test.equal(Words.add(1, 1), 3)
+  Bench.loop(() => Words.add(1, 2))
+}
+
+let benchNothing = () => ()
+"#;
+    let files = [
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        ),
+        ("src/words.hex", words),
+        ("src/words_test.hex", tests),
+    ];
+    let counted = hex_test("benches", &files, &["-bench", ".", "-benchtime", "100x"]);
+    assert_eq!(counted.status, 1, "{}", counted.stderr);
+    assert_eq!(counted.stderr, "");
+    insta::assert_snapshot!(bench_masked(&counted.stdout));
+
+    // A time: the rounds grow past one iteration.
+    let timed = hex_test(
+        "benches-timed",
+        &files,
+        &["-run", "Split", "-bench", "Split", "-benchtime", "20ms"],
+    );
+    assert_eq!(timed.status, 0, "{}", timed.stdout);
+    let line = timed.stdout.lines().next().unwrap_or_default();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    assert_eq!(words.first(), Some(&"benchSplit"), "{}", timed.stdout);
+    let n: u64 = words[1].parse().unwrap();
+    assert!(n > 1, "{line}");
+    assert!(line.ends_with("B/op       5 allocs/op"), "{line}");
+    assert_eq!(
+        timed.stdout.lines().nth(1),
+        Some("ok    benches-timed  1 test, 1 benchmark  <t>")
+    );
+
+    // Without `-bench`, only the tests.
+    let plain = hex_test("benches-plain", &files, &["-run", "Split"]);
+    assert_eq!(plain.stdout, "ok    benches-plain  1 test  <t>\n");
+
+    // A `-benchtime` that is neither a time nor a count.
+    let bad = hex_test(
+        "benches-bad",
+        &files,
+        &["-bench", ".", "-benchtime", "soon"],
+    );
+    assert_eq!(bad.status, 2);
+    assert!(
+        bad.stderr
+            .contains("`-benchtime soon` is not a time or a count"),
+        "{}",
+        bad.stderr
+    );
+
+    // A benchmark must be `() => unit`.
+    let wrong = hex_test(
+        "benches-wrong",
+        &[
+            files[0],
+            files[1],
+            (
+                "src/words_test.hex",
+                "let benchWords = (n: int) => Bench.loop(() => n)\n",
+            ),
+        ],
+        &["-bench", "."],
+    );
+    assert_eq!(wrong.status, 1);
+    assert!(
+        wrong
+            .stderr
+            .contains("error: the benchmark `benchWords` must take nothing and give `unit`"),
+        "{}",
+        wrong.stderr
+    );
+}
+
 #[test]
 fn hex_test_reports_failures() {
     // T76 (stdlib §7, D42, D48.8, D49): a failed `Test.equal` with the

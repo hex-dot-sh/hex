@@ -1663,10 +1663,49 @@ statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
 
 ### F7. Test, profil dan CLI
 
-- [ ] **T137: `Bench` dan `hex test -bench`** (stdlib §6–7): fungsi
+- [x] **T137: `Bench` dan `hex test -bench`** (stdlib §6–7): fungsi
   `bench...` dengan `Bench.loop`, waktu per iterasi dan alokasi per
   iterasi (dari `HEX_STATS`), seperti Go. Test: snapshot keluaran dengan
   waktu yang disamarkan.
+  - **Catatan hasil (2026-11-15):**
+    - **Nama:** fungsi `bench...` di file `_test.hex` dikumpulkan seperti
+      `test...` dan `example...` (`is_bench_name`, `res.benches`). Ia
+      harus `() => unit`; kalau tidak, ada error yang menyarankan
+      `() => Bench.loop(() => ...)`.
+    - **`Bench.loop(f)`** (`lib/std/bench.hex`): bertanya ke runtime
+      (`hex_bench_next`) berapa iterasi untuk ronde berikutnya. Panic di
+      luar benchmark.
+    - **Ronde** (`hex-runtime/src/bench.rs`), seperti Go:
+      - Mulai dari 1, lalu prediksi dari ronde sebelumnya ditambah 20%,
+        paling sedikit satu lebih dan paling banyak 100 kali, sampai satu
+        ronde selama `-benchtime` (1 detik).
+      - `-benchtime 100x` menjalankan satu ronde berisi 100.
+      - Ronde terakhir adalah ukurannya: ns, byte dan alokasi heap per
+        iterasi dari semua thread. Penghitung `HEX_STATS` dinyalakan
+        tanpa laporannya di akhir program (`enable_quietly`).
+    - **Runner:** dengan `-bench pola` (`.` untuk semua), benchmark jalan
+      setelah test, satu per satu, masing-masing di task sendiri dengan
+      konteks `Case`, jadi `Test.equal` di dalamnya juga bisa gagal.
+      - Satu baris per benchmark dicetak begitu ia selesai, rata kiri
+        seperti `go test -bench`.
+      - Benchmark yang tidak memanggil `Bench.loop`, atau gagal cek,
+        menjadi `--- FAIL`.
+      - Baris akhir menyebut benchmark-nya: `ok    pkg  1 test, 2
+        benchmarks`, atau `1 of 4 benchmarks failed`.
+    - **CLI:** `hex test -bench <pola> -benchtime <waktu>`. Waktunya
+      `1s`, `500ms`, `2m` atau `100x`; nilai lain adalah error pemakaian.
+      Spec §7 kini menyebut `-benchtime` dan bentuk keluarannya.
+    - **Test:**
+      - `hex_test_runs_benchmarks` (e2e), dengan snapshot yang waktunya
+        disamarkan. Isinya `-benchtime 100x` (iterasi dan alokasi
+        tetap), waktu `20ms` yang membuat ronde tumbuh, tanpa `-bench`,
+        `-benchtime` yang salah, tanda tangan yang salah, benchmark tanpa
+        `Bench.loop` atau yang gagal cek, `Bench.loop` di dalam test, dan
+        `HEX_LEAK_CHECK`;
+      - unit test runtime untuk `-benchtime`, prediksi ronde, dan baris
+        laporan.
+    - Benchmark dibangun seperti test, dengan Cranelift; `--release`
+      untuk `hex test` belum ada.
 - [ ] **T138: `hex test -fuzz`** (stdlib §7, D91): input dari tipe
   parameter, shrinking, korpus di `testdata/fuzz/` yang dijalankan ulang
   sebagai test biasa. Test: target yang gagal untuk string tertentu

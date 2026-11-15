@@ -364,6 +364,7 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_http_serve_tls",
     "hex_test_add",
     "hex_test_add_example",
+    "hex_test_add_bench",
     "hex_test_run",
     "hex_arena_leave",
 ];

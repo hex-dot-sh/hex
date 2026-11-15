@@ -14,6 +14,7 @@
 pub mod alloc;
 pub mod arena;
 pub mod array;
+pub mod bench;
 pub mod blocking;
 pub mod bytes;
 pub mod channel;

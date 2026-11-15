@@ -1,0 +1,24 @@
+// Bench (stdlib §7, T137): the benchmarks of `hex test -bench`, as Go's.
+// A function named `bench...` in a `_test.hex` file calls `Bench.loop`
+// once, with the code to measure. The runner says how many times to run
+// it in each round, from 1 up until a round lasts `-benchtime` (1 s), and
+// reports the last round: the time and the allocations per iteration.
+
+// How many iterations the next round runs: 0 when the benchmark has its
+// measure, -1 outside a benchmark.
+let next: () => int
+
+/// Runs `f` as many times as the benchmark needs, in rounds, and keeps
+/// what it gives alive no longer than an iteration.
+pub let loop = (f: () => 'a): unit => {
+  let mut n = next()
+  if n < 0 {
+    panic(`Bench.loop runs only in a benchmark, under "hex test -bench"`)
+  }
+  while n > 0 {
+    for _ in 1 to n {
+      let _ = f()
+    }
+    n = next()
+  }
+}

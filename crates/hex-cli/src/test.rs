@@ -19,12 +19,12 @@ use crate::build;
 use crate::cli::{self, FAILED};
 use crate::package;
 
-const USAGE: &str = "hex test [-v] [-run <pattern>]";
+const USAGE: &str = "hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>]";
 
 pub const HELP: &str = "\
 hex test - run the package's tests
 
-Usage: hex test [-v] [-run <pattern>]
+Usage: hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>]
 
 In a directory that has `hex.toml`, builds the tests in every `_test.hex`
 file under `src/` with the modules they test, and runs them. A test is a
@@ -34,11 +34,19 @@ A function named `example...` is a checked example: `hex test` runs it and
 compares what it prints with the `// Output:` comment at its end.
 Tests run at the same time. Only failures are printed, then one line for
 the package; the exit status is 1 when a test failed.
+A function named `bench...` is a benchmark: it calls `Bench.loop` with
+the code to measure. With `-bench`, the benchmarks run after the tests,
+one at a time, and each prints its iterations, time, bytes and
+allocations per iteration, as `go test -bench` does.
 
 Options:
   -v               Print every test, passed or not
   -run <pattern>   Run only the tests whose name contains the pattern;
                    `testSplit/empty` also picks subtests by name
+  -bench <pattern> Run the benchmarks whose name contains the pattern;
+                   `.` runs them all
+  -benchtime <t>   How long each benchmark runs, as `1s` (the default),
+                   `500ms` or `2m`; or how many times, as `100x`
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -47,6 +55,8 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     let mut verbose = false;
     let mut pattern = None;
+    let mut bench = None;
+    let mut benchtime = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -54,6 +64,21 @@ pub fn run(args: &[String]) -> ExitCode {
             "-run" => match args.next() {
                 Some(p) => pattern = Some(p.clone()),
                 None => return usage("`-run` needs a pattern, as in `-run Split`"),
+            },
+            "-bench" => match args.next() {
+                Some(p) => bench = Some(p.clone()),
+                None => {
+                    return usage("`-bench` needs a pattern, as in `-bench Split`, or `.` for all")
+                }
+            },
+            "-benchtime" => match args.next() {
+                Some(t) if is_benchtime(t) => benchtime = Some(t.clone()),
+                Some(t) => {
+                    return usage(&format!(
+                        "`-benchtime {t}` is not a time or a count; write `1s`, `500ms` or `100x`"
+                    ))
+                }
+                None => return usage("`-benchtime` needs a time, as in `-benchtime 2s`"),
             },
             _ => return usage(&format!("unknown argument `{arg}`")),
         }
@@ -96,6 +121,12 @@ pub fn run(args: &[String]) -> ExitCode {
     if let Some(pattern) = &pattern {
         command.arg("-run").arg(pattern);
     }
+    if let Some(bench) = &bench {
+        command.arg("-bench").arg(bench);
+    }
+    if let Some(benchtime) = &benchtime {
+        command.arg("-benchtime").arg(benchtime);
+    }
     let status = command.status();
     let _ = std::fs::remove_file(&binary);
     match status {
@@ -109,6 +140,19 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::from(FAILED)
         }
     }
+}
+
+/// Whether `text` is a `-benchtime`: a count such as `100x`, or a positive
+/// number with `ns`, `us`, `ms`, `s` or `m`, as the runner reads it.
+fn is_benchtime(text: &str) -> bool {
+    if let Some(count) = text.strip_suffix('x') {
+        return count.parse::<u64>().is_ok_and(|n| n > 0);
+    }
+    ["ns", "us", "ms", "s", "m"].iter().any(|unit| {
+        text.strip_suffix(unit)
+            .and_then(|n| n.parse::<f64>().ok())
+            .is_some_and(|n| n > 0.0 && n.is_finite())
+    })
 }
 
 fn usage(message: &str) -> ExitCode {

@@ -215,6 +215,8 @@ pub struct Resolution {
     /// comment (stdlib §7, T112). `None` when that comment is missing or
     /// not at the end; the diagnostic is already recorded.
     pub examples: Vec<Example>,
+    /// Benchmarks, `bench...`, for `hex test -bench` (stdlib §7, T137).
+    pub benches: Vec<DefId>,
     pub diagnostics: Vec<Diagnostic>,
     /// For completion (T114): the names in scope where the name at the
     /// probe offset of [`resolve_program_at`] is used, innermost first,
@@ -430,6 +432,12 @@ pub fn is_test_name(name: &str) -> bool {
 /// uppercase letter, a digit or `_`, as in `exampleSplit` (stdlib §7, T112).
 pub fn is_example_name(name: &str) -> bool {
     prefixed(name, "example")
+}
+
+/// Whether `name` names a benchmark: `bench`, then nothing or an uppercase
+/// letter, a digit or `_`, as in `benchSplit` (stdlib §7, T137).
+pub fn is_bench_name(name: &str) -> bool {
+    prefixed(name, "bench")
 }
 
 fn prefixed(name: &str, prefix: &str) -> bool {
@@ -1409,6 +1417,8 @@ impl<'a> Resolver<'a> {
                                 }
                             };
                             self.res.examples.push(Example { id, output });
+                        } else if is_bench_name(&name.text) {
+                            self.res.benches.push(id);
                         }
                     }
                 }

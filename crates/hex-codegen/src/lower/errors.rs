@@ -319,6 +319,22 @@ impl Lowerer<'_> {
                 ),
             );
         }
+        for id in b.cx.res.benches.clone() {
+            let span = b.cx.res.def(id).span.unwrap_or(Span::empty(0));
+            let name = b.cx.res.def(id).name.clone();
+            let instance = b.cx.instance(id, HashMap::new(), span);
+            let code = b.cx.function_code(instance, &[], Ty::Unit);
+            let address = b.let_(U64, Value::FuncAddr(code));
+            let closure = b.construct_fields(0, vec![address]);
+            let name_id = b.cx.string(&name);
+            let text = b.let_(Ty::Obj, Value::Const(Const::Str(name_id)));
+            let caller = b.cx.unit_caller();
+            let call = b.let_(U64, Value::FuncAddr(caller));
+            b.let_(
+                Ty::Unit,
+                Value::Runtime("hex_test_add_bench", vec![text, closure, call]),
+            );
+        }
         let status = b.let_(I32, Value::Runtime("hex_test_main", Vec::new()));
         b.let_(Ty::Unit, Value::Call(release, Vec::new()));
         b.leave(Stmt::Return(status));

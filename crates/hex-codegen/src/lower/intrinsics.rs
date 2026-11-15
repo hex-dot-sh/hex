@@ -213,6 +213,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Test", "unequal", "hex_test_unequal"),
     ("Test", "failed", "hex_test_error"),
     ("Test", "returned", "hex_test_returned"),
+    ("Bench", "next", "hex_bench_next"),
 ];
 
 /// How a `Shared` cell or a channel keeps a value (see

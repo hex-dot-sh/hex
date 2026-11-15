@@ -1804,6 +1804,9 @@ impl Checker<'_> {
             if test.is_some_and(|id| self.res.examples.iter().any(|example| example.id == *id)) {
                 self.example_signature(name, &value);
             }
+            if test.is_some_and(|id| self.res.benches.contains(id)) {
+                self.bench_signature(name, &value);
+            }
         }
         let mut names = Vec::new();
         names_in(&binding.pattern, &mut names);
@@ -1863,15 +1866,7 @@ impl Checker<'_> {
     /// An example is `() => unit` (stdlib §7). Its printed output is checked
     /// against `// Output:`, so it does not return a `result`.
     fn example_signature(&mut self, name: &Name, value: &Type) {
-        let fits = match self.subst.resolve(value) {
-            Type::Fun(params, ret) if params.is_empty() => match self.subst.resolve(&ret) {
-                Type::Con(TyCon::Unit, _) => true,
-                Type::Var(_) => self.subst.unify(&ret, &Type::unit()).is_ok(),
-                _ => false,
-            },
-            _ => false,
-        };
-        if fits {
+        if self.gives_unit(value) {
             return;
         }
         let [shown] = self.show(&[value]).try_into().expect("one");
@@ -1887,6 +1882,38 @@ impl Checker<'_> {
                  write `() => { ... }` and end it with `// Output:` (stdlib §7)",
             ),
         );
+    }
+
+    /// Checks that the benchmark `name` is `() => unit` (stdlib §7, T137).
+    fn bench_signature(&mut self, name: &Name, value: &Type) {
+        if self.gives_unit(value) {
+            return;
+        }
+        let [shown] = self.show(&[value]).try_into().expect("one");
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(
+                format!("the benchmark `{text}` must take nothing and give `unit`"),
+                name.span,
+            )
+            .with_label(format!("its type is `{shown}`"))
+            .with_help(
+                "a function named `bench...` in a `_test.hex` file is a benchmark: \
+                 write `() => Bench.loop(() => ...)` (stdlib §7)",
+            ),
+        );
+    }
+
+    /// Whether `value` is `() => unit`, fixing a return type nothing fixed.
+    fn gives_unit(&mut self, value: &Type) -> bool {
+        match self.subst.resolve(value) {
+            Type::Fun(params, ret) if params.is_empty() => match self.subst.resolve(&ret) {
+                Type::Con(TyCon::Unit, _) => true,
+                Type::Var(_) => self.subst.unify(&ret, &Type::unit()).is_ok(),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// Replaces the types of the bindings at `names` by their schemes.

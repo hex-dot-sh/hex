@@ -18,12 +18,15 @@
 //!
 //! The arguments, which `hex test` gives: `-package name`, `-v`, and
 //! `-run pattern`, where each `/`-separated part of the pattern must be in
-//! the name of the test, and of its subtest, at that depth.
+//! the name of the test, and of its subtest, at that depth. With `-bench
+//! pattern` (`.` for all), the benchmarks whose name has it run after the
+//! tests, one at a time, each `-benchtime` long (see [`crate::bench`]).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::bench::{parse_benchtime, BenchTime};
 use crate::object::{hex_dec, hex_share, Header};
 use crate::scope::Cancel;
 use crate::string::bytes;
@@ -85,6 +88,7 @@ struct Registered {
 unsafe impl Send for Registered {}
 
 static TESTS: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
+static BENCHES: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
 
 /// # Safety
 ///
@@ -158,6 +162,32 @@ pub unsafe extern "C" fn hex_test_add_example(
         });
 }
 
+/// Registers the benchmark `name`, which `call` runs `closure` for (T137).
+/// Takes over both.
+///
+/// # Safety
+///
+/// As for [`hex_test_add`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_add_bench(name: *const Header, closure: *mut Header, call: u64) {
+    unsafe { hex_share(closure) };
+    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
+    let name = unsafe {
+        let text = text(name);
+        hex_dec(name.cast_mut());
+        text
+    };
+    BENCHES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Registered {
+            name,
+            closure,
+            call,
+            example: None,
+        });
+}
+
 /// Appends `bytes` and a newline to the running example's output.
 /// `false` when this task is not capturing.
 pub fn capture_stdout(bytes: &[u8]) -> bool {
@@ -179,6 +209,8 @@ struct Options {
     package: String,
     verbose: bool,
     run: Option<String>,
+    bench: Option<String>,
+    benchtime: BenchTime,
 }
 
 fn options() -> Options {
@@ -188,6 +220,12 @@ fn options() -> Options {
         match arg.as_str() {
             "-v" => options.verbose = true,
             "-run" => options.run = args.next(),
+            "-bench" => options.bench = args.next(),
+            "-benchtime" => {
+                if let Some(time) = args.next().as_deref().and_then(parse_benchtime) {
+                    options.benchtime = time;
+                }
+            }
             "-package" => options.package = args.next().unwrap_or_default(),
             _ => {}
         }
@@ -250,7 +288,86 @@ pub extern "C" fn hex_test_main() -> i32 {
     }
     crate::scope::park_until(|| left.load(Ordering::Acquire) == 0);
     drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
-    report(&cases, &options, started.elapsed().as_secs_f64())
+    let (failures, failed, subtests) = failures(&cases, options.verbose);
+    crate::io::write_stdout(failures.as_bytes());
+    let (benches, benches_failed) = run_benches(&options);
+    let line = summary(
+        &options.package,
+        (cases.len(), failed, subtests),
+        (benches, benches_failed),
+        started.elapsed().as_secs_f64(),
+    );
+    crate::io::write_stdout(line.as_bytes());
+    i32::from(failed + benches_failed > 0)
+}
+
+/// Whether `-bench` asks for the benchmark `name`: `.` or an empty
+/// pattern asks for all, as in `go test -bench .`.
+fn bench_wanted(pattern: &str, name: &str) -> bool {
+    pattern.is_empty() || pattern == "." || name.contains(pattern)
+}
+
+/// Runs the benchmarks `-bench` asks for, one at a time, printing a line
+/// for each as it ends; gives how many ran and how many failed.
+fn run_benches(options: &Options) -> (usize, usize) {
+    let registered: Vec<Registered> =
+        std::mem::take(&mut *BENCHES.lock().unwrap_or_else(|e| e.into_inner()));
+    let (wanted, unwanted): (Vec<Registered>, Vec<Registered>) =
+        registered.into_iter().partition(|bench| {
+            options
+                .bench
+                .as_deref()
+                .is_some_and(|pattern| bench_wanted(pattern, &bench.name))
+        });
+    for bench in unwanted {
+        // SAFETY: the registered reference, never run.
+        unsafe { hex_dec(bench.closure) };
+    }
+    if wanted.is_empty() {
+        return (0, 0);
+    }
+    crate::stats::enable_quietly();
+    let width = wanted.iter().map(|b| b.name.len()).max().unwrap_or(0);
+    let count = wanted.len();
+    let mut failed = 0;
+    for bench in wanted {
+        let case = Case::new(bench.name.clone());
+        let name = bench.name.clone();
+        crate::bench::begin(options.benchtime);
+        let finished = Arc::new(AtomicBool::new(false));
+        let waiter: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(Waker::current()));
+        let (done, wake, ran) = (finished.clone(), waiter.clone(), case.clone());
+        let spawned = crate::sched::spawn(move || {
+            let bench = bench;
+            let scope = Cancel::with_context(ran.clone());
+            scope.run(|| run_case(&ran, &bench));
+            let waiter = wake.lock().unwrap_or_else(|e| e.into_inner());
+            done.store(true, Ordering::Release);
+            if let Some(waker) = *waiter {
+                waker.wake();
+            }
+        });
+        if spawned.is_err() {
+            eprintln!("hex test: cannot start a task for {name}");
+            return (count, count);
+        }
+        crate::scope::park_until(|| finished.load(Ordering::Acquire));
+        drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
+        let measure = crate::bench::end();
+        let mut out = String::new();
+        match measure {
+            Some(m) if !case.failed() => out.push_str(&crate::bench::line(&name, width, &m)),
+            _ => {
+                failed += 1;
+                if !case.failed() {
+                    case.fail(["the benchmark did not call Bench.loop".to_string()]);
+                }
+                write_case(&mut out, &case, false);
+            }
+        }
+        crate::io::write_stdout(out.as_bytes());
+    }
+    (count, failed)
 }
 
 /// Runs the closure of `case` on this task, in its scope.
@@ -286,7 +403,9 @@ fn run_case(case: &Case, test: &Registered) {
     }
 }
 
-fn report(cases: &[Arc<Case>], options: &Options, seconds: f64) -> i32 {
+/// The report of the tests' failures, with `verbose` their passes too;
+/// how many tests failed, and how many subtests ran.
+fn failures(cases: &[Arc<Case>], verbose: bool) -> (String, usize, usize) {
     let mut out = String::new();
     let mut failed = 0;
     let mut subtests = 0;
@@ -295,9 +414,18 @@ fn report(cases: &[Arc<Case>], options: &Options, seconds: f64) -> i32 {
             failed += 1;
         }
         subtests += count(case);
-        write_case(&mut out, case, options.verbose);
+        write_case(&mut out, case, verbose);
     }
-    let tests = cases.len();
+    (out, failed, subtests)
+}
+
+/// The last line: the package, and how its tests and benchmarks went.
+fn summary(
+    name: &str,
+    (tests, failed, subtests): (usize, usize, usize),
+    (benches, benches_failed): (usize, usize),
+    seconds: f64,
+) -> String {
     let plural = |n: usize, word: &str| {
         if n == 1 {
             format!("{n} {word}")
@@ -305,25 +433,31 @@ fn report(cases: &[Arc<Case>], options: &Options, seconds: f64) -> i32 {
             format!("{n} {word}s")
         }
     };
-    let detail = if subtests > 0 {
-        format!(" ({})", plural(subtests, "subtest"))
-    } else {
-        String::new()
-    };
-    let name = &options.package;
-    if failed > 0 {
+    let mut text = if failed > 0 {
         let of = if tests == 1 { "test" } else { "tests" };
-        out.push_str(&format!(
-            "FAIL  {name}  {failed} of {tests} {of} failed{detail}  {seconds:.2}s\n"
-        ));
+        format!("{failed} of {tests} {of} failed")
     } else {
-        out.push_str(&format!(
-            "ok    {name}  {}{detail}  {seconds:.2}s\n",
-            plural(tests, "test")
-        ));
+        plural(tests, "test")
+    };
+    if subtests > 0 {
+        text.push_str(&format!(" ({})", plural(subtests, "subtest")));
     }
-    crate::io::write_stdout(out.as_bytes());
-    i32::from(failed > 0)
+    if benches_failed > 0 {
+        let of = if benches == 1 {
+            "benchmark"
+        } else {
+            "benchmarks"
+        };
+        text.push_str(&format!(", {benches_failed} of {benches} {of} failed"));
+    } else if benches > 0 {
+        text.push_str(&format!(", {}", plural(benches, "benchmark")));
+    }
+    let status = if failed + benches_failed > 0 {
+        "FAIL"
+    } else {
+        "ok  "
+    };
+    format!("{status}  {name}  {text}  {seconds:.2}s\n")
 }
 
 fn failed_deep(case: &Case) -> bool {

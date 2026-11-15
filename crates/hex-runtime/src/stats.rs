@@ -24,6 +24,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Whether the counts are printed as the program ends: with `HEX_STATS`,
+/// not when only a benchmark counts (T137).
+static REPORTED: AtomicBool = AtomicBool::new(false);
 
 /// The counts of one thread.
 #[derive(Default)]
@@ -58,8 +61,14 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
-/// Turns counting on.
+/// Turns counting on, and the report as the program ends.
 pub fn enable() {
+    ENABLED.store(true, Ordering::Relaxed);
+    REPORTED.store(true, Ordering::Relaxed);
+}
+
+/// Turns counting on without the report, for `hex test -bench` (T137).
+pub fn enable_quietly() {
     ENABLED.store(true, Ordering::Relaxed);
 }
 
@@ -77,9 +86,21 @@ pub fn bump(counter: &AtomicU64, by: u64) {
     counter.fetch_add(by, Ordering::Relaxed);
 }
 
+/// The heap allocations and their bytes so far, of all threads, for a
+/// benchmark's measure (T137); zero while counting is off.
+pub fn allocations() -> (u64, u64) {
+    let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter().fold((0, 0), |(allocs, bytes), c| {
+        (
+            allocs + c.allocated.load(Ordering::Relaxed),
+            bytes + c.bytes.load(Ordering::Relaxed),
+        )
+    })
+}
+
 /// The line to print as the program ends, if counting is on.
 pub fn report() -> Option<String> {
-    if !ENABLED.load(Ordering::Relaxed) {
+    if !REPORTED.load(Ordering::Relaxed) {
         return None;
     }
     let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
