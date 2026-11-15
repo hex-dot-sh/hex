@@ -2370,7 +2370,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Task.scope(s => {
     for t in 1 to 8 {
       s->Task.spawn(() => {
-        for n in 1 to 25 {
+        for n in 1 to 50 {
           switch file->Sql.execute("insert into hits values (?, ?)", [Sql.Int(t), Sql.Int(n)]) {
           | Ok(_) => ()
           | Error(e) => Console.log(e)
@@ -2408,8 +2408,8 @@ Ok(Ok(1))
 2
 Ok(Error(\"cannot start a transaction within a transaction (SQLITE_ERROR)\"))
 Error(the database is closed)
-200
-200
+400
+400
 Error(\"sqlite:\" names no database file; write sqlite:app.db, or sqlite::memory: for one in memory)
 Error(cannot open /no/such/dir/x.db: unable to open database file (SQLITE_CANTOPEN))
 ";
@@ -2420,7 +2420,8 @@ fn sqlite_driver_runs_statements() {
     // `Sql.connect` finds it by `sqlite:`; CRUD with positional and named
     // arguments; SQLite's errors with their codes; `batch` and
     // `transaction` all or nothing; a closed database; eight tasks
-    // writing one file; and no leak. Its crate names `hex-ffi` by
+    // writing one file, each write waiting for the others rather than
+    // failing with SQLITE_BUSY; and no leak. Its crate names `hex-ffi` by
     // version, which `hex build` gives from this compiler.
     runtime();
     let root = TempDir::new("sqlite");

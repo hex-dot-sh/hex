@@ -298,7 +298,38 @@ fn run(
     names: Vec<String>,
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
-    let mut statement = connection.prepare(sql).map_err(failure)?;
+    let statement = connection.prepare(sql).map_err(failure)?;
+    // A write outside a transaction takes the write lock first. Otherwise
+    // it starts as a reader, and SQLite refuses the reader's upgrade at
+    // once while another connection writes, without waiting for
+    // `busy_timeout`: with tasks writing one file, some got SQLITE_BUSY.
+    let alone = !statement.readonly() && connection.is_autocommit();
+    if !alone {
+        return run_prepared(connection, statement, sql, args, names, named);
+    }
+    connection
+        .execute_batch("BEGIN IMMEDIATE")
+        .map_err(failure)?;
+    let answer = run_prepared(connection, statement, sql, args, names, named);
+    let ended = match answer {
+        Ok(_) => connection.execute_batch("COMMIT").map_err(failure),
+        Err(_) => Ok(()),
+    };
+    if answer.is_err() || ended.is_err() {
+        let _ = connection.execute_batch("ROLLBACK");
+    }
+    ended?;
+    answer
+}
+
+fn run_prepared(
+    connection: &Connection,
+    mut statement: rusqlite::Statement<'_>,
+    sql: &str,
+    args: Vec<Value>,
+    names: Vec<String>,
+    named: Vec<Value>,
+) -> Result<Answer, Failure> {
     let wanted = statement.parameter_count();
     let given = args.len();
     for (i, value) in args.into_iter().enumerate() {

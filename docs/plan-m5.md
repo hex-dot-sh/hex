@@ -1467,6 +1467,12 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
       - **Transaksi:** dimulai dengan `BEGIN IMMEDIATE`, seperti
         transaksi tulis Turso. Kalau dibuang tanpa `finish`, ia
         di-rollback dan koneksinya kembali ke pool.
+      - **Tulis di luar transaksi** (0.1.2, ditemukan saat verifikasi F6
+        di Linux): pernyataan yang menulis dibungkus `BEGIN IMMEDIATE`
+        dan `COMMIT`. Tanpa itu, ia mulai sebagai pembaca. Saat koneksi
+        lain sedang menulis, SQLite langsung menolak naiknya ke penulis
+        dengan `SQLITE_BUSY`, tanpa menunggu `busy_timeout`. Test-nya
+        kini 8 task × 50 insert ke satu file.
       - **Argumen:** posisi untuk `?`. Argumen bernama mengisi `:name`,
         `@name` atau `$name`, dan nama yang tidak dipakai pernyataan
         dilewati, jadi satu `toSql` cukup untuk setiap pernyataan.
