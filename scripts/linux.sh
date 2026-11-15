@@ -73,11 +73,13 @@ if [[ $all -eq 1 ]]; then
             status=FAILED
             failed=1
         fi
-        tests=$(grep -a '^test result' "$logs/$arch.log" \
+        # A platform that failed before any test ran has no results.
+        tests=$({ grep -a '^test result' "$logs/$arch.log" || true; } \
             | awk '{p += $4; f += $6} END {printf "%d passed, %d failed", p, f}')
         echo "linux/$arch: $status ($tests)"
         if [[ $status == FAILED ]]; then
-            grep -a -E 'FAILED|panicked|^error' "$logs/$arch.log" | head -20 || true
+            grep -a -E 'FAILED|panicked|^error|^linux\.sh:|^docker:' "$logs/$arch.log" \
+                | head -20 || true
         fi
     done
     exit "$failed"
@@ -89,6 +91,18 @@ target_volume="hex-linux-target-${arch}"
 bench_volume="hex-linux-bench-${arch}"
 
 docker build --platform "$platform" -t "$image" -f "$root/scripts/linux.Dockerfile" "$root/scripts"
+
+# Without buildx (as with a DOCKER_CONFIG of its own and no cli-plugins),
+# docker build ignores --platform and tags an image of this machine's
+# architecture, which docker run then cannot find.
+built=$(docker image inspect "$image" --format '{{.Architecture}}')
+if [[ $built != "$arch" ]]; then
+    echo "linux.sh: $image was built for $built, not $arch: docker build" \
+        "ignored --platform, as it does without buildx." >&2
+    echo "  With DOCKER_CONFIG set, give it the plugins:" \
+        "ln -s \"\$HOME/.docker/cli-plugins\" \"\$DOCKER_CONFIG/cli-plugins\"" >&2
+    exit 1
+fi
 
 if [[ $# -eq 0 ]]; then
     set -- bash scripts/linux-check.sh
