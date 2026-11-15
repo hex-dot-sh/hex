@@ -1417,10 +1417,37 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
         atribut tanpa derive, dan `Sql.rows` pada tipe tanpa derive atau
         sebagai nilai.
     - **Penjaga:** tanpa regresi (T132 menyentuh codegen).
-- [ ] **T133: `Sql.connect` dan driver** (D87): `[sql] schemes` di
+- [x] **T133: `Sql.connect` dan driver** (D87): `[sql] schemes` di
   `hex.toml` paket driver; `hex build` meneruskan skema URL ke driver
   dependency yang cocok. Skema tanpa driver memberi error yang menyarankan
   `hex add`. Test: dua driver palsu dalam paket `path`.
+  - **Catatan hasil (2026-11-15):** `connect` sebuah driver ada di
+    `src/driver.hex` (D116), jadi dipanggil langsung sebagai
+    `Postgres.Driver.connect(url)`.
+    - **Manifest:** bagian `[sql]` dengan `schemes = ["postgres",
+      "postgresql"]`.
+      - Daftarnya harus berisi string huruf kecil tanpa `:` atau `//`.
+      - Field lain, atau `[sql]` tanpa `schemes`, adalah error yang
+        menunjuk barisnya.
+      - `DepRoot.sql_schemes` membawanya ke loader.
+    - **Resolver:** kalau program memakai `Sql`, setiap dependency
+      langsung dengan `schemes` dimuat `Driver`-nya (`sql_drivers`).
+    - **Checker:** `Driver.connect` harus `string => result<Sql.t,
+      Sql.sqlError>`. Kalau hilang atau tipenya lain, ada error yang
+      menunjuk paketnya.
+    - **Codegen:** `Sql.connect` adalah intrinsic. Ia dibuat sekali
+      sebagai fungsi yang mengambil skema URL (`schemeOf`, huruf kecil)
+      dan memanggil `connect` driver pertama yang cocok.
+      - Tanpa driver, ia memberi `NoDriver`, dengan saran
+        `hex add hex/postgres`, `hex/sqlite` atau `hex/mysql` menurut
+        skemanya.
+      - URL tanpa skema diberi pesan tersendiri.
+    - **Test** (`package.rs`):
+      - `sql_connect_finds_drivers_by_scheme`: dua driver palsu dalam
+        paket `path`, skema yang tidak dikenal, URL tanpa skema, dan
+        driver tanpa `Driver.connect` atau dengan tipe yang lain;
+      - snapshot `sql_section_needs_schemes`: `[sql]` tanpa `schemes`,
+        nilai yang bukan daftar, dan skema dengan `:`.
 - [ ] **T134: `hex/sqlite`** (stdlib §8, D86): `rusqlite` dengan SQLite
   bawaan lewat `#[export(blocking)]`, di `packages/sqlite`, diterbitkan ke
   `packages/registry`. Skema `sqlite:` dan `file:`, seperti Turso. Test:

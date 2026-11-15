@@ -204,6 +204,10 @@ pub struct Resolution {
     pub sql_values: HashMap<DefId, (Span, bool)>,
     /// The `Sql` module, once a type derives `sql`.
     pub sql_module: Option<DefId>,
+    /// The program's database drivers: the URL schemes each opens
+    /// (`[sql] schemes`, D87, T133), the name the program gives the
+    /// package, and the `connect` of its `Driver` module (D116).
+    pub sql_drivers: Vec<(Vec<String>, String, Option<DefId>)>,
     /// The test functions of `_test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
@@ -369,6 +373,7 @@ pub fn resolve_program_at(
     resolver.loading_prelude = editing_prelude;
     resolver.items(&module.items, true);
     resolver.loading_prelude = false;
+    resolver.sql_drivers();
     resolver.res
 }
 
@@ -1163,6 +1168,30 @@ impl<'a> Resolver<'a> {
                 .stack
                 .first()
                 .is_some_and(|(root, at)| at.is_none() && root.as_slice() == path)
+    }
+
+    /// When the program uses `Sql`, the modules of its drivers, which
+    /// `Sql.connect` hands URLs to by scheme (D87, T133).
+    fn sql_drivers(&mut self) {
+        let uses_sql = matches!(
+            self.file_state.get(&vec!["Sql".to_string()]),
+            Some(FileState::Done(_))
+        );
+        if !uses_sql {
+            return;
+        }
+        for (name, schemes) in self.loader.sql_drivers() {
+            let path = [name.clone(), "Driver".to_string()];
+            let connect = match self.rooted(&path, Span::empty(0)) {
+                FileState::Done(def) => self
+                    .res
+                    .modules
+                    .get(&def)
+                    .and_then(|m| m.get(Ns::Value, "connect")),
+                _ => None,
+            };
+            self.res.sql_drivers.push((schemes, name, connect));
+        }
     }
 
     /// The stdlib module `name` as the stdlib names it: the program's

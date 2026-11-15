@@ -53,6 +53,7 @@ Masih di sini (2026-11-14):
 | D113 | diputuskan | M5: T142–T144 ditunda; M6: `Path`, `Process`, zona waktu tanpa Windows |
 | D114 | terbuka | M6: sebelum T192 |
 | D115 | diputuskan | T131–T132 (`Sql`, `@deriving(sql)`) |
+| D116 | diputuskan | T133–T135 (`Driver.connect`) |
 
 ---
 
@@ -1611,4 +1612,26 @@ Masih di sini (2026-11-14):
   (a) `Sql.sqlError` sebagai varian; (a) nama kolom seperti `@json`,
   dengan `@sql.case` dan `@sql.column`; (a) `toSql` memberi argumen
   bernama untuk `~named`.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D116. Di modul mana `connect` sebuah driver (T133)
+- **Konteks:** D87 meneruskan `Sql.connect(url)` ke dependency dengan
+  `[sql] schemes`, dan driver juga bisa dipanggil langsung. Tetapi paket
+  Hex selalu berupa direktori modul (`Right.Answer`, T103): tidak ada file
+  akar, jadi `Postgres.connect(url)` tidak bisa ada, dan D87 tidak
+  menyebut modul mana yang punya `connect`.
+- **Opsi:**
+  - (a) **`[sql] module = "Client"` wajib di samping `schemes`:** modul
+    itu (`src/client.hex`) punya `pub let connect: string =>
+    result<Sql.t, Sql.sqlError>`. Dipanggil langsung sebagai
+    `Postgres.Client.connect(url)`.
+  - (b) Nama tetap tanpa field: `src/driver.hex`, jadi
+    `Postgres.Driver.connect(url)`.
+  - (c) Paket boleh punya modul akar (`src/lib.hex` menjadi `Postgres`
+    sendiri), jadi `Postgres.connect(url)`. Ini mengubah cara paket
+    dipasang (T103) untuk semua paket.
+- **Usulan:** (b). Tanpa konfigurasi tambahan, dan namanya sama di semua
+  driver.
+- **Keputusan:** (b): `connect` ada di `src/driver.hex` paket driver,
+  dipanggil langsung sebagai `Postgres.Driver.connect(url)`.
 - **Status:** diputuskan (Damaera, 2026-11-15)

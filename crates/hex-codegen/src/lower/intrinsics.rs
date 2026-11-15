@@ -499,6 +499,11 @@ impl Builder<'_, '_> {
             }
             // `Sql.rows` (T132): `Sql.rowsWith` with the row type's reader.
             (("Sql", "rows"), [rs]) => self.sql_rows(*rs, ret, span)?,
+            // `Sql.connect` (T133): the driver of the URL's scheme.
+            (("Sql", "connect"), [url]) => {
+                let dispatch = self.cx.sql_connect(span);
+                self.let_(Ty::Obj, Value::Call(dispatch, vec![*url]))
+            }
             // `Http.withMock` (T125): the same, with a mock answering.
             (("Http", "mockRun"), [mock, closure]) => {
                 let call = self.cx.closure_caller(false);

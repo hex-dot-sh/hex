@@ -35,6 +35,11 @@ pub trait Loader {
     fn is_dependency(&mut self, _name: &str) -> bool {
         false
     }
+    /// The program's dependencies with `[sql] schemes`: the name the
+    /// program gives each, and its schemes (D87, T133).
+    fn sql_drivers(&mut self) -> Vec<(String, Vec<String>)> {
+        Vec::new()
+    }
 }
 
 /// The file of the module at `path`, relative to the root, without
@@ -148,6 +153,9 @@ pub struct DepRoot {
     /// The packages that declare it, each with the module name its
     /// `hex.toml` gives it. Only those see it (D80).
     pub imported: Vec<(u32, String)>,
+    /// `[sql] schemes` of its `hex.toml`: it is a driver for those URLs of
+    /// `Sql.connect` (D87, T133).
+    pub sql_schemes: Vec<String>,
 }
 
 /// Loads the program's modules from `root`, and each dependency's modules
@@ -241,6 +249,16 @@ impl Loader for PackageLoader {
 
     fn is_dependency(&mut self, name: &str) -> bool {
         self.deps.iter().any(|dep| dep.module == name)
+    }
+
+    fn sql_drivers(&mut self) -> Vec<(String, Vec<String>)> {
+        (self.deps.iter())
+            .filter(|dep| !dep.sql_schemes.is_empty())
+            .filter_map(|dep| {
+                let (_, name) = dep.imported.iter().find(|(p, _)| *p == 0)?;
+                Some((name.clone(), dep.sql_schemes.clone()))
+            })
+            .collect()
     }
 }
 

@@ -1,5 +1,6 @@
 ---
 source: crates/hex-cli/tests/package.rs
+assertion_line: 188
 expression: "manifest_error(\"e-tools\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\\n[tools]\\nfmt = \\\"on\\\"\\n\")"
 ---
 error: unknown section `[tools]`
@@ -8,6 +9,6 @@ error: unknown section `[tools]`
 6 | [tools]
   | ^^^^^^^
   |
-  = help: remove it; `hex.toml` has `[package]`, `[dependencies]`, `[registry]` and `[native]`
+  = help: remove it; `hex.toml` has `[package]`, `[dependencies]`, `[registry]`, `[native]` and `[sql]`
 
 hex: could not read `hex.toml` (1 error)

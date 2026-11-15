@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-sql\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\\n[sql]\\nmodule = \\\"x\\\"\\n\")"
+---
+error: `[sql]` needs `schemes`
+ --> hex.toml:6:1
+  |
+6 | [sql]
+  | ^^^^^
+  |
+  = help: add `schemes = ["postgres"]`, the URL schemes the package's `connect` opens
+
+error: unknown sql field `module`
+ --> hex.toml:7:1
+  |
+7 | module = "x"
+  | ^^^^^^
+  |
+  = help: `[sql]` has `schemes`, the URL schemes the package's `connect` opens
+
+hex: could not read `hex.toml` (2 errors)

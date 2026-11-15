@@ -144,6 +144,24 @@ fn native_needs_a_crate_directory() {
 }
 
 #[test]
+fn sql_section_needs_schemes() {
+    // T133: `[sql]` with no `schemes`, a value that is not a list, a scheme
+    // with `:`, and an unknown field.
+    insta::assert_snapshot!(manifest_error(
+        "e-sql",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[sql]\nmodule = \"x\"\n"
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-sql-2",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[sql]\nschemes = \"postgres\"\n"
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-sql-3",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[sql]\nschemes = [\"postgres:\", \"pg\"]\n"
+    ));
+}
+
+#[test]
 fn dependencies_table_is_rejected_too() {
     insta::assert_snapshot!(manifest_error(
         "e-deps-table",
@@ -2088,4 +2106,154 @@ pub fn finished() -> i64 {
         String::from_utf8_lossy(&released.stderr)
     );
     run();
+}
+
+/// A fake database driver: its `Driver.connect` gives a database whose
+/// dialect is `name` and whose `execute` answers with the URL.
+fn fake_driver(dir: &Path, name: &str, schemes: &str) {
+    write_pkg(
+        dir,
+        name,
+        &format!("\n[sql]\nschemes = [{schemes}]\n"),
+        &[(
+            "src/driver.hex",
+            &format!(
+                "pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {{\n  \
+                 let rec db = (): Sql.t => {{\n    \
+                 dialect: \"{name}\",\n    \
+                 execute: (_, _, _) => Ok({{columns: [\"url\"], rows: [[Sql.Text(url)]], rowsAffected: 0, lastInsertRowid: None}}),\n    \
+                 executeMultiple: _ => Ok(),\n    \
+                 begin: () => Ok((db(), _ => Ok())),\n    \
+                 close: () => (),\n  \
+                 }}\n  \
+                 Ok(db())\n}}\n"
+            ),
+        )],
+    );
+}
+
+#[test]
+fn sql_connect_finds_drivers_by_scheme() {
+    // T133 (D87, D116): two drivers as path dependencies, with `[sql]
+    // schemes`; `Sql.connect` hands each URL to the driver of its scheme,
+    // in any case; a scheme with no driver is `NoDriver`, suggesting the
+    // package; a driver is also called directly. A driver without
+    // `Driver.connect` is a build error.
+    runtime();
+    let root = TempDir::new("sqldrivers");
+    let app = root.path().join("app");
+    fake_driver(&root.path().join("fakea"), "fakea", "\"fakea\"");
+    fake_driver(&root.path().join("fakeb"), "fakeb", "\"fakeb\", \"fb\"");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nfakea = { path = \"../fakea\" }\nfakeb = { path = \"../fakeb\" }\n",
+        &[(
+            "src/main.hex",
+            "let shown = (r: result<Sql.t, Sql.sqlError>): string =>\n  \
+             switch r {\n  \
+             | Ok(db) =>\n    \
+             switch db->Sql.execute(\"select\", []) {\n    \
+             | Ok(rs) => `${db.dialect} ${rs->Sql.get(0, \"url\")}`\n    \
+             | Error(e) => `${e}`\n    \
+             }\n  \
+             | Error(e) => `${e}`\n  \
+             }\n\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             for url in [\"fakea://a/b\", \"FB:x.db\", \"fakeb://h\", \"postgres://db/app\", \"file:app.db\", \"redis://x\", \"nothing\"] {\n    \
+             Console.log(shown(Sql.connect(url)))\n  \
+             }\n  \
+             Console.log(shown(Fakea.Driver.connect(\"direct\")))\n  \
+             Ok()\n}\n",
+        )],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "fakea Some(Text(\"fakea://a/b\"))\n\
+         fakeb Some(Text(\"FB:x.db\"))\n\
+         fakeb Some(Text(\"fakeb://h\"))\n\
+         no driver for postgres: URLs; add its driver with `hex add hex/postgres`\n\
+         no driver for file: URLs; add its driver with `hex add hex/sqlite`\n\
+         no driver for redis: URLs; add a driver whose hex.toml has [sql] schemes = [\"redis\"]\n\
+         \"nothing\" is not a database URL: it has no scheme, as in postgres://\n\
+         fakea Some(Text(\"direct\"))\n"
+    );
+    // A driver with no `Driver.connect`.
+    let broken = root.path().join("broken");
+    write_pkg(
+        &broken,
+        "broken",
+        "\n[sql]\nschemes = [\"broken\"]\n",
+        &[("src/other.hex", "pub let x = 1\n")],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nbroken = { path = \"../broken\" }\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             let _ = Sql.connect(\"broken:x\")\n  Ok()\n}\n",
+        )],
+    );
+    let failed = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("error: the database driver `Broken` has no `Driver.connect`"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("its `hex.toml` names it a driver of broken"),
+        "{stderr}"
+    );
+    // A driver whose `connect` has another type.
+    write_pkg(
+        &broken,
+        "broken",
+        "\n[sql]\nschemes = [\"broken\"]\n",
+        &[(
+            "src/driver.hex",
+            "pub let connect = (url: string): string => url\n",
+        )],
+    );
+    let failed = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("error: `Broken.Driver.connect` is not what `Sql.connect` calls"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("it must be `string => result<Sql.t, Sql.sqlError>`"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("(D116)"), "{stderr}");
 }

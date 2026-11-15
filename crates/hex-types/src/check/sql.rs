@@ -9,7 +9,7 @@
 //! the functions their types. The compiler writes their bodies.
 
 use hex_syntax::ast::*;
-use hex_syntax::Diagnostic;
+use hex_syntax::{Diagnostic, Span};
 
 use super::json::{decorator_name, rename, string_arg};
 use super::Checker;
@@ -222,6 +222,73 @@ impl Checker<'_> {
                 }
             }
             _ => false,
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// Each driver of `Sql.connect` (`[sql] schemes`) must have
+    /// `pub let connect: string => result<Sql.t, Sql.sqlError>` (D87, T133).
+    pub(super) fn check_sql_drivers(&mut self) {
+        let Some(sql) = self.res.sql_module.or_else(|| {
+            self.res
+                .files
+                .iter()
+                .find(|f| f.path == ["Sql"] && self.res.stdlib_files.contains(&f.id))
+                .map(|f| f.def)
+        }) else {
+            return;
+        };
+        let Some(members) = self.res.modules.get(&sql) else {
+            return;
+        };
+        let (Some(t), Some(error)) = (
+            members.get(Ns::Type, "t"),
+            members.get(Ns::Type, "sqlError"),
+        ) else {
+            return;
+        };
+        let expected = Type::Fun(
+            vec![Param::positional(Type::con(TyCon::String))],
+            Box::new(Type::Con(
+                TyCon::Result,
+                vec![
+                    Type::Con(TyCon::Named(t), Vec::new()),
+                    Type::Con(TyCon::Named(error), Vec::new()),
+                ],
+            )),
+        );
+        for (schemes, name, connect) in self.res.sql_drivers.clone() {
+            let fits = connect
+                .and_then(|id| self.out.def_types.get(&id).cloned())
+                .is_some_and(|scheme| {
+                    let trial = self.subst.snapshot();
+                    let ty = self.subst.instantiate(&scheme, Span::empty(0));
+                    let ok = self.subst.unify(&ty, &expected).is_ok();
+                    self.subst.rollback(trial);
+                    ok
+                });
+            if fits {
+                continue;
+            }
+            let at = connect
+                .and_then(|id| self.res.def(id).span)
+                .unwrap_or(Span::empty(0));
+            let schemes = schemes.join(", ");
+            let (message, label) = match connect {
+                Some(_) => (
+                    format!("`{name}.Driver.connect` is not what `Sql.connect` calls"),
+                    "it must be `string => result<Sql.t, Sql.sqlError>`".to_string(),
+                ),
+                None => (
+                    format!("the database driver `{name}` has no `Driver.connect`"),
+                    format!("its `hex.toml` names it a driver of {schemes}"),
+                ),
+            };
+            self.report(Diagnostic::error(message, at).with_label(label).with_help(
+                "a driver has `src/driver.hex` with `pub let connect = (url: string): \
+                         result<Sql.t, Sql.sqlError> => ...`",
+            ));
         }
     }
 }

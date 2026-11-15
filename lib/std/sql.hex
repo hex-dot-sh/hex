@@ -339,3 +339,42 @@ pub(package) let unknownName = (
   names: string,
 ): sqlError =>
   Decode(`column ${column} holds "${text}", which is not one of ${names}`)
+
+/// Connects to the database at `url` through the driver of its scheme:
+/// a dependency whose `hex.toml` has `[sql] schemes` with it (D87), such
+/// as `hex/postgres` for `postgres://` and `hex/sqlite` for `sqlite:` and
+/// `file:`. `NoDriver` when no dependency opens the scheme.
+pub let connect: string => result<t, sqlError>
+
+// What `Sql.connect` compiles to (T133): the scheme of a URL, lowercased,
+// and the error when no driver opens it.
+pub(package) let schemeOf = (url: string): string =>
+  switch url->String.indexOf(":") {
+  | Some(i) => url->String.slice(0, i)->String.toLowerCase
+  | None => ""
+  }
+
+pub(package) let noDriver = (url: string): result<t, sqlError> => {
+  let scheme = schemeOf(url)
+  let package = switch scheme {
+  | "postgres" | "postgresql" => "hex/postgres"
+  | "sqlite" | "file" => "hex/sqlite"
+  | "mysql" | "mariadb" => "hex/mysql"
+  | _ => ""
+  }
+  let hint = if package == "" {
+    `add a driver whose hex.toml has [sql] schemes = ["${scheme}"]`
+  } else {
+    let tick = "\u{60}"
+    `add its driver with ${tick}hex add ${package}${tick}`
+  }
+  if scheme == "" {
+    Error(
+      NoDriver(
+        `"${url}" is not a database URL: it has no scheme, as in postgres://`,
+      ),
+    )
+  } else {
+    Error(NoDriver(`no driver for ${scheme}: URLs; ${hint}`))
+  }
+}

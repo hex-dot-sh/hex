@@ -233,6 +233,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     checker.file = 0;
     checker.subst.transparent.clear();
     checker.items(&module.items);
+    checker.check_sql_drivers();
     let closures = escape::analyze(module, res);
     let mut checked = checker.finish();
     checked.keeps = closures.keeps;
