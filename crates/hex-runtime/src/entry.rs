@@ -44,6 +44,7 @@ pub fn finish(status: i32, leak_check: bool) -> i32 {
     crate::io::flush_stdout();
     // What the immortal values hold is counted like any other (T88).
     crate::object::release_immortals();
+    crate::prof::finish();
     if let Some(report) = crate::stats::report() {
         crate::io::write_stderr(report.as_bytes());
     }
@@ -97,6 +98,9 @@ pub unsafe extern "C" fn hex_start(
     let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
     if std::env::var("HEX_STATS").is_ok_and(|v| !v.is_empty() && v != "0") {
         crate::stats::enable();
+    }
+    if let Some(path) = std::env::var("HEX_PROF").ok().filter(|p| !p.is_empty()) {
+        crate::prof::start(path);
     }
     /// The arguments, handed to the first task.
     struct Args(*mut Header);

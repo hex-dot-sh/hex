@@ -13,6 +13,11 @@ hex-syntax = { path = "../hex-syntax" }
 hex-types = { path = "../hex-types" }
 hex-codegen = { path = "../hex-codegen" }
 hex-lsp = { path = "../hex-lsp" }
+# Reads the symbols of a profiled binary (T139); already in the tree
+# through Cranelift.
+object = { version = "0.40", default-features = false, features = ["read_core", "elf", "macho", "std"] }
+# Lets `hex prof` outlive a Ctrl-C meant for the program it profiles.
+libc = "0.2.191"
 
 [features]
 # `hex build --release` through LLVM 19 (D60, T92); `--no-default-features`

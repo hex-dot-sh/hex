@@ -1722,3 +1722,44 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a) JSON; tipe dan lama jalan seperti di atas.
 - **Keputusan:** (a) JSON, dengan tipe dan lama jalan seperti di atas.
 - **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D125. Bentuk `hex prof`: cara sampling dan keluarannya (T139)
+- **Konteks:** overview: `hex prof` adalah "profiler in pprof format" yang
+  juga melaporkan alokasi heap yang tidak terduga dan salinan
+  copy-on-write yang besar. Plan T139: sampler di runtime, stack Hex lewat
+  frame pointer (kedua backend sudah menyimpannya), dan format keluaran
+  diputuskan di tugas ini. macOS tidak punya timer per thread
+  (`timer_create`), Linux punya.
+- **Usulan cara pakai:** `hex prof [--release] [-o <file>] [<file.hex>]
+  [-- argumen...]` membangun program seperti `hex build` (binary di
+  `target/prof/`), menjalankannya sampai selesai, lalu:
+  - menulis `hex.pprof` (atau `-o`): protobuf `profile.proto` tanpa gzip,
+    yang dibaca `go tool pprof`, speedscope dan Pyroscope;
+  - mencetak ringkasan teks: fungsi Hex terpanas (self dan total, dalam
+    persen sampel), tempat alokasi heap terbanyak, dan salinan
+    copy-on-write terbesar per tempat, masing-masing 10 teratas.
+- **Usulan sampling:** sama di macOS dan Linux. Satu thread sampler
+  membangunkan diri 1000 kali per detik (`HEX_PROF_HZ` mengubahnya) dan
+  mengirim `SIGPROF` (`pthread_kill`) ke setiap worker yang sedang
+  menjalankan task. Handler-nya membaca pc dan frame pointer, berjalan di
+  rantai frame pointer di dalam stack task itu (maksimal 64 frame), dan
+  menaruh hasilnya di buffer milik worker tanpa alokasi. Jadi yang diukur
+  adalah waktu task berjalan, bukan waktu worker tidur. Frame runtime
+  dibebankan ke fungsi Hex yang memanggilnya di ringkasan; di file pprof
+  frame runtime tetap ada dengan nama simbolnya.
+- **Alokasi:** seperti Go, satu sampel per rata-rata 512 KiB yang
+  dialokasikan di heap, dengan stack-nya. Escape analysis belum ada, jadi
+  untuk sekarang semua alokasi heap dilaporkan per tempat; nanti yang
+  sudah ditaruh di stack tidak muncul lagi.
+- **Salinan:** setiap salinan `array` dan `bytes` karena copy-on-write
+  dicatat dengan ukuran dan stack-nya. Salinan record terjadi di kode yang
+  dikompilasi, ukurannya tetap dan kecil, jadi tidak dicatat.
+- **Nama fungsi:** CLI membaca tabel simbol binary (crate `object`, yang
+  sudah ada di dependency tree lewat Cranelift) dan memetakan simbol
+  fungsi Hex kembali ke nama Hex-nya (`fib`, `Array.map<int>`).
+- **Opsi lain:** (b) timer CPU per thread (`timer_create` di Linux,
+  `setitimer` untuk seluruh proses di macOS): mengukur waktu CPU, tetapi
+  perilakunya beda per OS dan `setitimer` di macOS tidak membagi sampel
+  dengan adil antar thread.
+- **Keputusan:** seperti usulan.
+- **Status:** diputuskan (Damaera, 2026-11-15)

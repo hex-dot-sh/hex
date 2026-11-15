@@ -1,0 +1,22 @@
+---
+source: crates/hex-cli/src/prof.rs
+expression: "fixed().summary(\"hex.pprof\")"
+---
+hex prof: 1000 samples in 1.50s, 1000 a second; wrote hex.pprof
+open it with `go tool pprof -http=: hex.pprof`
+
+Time, by Hex function:
+     self    total  function
+    90.0%    90.0%  spin
+     6.0%     6.0%  grow
+     3.0%    99.0%  main
+     1.0%     1.0%  (runtime)
+
+Heap allocations, estimated from a sample every 512 KiB:
+       bytes  allocations  where
+     3.0 MiB           40  main > grow
+     2.0 KiB            5  main
+
+Copy-on-write copies of arrays and bytes:
+       bytes       copies  where
+    38.1 MiB           50  main > grow

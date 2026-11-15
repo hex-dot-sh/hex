@@ -993,6 +993,9 @@ fn command_line_errors() {
         (vec!["dev", "--watch", "a.hex"], "unknown option"),
         (vec!["fmt", "--check"], "`hex fmt` has no options"),
         (vec!["lsp", "now"], "unexpected argument"),
+        (vec!["prof", "--fast", "a.hex"], "unknown option"),
+        (vec!["prof", "-o"], "`-o` needs a file"),
+        (vec!["prof", "a.hex", "b.hex"], "give one file"),
         (vec!["bogus"], "unknown command `bogus`"),
         (vec!["help", "bogus"], "unknown command `bogus`"),
     ] {
@@ -1017,6 +1020,8 @@ fn help_for_hex_and_each_command() {
         (vec!["dev", "-h"], "hex dev - run a program"),
         (vec!["fmt", "--help"], "hex fmt - format source files"),
         (vec!["lsp", "--help"], "hex lsp - language server"),
+        (vec!["prof", "--help"], "hex prof - profile a program"),
+        (vec!["help", "prof"], "hex prof - profile a program"),
         (vec!["help", "lsp"], "hex lsp - language server"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_hex"))
@@ -8806,4 +8811,93 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn hex_prof_shows_the_hot_function_first() {
+    // T139 (overview, D125): `hex prof` builds and runs the program, writes
+    // a pprof profile, and prints where the time went, where the heap was
+    // allocated and what copy-on-write copied. `spin` takes nearly all of
+    // the time; `grow` copies a 100 000-element array 50 times.
+    runtime();
+    let source = r#"let rec spin = (n: int, acc: int): int =>
+  if n == 0 { acc } else { spin(n - 1, (acc * 31 + n) % 1000003) }
+
+let grow = (a: array<int>): array<int> => {
+  let mut b = a
+  b[0] = b[0] + 1
+  b
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let big = Array.make(100000, 1)
+  let mut total = 0
+  for _ in 0 to 49 { total = total + grow(big)[0] }
+  let n = args->Array.at(0)->Option.flatMap(s => Int.parse(s))->Option.getOr(0)
+  Console.log(`${spin(n, 1)} ${total}`)
+  Ok()
+}
+"#;
+    let dir = workdir("prof");
+    std::fs::write(dir.join("hot.hex"), source).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
+    command.arg("prof");
+    if release() {
+        command.arg("--release");
+    }
+    let output = command
+        .args(["-o", "hot.pprof", "hot.hex", "--", "60000000"])
+        .current_dir(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .expect("hex runs");
+    let (stdout, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(stdout, "115080 100\n");
+    // The program's own output, then the summary.
+    assert!(stderr.starts_with("hex prof: "), "{stderr}");
+    assert!(stderr.contains("wrote hot.pprof"), "{stderr}");
+    let profile = std::fs::read(dir.join("hot.pprof")).unwrap();
+    // A `profile.proto` message starts with its first sample type.
+    assert_eq!(profile.first(), Some(&0x0a), "{stderr}");
+    let after = |title: &str| -> Vec<String> {
+        let start = stderr.find(title).unwrap_or_else(|| panic!("{stderr}"));
+        stderr[start..]
+            .lines()
+            .skip(2)
+            .take_while(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let hottest = after("Time, by Hex function:");
+    let copies = after("Copy-on-write copies");
+    if release() {
+        // LLVM puts `spin` and `grow` inside `main`, and `main` inside the
+        // entry.
+        assert!(hottest[0].ends_with("hex_main"), "{stderr}");
+        assert!(copies[0].ends_with("hex_main"), "{stderr}");
+    } else {
+        assert!(hottest[0].ends_with("  Hot.spin"), "{stderr}");
+        assert!(copies[0].ends_with("Hot.main > Hot.grow"), "{stderr}");
+    }
+    assert!(copies[0].contains("38.1 MiB           50"), "{stderr}");
+    let allocations = after("Heap allocations");
+    assert!(!allocations.is_empty(), "{stderr}");
+
+    // A program that does not run: its status, and no profile.
+    std::fs::write(
+        dir.join("fails.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Error(Error.make(\"no\"))\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["prof", "-o", "fails.pprof", "fails.hex"])
+        .current_dir(&dir)
+        .output()
+        .expect("hex runs");
+    let (_, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.starts_with("error: no\nhex prof: "), "{stderr}");
+    assert!(dir.join("fails.pprof").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
 }

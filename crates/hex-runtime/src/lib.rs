@@ -34,6 +34,7 @@ pub mod net;
 pub mod num;
 pub mod object;
 pub mod panic;
+pub mod prof;
 pub mod reactor;
 pub mod sched;
 pub mod scope;

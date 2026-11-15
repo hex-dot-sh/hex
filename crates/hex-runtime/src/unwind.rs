@@ -110,6 +110,18 @@ impl Code {
     }
 }
 
+/// Reads the table now, so [`in_hex_code`] can answer from a signal
+/// handler (T139).
+pub(crate) fn load_code() {
+    code();
+}
+
+/// Whether `address` is in Hex code; false before [`load_code`]. Safe in a
+/// signal handler: it neither allocates nor locks.
+pub(crate) fn in_hex_code(address: usize) -> bool {
+    CODE.get().is_some_and(|code| code.contains(address))
+}
+
 fn code() -> &'static Code {
     // SAFETY: the table is the one the compiler wrote, if any.
     CODE.get_or_init(|| unsafe { Code::read(TABLE.load(Ordering::Acquire)) })

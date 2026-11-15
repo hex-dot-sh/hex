@@ -454,10 +454,12 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
         scheduler: &mut scheduler,
         task,
     }));
+    let profiled = crate::prof::enter_task(task.stack.header() as usize);
     // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
     // in `task` for the whole switch; `scheduler` stays alive until the
     // task switches back to it.
     unsafe { switch(&mut scheduler, task.sp) };
+    crate::prof::leave_task(profiled);
     set_running(outer);
     task.state.load(Ordering::Acquire)
 }

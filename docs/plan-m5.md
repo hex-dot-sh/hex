@@ -1763,11 +1763,66 @@ statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
       proyek 100.000 baris, bergantian dengan `hex` dari HEAD, memberi
       7,6 detik untuk keduanya. T138 hanya mengubah runner test, bukan
       jalur server.
-- [ ] **T139: `hex prof`** (overview, Performance plan): sampler di runtime
+- [x] **T139: `hex prof`** (overview, Performance plan): sampler di runtime
   (timer per worker, stack Hex lewat frame pointer dan tabel kode), fungsi
   terpanas, dan salinan besar yang tidak terduga dari statistik
   copy-on-write. Format keluaran diputuskan di tugas ini. Test: program
   dengan satu fungsi panas yang muncul di urutan pertama.
+  - **Catatan hasil (2026-11-15):** bentuk D125.
+    - **Cara pakai:** `hex prof [--release] [-o <file>] [<file.hex>]
+      [-- argumen...]` membangun program ke direktori sementara,
+      menjalankannya dengan `HEX_PROF`, lalu menulis `hex.pprof`
+      (protobuf `profile.proto` tanpa gzip) dan ringkasan di stderr.
+      - Ringkasan: fungsi Hex terpanas (`self` dan `total`), tempat
+        alokasi heap, dan salinan copy-on-write per tempat, masing-masing
+        10 teratas.
+      - `go tool pprof` membacanya: tipe sampel `cpu`, `alloc_space`,
+        `copy_space` dan lainnya, dengan nama fungsi yang sudah terisi.
+      - Status keluar sama dengan program. Ctrl-C ke server menutupnya
+        dengan rapi, dan profilnya tetap ditulis; `hex prof` memasang
+        handler kosong untuk SIGINT, yang tidak diwariskan ke program.
+    - **Runtime** (`hex-runtime/src/prof.rs`):
+      - Thread `hex-prof` mengirim `SIGPROF` (`pthread_kill`) 1000 kali
+        per detik (`HEX_PROF_HZ`) ke thread yang sedang menjalankan task.
+        `task::resume` mencatat region stack task-nya.
+      - Handler membaca pc/fp/sp (dan lr di arm64) dari `ucontext`.
+        Ia berjalan di rantai frame pointer, hanya di dalam stack task
+        itu, maksimal 64 frame. Hasilnya masuk ring per thread, tanpa
+        alokasi atau lock.
+      - Alokasi heap disampel di `alloc::object` dan `alloc::buffer`:
+        jarak acak eksponensial dengan rata-rata 512 KiB, dan bobot
+        seperti `scaleHeapSample` Go.
+      - Salinan dicatat di `hex_array_copy` dan `hex_bytes_copy`.
+      - Saat profiling mati, biayanya satu load dan branch di alokasi
+        dan di setiap pergantian task.
+    - **Nama:** CLI membaca tabel simbol binary dengan crate `object`
+      (fitur baca ELF dan Mach-O; crate-nya sudah ada lewat Cranelift).
+      - Simbol `hx<i>_...` dipetakan ke nama IR fungsi ke-i
+        (`Hot.spin`, `Array.make<int>`). Simbol Rust lama (`_ZN`)
+        di-demangle.
+      - Jarak geser ASLR dihitung dari alamat `hex_start` yang ditulis
+        runtime.
+    - **`--release`:** LLVM meng-inline fungsi kecil, jadi waktunya
+      tercatat di pemanggilnya, sampai ke `hex_main`. Ini dijelaskan di
+      `--help` dan di spec (stdlib §7, Profiling).
+    - **Test:**
+      - Unit runtime: ring, walk frame pointer palsu, `HEX_PROF_HZ`, dan
+        rata-rata jarak sampel.
+      - Unit CLI: snapshot ringkasan, isi pesan pprof, file mentah,
+        nama simbol, ukuran.
+      - e2e `hex_prof_shows_the_hot_function_first`: `Hot.spin` di
+        urutan pertama, dan 50 salinan 38,1 MiB di `Hot.main >
+        Hot.grow`. Di run release, keduanya di `hex_main`. Program yang
+        gagal tetap diprofil dan status keluarnya diteruskan.
+      - Dicoba manual: `go tool pprof -top` pada profil debug dan
+        release, dan `examples/todo-api` yang dihentikan dengan SIGINT.
+      - Overhead pada program contoh di bawah 3% (0,37 detik vs 0,38
+        detik).
+    - **Penjaga:** menandai `rebuild.hex.ms` saat load mesin 15–19.
+      A/B bergantian binary HEAD dan T139, rebuild proyek 100.000 baris
+      setelah satu perubahan, lima kali: median 3,51 detik vs 3,46 detik;
+      `trees` juga sama. Nama fungsi untuk `hex prof` hanya dikumpulkan
+      saat `hex prof`, bukan di setiap build.
 - [ ] **T140: Sisa `Flag`** (stdlib §6, D39): yang di luar subset D39,
   diputuskan di tugas ini. Test: snapshot `--help` dan error.
 

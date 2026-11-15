@@ -332,6 +332,21 @@ let testRemovesCompressedLogs = () => {
 }
 ```
 
+### Profiling
+
+`hex prof` builds a program, runs it with the arguments after `--`, and samples it while it runs (D125):
+
+- **Time:** 1000 samples a second (`HEX_PROF_HZ`) of every thread that is running a task, so time spent waiting is not counted. The summary lists the Hex functions with the most samples: `self` in the function itself, `total` in it or in what it called; runtime frames count toward the Hex function that called them.
+- **Heap allocations:** one sample on average every 512 KiB allocated, as in Go, listed by place with estimated bytes and counts.
+- **Copies:** every copy-on-write copy of an `array` or `bytes`, listed by place with the bytes copied.
+
+The profile is written to `hex.pprof` (or `-o <file>`) in pprof's `profile.proto` format, readable by `go tool pprof` and speedscope. `--release` profiles an LLVM build, where functions inlined into their callers count toward the caller.
+
+```
+hex prof app.hex -- --port 8080   # profile until the program ends
+hex prof --release -o cpu.pprof   # a package's optimized build
+```
+
 ## 8. Official packages
 
 Drivers and fast-moving protocols live outside `std`. The Hex team maintains them, versions them independently, and they install with `hex add`.

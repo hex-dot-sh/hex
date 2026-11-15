@@ -16,6 +16,7 @@ pub const BUFFER_ALIGN: usize = 16;
 /// `size` must not be zero.
 #[inline(always)]
 pub unsafe fn object(size: usize) -> *mut u8 {
+    crate::prof::allocated(size);
     let memory = mi_zalloc(size) as *mut u8;
     if memory.is_null() {
         crate::panic::panic_message("out of memory", None);
@@ -42,6 +43,7 @@ pub unsafe fn buffer(size: usize) -> *mut u8 {
     if size == 0 {
         return std::ptr::null_mut();
     }
+    crate::prof::allocated(size);
     let memory = mi_zalloc_aligned(size, BUFFER_ALIGN) as *mut u8;
     if memory.is_null() {
         crate::panic::panic_message("out of memory", None);

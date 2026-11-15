@@ -1,4 +1,4 @@
-//! The `hex` command: build, dev, test, fmt, `html-to-hex`, and `lsp` for
+//! The `hex` command: build, dev, test, prof, fmt, `html-to-hex`, and `lsp` for
 //! editors. `build`
 //! and `dev` also run in a package directory (D45), `test` only there.
 //!
@@ -18,6 +18,7 @@ mod html_to_hex;
 mod lsp;
 mod native;
 mod package;
+mod prof;
 mod publish;
 mod test;
 
@@ -29,6 +30,7 @@ Usage:
   hex build [--release] [<file.hex>]  Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-v] [-run <pattern>]     Run the package's tests
+  hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry
   hex fmt [files or directories...]  Format source files in place
@@ -54,6 +56,7 @@ fn main() -> ExitCode {
         Some("html-to-hex") => html_to_hex::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
         Some("test") => test::run(&args[1..]),
+        Some("prof") => prof::run(&args[1..]),
         Some("doc") => doc::run(&args[1..]),
         Some("publish") => publish::run(&args[1..]),
         Some("lsp") => lsp::run(&args[1..]),
@@ -63,6 +66,7 @@ fn main() -> ExitCode {
             Some("build") => cli::help(build::HELP),
             Some("dev") => cli::help(dev::HELP),
             Some("test") => cli::help(test::HELP),
+            Some("prof") => cli::help(prof::HELP),
             Some("doc") => cli::help(doc::HELP),
             Some("publish") => cli::help(publish::HELP),
             Some("fmt") => cli::help(fmt::HELP),

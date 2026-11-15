@@ -1,0 +1,16 @@
+---
+source: crates/hex-cli/src/prof.rs
+expression: "profile.summary(\"cpu.pprof\")"
+---
+hex prof: 0 samples in 1.50s, 1000 a second; wrote cpu.pprof
+hex prof: 3 samples were dropped; lower HEX_PROF_HZ to keep them
+open it with `go tool pprof -http=: cpu.pprof`
+
+Time, by Hex function:
+  no samples; the program ran too briefly, or raise HEX_PROF_HZ
+
+Heap allocations, estimated from a sample every 512 KiB:
+  none
+
+Copy-on-write copies of arrays and bytes:
+  none

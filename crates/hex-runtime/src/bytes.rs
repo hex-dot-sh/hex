@@ -300,6 +300,7 @@ pub unsafe extern "C" fn hex_bytes_is_unique(object: *const Header) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn hex_bytes_copy(object: *const Header) -> *mut Header {
     let count = len(object);
+    crate::prof::copied(count as usize);
     let copy = owning(count, count);
     if count > 0 {
         std::ptr::copy_nonoverlapping(data(object), data(copy), count as usize);

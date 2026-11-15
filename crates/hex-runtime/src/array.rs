@@ -141,6 +141,7 @@ pub unsafe extern "C" fn hex_array_is_unique(object: *const Header) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn hex_array_copy(object: *const Header) -> *mut Header {
     let (count, size) = (len(object), size(object));
+    crate::prof::copied(count as usize * size);
     let copy = owning(count, count, size, objects(object));
     if count > 0 && size > 0 {
         std::ptr::copy_nonoverlapping(data(object), data(copy), count as usize * size);

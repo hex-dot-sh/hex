@@ -121,7 +121,7 @@ pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
 
 /// Builds `path` into a binary in the directory `dir`, named after the file.
 pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
-    compile(path, opt, dir, None, &[], &[])
+    compile(path, opt, dir, None, &[], &[], false).map(|(binary, _)| binary)
 }
 
 /// Builds `path` into `dir`, naming the binary `name` (a package build).
@@ -133,6 +133,29 @@ pub(crate) fn build_named(
     name: &str,
     deps: &[DepRoot],
 ) -> Result<PathBuf, u8> {
+    named(path, opt, dir, name, deps, false).map(|(binary, _)| binary)
+}
+
+/// [`build_named`], also giving the name of each compiled function by its
+/// index, for `hex prof` (T139).
+pub(crate) fn build_listed(
+    path: &Path,
+    opt: Opt,
+    dir: &Path,
+    name: &str,
+    deps: &[DepRoot],
+) -> Result<(PathBuf, Vec<String>), u8> {
+    named(path, opt, dir, name, deps, true)
+}
+
+fn named(
+    path: &Path,
+    opt: Opt,
+    dir: &Path,
+    name: &str,
+    deps: &[DepRoot],
+    listed: bool,
+) -> Result<(PathBuf, Vec<String>), u8> {
     let package_dir = path
         .parent()
         .and_then(Path::parent)
@@ -142,10 +165,21 @@ pub(crate) fn build_named(
             eprintln!("hex: {message}");
             FAILED
         })?;
-    compile(path, opt, dir, Some(name), deps, &natives)
+    compile(path, opt, dir, Some(name), deps, &natives, listed)
 }
 
-/// Builds `path` into a binary in the directory `dir`.
+/// [`build_into`], also giving the name of each compiled function by its
+/// index, for `hex prof` (T139).
+pub(crate) fn build_into_listed(
+    path: &Path,
+    opt: Opt,
+    dir: &Path,
+) -> Result<(PathBuf, Vec<String>), u8> {
+    compile(path, opt, dir, None, &[], &[], true)
+}
+
+/// Builds `path` into a binary in the directory `dir`; gives its path and,
+/// when `listed`, the names of its compiled functions, by index.
 fn compile(
     path: &Path,
     opt: Opt,
@@ -153,7 +187,8 @@ fn compile(
     name: Option<&str>,
     deps: &[DepRoot],
     natives: &[PathBuf],
-) -> Result<PathBuf, u8> {
+    listed: bool,
+) -> Result<(PathBuf, Vec<String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
         FAILED
@@ -243,7 +278,11 @@ fn compile(
         natives,
     )
     .map_err(fail)?;
-    Ok(output)
+    let names = match listed {
+        true => program.functions.iter().map(|f| f.name.clone()).collect(),
+        false => Vec::new(),
+    };
+    Ok((output, names))
 }
 
 /// Where the cache of the binary `stem` is, for the program whose root is

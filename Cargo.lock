@@ -588,6 +588,8 @@ dependencies = [
  "hex-syntax",
  "hex-types",
  "insta",
+ "libc",
+ "object",
 ]
 
 [[package]]
