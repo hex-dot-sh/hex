@@ -8428,19 +8428,19 @@ let poolCheck = () => {
   Console.log(`opened ${opened->Shared.get}, at most ${most->Shared.get} at once`)
   let broken = results->Array.filter(r => switch r { | Error(Sql.Connection(_)) => true | _ => false })
   Console.log(`${broken->Array.length} broke, ${results->Array.length} ran`)
-  // Held across calls, as a transaction does, then given back: the one
-  // kept is lent next; the one dropped is not.
+  // Held across calls, as a transaction does, then given back.
   let held = p->Sql.Pool.connect
   let other = p->Sql.Pool.connect
   switch (held, other) {
   | (Ok(a), Ok(b)) => {
       p->Sql.Pool.release(a)
       p->Sql.Pool.release(b, ~broken=true)
-      let again = p->Sql.Pool.use(c => Ok(c))
-      Console.log(`held two: ${a != b}; then the kept one: ${again == Ok(a)}; opened ${opened->Shared.get}`)
+      Console.log(`held ${a} and ${b}; dropped ${b}`)
     }
   | _ => Console.log("no connection")
   }
+  let again = p->Sql.Pool.use(c => Ok(c))
+  Console.log(`then ${again}, opened ${opened->Shared.get}`)
 }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {

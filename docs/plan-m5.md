@@ -1593,9 +1593,39 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
     - **`hex fmt`:** sumber kedua paket sekarang mengikuti `hex fmt`,
       seperti `sql.hex` dan `http.hex`. Karena itu `hex/sqlite` terbit
       lagi sebagai 0.1.1; isinya sama dengan 0.1.0.
-- [ ] **T136: Benchmark database** (overview, Benchmarks and targets):
+- [x] **T136: Benchmark database** (overview, Benchmarks and targets):
   single dan multiple query gaya TechEmpower, Hex lawan Go dengan
   PostgreSQL yang sama, masuk `bench/suite.sh` dan penjaganya.
+  - **Catatan hasil (2026-11-15):** `bench/db/run.sh`.
+    - **Database:** PostgreSQL 17 di kontainer sendiri
+      (`hex-bench-postgres`, port 55433), dengan tabel `World` berisi
+      10.000 baris. Kontainernya dihapus di akhir.
+    - **Server:**
+      - `bench/db/hex`: `hex/postgres` lewat dependency `path`, dengan
+        `@deriving(json, sql)`.
+      - `bench/db/go`: net/http dengan pgx v5 (dipilih pengguna). Ia
+        modul Go tersendiri (`go 1.25`), supaya server HTTP di
+        `bench/go` tetap jalan dengan Go 1.19 di image Linux.
+      - Kedua server memakai 32 koneksi.
+    - **Test:**
+      - `/db` mengambil satu baris acak.
+      - `/queries/20` mengambil 20 baris. Jumlahnya ada di path, karena
+        handler Hex belum bisa membaca query string (`Http.Request` tidak
+        punya URL-nya).
+      - Beban: 64 koneksi, Hex dan Go bergantian, seperti `bench/run.sh`.
+    - **`bench/suite.sh`:** menjalankannya setelah HTTP, dengan nama
+      `db.<test>.64.<server>.rps`. Penjaga menilai Hex dari rasionya
+      terhadap Go. Baris-barisnya ditambahkan ke baseline macOS dari satu
+      run `ROUNDS=3`, tanpa mengganti angka lain. Linux tetap
+      `--stats-only`, jadi tidak butuh Docker.
+    - **Hasil di mesin ini (req/s, Hex/Go):**
+      - single: 22.635 lawan 26.290 (0,86);
+      - 20 query: 1.176 lawan 1.552 (0,76).
+      - Run lain memberi 0,82 dan 0,97; angka database lebih berisik
+        daripada HTTP.
+    - **Yang bisa dipercepat nanti:** `Sql.Pool.use` memakai `Channel`
+      dan `Task.isolate` untuk setiap statement, dan p99 Hex lebih tinggi
+      pada test single.
 
 ### F7. Test, profil dan CLI
 
