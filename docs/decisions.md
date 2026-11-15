@@ -37,8 +37,8 @@ Masih di sini (2026-11-14):
 | D91 | diputuskan | T138 |
 | D92 | diputuskan | T153 (`Date`) |
 | D95 | diputuskan | T131–T135 (`Sql`) |
-| D98 | terbuka | |
-| D99 | terbuka | |
+| D98 | diputuskan | M6: T193 (`Channel.receive`) |
+| D99 | diputuskan | M6: T193 (`Channel.trySend`) |
 | D101 | diputuskan | M5: T146; M6: island (F3–F5) |
 | D102 | diputuskan | M5: T131–T132 (dialek, aturan kolom); M6: F6 |
 | D103 | diputuskan | M6: T191 (sintaks), T192 (isi stdlib) |
@@ -705,7 +705,13 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a). Fungsinya sudah ada di stdlib, hanya dibuka; namanya
   pasangan `send`; dan (b) maupun `select` bisa ditambah nanti tanpa
   merusak kode lama.
-- **Status:** terbuka
+- **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T193). `receive` yang
+  sudah ada dibuka apa adanya, termasuk perilakunya saat task dibatalkan.
+  Batas waktu lewat `Task.timeout`, yang memberi
+  `result<option<'a>, taskError>`: `receive` yang sedang menunggu
+  dibatalkan tanpa kehilangan nilai, dan balasan yang datang terlambat
+  dibuang karena receiver-nya sudah dilepas (D49).
+- **Status:** diputuskan (Damaera, 2026-11-15)
 
 ## [2026-11-14] D99. Mengirim ke `Channel` tanpa menunggu
 - **Konteks:** pubsub dibangun dari `Shared` berisi sender per subscriber,
@@ -752,7 +758,19 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a). Menutup kedua masalah sekaligus, runtime sudah punya
   kedua keadaan itu, dan `send` yang menunggu tetap sama. (c) atau (d)
   bisa ditambah di atasnya nanti tanpa merusak kode lama.
-- **Status:** terbuka
+- **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T193), dengan rincian
+  ini:
+  - tipenya `pub type channelError = Full | Closed` di modul `Channel`,
+    mengikuti nama error lain di stdlib (`taskError`, `fsError`), bukan
+    `sendError`;
+  - nilai yang tidak terkirim tidak dikembalikan di dalam error, berbeda
+    dengan `TrySendError<T>` di Rust: nilainya dibagi dan immutable, jadi
+    pemanggil masih memegangnya;
+  - kalau channel sudah tertutup dan juga penuh, hasilnya `Closed`, sama
+    dengan urutan pemeriksaan di `send`;
+  - `send` tidak berubah: tetap menunggu, dan tetap membuang nilai tanpa
+    memberi tahu kalau channel sudah tertutup (D49).
+- **Status:** diputuskan (Damaera, 2026-11-15)
 
 ## [2026-11-14] D101. Web interaktif: htmx dan Alpine bertipe di M5, island WASM di M6, tanpa `Http.live`
 - **Konteks:** stdlib §5 memberi tiga tingkat interaktivitas: HTML over

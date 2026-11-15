@@ -94,8 +94,8 @@ M6 selesai kalau:
 Penomoran tugas melanjutkan M5 (T154 dan seterusnya). Kalau M5 masih
 menambah tugas saat rencana ini disetujui, nomor di sini digeser dulu.
 Seperti di M5, nomor tidak diubah saat rencana ditambah, jadi urutannya
-mengikuti fase, bukan nomor: T191–T192 ada di F0, dan fase paket
-(T187–T190) ada sebelum penutup (T185–T186).
+mengikuti fase, bukan nomor: T191–T192 ada di F0, T193 di F2, dan fase
+paket (T187–T190) ada sebelum penutup (T185–T186).
 
 ## Cara kerja
 
@@ -138,6 +138,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
+| D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
 Masih terbuka, diputuskan sebelum tugas yang memakainya:
 
@@ -293,6 +294,18 @@ kerja").
   `hex.toml`. Crate atau data hasil
   generate dari IANA ditanyakan sebelum mulai. Test: dibandingkan dengan Node
   untuk beberapa zona dan peralihan DST.
+- [ ] **T193: `Channel.receive` dan `Channel.trySend`** (reference §12,
+  D98, D99):
+  - `receive` yang sudah dipakai `for x in rx` dibuka menjadi `pub`;
+  - `trySend` memberi `result<unit, channelError>` dengan
+    `channelError = Full | Closed`, lewat fungsi runtime baru yang tidak
+    pernah menunggu;
+  - tabel reference §12 dan doc comment dengan contoh ditambah.
+
+  Test: request-reply dengan `Task.timeout`, pubsub dengan subscriber
+  yang lambat dan yang sudah lepas, dan channel yang tertutup sekaligus
+  penuh (hasilnya `Closed`). Karena menyentuh runtime, `bench/check.sh`
+  dijalankan.
 
 ### F3. Backend wasm
 
