@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use hex_ffi::{export, opaque, record, variant, Bytes};
-use rusqlite::types::{Value as Stored, ValueRef};
+use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{ffi, Connection, OpenFlags};
 
 /// A value of a column or an argument. `Sql.Bool` is sent as `Int`, since
@@ -282,14 +282,16 @@ fn give_back(shared: &Shared, connection: Connection) {
     shared.returned.notify_one();
 }
 
-fn stored(value: Value) -> Stored {
-    match value {
-        Value::Null => Stored::Null,
-        Value::Int(n) => Stored::Integer(n),
-        Value::Float(f) => Stored::Real(f),
-        Value::Text(s) => Stored::Text(s),
-        Value::Blob(b) => Stored::Blob(b.into()),
-    }
+/// An argument as SQLite binds it, borrowed: a statement that ran into a
+/// lock may run again with the same arguments.
+fn stored(value: &Value) -> ToSqlOutput<'_> {
+    ToSqlOutput::Borrowed(match value {
+        Value::Null => ValueRef::Null,
+        Value::Int(n) => ValueRef::Integer(*n),
+        Value::Float(f) => ValueRef::Real(*f),
+        Value::Text(s) => ValueRef::Text(s.as_bytes()),
+        Value::Blob(b) => ValueRef::Blob(b.as_slice()),
+    })
 }
 
 fn read(value: ValueRef<'_>) -> Value {
@@ -342,17 +344,71 @@ fn run(
     names: Vec<String>,
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
-    let statement = connection.prepare(sql).map_err(failure)?;
-    // A write outside a transaction takes the write lock first. Otherwise
-    // it starts as a reader, and SQLite refuses the reader's upgrade at
-    // once while another connection writes, without waiting for
-    // `busy_timeout`: with tasks writing one file, some got SQLITE_BUSY.
-    let alone = !statement.readonly() && connection.is_autocommit();
-    if !alone {
-        return run_prepared(connection, statement, sql, args, names, named);
+    let Some(shared) = shared else {
+        let statement = connection.prepare(sql).map_err(failure)?;
+        return run_prepared(connection, statement, sql, &args, &names, &named);
+    };
+    // Reading takes SQLite's shared lock, and so does preparing, which
+    // reads the schema on a new connection. While other connections write
+    // one after another, SQLite's busy handler can find the file locked
+    // each time it looks, until `busy_timeout` ends: a connection opened
+    // while tasks wrote got SQLITE_BUSY so. Such a read waits for the turn
+    // to write, when no write of this database holds the file, and runs
+    // again; it has changed nothing yet.
+    match run_outside(shared, connection, sql, &args, &names, &named, false) {
+        Err(Stopped::Reading(f)) if f.code == "SQLITE_BUSY" => {
+            take_writer(shared)?;
+            let answer = run_outside(shared, connection, sql, &args, &names, &named, true);
+            free_writer(shared);
+            answer.map_err(Stopped::failure)
+        }
+        answer => answer.map_err(Stopped::failure),
     }
-    if let Some(shared) = shared {
-        take_writer(shared)?;
+}
+
+/// Where a statement outside a transaction failed: while reading, before
+/// it wrote anything, or while writing.
+enum Stopped {
+    Reading(Failure),
+    Writing(Failure),
+}
+
+impl Stopped {
+    fn failure(self) -> Failure {
+        match self {
+            Stopped::Reading(f) | Stopped::Writing(f) => f,
+        }
+    }
+}
+
+/// Runs a statement outside a transaction; `held` says whether this call
+/// holds the turn to write already.
+fn run_outside(
+    shared: &Shared,
+    connection: &Connection,
+    sql: &str,
+    args: &[Value],
+    names: &[String],
+    named: &[Value],
+    held: bool,
+) -> Result<Answer, Stopped> {
+    let statement = connection
+        .prepare(sql)
+        .map_err(|e| Stopped::Reading(failure(e)))?;
+    if statement.readonly() {
+        return run_prepared(connection, statement, sql, args, names, named)
+            .map_err(Stopped::Reading);
+    }
+    // A write takes the write lock first. Otherwise it starts as a reader,
+    // and SQLite refuses the reader's upgrade at once while another
+    // connection writes, without waiting for `busy_timeout`: with tasks
+    // writing one file, some got SQLITE_BUSY.
+    if !connection.is_autocommit() {
+        return run_prepared(connection, statement, sql, args, names, named)
+            .map_err(Stopped::Writing);
+    }
+    if !held {
+        take_writer(shared).map_err(Stopped::Writing)?;
     }
     let answer = connection
         .execute_batch("BEGIN IMMEDIATE")
@@ -368,23 +424,23 @@ fn run(
             }
             ended.and(answer)
         });
-    if let Some(shared) = shared {
+    if !held {
         free_writer(shared);
     }
-    answer
+    answer.map_err(Stopped::Writing)
 }
 
 fn run_prepared(
     connection: &Connection,
     mut statement: rusqlite::Statement<'_>,
     sql: &str,
-    args: Vec<Value>,
-    names: Vec<String>,
-    named: Vec<Value>,
+    args: &[Value],
+    names: &[String],
+    named: &[Value],
 ) -> Result<Answer, Failure> {
     let wanted = statement.parameter_count();
     let given = args.len();
-    for (i, value) in args.into_iter().enumerate() {
+    for (i, value) in args.iter().enumerate() {
         if i >= wanted {
             break;
         }
@@ -402,7 +458,7 @@ fn run_prepared(
             ),
         });
     }
-    for (name, value) in names.into_iter().zip(named) {
+    for (name, value) in names.iter().zip(named) {
         let at = [":", "@", "$"].iter().find_map(|sigil| {
             statement
                 .parameter_index(&format!("{sigil}{name}"))

@@ -3924,7 +3924,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             assert_eq!(run.stderr, "", "{case}");
             assert_eq!(run.status, 0, "{case}");
         }
-        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+        assert!(took < Duration::from_secs(30), "{case} took {took:?}");
     }
 }
 
@@ -4008,8 +4008,15 @@ fn shared_updates_run_one_at_a_time() {
     // T70 (reference §12, D22, D56): additions, which are atomic, and other
     // updates from many tasks lose nothing; readers always see a whole
     // value; a panic in `modify` leaves the old value; a timeout stops an
-    // update while its `f` runs, or while it waits for the lock.
+    // update while its `f` runs, or while it waits for the lock. The lock
+    // is held until the waiting update has timed out, whatever the order
+    // the tasks run in; and the update stopped while it runs would sleep
+    // for a minute, far past the limit on the whole run.
     let source = r#"type state = {mut a: int, mut b: int, mut log: array<int>}
+
+let receive = (rx: Channel.receiver<unit>) => {
+  for _ in rx { break }
+}
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let hits = Shared.make(0)
@@ -4040,17 +4047,21 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Console.log(s->Shared.get.a)
   Console.log(Task.timeout(~ms=50, () => s->Shared.modify((mut v) => {
     v.a = 7
-    Task.sleep(~ms=5000)
+    Task.sleep(~ms=60000)
   })))
   Console.log(s->Shared.get.a)
+  let (holding, held) = Channel.bounded(1)
+  let (timedOut, letGo) = Channel.bounded(1)
   let waited = Task.scope(sc => {
     sc->Task.spawn(() => s->Shared.modify((mut v) => {
-      Task.sleep(~ms=300)
+      holding->Channel.send(())
+      receive(letGo)
       v.a = 1
     }))
-    Task.sleep(~ms=50)
+    receive(held)
     let more = Task.timeout(~ms=50, () => s->Shared.update(v => {...v, a: 2}))
-    let added = Task.timeout(~ms=50, () => hits->Shared.update(n => n + 1))
+    let added = Task.timeout(~ms=10000, () => hits->Shared.update(n => n + 1))
+    timedOut->Channel.send(())
     (more, added)
   })
   Console.log(waited)
@@ -4067,7 +4078,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             "{case}"
         );
         assert_eq!(run.status, 0, "{case}");
-        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+        assert!(took < Duration::from_secs(30), "{case} took {took:?}");
     }
 }
 
@@ -4133,7 +4144,7 @@ fn channel_reference_example() {
         assert_eq!(run.stderr, "", "{case}");
         assert_eq!(run.stdout, want, "{case}");
         assert_eq!(run.status, 0, "{case}");
-        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+        assert!(took < Duration::from_secs(30), "{case} took {took:?}");
     }
 }
 
@@ -4221,7 +4232,7 @@ Error({message: "boom"})
             "{case}"
         );
         assert_eq!(run.status, 0, "{case}");
-        assert!(took < Duration::from_secs(3), "{case} took {took:?}");
+        assert!(took < Duration::from_secs(30), "{case} took {took:?}");
     }
 }
 
@@ -5769,9 +5780,11 @@ fn m2_acceptance_todo_api() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    // What the server prints, as it comes, and whether the pipe has closed.
     let collect = |pipe: Box<dyn std::io::Read + Send>| {
         let text = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let out = text.clone();
+        let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (out, end) = (text.clone(), ended.clone());
         std::thread::spawn(move || {
             use std::io::BufRead;
             for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
@@ -5779,27 +5792,48 @@ fn m2_acceptance_todo_api() {
                 text.push_str(&line);
                 text.push('\n');
             }
+            end.store(true, std::sync::atomic::Ordering::SeqCst);
         });
-        text
+        (text, ended)
     };
-    let stdout = collect(Box::new(dev.stdout.take().unwrap()));
-    let stderr = collect(Box::new(dev.stderr.take().unwrap()));
-    let wait_for = |text: &std::sync::Mutex<String>, what: &str, seconds: u64| {
+    let (stdout, stdout_ended) = collect(Box::new(dev.stdout.take().unwrap()));
+    let (stderr, stderr_ended) = collect(Box::new(dev.stderr.take().unwrap()));
+    // Whether the server is gone: its pipes closed, or `hex dev` waits for
+    // a change after a failed build or after the program exited.
+    let gone = || {
+        stdout_ended.load(std::sync::atomic::Ordering::SeqCst)
+            || stderr_ended.load(std::sync::atomic::Ordering::SeqCst)
+            || stderr.lock().unwrap().contains("; waiting for a change")
+            || stderr.lock().unwrap().contains("hex dev: cannot start")
+    };
+    // However slowly a busy machine builds and starts it, `what` comes
+    // unless the server is gone; the limit only keeps a server that hangs
+    // from hanging the test.
+    let hang = Duration::from_secs(600);
+    let wait_for = |text: &std::sync::Mutex<String>, what: &str| {
         let start = Instant::now();
-        while !text.lock().unwrap().contains(what) {
+        loop {
+            let over = gone();
+            if text.lock().unwrap().contains(what) {
+                return;
+            }
             assert!(
-                start.elapsed() < Duration::from_secs(seconds),
+                !over && start.elapsed() < hang,
                 "never saw {what:?}; stderr:\n{}",
                 stderr.lock().unwrap()
             );
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    wait_for(&stdout, &format!("listening on :{port}\n"), 60);
+    wait_for(&stdout, &format!("listening on :{port}\n"));
     // It prints before it listens: wait for the socket too.
     let start = Instant::now();
     while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(
+            !gone() && start.elapsed() < hang,
+            "never listened; stderr:\n{}",
+            stderr.lock().unwrap()
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     let table: [(&str, &str, Option<&str>, u16, &str); 13] = [
@@ -5904,10 +5938,16 @@ fn m2_acceptance_todo_api() {
     assert!(killed.success());
     if release() {
         assert_eq!(dev.wait().unwrap().code(), Some(0));
-        // The pipes close as the program ends.
-        std::thread::sleep(Duration::from_millis(200));
+        // The pipes close as the program ends: read them to the end.
+        let start = Instant::now();
+        while !(stdout_ended.load(std::sync::atomic::Ordering::SeqCst)
+            && stderr_ended.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            assert!(start.elapsed() < hang, "the pipes stayed open");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     } else {
-        wait_for(&stderr, "hex dev: the program exited with status 0", 15);
+        wait_for(&stderr, "hex dev: the program exited with status 0");
         let _ = dev.kill();
         let _ = dev.wait();
     }
@@ -8121,7 +8161,9 @@ fn http2_serves_and_fetches_over_one_connection() {
     // client that offers `h2`, each stream on a task of its own, and
     // HTTP/1.1 to one that does not; `Http.fetch` chooses HTTP/2 and sends
     // parallel requests to one host over one connection, counted by a
-    // proxy in between.
+    // proxy in between. Parallel, not by the clock: each request is
+    // answered once all 20 are in at the server, and one that waited for
+    // the others in vain says `alone`.
     let dir = tls_dir();
     let served = Served::start_with(
         "h2server",
@@ -8129,11 +8171,18 @@ fn http2_serves_and_fetches_over_one_connection() {
   let port = args[0]->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
   let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let arrived = Shared.make(0)
   let app =
     Http.router()
     ->Http.get("/n/:n", req => {
-        Task.sleep(~ms=500)
-        Ok(Http.text(`stream ${req->Http.param("n")}`))
+        let _ = arrived->Shared.update(k => k + 1)
+        let mut waits = 0
+        while arrived->Shared.get < 20 && waits < 2000 {
+          Task.sleep(~ms=10)
+          waits = waits + 1
+        }
+        let alone = if arrived->Shared.get < 20 { " alone" } else { "" }
+        Ok(Http.text(`stream ${req->Http.param("n")}${alone}`))
       })
     ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1000000))))
     ->Http.post("/json", req => Ok(Http.json(req->Http.Request.json?, ~status=201)))
@@ -8152,10 +8201,7 @@ fn http2_serves_and_fetches_over_one_connection() {
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let base = `https://localhost:${args[0]}`
   let ns = Array.fromInitializer(20, i => i)
-  let started = Time.now()
   let answers = ns->Task.map(n => Http.fetch(`${base}/n/${n}`))
-  // One after another they would take 10 s.
-  Console.log(`parallel: ${Time.since(started) < Duration.milliseconds(5000)}`)
   let mut texts = []
   for r in answers {
     switch r {
@@ -8163,6 +8209,7 @@ fn http2_serves_and_fetches_over_one_connection() {
     | Error(e) => texts->Array.push(`${e}`)
     }
   }
+  Console.log(`parallel: ${texts->Array.every(t => !t->String.endsWith(" alone"))}`)
   Console.log(texts[0])
   Console.log(texts[19])
   Console.log(texts->Array.filter(t => t->String.startsWith("200 ")) ->Array.length)
@@ -8662,21 +8709,43 @@ let match_get = (db: Sql.t) =>
   | Error(e) => Console.log(e)
   }
 
+let receive = (rx: Channel.receiver<unit>) => {
+  for _ in rx { break }
+}
+
 // A pool of at most 2 connections for 10 tasks; a connection that fails
-// with `Connection` is dropped.
+// with `Connection` is dropped. The order does not hang on timing: the
+// first use waits until a second one runs beside it, and breaks; the
+// second waits until the broken connection is given back, so the eight
+// uses still waiting open one in its place.
 let poolCheck = () => {
   let opened = Shared.make(0)
   let busy = Shared.make(0)
   let most = Shared.make(0)
+  let turns = Shared.make(0)
+  let (beside, secondIn) = Channel.bounded(1)
+  let (gaveBack, brokenBack) = Channel.bounded(1)
   let p = Sql.Pool.make(~max=2, () => Ok(opened->Shared.update(n => n + 1)))
-  let results = Array.fromInitializer(10, i => i)->Task.map(i =>
-    p->Sql.Pool.use(conn => {
+  let results = Array.fromInitializer(10, i => i)->Task.map(_ => {
+    let r = p->Sql.Pool.use(conn => {
+      let turn = turns->Shared.update(n => n + 1)
       let now = busy->Shared.update(n => n + 1)
       let _ = most->Shared.update(m => if now > m { now } else { m })
-      Task.sleep(~ms=20)
+      if turn == 1 {
+        receive(secondIn)
+      } else if turn == 2 {
+        beside->Channel.send(())
+        receive(brokenBack)
+      }
       let _ = busy->Shared.update(n => n - 1)
-      if i == 3 { Error(Sql.Connection(`connection ${conn} broke`)) } else { Ok(conn) }
-    }))
+      if turn == 1 { Error(Sql.Connection(`connection ${conn} broke`)) } else { Ok(conn) }
+    })
+    switch r {
+    | Error(Sql.Connection(_)) => gaveBack->Channel.send(())
+    | _ => ()
+    }
+    r
+  })
   Console.log(`opened ${opened->Shared.get}, at most ${most->Shared.get} at once`)
   let broken = results->Array.filter(r => switch r { | Error(Sql.Connection(_)) => true | _ => false })
   Console.log(`${broken->Array.length} broke, ${results->Array.length} ran`)
