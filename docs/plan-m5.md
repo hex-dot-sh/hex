@@ -1643,6 +1643,24 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
       dan `Task.isolate` untuk setiap statement, dan p99 Hex lebih tinggi
       pada test single.
 
+**Status F6 (2026-11-15): selesai.** T131–T136 lolos di macOS: 666 test,
+clippy, dan penjaga tanpa regresi (penjaga kini ikut mengukur database).
+Test PostgreSQL jalan lewat `scripts/postgres.sh`. Di Linux (D47), amd64
+lolos penuh (666 test) dan arm64 lolos penuh dari 8cba5b7 (666 test,
+statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
+- **Ditemukan di Linux:**
+  - `hex/sqlite` bisa kena `SQLITE_BUSY` saat banyak task menulis ke satu
+    file. Diperbaiki di 0.1.2 (`BEGIN IMMEDIATE`) dan 0.1.3 (giliran
+    tulis dalam proses); lihat catatan T134.
+  - Test `Sql.Pool` mencetak nomor koneksi yang bergantung pada urutan
+    task. Sekarang ia mencetak hal yang benar di urutan mana pun.
+- **Masih rapuh di emulasi amd64** (bukan dari F6, dan lolos saat diulang
+  sendiri): `cancelled_tasks_stop_and_release_what_they_hold` (batas
+  waktu) dan `bytes::tests::text_array_and_order` (hitungan objek hidup,
+  karena test lain di crate itu tidak mengambil `test_lock`).
+- **Verifikasi:** dijalankan dari git worktree commit-nya, supaya pekerjaan
+  yang belum di-commit di checkout utama tidak ikut terbaca.
+
 ### F7. Test, profil dan CLI
 
 - [ ] **T137: `Bench` dan `hex test -bench`** (stdlib §6–7): fungsi
