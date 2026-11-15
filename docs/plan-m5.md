@@ -1877,6 +1877,18 @@ statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
       nol median 7,96 vs 8,01 detik, rebuild 3,60 vs 3,62 detik. Tidak ada
       program benchmark yang memakai `Flag`.
 
+**Status F7 (2026-11-15): selesai.** T137–T140 lolos di macOS (semua test,
+clippy, dan penjaga: yang ditandai saat load tinggi sama besar di A/B
+dengan HEAD). Di Linux, `--quick` lolos penuh di arm64 dan amd64 (690
+test). Pemeriksaan penuh di akhir fase lolos kecuali dua test database
+dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
+- `sqlite_driver_runs_statements` (arm64): 1 dari 400 tulisan serentak
+  kena `SQLITE_BUSY` saat kedua platform jalan bersamaan.
+- `sql_runs_statements_through_a_driver` (amd64): hitungan koneksi
+  `Sql.Pool` "opened 3" kadang 2.
+- **Cara kerja baru:** per tugas `scripts/linux.sh --all --quick`;
+  pemeriksaan penuh sekali di akhir fase.
+
 ### F8. Platform
 
 - [ ] **T141: `hex build --target` untuk macOS dan Linux** (overview, D88):
