@@ -365,6 +365,7 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_test_add",
     "hex_test_add_example",
     "hex_test_add_bench",
+    "hex_test_add_fuzz",
     "hex_test_run",
     "hex_arena_leave",
 ];

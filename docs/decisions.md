@@ -56,6 +56,7 @@ Masih di sini (2026-11-14):
 | D116 | diputuskan | T133–T135 (`Driver.connect`) |
 | D117 | diputuskan | T134 (`hex-ffi` untuk crate dari registry) |
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
+| D124 | diputuskan | T138 (bentuk korpus fuzz) |
 
 ---
 
@@ -1692,4 +1693,32 @@ Masih di sini (2026-11-14):
   lain (`hex/mysql`) bisa memakai hal yang sama.
 - **Keputusan:** (a): `Sql.Pool.connect` dan `Sql.Pool.release(~broken)`,
   dengan `use` di atas keduanya.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D124. Bentuk korpus `testdata/fuzz/` dan tipe yang bisa di-fuzz (T138)
+- **Konteks:** stdlib §7: input yang membuat target `fuzz...` gagal
+  disimpan di `testdata/fuzz/` dan dijalankan ulang sebagai test biasa.
+  Spec tidak menyebut bentuk filenya. Go memakai satu file per input, di
+  `testdata/fuzz/FuzzName/<hash>`, berisi `go test fuzz v1` lalu satu
+  literal Go per argumen. Generator dibuat compiler dari tipe parameter
+  (D91), jadi pembacanya bisa dibuat dengan cara yang sama.
+- **Opsi bentuk file** (satu file per input, di
+  `testdata/fuzz/fuzzName/<hash>`, seperti Go):
+  - (a) **JSON:** satu baris `hex fuzz v1`, lalu satu nilai JSON per
+    argumen, dengan aturan `@deriving(json)` (record sebagai objek, varian
+    sebagai `{"tag": ...}`, `bytes` sebagai base64). Mudah dibaca dan
+    diedit tangan, dan dibaca ulang dengan kode yang sudah ada.
+  - (b) **Literal Hex,** seperti `Show` (`{id: 1, name: "a"}`): paling mirip
+    Go, tetapi compiler harus bisa mem-parse ulang nilai, termasuk float,
+    escape dan varian.
+- **Tipe yang bisa di-fuzz:** angka, `bool`, `char`, `string`, `bytes`,
+  `array`, `option`, `result`, tuple, serta record dan varian dari tipe
+  itu, diturunkan otomatis seperti `Eq` dan `Show`. Fungsi, `Shared`,
+  `Channel`, tipe `opaque` dan `Map` adalah error compile yang menunjuk
+  parameternya.
+- **Lama jalan:** `-fuzz` berjalan sampai dihentikan atau sampai input
+  pertama yang gagal, seperti Go. `-fuzztime 10s` atau `-fuzztime 1000x`
+  membatasinya.
+- **Usulan:** (a) JSON; tipe dan lama jalan seperti di atas.
+- **Keputusan:** (a) JSON, dengan tipe dan lama jalan seperti di atas.
 - **Status:** diputuskan (Damaera, 2026-11-15)

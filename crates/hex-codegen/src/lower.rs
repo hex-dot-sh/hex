@@ -34,6 +34,7 @@ mod collections;
 mod derive;
 mod errors;
 mod flags;
+mod fuzz;
 mod intrinsics;
 mod json;
 mod patterns;

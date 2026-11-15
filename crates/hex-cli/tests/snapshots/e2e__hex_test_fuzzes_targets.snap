@@ -1,0 +1,9 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: found.stdout
+---
+--- FAIL: fuzzNoBigRect
+    src/words_test.hex:11:42: a 51 by -1 rect, None
+    input after <n> runs, shrunk: [{"tag":"Rect","value":{"w":51,"h":-1}}], null
+    kept as src/testdata/fuzz/fuzzNoBigRect/aa5d8110f242af3d; `hex test` runs it from now on
+FAIL  fuzz  1 of 2 tests failed  <t>

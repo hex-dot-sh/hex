@@ -554,6 +554,65 @@ let payloadAt = (
   | None => Error(MissingField({path, field: "value"}))
   }
 
+// The forms a fuzz target's values take besides those of `@deriving(json)`
+// (T138, D124): `bytes` in base64, a `char` as a one-char string, a
+// tuple as an array, and a `result` as the variant `Ok` or `Error`.
+let bytesAt = (json: t, path: string): result<bytes, decodeError> =>
+  switch json {
+  | Text(text) =>
+    switch Bytes.fromBase64(text) {
+    | Ok(b) => Ok(b)
+    | Error(_) =>
+      Error(WrongType({path, expected: "bytes in base64", found: "string"}))
+    }
+  | other => Error(wrong(path, "bytes in base64", other))
+  }
+
+let charAt = (json: t, path: string): result<char, decodeError> =>
+  switch json {
+  | Text(text) => {
+      let chars = text->String.chars
+      if Array.length(chars) == 1 {
+        Ok(chars[0])
+      } else {
+        Error(WrongType({path, expected: "one char", found: "string"}))
+      }
+    }
+  | other => Error(wrong(path, "one char", other))
+  }
+
+// The `count` elements of a tuple.
+let tupleAt = (
+  json: t,
+  path: string,
+  count: int,
+): result<array<node>, decodeError> =>
+  switch json {
+  | List(xs) if Array.length(xs) == count => Ok(xs)
+  | other => Error(wrong(path, `an array of ${count}`, other))
+  }
+
+let elementAt = (
+  xs: array<node>,
+  index: int,
+  path: string,
+  f: (t, string) => result<'a, decodeError>,
+): result<'a, decodeError> => f(xs[index], `${path}[${index}]`)
+
+let resultAt = (
+  json: t,
+  path: string,
+  ok: (t, string) => result<'a, decodeError>,
+  error: (t, string) => result<'e, decodeError>,
+): result<result<'a, 'e>, decodeError> => {
+  let (tag, value) = tagAt(json, path)?
+  switch tag {
+  | "Ok" => payloadAt(value, path, ok)->Result.map(x => Ok(x))
+  | "Error" => payloadAt(value, path, error)->Result.map(e => Error(e))
+  | other => Error(UnknownVariant({path, tag: other}))
+  }
+}
+
 // The `count` values of a constructor with several, as an array.
 let payloadItems = (
   value: option<node>,

@@ -19,12 +19,13 @@ use crate::build;
 use crate::cli::{self, FAILED};
 use crate::package;
 
-const USAGE: &str = "hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>]";
+const USAGE: &str = "hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>]";
 
 pub const HELP: &str = "\
 hex test - run the package's tests
 
 Usage: hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>]
+                [-fuzz <pattern>] [-fuzztime <time>]
 
 In a directory that has `hex.toml`, builds the tests in every `_test.hex`
 file under `src/` with the modules they test, and runs them. A test is a
@@ -38,6 +39,11 @@ A function named `bench...` is a benchmark: it calls `Bench.loop` with
 the code to measure. With `-bench`, the benchmarks run after the tests,
 one at a time, and each prints its iterations, time, bytes and
 allocations per iteration, as `go test -bench` does.
+A function named `fuzz...` is a fuzz target: it takes values of any type
+made of numbers, strings, bytes, arrays, options, results, tuples,
+records and variants. Each input kept in `testdata/fuzz/<name>/` beside
+its test file runs as a subtest. With `-fuzz`, the one target named runs
+on generated inputs until one fails; that input is shrunk and kept there.
 
 Options:
   -v               Print every test, passed or not
@@ -47,6 +53,9 @@ Options:
                    `.` runs them all
   -benchtime <t>   How long each benchmark runs, as `1s` (the default),
                    `500ms` or `2m`; or how many times, as `100x`
+  -fuzz <pattern>  Fuzz the one target whose name contains the pattern
+  -fuzztime <t>    How long to fuzz, as `30s` or `10000x`; without it,
+                   until an input fails or you stop it
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -57,6 +66,8 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut pattern = None;
     let mut bench = None;
     let mut benchtime = None;
+    let mut fuzz = None;
+    let mut fuzztime = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -70,6 +81,19 @@ pub fn run(args: &[String]) -> ExitCode {
                 None => {
                     return usage("`-bench` needs a pattern, as in `-bench Split`, or `.` for all")
                 }
+            },
+            "-fuzz" => match args.next() {
+                Some(p) => fuzz = Some(p.clone()),
+                None => return usage("`-fuzz` needs a target, as in `-fuzz fuzzSplit`"),
+            },
+            "-fuzztime" => match args.next() {
+                Some(t) if is_benchtime(t) => fuzztime = Some(t.clone()),
+                Some(t) => {
+                    return usage(&format!(
+                        "`-fuzztime {t}` is not a time or a count; write `30s` or `10000x`"
+                    ))
+                }
+                None => return usage("`-fuzztime` needs a time, as in `-fuzztime 30s`"),
             },
             "-benchtime" => match args.next() {
                 Some(t) if is_benchtime(t) => benchtime = Some(t.clone()),
@@ -126,6 +150,12 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     if let Some(benchtime) = &benchtime {
         command.arg("-benchtime").arg(benchtime);
+    }
+    if let Some(fuzz) = &fuzz {
+        command.arg("-fuzz").arg(fuzz);
+    }
+    if let Some(fuzztime) = &fuzztime {
+        command.arg("-fuzztime").arg(fuzztime);
     }
     let status = command.status();
     let _ = std::fs::remove_file(&binary);

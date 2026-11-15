@@ -21,13 +21,20 @@
 //! the name of the test, and of its subtest, at that depth. With `-bench
 //! pattern` (`.` for all), the benchmarks whose name has it run after the
 //! tests, one at a time, each `-benchtime` long (see [`crate::bench`]).
+//!
+//! A fuzz target (T138) is a test too: each input kept in
+//! `testdata/fuzz/<name>/` beside its file runs as a subtest named after
+//! the file. With `-fuzz pattern`, the one target whose name has it then
+//! runs on generated inputs until one fails, or for `-fuzztime`; the
+//! failing input is shrunk and kept there (see [`crate::fuzz`]).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::bench::{parse_benchtime, BenchTime};
-use crate::object::{hex_dec, hex_share, Header};
+use crate::fuzz::{self as inputs, Rng, Schema, Source};
+use crate::object::{hex_dec, hex_inc, hex_share, Header};
 use crate::scope::Cancel;
 use crate::string::bytes;
 use crate::task::Waker;
@@ -89,6 +96,137 @@ unsafe impl Send for Registered {}
 
 static TESTS: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
 static BENCHES: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
+
+/// A fuzz target: what the compiler registered with `Fuzz.register`.
+struct FuzzTarget {
+    name: String,
+    /// The description of its values (see [`crate::fuzz`]).
+    schema: String,
+    /// The directory of its test file: `testdata/fuzz/` is there.
+    dir: String,
+    arity: usize,
+    /// A `string => unit` that runs the target on an input.
+    closure: *mut Header,
+    call: Entry,
+}
+
+// SAFETY: as for `Registered`.
+unsafe impl Send for FuzzTarget {}
+unsafe impl Sync for FuzzTarget {}
+
+impl FuzzTarget {
+    fn corpus_dir(&self) -> std::path::PathBuf {
+        std::path::Path::new(&self.dir)
+            .join("testdata")
+            .join("fuzz")
+            .join(&self.name)
+    }
+}
+
+static FUZZES: Mutex<Vec<Arc<FuzzTarget>>> = Mutex::new(Vec::new());
+
+/// Registers the fuzz target `name` (T138). Takes over the strings and
+/// the closure.
+///
+/// # Safety
+///
+/// The strings must be live, `closure` a live `string => unit` closure
+/// that `call` runs with the input.
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_add_fuzz(
+    name: *const Header,
+    schema: *const Header,
+    dir: *const Header,
+    arity: i64,
+    closure: *mut Header,
+    call: u64,
+) {
+    unsafe { hex_share(closure) };
+    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
+    let owned = |object: *const Header| unsafe {
+        let text = text(object);
+        hex_dec(object.cast_mut());
+        text
+    };
+    let (name, schema, dir) = (owned(name), owned(schema), owned(dir));
+    FUZZES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Arc::new(FuzzTarget {
+            name,
+            schema,
+            dir,
+            arity: arity.max(1) as usize,
+            closure,
+            call,
+        }));
+}
+
+/// Runs `target` on `input`, in `case`'s scope on this task. With
+/// `quiet`, what it prints is dropped, as for the many runs of fuzzing.
+fn run_input(case: &Arc<Case>, target: &FuzzTarget, input: &str, quiet: bool) {
+    let scope = Cancel::with_context(case.clone());
+    scope.run(|| {
+        if quiet {
+            *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+        }
+        // SAFETY: the call takes over a reference to the closure, which
+        // stays registered, and the new string.
+        let finished = unsafe {
+            let text = crate::string::hex_string_new(input.as_ptr(), input.len() as u64);
+            hex_inc(target.closure);
+            enter(target.call, target.closure as usize, text as usize)
+        };
+        if quiet {
+            case.capture
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+        }
+        if finished.is_some() {
+            return;
+        }
+        match take_failure() {
+            Some(failure) => case.fail(failure.text.lines().map(str::to_string)),
+            None if case.failed() => {}
+            None => case.fail(["the run was cancelled".to_string()]),
+        }
+    });
+}
+
+/// Runs the inputs kept for `target`, each as a subtest of `case`.
+fn run_corpus(case: &Arc<Case>, target: &FuzzTarget, pattern: Option<&str>) {
+    let Ok(entries) = std::fs::read_dir(target.corpus_dir()) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    for path in files {
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let child = Case::new(format!("{}/{file}", case.name));
+        if !wanted(pattern, &child.name) {
+            continue;
+        }
+        case.subtests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(child.clone());
+        let read = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))
+            .and_then(|text| inputs::corpus_input(&text, target.arity));
+        match read {
+            Ok(input) => run_input(&child, target, &input, false),
+            Err(problem) => child.fail([format!("{}: {problem}", path.display())]),
+        }
+    }
+}
 
 /// # Safety
 ///
@@ -211,6 +349,9 @@ struct Options {
     run: Option<String>,
     bench: Option<String>,
     benchtime: BenchTime,
+    fuzz: Option<String>,
+    /// How long fuzzing runs; until stopped without it.
+    fuzztime: Option<BenchTime>,
 }
 
 fn options() -> Options {
@@ -221,6 +362,10 @@ fn options() -> Options {
             "-v" => options.verbose = true,
             "-run" => options.run = args.next(),
             "-bench" => options.bench = args.next(),
+            "-fuzz" => options.fuzz = args.next(),
+            "-fuzztime" => {
+                options.fuzztime = args.next().as_deref().and_then(parse_benchtime);
+            }
             "-benchtime" => {
                 if let Some(time) = args.next().as_deref().and_then(parse_benchtime) {
                     options.benchtime = time;
@@ -286,8 +431,48 @@ pub extern "C" fn hex_test_main() -> i32 {
             return 1;
         }
     }
+    let fuzzes: Vec<Arc<FuzzTarget>> =
+        std::mem::take(&mut *FUZZES.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut fuzz_cases = Vec::new();
+    for target in &fuzzes {
+        if !wanted(options.run.as_deref(), &target.name) {
+            continue;
+        }
+        let case = Case::new(target.name.clone());
+        cases.push(case.clone());
+        fuzz_cases.push((target.clone(), case.clone()));
+        left.fetch_add(1, Ordering::AcqRel);
+        let name = target.name.clone();
+        let (left, waiter, target, options) = (
+            left.clone(),
+            waiter.clone(),
+            target.clone(),
+            options.clone(),
+        );
+        let spawned = crate::sched::spawn(move || {
+            run_corpus(&case, &target, options.run.as_deref());
+            let waiter = waiter.lock().unwrap_or_else(|e| e.into_inner());
+            if left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                if let Some(waker) = *waiter {
+                    waker.wake();
+                }
+            }
+        });
+        if spawned.is_err() {
+            eprintln!("hex test: cannot start a task for {name}");
+            return 1;
+        }
+    }
     crate::scope::park_until(|| left.load(Ordering::Acquire) == 0);
     drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
+    if let Some(pattern) = options.fuzz.as_deref() {
+        if let Err(problem) = run_fuzz(pattern, &options, &fuzzes, &mut fuzz_cases, &mut cases) {
+            eprintln!("hex test: {problem}");
+            release_fuzzes(fuzzes);
+            return 1;
+        }
+    }
+    release_fuzzes(fuzzes);
     let (failures, failed, subtests) = failures(&cases, options.verbose);
     crate::io::write_stdout(failures.as_bytes());
     let (benches, benches_failed) = run_benches(&options);
@@ -299,6 +484,155 @@ pub extern "C" fn hex_test_main() -> i32 {
     );
     crate::io::write_stdout(line.as_bytes());
     i32::from(failed + benches_failed > 0)
+}
+
+/// Lets go of the registered closures of the fuzz targets.
+fn release_fuzzes(fuzzes: Vec<Arc<FuzzTarget>>) {
+    for target in fuzzes {
+        // SAFETY: the reference `hex_test_add_fuzz` kept, once.
+        unsafe { hex_dec(target.closure) };
+    }
+}
+
+/// Runs `f` on a task of its own and waits for it.
+fn on_task(f: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    let finished = Arc::new(AtomicBool::new(false));
+    let waiter: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(Waker::current()));
+    let (done, wake) = (finished.clone(), waiter.clone());
+    crate::sched::spawn(move || {
+        f();
+        let waiter = wake.lock().unwrap_or_else(|e| e.into_inner());
+        done.store(true, Ordering::Release);
+        if let Some(waker) = *waiter {
+            waker.wake();
+        }
+    })
+    .map_err(|_| "cannot start a task".to_string())?;
+    crate::scope::park_until(|| finished.load(Ordering::Acquire));
+    drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
+    Ok(())
+}
+
+/// `-fuzz pattern`: runs the one target whose name has the pattern on
+/// generated inputs, until one fails or `-fuzztime` is over. A failure is
+/// shrunk, kept in `testdata/fuzz/`, and reported under the target's case.
+fn run_fuzz(
+    pattern: &str,
+    options: &Options,
+    fuzzes: &[Arc<FuzzTarget>],
+    fuzz_cases: &mut Vec<(Arc<FuzzTarget>, Arc<Case>)>,
+    cases: &mut Vec<Arc<Case>>,
+) -> Result<(), String> {
+    let matching: Vec<&Arc<FuzzTarget>> = fuzzes
+        .iter()
+        .filter(|t| pattern == "." || t.name.contains(pattern))
+        .collect();
+    let target = match matching[..] {
+        [one] => one.clone(),
+        [] => return Err(format!("no fuzz target matches `-fuzz {pattern}`")),
+        _ => {
+            let names: Vec<&str> = matching.iter().map(|t| t.name.as_str()).collect();
+            return Err(format!(
+                "`-fuzz {pattern}` matches {}; name one of them",
+                names.join(", ")
+            ));
+        }
+    };
+    let schema = Schema::parse(&target.schema)
+        .map_err(|e| format!("the description of {} is broken: {e}", target.name))?;
+    let case = match fuzz_cases.iter().find(|(t, _)| t.name == target.name) {
+        Some((_, case)) => case.clone(),
+        None => {
+            let case = Case::new(target.name.clone());
+            cases.push(case.clone());
+            fuzz_cases.push((target.clone(), case.clone()));
+            case
+        }
+    };
+    let deadline = options.fuzztime;
+    let outcome: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let (found, reported) = (outcome.clone(), case.clone());
+    on_task(move || {
+        *found.lock().unwrap_or_else(|e| e.into_inner()) =
+            fuzz_loop(&target, &schema, deadline, &reported);
+    })?;
+    if let Some(line) = outcome.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        crate::io::write_stdout(line.as_bytes());
+    }
+    Ok(())
+}
+
+/// Generates inputs for `target` until one fails or `deadline` is over.
+/// Gives the line to print when none failed; a failure goes in `case`.
+fn fuzz_loop(
+    target: &FuzzTarget,
+    schema: &Schema,
+    deadline: Option<BenchTime>,
+    case: &Arc<Case>,
+) -> Option<String> {
+    let seed = std::env::var("HEX_FUZZ_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64)
+        });
+    let mut rng = Rng::new(seed);
+    let started = Instant::now();
+    let mut shown = Instant::now();
+    let mut runs: u64 = 0;
+    let fails = |input: &str| {
+        let trial = Case::new(target.name.clone());
+        run_input(&trial, target, input, true);
+        trial.failed()
+    };
+    loop {
+        match deadline {
+            Some(BenchTime::Count(n)) if runs >= n => break,
+            Some(BenchTime::Time(d)) if started.elapsed() >= d => break,
+            _ => {}
+        }
+        let mut source = Source::random(Rng::new(rng.draw()));
+        let values = inputs::generate(schema, &mut source);
+        runs += 1;
+        if fails(&inputs::input_text(&values)) {
+            let best = inputs::shrink(
+                schema,
+                source.used(),
+                std::time::Duration::from_secs(30),
+                &mut |input: &str| fails(input),
+            );
+            let values = inputs::generate(schema, &mut Source::replay(best));
+            run_input(case, target, &inputs::input_text(&values), true);
+            if !case.failed() {
+                case.fail(["the input that failed passes when run again".to_string()]);
+            }
+            let file = inputs::corpus_file(&values);
+            let path = target.corpus_dir().join(inputs::corpus_name(&file));
+            let saved = std::fs::create_dir_all(target.corpus_dir())
+                .and_then(|()| std::fs::write(&path, &file));
+            let mut lines = vec![format!(
+                "input after {runs} runs, shrunk: {}",
+                values.join(", ")
+            )];
+            lines.push(match saved {
+                Ok(()) => format!("kept as {}; `hex test` runs it from now on", path.display()),
+                Err(e) => format!("cannot keep it as {}: {e}", path.display()),
+            });
+            case.fail(lines);
+            return None;
+        }
+        if shown.elapsed() >= std::time::Duration::from_secs(3) {
+            shown = Instant::now();
+            let seconds = started.elapsed().as_secs_f64();
+            eprintln!(
+                "fuzz: {seconds:.0}s, {runs} runs ({:.0}/s)",
+                runs as f64 / seconds.max(0.001)
+            );
+        }
+    }
+    Some(format!("{}  {runs} runs, no failure\n", target.name))
 }
 
 /// Whether `-bench` asks for the benchmark `name`: `.` or an empty

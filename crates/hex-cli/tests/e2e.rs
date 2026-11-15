@@ -4981,6 +4981,163 @@ let benchNothing = () => ()
     );
 }
 
+/// Runs `hex test` with `args` in the package `dir`, with the time of the
+/// package line as `<t>` and the count of runs before a failure as `<n>`.
+fn hex_test_in(dir: &Path, args: &[&str]) -> Run {
+    runtime();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .args(args)
+        .current_dir(dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .env("HEX_FUZZ_SEED", "11")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    let stdout = stdout
+        .lines()
+        .map(|line| {
+            let line = match line.rsplit_once("  ") {
+                Some((before, time))
+                    if time.ends_with('s') && time[..time.len() - 1].parse::<f64>().is_ok() =>
+                {
+                    format!("{before}  <t>")
+                }
+                _ => line.to_string(),
+            };
+            match line.split_once("input after ") {
+                Some((before, rest)) => match rest.split_once(" runs") {
+                    Some((_, after)) => format!("{before}input after <n> runs{after}\n"),
+                    None => format!("{line}\n"),
+                },
+                None => format!("{line}\n"),
+            }
+        })
+        .collect();
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+    }
+}
+
+#[test]
+fn hex_test_fuzzes_targets() {
+    // T138 (stdlib §7, D91, D124): `fuzz...` functions take values of any
+    // type made of numbers, strings, arrays, options, tuples, records and
+    // variants. `-fuzz` generates them until a run fails, shrinks the
+    // input to the simplest that still fails, and keeps it in
+    // `testdata/fuzz/<name>/` as JSON; `hex test` then runs each kept
+    // input as a subtest. A target that holds runs for `-fuzztime`.
+    let dir = workdir("fuzz");
+    let words =
+        "pub let split = (text: string, sep: string): array<string> => text->String.split(sep)\n";
+    let tests = r#"let fuzzSplitJoin = (s: string, sep: string) =>
+  if sep != "" {
+    Test.equal(Words.split(s, sep)->Array.join(sep), s)
+  }
+
+type rec shape = Circle(float) | Rect({w: int, h: int}) | Group(array<shape>)
+
+let fuzzNoBigRect = (shapes: array<shape>, label: option<(string, char)>) =>
+  for s in shapes {
+    switch s {
+    | Rect({w, h}) if w > 50 && h < 0 => Test.error(`a ${w} by ${h} rect, ${label}`)
+    | _ => ()
+    }
+  }
+"#;
+    for (path, text) in [
+        (
+            "hex.toml",
+            "[package]\nname = \"fuzz\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        ),
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        ),
+        ("src/words.hex", words),
+        ("src/words_test.hex", tests),
+    ] {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    // Without `-fuzz`, a target with no kept inputs passes.
+    let plain = hex_test_in(&dir, &[]);
+    assert_eq!(
+        plain.stdout, "ok    fuzz  2 tests  <t>\n",
+        "{}",
+        plain.stderr
+    );
+
+    // A target that holds, for a number of runs.
+    let held = hex_test_in(&dir, &["-fuzz", "SplitJoin", "-fuzztime", "3000x"]);
+    assert_eq!(
+        held.stdout, "fuzzSplitJoin  3000 runs, no failure\nok    fuzz  2 tests  <t>\n",
+        "{}",
+        held.stderr
+    );
+
+    // One that fails: the simplest input, kept.
+    let found = hex_test_in(&dir, &["-fuzz", "BigRect", "-fuzztime", "60s"]);
+    assert_eq!(found.status, 1, "{}", found.stderr);
+    insta::assert_snapshot!(found.stdout);
+    let kept: Vec<_> = std::fs::read_dir(dir.join("src/testdata/fuzz/fuzzNoBigRect"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&kept[0]).unwrap(),
+        "hex fuzz v1\n[{\"tag\":\"Rect\",\"value\":{\"w\":51,\"h\":-1}}]\nnull\n"
+    );
+
+    // From now on, an ordinary subtest; a broken file fails by name.
+    std::fs::write(
+        dir.join("src/testdata/fuzz/fuzzNoBigRect/broken"),
+        "hex fuzz v1\n[]\n",
+    )
+    .unwrap();
+    let again = hex_test_in(&dir, &["-v"]);
+    assert_eq!(again.status, 1);
+    insta::assert_snapshot!("hex_test_fuzzes_targets_corpus", again.stdout);
+
+    // `-fuzz` names one target.
+    let none = hex_test_in(&dir, &["-fuzz", "Nothing"]);
+    assert_eq!(none.status, 1);
+    assert!(
+        none.stderr
+            .contains("no fuzz target matches `-fuzz Nothing`"),
+        "{}",
+        none.stderr
+    );
+    let many = hex_test_in(&dir, &["-fuzz", "fuzz"]);
+    assert!(
+        many.stderr
+            .contains("`-fuzz fuzz` matches fuzzSplitJoin, fuzzNoBigRect; name one of them"),
+        "{}",
+        many.stderr
+    );
+
+    // A parameter whose values cannot be made.
+    std::fs::write(
+        dir.join("src/words_test.hex"),
+        "let fuzzCalls = (f: int => int) => Test.equal(f(1), 1)\n",
+    )
+    .unwrap();
+    let wrong = hex_test_in(&dir, &[]);
+    assert_eq!(wrong.status, 1);
+    assert!(
+        wrong
+            .stderr
+            .contains("error: the fuzz target `fuzzCalls` takes a value that cannot be fuzzed"),
+        "{}",
+        wrong.stderr
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn hex_test_reports_failures() {
     // T76 (stdlib §7, D42, D48.8, D49): a failed `Test.equal` with the

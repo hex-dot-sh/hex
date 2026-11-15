@@ -1,0 +1,31 @@
+// Fuzz (stdlib §7, D91, D124, T138): the fuzz targets of `hex test`. The
+// compiler registers each `fuzz...` function of a `_test.hex` file with
+// `register`: a description of its parameters' types, from which the
+// runtime generates inputs as JSON, and a reader of that JSON. The same
+// text is what `testdata/fuzz/` keeps of an input that failed.
+
+// Registers a target: its name, the types of its values, the directory
+// of its tests, how many values it takes, and how to run it on an input.
+@onTask(4)
+let addRaw: (string, string, string, int, string => unit) => unit
+
+// The input as the values of the target's parameters (a tuple when it
+// takes several), then the target on them.
+let register = (
+  name: string,
+  schema: string,
+  dir: string,
+  arity: int,
+  read: (Json.t, string) => result<'a, Json.decodeError>,
+  target: 'a => unit,
+): unit =>
+  addRaw(name, schema, dir, arity, text =>
+    switch Json.parse(text) {
+    | Ok(json) =>
+      switch read(json, "$") {
+      | Ok(values) => target(values)
+      | Error(e) => Test.fatal(`the input does not fit the parameters: ${e}`)
+      }
+    | Error(e) => Test.fatal(`the input is not JSON: ${e}`)
+    }
+  )

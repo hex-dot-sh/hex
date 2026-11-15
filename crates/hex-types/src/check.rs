@@ -69,6 +69,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+mod fuzz;
 mod json;
 mod sql;
 
@@ -1806,6 +1807,9 @@ impl Checker<'_> {
             }
             if test.is_some_and(|id| self.res.benches.contains(id)) {
                 self.bench_signature(name, &value);
+            }
+            if test.is_some_and(|id| self.res.fuzzes.contains(id)) {
+                self.fuzz_signature(name, &value);
             }
         }
         let mut names = Vec::new();

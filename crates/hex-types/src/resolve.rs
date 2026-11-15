@@ -217,6 +217,8 @@ pub struct Resolution {
     pub examples: Vec<Example>,
     /// Benchmarks, `bench...`, for `hex test -bench` (stdlib §7, T137).
     pub benches: Vec<DefId>,
+    /// Fuzz targets, `fuzz...`, for `hex test -fuzz` (stdlib §7, T138).
+    pub fuzzes: Vec<DefId>,
     pub diagnostics: Vec<Diagnostic>,
     /// For completion (T114): the names in scope where the name at the
     /// probe offset of [`resolve_program_at`] is used, innermost first,
@@ -419,6 +421,13 @@ pub fn resolve_tests(
     for module in modules {
         resolver.file_module(module, at);
     }
+    // Fuzz targets are registered through `Fuzz`, and read their inputs
+    // with `Json` (T138).
+    if !resolver.res.fuzzes.is_empty() {
+        for module in [["Fuzz".to_string()], ["Json".to_string()]] {
+            resolver.file_module(&module, at);
+        }
+    }
     resolver.res
 }
 
@@ -438,6 +447,12 @@ pub fn is_example_name(name: &str) -> bool {
 /// letter, a digit or `_`, as in `benchSplit` (stdlib §7, T137).
 pub fn is_bench_name(name: &str) -> bool {
     prefixed(name, "bench")
+}
+
+/// Whether `name` names a fuzz target: `fuzz`, then nothing or an
+/// uppercase letter, a digit or `_`, as in `fuzzSplitJoin` (T138).
+pub fn is_fuzz_name(name: &str) -> bool {
+    prefixed(name, "fuzz")
 }
 
 fn prefixed(name: &str, prefix: &str) -> bool {
@@ -1419,6 +1434,8 @@ impl<'a> Resolver<'a> {
                             self.res.examples.push(Example { id, output });
                         } else if is_bench_name(&name.text) {
                             self.res.benches.push(id);
+                        } else if is_fuzz_name(&name.text) {
+                            self.res.fuzzes.push(id);
                         }
                     }
                 }

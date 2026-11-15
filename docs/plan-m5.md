@@ -1706,10 +1706,63 @@ statistik tanpa regresi). Test `hex/sqlite` 0.1.3 juga lolos di amd64.
         laporan.
     - Benchmark dibangun seperti test, dengan Cranelift; `--release`
       untuk `hex test` belum ada.
-- [ ] **T138: `hex test -fuzz`** (stdlib §7, D91): input dari tipe
+- [x] **T138: `hex test -fuzz`** (stdlib §7, D91): input dari tipe
   parameter, shrinking, korpus di `testdata/fuzz/` yang dijalankan ulang
   sebagai test biasa. Test: target yang gagal untuk string tertentu
   ditemukan dan diperkecil, lalu korpusnya dijalankan ulang.
+  - **Catatan hasil (2026-11-15):** bentuk korpus D124 (JSON).
+    - **Target:** fungsi `fuzz...` di file `_test.hex`, dengan parameter
+      posisi dan hasil `unit`.
+      - Tipe parameternya angka (`int`, `float`), `bool`, `char`,
+        `string`, `bytes`, `array`, `option`, `result`, tuple, serta
+        record dan varian (rekursif juga) yang tersusun dari itu.
+      - Tipe lain adalah error compile yang menyebut bagian yang tidak
+        bisa dibuat. Angka lebar tetap (`i32`, `u8`) dan tipe generik
+        belum didukung.
+    - **Generator** (`hex-runtime/src/fuzz.rs`), seperti Hypothesis:
+      - Compiler memberi deskripsi tipe parameter sebagai JSON
+        (`lower/fuzz.rs`). Runtime menulis input sebagai JSON dari
+        deretan pilihan.
+      - Pilihan 0 selalu nilai paling sederhana: 0, `""`, `[]`, `None`,
+        dan kasus varian yang tidak butuh dirinya lagi. Array bersarang
+        makin pendek, dan kedalaman dibatasi 8.
+    - **Menjalankan:** `Fuzz.register` (stdlib) membaca JSON itu dengan
+      reader `@deriving(json)`, yang kini juga bisa membaca record dan
+      varian tanpa derive, tuple, `bytes`, `char` dan `result`. Lalu ia
+      memanggil target; target dengan beberapa parameter lewat adapter
+      tuple.
+    - **Shrinking:** memendekkan dan menurunkan pilihan, tanpa logika per
+      tipe:
+      - menghapus potongan (separuh, seperempat, … sampai 1);
+      - binary search per pilihan, lalu dikurangi dua (karena zigzag);
+      - panjang dikurangi satu sambil satu elemen dihapus.
+      - Batasnya 30 detik. Contoh di test selalu sampai ke input minimal
+        `[Rect({w: 51, h: -1})], None` dalam kurang dari 1 detik.
+    - **Korpus:** `testdata/fuzz/<nama>/<16 hex sha256>` di samping file
+      test, berisi `hex fuzz v1` lalu satu nilai JSON per parameter.
+      - Tanpa `-fuzz`, setiap file jalan sebagai subtest
+        `<nama>/<file>`. File yang rusak gagal dengan nama dan
+        alasannya.
+    - **CLI:** `-fuzz pola` harus cocok dengan tepat satu target.
+      `-fuzztime 30s` atau `10000x`; tanpa itu, jalan sampai gagal atau
+      dihentikan.
+      - Kemajuan ditulis ke stderr setiap 3 detik.
+      - `HEX_FUZZ_SEED` mengulang run yang sama.
+    - **Test:**
+      - `hex_test_fuzzes_targets` (e2e), dengan snapshot: target yang
+        lolos dengan `3000x`, target yang gagal lalu disimpan dan
+        diperkecil, korpus sebagai subtest, file korpus yang rusak,
+        `-fuzz` yang tidak cocok atau cocok dengan banyak target,
+        parameter fungsi, dan `HEX_LEAK_CHECK`;
+      - unit test runtime: pilihan 0, nilai dari pilihan, nilai acak
+        yang selalu JSON valid, shrinking sampai minimal, dan bentuk
+        file korpus.
+    - **Penjaga:** dua kali menandai `compile.hex.ms` (rasio +14%) dan
+      HTTP plaintext 256 (rasio -5%). Saat itu mesin sedang sibuk (load
+      15–18), dan waktu Go juga naik 46%. A/B langsung pada build debug
+      proyek 100.000 baris, bergantian dengan `hex` dari HEAD, memberi
+      7,6 detik untuk keduanya. T138 hanya mengubah runner test, bukan
+      jalur server.
 - [ ] **T139: `hex prof`** (overview, Performance plan): sampler di runtime
   (timer per worker, stack Hex lewat frame pointer dan tabel kode), fungsi
   terpanas, dan salinan besar yang tidak terduga dari statistik

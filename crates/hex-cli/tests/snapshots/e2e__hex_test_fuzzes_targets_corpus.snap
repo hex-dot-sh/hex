@@ -1,0 +1,10 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: again.stdout
+---
+--- PASS: fuzzSplitJoin
+--- FAIL: fuzzNoBigRect/aa5d8110f242af3d
+    src/words_test.hex:11:42: a 51 by -1 rect, None
+--- FAIL: fuzzNoBigRect/broken
+    src/testdata/fuzz/fuzzNoBigRect/broken: the file has 1 value, and the target takes 2 values
+FAIL  fuzz  1 of 2 tests failed (2 subtests)  <t>

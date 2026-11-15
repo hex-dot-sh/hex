@@ -573,6 +573,17 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_test_run", vec![*name, *closure, call]),
                 )
             }
+            (("Fuzz", "addRaw"), [name, schema, dir, arity, closure]) => {
+                let call = self.cx.object_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Unit,
+                    Value::Runtime(
+                        "hex_test_add_fuzz",
+                        vec![*name, *schema, *dir, *arity, *closure, call],
+                    ),
+                )
+            }
             (("Test", "add"), [name, closure]) => {
                 let call = self.cx.unit_caller();
                 let call = self.let_(U64, Value::FuncAddr(call));

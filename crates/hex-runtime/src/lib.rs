@@ -24,6 +24,7 @@ pub mod crypto;
 pub mod entry;
 pub mod env;
 pub mod fs;
+pub mod fuzz;
 pub mod hash;
 pub mod http;
 pub mod io;

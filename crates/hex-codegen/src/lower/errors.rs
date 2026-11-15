@@ -335,6 +335,16 @@ impl Lowerer<'_> {
                 Value::Runtime("hex_test_add_bench", vec![text, closure, call]),
             );
         }
+        for id in b.cx.res.fuzzes.clone() {
+            let span = b.cx.res.def(id).span.unwrap_or(Span::empty(0));
+            let place = b.cx.place_text(span);
+            let file = place.split(':').next().unwrap_or("");
+            let dir = std::path::Path::new(file)
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            b.register_fuzz(id, &dir);
+        }
         let status = b.let_(I32, Value::Runtime("hex_test_main", Vec::new()));
         b.let_(Ty::Unit, Value::Call(release, Vec::new()));
         b.leave(Stmt::Return(status));
