@@ -1306,6 +1306,19 @@ diulang.
         dengan aslinya.
       - Juga unit test entity, string dan nama.
 
+
+**Status F5 (2026-11-15): selesai.** T128–T130 lolos di macOS: 654 test,
+clippy, dan penjaga tanpa regresi (T129 menyentuh runtime). Di Linux
+(D47), dari bbc2294, `scripts/linux.sh --all` menjalankan arm64 dan amd64
+bersamaan dan keduanya lolos: fmt, clippy, 654 test, contoh dengan kedua
+backend, dan statistik tanpa regresi, dalam 573 detik.
+- **Skrip:** `scripts/linux.sh` sekarang memakai job sebanyak CPU Docker
+  (setengahnya per platform dengan `--all`). `--quick` melewati ulangan
+  e2e dengan `--release`, contoh `--release` dan statistik.
+- **Emulasi:** Docker di sini menjalankan amd64 lewat Rosetta. Di bawah
+  beban, tiga test ternyata bergantung pada timing atau pada `read` yang
+  diputus sinyal; ketiganya diperbaiki (bbc2294).
+
 ### F6. Database, seperti klien Turso (D95)
 
 - [ ] **T131: Antarmuka `Sql`** (stdlib §6, D95):
