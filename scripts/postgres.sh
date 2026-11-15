@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Run hex/postgres's test against a real PostgreSQL in Docker (T135).
+#
+#   scripts/postgres.sh                 # PostgreSQL 17, then the test
+#   scripts/postgres.sh --image postgres:16
+#
+# It starts its own container, `hex-postgres-test`, on port 55432, with
+# TLS on (the image's self-signed certificate), runs
+# `postgres_driver_runs_statements` with HEX_TEST_POSTGRES set to it, and
+# removes that container afterwards. Without HEX_TEST_POSTGRES, `cargo
+# test` skips that test.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+image=postgres:17
+port=55432
+name=hex-postgres-test
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --image)
+            image=${2:?--image needs a value, such as postgres:16}
+            shift 2
+            ;;
+        *)
+            echo "usage: scripts/postgres.sh [--image postgres:17]" >&2
+            exit 2
+            ;;
+    esac
+done
+
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run -d --rm --name "$name" \
+    -e POSTGRES_PASSWORD=secret \
+    -p "$port:5432" \
+    "$image" \
+    -c ssl=on \
+    -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem \
+    -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key >/dev/null
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+
+# The image starts the server twice: once to set it up, then for real.
+for _ in $(seq 1 60); do
+    if docker exec "$name" pg_isready -U postgres -h 127.0.0.1 -q 2>/dev/null &&
+        docker logs "$name" 2>&1 | grep -q "PostgreSQL init process complete"; then
+        break
+    fi
+    sleep 1
+done
+
+cd "$root"
+HEX_TEST_POSTGRES="postgres://postgres:secret@localhost:$port/postgres" \
+    cargo test -p hex-cli --test package postgres_driver -- --nocapture

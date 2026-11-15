@@ -37,12 +37,14 @@ let answered = (
 ): result<Sql.resultSet, Sql.sqlError> =>
   switch found {
   | Ok(a) =>
-    Ok({
-      columns: a.columns,
-      rows: a.rows->Array.map(row => row->Array.map(fromNative)),
-      rowsAffected: I64.toInt(a.changed),
-      lastInsertRowid: a.inserted->Option.map(I64.toInt),
-    })
+    Ok(
+      {
+        columns: a.columns,
+        rows: a.rows->Array.map(row => row->Array.map(fromNative)),
+        rowsAffected: I64.toInt(a.changed),
+        lastInsertRowid: a.inserted->Option.map(I64.toInt),
+      },
+    )
   | Error(f) => Error(failed(f))
   }
 
@@ -65,14 +67,18 @@ let values = (named: array<(string, Sql.value)>): array<Native.value> =>
 let inTransaction = (tx: Native.transaction): Sql.t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
-    answered(Native.txExecute(tx, sql, args(given), names(named), values(named))),
+    answered(
+      Native.txExecute(tx, sql, args(given), names(named), values(named)),
+    ),
   executeMultiple: sql => done(Native.txExecuteMultiple(tx, sql)),
   begin: () =>
     Error(
-      Sql.Database({
-        code: "SQLITE_ERROR",
-        message: "cannot start a transaction within a transaction",
-      }),
+      Sql.Database(
+        {
+          code: "SQLITE_ERROR",
+          message: "cannot start a transaction within a transaction",
+        },
+      ),
     ),
   close: () => (),
 }
@@ -85,10 +91,10 @@ let database = (db: Native.database): Sql.t => {
   begin: () =>
     switch Native.begin(db) {
     | Ok(tx) => {
-        let finish = (commit: bool): result<unit, Sql.sqlError> =>
-          done(Native.finish(tx, if commit { 1i64 } else { 0i64 }))
-        Ok((inTransaction(tx), finish))
-      }
+      let finish = (commit: bool): result<unit, Sql.sqlError> =>
+        done(Native.finish(tx, if commit { 1i64 } else { 0i64 }))
+      Ok((inTransaction(tx), finish))
+    }
     | Error(f) => Error(failed(f))
     },
   close: () => {

@@ -1,0 +1,114 @@
+// PostgreSQL as a `Sql.t` (T135, D86, D116, D118). `Sql.connect` calls
+// `connect` for `postgres:` and `postgresql:` URLs, as `[sql] schemes` in
+// `hex.toml` says; it can also be called directly, as
+// `Postgres.Driver.connect(url)`.
+//
+// Connections come from a `Sql.Pool` of `max` (10 by default), opened when
+// needed. A statement borrows one for its run; a transaction holds one
+// from `begin` to `finish`. `:name` placeholders become `$n`.
+
+let resultSet = (o: Connection.outcome): Sql.resultSet => {
+  columns: o.columns,
+  rows: o.rows,
+  rowsAffected: o.affected,
+  lastInsertRowid: None,
+}
+
+// `named` values after the positional ones, as `$n` after theirs.
+let run = (
+  conn: Connection.t,
+  sql: string,
+  args: array<Sql.value>,
+  named: array<(string, Sql.value)>,
+): result<Sql.resultSet, Sql.sqlError> => {
+  let names = named->Array.map(((name, _)) => name)
+  let (sql, order) = Named.rewrite(sql, names, Array.length(args) + 1)
+  let values = order->Array.map(name =>
+    switch named->Array.find(((n, _)) => n == name) {
+    | Some((_, v)) => v
+    | None => Sql.Null
+    })
+  Connection.query(conn, sql, args->Array.concat(values))->Result.map(resultSet)
+}
+
+let closed = (): Sql.sqlError => Sql.Connection("the database is closed")
+
+let brokenBy = (r: result<'a, Sql.sqlError>): bool =>
+  switch r {
+  | Error(Sql.Connection(_)) => true
+  | _ => false
+  }
+
+// The database of one transaction's connection.
+let inTransaction = (conn: Connection.t): Sql.t => {
+  dialect: "postgres",
+  execute: (sql, args, named) => run(conn, sql, args, named),
+  executeMultiple: sql => Connection.simple(conn, sql),
+  begin: () =>
+    Error(
+      Sql.Database(
+        {
+          code: "25001",
+          message: "cannot start a transaction within a transaction",
+        },
+      ),
+    ),
+  close: () => (),
+}
+
+let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): Sql.t => {
+  dialect: "postgres",
+  execute: (sql, args, named) =>
+    if shut->Shared.get {
+      Error(closed())
+    } else {
+      pool->Sql.Pool.use(conn => run(conn, sql, args, named))
+    },
+  executeMultiple: sql =>
+    if shut->Shared.get {
+      Error(closed())
+    } else {
+      pool->Sql.Pool.use(conn => Connection.simple(conn, sql))
+    },
+  begin: () => {
+    if shut->Shared.get { return Error(closed()) }
+    let conn = pool->Sql.Pool.connect?
+    let started = Connection.simple(conn, "BEGIN")
+    switch started {
+    | Ok() => {
+      let finish = (commit: bool): result<unit, Sql.sqlError> => {
+        let ended = Connection.simple(
+          conn,
+          if commit { "COMMIT" } else { "ROLLBACK" },
+        )
+        pool->Sql.Pool.release(conn, ~broken=brokenBy(ended))
+        ended
+      }
+      Ok((inTransaction(conn), finish))
+    }
+    | Error(e) => {
+      pool->Sql.Pool.release(conn, ~broken=brokenBy(started))
+      Error(e)
+    }
+    }
+  },
+  close: () => {
+    let _ = shut->Shared.update(_ => true)
+  },
+}
+
+/// Connects to the PostgreSQL server at `url`, as node-postgres's
+/// connection strings: `postgres://user:password@host:5432/database`, with
+/// `sslmode`, `sslrootcert`, `max`, `application_name` and
+/// `connect_timeout` in its query. The first connection is opened now, so
+/// a wrong address or password is an error here.
+pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {
+  let config = switch Config.parse(url) {
+  | Ok(c) => c
+  | Error(m) => return Error(Sql.Connection(m))
+  }
+  let pool = Sql.Pool.make(~max=config.max, () => Connection.connect(config))
+  let first = pool->Sql.Pool.connect?
+  pool->Sql.Pool.release(first)
+  Ok(database(pool, Shared.make(false)))
+}

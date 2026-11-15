@@ -2522,3 +2522,269 @@ fn sqlite_driver_from_the_registry() {
         "[[Int(1), Int(42)]]\n"
     );
 }
+
+const POSTGRES_APP: &str = r##"@deriving(sql)
+type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>, score: option<float>}
+
+let everyone = (db: Sql.t): result<array<user>, Sql.sqlError> => {
+  let rs = db->Sql.execute("select id, name, email, admin, avatar, score from users order by id", [])?
+  rs->Sql.rows
+}
+
+let count = (db: Sql.t, table: string): int =>
+  switch db->Sql.execute(`select count(*) as n from ${table}`, []) {
+  | Ok(rs) =>
+    switch rs->Sql.get(0, "n") {
+    | Some(Sql.Int(n)) => n
+    | _ => -1
+    }
+  | Error(_) => -1
+  }
+
+let pid = (db: Sql.t): int =>
+  switch db->Sql.execute("select pg_backend_pid() as pid", []) {
+  | Ok(rs) =>
+    switch rs->Sql.get(0, "pid") {
+    | Some(Sql.Int(n)) => n
+    | _ => -1
+    }
+  | Error(_) => -1
+  }
+
+let code = (r: result<'a, Sql.sqlError>): string =>
+  switch r {
+  | Ok(_) => "ok"
+  | Error(Sql.Database({code})) => code
+  | Error(Sql.Connection(_)) => "connection"
+  | Error(e) => `${e}`
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let url = Env.get("TEST_DB")->Option.getOr("")
+  let db = Sql.connect(`${url}?application_name=hextest&max=4`)?
+  Console.log(db.dialect)
+  db->Sql.executeMultiple("drop table if exists users; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")?
+  let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png")), score: Some(1.5)}
+  let made = db->Sql.execute("insert into users (name, email, admin, avatar, score) values (:name, :email, :admin, :avatar, :score) returning id", [], ~named=userToSql(ann))?
+  Console.log((made.rows, made.rowsAffected, made.lastInsertRowid))
+  let bo = db->Sql.execute("insert into users (name, email, admin) values ($1, $2, $3)", [Sql.Text("Bo"), Sql.Text("bo@example.com"), Sql.Bool(false)])?
+  Console.log(bo.rowsAffected)
+  Console.log(everyone(db)?)
+  Console.log(db->Sql.execute("update users set admin = true where id = $1", [Sql.Int(2)])?.rowsAffected)
+  let typed = db->Sql.execute("select 9007199254740993::int8 as big, 'NaN'::float8 as nan, 1.10::numeric as exact, '\\x0102'::bytea as raw, null as nothing, 'a''b :a' as quoted, :a::int + 1 as cast -- :a", [], ~named=[("a", Sql.Int(41))])?
+  Console.log((typed.columns, typed.rows))
+  Console.log(code(db->Sql.execute("insert into users (name, email, admin) values ('C', 'ann@example.com', false)", [])))
+  Console.log(code(db->Sql.execute("selec 1", [])))
+  Console.log(code(db->Sql.execute("select $1::int", [Sql.Text("x")])))
+  Console.log(code(db->Sql.batch([
+    Sql.statement("insert into users (name, email, admin) values ('D', 'd@example.com', false)"),
+    Sql.statement("insert into users (name) values ('E')"),
+  ])))
+  Console.log(count(db, "users"))
+  let sets = db->Sql.batch([
+    Sql.statement("insert into users (name, email, admin) values ($1, $2, false)", ~args=[Sql.Text("D"), Sql.Text("d@example.com")]),
+    Sql.statement("select count(*) as n from users"),
+  ])?
+  Console.log(sets->Array.map(s => s.rows))
+  let undone = db->Sql.transaction(tx =>
+    switch tx->Sql.execute("delete from users", []) {
+    | Ok(rs) => Error(`deleted ${rs.rowsAffected}, then changed my mind`)
+    | Error(e) => Error(Sql.message(e))
+    }
+  )
+  Console.log(undone)
+  Console.log(count(db, "users"))
+  let kept = db->Sql.transaction(tx =>
+    switch tx->Sql.execute("delete from users where id = $1", [Sql.Int(1)]) {
+    | Ok(rs) => Ok(rs.rowsAffected)
+    | Error(e) => Error(Sql.message(e))
+    }
+  )
+  Console.log(kept)
+  Console.log(count(db, "users"))
+  let failedInside = db->Sql.transaction(tx => {
+    let _ = tx->Sql.execute("insert into users (name, email, admin) values ('F', 'f@example.com', false)", [])
+    switch tx->Sql.execute("selec", []) {
+    | Ok(_) => Ok("no error")
+    | Error(e) => Error(Sql.message(e))
+    }
+  })
+  Console.log(code(failedInside->Result.flatMap(r => r->Result.mapError(_ => Sql.Decode("rolled back")))))
+  Console.log(count(db, "users"))
+  Console.log(code(db->Sql.transaction(tx => tx.begin()->Result.map(_ => ()))->Result.flatMap(r => r)))
+
+  // Many tasks, four connections.
+  db->Sql.executeMultiple("drop table if exists hits; create table hits (task int not null, n int not null)")?
+  Task.scope(s => {
+    for t in 1 to 20 {
+      s->Task.spawn(() => {
+        for n in 1 to 10 {
+          switch db->Sql.execute("insert into hits values ($1, $2)", [Sql.Int(t), Sql.Int(n)]) {
+          | Ok(_) => ()
+          | Error(e) => Console.log(e)
+          }
+        }
+      })
+    }
+  })
+  Console.log(count(db, "hits"))
+  let active = db->Sql.execute("select count(*) as n from pg_stat_activity where application_name = 'hextest'", [])?
+  Console.log(active.rows)
+
+  // A connection the server drops: one error, then a new connection.
+  let single = Sql.connect(`${url}?max=1`)?
+  let before = pid(single)
+  let _ = db->Sql.execute("select pg_terminate_backend($1)", [Sql.Int(before)])?
+  Console.log(code(single->Sql.execute("select 1", [])))
+  let after = pid(single)
+  Console.log(after > 0 && after != before)
+  single->Sql.close
+
+  // TLS, unchecked, then checked against a certificate no one signed.
+  let secure = Sql.connect(`${url}?sslmode=no-verify`)?
+  Console.log(secure->Sql.execute("select ssl from pg_stat_ssl where pid = pg_backend_pid()", [])?.rows)
+  secure->Sql.close
+  Console.log(code(Sql.connect(`${url}?sslmode=require`)))
+  Console.log(code(Sql.connect(url->String.replace(":secret@", ":wrong@"))))
+  Console.log(code(Sql.connect("postgres://postgres@localhost:1/x")))
+  db->Sql.executeMultiple("drop table users; drop table hits")?
+  db->Sql.close
+  Console.log(code(db->Sql.execute("select 1", [])))
+  Ok()
+}
+"##;
+
+const POSTGRES_OUT: &str = "postgres
+([[Int(1)]], 1, None)
+1
+[{id: 1, name: \"Ann\", email: \"ann@example.com\", admin: true, avatar: Some(706e67), score: Some(1.5)}, {id: 2, name: \"Bo\", email: \"bo@example.com\", admin: false, avatar: None, score: None}]
+1
+([\"big\", \"nan\", \"exact\", \"raw\", \"nothing\", \"quoted\", \"cast\"], [[Int(9007199254740993), Float(NaN), Text(\"1.10\"), Blob(0102), Null, Text(\"a'b :a\"), Int(42)]])
+23505
+42601
+22P02
+23502
+2
+[[], [[Int(3)]]]
+Ok(Error(\"deleted 3, then changed my mind\"))
+3
+Ok(Ok(1))
+2
+rolled back
+2
+25001
+200
+[[Int(4)]]
+connection
+true
+[[Bool(true)]]
+connection
+28P01
+connection
+connection
+";
+
+#[test]
+fn postgres_driver_runs_statements() {
+    // T135 (stdlib §8, D86, D118): `hex/postgres`, in Hex over `Net` and
+    // `Tls`, against a real server. It runs when `HEX_TEST_POSTGRES` is the
+    // URL of one, as `scripts/postgres.sh` sets it: CRUD with `$n` and
+    // `:name` arguments, the types of columns, SQLSTATE codes, `batch` and
+    // `transaction`, twenty tasks on four connections, a connection the
+    // server drops, TLS, a wrong password, and no leak.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres");
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        &format!(
+            "\n[dependencies]\npostgres = {{ path = \"{}\" }}\n",
+            sqlite_package().join("../postgres").display()
+        ),
+        &[("src/main.hex", POSTGRES_APP)],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), POSTGRES_OUT);
+}
+
+#[test]
+fn postgres_driver_from_the_registry() {
+    // T135: `hex add hex/postgres` from `packages/registry`, built from the
+    // cache with no server: `Sql.connect` reaches the driver, and a closed
+    // port is a `Connection` error.
+    runtime();
+    let root = TempDir::new("postgres-registry");
+    let app = root.path().join("app");
+    let registry = sqlite_package().join("../registry");
+    write_pkg(
+        &app,
+        "app",
+        &format!("\n[registry]\npath = \"{}\"\n", registry.display()),
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             switch Sql.connect(\"postgresql://app@127.0.0.1:1/app\") {\n  \
+             | Ok(_) => Console.log(\"connected\")\n  \
+             | Error(Sql.Connection(m)) => Console.log(m->String.startsWith(\"cannot connect to 127.0.0.1:1\"))\n  \
+             | Error(e) => Console.log(e)\n  \
+             }\n  \
+             Ok()\n}\n",
+        )],
+    );
+    let added = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["add", "hex/postgres"])
+        .current_dir(&app)
+        .env("HEX_CACHE", root.path().join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", root.path().join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "true\n");
+}

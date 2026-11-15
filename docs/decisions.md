@@ -55,6 +55,7 @@ Masih di sini (2026-11-14):
 | D115 | diputuskan | T131–T132 (`Sql`, `@deriving(sql)`) |
 | D116 | diputuskan | T133–T135 (`Driver.connect`) |
 | D117 | diputuskan | T134 (`hex-ffi` untuk crate dari registry) |
+| D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 
 ---
 
@@ -1666,4 +1667,29 @@ Masih di sini (2026-11-14):
   'patch.crates-io.hex-ffi.path="..."'` hanya untuk crate yang menulis
   `hex-ffi` tanpa `path`. Jalurnya diambil dari `HEX_FFI_DIR`, lalu dari
   `hex-ffi/` di samping `hex`, lalu dari sumber compiler.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D118. Koneksi transaksi di `hex/postgres` dan `Sql.Pool` (T135)
+- **Konteks:** `hex/postgres` (T135) memakai `Sql.Pool` (T131), yang
+  hanya punya `make` dan `use(pool, c => ...)`: koneksi dipinjam selama
+  fungsi berjalan, lalu dikembalikan. Transaksi di `Sql.t` berbentuk
+  `begin()` yang memberi database dan `finish`, dan `Sql.transaction`
+  memanggil `finish` belakangan. Jadi koneksinya harus tetap dipegang
+  antara `begin` dan `finish`, sedangkan `use` tidak bisa melakukannya.
+  Task juga tidak bisa dibiarkan jalan di luar `Task.scope` untuk
+  memegangnya.
+- **Opsi:**
+  - (a) **`Sql.Pool` mendapat pinjaman terbuka, seperti node-postgres**
+    (`pool.connect()` lalu `client.release(err)`):
+    `Sql.Pool.connect(pool): result<'c, sqlError>` dan
+    `Sql.Pool.release(pool, c, ~broken: bool=?)`. `broken` membuang
+    koneksi itu. `use` ditulis di atas keduanya.
+  - (b) Setiap transaksi membuka koneksi baru di luar pool. Tidak ada API
+    baru, tetapi setiap transaksi membayar TCP, TLS, dan SCRAM (ribuan
+    iterasi PBKDF2).
+  - (c) Driver membuat pool sendiri dan tidak memakai `Sql.Pool`.
+- **Usulan:** (a). Satu pool untuk query biasa dan transaksi, dan driver
+  lain (`hex/mysql`) bisa memakai hal yang sama.
+- **Keputusan:** (a): `Sql.Pool.connect` dan `Sql.Pool.release(~broken)`,
+  dengan `use` di atas keduanya.
 - **Status:** diputuskan (Damaera, 2026-11-15)

@@ -17,3 +17,5 @@ Error("index 3 out of bounds for array of length 1")
 (Some(Text("bob")), None, None)
 opened 3, at most 2 at once
 1 broke, 10 ran
+held 2 and 3; dropped 3
+then Ok(2), opened 3

@@ -1,0 +1,207 @@
+// Messages of PostgreSQL's frontend/backend protocol 3.0 (T135): each is a
+// type byte, a 32-bit length that counts itself, then its body. Startup
+// and SSL requests have no type byte.
+
+/// A connection's stream, before or after TLS.
+pub type stream = Plain(Net.socket) | Secure(Tls.socket)
+
+/// Reads what the server sent next; `None` when it closed the stream.
+pub let read = (s: stream): result<option<bytes>, string> =>
+  switch s {
+  | Plain(n) => n->Net.Socket.read->Result.mapError(Net.message)
+  | Secure(t) => t->Tls.Socket.read->Result.mapError(Tls.message)
+  }
+
+pub let write = (s: stream, data: bytes): result<unit, string> =>
+  switch s {
+  | Plain(n) => n->Net.Socket.write(data)->Result.mapError(Net.message)
+  | Secure(t) => t->Tls.Socket.write(data)->Result.mapError(Tls.message)
+  }
+
+pub let end = (s: stream): unit =>
+  switch s {
+  | Plain(n) => n->Net.Socket.end
+  | Secure(t) => t->Tls.Socket.end
+  }
+
+pub let int32 = (n: int): bytes => {
+  let mut b = Bytes.alloc(4)
+  b->Bytes.writeInt32BE(0, n)
+  b
+}
+
+pub let int16 = (n: int): bytes => {
+  let mut b = Bytes.alloc(2)
+  b->Bytes.writeInt16BE(0, n)
+  b
+}
+
+/// `text` as UTF-8 with a zero byte after it.
+pub let cstring = (text: string): bytes => {
+  let mut b = Bytes.fromString(text)
+  b->Bytes.push(0)
+  b
+}
+
+/// A message of type `kind` (a byte such as `80` for `P`).
+pub let message = (kind: int, body: bytes): bytes => {
+  let mut out = Bytes.withCapacity(Bytes.length(body) + 5)
+  out->Bytes.push(kind)
+  out->Bytes.append(int32(Bytes.length(body) + 4))
+  out->Bytes.append(body)
+  out
+}
+
+/// The startup message, with protocol 3.0 and `params`.
+pub let startup = (params: array<(string, string)>): bytes => {
+  let mut body = int32(196608)
+  for (name, value) in params {
+    body->Bytes.append(cstring(name))
+    body->Bytes.append(cstring(value))
+  }
+  body->Bytes.push(0)
+  let mut out = int32(Bytes.length(body) + 4)
+  out->Bytes.append(body)
+  out
+}
+
+/// Asks the server whether it speaks TLS; it answers one byte.
+pub let sslRequest = (): bytes => Bytes.concat([int32(8), int32(80877103)])
+
+// Messages of the frontend, by type byte.
+pub let parse = (name: string, sql: string, types: array<int>): bytes => {
+  let mut body = cstring(name)
+  body->Bytes.append(cstring(sql))
+  body->Bytes.append(int16(Array.length(types)))
+  for t in types { body->Bytes.append(int32(t)) }
+  message(80, body)
+}
+
+/// A statement's description: its parameters and its row.
+pub let describeStatement = (name: string): bytes => {
+  let mut body = Bytes.fromString("S")
+  body->Bytes.append(cstring(name))
+  message(68, body)
+}
+
+/// Binds `values` (`None` for NULL) in the formats `formats` (0 text, 1
+/// binary) to the unnamed portal; every column comes back as text.
+pub let bind = (
+  statement: string,
+  formats: array<int>,
+  values: array<option<bytes>>,
+): bytes => {
+  let mut body = cstring("")
+  body->Bytes.append(cstring(statement))
+  body->Bytes.append(int16(Array.length(formats)))
+  for f in formats { body->Bytes.append(int16(f)) }
+  body->Bytes.append(int16(Array.length(values)))
+  for v in values {
+    switch v {
+    | Some(b) => {
+      body->Bytes.append(int32(Bytes.length(b)))
+      body->Bytes.append(b)
+    }
+    | None => body->Bytes.append(int32(-1))
+    }
+  }
+  body->Bytes.append(int16(0))
+  message(66, body)
+}
+
+/// Runs the unnamed portal to its end.
+pub let execute = (): bytes => {
+  let mut body = cstring("")
+  body->Bytes.append(int32(0))
+  message(69, body)
+}
+
+pub let sync = (): bytes => message(83, Bytes.alloc(0))
+
+/// Statements in one text, run by the simple query protocol.
+pub let query = (sql: string): bytes => message(81, cstring(sql))
+
+pub let terminate = (): bytes => message(88, Bytes.alloc(0))
+
+/// A password, or a SASL response.
+pub let password = (body: bytes): bytes => message(112, body)
+
+/// What has come from the server and is not read yet.
+pub type inbox = {stream: stream, data: bytes, at: int}
+
+pub let inbox = (s: stream, data: bytes): inbox => {stream: s, data, at: 0}
+
+/// The next message: its type byte, its body, and the inbox after it.
+pub let rec next = (box: inbox): result<(int, bytes, inbox), string> => {
+  let size = Bytes.length(box.data)
+  let have = size - box.at
+  let length = if have >= 5 {
+    box.data->Bytes.readInt32BE(box.at + 1)->Option.getOr(0)
+  } else {
+    -1
+  }
+  if length >= 4 && have >= length + 1 {
+    let kind = box.data->Bytes.readUInt8(box.at)->Option.getOr(0)
+    let body = box.data->Bytes.slice(box.at + 5, box.at + 1 + length)
+    Ok((kind, body, {...box, at: box.at + 1 + length}))
+  } else if have >= 5 && length < 4 {
+    Error(`the server sent a message of length ${length}`)
+  } else {
+    let rest = box.data->Bytes.slice(box.at, size)
+    switch read(box.stream) {
+    | Ok(Some(more)) =>
+      next(
+        {
+          ...box,
+          data: if have == 0 { more } else { Bytes.concat([rest, more]) },
+          at: 0,
+        },
+      )
+    | Ok(None) => Error("the server closed the connection")
+    | Error(m) => Error(m)
+    }
+  }
+}
+
+/// What has not been read yet, for the next exchange.
+pub let rest = (box: inbox): bytes =>
+  box.data->Bytes.slice(box.at, Bytes.length(box.data))
+
+/// The zero-ended text at `at` in `body`, and where the next one starts.
+pub let textAt = (body: bytes, at: int): (string, int) => {
+  let end = switch body
+  ->Bytes.slice(at, Bytes.length(body))
+  ->Bytes.indexOf(Bytes.alloc(1)) {
+  | Some(i) => at + i
+  | None => Bytes.length(body)
+  }
+  let text = body->Bytes.slice(at, end)->Bytes.toString->Result.getOr("")
+  (text, end + 1)
+}
+
+/// The fields of an `ErrorResponse` or `NoticeResponse`, by code byte.
+pub let fields = (body: bytes): array<(int, string)> => {
+  let mut out = []
+  let mut at = 0
+  let size = Bytes.length(body)
+  while at < size && body->Bytes.readUInt8(at) != Some(0) {
+    let code = body->Bytes.readUInt8(at)->Option.getOr(0)
+    let (text, after) = textAt(body, at + 1)
+    out->Array.push((code, text))
+    at = after
+  }
+  out
+}
+
+/// The server's error as `Sql.Database`, with its SQLSTATE as the code.
+pub let failure = (body: bytes): Sql.sqlError => {
+  let found = fields(body)
+  let field = (code: int): string =>
+    switch found->Array.find(((c, _)) => c == code) {
+    | Some((_, text)) => text
+    | None => ""
+    }
+  let detail = field(68)
+  let message = if detail == "" { field(77) } else { `${field(77)}: ${detail}` }
+  Sql.Database({code: field(67), message})
+}

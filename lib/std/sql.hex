@@ -169,6 +169,37 @@ pub module Pool = {
     {slots, free, connect}
   }
 
+  /// A connection of the pool, as node-postgres's `pool.connect()`: an open
+  /// one that is free, or a new one when fewer than `max` are open;
+  /// otherwise it waits. Give it back with `release` (D118).
+  pub let connect = (p: pool<'c>): result<'c, sqlError> => {
+    let mut slot = None
+    for s in p.free {
+      slot = Some(s)
+      break
+    }
+    switch slot {
+    | Some(Some(c)) => Ok(c)
+    | _ =>
+      switch p.connect() {
+      | Ok(c) => Ok(c)
+      | Error(e) => {
+        p.slots->Channel.send(None)
+        Error(e)
+      }
+      }
+    }
+  }
+
+  /// Gives back a connection from `connect`, as `client.release(err)`:
+  /// with `~broken=true` it is dropped, and the next one is opened again.
+  pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
+    if broken->Option.getOr(false) {
+      p.slots->Channel.send(None)
+    } else {
+      p.slots->Channel.send(Some(c))
+    }
+
   /// Runs `f` with a connection of the pool, then gives it back. A
   /// connection whose call failed with `Connection`, or panicked, is
   /// dropped; the next one is opened again.
@@ -176,33 +207,18 @@ pub module Pool = {
     p: pool<'c>,
     f: 'c => result<'a, sqlError>,
   ): result<'a, sqlError> => {
-    let mut slot = None
-    for s in p.free {
-      slot = Some(s)
-      break
-    }
-    let held = switch slot {
-    | Some(Some(c)) => c
-    | _ =>
-      switch p.connect() {
-      | Ok(c) => c
-      | Error(e) => {
-        p.slots->Channel.send(None)
-        return Error(e)
-      }
-      }
-    }
+    let held = connect(p)?
     switch Task.isolate(() => f(held)) {
     | Ok(Error(Connection(m))) => {
-      p.slots->Channel.send(None)
+      release(p, held, ~broken=true)
       Error(Connection(m))
     }
     | Ok(outcome) => {
-      p.slots->Channel.send(Some(held))
+      release(p, held)
       outcome
     }
     | Error(failure) => {
-      p.slots->Channel.send(None)
+      release(p, held, ~broken=true)
       panic(failure.message)
     }
     }

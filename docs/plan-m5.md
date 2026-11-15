@@ -1506,11 +1506,93 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
         `hex-ffi` tanpa jalur.
       - Crate dibangun di `target/hex-sqlite`, supaya SQLite tidak
         dikompilasi ulang setiap kali test jalan.
-- [ ] **T135: `hex/postgres`** (stdlib §8, D86): protokol wire v3 dalam
+- [x] **T135: `hex/postgres`** (stdlib §8, D86): protokol wire v3 dalam
   Hex di atas `Net` dan `Tls` (upgrade lewat `Tls.connect(~socket)`),
   autentikasi SCRAM-SHA-256 (`Crypto.pbkdf2Sha256`, `hmacSha256`),
   prepared statement, pool. Test: PostgreSQL di Docker, query paralel dari
   banyak task, koneksi putus.
+  - **Catatan hasil (2026-11-15):** `packages/postgres` 0.1.0, ditulis
+    seluruhnya dalam Hex, diterbitkan sebagai `hex/postgres` ke
+    `packages/registry`.
+    - **`Sql.Pool` (D118):** `connect` dan `release(~broken)`, seperti
+      `pool.connect()` dan `client.release(err)` node-postgres. `use`
+      ditulis di atas keduanya.
+    - **Modul:**
+      - `Wire`: pesan protokol 3.0 dan pembacanya. Sisa data yang belum
+        dibaca dibawa sebagai nilai (`inbox`) dari pesan ke pesan.
+      - `Scram`: SCRAM-SHA-256 tanpa channel binding. Tanda tangan
+        server diperiksa dengan `Crypto.equal`.
+      - `Config`: URL seperti `pg-connection-string`.
+        - `sslmode=disable` (atau tidak ada) memakai TCP biasa.
+        - `prefer`, `require`, `verify-ca` dan `verify-full` memakai TLS
+          dengan sertifikat yang diperiksa, seperti node-postgres.
+          `no-verify` memakai TLS tanpa memeriksa sertifikat.
+        - `sslrootcert`, `max` (10 secara default), `application_name`
+          dan `connect_timeout` juga dibaca.
+      - `Named`: `:name` menjadi `$n` setelah argumen posisi. Teks dalam
+        kutip, komentar, dollar quote dan cast `::` dilewati.
+      - `Connection`: buka koneksi, TLS lewat `SSLRequest` lalu
+        `Tls.connect(~socket)`, autentikasi (SCRAM atau password biasa;
+        md5 ditolak dengan saran), query extended dan simple.
+      - `Driver`: `connect` memberi `Sql.t` di atas pool. Koneksi pertama
+        dibuka saat itu juga, jadi alamat atau password yang salah
+        langsung menjadi error.
+    - **Statement:** disiapkan sekali per koneksi, dengan kunci teks SQL
+      dan tipe argumennya, paling banyak 256. Statement berikutnya
+      disiapkan tanpa nama setiap kali.
+      - Statement baru dikirim sebagai `Parse`, `Describe`, `Bind`,
+        `Execute` dan `Sync` dalam satu round trip. Statement yang sudah
+        ada hanya `Bind`, `Execute` dan `Sync`.
+      - SQLSTATE `0A000` atau `26000` menghapus statement itu dari cache.
+    - **Nilai:**
+      - Argumen dikirim sebagai teks tanpa tipe, seperti node-postgres,
+        supaya server memakai tipe yang dibutuhkan pernyataannya (`int4`
+        untuk `pg_terminate_backend($1)`, `timestamptz`, `jsonb`).
+        Pengecualiannya `Blob`, yang dikirim biner sebagai `bytea`.
+        Dengan `int8`, fungsi yang menerima `int4` tidak ditemukan.
+      - Kolom dibaca sebagai teks. `int2`, `int4`, `int8` dan `oid`
+        menjadi `Int`; `float4` dan `float8` menjadi `Float`; `bool`
+        menjadi `Bool`; `bytea` menjadi `Blob`; tipe lain, termasuk
+        `numeric`, menjadi `Text`, seperti node-postgres.
+      - `rowsAffected` diambil dari tag `INSERT`, `UPDATE`, `DELETE`,
+        `MERGE` dan `COPY`. `lastInsertRowid` selalu `None`; pakai
+        `returning`.
+    - **Error:** `ErrorResponse` menjadi `Database` dengan SQLSTATE
+      sebagai kodenya dan `detail` di pesannya. Jaringan, TLS dan
+      autentikasi yang tidak didukung menjadi `Connection`, yang membuat
+      pool membuang koneksi itu.
+    - **Transaksi:** `begin` meminjam koneksi dengan `Sql.Pool.connect`
+      dan menjalankan `BEGIN`. `finish` menjalankan `COMMIT` atau
+      `ROLLBACK`, lalu mengembalikan koneksinya. Di dalam transaksi,
+      `begin` memberi `25001`.
+    - **`close`:** panggilan berikutnya memberi `Connection`. Koneksi
+      yang menganggur ditutup saat pool dilepas, karena `Sql.Pool` belum
+      punya `close`.
+    - **Test:** `postgres_driver_runs_statements` (`package.rs`) jalan
+      kalau `HEX_TEST_POSTGRES` berisi URL server. Kalau tidak, ia
+      dilewati. `scripts/postgres.sh` menjalankan PostgreSQL 17 di
+      Docker dengan TLS (sertifikat self-signed image itu), lalu
+      menjalankan test itu. Isinya:
+      - CRUD dengan `$n` dan `:name` (`toSql`), `Sql.rows`, dan
+        tipe-tipe kolom;
+      - SQLSTATE `23505`, `42601`, `22P02` dan `23502`;
+      - `batch` dan `transaction`, termasuk error di dalam transaksi
+        dan transaksi bersarang;
+      - 20 task di atas 4 koneksi (`pg_stat_activity` menunjukkan 4);
+      - koneksi yang diputus server (`pg_terminate_backend`): satu error
+        `Connection`, lalu koneksi baru;
+      - TLS tanpa pemeriksaan, sertifikat yang tidak dipercaya, password
+        yang salah (`28P01`), port yang tertutup, `close`, dan
+        `HEX_LEAK_CHECK`;
+      - `:name` di dalam kutip dan komentar, dan cast `:a::int`.
+      - `postgres_driver_from_the_registry` jalan tanpa server:
+        `hex add hex/postgres`, build dari cache, dan port yang tertutup
+        menjadi `Connection`.
+    - `Sql.Pool` diuji di `sql_runs_statements_through_a_driver`:
+      koneksi dipegang di luar `use`, lalu dikembalikan dan dibuang.
+    - **`hex fmt`:** sumber kedua paket sekarang mengikuti `hex fmt`,
+      seperti `sql.hex` dan `http.hex`. Karena itu `hex/sqlite` terbit
+      lagi sebagai 0.1.1; isinya sama dengan 0.1.0.
 - [ ] **T136: Benchmark database** (overview, Benchmarks and targets):
   single dan multiple query gaya TechEmpower, Hex lawan Go dengan
   PostgreSQL yang sama, masuk `bench/suite.sh` dan penjaganya.
