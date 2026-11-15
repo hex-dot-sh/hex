@@ -1473,6 +1473,16 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
         lain sedang menulis, SQLite langsung menolak naiknya ke penulis
         dengan `SQLITE_BUSY`, tanpa menunggu `busy_timeout`. Test-nya
         kini 8 task × 50 insert ke satu file.
+      - **Giliran menulis** (0.1.3): di bawah beban penuh di Linux,
+        `busy_timeout` SQLite masih membiarkan beberapa penulis menunggu
+        lebih dari 5 detik, karena ia mengecek berulang dengan jeda yang
+        makin panjang dan tidak adil. Sekarang setiap database punya
+        giliran tulis dalam proses (`Mutex` dan `Condvar`). Pernyataan
+        tulis, `executeMultiple`, dan transaksi dari `begin` sampai
+        `finish` (atau sampai dibuang) memegangnya, jadi penulis antre
+        sesuai urutan. Menunggu lebih dari 30 detik memberi `SQLITE_BUSY`
+        dengan saran, alih-alih deadlock, misalnya kalau menulis lewat
+        database di luar transaksi milik task itu sendiri.
       - **Argumen:** posisi untuk `?`. Argumen bernama mengisi `:name`,
         `@name` atau `$name`, dan nama yang tidak dipakai pernyataan
         dilewati, jadi satu `toSql` cukup untuk setiap pernyataan.

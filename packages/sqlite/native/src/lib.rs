@@ -56,6 +56,46 @@ struct Shared {
     most: usize,
     pool: Mutex<Pool>,
     returned: Condvar,
+    /// Whether a connection of this database is writing: writers take
+    /// turns here, in order, rather than in SQLite's busy handler, which
+    /// polls with growing sleeps and let some wait past its timeout.
+    writing: Mutex<bool>,
+    written: Condvar,
+}
+
+/// How long a write waits for the others before it fails with
+/// SQLITE_BUSY, rather than waiting forever for a write that never ends
+/// (such as a transaction of the same task).
+const WRITE_WAIT: Duration = Duration::from_secs(30);
+
+fn take_writer(shared: &Shared) -> Result<(), Failure> {
+    let mut writing = shared.writing.lock().unwrap_or_else(|e| e.into_inner());
+    let start = std::time::Instant::now();
+    while *writing {
+        let left = WRITE_WAIT.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Err(Failure {
+                code: "SQLITE_BUSY".to_string(),
+                message: format!(
+                    "another write to this database has gone on for {} s; \
+                     inside a transaction, write through its database",
+                    WRITE_WAIT.as_secs()
+                ),
+            });
+        }
+        writing = shared
+            .written
+            .wait_timeout(writing, left)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    *writing = true;
+    Ok(())
+}
+
+fn free_writer(shared: &Shared) {
+    *shared.writing.lock().unwrap_or_else(|e| e.into_inner()) = false;
+    shared.written.notify_one();
 }
 
 /// A database, as `Sqlite.Driver.connect` opens it.
@@ -78,6 +118,7 @@ impl Drop for Transaction {
         if let Ok(Some(connection)) = taken {
             let _ = connection.execute_batch("ROLLBACK");
             give_back(&self.shared, connection);
+            free_writer(&self.shared);
         }
     }
 }
@@ -291,7 +332,10 @@ fn counted(n: usize, word: &str) -> String {
     }
 }
 
+/// Runs a statement; `shared` is the database's, unless the statement is
+/// part of a transaction, which already holds the turn to write.
 fn run(
+    shared: Option<&Shared>,
     connection: &Connection,
     sql: &str,
     args: Vec<Value>,
@@ -307,18 +351,26 @@ fn run(
     if !alone {
         return run_prepared(connection, statement, sql, args, names, named);
     }
-    connection
-        .execute_batch("BEGIN IMMEDIATE")
-        .map_err(failure)?;
-    let answer = run_prepared(connection, statement, sql, args, names, named);
-    let ended = match answer {
-        Ok(_) => connection.execute_batch("COMMIT").map_err(failure),
-        Err(_) => Ok(()),
-    };
-    if answer.is_err() || ended.is_err() {
-        let _ = connection.execute_batch("ROLLBACK");
+    if let Some(shared) = shared {
+        take_writer(shared)?;
     }
-    ended?;
+    let answer = connection
+        .execute_batch("BEGIN IMMEDIATE")
+        .map_err(failure)
+        .and_then(|()| {
+            let answer = run_prepared(connection, statement, sql, args, names, named);
+            let ended = match answer {
+                Ok(_) => connection.execute_batch("COMMIT").map_err(failure),
+                Err(_) => Ok(()),
+            };
+            if answer.is_err() || ended.is_err() {
+                let _ = connection.execute_batch("ROLLBACK");
+            }
+            ended.and(answer)
+        });
+    if let Some(shared) = shared {
+        free_writer(shared);
+    }
     answer
 }
 
@@ -419,6 +471,8 @@ pub fn connect(url: String) -> Result<Database, Failure> {
             closed: false,
         }),
         returned: Condvar::new(),
+        writing: Mutex::new(false),
+        written: Condvar::new(),
     };
     // The first connection is opened now, so a bad path fails here.
     let first = open_connection(&shared)?;
@@ -439,7 +493,7 @@ pub fn execute(
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
     let connection = lend(&db.shared)?;
-    let answer = run(&connection, &sql, args, names, named);
+    let answer = run(Some(&db.shared), &connection, &sql, args, names, named);
     give_back(&db.shared, connection);
     answer
 }
@@ -448,7 +502,11 @@ pub fn execute(
 #[export(blocking)]
 pub fn execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
     let connection = lend(&db.shared)?;
-    let done = connection.execute_batch(&sql).map_err(failure);
+    let done = take_writer(&db.shared).and_then(|()| {
+        let done = connection.execute_batch(&sql).map_err(failure);
+        free_writer(&db.shared);
+        done
+    });
     give_back(&db.shared, connection);
     done.map(|()| 0)
 }
@@ -457,8 +515,13 @@ pub fn execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
 #[export(blocking)]
 pub fn begin(db: &Database) -> Result<Transaction, Failure> {
     let connection = lend(&db.shared)?;
+    if let Err(f) = take_writer(&db.shared) {
+        give_back(&db.shared, connection);
+        return Err(f);
+    }
     if let Err(e) = connection.execute_batch("BEGIN IMMEDIATE") {
         give_back(&db.shared, connection);
+        free_writer(&db.shared);
         return Err(failure(e));
     }
     Ok(Transaction {
@@ -489,7 +552,9 @@ pub fn tx_execute(
     names: Vec<String>,
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
-    within(tx, |connection| run(connection, &sql, args, names, named))
+    within(tx, |connection| {
+        run(None, connection, &sql, args, names, named)
+    })
 }
 
 #[export(blocking)]
@@ -521,6 +586,7 @@ pub fn finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
         let _ = connection.execute_batch("ROLLBACK");
     }
     give_back(&tx.shared, connection);
+    free_writer(&tx.shared);
     done.map(|()| 0)
 }
 
