@@ -1970,6 +1970,11 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
       - Dicoba manual di Docker: `examples/todo-api` (HTTP, epoll) untuk
         `aarch64-linux --release`, dan panic dengan unwinding di debug
         dan release pada kedua arsitektur.
+    - **Linux:** `--quick` lolos di arm64 dan amd64 (696 test), dengan
+      image baru yang membawa zig. `scripts/cross.sh` di dalam kedua
+      container membangun runtime musl kedua arsitektur, membangun
+      `fib.hex` untuk kedua target Linux, dan menjalankan yang sesuai
+      dengan arsitektur container-nya.
     - **Penjaga:** menandai HTTP plaintext 256 (−9% terhadap Go) saat load
       18,5. Server benchmark dibangun dengan binary HEAD dan T141: section
       `__hexcode` dan `__text`-nya identik byte per byte, jadi itu noise.
