@@ -1825,7 +1825,10 @@ fn native_build_errors_name_the_crate() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&no_cargo.stderr);
     assert!(!no_cargo.status.success(), "{stderr}");
-    assert!(stderr.contains("cannot run `cargo`"), "{stderr}");
+    assert!(
+        stderr.contains("has no prebuilt libraries, and `cargo` is not installed"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -2788,4 +2791,138 @@ fn postgres_driver_from_the_registry() {
         String::from_utf8_lossy(&ran.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "true\n");
+}
+
+#[test]
+fn a_prebuilt_native_package_needs_no_cargo() {
+    // T145 (D89, D128): `hex publish --native-targets` builds the
+    // `[native]` crate for each target into `native/prebuilt/` in the
+    // archive. A program that uses the package links the library for its
+    // target, with no `cargo` on its PATH. A version published without
+    // them needs cargo, and says which targets it would have had.
+    runtime();
+    let root = TempDir::new("prebuilt");
+    let greet = root.path().join("greet");
+    let registry = root.path().join("registry");
+    let cargo_target = root.path().join("cargo-target");
+    let host = hex_codegen_target_name();
+    let write_greet = |version: &str| {
+        write_pkg(
+            &greet,
+            "greet",
+            "\n[native]\ncrate = \"native\"\n",
+            &[(
+                "src/hello.hex",
+                "pub let hello = (name: string): string => Native.greet(name)\n",
+            )],
+        );
+        let toml = std::fs::read_to_string(greet.join("hex.toml")).unwrap();
+        std::fs::write(
+            greet.join("hex.toml"),
+            toml.replace("version = \"0.1.0\"", &format!("version = \"{version}\"")),
+        )
+        .unwrap();
+        std::fs::create_dir_all(greet.join("native/src")).unwrap();
+        std::fs::write(
+            greet.join("native/Cargo.toml"),
+            "[package]\nname = \"greet_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [workspace]\n\n[dependencies]\nhex-ffi = \"0.0.1\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            greet.join("native/src/lib.rs"),
+            "use hex_ffi::export;\n\n#[export]\npub fn greet(name: String) -> String {\n    \
+             format!(\"hello, {name}\")\n}\n",
+        )
+        .unwrap();
+    };
+    let publish = |extra: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["publish", "--registry"])
+            .arg(&registry)
+            .args(["--name", "test/greet"])
+            .args(extra)
+            .current_dir(&greet)
+            .env("CARGO_TARGET_DIR", &cargo_target)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    write_greet("0.1.0");
+    publish(&["--native-targets", host]);
+    write_greet("0.2.0");
+    publish(&[]);
+    // The working tree gains no `prebuilt/`: it is built beside it.
+    assert!(!greet.join("native/prebuilt").exists());
+    let listed = Command::new("tar")
+        .arg("-tzf")
+        .arg(registry.join("test/greet/0.1.0.tar.gz"))
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(
+        listed.contains(&format!("native/prebuilt/{host}/lib.a")),
+        "{listed}"
+    );
+    assert!(listed.contains("native/prebuilt/hex.toml"), "{listed}");
+
+    let app = root.path().join("app");
+    let use_version = |version: &str| {
+        write_pkg(
+            &app,
+            "app",
+            &format!(
+                "\n[registry]\npath = \"{}\"\n\n[dependencies]\n\"test/greet\" = \"{version}\"\n",
+                registry.display()
+            ),
+            &[(
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Greet.Hello.hello(\"Hex\"))\n  Ok()\n}\n",
+            )],
+        );
+        let _ = std::fs::remove_file(app.join("hex.lock"));
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .env("HEX_CACHE", root.path().join("cache"))
+            // No Rust toolchain: only the system's tools.
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap()
+    };
+    let built = use_version("0.1");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "hello, Hex\n");
+    assert!(ran.status.success());
+
+    let failed = use_version("0.2");
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("has no prebuilt libraries, and `cargo` is not installed"),
+        "{stderr}"
+    );
+}
+
+/// The name of this machine's prebuilt library (D128).
+fn hex_codegen_target_name() -> &'static str {
+    match (cfg!(target_os = "macos"), cfg!(target_arch = "x86_64")) {
+        (true, true) => "x86_64-macos",
+        (true, false) => "aarch64-macos",
+        (false, true) => "x86_64-linux-gnu",
+        (false, false) => "aarch64-linux-gnu",
+    }
 }

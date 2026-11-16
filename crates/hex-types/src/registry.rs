@@ -40,7 +40,17 @@ struct Release {
 /// `id` is the registry name (`hex/postgres`); it defaults to the package
 /// name when empty. The same version with the same checksum is already
 /// published. A different checksum for that version is an error.
-pub fn publish(dir: &Path, registry: &Path, id: Option<&str>) -> Result<String, String> {
+///
+/// `extra` adds files built for the archive, such as the prebuilt
+/// libraries of a `[native]` crate (D89, D128, T145): a directory, and the
+/// files under it to add at the same place in the archive. Those replace
+/// any the package has under the same directories.
+pub fn publish(
+    dir: &Path,
+    registry: &Path,
+    id: Option<&str>,
+    extra: Option<(&Path, &[String])>,
+) -> Result<String, String> {
     let manifest_path = dir.join("hex.toml");
     let text = std::fs::read_to_string(&manifest_path)
         .map_err(|e| format!("cannot read `{}`: {e}", manifest_path.display()))?;
@@ -100,8 +110,15 @@ pub fn publish(dir: &Path, registry: &Path, id: Option<&str>) -> Result<String, 
     let archive = pkg_dir.join(format!("{version}.tar.gz"));
     let tmp = pkg_dir.join(format!("{version}.tar.gz.partial"));
     let _ = std::fs::remove_file(&tmp);
-    let files = package_files(dir, parsed.native.as_deref())?;
-    tar_create(dir, &tmp, &files)?;
+    let mut files = package_files(dir, parsed.native.as_deref())?;
+    if let Some((_, added)) = extra {
+        let dirs: Vec<&str> = added
+            .iter()
+            .filter_map(|rel| rel.rsplit_once('/').map(|(dir, _)| dir))
+            .collect();
+        files.retain(|rel| !dirs.iter().any(|dir| rel.starts_with(&format!("{dir}/"))));
+    }
+    tar_create(dir, &tmp, &files, extra)?;
     let bytes = std::fs::read(&tmp).map_err(|e| format!("cannot read `{}`: {e}", tmp.display()))?;
     let checksum = hex_encode(&sha256(&bytes));
     let index_path = pkg_dir.join("index.toml");
@@ -1236,13 +1253,24 @@ fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, St
     Ok(files)
 }
 
-fn tar_create(package: &Path, archive: &Path, files: &[String]) -> Result<(), String> {
-    let status = Command::new("tar")
-        .arg("-czf")
-        .arg(archive)
-        .arg("-C")
-        .arg(package)
-        .args(files)
+fn tar_create(
+    package: &Path,
+    archive: &Path,
+    files: &[String],
+    extra: Option<(&Path, &[String])>,
+) -> Result<(), String> {
+    let mut tar = Command::new("tar");
+    tar.arg("-czf").arg(archive);
+    // macOS tar would also store extended attributes, such as
+    // `com.apple.provenance`, which GNU tar warns about as it extracts.
+    if cfg!(target_os = "macos") {
+        tar.arg("--no-xattrs");
+    }
+    tar.arg("-C").arg(package).args(files);
+    if let Some((dir, added)) = extra {
+        tar.arg("-C").arg(dir).args(added);
+    }
+    let status = tar
         // macOS tar would add `._` files with extended attributes.
         .env("COPYFILE_DISABLE", "1")
         .status()

@@ -114,13 +114,51 @@ impl Target {
         }
     }
 
-    /// `zig cc -target`'s name for it.
+    /// `zig cc -target`'s name for it: glibc 2.28 for a Linux target
+    /// without musl, so what it builds runs on older distributions too.
     pub fn zig_triple(&self) -> &'static str {
-        match (self.arch, self.os) {
-            (Arch::X86_64, Os::Linux) => "x86_64-linux-musl",
-            (Arch::Aarch64, Os::Linux) => "aarch64-linux-musl",
-            (Arch::X86_64, Os::Macos) => "x86_64-macos",
-            (Arch::Aarch64, Os::Macos) => "aarch64-macos",
+        match (self.arch, self.os, self.musl) {
+            (Arch::X86_64, Os::Linux, true) => "x86_64-linux-musl",
+            (Arch::Aarch64, Os::Linux, true) => "aarch64-linux-musl",
+            (Arch::X86_64, Os::Linux, false) => "x86_64-linux-gnu.2.28",
+            (Arch::Aarch64, Os::Linux, false) => "aarch64-linux-gnu.2.28",
+            (Arch::X86_64, Os::Macos, _) => "x86_64-macos",
+            (Arch::Aarch64, Os::Macos, _) => "aarch64-macos",
+        }
+    }
+
+    /// The prebuilt libraries of a native package (D89, D128), one per
+    /// target: the four of `--target`, and Linux with glibc, which a build
+    /// on Linux without `--target` links.
+    pub const PREBUILT: [&'static str; 6] = [
+        "x86_64-linux",
+        "aarch64-linux",
+        "x86_64-linux-gnu",
+        "aarch64-linux-gnu",
+        "x86_64-macos",
+        "aarch64-macos",
+    ];
+
+    /// The name of the prebuilt library this target links.
+    pub fn prebuilt_name(&self) -> &'static str {
+        match (self.arch, self.os, self.musl) {
+            (Arch::X86_64, Os::Linux, false) => "x86_64-linux-gnu",
+            (Arch::Aarch64, Os::Linux, false) => "aarch64-linux-gnu",
+            _ => self.name(),
+        }
+    }
+
+    /// The target of the prebuilt library `name`, one of [`Self::PREBUILT`].
+    pub fn parse_prebuilt(name: &str) -> Option<Target> {
+        match name.strip_suffix("-gnu") {
+            Some(linux) => {
+                let target = Target::parse(linux)?;
+                (target.os == Os::Linux).then_some(Target {
+                    musl: false,
+                    ..target
+                })
+            }
+            None => Target::parse(name),
         }
     }
 }
@@ -154,6 +192,22 @@ mod tests {
             "x86_64-linux-gnu",
         ] {
             assert_eq!(Target::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn prebuilt_names_cover_glibc_linux() {
+        for name in Target::PREBUILT {
+            let target = Target::parse_prebuilt(name).unwrap();
+            assert_eq!(target.prebuilt_name(), name);
+        }
+        let gnu = Target::parse_prebuilt("aarch64-linux-gnu").unwrap();
+        assert_eq!(gnu.rust_triple(), "aarch64-unknown-linux-gnu");
+        assert_eq!(gnu.zig_triple(), "aarch64-linux-gnu.2.28");
+        assert_eq!(Target::parse_prebuilt("x86_64-macos-gnu"), None);
+        let host = Target::host();
+        if host.os == Os::Linux {
+            assert!(host.prebuilt_name().ends_with("-gnu"));
         }
     }
 

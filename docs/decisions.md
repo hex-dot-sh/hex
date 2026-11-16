@@ -1847,3 +1847,42 @@ Masih di sini (2026-11-14):
   x86_64-unknown-linux-musl`. Image Docker Linux juga mendapat `zig`.
 - **Keputusan:** usulan 1–5, dan alat-alatnya boleh dipasang.
 - **Status:** diputuskan (Damaera, 2026-11-16)
+
+## [2026-11-16] D128. Rincian binary jadi untuk paket native (T145)
+- **Konteks:** D89 memutuskan binary jadi per target di dalam arsip paket,
+  dibuat oleh `hex publish --native-targets`, dan dipakai tanpa toolchain
+  Rust. Binding `src/native.hex` dibuat `hex` sendiri dari sumber crate,
+  jadi tidak butuh `cargo`; hanya library statis crate itu yang butuh.
+  Yang belum diputuskan:
+  - **ABI Linux:** build Linux tanpa `--target` memakai glibc host,
+    sedangkan `--target *-linux` memakai musl statis (D127). Library Rust
+    yang dibuat untuk musl tidak bisa di-link ke program glibc, dan
+    sebaliknya.
+  - **Ukuran:** library statis sqlite di debug 29–90 MB; di release tanpa
+    debuginfo jauh lebih kecil, tetapi tetap beberapa MB per target. Arsip
+    di `packages/registry/` ikut di-commit ke git.
+  - **Kapan dipakai:** apakah binary jadi menang atas `cargo` yang
+    terpasang, dan bagaimana kalau versi `hex` yang membuatnya berbeda.
+- **Usulan:**
+  1. **Target:** `--native-targets all` (atau daftar dengan koma) membuat
+     enam: keempat target `--target` (Linux musl), ditambah
+     `x86_64-linux-gnu` dan `aarch64-linux-gnu` untuk build Linux biasa.
+     glibc dibuat oleh `zig cc` untuk glibc 2.28, supaya jalan di distro
+     lama juga. Perlu `rustup target add` dua target gnu.
+  2. **Bentuk:** `native/prebuilt/<target>/lib.a` (release, tanpa
+     debuginfo), ditambah `native/prebuilt/hex.toml` yang mencatat versi
+     `hex` dan targetnya. Semuanya ikut checksum arsip dan pemeriksaan
+     file seperti yang lain.
+  3. **Pemakaian:**
+     - Kalau ada binary jadi untuk target build dan versi `hex` cocok,
+       itu yang dipakai, juga kalau `cargo` terpasang (seperti napi-rs).
+     - Kalau tidak ada, dibangun dari sumber dengan `cargo`.
+     - Tanpa keduanya: error yang menyebut target yang tersedia dan cara
+       memasang Rust.
+     - Paket di path (yang sedang dikembangkan) tetap dari sumber, kecuali
+       ia punya `native/prebuilt/` sendiri.
+  4. **Registry di repo:** `hex/sqlite` di `packages/registry/` tetap tanpa
+     binary jadi, supaya git tidak membengkak. Test memakai crate native
+     kecil tanpa C, di registry sementara.
+- **Keputusan:** usulan 1–4.
+- **Status:** diputuskan (Damaera, 2026-11-16)

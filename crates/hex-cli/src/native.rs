@@ -74,10 +74,122 @@ fn prepare_one(
     let cargo_name = cargo_package_name(&manifest_path)?;
     let symbol = native::package_symbol(&cargo_name);
     let scanned = scan_crate(&crate_dir)?;
-    let lib = cargo_staticlib(&manifest_path, release, target)?;
+    let lib = match prebuilt(&crate_dir, target) {
+        Ok(lib) => lib,
+        Err(why) if in_path("cargo").is_none() => {
+            return Err(format!(
+                "the native crate `{}` {why}, and `cargo` is not installed to build it \
+                 from source; install Rust from https://rustup.rs",
+                crate_dir.display()
+            ));
+        }
+        Err(_) => cargo_staticlib(&manifest_path, release, target)?,
+    };
     let text = bindings(&symbol, &scanned);
     write_if_changed(&package_dir.join("src").join("native.hex"), &text)?;
     Ok(Some(lib))
+}
+
+/// Where a native crate keeps its prebuilt libraries (D89, D128):
+/// `prebuilt/<target>/lib.a`, and `prebuilt/hex.toml`, which names the
+/// `hex` that built them.
+const PREBUILT: &str = "prebuilt";
+
+/// The prebuilt library of the crate in `crate_dir` for `target`, when it
+/// has one built by this `hex`; otherwise why not.
+fn prebuilt(crate_dir: &Path, target: Target) -> Result<PathBuf, String> {
+    let dir = crate_dir.join(PREBUILT);
+    let name = target.prebuilt_name();
+    let Ok(info) = std::fs::read_to_string(dir.join("hex.toml")) else {
+        return Err("has no prebuilt libraries".to_string());
+    };
+    let built_by = info.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "hex").then(|| value.trim().trim_matches('"').to_string())
+    });
+    let ours = env!("CARGO_PKG_VERSION");
+    if built_by.as_deref() != Some(ours) {
+        return Err(format!(
+            "has prebuilt libraries from hex {}, not this hex {ours}",
+            built_by.unwrap_or_else(|| "of another version".to_string())
+        ));
+    }
+    let lib = dir.join(name).join("lib.a");
+    if lib.is_file() {
+        return Ok(lib);
+    }
+    let mut have: Vec<String> = Target::PREBUILT
+        .iter()
+        .filter(|t| dir.join(t).join("lib.a").is_file())
+        .map(|t| format!("`{t}`"))
+        .collect();
+    if have.is_empty() {
+        have.push("none".to_string());
+    }
+    Err(format!(
+        "has no prebuilt library for `{name}` (it has {})",
+        have.join(", ")
+    ))
+}
+
+/// Builds the prebuilt libraries of the package in `package_dir` for the
+/// targets `names` into `stage`, at the paths the archive keeps them
+/// (`<crate>/prebuilt/...`), for `hex publish --native-targets` (T145).
+/// Gives those paths, relative to `stage`.
+pub(crate) fn build_prebuilt(
+    package_dir: &Path,
+    names: &[&str],
+    stage: &Path,
+) -> Result<Vec<String>, String> {
+    let Some(spec) = read_spec(package_dir)? else {
+        return Err(
+            "`--native-targets` is for a package with a `[native]` crate, and `hex.toml` \
+             has none"
+                .to_string(),
+        );
+    };
+    let spec = spec
+        .trim_start_matches("./")
+        .trim_end_matches('/')
+        .to_string();
+    let manifest_path = package_dir.join(&spec).join("Cargo.toml");
+    if !manifest_path.is_file() {
+        return Err(format!(
+            "`[native] crate = \"{spec}\"` has no `Cargo.toml` to build"
+        ));
+    }
+    let root = format!("{spec}/{PREBUILT}");
+    let _ = std::fs::remove_dir_all(stage.join(&root));
+    let mut files = Vec::new();
+    for name in names {
+        let Some(target) = Target::parse_prebuilt(name) else {
+            return Err(format!(
+                "unknown native target `{name}`; the targets are {}, or `all`",
+                Target::PREBUILT.map(|t| format!("`{t}`")).join(", ")
+            ));
+        };
+        eprintln!("hex publish: building `{spec}` for {name}");
+        // Not with link-time optimization: that merges the crate's copy of
+        // Rust's standard library into one object, whose symbols then
+        // clash with the runtime's on Linux.
+        let lib = cargo_staticlib(&manifest_path, true, target)?;
+        let rel = format!("{root}/{name}/lib.a");
+        let dest = stage.join(&rel);
+        std::fs::create_dir_all(dest.parent().unwrap_or(stage)).map_err(|e| cli::io_text(&e))?;
+        std::fs::copy(&lib, &dest)
+            .map_err(|e| format!("cannot copy `{}`: {}", lib.display(), cli::io_text(&e)))?;
+        files.push(rel);
+    }
+    let info = format!(
+        "# Written by `hex publish --native-targets`: the libraries in this\n\
+         # directory were built by this version of hex.\nhex = \"{}\"\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let rel = format!("{root}/hex.toml");
+    std::fs::write(stage.join(&rel), info).map_err(|e| cli::io_text(&e))?;
+    files.push(rel);
+    files.sort();
+    Ok(files)
 }
 
 fn read_spec(dir: &Path) -> Result<Option<String>, String> {
@@ -990,6 +1102,7 @@ fn hex_ffi_patch(dir: &Path) -> String {
     format!("patch.crates-io.hex-ffi.path=\"{path}\"")
 }
 
+/// Builds the crate of `manifest` as a static library for `target`.
 fn cargo_staticlib(manifest: &Path, release: bool, target: Target) -> Result<PathBuf, String> {
     let Some(cargo) = in_path("cargo") else {
         return Err(format!(

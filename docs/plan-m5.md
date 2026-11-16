@@ -1992,10 +1992,49 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
   `hex build --target x86_64-windows`, konvensi panggilan dan objek COFF
   di kedua backend, unwinding panic, `examples/m1` dan
   `examples/todo-api` di bawah Wine.
-- [ ] **T145: Binary jadi untuk paket native** (reference §13, D89):
+- [x] **T145: Binary jadi untuk paket native** (reference §13, D89):
   `hex publish --native-targets`, prebuilt per target di arsip, dipakai
   tanpa toolchain Rust, dicek checksum-nya seperti file lain. Test: paket
   native dipakai di Docker tanpa `cargo`.
+  - **Catatan hasil (2026-11-16):** rincian di D128.
+    - **Publish:** `hex publish --native-targets all` (atau daftar dengan
+      koma) membangun crate `[native]` dalam mode release untuk enam
+      target: keempat target `--target` (Linux musl), ditambah
+      `x86_64-linux-gnu` dan `aarch64-linux-gnu` (glibc 2.28 lewat zig)
+      untuk build Linux biasa.
+      - Hasilnya disiapkan di `target/hex-publish/` paket, jadi working
+        tree tidak berubah. Lalu ditaruh di arsip sebagai
+        `<crate>/prebuilt/<target>/lib.a`, dengan `prebuilt/hex.toml` yang
+        mencatat versi `hex`.
+      - Arsip memakai checksum dan pemeriksaan file yang sama
+        (`.hex-files`). `tar` di macOS kini memakai `--no-xattrs`, supaya
+        GNU tar tidak memperingatkan `com.apple.provenance`.
+    - **Pemakaian:** `native::prepare` memakai `prebuilt/<target>/lib.a`
+      untuk target build-nya kalau dibuat oleh versi `hex` yang sama.
+      Itu didahulukan walaupun `cargo` terpasang.
+      - Kalau tidak ada, crate dibangun dari sumber.
+      - Tanpa `cargo`: error yang menyebut target yang tersedia, atau
+        versi `hex` yang membuatnya.
+      - Binding `src/native.hex` tetap dibuat `hex` dari sumber crate,
+        tanpa `cargo`.
+    - **Ukuran:** library tanpa LTO sekitar 6 MB terkompresi per target,
+      karena std Rust ikut. Paket kecil dengan enam target: arsip 37 MB.
+      - LTO sempat dicoba (1,4 MB per target). Hasilnya: std tergabung ke
+        satu object yang simbolnya bentrok dengan runtime di GNU ld.
+        Duplikat tidak bisa diizinkan lewat zig.
+      - Sesuai D128, `hex/sqlite` di `packages/registry/` tetap tanpa
+        binary jadi.
+    - **Test:** `a_prebuilt_native_package_needs_no_cargo` (package.rs):
+      - publish dengan binary jadi untuk host ke registry sementara;
+      - isi arsip dicek;
+      - program pemakai di-build dengan `PATH=/usr/bin:/bin` (tanpa
+        `cargo`) dan dijalankan;
+      - versi tanpa binary jadi gagal dengan pesan yang jelas.
+      Test ini lolos di macOS dan Linux arm64.
+    - **Dicoba manual:** paket yang di-publish di macOS dengan keenam
+      target dipakai di Docker arm64 dan amd64 tanpa `cargo` (glibc). Dari
+      macOS, ia di-build dengan `--target aarch64-linux` (musl) dan
+      dijalankan di Docker.
 
 ### F9. `Date` (D92)
 

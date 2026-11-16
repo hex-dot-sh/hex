@@ -1,16 +1,18 @@
 //! `hex publish`: write this package into a local registry (D72, T104).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use hex_codegen::target::Target;
 
 use crate::cli::{self, FAILED};
 
-const USAGE: &str = "hex publish --registry <dir> [--name <id>]";
+const USAGE: &str = "hex publish --registry <dir> [--name <id>] [--native-targets <targets>]";
 
 pub const HELP: &str = "\
 hex publish - write this package to a local registry
 
-Usage: hex publish --registry <dir> [--name <id>]
+Usage: hex publish --registry <dir> [--name <id>] [--native-targets <targets>]
 
 Run it in a package directory. The package's `version` must be `x.y.z`,
 and every dependency must be a version, not a path. The registry gains
@@ -19,7 +21,18 @@ and every dependency must be a version, not a path. The registry gains
 same checksum again does nothing. A different checksum for that version
 is an error: publish a new version.
 
-The archive is `hex.toml` and `src/`. Its sha256 is the checksum.
+The archive is `hex.toml`, `src/` and the `[native]` crate, if there is
+one. Its sha256 is the checksum.
+
+Options:
+  --native-targets <targets>
+      Also build the `[native]` crate for each target, comma-separated, or
+      `all`: x86_64-linux, aarch64-linux (static, with musl, for
+      `hex build --target`), x86_64-linux-gnu, aarch64-linux-gnu (for a
+      plain build on Linux), x86_64-macos, aarch64-macos. The archive keeps
+      them in `<crate>/prebuilt/`, and a program that uses the package
+      links the one for its target, so it needs no Rust toolchain. Linux
+      targets are built with `zig cc`; each needs `rustup target add`.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -28,6 +41,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     let mut registry = None;
     let mut name = None;
+    let mut native_targets: Option<String> = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -39,6 +53,15 @@ pub fn run(args: &[String]) -> ExitCode {
                 Some(id) => name = Some(id.clone()),
                 None => return usage("`--name` needs a package id, as in `hex/postgres`"),
             },
+            "--native-targets" => match args.next() {
+                Some(list) => native_targets = Some(list.clone()),
+                None => {
+                    return usage(
+                        "`--native-targets` needs targets, as in \
+                         `--native-targets aarch64-macos,x86_64-linux-gnu` or `all`",
+                    )
+                }
+            },
             _ if arg.starts_with('-') => return usage(&format!("unknown option `{arg}`")),
             _ => return usage(&format!("unexpected argument `{arg}`")),
         }
@@ -46,10 +69,36 @@ pub fn run(args: &[String]) -> ExitCode {
     let Some(registry) = registry else {
         return usage("give the registry with `--registry <dir>`");
     };
+    let package = Path::new(".");
+    let stage = package.join("target").join("hex-publish");
+    let prebuilt = match &native_targets {
+        None => None,
+        Some(list) => {
+            let names: Vec<&str> = if list == "all" {
+                Target::PREBUILT.to_vec()
+            } else {
+                list.split(',')
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .collect()
+            };
+            match crate::native::build_prebuilt(package, &names, &stage) {
+                Ok(files) => Some(files),
+                Err(message) => {
+                    eprintln!("hex publish: {message}");
+                    return ExitCode::from(FAILED);
+                }
+            }
+        }
+    };
+    let extra = prebuilt
+        .as_ref()
+        .map(|files| (stage.as_path(), files.as_slice()));
     match hex_types::registry::publish(
-        PathBuf::from(".").as_path(),
+        package,
         PathBuf::from(&registry).as_path(),
         name.as_deref(),
+        extra,
     ) {
         Ok(message) => {
             println!("{message}");
