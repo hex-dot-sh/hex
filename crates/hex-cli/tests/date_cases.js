@@ -1,0 +1,23 @@
+const show = d => `${d.toISOString()} ${d.getFullYear()}-${d.getMonth()}-${d.getDate()} ${d.getHours()}:${d.getMinutes()}:${d.getSeconds()}.${d.getMilliseconds()} day=${d.getDay()} off=${Math.trunc(d.getTimezoneOffset()) + 0}`;
+const parsed = s => { const t = Date.parse(s); return isNaN(t) ? "None" : new Date(t).toISOString(); };
+const L = (...a) => new Date(...a);
+const U = (...a) => new Date(Date.UTC(...a));
+console.log(show(L(2024, 0, 31, 25, 61, 61, 1001)));
+console.log(show(L(2024, 14)));
+console.log(show(L(2024, -1, 0)));
+console.log(show(L(50, 0)));
+console.log(show(L(2024, 2, 10, 2, 30)));
+console.log(show(L(2024, 10, 3, 1, 30)));
+console.log(show(L(2024, 2, 31, 1, 30)));
+console.log(show(L(2024, 9, 6, 2, 15)));
+console.log(show(L(1900, 0)));
+console.log(show(new Date(1709806830123)));
+console.log(show(new Date(-62198755200000)));
+console.log(show(new Date(-1)));
+console.log(show(U(2024, 1, 29, 23, 59)));
+console.log(show(U(-1, 0)));
+console.log(show(U(10000, 0)));
+console.log(show(new Date(8640000000000000)));
+const d = L(2024, 1, 29, 12);
+for (const [f, v] of [["setFullYear",2025],["setMonth",13],["setDate",0],["setHours",-1],["setMinutes",90],["setSeconds",3600],["setMilliseconds",-1],["setUTCHours",30],["setUTCDate",40],["setUTCMonth",-3],["setUTCFullYear",1999],["setUTCMinutes",-61],["setUTCSeconds",59],["setUTCMilliseconds",999],["setTime",1000]]) { d[f](v); console.log(show(d)); }
+for (const s of ["2024", "2024-03", "2024-03-07", "2024-03-07T10:20", "2024-03-07T10:20:30", "2024-03-07T10:20:30.5", "2024-03-07T10:20:30.123456", "2024-03-07T10:20:30Z", "2024-03-07T10:20:30+07:00", "2024-03-07T10:20:30-0230", "2024-02-30", "2023-02-29", "2024-13-01", "2024-00-10", "2024-03-07T24:00", "2024-03-07T24:00:01", "2024-03-07T23:60", "+002024-03-07", "-000001-01-01T00:00:00Z", "2024-03-07 10:20", "2024-03-07t10:20Z", "2024-03-07T10:20:30.Z", "x", "", "+275760-09-13T00:00:00.000Z", "+275760-09-13T00:00:00.001Z", "2024-03-10T02:30", "2024-11-03T01:30"]) console.log(`${s}: ${parsed(s)}`);

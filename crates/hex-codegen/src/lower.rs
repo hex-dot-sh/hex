@@ -2020,6 +2020,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return self.replace_with("Url", place, helper, args, expr.span);
                 }
             }
+            if module == "Date" {
+                let helper = arrays::DATE_INOUT.iter().find(|(n, _)| *n == name);
+                if let (Some((_, helper)), [place, args @ ..]) = (helper, &values[..]) {
+                    return self.replace_with("Date", place, helper, args, expr.span);
+                }
+            }
             if module == "Http" {
                 let helper = arrays::HTTP_INOUT.iter().find(|(n, _)| *n == name);
                 if let (Some((_, helper)), [place, args @ ..]) = (helper, &values[..]) {

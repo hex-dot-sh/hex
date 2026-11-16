@@ -37,3 +37,5 @@ h2 = "0.4"
 http = "1"
 bytes = "1"
 tokio = { version = "1", default-features = false, features = ["io-util"] }
+# The local time zone of `Date`, from TZ or /etc/localtime (D129, T153).
+tz-rs = "0.7"

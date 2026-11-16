@@ -1886,3 +1886,25 @@ Masih di sini (2026-11-14):
      kecil tanpa C, di registry sementara.
 - **Keputusan:** usulan 1–4.
 - **Status:** diputuskan (Damaera, 2026-11-16)
+
+## [2026-11-16] D129. Sumber zona waktu lokal untuk `Date` (T153)
+- **Konteks:** `Date` (stdlib §4, D92) mengikuti JS: waktu lokal dan UTC,
+  `getTimezoneOffset`, dan setter yang menormalkan nilai. Zona lokal
+  dibaca dari `TZ` atau zona sistem (`/etc/localtime`, file TZif). Plan
+  T153 meminta pilihan crate atau parser sendiri ditanyakan dulu. Zona
+  bernama selain lokal dan UTC tetap pertanyaan terbuka di spec (stdlib
+  §10), jadi tidak termasuk di sini. Belum ada crate waktu di dependency
+  tree.
+- **Opsi:**
+  - (a) **Crate `tz-rs`:** kecil, tanpa dependency, Rust murni. Ia membaca
+    TZif v1–v3 dan aturan POSIX `TZ` (`EST5EDT,M3.2.0,M11.1.0`), termasuk
+    footer TZif untuk tahun setelah transisi terakhir. Dipakai di runtime.
+  - (b) **Parser TZif sendiri** di runtime: sekitar 400 baris dengan
+    aturan POSIX. Tanpa dependency, tetapi semua kasus tepinya ditulis dan
+    diuji sendiri.
+- **Usulan:** (a) `tz-rs`. Isi lainnya mengikuti plan:
+  - `Date` disimpan sebagai milidetik sejak epoch;
+  - setter mengubah `let mut` lewat D9;
+  - test dibandingkan dengan Node 24 untuk beberapa nilai `TZ`.
+- **Keputusan:** (a) `tz-rs`, dengan isi lainnya seperti usulan.
+- **Status:** diputuskan (Damaera, 2026-11-16)

@@ -9170,3 +9170,37 @@ fn cross_builds_for_every_target() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dates_match_javascript() {
+    // T153 (stdlib §4, D92, D129): `Date` as JavaScript's, in several time
+    // zones: constructors that carry parts over, clocks that skip or repeat
+    // an hour (Lord Howe's by half an hour), every setter, extreme years,
+    // and ISO 8601 text. The snapshot is what Node 24 prints for the same
+    // cases, `tests/date_cases.js`: `TZ=... node tests/date_cases.js`.
+    let source = include_str!("date_cases.hex");
+    let dir = workdir("dates");
+    let file = dir.join("cases.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut transcript = String::new();
+    for tz in [
+        "America/New_York",
+        "Australia/Lord_Howe",
+        "Asia/Kolkata",
+        "America/St_Johns",
+        "UTC",
+    ] {
+        let output = Command::new(dir.join("cases"))
+            .env("TZ", tz)
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&output);
+        assert!(output.status.success(), "{tz}: {stderr}");
+        transcript.push_str(&format!("TZ={tz}\n{stdout}\n"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!(transcript);
+}

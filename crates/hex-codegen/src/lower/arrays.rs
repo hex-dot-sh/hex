@@ -367,6 +367,26 @@ pub(super) const URL_INOUT: &[(&str, &str)] = &[
 
 /// The in-place functions of `Http.Headers` (T124, D100) and the pure
 /// helper of `lib/std/http.hex` that each one stores the result of.
+/// The setters of `Date` (D9, T153), each with the function that gives the
+/// changed date.
+pub(super) const DATE_INOUT: &[(&str, &str)] = &[
+    ("setTime", "withTime"),
+    ("setFullYear", "withFullYear"),
+    ("setMonth", "withMonth"),
+    ("setDate", "withDate"),
+    ("setHours", "withHours"),
+    ("setMinutes", "withMinutes"),
+    ("setSeconds", "withSeconds"),
+    ("setMilliseconds", "withMilliseconds"),
+    ("setUTCFullYear", "withUTCFullYear"),
+    ("setUTCMonth", "withUTCMonth"),
+    ("setUTCDate", "withUTCDate"),
+    ("setUTCHours", "withUTCHours"),
+    ("setUTCMinutes", "withUTCMinutes"),
+    ("setUTCSeconds", "withUTCSeconds"),
+    ("setUTCMilliseconds", "withUTCMilliseconds"),
+];
+
 pub(super) const HTTP_INOUT: &[(&str, &str)] = &[
     ("append", "headersAppended"),
     ("set", "headersSet"),

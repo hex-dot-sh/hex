@@ -114,6 +114,11 @@ const MODULES: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/std/time.hex"),
     ),
     (
+        "Date",
+        "std/date.hex",
+        include_str!("../../../lib/std/date.hex"),
+    ),
+    (
         "Env",
         "std/env.hex",
         include_str!("../../../lib/std/env.hex"),

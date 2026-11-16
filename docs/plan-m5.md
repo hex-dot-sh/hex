@@ -2038,7 +2038,7 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
 
 ### F9. `Date` (D92)
 
-- [ ] **T153: `Date`** (stdlib §4, D92), di `std`:
+- [x] **T153: `Date`** (stdlib §4, D92), di `std`:
   - **Fungsi:** `now`, `make`, `fromTime`, `fromString` (ISO 8601,
     `option`), `local`, `utc`, getter dan setter lokal dan UTC (setter
     lewat D9, nilai dinormalkan seperti JS), `getTimezoneOffset`,
@@ -2048,6 +2048,37 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
     mulai.
   - **Test:** dibandingkan dengan `Date` di Node untuk beberapa zona
     (`TZ=...`), di macOS dan Linux.
+  - **Catatan hasil (2026-11-16):** zona lokal lewat `tz-rs` (D129).
+    - **`std/date.hex`:** `Date.t` adalah milidetik sejak 1970 dalam batas
+      ±8,64e15, seperti JS. Kalender (Gregorian proleptik, algoritma
+      Hinnant) dan normalisasi `MakeDay`/`MakeTime` ditulis di Hex.
+      - `now`, `make`, `fromTime`, `local` dan `utc` (`~day`, `~hours`,
+        … dengan default). Tahun 0–99 dibaca 1900–1999, seperti JS.
+      - Getter lokal dan UTC, `getTimezoneOffset` (menit, dibulatkan ke
+        nol), `toISOString` (juga ±YYYYYY), dan Show = `toISOString`.
+      - Setter `set...` dan `setUTC...` mengubah `let mut` lewat D9, dengan
+        tabel `DATE_INOUT` seperti `Url`.
+      - `fromString` membaca bentuk ISO 8601 yang dibaca V8: tanggal saja
+        berarti UTC, waktu tanpa offset berarti lokal, offset `±HH:mm`
+        atau `±HHmm`, `T`/`t`/spasi, dan tanggal 31 di bulan mana pun
+        dinormalkan. Bentuk lama V8 di luar ISO menjadi `None`.
+      - Nilai di luar batas: `fromString` memberi `None`; konstruktor dan
+        setter panic.
+      - `Time.toDate` ada di `time.hex`.
+    - **Runtime** (`date.rs`):
+      - `hex_date_offset` dan `hex_date_local_to_utc`, dengan aturan
+        `UTC(t)` ECMAScript: waktu yang muncul dua kali memakai yang lebih
+        awal; waktu yang dilompati memakai offset dari sebelum lompatan.
+      - `TZ` dibaca sendiri seperti glibc dan Node: nama zona, `:nama`,
+        aturan POSIX; kosong atau tidak dikenal berarti UTC. `local()`
+        milik tz-rs hanya membaca `/etc/localtime`.
+    - **Test:**
+      - unit runtime: DST New York, lompatan dan ulangan, `TZ`;
+      - e2e `dates_match_javascript`: `tests/date_cases.hex`, 59 baris,
+        di lima zona. Snapshot-nya persis keluaran Node 24 untuk
+        `tests/date_cases.js`.
+      - Dicoba juga di London dan Jakarta, dan hasilnya sama dengan Node.
+
 
 ### F10. Penutup
 

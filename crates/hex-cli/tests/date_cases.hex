@@ -1,0 +1,62 @@
+let show = (d: Date.t): string =>
+  `${d} ${Date.getFullYear(d)}-${Date.getMonth(d)}-${Date.getDate(d)} ${Date.getHours(d)}:${Date.getMinutes(d)}:${Date.getSeconds(d)}.${Date.getMilliseconds(d)} day=${Date.getDay(d)} off=${Date.getTimezoneOffset(d)}`
+
+let parsed = (text: string): string =>
+  switch Date.fromString(text) {
+  | Some(d) => `${d}`
+  | None => "None"
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(show(Date.local(2024, 0, ~day=31, ~hours=25, ~minutes=61, ~seconds=61, ~ms=1001)))
+  Console.log(show(Date.local(2024, 14)))
+  Console.log(show(Date.local(2024, -1, ~day=0)))
+  Console.log(show(Date.local(50, 0)))
+  Console.log(show(Date.local(2024, 2, ~day=10, ~hours=2, ~minutes=30)))
+  Console.log(show(Date.local(2024, 10, ~day=3, ~hours=1, ~minutes=30)))
+  Console.log(show(Date.local(2024, 2, ~day=31, ~hours=1, ~minutes=30)))
+  Console.log(show(Date.local(2024, 9, ~day=6, ~hours=2, ~minutes=15)))
+  Console.log(show(Date.local(1900, 0)))
+  Console.log(show(Date.fromTime(1709806830123)))
+  Console.log(show(Date.fromTime(-62198755200000)))
+  Console.log(show(Date.fromTime(0 - 1)))
+  Console.log(show(Date.utc(2024, 1, ~day=29, ~hours=23, ~minutes=59)))
+  Console.log(show(Date.utc(-1, 0)))
+  Console.log(show(Date.utc(10000, 0)))
+  Console.log(show(Date.fromTime(8640000000000000)))
+  let mut d = Date.local(2024, 1, ~day=29, ~hours=12)
+  d->Date.setFullYear(2025)
+  Console.log(show(d))
+  d->Date.setMonth(13)
+  Console.log(show(d))
+  d->Date.setDate(0)
+  Console.log(show(d))
+  d->Date.setHours(-1)
+  Console.log(show(d))
+  d->Date.setMinutes(90)
+  Console.log(show(d))
+  d->Date.setSeconds(3600)
+  Console.log(show(d))
+  d->Date.setMilliseconds(-1)
+  Console.log(show(d))
+  d->Date.setUTCHours(30)
+  Console.log(show(d))
+  d->Date.setUTCDate(40)
+  Console.log(show(d))
+  d->Date.setUTCMonth(-3)
+  Console.log(show(d))
+  d->Date.setUTCFullYear(1999)
+  Console.log(show(d))
+  d->Date.setUTCMinutes(-61)
+  Console.log(show(d))
+  d->Date.setUTCSeconds(59)
+  Console.log(show(d))
+  d->Date.setUTCMilliseconds(999)
+  Console.log(show(d))
+  d->Date.setTime(1000)
+  Console.log(show(d))
+  for text in ["2024", "2024-03", "2024-03-07", "2024-03-07T10:20", "2024-03-07T10:20:30", "2024-03-07T10:20:30.5", "2024-03-07T10:20:30.123456", "2024-03-07T10:20:30Z", "2024-03-07T10:20:30+07:00", "2024-03-07T10:20:30-0230", "2024-02-30", "2023-02-29", "2024-13-01", "2024-00-10", "2024-03-07T24:00", "2024-03-07T24:00:01", "2024-03-07T23:60", "+002024-03-07", "-000001-01-01T00:00:00Z", "2024-03-07 10:20", "2024-03-07t10:20Z", "2024-03-07T10:20:30.Z", "x", "", "+275760-09-13T00:00:00.000Z", "+275760-09-13T00:00:00.001Z", "2024-03-10T02:30", "2024-11-03T01:30"] {
+    Console.log(`${text}: ${parsed(text)}`)
+  }
+  Ok()
+}
