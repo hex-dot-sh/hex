@@ -13,10 +13,11 @@
 //! (T95, D69).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use hex_codegen::backend::{self, Opt};
 use hex_codegen::cache::Cache;
+use hex_codegen::target::Target;
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::loader::DepRoot;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
@@ -24,12 +25,12 @@ use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 use crate::cli::{self, FAILED};
 use crate::package;
 
-const USAGE: &str = "hex build [--release] [<file.hex>]";
+const USAGE: &str = "hex build [--release] [--target <target>] [<file.hex>]";
 
 pub const HELP: &str = "\
 hex build - build a binary
 
-Usage: hex build [--release] [<file.hex>]
+Usage: hex build [--release] [--target <target>] [<file.hex>]
 
 Checks the program and the modules it uses, compiles it, and links it with
 the runtime. With a file, the binary goes to the working directory, named
@@ -46,8 +47,15 @@ the package's directory or the file's, and the next build compiles only
 the functions that changed. Deleting `target/` is always safe.
 
 Options:
-  --release   Optimize the build with LLVM; without it, Cranelift builds
-              quickly
+  --release          Optimize the build with LLVM; without it, Cranelift
+                     builds quickly
+  --target <target>  Build for another machine: x86_64-linux,
+                     aarch64-linux, x86_64-macos or aarch64-macos (arm64
+                     is aarch64). A Linux binary is linked statically
+                     with musl by `zig cc`, so it runs on any
+                     distribution; building for macOS on Linux needs
+                     SDKROOT. The runtime for each target comes with
+                     `hex` in `runtimes/`, or set HEX_RUNTIME_DIR.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -55,18 +63,34 @@ pub fn run(args: &[String]) -> ExitCode {
         return cli::help(HELP);
     }
     let mut release = false;
+    let mut target = Target::host();
     let mut files = Vec::new();
-    for arg in args {
-        match arg.as_str() {
-            "--release" => release = true,
-            "--target" => {
-                return usage("`--target` is not supported yet; M1 builds for this machine");
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let named = match arg.as_str() {
+            "--release" => {
+                release = true;
+                continue;
             }
-            _ if arg.starts_with("--target=") => {
-                return usage("`--target` is not supported yet; M1 builds for this machine");
-            }
+            "--target" => match rest.next() {
+                Some(name) => name.as_str(),
+                None => return usage("`--target` needs a target, as in `--target x86_64-linux`"),
+            },
+            _ if arg.starts_with("--target=") => &arg["--target=".len()..],
             _ if arg.starts_with('-') => return usage(&format!("unknown option `{arg}`")),
-            _ => files.push(arg),
+            _ => {
+                files.push(arg);
+                continue;
+            }
+        };
+        match Target::parse(named) {
+            Some(t) => target = t,
+            None => {
+                return usage(&format!(
+                    "unknown target `{named}`; the targets are {}",
+                    Target::ALL.map(|t| format!("`{t}`")).join(", ")
+                ))
+            }
         }
     }
     if release && !cfg!(feature = "llvm") {
@@ -76,20 +100,37 @@ pub fn run(args: &[String]) -> ExitCode {
     let opt = opt_of(release);
     match files.as_slice() {
         [] => match package::load(Path::new(".")) {
-            Ok(Some(pkg)) => finish(build_named(
-                &pkg.main,
-                opt,
-                Path::new(""),
-                &pkg.name,
-                &pkg.deps,
-            )),
+            Ok(Some(pkg)) => finish(
+                named(
+                    &pkg.main,
+                    opt,
+                    target,
+                    Path::new(""),
+                    &pkg.name,
+                    &pkg.deps,
+                    false,
+                )
+                .map(|(binary, _)| binary),
+            ),
             Ok(None) => usage(
                 "give one file to build, as in `hex build hello.hex`, \
                  or run it in a directory with `hex.toml`",
             ),
             Err(status) => ExitCode::from(status),
         },
-        [file] => finish(build(Path::new(file), opt)),
+        [file] => finish(
+            compile(
+                Path::new(file),
+                opt,
+                target,
+                Path::new(""),
+                None,
+                &[],
+                &[],
+                false,
+            )
+            .map(|(binary, _)| binary),
+        ),
         _ => usage("give one file to build, as in `hex build hello.hex`"),
     }
 }
@@ -113,15 +154,9 @@ fn usage(message: &str) -> ExitCode {
     cli::usage_error("build", message, USAGE)
 }
 
-/// Builds `path` into a binary in the working directory; on failure, the
-/// errors are printed and the exit status returned.
-pub fn build(path: &Path, opt: Opt) -> Result<PathBuf, u8> {
-    build_into(path, opt, Path::new(""))
-}
-
 /// Builds `path` into a binary in the directory `dir`, named after the file.
 pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
-    compile(path, opt, dir, None, &[], &[], false).map(|(binary, _)| binary)
+    compile(path, opt, Target::host(), dir, None, &[], &[], false).map(|(binary, _)| binary)
 }
 
 /// Builds `path` into `dir`, naming the binary `name` (a package build).
@@ -133,7 +168,7 @@ pub(crate) fn build_named(
     name: &str,
     deps: &[DepRoot],
 ) -> Result<PathBuf, u8> {
-    named(path, opt, dir, name, deps, false).map(|(binary, _)| binary)
+    named(path, opt, Target::host(), dir, name, deps, false).map(|(binary, _)| binary)
 }
 
 /// [`build_named`], also giving the name of each compiled function by its
@@ -145,12 +180,14 @@ pub(crate) fn build_listed(
     name: &str,
     deps: &[DepRoot],
 ) -> Result<(PathBuf, Vec<String>), u8> {
-    named(path, opt, dir, name, deps, true)
+    named(path, opt, Target::host(), dir, name, deps, true)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn named(
     path: &Path,
     opt: Opt,
+    target: Target,
     dir: &Path,
     name: &str,
     deps: &[DepRoot],
@@ -160,12 +197,13 @@ fn named(
         .parent()
         .and_then(Path::parent)
         .unwrap_or(Path::new("."));
-    let natives =
-        crate::native::prepare(package_dir, deps, opt == Opt::Speed).map_err(|message| {
+    let natives = crate::native::prepare(package_dir, deps, opt == Opt::Speed, target).map_err(
+        |message| {
             eprintln!("hex: {message}");
             FAILED
-        })?;
-    compile(path, opt, dir, Some(name), deps, &natives, listed)
+        },
+    )?;
+    compile(path, opt, target, dir, Some(name), deps, &natives, listed)
 }
 
 /// [`build_into`], also giving the name of each compiled function by its
@@ -175,14 +213,16 @@ pub(crate) fn build_into_listed(
     opt: Opt,
     dir: &Path,
 ) -> Result<(PathBuf, Vec<String>), u8> {
-    compile(path, opt, dir, None, &[], &[], true)
+    compile(path, opt, Target::host(), dir, None, &[], &[], true)
 }
 
 /// Builds `path` into a binary in the directory `dir`; gives its path and,
 /// when `listed`, the names of its compiled functions, by index.
+#[allow(clippy::too_many_arguments)]
 fn compile(
     path: &Path,
     opt: Opt,
+    target: Target,
     dir: &Path,
     name: Option<&str>,
     deps: &[DepRoot],
@@ -269,10 +309,11 @@ fn compile(
         Some(_) => path.parent().and_then(Path::parent),
         None => path.parent(),
     };
-    emit(
+    emit_for(
         &program,
         &stem,
         opt,
+        target,
         &output,
         root.unwrap_or(Path::new("")),
         natives,
@@ -301,11 +342,31 @@ pub(crate) fn emit(
     root: &Path,
     natives: &[PathBuf],
 ) -> Result<(), String> {
+    emit_for(program, stem, opt, Target::host(), output, root, natives)
+}
+
+/// [`emit`] for `target` (T141). Another target keeps its own cache.
+pub(crate) fn emit_for(
+    program: &hex_codegen::ir::Program,
+    stem: &str,
+    opt: Opt,
+    target: Target,
+    output: &Path,
+    root: &Path,
+    natives: &[PathBuf],
+) -> Result<(), String> {
+    // Find the tools and the runtime first, before compiling.
+    let runtime = crate::link::runtime_lib(target)?;
+    crate::link::check_linker(target)?;
     let object = match opt {
         Opt::None => {
-            let path = cache_path(root, stem);
+            let path = if target.native {
+                cache_path(root, stem)
+            } else {
+                cache_path(root, &format!("{stem}-{}", target.name()))
+            };
             let mut cache = Cache::load(&path);
-            let object = backend::object_cached(program, stem, &mut cache)?;
+            let object = backend::object_cached_for(program, stem, &mut cache, target)?;
             if let Err(e) = cache.save(&path) {
                 eprintln!(
                     "hex: cannot write the build cache `{}`: {}; the next build \
@@ -316,9 +377,8 @@ pub(crate) fn emit(
             }
             object
         }
-        Opt::Speed => release_object(program, stem)?,
+        Opt::Speed => release_object(program, stem, target)?,
     };
-    let runtime = runtime_lib()?;
     let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
     std::fs::write(&object_path, object).map_err(|e| {
         format!(
@@ -327,7 +387,7 @@ pub(crate) fn emit(
             cli::io_text(&e)
         )
     })?;
-    let linked = link(&object_path, &runtime, natives, output);
+    let linked = crate::link::link(target, &object_path, &runtime, natives, output);
     let _ = std::fs::remove_file(&object_path);
     linked
 }
@@ -339,12 +399,16 @@ const NO_LLVM: &str = "`--release` builds with LLVM 19, which this `hex` was bui
 
 /// The object file for `--release`, through LLVM (T92).
 #[cfg(feature = "llvm")]
-fn release_object(program: &hex_codegen::ir::Program, stem: &str) -> Result<Vec<u8>, String> {
-    hex_codegen::llvm::object(program, stem)
+fn release_object(
+    program: &hex_codegen::ir::Program,
+    stem: &str,
+    target: Target,
+) -> Result<Vec<u8>, String> {
+    hex_codegen::llvm::object_for(program, stem, target)
 }
 
 #[cfg(not(feature = "llvm"))]
-fn release_object(_: &hex_codegen::ir::Program, _: &str) -> Result<Vec<u8>, String> {
+fn release_object(_: &hex_codegen::ir::Program, _: &str, _: Target) -> Result<Vec<u8>, String> {
     Err(NO_LLVM.to_string())
 }
 
@@ -367,69 +431,4 @@ pub(crate) fn failed(path: &Path, errors: usize) -> u8 {
         path.display()
     );
     FAILED
-}
-
-/// `libhex_runtime.a`: from `HEX_RUNTIME_LIB`, or next to `hex`.
-fn runtime_lib() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("HEX_RUNTIME_LIB") {
-        let path = PathBuf::from(path);
-        return if path.is_file() {
-            Ok(path)
-        } else {
-            Err(format!(
-                "HEX_RUNTIME_LIB is `{}`, which is not a file",
-                path.display()
-            ))
-        };
-    }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("libhex_runtime.a")));
-    match beside {
-        Some(path) if path.is_file() => Ok(path),
-        _ => Err(
-            "cannot find `libhex_runtime.a`; put it next to the `hex` executable, \
-                  or set HEX_RUNTIME_LIB to its path"
-                .to_string(),
-        ),
-    }
-}
-
-/// Links the program's object with the runtime into `output` with `cc`.
-/// `natives` are static libraries from `[native]` crates (T108).
-fn link(object: &Path, runtime: &Path, natives: &[PathBuf], output: &Path) -> Result<(), String> {
-    let mut cc = Command::new("cc");
-    cc.arg(object);
-    for native in natives {
-        cc.arg(native);
-    }
-    cc.arg(runtime).arg("-o").arg(output);
-    // The runtime is one object file (T83): without this, all of it is in
-    // every program, `Json.parse` (T97) too.
-    if cfg!(target_os = "macos") {
-        cc.arg("-Wl,-dead_strip");
-    } else {
-        cc.arg("-Wl,--gc-sections");
-    }
-    // `Tls` reads the system's root certificates from the keychain (T122):
-    // programs that do not use it do not load the frameworks.
-    if cfg!(target_os = "macos") {
-        cc.args(["-framework", "Security", "-framework", "CoreFoundation"]);
-        cc.arg("-Wl,-dead_strip_dylibs");
-    }
-    // What the Rust standard library in the runtime needs.
-    if cfg!(target_os = "linux") {
-        cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);
-    }
-    let result = cc
-        .output()
-        .map_err(|e| format!("cannot run `cc` to link the program: {e}; install a C compiler"))?;
-    if result.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "linking failed:\n{}",
-            String::from_utf8_lossy(&result.stderr)
-        ))
-    }
 }

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# `zig ar`, as the archiver cc-rs calls with scripts/zig-cc (T141).
+exec zig ar "$@"

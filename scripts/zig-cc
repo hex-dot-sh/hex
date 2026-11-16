@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# `zig cc` for HEX_ZIG_TARGET (such as aarch64-linux-musl), as a C compiler
+# that cc-rs can call when it builds the runtime for another target (D127,
+# T141). cc-rs adds `--target=<Rust triple>`, which zig does not read, so
+# that argument is left out.
+set -euo pipefail
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --target=*) ;;
+        *) args+=("$arg") ;;
+    esac
+done
+exec zig cc -target "${HEX_ZIG_TARGET:?set HEX_ZIG_TARGET, such as aarch64-linux-musl}" ${args[@]+"${args[@]}"}

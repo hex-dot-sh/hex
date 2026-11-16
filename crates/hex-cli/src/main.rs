@@ -15,6 +15,7 @@ mod dev;
 mod doc;
 mod fmt;
 mod html_to_hex;
+mod link;
 mod lsp;
 mod native;
 mod package;
@@ -27,7 +28,8 @@ hex - the Hex language toolchain
 
 Usage:
   hex add <package>[@<version>]      Add a dependency, then update hex.lock
-  hex build [--release] [<file.hex>]  Build a binary
+  hex build [--release] [--target t] [<file.hex>]
+                                     Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-v] [-run <pattern>]     Run the package's tests
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies

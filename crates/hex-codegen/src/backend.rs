@@ -25,6 +25,7 @@
 //! With a [`Cache`], a function compiled by an earlier build is taken from
 //! it instead of compiled again (T95); the object file is the same.
 
+use crate::target::Target;
 use std::collections::HashMap;
 
 use cranelift_codegen::control::ControlPlane;
@@ -74,13 +75,23 @@ pub enum Opt {
 
 /// The object file for `program`, for the machine the compiler runs on.
 pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String> {
-    build(program, name, opt, None)
+    build(program, name, opt, None, Target::host())
 }
 
 /// The object file for `program` without optimizing, as [`object`] makes
 /// it, taking from `cache` the functions it holds and adding the others.
 pub fn object_cached(program: &Program, name: &str, cache: &mut Cache) -> Result<Vec<u8>, String> {
-    build(program, name, Opt::None, Some(cache))
+    build(program, name, Opt::None, Some(cache), Target::host())
+}
+
+/// [`object_cached`] for `target` (T141).
+pub fn object_cached_for(
+    program: &Program,
+    name: &str,
+    cache: &mut Cache,
+    target: Target,
+) -> Result<Vec<u8>, String> {
+    build(program, name, Opt::None, Some(cache), target)
 }
 
 fn build(
@@ -88,8 +99,9 @@ fn build(
     name: &str,
     opt: Opt,
     cache: Option<&mut Cache>,
+    target: Target,
 ) -> Result<Vec<u8>, String> {
-    let isa = host_isa(opt)?;
+    let isa = isa_for(opt, target)?;
     let builder = ObjectBuilder::new(isa, name, cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut backend = Backend {
@@ -123,7 +135,9 @@ fn build(
     product.emit().map_err(|e| e.to_string())
 }
 
-fn host_isa(opt: Opt) -> Result<OwnedTargetIsa, String> {
+/// Cranelift's ISA for `target`: the host's own processor, or the
+/// baseline of the target's (T141).
+fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     let level = match opt {
         Opt::None => "none",
@@ -142,7 +156,11 @@ fn host_isa(opt: Opt) -> Result<OwnedTargetIsa, String> {
     flags
         .set("enable_llvm_abi_extensions", "true")
         .map_err(|e| e.to_string())?;
-    let isa = cranelift_native::builder().map_err(|e| e.to_string())?;
+    let isa = if target.native {
+        cranelift_native::builder().map_err(|e| e.to_string())?
+    } else {
+        cranelift_codegen::isa::lookup_by_name(target.rust_triple()).map_err(|e| e.to_string())?
+    };
     isa.finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())
 }

@@ -1,0 +1,165 @@
+//! The machine a program is built for (overview; D88, D127, T141).
+//!
+//! `hex build` without `--target` builds for the machine it runs on. With
+//! `--target`, it builds for one of [`Target::ALL`], named as `zig` names
+//! them (`x86_64-linux`, `aarch64-macos`, with `arm64` for `aarch64`). A
+//! Linux target given that way is linked statically with musl, so the
+//! binary runs on any distribution; a build for the host itself stays
+//! dynamic with the host's C library.
+
+/// A processor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Arch {
+    X86_64,
+    Aarch64,
+}
+
+/// An operating system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Os {
+    Linux,
+    Macos,
+}
+
+/// A machine to build for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Target {
+    pub arch: Arch,
+    pub os: Os,
+    /// Linked statically with musl: a Linux target given with `--target`.
+    pub musl: bool,
+    /// The machine `hex` runs on, built for its own processor.
+    pub native: bool,
+}
+
+impl Target {
+    /// The names `--target` takes, in the order they are listed.
+    pub const ALL: [&'static str; 4] = [
+        "x86_64-linux",
+        "aarch64-linux",
+        "x86_64-macos",
+        "aarch64-macos",
+    ];
+
+    /// The machine `hex` runs on.
+    pub fn host() -> Target {
+        Target {
+            arch: if cfg!(target_arch = "x86_64") {
+                Arch::X86_64
+            } else {
+                Arch::Aarch64
+            },
+            os: if cfg!(target_os = "macos") {
+                Os::Macos
+            } else {
+                Os::Linux
+            },
+            musl: false,
+            native: true,
+        }
+    }
+
+    /// The target named `name` (`x86_64-linux`, `arm64-macos`, ...).
+    pub fn parse(name: &str) -> Option<Target> {
+        let (arch, os) = name.split_once('-')?;
+        let arch = match arch {
+            "x86_64" | "amd64" => Arch::X86_64,
+            "aarch64" | "arm64" => Arch::Aarch64,
+            _ => return None,
+        };
+        let os = match os {
+            "linux" => Os::Linux,
+            "macos" => Os::Macos,
+            _ => return None,
+        };
+        Some(Target {
+            arch,
+            os,
+            musl: os == Os::Linux,
+            native: false,
+        })
+    }
+
+    /// Its name as `--target` takes it.
+    pub fn name(&self) -> &'static str {
+        match (self.arch, self.os) {
+            (Arch::X86_64, Os::Linux) => "x86_64-linux",
+            (Arch::Aarch64, Os::Linux) => "aarch64-linux",
+            (Arch::X86_64, Os::Macos) => "x86_64-macos",
+            (Arch::Aarch64, Os::Macos) => "aarch64-macos",
+        }
+    }
+
+    /// Rust's name for it, which the runtime is built for.
+    pub fn rust_triple(&self) -> &'static str {
+        match (self.arch, self.os, self.musl) {
+            (Arch::X86_64, Os::Linux, true) => "x86_64-unknown-linux-musl",
+            (Arch::X86_64, Os::Linux, false) => "x86_64-unknown-linux-gnu",
+            (Arch::Aarch64, Os::Linux, true) => "aarch64-unknown-linux-musl",
+            (Arch::Aarch64, Os::Linux, false) => "aarch64-unknown-linux-gnu",
+            (Arch::X86_64, Os::Macos, _) => "x86_64-apple-darwin",
+            (Arch::Aarch64, Os::Macos, _) => "aarch64-apple-darwin",
+        }
+    }
+
+    /// LLVM's name for it.
+    pub fn llvm_triple(&self) -> &'static str {
+        match (self.arch, self.os, self.musl) {
+            (Arch::X86_64, Os::Linux, true) => "x86_64-unknown-linux-musl",
+            (Arch::X86_64, Os::Linux, false) => "x86_64-unknown-linux-gnu",
+            (Arch::Aarch64, Os::Linux, true) => "aarch64-unknown-linux-musl",
+            (Arch::Aarch64, Os::Linux, false) => "aarch64-unknown-linux-gnu",
+            (Arch::X86_64, Os::Macos, _) => "x86_64-apple-macosx11.0.0",
+            (Arch::Aarch64, Os::Macos, _) => "arm64-apple-macosx11.0.0",
+        }
+    }
+
+    /// `zig cc -target`'s name for it.
+    pub fn zig_triple(&self) -> &'static str {
+        match (self.arch, self.os) {
+            (Arch::X86_64, Os::Linux) => "x86_64-linux-musl",
+            (Arch::Aarch64, Os::Linux) => "aarch64-linux-musl",
+            (Arch::X86_64, Os::Macos) => "x86_64-macos",
+            (Arch::Aarch64, Os::Macos) => "aarch64-macos",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_parse_and_print_back() {
+        for name in Target::ALL {
+            let target = Target::parse(name).unwrap();
+            assert_eq!(target.name(), name);
+            assert!(!target.native);
+        }
+        let arm = Target::parse("arm64-linux").unwrap();
+        assert_eq!(
+            (arm.arch, arm.os, arm.musl),
+            (Arch::Aarch64, Os::Linux, true)
+        );
+        assert_eq!(arm.rust_triple(), "aarch64-unknown-linux-musl");
+        assert_eq!(
+            Target::parse("arm64-macos").unwrap().zig_triple(),
+            "aarch64-macos"
+        );
+        for bad in [
+            "",
+            "linux",
+            "riscv64-linux",
+            "x86_64-windows",
+            "x86_64-linux-gnu",
+        ] {
+            assert_eq!(Target::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_host_is_native_and_not_musl() {
+        let host = Target::host();
+        assert!(host.native && !host.musl);
+    }
+}

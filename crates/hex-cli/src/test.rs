@@ -126,7 +126,12 @@ pub fn run(args: &[String]) -> ExitCode {
         println!("?     {}  no test files", pkg.name);
         return ExitCode::SUCCESS;
     }
-    let natives = match crate::native::prepare(Path::new("."), &pkg.deps, false) {
+    let natives = match crate::native::prepare(
+        Path::new("."),
+        &pkg.deps,
+        false,
+        hex_codegen::target::Target::host(),
+    ) {
         Ok(natives) => natives,
         Err(message) => {
             eprintln!("hex: {message}");

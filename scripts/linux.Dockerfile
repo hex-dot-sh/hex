@@ -28,4 +28,15 @@ ENV LLVM_SYS_191_PREFIX=/usr/lib/llvm-19
 
 RUN rustup component add rustfmt clippy
 
+# `hex build --target` (T141, D127): zig links the static musl binaries and
+# compiles the runtime's C code for them, and Rust's musl targets build
+# that runtime.
+ARG ZIG_VERSION=0.17.1
+RUN arch=$(uname -m) \
+    && curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-${arch}-linux-${ZIG_VERSION}.tar.xz" \
+        | tar -xJ -C /opt \
+    && ln -s "/opt/zig-${arch}-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig \
+    && zig version
+RUN rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+
 WORKDIR /src

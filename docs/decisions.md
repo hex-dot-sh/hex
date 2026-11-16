@@ -1809,3 +1809,41 @@ Masih di sini (2026-11-14):
 - **Keputusan:** usulan, ketujuhnya; `main` yang mengembalikan `Help`
   mencetak teksnya ke stdout dan keluar dengan 0.
 - **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-16] D127. Rincian `hex build --target` (T141)
+- **Konteks:** D88 memutuskan `zig cc` untuk link silang, Linux silang
+  statis dengan musl, dan runtime per target; Windows ditunda (D113).
+  Yang belum diputuskan:
+  - nama target di baris perintah;
+  - letak runtime per target;
+  - arah Linux → macOS, yang butuh SDK Apple (framework `Security` dan
+    `CoreFoundation` dipakai runtime untuk sertifikat TLS);
+  - apa arti `--target` yang sama dengan host di Linux.
+  Di mesin ini `zig` dan target Rust selain `aarch64-apple-darwin` belum
+  terpasang.
+- **Usulan:**
+  1. **Nama:** `x86_64-linux`, `aarch64-linux`, `x86_64-macos`,
+     `aarch64-macos`, dengan `arm64` sebagai nama lain `aarch64` (seperti
+     `zig`). Target yang tidak dikenal: error yang menyebut keempatnya.
+  2. **Runtime:** `runtimes/<target>/libhex_runtime.a` di samping `hex`,
+     atau `HEX_RUNTIME_DIR`. `scripts/runtimes.sh` membangun keempatnya:
+     `cargo build --target`, dengan `zig cc` sebagai compiler C untuk
+     musl (mimalloc, ring).
+  3. **Link:**
+     - Target dengan OS yang sama dengan host memakai `cc` host (macOS:
+       `-arch x86_64`).
+     - Linux dari mana pun memakai `zig cc -target <arch>-linux-musl`,
+       statis.
+     - macOS dari Linux butuh `SDKROOT` yang menunjuk ke MacOSX.sdk;
+       tanpanya, error yang jelas. Arah ini tidak diuji di M5, karena SDK
+       tidak boleh dibagikan.
+  4. **`--target` di Linux:** selalu musl statis, juga kalau sama dengan
+     arsitektur host. Tanpa `--target` tetap glibc host.
+  5. **Codegen:** Cranelift dengan fitur `x86` dan `arm64`; LLVM sudah
+     punya semua target. Paket `[native]` di-build dengan
+     `cargo --target` dan `zig cc` yang sama.
+- **Perlu dipasang:** `brew install zig`, dan `rustup target add
+  x86_64-apple-darwin aarch64-unknown-linux-musl
+  x86_64-unknown-linux-musl`. Image Docker Linux juga mendapat `zig`.
+- **Keputusan:** usulan 1–5, dan alat-alatnya boleh dipasang.
+- **Status:** diputuskan (Damaera, 2026-11-16)

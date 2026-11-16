@@ -985,7 +985,7 @@ fn command_line_errors() {
         (vec!["build"], "give one file"),
         (
             vec!["build", "--target", "x", "a.hex"],
-            "`--target` is not supported yet",
+            "unknown target `x`",
         ),
         (vec!["build", "--fast", "a.hex"], "unknown option"),
         (vec!["build", "a.hex", "b.hex"], "give one file"),
@@ -9015,5 +9015,158 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.starts_with("error: no\nhex prof: "), "{stderr}");
     assert!(dir.join("fails.pprof").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cross_build_errors_say_what_is_missing() {
+    // T141 (D127): an unknown target lists the targets; a target without
+    // its runtime says where it looked; a Linux target without `zig` says
+    // how to get it. None of them needs the runtimes built.
+    runtime();
+    let dir = workdir("crosserr");
+    std::fs::write(
+        dir.join("hello.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    let runtimes = dir.join("runtimes");
+    std::fs::create_dir_all(runtimes.join("x86_64-linux")).unwrap();
+    std::fs::write(runtimes.join("x86_64-linux/libhex_runtime.a"), "").unwrap();
+    let mut transcript = String::new();
+    for (args, path) in [
+        (vec!["--target", "riscv64-linux"], None),
+        (vec!["--target"], None),
+        (vec!["--target", "aarch64-linux"], None),
+        (vec!["--target=x86_64-linux"], Some("/usr/bin:/bin")),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
+        command
+            .arg("build")
+            .args(&args)
+            .arg("hello.hex")
+            .current_dir(&dir)
+            .env("HEX_RUNTIME_DIR", &runtimes);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        let output = command.output().unwrap();
+        let (_, stderr) = text(&output);
+        let stderr = stderr.replace(&runtimes.display().to_string(), "<runtimes>");
+        transcript.push_str(&format!(
+            "$ hex build {} hello.hex\n{stderr}[status {}]\n\n",
+            args.join(" "),
+            output.status.code().unwrap_or(-1)
+        ));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!(transcript);
+}
+
+/// What a binary is for, from its header: `ELF x86_64`, `Mach-O arm64`.
+fn binary_kind(path: &Path) -> String {
+    let bytes = std::fs::read(path).unwrap();
+    if bytes.starts_with(b"\x7fELF") {
+        let machine = u16::from_le_bytes([bytes[18], bytes[19]]);
+        let arch = match machine {
+            62 => "x86_64",
+            183 => "aarch64",
+            _ => "other",
+        };
+        return format!("ELF {arch}");
+    }
+    if bytes.starts_with(&[0xcf, 0xfa, 0xed, 0xfe]) {
+        let cpu = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        let arch = match cpu {
+            0x0100_0007 => "x86_64",
+            0x0100_000c => "arm64",
+            _ => "other",
+        };
+        return format!("Mach-O {arch}");
+    }
+    "unknown".to_string()
+}
+
+#[test]
+fn cross_builds_for_every_target() {
+    // T141 (D88, D127): `hex build --target` for each of the four Unix
+    // targets, in debug and --release. It runs when HEX_TEST_CROSS is set,
+    // with the runtimes built (`scripts/cross.sh` does both). A binary for
+    // this OS runs here (an x86-64 one on Apple silicon under Rosetta); a
+    // Linux one built on macOS runs in Docker when HEX_TEST_CROSS_DOCKER
+    // is set, in the `hex-linux:<arch>` image of scripts/linux.sh.
+    if std::env::var_os("HEX_TEST_CROSS").is_none() {
+        eprintln!("skipped: set HEX_TEST_CROSS, or run scripts/cross.sh");
+        return;
+    }
+    runtime();
+    let dir = workdir("cross");
+    let source = std::fs::read_to_string("../../examples/m1/fib.hex").unwrap();
+    std::fs::write(dir.join("fib.hex"), source).unwrap();
+    let want = "fib(20) = 6765\nfibFast(90) = 2880067194370816120\n";
+    let docker = std::env::var_os("HEX_TEST_CROSS_DOCKER").is_some();
+    let on_macos = cfg!(target_os = "macos");
+    for (target, kind) in [
+        ("x86_64-linux", "ELF x86_64"),
+        ("aarch64-linux", "ELF aarch64"),
+        ("x86_64-macos", "Mach-O x86_64"),
+        ("aarch64-macos", "Mach-O arm64"),
+    ] {
+        let for_macos = target.ends_with("-macos");
+        if for_macos && !on_macos && std::env::var_os("SDKROOT").is_none() {
+            eprintln!("{target}: skipped, building for macOS on Linux needs SDKROOT");
+            continue;
+        }
+        for flags in [&[][..], &["--release"][..]] {
+            let name = format!("fib-{target}{}", flags.join(""));
+            let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .arg("build")
+                .args(flags)
+                .args(["--target", target, "fib.hex"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(
+                built.status.success(),
+                "{target} {flags:?}: {}",
+                text(&built).1
+            );
+            std::fs::rename(dir.join("fib"), dir.join(&name)).unwrap();
+            assert_eq!(binary_kind(&dir.join(&name)), kind, "{name}");
+            let native_arch = if cfg!(target_arch = "x86_64") {
+                "x86_64"
+            } else {
+                "aarch64"
+            };
+            let runs_here = if for_macos {
+                on_macos
+            } else {
+                !on_macos && target.starts_with(native_arch)
+            };
+            let output = if runs_here {
+                Command::new(dir.join(&name)).output().unwrap()
+            } else if docker && !for_macos {
+                let platform = if target.starts_with("x86_64") {
+                    "amd64"
+                } else {
+                    "arm64"
+                };
+                Command::new("docker")
+                    .args(["run", "--rm", "--platform"])
+                    .arg(format!("linux/{platform}"))
+                    .arg("-v")
+                    .arg(format!("{}:/w", dir.display()))
+                    .arg(format!("hex-linux:{platform}"))
+                    .arg(format!("/w/{name}"))
+                    .output()
+                    .unwrap()
+            } else {
+                continue;
+            };
+            let (stdout, stderr) = text(&output);
+            assert_eq!(stdout, want, "{name}: {stderr}");
+            assert_eq!(output.status.code(), Some(0), "{name}: {stderr}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

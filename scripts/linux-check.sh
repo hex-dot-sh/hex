@@ -90,6 +90,9 @@ if [[ $quick == 1 ]]; then
     echo "== quick check passed (no --release runs, no stats) =="
     exit 0
 fi
+echo "== T141 cross builds =="
+scripts/cross.sh --no-docker
+
 echo "== T80 suite stats (LLVM) =="
 cargo build --release -p hex-cli -p hex-runtime
 bench/check.sh --stats-only

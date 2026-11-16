@@ -37,7 +37,7 @@ use inkwell::intrinsics::Intrinsic;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
-    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
 use inkwell::values::CallSiteValue;
@@ -51,6 +51,7 @@ use crate::backend::element_size;
 use crate::ir::{
     Alloc, ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
 };
+use crate::target::{Os, Target as HexTarget};
 
 /// Where the tag and the fields of a variant object are.
 const TAG_OFFSET: u64 = HEADER_SIZE as u64;
@@ -70,32 +71,53 @@ const TAILCC: u32 = 18;
 /// The section of the Hex code, and the symbols the linker gives for its
 /// ends: `section$start$..` on macOS, `__start_..` on Linux. `\x01` keeps
 /// LLVM from adding macOS's `_` to a name.
-#[cfg(target_os = "macos")]
-const SECTION: (&str, &str, &str) = (
-    "__TEXT,__hexcode,regular,pure_instructions",
-    "\x01section$start$__TEXT$__hexcode",
-    "\x01section$end$__TEXT$__hexcode",
-);
-#[cfg(not(target_os = "macos"))]
-const SECTION: (&str, &str, &str) = ("hex_code", "__start_hex_code", "__stop_hex_code");
+fn section(os: Os) -> (&'static str, &'static str, &'static str) {
+    match os {
+        Os::Macos => (
+            "__TEXT,__hexcode,regular,pure_instructions",
+            "\x01section$start$__TEXT$__hexcode",
+            "\x01section$end$__TEXT$__hexcode",
+        ),
+        Os::Linux => ("hex_code", "__start_hex_code", "__stop_hex_code"),
+    }
+}
 
 /// The object file for `program`, for the machine the compiler runs on.
 pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
-    Target::initialize_native(&InitializationConfig::default())?;
-    let triple = TargetMachine::get_default_triple();
+    object_for(program, name, HexTarget::host())
+}
+
+/// The object file for `program`, for `goal`: the host's own processor,
+/// or the baseline of another (T141).
+pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<u8>> {
+    let (triple, cpu, features) = if goal.native {
+        Target::initialize_native(&InitializationConfig::default())?;
+        let cpu = TargetMachine::get_host_cpu_name();
+        let features = TargetMachine::get_host_cpu_features();
+        (
+            TargetMachine::get_default_triple(),
+            cpu.to_str().unwrap_or("generic").to_string(),
+            features.to_str().unwrap_or("").to_string(),
+        )
+    } else {
+        Target::initialize_all(&InitializationConfig::default());
+        (
+            TargetTriple::create(goal.llvm_triple()),
+            "generic".to_string(),
+            String::new(),
+        )
+    };
     let target = Target::from_triple(&triple).map_err(|e| e.to_string())?;
-    let cpu = TargetMachine::get_host_cpu_name();
-    let features = TargetMachine::get_host_cpu_features();
     let machine = target
         .create_target_machine(
             &triple,
-            cpu.to_str().unwrap_or("generic"),
-            features.to_str().unwrap_or(""),
+            &cpu,
+            &features,
             OptimizationLevel::Aggressive,
             RelocMode::PIC,
             CodeModel::Default,
         )
-        .ok_or("LLVM has no target machine for this host")?;
+        .ok_or_else(|| format!("LLVM has no target machine for {}", goal.name()))?;
     let context = Context::create();
     let module = context.create_module(name);
     module.set_triple(&triple);
@@ -110,6 +132,7 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
         bytes: HashMap::new(),
         no_reuse: None,
         personality: None,
+        section: section(goal.os),
     };
     gen.declare(program);
     for (index, function) in program.functions.iter().enumerate() {
@@ -153,6 +176,8 @@ struct Gen<'ctx> {
     no_reuse: Option<GlobalValue<'ctx>>,
     /// The personality of landing pads (D68), once used.
     personality: Option<FunctionValue<'ctx>>,
+    /// The section of the Hex code and its ends, for the target's OS.
+    section: (&'static str, &'static str, &'static str),
 }
 
 impl<'ctx> Gen<'ctx> {
@@ -229,7 +254,17 @@ impl<'ctx> Gen<'ctx> {
                 AttributeLoc::Function,
                 self.context.create_enum_attribute(uwtable, 2),
             );
-            value.set_section(Some(SECTION.0));
+            // Through LLVM itself: inkwell, on a macOS host, would write an
+            // ELF section name as a Mach-O one (`,hex_code`; T141).
+            let name = std::ffi::CString::new(self.section.0).expect("no NUL");
+            // SAFETY: a function of this module, and a C string that lives
+            // through the call, which LLVM copies.
+            unsafe {
+                inkwell::llvm_sys::core::LLVMSetSection(
+                    inkwell::values::AsValueRef::as_value_ref(&value),
+                    name.as_ptr(),
+                )
+            };
             self.functions.push(value);
         }
         for (index, text) in program.strings.iter().enumerate() {
@@ -364,7 +399,7 @@ impl<'ctx> Gen<'ctx> {
             global.set_linkage(Linkage::External);
             global.as_pointer_value().const_to_int(self.i64())
         };
-        let (start, end) = (bound(SECTION.1), bound(SECTION.2));
+        let (start, end) = (bound(self.section.1), bound(self.section.2));
         let ranges = hex_runtime::unwind::RANGES as u64;
         let words = [
             self.i64().const_int(ranges | 1, false),

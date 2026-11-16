@@ -15,20 +15,22 @@ use hex_types::manifest;
 use hex_types::native::{self, MARKER};
 
 use crate::cli;
+use hex_codegen::target::Target;
 
 /// Static libraries to link, one per native crate that built.
 pub(crate) fn prepare(
     package_dir: &Path,
     deps: &[DepRoot],
     release: bool,
+    target: Target,
 ) -> Result<Vec<PathBuf>, String> {
     let mut libs = Vec::new();
-    libs.extend(prepare_one(package_dir, release)?);
+    libs.extend(prepare_one(package_dir, release, target)?);
     for dep in deps {
         let Some(dir) = dep.src.parent() else {
             continue;
         };
-        libs.extend(prepare_one(dir, release)?);
+        libs.extend(prepare_one(dir, release, target)?);
     }
     Ok(libs)
 }
@@ -52,7 +54,11 @@ fn crate_dir(package_dir: &Path) -> Option<PathBuf> {
     Some(package_dir.join(spec))
 }
 
-fn prepare_one(package_dir: &Path, release: bool) -> Result<Option<PathBuf>, String> {
+fn prepare_one(
+    package_dir: &Path,
+    release: bool,
+    target: Target,
+) -> Result<Option<PathBuf>, String> {
     let Some(spec) = read_spec(package_dir)? else {
         clear_generated(package_dir);
         return Ok(None);
@@ -68,7 +74,7 @@ fn prepare_one(package_dir: &Path, release: bool) -> Result<Option<PathBuf>, Str
     let cargo_name = cargo_package_name(&manifest_path)?;
     let symbol = native::package_symbol(&cargo_name);
     let scanned = scan_crate(&crate_dir)?;
-    let lib = cargo_staticlib(&manifest_path, release)?;
+    let lib = cargo_staticlib(&manifest_path, release, target)?;
     let text = bindings(&symbol, &scanned);
     write_if_changed(&package_dir.join("src").join("native.hex"), &text)?;
     Ok(Some(lib))
@@ -909,7 +915,7 @@ fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
 
 /// `name` in a directory of `PATH`, found here rather than by the
 /// platform's spawn, which some (emulated Linux) resolve in other ways.
-fn in_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(name))
@@ -984,7 +990,7 @@ fn hex_ffi_patch(dir: &Path) -> String {
     format!("patch.crates-io.hex-ffi.path=\"{path}\"")
 }
 
-fn cargo_staticlib(manifest: &Path, release: bool) -> Result<PathBuf, String> {
+fn cargo_staticlib(manifest: &Path, release: bool, target: Target) -> Result<PathBuf, String> {
     let Some(cargo) = in_path("cargo") else {
         return Err(format!(
             "cannot run `cargo` to build `{}`; install the Rust toolchain",
@@ -1008,6 +1014,12 @@ fn cargo_staticlib(manifest: &Path, release: bool) -> Result<PathBuf, String> {
     if release {
         cmd.arg("--release");
     }
+    let tools = manifest
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("target")
+        .join("hex-tools");
+    crate::link::cargo_for(&mut cmd, target, &tools)?;
     let output = match cmd.output() {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

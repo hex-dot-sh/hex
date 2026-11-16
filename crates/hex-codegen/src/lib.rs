@@ -13,5 +13,6 @@ pub mod ir;
 pub mod llvm;
 pub mod lower;
 pub mod rc;
+pub mod target;
 
 pub use lower::{lower, lower_tests};

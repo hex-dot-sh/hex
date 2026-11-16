@@ -1922,11 +1922,57 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
 
 ### F8. Platform
 
-- [ ] **T141: `hex build --target` untuk macOS dan Linux** (overview, D88):
+- [x] **T141: `hex build --target` untuk macOS dan Linux** (overview, D88):
   triple target, codegen per target (Cranelift dan LLVM), `zig cc` sebagai
   linker silang, runtime per target, Linux silang dengan musl statis.
   Error yang jelas kalau `zig` atau runtime target tidak ada. Test: build
   silang ke keempat target Unix, dijalankan di Docker dan macOS.
+  - **Catatan hasil (2026-11-16):** rincian di D127.
+    - **Target:** `x86_64-linux`, `aarch64-linux`, `x86_64-macos` dan
+      `aarch64-macos` (`arm64` = `aarch64`).
+      - `hex-codegen/src/target.rs` memberi triple Rust, LLVM dan zig.
+      - Tanpa `--target`, build tetap untuk prosesor host sendiri. Dengan
+        `--target`, untuk baseline prosesor target itu.
+    - **Codegen:**
+      - Cranelift memakai `isa::lookup_by_name`; fitur `x86` dan `arm64`
+        sekarang ikut dikompilasi.
+      - LLVM memakai `object_for` dengan semua target diinisialisasi.
+      - Nama section kode Hex dipilih menurut OS target, bukan host.
+        inkwell, di host macOS, menambah koma ke nama section ELF
+        (`,hex_code`), jadi section-nya kini dipasang lewat
+        `LLVMSetSection` langsung.
+      - Cache Cranelift per target: `target/cache/<nama>-<target>`.
+    - **Link** (`hex-cli/src/link.rs`):
+      - macOS → macOS lain: `cc -arch`, `-mmacosx-version-min=11.0`.
+      - Linux dari mana pun: `zig cc -target <arch>-linux-musl -static
+        -lunwind`. musl Rust tidak membawa unwinder; zig membangunnya.
+      - macOS dari Linux: `zig cc` dengan `SDKROOT`; tanpanya, error.
+      - Runtime dan alat dicek sebelum kompilasi, dengan pesan yang
+        menyebut letaknya atau cara memasang `zig`.
+    - **Runtime per target:**
+      - `scripts/runtimes.sh` membangun keempatnya ke
+        `<dir hex>/runtimes/<target>/`, dengan `scripts/zig-cc` (membuang
+        `--target=` yang ditambahkan cc-rs) dan `scripts/zig-ar`.
+      - Crate `[native]` di-build dengan `cargo --target` dan wrapper yang
+        sama, ditulis ke `target/hex-tools` milik crate itu. Dicoba dengan
+        `hex/sqlite`, yang membawa C SQLite, untuk `aarch64-linux`, dan
+        dijalankan di Docker.
+    - **Docker:** image `hex-linux` mendapat zig 0.17.1 dan target musl
+      Rust. Pemeriksaan penuh (`linux-check.sh`) menjalankan
+      `scripts/cross.sh --no-docker`.
+    - **Test:**
+      - `cross_build_errors_say_what_is_missing` (snapshot, selalu
+        jalan);
+      - `cross_builds_for_every_target` (dengan `HEX_TEST_CROSS`, lewat
+        `scripts/cross.sh`): `fib.hex` untuk keempat target, debug dan
+        `--release`. Binary macOS dijalankan di sini (x86-64 lewat
+        Rosetta), binary Linux di Docker arm64 dan amd64.
+      - Dicoba manual di Docker: `examples/todo-api` (HTTP, epoll) untuk
+        `aarch64-linux --release`, dan panic dengan unwinding di debug
+        dan release pada kedua arsitektur.
+    - **Penjaga:** menandai HTTP plaintext 256 (−9% terhadap Go) saat load
+      18,5. Server benchmark dibangun dengan binary HEAD dan T141: section
+      `__hexcode` dan `__text`-nya identik byte per byte, jadi itu noise.
 - [ ] **T142: Lapisan platform di runtime** (D88). **Ditunda (D113)**
   bersama Windows, karena lapisan ini hanya menyiapkan port Windows.
   Isinya: stack, guard page, pergantian konteks, signal dan path di
