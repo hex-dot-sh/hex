@@ -1681,6 +1681,20 @@ fn a_registry_package_carries_its_native_crate() {
         "[package]\nname = \"tools\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
     )
     .unwrap();
+    // The archive carries the crate's `Cargo.lock` (D119, R14), which a
+    // build of the package writes; here cargo writes it directly.
+    let locked = Command::new(env!("CARGO"))
+        .arg("generate-lockfile")
+        .arg("--manifest-path")
+        .arg(lib.join("native/Cargo.toml"))
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
     let published = Command::new(env!("CARGO_BIN_EXE_hex"))
         .args(["publish", "--registry"])
         .arg(&reg)
@@ -2512,6 +2526,13 @@ fn sqlite_driver_from_the_registry() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
+    // The archive brings the crate's `Cargo.lock` (D119, R14): built with
+    // `cargo --locked`, without the warning of an archive that has none.
+    assert!(
+        !String::from_utf8_lossy(&built.stderr).contains("warning"),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
     let ran = Command::new(app.join("app"))
         .env("HEX_LEAK_CHECK", "1")
         .output()
@@ -2925,4 +2946,237 @@ fn hex_codegen_target_name() -> &'static str {
         (false, true) => "x86_64-linux-gnu",
         (false, false) => "aarch64-linux-gnu",
     }
+}
+
+/// A small package with a native crate in `crate_dir`, whose `shout`
+/// answers with `word`.
+fn write_native_package(dir: &Path, name: &str, version: &str, crate_dir: &str, word: &str) {
+    write_pkg(
+        dir,
+        name,
+        &format!("\n[native]\ncrate = \"{crate_dir}\"\n"),
+        &[(
+            "src/say.hex",
+            "pub let say = (name: string): string => Native.shout(name)\n",
+        )],
+    );
+    let toml = std::fs::read_to_string(dir.join("hex.toml")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        toml.replace("version = \"0.1.0\"", &format!("version = \"{version}\"")),
+    )
+    .unwrap();
+    let native = dir.join(crate_dir);
+    std::fs::create_dir_all(native.join("src")).unwrap();
+    std::fs::write(
+        native.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"{name}_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [workspace]\n\n[dependencies]\nhex-ffi = \"0.0.1\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        native.join("src/lib.rs"),
+        format!(
+            "use hex_ffi::export;\n\n#[export]\npub fn shout(name: String) -> String {{\n    \
+             format!(\"{word}, {{name}}\")\n}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Puts the package in `dir` into `registry` as `id` at `version` by hand,
+/// as an archive `hex publish` did not make: every file under `dir` but
+/// `target` directories.
+fn publish_by_hand(dir: &Path, registry: &Path, id: &str, version: &str) {
+    let home = registry.join(id);
+    std::fs::create_dir_all(&home).unwrap();
+    let archive = home.join(format!("{version}.tar.gz"));
+    let packed = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .args(["--exclude", "target", "-C"])
+        .arg(dir)
+        .args(["hex.toml", "src"])
+        .args(
+            std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| !["hex.toml", "src", "target", "hex.lock"].contains(&n.as_str())),
+        )
+        .env("COPYFILE_DISABLE", "1")
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    let checksum = hex_types::registry::digest(&std::fs::read(&archive).unwrap());
+    std::fs::write(
+        home.join("index.toml"),
+        format!("[[release]]\nversion = \"{version}\"\nchecksum = \"{checksum}\"\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn native_crates_from_a_registry_build_locked() {
+    // R14 (D119): `hex publish` puts the native crate's `Cargo.lock` in the
+    // archive and refuses a package without one; a build from the registry
+    // keeps to it (`cargo --locked`), and a second build finds the package
+    // unchanged, also when the crate is not in `native/`. An archive
+    // without the lock still builds, with a warning. A crate path that
+    // leaves the package is refused when the package is used.
+    runtime();
+    let root = TempDir::new("native-locked");
+    let registry = root.path().join("registry");
+    let cache = root.path().join("cache");
+    let target = root.path().join("cargo-target");
+    let greet = root.path().join("greet");
+    let shout = root.path().join("shout");
+    write_native_package(&greet, "greet", "0.1.0", "native", "hello");
+    write_native_package(&shout, "shout", "0.1.0", "ffi", "HEY");
+    let hex = |dir: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(dir)
+            .env("HEX_CACHE", &cache)
+            .env("CARGO_TARGET_DIR", &target)
+            .output()
+            .unwrap()
+    };
+    let publish = |dir: &Path, id: &str| {
+        hex(
+            dir,
+            &[
+                "publish",
+                "--registry",
+                registry.to_str().unwrap(),
+                "--name",
+                id,
+            ],
+        )
+    };
+    // Never built: no `Cargo.lock` to publish.
+    let refused = publish(&greet, "test/greet");
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("the native crate `native` has no `Cargo.lock`"),
+        "{stderr}"
+    );
+    // Built once as path dependencies, which writes each crate's lock.
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                Console.log(Greet.Say.say(\"a\"))\n  Console.log(Shout.Say.say(\"b\"))\n  Ok()\n}\n";
+    let dev = root.path().join("dev");
+    write_pkg(
+        &dev,
+        "dev",
+        &format!(
+            "\n[dependencies]\ngreet = {{ path = \"{}\" }}\nshout = {{ path = \"{}\" }}\n",
+            greet.display(),
+            shout.display()
+        ),
+        &[("src/main.hex", main)],
+    );
+    let built = hex(&dev, &["build"]);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert!(greet.join("native/Cargo.lock").is_file());
+    assert!(shout.join("ffi/Cargo.lock").is_file());
+    for (dir, id) in [(&greet, "test/greet"), (&shout, "test/shout")] {
+        let published = publish(dir, id);
+        assert!(
+            published.status.success(),
+            "{}",
+            String::from_utf8_lossy(&published.stderr)
+        );
+    }
+    let listed = Command::new("tar")
+        .arg("-tzf")
+        .arg(registry.join("test/shout/0.1.0.tar.gz"))
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.contains("ffi/Cargo.lock"), "{listed}");
+    assert!(!listed.contains("target"), "{listed}");
+
+    // From the registry, twice: the second build finds nothing changed.
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        &format!(
+            "\n[registry]\npath = \"{}\"\n\n[dependencies]\n\"test/greet\" = \"0.1\"\n\"test/shout\" = \"0.1\"\n",
+            registry.display()
+        ),
+        &[("src/main.hex", main)],
+    );
+    for round in 0..2 {
+        let built = hex(&app, &["build"]);
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "round {round}: {stderr}");
+        assert!(!stderr.contains("warning"), "round {round}: {stderr}");
+    }
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "hello, a\nHEY, b\n");
+
+    // An archive from before archives carried the lock.
+    let old = root.path().join("old");
+    write_native_package(&old, "old", "0.3.0", "native", "old");
+    publish_by_hand(&old, &registry, "test/old", "0.3.0");
+    let uses_old = root.path().join("uses-old");
+    write_pkg(
+        &uses_old,
+        "usesold",
+        &format!(
+            "\n[registry]\npath = \"{}\"\n\n[dependencies]\n\"test/old\" = \"0.3\"\n",
+            registry.display()
+        ),
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Old.Say.say(\"c\"))\n  Ok()\n}\n",
+        )],
+    );
+    let built = hex(&uses_old, &["build"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("was published without the `Cargo.lock` of its native crate"),
+        "{stderr}"
+    );
+    let ran = Command::new(uses_old.join("usesold")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "old, c\n");
+
+    // A crate outside the package.
+    let evil = root.path().join("evil");
+    write_native_package(&evil, "evil", "0.1.0", "native", "evil");
+    let toml = std::fs::read_to_string(evil.join("hex.toml")).unwrap();
+    std::fs::write(
+        evil.join("hex.toml"),
+        toml.replace("crate = \"native\"", "crate = \"../../outside\""),
+    )
+    .unwrap();
+    publish_by_hand(&evil, &registry, "test/evil", "0.1.0");
+    let uses_evil = root.path().join("uses-evil");
+    write_pkg(
+        &uses_evil,
+        "usesevil",
+        &format!(
+            "\n[registry]\npath = \"{}\"\n\n[dependencies]\n\"test/evil\" = \"0.1\"\n",
+            registry.display()
+        ),
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        )],
+    );
+    let built = hex(&uses_evil, &["build"]);
+    assert_eq!(built.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&built.stderr)
+        .replace(&registry.display().to_string(), "<registry>");
+    insta::assert_snapshot!(stderr);
 }

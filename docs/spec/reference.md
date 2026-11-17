@@ -606,6 +606,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
+- **Locked versions:** `hex publish` puts the crate's `Cargo.lock` in the archive and refuses a native package without one; a package from a registry is built with `cargo --locked`, so everyone builds the versions its author built (D119). The program's own crate and path dependencies are not locked this way.
 - **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
 

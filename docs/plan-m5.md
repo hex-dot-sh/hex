@@ -2418,7 +2418,7 @@ Cara kerja F11:
       139 rb req/s (sekitar 13% lebih cepat); 256 koneksi 164 rb vs 160 rb
       req/s.
 
-- [ ] **R14: Crate native dari registry** (D119).
+- [x] **R14: Crate native dari registry** (D119).
   - `hex publish` menyertakan `Cargo.lock` crate native dan menolak paket
     native tanpa itu; crate dari registry dibuild dengan `cargo --locked`
     (crate sendiri dan paket `path` tidak). Arsip lama tanpa
@@ -2433,6 +2433,36 @@ Cara kerja F11:
   - **Test:** publish dan build dua kali dari registry lokal, dengan
     crate di `native/` dan di folder lain; arsip tanpa `Cargo.lock`
     memberi peringatan; snapshot error untuk jalur crate yang keluar.
+  - **Catatan hasil (2026-11-17):**
+    - **Publish:** `package_files` menyertakan `Cargo.lock` crate native
+      dan menolak paket native tanpa itu. Lock-nya ditulis saat paket itu
+      di-build sekali, misalnya sebagai dependency path.
+    - **Build:** `registry::locked_native` melihat `.hex-files` paket
+      yang diekstrak. Kalau arsipnya membawa lock, `cargo --locked`
+      dipakai. Kalau tidak, build seperti dulu dengan peringatan. Paket
+      sendiri dan paket path tidak dikunci. Kegagalan `--locked` diberi
+      petunjuk bahwa lock paket tidak cocok dengan versi `hex` ini.
+    - **`generated()`** memakai jalur crate dari manifest, jadi
+      `[native] crate = "ffi"` tidak lagi gagal di build kedua. Lock yang
+      dibawa arsip ikut dicek checksum-nya; hanya lock arsip lama yang
+      boleh ditulis cargo.
+    - **Jalur crate** paket yang diunduh dicek di `fetch` dan `cached`
+      (`native_crate`): tanpa `..` atau jalur absolut.
+    - **`hex/sqlite` 0.1.5** diterbitkan dengan `Cargo.lock` (0.1.1–0.1.4
+      sudah terpakai). `packages/sqlite/native/Cargo.lock` sekarang ikut
+      di git, dan baris `.gitignore`-nya dihapus.
+    - **Spec:** reference §13, butir Locked versions.
+    - **Test:** `native_crates_from_a_registry_build_locked`
+      (package.rs):
+      - publish tanpa lock ditolak;
+      - dua paket (crate di `native/` dan di `ffi/`) dipublish, lalu
+        di-build dua kali dari registry tanpa peringatan;
+      - arsip buatan tangan tanpa lock tetap bisa di-build, dengan
+        peringatan;
+      - arsip dengan `crate = "../../outside"` ditolak (snapshot).
+      `sqlite_driver_from_the_registry` kini memakai 0.1.5 tanpa
+      peringatan.
+
 - [ ] **R15: Cache, `hex.lock` dan LSP** (CLI, `hex-types`).
   - **Tanpa jaringan:** `fetch` membaca `index.toml` sebelum melihat cache
     dan `solve` memuat semua katalog di `Pins::Exact`, jadi setiap build

@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: stderr
+---
+error: `test/evil` 0.1.0 cannot be built: `[native] crate = "../../outside"` is not a directory inside the package
+  --> hex.toml:10:15
+   |
+10 | "test/evil" = "0.1"
+   |               ^^^^^ this package's `hex.toml` names a crate outside it
+   |
+   = help: the package is not safe to build; depend on another version
+
+hex: could not read `hex.toml` (1 error)

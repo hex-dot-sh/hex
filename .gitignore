@@ -11,5 +11,3 @@ editors/vscode/out
 # Written when the M4 example is built in place.
 /examples/m4/shelf/shelf
 /examples/m4/shelf/native/Cargo.lock
-# Written when an official package's crate is built (T134).
-/packages/*/native/Cargo.lock

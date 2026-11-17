@@ -83,7 +83,24 @@ fn prepare_one(
                 crate_dir.display()
             ));
         }
-        Err(_) => cargo_staticlib(&manifest_path, release, target)?,
+        Err(_) => {
+            // A package from a registry builds the versions its author
+            // built, from the `Cargo.lock` in its archive (D119, R14).
+            let locked = match hex_types::registry::locked_native(package_dir) {
+                Some(true) => true,
+                Some(false) => {
+                    eprintln!(
+                        "hex: warning: the package in `{}` was published without the \
+                         `Cargo.lock` of its native crate, so cargo picks the versions of \
+                         what it depends on; a newer version of the package may bring it",
+                        package_dir.display()
+                    );
+                    false
+                }
+                None => false,
+            };
+            cargo_staticlib(&manifest_path, release, target, locked)?
+        }
     };
     let text = bindings(&symbol, &scanned);
     write_if_changed(&package_dir.join("src").join("native.hex"), &text)?;
@@ -172,7 +189,7 @@ pub(crate) fn build_prebuilt(
         // Not with link-time optimization: that merges the crate's copy of
         // Rust's standard library into one object, whose symbols then
         // clash with the runtime's on Linux.
-        let lib = cargo_staticlib(&manifest_path, true, target)?;
+        let lib = cargo_staticlib(&manifest_path, true, target, false)?;
         let rel = format!("{root}/{name}/lib.a");
         let dest = stage.join(&rel);
         std::fs::create_dir_all(dest.parent().unwrap_or(stage)).map_err(|e| cli::io_text(&e))?;
@@ -1102,8 +1119,14 @@ fn hex_ffi_patch(dir: &Path) -> String {
     format!("patch.crates-io.hex-ffi.path=\"{path}\"")
 }
 
-/// Builds the crate of `manifest` as a static library for `target`.
-fn cargo_staticlib(manifest: &Path, release: bool, target: Target) -> Result<PathBuf, String> {
+/// Builds the crate of `manifest` as a static library for `target`; with
+/// `locked`, only with the versions in its `Cargo.lock`.
+fn cargo_staticlib(
+    manifest: &Path,
+    release: bool,
+    target: Target,
+    locked: bool,
+) -> Result<PathBuf, String> {
     let Some(cargo) = in_path("cargo") else {
         return Err(format!(
             "cannot run `cargo` to build `{}`; install the Rust toolchain",
@@ -1126,6 +1149,9 @@ fn cargo_staticlib(manifest: &Path, release: bool, target: Target) -> Result<Pat
     }
     if release {
         cmd.arg("--release");
+    }
+    if locked {
+        cmd.arg("--locked");
     }
     let tools = manifest
         .parent()
@@ -1157,8 +1183,16 @@ fn cargo_staticlib(manifest: &Path, release: bool, target: Target) -> Result<Pat
         } else {
             rendered
         };
+        // `hex-ffi` comes from this `hex`, and may need other crates than
+        // the one the package was published with.
+        let hint = if locked && stderr.contains("--locked") {
+            "\nthe package's `Cargo.lock` does not fit this version of `hex`; a version of \
+             the package published with it will"
+        } else {
+            ""
+        };
         return Err(format!(
-            "the native crate `{}` failed to build\n{detail}",
+            "the native crate `{}` failed to build\n{detail}{hint}",
             manifest.parent().unwrap_or(manifest).display()
         ));
     }

@@ -286,6 +286,14 @@ pub fn fetch(
             let _ = std::fs::remove_dir_all(&partial);
         }
     }
+    // Where its `[native]` crate is: inside the package, whatever the
+    // archive says (R14); `hex publish` refuses any other, but an archive
+    // need not come from it.
+    native_crate(&extracted).map_err(|problem| {
+        Diagnostic::error(format!("`{id}` {version} cannot be built: {problem}"), span)
+            .with_label("this package's `hex.toml` names a crate outside it")
+            .with_help("the package is not safe to build; depend on another version")
+    })?;
     // The files the build reads are checked on every use, not only the
     // archive they came from.
     check_tree(&extracted).map_err(|problem| {
@@ -314,7 +322,7 @@ pub fn cached(id: &str, version: &str) -> Result<PathBuf, Diagnostic> {
     };
     let rel = package_rel(id).map_err(|_| missing())?;
     let extracted = cache_dir()?.join(rel).join(format!("@{version}"));
-    if !extracted.is_dir() || check_tree(&extracted).is_err() {
+    if !extracted.is_dir() || native_crate(&extracted).is_err() || check_tree(&extracted).is_err() {
         return Err(missing());
     }
     Ok(extracted)
@@ -323,15 +331,67 @@ pub fn cached(id: &str, version: &str) -> Result<PathBuf, Diagnostic> {
 /// The file in an extracted package that lists its files and their sha256.
 const TREE: &str = ".hex-files";
 
-/// What a build may add to or rewrite in an extracted package with a
-/// `[native]` crate (T108): the output and lockfile of `cargo`, and the
-/// bindings, which every build writes again from the checked crate.
-fn generated(rel: &str, native: bool) -> bool {
-    rel == TREE
-        || (native
-            && (rel.starts_with("native/target/")
-                || rel == "native/Cargo.lock"
-                || rel == "src/native.hex"))
+/// The directory of the `[native]` crate that `text`, a `hex.toml`,
+/// names, relative to the package and without `./` or a last `/`; `None`
+/// without one. A path that leaves the package (`..`, or absolute) is an
+/// error.
+fn native_dir(text: &str) -> Result<Option<String>, String> {
+    let Some(native) = crate::manifest::parse(text)
+        .ok()
+        .and_then(|parsed| parsed.native)
+    else {
+        return Ok(None);
+    };
+    let dir = native.trim_start_matches("./").trim_end_matches('/');
+    if dir.starts_with('/') || dir.split('/').any(|part| part == ".." || part.is_empty()) {
+        return Err(format!(
+            "`[native] crate = \"{native}\"` is not a directory inside the package"
+        ));
+    }
+    Ok(Some(dir.to_string()))
+}
+
+/// [`native_dir`] of the package in `dir`.
+fn native_crate(dir: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(dir.join("hex.toml")) {
+        Ok(text) => native_dir(&text),
+        Err(_) => Ok(None),
+    }
+}
+
+/// How the `[native]` crate of the package in `dir` is built, when the
+/// package came from a registry (D119, R14): `Some(true)` with the
+/// `Cargo.lock` its archive brought, which `cargo --locked` keeps to;
+/// `Some(false)` when the archive had none, as those published before
+/// archives carried it. `None` for a package that is not from a registry,
+/// or has no native crate.
+pub fn locked_native(dir: &Path) -> Option<bool> {
+    let list = std::fs::read_to_string(dir.join(TREE)).ok()?;
+    let native = native_crate(dir).ok()??;
+    let lock = format!("{native}/Cargo.lock");
+    Some(
+        list.lines()
+            .any(|line| line.split_once(' ').is_some_and(|(_, rel)| rel == lock)),
+    )
+}
+
+/// What a build may add to or rewrite in an extracted package whose
+/// `[native]` crate is in `native` (T108, R14): the output of `cargo`,
+/// its lockfile when the archive brought none (`locked` is false), and
+/// the bindings, which every build writes again from the checked crate.
+fn generated(rel: &str, native: Option<&str>, locked: bool) -> bool {
+    if rel == TREE {
+        return true;
+    }
+    let Some(native) = native else {
+        return false;
+    };
+    let in_crate = rel
+        .strip_prefix(native)
+        .and_then(|rest| rest.strip_prefix('/'));
+    rel == "src/native.hex"
+        || in_crate
+            .is_some_and(|rest| rest.starts_with("target/") || (rest == "Cargo.lock" && !locked))
 }
 
 /// The regular files under `dir`, relative and sorted. A symbolic link or
@@ -392,13 +452,13 @@ fn check_tree(dir: &Path) -> Result<(), String> {
         let (sum, rel) = line.split_once(' ').ok_or(format!("`{TREE}` is damaged"))?;
         recorded.insert(rel.to_string(), sum.to_string());
     }
-    // `hex.toml` is in the list, so whether it has `[native]` is checked.
-    let native = std::fs::read_to_string(dir.join("hex.toml"))
-        .ok()
-        .and_then(|text| crate::manifest::parse(&text).ok())
-        .is_some_and(|parsed| parsed.native.is_some());
+    // `hex.toml` is in the list, so what it says of `[native]` is checked.
+    let native = native_crate(dir)?;
+    let locked = native
+        .as_ref()
+        .is_some_and(|native| recorded.contains_key(&format!("{native}/Cargo.lock")));
     for rel in files_under(dir)? {
-        if generated(&rel, native) {
+        if generated(&rel, native.as_deref(), locked) {
             recorded.remove(&rel);
             continue;
         }
@@ -1230,12 +1290,21 @@ fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, St
     let mut dirs = vec!["src".to_string()];
     if let Some(native) = native {
         let native = native.trim_start_matches("./").trim_end_matches('/');
-        if native
-            .split('/')
-            .any(|part| part == ".." || part.is_empty())
+        if native.starts_with('/')
+            || native
+                .split('/')
+                .any(|part| part == ".." || part.is_empty())
         {
             return Err(format!(
                 "`[native] crate = \"{native}\"` must be a directory inside the package to publish it"
+            ));
+        }
+        // With its `Cargo.lock`, so everyone builds the versions the
+        // author built and tested (D119, R14).
+        if !package.join(native).join("Cargo.lock").is_file() {
+            return Err(format!(
+                "the native crate `{native}` has no `Cargo.lock`; run `hex build` once, which \
+                 writes it, then publish"
             ));
         }
         dirs.push(native.to_string());
@@ -1243,7 +1312,7 @@ fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, St
     for dir in dirs {
         for rel in files_under(&package.join(&dir))? {
             let skipped = rel.split('/').any(|part| part.starts_with('.'))
-                || (dir != "src" && (rel.starts_with("target/") || rel == "Cargo.lock"));
+                || (dir != "src" && rel.starts_with("target/"));
             if !skipped {
                 files.push(format!("{dir}/{rel}"));
             }
