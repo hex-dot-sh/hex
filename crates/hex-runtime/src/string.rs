@@ -2,6 +2,11 @@
 //!
 //! Layout: the [`Header`], the length in bytes as a `u64`, then the bytes.
 //! A literal is a static object of the same layout in the program's data.
+//!
+//! A string's object may be larger than its text: what its `size` says
+//! beyond the bytes is room for more, which a string nothing else holds
+//! is appended to in (R17; see [`hex_string_append`]). The text itself
+//! never changes while anything else can read it.
 
 use crate::object::{count_word, hex_alloc, hex_dec, size_of_object, Header, HEADER_SIZE, SHARED};
 use std::sync::atomic::Ordering;

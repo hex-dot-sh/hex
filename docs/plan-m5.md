@@ -2530,7 +2530,7 @@ Cara kerja F11:
       - Test LSP `stdlib_sources_are_not_errors` dan hover di
         `lib/std/array.hex` tetap lolos.
 
-- [ ] **R17: Performa** (sesudah R6–R16; angka `bench/` sebelum dan
+- [x] **R17: Performa** (sesudah R6–R16; angka `bench/` sebelum dan
   sesudah).
   - **Append string kuadratik:** ``s = `${s}ab` `` membuat string baru
     sepanjang semuanya setiap kali, walau `s` unik (320 ribu append
@@ -2607,6 +2607,30 @@ Cara kerja F11:
         check, di kedua backend.
       - `arena_scope_frees_in_one_step` sekarang mengharapkan lebih dari
         4000 objek arena, bukan 6000: setiap template membuat satu string.
+  - **Catatan hasil, body HTTP (2026-11-17):**
+    - **Request tidak disalin lagi.** `Handler` menerima `Request` sebagai
+      nilai, dan `new_raw` memindahkannya ke raw request. Sebelumnya
+      seluruh request disalin per request: method, target, setiap header
+      dan body.
+    - **Body request besar (HTTP/1.1):** body dari 4096 byte yang
+      sendirian di buffer koneksi menjadi body request apa adanya.
+    - **Jawaban besar (HTTP/1.1):** body dari 4096 byte ditulis sesudah
+      head dengan satu write vektor (`Conn::write_both`), tidak disalin
+      ke belakang head. Jawaban kecil dan TLS tetap satu buffer.
+    - **HTTP/2:** `answer` memindahkan body jawaban ke `Bytes`, dan
+      `send_body` mengirim potongannya dengan `split_to`. Sebelumnya body
+      disalin dua kali.
+    - **Yang tetap:** `hex_http_body` menyalin body sekali ke string Hex,
+      dan `hex_http_set_body` sekali dari bytes Hex, karena objek request
+      ada di arena yang dibebaskan sebelum jawaban ditulis.
+    - **Angka (A/B langsung, macOS arm64, 64 koneksi, tiga putaran):**
+      | Path | Sebelum | Sesudah |
+      |---|---|---|
+      | `/plaintext` | 160–163 ribu req/s | 160–164 ribu req/s |
+      | jawaban 64 KB | 98–104 ribu req/s, p99 3,0–3,4 ms | 106–111 ribu req/s, p99 2,3–2,5 ms |
+    - **Test:** `large_bodies_are_handed_on_whole` (tests/http.rs): body
+      900 kB bolak-balik dengan klien yang lambat membaca, body yang
+      diikuti request berikutnya, dan body yang datang dalam dua bagian.
 
 ### F12. Performa: setara Rust, lalu melampauinya (2026-11-15)
 

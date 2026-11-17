@@ -37,9 +37,9 @@ unsafe extern "C" fn drop_raw(object: *mut Header, mode: u64) {
     }
 }
 
-fn new_raw(request: &Request) -> *mut Header {
+fn new_raw(request: Request) -> *mut Header {
     let inner = Box::into_raw(Box::new(Mutex::new(Inner {
-        request: request.clone(),
+        request,
         status: 500,
         headers: Vec::new(),
         body: Vec::new(),
@@ -103,7 +103,7 @@ pub unsafe extern "C" fn hex_http_raw_new(
             body: bytes(body).to_vec(),
         }
     };
-    new_raw(&request)
+    new_raw(request)
 }
 
 /// The body of the request, as bytes (T129).
@@ -418,7 +418,7 @@ unsafe fn serve(
         Some(config) => server.with_tls(config),
         None => server,
     };
-    let handler = Arc::new(move |request: &Request| run(shared, request));
+    let handler = Arc::new(move |request: Request| run(shared, request));
     let served = server.serve(Limits::default(), handler);
     unsafe { hex_dec(closure) };
     match served {
@@ -428,8 +428,9 @@ unsafe fn serve(
 }
 
 /// Runs the closure for one request.
-fn run(closure: Closure, request: &Request) -> Response {
+fn run(closure: Closure, request: Request) -> Response {
     let Closure(closure, call) = closure;
+    // The request is the raw request's from here on, not a copy (R17).
     let raw = new_raw(request);
     // Everything the request allocates goes in an arena, freed in one step
     // once the answer is taken (T87, D65); the raw request is on the heap.
@@ -442,11 +443,19 @@ fn run(closure: Closure, request: &Request) -> Response {
         hex_inc(raw);
         enter(call, closure as usize, raw as usize)
     };
-    let answer = unsafe {
-        with(raw, |inner| Response {
-            status: inner.status,
-            headers: std::mem::take(&mut inner.headers),
-            body: std::mem::take(&mut inner.body),
+    let (answer, method, target) = unsafe {
+        with(raw, |inner| {
+            let answer = Response {
+                status: inner.status,
+                headers: std::mem::take(&mut inner.headers),
+                body: std::mem::take(&mut inner.body),
+            };
+            if finished.is_some() {
+                return (answer, String::new(), String::new());
+            }
+            // What the log says of a request that failed.
+            let request = &inner.request;
+            (answer, request.method.clone(), request.target.clone())
         })
     };
     unsafe { hex_dec(raw) };
@@ -459,8 +468,8 @@ fn run(closure: Closure, request: &Request) -> Response {
         return answer;
     }
     // A panic, or a cancellation, which has none.
-    let path = path(&request.target).to_string();
-    let mut fields = vec![("method", request.method.clone()), ("path", path)];
+    let path = path(&target).to_string();
+    let mut fields = vec![("method", method), ("path", path)];
     match take_failure() {
         Some(failure) => {
             fields.push(("panic", failure.message.clone()));

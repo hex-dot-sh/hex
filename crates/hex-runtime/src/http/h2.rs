@@ -512,7 +512,7 @@ fn respond_to(
         Run::Done(Ok(None)) => {
             return answer(
                 parts,
-                &Response::text(413, "payload too large"),
+                Response::text(413, "payload too large"),
                 head_only,
                 deadline(),
             )
@@ -520,7 +520,7 @@ fn respond_to(
         Run::TimedOut => {
             return answer(
                 parts,
-                &Response::text(408, "request timeout"),
+                Response::text(408, "request timeout"),
                 head_only,
                 deadline(),
             )
@@ -558,14 +558,14 @@ fn respond_to(
         failed: false,
         finished: false,
     };
-    let response = super::with_stream(handler, &request, &mut chunks);
+    let response = super::with_stream(handler, request, &mut chunks);
     if crate::scope::cancelled() {
         // Reset by the client, or the server stopped: no one to answer.
         return;
     }
     let unsent = lock(parts).respond.is_some();
     if unsent {
-        answer(parts, &response, head_only, deadline());
+        answer(parts, response, head_only, deadline());
     } else if !chunks.finished {
         // Written as it went: a body that did not end is reset.
         if let Some(send) = lock(parts).send.as_mut() {
@@ -578,7 +578,7 @@ fn respond_to(
 /// ending the stream after it with `end`, until `deadline` (R9): a client
 /// that stops reading cannot make the server keep the whole body. Gives
 /// whether it all went.
-fn send_body(parts: &Mutex<Parts>, mut data: &[u8], end: bool, deadline: Instant) -> bool {
+fn send_body(parts: &Mutex<Parts>, mut data: Bytes, end: bool, deadline: Instant) -> bool {
     while !data.is_empty() {
         match lock(parts).send.as_mut() {
             Some(send) => send.reserve_capacity(data.len()),
@@ -606,13 +606,13 @@ fn send_body(parts: &Mutex<Parts>, mut data: &[u8], end: bool, deadline: Instant
         }
         let last = end && n == data.len();
         let sent = match lock(parts).send.as_mut() {
-            Some(send) => send.send_data(Bytes::copy_from_slice(&data[..n]), last),
+            // A part of the same bytes, not a copy of them (R17).
+            Some(send) => send.send_data(data.split_to(n), last),
             None => return false,
         };
         if sent.is_err() {
             return false;
         }
-        data = &data[n..];
         if last {
             return true;
         }
@@ -649,7 +649,7 @@ impl super::Stream for Chunks {
                 lock(&self.parts).respond = Some(respond);
                 answer(
                     &self.parts,
-                    &Response::text(500, "internal server error"),
+                    Response::text(500, "internal server error"),
                     self.head_only,
                     Instant::now() + self.write_time,
                 );
@@ -667,7 +667,12 @@ impl super::Stream for Chunks {
             && !self.head_only
             && !self.bodiless
             && !part.is_empty()
-            && !send_body(&self.parts, part, false, Instant::now() + self.write_time)
+            && !send_body(
+                &self.parts,
+                Bytes::copy_from_slice(part),
+                false,
+                Instant::now() + self.write_time,
+            )
         {
             self.failed = true;
         }
@@ -680,7 +685,12 @@ impl super::Stream for Chunks {
         }
         if !self.finished {
             self.finished = true;
-            if !send_body(&self.parts, &[], true, Instant::now() + self.write_time) {
+            if !send_body(
+                &self.parts,
+                Bytes::new(),
+                true,
+                Instant::now() + self.write_time,
+            ) {
                 self.failed = true;
             }
         }
@@ -690,17 +700,18 @@ impl super::Stream for Chunks {
 
 /// Sends `response`, or a plain 500 when it cannot be sent as it is, by
 /// `deadline`.
-fn answer(parts: &Mutex<Parts>, response: &Response, head_only: bool, deadline: Instant) {
-    let whole = |r: &Response| {
+fn answer(parts: &Mutex<Parts>, response: Response, head_only: bool, deadline: Instant) {
+    // The body is handed to the stream as it is, not copied (R17).
+    let whole = |r: Response| {
         let head = head_of(r.status, &r.headers, Some(r.body.len()))?;
         let body = if head_only || matches!(r.status, 204 | 304) {
-            Vec::new()
+            Bytes::new()
         } else {
-            r.body.clone()
+            Bytes::from(r.body)
         };
         Some((head, body))
     };
-    let built = whole(response).or_else(|| whole(&Response::text(500, "internal server error")));
+    let built = whole(response).or_else(|| whole(Response::text(500, "internal server error")));
     let Some((head, body)) = built else {
         return;
     };
@@ -712,7 +723,7 @@ fn answer(parts: &Mutex<Parts>, response: &Response, head_only: bool, deadline: 
         Ok(send) => lock(parts).send = Some(send),
         Err(_) => return,
     }
-    if !end && !send_body(parts, &body, true, deadline) {
+    if !end && !send_body(parts, body, true, deadline) {
         if let Some(send) = lock(parts).send.as_mut() {
             send.send_reset(h2::Reason::CANCEL);
         }
@@ -1196,7 +1207,7 @@ mod tests {
     /// Answers `METHOD target`, the body's length and `x-test`, after
     /// `/slow` waits 300 ms; `/big` is 3 MB.
     fn echo() -> Handler {
-        Arc::new(|request: &Request| {
+        Arc::new(|request: Request| {
             if request.target == "/slow" {
                 SLOW.fetch_add(1, Ordering::AcqRel);
                 crate::reactor::sleep(Duration::from_millis(300));
@@ -1360,7 +1371,7 @@ mod tests {
     fn answers_stream_in_data_frames() {
         // T129: a handler that writes as it goes sends the head, then each
         // part as data; one that stops in the middle resets the stream.
-        let handler: Handler = Arc::new(|request: &Request| {
+        let handler: Handler = Arc::new(|request: Request| {
             let slot = crate::http::stream_slot().expect("a stream");
             let headers = vec![("content-type".to_string(), "text/html".to_string())];
             slot.with(|stream| {
@@ -1397,7 +1408,7 @@ mod tests {
     #[test]
     #[ignore]
     fn throughput_over_tls() {
-        let handler: Handler = Arc::new(|_: &Request| Response {
+        let handler: Handler = Arc::new(|_: Request| Response {
             status: 200,
             headers: vec![("content-type".into(), "text/plain".into())],
             body: b"Hello, World!".to_vec(),
@@ -1444,7 +1455,7 @@ mod tests {
         // stream's slot at once, so without more the handlers would pile
         // up past `MAX_STREAMS`. Each handler of a reset stream is
         // cancelled instead, and no more than `MAX_STREAMS` run at once.
-        let handler: Handler = Arc::new(|request: &Request| {
+        let handler: Handler = Arc::new(|request: Request| {
             if request.target == "/hold" {
                 let now = HOLDING.fetch_add(1, Ordering::AcqRel) + 1;
                 MOST.fetch_max(now, Ordering::AcqRel);

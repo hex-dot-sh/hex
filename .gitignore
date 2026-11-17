@@ -11,3 +11,4 @@ editors/vscode/out
 # Written when the M4 example is built in place.
 /examples/m4/shelf/shelf
 /examples/m4/shelf/native/Cargo.lock
+/bench/db/js/node_modules

@@ -32,7 +32,7 @@ fn sigterm_shuts_the_server_down() {
     run(2, move || {
         let server = bind(0).unwrap();
         port_tx.send(server.port()).unwrap();
-        let handler = std::sync::Arc::new(|_: &Request| Response::text(200, "hi"));
+        let handler = std::sync::Arc::new(|_: Request| Response::text(200, "hi"));
         server.serve(Limits::default(), handler).unwrap();
     })
     .unwrap();

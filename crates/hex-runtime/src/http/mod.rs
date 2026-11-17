@@ -111,7 +111,7 @@ impl Response {
 }
 
 /// What runs each request, on its connection's task.
-pub type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
+pub type Handler = Arc<dyn Fn(Request) -> Response + Send + Sync>;
 
 /// Where a handler can write its answer as it makes it (T129, D104): the
 /// head, then the body in parts, instead of returning it whole.
@@ -150,7 +150,7 @@ pub fn stream_slot() -> Option<Arc<StreamSlot>> {
 
 /// Runs `handler` for `request` with `stream` as where it may write as it
 /// goes.
-fn with_stream(handler: &Handler, request: &Request, stream: &mut dyn Stream) -> Response {
+fn with_stream(handler: &Handler, request: Request, stream: &mut dyn Stream) -> Response {
     // SAFETY: only the lifetime changes; the slot is cleared below, before
     // `stream` goes.
     let stream: *mut (dyn Stream + 'static) = unsafe { std::mem::transmute(stream) };
@@ -546,6 +546,38 @@ impl Conn {
         Ok(())
     }
 
+    /// Writes `head` then `body`, in one write where the socket takes
+    /// both (R17), so a large body is not copied behind its head first.
+    fn write_both(&mut self, head: &[u8], body: &[u8], deadline: Instant) -> Result<(), Stop> {
+        if body.is_empty() || self.tls.is_some() {
+            // TLS copies what it encrypts as it goes.
+            self.write_all(head, deadline)?;
+            return if body.is_empty() {
+                Ok(())
+            } else {
+                self.write_all(body, deadline)
+            };
+        }
+        let mut sent = 0;
+        while sent < head.len() {
+            let parts = [io::IoSlice::new(&head[sent..]), io::IoSlice::new(body)];
+            match self.stream.write_vectored(&parts) {
+                Ok(0) => return Err(Stop::Closed),
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    match self.registration.wait_writable_until(deadline) {
+                        Wait::Ready => {}
+                        Wait::TimedOut => return Err(Stop::TimedOut),
+                        Wait::Cancelled => return Err(Stop::Cancelled),
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(Stop::Failed),
+            }
+        }
+        self.write_all(&body[(sent - head.len()).min(body.len())..], deadline)
+    }
+
     /// Closes after an answer the client may still be sending to: stops
     /// writing, then reads what is left for a moment, so the close does not
     /// reset the connection and lose the answer.
@@ -723,7 +755,13 @@ fn request(
             while conn.buf.len() < n {
                 conn.fill(deadline).map_err(timed_out)?;
             }
-            conn.buf.drain(..n).collect()
+            if n >= LARGE && conn.buf.len() == n {
+                // The buffer itself, when it holds a large body and
+                // nothing after it (R17).
+                std::mem::take(&mut conn.buf)
+            } else {
+                conn.buf.drain(..n).collect()
+            }
         }
         Framing::Chunked => {
             let mut chunked = Chunked::default();
@@ -758,7 +796,7 @@ fn request(
             failed: false,
             finished: false,
         };
-        let answer = with_stream(handler, &request, &mut chunks);
+        let answer = with_stream(handler, request, &mut chunks);
         if chunks.started {
             // Written as it went: a body that did not end is cut off by
             // closing the connection.
@@ -766,15 +804,20 @@ fn request(
         }
         answer
     } else {
-        handler(&request)
+        handler(request)
     };
     // A shutdown that began while the handler ran closes the connection.
     let keep = head.keep_alive && !state.stopping.load(Ordering::Acquire);
-    let bytes = render(&answer, head_only, keep);
+    let (bytes, body) = rendered(&answer, head_only, keep);
     let deadline = Instant::now() + limits.write_time;
-    conn.write_all(&bytes, deadline).map_err(|_| None)?;
+    conn.write_both(&bytes, body, deadline).map_err(|_| None)?;
     Ok(keep)
 }
+
+/// From this many bytes, a body is not copied where it can be handed on
+/// as it is (R17): a request's is the connection's buffer, and an
+/// answer's is written after its head, not copied behind it.
+const LARGE: usize = 4096;
 
 /// The headers the server writes itself.
 const OWN: &[&str] = &["content-length", "transfer-encoding", "connection", "date"];
@@ -828,23 +871,32 @@ fn bodiless(status: u16) -> bool {
 /// `connection: close` unless `keep`; a plain 500 when its head is not
 /// valid.
 fn render(answer: &Response, head_only: bool, keep: bool) -> Vec<u8> {
+    let (mut bytes, body) = rendered(answer, head_only, keep);
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+/// [`render`], with a [`LARGE`] body given as it is, to be written after
+/// the bytes.
+fn rendered(answer: &Response, head_only: bool, keep: bool) -> (Vec<u8>, &[u8]) {
     let Some(head) = head_of(
         answer.status,
         &answer.headers,
         keep,
         Some(answer.body.len()),
     ) else {
-        return render(
-            &Response::text(500, "internal server error"),
-            head_only,
-            keep,
-        );
+        let plain = Response::text(500, "internal server error");
+        return (render(&plain, head_only, keep), &[]);
     };
     let mut bytes = head.into_bytes();
-    if !head_only && !bodiless(answer.status) {
-        bytes.extend_from_slice(&answer.body);
+    if head_only || bodiless(answer.status) {
+        return (bytes, &[]);
     }
-    bytes
+    if answer.body.len() >= LARGE {
+        return (bytes, &answer.body);
+    }
+    bytes.extend_from_slice(&answer.body);
+    (bytes, &[])
 }
 
 /// Whether `name` is a header name (RFC 9110 §5.6.2).

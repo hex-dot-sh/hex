@@ -15,7 +15,7 @@ use hex_runtime::sched::run;
 /// Answers with what it got: `METHOD target`, the body, and `x-seen`, the
 /// number of requests so far.
 fn echo(seen: Arc<AtomicUsize>) -> Handler {
-    Arc::new(move |request: &Request| {
+    Arc::new(move |request: Request| {
         let n = seen.fetch_add(1, Ordering::AcqRel) + 1;
         let mut body = format!("{} {}", request.method, request.target).into_bytes();
         if !request.body.is_empty() {
@@ -319,7 +319,7 @@ fn slow_and_idle_clients_time_out() {
 
 #[test]
 fn answers_the_handler_cannot_write_become_500() {
-    let handler: Handler = Arc::new(|request: &Request| Response {
+    let handler: Handler = Arc::new(|request: Request| Response {
         status: if request.target == "/status" { 99 } else { 200 },
         headers: vec![("x".into(), "a\r\nset-cookie: evil=1".into())],
         body: b"hidden".to_vec(),
@@ -342,7 +342,7 @@ fn answers_the_handler_cannot_write_become_500() {
 
 #[test]
 fn a_client_that_never_reads_is_dropped() {
-    let handler: Handler = Arc::new(|_: &Request| Response {
+    let handler: Handler = Arc::new(|_: Request| Response {
         status: 200,
         headers: Vec::new(),
         body: vec![b'x'; 64 * 1024 * 1024],
@@ -426,7 +426,7 @@ fn serve_until_shutdown(
 fn shutdown_finishes_requests_and_closes_idle_connections() {
     // A slow request in progress finishes, with `connection: close`; an
     // idle connection is closed; no new connection is taken.
-    let handler: Handler = Arc::new(|request: &Request| {
+    let handler: Handler = Arc::new(|request: Request| {
         if request.target == "/slow" {
             hex_runtime::reactor::sleep(Duration::from_millis(300));
         }
@@ -462,7 +462,7 @@ fn shutdown_waits_only_the_grace_time() {
     let count = cancelled.clone();
     let started = Arc::new(AtomicUsize::new(0));
     let begun = started.clone();
-    let handler: Handler = Arc::new(move |_: &Request| {
+    let handler: Handler = Arc::new(move |_: Request| {
         begun.fetch_add(1, Ordering::AcqRel);
         while !hex_runtime::reactor::sleep_unless_cancelled(Duration::from_millis(20), true) {}
         count.fetch_add(1, Ordering::AcqRel);
@@ -496,7 +496,7 @@ fn shutdown_waits_only_the_grace_time() {
 /// Writes `/whole` and `/cut` in three parts as it goes (T129); `/cut`
 /// stops without ending its body.
 fn streaming() -> Handler {
-    Arc::new(|request: &Request| {
+    Arc::new(|request: Request| {
         let Some(slot) = hex_runtime::http::stream_slot() else {
             return Response::text(200, "whole");
         };
@@ -549,5 +549,63 @@ fn answers_stream_in_chunks() {
         let mut got = String::new();
         let _ = old.read_to_string(&mut got);
         assert!(got.ends_with("\r\n\r\nwhole"), "{got}");
+    });
+}
+
+#[test]
+fn large_bodies_are_handed_on_whole() {
+    // R17: a large body alone in the connection's buffer is the request's
+    // as it is, and a large answer is written after its head, not copied
+    // behind it; both arrive whole and in order, also when the client
+    // reads slowly and the writes come in parts, and when another request
+    // follows the body in the same bytes.
+    let text = |n: usize| -> String { (0..n).map(|i| (b'a' + (i % 26) as u8) as char).collect() };
+    let seen = Arc::new(AtomicUsize::new(0));
+    serve(Limits::default(), echo(seen), move |port| {
+        let mut s = connect(port);
+        let big = text(900_000);
+        s.write_all(
+            format!(
+                "POST /p HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+                big.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        s.write_all(big.as_bytes()).unwrap();
+        // The answer waits in the socket for a while: 900 kB do not fit.
+        std::thread::sleep(Duration::from_millis(300));
+        let (head, body) = answer(&mut s);
+        assert!(head.contains("content-length: 900008"), "{head}");
+        assert!(
+            body == format!("POST /p {big}"),
+            "the body came back changed"
+        );
+        // A body with the next request right behind it, then one that
+        // comes in two parts.
+        let small = text(10_000);
+        let mut both = format!(
+            "POST /q HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{small}",
+            small.len()
+        )
+        .into_bytes();
+        both.extend_from_slice(GET);
+        s.write_all(&both).unwrap();
+        assert!(answer(&mut s).1 == format!("POST /q {small}"));
+        assert_eq!(answer(&mut s).1, "GET /a");
+        s.write_all(
+            format!(
+                "POST /r HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+                small.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        s.write_all(&small.as_bytes()[..4_000]).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        s.write_all(&small.as_bytes()[4_000..]).unwrap();
+        assert!(answer(&mut s).1 == format!("POST /r {small}"));
+        s.write_all(GET).unwrap();
+        assert_eq!(answer(&mut s).1, "GET /a");
     });
 }

@@ -1,0 +1,8 @@
+{
+  "name": "bench-db-js",
+  "private": true,
+  "description": "bench/db/run.sh: the Node server's driver (Bun uses Bun.sql)",
+  "dependencies": {
+    "pg": "^8.16.0"
+  }
+}

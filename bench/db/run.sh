@@ -66,9 +66,11 @@ sed -i.bak "s|path = \"../../../packages/postgres\"|path = \"$root/packages/post
 (cd "$work/hex" && "$hex" build --release >/dev/null)
 
 # Starts `$1` on port `$2` with `$3` as DATABASE_URL, and waits until it
-# answers with a row.
+# answers with a row. `$1` runs in place of the shell (exec), so its PID is
+# the server's.
 start() {
     DATABASE_URL=$3 "$1" "$2" >"$work/$2.log" 2>&1 &
+    eval "pid_$2=$!"
     for _ in $(seq 1 100); do
         if curl -sf "http://127.0.0.1:$2/db" | grep -q randomNumber; then
             return
@@ -80,35 +82,101 @@ start() {
     exit 1
 }
 
+# The PIDs of `$1` and all its children (Node's cluster workers).
+tree() {
+    local pid=$1
+    echo "$pid"
+    for child in $(pgrep -P "$pid" 2>/dev/null); do tree "$child"; done
+}
+# Resident memory of the tree, in KB.
+rss_of() { tree "$1" | xargs ps -o rss= -p 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'; }
+# CPU time of the tree so far, in seconds (`ps` prints [[d-]h:]m:s.cs).
+cpu_of() {
+    tree "$1" | xargs ps -o time= -p 2>/dev/null | awk '{
+        n = split($1, p, ":"); s = 0
+        for (i = 1; i <= n; i++) { sub(/^[0-9]+-/, "", p[i]); s = s * 60 + p[i] }
+        t += s
+    } END { printf "%.2f", t }'
+}
+
+# Runs the load against port `$1` (server PID `$2`) on `$3`, and prints the
+# load's line followed by the peak RSS (MB) and the CPU seconds it used.
+measure() {
+    local port=$1 pid=$2 path=$3 c=$4 before peak
+    before=$(cpu_of "$pid")
+    : >"$work/rss.$port"
+    (while true; do rss_of "$pid" >>"$work/rss.$port"; sleep 0.2; done) &
+    local sampler=$!
+    local line
+    line=$("$work/load" -addr "127.0.0.1:$port" -path "$path" -c "$c" -d "$duration" -w 2s)
+    kill "$sampler" 2>/dev/null
+    wait "$sampler" 2>/dev/null || true
+    peak=$(sort -n "$work/rss.$port" | tail -1)
+    echo "$line $((peak / 1024)) $(awk -v a="$before" -v b="$(cpu_of "$pid")" 'BEGIN { printf "%.2f", b - a }')"
+}
+
+servers=(hex go)
 hex_port=18621
 go_port=18622
+node_port=18623
+bun_port=18624
 start "$work/hex/bench-db-hex" "$hex_port" "$url?max=$pool"
 start "$work/go-server" "$go_port" "$url?pool_max_conns=$pool"
-for server in "127.0.0.1:$hex_port" "127.0.0.1:$go_port"; do
-    if [[ $(curl -s "http://$server/queries/20" | grep -o randomNumber | wc -l) -ne 20 ]]; then
-        echo "http://$server/queries/20 did not give 20 rows" >&2
+# Node and Bun when they are installed (JS=0 leaves them out), with pg
+# installed by npm in bench/db/js. Node forks CLUSTER workers (8) sharing
+# the pool; Bun is one process (see bench/db/js/server.js).
+cluster=${CLUSTER:-8}
+if [[ ${JS:-1} != 0 ]] && command -v node >/dev/null && command -v bun >/dev/null; then
+    cp "$root/bench/db/js/server.js" "$root/bench/db/js/package.json" "$work/"
+    (cd "$work" && npm install --silent --no-audit --no-fund >/dev/null)
+    printf '#!/bin/sh\nexec env CLUSTER=%s POOL=%s node %s/server.js "$1"\n' "$cluster" "$pool" "$work" >"$work/node.sh"
+    printf '#!/bin/sh\nexec env POOL=%s bun %s/server.js "$1"\n' "$pool" "$work" >"$work/bun.sh"
+    chmod +x "$work/node.sh" "$work/bun.sh"
+    start "$work/node.sh" "$node_port" "$url"
+    start "$work/bun.sh" "$bun_port" "$url"
+    servers+=(node bun)
+fi
+port_of() { local v="${1}_port"; echo "${!v}"; }
+for server in "${servers[@]}"; do
+    if [[ $(curl -s "http://127.0.0.1:$(port_of "$server")/queries/20" | grep -o randomNumber | wc -l) -ne 20 ]]; then
+        echo "the $server server's /queries/20 did not give 20 rows" >&2
         exit 1
     fi
 done
-go_name="Go $(go env GOVERSION | sed 's/go//') net/http, pgx"
-name_of() { if [[ $1 == hex ]]; then echo "Hex, hex/postgres"; else echo "$go_name"; fi; }
+idle_for() { local v="idle_$1"; echo "${!v}"; }
+pid_for() { local v="pid_$(port_of "$1")"; echo "${!v}"; }
+for server in "${servers[@]}"; do eval "idle_$server=$(($(rss_of "$(pid_for "$server")") / 1024))"; done
 
-echo "| Server | Test | Connections | Requests/s | p50 | p99 |"
-echo "| --- | --- | --- | ---: | ---: | ---: |"
+go_name="Go $(go env GOVERSION | sed 's/go//') net/http, pgx"
+name_of() {
+    case $1 in
+        hex) echo "Hex, hex/postgres" ;;
+        go) echo "$go_name" ;;
+        node) echo "Node $(node --version | sed 's/v//'), pg, $cluster workers" ;;
+        bun) echo "Bun $(bun --version), Bun.sql, 1 process" ;;
+    esac
+}
+seconds=$(( ${duration%s} + 2 ))
+
+echo "| Server | Test | Connections | Requests/s | p50 | p99 | RSS idle / peak (MB) | CPU (cores) | CPU per request (µs) |"
+echo "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"
 for test in single queries20; do
     path=/db
     [[ $test == queries20 ]] && path=/queries/20
     for c in $conns; do
-        : >"$work/hex.txt"
-        : >"$work/go.txt"
+        for server in "${servers[@]}"; do : >"$work/$server.txt"; done
         for _ in $(seq 1 "$rounds"); do
-            "$work/load" -addr "127.0.0.1:$hex_port" -path "$path" -c "$c" -d "$duration" -w 2s >>"$work/hex.txt"
-            "$work/load" -addr "127.0.0.1:$go_port" -path "$path" -c "$c" -d "$duration" -w 2s >>"$work/go.txt"
+            for server in "${servers[@]}"; do
+                port=$(port_of "$server")
+                measure "$port" "$(pid_for "$server")" "$path" "$c" >>"$work/$server.txt"
+            done
         done
-        for server in hex go; do
-            read -r rps _ _ p50 _ p99 _ < <(sort -n "$work/$server.txt" | sed -n "$(((rounds + 1) / 2))p")
-            echo "| $(name_of "$server") | $test | $c | $rps | $p50 | $p99 |"
-            if [[ -n ${RESULTS_DB:-} ]]; then
+        for server in "${servers[@]}"; do
+            read -r rps _ _ p50 _ p99 _ failed peak cpu < <(sort -n "$work/$server.txt" | sed -n "$(((rounds + 1) / 2))p")
+            cores=$(awk -v c="$cpu" -v s="$seconds" 'BEGIN { printf "%.2f", c / s }')
+            per=$(awk -v c="$cpu" -v r="$rps" -v s="$seconds" 'BEGIN { if (r > 0) printf "%.0f", c * 1e6 / (r * s); else print "-" }')
+            echo "| $(name_of "$server") | $test | $c | $rps | $p50 | $p99 | $(idle_for "$server") / $peak | $cores | $per |"
+            if [[ -n ${RESULTS_DB:-} && ($server == hex || $server == go) ]]; then
                 printf 'db.%s.%s.%s.rps\t%s\treq/s\n' "$test" "$c" "$server" "$rps" >>"$RESULTS_DB"
             fi
         done
