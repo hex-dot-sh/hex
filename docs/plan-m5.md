@@ -2463,7 +2463,7 @@ Cara kerja F11:
       `sqlite_driver_from_the_registry` kini memakai 0.1.5 tanpa
       peringatan.
 
-- [ ] **R15: Cache, `hex.lock` dan LSP** (CLI, `hex-types`).
+- [x] **R15: Cache, `hex.lock` dan LSP** (CLI, `hex-types`).
   - **Tanpa jaringan:** `fetch` membaca `index.toml` sebelum melihat cache
     dan `solve` memuat semua katalog di `Pins::Exact`, jadi setiap build
     memanggil `curl` dan build offline gagal. Dengan `hex.lock` yang cocok
@@ -2478,6 +2478,34 @@ Cara kerja F11:
     hasilnya disimpan sampai pohonnya berubah.
   - **Test:** build offline dengan cache lengkap; snapshot error lock
     dengan versi `1.0.0/../x`.
+  - **Catatan hasil (2026-11-17):**
+    - **Tanpa jaringan:** kalau `hex.lock` cocok dengan `hex.toml` dan
+      `registry::cache_is_complete` benar (setiap arsip di cache punya
+      sha256 yang sama dengan lock, dan pohon hasil ekstraknya utuh),
+      `resolve_versions` tidak memanggil `solve`, dan paket diambil lewat
+      `cached()`. Tidak ada `index.toml` yang dibaca. Kalau ada yang
+      kurang atau berubah, jalur lama (registry) dipakai.
+      - Registry berupa direktori tetap dicek keberadaannya di awal;
+        yang diuji adalah registry URL.
+    - **`hex.lock` diperiksa:** `parse_lock` menolak nama yang bukan id
+      paket, versi yang bukan `x.y.z` dan checksum yang bukan sha256,
+      dengan nomor barisnya. `cached()` menolak versi seperti itu juga.
+    - **Pemeriksaan pohon:** `check_tree` tidak lagi menelusuri
+      `<crate>/target/`. Pohon yang sudah lolos diingat lewat ukuran dan
+      waktu ubah tiap file; selama itu sama, file tidak dibaca ulang. Ini
+      berlaku untuk LSP (setiap pemeriksaan ulang dan `rename`) dan CLI.
+    - **Test:**
+      - `a_current_lock_and_a_full_cache_need_no_registry` (package.rs):
+        build kedua jalan setelah registry dihapus; lock dengan versi
+        `0.1.0/../x` ditolak (snapshot); file cache yang diubah membuat
+        build kembali bertanya ke registry.
+      - unit `an_extracted_tree_is_checked_without_cargos_output`.
+    - **Perubahan perilaku:** versi di registry yang checksum-nya diubah
+      tidak lagi ditolak selama lock cocok dan cache lengkap, karena
+      registry tidak ditanya sama sekali (seperti Cargo). Begitu registry
+      ditanya, misalnya dengan cache kosong, versi itu tetap ditolak.
+      Test `a_version_is_fetched_from_the_local_registry` disesuaikan.
+
 - [ ] **R16: Stdlib dikenali dari akarnya, bukan dari jalurnya**
   (`stdlib::is_source`, dipakai `resolve.rs`). Sekarang file apa pun di
   `.../lib/std/<nama>.hex` mendapat aturan stdlib: `pub let` tanpa isi

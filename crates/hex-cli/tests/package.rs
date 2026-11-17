@@ -946,10 +946,21 @@ fn a_version_is_fetched_from_the_local_registry() {
     let mut flipped = text.clone().into_bytes();
     flipped[at] = if flipped[at] == b'0' { b'1' } else { b'0' };
     std::fs::write(&index, flipped).unwrap();
+    // With the lock current and the cache complete, the registry is not
+    // asked at all (R15): the build goes on with what the lock names.
     let built = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("build")
         .current_dir(&app)
         .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    // Once it is asked, for an empty cache, the changed version is
+    // refused.
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", root.path().join("cache-empty"))
         .output()
         .unwrap();
     assert_eq!(built.status.code(), Some(1), "{built:?}");
@@ -3179,4 +3190,89 @@ fn native_crates_from_a_registry_build_locked() {
     let stderr = String::from_utf8_lossy(&built.stderr)
         .replace(&registry.display().to_string(), "<registry>");
     insta::assert_snapshot!(stderr);
+}
+
+#[test]
+fn a_current_lock_and_a_full_cache_need_no_registry() {
+    // R15: with a `hex.lock` that fits `hex.toml` and every package of it
+    // in the cache (each archive with the lock's sha256, its files as they
+    // were extracted), a build asks no registry: here the registry is gone.
+    // A cached file that changed sends it back to the registry. A lock
+    // whose version is a path is refused, with its line.
+    runtime();
+    let root = TempDir::new("offline");
+    let reg = root.path().join("reg");
+    let cache = root.path().join("cache");
+    let base = root.path().join("base");
+    write_pkg(
+        &base,
+        "base",
+        "",
+        &[("src/hi.hex", "pub let hi = (): string => \"hi\"\n")],
+    );
+    publish(&base, &reg);
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        // A registry by URL, read with `curl`, as one on the network is.
+        &format!(
+            "\n[dependencies]\nbase = \"0.1\"\n\n[registry]\nurl = \"file://{}\"\n",
+            reg.display()
+        ),
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Base.Hi.hi())\n  Ok()\n}\n",
+        )],
+    );
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .env("HEX_CACHE", &cache)
+            .output()
+            .unwrap()
+    };
+    let first = build();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let lock = std::fs::read_to_string(app.join("hex.lock")).unwrap();
+
+    std::fs::rename(&reg, root.path().join("reg-gone")).unwrap();
+    let offline = build();
+    assert!(
+        offline.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offline.stderr)
+    );
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "hi\n");
+    assert_eq!(std::fs::read_to_string(app.join("hex.lock")).unwrap(), lock);
+
+    // A lock whose version would be a path in the cache.
+    std::fs::write(
+        app.join("hex.lock"),
+        lock.replace("version = \"0.1.0\"", "version = \"0.1.0/../x\""),
+    )
+    .unwrap();
+    let refused = build();
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&refused.stderr)
+        .replace(&app.canonicalize().unwrap().display().to_string(), "<app>")
+        .replace(&app.display().to_string(), "<app>");
+    insta::assert_snapshot!(stderr);
+    std::fs::write(app.join("hex.lock"), &lock).unwrap();
+
+    // A cached file was changed: not used as it is; the registry is asked,
+    // and it is gone.
+    let cached = cache.join("base/@0.1.0/src/hi.hex");
+    std::fs::write(&cached, "pub let hi = (): string => \"changed\"\n").unwrap();
+    let changed = build();
+    assert_eq!(changed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&changed.stderr);
+    assert!(stderr.contains("index.toml"), "{stderr}");
 }

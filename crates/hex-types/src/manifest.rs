@@ -140,6 +140,7 @@ pub fn mounts(
             resolved: std::collections::BTreeMap::new(),
             lock_write: None,
             editor,
+            offline: false,
             aliases: Vec::new(),
             local: local_modules(&root)
                 .into_iter()
@@ -191,6 +192,9 @@ struct Walk<'a> {
     resolved: std::collections::BTreeMap<String, crate::registry::Solved>,
     /// For an editor: no download, no `hex.lock` written.
     editor: bool,
+    /// `hex.lock` is current and the cache holds all it lists: the
+    /// packages come from the cache, with no registry (R15).
+    offline: bool,
     /// Written when `hex.toml` changed or there is no lock yet (T105).
     lock_write: Option<(
         String,
@@ -278,6 +282,15 @@ fn resolve_versions(
         None => crate::registry::Pins::None,
     };
     let current = matches!(pins, crate::registry::Pins::Exact(_));
+    // Nothing to choose and nothing to download: no registry is asked, so
+    // a build works without a network (R15).
+    if let (true, Some(lock)) = (current, &lock) {
+        if crate::registry::cache_is_complete(&lock.packages) {
+            walk.resolved = lock.packages.clone();
+            walk.offline = true;
+            return;
+        }
+    }
     match crate::registry::solve(registry, &roots, pins) {
         Ok(solved) => {
             if !current {
@@ -429,7 +442,7 @@ fn walk_deps(
                     }
                     continue;
                 };
-                let fetched = if walk.editor {
+                let fetched = if walk.editor || walk.offline {
                     crate::registry::cached(&dep.key, &solved.version)
                 } else {
                     crate::registry::fetch(&registry, &dep.key, &solved.version, *span)

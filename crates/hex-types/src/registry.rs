@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 use hex_syntax::{Diagnostic, Span};
 
@@ -321,11 +322,40 @@ pub fn cached(id: &str, version: &str) -> Result<PathBuf, Diagnostic> {
         .with_help("run `hex build` once to fetch it")
     };
     let rel = package_rel(id).map_err(|_| missing())?;
+    // As `fetch`: a version from `hex.lock` is never a path (R15).
+    if !is_exact_version(version) {
+        return Err(missing());
+    }
     let extracted = cache_dir()?.join(rel).join(format!("@{version}"));
     if !extracted.is_dir() || native_crate(&extracted).is_err() || check_tree(&extracted).is_err() {
         return Err(missing());
     }
     Ok(extracted)
+}
+
+/// Whether the cache holds every package of `packages`, the versions of a
+/// `hex.lock`, as the lock says: each archive with the lock's sha256, and
+/// its files as they were extracted. A build whose lock is current then
+/// needs no registry at all (R15), and works without a network.
+pub fn cache_is_complete(packages: &BTreeMap<String, Solved>) -> bool {
+    let Ok(cache) = cache_dir() else {
+        return false;
+    };
+    packages.iter().all(|(id, solved)| {
+        let Ok(rel) = package_rel(id) else {
+            return false;
+        };
+        if !is_exact_version(&solved.version) {
+            return false;
+        }
+        let home = cache.join(rel);
+        let archive = home.join(format!("@{}.tar.gz", solved.version));
+        let extracted = home.join(format!("@{}", solved.version));
+        std::fs::read(&archive).is_ok_and(|bytes| hex_encode(&sha256(&bytes)) == solved.checksum)
+            && extracted.is_dir()
+            && native_crate(&extracted).is_ok()
+            && check_tree(&extracted).is_ok()
+    })
 }
 
 /// The file in an extracted package that lists its files and their sha256.
@@ -397,7 +427,19 @@ fn generated(rel: &str, native: Option<&str>, locked: bool) -> bool {
 /// The regular files under `dir`, relative and sorted. A symbolic link or
 /// anything else that is not a file or directory is an error.
 fn files_under(dir: &Path) -> Result<Vec<String>, String> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
+    files_except(dir, None)
+}
+
+/// [`files_under`], without what is under the directory `skip` (relative):
+/// cargo's `target/` in an extracted package, which holds thousands of
+/// files that a build may write as it likes (R15).
+fn files_except(dir: &Path, skip: Option<&str>) -> Result<Vec<String>, String> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        skip: Option<&str>,
+        out: &mut Vec<String>,
+    ) -> Result<(), String> {
         let entries =
             std::fs::read_dir(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
         for entry in entries {
@@ -412,7 +454,9 @@ fn files_under(dir: &Path) -> Result<Vec<String>, String> {
                 .to_string_lossy()
                 .replace('\\', "/");
             if kind.is_dir() {
-                walk(root, &path, out)?;
+                if skip != Some(rel.as_str()) {
+                    walk(root, &path, skip, out)?;
+                }
             } else if kind.is_file() {
                 out.push(rel);
             } else {
@@ -422,7 +466,7 @@ fn files_under(dir: &Path) -> Result<Vec<String>, String> {
         Ok(())
     }
     let mut out = Vec::new();
-    walk(dir, dir, &mut out)?;
+    walk(dir, dir, skip, &mut out)?;
     out.sort();
     Ok(out)
 }
@@ -444,7 +488,52 @@ fn write_tree(dir: &Path) -> Result<(), String> {
 /// Whether the files of an extracted package are those [`write_tree`]
 /// recorded: none changed, none missing, and none added except what a
 /// build generates. Otherwise what differs.
+///
+/// A tree found unchanged is remembered by the size and time of each of
+/// its files, and not read again until one of those differs (R15): an
+/// editor checks every dependency at each keystroke's check.
 fn check_tree(dir: &Path) -> Result<(), String> {
+    static CHECKED: Mutex<Option<HashMap<PathBuf, Vec<Seen>>>> = Mutex::new(None);
+    let native = native_crate(dir)?;
+    let target = native.as_ref().map(|native| format!("{native}/target"));
+    let files = files_except(dir, target.as_deref())?;
+    let seen: Vec<Seen> = files
+        .iter()
+        .map(|rel| {
+            let meta = std::fs::metadata(dir.join(rel)).ok();
+            Seen {
+                rel: rel.clone(),
+                len: meta.as_ref().map_or(0, std::fs::Metadata::len),
+                modified: meta.and_then(|m| m.modified().ok()),
+            }
+        })
+        .collect();
+    {
+        let checked = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+        if checked.as_ref().and_then(|c| c.get(dir)) == Some(&seen) {
+            return Ok(());
+        }
+    }
+    check_files(dir, native.as_deref(), files)?;
+    CHECKED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(dir.to_path_buf(), seen);
+    Ok(())
+}
+
+/// A file of a checked tree, as it was when it was checked.
+#[derive(PartialEq)]
+struct Seen {
+    rel: String,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+/// [`check_tree`], reading every file of `files`, those under `dir` but
+/// cargo's output.
+fn check_files(dir: &Path, native: Option<&str>, files: Vec<String>) -> Result<(), String> {
     let list =
         std::fs::read_to_string(dir.join(TREE)).map_err(|_| format!("`{TREE}` is missing"))?;
     let mut recorded = BTreeMap::new();
@@ -453,12 +542,10 @@ fn check_tree(dir: &Path) -> Result<(), String> {
         recorded.insert(rel.to_string(), sum.to_string());
     }
     // `hex.toml` is in the list, so what it says of `[native]` is checked.
-    let native = native_crate(dir)?;
-    let locked = native
-        .as_ref()
-        .is_some_and(|native| recorded.contains_key(&format!("{native}/Cargo.lock")));
-    for rel in files_under(dir)? {
-        if generated(&rel, native.as_deref(), locked) {
+    let locked =
+        native.is_some_and(|native| recorded.contains_key(&format!("{native}/Cargo.lock")));
+    for rel in files {
+        if generated(&rel, native, locked) {
             recorded.remove(&rel);
             continue;
         }
@@ -1199,6 +1286,31 @@ fn parse_lock(text: &str) -> Result<Lock, String> {
         let what = format!("package `{name}`");
         let version = string_field(record, "version", &what)?;
         let checksum = string_field(record, "checksum", &what)?;
+        // What a build makes paths of (R15): a package id, and `x.y.z`.
+        let line = |value: &str| {
+            let quoted = format!("\"{value}\"");
+            text.lines()
+                .position(|l| l.contains(&quoted))
+                .map_or(String::new(), |n| format!("line {}: ", n + 1))
+        };
+        if package_rel(&name).is_err() {
+            return Err(format!(
+                "{}`{name}` is not a package id, which is names separated by `/`",
+                line(&name)
+            ));
+        }
+        if !is_exact_version(&version) {
+            return Err(format!(
+                "{}{what} has the version `{version}`, which is not `x.y.z`",
+                line(&version)
+            ));
+        }
+        if checksum.len() != 64 || !checksum.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!(
+                "{}{what} has a checksum that is not a sha256",
+                line(&checksum)
+            ));
+        }
         if packages
             .insert(name.clone(), Solved { version, checksum })
             .is_some()
@@ -1813,5 +1925,55 @@ mod tests {
             error.diagnostic
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_extracted_tree_is_checked_without_cargos_output() {
+        // R15: the files of an extracted package are checked against what
+        // was extracted, but for cargo's `target/` of its native crate,
+        // which is not walked at all; a tree found unchanged is not read
+        // again until a file's size or time differs.
+        let dir = std::env::temp_dir().join(format!("hex-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("ffi/src")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            "[package]\nname = \"p\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"ffi\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/a.hex"), "pub let a = 1\n").unwrap();
+        std::fs::write(dir.join("ffi/src/lib.rs"), "// lib\n").unwrap();
+        std::fs::write(dir.join("ffi/Cargo.lock"), "# lock\n").unwrap();
+        write_tree(&dir).unwrap();
+        assert_eq!(check_tree(&dir), Ok(()));
+        assert_eq!(locked_native(&dir), Some(true));
+        // What a build writes: cargo's output, and the bindings.
+        std::fs::create_dir_all(dir.join("ffi/target/debug")).unwrap();
+        std::fs::write(dir.join("ffi/target/debug/lib.a"), "built").unwrap();
+        std::fs::write(dir.join("src/native.hex"), "// bindings\n").unwrap();
+        assert_eq!(check_tree(&dir), Ok(()));
+        let files = files_except(&dir, Some("ffi/target")).unwrap();
+        assert!(
+            !files.iter().any(|f| f.starts_with("ffi/target")),
+            "{files:?}"
+        );
+        // The lock came with the archive: it may not change.
+        std::fs::write(dir.join("ffi/Cargo.lock"), "# another lock\n").unwrap();
+        assert_eq!(
+            check_tree(&dir),
+            Err("`ffi/Cargo.lock` was changed".to_string())
+        );
+        std::fs::write(dir.join("ffi/Cargo.lock"), "# lock\n").unwrap();
+        assert_eq!(check_tree(&dir), Ok(()));
+        std::fs::write(dir.join("src/a.hex"), "pub let a = 22\n").unwrap();
+        assert_eq!(check_tree(&dir), Err("`src/a.hex` was changed".to_string()));
+        std::fs::write(dir.join("src/extra.hex"), "").unwrap();
+        std::fs::write(dir.join("src/a.hex"), "pub let a = 1\n").unwrap();
+        assert_eq!(
+            check_tree(&dir),
+            Err("`src/extra.hex` was added".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
