@@ -321,9 +321,14 @@ pub(super) fn serve(
     let mut open: Vec<Open> = Vec::new();
     let wake = Arc::new(Mutex::new(None::<std::task::Waker>));
     let mut closing = false;
+    // The first stream comes within the header time from the start, as
+    // the first request of HTTP/1.1 (D120, R10).
+    let mut first = Some(deadline);
     loop {
         let (scope, deadline) = if closing {
             (&state.work, Instant::now() + limits.grace_time)
+        } else if let Some(first) = first {
+            (&state.idle, first)
         } else {
             (&state.idle, Instant::now() + limits.idle_time)
         };
@@ -343,6 +348,7 @@ pub(super) fn serve(
         });
         match next {
             Run::Done(Some(Ok((request, respond)))) => {
+                first = None;
                 let parts = Arc::new(Mutex::new(Parts {
                     respond: Some(respond),
                     send: None,

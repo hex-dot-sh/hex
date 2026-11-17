@@ -2279,7 +2279,7 @@ Cara kerja F11:
       yang tidak dipakai benchmark mana pun. A/B HTTP/1.1 di R6–R8 sudah
       menunjukkan angka yang sama.
 
-- [ ] **R10: Batas koneksi server** (D120): batas dari `RLIMIT_NOFILE`
+- [x] **R10: Batas koneksi server** (D120): batas dari `RLIMIT_NOFILE`
   dikurangi cadangan (10%, paling sedikit 64); saat penuh server berhenti
   `accept` dan koneksi idle terlama ditutup. Handshake TLS dan head
   request pertama dalam batas header (10 detik). `Net.serve` dan
@@ -2287,6 +2287,37 @@ Cara kerja F11:
   EMFILE menunggu koneksi tertutup, bukan tidur 10 ms. Dicatat di stdlib
   §5. **Test:** batas descriptor kecil (`setrlimit`), koneksi lebih banyak
   dari batas, dan klien yang diam setelah TCP.
+  - **Catatan hasil (2026-11-17):** `hex-runtime/src/conns.rs`.
+    - **Batas:** `limit()` adalah `RLIMIT_NOFILE` soft dikurangi cadangan
+      (sepersepuluh, paling sedikit 64), dihitung sekali. `Slot` menghitung
+      koneksi terbuka di `Http.serve`, `Net.serve` dan `Tls.serve`
+      bersama-sama.
+    - **Saat penuh:** loop `accept` memanggil `wait_for_room`. HTTP lebih
+      dulu menutup koneksi idle terlama (`evict_idlest`), lalu menunggu
+      ada `Slot` yang dilepas, dengan park dan bukan tidur; pembatalan saat
+      shutdown tetap berlaku.
+    - **EMFILE:** `accept` yang gagal menunggu sampai ada koneksi tertutup
+      atau satu detik, bukan tidur 10 ms.
+    - **Koneksi idle:** setiap koneksi HTTP/1.1 didaftarkan sekali saat
+      dibuka (`Idle`), dengan scope miliknya di dalam `state.idle`.
+      Menunggu request hanya menulis cap waktu atomik, jadi jalur
+      keep-alive tidak mendapat mutex atau alokasi baru per request.
+    - **Batas waktu koneksi baru:** handshake TLS dan head request
+      pertama sejak koneksi dibuka dalam `header_time` (10 detik),
+      demikian juga handshake dan stream pertama HTTP/2. Request
+      berikutnya tetap memakai idle 60 detik.
+    - **Spec:** stdlib §5, butir Connection limit.
+    - **Test:**
+      - unit `the_limit_leaves_a_reserve`;
+      - e2e `a_server_at_its_connection_limit_closes_idle_ones`:
+        `ulimit -n 128` (batas 64), 150 klien diam, request baru tetap
+        dijawab, klien diam pertama langsung ditutup, dan yang terakhir
+        ditutup setelah sekitar 10 detik.
+    - **Penjaga:** jalur keep-alive HTTP/1.1 berubah, jadi diukur A/B
+      bergantian dengan binary sebelum T153. 256 koneksi, tiga ronde:
+      median baru 156 rb vs 137 rb req/s. 64 koneksi, enam ronde: median
+      baru sekitar 153 rb vs 141 rb req/s. Tidak lebih lambat.
+
 - [ ] **R11: Batas bawaan `Http.fetch`** (D121): tanpa `~timeout`, head
   jawaban dalam 300 detik dan jeda body paling lama 300 detik
   (`Error(TimedOut)`); body paling besar 64 MB

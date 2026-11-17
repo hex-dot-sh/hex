@@ -9367,3 +9367,69 @@ fn many_short_tasks_that_sleep_and_read_files() {
         assert_eq!(run.status, 0, "round {round}");
     }
 }
+
+#[test]
+fn a_server_at_its_connection_limit_closes_idle_ones() {
+    // R10 (D120): with `ulimit -n 128`, `Http.serve` keeps at most 64
+    // connections (128 less a reserve of 64). Clients that connect and say
+    // nothing fill it; the server then closes the longest idle one to take
+    // a new one, so a client that asks is still answered, rather than
+    // every descriptor being held. A connection that sends nothing is
+    // closed after the header time (10 s), not the idle time (60 s).
+    use std::io::{Read, Write};
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("ok")))
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}
+"#;
+    let dir = workdir("connlimit");
+    let file = dir.join("connlimit.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let port = free_port();
+    let child = Command::new("sh")
+        .arg("-c")
+        .arg(format!("ulimit -n 128 && exec ./connlimit {port}"))
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server = Served::wait(child, port, dir);
+    let started = Instant::now();
+    let mut silent = Vec::new();
+    for _ in 0..150 {
+        let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        silent.push(stream);
+    }
+    // Asking still works: an idle connection makes room.
+    let answer = server.get("GET", "/");
+    assert!(answer.ends_with("\n\nok"), "{answer}");
+    // The first silent ones were closed to make room, at once.
+    let mut first = silent.remove(0);
+    let mut buf = [0u8; 16];
+    assert_eq!(first.read(&mut buf).unwrap_or(0), 0);
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    // The last ones are closed by the header time.
+    let mut last = silent.pop().unwrap();
+    let _ = last.write_all(b"");
+    assert_eq!(last.read(&mut buf).unwrap_or(0), 0);
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_secs(8) && waited < Duration::from_secs(14),
+        "{waited:?}"
+    );
+    drop(silent);
+    let run = server.stop();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}

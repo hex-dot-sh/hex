@@ -437,10 +437,15 @@ pub(crate) fn accept_one(
             }
         }
         Err(e) if e.kind() == ErrorKind::Interrupted => Ok(None),
-        // Out of descriptors, or the client left first: again in a moment.
+        Err(e) if e.kind() == ErrorKind::ConnectionAborted => Ok(None),
+        // Out of descriptors: again once a connection closes, or after a
+        // second (R10).
         Err(_) => {
-            crate::reactor::sleep(Duration::from_millis(10));
-            Ok(None)
+            if crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
+                Ok(None)
+            } else {
+                Err(Wait::Cancelled)
+            }
         }
     }
 }
@@ -547,12 +552,19 @@ pub(crate) unsafe fn serve_with(
         all.push(Arc::downgrade(&serving));
     }
     serving.accept.run(|| loop {
+        // At the limit of connections, new ones wait in the kernel's
+        // backlog (D120, R10).
+        if !crate::conns::wait_for_room(false) {
+            break;
+        }
         match accept_one(listener, registration, forever()) {
             Ok(Some(socket)) => {
                 let serving = serving.clone();
                 let open = open.clone();
                 serving.open.fetch_add(1, Ordering::AcqRel);
+                let slot = crate::conns::open();
                 let spawned = crate::sched::spawn(move || {
+                    let _slot = slot;
                     serving.work.run(|| {
                         let peer = socket.peer_text();
                         if let Some(object) = open(socket) {

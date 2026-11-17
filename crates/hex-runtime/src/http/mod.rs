@@ -394,12 +394,19 @@ impl Server {
         let registration = register(&mut self.listener, Interest::READABLE)?;
         let limits = Arc::new(limits);
         state.accept.run(|| loop {
+            // At the limit of connections (D120, R10): the longest idle one
+            // closes, and new ones wait in the kernel's backlog.
+            if !crate::conns::wait_for_room(true) {
+                break;
+            }
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
                     let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
                     let tls = self.tls.clone();
+                    let slot = crate::conns::open();
                     let spawned = crate::sched::spawn(move || {
+                        let _slot = slot;
                         connection(stream, tls, &state, &limits, &handler);
                     });
                     if spawned.is_err() {
@@ -414,9 +421,15 @@ impl Server {
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                // Out of descriptors, or the client left first: try again
-                // in a moment.
-                Err(_) => crate::reactor::sleep(Duration::from_millis(10)),
+                Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+                // Out of descriptors: an idle connection closes, or one
+                // closes on its own, or a second passes (R10).
+                Err(_) => {
+                    crate::conns::evict_idlest();
+                    if !crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
+                        break;
+                    }
+                }
             }
         });
         drop(registration);
@@ -597,18 +610,32 @@ fn connection(
         buf: Vec::new(),
         tls,
     };
+    // The TLS handshake and the head of the first request come within the
+    // header time from the start (D120, R10); later requests within the
+    // idle time, then the header time.
+    let first_deadline = Instant::now() + limits.header_time;
+    let idle = crate::conns::idle(state.idle.run(crate::scope::Cancel::inside));
     let mut first = true;
     loop {
         if conn.buf.is_empty() {
-            let deadline = Instant::now() + limits.idle_time;
-            // A shutdown closes a connection waiting here, silently.
-            if state.idle.run(|| conn.fill(deadline)).is_err() || state.idle.is_cancelled() {
+            let deadline = if first {
+                first_deadline
+            } else {
+                Instant::now() + limits.idle_time
+            };
+            // A shutdown, or the limit of connections, closes a connection
+            // waiting here, silently.
+            if idle.wait(|| conn.fill(deadline)).is_err()
+                || state.idle.is_cancelled()
+                || idle.evicted()
+            {
                 return;
             }
         }
+        let is_first = std::mem::take(&mut first);
         // The handshake is done with the first bytes: HTTP/2 when it chose
         // `h2`.
-        if std::mem::take(&mut first)
+        if is_first
             && conn
                 .tls
                 .as_ref()
@@ -626,9 +653,10 @@ fn connection(
             return;
         }
         let _busy = Busy::new(state);
+        let head_deadline = is_first.then_some(first_deadline);
         let keep = state
             .work
-            .run(|| request(&mut conn, state, limits, handler));
+            .run(|| request(&mut conn, state, limits, handler, head_deadline));
         match keep {
             Ok(true) => {}
             Ok(false) => return conn.close(),
@@ -654,6 +682,7 @@ fn request(
     state: &State,
     limits: &Limits,
     handler: &Handler,
+    head_deadline: Option<Instant>,
 ) -> Result<bool, Option<(u16, &'static str)>> {
     let refuse = |reject: Reject| {
         Some(match reject {
@@ -666,7 +695,7 @@ fn request(
         Stop::TimedOut => Some((408, "request timeout")),
         _ => None,
     };
-    let deadline = Instant::now() + limits.header_time;
+    let deadline = head_deadline.unwrap_or_else(|| Instant::now() + limits.header_time);
     let (head, used) = loop {
         match parse::head(&conn.buf, limits) {
             Ok(Some(found)) => break found,
