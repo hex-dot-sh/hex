@@ -3,7 +3,8 @@
 //! Layout: the [`Header`], the length in bytes as a `u64`, then the bytes.
 //! A literal is a static object of the same layout in the program's data.
 
-use crate::object::{hex_alloc, Header, HEADER_SIZE};
+use crate::object::{count_word, hex_alloc, hex_dec, size_of_object, Header, HEADER_SIZE, SHARED};
+use std::sync::atomic::Ordering;
 
 /// Where the bytes of a string start.
 pub const STRING_DATA: usize = HEADER_SIZE + 8;
@@ -60,6 +61,275 @@ pub unsafe fn joined(parts: &[*const Header]) -> *mut Header {
         at = at.add(part.len());
     }
     object
+}
+
+/// `a`, which the caller hands over, with room after its text for `extra`
+/// more bytes (R17): `a` itself when nothing else holds it and its memory
+/// has the room, else a new string with its bytes, and `a` released. So a
+/// string a variable alone holds grows where it is, as in
+/// ``s = `${s}ab` ``, and a loop of such appends copies each byte a few
+/// times, not once for each append.
+///
+/// The room is what the object's `size` says beyond its text: a string
+/// made for a template has some, and one that outgrew it gets half as
+/// much again, or an eighth the first time, when it may be the only
+/// append it ever sees.
+///
+/// # Safety
+///
+/// `a` must be a live string of which the caller owns a reference; the
+/// string returned has the length of `a`, which the caller sets once it
+/// has written the bytes.
+unsafe fn with_room(a: *mut Header, extra: usize) -> *mut Header {
+    let len = bytes(a).len();
+    let Some(need) = (STRING_DATA + len).checked_add(extra) else {
+        crate::panic::panic_message("out of memory", None)
+    };
+    let count = count_word(a);
+    // As in `hex_is_unique`: the threads that released the other
+    // references are done with it.
+    let rc = count.load(Ordering::Acquire);
+    let mine = rc == 1 || rc == SHARED + 1;
+    let size = size_of_object(a) as usize;
+    if mine && need <= size {
+        if rc != 1 {
+            // No other thread can reach it any more.
+            count.store(1, Ordering::Relaxed);
+            crate::stats::count(|c| crate::stats::bump(&c.unshared, 1));
+        }
+        return a;
+    }
+    let size = if !mine {
+        need
+    } else if size > STRING_DATA + len {
+        need.saturating_add(need / 2)
+    } else {
+        need.saturating_add((need / 8).max(16))
+    };
+    let object = hex_alloc(size as u64, None);
+    let base = object as *mut u8;
+    (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
+    std::ptr::copy_nonoverlapping(
+        (a as *const u8).add(STRING_DATA),
+        base.add(STRING_DATA),
+        len,
+    );
+    hex_dec(a);
+    object
+}
+
+/// `a`, handed over, followed by `text`: in `a` itself where
+/// [`with_room`] allows.
+///
+/// # Safety
+///
+/// As [`with_room`]; `text` must not be the bytes of `a`.
+pub(crate) unsafe fn append_bytes(a: *mut Header, text: &[u8]) -> *mut Header {
+    let object = with_room(a, text.len());
+    let base = object as *mut u8;
+    let len = (base.add(HEADER_SIZE) as *const u64).read() as usize;
+    std::ptr::copy_nonoverlapping(text.as_ptr(), base.add(STRING_DATA + len), text.len());
+    (base.add(HEADER_SIZE) as *mut u64).write((len + text.len()) as u64);
+    object
+}
+
+/// `a`, handed over, followed by the strings `parts`, which are borrowed
+/// and none of which is `a`.
+unsafe fn appended(a: *mut Header, parts: &[*const Header]) -> *mut Header {
+    let extra = parts.iter().map(|p| bytes(*p).len()).sum();
+    let object = with_room(a, extra);
+    let base = object as *mut u8;
+    let len = (base.add(HEADER_SIZE) as *const u64).read() as usize;
+    let mut at = base.add(STRING_DATA + len);
+    for part in parts {
+        let part = bytes(*part);
+        std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
+        at = at.add(part.len());
+    }
+    (base.add(HEADER_SIZE) as *mut u64).write((len + extra) as u64);
+    object
+}
+
+/// `a` followed by `b`, as [`crate::show::hex_string_concat`] gives, but
+/// taking over `a`: the compiler calls it where `a` is used for the last
+/// time, so that a string nothing else holds grows in place (R17).
+///
+/// # Safety
+///
+/// `a` and `b` must be live strings, and not the same variable's; the
+/// caller owns a reference to `a`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append(a: *mut Header, b: *const Header) -> *mut Header {
+    appended(a, &[b])
+}
+
+/// The same for two more strings.
+///
+/// # Safety
+///
+/// As [`hex_string_append`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append3(
+    a: *mut Header,
+    b: *const Header,
+    c: *const Header,
+) -> *mut Header {
+    appended(a, &[b, c])
+}
+
+/// The same for three more strings.
+///
+/// # Safety
+///
+/// As [`hex_string_append`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append4(
+    a: *mut Header,
+    b: *const Header,
+    c: *const Header,
+    d: *const Header,
+) -> *mut Header {
+    appended(a, &[b, c, d])
+}
+
+/// A new, empty string with room for `room` bytes: what a template of
+/// many parts, or with numbers in it, is written into (R17).
+#[no_mangle]
+pub extern "C" fn hex_string_with(room: u64) -> *mut Header {
+    let Some(size) = (STRING_DATA as u64).checked_add(room) else {
+        crate::panic::panic_message("out of memory", None)
+    };
+    // SAFETY: a size beyond the header; the length is zero, as allocated.
+    unsafe { hex_alloc(size, None) }
+}
+
+/// A new string with the text of `a`, which is borrowed, and room for
+/// `room` more bytes: the start of a template whose first part is a
+/// string.
+///
+/// # Safety
+///
+/// `a` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_start(a: *const Header, room: u64) -> *mut Header {
+    let text = bytes(a);
+    let Some(size) = ((STRING_DATA + text.len()) as u64).checked_add(room) else {
+        crate::panic::panic_message("out of memory", None)
+    };
+    let object = hex_alloc(size, None);
+    let base = object as *mut u8;
+    (base.add(HEADER_SIZE) as *mut u64).write(text.len() as u64);
+    std::ptr::copy_nonoverlapping(text.as_ptr(), base.add(STRING_DATA), text.len());
+    object
+}
+
+/// [`hex_string_start`] taking over `a`, where it is used for the last
+/// time: `a` itself when nothing else holds it and it has the room.
+///
+/// # Safety
+///
+/// `a` must be a live string of which the caller owns a reference.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_reserve(a: *mut Header, room: u64) -> *mut Header {
+    with_room(a, usize::try_from(room).unwrap_or(usize::MAX))
+}
+
+/// The decimal digits of `n`, with a `-` before them if `negative`.
+pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &[u8] {
+    let mut at = buffer.len();
+    loop {
+        at -= 1;
+        buffer[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if negative {
+        at -= 1;
+        buffer[at] = b'-';
+    }
+    &buffer[at..]
+}
+
+/// The text of a float as `Show` writes it (D6), without a string on the
+/// way for the usual lengths.
+pub(crate) fn with_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) -> R {
+    use std::fmt::Write;
+    struct Short([u8; 40], usize);
+    impl Write for Short {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            let end = self.1 + s.len();
+            let room = self.0.get_mut(self.1..end).ok_or(std::fmt::Error)?;
+            room.copy_from_slice(s.as_bytes());
+            self.1 = end;
+            Ok(())
+        }
+    }
+    let mut short = Short([0; 40], 0);
+    let text = match write!(short, "{x:?}") {
+        Ok(()) => &short.0[..short.1],
+        Err(_) => return then(crate::show::float_text(format!("{x:?}")).as_bytes()),
+    };
+    match text {
+        b"inf" => then(b"Infinity"),
+        b"-inf" => then(b"-Infinity"),
+        _ => then(text),
+    }
+}
+
+/// `a`, handed over, followed by the number as `Show` writes it, written
+/// straight after the text rather than made into a string first (R17).
+///
+/// # Safety
+///
+/// `a` must be a live string of which the caller owns a reference.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append_i64(a: *mut Header, n: i64) -> *mut Header {
+    append_bytes(a, digits(n.unsigned_abs(), n < 0, &mut [0; 20]))
+}
+
+/// # Safety
+///
+/// As [`hex_string_append_i64`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append_u64(a: *mut Header, n: u64) -> *mut Header {
+    append_bytes(a, digits(n, false, &mut [0; 20]))
+}
+
+/// # Safety
+///
+/// As [`hex_string_append_i64`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append_f64(a: *mut Header, x: f64) -> *mut Header {
+    with_float_text(x, |text| append_bytes(a, text))
+}
+
+/// # Safety
+///
+/// As [`hex_string_append_i64`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append_f32(a: *mut Header, x: f32) -> *mut Header {
+    with_float_text(x, |text| append_bytes(a, text))
+}
+
+/// # Safety
+///
+/// As [`hex_string_append_i64`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append_bool(a: *mut Header, b: bool) -> *mut Header {
+    append_bytes(a, if b { b"true" } else { b"false" })
+}
+
+/// The character itself, as in `${c}` (D6).
+///
+/// # Safety
+///
+/// As [`hex_string_append_i64`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_append_char(a: *mut Header, c: u32) -> *mut Header {
+    let c = char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER);
+    append_bytes(a, c.encode_utf8(&mut [0; 4]).as_bytes())
 }
 
 /// The length of `object` in bytes (`String.length`, D13).
@@ -407,7 +677,7 @@ pub unsafe fn bytes<'a>(object: *const Header) -> &'a [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::{hex_dec, live_objects, test_lock};
+    use crate::object::{hex_dec, hex_inc, hex_share, live_objects, test_lock};
 
     #[test]
     fn copies_the_bytes() {
@@ -546,4 +816,117 @@ mod tests {
             hex_dec(c);
         }
     }
+
+    #[test]
+    fn a_string_nothing_else_holds_grows_in_place() {
+        // R17: appending to a string the caller alone holds writes in it
+        // while it has the room, and gives it more than it asked for when
+        // it has none, so a loop of appends does not copy it every time.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let part = string("ab");
+            let mut s = string("");
+            let mut moves = 0;
+            for i in 1..=10_000 {
+                let before = s;
+                s = hex_string_append(s, part);
+                moves += usize::from(s != before);
+                assert_eq!(bytes(s).len(), 2 * i);
+            }
+            assert!(moves < 40, "{moves} copies for 10000 appends");
+            assert!(text(s).bytes().step_by(2).all(|b| b == b'a'));
+            assert_eq!((*s).rc, 1);
+            // With room asked for first, the parts after it all fit.
+            let t = hex_string_start(part, 30);
+            let u = hex_string_append4(t, part, s, part);
+            assert_ne!(u, t);
+            hex_dec(u);
+            let t = hex_string_reserve(hex_string_with(0), 40);
+            let mut u = hex_string_append3(t, part, part);
+            u = hex_string_append_i64(u, i64::MIN);
+            u = hex_string_append_u64(u, u64::MAX);
+            u = hex_string_append_bool(u, false);
+            u = hex_string_append_char(u, 'é' as u32);
+            assert_eq!(u, t);
+            assert_eq!(
+                text(u),
+                "abab-922337203685477580818446744073709551615falseé"
+            );
+            u = hex_string_append_f64(u, -0.0);
+            u = hex_string_append_f64(u, 1e21);
+            u = hex_string_append_f64(u, f64::NEG_INFINITY);
+            u = hex_string_append_f32(u, 0.1);
+            u = hex_string_append_f64(u, f64::NAN);
+            u = hex_string_append_i64(u, 0);
+            assert!(
+                text(u).ends_with("é-0.01e21-Infinity0.1NaN0"),
+                "{}",
+                text(u)
+            );
+            for object in [part, s, u] {
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_string_something_else_holds_is_copied() {
+        // A literal, a string with another reference, and one another
+        // thread may still hold are left as they are.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let part = string("!");
+            let held = hex_string_reserve(string("held"), 64);
+            hex_inc(held);
+            let copy = hex_string_append(held, part);
+            assert_ne!(copy, held);
+            assert_eq!((text(held), text(copy)), ("held", "held!"));
+            assert_eq!((*held).rc, 1);
+            // The size they make, with no room kept.
+            assert_eq!((*copy).size, (STRING_DATA + 5) as u64);
+
+            hex_share(held);
+            hex_inc(held);
+            let copy2 = hex_string_append_i64(held, 7);
+            assert_ne!(copy2, held);
+            assert_eq!((text(held), text(copy2)), ("held", "held7"));
+            // The last reference to a shared one: its owner's again.
+            let same = hex_string_append(held, part);
+            assert_eq!(same, held);
+            assert_eq!((text(same), (*same).rc), ("held!", 1));
+
+            static LITERAL: StaticString = StaticString {
+                header: Header {
+                    rc: crate::object::STATIC_RC,
+                    size: (STRING_DATA + 8) as u64,
+                    drop: None,
+                },
+                len: 2,
+                bytes: *b"hi      ",
+            };
+            let literal = &LITERAL as *const StaticString as *mut Header;
+            let hi = hex_string_append(literal, part);
+            assert_eq!(text(hi), "hi!");
+            assert_eq!(text(literal), "hi");
+            let hi2 = hex_string_reserve(literal, 3);
+            assert_ne!(hi2, literal);
+            assert_eq!(text(hi2), "hi");
+            for object in [part, copy, copy2, same, hi, hi2] {
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[repr(C)]
+    struct StaticString {
+        header: Header,
+        len: u64,
+        bytes: [u8; 8],
+    }
+    // SAFETY: never changed: its count says it is a literal.
+    unsafe impl Sync for StaticString {}
 }

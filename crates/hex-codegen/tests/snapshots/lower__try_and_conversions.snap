@@ -50,8 +50,7 @@ export fn hex_main(v0: obj) -> i32 {
       dec v1
     }
     v6: obj = str0
-    v7: obj = runtime hex_string_concat(v6, v5)
-    dec v6
+    v7: obj = runtime hex_string_append(v6, v5)
     dec v5
     v8: unit = runtime hex_console_error_string(v7)
     dec v7

@@ -1,0 +1,400 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "ir(\"type item = {name: string, tags: array<string>}\\n\\\n         let total = (n: int) => {\\n  let xs = [`a${n}`, `b${n}`]\\n  let mut sum = 0\\n  \\\n         for x in xs { sum = sum + String.length(x) }\\n  sum\\n}\\n\\\n         let names = (n: int) => {\\n  let items = [{name: `a${n}`, tags: [`t${n}`]}]\\n  let mut sum = 0\\n  \\\n         for it in items {\\n    sum = sum + String.length(it.name)\\n    \\\n         for t in it.tags { sum = sum + String.length(t) }\\n  }\\n  sum\\n}\\n\\\n         let found = (n: int) => {\\n  let xs = [`a${n}`]\\n  \\\n         for x in xs {\\n    if String.length(x) > 1 {\\n      Console.log(x)\\n      break\\n    }\\n  }\\n}\\n\\\n         let grown = (n: int) => {\\n  let mut xs = [`a${n}`]\\n  let x = xs[0]\\n  \\\n         xs->Array.push(x)\\n  String.length(x) + Array.length(xs)\\n}\\n\\\n         let longest = (n: int) => {\\n  let xs = [`a${n}`, `bb${n}`]\\n  let mut best = \\\"\\\"\\n  \\\n         for x in xs { if String.length(x) > String.length(best) { best = x } }\\n  best\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, Error.t> => {\\n  \\\n         found(1)\\n  Console.log(`${total(1)}${names(2)}${grown(3)}${longest(4)}`)\\n  Ok()\\n}\\n\")"
+---
+str0 = "error: "
+str1 = "  caused by: "
+str2 = "\n"
+str3 = "a"
+str4 = "b"
+str5 = "t"
+str6 = "bb"
+str7 = ""
+
+fn Main.main(v0: borrowed obj) -> obj {
+  v1: i64 = 1
+  v2: unit = call Main.found(v1)
+  v3: i64 = 1
+  v4: i64 = call Main.total(v3)
+  v5: i64 = 2
+  v6: i64 = call Main.names(v5)
+  v7: i64 = 3
+  v8: i64 = call Main.grown(v7)
+  v9: i64 = 4
+  v10: obj = call Main.longest(v9)
+  v11: u64 = 40
+  v12: obj = runtime hex_string_with(v11)
+  v13: obj = runtime hex_string_append_i64(v12, v4)
+  v14: obj = runtime hex_string_append_i64(v13, v6)
+  v15: obj = runtime hex_string_append_i64(v14, v8)
+  v16: obj = runtime hex_string_append(v15, v10)
+  dec v10
+  v17: unit = runtime hex_console_log_string(v16)
+  dec v16
+  v18: obj = construct #0()
+  return v18
+}
+
+export fn hex_main(v0: obj) -> i32 {
+  on panic dec v0
+  v1: obj = call Main.main(v0)
+  dec v0
+  v2: i32 = tag v1
+  v3: i32 = 1
+  v4: bool = eq v2, v3
+  if v4 {
+    v5: obj = peek v1.0
+    v12: bool = runtime hex_is_unique(v1)
+    if v12 {
+      free v1
+    } else {
+      inc v5
+      dec v1
+    }
+    on panic dec v5
+    v6: obj = call Error.text(v5)
+    dec v5
+    v7: obj = str0
+    v8: obj = runtime hex_string_append(v7, v6)
+    dec v6
+    v9: unit = runtime hex_console_error_string(v8)
+    dec v8
+  } else {
+    dec v1
+  }
+  v10: unit = call hex_release_globals()
+  return v2
+}
+
+export fn hex_release_globals() -> unit {
+  v0: unit = ()
+  return v0
+}
+
+fn Error.text(v0: borrowed obj) -> obj {
+  v1: obj = peek v0.0
+  v2: u64 = 1
+  v3: u64 = 8
+  v4: bool = true
+  v5: obj = runtime hex_array_new(v2, v3, v4)
+  v6: i64 = 0
+  inc v1
+  store v5[v6] = v1
+  v7 = v5
+  v8: obj = peek v0.1
+  v9 = v8
+  v10: i64 = length v9
+  v12: i64 = 0
+  v11 = v12
+  loop, on cancel dec v7 {
+    v13: bool = ge v11, v10
+    if v13 {
+      break
+    }
+    v15: obj = peek v9[v11]
+    v16: obj = str1
+    v17: obj = runtime hex_string_append(v16, v15)
+    v18: bool = runtime hex_array_is_unique(v7)
+    if v18 {
+    } else {
+      v19: obj = runtime hex_array_copy(v7)
+      dec v7
+      v7 = v19
+    }
+    v20: i64 = runtime hex_array_push_slot(v7)
+    store v7[v20] = v17
+    v21: unit = ()
+  } step {
+    v22: i64 = 1
+    v23: i64 = wrappingadd v11, v22
+    v11 = v23
+  }
+  v24: unit = ()
+  v25: obj = str2
+  v26: obj = runtime hex_array_join(v7, v25)
+  dec v7
+  dec v25
+  return v26
+}
+
+fn Main.found(v0: i64) -> unit {
+  v1: obj = str3
+  v2: u64 = 8
+  v3: obj = runtime hex_string_reserve(v1, v2)
+  v4: obj = runtime hex_string_append_i64(v3, v0)
+  v5: u64 = 1
+  v6: u64 = 8
+  v7: bool = true
+  v8: obj = runtime hex_array_new(v5, v6, v7)
+  v9: i64 = 0
+  store v8[v9] = v4
+  v10 = v8
+  v11: i64 = length v10
+  v13: i64 = 0
+  v12 = v13
+  loop, on cancel dec v10 {
+    v14: bool = ge v12, v11
+    if v14 {
+      dec v10
+      break
+    }
+    v16: obj = element v10[v12]
+    v17: i64 = runtime hex_string_length(v16)
+    v18: i64 = 1
+    v19: bool = gt v17, v18
+    if v19 {
+      dec v10
+      v21: unit = runtime hex_console_log_string(v16)
+      dec v16
+      break
+    } else {
+      dec v16
+      v23: unit = ()
+      v20 = v23
+    }
+  } step {
+    v24: i64 = 1
+    v25: i64 = wrappingadd v12, v24
+    v12 = v25
+  }
+  v26: unit = ()
+  return v26
+}
+
+fn Main.total(v0: i64) -> i64 {
+  v1: obj = str3
+  v2: u64 = 8
+  v3: obj = runtime hex_string_reserve(v1, v2)
+  v4: obj = runtime hex_string_append_i64(v3, v0)
+  v5: obj = str4
+  v6: u64 = 8
+  v7: obj = runtime hex_string_reserve(v5, v6)
+  v8: obj = runtime hex_string_append_i64(v7, v0)
+  v9: u64 = 2
+  v10: u64 = 8
+  v11: bool = true
+  v12: obj = runtime hex_array_new(v9, v10, v11)
+  v13: i64 = 0
+  store v12[v13] = v4
+  v14: i64 = 1
+  store v12[v14] = v8
+  v15: i64 = 0
+  v16 = v15
+  v17 = v12
+  v18: i64 = length v17
+  v20: i64 = 0
+  v19 = v20
+  loop, on cancel dec v17 {
+    v21: bool = ge v19, v18
+    if v21 {
+      dec v17
+      break
+    }
+    v23: obj = peek v17[v19]
+    v24: i64 = runtime hex_string_length(v23)
+    on panic dec v17
+    v25: i64 = add v16, v24 at 5:27
+    v16 = v25
+    v26: unit = ()
+  } step {
+    v27: i64 = 1
+    v28: i64 = wrappingadd v19, v27
+    v19 = v28
+  }
+  v29: unit = ()
+  return v16
+}
+
+fn Main.names(v0: i64) -> i64 {
+  v1: obj = str3
+  v2: u64 = 8
+  v3: obj = runtime hex_string_reserve(v1, v2)
+  v4: obj = runtime hex_string_append_i64(v3, v0)
+  v5: obj = str5
+  v6: u64 = 8
+  v7: obj = runtime hex_string_reserve(v5, v6)
+  v8: obj = runtime hex_string_append_i64(v7, v0)
+  v9: u64 = 1
+  v10: u64 = 8
+  v11: bool = true
+  v12: obj = runtime hex_array_new(v9, v10, v11)
+  v13: i64 = 0
+  store v12[v13] = v8
+  v14: obj = construct #0(v4, v12) drop drop(obj, obj)
+  v15: u64 = 1
+  v16: u64 = 8
+  v17: bool = true
+  v18: obj = runtime hex_array_new(v15, v16, v17)
+  v19: i64 = 0
+  store v18[v19] = v14
+  v20: i64 = 0
+  v21 = v20
+  v22 = v18
+  v23: i64 = length v22
+  v25: i64 = 0
+  v24 = v25
+  loop, on cancel dec v22 {
+    v26: bool = ge v24, v23
+    if v26 {
+      dec v22
+      break
+    }
+    v28: obj = peek v22[v24]
+    v29: obj = peek v28.0
+    v30: i64 = runtime hex_string_length(v29)
+    on panic dec v22
+    v31: i64 = add v21, v30 at 12:15
+    v21 = v31
+    v32: unit = ()
+    v33: obj = peek v28.1
+    v34 = v33
+    v35: i64 = length v34
+    v37: i64 = 0
+    v36 = v37
+    loop, on cancel dec v22 {
+      v38: bool = ge v36, v35
+      if v38 {
+        break
+      }
+      v40: obj = peek v34[v36]
+      v41: i64 = runtime hex_string_length(v40)
+      on panic dec v22
+      v42: i64 = add v21, v41 at 13:34
+      v21 = v42
+      v43: unit = ()
+    } step {
+      v44: i64 = 1
+      v45: i64 = wrappingadd v36, v44
+      v36 = v45
+    }
+    v46: unit = ()
+  } step {
+    v47: i64 = 1
+    v48: i64 = wrappingadd v24, v47
+    v24 = v48
+  }
+  v49: unit = ()
+  return v21
+}
+
+fn Main.grown(v0: i64) -> i64 {
+  v1: obj = str3
+  v2: u64 = 8
+  v3: obj = runtime hex_string_reserve(v1, v2)
+  v4: obj = runtime hex_string_append_i64(v3, v0)
+  v5: u64 = 1
+  v6: u64 = 8
+  v7: bool = true
+  v8: obj = runtime hex_array_new(v5, v6, v7)
+  v9: i64 = 0
+  store v8[v9] = v4
+  v10 = v8
+  v11: i64 = 0
+  v12: u64 = length v10
+  v13: u64 = int_to_int v11
+  v14: bool = lt v13, v12
+  if v14 {
+  } else {
+    dec v10
+    v15: obj = runtime hex_index_message(v11, v12)
+    on panic dec v15
+    panic v15 at 28:11
+  }
+  v17: obj = element v10[v11]
+  v18: bool = runtime hex_array_is_unique(v10)
+  if v18 {
+  } else {
+    v19: obj = runtime hex_array_copy(v10)
+    dec v10
+    v10 = v19
+  }
+  v20: i64 = runtime hex_array_push_slot(v10)
+  inc v17
+  store v10[v20] = v17
+  v21: unit = ()
+  v22: i64 = runtime hex_string_length(v17)
+  dec v17
+  v23: i64 = length v10
+  dec v10
+  v24: i64 = add v22, v23 at 30:20
+  return v24
+}
+
+fn Main.longest(v0: i64) -> obj {
+  v1: obj = str3
+  v2: u64 = 8
+  v3: obj = runtime hex_string_reserve(v1, v2)
+  v4: obj = runtime hex_string_append_i64(v3, v0)
+  v5: obj = str6
+  v6: u64 = 8
+  v7: obj = runtime hex_string_reserve(v5, v6)
+  v8: obj = runtime hex_string_append_i64(v7, v0)
+  v9: u64 = 2
+  v10: u64 = 8
+  v11: bool = true
+  v12: obj = runtime hex_array_new(v9, v10, v11)
+  v13: i64 = 0
+  store v12[v13] = v4
+  v14: i64 = 1
+  store v12[v14] = v8
+  v15: obj = str7
+  v16 = v15
+  v17 = v12
+  v18: i64 = length v17
+  v20: i64 = 0
+  v19 = v20
+  loop, on cancel dec v16, v17 {
+    v21: bool = ge v19, v18
+    if v21 {
+      dec v17
+      break
+    }
+    v23: obj = element v17[v19]
+    v24: i64 = runtime hex_string_length(v23)
+    v25: i64 = runtime hex_string_length(v16)
+    v26: bool = gt v24, v25
+    if v26 {
+      dec v16
+      v16 = v23
+      v28: unit = ()
+      v27 = v28
+    } else {
+      dec v23
+      v29: unit = ()
+      v27 = v29
+    }
+  } step {
+    v30: i64 = 1
+    v31: i64 = wrappingadd v19, v30
+    v19 = v31
+  }
+  v32: unit = ()
+  return v16
+}
+
+extern fn drop(obj, obj)(v0: obj, v1: u64) -> unit {
+  v4: u64 = 0
+  v3: bool = eq v1, v4
+  if v3 {
+    dec v0.0
+    dec v0.1
+  } else {
+    v5: u64 = 1
+    v6: bool = eq v1, v5
+    if v6 {
+      v7: obj = peek v0.0
+      v8: unit = runtime hex_share(v7)
+      v10: obj = peek v0.1
+      v11: unit = runtime hex_share(v10)
+    } else {
+      v7: obj = peek v0.0
+      v9: obj = runtime hex_promote_field(v7)
+      store v0.0 = v9
+      v10: obj = peek v0.1
+      v12: obj = runtime hex_promote_field(v10)
+      store v0.1 = v12
+    }
+  }
+  v2: unit = ()
+  return v2
+}

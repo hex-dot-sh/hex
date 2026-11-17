@@ -29,12 +29,12 @@ pub(crate) fn float_text(debug: String) -> String {
 
 #[no_mangle]
 pub extern "C" fn hex_show_i64(n: i64) -> *mut Header {
-    string(&n.to_string())
+    crate::string::string_of(crate::string::digits(n.unsigned_abs(), n < 0, &mut [0; 20]))
 }
 
 #[no_mangle]
 pub extern "C" fn hex_show_u64(n: u64) -> *mut Header {
-    string(&n.to_string())
+    crate::string::string_of(crate::string::digits(n, false, &mut [0; 20]))
 }
 
 #[no_mangle]
@@ -49,12 +49,12 @@ pub extern "C" fn hex_show_u128(n: u128) -> *mut Header {
 
 #[no_mangle]
 pub extern "C" fn hex_show_f64(x: f64) -> *mut Header {
-    string(&float_text(format!("{x:?}")))
+    crate::string::with_float_text(x, crate::string::string_of)
 }
 
 #[no_mangle]
 pub extern "C" fn hex_show_f32(x: f32) -> *mut Header {
-    string(&float_text(format!("{x:?}")))
+    crate::string::with_float_text(x, crate::string::string_of)
 }
 
 #[no_mangle]

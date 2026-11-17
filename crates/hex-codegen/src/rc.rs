@@ -50,8 +50,12 @@
 //!   runtime calls, and the uncounted derived ones keep the old way, and
 //!   what an uncounted function calls takes over everything.
 //!
-//! Runtime functions borrow, except [`crate::ir::TAKES_OVER`] (D31) and
-//! the last argument of [`crate::ir::TAKES_OVER_LAST`] (T96).
+//! Runtime functions borrow, except [`crate::ir::TAKES_OVER`] (D31), the
+//! first argument of [`crate::ir::TAKES_OVER_FIRST`] (R17) and the last
+//! of [`crate::ir::TAKES_OVER_LAST`] (T96). A string that starts a new
+//! one where it is used for the last time is handed over
+//! ([`crate::ir::in_place`]), so that it grows in place when nothing else
+//! holds it.
 //!
 //! A top-level value is immortal (T88), and so is everything it holds: a
 //! variable that reads one, or reads from one, owns nothing, as a borrowed
@@ -326,6 +330,212 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
     }
 }
 
+/// Lends what a function only reads from an object it owns (R17): a
+/// variable read from a field or an element of an owned variable, such as
+/// the `x` of `for x in xs`, needs no reference of its own while the
+/// owner holds its object and nothing changes it. Such a variable is
+/// added to `borrowed`, so that it is read with `peek` and never counted:
+/// a loop that only reads a thousand elements counts none of them.
+///
+/// A variable `y` read from `x` qualifies when it is set once, never
+/// changed in place, and used only by statements that borrow it (or copy
+/// it into a variable that qualifies too) and after which `x` is still
+/// live; and when, wherever `y` is live or used, `x` is neither set
+/// again, taken over, nor changed in place. So `x` holds its object for
+/// as long as `y` is used, and is released where it was before: nothing
+/// lives longer for it. `x` may itself be lent: the owner is then the
+/// one it was read from.
+fn lend_reads(body: &[Stmt], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
+    let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
+    let mut sets = vec![0u32; vars.len()];
+    let mut changed = Live::new();
+    // Each variable read or copied from another, with that one, and those
+    // of them that are copies.
+    let mut reads: BTreeMap<VarId, VarId> = BTreeMap::new();
+    let mut copies = Live::new();
+    each_block(body, &mut |stmts| {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(y, value) => {
+                    sets[y.0 as usize] += 1;
+                    if let Value::Field(x, _) | Value::Element(x, _) = value {
+                        reads.insert(*y, *x);
+                    }
+                }
+                Stmt::Assign(y, x) => {
+                    sets[y.0 as usize] += 1;
+                    reads.insert(*y, *x);
+                    copies.insert(*y);
+                }
+                _ => {}
+            }
+            changed.extend(changes(stmt));
+        }
+    });
+    let mut lent: BTreeMap<VarId, VarId> = (reads.iter())
+        .filter(|(y, x)| {
+            is_obj(y)
+                && is_obj(x)
+                && sets[y.0 as usize] == 1
+                && !changed.contains(y)
+                && !borrowed.contains(y)
+        })
+        .map(|(y, x)| (*y, *x))
+        .collect();
+    loop {
+        // First what does not depend on who the owner is: a copy takes
+        // over what it copies, unless that is lent, and a lent variable is
+        // only ever borrowed, by a plain statement.
+        let mut refused: Live = (lent.keys())
+            .filter(|y| copies.contains(y) && !lent.contains_key(&lent[y]))
+            .copied()
+            .collect();
+        each_block(body, &mut |stmts| {
+            for stmt in stmts {
+                let plain = matches!(stmt, Stmt::Let(..) | Stmt::Assign(..));
+                for (v, consumed) in uses_lent(stmt, modes, &lent) {
+                    if lent.contains_key(&v) && (consumed || !plain) {
+                        refused.insert(v);
+                    }
+                }
+            }
+        });
+        if !refused.is_empty() {
+            lent.retain(|y, _| !refused.contains(y));
+            continue;
+        }
+        // Then the owner of each: the variable that is not lent itself at
+        // the end of what it was read from. It is one the function owns,
+        // live after each use of what it lends, and left as it is
+        // meanwhile.
+        let owner = |y: &VarId| {
+            let mut x = lent[y];
+            while let Some(next) = lent.get(&x) {
+                x = *next;
+            }
+            x
+        };
+        let mut refused: Live = (lent.keys())
+            .filter(|y| borrowed.contains(&owner(y)))
+            .copied()
+            .collect();
+        each_after(body, &Live::new(), &[], &mut |stmt, after| {
+            let used = uses_lent(stmt, modes, &lent);
+            let set = match stmt {
+                Stmt::Let(x, _) | Stmt::Assign(x, _) => Some(*x),
+                _ => None,
+            };
+            let changed = changes(stmt);
+            for y in lent.keys() {
+                let uses_it = used.iter().any(|(v, _)| v == y);
+                if !after.contains(y) && !uses_it {
+                    continue;
+                }
+                let x = owner(y);
+                if (uses_it && !after.contains(&x))
+                    || set == Some(x)
+                    || changed.contains(&x)
+                    || used.iter().any(|(v, consumed)| *v == x && *consumed)
+                {
+                    refused.insert(*y);
+                }
+            }
+        });
+        if refused.is_empty() {
+            break;
+        }
+        // One read from another that is refused has a new owner, and is
+        // looked at again with it.
+        let top: Live = (refused.iter())
+            .filter(|y| {
+                let mut x = lent[*y];
+                loop {
+                    if refused.contains(&x) {
+                        return false;
+                    }
+                    match lent.get(&x) {
+                        Some(next) => x = *next,
+                        None => return true,
+                    }
+                }
+            })
+            .copied()
+            .collect();
+        lent.retain(|y, _| !top.contains(y));
+    }
+    borrowed.extend(lent.keys().copied());
+}
+
+/// The variables whose object `stmt` changes in place, or may: it stores
+/// in it, releases one of its fields, or asks whether it is unique, as
+/// copy-on-write does before it changes it.
+fn changes(stmt: &Stmt) -> Vec<VarId> {
+    match stmt {
+        Stmt::Store(x, ..)
+        | Stmt::StoreElement(x, ..)
+        | Stmt::DecField(x, _)
+        | Stmt::DecElement(x, _) => vec![*x],
+        Stmt::Let(_, Value::Runtime(symbol, args)) if symbol.ends_with("_is_unique") => {
+            args.clone()
+        }
+        Stmt::Let(_, Value::Reset(x) | Value::Emptied(x)) => vec![*x],
+        _ => Vec::new(),
+    }
+}
+
+/// [`uses`] when the variables in `lent` own nothing: a copy into one of
+/// them takes over nothing.
+fn uses_lent(stmt: &Stmt, modes: &Modes, lent: &BTreeMap<VarId, VarId>) -> Vec<(VarId, bool)> {
+    match stmt {
+        Stmt::Assign(y, x) if lent.contains_key(y) => vec![(*x, false)],
+        _ => uses(stmt, modes),
+    }
+}
+
+/// Calls `f` with each statement of `stmts`, in every block, and what is
+/// live after it, when `out` is live after `stmts`: for a jump, what is
+/// live where it goes.
+fn each_after(stmts: &[Stmt], out: &Live, loops: &[Target], f: &mut impl FnMut(&Stmt, &Live)) {
+    let mut after = vec![Live::new(); stmts.len()];
+    let mut live = out.clone();
+    for (i, stmt) in stmts.iter().enumerate().rev() {
+        after[i] = match stmt {
+            Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unwind | Stmt::Unreachable => Live::new(),
+            Stmt::Break | Stmt::Continue | Stmt::Exit(_) => target(stmt, loops),
+            _ => live.clone(),
+        };
+        live = live_before(stmt, &after[i], loops);
+    }
+    for (stmt, after) in stmts.iter().zip(&after) {
+        f(stmt, after);
+        match stmt {
+            Stmt::If { then, else_, .. } => {
+                each_after(then, after, loops, f);
+                each_after(else_, after, loops, f);
+            }
+            Stmt::Loop { body, step, .. } => {
+                let (head, next) = loop_head(body, step, after, loops);
+                let mut nested = loops.to_vec();
+                nested.push(Target::Loop {
+                    exit: after.clone(),
+                    next: next.clone(),
+                });
+                each_after(body, &next, &nested, f);
+                each_after(step, &head, &nested, f);
+            }
+            Stmt::Block { label, body } => {
+                let mut nested = loops.to_vec();
+                nested.push(Target::Block {
+                    label: *label,
+                    exit: after.clone(),
+                });
+                each_after(body, after, &nested, f);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Adds `reset` for reuse (T84), infers the borrowed parameters of every
 /// function, puts the objects that stay in their function on the stack
 /// (T86, [`crate::escape`]), then adds `inc` and `dec` to all but the
@@ -423,18 +633,19 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     let immortal = borrowed(function, globals.into_iter());
     let mut borrowed = borrowed(function, function.borrowed.iter().copied());
     borrowed.extend(immortal.iter().copied());
-    let cx = Cx {
-        vars: &function.vars,
-        modes,
-        borrowed: &borrowed,
-        immortal: &immortal,
-    };
     let mut body = std::mem::take(&mut function.body);
     let mut tokens = Live::new();
     unlink(&mut body, &borrowed, &mut tokens);
     if !tokens.is_empty() {
         build_anew(&mut body, &tokens);
     }
+    lend_reads(&body, &function.vars, modes, &mut borrowed);
+    let cx = Cx {
+        vars: &function.vars,
+        modes,
+        borrowed: &borrowed,
+        immortal: &immortal,
+    };
     let live = live_in(&body, &Live::new(), &[]);
     let mut out: Vec<Stmt> = function
         .params
@@ -1031,6 +1242,25 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<St
             }
             _ => {}
         }
+        // A string used for the last time as the start of a new one is
+        // handed over, to grow in place if nothing else holds it (R17).
+        let in_place = match stmt {
+            Stmt::Let(y, Value::Runtime(symbol, args)) => {
+                match (crate::ir::in_place(symbol), &args[..]) {
+                    (Some(taking), [first, rest @ ..])
+                        if cx.owns(first)
+                            && !cx.immortal.contains(first)
+                            && !after.contains(first)
+                            && !rest.contains(first) =>
+                    {
+                        Some(Stmt::Let(*y, Value::Runtime(taking, args.clone())))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let stmt = in_place.as_ref().unwrap_or(stmt);
         let used: Vec<(VarId, bool)> = uses_in(stmt, cx.modes, cx.borrowed)
             .into_iter()
             .filter(|(v, _)| cx.is_obj(v))

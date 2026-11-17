@@ -201,8 +201,8 @@ pub enum Value {
     /// The address of a Hex function, as a `u64`: the code of a closure.
     FuncAddr(FuncId),
     /// A call to a runtime function, which borrows every argument, except
-    /// those in [`TAKES_OVER`] and [`TAKES_OVER_LAST`]; an object it
-    /// returns is new.
+    /// those in [`TAKES_OVER`], [`TAKES_OVER_FIRST`] and
+    /// [`TAKES_OVER_LAST`]; an object it returns is new.
     Runtime(&'static str, Vec<VarId>),
     /// A new object for constructor `tag` of a variant, taking over the
     /// fields. `drop` releases the fields that are objects.
@@ -376,6 +376,36 @@ pub const TAKES_OVER: &[&str] = &[
 /// nothing else holds changes it in place (T85, T96).
 pub const TAKES_OVER_LAST: &[&str] = &["hex_channel_send_object"];
 
+/// Runtime functions that take over their first argument and borrow the
+/// others: the string a template is written into, which grows in place
+/// when nothing else holds it (R17).
+pub const TAKES_OVER_FIRST: &[&str] = &[
+    "hex_string_append",
+    "hex_string_append3",
+    "hex_string_append4",
+    "hex_string_reserve",
+    "hex_string_append_i64",
+    "hex_string_append_u64",
+    "hex_string_append_f64",
+    "hex_string_append_f32",
+    "hex_string_append_bool",
+    "hex_string_append_char",
+];
+
+/// For a runtime function that borrows a string and gives a new one that
+/// starts with it, the one that does the same but takes the string over,
+/// to write in it if nothing else holds it (R17). [`crate::rc`] calls
+/// that one where the string is used for the last time.
+pub fn in_place(symbol: &str) -> Option<&'static str> {
+    Some(match symbol {
+        "hex_string_concat" => "hex_string_append",
+        "hex_string_concat3" => "hex_string_append3",
+        "hex_string_concat4" => "hex_string_append4",
+        "hex_string_start" => "hex_string_reserve",
+        _ => return None,
+    })
+}
+
 impl Value {
     /// The variables the value uses, each with whether it takes over the
     /// reference (`true`) or borrows it. A call to a Hex function takes
@@ -385,6 +415,9 @@ impl Value {
         match self {
             Value::Runtime(symbol, args) if TAKES_OVER.contains(symbol) => {
                 args.iter().map(|v| (*v, true)).collect()
+            }
+            Value::Runtime(symbol, args) if TAKES_OVER_FIRST.contains(symbol) => {
+                args.iter().enumerate().map(|(i, v)| (*v, i == 0)).collect()
             }
             Value::Runtime(symbol, args) if TAKES_OVER_LAST.contains(symbol) => {
                 let last = args.len().saturating_sub(1);

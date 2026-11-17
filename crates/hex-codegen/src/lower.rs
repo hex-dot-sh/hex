@@ -767,6 +767,22 @@ struct FieldInfo {
     ty: Type,
 }
 
+/// A part of a template string, as text.
+#[derive(Clone, Copy)]
+enum Part {
+    /// A string.
+    Text(VarId),
+    /// A number, a bool or a char: the runtime function that gives its
+    /// text and the one that writes it after a string's, and the bytes it
+    /// usually takes.
+    Scalar {
+        show: &'static str,
+        append: &'static str,
+        value: VarId,
+        room: u64,
+    },
+}
+
 /// One step into a place (see `Builder::assign`).
 enum Step {
     /// A field of a record: its slot, or `None` for a `unit` field, and how
@@ -1634,44 +1650,103 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
 
-    /// `` `total: ${n}` ``: each part as text, in order, then joined: up to
-    /// four at a time into one string of the size they make (T91), rather
-    /// than one new string for each part.
+    /// `` `total: ${n}` ``: each part in order. Up to four strings are
+    /// joined into one of the size they make (T91). A template of more
+    /// parts, or with numbers in it, is written into one string with room
+    /// for it: each number straight after the text before it, not made
+    /// into a string of its own first (R17).
+    ///
+    /// Where the first part is a string used for the last time,
+    /// [`crate::rc`] hands it over to the runtime, which then writes in it
+    /// when nothing else holds it: ``s = `${s}ab` `` grows `s` in place.
     fn template(&mut self, parts: &[TemplatePart]) -> VarId {
-        let mut texts: Vec<VarId> = Vec::new();
+        // Each part with the bytes it is expected to take.
+        let mut pieces: Vec<(Part, u64)> = Vec::new();
         for part in parts {
-            let text = match part {
+            match part {
                 TemplatePart::Text(text) if text.is_empty() => continue,
                 TemplatePart::Text(text) => {
                     let id = self.cx.string(text);
-                    self.let_(Ty::Obj, Value::Const(Const::Str(id)))
+                    let value = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+                    pieces.push((Part::Text(value), text.len() as u64));
                 }
                 TemplatePart::Expr(e) => {
                     let value = self.expr(e);
                     let ty = self.type_at(e.span);
-                    match self.show(value, &ty, e.span) {
-                        Some(text) => text,
+                    match self.part(value, &ty, e.span) {
+                        Some(Part::Text(text)) => pieces.push((Part::Text(text), 16)),
+                        Some(scalar @ Part::Scalar { room, .. }) => pieces.push((scalar, room)),
                         None => continue,
                     }
                 }
             };
-            texts.push(text);
         }
-        let mut texts = texts.into_iter();
-        let Some(mut joined) = texts.next() else {
-            let id = self.cx.string("");
-            return self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+        let texts: Vec<VarId> = (pieces.iter())
+            .filter_map(|(part, _)| match part {
+                Part::Text(text) => Some(*text),
+                Part::Scalar { .. } => None,
+            })
+            .collect();
+        match (&pieces[..], &texts[..]) {
+            ([], _) => {
+                let id = self.cx.string("");
+                return self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+            }
+            ([_], [text]) => return *text,
+            ([(Part::Scalar { show, value, .. }, _)], _) => {
+                return self.let_(Ty::Obj, Value::Runtime(show, vec![*value]));
+            }
+            (_, texts) if texts.len() == pieces.len() && texts.len() <= 4 => {
+                let symbol = match texts.len() {
+                    2 => "hex_string_concat",
+                    3 => "hex_string_concat3",
+                    _ => "hex_string_concat4",
+                };
+                return self.let_(Ty::Obj, Value::Runtime(symbol, texts.to_vec()));
+            }
+            _ => {}
+        }
+        let size = Ty::Int {
+            bits: 64,
+            signed: false,
         };
-        let rest: Vec<VarId> = texts.collect();
-        for chunk in rest.chunks(3) {
-            let symbol = match chunk.len() {
-                1 => "hex_string_concat",
-                2 => "hex_string_concat3",
-                _ => "hex_string_concat4",
+        let (mut joined, rest) = match pieces[0] {
+            (Part::Text(first), _) => {
+                let room = pieces[1..].iter().map(|(_, room)| room).sum::<u64>();
+                let room = self.let_(size, Value::Const(Const::Int(room as i128)));
+                let start = Value::Runtime("hex_string_start", vec![first, room]);
+                (self.let_(Ty::Obj, start), &pieces[1..])
+            }
+            _ => {
+                let room = pieces.iter().map(|(_, room)| room).sum::<u64>();
+                let room = self.let_(size, Value::Const(Const::Int(room as i128)));
+                let empty = Value::Runtime("hex_string_with", vec![room]);
+                (self.let_(Ty::Obj, empty), &pieces[..])
+            }
+        };
+        let mut rest = rest.iter().peekable();
+        while let Some((part, _)) = rest.next() {
+            let value = match part {
+                Part::Scalar { append, value, .. } => Value::Runtime(append, vec![joined, *value]),
+                Part::Text(text) => {
+                    // Up to three strings one after the other at a time.
+                    let mut args = vec![joined, *text];
+                    while args.len() < 4 {
+                        let Some((Part::Text(next), _)) = rest.peek() else {
+                            break;
+                        };
+                        args.push(*next);
+                        rest.next();
+                    }
+                    let symbol = match args.len() {
+                        2 => "hex_string_append",
+                        3 => "hex_string_append3",
+                        _ => "hex_string_append4",
+                    };
+                    Value::Runtime(symbol, args)
+                }
             };
-            let mut args = vec![joined];
-            args.extend_from_slice(chunk);
-            joined = self.let_(Ty::Obj, Value::Runtime(symbol, args));
+            joined = self.let_(Ty::Obj, value);
         }
         joined
     }
@@ -1679,31 +1754,47 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// `value` as a string, as Show writes it at the top level: a string
     /// or char as it is, anything else as inside a structure (D6).
     fn show(&mut self, value: VarId, ty: &Type, span: Span) -> Option<VarId> {
+        Some(match self.part(value, ty, span)? {
+            Part::Text(text) => text,
+            Part::Scalar { show, value, .. } => {
+                self.let_(Ty::Obj, Value::Runtime(show, vec![value]))
+            }
+        })
+    }
+
+    /// `value` as [`Self::show`] writes it: the string, or for a number,
+    /// a bool or a char, the runtime functions that write it.
+    fn part(&mut self, value: VarId, ty: &Type, span: Span) -> Option<Part> {
         if self.counted {
             if let Some(func) = self.own_impl("Show", "show", ty, span) {
-                return Some(self.let_(Ty::Obj, Value::Call(func, vec![value])));
+                let text = self.let_(Ty::Obj, Value::Call(func, vec![value]));
+                return Some(Part::Text(text));
             }
         }
         if self.cx.is_hidden(ty) {
             let id = self.cx.string("<hidden>");
-            return Some(self.let_(Ty::Obj, Value::Const(Const::Str(id))));
+            let text = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+            return Some(Part::Text(text));
         }
         if let Some(text) = self.collection_text(value, ty, span, false) {
-            return Some(text);
+            return Some(Part::Text(text));
         }
-        let symbol = match self.vars[value.0 as usize] {
+        let (show, append, room) = match self.vars[value.0 as usize] {
             Ty::Obj if matches!(self.cx.unfold(ty), Type::Con(TyCon::String, _)) => {
-                return Some(value)
+                return Some(Part::Text(value))
             }
-            Ty::Obj if self.cx.is_error_t(ty) => return Some(self.show_error_t(value, span)),
-            Ty::Obj => return Some(self.show_compound(value, ty, span)),
+            Ty::Obj if self.cx.is_error_t(ty) => {
+                return Some(Part::Text(self.show_error_t(value, span)))
+            }
+            Ty::Obj => return Some(Part::Text(self.show_compound(value, ty, span))),
             Ty::Int { bits: 128, signed } => {
                 let symbol = if signed {
                     "hex_show_i128"
                 } else {
                     "hex_show_u128"
                 };
-                return Some(self.let_(Ty::Obj, Value::Runtime(symbol, vec![value])));
+                let text = self.let_(Ty::Obj, Value::Runtime(symbol, vec![value]));
+                return Some(Part::Text(text));
             }
             Ty::Int { bits, signed } => {
                 // Every narrower integer is shown as a 64-bit one.
@@ -1713,20 +1804,33 @@ impl<'a, 'b> Builder<'a, 'b> {
                 } else {
                     self.let_(wide, Value::IntToInt(value))
                 };
-                let symbol = if signed {
-                    "hex_show_i64"
+                let (show, append) = if signed {
+                    ("hex_show_i64", "hex_string_append_i64")
                 } else {
-                    "hex_show_u64"
+                    ("hex_show_u64", "hex_string_append_u64")
                 };
-                return Some(self.let_(Ty::Obj, Value::Runtime(symbol, vec![value])));
+                return Some(Part::Scalar {
+                    show,
+                    append,
+                    value,
+                    room: 8,
+                });
             }
-            Ty::F64 => "hex_show_f64",
-            Ty::F32 => "hex_show_f32",
-            Ty::Bool => "hex_show_bool",
-            Ty::Char => "hex_show_char",
-            Ty::Unit => return Some(self.let_(Ty::Obj, Value::Runtime("hex_show_unit", vec![]))),
+            Ty::F64 => ("hex_show_f64", "hex_string_append_f64", 8),
+            Ty::F32 => ("hex_show_f32", "hex_string_append_f32", 8),
+            Ty::Bool => ("hex_show_bool", "hex_string_append_bool", 5),
+            Ty::Char => ("hex_show_char", "hex_string_append_char", 4),
+            Ty::Unit => {
+                let text = self.let_(Ty::Obj, Value::Runtime("hex_show_unit", vec![]));
+                return Some(Part::Text(text));
+            }
         };
-        Some(self.let_(Ty::Obj, Value::Runtime(symbol, vec![value])))
+        Some(Part::Scalar {
+            show,
+            append,
+            value,
+            room,
+        })
     }
 
     /// `for x in start to end` (or `downto`): the bounds are read once, and

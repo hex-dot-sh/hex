@@ -2549,6 +2549,64 @@ Cara kerja F11:
     seluruh `Request` (`http/hex.rs`), `hex_http_body` menyalin lagi,
     `render` HTTP/1 menyalin body ke buffer head (pakai write vektor), dan
     `answer` HTTP/2 menyalin body jawaban.
+  - **Catatan hasil, string dan loop baca (2026-11-17):**
+    - **Append di tempat tanpa mengubah tata letak string.** Kapasitas
+      string adalah `size` di header objeknya, yang sudah ada: ruang
+      sesudah teks sampai `size`. Tata letak (header, panjang, byte) tetap,
+      jadi tidak ada keputusan baru. `size` hanya dipakai untuk statistik
+      dan untuk menyalin objek keluar dari arena.
+    - **Runtime (`string.rs`):** `hex_string_append`/`append3`/`append4`
+      mengambil alih argumen pertama. Kalau string itu hanya dipegang
+      pemanggil (`rc` 1, atau `SHARED` + 1) dan ruangnya cukup, teks
+      ditulis di tempat. Kalau ruangnya habis, string baru dibuat dengan
+      ruang lebih: seperdelapan (minimal 16 byte) pada kali pertama,
+      setengah pada kali berikutnya. Literal, string yang dipegang pihak
+      lain dan string yang masih dibagi antar task disalin seperti dulu,
+      dengan ukuran pas.
+    - **Codegen:** `rc.rs` mengganti `hex_string_concat*` dan
+      `hex_string_start` dengan versi yang mengambil alih (`append*`,
+      `reserve`) kalau argumen pertama dimiliki fungsi, dipakai terakhir
+      kali di situ, dan tidak muncul lagi di argumen lain
+      (`ir::in_place`, `TAKES_OVER_FIRST`). Parameter pinjaman dan nilai
+      top-level tidak pernah diambil alih.
+    - **Template:** sampai empat bagian string tetap satu `concat` berukuran
+      pas. Template dengan angka, bool atau char, atau lebih dari empat
+      bagian, ditulis ke satu string: `hex_string_start(pertama, ruang)`
+      atau `hex_string_with(ruang)`, lalu `append` per bagian. Angka
+      ditulis langsung dengan `hex_string_append_i64`/`u64`/`f64`/`f32`/
+      `bool`/`char`. `i128`, `u128` dan unit masih lewat `hex_show_*`.
+      Perkiraan ruang: panjang literal, 16 byte per string, 8 per angka.
+    - `hex_show_i64`/`u64`/`f64`/`f32` tidak lagi membuat `String` Rust
+      dulu.
+    - **Loop baca (`rc.rs` `lend_reads`):** variabel yang dibaca dari field
+      atau elemen variabel milik fungsi dibaca dengan `peek` dan tidak
+      dihitung, kalau:
+      - variabel itu diisi sekali, tidak diubah di tempat, dan hanya
+        dipinjam (atau disalin ke variabel yang juga memenuhi syarat);
+      - pemiliknya masih hidup sesudah setiap pemakaian, karena pemakaian
+        pemilik itu sendiri; dan
+      - selama variabel itu hidup, pemiliknya tidak diisi ulang, tidak
+        diambil alih dan tidak diubah di tempat.
+      Pemilik dilepas di tempat yang sama seperti sebelumnya, jadi tidak
+      ada objek yang hidup lebih lama. Elemen yang dipakai sesudah
+      pemakaian terakhir pemiliknya (misalnya dipakai lalu `break`) tetap
+      dihitung.
+    - **Angka (macOS arm64, `--release`, tiga kali jalan):**
+      | Program | Sebelum | Sesudah |
+      |---|---|---|
+      | 320 ribu ``s = `${s}ab` `` + 80 ribu ``t = `${t}${i},` `` | 4,95 s; 480 007 alokasi, 120 GB | 0,01 s; 62 alokasi, 3,8 MB |
+      | 3 juta kali template 9 bagian + template 3 bagian | 0,99 s; 27 juta alokasi | 0,39 s; 6 juta alokasi |
+      | 20 ribu kali `for x in xs` atas 1000 string | 0,06 s; 20,5 juta inc | 0,02 s; 0,5 juta inc |
+    - **Test:**
+      - unit runtime `a_string_nothing_else_holds_grows_in_place` dan
+        `a_string_something_else_holds_is_copied`;
+      - snapshot IR `templates_are_written_into_one_string` dan
+        `reads_from_an_owned_object_are_lent`;
+      - e2e `a_string_a_variable_alone_holds_grows_in_place` dan
+        `elements_only_read_are_not_counted`, dengan `HEX_STATS` dan leak
+        check, di kedua backend.
+      - `arena_scope_frees_in_one_step` sekarang mengharapkan lebih dari
+        4000 objek arena, bukan 6000: setiap template membuat satu string.
 
 ### F12. Performa: setara Rust, lalu melampauinya (2026-11-15)
 

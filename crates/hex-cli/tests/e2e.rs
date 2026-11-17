@@ -6094,6 +6094,167 @@ fn matching_a_unique_value_moves_its_fields() {
 }
 
 #[test]
+fn a_string_a_variable_alone_holds_grows_in_place() {
+    // R17: ``s = `${s}ab` `` writes in `s` when nothing else holds it, so
+    // twenty thousand appends make a few dozen strings, not one each of
+    // the whole length; a template with numbers in it is one string, not
+    // one for each number. A string something else holds (another
+    // variable, an array, a literal, another task) is never changed.
+    let source = "type entry = {mut text: string}\n\
+                  let line = (id: int, name: string, done: bool, score: float): string =>\n  \
+                  `{\"id\":${id},\"name\":\"${name}\",\"done\":${done},\"score\":${score}}`\n\
+                  let shout = (s: string): string => `${s}!`\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let mut s = \"\"\n  \
+                  let mut t = \"\"\n  \
+                  for i in 1 to 20000 {\n    \
+                  s = `${s}ab`\n    \
+                  t = `${t}${i},`\n  \
+                  }\n  \
+                  Console.log(`${String.length(s)} ${String.length(t)} ${String.slice(t, 0, 12)}`)\n  \
+                  let mut total = 0\n  \
+                  for i in 1 to 1000 { total = total + String.length(line(i, \"milk\", i % 2 == 0, 1.5)) }\n  \
+                  Console.log(`${total} ${line(-7, \"a\", false, -0.0)}`)\n  \
+                  let kept = `k${1}`\n  \
+                  let mut grown = kept\n  \
+                  grown = `${grown}+`\n  \
+                  grown = `${grown}+`\n  \
+                  let words = [`w${1}`, \"lit\"]\n  \
+                  let mut first = words[0]\n  \
+                  first = `${first}${first}?`\n  \
+                  let mut lit = words[1]\n  \
+                  lit = `${lit}${2}`\n  \
+                  let mut e = {text: `e${1}`}\n  \
+                  let before = e.text\n  \
+                  e.text = `${e.text}${e.text}.`\n  \
+                  Console.log(`${kept} ${grown} ${words} ${first} ${lit} ${before} ${e.text} ${shout(kept)} ${shout(\"x\")}`)\n  \
+                  let cell = Shared.make(`c${0}`)\n  \
+                  let seen = cell->Shared.get\n  \
+                  let (tx, rx) = Channel.bounded(4)\n  \
+                  Task.scope(scope => {\n    \
+                  for n in 1 to 4 {\n      \
+                  scope->Task.spawn(() => {\n        \
+                  for _ in 1 to 100 { let _ = cell->Shared.update(text => `${text}${n}`) }\n        \
+                  let _ = tx->Channel.send(`from ${n}`)\n      \
+                  })\n    \
+                  }\n  \
+                  })\n  \
+                  let mut got = 0\n  \
+                  let mut texts = 0\n  \
+                  for text in rx {\n    \
+                  got = got + String.length(`${text}${text}`)\n    \
+                  texts = texts + 1\n    \
+                  if texts == 4 { break }\n  \
+                  }\n  \
+                  Console.log(`${seen} ${String.length(cell->Shared.get)} ${got}`)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("append");
+    let file = dir.join("append.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("append"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        stdout,
+        "40000 108894 1,2,3,4,5,6,\n\
+         48393 {\"id\":-7,\"name\":\"a\",\"done\":false,\"score\":-0.0}\n\
+         k1 k1++ [\"w1\", \"lit\"] w1w1? lit2 e1 e1e1. k1! x!\n\
+         c0 402 48\n"
+    );
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    // Before: 40000 for the two loops of appends, each of the whole
+    // length (2.6 GB in all), and 5000 for the thousand lines.
+    assert!(counts["allocated"] < 2500, "{stderr}");
+    assert!(counts["bytes"] < 2_000_000, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}
+
+#[test]
+fn elements_only_read_are_not_counted() {
+    // R17: what a loop only reads from an array or a record its function
+    // owns takes no reference: 3000 elements, their fields and their
+    // tags, read 20 times, added 180 000 `inc`s before. What is kept,
+    // returned, or read from something that is then changed still gets
+    // its own, and nothing is used after it is freed or leaked.
+    let source = "type item = {name: string, tags: array<string>}\n\
+                  let make = (n: int): array<item> => {\n  \
+                  let mut items = []\n  \
+                  for i in 1 to n { items->Array.push({name: `item ${i}`, tags: [`t${i}`, `u${i}`]}) }\n  \
+                  items\n}\n\
+                  let longest = (items: array<item>): string => {\n  \
+                  let mut best = \"\"\n  \
+                  for it in items { if String.length(it.name) > String.length(best) { best = it.name } }\n  \
+                  best\n}\n\
+                  let firstLong = (n: int): string => {\n  \
+                  let items = make(n)\n  \
+                  for it in items {\n    \
+                  if String.length(it.name) > 6 {\n      \
+                  let found = it.tags\n      \
+                  return `${it.name} ${found}`\n    \
+                  }\n  \
+                  }\n  \
+                  \"none\"\n}\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let items = make(3000)\n  \
+                  let mut total = 0\n  \
+                  for _ in 1 to 20 {\n    \
+                  for it in items {\n      \
+                  total = total + String.length(it.name)\n      \
+                  for tag in it.tags { total = total + String.length(tag) }\n    \
+                  }\n  \
+                  }\n  \
+                  let mut grown = make(2)\n  \
+                  let first = grown[0]\n  \
+                  let name = first.name\n  \
+                  grown->Array.push({name: `${name}!`, tags: first.tags})\n  \
+                  grown[0] = {name: \"new\", tags: []}\n  \
+                  let mut kept = []\n  \
+                  for it in grown { kept->Array.push(it.name) }\n  \
+                  Console.log(`${total} ${longest(items)} ${firstLong(12)} ${name} ${first.tags} ${kept}`)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("lent");
+    let file = dir.join("lent.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("lent"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        stdout,
+        "1073580 item 1000 item 10 [\"t10\", \"u10\"] item 1 [\"t1\", \"u1\"] \
+         [\"new\", \"item 2\", \"item 1!\"]\n"
+    );
+    let counts: std::collections::HashMap<&str, u64> = stderr
+        .trim()
+        .trim_start_matches("hex stats: ")
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, v.parse().unwrap()))
+        .collect();
+    assert!(counts["inc"] < 4000, "{stderr}");
+    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+}
+
+#[test]
 fn top_level_values_are_never_counted() {
     // T88: top-level values, and what they hold, are immortal, so tasks on
     // other threads read them without a single atomic count, where each
@@ -6221,7 +6382,9 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
         .filter_map(|pair| pair.split_once('='))
         .map(|(k, v)| (k, v.parse().unwrap()))
         .collect();
-    assert!(counts["arena"] > 6000, "{stderr}");
+    // Four for each of the thousand items: the record, its tags, and one
+    // string for each template (two before R17).
+    assert!(counts["arena"] > 4000, "{stderr}");
     assert!(counts["allocated"] < 200, "{stderr}");
     assert!(counts["promoted"] > 0, "{stderr}");
     assert_eq!(counts["freed"], counts["allocated"], "{stderr}");

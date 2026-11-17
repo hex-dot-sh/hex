@@ -297,3 +297,48 @@ fn operators_through_builtin_impls_are_direct_calls() {
         body("viaPlain")
     );
 }
+
+#[test]
+fn templates_are_written_into_one_string() {
+    // R17: a template of many parts, or with numbers in it, is written
+    // into one string; a string used for the last time as its start is
+    // handed over (`append`, `reserve`), a borrowed one, or one used again
+    // in it, is not (`concat`, `start`).
+    insta::assert_snapshot!(ir(
+        "let line = (id: int, name: string, done: bool) => `{\"id\":${id},\"name\":\"${name}\",\"done\":${done}}`\n\
+         let greet = (name: string) => `hello, ${name}`\n\
+         let count = (name: string, n: int) => `${name}: ${n}`\n\
+         let twice = (n: int) => {\n  let mut s = \"\"\n  for _ in 1 to n { s = `${s}${s}ab` }\n  s\n}\n\
+         let many = (a: string, b: string) => `${a}, ${b}; ${a}/${b}.`\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let mut s = \"\"\n  let mut t = \"\"\n  \
+         for i in 1 to 3 {\n    s = `${s}ab`\n    t = `${t}${i},`\n  }\n  \
+         Console.log(`${s}${t}${line(1, greet(\"a\"), true)}${count(\"n\", 2)}${twice(2)}${many(s, t)}`)\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
+fn reads_from_an_owned_object_are_lent() {
+    // R17: an element or a field the function only reads, from an object
+    // it owns and still uses afterwards, is read with `peek` and never
+    // counted (`total`, `names`). It keeps a reference of its own where it
+    // is used after the last use of its owner (`found`), where the owner
+    // is changed while it is used (`grown`), and where it is kept
+    // (`longest`).
+    insta::assert_snapshot!(ir(
+        "type item = {name: string, tags: array<string>}\n\
+         let total = (n: int) => {\n  let xs = [`a${n}`, `b${n}`]\n  let mut sum = 0\n  \
+         for x in xs { sum = sum + String.length(x) }\n  sum\n}\n\
+         let names = (n: int) => {\n  let items = [{name: `a${n}`, tags: [`t${n}`]}]\n  let mut sum = 0\n  \
+         for it in items {\n    sum = sum + String.length(it.name)\n    \
+         for t in it.tags { sum = sum + String.length(t) }\n  }\n  sum\n}\n\
+         let found = (n: int) => {\n  let xs = [`a${n}`]\n  \
+         for x in xs {\n    if String.length(x) > 1 {\n      Console.log(x)\n      break\n    }\n  }\n}\n\
+         let grown = (n: int) => {\n  let mut xs = [`a${n}`]\n  let x = xs[0]\n  \
+         xs->Array.push(x)\n  String.length(x) + Array.length(xs)\n}\n\
+         let longest = (n: int) => {\n  let xs = [`a${n}`, `bb${n}`]\n  let mut best = \"\"\n  \
+         for x in xs { if String.length(x) > String.length(best) { best = x } }\n  best\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         found(1)\n  Console.log(`${total(1)}${names(2)}${grown(3)}${longest(4)}`)\n  Ok()\n}\n"
+    ));
+}
