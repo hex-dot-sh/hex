@@ -50,6 +50,8 @@ pub(crate) struct Shared {
     queued: AtomicUsize,
     /// Workers asleep, or about to be.
     sleepers: AtomicUsize,
+    /// Workers looking for a task without sleeping.
+    looking: AtomicUsize,
     /// Tasks not finished; [`run`] ends at zero.
     live: AtomicUsize,
     sleep: Mutex<()>,
@@ -67,8 +69,11 @@ thread_local! {
 impl Shared {
     /// Counts a task just queued, and wakes a sleeping worker if any.
     fn queued_one(&self) {
-        self.queued.fetch_add(1, Ordering::SeqCst);
-        if self.sleepers.load(Ordering::SeqCst) > 0 {
+        let queued = self.queued.fetch_add(1, Ordering::SeqCst) + 1;
+        // A worker that is looking takes it; a sleeper is woken when
+        // there are more tasks than workers looking.
+        if self.looking.load(Ordering::SeqCst) < queued && self.sleepers.load(Ordering::SeqCst) > 0
+        {
             // Under the mutex, so a worker between counting itself and
             // waiting is waiting by the time this notifies.
             let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
@@ -189,6 +194,20 @@ fn work(shared: &Shared, worker: Worker<Queued>) {
             shared.next(worker, fair)
         });
         let Some(task) = next else {
+            // A task that waits a moment, as for a call on the blocking
+            // pool, is back before a sleep would have begun.
+            if shared.looking.fetch_add(1, Ordering::SeqCst) < crate::blocking::lookers() {
+                let found = crate::blocking::look(|| {
+                    shared.queued.load(Ordering::Relaxed) > 0
+                        || shared.stop.load(Ordering::Relaxed)
+                });
+                shared.looking.fetch_sub(1, Ordering::SeqCst);
+                if found {
+                    continue;
+                }
+            } else {
+                shared.looking.fetch_sub(1, Ordering::SeqCst);
+            }
             shared.sleep();
             continue;
         };
@@ -241,6 +260,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         stealers: deques.iter().map(Worker::stealer).collect(),
         queued: AtomicUsize::new(0),
         sleepers: AtomicUsize::new(0),
+        looking: AtomicUsize::new(0),
         live: AtomicUsize::new(1),
         sleep: Mutex::new(()),
         wakeup: Condvar::new(),

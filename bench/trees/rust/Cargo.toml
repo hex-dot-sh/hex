@@ -1,0 +1,10 @@
+# Binary trees in Rust. Not part of the compiler's workspace.
+[package]
+name = "hex-bench-trees"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "trees"
+path = "src/main.rs"

@@ -1,0 +1,4 @@
+(executable
+ (name json)
+ (modules json)
+ (libraries yojson))

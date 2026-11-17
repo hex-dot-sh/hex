@@ -1,0 +1,7 @@
+# Tools the suite uses: compare, timeit, gen-json, gen-project.
+# Not part of the compiler's workspace.
+[package]
+name = "hex-bench-tools"
+version = "0.0.0"
+edition = "2021"
+publish = false

@@ -5,3 +5,4 @@ hex = "0.1"
 
 [dependencies]
 postgres = { path = "../../../packages/postgres" }
+sqlite = { path = "../../../packages/sqlite" }

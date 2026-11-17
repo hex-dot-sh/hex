@@ -6,37 +6,136 @@
 //! (reference §13).
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use crossbeam_deque::{Injector, Steal};
 
 use crate::task::{can_park, park, Waker};
 
 /// The threads of the pool. Calls beyond this many wait their turn.
 const THREADS: usize = 16;
 
+/// How long a thread with nothing to do looks for work before it sleeps:
+/// a call that takes microseconds, such as a query of a local database,
+/// is then handed over and back without waking a thread through the
+/// kernel each way.
+pub(crate) const SPIN: Duration = Duration::from_micros(50);
+
 type Job = Box<dyn FnOnce() + Send>;
 
-static POOL: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+/// The calls waiting for a thread.
+struct Pool {
+    /// Pushed and taken without a lock: a lock here is what every thread
+    /// of the pool and every task that calls would wait for.
+    jobs: Injector<Job>,
+    /// How many are in `jobs`.
+    waiting: AtomicUsize,
+    /// The threads looking for work without sleeping; a call is theirs
+    /// without a wake.
+    looking: AtomicUsize,
+    /// The threads asleep, each woken for one call.
+    asleep: AtomicUsize,
+    sleep: Mutex<()>,
+    wake: Condvar,
+}
 
-fn pool() -> &'static Mutex<Sender<Job>> {
+static POOL: OnceLock<&'static Pool> = OnceLock::new();
+
+fn pool() -> &'static Pool {
     POOL.get_or_init(|| {
-        let (send, receive) = channel::<Job>();
-        let receive = Arc::new(Mutex::new(receive));
+        let pool: &'static Pool = Box::leak(Box::new(Pool {
+            jobs: Injector::new(),
+            waiting: AtomicUsize::new(0),
+            looking: AtomicUsize::new(0),
+            asleep: AtomicUsize::new(0),
+            sleep: Mutex::new(()),
+            wake: Condvar::new(),
+        }));
         for index in 0..THREADS {
-            let receive: Arc<Mutex<Receiver<Job>>> = receive.clone();
             std::thread::Builder::new()
                 .name(format!("hex-blocking-{index}"))
                 .spawn(move || loop {
-                    let job = receive.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                    match job {
-                        Ok(job) => job(),
-                        Err(_) => return,
-                    }
+                    pool.next()();
                 })
                 .expect("a blocking thread starts");
         }
-        Mutex::new(send)
+        pool
     })
+}
+
+/// Half the processors at most look for work at once, so the rest stay
+/// free for the tasks that hand it over.
+pub(crate) fn lookers() -> usize {
+    static MOST: OnceLock<usize> = OnceLock::new();
+    *MOST.get_or_init(|| (std::thread::available_parallelism().map_or(1, |n| n.get()) / 2).max(1))
+}
+
+/// Looks for `ready` for [`SPIN`]; gives whether it came true.
+pub(crate) fn look(ready: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    loop {
+        for _ in 0..64 {
+            if ready() {
+                return true;
+            }
+            std::hint::spin_loop();
+        }
+        if start.elapsed() >= SPIN {
+            return false;
+        }
+    }
+}
+
+impl Pool {
+    fn take(&self) -> Option<Job> {
+        loop {
+            match self.jobs.steal() {
+                Steal::Success(job) => {
+                    self.waiting.fetch_sub(1, Ordering::SeqCst);
+                    return Some(job);
+                }
+                Steal::Empty => return None,
+                Steal::Retry => {}
+            }
+        }
+    }
+
+    /// The next call, looking for it for a moment before sleeping.
+    fn next(&self) -> Job {
+        loop {
+            if let Some(job) = self.take() {
+                return job;
+            }
+            if self.looking.fetch_add(1, Ordering::SeqCst) < lookers() {
+                let found = look(|| self.waiting.load(Ordering::Relaxed) > 0);
+                self.looking.fetch_sub(1, Ordering::SeqCst);
+                if found {
+                    continue;
+                }
+            } else {
+                self.looking.fetch_sub(1, Ordering::SeqCst);
+            }
+            let mut guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
+            self.asleep.fetch_add(1, Ordering::SeqCst);
+            while self.waiting.load(Ordering::SeqCst) == 0 {
+                guard = self.wake.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+            self.asleep.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    fn send(&self, job: Job) {
+        self.jobs.push(job);
+        let waiting = self.waiting.fetch_add(1, Ordering::SeqCst) + 1;
+        // A thread that is looking takes it; one is woken when there are
+        // more calls than threads looking.
+        if self.looking.load(Ordering::SeqCst) < waiting && self.asleep.load(Ordering::SeqCst) > 0 {
+            let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
+            self.wake.notify_one();
+        }
+    }
 }
 
 /// Runs `work` on the pool while the Hex task that called it parks (T110).
@@ -81,11 +180,7 @@ pub fn blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
         *slot = Some(value);
         waker.wake();
     });
-    pool()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .send(job)
-        .expect("the blocking pool runs");
+    pool().send(job);
     let value = loop {
         if let Some(value) = result.lock().unwrap_or_else(|e| e.into_inner()).take() {
             break value;

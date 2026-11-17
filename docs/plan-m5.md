@@ -1630,14 +1630,14 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
         `@deriving(json, sql)`.
       - `bench/db/go`: net/http dengan pgx v5 (dipilih pengguna). Ia
         modul Go tersendiri (`go 1.25`), supaya server HTTP di
-        `bench/go` tetap jalan dengan Go 1.19 di image Linux.
+        `bench/http/go` tetap jalan dengan Go 1.19 di image Linux.
       - Kedua server memakai 32 koneksi.
     - **Test:**
       - `/db` mengambil satu baris acak.
       - `/queries/20` mengambil 20 baris. Jumlahnya ada di path, karena
         handler Hex belum bisa membaca query string (`Http.Request` tidak
         punya URL-nya).
-      - Beban: 64 koneksi, Hex dan Go bergantian, seperti `bench/run.sh`.
+      - Beban: 64 koneksi, Hex dan Go bergantian, seperti `bench/http/run.sh`.
     - **`bench/suite.sh`:** menjalankannya setelah HTTP, dengan nama
       `db.<test>.64.<server>.rps`. Penjaga menilai Hex dari rasionya
       terhadap Go. Baris-barisnya ditambahkan ke baseline macOS dari satu
@@ -2688,7 +2688,7 @@ Cara kerja F12:
   - **Benchmark yang memakai semantik Hex:** handler yang membaca JSON,
     mengubah record lalu menjawab. Di sini arena (T87) dan reuse
     (T84, T85) bekerja. Pembandingnya Rust idiomatis (`serde`, `clone()`)
-    dan Go, di `bench/hex`, `bench/rust` dan `bench/go`.
+    dan Go, di `bench/<kasus>/{hex,go,rust,node,bun,ocaml}`.
   - `docs/bench/m5.md` dibuka dengan baseline sebelum F12, di macOS dan
     Linux.
 - [ ] **T195: Hitungan objek hidup tanpa atomik global** (runtime).

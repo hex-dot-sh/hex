@@ -863,8 +863,8 @@ Disetujui lewat D38 dan D43:
   Hex lawan Go `net/http`, skrip di `bench/` dan hasilnya di
   `docs/bench/m2.md`. Ini pengukuran, bukan syarat lulus: target di
   Performance plan baru diganti angka sungguhan di M3.
-  Catatan: `bench/run.sh` membangun `bench/hex` (paket Hex, `--release`),
-  `bench/go` (`net/http`) dan `bench/load`. Yang terakhir adalah
+  Catatan: `bench/http/run.sh` membangun `bench/http/hex` (paket Hex, `--release`),
+  `bench/http/go` (`net/http`) dan `bench/load`. Yang terakhir adalah
   pembangkit beban kecil dalam Go, karena `wrk` dan `oha` tidak terpasang:
   koneksi keep-alive, satu request per koneksi pada satu waktu, setiap
   jawaban dicek. Skrip mencetak tabel Markdown.

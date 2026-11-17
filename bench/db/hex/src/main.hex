@@ -1,51 +1,99 @@
-// TechEmpower-style single and multiple database queries (T136), with
-// hex/postgres: a random row of `World` by its id, as JSON. The multiple
-// test takes its count from the path, `/queries/20`, since a handler has
-// no query string; the Go server does the same.
+// Direct query benchmark for bench/db/run.sh. No HTTP: each worker runs
+// the same SELECT for a fixed time. Postgres and SQLite both go through
+// `Sql`, which is how a program uses them. A worker does not hold a
+// connection of its own; `Sql.execute` borrows one for the call.
 
-@deriving(json, sql)
-type world = {id: int, @sql.column("randomnumber") randomNumber: int}
+let next = (state: int): int => (state * 48271) % 2147483647
 
-let one = (db: Sql.t): result<Json.t, Sql.sqlError> => {
-  let id = Crypto.randomInt(1, 10001)
-  let rs = db->Sql.execute(
-    "SELECT id, randomnumber FROM world WHERE id = $1",
-    [Sql.Int(id)],
-  )?
-  let rows: array<world> = rs->Sql.rows?
-  switch rows->Array.at(0) {
-  | Some(w) => Ok(worldToJson(w))
-  | None => Error(Sql.Decode(`no world ${id}`))
+let one = (db: Sql.t, sql: string, state: int): int => {
+  let state = next(state)
+  let id = 1 + state % 10000
+  switch db->Sql.execute(sql, [Sql.Int(id)]) {
+  | Error(e) => panic(Sql.message(e))
+  | Ok(rs) =>
+    switch rs.rows->Array.at(0) {
+    | None => panic(`no world ${id}`)
+    | Some(row) => {
+      let _ = row->Array.at(0)
+      let _ = row->Array.at(1)
+      state
+    }
+    }
   }
 }
 
-// The count of queries, 1 to 500, as the rules ask.
-let count = (text: string): int =>
-  switch Int.parse(text) {
-  | Some(n) if n < 1 => 1
-  | Some(n) if n > 500 => 500
-  | Some(n) => n
-  | None => 1
+let worker = (
+  db: Sql.t,
+  sql: string,
+  per: int,
+  seconds: int,
+  seed: int,
+): int => {
+  let mut state = seed
+  for _ in 1 to 20 {
+    for _ in 1 to per {
+      state = one(db, sql, state)
+    }
+  }
+  let mut n = 0
+  let start = Time.now()
+  let limit = Duration.seconds(seconds)
+  while Time.since(start) < limit {
+    for _ in 1 to per {
+      state = one(db, sql, state)
+    }
+    n = n + per
+  }
+  n
+}
+
+let run = (db: Sql.t, sql: string, per: int, seconds: int, workers: int): int => {
+  let total = Shared.make(0)
+  Task.scope(s => {
+    let start = (seed: int) => {
+      s->Task.spawn(() => {
+        let n = worker(db, sql, per, seconds, seed)
+        let _ = total->Shared.update(t => t + n)
+      })
+    }
+    for w in 1 to workers {
+      start(w * 997 + 1)
+    }
+  })
+  total->Shared.get
+}
+
+let arg = (args: array<string>, i: int, name: string): string =>
+  switch args->Array.at(i) {
+  | Some(s) => s
+  | None => panic(`usage: bench-db-hex <postgres|sqlite> <single|queries20> <seconds> <workers>; missing ${name}`)
   }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port =
-    args->Array.get(0)->Option.getOr("8080")->Int.parse->Option.getOr(8080)
-  let url = Env.get("DATABASE_URL")->Option.getOr("")
+  let engine = arg(args, 0, "engine")
+  let test = arg(args, 1, "test")
+  let seconds = switch arg(args, 2, "seconds")->Int.parse {
+  | Some(n) if n > 0 => n
+  | _ => panic("seconds must be a positive int")
+  }
+  let workers = switch arg(args, 3, "workers")->Int.parse {
+  | Some(n) if n > 0 => n
+  | _ => panic("workers must be a positive int")
+  }
+  let per = if test == "queries20" { 20 } else { 1 }
+  let sql = if engine == "postgres" {
+    "SELECT id, randomnumber FROM world WHERE id = $1"
+  } else {
+    "SELECT id, randomnumber FROM world WHERE id = ?"
+  }
+  let url = if engine == "postgres" {
+    let base = Env.get("DATABASE_URL")->Option.getOr("")
+    `${base}?max=${workers}`
+  } else {
+    let path = Env.get("SQLITE_PATH")->Option.getOr("")
+    `sqlite:${path}`
+  }
   let db = Sql.connect(url)->Error.context("connecting")?
-  let app: Http.router<Sql.sqlError> =
-    Http.router()
-    ->Http.get("/db", _ => Ok(Http.json(one(db)?)))
-    ->Http.get(
-      "/queries/:n",
-      req => {
-        let mut worlds = []
-        for _ in 1 to count(req->Http.param("n")) {
-          worlds->Array.push(one(db)?)
-        }
-        Ok(Http.json(Json.array(worlds, w => w)))
-      },
-    )
-  Http.serve(app, ~port)->Error.context("serving")?
+  Console.log(run(db, sql, per, seconds, workers))
   Ok()
 }

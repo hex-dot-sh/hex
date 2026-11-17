@@ -1,0 +1,22 @@
+# Rust side of the database benchmark (bench/db/run.sh). Not part of the
+# compiler workspace. No HTTP: tokio-postgres and rusqlite, one connection
+# per worker.
+[package]
+name = "bench-db-rust"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "db-rust"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio-postgres = "0.7"
+rusqlite = "0.32"
+
+[profile.release]
+codegen-units = 1

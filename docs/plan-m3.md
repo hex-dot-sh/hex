@@ -98,13 +98,13 @@ bench/      suite Performance plan dan penjaga regresi
   Linux; baseline tercatat di `docs/bench/m3.md`.
   Catatan:
   - **Program dan alat:**
-    - `bench/trees/trees.hex` dan `bench/json/parse_print.hex`, dengan
-      pembandingnya di `bench/rust`. Crate itu berada di luar workspace dan
+    - `bench/trees/hex/trees.hex` dan `bench/json/hex/parse_print.hex`, dengan
+      pembandingnya di `bench/trees/rust` dan `bench/json/rust`. Crate itu berada di luar workspace dan
       memakai `serde_json` (disetujui).
-    - `bench/rust` juga berisi `gen-json`, `gen-project` (proyek yang sama
+    - `bench/tools/rust` berisi `gen-json`, `gen-project` (proyek yang sama
       dalam Hex dan Go) dan `timeit` (median wall time).
     - `bench/suite.sh` menjalankan semuanya, termasuk HTTP dari
-      `bench/run.sh`, lalu menulis `bench/results.tsv` dan tabel
+      `bench/http/run.sh`, lalu menulis `bench/results.tsv` dan tabel
       Markdown. `QUICK=1` memakai input yang lebih kecil.
   - **`HEX_STATS=1`** (`hex-runtime/src/stats.rs`):
     - menghitung alokasi, byte, free, inc, dec, operasi atomik, dan objek
@@ -137,7 +137,7 @@ bench/      suite Performance plan dan penjaga regresi
   Test: skrip terbukti gagal pada perlambatan yang sengaja dibuat.
   Catatan:
   - **Pemakaian:** `bench/check.sh` menjalankan suite dan membandingkannya
-    dengan `bench/baseline/<platform>.tsv` lewat `bench/rust` `compare`.
+    dengan `bench/baseline/<platform>.tsv` lewat `bench/tools/rust` `compare`.
     `--update` menjadikan run itu baseline. `--stats-only` hanya
     menjalankan `HEX_STATS`, cepat dan tanpa waktu, dan dipakai juga di
     Docker. Baseline yang di-commit:
@@ -167,8 +167,8 @@ bench/      suite Performance plan dan penjaga regresi
     - spin di `hex_alloc`: gagal di kedua run (binary trees +78% dan JSON
       +71% dalam rasio, HTTP JSON sekitar −15%), sedangkan build tidak
       terpengaruh.
-  - **Test unit** `compare` ada di `bench/rust`
-    (`cargo test --manifest-path bench/rust/Cargo.toml`).
+  - **Test unit** `compare` ada di `bench/tools/rust`
+    (`cargo test --manifest-path bench/Cargo.toml -p hex-bench-tools`).
 
 ### F1. Perceus
 
@@ -897,7 +897,7 @@ bench/      suite Performance plan dan penjaga regresi
     - `scripts/linux-check.sh` menjalankan suite yang sama, lalu
       statistik suite T80 yang dibangun dengan LLVM
       (`bench/check.sh --stats-only`) terhadap baseline platform;
-    - `bench/rust/target` kini volume Docker sendiri
+    - `bench/target` kini volume Docker sendiri
       (`hex-linux-bench-<arch>`). Sebelumnya build Linux menimpa tool
       macOS (`timeit` menjadi ELF).
     Di arm64 dan x86-64, kedua run e2e dan contoh M1 lolos, dan statistik

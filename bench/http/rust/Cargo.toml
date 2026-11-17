@@ -1,0 +1,15 @@
+# HTTP/1.1 plaintext and JSON in Rust. Not part of the compiler's workspace.
+# axum is Rust's usual HTTP server, as net/http is Go's.
+[package]
+name = "hex-bench-http"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "http"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }

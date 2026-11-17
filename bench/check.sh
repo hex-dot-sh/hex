@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The regression guard of M3 (T81, D61): runs bench/suite.sh and compares
 # it with the baseline of this platform in bench/baseline/, with
-# bench/rust's `compare`. Run it before committing a task that touches the
+# bench/tools/rust's `compare`. Run it before committing a task that touches the
 # compiler or the runtime.
 #
 #   bench/check.sh                   # the whole suite, against the baseline
@@ -44,8 +44,8 @@ run() {
     fi
 }
 
-(cd "$root/bench/rust" && cargo build --release --quiet)
-compare=$root/bench/rust/target/release/compare
+(cd "$root/bench" && cargo build --release --quiet -p hex-bench-tools)
+compare=$root/bench/target/release/compare
 
 run "$work/first.tsv"
 if [[ -n $update ]]; then

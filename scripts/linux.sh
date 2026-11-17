@@ -8,7 +8,7 @@
 #   scripts/linux.sh --all [--quick]         # aarch64 and x86-64 at once
 #
 # The image is scripts/linux.Dockerfile (Rust and cc). Cargo's target
-# directories (the workspace's and bench/rust's) and registry live in Docker
+# directories (the workspace's and bench's) and registry live in Docker
 # volumes, so a macOS target/ is never reused, nor overwritten.
 #
 # Cargo builds with as many jobs as Docker has CPUs (half each with --all),
@@ -114,7 +114,7 @@ exec docker run --rm \
     --platform "$platform" \
     -v "$root:/src" \
     -v "${target_volume}:/src/target" \
-    -v "${bench_volume}:/src/bench/rust/target" \
+    -v "${bench_volume}:/src/bench/target" \
     -v hex-linux-cargo-registry:/usr/local/cargo/registry \
     -v hex-linux-cargo-git:/usr/local/cargo/git \
     -w /src \

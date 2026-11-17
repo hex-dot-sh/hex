@@ -1,0 +1,17 @@
+# Benchmark programs and the tools that time them. Not part of the compiler
+# workspace: this file is a workspace of its own so `cargo build` here does
+# not build the compiler. bench/db/rust stays its own workspace.
+[workspace]
+resolver = "2"
+members = [
+    "tools/rust",
+    "trees/rust",
+    "json/rust",
+    "http/rust",
+    "http2/rust",
+]
+
+# One codegen unit, as the old bench crate: the numbers being compared
+# should not move because Cargo split a binary across units.
+[profile.release]
+codegen-units = 1

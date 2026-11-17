@@ -1,0 +1,4 @@
+(executable
+ (name server)
+ (modules server)
+ (libraries h2 h2-lwt-unix lwt.unix tls tls-lwt x509))

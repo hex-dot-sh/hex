@@ -5,10 +5,12 @@ target/
 editors/vscode/node_modules
 editors/vscode/out
 /bench/results.tsv
-/bench/rust/target
-/bench/ocaml/_build
-/bench/ocaml/_opam
+/bench/_build
+/bench/_opam
 # Written when the M4 example is built in place.
 /examples/m4/shelf/shelf
 /examples/m4/shelf/native/Cargo.lock
 /bench/db/js/node_modules
+/bench/db/rust/target
+/bench/db/ocaml/_build
+/bench/db/ocaml/_opam

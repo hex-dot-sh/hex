@@ -1,0 +1,20 @@
+// TechEmpower-style plaintext and JSON over HTTP/2 (T126). TLS and ALPN
+// choose h2; without TLS, Http.serve stays on HTTP/1.1. The JSON is built
+// and printed on every request, as the rules ask.
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.get(0)->Option.getOr("8443")->Int.parse->Option.getOr(8443)
+  let cert = args->Array.get(1)->Option.getOr("cert.pem")
+  let key = args->Array.get(2)->Option.getOr("key.pem")
+  let tls = Tls.fromFiles(cert, key)->Error.context("reading the certificate")?
+  let app: Http.router<string> =
+    Http.router()
+    ->Http.get("/plaintext", _ => Ok(Http.text("Hello, World!")))
+    ->Http.get(
+      "/json",
+      _ =>
+        Ok(Http.json(Json.object([("message", Json.string("Hello, World!"))]))),
+    )
+  Http.serve(app, ~port, ~tls)->Error.context("serving")?
+  Ok()
+}

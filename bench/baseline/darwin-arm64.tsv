@@ -38,7 +38,11 @@ http.json.64.hex.rps	134185	req/s
 http.json.64.go.rps	169982	req/s
 http.json.256.hex.rps	132509	req/s
 http.json.256.go.rps	180500	req/s
-db.single.64.hex.rps	22635	req/s
-db.single.64.go.rps	26290	req/s
-db.queries20.64.hex.rps	1176	req/s
-db.queries20.64.go.rps	1552	req/s
+db.postgres.single.8.hex.rps	24280	queries/s
+db.postgres.single.8.go.rps	28973	queries/s
+db.postgres.queries20.8.hex.rps	24172	queries/s
+db.postgres.queries20.8.go.rps	28856	queries/s
+db.sqlite.single.8.hex.rps	144871	queries/s
+db.sqlite.single.8.go.rps	956622	queries/s
+db.sqlite.queries20.8.hex.rps	143500	queries/s
+db.sqlite.queries20.8.go.rps	947824	queries/s

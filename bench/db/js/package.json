@@ -1,7 +1,7 @@
 {
   "name": "bench-db-js",
   "private": true,
-  "description": "bench/db/run.sh: the Node server's driver (Bun uses Bun.sql)",
+  "description": "bench/db/run.sh: Node's Postgres driver (Bun uses Bun.sql; SQLite is built in)",
   "dependencies": {
     "pg": "^8.16.0"
   }

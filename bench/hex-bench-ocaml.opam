@@ -1,0 +1,17 @@
+opam-version: "2.0"
+synopsis: "OCaml programs for the Hex benchmark suite"
+maintainer: "Hex"
+depends: [
+  "ocaml" {>= "5.0.0"}
+  "dune" {>= "3.16"}
+  "yojson"
+  "cohttp-eio"
+  "eio_main"
+  "h2"
+  "h2-lwt-unix"
+  "lwt"
+  "tls"
+  "tls-lwt"
+  "x509"
+]
+build: ["dune" "build" "--profile" "release"]

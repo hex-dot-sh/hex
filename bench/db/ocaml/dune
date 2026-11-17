@@ -1,0 +1,6 @@
+(executable
+ (name main)
+ (modules main)
+ ; -linkall keeps the caqti drivers' scheme registration.
+ (flags :standard -linkall)
+ (libraries uri threads caqti caqti.blocking caqti-driver-pgx caqti-driver-sqlite3))

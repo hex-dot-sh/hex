@@ -1,0 +1,22 @@
+# HTTP/2 over TLS in Rust. Not part of the compiler's workspace.
+# hyper serves HTTP/2; rustls is the TLS stack. ALPN is `h2` then
+# `http/1.1`, the same order Hex offers, and this process only speaks `h2`.
+[package]
+name = "hex-bench-http2"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "http2"
+path = "src/main.rs"
+
+[dependencies]
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pemfile = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio-rustls = "0.26"

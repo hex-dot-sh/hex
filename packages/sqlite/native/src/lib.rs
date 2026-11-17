@@ -238,6 +238,9 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     connection
         .busy_timeout(Duration::from_secs(5))
         .map_err(failure)?;
+    // Enough for an ordinary program's statements. Past this, the least
+    // recently used one is prepared again.
+    connection.set_prepared_statement_cache_capacity(256);
     Ok(connection)
 }
 
@@ -345,8 +348,8 @@ fn run(
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
     let Some(shared) = shared else {
-        let statement = connection.prepare(sql).map_err(failure)?;
-        return run_prepared(connection, statement, sql, &args, &names, &named);
+        let mut statement = cached(connection, sql)?;
+        return run_prepared(connection, &mut statement, sql, &args, &names, &named);
     };
     // Reading takes SQLite's shared lock, and so does preparing, which
     // reads the schema on a new connection. While other connections write
@@ -392,11 +395,11 @@ fn run_outside(
     named: &[Value],
     held: bool,
 ) -> Result<Answer, Stopped> {
-    let statement = connection
-        .prepare(sql)
-        .map_err(|e| Stopped::Reading(failure(e)))?;
+    // Prepared once per connection and kept: the same text is parsed and
+    // checked against the schema only the first time it runs here.
+    let mut statement = cached(connection, sql).map_err(Stopped::Reading)?;
     if statement.readonly() {
-        return run_prepared(connection, statement, sql, args, names, named)
+        return run_prepared(connection, &mut statement, sql, args, names, named)
             .map_err(Stopped::Reading);
     }
     // A write takes the write lock first. Otherwise it starts as a reader,
@@ -404,7 +407,7 @@ fn run_outside(
     // connection writes, without waiting for `busy_timeout`: with tasks
     // writing one file, some got SQLITE_BUSY.
     if !connection.is_autocommit() {
-        return run_prepared(connection, statement, sql, args, names, named)
+        return run_prepared(connection, &mut statement, sql, args, names, named)
             .map_err(Stopped::Writing);
     }
     if !held {
@@ -414,7 +417,7 @@ fn run_outside(
         .execute_batch("BEGIN IMMEDIATE")
         .map_err(failure)
         .and_then(|()| {
-            let answer = run_prepared(connection, statement, sql, args, names, named);
+            let answer = run_prepared(connection, &mut statement, sql, args, names, named);
             let ended = match answer {
                 Ok(_) => connection.execute_batch("COMMIT").map_err(failure),
                 Err(_) => Ok(()),
@@ -430,9 +433,18 @@ fn run_outside(
     answer.map_err(Stopped::Writing)
 }
 
+/// The statement for `sql` on `connection`, taken from its cache when this
+/// text has run here before. Dropping it puts the statement back.
+fn cached<'a>(
+    connection: &'a Connection,
+    sql: &str,
+) -> Result<rusqlite::CachedStatement<'a>, Failure> {
+    connection.prepare_cached(sql).map_err(failure)
+}
+
 fn run_prepared(
     connection: &Connection,
-    mut statement: rusqlite::Statement<'_>,
+    statement: &mut rusqlite::Statement<'_>,
     sql: &str,
     args: &[Value],
     names: &[String],
@@ -676,6 +688,26 @@ mod tests {
         assert_eq!(path("sqlite::memory:"), ":memory:");
         assert_eq!(path("file:data/x.db?mode=ro"), "file:data/x.db?mode=ro");
         assert!(path_of("sqlite:").is_err());
+    }
+
+    #[test]
+    fn a_statement_run_again_uses_the_new_arguments() {
+        let db = connect("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let ran = |sql: &str, args: Vec<Value>| {
+            execute(&db, sql.into(), args, vec![], vec![])
+                .unwrap_or_else(|f| panic!("{}", f.message))
+        };
+        let insert = "INSERT INTO t (id, n) VALUES (?, ?)";
+        let select = "SELECT n FROM t WHERE id = ?";
+        ran("CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER)", vec![]);
+        for (id, n) in [(1, 10), (2, 20)] {
+            ran(insert, vec![Value::Int(id), Value::Int(n)]);
+        }
+        // The second run must not keep the first run's bound id.
+        let rows = |id: i64| ran(select, vec![Value::Int(id)]).rows;
+        assert!(matches!(rows(1).as_slice(), [row] if matches!(row.as_slice(), [Value::Int(10)])));
+        assert!(matches!(rows(2).as_slice(), [row] if matches!(row.as_slice(), [Value::Int(20)])));
+        assert!(rows(3).is_empty());
     }
 
     #[test]

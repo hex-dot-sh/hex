@@ -1,74 +1,110 @@
-// TechEmpower-style single and multiple database queries in JavaScript, as
-// bench/db/hex and bench/db/go: Bun.serve with Bun.sql under Bun, node:http
-// with pg (node-postgres) under Node. The count of the multiple test is in
-// the path, /queries/20, as in the others. POOL connections in all (32);
-// CLUSTER=n forks n Node workers that share them (Node only: under Bun on
-// macOS the workers do not share the connections).
-const port = parseInt(process.argv[2] ?? "8080", 10);
-const workers = parseInt(process.env.CLUSTER ?? "0", 10);
-const pool = parseInt(process.env.POOL ?? "32", 10);
-const url = process.env.DATABASE_URL;
-const cluster = require("node:cluster");
-const query = "SELECT id, randomnumber FROM world WHERE id = $1";
+// Direct query benchmark for bench/db/run.sh. No HTTP. Each worker keeps
+// its own connection. Postgres: node-postgres under Node, Bun.sql under
+// Bun. SQLite: node:sqlite under Node, bun:sqlite under Bun. Workers are
+// threads, because both SQLite APIs are synchronous.
+const { isMainThread, Worker, workerData, parentPort } = require("node:worker_threads");
 
-const count = (text) => {
-  const n = parseInt(text, 10);
-  return Number.isNaN(n) || n < 1 ? 1 : n > 500 ? 500 : n;
+const next = (state) => (state * 48271) % 2147483647;
+
+const open = async (engine) => {
+  if (engine === "postgres") {
+    const url = process.env.DATABASE_URL;
+    const sql = "SELECT id, randomnumber FROM world WHERE id = $1";
+    if (typeof Bun !== "undefined") {
+      const db = new Bun.SQL(url, { max: 1 });
+      return async (id) => {
+        const [row] = await db.unsafe(sql, [id]);
+        if (!row) throw new Error(`no world ${id}`);
+      };
+    }
+    const client = new (require("pg").Client)({ connectionString: url });
+    await client.connect();
+    return async (id) => {
+      const { rows } = await client.query(sql, [id]);
+      if (!rows[0]) throw new Error(`no world ${id}`);
+    };
+  }
+  const path = process.env.SQLITE_PATH;
+  const sql = "SELECT id, randomnumber FROM world WHERE id = ?";
+  if (typeof Bun !== "undefined") {
+    const db = new (require("bun:sqlite").Database)(path);
+    db.exec("PRAGMA busy_timeout = 5000");
+    const stmt = db.prepare(sql);
+    return (id) => {
+      if (!stmt.get(id)) throw new Error(`no world ${id}`);
+    };
+  }
+  const db = new (require("node:sqlite").DatabaseSync)(path);
+  db.exec("PRAGMA busy_timeout = 5000");
+  const stmt = db.prepare(sql);
+  return (id) => {
+    if (!stmt.get(id)) throw new Error(`no world ${id}`);
+  };
 };
-const randomId = () => 1 + Math.floor(Math.random() * 10000);
 
-if (workers > 0 && cluster.isPrimary) {
-  for (let i = 0; i < workers; i++) cluster.fork();
-} else if (typeof Bun !== "undefined") {
-  const sql = new Bun.SQL(url, { max: pool });
-  const one = async () => {
-    const [row] = await sql.unsafe(query, [randomId()]);
-    return { id: row.id, randomNumber: row.randomnumber };
-  };
-  const json = (body) =>
-    new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-  Bun.serve({
-    port,
-    async fetch(req) {
-      const path = new URL(req.url).pathname;
-      if (path === "/db") return json(await one());
-      if (path.startsWith("/queries/")) {
-        const rows = [];
-        for (let i = count(path.slice(9)); i > 0; i--) rows.push(await one());
-        return json(rows);
-      }
-      return new Response("not found", { status: 404 });
+const loop = async (query, per, seconds, seed) => {
+  let state = seed;
+  for (let i = 0; i < 20; i++) {
+    for (let j = 0; j < per; j++) {
+      state = next(state);
+      await query(1 + (state % 10000));
+    }
+  }
+  let n = 0;
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline) {
+    for (let j = 0; j < per; j++) {
+      state = next(state);
+      await query(1 + (state % 10000));
+    }
+    n += per;
+  }
+  return n;
+};
+
+const run = async ({ engine, per, seconds, seed }) => {
+  const query = await open(engine);
+  return loop(query, per, seconds, seed);
+};
+
+if (!isMainThread) {
+  run(workerData).then(
+    (n) => parentPort.postMessage(n),
+    (err) => {
+      console.error(err);
+      process.exit(1);
     },
-  });
+  );
 } else {
-  const { Pool } = require("pg");
-  const share = workers > 0 ? Math.max(1, Math.floor(pool / workers)) : pool;
-  const db = new Pool({ connectionString: url, max: share });
-  const one = async () => {
-    const { rows } = await db.query({ name: "world", text: query, values: [randomId()] });
-    return { id: rows[0].id, randomNumber: rows[0].randomnumber };
-  };
-  const send = (res, body) => {
-    const text = JSON.stringify(body);
-    res.writeHead(200, {
-      "Content-Type": "application/json",
-      "Content-Length": Buffer.byteLength(text),
+  const [engine, test, secondsText, workersText] = process.argv.slice(2);
+  const seconds = parseInt(secondsText, 10);
+  const workers = parseInt(workersText, 10);
+  if (!engine || !test || !(seconds > 0) || !(workers > 0)) {
+    console.error("usage: server.js <postgres|sqlite> <single|queries20> <seconds> <workers>");
+    process.exit(2);
+  }
+  const per = test === "queries20" ? 20 : 1;
+  let left = workers;
+  let total = 0;
+  for (let w = 1; w <= workers; w++) {
+    const worker = new Worker(__filename, {
+      workerData: { engine, per, seconds, seed: w * 997 + 1 },
+      env: process.env,
     });
-    res.end(text);
-  };
-  require("node:http")
-    .createServer(async (req, res) => {
-      try {
-        if (req.url === "/db") return send(res, await one());
-        if (req.url.startsWith("/queries/")) {
-          const rows = [];
-          for (let i = count(req.url.slice(9)); i > 0; i--) rows.push(await one());
-          return send(res, rows);
-        }
-        res.writeHead(404).end();
-      } catch (e) {
-        res.writeHead(500).end(String(e));
+    worker.on("message", (n) => {
+      total += n;
+      left -= 1;
+      if (left === 0) {
+        console.log(total);
+        process.exit(0);
       }
-    })
-    .listen(port);
+    });
+    worker.on("error", (err) => {
+      console.error(err);
+      process.exit(1);
+    });
+    worker.on("exit", (code) => {
+      if (code !== 0) process.exit(code);
+    });
+  }
 }

@@ -4,9 +4,9 @@
 #   binary trees          Hex against Rust: allocation and reference counting
 #   JSON parse and print  Hex against Rust (serde_json): data layout, strings
 #   debug build           a generated 100,000-line project, Hex against Go
-#   HTTP plaintext, JSON  Hex against Go net/http (bench/run.sh, T78)
-#   database queries      hex/postgres against Go's pgx, on PostgreSQL in
-#                         Docker (bench/db/run.sh, T136)
+#   HTTP plaintext, JSON  Hex against Go net/http (bench/http/run.sh, T78)
+#   database queries      hex/postgres and hex/sqlite against Go, no HTTP
+#                         (bench/db/run.sh, T136)
 #
 # Prints a Markdown table, and writes every number to $RESULTS (one
 # `name<TAB>value<TAB>unit` line each) for the regression guard (T81).
@@ -37,8 +37,8 @@ trap 'rm -rf "$work"' EXIT
 
 hex=$root/target/release/hex
 export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$root/target/release/libhex_runtime.a}
-(cd "$root/bench/rust" && cargo build --release --quiet)
-tools=$root/bench/rust/target/release
+(cd "$root/bench" && cargo build --release --quiet -p hex-bench-tools -p hex-bench-trees -p hex-bench-json)
+tools=$root/bench/target/release
 timeit=$tools/timeit
 
 : >"$results"
@@ -55,7 +55,7 @@ build_hex() { (cd "$(dirname "$1")" && "$hex" build --release "$(basename "$1")"
 
 # HEX_STATS only: the counts, which do not depend on timing (T81).
 if [[ -n ${STATS_ONLY:-} ]]; then
-    cp "$root/bench/trees/trees.hex" "$root/bench/json/parse_print.hex" "$work/"
+    cp "$root/bench/trees/hex/trees.hex" "$root/bench/json/hex/parse_print.hex" "$work/"
     build_hex "$work/trees.hex"
     build_hex "$work/parse_print.hex"
     "$tools/gen-json" "$records" >"$work/data.json"
@@ -66,7 +66,7 @@ if [[ -n ${STATS_ONLY:-} ]]; then
 fi
 
 # Binary trees.
-cp "$root/bench/trees/trees.hex" "$work/trees.hex"
+cp "$root/bench/trees/hex/trees.hex" "$work/trees.hex"
 build_hex "$work/trees.hex"
 record trees.hex.ms "$("$timeit" -n "$runs" "$work/trees" "$depth")" ms
 record trees.rust.ms "$("$timeit" -n "$runs" "$tools/trees" "$depth")" ms
@@ -74,7 +74,7 @@ stats trees.hex "$work/trees" "$depth"
 
 # JSON parse and print.
 "$tools/gen-json" "$records" >"$work/data.json"
-cp "$root/bench/json/parse_print.hex" "$work/parse_print.hex"
+cp "$root/bench/json/hex/parse_print.hex" "$work/parse_print.hex"
 build_hex "$work/parse_print.hex"
 if [[ $("$work/parse_print" "$work/data.json" 1) != $("$tools/json" "$work/data.json" 1) ]]; then
     echo "the JSON benchmarks print different lengths" >&2
@@ -116,11 +116,11 @@ done
 record rebuild.go.ms "$(median "${times[@]}")" ms
 
 # HTTP.
-RESULTS_HTTP=$work/http.tsv "$root/bench/run.sh" >/dev/null
+GUARDED=1 RESULTS_HTTP=$work/http.tsv "$root/bench/http/run.sh" >/dev/null
 cat "$work/http.tsv" >>"$results"
 
-# Database queries, with 64 connections (T136).
-CONNS=64 RESULTS_DB=$work/db.tsv "$root/bench/db/run.sh" >/dev/null
+# Database queries, no HTTP: Postgres and SQLite, 8 workers (T136).
+RESULTS_DB=$work/db.tsv "$root/bench/db/run.sh" >/dev/null
 cat "$work/db.tsv" >>"$results"
 
 value() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' "$results"; }
@@ -138,10 +138,12 @@ for test in plaintext json; do
         echo "| HTTP $test, $c connections (req/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
     done
 done
-for test in single queries20; do
-    h=$(value "db.$test.64.hex.rps")
-    g=$(value "db.$test.64.go.rps")
-    echo "| Database, $test, 64 connections (req/s) | $h | $g (Go, pgx) | $(ratio "$h" "$g") |"
+for engine in postgres sqlite; do
+    for test in single queries20; do
+        h=$(value "db.$engine.$test.8.hex.rps")
+        g=$(value "db.$engine.$test.8.go.rps")
+        echo "| Database $engine, $test, 8 workers (queries/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
+    done
 done
 echo
 echo "HEX_STATS:"
