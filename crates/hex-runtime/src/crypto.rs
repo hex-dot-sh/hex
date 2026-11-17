@@ -527,6 +527,8 @@ mod tests {
 
     #[test]
     fn random_ints_stay_in_range() {
+        // It makes objects, which the tests that count them must not see.
+        let _lock = test_lock();
         for _ in 0..1000 {
             let n = hex_crypto_random_int(-3, 4);
             assert!((-3..4).contains(&n));
