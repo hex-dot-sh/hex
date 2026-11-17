@@ -9411,10 +9411,18 @@ fn a_server_at_its_connection_limit_closes_idle_ones() {
     // Asking still works: an idle connection makes room.
     let answer = server.get("GET", "/");
     assert!(answer.ends_with("\n\nok"), "{answer}");
+    // A read that ends when the server closes the connection; a signal
+    // (another test's child ending) may interrupt it first.
+    let closed = |stream: &mut std::net::TcpStream| loop {
+        let mut buf = [0u8; 16];
+        match stream.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            other => break other,
+        }
+    };
     // The first silent ones were closed to make room, at once.
     let mut first = silent.remove(0);
-    let mut buf = [0u8; 16];
-    assert_eq!(first.read(&mut buf).unwrap_or(0), 0);
+    assert_eq!(closed(&mut first).unwrap_or(0), 0);
     assert!(
         started.elapsed() < Duration::from_secs(8),
         "{:?}",
@@ -9423,7 +9431,7 @@ fn a_server_at_its_connection_limit_closes_idle_ones() {
     // The last ones are closed by the header time.
     let mut last = silent.pop().unwrap();
     let _ = last.write_all(b"");
-    let ended = last.read(&mut buf);
+    let ended = closed(&mut last);
     let waited = started.elapsed();
     assert!(
         waited >= Duration::from_secs(8) && waited < Duration::from_secs(30),
