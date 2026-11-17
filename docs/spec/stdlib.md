@@ -171,7 +171,7 @@ let version = res->Http.Response.json?->Version.fromJson?
 - **Handler errors:** a handler returns `result<response, 'e>`; `Error` values go to the router's `~onError` function, which turns them into responses, and unmapped errors are logged and become a 500.
 - **Server:** each request runs in its own task, with header and body timeouts and graceful shutdown on SIGTERM.
 - **Connection limit:** `Http.serve`, `Net.serve` and `Tls.serve` together keep at most the soft `RLIMIT_NOFILE` less a reserve (a tenth, 64 at least) of connections open (D120). At the limit a server stops accepting, so new connections wait in the kernel's backlog, and `Http.serve` first closes its longest idle connection. The TLS handshake and the head of a connection's first request must arrive within the header timeout (10 s); later requests may wait the idle timeout (60 s). An HTTP/2 connection is limited to 256 streams with handlers running, and the handler of a stream the client resets is cancelled.
-- **Client:** connections are pooled per host, and HTTP/2 streams are reused.
+- **Client:** connections are pooled per host, and HTTP/2 streams are reused. Without `~timeout` an answer's head must come within 300 s and its body may pause no longer than 300 s, as undici's `headersTimeout` and `bodyTimeout`, else `Error(TimedOut)`; a body larger than 64 MB is `Error(InvalidResponse(...))`, as are more than 32 informational answers before the real one (D121). `~timeout` can only make the time shorter.
 - HTTP/3 and WebSockets start as official packages (section 8).
 
 ### HTML pages

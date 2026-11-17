@@ -56,6 +56,53 @@ pub(crate) const INVALID_REQUEST: i64 = 19;
 /// Node's message for a fetch its `AbortSignal.timeout` stopped.
 const TIMEOUT_MESSAGE: &str = "The operation was aborted due to timeout";
 
+/// How long an answer may take, and how large it may be, with or without
+/// `~timeout`, which may only make it sooner (D121, R11), as undici's
+/// `headersTimeout` and `bodyTimeout`: the head within 300 s of the
+/// request, the body with no pause longer than 300 s, at most 64 MB, and
+/// at most 32 informational answers (1xx) before the real one. Tests make
+/// them shorter with `HEX_FETCH_HEAD_MS`, `HEX_FETCH_GAP_MS` and
+/// `HEX_FETCH_MAX_BODY`.
+pub(crate) struct Patience {
+    pub head: Duration,
+    pub gap: Duration,
+    pub body: usize,
+    pub informational: usize,
+}
+
+pub(crate) fn patience() -> &'static Patience {
+    static PATIENCE: OnceLock<Patience> = OnceLock::new();
+    PATIENCE.get_or_init(|| {
+        let number = |name: &str| std::env::var(name).ok()?.parse::<u64>().ok();
+        Patience {
+            head: Duration::from_millis(number("HEX_FETCH_HEAD_MS").unwrap_or(300_000)),
+            gap: Duration::from_millis(number("HEX_FETCH_GAP_MS").unwrap_or(300_000)),
+            body: number("HEX_FETCH_MAX_BODY").map_or(64 << 20, |n| n as usize),
+            informational: 32,
+        }
+    })
+}
+
+/// The earlier of `deadline` and `after` from now.
+pub(crate) fn sooner(deadline: Option<Instant>, after: Duration) -> Option<Instant> {
+    let limit = Instant::now() + after;
+    Some(deadline.map_or(limit, |d| d.min(limit)))
+}
+
+/// Records an answer whose body is larger than [`Patience::body`].
+pub(crate) fn too_large() {
+    let limit = patience().body;
+    let size = if limit >= 1 << 20 && limit.is_multiple_of(1 << 20) {
+        format!("{} MB", limit >> 20)
+    } else {
+        format!("{limit} bytes")
+    };
+    set_last(
+        INVALID_RESPONSE,
+        format!("the answer's body is larger than {size}"),
+    );
+}
+
 /// How many connections are kept per scheme, host and port.
 pub(crate) const MAX_IDLE: usize = 16;
 /// How long a kept connection waits for a request, as Node's agent.
@@ -593,6 +640,10 @@ fn send(
             Sent::Failed
         });
     }
+    let limits = patience();
+    let head_deadline = sooner(deadline, limits.head);
+    let gap = |deadline: Option<Instant>| sooner(deadline, limits.gap);
+    let mut informational = 0;
     loop {
         let parsed = {
             let mut headers = [httparse::EMPTY_HEADER; 100];
@@ -630,7 +681,7 @@ fn send(
         };
         let Some((status, reason, minor, headers, used)) = parsed else {
             let empty = t.buf.is_empty();
-            match t.fill(deadline) {
+            match t.fill(head_deadline) {
                 Ok(0) => {
                     set_last(RESET, "other side closed".to_string());
                     return Err(if empty {
@@ -648,6 +699,17 @@ fn send(
         // An informational answer, such as 103 Early Hints: the real one
         // follows.
         if (100..200).contains(&status) && status != 101 {
+            informational += 1;
+            if informational > limits.informational {
+                set_last(
+                    INVALID_RESPONSE,
+                    format!(
+                        "the server sent more than {} informational answers",
+                        limits.informational
+                    ),
+                );
+                return Err(Sent::Failed);
+            }
             continue;
         }
         let find = |name: &str| {
@@ -688,8 +750,12 @@ fn send(
                 );
                 return Err(Sent::Failed);
             };
+            if n > limits.body {
+                too_large();
+                return Err(Sent::Failed);
+            }
             while t.buf.len() < n {
-                match t.fill(deadline) {
+                match t.fill(gap(deadline)) {
                     Ok(0) => {
                         set_last(RESET, "other side closed".to_string());
                         return Err(Sent::Failed);
@@ -703,8 +769,12 @@ fn send(
             // Until the server closes the connection.
             reusable = false;
             loop {
-                match t.fill(deadline) {
+                match t.fill(gap(deadline)) {
                     Ok(0) => break std::mem::take(&mut t.buf),
+                    Ok(_) if t.buf.len() > limits.body => {
+                        too_large();
+                        return Err(Sent::Failed);
+                    }
                     Ok(_) => {}
                     Err(()) => return Err(Sent::Failed),
                 }
@@ -725,8 +795,9 @@ fn send(
 }
 
 fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>, Sent> {
+    let gap = patience().gap;
     let limits = Limits {
-        body_bytes: usize::MAX,
+        body_bytes: patience().body,
         ..Limits::default()
     };
     let mut chunked = Chunked::default();
@@ -739,6 +810,10 @@ fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>,
                     return Ok(body);
                 }
             }
+            Err(super::parse::Reject::TooLarge) => {
+                too_large();
+                return Err(Sent::Failed);
+            }
             Err(_) => {
                 set_last(
                     INVALID_RESPONSE,
@@ -747,7 +822,7 @@ fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>,
                 return Err(Sent::Failed);
             }
         }
-        match t.fill(deadline) {
+        match t.fill(sooner(deadline, gap)) {
             Ok(0) => {
                 set_last(RESET, "other side closed".to_string());
                 return Err(Sent::Failed);

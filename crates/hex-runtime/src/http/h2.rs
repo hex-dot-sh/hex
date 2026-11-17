@@ -903,7 +903,11 @@ impl Client {
         let _flight = self.begin();
         let send = self.send.clone();
         let body = Bytes::copy_from_slice(ask.body);
+        let limits = super::client::patience();
+        // The head within its time, then the body with no pause longer
+        // than the gap and no more than the limit (D121, R11).
         let exchange = async move {
+            let head_by = super::client::sooner(None, limits.head);
             let mut send = send.ready().await.map_err(|e| (false, e))?;
             let (response, mut stream) = send
                 .send_request(request, body.is_empty())
@@ -911,53 +915,100 @@ impl Client {
             if !body.is_empty() {
                 stream.send_data(body, true).map_err(|e| (true, e))?;
             }
-            let response = response.await.map_err(|e| (true, e))?;
-            let (parts, mut received) = response.into_parts();
-            let mut data = Vec::new();
-            while let Some(chunk) = received.data().await {
-                let chunk = chunk.map_err(|e| (true, e))?;
-                let _ = received.flow_control().release_capacity(chunk.len());
-                data.extend_from_slice(&chunk);
-            }
-            Ok::<_, (bool, h2::Error)>((parts, data))
+            Ok::<_, (bool, h2::Error)>((response, head_by))
         };
         let peer = format!("{}:{}", ask.host, ask.port);
-        match block_on(exchange, ask.deadline) {
-            Run::Done(Ok((parts, body))) => Ok(super::client::Answer {
-                status: parts.status.as_u16(),
-                // HTTP/2 has no reason phrase: `statusText` is empty, as in
-                // browsers.
-                reason: String::new(),
-                headers: parts
-                    .headers
-                    .iter()
-                    .map(|(n, v)| {
-                        (
-                            n.as_str().to_string(),
-                            String::from_utf8_lossy(v.as_bytes()).into_owned(),
-                        )
-                    })
-                    .collect(),
-                body,
-            }),
+        let started = match block_on(exchange, ask.deadline) {
+            Run::Done(Ok(started)) => started,
             Run::Done(Err((started, e))) => {
                 record_h2(&e, &peer);
-                if started {
+                return if started {
                     Err(Failed::Failed)
                 } else {
                     self.dead.store(true, Ordering::Release);
                     Err(Failed::Refused)
-                }
+                };
             }
             Run::TimedOut => {
                 super::client::timed_out();
-                Err(Failed::Failed)
+                return Err(Failed::Failed);
             }
             Run::Cancelled => {
                 crate::net::set_last(crate::net::CANCELLED, String::new());
-                Err(Failed::Failed)
+                return Err(Failed::Failed);
+            }
+        };
+        let (response, head_by) = started;
+        let head_deadline = match (ask.deadline, head_by) {
+            (Some(d), Some(h)) => Some(d.min(h)),
+            (d, h) => d.or(h),
+        };
+        let exchange = async move {
+            let response = response.await.map_err(|e| (true, e))?;
+            Ok::<_, (bool, h2::Error)>(response.into_parts())
+        };
+        let (parts, mut received) = match block_on(exchange, head_deadline) {
+            Run::Done(Ok(parts)) => parts,
+            Run::Done(Err((_, e))) => {
+                record_h2(&e, &peer);
+                return Err(Failed::Failed);
+            }
+            Run::TimedOut => {
+                super::client::timed_out();
+                return Err(Failed::Failed);
+            }
+            Run::Cancelled => {
+                crate::net::set_last(crate::net::CANCELLED, String::new());
+                return Err(Failed::Failed);
+            }
+        };
+        let mut data = Vec::new();
+        loop {
+            let next = block_on(
+                received.data(),
+                super::client::sooner(ask.deadline, limits.gap),
+            );
+            match next {
+                Run::Done(None) => break,
+                Run::Done(Some(Ok(chunk))) => {
+                    let _ = received.flow_control().release_capacity(chunk.len());
+                    if data.len() + chunk.len() > limits.body {
+                        super::client::too_large();
+                        return Err(Failed::Failed);
+                    }
+                    data.extend_from_slice(&chunk);
+                }
+                Run::Done(Some(Err(e))) => {
+                    record_h2(&e, &peer);
+                    return Err(Failed::Failed);
+                }
+                Run::TimedOut => {
+                    super::client::timed_out();
+                    return Err(Failed::Failed);
+                }
+                Run::Cancelled => {
+                    crate::net::set_last(crate::net::CANCELLED, String::new());
+                    return Err(Failed::Failed);
+                }
             }
         }
+        Ok(super::client::Answer {
+            status: parts.status.as_u16(),
+            // HTTP/2 has no reason phrase: `statusText` is empty, as in
+            // browsers.
+            reason: String::new(),
+            headers: parts
+                .headers
+                .iter()
+                .map(|(n, v)| {
+                    (
+                        n.as_str().to_string(),
+                        String::from_utf8_lossy(v.as_bytes()).into_owned(),
+                    )
+                })
+                .collect(),
+            body: data,
+        })
     }
 }
 

@@ -2318,13 +2318,34 @@ Cara kerja F11:
       median baru 156 rb vs 137 rb req/s. 64 koneksi, enam ronde: median
       baru sekitar 153 rb vs 141 rb req/s. Tidak lebih lambat.
 
-- [ ] **R11: Batas bawaan `Http.fetch`** (D121): tanpa `~timeout`, head
+- [x] **R11: Batas bawaan `Http.fetch`** (D121): tanpa `~timeout`, head
   jawaban dalam 300 detik dan jeda body paling lama 300 detik
   (`Error(TimedOut)`); body paling besar 64 MB
   (`Error(InvalidResponse(...))`) untuk content-length, sampai koneksi
   ditutup, chunked dan HTTP/2. Rangkaian jawaban 1xx dibatasi. Dicatat di
   stdlib §5. **Test:** server yang tidak menjawab, body tanpa akhir, dan
   1xx tanpa akhir, dengan waktu yang dipendekkan lewat konfigurasi test.
+  - **Catatan hasil (2026-11-17):**
+    - **Batas:** `client::patience()`: head 300 detik, jeda body 300
+      detik, body 64 MB, dan 32 jawaban 1xx. Berlaku dengan atau tanpa
+      `~timeout`; yang lebih cepat yang dipakai (`sooner`). Test bisa
+      memendekkannya lewat `HEX_FETCH_HEAD_MS`, `HEX_FETCH_GAP_MS` dan
+      `HEX_FETCH_MAX_BODY`.
+    - **HTTP/1.1:** head dibaca sampai `head_deadline`, setiap `fill`
+      body sampai jeda berikutnya. Content-length di atas batas langsung
+      ditolak. Body sampai koneksi ditutup dicek setiap `fill`, dan
+      chunked lewat `Limits.body_bytes` (`Reject::TooLarge`).
+    - **HTTP/2:** `exchange` dipecah menjadi kirim, head (sampai batas
+      head) dan body (satu `block_on` per potongan dengan batas jeda),
+      dengan batas ukuran yang sama.
+    - **Spec:** stdlib §5, butir Client.
+    - **Test (e2e):**
+      - `fetch_gives_up_on_answers_without_end`: server Rust yang diam,
+        yang berhenti di tengah body, yang mengirim body terlalu besar
+        (content-length, chunked, sampai ditutup), dan yang mengirim
+        103 tanpa akhir;
+      - `fetch_over_http2_keeps_the_body_limit`: batas body lewat HTTP/2.
+
 - [ ] **R12: Direktori sementara yang bisa ditebak** (CLI). `hex dev`
   (`dev.rs`), `hex test` (`test.rs`) dan `build.rs` memakai
   `/tmp/hex-dev-<pid>`, `hex-test-<pid>-<nama>` dan `hex-<pid>-<stem>.o`.

@@ -9433,3 +9433,154 @@ fn a_server_at_its_connection_limit_closes_idle_ones() {
     let run = server.stop();
     assert_eq!(run.status, 0, "{}", run.stderr);
 }
+
+#[test]
+fn fetch_gives_up_on_answers_without_end() {
+    // R11 (D121): `Http.fetch` without `~timeout` waits for the head of an
+    // answer and for each part of its body no longer than a limit (300 s,
+    // made 400 ms here), and reads at most a body limit (64 MB, made 1000
+    // bytes here), whether the length is given, the body is chunked, or
+    // it runs until the connection closes; and it takes no more than 32
+    // informational answers before the real one.
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = request.split(' ').nth(1).unwrap_or("/").to_string();
+                let big = vec![b'x'; 1500];
+                match path.as_str() {
+                    "/silent" => std::thread::sleep(Duration::from_secs(5)),
+                    "/stall" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nab");
+                        std::thread::sleep(Duration::from_secs(5));
+                    }
+                    "/length" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1500\r\n\r\n");
+                        let _ = stream.write_all(&big);
+                    }
+                    "/chunked" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5dc\r\n",
+                        );
+                        let _ = stream.write_all(&big);
+                        let _ = stream.write_all(b"\r\n0\r\n\r\n");
+                    }
+                    "/close" => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n");
+                        for _ in 0..100 {
+                            if stream.write_all(&big).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    "/early" => {
+                        for _ in 0..100 {
+                            if stream
+                                .write_all(b"HTTP/1.1 103 Early Hints\r\n\r\n")
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    _ => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+                    }
+                }
+            });
+        }
+    });
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = args[0]
+  for path in ["/fine", "/silent", "/stall", "/length", "/chunked", "/close", "/early"] {
+    switch Http.fetch(`${base}${path}`) {
+    | Ok(res) => Console.log(`${path}: ${res.status}`)
+    | Error(e) => Console.log(`${path}: ${e}`)
+    }
+  }
+  Ok()
+}
+"#;
+    let base = format!("http://127.0.0.1:{port}");
+    let run = run_with_env(
+        "fetchlimits",
+        source,
+        &[&base],
+        &[
+            ("HEX_FETCH_HEAD_MS", "400"),
+            ("HEX_FETCH_GAP_MS", "400"),
+            ("HEX_FETCH_MAX_BODY", "1000"),
+        ],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+/fine: 200
+/silent: TimedOut
+/stall: TimedOut
+/length: InvalidResponse(\"the answer's body is larger than 1000 bytes\")
+/chunked: InvalidResponse(\"the answer's body is larger than 1000 bytes\")
+/close: InvalidResponse(\"the answer's body is larger than 1000 bytes\")
+/early: InvalidResponse(\"the server sent more than 32 informational answers\")
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn fetch_over_http2_keeps_the_body_limit() {
+    // R11 (D121): the body limit of `Http.fetch` holds over HTTP/2 too
+    // (64 MB, made 1000 bytes here); a body within it still arrives.
+    let dir = tls_dir();
+    let served = Served::start_with(
+        "h2limit",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let app =
+    Http.router()
+    ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1500))))
+    ->Http.get("/small", _ => Ok(Http.text(String.repeat("y", 900))))
+  Http.serve(app, ~port, ~tls)?
+  Ok()
+}
+"#,
+        &[("HEX_TLS_DIR", dir.as_str())],
+    );
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "h2limitclient",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = `https://localhost:${args[0]}`
+  for path in ["/small", "/big"] {
+    switch Http.fetch(`${base}${path}`) {
+    | Ok(res) => Console.log(`${path}: ${res.status} ${res->Http.Response.text->String.length}`)
+    | Error(e) => Console.log(`${path}: ${e}`)
+    }
+  }
+  Ok()
+}
+"#,
+        &[&served.port.to_string()],
+        &[
+            ("SSL_CERT_FILE", ca.as_str()),
+            ("HEX_FETCH_MAX_BODY", "1000"),
+        ],
+    );
+    let _ = served.stop();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "/small: 200 900\n/big: InvalidResponse(\"the answer's body is larger than 1000 bytes\")\n"
+    );
+}
