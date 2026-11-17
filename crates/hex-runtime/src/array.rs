@@ -57,9 +57,16 @@ unsafe fn owner(object: *const Header) -> *mut Header {
 }
 
 /// A zeroed buffer for `cap` elements of `size` bytes; null when that is
-/// no bytes at all.
+/// no bytes at all. A size past what the address space holds is out of
+/// memory, as one the allocator cannot give (R7).
 unsafe fn buffer(cap: u64, size: usize) -> *mut u8 {
-    crate::alloc::buffer(cap as usize * size)
+    match usize::try_from(cap)
+        .ok()
+        .and_then(|cap| cap.checked_mul(size))
+    {
+        Some(bytes) => crate::alloc::buffer(bytes),
+        None => crate::panic::panic_message("out of memory", None),
+    }
 }
 
 /// A new array that owns a buffer of `cap` zeroed elements, `len` of them
@@ -184,7 +191,7 @@ pub unsafe extern "C" fn hex_array_slice(object: *const Header, start: u64) -> *
 pub unsafe extern "C" fn hex_array_push_slot(object: *mut Header) -> u64 {
     let (count, cap, size) = (len(object), field::<u64>(object, CAP).read(), size(object));
     if count == cap {
-        let bigger = (cap * 2).max(4);
+        let bigger = cap.saturating_mul(2).max(4);
         let old = data(object);
         let new = buffer(bigger, size);
         if count > 0 && size > 0 {

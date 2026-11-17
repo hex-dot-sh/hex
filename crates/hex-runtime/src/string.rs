@@ -30,7 +30,10 @@ pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Head
 /// The caller must write `len` bytes of UTF-8 there before the string is
 /// used.
 pub unsafe fn new_uninit(len: usize) -> (*mut Header, *mut u8) {
-    let object = hex_alloc((STRING_DATA + len) as u64, None);
+    let Some(size) = STRING_DATA.checked_add(len) else {
+        crate::panic::panic_message("out of memory", None)
+    };
+    let object = hex_alloc(size as u64, None);
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
     (object, base.add(STRING_DATA))
@@ -347,7 +350,20 @@ pub unsafe extern "C" fn hex_string_lower(object: *const Header) -> *mut Header 
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_repeat(object: *const Header, count: i64) -> *mut Header {
-    string(&text(object).repeat(count as usize))
+    // Not `str::repeat`, which panics inside this `extern "C"` function
+    // when the size overflows, and aborts (R7): `String.repeat` checks
+    // that first, and a size too big to allocate is out of memory.
+    let part = bytes(object);
+    let count = usize::try_from(count).unwrap_or(0);
+    let Some(total) = part.len().checked_mul(count) else {
+        crate::panic::panic_message("out of memory", None)
+    };
+    let (repeated, mut at) = new_uninit(total);
+    for _ in 0..count {
+        std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
+        at = at.add(part.len());
+    }
+    repeated
 }
 
 /// `object` padded with `pad`, repeated and cut, to `length` characters

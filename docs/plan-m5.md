@@ -2164,7 +2164,7 @@ Cara kerja F11:
       sebelum T153 dan sesudah R6, empat ronde bergantian: median sekitar
       146 rb req/s untuk keduanya.
 
-- [ ] **R7: Ukuran objek yang overflow** (runtime).
+- [x] **R7: Ukuran objek yang overflow** (runtime).
   - **Array:** `buffer` (`array.rs:61`), `own_buffer` dan
     `hex_array_copy` menghitung `cap * size` tanpa cek.
     `Array.make(2^61+1, "x")` membuat proses abort (runtime debug), atau
@@ -2177,6 +2177,30 @@ Cara kerja F11:
   - Ukuran lain di runtime dicek dengan pola yang sama.
   - **Test:** kedua nilai `Array.make` di atas, dan `String.repeat`
     raksasa di dalam `Task.isolate`.
+  - **Catatan hasil (2026-11-17):**
+    - **Array:** `buffer` memakai `checked_mul`; overflow menjadi
+      `panic: out of memory` dengan status 101, sama dengan alokasi yang
+      ditolak mimalloc. `hex_array_push_slot` memakai `saturating_mul`.
+      Ukuran yang lain dihitung dari buffer yang sudah ada, jadi tidak
+      bisa overflow.
+    - **String:** `new_uninit` memakai `checked_add`. `hex_string_repeat`
+      tidak lagi memakai `str::repeat` (panic di fungsi `extern "C"` dan
+      abort); ia memakai `new_uninit` dan `copy_nonoverlapping`.
+      `String.repeat` di Hex sudah panic sebelum memanggilnya kalau
+      `length * count` bisa melewati 2^61 karakter, jadi
+      `Task.isolate` bisa menangkapnya.
+    - **Bytes:** `reserve` memakai `checked_add` dan
+      `checked_next_power_of_two` dengan batas `isize::MAX`, sebelum
+      `Vec::reserve` sempat panic di dalam `extern "C"`.
+    - **Test (`sizes_too_big_are_out_of_memory_not_corruption`, kedua
+      backend):** `Array.make(2^61+1, "x")` dan `Array.make(2^60, "x")`
+      keduanya `panic: out of memory` dengan status 101; `String.repeat`
+      raksasa di `Task.isolate` menjadi `Error` dan program jalan terus.
+    - **Penjaga** (R7 dan R8, load 21–27): semua angka ditandai, Go juga.
+      A/B bergantian dengan binary sebelum T153: `trees` median 3,17 vs
+      2,81 detik, JSON 0,22 vs 0,23 detik, HTTP plaintext 256 baru sama
+      atau lebih cepat di keempat ronde.
+
 - [ ] **R8: Waker dipanggil setelah task-nya dibebaskan** (runtime,
   race).
   - **Masalah:** job di `blocking.rs` menulis `finished = true` lalu

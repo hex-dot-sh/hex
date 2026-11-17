@@ -9294,3 +9294,44 @@ Error(Timeout)
         ended.stderr
     );
 }
+
+#[test]
+fn sizes_too_big_are_out_of_memory_not_corruption() {
+    // R7: an array whose size in bytes overflows (2^61 + 1 elements of 8
+    // bytes) is out of memory, as one too big to allocate (2^60) is,
+    // rather than a small buffer written past its end. `String.repeat`
+    // whose result could not be sized panics as Hex code does, so
+    // `Task.isolate` catches it, instead of aborting in the runtime.
+    for n in ["2305843009213693953", "1152921504606846976"] {
+        let run = run(
+            "toobig",
+            &format!(
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                 let xs = Array.make({n}, \"x\")\n  Console.log(Array.length(xs))\n  Ok()\n}}\n"
+            ),
+            &[],
+        );
+        assert_eq!(run.status, 101, "{n}: {}", run.stderr);
+        assert_eq!(run.stderr, "panic: out of memory\n", "{n}");
+        assert_eq!(run.stdout, "");
+    }
+    let repeated = run(
+        "repeatbig",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  switch Task.isolate(() => "ab"->String.repeat(4611686018427387904)) {
+  | Ok(s) => Console.log(String.length(s))
+  | Error(p) => Console.log(`isolated: ${p.message}`)
+  }
+  Console.log("é-"->String.repeat(3))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(repeated.stderr, "");
+    assert_eq!(
+        repeated.stdout,
+        "isolated: repeat count 4611686018427387904 makes a string too long\né-é-é-\n"
+    );
+    assert_eq!(repeated.status, 0);
+}

@@ -378,10 +378,19 @@ unsafe fn overlaps(object: *const Header, ptr: *const u8, count: usize) -> bool 
 /// Makes room for `extra` more bytes. `object` owns its buffer.
 unsafe fn reserve(object: *mut Header, extra: u64) {
     let count = len(object);
-    if count + extra <= cap(object) {
+    // A size past what the address space holds is out of memory (R7).
+    let want = count
+        .checked_add(extra)
+        .filter(|total| *total <= isize::MAX as u64)
+        .unwrap_or_else(|| crate::panic::panic_message("out of memory", None));
+    if want <= cap(object) {
         return;
     }
-    let want = (count + extra).next_power_of_two().max(8);
+    let want = want
+        .checked_next_power_of_two()
+        .filter(|size| *size <= isize::MAX as u64)
+        .unwrap_or(want)
+        .max(8);
     if kind(object) == SYSTEM {
         let mut owned = if cap(object) == 0 {
             Vec::new()

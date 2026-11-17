@@ -52,10 +52,16 @@ pub let toLowerCase: string => string
 
 let repeated: (string, int) => string
 
-/// The text `count` times; panics for a negative `count`, where JS throws.
+/// The text `count` times; panics for a negative `count`, where JS throws,
+/// and for a result too long to be a string (R7).
 pub let repeat = (text: string, count: int): string => {
   if count < 0 {
     panic(`repeat count ${count} is negative`)
+  }
+  // At most 4 bytes a character: this many keeps the size of the result
+  // from overflowing.
+  if count > 0 && length(text) > 2305843009213693952 / count {
+    panic(`repeat count ${count} makes a string too long`)
   }
   repeated(text, count)
 }
