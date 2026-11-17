@@ -427,11 +427,26 @@ pub fn module(name: &str) -> Option<(&'static str, &'static str)> {
         .map(|(_, file, text)| (*file, *text))
 }
 
-/// Whether `path` is one of the sources embedded above, on disk as
-/// `lib/std/<file>.hex`. The editor checks that buffer with the same rules
-/// as the embedded copy: a declaration without a body, and `@inout`, are
-/// allowed there. A program's own `bytes.hex` is not under `lib/std`, so it
-/// stays an ordinary file.
+/// Where the sources embedded above are on disk: `lib/std` of the
+/// compiler's own source tree, when `hex` runs from one.
+fn root() -> Option<&'static std::path::Path> {
+    static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std"))
+            .canonicalize()
+            .ok()
+    })
+    .as_deref()
+}
+
+/// Whether `path` is one of the sources embedded above, on disk in the
+/// compiler's `lib/std`. The editor checks that buffer with the same
+/// rules as the embedded copy: a declaration without a body, and
+/// `@inout`, are allowed there.
+///
+/// It is known by that directory, not by how the path ends (R16): a
+/// program's or a dependency's own `lib/std/array.hex`, the module
+/// `Lib.Std.Array`, is an ordinary file.
 pub fn is_source(path: &str) -> bool {
     let path = std::path::Path::new(path);
     let Some(file) = path.file_name().and_then(|name| name.to_str()) else {
@@ -440,20 +455,14 @@ pub fn is_source(path: &str) -> bool {
     if !known_file(file) {
         return false;
     }
-    let Some(parent) = path.parent() else {
+    let Some(root) = root() else {
         return false;
     };
-    let Some(std_dir) = parent.file_name().and_then(|name| name.to_str()) else {
-        return false;
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => std::path::Path::new("."),
     };
-    let Some(lib_dir) = parent
-        .parent()
-        .and_then(|dir| dir.file_name())
-        .and_then(|name| name.to_str())
-    else {
-        return false;
-    };
-    std_dir == "std" && lib_dir == "lib"
+    dir.canonicalize().is_ok_and(|dir| dir == root)
 }
 
 /// Whether `path` is `lib/std/prelude.hex`, which is the prelude itself
@@ -549,17 +558,60 @@ mod integer_tests {
                 }
             }
         }
-        let int = template_instance("/x/lib/std/integer.hex", INTEGER.1);
+        // Only in the compiler's own `lib/std` (R16).
+        let own =
+            |file: &str| concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/").to_string() + file;
+        let int = template_instance(&own("integer.hex"), INTEGER.1);
         assert_eq!(
             int.as_deref(),
             Some(integer_module(&INTEGER_TYPES[0]).as_str())
         );
-        assert!(template_instance("/x/lib/std/float.hex", FLOAT.1).is_some());
+        assert!(template_instance(&own("float.hex"), FLOAT.1).is_some());
+        assert!(template_instance("/x/lib/std/float.hex", FLOAT.1).is_none());
         assert!(template_instance("/x/src/float.hex", FLOAT.1).is_none());
-        assert!(template_instance("/x/lib/std/math.hex", "").is_none());
+        assert!(template_instance(&own("math.hex"), "").is_none());
     }
 
     fn module_file(name: &str) -> Option<&'static str> {
         module(name).map(|(file, _)| file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_compilers_lib_std_is_the_stdlib() {
+        // R16: the stdlib's sources are known by the compiler's own
+        // `lib/std`, not by a path that ends like it.
+        let own = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std");
+        assert!(is_source(&own.join("array.hex").display().to_string()));
+        assert!(is_source(&own.join("float.hex").display().to_string()));
+        assert!(is_prelude_source(
+            &own.join("prelude.hex").display().to_string()
+        ));
+        // A file the stdlib does not have, in that directory.
+        assert!(!is_source(&own.join("mine.hex").display().to_string()));
+        // The same names somewhere else: a program's `Lib.Std.Array`.
+        let dir = std::env::temp_dir().join(format!("hex-not-std-{}", std::process::id()));
+        let theirs = dir.join("src/lib/std");
+        std::fs::create_dir_all(&theirs).unwrap();
+        for file in ["array.hex", "float.hex", "prelude.hex"] {
+            std::fs::write(theirs.join(file), "").unwrap();
+            assert!(
+                !is_source(&theirs.join(file).display().to_string()),
+                "{file}"
+            );
+        }
+        assert!(!is_prelude_source(
+            &theirs.join("prelude.hex").display().to_string()
+        ));
+        assert_eq!(
+            template_instance(&theirs.join("float.hex").display().to_string(), "x"),
+            None
+        );
+        assert!(!is_source("lib/std/no-such-directory/array.hex"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

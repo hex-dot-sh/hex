@@ -2506,13 +2506,30 @@ Cara kerja F11:
       ditanya, misalnya dengan cache kosong, versi itu tetap ditolak.
       Test `a_version_is_fetched_from_the_local_registry` disesuaikan.
 
-- [ ] **R16: Stdlib dikenali dari akarnya, bukan dari jalurnya**
+- [x] **R16: Stdlib dikenali dari akarnya, bukan dari jalurnya**
   (`stdlib::is_source`, dipakai `resolve.rs`). Sekarang file apa pun di
   `.../lib/std/<nama>.hex` mendapat aturan stdlib: `pub let` tanpa isi
   lolos, cek decorator dilewati, dan `template_instance` menulis ulang
   `lib/std/float.hex` milik pengguna. Modul dependency
   `Foo.Lib.Std.Array` juga kena. **Test:** modul pengguna
   `Lib.Std.String` diperiksa seperti modul biasa.
+  - **Catatan hasil (2026-11-17):**
+    - `stdlib::is_source` sekarang membandingkan direktori file (setelah
+      `canonicalize`) dengan `lib/std` milik source tree compiler
+      (`CARGO_MANIFEST_DIR/../../lib/std`). `hex` yang tidak dijalankan
+      dari source tree tidak punya sumber stdlib di disk, jadi tidak ada
+      file yang mendapat aturan stdlib.
+    - `is_prelude_source` dan `template_instance` memakai `is_source`,
+      jadi ikut benar.
+    - **Test:**
+      - unit `only_the_compilers_lib_std_is_the_stdlib`;
+      - `a_programs_own_lib_std_is_an_ordinary_module` (package.rs):
+        `Lib.Std.String` dan `Lib.Std.Float` milik program dan
+        `Tools.Lib.Std.Array` milik dependency jalan sebagai modul biasa;
+        deklarasi tanpa isi di sana adalah error.
+      - Test LSP `stdlib_sources_are_not_errors` dan hover di
+        `lib/std/array.hex` tetap lolos.
+
 - [ ] **R17: Performa** (sesudah R6–R16; angka `bench/` sebelum dan
   sesudah).
   - **Append string kuadratik:** ``s = `${s}ab` `` membuat string baru
