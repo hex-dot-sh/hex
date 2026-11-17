@@ -119,11 +119,10 @@ pub fn run(args: &[String]) -> ExitCode {
             return usage("give one file to profile, as in `hex prof main.hex`");
         }
     };
-    let status = match built {
+    match built {
         Ok((binary, functions)) => profile(&binary, &functions, program_args, &dir, &out),
         Err(status) => ExitCode::from(status),
-    };
-    status
+    }
 }
 
 fn usage(message: &str) -> ExitCode {
