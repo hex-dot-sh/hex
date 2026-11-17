@@ -2201,7 +2201,7 @@ Cara kerja F11:
       2,81 detik, JSON 0,22 vs 0,23 detik, HTTP plaintext 256 baru sama
       atau lebih cepat di keempat ronde.
 
-- [ ] **R8: Waker dipanggil setelah task-nya dibebaskan** (runtime,
+- [x] **R8: Waker dipanggil setelah task-nya dibebaskan** (runtime,
   race).
   - **Masalah:** job di `blocking.rs` menulis `finished = true` lalu
     memanggil `waker.wake()`. Task bisa melihat `done` tanpa park,
@@ -2214,6 +2214,25 @@ Cara kerja F11:
     mutex itu sebelum lanjut, seperti `Channel` dan `Shared`.
   - **Test:** stres dengan banyak task pendek yang memanggil
     `Task.sleep(0)` dan `Fs`, dengan sanitizer kalau bisa.
+  - **Catatan hasil (2026-11-17):**
+    - **`blocking.rs`:** hasil job dan `wake()` sekarang di bawah satu
+      mutex, dan task mengambil hasilnya lewat mutex itu. `AtomicBool`
+      `done` dihapus. Task tidak bisa melihat hasilnya, lanjut, lalu
+      dibebaskan sebelum `wake()` selesai.
+    - **`reactor.rs`:** `fire_due` menulis `fired` dan memanggil `wake`
+      di bawah mutex waker timer. `sleep_unless_cancelled` selalu
+      mengambil mutex itu sebelum lanjut, baik timer sudah berbunyi
+      maupun dibatalkan. Dengan itu, wake yang sedang berjalan ditunggu
+      sampai selesai.
+    - **Test:** `many_short_tasks_that_sleep_and_read_files`, 3000 task
+      dengan `Task.sleep(~ms=0)` dan `Fs.readText` di 8 worker, tiga kali.
+      Sanitizer tidak dipakai: target thread-sanitizer Rust butuh
+      nightly.
+    - **Penjaga** (lihat R7): semua angka ditandai, Go juga.
+      A/B bergantian dengan binary sebelum T153: `trees` median 3,17 vs
+      2,81 detik, JSON 0,22 vs 0,23 detik, HTTP plaintext 256 baru sama
+      atau lebih cepat di keempat ronde.
+
 - [ ] **R9: HTTP/2: rapid reset dan backpressure** (`http/h2.rs`).
   - **Rapid reset:** setiap stream mendapat task, handler jalan sampai
     selesai walau stream di-reset, dan `active` hanya dipakai untuk cek

@@ -9335,3 +9335,35 @@ fn sizes_too_big_are_out_of_memory_not_corruption() {
     );
     assert_eq!(repeated.status, 0);
 }
+
+#[test]
+fn many_short_tasks_that_sleep_and_read_files() {
+    // R8: a task woken by a blocking job (`Fs`) or a timer
+    // (`Task.sleep`) may see it is done, go on and end before the job or
+    // the reactor has finished waking it. The wake now happens under the
+    // lock the task takes before it goes on. Thousands of short tasks on
+    // eight workers, run a few times, each sleeping 0 ms and reading a file.
+    for round in 0..3 {
+        let dir = workdir(&format!("wakers{round}"));
+        let data = dir.join("data.txt");
+        std::fs::write(&data, "x").unwrap();
+        let source = format!(
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             let lengths = Array.make(3000, 0)->Task.map(_ => {{\n    \
+             Task.sleep(~ms=0)\n    \
+             switch Fs.readText(\"{}\") {{\n    \
+             | Ok(text) => String.length(text)\n    \
+             | Error(_) => -1\n    }}\n  }})\n  \
+             let mut total = 0\n  \
+             for n in lengths {{ total = total + n }}\n  \
+             Console.log(total)\n  Ok()\n}}\n",
+            data.display()
+        );
+        let file = dir.join("wakers.hex");
+        std::fs::write(&file, source).unwrap();
+        let run = run_built_env(&dir, &file, &[], &[], &[("HEX_WORKERS", "8")]);
+        assert_eq!(run.stderr, "", "round {round}");
+        assert_eq!(run.stdout, "3000\n", "round {round}");
+        assert_eq!(run.status, 0, "round {round}");
+    }
+}

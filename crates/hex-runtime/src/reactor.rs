@@ -155,9 +155,12 @@ fn fire_due(reactor: &Reactor) {
         }
     }
     for timer in fired {
-        timer.fired.store(true, Ordering::Release);
         {
+            // Under the waker's lock, which a sleeping task takes before it
+            // goes on (R8): it cannot see the timer fired, end and be freed
+            // while this still wakes it.
             let mut waker = lock(&timer.waker);
+            timer.fired.store(true, Ordering::Release);
             if let Some(waker) = waker.take() {
                 waker.wake();
             }
@@ -233,19 +236,21 @@ pub fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
     });
     let id = add_timer(duration, timer.clone());
     let fired = || timer.fired.load(Ordering::Acquire);
-    if !cancellable {
+    let stopped = if cancellable {
+        !crate::scope::park_until(fired)
+    } else {
         while !fired() {
             park();
         }
-        return false;
+        false
+    };
+    if stopped {
+        remove_timer(id);
     }
-    if crate::scope::park_until(fired) {
-        return false;
-    }
-    remove_timer(id);
-    // Fired or not, the reactor must not wake this task once it goes on.
+    // Fired or not, the reactor must not wake this task once it goes on:
+    // taking the lock waits for a wake in progress (R8).
     lock(&timer.waker).take();
-    true
+    stopped
 }
 
 /// `Task.sleep(~ms)`, for the stdlib (T69): gives whether the task was

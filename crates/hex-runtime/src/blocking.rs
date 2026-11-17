@@ -6,7 +6,6 @@
 //! (reference §13).
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -69,15 +68,17 @@ pub fn blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
     let Some(waker) = Waker::current() else {
         return work();
     };
+    // The result and the wake are under one lock, which the task takes to
+    // see the result (R8): it cannot see it, go on, end and be freed while
+    // the job is still waking it.
     let result = Arc::new(Mutex::new(None));
-    let done = Arc::new(AtomicBool::new(false));
-    let (slot, finished) = (result.clone(), done.clone());
+    let slot = result.clone();
     let job: Job = Box::new(move || {
         // A panic is carried back to the task, so the pool thread lives on
         // and the task is still woken.
         let value = catch_unwind(AssertUnwindSafe(work));
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(value);
-        finished.store(true, Ordering::Release);
+        let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(value);
         waker.wake();
     });
     pool()
@@ -85,11 +86,13 @@ pub fn blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
         .unwrap_or_else(|e| e.into_inner())
         .send(job)
         .expect("the blocking pool runs");
-    while !done.load(Ordering::Acquire) {
+    let value = loop {
+        if let Some(value) = result.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            break value;
+        }
         park();
-    }
-    let value = result.lock().unwrap_or_else(|e| e.into_inner()).take();
-    match value.expect("the job stored its result") {
+    };
+    match value {
         Ok(value) => value,
         Err(panic) => resume_unwind(panic),
     }
