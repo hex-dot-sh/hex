@@ -158,8 +158,20 @@ impl Arena {
 /// [`leave`] must end it on the same task, before any arena around it.
 pub unsafe fn enter() -> Option<*mut Arena> {
     let header = header()?;
-    let number = NEXT.fetch_add(1, Ordering::Relaxed) % (1 << 31);
-    let tag = (ARENA >> 32) | number.max(1);
+    // The numbers come round again after 2^31 arenas: not one that an
+    // arena around this one has, whose objects would pass for this
+    // arena's (R13).
+    let tag = loop {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed) % (1 << 31);
+        let tag = (ARENA >> 32) | number.max(1);
+        let mut around = (*header).arena;
+        while !around.is_null() && (*around).tag != tag {
+            around = (*around).outer;
+        }
+        if around.is_null() {
+            break tag;
+        }
+    };
     let arena = Box::into_raw(Box::new(Arena {
         tag,
         next: 0,
@@ -525,5 +537,27 @@ mod tests {
         unsafe { hex_dec(KEPT.load(Ordering::Relaxed) as *mut Header) };
         crate::object::count_kept(-1);
         assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_tag_that_comes_round_is_not_one_of_an_arena_around() {
+        // R13: after 2^31 arenas the numbers repeat. An inner arena does
+        // not get the tag of one around it.
+        let _lock = test_lock();
+        run(1, || unsafe {
+            let outer = enter().expect("on a task");
+            let number = (*outer).tag & ((1 << 31) - 1);
+            // The next number, modulo 2^31, is the outer arena's again.
+            NEXT.store((1 << 31) + number, Ordering::Relaxed);
+            let inner = enter().expect("on a task");
+            assert_ne!((*inner).tag, (*outer).tag);
+            let innermost = enter().expect("on a task");
+            assert_ne!((*innermost).tag, (*inner).tag);
+            assert_ne!((*innermost).tag, (*outer).tag);
+            leave(innermost);
+            leave(inner);
+            leave(outer);
+        })
+        .unwrap();
     }
 }

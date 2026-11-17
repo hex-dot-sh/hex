@@ -2370,7 +2370,7 @@ Cara kerja F11:
       berbeda, mode 0700, direktori yang sudah ada ditolak
       (`AlreadyExists`), dan terhapus saat drop.
 
-- [ ] **R13: Reactor, scope dan arena** (runtime).
+- [x] **R13: Reactor, scope dan arena** (runtime).
   - **Timer yang dihentikan** tetap di heap `due` sampai tenggatnya
     (`remove_timer` hanya menghapus dari `pending`). Setiap tunggu
     `accept` menambah entri 1 jam, jadi heap tumbuh dengan banyaknya
@@ -2392,6 +2392,32 @@ Cara kerja F11:
   - **Test:** ukuran heap timer tetap terbatas saat koneksi datang dan
     pergi; angka `bench/` sebelum dan sesudah untuk tunggu socket; spawn
     ke scope yang sudah selesai ditolak.
+  - **Catatan hasil (2026-11-17):**
+    - **Timer:** `remove_timer` memadatkan heap `due` saat isinya lebih
+      dari dua kali `pending` ditambah 64 (`BinaryHeap::retain`), jadi
+      biayanya teramortisasi O(1) per timer yang dihentikan.
+    - **Tunggu di scope:** `waiting` dan `inner` menjadi `HashMap` dengan
+      kunci, jadi menambah dan menghapus O(1). Setiap `Scope` menghapus
+      dirinya dari induknya saat di-drop, menggantikan `retain` per
+      request.
+    - **Scope yang selesai:** `State.closed` dipasang di bawah lock yang
+      melihat `running == 0`. `hex_task_spawn` mengeceknya di bawah lock
+      yang sama; kalau sudah tertutup, closure dilepas dan hasilnya -1,
+      seperti scope yang sudah tidak ada di tabel.
+    - **Tag arena:** `enter` mengulang mengambil nomor selama tag-nya
+      dipakai arena di sekelilingnya pada task itu.
+    - **Test (unit runtime):**
+      - `stopped_timers_do_not_pile_up`: 10.000 timer satu jam yang
+        dihentikan, dan heap tetap kecil;
+      - `scopes_take_themselves_out_of_the_one_around`;
+      - `a_scope_that_has_ended_takes_no_more_tasks`: spawn ditolak dan
+        closure tidak bocor;
+      - `a_tag_that_comes_round_is_not_one_of_an_arena_around`.
+    - **Angka** (HTTP plaintext, A/B bergantian dengan binary sebelum
+      T153, empat ronde, load mesin 5–6): 1024 koneksi median 157 rb vs
+      139 rb req/s (sekitar 13% lebih cepat); 256 koneksi 164 rb vs 160 rb
+      req/s.
+
 - [ ] **R14: Crate native dari registry** (D119).
   - `hex publish` menyertakan `Cargo.lock` crate native dan menolak paket
     native tanpa itu; crate dari registry dibuild dengan `cargo --locked`

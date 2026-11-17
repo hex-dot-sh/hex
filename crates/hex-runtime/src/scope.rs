@@ -98,13 +98,21 @@ struct State {
     /// The scope's own task, while it waits for its children.
     waiter: Option<Waker>,
     /// The tasks of this scope waiting in [`park_until`], which its
-    /// cancellation wakes.
-    waiting: Vec<(u64, Waker)>,
-    /// The scopes opened inside this one, which its cancellation cancels.
-    inner: Vec<Weak<Scope>>,
+    /// cancellation wakes, by the key of their wait: every connection of
+    /// a server waits in one scope, so adding and removing one must not
+    /// walk them all (R13).
+    waiting: HashMap<u64, Waker>,
+    /// The scopes opened inside this one, which its cancellation cancels,
+    /// by their key; each takes itself out as it is dropped.
+    inner: HashMap<u64, Weak<Scope>>,
+    /// The scope has ended: `Task.scope` saw no task running and went on,
+    /// so no task may be spawned in it any more (R13).
+    closed: bool,
 }
 
 pub struct Scope {
+    /// Its key among its parent's inner scopes.
+    key: u64,
     /// The scope this one was opened in.
     parent: Option<Arc<Scope>>,
     cancelled: AtomicBool,
@@ -126,6 +134,7 @@ impl Scope {
         context: Option<Arc<dyn Any + Send + Sync>>,
     ) -> Arc<Scope> {
         let scope = Arc::new(Scope {
+            key: NEXT_WAIT.fetch_add(1, Ordering::Relaxed),
             parent: parent.clone(),
             cancelled: AtomicBool::new(false),
             state: Mutex::new(State::default()),
@@ -134,8 +143,7 @@ impl Scope {
         if let Some(parent) = parent {
             {
                 let mut state = parent.lock();
-                state.inner.retain(|s| s.strong_count() > 0);
-                state.inner.push(Arc::downgrade(&scope));
+                state.inner.insert(scope.key, Arc::downgrade(&scope));
             }
             // After the push: a cancellation either sees the new scope or
             // has set the flag already.
@@ -159,10 +167,10 @@ impl Scope {
         let inner: Vec<Arc<Scope>> = {
             let state = self.lock();
             // Under the lock, so each task is still waiting.
-            for (_, waker) in &state.waiting {
+            for waker in state.waiting.values() {
                 waker.wake();
             }
-            state.inner.iter().filter_map(Weak::upgrade).collect()
+            state.inner.values().filter_map(Weak::upgrade).collect()
         };
         for scope in inner {
             scope.cancel();
@@ -185,6 +193,14 @@ impl Scope {
             state.waiter = Waker::current();
             drop(state);
             park();
+        }
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        if let Some(parent) = &self.parent {
+            parent.lock().inner.remove(&self.key);
         }
     }
 }
@@ -308,7 +324,7 @@ pub fn park_until(mut ready: impl FnMut() -> bool) -> bool {
     };
     let key = NEXT_WAIT.fetch_add(1, Ordering::Relaxed);
     if let Some(waker) = Waker::current() {
-        scope.lock().waiting.push((key, waker));
+        scope.lock().waiting.insert(key, waker);
     }
     let done = loop {
         if ready() {
@@ -319,7 +335,7 @@ pub fn park_until(mut ready: impl FnMut() -> bool) -> bool {
         }
         park();
     };
-    scope.lock().waiting.retain(|(k, _)| *k != key);
+    scope.lock().waiting.remove(&key);
     done
 }
 
@@ -364,6 +380,9 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
         }
     };
     let mut state = scope.wait(|state| state.running == 0);
+    // Under the lock that saw no task running: a task that still holds the
+    // scope's number cannot add one now.
+    state.closed = true;
     scopes().remove(&id);
     // Results no one asked for.
     for child in std::mem::take(&mut state.children) {
@@ -414,6 +433,12 @@ pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64
     };
     let index = {
         let mut state = scope.lock();
+        if state.closed {
+            drop(state);
+            // SAFETY: the closure was handed over, and never ran.
+            unsafe { hex_dec(closure) };
+            return -1;
+        }
         state.children.push(Child::Running);
         state.running += 1;
         state.children.len() - 1
@@ -561,4 +586,56 @@ pub extern "C" fn hex_task_panic_message() -> *mut Header {
 #[no_mangle]
 pub extern "C" fn hex_task_cancelled() -> bool {
     cancelled()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::{live_objects, test_lock};
+
+    unsafe extern "C" fn never(_: usize, _: usize) -> u64 {
+        panic!("a task spawned in a scope that has ended ran")
+    }
+
+    #[test]
+    fn a_scope_that_has_ended_takes_no_more_tasks() {
+        // R13: a task that kept the scope's number may reach `Task.spawn`
+        // after `Task.scope` saw no task running and went on. The spawn is
+        // refused, and the closure released, rather than a task added that
+        // no one waits for.
+        let _lock = test_lock();
+        let live = live_objects();
+        crate::sched::run(1, move || {
+            let scope = Scope::new(None);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            scopes().insert(id, scope.clone());
+            scope.lock().closed = true;
+            let closure = crate::string::string_of(b"a closure");
+            // SAFETY: an object handed over; the call is never made.
+            let spawned =
+                unsafe { hex_task_spawn(id as i64, closure, never as *const () as usize as u64) };
+            assert_eq!(spawned, -1);
+            assert_eq!(scope.lock().children.len(), 0);
+            assert_eq!(scope.lock().running, 0);
+            scopes().remove(&id);
+        })
+        .unwrap();
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn scopes_take_themselves_out_of_the_one_around() {
+        // R13: a server opens a scope for every request inside one that
+        // lives as long as the server; each leaves it as it is dropped.
+        let outer = Scope::new(None);
+        for _ in 0..1000 {
+            let inner = Scope::new(Some(outer.clone()));
+            assert_eq!(outer.lock().inner.len(), 1);
+            drop(inner);
+        }
+        assert_eq!(outer.lock().inner.len(), 0);
+        let kept = Scope::new(Some(outer.clone()));
+        outer.cancel();
+        assert!(kept.is_cancelled());
+    }
 }

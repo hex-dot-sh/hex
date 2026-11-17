@@ -186,9 +186,18 @@ fn add_timer(duration: Duration, timer: Arc<Timer>) -> u64 {
     id
 }
 
-/// Takes a timer that has not fired out of the reactor.
+/// Takes a timer that has not fired out of the reactor. Its entry in
+/// `due` stays until its time; when those of stopped timers are most of
+/// the heap, they are dropped (R13): a server's waits each add an entry
+/// an hour away, which would otherwise grow with every connection.
 fn remove_timer(id: u64) -> Option<Arc<Timer>> {
-    lock(&reactor().timers).pending.remove(&id)
+    let mut timers = lock(&reactor().timers);
+    let timer = timers.pending.remove(&id);
+    let Timers { due, pending } = &mut *timers;
+    if due.len() > 2 * pending.len() + 64 {
+        due.retain(|Reverse((_, id))| pending.contains_key(id));
+    }
+    timer
 }
 
 /// A timer started by [`after`].
@@ -475,5 +484,27 @@ impl Drop for Registration {
         ready.writer = None;
         drop(ready);
         forget(self.token);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopped_timers_do_not_pile_up() {
+        // R13: each wait of a server adds a timer an hour away and stops it
+        // when the socket is ready. Their entries leave the heap before
+        // their time, so it stays as small as the timers still pending.
+        for _ in 0..10_000 {
+            after(Duration::from_secs(3600), || {}).stop();
+        }
+        let timers = lock(&reactor().timers);
+        assert!(
+            timers.due.len() <= 2 * timers.pending.len() + 128,
+            "{} entries for {} timers",
+            timers.due.len(),
+            timers.pending.len()
+        );
     }
 }
