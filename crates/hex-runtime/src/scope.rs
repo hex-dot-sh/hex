@@ -252,6 +252,12 @@ impl Cancel {
         Cancel(Scope::new(current()))
     }
 
+    /// A new scope inside this one, as [`Cancel::inside`]: one
+    /// connection's wait for a request (R10).
+    pub fn child(&self) -> Cancel {
+        Cancel(Scope::new(Some(self.0.clone())))
+    }
+
     /// A scope inside the running code's scope, if any, that carries
     /// `context` for the code it runs (T76).
     pub fn with_context(context: Arc<dyn Any + Send + Sync>) -> Cancel {

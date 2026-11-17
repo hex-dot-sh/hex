@@ -405,9 +405,10 @@ impl Server {
                     let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
                     let tls = self.tls.clone();
                     let slot = crate::conns::open();
+                    let idle = crate::conns::idle(state.idle.child());
                     let spawned = crate::sched::spawn(move || {
                         let _slot = slot;
-                        connection(stream, tls, &state, &limits, &handler);
+                        connection(stream, tls, &state, &limits, &handler, idle);
                     });
                     if spawned.is_err() {
                         // No memory for a task: the stream is dropped, and
@@ -593,6 +594,7 @@ fn connection(
     state: &Arc<State>,
     limits: &Arc<Limits>,
     handler: &Handler,
+    idle: crate::conns::Idle,
 ) {
     let Ok(registration) = register(&mut stream, Interest::READABLE | Interest::WRITABLE) else {
         return;
@@ -614,7 +616,6 @@ fn connection(
     // header time from the start (D120, R10); later requests within the
     // idle time, then the header time.
     let first_deadline = Instant::now() + limits.header_time;
-    let idle = crate::conns::idle(state.idle.run(crate::scope::Cancel::inside));
     let mut first = true;
     loop {
         if conn.buf.is_empty() {

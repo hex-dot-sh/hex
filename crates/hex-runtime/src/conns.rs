@@ -157,18 +157,24 @@ pub fn evict_idlest() -> bool {
 }
 
 /// An open HTTP/1.1 connection, which [`evict_idlest`] may close while it
-/// waits for a request: registered once, as it opens, so a wait costs one
-/// store.
+/// waits for a request: registered once, as it is accepted, so a wait
+/// costs one store. It is idle from then on, whenever its task first runs:
+/// under load tasks start out of order, and the newest connection must not
+/// look like the oldest.
 pub struct Idle {
     key: u64,
     state: std::sync::Arc<IdleState>,
 }
 
-/// Registers the running connection; its waits run in `cancel`.
+fn now() -> u64 {
+    epoch().elapsed().as_nanos() as u64 + 1
+}
+
+/// Registers a connection just accepted; its waits run in `cancel`.
 pub fn idle(cancel: Cancel) -> Idle {
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
     let state = std::sync::Arc::new(IdleState {
-        since: AtomicU64::new(0),
+        since: AtomicU64::new(now()),
         cancel,
     });
     lock(&IDLE).push((key, state.clone()));
@@ -178,8 +184,11 @@ pub fn idle(cancel: Cancel) -> Idle {
 impl Idle {
     /// Runs `wait`, for the next request, as an idle connection.
     pub fn wait<T>(&self, wait: impl FnOnce() -> T) -> T {
-        let since = epoch().elapsed().as_nanos() as u64 + 1;
-        self.state.since.store(since, Ordering::Release);
+        // The first wait keeps the time the connection was accepted.
+        let _ = self
+            .state
+            .since
+            .compare_exchange(0, now(), Ordering::AcqRel, Ordering::Acquire);
         let result = self.state.cancel.run(wait);
         self.state.since.store(0, Ordering::Release);
         result

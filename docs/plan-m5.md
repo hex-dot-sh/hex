@@ -2317,6 +2317,11 @@ Cara kerja F11:
       bergantian dengan binary sebelum T153. 256 koneksi, tiga ronde:
       median baru 156 rb vs 137 rb req/s. 64 koneksi, enam ronde: median
       baru sekitar 153 rb vs 141 rb req/s. Tidak lebih lambat.
+    - **Ditemukan di Linux amd64 (di bawah load):** koneksi terbaru
+      ditutup setelah 2,5 detik. Urutan "idle terlama" dihitung sejak
+      task koneksi mulai menunggu, dan di bawah load task mulai tidak
+      berurutan. Sekarang `Idle` didaftarkan di loop `accept`, jadi
+      urutannya menurut waktu koneksi diterima.
 
 - [x] **R11: Batas bawaan `Http.fetch`** (D121): tanpa `~timeout`, head
   jawaban dalam 300 detik dan jeda body paling lama 300 detik
