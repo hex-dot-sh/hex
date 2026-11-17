@@ -92,20 +92,21 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(FAILED);
     }
     let opt = if release { Opt::Speed } else { Opt::None };
-    let dir = std::env::temp_dir().join(format!("hex-prof-{}", std::process::id()));
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!(
-            "hex prof: cannot create `{}`: {}",
-            dir.display(),
-            cli::io_text(&e)
-        );
-        return ExitCode::from(FAILED);
-    }
+    let temp = match cli::TempDir::new("hex-prof") {
+        Ok(temp) => temp,
+        Err(e) => {
+            eprintln!(
+                "hex prof: cannot create a temporary directory: {}",
+                cli::io_text(&e)
+            );
+            return ExitCode::from(FAILED);
+        }
+    };
+    let dir = temp.path().to_path_buf();
     let built = match files.as_slice() {
         [] => match package::load(Path::new(".")) {
             Ok(Some(pkg)) => crate::build::build_listed(&pkg.main, opt, &dir, &pkg.name, &pkg.deps),
             Ok(None) => {
-                let _ = std::fs::remove_dir_all(&dir);
                 return usage(
                     "give one file to profile, as in `hex prof main.hex`, \
                      or run it in a directory with `hex.toml`",
@@ -115,7 +116,6 @@ pub fn run(args: &[String]) -> ExitCode {
         },
         [file] => crate::build::build_into_listed(Path::new(file), opt, &dir),
         _ => {
-            let _ = std::fs::remove_dir_all(&dir);
             return usage("give one file to profile, as in `hex prof main.hex`");
         }
     };
@@ -123,7 +123,6 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok((binary, functions)) => profile(&binary, &functions, program_args, &dir, &out),
         Err(status) => ExitCode::from(status),
     };
-    let _ = std::fs::remove_dir_all(&dir);
     status
 }
 

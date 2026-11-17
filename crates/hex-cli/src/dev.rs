@@ -128,15 +128,17 @@ pub fn run(args: &[String]) -> ExitCode {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let out = std::env::temp_dir().join(format!("hex-dev-{}", std::process::id()));
-    if let Err(e) = std::fs::create_dir_all(&out) {
-        eprintln!(
-            "hex dev: cannot create `{}`: {}",
-            out.display(),
-            cli::io_text(&e)
-        );
-        return ExitCode::from(cli::FAILED);
-    }
+    let temp = match cli::TempDir::new("hex-dev") {
+        Ok(temp) => temp,
+        Err(e) => {
+            eprintln!(
+                "hex dev: cannot create a temporary directory: {}",
+                cli::io_text(&e)
+            );
+            return ExitCode::from(cli::FAILED);
+        }
+    };
+    let out = temp.path().to_path_buf();
     eprintln!(
         "hex dev: watching `{}`; press Ctrl-C to stop",
         root.display()

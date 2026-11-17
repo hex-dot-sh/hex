@@ -379,7 +379,13 @@ pub(crate) fn emit_for(
         }
         Opt::Speed => release_object(program, stem, target)?,
     };
-    let object_path = std::env::temp_dir().join(format!("hex-{}-{stem}.o", std::process::id()));
+    let temp = cli::TempDir::new("hex-build").map_err(|e| {
+        format!(
+            "cannot create a temporary directory: {}",
+            cli::io_text(&e)
+        )
+    })?;
+    let object_path = temp.path().join(format!("{stem}.o"));
     std::fs::write(&object_path, object).map_err(|e| {
         format!(
             "cannot write `{}`: {}",
@@ -387,9 +393,7 @@ pub(crate) fn emit_for(
             cli::io_text(&e)
         )
     })?;
-    let linked = crate::link::link(target, &object_path, &runtime, natives, output);
-    let _ = std::fs::remove_file(&object_path);
-    linked
+    crate::link::link(target, &object_path, &runtime, natives, output)
 }
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).

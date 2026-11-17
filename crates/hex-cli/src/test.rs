@@ -138,7 +138,17 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(FAILED);
         }
     };
-    let binary = std::env::temp_dir().join(format!("hex-test-{}-{}", std::process::id(), pkg.name));
+    let temp = match crate::cli::TempDir::new("hex-test") {
+        Ok(temp) => temp,
+        Err(e) => {
+            eprintln!(
+                "hex test: cannot create a temporary directory: {}",
+                crate::cli::io_text(&e)
+            );
+            return ExitCode::from(FAILED);
+        }
+    };
+    let binary = temp.path().join(&pkg.name);
     if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary, &pkg.deps, &natives) {
         return ExitCode::from(status);
     }

@@ -2346,7 +2346,7 @@ Cara kerja F11:
         103 tanpa akhir;
       - `fetch_over_http2_keeps_the_body_limit`: batas body lewat HTTP/2.
 
-- [ ] **R12: Direktori sementara yang bisa ditebak** (CLI). `hex dev`
+- [x] **R12: Direktori sementara yang bisa ditebak** (CLI). `hex dev`
   (`dev.rs`), `hex test` (`test.rs`) dan `build.rs` memakai
   `/tmp/hex-dev-<pid>`, `hex-test-<pid>-<nama>` dan `hex-<pid>-<stem>.o`.
   `create_dir_all` tidak gagal kalau direktorinya sudah dibuat pengguna
@@ -2354,6 +2354,17 @@ Cara kerja F11:
   direktori privat (mode 0700, nama acak, gagal kalau sudah ada) atau di
   bawah `target/`, dan dihapus sesudahnya. Crate baru (mis. `tempfile`)
   ditanyakan dulu. **Test:** direktori yang sudah ada tidak dipakai.
+  - **Catatan hasil (2026-11-17):** tanpa crate baru.
+    - `cli::TempDir` membuat direktori di temp sistem dengan nama acak
+      (kunci hash acak std, dicampur waktu), mode 0700 lewat
+      `DirBuilderExt`, dan gagal kalau nama itu sudah ada (dicoba lagi
+      dengan nama lain). Direktorinya dihapus saat `TempDir` di-drop.
+    - Dipakai `hex dev` (binary yang dijalankan), `hex test` (binary
+      test), `build` (file objek, sebelum di-link) dan `hex prof`.
+    - **Test:** unit `temporary_directories_are_private_and_new`: dua nama
+      berbeda, mode 0700, direktori yang sudah ada ditolak
+      (`AlreadyExists`), dan terhapus saat drop.
+
 - [ ] **R13: Reactor, scope dan arena** (runtime).
   - **Timer yang dihentikan** tetap di heap `due` sampai tenggatnya
     (`remove_timer` hanya menghapus dari `pending`). Setiap tunggu
