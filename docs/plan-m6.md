@@ -138,6 +138,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
+| D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
 Masih terbuka, diputuskan sebelum tugas yang memakainya:
@@ -273,6 +274,21 @@ kerja").
   pipe, kode keluar, sinyal, `processError`, dan pengganti
   `Process.withMock` untuk test (prinsip 2). Hanya Unix (D113).
   Test: pipe dua arah, proses yang dibunuh, dan program yang tidak ada.
+- [ ] **T204: `Fs` direktori dan byte** (stdlib §4, D123): `Fs.mkdir(path,
+  ~recursive=?)`, `Fs.readDir` (entry dengan `name`, `path`, `isDir`),
+  `Fs.copy` (rekursif untuk folder, seperti `fs.cp`), `Fs.remove(path,
+  ~recursive=?)`, `Fs.readBytes` dan `Fs.writeBytes` dengan `Bytes`.
+  Semuanya ikut `Fs.withMemory`. Contoh `Fs.readDir` dan `Fs.remove` di
+  stdlib §4 masuk ke test korpus T18. Test: folder bersarang, copy
+  rekursif, error per path, dan memori yang sama dengan disk.
+- [ ] **T205: `Http.prerender`** (D123, sesudah T155 dan T204): router
+  yang sama dengan `Http.serve` dirender ke folder. Setiap path dipanggil
+  seperti `Http.test`: `/` menjadi `index.html`, `/about` menjadi
+  `about/index.html`, path berekstensi ditulis apa adanya. Status selain
+  200 adalah error yang menunjuk path-nya. Contoh `examples/site/`:
+  halaman, posts dinamis dari daftar path, dan aset dari `public/`, dengan
+  `serve` dan `build` dipilih lewat `Flag`. Test: snapshot isi `dist/`,
+  route yang gagal, dan path dinamis.
 - [ ] **T162: Override `Time`, `Env` dan `Log`** (stdlib §7):
   `Time.withFixed` (jam beku dan `sleep` yang dimajukan tangan),
   `Env.withVars` dan `Log.collect`. Override berlaku per task, seperti

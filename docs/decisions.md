@@ -1695,6 +1695,215 @@ Masih di sini (2026-11-14):
   dengan `use` di atas keduanya.
 - **Status:** diputuskan (Damaera, 2026-11-15)
 
+## [2026-11-15] D119. `Cargo.lock` di arsip paket `[native]`
+- **Konteks:** sejak R2 (plan-m4) arsip paket native dibuat tanpa
+  `Cargo.lock`, dan `hex build` menjalankan `cargo` tanpa `--locked`.
+  `hex.lock` mengunci sha256 arsipnya, tetapi dependency Rust di dalam
+  crate (mis. `rusqlite` dan `libsqlite3-sys` di `hex/sqlite`) dipilih
+  ulang oleh cargo di setiap mesin, dari versi terbaru yang cocok di
+  crates.io. Jadi dua build dari `hex.lock` yang sama bisa memakai kode
+  Rust yang berbeda, dan versi baru sebuah crate di crates.io masuk diam-
+  diam (risiko rantai pasok). Binary jadi per platform (D89) belum ada.
+- **Opsi:**
+  - (a) **`hex publish` menyertakan `Cargo.lock` crate native**, dan
+    menolak paket native tanpa `Cargo.lock` (saran: jalankan `hex build`
+    sekali, yang membuatnya). Crate dari registry dibuild dengan
+    `cargo --locked`; crate paket sendiri dan paket `path` tidak, supaya
+    menambah dependency di `Cargo.toml` tetap jalan. Arsip lama tanpa
+    `Cargo.lock`:
+    - (a1) error yang jelas: paket itu harus diterbitkan ulang dengan
+      versi baru;
+    - (a2) dibuild tanpa `--locked` seperti sekarang, dengan peringatan.
+  - (b) Tetap seperti sekarang sampai binary jadi (D89) ada.
+- **Catatan:** dengan `--locked`, `Cargo.lock` paket juga mengunci
+  dependency `hex-ffi` (yang diberikan `hex build` lewat `[patch]`). Kalau
+  `hex-ffi` versi compiler berikutnya menambah dependency, build
+  `--locked` paket lama gagal sampai paket itu terbit ulang. `hex/sqlite`
+  0.1.0 di `packages/registry` dibuat tanpa `Cargo.lock`, jadi dengan
+  (a1) ia harus diterbitkan ulang (0.1.1, atau 0.1.0 diganti karena belum
+  pernah dirilis).
+- **Usulan:** (a) dengan (a2): sumber yang dikunci untuk semua paket
+  baru, tanpa memecah arsip yang sudah ada; peringatannya menyebut paket
+  dan menyarankan versi baru. `hex/sqlite` diterbitkan ulang sebagai
+  0.1.1 dengan `Cargo.lock`.
+- **Keputusan:** (a) dengan (a2). `hex publish` menyertakan `Cargo.lock`
+  dan menolak paket native tanpa itu; crate dari registry dibuild dengan
+  `cargo --locked`; arsip lama tanpa `Cargo.lock` dibuild tanpa
+  `--locked` dengan peringatan. `hex/sqlite` diterbitkan ulang sebagai
+  0.1.1 dengan `Cargo.lock`. Dikerjakan di R14.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D120. Batas koneksi server dan batas waktu koneksi baru
+- **Konteks:** D48.5 dan D59 memberi batas per request (header 10 detik,
+  body 30 detik, idle 60 detik, menulis 30 detik), tetapi tidak membatasi
+  jumlah koneksi. Review menemukan: koneksi idle ditahan 60 detik, dan
+  handshake TLS `Http.serve` juga berjalan di bawah batas idle 60 detik.
+  Penyerang bisa membuka koneksi sampai file descriptor habis; `accept`
+  yang gagal hanya tidur 10 ms lalu mencoba lagi, dan semua klien lain
+  ikut ditolak. Node (`server.maxConnections` = Infinity) dan Go tidak
+  punya batas bawaan; Node memberi `headersTimeout` 60 detik sejak koneksi
+  dibuka, dan `tls.Server` `handshakeTimeout` 120 detik. `Tls.serve`
+  (T122) sudah memakai 10 detik untuk handshake.
+- **Pertanyaan 1: batas koneksi `Http.serve`.**
+  - (a) **Dari batas file descriptor:** paling banyak `RLIMIT_NOFILE`
+    (soft) dikurangi cadangan (10%, paling sedikit 64) koneksi terbuka per
+    proses. Saat penuh, server berhenti `accept` (koneksi menunggu di
+    backlog kernel) sampai ada yang tertutup, dan koneksi idle paling lama
+    ditutup lebih dulu untuk memberi tempat. Tanpa API baru.
+  - (b) Angka tetap, misalnya 10 000, tanpa API baru.
+  - (c) Tanpa batas, seperti Node dan Go; hanya `accept` yang gagal karena
+    EMFILE menunggu sampai ada koneksi yang tertutup, bukan 10 ms.
+- **Pertanyaan 2: batas waktu koneksi baru.**
+  - (a) **Handshake TLS dan head request pertama di koneksi baru harus
+    selesai dalam batas header (10 detik)**, bukan batas idle 60 detik.
+    Idle 60 detik tetap berlaku di antara request keep-alive. Untuk HTTP/2,
+    handshake dan stream pertama dalam 10 detik.
+  - (b) Hanya handshake TLS dalam 10 detik, seperti `Tls.serve`; request
+    pertama tetap boleh menunggu 60 detik.
+  - (c) Tetap seperti sekarang.
+- **Pertanyaan 3: `Net.serve` dan `Tls.serve`.** Handler pengguna yang
+  memegang socket, jadi batas waktunya urusan handler (`setTimeout`).
+  - (a) **Batas koneksi yang sama dengan Pertanyaan 1**, dan `accept`
+    yang gagal karena EMFILE menunggu koneksi tertutup.
+  - (b) Tanpa batas, seperti `net.Server` Node.
+- **Usulan:** (a) untuk ketiganya. Satu klien tidak bisa lagi menghabiskan
+  descriptor milik semua klien lain, dan tidak ada nilai baru yang perlu
+  diatur pengguna. Dicatat di stdlib §5 bagian Server.
+- **Keputusan:** (a) untuk ketiganya: batas dari `RLIMIT_NOFILE` dikurangi
+  cadangan, berhenti `accept` saat penuh dan menutup koneksi idle
+  terlama; handshake TLS dan head request pertama dalam batas header
+  (10 detik); `Net.serve` dan `Tls.serve` memakai batas yang sama.
+  Dikerjakan di R10.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D121. Batas bawaan klien `Http.fetch`
+- **Konteks:** D95 membuat `Http.fetch` seperti WHATWG `fetch`, dengan
+  `~timeout` yang opsional. Tanpa `~timeout`, `http.hex` memberi
+  `Duration.seconds(0)`: tanpa batas waktu sama sekali. Body jawaban
+  dibaca utuh ke memori tanpa batas ukuran (content-length, sampai koneksi
+  ditutup, chunked, dan HTTP/2). Server yang tidak pernah menjawab, atau
+  yang mengirim body tanpa akhir, menahan task selamanya atau menghabiskan
+  memori. WHATWG `fetch` tidak punya batas bawaan; `fetch` Node (undici)
+  memberi `headersTimeout` 300 detik (sampai head jawaban) dan
+  `bodyTimeout` 300 detik (jeda terlama di antara potongan body); Go
+  `http.Client` tanpa batas. Tidak ada yang membatasi ukuran body, tetapi
+  di sana body bisa dibaca sebagai stream; di Hex body selalu utuh di
+  memori. (Rangkaian jawaban 1xx yang tak berakhir dibatasi tanpa
+  keputusan ini, karena itu urusan dalam.)
+- **Pertanyaan 1: batas waktu tanpa `~timeout`.**
+  - (a) **Seperti undici:** head jawaban dalam 300 detik sejak request
+    terkirim, dan paling lama 300 detik tanpa data selama body dibaca;
+    habis waktunya memberi `Error(TimedOut)`. `~timeout` tetap batas total
+    seperti sekarang.
+  - (b) Tanpa batas, seperti WHATWG `fetch` (sekarang).
+  - (c) Batas total bawaan, misalnya 30 detik.
+- **Pertanyaan 2: ukuran body jawaban.**
+  - (a) **Batas tetap tanpa API baru, misalnya 64 MB;** jawaban yang lebih
+    besar memberi `Error(InvalidResponse("the answer's body is larger
+    than 64 MB"))`. Body yang lebih besar menunggu body stream.
+  - (b) Tanpa batas, seperti `fetch` (sekarang): memori dibatasi oleh
+    URL yang dipilih pemanggil.
+  - (c) Pilihan baru `~maxBodySize`; butuh perubahan spec.
+- **Usulan:** (a) untuk keduanya. Perilaku Node untuk waktu; untuk ukuran,
+  batas yang cukup besar untuk API dan unduhan biasa, sampai ada body
+  stream.
+- **Keputusan:** (a) untuk keduanya: head jawaban dalam 300 detik dan
+  jeda body paling lama 300 detik, seperti undici; body paling besar
+  64 MB, lebih dari itu `Error(InvalidResponse(...))`. Dikerjakan di R11.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D122. Posisi F12 (performa) di M5, dan jalan runtime ke LLVM
+- **Konteks:** F12 di `docs/plan-m5.md` (T194–T203) mengerjakan biaya
+  yang belum disentuh M3, lalu butir Performance plan yang belum ada.
+  Biaya itu: `inc`/`dec` selalu memanggil runtime, counter atomik global
+  `LIVE`, budget di setiap putaran loop, dan `default<O2>` tanpa atribut.
+  Target di overview (D62) sudah tercapai untuk binary trees dan JSON,
+  belum untuk HTTP JSON (setidaknya Go). Backend memakai LLVM 19 (D60),
+  sedangkan rustc di mesin ini memakai LLVM 23. Jadi bitcode runtime
+  Rust tidak bisa ikut LTO dengan kode Hex.
+- **Pertanyaan 1: posisi F12 terhadap T146.**
+  - (a) **F12 sesudah F11. T146 menunggu T194–T199 saja**: tugas murah
+    yang mengejar target HTTP. T200–T203 (inlining, data layout, eliminasi
+    cek) pindah ke M6 kalau bagian lain M5 sudah selesai.
+  - (b) Semua F12 menjadi syarat T146.
+  - (c) Seluruh F12 pindah ke M6.
+- **Pertanyaan 2: bagaimana jalur panas runtime sampai ke LLVM.**
+  - (a) **Jalur panas ditulis sebagai IR di codegen**, seperti `inc`/`dec`
+    di T196. Sisanya tetap panggilan. Tata letak dibagi lewat konstanta
+    `hex_runtime::object`.
+  - (b) Backend naik ke versi LLVM yang sama dengan rustc, lalu runtime
+    ikut LTO. Setiap upgrade Rust memaksa upgrade LLVM di Docker dan
+    `inkwell`.
+  - (c) Runtime yang panas ditulis ulang di C dan dikompilasi dengan clang
+    yang cocok. Bertentangan dengan "runtime ditulis di Rust".
+- **Pertanyaan 3: target di overview.**
+  - (a) **Tetap.** T194 melaporkan dua pembanding Rust (biasa dan
+    mimalloc). Target baru diusulkan dari angka sesudah F12, seperti D62.
+  - (b) Diubah sekarang menjadi "tidak lebih lambat dari Rust dengan
+    mimalloc" untuk binary trees dan "dalam 1,5×" untuk JSON.
+- **Usulan:** (a) untuk ketiganya.
+- **Keputusan:** (a) untuk ketiganya.
+  - F12 dikerjakan sesudah F11. T146 menunggu T194–T199 saja; T200–T203
+    boleh pindah ke M6 kalau bagian lain M5 sudah selesai.
+  - Jalur panas runtime ditulis sebagai IR di codegen (T196, T199), dan
+    backend tetap memakai LLVM 19.
+  - Target di overview tetap. Target baru diusulkan dari angka sesudah
+    F12.
+- **Status:** diputuskan (Damaera, 2026-11-15)
+
+## [2026-11-15] D123. Build halaman statis (SSG) seperti `next build`
+- **Konteks:** Damaera ingin Hex bisa mem-build situs statis seperti
+  Next.js SSG. Spec belum menyebut SSG. stdlib §5 hanya membahas halaman
+  yang dirender server, dan §4 menyebut `Fs` untuk "directories" (contoh
+  `Fs.readDir` dan `Fs.remove`). Yang sudah ada:
+  - `Html.t` dan `Html.toString` (T128), dan router `Http` dengan
+    `Http.test(app, req)` yang memanggil handler tanpa socket;
+  - `Fs` baru punya `readText`, `writeText` dan `withMemory`.
+    `writeText` tidak membuat folder induk. Belum ada `readDir`, `mkdir`,
+    `copy`, `remove`, atau baca/tulis byte (untuk gambar dan font).
+
+  Jadi hari ini SSG sudah bisa ditulis tangan
+  (`Http.test(app, Http.Request.get(p))->Http.Response.text` lalu
+  `Fs.writeText`), tetapi hanya untuk file datar di folder yang sudah ada.
+- **Pertanyaan 1: bentuknya.**
+  - (a) **`Http.prerender(app, ~paths, ~outDir)` di stdlib.** Router yang
+    sama dipakai untuk `Http.serve` dan untuk build. Setiap path dipanggil
+    seperti `Http.test`, lalu body-nya ditulis ke `outDir`: `/` menjadi
+    `index.html`, `/about` menjadi `about/index.html`, path berekstensi
+    (`/feed.xml`) ditulis apa adanya. Halaman dinamis (`/posts/:slug`)
+    diberikan lewat daftar path, seperti `generateStaticParams`. Status
+    selain 200 adalah error yang menunjuk path-nya. Satu program bisa
+    `serve` dan `build`, dipilih lewat `Flag`.
+  - (b) Perintah `hex export` yang menjalankan program dalam mode khusus
+    dan mengikuti link dari `/`. Butuh kontrak baru antara CLI dan
+    program, dan path yang tidak ditautkan terlewat.
+  - (c) Tanpa API baru: hanya `Fs` dilengkapi, dan cara menulis SSG
+    ditunjukkan di contoh.
+- **Pertanyaan 2: `Fs` yang dibutuhkan** (wajib untuk (a) dan (c)).
+  Nama mengikuti contoh di spec §4 dan arti Node (D92):
+  `Fs.mkdir(path, ~recursive=?)`, `Fs.readDir` (memberi `entry` dengan
+  `name`, `path`, `isDir`), `Fs.copy` (rekursif untuk folder, seperti
+  `fs.cp`), `Fs.remove(path, ~recursive=?)`, `Fs.readBytes` dan
+  `Fs.writeBytes` dengan `Bytes`. Semuanya ikut `Fs.withMemory`.
+- **Pertanyaan 3: kapan.**
+  - (a) **M5, dua tugas di F5 (Halaman HTML)**: `Fs` direktori dan byte,
+    lalu `Http.prerender` dengan contoh `examples/site/` (halaman, posts
+    dinamis, aset dari `public/`).
+  - (b) M6, bersama `Path` (T155) dan `Fs.open` (T160).
+- **Di luar cakupan:** Markdown (kalau perlu, paket `hex/markdown`, bukan
+  stdlib), ISR atau revalidate, optimasi gambar, dan reload browser di
+  `hex dev` (sudah di M6).
+- **Usulan:** (a) untuk pertanyaan 1 dan 3, dan daftar `Fs` di atas.
+  `prerender` tipis di atas `Http.test` yang sudah teruji, dan halaman
+  tidak perlu ditulis dua kali untuk server dan situs statis.
+- **Keputusan:** (a) untuk pertanyaan 1 dan daftar `Fs` di pertanyaan 2;
+  (b) untuk pertanyaan 3.
+  - `Http.prerender(app, ~paths, ~outDir)` memakai router yang sama
+    dengan `Http.serve`.
+  - Dikerjakan di M6, sesudah `Path` (T155): T204 (`Fs` direktori dan
+    byte) dan T205 (`Http.prerender` dan `examples/site/`).
+- **Status:** diputuskan (Damaera, 2026-11-15), belum dibuat
+
 ## [2026-11-15] D124. Bentuk korpus `testdata/fuzz/` dan tipe yang bisa di-fuzz (T138)
 - **Konteks:** stdlib §7: input yang membuat target `fuzz...` gagal
   disimpan di `testdata/fuzz/` dan dijalankan ulang sebagai test biasa.

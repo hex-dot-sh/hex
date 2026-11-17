@@ -59,6 +59,7 @@ M5 selesai kalau:
 - benchmark database (single dan multiple query) ada di suite, dan
   target di overview (Benchmarks and targets) dibandingkan dengan angka
   akhir;
+- F12 sampai T199 selesai, dengan angkanya di `docs/bench/m5.md` (D122);
 - penerimaan M1–M4 tetap lolos, dan penjaga regresi (T81) tidak
   menemukan regresi.
 
@@ -126,6 +127,14 @@ Diputuskan 2026-11-14:
 | --- | --- | --- |
 | D101 | Web interaktif: htmx dan `Alpine` bertipe di M5, island yang ditulis dalam Hex dan dikompilasi ke WASM di M6, `Http.live` dihapus | T128, T130, T146 |
 | D104 | Atribut juga di `Html`, `Http.Request.formData`, body `Full(bytes) \| Html(Html.t)` | T128, T129 |
+
+Diputuskan 2026-11-15, dari tinjauan kode (F11):
+
+| Keputusan | Isi | Tugas |
+| --- | --- | --- |
+| D119 | `Cargo.lock` ikut di arsip paket native dan crate registry dibuild `--locked`; arsip lama dengan peringatan | R14 |
+| D120 | Batas koneksi server dari `RLIMIT_NOFILE`; koneksi baru dalam batas header (10 detik) | R10 |
+| D121 | `Http.fetch` tanpa `~timeout`: 300 detik seperti undici; body paling besar 64 MB | R11 |
 
 Masih terbuka, diusulkan 2026-11-14 (lihat `docs/decisions.md`):
 
@@ -2079,6 +2088,355 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
         `tests/date_cases.js`.
       - Dicoba juga di London dan Jakarta, dan hasilnya sama dengan Node.
 
+
+### F11. Perbaikan setelah tinjauan kode (2026-11-15)
+
+Tinjauan seluruh kode yang sudah ditulis (runtime, codegen, CLI dan
+paket) menemukan bug yang lolos dari test. Temuan R6 dan R7 sudah
+direproduksi; yang lain dicek dengan membaca kode. Keputusan baru: D119,
+D120, D121. F11 selesai sebelum T146.
+
+Cara kerja F11:
+
+- **Berurutan, satu R per kali, satu commit per R**, di checkout utama
+  atau paling banyak satu worktree. Setiap worktree membawa `target/`
+  sendiri (3 GB, sampai 26 GB dengan build Linux dan sanitizer), dan
+  empat worktree paralel menghabiskan disk.
+- **Docker:** pakai volume target Linux bersama
+  (`hex-linux-target-arm64`); jangan menyalinnya ke volume baru, karena
+  disk VM Docker ikut penuh.
+- R6–R13 menyentuh codegen atau runtime: `bench/check.sh` dijalankan, dan
+  test-nya lolos di macOS dan Linux (arm64 dan x86-64).
+
+- [ ] **R6: Panic saat bagian sebuah place sedang diambil keluar**
+  (codegen, kedua backend). Paling berat: satu indeks yang salah
+  menghentikan seluruh proses, bukan hanya task-nya.
+  - **Masalah:** `take_all` (`hex-codegen/src/lower.rs`) membaca bagian
+    lalu melepas referensi induknya (`DecField`, `DecElement`). Slot induk
+    masih menunjuk ke bagian itu sampai `put_back` menyimpannya lagi. Di
+    antaranya ada kode yang bisa panic: `check_bounds` langkah berikutnya,
+    callback `change` di `modify` (termasuk `replace_with` yang memanggil
+    kode Hex: comparator `Array.sort`, `toReversed`, `filled`, setter
+    `Url` dan `Headers`), dan titik budget tempat task yang dibatalkan
+    berhenti. Saat unwind, `OnPanic` melepas bagian itu, lalu drop
+    induknya melepas field yang sama lagi.
+  - **Gejala:** `x.items[n] = ...` dengan `n` di luar batas berhenti
+    dengan `null reference produced` (`object.rs:103`, status 134), bukan
+    `panic: index...` dan status 101. `grid[0][n] = ...` segfault di
+    `--release`.
+  - **Perbaikan:** semua `check_bounds` sebelum `DecField`/`DecElement`
+    pertama; untuk `modify`, lubangnya tetap memegang referensi (cek
+    unik terhadap hitungan 2) atau diisi penanda yang dilewati drop dan
+    `dec`. Hati-hati dengan `make_unique` yang menukar salinan.
+  - **Test (kedua backend, `HEX_LEAK_CHECK` bersih):** field array di
+    luar batas; hal yang sama di dalam `Task.isolate` (task lain jalan
+    terus); `grid[0][n]`; `let mut` yang ditangkap closure
+    (`[1]->Array.forEach(_ => xs[n] = "q")`); comparator `Array.sort` yang
+    panic; `Task.timeout` di sekitar sort dengan comparator yang tidak
+    berhenti.
+- [ ] **R7: Ukuran objek yang overflow** (runtime).
+  - **Array:** `buffer` (`array.rs:61`), `own_buffer` dan
+    `hex_array_copy` menghitung `cap * size` tanpa cek.
+    `Array.make(2^61+1, "x")` membuat proses abort (runtime debug), atau
+    di runtime release menjadi buffer 8 byte lalu menulis melewati
+    batasnya. Perbaikan: `checked_mul`, overflow menjadi panic
+    `out of memory` yang sama dengan `Array.make(2^60, "x")`.
+  - **`String.repeat`:** `hex_string_repeat` memakai `str::repeat`, yang
+    panic di dalam fungsi `extern "C"` kalau `len * count` overflow, dan
+    proses abort. Menjadi panic Hex biasa.
+  - Ukuran lain di runtime dicek dengan pola yang sama.
+  - **Test:** kedua nilai `Array.make` di atas, dan `String.repeat`
+    raksasa di dalam `Task.isolate`.
+- [ ] **R8: Waker dipanggil setelah task-nya dibebaskan** (runtime,
+  race).
+  - **Masalah:** job di `blocking.rs` menulis `finished = true` lalu
+    memanggil `waker.wake()`. Task bisa melihat `done` tanpa park,
+    selesai, dan dibebaskan di antara kedua langkah itu; `Waker::wake`
+    (`task.rs`) lalu membaca `task.state` dari memori yang sudah bebas
+    dan bisa mengantrekan pointer yang menggantung. Sama di `reactor.rs`:
+    `fire_due` menulis `timer.fired` di luar mutex waker, dan
+    `sleep_unless_cancelled` kembali tanpa mengambil mutex itu.
+  - **Perbaikan:** tanda dan wake di bawah satu mutex, dan task mengambil
+    mutex itu sebelum lanjut, seperti `Channel` dan `Shared`.
+  - **Test:** stres dengan banyak task pendek yang memanggil
+    `Task.sleep(0)` dan `Fs`, dengan sanitizer kalau bisa.
+- [ ] **R9: HTTP/2: rapid reset dan backpressure** (`http/h2.rs`).
+  - **Rapid reset:** setiap stream mendapat task, handler jalan sampai
+    selesai walau stream di-reset, dan `active` hanya dipakai untuk cek
+    idle. h2 membebaskan slot stream saat stream ditutup, jadi
+    HEADERS lalu RST_STREAM berulang menjalankan handler tanpa batas di
+    satu koneksi. Perbaikan: paling banyak `MAX_STREAMS` handler per
+    koneksi (berhenti `accept` sampai ada yang selesai), dan scope
+    handler dibatalkan saat `poll_reset` menyala.
+  - **Backpressure:** `Chunks::write` memanggil `send_data` tanpa
+    `reserve_capacity`/`poll_capacity`, jadi klien dengan window 0
+    membuat server menampung seluruh body. Menulis menunggu window dalam
+    batas waktu menulis, seperti HTTP/1.1; `answer()` juga mendapat batas
+    waktu menulis.
+  - **Test:** klien h2 yang menerima-lalu-reset berulang (jumlah handler
+    tetap terbatas), dan klien dengan window 0.
+- [ ] **R10: Batas koneksi server** (D120): batas dari `RLIMIT_NOFILE`
+  dikurangi cadangan (10%, paling sedikit 64); saat penuh server berhenti
+  `accept` dan koneksi idle terlama ditutup. Handshake TLS dan head
+  request pertama dalam batas header (10 detik). `Net.serve` dan
+  `Tls.serve` memakai batas yang sama, dan `accept` yang gagal karena
+  EMFILE menunggu koneksi tertutup, bukan tidur 10 ms. Dicatat di stdlib
+  §5. **Test:** batas descriptor kecil (`setrlimit`), koneksi lebih banyak
+  dari batas, dan klien yang diam setelah TCP.
+- [ ] **R11: Batas bawaan `Http.fetch`** (D121): tanpa `~timeout`, head
+  jawaban dalam 300 detik dan jeda body paling lama 300 detik
+  (`Error(TimedOut)`); body paling besar 64 MB
+  (`Error(InvalidResponse(...))`) untuk content-length, sampai koneksi
+  ditutup, chunked dan HTTP/2. Rangkaian jawaban 1xx dibatasi. Dicatat di
+  stdlib §5. **Test:** server yang tidak menjawab, body tanpa akhir, dan
+  1xx tanpa akhir, dengan waktu yang dipendekkan lewat konfigurasi test.
+- [ ] **R12: Direktori sementara yang bisa ditebak** (CLI). `hex dev`
+  (`dev.rs`), `hex test` (`test.rs`) dan `build.rs` memakai
+  `/tmp/hex-dev-<pid>`, `hex-test-<pid>-<nama>` dan `hex-<pid>-<stem>.o`.
+  `create_dir_all` tidak gagal kalau direktorinya sudah dibuat pengguna
+  lain, yang lalu bisa menukar binary sebelum dijalankan. Perbaikan:
+  direktori privat (mode 0700, nama acak, gagal kalau sudah ada) atau di
+  bawah `target/`, dan dihapus sesudahnya. Crate baru (mis. `tempfile`)
+  ditanyakan dulu. **Test:** direktori yang sudah ada tidak dipakai.
+- [ ] **R13: Reactor, scope dan arena** (runtime).
+  - **Timer yang dihentikan** tetap di heap `due` sampai tenggatnya
+    (`remove_timer` hanya menghapus dari `pending`). Setiap tunggu
+    `accept` menambah entri 1 jam, jadi heap tumbuh dengan banyaknya
+    koneksi, di bawah satu mutex global. Perbaikan: entri dibuang
+    (pemadatan saat heap jauh lebih besar dari `pending`, atau timer
+    wheel).
+  - **Tunggu di scope bersama O(N²):** `park_until` (`scope.rs`)
+    menjalankan `retain` di bawah mutex scope untuk setiap tunggu socket,
+    dan semua koneksi berbagi satu scope; `Scope::with_context` juga
+    `retain` per request. Perbaikan: waiter dengan id di slab atau map.
+  - **Scope yang sudah selesai:** task yang memegang handle scope bisa
+    menambah anak setelah `wait` melihat `running == 0` (hasil anak
+    bocor, panic-nya hilang). Perbaikan: tanda `closed` di bawah lock
+    state, dicek di `hex_task_spawn`.
+  - **Tag arena berulang** setelah 2^31 arena (`arena.rs`,
+    `% (1<<31)`), jadi arena dalam bisa mendapat tag arena luar yang
+    masih hidup. Perbaikan: tag lebih lebar, atau tidak memberi tag yang
+    sedang dipakai task itu.
+  - **Test:** ukuran heap timer tetap terbatas saat koneksi datang dan
+    pergi; angka `bench/` sebelum dan sesudah untuk tunggu socket; spawn
+    ke scope yang sudah selesai ditolak.
+- [ ] **R14: Crate native dari registry** (D119).
+  - `hex publish` menyertakan `Cargo.lock` crate native dan menolak paket
+    native tanpa itu; crate dari registry dibuild dengan `cargo --locked`
+    (crate sendiri dan paket `path` tidak). Arsip lama tanpa
+    `Cargo.lock` dibuild seperti sekarang dengan peringatan. `hex/sqlite`
+    diterbitkan ulang sebagai 0.1.1 dengan `Cargo.lock`.
+  - `generated()` (`registry.rs`) mengizinkan `native/target/` dan
+    `native/Cargo.lock` saja, jadi paket dengan `[native] crate = "ffi"`
+    gagal di build kedua ("was changed after it was downloaded"). Memakai
+    jalur crate dari manifest.
+  - Jalur `[native] crate` paket yang diunduh diperiksa saat dimuat (tanpa
+    `..` atau jalur absolut), tidak hanya saat `hex publish`.
+  - **Test:** publish dan build dua kali dari registry lokal, dengan
+    crate di `native/` dan di folder lain; arsip tanpa `Cargo.lock`
+    memberi peringatan; snapshot error untuk jalur crate yang keluar.
+- [ ] **R15: Cache, `hex.lock` dan LSP** (CLI, `hex-types`).
+  - **Tanpa jaringan:** `fetch` membaca `index.toml` sebelum melihat cache
+    dan `solve` memuat semua katalog di `Pins::Exact`, jadi setiap build
+    memanggil `curl` dan build offline gagal. Dengan `hex.lock` yang cocok
+    dan cache lengkap (dicek dengan sha256 di lock), build tanpa
+    registry.
+  - **`hex.lock` diperiksa:** `parse_lock` tidak memeriksa nama dan versi,
+    dan `cached()` (jalur editor) tidak menolak `/` atau `..` seperti
+    `fetch`. Error yang jelas dengan baris.
+  - **LSP:** setiap pemeriksaan ulang menjalankan `check_tree` atas semua
+    dependency di cache, termasuk `native/target/` cargo, dengan sha256
+    setiap file; `rename` mengulanginya per file. `target/` dilewati dan
+    hasilnya disimpan sampai pohonnya berubah.
+  - **Test:** build offline dengan cache lengkap; snapshot error lock
+    dengan versi `1.0.0/../x`.
+- [ ] **R16: Stdlib dikenali dari akarnya, bukan dari jalurnya**
+  (`stdlib::is_source`, dipakai `resolve.rs`). Sekarang file apa pun di
+  `.../lib/std/<nama>.hex` mendapat aturan stdlib: `pub let` tanpa isi
+  lolos, cek decorator dilewati, dan `template_instance` menulis ulang
+  `lib/std/float.hex` milik pengguna. Modul dependency
+  `Foo.Lib.Std.Array` juga kena. **Test:** modul pengguna
+  `Lib.Std.String` diperiksa seperti modul biasa.
+- [ ] **R17: Performa** (sesudah R6–R16; angka `bench/` sebelum dan
+  sesudah).
+  - **Append string kuadratik:** ``s = `${s}ab` `` membuat string baru
+    sepanjang semuanya setiap kali, walau `s` unik (320 ribu append
+    sekitar 9 detik di release). Template lebih dari empat bagian
+    merangkai `concat4`/`concat3`, dan setiap `${i}` non-string membuat
+    string sendiri dulu. Minimal satu join n-ary per template dengan
+    angka diformat langsung ke dalamnya. Append di tempat untuk string
+    unik butuh kapasitas di tata letak string; kalau itu perubahan besar,
+    dicatat di `docs/decisions.md` dulu.
+  - **inc/dec per elemen** saat array milik sendiri hanya dibaca di loop
+    (`rc.rs` `insert_block`: hanya `cx.borrowed` yang mendapat `Peek`).
+    `for x in xs { String.length(x) }` memberi 1000 inc untuk 1000
+    elemen. Elemen di-peek kalau array tetap hidup selama loop dan
+    elemennya hanya dibaca. Dicek dengan `HEX_STATS` dan leak check.
+  - **Body HTTP disalin 3–4 kali per request:** `new_raw` menyalin
+    seluruh `Request` (`http/hex.rs`), `hex_http_body` menyalin lagi,
+    `render` HTTP/1 menyalin body ke buffer head (pakai write vektor), dan
+    `answer` HTTP/2 menyalin body jawaban.
+
+### F12. Performa: setara Rust, lalu melampauinya (2026-11-15)
+
+Angka sekarang (`bench/baseline/darwin-arm64.tsv`):
+
+- **Binary trees:** 0,84× Rust. Pembandingnya `Box` dengan malloc sistem,
+  sedangkan Hex memakai mimalloc (T90).
+- **JSON:** 1,73× Rust sejak T97.
+- **HTTP JSON:** 0,73–0,95× Go.
+
+Membaca backend LLVM menemukan biaya yang belum disentuh M3:
+
+- Setiap `inc` dan `dec` adalah panggilan ke runtime.
+- Setiap alloc dan free mengubah satu counter atomik global.
+- Setiap awal fungsi dan setiap putaran loop menulis budget ke header
+  task.
+- Pipeline masih `default<O2>`, dan fungsi hampir tanpa atribut.
+
+F12 menghapus biaya itu dulu. Sesudahnya, F12 mengerjakan butir
+Performance plan yang belum ada: closure inlining, data layout dan
+eliminasi cek.
+
+Target di overview tidak berubah. "Melampaui Rust" adalah arah, diukur
+terhadap pembanding Rust yang adil (T194). Target baru diusulkan dari
+angka sesudah F12 (D122).
+
+T146 menunggu T194–T199 saja. T200–T203 boleh pindah ke M6 kalau bagian
+lain M5 sudah selesai (D122). Jalur panas runtime ditulis sebagai IR di
+codegen, dan backend tetap memakai LLVM 19 (D122).
+
+Cara kerja F12:
+
+- **Sesudah F11, berurutan, satu T per commit**, di checkout utama atau
+  paling banyak satu worktree, seperti F11. R7, R13 dan R17 menyentuh
+  `object.rs`, `arena.rs`, `rc.rs`, `lower.rs` dan tata letak string,
+  yang juga disentuh F12.
+- **Setiap tugas diukur:** `bench/check.sh` sebelum dan sesudah. Angkanya
+  dicatat di bagian Perubahan `docs/bench/m5.md`, seperti di
+  `docs/bench/m3.md`, lalu baseline diperbarui dengan `--update`.
+  `HEX_STATS` tidak boleh naik.
+- **Perilaku tidak berubah:** test lolos dengan kedua backend, di macOS
+  dan Linux (arm64 dan x86-64). Suite e2e `--release` (T94) menjaga
+  optimasi yang hanya ada di LLVM.
+- **Yang keluar dari keputusan lama dicatat dulu:** perubahan di luar D30,
+  D46, D60 atau tata letak objek ditulis di `docs/decisions.md` sebelum
+  dikerjakan.
+
+- [ ] **T194: Pembanding yang adil dan `docs/bench/m5.md`** (overview,
+  Benchmarks and targets).
+  - **Rust dengan mimalloc:** binary trees dan JSON versi Rust kedua
+    dengan mimalloc (`#[global_allocator]`), karena rasio 0,84× sekarang
+    sebagian besar datang dari beda alokator. Penjaga T81 tetap
+    membandingkan dengan versi biasa; versi mimalloc dicatat sebagai baris
+    tambahan.
+  - **Benchmark yang memakai semantik Hex:** handler yang membaca JSON,
+    mengubah record lalu menjawab. Di sini arena (T87) dan reuse
+    (T84, T85) bekerja. Pembandingnya Rust idiomatis (`serde`, `clone()`)
+    dan Go, di `bench/hex`, `bench/rust` dan `bench/go`.
+  - `docs/bench/m5.md` dibuka dengan baseline sebelum F12, di macOS dan
+    Linux.
+- [ ] **T195: Hitungan objek hidup tanpa atomik global** (runtime).
+  - **Masalah:** `LIVE` (`object.rs`) di-`fetch_add` dan `fetch_sub` di
+    setiap alloc dan free. Satu cache line diperebutkan semua worker,
+    padahal `LIVE` hanya dipakai `HEX_LEAK_CHECK` dan `count_kept` arena.
+  - **Perbaikan:** hitungan per thread, seperti `stats::MINE`, yang
+    dijumlahkan saat dibaca. Hitungan satu thread bisa negatif kalau
+    objeknya dibebaskan di thread lain, tapi jumlahnya tetap benar.
+    Alternatifnya, hanya menghitung saat leak check aktif.
+  - **Test:** leak check e2e tetap menemukan leak, termasuk objek arena
+    yang dipertahankan dan objek yang dibebaskan di thread lain. Angka
+    HTTP 64 dan 256 koneksi sebelum dan sesudah.
+- [ ] **T196: Jalur cepat RC di kode LLVM** (codegen, D122).
+  - **Masalah:** `inc` dan `dec` di `llvm.rs` selalu memanggil `hex_inc`
+    dan `hex_dec`, dan LLVM tidak bisa meng-inline runtime Rust.
+  - **Jalur cepat sebagai IR:**
+    - baca count, lalu lewati `STATIC_RC`;
+    - kalau tidak `SHARED`, tambah atau kurangi tanpa atomik.
+  - **Runtime tetap dipanggil** untuk:
+    - objek `SHARED`;
+    - count yang menjadi 0 (drop);
+    - saat `HEX_STATS` aktif. Kode membaca satu flag global, supaya
+      statistik tetap persis.
+  - Konstanta tata letak tetap diambil dari `hex_runtime::object`, seperti
+    sekarang.
+  - **Test:** e2e `--release` dan leak check lolos, `HEX_STATS` sama
+    persis dengan baseline, snapshot IR satu fungsi kecil, angka JSON dan
+    HTTP.
+- [ ] **T197: Budget dan cek stack yang lebih murah** (codegen, D30, D46).
+  - **Budget:** `budget_check` memuat, mengurangi dan menyimpan budget di
+    header task di setiap awal fungsi dan setiap putaran loop. Simpanan ke
+    memori itu juga menghalangi vektorisasi. Perbaikan:
+    - loop tanpa panggilan menyimpan budget di register dan menulisnya
+      kembali saat keluar atau saat budget habis;
+    - atau budget dikurangi per beberapa putaran sekaligus.
+
+    Waktu terlama sebelum task lain jalan tetap dalam batas D30. Ini
+    berlaku di kedua backend.
+  - **Cek stack (D46, opsi A):** fungsi yang tidak memanggil fungsi Hex
+    dan punya frame kecil tidak perlu cek. Syaratnya, batas stack task
+    menyisakan ruang yang cukup untuk frame itu dan untuk panggilan
+    runtime terdalam dari fungsi itu.
+  - **Test:**
+    - test preemption dan stack overflow yang ada lolos di kedua backend;
+    - loop numerik kecil (jumlah array `int`) terlihat divektorisasi di
+      IR;
+    - angka sebelum dan sesudah.
+- [ ] **T198: Atribut dan metadata LLVM** (codegen).
+  - **Objek:** `nonnull`, `noundef`, `align 8` dan
+    `dereferenceable(HEADER_SIZE)` di parameter dan hasil berupa objek,
+    selama objek tidak pernah null (sebelum T202).
+  - **Rentang:** `!range` di panjang string dan array, dan di tag variant.
+  - **Aritmetika:** `nsw`/`nuw` di operasi yang overflow-nya sudah dicek.
+  - **Deklarasi runtime:** `hex_alloc` mengembalikan `noalias nonnull`.
+    Fungsi runtime yang tidak pernah unwind diberi `nounwind`.
+  - **`!invariant.load` tidak dipakai**, karena reuse (T84) dan perubahan
+    di tempat (T85) menulis ulang memori objek.
+  - **Test:** snapshot IR, e2e `--release`, angka.
+- [ ] **T199: Pipeline `--release`** (codegen, D60, D122).
+  - `default<O2>` diganti `default<O3>` kalau terukur lebih cepat tanpa
+    build yang jauh lebih lama. Sekarang build `--release` program JSON
+    0,38 detik.
+  - Panggilan runtime yang panas tapi tidak di-inline (string, array,
+    `Map`) dicari dengan `hex prof` (T139) atau `perf`. Yang layak ditulis
+    sebagai IR seperti T196 (D122: tanpa LTO dengan runtime).
+  - **Test:** e2e `--release`; waktu build `--release` dicatat.
+- [ ] **T200: Inlining dan closure inlining di IR Hex** (Performance plan
+  prioritas 2: closure inlining).
+  - **Apa:** di `--release`, fungsi kecil dan closure yang langsung
+    diberikan ke `Array.map`, `filter`, `reduce` dan `forEach` di-inline.
+    Ini dikerjakan sebelum borrow inference, escape analysis dan reuse.
+  - **Hasilnya:** konstruktor lokal bisa turun ke stack, padahal T86
+    mencatat "tanpa inlining tidak ada konstruktor lokal". Closure juga
+    tidak lagi dialokasikan. `Iter` (T156) memakai jalur yang sama di M6.
+  - **Batas ukuran:** build `--release` tidak boleh membengkak, dan build
+    debug tetap tanpa inlining.
+  - **Test:** `HEX_STATS` program `map`/`filter` tanpa alokasi closure,
+    snapshot IR, angka.
+- [ ] **T201: String pendek inline** (Performance plan, data layout).
+  - **Apa:** string sampai 15 byte disimpan tanpa alokasi, seperti di
+    spec. Nilai string menjadi lebih lebar dari satu pointer, jadi
+    runtime, kedua backend, `hex-ffi` dan `Json` ikut berubah.
+  - **Keputusan dulu:** tata letak string diputuskan sekali di
+    `docs/decisions.md`, bersama kapasitas untuk append di tempat dari
+    R17, baru dikerjakan.
+  - **Test:** e2e kedua backend, alokasi JSON di `HEX_STATS` turun, angka
+    JSON.
+- [ ] **T202: Array record datar dan `option` tanpa ruang tambahan**
+  (Performance plan, data layout).
+  - `array` berisi record menyimpan record-nya secara datar, bukan
+    pointer.
+  - `option` dari pointer memakai null; tata letak sekarang dicek dulu.
+  - **Keputusan dulu:** tata letaknya diputuskan dulu, seperti T201.
+  - **Test:** e2e, `HEX_STATS`, angka JSON dan benchmark T194.
+- [ ] **T203: Eliminasi cek di loop** (Performance plan prioritas 3).
+  - **Apa:** cek bounds dan overflow dihapus di IR Hex kalau terbukti
+    aman, misalnya akses elemen dengan indeks dari loop yang dibatasi
+    panjang array, dan penghitung loop `for`. LLVM tidak tahu bahwa
+    panjang array tidak berubah selama loop, jadi ini dikerjakan di IR
+    Hex.
+  - **Test:** snapshot IR. Loop yang tidak terbukti aman tetap memberi
+    panic dan pesan yang sama. Angka sebelum dan sesudah.
 
 ### F10. Penutup
 
