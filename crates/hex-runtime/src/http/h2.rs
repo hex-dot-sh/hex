@@ -19,7 +19,7 @@
 use std::future::Future;
 use std::io::{self, ErrorKind, Read, Write};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake};
 use std::time::Instant;
@@ -314,7 +314,12 @@ pub(super) fn serve(
     let Run::Done(Ok(mut connection)) = handshake else {
         return;
     };
-    let active = Arc::new(AtomicUsize::new(0));
+    // The streams whose handlers run, at most `MAX_STREAMS` (R9): the
+    // connection takes no new stream while that many run, so a client that
+    // opens and resets streams cannot start handlers without end. A stream
+    // the client resets has its handler cancelled.
+    let mut open: Vec<Open> = Vec::new();
+    let wake = Arc::new(Mutex::new(None::<std::task::Waker>));
     let mut closing = false;
     loop {
         let (scope, deadline) = if closing {
@@ -324,38 +329,54 @@ pub(super) fn serve(
         };
         let next = scope.run(|| {
             block_on(
-                std::future::poll_fn(|cx| connection.poll_accept(cx)),
+                std::future::poll_fn(|cx| {
+                    *lock(&wake) = Some(cx.waker().clone());
+                    open.retain(|stream| stream.watch(cx));
+                    if open.len() >= MAX_STREAMS as usize {
+                        // Driven without taking a stream: answers still go.
+                        return connection.poll_closed(cx).map(|_| None);
+                    }
+                    connection.poll_accept(cx)
+                }),
                 Some(deadline),
             )
         });
         match next {
             Run::Done(Some(Ok((request, respond)))) => {
-                active.fetch_add(1, Ordering::AcqRel);
-                let (state, limits, handler, open) = (
-                    state.clone(),
-                    limits.clone(),
-                    handler.clone(),
-                    active.clone(),
-                );
+                let parts = Arc::new(Mutex::new(Parts {
+                    respond: Some(respond),
+                    send: None,
+                    done: false,
+                    wakers: Fanout::new(),
+                }));
+                let cancel = state.work.run(crate::scope::Cancel::inside);
+                open.push(Open {
+                    parts: parts.clone(),
+                    cancel: cancel.clone(),
+                });
+                let (state, limits, handler, wake) =
+                    (state.clone(), limits.clone(), handler.clone(), wake.clone());
                 let spawned = crate::sched::spawn(move || {
                     {
                         let _busy = super::Busy::new(&state);
-                        state
-                            .work
-                            .run(|| respond_to(request, respond, &limits, &handler));
+                        cancel.run(|| respond_to(request, &parts, &limits, &handler));
                     }
-                    open.fetch_sub(1, Ordering::AcqRel);
+                    lock(&parts).done = true;
+                    if let Some(waker) = lock(&wake).take() {
+                        waker.wake();
+                    }
                 });
                 if spawned.is_err() {
-                    // No memory for a task: the stream is reset as the
-                    // request is dropped.
-                    active.fetch_sub(1, Ordering::AcqRel);
+                    // No memory for a task: the stream is reset as its
+                    // parts are dropped.
+                    open.pop();
                 }
             }
             Run::Done(_) => break,
             // Idle with no stream open: GOAWAY, as the end of keep-alive.
             Run::TimedOut if !closing => {
-                if active.load(Ordering::Acquire) == 0 {
+                open.retain(|stream| !lock(&stream.parts).done);
+                if open.is_empty() {
                     connection.graceful_shutdown();
                     closing = true;
                 }
@@ -371,15 +392,98 @@ pub(super) fn serve(
     }
 }
 
+/// A stream whose handler runs: what it answers with, and its scope.
+struct Open {
+    parts: Arc<Mutex<Parts>>,
+    cancel: crate::scope::Cancel,
+}
+
+impl Open {
+    /// Whether the stream is still running, on the connection's task: a
+    /// stream the client reset has its handler cancelled.
+    fn watch(&self, cx: &mut Context<'_>) -> bool {
+        let mut guard = lock(&self.parts);
+        let parts = &mut *guard;
+        if parts.done {
+            return false;
+        }
+        let waker = parts.wakers.with_connection(cx.waker());
+        let mut cx = Context::from_waker(&waker);
+        let reset = match (&mut parts.respond, &mut parts.send) {
+            (Some(respond), _) => respond.poll_reset(&mut cx).is_ready(),
+            (None, Some(send)) => send.poll_reset(&mut cx).is_ready(),
+            (None, None) => false,
+        };
+        if reset {
+            self.cancel.cancel();
+        }
+        true
+    }
+}
+
+/// One stream's way back: the response until its head is sent, then the
+/// body's stream. Shared with the connection's task, which watches for a
+/// reset; never held while a task parks.
+struct Parts {
+    respond: Option<h2::server::SendResponse<Bytes>>,
+    send: Option<h2::SendStream<Bytes>>,
+    /// The handler is done.
+    done: bool,
+    wakers: Arc<Fanout>,
+}
+
+/// The waker `h2` keeps for a stream's sending side. `h2` keeps one, for
+/// `poll_reset` and `poll_capacity` alike, so the connection's task, which
+/// watches for a reset, would take the place of the stream's task, which
+/// waits for window: both register this, which wakes both.
+struct Fanout {
+    connection: Mutex<Option<std::task::Waker>>,
+    stream: Mutex<Option<std::task::Waker>>,
+}
+
+impl Fanout {
+    fn new() -> Arc<Fanout> {
+        Arc::new(Fanout {
+            connection: Mutex::new(None),
+            stream: Mutex::new(None),
+        })
+    }
+
+    fn with_connection(self: &Arc<Self>, waker: &std::task::Waker) -> std::task::Waker {
+        *lock(&self.connection) = Some(waker.clone());
+        std::task::Waker::from(self.clone())
+    }
+
+    fn with_stream(self: &Arc<Self>, waker: &std::task::Waker) -> std::task::Waker {
+        *lock(&self.stream) = Some(waker.clone());
+        std::task::Waker::from(self.clone())
+    }
+}
+
+impl Wake for Fanout {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        for slot in [&self.connection, &self.stream] {
+            let waker = lock(slot).clone();
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        }
+    }
+}
+
 /// Reads one stream's request, runs the handler and sends its answer.
 fn respond_to(
     request: http::Request<h2::RecvStream>,
-    respond: h2::server::SendResponse<Bytes>,
+    parts: &Arc<Mutex<Parts>>,
     limits: &Limits,
     handler: &Handler,
 ) {
-    let (parts, mut body) = request.into_parts();
-    let head_only = parts.method == http::Method::HEAD;
+    let (head, mut body) = request.into_parts();
+    let head_only = head.method == http::Method::HEAD;
     let limit = limits.body_bytes;
     let read = block_on(
         async move {
@@ -396,37 +500,44 @@ fn respond_to(
         },
         Some(Instant::now() + limits.body_time),
     );
+    let deadline = || Instant::now() + limits.write_time;
     let body = match read {
         Run::Done(Ok(Some(data))) => data,
         Run::Done(Ok(None)) => {
             return answer(
-                respond,
+                parts,
                 &Response::text(413, "payload too large"),
                 head_only,
+                deadline(),
             )
         }
         Run::TimedOut => {
-            return answer(respond, &Response::text(408, "request timeout"), head_only)
+            return answer(
+                parts,
+                &Response::text(408, "request timeout"),
+                head_only,
+                deadline(),
+            )
         }
         // Reset by the client, or cancelled: no one to answer.
         Run::Done(Err(_)) | Run::Cancelled => return,
     };
     // `:authority` is HTTP/1.1's `host`.
-    let mut headers = Vec::with_capacity(parts.headers.len() + 1);
-    if let Some(authority) = parts.uri.authority() {
-        if !parts.headers.contains_key(http::header::HOST) {
+    let mut headers = Vec::with_capacity(head.headers.len() + 1);
+    if let Some(authority) = head.uri.authority() {
+        if !head.headers.contains_key(http::header::HOST) {
             headers.push(("host".to_string(), authority.to_string()));
         }
     }
-    for (name, value) in &parts.headers {
+    for (name, value) in &head.headers {
         headers.push((
             name.as_str().to_string(),
             String::from_utf8_lossy(value.as_bytes()).into_owned(),
         ));
     }
     let request = Request {
-        method: parts.method.as_str().to_string(),
-        target: parts
+        method: head.method.as_str().to_string(),
+        target: head
             .uri
             .path_and_query()
             .map_or_else(|| "/".to_string(), |p| p.as_str().to_string()),
@@ -434,32 +545,85 @@ fn respond_to(
         body,
     };
     let mut chunks = Chunks {
-        respond: Some(respond),
-        send: None,
+        parts: parts.clone(),
+        write_time: limits.write_time,
         head_only,
         bodiless: false,
         failed: false,
         finished: false,
     };
     let response = super::with_stream(handler, &request, &mut chunks);
-    match chunks.respond.take() {
-        Some(respond) => answer(respond, &response, head_only),
+    if crate::scope::cancelled() {
+        // Reset by the client, or the server stopped: no one to answer.
+        return;
+    }
+    let unsent = lock(parts).respond.is_some();
+    if unsent {
+        answer(parts, &response, head_only, deadline());
+    } else if !chunks.finished {
         // Written as it went: a body that did not end is reset.
-        None => {
-            if !chunks.finished {
-                if let Some(send) = chunks.send.as_mut() {
-                    send.send_reset(h2::Reason::INTERNAL_ERROR);
-                }
-            }
+        if let Some(send) = lock(parts).send.as_mut() {
+            send.send_reset(h2::Reason::INTERNAL_ERROR);
         }
     }
 }
 
+/// Sends `data` on the stream's body as the client's window allows,
+/// ending the stream after it with `end`, until `deadline` (R9): a client
+/// that stops reading cannot make the server keep the whole body. Gives
+/// whether it all went.
+fn send_body(parts: &Mutex<Parts>, mut data: &[u8], end: bool, deadline: Instant) -> bool {
+    while !data.is_empty() {
+        match lock(parts).send.as_mut() {
+            Some(send) => send.reserve_capacity(data.len()),
+            None => return false,
+        }
+        let granted = block_on(
+            std::future::poll_fn(|cx| {
+                let mut guard = lock(parts);
+                let parts = &mut *guard;
+                let waker = parts.wakers.with_stream(cx.waker());
+                let mut cx = Context::from_waker(&waker);
+                match parts.send.as_mut() {
+                    Some(send) => send.poll_capacity(&mut cx),
+                    None => Poll::Ready(None),
+                }
+            }),
+            Some(deadline),
+        );
+        let n = match granted {
+            Run::Done(Some(Ok(n))) => n.min(data.len()),
+            _ => return false,
+        };
+        if n == 0 {
+            continue;
+        }
+        let last = end && n == data.len();
+        let sent = match lock(parts).send.as_mut() {
+            Some(send) => send.send_data(Bytes::copy_from_slice(&data[..n]), last),
+            None => return false,
+        };
+        if sent.is_err() {
+            return false;
+        }
+        data = &data[n..];
+        if last {
+            return true;
+        }
+    }
+    if end {
+        return match lock(parts).send.as_mut() {
+            Some(send) => send.send_data(Bytes::new(), true).is_ok(),
+            None => false,
+        };
+    }
+    true
+}
+
 /// An answer written as it is made, in data frames (T129).
 struct Chunks {
-    /// Until the head is sent.
-    respond: Option<h2::server::SendResponse<Bytes>>,
-    send: Option<h2::SendStream<Bytes>>,
+    parts: Arc<Mutex<Parts>>,
+    write_time: std::time::Duration,
     head_only: bool,
     bodiless: bool,
     failed: bool,
@@ -471,56 +635,56 @@ impl super::Stream for Chunks {
         if self.failed || self.finished {
             return false;
         }
-        if let Some(mut respond) = self.respond.take() {
+        let respond = lock(&self.parts).respond.take();
+        if let Some(mut respond) = respond {
             self.bodiless = matches!(status, 204 | 304);
             let Some(head) = head_of(status, headers, None) else {
                 // A head that could split the answer: a plain 500.
+                lock(&self.parts).respond = Some(respond);
                 answer(
-                    respond,
+                    &self.parts,
                     &Response::text(500, "internal server error"),
                     self.head_only,
+                    Instant::now() + self.write_time,
                 );
                 self.failed = true;
                 return false;
             };
             let end = self.head_only || self.bodiless;
             match respond.send_response(head, end) {
-                Ok(send) => self.send = Some(send),
+                Ok(send) => lock(&self.parts).send = Some(send),
                 Err(_) => self.failed = true,
             }
             self.finished = end;
         }
-        if !self.head_only && !self.bodiless && !part.is_empty() {
-            match self.send.as_mut() {
-                Some(send) => {
-                    if send.send_data(Bytes::copy_from_slice(part), false).is_err() {
-                        self.failed = true;
-                    }
-                }
-                None => self.failed = true,
-            }
+        if !self.failed
+            && !self.head_only
+            && !self.bodiless
+            && !part.is_empty()
+            && !send_body(&self.parts, part, false, Instant::now() + self.write_time)
+        {
+            self.failed = true;
         }
         !self.failed
     }
 
     fn finish(&mut self) -> bool {
-        if self.failed || self.respond.is_some() {
+        if self.failed || lock(&self.parts).respond.is_some() {
             return false;
         }
         if !self.finished {
             self.finished = true;
-            if let Some(send) = self.send.as_mut() {
-                if send.send_data(Bytes::new(), true).is_err() {
-                    self.failed = true;
-                }
+            if !send_body(&self.parts, &[], true, Instant::now() + self.write_time) {
+                self.failed = true;
             }
         }
         !self.failed
     }
 }
 
-/// Sends `response`, or a plain 500 when it cannot be sent as it is.
-fn answer(mut respond: h2::server::SendResponse<Bytes>, response: &Response, head_only: bool) {
+/// Sends `response`, or a plain 500 when it cannot be sent as it is, by
+/// `deadline`.
+fn answer(parts: &Mutex<Parts>, response: &Response, head_only: bool, deadline: Instant) {
     let whole = |r: &Response| {
         let head = head_of(r.status, &r.headers, Some(r.body.len()))?;
         let body = if head_only || matches!(r.status, 204 | 304) {
@@ -534,11 +698,17 @@ fn answer(mut respond: h2::server::SendResponse<Bytes>, response: &Response, hea
     let Some((head, body)) = built else {
         return;
     };
+    let Some(mut respond) = lock(parts).respond.take() else {
+        return;
+    };
     let end = body.is_empty();
-    if let Ok(mut send) = respond.send_response(head, end) {
-        if !end {
-            // Buffered by `h2` and sent as flow control allows.
-            let _ = send.send_data(Bytes::from(body), true);
+    match respond.send_response(head, end) {
+        Ok(send) => lock(parts).send = Some(send),
+        Err(_) => return,
+    }
+    if !end && !send_body(parts, &body, true, deadline) {
+        if let Some(send) = lock(parts).send.as_mut() {
+            send.send_reset(h2::Reason::CANCEL);
         }
     }
 }
@@ -827,11 +997,64 @@ mod tests {
     use crate::http::client::Ask;
     use crate::http::{bind, Limits};
     use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
     const CA: &str = include_str!("../../../hex-cli/tests/tls/ca.pem");
     const CERT: &str = include_str!("../../../hex-cli/tests/tls/server.pem");
     const KEY: &str = include_str!("../../../hex-cli/tests/tls/server-key.pem");
+
+    /// A TLS connection to the test server on `port` that chose `h2`.
+    fn tls_socket(port: u16) -> (TcpStream, Registration, rustls::Connection) {
+        let config = crate::tls::client_config(CA, vec![b"h2".to_vec()], true).unwrap();
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let Ok(mut socket) = crate::net::connect_one(addr, None) else {
+            panic!("no connection to {addr}");
+        };
+        let (stream, registration) = (
+            socket.stream.take().unwrap(),
+            socket.registration.take().unwrap(),
+        );
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+        let mut tls = rustls::Connection::Client(conn);
+        loop {
+            match crate::tls::handshake(&mut tls, &stream) {
+                crate::tls::Step::Ready(_) => break,
+                crate::tls::Step::Wait(readable) => {
+                    crate::net::wait_for(&registration, readable, None);
+                }
+                _ => panic!("the TLS handshake failed"),
+            }
+        }
+        (stream, registration, tls)
+    }
+
+    /// A bare `h2` client on `port`, with `window` as its initial window,
+    /// its connection driven by a task of its own.
+    fn raw_client(port: u16, window: u32) -> h2::client::SendRequest<Bytes> {
+        let (stream, registration, tls) = tls_socket(port);
+        let registration = Arc::new(registration);
+        let io = Io::new(stream, registration.clone(), Some(tls), Vec::new());
+        let mut builder = h2::client::Builder::new();
+        builder.initial_window_size(window);
+        let Run::Done(Ok((send, connection))) = block_on(builder.handshake(io), None) else {
+            panic!("no h2 handshake");
+        };
+        registration.forget_waiters();
+        crate::sched::spawn(move || {
+            let _ = block_on(connection, Some(Instant::now() + Duration::from_secs(20)));
+        })
+        .unwrap();
+        send
+    }
+
+    fn get(path: &str) -> http::Request<()> {
+        http::Request::builder()
+            .uri(format!("https://localhost{path}"))
+            .body(())
+            .unwrap()
+    }
 
     /// A connection to the test server on `port`, as `Http.fetch` opens
     /// one, trusting the test CA and offering only `h2`.
@@ -877,6 +1100,15 @@ mod tests {
     /// Serves HTTPS with `handler`, runs `client` with the port and a way
     /// to stop the server on a task of its own, then stops the server.
     fn serve(handler: Handler, client: impl FnOnce(u16, &super::super::Shutdown) + Send + 'static) {
+        serve_with(Limits::default(), handler, client);
+    }
+
+    /// [`serve`] with `limits`.
+    fn serve_with(
+        limits: Limits,
+        handler: Handler,
+        client: impl FnOnce(u16, &super::super::Shutdown) + Send + 'static,
+    ) {
         // The servers' objects would show in other tests' counts.
         let _lock = crate::object::test_lock();
         let outcome = Arc::new(Mutex::new(None));
@@ -892,7 +1124,7 @@ mod tests {
                 *lock(&seen) = Some(result);
             })
             .unwrap();
-            server.serve(Limits::default(), handler).unwrap();
+            server.serve(limits, handler).unwrap();
         })
         .unwrap();
         let result = lock(&outcome).take();
@@ -1138,6 +1370,106 @@ mod tests {
             }
             let total = count.load(Ordering::Acquire);
             println!("h2 over TLS: {} requests/s", total / 5);
+        });
+    }
+
+    /// Handlers of `/hold` started, running now, the most at once, and
+    /// those that ran their whole second.
+    static STARTED: AtomicUsize = AtomicUsize::new(0);
+    static HOLDING: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+    static HELD: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn reset_streams_cancel_their_handlers_and_stay_bounded() {
+        // R9: a client that opens a stream, waits until its handler runs,
+        // resets it, and does it again (CVE-2023-44487): `h2` frees the
+        // stream's slot at once, so without more the handlers would pile
+        // up past `MAX_STREAMS`. Each handler of a reset stream is
+        // cancelled instead, and no more than `MAX_STREAMS` run at once.
+        let handler: Handler = Arc::new(|request: &Request| {
+            if request.target == "/hold" {
+                let now = HOLDING.fetch_add(1, Ordering::AcqRel) + 1;
+                MOST.fetch_max(now, Ordering::AcqRel);
+                STARTED.fetch_add(1, Ordering::AcqRel);
+                let cancelled =
+                    crate::reactor::sleep_unless_cancelled(Duration::from_secs(5), true);
+                if !cancelled {
+                    HELD.fetch_add(1, Ordering::AcqRel);
+                }
+                HOLDING.fetch_sub(1, Ordering::AcqRel);
+            }
+            Response::text(200, "ok")
+        });
+        serve(handler, |port, _| {
+            let mut send = raw_client(port, 65535);
+            let rounds = 400;
+            for round in 0..rounds {
+                let ready = block_on(std::future::poll_fn(|cx| send.poll_ready(cx)), None);
+                assert!(matches!(ready, Run::Done(Ok(()))), "round {round}");
+                let (_answer, mut stream) = send.send_request(get("/hold"), true).unwrap();
+                let waited = Instant::now();
+                while STARTED.load(Ordering::Acquire) <= round {
+                    assert!(waited.elapsed() < Duration::from_secs(5), "round {round}");
+                    crate::reactor::sleep(Duration::from_millis(1));
+                }
+                stream.send_reset(h2::Reason::CANCEL);
+            }
+            let waited = Instant::now();
+            while HOLDING.load(Ordering::Acquire) > 0 && waited.elapsed() < Duration::from_secs(3) {
+                crate::reactor::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(HOLDING.load(Ordering::Acquire), 0, "handlers still running");
+            assert_eq!(
+                HELD.load(Ordering::Acquire),
+                0,
+                "a reset handler ran to its end"
+            );
+            assert!(
+                MOST.load(Ordering::Acquire) < MAX_STREAMS as usize,
+                "{} handlers at once",
+                MOST.load(Ordering::Acquire)
+            );
+            assert_eq!(STARTED.load(Ordering::Acquire), rounds);
+            // The server still answers.
+            let client = connect(port);
+            let answer = client.exchange(&ask(port, "GET", "/", b"")).ok().unwrap();
+            assert_eq!(answer.status, 200);
+        });
+    }
+
+    #[test]
+    fn a_client_that_reads_nothing_times_out_the_write() {
+        // R9: a client whose window stays 0 gets no data; the server waits
+        // for window no longer than `write_time`, then resets the stream,
+        // rather than keeping the whole body for it.
+        let limits = Limits {
+            write_time: Duration::from_millis(300),
+            ..Limits::default()
+        };
+        serve_with(limits, echo(), |port, _| {
+            let mut send = raw_client(port, 0);
+            let started = Instant::now();
+            let (answer, _) = send.send_request(get("/big"), true).unwrap();
+            let Run::Done(Ok(response)) = block_on(answer, None) else {
+                panic!("no answer head");
+            };
+            assert_eq!(response.status(), 200);
+            let mut body = response.into_body();
+            let ended = block_on(
+                async move { body.data().await },
+                Some(Instant::now() + Duration::from_secs(5)),
+            );
+            match ended {
+                Run::Done(Some(Err(e))) => assert_eq!(e.reason(), Some(h2::Reason::CANCEL), "{e}"),
+                Run::Done(other) => panic!("not reset: {:?}", other.map(|r| r.map(|b| b.len()))),
+                _ => panic!("no reset within 5 s"),
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{:?}",
+                started.elapsed()
+            );
         });
     }
 }

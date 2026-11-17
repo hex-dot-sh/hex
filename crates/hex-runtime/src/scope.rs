@@ -246,6 +246,12 @@ impl Default for Cancel {
 }
 
 impl Cancel {
+    /// A new scope inside the running code's, cancelled with it, which
+    /// can also be cancelled on its own: one HTTP/2 stream's (R9).
+    pub fn inside() -> Cancel {
+        Cancel(Scope::new(current()))
+    }
+
     /// A scope inside the running code's scope, if any, that carries
     /// `context` for the code it runs (T76).
     pub fn with_context(context: Arc<dyn Any + Send + Sync>) -> Cancel {

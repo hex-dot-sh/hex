@@ -2233,7 +2233,7 @@ Cara kerja F11:
       2,81 detik, JSON 0,22 vs 0,23 detik, HTTP plaintext 256 baru sama
       atau lebih cepat di keempat ronde.
 
-- [ ] **R9: HTTP/2: rapid reset dan backpressure** (`http/h2.rs`).
+- [x] **R9: HTTP/2: rapid reset dan backpressure** (`http/h2.rs`).
   - **Rapid reset:** setiap stream mendapat task, handler jalan sampai
     selesai walau stream di-reset, dan `active` hanya dipakai untuk cek
     idle. h2 membebaskan slot stream saat stream ditutup, jadi
@@ -2248,6 +2248,37 @@ Cara kerja F11:
     waktu menulis.
   - **Test:** klien h2 yang menerima-lalu-reset berulang (jumlah handler
     tetap terbatas), dan klien dengan window 0.
+  - **Catatan hasil (2026-11-17):**
+    - **Rapid reset:** task koneksi menyimpan daftar stream yang
+      handlernya jalan (`Open`, paling banyak `MAX_STREAMS`).
+      - Setiap kali ia di-poll, ia melihat `poll_reset` setiap stream.
+        Stream yang di-reset klien dibatalkan lewat scope miliknya
+        (`Cancel::inside`, di dalam `state.work`).
+      - Selama ada `MAX_STREAMS` handler, koneksi hanya digerakkan
+        (`poll_closed`) tanpa `accept`. Handler yang selesai membangunkan
+        task koneksi.
+      - Respons stream yang dibatalkan tidak dikirim.
+    - **Backpressure:** `send_body` menulis sebesar window yang diberikan
+      (`reserve_capacity`/`poll_capacity`), menunggu paling lama
+      `write_time`. Dipakai oleh `Chunks` dan `answer()`; kalau waktunya
+      habis, stream di-reset.
+    - **Waker bersama:** h2 menyimpan satu waker untuk sisi kirim sebuah
+      stream, dipakai `poll_reset` maupun `poll_capacity`. Jadi task
+      koneksi menggantikan waker task stream, dan body 3 MB macet setelah
+      65.535 byte. `Fanout` didaftarkan oleh keduanya dan membangunkan
+      keduanya.
+    - **Test (`h2.rs`):**
+      - `reset_streams_cancel_their_handlers_and_stay_bounded`: 400 kali,
+        stream dibuka, ditunggu sampai handlernya jalan, lalu di-reset;
+        semua handler dibatalkan, dan tanpa pembatalan 144 masih jalan
+        setelah 3 detik.
+      - `a_client_that_reads_nothing_times_out_the_write`: klien dengan
+        window 0 mendapat RST_STREAM(CANCEL) setelah `write_time`.
+    - **Penjaga:** menandai HTTP plaintext dan `db.queries20` saat load
+      26–31, sementara test lain jalan. R9 hanya mengubah jalur HTTP/2,
+      yang tidak dipakai benchmark mana pun. A/B HTTP/1.1 di R6–R8 sudah
+      menunjukkan angka yang sama.
+
 - [ ] **R10: Batas koneksi server** (D120): batas dari `RLIMIT_NOFILE`
   dikurangi cadangan (10%, paling sedikit 64); saat penuh server berhenti
   `accept` dan koneksi idle terlama ditutup. Handshake TLS dan head
