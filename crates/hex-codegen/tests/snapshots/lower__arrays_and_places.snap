@@ -212,53 +212,58 @@ fn Main.tag(v0: obj, v1: obj) -> obj {
   }
   v6: obj = field v0.1
   dec v0.1
-  v7: bool = runtime hex_array_is_unique(v6)
-  if v7 {
+  v7: u64 = 0
+  store v0.1 = v7
+  v8: bool = runtime hex_array_is_unique(v6)
+  if v8 {
   } else {
-    v8: obj = runtime hex_array_copy(v6)
+    v9: obj = runtime hex_array_copy(v6)
     dec v6
-    v6 = v8
+    v6 = v9
   }
-  v9: i64 = runtime hex_array_push_slot(v6)
+  v10: i64 = runtime hex_array_push_slot(v6)
   inc v1
-  store v6[v9] = v1
+  store v6[v10] = v1
   store v0.1 = v6
-  v10: unit = ()
-  v11: i64 = 0
-  v12: bool = runtime hex_is_unique(v0)
-  if v12 {
-  } else {
-    v13: obj = field v0.0
-    v14: obj = field v0.1
-    dec v0
-    v15: obj = construct #0(v13, v14) drop drop(obj, obj)
-    v0 = v15
-  }
-  v16: obj = field v0.1
-  dec v0.1
-  v17: bool = runtime hex_array_is_unique(v16)
-  if v17 {
-  } else {
-    v18: obj = runtime hex_array_copy(v16)
-    dec v16
-    v16 = v18
-  }
-  v19: u64 = length v16
-  v20: u64 = int_to_int v11
-  v21: bool = lt v20, v19
-  if v21 {
+  v11: unit = ()
+  v12: i64 = 0
+  v13: obj = field v0.1
+  v14: u64 = length v13
+  dec v13
+  v15: u64 = int_to_int v12
+  v16: bool = lt v15, v14
+  if v16 {
   } else {
     dec v0
     dec v1
-    dec v16
-    v22: obj = runtime hex_index_message(v11, v19)
-    on panic dec v22
-    panic v22 at 9:3
+    v17: obj = runtime hex_index_message(v12, v14)
+    on panic dec v17
+    panic v17 at 9:3
   }
-  dec v16[v11]
-  store v16[v11] = v1
-  store v0.1 = v16
-  v24: unit = ()
+  v19: bool = runtime hex_is_unique(v0)
+  if v19 {
+  } else {
+    v20: obj = field v0.0
+    v21: obj = field v0.1
+    dec v0
+    v22: obj = construct #0(v20, v21) drop drop(obj, obj)
+    v0 = v22
+  }
+  v23: obj = field v0.1
+  dec v0.1
+  v24: u64 = 0
+  store v0.1 = v24
+  v25: bool = runtime hex_array_is_unique(v23)
+  if v25 {
+  } else {
+    v26: obj = runtime hex_array_copy(v23)
+    dec v23
+    v23 = v26
+  }
+  dec v23[v12]
+  store v23[v12] = v1
+  store v0.1 = v23
+  v27: unit = ()
   return v0
 }
 

@@ -2045,6 +2045,12 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
       macOS, ia di-build dengan `--target aarch64-linux` (musl) dan
       dijalankan di Docker.
 
+**Status F8 (2026-11-17): selesai.** T141 dan T145 lolos di macOS, dan
+pemeriksaan penuh Linux lolos di amd64 (700 test) dan arm64 dari 6a4c699.
+Di arm64, kedua platform yang dibangun bersamaan membuat linker kehabisan
+memori VM Docker (signal 9), jadi arm64 diulang sendiri. T142–T144
+ditunda bersama Windows (D113).
+
 ### F9. `Date` (D92)
 
 - [x] **T153: `Date`** (stdlib §4, D92), di `std`:
@@ -2108,7 +2114,7 @@ Cara kerja F11:
 - R6–R13 menyentuh codegen atau runtime: `bench/check.sh` dijalankan, dan
   test-nya lolos di macOS dan Linux (arm64 dan x86-64).
 
-- [ ] **R6: Panic saat bagian sebuah place sedang diambil keluar**
+- [x] **R6: Panic saat bagian sebuah place sedang diambil keluar**
   (codegen, kedua backend). Paling berat: satu indeks yang salah
   menghentikan seluruh proses, bukan hanya task-nya.
   - **Masalah:** `take_all` (`hex-codegen/src/lower.rs`) membaca bagian
@@ -2134,6 +2140,30 @@ Cara kerja F11:
     (`[1]->Array.forEach(_ => xs[n] = "q")`); comparator `Array.sort` yang
     panic; `Task.timeout` di sekitar sort dengan comparator yang tidak
     berhenti.
+  - **Catatan hasil (2026-11-17):**
+    - **Indeks dulu:** `check_place` (`lower.rs`) mengecek semua indeks
+      sebuah place, termasuk langkah terakhir `assign`, sebelum `take_all`
+      mengambil bagian mana pun. Bagian-bagian dibaca biasa di situ (RC
+      pass melepasnya), hanya untuk menemukan array-nya.
+    - **Lubang berisi null:** `take_all` mengisi slot induk dengan null
+      (U64 nol, tidak dihitung RC) setelah `DecField`/`DecElement`, dan
+      `hex_dec` melewati null. Jadi panic di callback `modify`
+      (comparator, `replace_with`), task yang dibatalkan di titik budget,
+      atau kehabisan memori melepas bagian itu sekali saja, lewat
+      variabelnya, bukan lagi bersama induknya. `put_back` menimpa null
+      seperti sebelumnya.
+    - **Test (`a_panic_while_a_place_changes_stops_only_its_task`, kedua
+      backend, `HEX_LEAK_CHECK`):** `x.items[n]` di `Task.isolate`,
+      `x.grid[1][n]`, `let mut` yang diubah closure, comparator yang panic
+      saat `x.items->Array.sort`, `Task.timeout` yang membatalkan sort
+      dengan comparator yang tidak berhenti, serta jalur biasa yang tetap
+      di tempat. Di `main`, hasilnya pesan panic dan status 101.
+    - **Penjaga** (juga untuk T153): menandai HTTP plaintext 256 saat load
+      16–20, seperti di T139–T141. `trees`, yang paling banyak memanggil
+      `hex_dec`, malah lebih cepat. A/B server benchmark antara binary
+      sebelum T153 dan sesudah R6, empat ronde bergantian: median sekitar
+      146 rb req/s untuk keduanya.
+
 - [ ] **R7: Ukuran objek yang overflow** (runtime).
   - **Array:** `buffer` (`array.rs:61`), `own_buffer` dan
     `hex_array_copy` menghitung `cap * size` tanpa cek.

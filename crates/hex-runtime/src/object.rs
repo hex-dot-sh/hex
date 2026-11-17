@@ -193,9 +193,14 @@ pub unsafe extern "C" fn hex_inc(object: *mut Header) {
 ///
 /// # Safety
 ///
-/// `object` must be a live object, and the caller must own the reference.
+/// `object` must be a live object, and the caller must own the reference;
+/// or null, which is skipped: the hole a part of a place leaves while it is
+/// taken out to change (R6), which a panic may release with its parent.
 #[no_mangle]
 pub unsafe extern "C" fn hex_dec(object: *mut Header) {
+    if object.is_null() {
+        return;
+    }
     let count = count_word(object);
     let rc = count.load(Ordering::Relaxed);
     if rc == STATIC_RC {

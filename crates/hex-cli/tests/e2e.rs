@@ -9204,3 +9204,93 @@ fn dates_match_javascript() {
     let _ = std::fs::remove_dir_all(&dir);
     insta::assert_snapshot!(transcript);
 }
+
+#[test]
+fn a_panic_while_a_place_changes_stops_only_its_task() {
+    // R6: an index out of bounds in `x.items[n] = ...`, `x.grid[1][n]`, a
+    // `let mut` a closure changes, a comparator that panics while
+    // `Array.sort` changes a field, and a task cancelled in the middle of
+    // such a sort: each panics in its own task, and nothing is released
+    // twice (HEX_LEAK_CHECK is on). Before, the part taken out of its
+    // record was released again with the record, and the process ended.
+    let isolated = run(
+        "placepanic",
+        r#"type box = {mut items: array<string>, mut grid: array<array<int>>}
+
+let rec spin = (n: int): int => if n < 0 { n } else { spin(n + 1) }
+
+let shown = (r: result<'a, Task.panic>): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `ok ${v}`
+  | Error(p) => `panic: ${p.message}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let n = Array.length(args) + 5
+  Console.log(shown(Task.isolate(() => {
+    let mut x = {items: ["a", "b"], grid: [[1]]}
+    x.items[n] = "q"
+    x.items
+  })))
+  Console.log(shown(Task.isolate(() => {
+    let mut x = {items: ["a"], grid: [[1], [2]]}
+    x.grid[1][n] = 3
+    x.grid
+  })))
+  Console.log(shown(Task.isolate(() => {
+    let mut xs = ["a", "b"]
+    [1]->Array.forEach(_ => xs[n] = "q")
+    xs
+  })))
+  Console.log(shown(Task.isolate(() => {
+    let mut x = {items: ["b", "a", "c"], grid: []}
+    x.items->Array.sort((a, b) => if a == "c" || b == "c" { panic("no c") } else { compare(a, b) })
+    x.items
+  })))
+  Console.log(Task.timeout(~ms=50, () => {
+    let mut kept = {items: ["b", "a"], grid: []}
+    kept.items->Array.sort((a, b) => spin(0) + compare(a, b))
+    kept.items
+  }))
+  let mut fine = {items: ["b", "a"], grid: [[2, 1]]}
+  fine.items->Array.sort(compare)
+  fine.grid[0]->Array.sort(compare)
+  fine.grid[0][1] = 9
+  Console.log((fine.items, fine.grid))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(isolated.stderr, "");
+    assert_eq!(
+        isolated.stdout,
+        "\
+panic: index 5 out of bounds for array of length 2
+panic: index 5 out of bounds for array of length 1
+panic: index 5 out of bounds for array of length 2
+panic: no c
+Error(Timeout)
+([\"a\", \"b\"], [[1, 9]])
+"
+    );
+    assert_eq!(isolated.status, 0);
+
+    // Outside an isolated task, the program ends as any panic in `main`
+    // does: its message and status 101.
+    let ended = run(
+        "placepanicmain",
+        "type box = {mut items: array<string>}\n\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let mut x = {items: [\"a\"]}\n  x.items[Array.length(args) + 3] = \"q\"\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(ended.status, 101, "{}", ended.stderr);
+    assert!(
+        ended
+            .stderr
+            .starts_with("panic: index 3 out of bounds for array of length 1"),
+        "{}",
+        ended.stderr
+    );
+}

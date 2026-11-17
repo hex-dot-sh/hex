@@ -1263,6 +1263,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         let Some((last, ty)) = steps.pop() else {
             return self.push(Stmt::Assign(root, value));
         };
+        self.check_place(root, &steps, Some(&last));
         let (object, taken) = self.take_all(root, steps);
         self.make_unique(object, &ty);
         match last {
@@ -1274,8 +1275,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.push(Stmt::Store(object, slot, value));
             }
             Step::Field(None, _) => {}
-            Step::Index(index, span, stored) => {
-                self.check_bounds(object, index, span);
+            Step::Index(index, _, stored) => {
                 if stored == Ty::Obj {
                     self.push(Stmt::DecElement(object, index));
                 }
@@ -1287,6 +1287,44 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.put_back(object, taken);
     }
 
+    /// Checks every index of the place from `root` through `steps`, and
+    /// `last`, before anything is taken out of it (R6): a panic while a
+    /// part is out would release it twice, once as the part and once with
+    /// its parent. The parts are read here only to find the arrays the
+    /// indexes are checked against.
+    fn check_place(&mut self, root: VarId, steps: &[(Step, Type)], last: Option<&Step>) {
+        let indexed = |step: &Step| matches!(step, Step::Index(..));
+        let last_indexed = last.is_some_and(indexed);
+        // How many of `steps` lead to an index still to check.
+        let needed = if last_indexed {
+            steps.len()
+        } else {
+            match steps.iter().rposition(|(step, _)| indexed(step)) {
+                Some(at) => at + 1,
+                None => return,
+            }
+        };
+        let mut object = root;
+        for (i, (step, _)) in steps.iter().take(needed).enumerate() {
+            let more = i + 1 < needed || last_indexed;
+            match step {
+                Step::Field(Some(slot), stored) => {
+                    object = self.let_(*stored, Value::Field(object, *slot));
+                }
+                Step::Field(None, _) => return,
+                Step::Index(index, span, stored) => {
+                    self.check_bounds(object, *index, *span);
+                    if more {
+                        object = self.let_(*stored, Value::Element(object, *index));
+                    }
+                }
+            }
+        }
+        if let Some(Step::Index(index, span, _)) = last {
+            self.check_bounds(object, *index, *span);
+        }
+    }
+
     /// Runs `change` on the value at the place `target`, as an inout
     /// argument (D9): the parts on the way are taken out as in `assign`,
     /// and `change` gets the variable holding the value, and its type.
@@ -1294,6 +1332,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         let Some((root, steps)) = self.place(target) else {
             return;
         };
+        self.check_place(root, &steps, None);
         let (object, taken) = self.take_all(root, steps);
         let ty = self.type_at(target.span);
         change(self, object, &ty);
@@ -1345,7 +1384,13 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// Takes the part at each step out of the value before it, made unique
     /// first, starting from `root`: the last part, and the parents with
-    /// their steps, to put back with [`Self::put_back`].
+    /// their steps, to put back with [`Self::put_back`]. The indexes were
+    /// checked by [`Self::check_place`].
+    ///
+    /// The hole a part leaves holds null until it is put back (R6), which
+    /// releasing skips: a panic meanwhile, in the code that changes the
+    /// part or as a cancelled task stops, releases the part only as the
+    /// variable that holds it, not again with its parent.
     fn take_all(&mut self, root: VarId, steps: Vec<(Step, Type)>) -> (VarId, Vec<(VarId, Step)>) {
         let mut object = root;
         let mut taken = Vec::new();
@@ -1356,13 +1401,20 @@ impl<'a, 'b> Builder<'a, 'b> {
                 Step::Field(Some(slot), stored) => {
                     let part = self.let_(stored, Value::Field(object, slot));
                     self.push(Stmt::DecField(object, slot));
+                    if stored == Ty::Obj {
+                        let null = self.let_(arrays::U64, Value::Const(Const::Int(0)));
+                        self.push(Stmt::Store(object, slot, null));
+                    }
                     part
                 }
                 Step::Field(None, _) => self.unit(),
-                Step::Index(index, span, stored) => {
-                    self.check_bounds(object, index, span);
+                Step::Index(index, _, stored) => {
                     let part = self.let_(stored, Value::Element(object, index));
                     self.push(Stmt::DecElement(object, index));
+                    if stored == Ty::Obj {
+                        let null = self.let_(arrays::U64, Value::Const(Const::Int(0)));
+                        self.push(Stmt::StoreElement(object, index, null));
+                    }
                     part
                 }
             };
