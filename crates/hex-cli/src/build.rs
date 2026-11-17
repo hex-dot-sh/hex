@@ -379,12 +379,8 @@ pub(crate) fn emit_for(
         }
         Opt::Speed => release_object(program, stem, target)?,
     };
-    let temp = cli::TempDir::new("hex-build").map_err(|e| {
-        format!(
-            "cannot create a temporary directory: {}",
-            cli::io_text(&e)
-        )
-    })?;
+    let temp = cli::TempDir::new("hex-build")
+        .map_err(|e| format!("cannot create a temporary directory: {}", cli::io_text(&e)))?;
     let object_path = temp.path().join(format!("{stem}.o"));
     std::fs::write(&object_path, object).map_err(|e| {
         format!(
