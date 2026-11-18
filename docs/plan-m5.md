@@ -2765,6 +2765,8 @@ Cara kerja F12:
       membuatnya menggantung), panggilan yang datang satu-satu saat pool
       tidur, dan 40 panggilan 30 ms yang jalan paling banyak 16
       sekaligus. Berkas test itu lolos 40 kali berturut-turut.
+    - **Platform:** macOS 733 test; Linux `--quick` lolos di arm64 dan
+      amd64 (732 test masing-masing) dari da3e5c6.
     - **Sisa untuk sqlite:** T195 dan T196, lalu pool koneksi
       `hex/sqlite` tanpa satu mutex bersama. Menjalankan panggilan
       `blocking` di worker dengan thread penjaga (D130 opsi c) ditanyakan
