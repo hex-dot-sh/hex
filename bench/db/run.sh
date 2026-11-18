@@ -103,7 +103,9 @@ if [[ ${OCAML:-1} != 0 ]]; then
         fi
     fi
     if command -v dune >/dev/null && ocamlfind query caqti-eio caqti-driver-pgx caqti-driver-sqlite3 >/dev/null 2>&1; then
-        (cd "$root/bench/db/ocaml" && dune build --profile release)
+        # `--root .` keeps this nested project from being built as part of
+        # bench/, whose dune-project is the parent directory (T194).
+        (cd "$root/bench/db/ocaml" && dune build --root . --profile release)
         langs+=(ocaml)
         ocaml_ver=$(ocamlopt -vnum)
     else

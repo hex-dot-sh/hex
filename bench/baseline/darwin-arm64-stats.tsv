@@ -1,8 +1,8 @@
-trees.hex.allocated	137013986	count
-trees.hex.bytes	5477763665	count
-trees.hex.freed	137013986	count
+trees.hex.allocated	137013949	count
+trees.hex.bytes	5477762211	count
+trees.hex.freed	137013949	count
 trees.hex.inc	2	count
-trees.hex.dec	137013988	count
+trees.hex.dec	137013952	count
 trees.hex.atomic_inc	0	count
 trees.hex.atomic_dec	0	count
 trees.hex.shared	0	count
@@ -10,9 +10,9 @@ trees.hex.unshared	0	count
 trees.hex.arena	0	count
 trees.hex.promoted	0	count
 trees.hex.immortal	0	count
-json.hex.allocated	4600093	count
-json.hex.bytes	216414883	count
-json.hex.freed	4600092	count
+json.hex.allocated	4600092	count
+json.hex.bytes	216414843	count
+json.hex.freed	4600091	count
 json.hex.inc	26	count
 json.hex.dec	4600118	count
 json.hex.atomic_inc	0	count

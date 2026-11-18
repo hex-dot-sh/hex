@@ -1,0 +1,18 @@
+# A handler that reads a JSON record, updates it, and sends it back.
+# Not part of the compiler's workspace. axum and serde are Rust's usual
+# HTTP and JSON, and the update clones the record (T194).
+[package]
+name = "hex-bench-update"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "update"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }

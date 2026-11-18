@@ -1,7 +1,8 @@
 // A small HTTP/1.1 load generator for bench/ (T78): -c connections, each
 // kept alive, each sending one request at a time for -d, then the
 // requests per second and the latency percentiles. Every answer is
-// checked for its status and read to its content-length.
+// checked for its status and read to its content-length. The method is
+// GET with no body unless -method and -body say otherwise (T194).
 package main
 
 import (
@@ -18,15 +19,28 @@ import (
 	"time"
 )
 
+func buildRequest(method, path, body string) []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s HTTP/1.1\r\nHost: bench\r\n", method, path)
+	if body != "" {
+		fmt.Fprintf(&b, "Content-Type: application/json\r\nContent-Length: %d\r\n", len(body))
+	}
+	b.WriteString("\r\n")
+	b.WriteString(body)
+	return []byte(b.String())
+}
+
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "host:port")
-	path := flag.String("path", "/plaintext", "the path to GET")
+	path := flag.String("path", "/plaintext", "the path to request")
+	method := flag.String("method", "GET", "HTTP method")
+	body := flag.String("body", "", "request body; empty sends none")
 	conns := flag.Int("c", 64, "connections")
 	duration := flag.Duration("d", 10*time.Second, "how long to run")
 	warmup := flag.Duration("w", 2*time.Second, "warm-up, not counted")
 	flag.Parse()
 
-	request := []byte("GET " + *path + " HTTP/1.1\r\nHost: bench\r\n\r\n")
+	request := buildRequest(*method, *path, *body)
 	var done atomic.Int64
 	var failed atomic.Int64
 	var counting atomic.Bool

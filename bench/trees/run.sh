@@ -50,6 +50,7 @@ check_out() {
     fi
 }
 check_out rust "$tools/trees" 10
+check_out rust-mimalloc "$tools/trees-mimalloc" 10
 check_out go "$work/trees-go" 10
 if command -v node >/dev/null 2>&1; then
     check_out node node "$root/bench/trees/node/trees.js" 10
@@ -64,10 +65,11 @@ fi
 cell() {
     if [[ -n $1 ]]; then printf '%s' "$1"; else printf ''; fi
 }
-echo "| Program | Hex | Rust | Go | Node | Bun | OCaml |"
-echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+echo "| Program | Hex | Rust | Rust mimalloc | Go | Node | Bun | OCaml |"
+echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
 row="| Binary trees, depth $depth (ms) | $("$timeit" -n "$runs" "$work/trees" "$depth") |"
 row="$row $("$timeit" -n "$runs" "$tools/trees" "$depth") |"
+row="$row $("$timeit" -n "$runs" "$tools/trees-mimalloc" "$depth") |"
 row="$row $("$timeit" -n "$runs" "$work/trees-go" "$depth") |"
 if command -v node >/dev/null 2>&1; then
     row="$row $("$timeit" -n "$runs" node "$root/bench/trees/node/trees.js" "$depth") |"
@@ -86,7 +88,7 @@ else
 fi
 echo "$row"
 
-leaves="| Binary trees, leaves allocated (ms) | | | |"
+leaves="| Binary trees, leaves allocated (ms) | | | | |"
 if command -v node >/dev/null 2>&1; then
     leaves="$leaves $(LEAVES=1 "$timeit" -n "$runs" node "$root/bench/trees/node/trees.js" "$depth") |"
 else
@@ -104,7 +106,7 @@ else
 fi
 echo "$leaves"
 
-start="| Start, empty program (ms) | $("$timeit" -n "$runs" "$work/trees" 1) | | |"
+start="| Start, empty program (ms) | $("$timeit" -n "$runs" "$work/trees" 1) | | | |"
 if command -v node >/dev/null 2>&1; then
     start="$start $("$timeit" -n "$runs" node -e 0) |"
 else
@@ -129,6 +131,7 @@ echo "| --- | ---: | ---: | ---: | ---: |"
 profile_reset trees
 profile_one trees.hex "Binary trees, Hex" "$work/trees" "$depth"
 profile_one trees.rust "Binary trees, Rust" "$tools/trees" "$depth"
+profile_one trees.rust-mimalloc "Binary trees, Rust mimalloc" "$tools/trees-mimalloc" "$depth"
 profile_one trees.go "Binary trees, Go" "$work/trees-go" "$depth"
 if command -v node >/dev/null 2>&1; then
     profile_one trees.node "Binary trees, Node" node "$root/bench/trees/node/trees.js" "$depth"

@@ -1,5 +1,9 @@
 //! Binary trees in Rust, single-threaded, as bench/trees/hex/trees.hex: the
 //! Benchmarks Game program with `Box`, no arena.
+//!
+//! `trees` uses the system allocator. `trees-mimalloc` is the same program
+//! with mimalloc as the global allocator (T194). The regression guard keeps
+//! comparing Hex with `trees`.
 
 enum Tree {
     Leaf,
@@ -21,7 +25,7 @@ fn check(tree: &Tree) -> u64 {
     }
 }
 
-fn main() {
+pub fn run() {
     let n: u32 = std::env::args()
         .nth(1)
         .and_then(|a| a.parse().ok())

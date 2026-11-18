@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # The benchmark suite of M3 (T80, D61), from the Performance plan:
 #
-#   binary trees          Hex against Rust: allocation and reference counting
-#   JSON parse and print  Hex against Rust (serde_json): data layout, strings
+#   binary trees          Hex against Rust: allocation and reference counting.
+#                         Rust with mimalloc is an extra row (T194); the
+#                         guard still compares Hex with the system allocator
+#   JSON parse and print  Hex against Rust (serde_json): data layout, strings.
+#                         Rust with mimalloc is an extra row (T194)
 #   debug build           a generated 100,000-line project, Hex against Go
 #   HTTP plaintext, JSON  Hex against Go net/http (bench/http/run.sh, T78)
+#   record update         a handler reads JSON, updates a record, and
+#                         answers (bench/update/run.sh, T194): Hex against
+#                         Rust (serde, clone) and Go
 #   database queries      hex/postgres and hex/sqlite against Go, no HTTP
-#                         (bench/db/run.sh, T136)
+#                         (bench/db/run.sh, T136). SKIP_DB=1 leaves this
+#                         out, for a Linux container that has no Docker
 #
 # Prints a Markdown table, and writes every number to $RESULTS (one
 # `name<TAB>value<TAB>unit` line each) for the regression guard (T81).
@@ -68,8 +75,13 @@ fi
 # Binary trees.
 cp "$root/bench/trees/hex/trees.hex" "$work/trees.hex"
 build_hex "$work/trees.hex"
+if [[ $("$tools/trees" 4) != $("$tools/trees-mimalloc" 4) ]]; then
+    echo "the mimalloc binary trees print something else" >&2
+    exit 1
+fi
 record trees.hex.ms "$("$timeit" -n "$runs" "$work/trees" "$depth")" ms
 record trees.rust.ms "$("$timeit" -n "$runs" "$tools/trees" "$depth")" ms
+record trees.rust.mimalloc.ms "$("$timeit" -n "$runs" "$tools/trees-mimalloc" "$depth")" ms
 stats trees.hex "$work/trees" "$depth"
 
 # JSON parse and print.
@@ -80,8 +92,13 @@ if [[ $("$work/parse_print" "$work/data.json" 1) != $("$tools/json" "$work/data.
     echo "the JSON benchmarks print different lengths" >&2
     exit 1
 fi
+if [[ $("$tools/json" "$work/data.json" 1) != $("$tools/json-mimalloc" "$work/data.json" 1) ]]; then
+    echo "the mimalloc JSON benchmark prints a different length" >&2
+    exit 1
+fi
 record json.hex.ms "$("$timeit" -n "$runs" "$work/parse_print" "$work/data.json" "$rounds")" ms
 record json.rust.ms "$("$timeit" -n "$runs" "$tools/json" "$work/data.json" "$rounds")" ms
+record json.rust.mimalloc.ms "$("$timeit" -n "$runs" "$tools/json-mimalloc" "$work/data.json" "$rounds")" ms
 stats json.hex "$work/parse_print" "$work/data.json" "$rounds"
 
 # A debug build of a generated project, from scratch each time: Hex
@@ -119,16 +136,25 @@ record rebuild.go.ms "$(median "${times[@]}")" ms
 GUARDED=1 RESULTS_HTTP=$work/http.tsv "$root/bench/http/run.sh" >/dev/null
 cat "$work/http.tsv" >>"$results"
 
+# A handler that reads JSON, updates a record, and answers (T194).
+GUARDED=1 RESULTS_UPDATE=$work/update.tsv "$root/bench/update/run.sh" >/dev/null
+cat "$work/update.tsv" >>"$results"
+
 # Database queries, no HTTP: Postgres and SQLite, 8 workers (T136).
-RESULTS_DB=$work/db.tsv "$root/bench/db/run.sh" >/dev/null
-cat "$work/db.tsv" >>"$results"
+# SKIP_DB=1 is the Linux container, which has no Docker of its own.
+if [[ -z ${SKIP_DB:-} ]]; then
+    RESULTS_DB=$work/db.tsv "$root/bench/db/run.sh" >/dev/null
+    cat "$work/db.tsv" >>"$results"
+fi
 
 value() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' "$results"; }
 ratio() { awk -v a="$1" -v b="$2" 'BEGIN { if (b > 0) printf "%.2f", a / b; else print "-" }'; }
 echo "| Benchmark | Hex | Against | Hex / against |"
 echo "| --- | ---: | ---: | ---: |"
 echo "| Binary trees, depth $depth (ms) | $(value trees.hex.ms) | $(value trees.rust.ms) (Rust) | $(ratio "$(value trees.hex.ms)" "$(value trees.rust.ms)") |"
+echo "| Binary trees, depth $depth, Rust mimalloc (ms) | $(value trees.hex.ms) | $(value trees.rust.mimalloc.ms) (Rust) | $(ratio "$(value trees.hex.ms)" "$(value trees.rust.mimalloc.ms)") |"
 echo "| JSON parse and print, $records records x $rounds (ms) | $(value json.hex.ms) | $(value json.rust.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.ms)") |"
+echo "| JSON parse and print, Rust mimalloc (ms) | $(value json.hex.ms) | $(value json.rust.mimalloc.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.mimalloc.ms)") |"
 echo "| Debug build, $(cat "$work/project.txt") (ms) | $(value compile.hex.ms) | $(value compile.go.ms) (Go) | $(ratio "$(value compile.hex.ms)" "$(value compile.go.ms)") |"
 echo "| Rebuild after one module changed (ms) | $(value rebuild.hex.ms) | $(value rebuild.go.ms) (Go) | $(ratio "$(value rebuild.hex.ms)" "$(value rebuild.go.ms)") |"
 for test in plaintext json; do
@@ -138,13 +164,22 @@ for test in plaintext json; do
         echo "| HTTP $test, $c connections (req/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
     done
 done
-for engine in postgres sqlite; do
-    for test in single queries20; do
-        h=$(value "db.$engine.$test.8.hex.rps")
-        g=$(value "db.$engine.$test.8.go.rps")
-        echo "| Database $engine, $test, 8 workers (queries/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
-    done
+for c in ${CONNS:-64 256}; do
+    h=$(value "update.$c.hex.rps")
+    r=$(value "update.$c.rust.rps")
+    g=$(value "update.$c.go.rps")
+    echo "| Record update, $c connections (req/s) | $h | $r (Rust) | $(ratio "$h" "$r") |"
+    echo "| Record update, $c connections (req/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
 done
+if [[ -z ${SKIP_DB:-} ]]; then
+    for engine in postgres sqlite; do
+        for test in single queries20; do
+            h=$(value "db.$engine.$test.8.hex.rps")
+            g=$(value "db.$engine.$test.8.go.rps")
+            echo "| Database $engine, $test, 8 workers (queries/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
+        done
+    done
+fi
 echo
 echo "HEX_STATS:"
 grep -E '^(trees|json)\.hex\.' "$results" | grep -v '\.ms' | awk -F'\t' '{ printf "  %s = %s\n", $1, $2 }'

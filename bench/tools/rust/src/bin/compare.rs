@@ -13,7 +13,9 @@
 //!   `trees.hex.ms` has `trees.rust.ms`, is judged as its ratio to it: both
 //!   are measured on the machine at about the same time, so a machine that
 //!   is slower as a whole (heat, other work) does not look like a
-//!   regression.
+//!   regression. A mimalloc row is named `trees.rust.mimalloc.ms` (T194):
+//!   it is a reference, and it does not replace `trees.rust.ms` as the
+//!   number `trees.hex.ms` is judged against.
 //!
 //! Prints a table, then the names that regressed, one per line after
 //! `regressed:`; exits with 1 when any did.
@@ -88,6 +90,23 @@ fn judge(base: Option<&Value>, now: Option<&Value>, tolerance: f64) -> Verdict {
     }
 }
 
+/// A `.rust.` or `.go.` row is a reference: shown, never judged. That
+/// includes `trees.rust.mimalloc.ms` (T194).
+fn is_reference(name: &str) -> bool {
+    name.contains(".rust.") || name.contains(".go.")
+}
+
+/// The reference of a Hex number: `x.hex.u` has `x.rust.u`, or else `x.go.u`.
+/// `trees.rust.ms` wins over `trees.rust.mimalloc.ms`, which is a different name.
+fn reference_of(name: &str, table: &BTreeMap<String, Value>) -> Option<f64> {
+    let (before, after) = name.split_once(".hex.")?;
+    ["rust", "go"]
+        .iter()
+        .find_map(|lang| table.get(&format!("{before}.{lang}.{after}")))
+        .map(|v| v.value)
+        .filter(|v| *v > 0.0)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
@@ -109,18 +128,9 @@ fn main() -> ExitCode {
     let mut regressed = Vec::new();
     println!("| Benchmark | Baseline | Now | Change | |");
     println!("| --- | ---: | ---: | ---: | --- |");
-    // The reference of a Hex number: `x.hex.u` has `x.rust.u` or `x.go.u`.
-    let reference_of = |name: &str, table: &BTreeMap<String, Value>| -> Option<f64> {
-        let (before, after) = name.split_once(".hex.")?;
-        ["rust", "go"]
-            .iter()
-            .find_map(|r| table.get(&format!("{before}.{r}.{after}")))
-            .map(|v| v.value)
-            .filter(|v| *v > 0.0)
-    };
     for name in names {
         let (b, n) = (base.get(name), now.get(name));
-        let reference = name.contains(".rust.") || name.contains(".go.");
+        let reference = is_reference(name);
         // A Hex number with a reference in both runs: judged as a ratio.
         let ratio = |v: Option<&Value>, table: &BTreeMap<String, Value>| {
             let v = v?;
@@ -249,5 +259,22 @@ mod tests {
         let read = read("a.ms\t12.5\tms\n\nbad line\nb\t3\tcount\n");
         assert_eq!(read.len(), 2);
         assert_eq!(read["a.ms"], v(12.5, "ms"));
+    }
+
+    #[test]
+    fn mimalloc_rows_stay_references_and_do_not_replace_system_malloc() {
+        assert!(is_reference("trees.rust.mimalloc.ms"));
+        assert!(is_reference("json.rust.mimalloc.ms"));
+        assert!(is_reference("update.64.rust.rps"));
+        assert!(is_reference("update.64.go.rps"));
+        assert!(!is_reference("trees.hex.ms"));
+        assert!(!is_reference("update.64.hex.rps"));
+        let mut table = BTreeMap::new();
+        table.insert("trees.rust.ms".into(), v(100.0, "ms"));
+        table.insert("trees.rust.mimalloc.ms".into(), v(80.0, "ms"));
+        table.insert("update.64.rust.rps".into(), v(50_000.0, "req/s"));
+        table.insert("update.64.go.rps".into(), v(40_000.0, "req/s"));
+        assert_eq!(reference_of("trees.hex.ms", &table), Some(100.0));
+        assert_eq!(reference_of("update.64.hex.rps", &table), Some(50_000.0));
     }
 }

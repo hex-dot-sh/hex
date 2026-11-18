@@ -1,0 +1,29 @@
+// One request reads a JSON record, updates it, and sends it back (T194).
+// The record is unique, so `{...item, ...}` reuses its memory (T84), and
+// the request's allocations live in its arena (T87). The body the load
+// generator sends, and the body every language must answer with:
+//
+//   {"id":7,"name":"widget","count":1,"note":"kept as it arrived","tags":["red","round"]}
+//   {"id":7,"name":"widget!","count":2,"note":"kept as it arrived","tags":["red","round"]}
+
+@deriving(json)
+type item = {
+  id: int,
+  name: string,
+  count: int,
+  note: string,
+  tags: array<string>,
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.get(0)->Option.getOr("8080")->Int.parse->Option.getOr(8080)
+  let app =
+    Http.router()->Http.post("/update", req => {
+      let item =
+        req->Http.Request.json?->itemFromJson->Result.mapError(e => InvalidJson(`${e}`))?
+      let item = {...item, count: item.count + 1, name: `${item.name}!`}
+      Ok(Http.json(item->itemToJson))
+    })
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}

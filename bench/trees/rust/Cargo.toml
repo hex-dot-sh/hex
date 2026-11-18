@@ -1,4 +1,6 @@
 # Binary trees in Rust. Not part of the compiler's workspace.
+# `trees` uses the system allocator. `trees-mimalloc` sets mimalloc as the
+# global allocator (T194). The guard still compares Hex with `trees`.
 [package]
 name = "hex-bench-trees"
 version = "0.0.0"
@@ -7,4 +9,11 @@ publish = false
 
 [[bin]]
 name = "trees"
-path = "src/main.rs"
+path = "src/bin/trees.rs"
+
+[[bin]]
+name = "trees-mimalloc"
+path = "src/bin/trees-mimalloc.rs"
+
+[dependencies]
+mimalloc = "0.1"

@@ -42,11 +42,12 @@ fi
 
 hex_len=$("$work/parse_print" "$work/data.json" 1)
 rust_len=$("$tools/json" "$work/data.json" 1)
-if [[ $hex_len != "$rust_len" ]]; then
+mimalloc_len=$("$tools/json-mimalloc" "$work/data.json" 1)
+if [[ $hex_len != "$rust_len" || $rust_len != "$mimalloc_len" ]]; then
     echo "the JSON benchmarks print different lengths" >&2
     exit 1
 fi
-echo -n "JSON lengths: hex $hex_len, rust $rust_len, go $("$work/json-go" "$work/data.json" 1)"
+echo -n "JSON lengths: hex $hex_len, rust $rust_len, rust mimalloc $mimalloc_len, go $("$work/json-go" "$work/data.json" 1)"
 if command -v node >/dev/null 2>&1; then
     echo -n ", node $(node "$root/bench/json/node/json.js" "$work/data.json" 1)"
 fi
@@ -58,10 +59,11 @@ if [[ -n $ocaml ]]; then
 fi
 echo
 
-echo "| Program | Hex | Rust | Go | Node | Bun | OCaml |"
-echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+echo "| Program | Hex | Rust | Rust mimalloc | Go | Node | Bun | OCaml |"
+echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
 row="| JSON, $records records x $rounds (ms) | $("$timeit" -n "$runs" "$work/parse_print" "$work/data.json" "$rounds") |"
 row="$row $("$timeit" -n "$runs" "$tools/json" "$work/data.json" "$rounds") |"
+row="$row $("$timeit" -n "$runs" "$tools/json-mimalloc" "$work/data.json" "$rounds") |"
 row="$row $("$timeit" -n "$runs" "$work/json-go" "$work/data.json" "$rounds") |"
 if command -v node >/dev/null 2>&1; then
     row="$row $("$timeit" -n "$runs" node "$root/bench/json/node/json.js" "$work/data.json" "$rounds") |"
@@ -87,6 +89,7 @@ echo "| --- | ---: | ---: | ---: | ---: |"
 profile_reset json
 profile_one json.hex "JSON, Hex" "$work/parse_print" "$work/data.json" "$rounds"
 profile_one json.rust "JSON, Rust" "$tools/json" "$work/data.json" "$rounds"
+profile_one json.rust-mimalloc "JSON, Rust mimalloc" "$tools/json-mimalloc" "$work/data.json" "$rounds"
 profile_one json.go "JSON, Go" "$work/json-go" "$work/data.json" "$rounds"
 if command -v node >/dev/null 2>&1; then
     profile_one json.node "JSON, Node" node "$root/bench/json/node/json.js" "$work/data.json" "$rounds"

@@ -2634,12 +2634,15 @@ Cara kerja F11:
 
 ### F12. Performa: setara Rust, lalu melampauinya (2026-11-15)
 
-Angka sekarang (`bench/baseline/darwin-arm64.tsv`):
+Angka sekarang (`docs/bench/m5.md`, T194):
 
-- **Binary trees:** 0,84× Rust. Pembandingnya `Box` dengan malloc sistem,
-  sedangkan Hex memakai mimalloc (T90).
-- **JSON:** 1,73× Rust sejak T97.
-- **HTTP JSON:** 0,73–0,95× Go.
+- **Binary trees:** 0,80× Rust dengan malloc sistem, dan 2,40× Rust dengan
+  mimalloc. Rasio 0,84× yang lama sebagian besar beda alokator (T90).
+- **JSON:** 1,76× Rust dengan malloc sistem, dan 2,25× Rust dengan
+  mimalloc.
+- **HTTP JSON:** 0,96–1,03× Go di macOS.
+- **Record update:** 0,88–0,91× Rust (`clone`) di macOS, dan 0,42–0,55×
+  di Linux arm64.
 
 Membaca backend LLVM menemukan biaya yang belum disentuh M3:
 
@@ -2678,7 +2681,7 @@ Cara kerja F12:
   D46, D60 atau tata letak objek ditulis di `docs/decisions.md` sebelum
   dikerjakan.
 
-- [ ] **T194: Pembanding yang adil dan `docs/bench/m5.md`** (overview,
+- [x] **T194: Pembanding yang adil dan `docs/bench/m5.md`** (overview,
   Benchmarks and targets).
   - **Rust dengan mimalloc:** binary trees dan JSON versi Rust kedua
     dengan mimalloc (`#[global_allocator]`), karena rasio 0,84× sekarang
@@ -2691,6 +2694,31 @@ Cara kerja F12:
     dan Go, di `bench/<kasus>/{hex,go,rust,node,bun,ocaml}`.
   - `docs/bench/m5.md` dibuka dengan baseline sebelum F12, di macOS dan
     Linux.
+  - **Catatan hasil (2026-11-18):** angka di `docs/bench/m5.md`. Baseline
+    macOS (`darwin-arm64.tsv` dan `darwin-arm64-stats.tsv`) diganti dengan
+    run ini. Statistik Linux arm64 ikut diperbarui; waktu Linux dicatat
+    di dokumen, bukan sebagai baseline penjaga, karena run-nya di Docker
+    dengan Go 1.19 dan tanpa database.
+    - **mimalloc:** binary `trees` dan `json` tetap malloc sistem.
+      `trees-mimalloc` dan `json-mimalloc` memasang mimalloc. Penjaga
+      menilai `trees.hex.ms` terhadap `trees.rust.ms`; nama
+      `trees.rust.mimalloc.ms` hanya referensi.
+    - **macOS:** binary trees 0,80× Rust malloc dan 2,40× Rust mimalloc
+      (2.247 / 2.822 / 937 ms). JSON 1,76× dan 2,25× (192 / 109 / 85 ms).
+      Record update 166 ribu req/s, 0,88–0,91× Rust (`clone`) dan
+      0,98–1,09× Go.
+    - **Linux arm64 (Docker, M3 yang sama):** binary trees 1,41× Rust
+      malloc dan 2,24× mimalloc. Record update 0,42–0,55× Rust dan
+      1,07–1,18× Go. malloc glibc lebih cepat dari malloc macOS, jadi
+      rasio terhadap Rust malloc berbalik; rasio terhadap mimalloc tetap
+      sekitar 2,2–2,4×.
+    - **`HEX_STATS`:** dua run macOS sama. Binary trees 137.013.949
+      alokasi, 37 di bawah baseline 11 November. JSON satu objek lebih
+      sedikit. Bukan perubahan kode T194; baseline lama belum mencatat
+      compiler sekarang.
+    - **Dune:** `bench/db/run.sh` membangun OCaml dengan `dune build
+      --root .`, supaya proyek di dalam `bench/db/ocaml` tidak ikut
+      proyek `bench/`. Tanpa itu suite berhenti begitu `dune` ada di PATH.
 - [ ] **T195: Hitungan objek hidup tanpa atomik global** (runtime).
   - **Masalah:** `LIVE` (`object.rs`) di-`fetch_add` dan `fetch_sub` di
     setiap alloc dan free. Satu cache line diperebutkan semua worker,

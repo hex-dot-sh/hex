@@ -9,6 +9,7 @@ members = [
     "json/rust",
     "http/rust",
     "http2/rust",
+    "update/rust",
 ]
 
 # One codegen unit, as the old bench crate: the numbers being compared

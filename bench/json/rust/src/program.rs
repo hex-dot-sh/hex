@@ -1,8 +1,11 @@
-//! JSON parse and print in Rust, as bench/json/hex/parse_print.hex: the file is read
-//! once, then parsed into a `serde_json::Value` and printed compactly, the
-//! given number of times.
+//! JSON parse and print in Rust, as bench/json/hex/parse_print.hex: the file
+//! is read once, then parsed into a `serde_json::Value` and printed
+//! compactly, the given number of times.
+//!
+//! `json` uses the system allocator. `json-mimalloc` is the same program
+//! with mimalloc (T194). The regression guard keeps comparing Hex with `json`.
 
-fn main() {
+pub fn run() {
     let mut args = std::env::args().skip(1);
     let path = args.next().expect("a JSON file");
     let rounds: usize = args.next().and_then(|a| a.parse().ok()).unwrap_or(20);
