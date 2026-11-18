@@ -128,7 +128,9 @@ impl Pool {
 
     fn send(&self, job: Job) {
         self.jobs.push(job);
-        let waiting = self.waiting.fetch_add(1, Ordering::SeqCst) + 1;
+        // A thread may have taken the call, and counted it out, before
+        // it is counted in here.
+        let waiting = self.waiting.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         // A thread that is looking takes it; one is woken when there are
         // more calls than threads looking.
         if self.looking.load(Ordering::SeqCst) < waiting && self.asleep.load(Ordering::SeqCst) > 0 {

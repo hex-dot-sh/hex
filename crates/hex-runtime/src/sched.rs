@@ -69,7 +69,10 @@ thread_local! {
 impl Shared {
     /// Counts a task just queued, and wakes a sleeping worker if any.
     fn queued_one(&self) {
-        let queued = self.queued.fetch_add(1, Ordering::SeqCst) + 1;
+        // A worker may have taken the task, and counted it out, before it
+        // is counted in here: the count is then below zero for a moment,
+        // which an unsigned one shows as its largest values.
+        let queued = self.queued.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         // A worker that is looking takes it; a sleeper is woken when
         // there are more tasks than workers looking.
         if self.looking.load(Ordering::SeqCst) < queued && self.sleepers.load(Ordering::SeqCst) > 0
@@ -198,8 +201,7 @@ fn work(shared: &Shared, worker: Worker<Queued>) {
             // pool, is back before a sleep would have begun.
             if shared.looking.fetch_add(1, Ordering::SeqCst) < crate::blocking::lookers() {
                 let found = crate::blocking::look(|| {
-                    shared.queued.load(Ordering::Relaxed) > 0
-                        || shared.stop.load(Ordering::Relaxed)
+                    shared.queued.load(Ordering::Relaxed) > 0 || shared.stop.load(Ordering::Relaxed)
                 });
                 shared.looking.fetch_sub(1, Ordering::SeqCst);
                 if found {
