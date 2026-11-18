@@ -57,7 +57,7 @@ Masih di sini (2026-11-14):
 | D117 | diputuskan | T134 (`hex-ffi` untuk crate dari registry) |
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
-| D130 | terbuka | F12: pool blocking dan sqlite |
+| D130 | (b) diputuskan, (c) terbuka | F12: T206; (c) ditanyakan lagi sesudah T196 |
 
 ---
 
@@ -2174,4 +2174,11 @@ Masih di sini (2026-11-14):
   adalah pemakaian utama, dan CPU 3–4,5 kali pada beban ringan lebih
   mahal daripada sqlite 2 kali lebih cepat; (c) memberi sqlite lebih
   banyak daripada berputar tanpa biaya itu.
-- **Status:** terbuka
+- **Keputusan:** (b), dikerjakan sebagai T206. (d) berjalan lewat T195
+  dan T196 yang sudah di plan. (c) belum diputuskan: ditanyakan lagi
+  dengan angka sesudah T196, karena mengubah kalimat di reference §13.
+- **Hasil (b)** (macOS arm64, mesin lebih tenang): HTTP kembali seperti
+  sebelum prototipe (4 koneksi: 83 ribu req/s dengan CPU user 3,6 s,
+  dari 66 ribu dan 19,5 s); Postgres 21,2 → 24,9 ribu query/detik;
+  sqlite 250 → 157 ribu query/detik (0,16× Go).
+- **Status:** (b) diputuskan (Damaera, 2026-11-19); (c) terbuka

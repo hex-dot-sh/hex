@@ -217,6 +217,81 @@ fn a_panic_in_a_blocking_call_reaches_the_task() {
 }
 
 #[test]
+fn many_tasks_call_the_pool_at_once_and_each_gets_its_own_answer() {
+    // Short calls from many tasks on several workers: the pool's threads
+    // go to sleep and are woken again and again. A wake that is lost
+    // leaves a call waiting for ever, and this test with it.
+    const TASKS: usize = 64;
+    const CALLS: usize = 300;
+    let sum = Arc::new(AtomicUsize::new(0));
+    let done = Arc::new(AtomicUsize::new(0));
+    let (s, d) = (sum.clone(), done.clone());
+    run(4, move || {
+        for task in 0..TASKS {
+            let (s, d) = (s.clone(), d.clone());
+            spawn(move || {
+                for call in 0..CALLS {
+                    let want = task * CALLS + call;
+                    assert_eq!(blocking(move || want), want);
+                    s.fetch_add(want, Ordering::Relaxed);
+                }
+                d.fetch_add(1, Ordering::Relaxed);
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(done.load(Ordering::Relaxed), TASKS);
+    let calls = TASKS * CALLS;
+    assert_eq!(sum.load(Ordering::Relaxed), calls * (calls - 1) / 2);
+}
+
+#[test]
+fn calls_arriving_one_at_a_time_find_the_pool_asleep() {
+    // Each call comes after the pool's threads have gone back to sleep.
+    run(2, move || {
+        for n in 0..50 {
+            sleep(Duration::from_millis(1));
+            assert_eq!(blocking(move || n + 1), n + 1);
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn more_calls_than_threads_wait_their_turn() {
+    // The pool has sixteen threads: forty calls of 30 ms run at most
+    // sixteen at a time, so they take three rounds, and all of them end.
+    const CALLS: usize = 40;
+    let running = Arc::new(AtomicUsize::new(0));
+    let most = Arc::new(AtomicUsize::new(0));
+    let done = Arc::new(AtomicUsize::new(0));
+    let (r, m, d) = (running.clone(), most.clone(), done.clone());
+    let started = Instant::now();
+    run(2, move || {
+        for _ in 0..CALLS {
+            let (r, m, d) = (r.clone(), m.clone(), d.clone());
+            spawn(move || {
+                blocking(move || {
+                    let now = r.fetch_add(1, Ordering::SeqCst) + 1;
+                    m.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(30));
+                    r.fetch_sub(1, Ordering::SeqCst);
+                });
+                d.fetch_add(1, Ordering::Relaxed);
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(done.load(Ordering::Relaxed), CALLS);
+    let most = most.load(Ordering::SeqCst);
+    assert!(most <= 16, "{most} calls ran at once");
+    assert!(most > 1, "the calls ran one after another");
+    assert!(started.elapsed() >= Duration::from_millis(90));
+}
+
+#[test]
 fn outside_a_task_these_just_block() {
     let before = Instant::now();
     sleep(Duration::from_millis(10));

@@ -2736,6 +2736,39 @@ Cara kerja F12:
     - **Dune:** `bench/db/run.sh` membangun OCaml dengan `dune build
       --root .`, supaya proyek di dalam `bench/db/ocaml` tidak ikut
       proyek `bench/`. Tanpa itu suite berhenti begitu `dune` ada di PATH.
+- [x] **T206: Pool blocking tanpa berputar** (runtime, D130).
+  - **Masalah:** prototipe yang ikut ter-commit di 271d0f2 membuat worker
+    dan thread pool blocking berputar mencari kerja 50 µs sebelum tidur.
+    sqlite dua kali lebih cepat, tetapi server HTTP dengan beban ringan
+    memakai CPU 3–5 kali lebih banyak, dan lebih lambat di 4 koneksi.
+  - **Perbaikan:** `sched.rs` kembali seperti sebelum prototipe. Pool
+    (`blocking.rs`) tetap memakai antrean tanpa kunci
+    (`crossbeam_deque::Injector`), tetapi thread yang tidak punya kerja
+    langsung tidur. Penghitung `waiting` dan `looking` dihapus: thread
+    yang akan tidur melihat antreannya sendiri, sesudah menghitung
+    dirinya di `asleep`, dan pengirim melihat `asleep` sesudah push,
+    jadi salah satu pasti melihat yang lain.
+  - **Catatan hasil (2026-11-19):** selesai.
+    - **Angka (macOS arm64, release, `/plaintext`, 4 detik):**
+      | Koneksi | Sebelum prototipe | Berputar | Sekarang |
+      |---|---|---|---|
+      | 1 | 37 ribu req/s, CPU user 1,25 s | 44 ribu, 5,4 s | 36–37 ribu, 1,25 s |
+      | 4 | 81–85 ribu, 3,7 s | 66 ribu, 19,5 s | 83–84 ribu, 3,6 s |
+      | 8 | 101–104 ribu, 6,2 s | 96–108 ribu, 17–19 s | 99–104 ribu, 6 s |
+      | 64 | 164–166 ribu | 159 ribu | 162–166 ribu |
+    - **Database (penjaga, 8 worker):** Postgres 21,2 → 24,9 ribu
+      query/detik. sqlite 250 → 157 ribu (0,28 → 0,16× Go); itu harga
+      yang dipilih di D130, dan dua baris sqlite Hex di baseline diganti.
+      Baris lain penjaga tanpa regresi.
+    - **Test:** tiga test baru di `tests/io.rs`: 64 task dengan 300
+      panggilan pendek masing-masing di empat worker (wake yang hilang
+      membuatnya menggantung), panggilan yang datang satu-satu saat pool
+      tidur, dan 40 panggilan 30 ms yang jalan paling banyak 16
+      sekaligus. Berkas test itu lolos 40 kali berturut-turut.
+    - **Sisa untuk sqlite:** T195 dan T196, lalu pool koneksi
+      `hex/sqlite` tanpa satu mutex bersama. Menjalankan panggilan
+      `blocking` di worker dengan thread penjaga (D130 opsi c) ditanyakan
+      lagi sesudah T196.
 - [ ] **T195: Hitungan objek hidup tanpa atomik global** (runtime).
   - **Masalah:** `LIVE` (`object.rs`) di-`fetch_add` dan `fetch_sub` di
     setiap alloc dan free. Satu cache line diperebutkan semua worker,
