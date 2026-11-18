@@ -57,6 +57,7 @@ Masih di sini (2026-11-14):
 | D117 | diputuskan | T134 (`hex-ffi` untuk crate dari registry) |
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
+| D130 | terbuka | F12: pool blocking dan sqlite |
 
 ---
 
@@ -2117,3 +2118,60 @@ Masih di sini (2026-11-14):
   - test dibandingkan dengan Node 24 untuk beberapa nilai `TZ`.
 - **Keputusan:** (a) `tz-rs`, dengan isi lainnya seperti usulan.
 - **Status:** diputuskan (Damaera, 2026-11-16)
+
+## [2026-11-18] D130. Pool blocking: worker yang berputar, dan panggilan `#[export(blocking)]` yang pendek
+- **Konteks:** reference §13 berkata `#[export(blocking)]` "runs a long
+  call on a separate thread pool and parks the Hex task, so the scheduler
+  never stalls". `hex/sqlite` memakainya untuk setiap query, dan query
+  sqlite lokal hanya beberapa mikrodetik: tiap query pindah ke pool dan
+  kembali. Di `docs/bench/m5.md` sqlite Hex 0,28× Go.
+  - Commit 271d0f2 membawa prototipe yang belum diuji waktu itu: antrean
+    pool tanpa kunci, dan worker serta thread pool yang berputar mencari
+    kerja 50 µs sebelum tidur (`blocking.rs`, `sched.rs`). Overflow
+    penghitungnya diperbaiki di 6ec3130, dan cek penuh lolos.
+  - Angka (macOS arm64, 11 inti, 8 worker, 3 detik, mesin sedang sibuk
+    oleh container lain, jadi kasar; tiap pasangan diukur bergantian):
+
+    | sqlite `single` | query/detik | CPU user + sys |
+    |---|---|---|
+    | tanpa berputar (antrean lama atau baru) | 100–124 ribu | 11–25 s |
+    | berputar (sekarang) | 110–260 ribu | 23–27 s |
+    | panggilan dijalankan langsung di worker (percobaan) | 290 ribu | 19–20 s |
+    | Go | 660–710 ribu | 17–18 s |
+
+    | HTTP `/plaintext` | tanpa berputar | berputar (sekarang) |
+    |---|---|---|
+    | 1 koneksi | 25 ribu req/s, CPU user 1,1 s | 27–30 ribu, 3,8–4,1 s |
+    | 4 koneksi | 63 ribu, 3,7 s | 53–56 ribu, 16–18 s |
+    | 8 koneksi | 83–86 ribu, 6 s | 83–88 ribu, 17 s |
+    | 64 koneksi | 130–147 ribu, 8–10 s | 136 ribu, 10 s |
+
+  - Jadi berputar menggandakan sqlite, tetapi server HTTP dengan beban
+    ringan memakai CPU 3–4,5 kali lebih banyak, dan 13% lebih lambat di 4
+    koneksi. Antrean tanpa kunci saja tidak mengubah angka.
+  - Tanpa pindah thread pun sqlite baru 0,42× Go. Profilnya (8 worker,
+    24 detik-thread): `hex_dec`/`hex_alloc`/`hex_alloc_heap` 17% (objek
+    dan penghitung atomik yang dipakai bersama; T195 dan T196), mutex WAL
+    milik sqlite 12% (Go juga kena), dan mutex pool koneksi di driver
+    (`lend`, `give_back`) 5%.
+- **Opsi:**
+  - (a) **Biarkan berputar.** sqlite 0,28× Go; biaya CPU di atas tetap.
+  - (b) **Cabut berputar, simpan antrean tanpa kunci.** HTTP kembali
+    seperti sebelum prototipe; sqlite kembali ke ±0,15× Go sampai (c)
+    atau (d) dikerjakan. `docs/bench/m5.md` dan baseline sqlite diukur
+    ulang.
+  - (c) **Jalankan di worker, dengan penjaga** (seperti Go untuk cgo):
+    panggilan `blocking` jalan di thread worker itu sendiri; thread
+    penjaga melihat worker yang tertahan lebih dari ±50 µs dan
+    membangunkan worker cadangan untuk mengambil antreannya. Scheduler
+    tetap tidak macet; yang berubah hanya kalimat "on a separate thread
+    pool" di reference §13. Perubahan runtime yang cukup besar (worker
+    cadangan, jumlah worker yang berubah-ubah), jadi tugas sendiri.
+  - (d) **Tanpa mengubah spec:** T195 dan T196 dulu (sudah di plan), lalu
+    pool koneksi `hex/sqlite` tanpa satu mutex bersama; ukur lagi.
+- **Usulan:** (b) sekarang, lalu (d), lalu (c) sebagai tugas baru di F12
+  sesudah T196 kalau sqlite masih jauh dari Go. Alasannya: server HTTP
+  adalah pemakaian utama, dan CPU 3–4,5 kali pada beban ringan lebih
+  mahal daripada sqlite 2 kali lebih cepat; (c) memberi sqlite lebih
+  banyak daripada berputar tanpa biaya itu.
+- **Status:** terbuka
