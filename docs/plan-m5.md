@@ -2632,6 +2632,23 @@ Cara kerja F11:
       900 kB bolak-balik dengan klien yang lambat membaca, body yang
       diikuti request berikutnya, dan body yang datang dalam dua bagian.
 
+**Status F11 (2026-11-18): selesai.** R6–R17 lolos di macOS dari 6ec3130
+(semua test, fmt, clippy, dan `bench/check.sh` tanpa regresi), dan
+pemeriksaan penuh Linux lolos di arm64 dan amd64 (731 test masing-masing,
+build silang, dan statistik suite tanpa regresi).
+- Di amd64, `zig cc` pada langkah build silang sekali macet empat jam
+  (deadlock di emulasi, semua thread menunggu mutex; fmt, clippy, test dan
+  contoh sudah lolos sebelumnya). Proses itu dihentikan, lalu build silang
+  dan statistik suite diulang sendiri dan lolos (build silang 7 menit).
+  Kalau terulang: hentikan `zig` di container dan ulang dua langkah itu
+  saja, jangan seluruh pemeriksaan.
+- 6ec3130 juga membawa prototipe antrean pool blocking tanpa kunci dan
+  worker yang mencari kerja sebentar sebelum tidur (`blocking.rs`,
+  `sched.rs`), yang ikut ter-commit di 271d0f2 sebelum diuji. Penghitung
+  antreannya overflow di build debug; itu diperbaiki di 6ec3130. Test
+  khususnya, keputusan soal mencari kerja sebelum tidur, dan panggilan
+  `#[export(blocking)]` yang pendek masuk ke F12.
+
 ### F12. Performa: setara Rust, lalu melampauinya (2026-11-15)
 
 Angka sekarang (`docs/bench/m5.md`, T194):
