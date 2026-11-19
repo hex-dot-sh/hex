@@ -1,9 +1,9 @@
 # Rencana M5: web lengkap
 
 **Status: selesai (2026-11-19, T146; T207 menyusul hari itu juga
-sesudah D130 c diputuskan).** T200 dan T201 selesai 2026-11-19;
-T202–T203 belum dikerjakan dan boleh pindah ke M6 (D122); T142–T144
-ditunda (D113). Disetujui
+sesudah D130 c diputuskan).** T200, T201 dan T202 selesai 2026-11-19
+(array record datar dari T202 pindah ke M6, D132); T203 belum
+dikerjakan dan boleh pindah ke M6 (D122); T142–T144 ditunda (D113). Disetujui
 2026-11-13 (D83–D92), lalu ditulis ulang
 2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
 untuk `Sql` dan nama pendek sendiri untuk `Crypto`. F0 (T147–T152) dan
@@ -3391,7 +3391,7 @@ Cara kerja F12:
       mengalokasikan paling banyak seribu objek). Snapshot
       `hex_test_runs_benchmarks`, `llvm_counts` dan `llvm_described`
       berubah. macOS: 753 test.
-- [ ] **T202: Array record datar dan `option` tanpa ruang tambahan**
+- [x] **T202: Array record datar dan `option` tanpa ruang tambahan**
   (Performance plan, data layout).
   - `array` berisi record menyimpan record-nya secara datar, bukan
     pointer.
@@ -3469,6 +3469,13 @@ Cara kerja F12:
       memegang dua `Some` tidak mengalokasikan `option`); test
       `Option` di `hex-ffi` diperluas. Tiga snapshot IR berubah. macOS:
       756 test.
+  - **Platform:** Linux arm64 `--quick` di commit bagian 2 lolos (755
+    test). Baseline stats Linux belum diganti: angkanya turun (binary
+    trees separuh), dan `--stats-only` di Linux baru dijalankan di cek
+    penuh akhir fase.
+  - **Tidak dikerjakan di sini:** array record datar (D132), yang
+    menjadi tugas sendiri di M6 dengan benchmark array record lebih
+    dulu.
 - [ ] **T203: Eliminasi cek di loop** (Performance plan prioritas 3).
   - **Apa:** cek bounds dan overflow dihapus di IR Hex kalau terbukti
     aman, misalnya akses elemen dengan indeks dari loop yang dibatasi
