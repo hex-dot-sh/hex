@@ -3286,6 +3286,14 @@ Cara kerja F12:
       seratus putaran tambahan mengalokasikan paling tidak 500 objek
       lebih sedikit di `--release` daripada di debug); tiga snapshot
       IR `a_release_build_*` (lower.rs). macOS: 751 test.
+    - **Platform:** cek Linux di commit T200 (`--quick`, lalu suite
+      e2e `--release` dan `HEX_STATS`), arm64 lalu amd64, lolos: 750
+      test di masing-masing, `HEX_STATS` tidak naik. Baris yang turun
+      di kedua baseline stats Linux diganti. Di amd64 alokasi binary
+      trees dan JSON juga turun (137.013.986 → 137.013.949, sama
+      dengan arm64 dan macOS, yang tidak berubah di baris itu), jadi
+      itu bukan dari T200: baseline amd64 tampaknya tertinggal, dan
+      sejak tugas mana belum ditelusuri.
     - **Yang perlu diketahui:** di dalam isi fungsi yang ditaruh di
       tempat panggilannya, argumen yang hanya dibaca dilepas sesudah
       bacaan terakhirnya (D31), bukan sesudah panggilan selesai seperti
