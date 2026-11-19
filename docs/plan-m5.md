@@ -3149,6 +3149,9 @@ Cara kerja F12:
       dua worker jalan paling banyak 18 sekaligus dan semuanya selesai;
       test lama (satu worker, panic di dalam panggilan, 64 task dengan
       300 panggilan pendek) tetap lolos. macOS: 745 test.
+    - **Platform:** cek Linux penuh di commit T207, arm64 lalu amd64,
+      lolos: 747 test di masing-masing, suite e2e `--release`, cross
+      build, `HEX_STATS` sama dengan baseline.
     - **Belum dikerjakan:** pool koneksi `hex/sqlite` masih memakai satu
       mutex, dan `hex-ffi` masih membuat satu channel per panggilan
       blocking; keduanya sisa jarak ke Go.
