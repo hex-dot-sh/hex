@@ -3182,6 +3182,9 @@ Cara kerja F12:
       berdampingan di database berkas, setiap jawaban milik
       pemanggilnya; database yang ditutup saat satu panggilan menunggu
       koneksi menolak panggilan itu. macOS: 746 test.
+    - **Platform:** cek Linux penuh di commit T208, arm64 lalu amd64,
+      lolos: 748 test di masing-masing, suite e2e `--release`, cross
+      build, `HEX_STATS` sama dengan baseline.
     - **Yang terlihat, belum diperiksa:** dengan `CARGO_TARGET_DIR` yang
       dipakai bersama oleh dua salinan crate native bernama sama (salinan
       registry dan salinan `path`), satu build me-link pustaka salinan
