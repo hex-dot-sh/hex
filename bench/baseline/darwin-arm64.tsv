@@ -50,7 +50,7 @@ db.postgres.single.8.hex.rps	24285	queries/s
 db.postgres.single.8.go.rps	28528	queries/s
 db.postgres.queries20.8.hex.rps	24472	queries/s
 db.postgres.queries20.8.go.rps	28808	queries/s
-db.sqlite.single.8.hex.rps	555492	queries/s
+db.sqlite.single.8.hex.rps	718775	queries/s
 db.sqlite.single.8.go.rps	867968	queries/s
-db.sqlite.queries20.8.hex.rps	590528	queries/s
+db.sqlite.queries20.8.hex.rps	740273	queries/s
 db.sqlite.queries20.8.go.rps	876292	queries/s

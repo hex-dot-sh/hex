@@ -23,3 +23,7 @@ checksum = "68ee7da200963f9188abe908046cc95a6b0dec08d9c878abf97b85d09ed7c508"
 [[release]]
 version = "0.1.5"
 checksum = "ef6a30bde234df4f19f593ebd5a552d16dcf1b3e32521e60f2b7a40cc63d3174"
+
+[[release]]
+version = "0.1.6"
+checksum = "e5b3418255d052a948eef9d080bdec78e3ca628149dbbcd9fc0b768c06823282"

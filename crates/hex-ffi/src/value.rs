@@ -113,28 +113,28 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
 }
 
 fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
-    let (send, receive) = std::sync::mpsc::channel();
+    // The runtime makes the call before `hex_blocking` returns, so its
+    // result is kept in the job itself.
     let mut job = Box::new(Job {
         work: Some(Box::new(work)),
-        send,
+        result: None,
     });
     unsafe extern "C" fn trampoline<R: Send + 'static>(ctx: *mut u8) {
         let job = unsafe { &mut *(ctx as *mut Job<R>) };
         let work = job.work.take().expect("the blocking job runs once");
         let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-        let value = match value {
+        job.result = Some(match value {
             Ok(value) => Ok(value),
             Err(payload) => Err(panic_message(&payload)),
-        };
-        let _ = job.send.send(value);
+        });
     }
     unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
-    receive.recv().expect("the blocking pool finished the call")
+    job.result.take().expect("the runtime made the call")
 }
 
 struct Job<R> {
     work: Option<Box<dyn FnOnce() -> R + Send>>,
-    send: std::sync::mpsc::Sender<Result<R, String>>,
+    result: Option<Result<R, String>>,
 }
 
 /// Releases `object`, which the caller owns.

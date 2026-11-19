@@ -2,10 +2,18 @@
 //! bundled. `src/driver.hex` turns these functions into a `Sql.t`.
 //!
 //! A database keeps a few connections and lends one to each call, which
-//! runs off the scheduler (`#[export(blocking)]`). An in-memory database
+//! is a blocking call (`#[export(blocking)]`). An in-memory database
 //! has one connection, since each connection would be a database of its
 //! own; a call waits while a transaction holds it.
+//!
+//! The connections sit in slots, each taken with one atomic flag, and a
+//! thread looks first at the slot it had last: a call that finds it free
+//! takes no lock, and runs on the connection whose statements and pages
+//! this thread used before. Only a call that finds every slot taken waits
+//! on a condition variable.
 
+use std::cell::{Cell, UnsafeCell};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -42,19 +50,34 @@ pub struct Failure {
     pub message: String,
 }
 
-struct Pool {
-    idle: Vec<Connection>,
-    /// Connections open, idle or lent.
-    open: usize,
-    closed: bool,
+/// A place for one connection of a database.
+struct Slot {
+    /// Whether a call holds the slot: only that call touches
+    /// `connection`.
+    taken: AtomicBool,
+    /// The connection, while no call has it out; `None` before the slot
+    /// is first used, and after `close`.
+    connection: UnsafeCell<Option<Connection>>,
+}
+
+// SAFETY: `connection` is read and written only by the one call that set
+// `taken`, and a `Connection` may move between threads.
+unsafe impl Sync for Slot {}
+
+thread_local! {
+    /// The slot this thread's last call used, of whatever database.
+    static LAST: Cell<usize> = const { Cell::new(0) };
 }
 
 struct Shared {
     path: String,
     flags: OpenFlags,
-    /// How many connections it may open.
-    most: usize,
-    pool: Mutex<Pool>,
+    /// As many as the connections it may open.
+    slots: Vec<Slot>,
+    closed: AtomicBool,
+    /// Calls waiting for a slot, or about to.
+    waiting: AtomicUsize,
+    wait: Mutex<()>,
     returned: Condvar,
     /// Whether a connection of this database is writing: writers take
     /// turns here, in order, rather than in SQLite's busy handler, which
@@ -109,15 +132,16 @@ pub struct Database {
 #[opaque]
 pub struct Transaction {
     shared: Arc<Shared>,
-    connection: Mutex<Option<Connection>>,
+    /// The connection, and the slot it goes back to.
+    connection: Mutex<Option<(usize, Connection)>>,
 }
 
 impl Drop for Transaction {
     fn drop(&mut self) {
         let taken = self.connection.get_mut().map(Option::take);
-        if let Ok(Some(connection)) = taken {
+        if let Ok(Some((slot, connection))) = taken {
             let _ = connection.execute_batch("ROLLBACK");
-            give_back(&self.shared, connection);
+            give_back(&self.shared, slot, connection);
             free_writer(&self.shared);
         }
     }
@@ -244,45 +268,112 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     Ok(connection)
 }
 
-/// A connection of the database's, waiting while all of them are lent.
-fn lend(shared: &Shared) -> Result<Connection, Failure> {
-    let mut pool = shared.pool.lock().unwrap_or_else(|e| e.into_inner());
-    loop {
-        if pool.closed {
-            return Err(closed());
+/// Takes a free slot, this thread's last one first.
+fn take_slot(shared: &Shared) -> Option<usize> {
+    let count = shared.slots.len();
+    let start = LAST.with(Cell::get) % count;
+    for step in 0..count {
+        let index = (start + step) % count;
+        let slot = &shared.slots[index].taken;
+        // Looked at before it is written: a taken slot's cache line stays
+        // with the thread that has it.
+        if !slot.load(Ordering::Relaxed)
+            && slot
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            LAST.with(|last| last.set(index));
+            return Some(index);
         }
-        if let Some(connection) = pool.idle.pop() {
-            return Ok(connection);
-        }
-        if pool.open < shared.most {
-            pool.open += 1;
-            drop(pool);
-            let opened = open_connection(shared);
-            if opened.is_err() {
-                let mut pool = shared.pool.lock().unwrap_or_else(|e| e.into_inner());
-                pool.open -= 1;
-                shared.returned.notify_one();
-            }
-            return opened;
-        }
-        pool = shared
-            .returned
-            .wait(pool)
-            .unwrap_or_else(|e| e.into_inner());
+    }
+    None
+}
+
+fn free_slot(shared: &Shared, index: usize) {
+    shared.slots[index].taken.store(false, Ordering::SeqCst);
+    // Sequentially consistent with the waiter, which counts itself and
+    // then looks at the slots again: one of the two sees the other.
+    if shared.waiting.load(Ordering::SeqCst) > 0 {
+        let _guard = shared.wait.lock().unwrap_or_else(|e| e.into_inner());
+        shared.returned.notify_one();
     }
 }
 
-fn give_back(shared: &Shared, connection: Connection) {
-    let mut pool = shared.pool.lock().unwrap_or_else(|e| e.into_inner());
-    if pool.closed {
-        pool.open -= 1;
-        drop(pool);
-        drop(connection);
-        return;
+/// A connection of the database's and its slot, waiting while all of them
+/// are lent.
+fn lend(shared: &Shared) -> Result<(usize, Connection), Failure> {
+    let index = match take_slot(shared) {
+        Some(index) => index,
+        None => {
+            let mut guard = shared.wait.lock().unwrap_or_else(|e| e.into_inner());
+            shared.waiting.fetch_add(1, Ordering::SeqCst);
+            let index = loop {
+                if let Some(index) = take_slot(shared) {
+                    break index;
+                }
+                if shared.closed.load(Ordering::SeqCst) {
+                    shared.waiting.fetch_sub(1, Ordering::SeqCst);
+                    return Err(closed());
+                }
+                // The timeout is a safety net; a returned slot notifies.
+                guard = shared
+                    .returned
+                    .wait_timeout(guard, Duration::from_millis(100))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            };
+            shared.waiting.fetch_sub(1, Ordering::SeqCst);
+            index
+        }
+    };
+    if shared.closed.load(Ordering::SeqCst) {
+        free_slot(shared, index);
+        return Err(closed());
     }
-    pool.idle.push(connection);
-    drop(pool);
-    shared.returned.notify_one();
+    // SAFETY: this call took the slot.
+    let kept = unsafe { (*shared.slots[index].connection.get()).take() };
+    let connection = match kept {
+        Some(connection) => connection,
+        // The slot's first use.
+        None => match open_connection(shared) {
+            Ok(connection) => connection,
+            Err(failure) => {
+                free_slot(shared, index);
+                return Err(failure);
+            }
+        },
+    };
+    Ok((index, connection))
+}
+
+fn give_back(shared: &Shared, index: usize, connection: Connection) {
+    if shared.closed.load(Ordering::SeqCst) {
+        drop(connection);
+    } else {
+        // SAFETY: this call holds the slot still.
+        unsafe { *shared.slots[index].connection.get() = Some(connection) };
+    }
+    free_slot(shared, index);
+    // `close` may have looked at this slot while it was taken.
+    if shared.closed.load(Ordering::SeqCst) {
+        close_idle(shared);
+    }
+}
+
+/// Closes the connections no call has out.
+fn close_idle(shared: &Shared) {
+    for (index, slot) in shared.slots.iter().enumerate() {
+        if slot
+            .taken
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+        {
+            // SAFETY: taken just now.
+            let kept = unsafe { (*slot.connection.get()).take() };
+            drop(kept);
+            free_slot(shared, index);
+        }
+    }
 }
 
 /// An argument as SQLite binds it, borrowed: a statement that ran into a
@@ -529,22 +620,25 @@ pub fn connect(url: String) -> Result<Database, Failure> {
             .unwrap_or(4)
             .clamp(2, 8)
     };
-    let shared = Shared {
+    let mut shared = Shared {
         path,
         flags,
-        most,
-        pool: Mutex::new(Pool {
-            idle: Vec::new(),
-            open: 1,
-            closed: false,
-        }),
+        slots: (0..most)
+            .map(|_| Slot {
+                taken: AtomicBool::new(false),
+                connection: UnsafeCell::new(None),
+            })
+            .collect(),
+        closed: AtomicBool::new(false),
+        waiting: AtomicUsize::new(0),
+        wait: Mutex::new(()),
         returned: Condvar::new(),
         writing: Mutex::new(false),
         written: Condvar::new(),
     };
     // The first connection is opened now, so a bad path fails here.
     let first = open_connection(&shared)?;
-    shared.pool.lock().unwrap().idle.push(first);
+    *shared.slots[0].connection.get_mut() = Some(first);
     Ok(Database {
         shared: Arc::new(shared),
     })
@@ -560,41 +654,41 @@ pub fn execute(
     names: Vec<String>,
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
-    let connection = lend(&db.shared)?;
+    let (slot, connection) = lend(&db.shared)?;
     let answer = run(Some(&db.shared), &connection, &sql, args, names, named);
-    give_back(&db.shared, connection);
+    give_back(&db.shared, slot, connection);
     answer
 }
 
 /// Runs statements separated by `;`, with no arguments.
 #[export(blocking)]
 pub fn execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
-    let connection = lend(&db.shared)?;
+    let (slot, connection) = lend(&db.shared)?;
     let done = take_writer(&db.shared).and_then(|()| {
         let done = connection.execute_batch(&sql).map_err(failure);
         free_writer(&db.shared);
         done
     });
-    give_back(&db.shared, connection);
+    give_back(&db.shared, slot, connection);
     done.map(|()| 0)
 }
 
 /// A connection inside `BEGIN IMMEDIATE`, as Turso's write transaction.
 #[export(blocking)]
 pub fn begin(db: &Database) -> Result<Transaction, Failure> {
-    let connection = lend(&db.shared)?;
+    let (slot, connection) = lend(&db.shared)?;
     if let Err(f) = take_writer(&db.shared) {
-        give_back(&db.shared, connection);
+        give_back(&db.shared, slot, connection);
         return Err(f);
     }
     if let Err(e) = connection.execute_batch("BEGIN IMMEDIATE") {
-        give_back(&db.shared, connection);
+        give_back(&db.shared, slot, connection);
         free_writer(&db.shared);
         return Err(failure(e));
     }
     Ok(Transaction {
         shared: db.shared.clone(),
-        connection: Mutex::new(Some(connection)),
+        connection: Mutex::new(Some((slot, connection))),
     })
 }
 
@@ -604,7 +698,7 @@ fn within<T>(
 ) -> Result<T, Failure> {
     let held = tx.connection.lock().unwrap_or_else(|e| e.into_inner());
     match held.as_ref() {
-        Some(connection) => f(connection),
+        Some((_, connection)) => f(connection),
         None => Err(Failure {
             code: String::new(),
             message: "the transaction has ended".to_string(),
@@ -642,7 +736,7 @@ pub fn finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take();
-    let Some(connection) = taken else {
+    let Some((slot, connection)) = taken else {
         return Err(Failure {
             code: String::new(),
             message: "the transaction has ended".to_string(),
@@ -653,7 +747,7 @@ pub fn finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     if done.is_err() && commit == 1 {
         let _ = connection.execute_batch("ROLLBACK");
     }
-    give_back(&tx.shared, connection);
+    give_back(&tx.shared, slot, connection);
     free_writer(&tx.shared);
     done.map(|()| 0)
 }
@@ -661,13 +755,11 @@ pub fn finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
 /// Closes the idle connections; the others close when they come back.
 #[export]
 pub fn close(db: &Database) -> i64 {
-    let mut pool = db.shared.pool.lock().unwrap_or_else(|e| e.into_inner());
-    pool.closed = true;
-    let idle = std::mem::take(&mut pool.idle);
-    pool.open -= idle.len();
-    drop(pool);
+    db.shared.closed.store(true, Ordering::SeqCst);
+    close_idle(&db.shared);
+    // The calls that wait for a connection learn it is closed.
+    let _guard = db.shared.wait.lock().unwrap_or_else(|e| e.into_inner());
     db.shared.returned.notify_all();
-    drop(idle);
     0
 }
 

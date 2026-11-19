@@ -2491,6 +2491,99 @@ fn sqlite_driver_runs_statements() {
 }
 
 #[test]
+fn sqlite_calls_share_the_connections() {
+    // The driver's connections sit in slots a call takes without a lock.
+    // A database in memory has one: sixteen tasks take turns on it, each
+    // call waiting until the slot is free, and every answer is its own.
+    // A file's has several: the same tasks read it side by side. A
+    // closed database refuses the calls that waited for it.
+    runtime();
+    let root = TempDir::new("sqlite-slots");
+    let app = root.path().join("app");
+    let source = r#"let total = (db: Sql.t, tasks: int, calls: int): int => {
+  let sum = Shared.make(0)
+  Task.scope(s => {
+    for t in 1 to tasks {
+      s->Task.spawn(() => {
+        let mut mine = 0
+        for n in 1 to calls {
+          switch db->Sql.execute("select ? * 1000 + ? as v", [Sql.Int(t), Sql.Int(n)]) {
+          | Ok(rs) =>
+            switch rs->Sql.get(0, "v") {
+            | Some(Sql.Int(v)) if v == t * 1000 + n => mine = mine + 1
+            | other => Console.log(other)
+            }
+          | Error(e) => Console.log(e)
+          }
+        }
+        let _ = sum->Shared.update(k => k + mine)
+      })
+    }
+  })
+  sum->Shared.get
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let memory = Sql.connect("sqlite::memory:")?
+  Console.log(total(memory, 16, 200))
+  let file = Sql.connect(args[0])?
+  Console.log(total(file, 16, 200))
+  // Closed while a transaction holds the only connection: the call that
+  // waits for it is refused, and so is the next.
+  let (tx, finish) = memory.begin()?
+  let waited = Task.both(
+    () => memory->Sql.execute("select 1", []),
+    () => {
+      Task.sleep(~ms=50)
+      memory->Sql.close
+      0
+    },
+  )
+  Console.log(waited)
+  let _ = tx->Sql.execute("select 1", [])
+  let _ = finish(true)
+  Console.log(memory->Sql.execute("select 1", []))
+  file->Sql.close
+  Ok()
+}
+"#;
+    write_pkg(
+        &app,
+        "app",
+        &format!(
+            "\n[dependencies]\nsqlite = {{ path = \"{}\" }}\n",
+            sqlite_package().display()
+        ),
+        &[("src/main.hex", source)],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("CARGO_TARGET_DIR", sqlite_target())
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .arg(format!("file:{}", root.path().join("slots.db").display()))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "3200\n3200\n(Error(the database is closed), 0)\nError(the database is closed)\n"
+    );
+}
+
+#[test]
 fn tests_reach_the_packages_drivers() {
     // T146: a test opens a database through the package's drivers, as the
     // program does. `hex test` gave `no driver for sqlite: URLs` before.

@@ -8,5 +8,5 @@ checksum = "c2af3704dffac738d12b215f70c4bcad6f6f51b008e1b0346efa6dba2ca410fb"
 
 [[package]]
 name = "hex/sqlite"
-version = "0.1.5"
-checksum = "ef6a30bde234df4f19f593ebd5a552d16dcf1b3e32521e60f2b7a40cc63d3174"
+version = "0.1.6"
+checksum = "e5b3418255d052a948eef9d080bdec78e3ca628149dbbcd9fc0b768c06823282"

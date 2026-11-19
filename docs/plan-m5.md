@@ -3152,9 +3152,43 @@ Cara kerja F12:
     - **Platform:** cek Linux penuh di commit T207, arm64 lalu amd64,
       lolos: 747 test di masing-masing, suite e2e `--release`, cross
       build, `HEX_STATS` sama dengan baseline.
-    - **Belum dikerjakan:** pool koneksi `hex/sqlite` masih memakai satu
-      mutex, dan `hex-ffi` masih membuat satu channel per panggilan
-      blocking; keduanya sisa jarak ke Go.
+    - **Dikerjakan sesudahnya (T208):** pool koneksi `hex/sqlite` tanpa
+      satu mutex, dan `hex-ffi` tanpa channel per panggilan blocking.
+- [x] **T208: Sisa jarak SQLite ke Go** (`hex-ffi`, `hex/sqlite`).
+  Dua hal yang terlihat di T207, dikerjakan sesudahnya atas permintaan.
+  - **Catatan hasil (2026-11-19):** selesai.
+    - **Profil sesudah T207** (8 worker, `sample`): waktu tunggu ada di
+      mutex memori bersama WAL milik SQLite sendiri (`unixShmLock`, di
+      awal dan akhir setiap transaksi baca) dan di mutex pool driver,
+      yang dikunci dua kali per query.
+    - **`hex/sqlite` 0.1.6:** koneksi disimpan di slot, masing-masing
+      diambil dengan satu flag atomik, dan thread melihat dulu slot yang
+      terakhir dipakainya. Panggilan yang menemukan slotnya bebas tidak
+      mengunci apa pun, dan memakai koneksi yang statement dan halamannya
+      sudah hangat di thread itu. Hanya panggilan yang menemukan semua
+      slot terpakai yang menunggu di condition variable. Versi ini juga
+      membawa cache statement dari 271d0f2, yang belum pernah
+      diterbitkan. `examples/m5/links/hex.lock` ditulis ulang oleh
+      `hex add`.
+    - **`hex-ffi`:** hasil panggilan blocking disimpan di job-nya
+      sendiri; channel per panggilan dihapus, karena runtime sudah
+      menyelesaikan panggilan sebelum `hex_blocking` kembali.
+    - **Angka (macOS arm64, 8 worker, mesin agak sibuk):** SQLite satu
+      query 583–616 → 707–719 ribu query/detik, 20 query 586–614 →
+      740–747 ribu. Go pada run yang sama 793–891 ribu: 0,83–0,94× Go,
+      dari 0,70×. Dua baris SQLite Hex di baseline macOS diganti.
+    - **Test:** `sqlite_calls_share_the_connections` (package.rs): 16
+      task bergantian di satu koneksi database dalam memori dan
+      berdampingan di database berkas, setiap jawaban milik
+      pemanggilnya; database yang ditutup saat satu panggilan menunggu
+      koneksi menolak panggilan itu. macOS: 746 test.
+    - **Yang terlihat, belum diperiksa:** dengan `CARGO_TARGET_DIR` yang
+      dipakai bersama oleh dua salinan crate native bernama sama (salinan
+      registry dan salinan `path`), satu build me-link pustaka salinan
+      yang lain. Ini hanya terjadi kalau variabel itu diset, seperti di
+      test; sekarang kedua salinan `hex/sqlite` berisi kode yang sama.
+    - **Sisa jarak ke Go:** mutex WAL milik SQLite, yang juga dipakai
+      Go, dan konversi nilai di batas Rust dan Hex.
 - [ ] **T200: Inlining dan closure inlining di IR Hex** (Performance plan
   prioritas 2: closure inlining).
   - **Apa:** di `--release`, fungsi kecil dan closure yang langsung
