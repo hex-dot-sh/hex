@@ -33,6 +33,13 @@ impl Handle {
 /// The tests count live objects, which every test changes.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// One test at a time, with live objects counted: they are counted only
+/// when asked, before the first is made.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    hex_runtime::object::count_live_objects();
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn text(s: &str) -> *mut Header {
     // SAFETY: `s` is valid UTF-8 of that length.
     unsafe { hex_string_new(s.as_ptr(), s.len() as u64) }
@@ -48,7 +55,7 @@ fn graph() -> *mut Header {
 
 #[test]
 fn sharing_marks_the_whole_graph() {
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let live = live_objects();
     let root = graph();
     // SAFETY: objects made above, not reachable from another thread.
@@ -75,7 +82,7 @@ fn sharing_marks_the_whole_graph() {
 
 #[test]
 fn many_tasks_count_one_shared_object() {
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let live = live_objects();
     let root = graph();
     // SAFETY: not reachable from another thread yet.
@@ -121,7 +128,7 @@ fn many_tasks_count_one_shared_object() {
 
 #[test]
 fn the_last_reference_frees_on_any_thread() {
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let live = live_objects();
     for _ in 0..20 {
         let root = graph();
@@ -189,7 +196,7 @@ fn an_object_handed_on_changes_in_place_once_alone() {
     // field in place to a new string that is not shared, and hands it on
     // in turn. The reader never sees the change, nor a freed string, and
     // the next sharing shares the new string too.
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let live = live_objects();
     const HOPS: usize = 8;
     const BOXES: usize = 2000;

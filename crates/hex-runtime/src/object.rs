@@ -21,7 +21,7 @@
 //! [`hex_share`] never visits them again.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{fence, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 /// Called with [`RELEASE`] to release what an object holds, such as the
 /// elements of an array, just before the object itself is freed; with
@@ -103,11 +103,45 @@ pub unsafe fn count_word(object: *const Header) -> &'static AtomicU64 {
     unsafe { &*(object as *const AtomicU64) }
 }
 
-/// Objects allocated and not yet freed, for `HEX_LEAK_CHECK` (see
-/// [`crate::entry`]).
+/// Whether anything counts the objects made and freed on the heap: the
+/// leak check ([`count_live_objects`]) or `HEX_STATS` ([`crate::stats`]).
+///
+/// One look at this is all that making or freeing an object costs a
+/// program that asked for neither. Counting live objects always meant one
+/// count that every worker wrote at every allocation and every free: one
+/// cache line all of them waited for, which made eight tasks allocating
+/// at once thirty times slower than they are without it. This is only
+/// read, so the workers share it without waiting.
+static WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// Makes every object made and freed from here on reach the counts.
+pub(crate) fn watch() {
+    WATCHED.store(true, Ordering::Relaxed);
+}
+
+/// Whether live objects are counted: with `HEX_LEAK_CHECK` (see
+/// [`crate::entry`]), and in tests that compare [`live_objects`].
+static COUNTING: AtomicBool = AtomicBool::new(false);
+
+/// Objects allocated and not yet freed, while they are counted.
 static LIVE: AtomicI64 = AtomicI64::new(0);
 
-/// How many objects are allocated and not yet freed.
+/// Counts live objects from here on. Call it before the first object is
+/// made: one made before and freed after is counted out but never in.
+pub fn count_live_objects() {
+    COUNTING.store(true, Ordering::Relaxed);
+    watch();
+}
+
+/// Adds `n` to the count of live objects, if they are counted.
+fn count_live(n: i64) {
+    if COUNTING.load(Ordering::Relaxed) {
+        LIVE.fetch_add(n, Ordering::Relaxed);
+    }
+}
+
+/// How many objects are allocated and not yet freed; zero unless they
+/// are counted ([`count_live_objects`]).
 pub fn live_objects() -> i64 {
     LIVE.load(Ordering::Relaxed)
 }
@@ -115,7 +149,7 @@ pub fn live_objects() -> i64 {
 /// Counts `n` objects of an arena that was kept because they were still
 /// live (T87), so the leak check reports them.
 pub fn count_kept(n: i64) {
-    LIVE.fetch_add(n, Ordering::Relaxed);
+    count_live(n);
 }
 
 /// A new object of `size` bytes, header included, with a count of 1. The
@@ -156,12 +190,29 @@ pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut
 pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
     let object = crate::alloc::object(size as usize) as *mut Header;
     object.write(Header { rc: 1, size, drop });
-    LIVE.fetch_add(1, Ordering::Relaxed);
+    if WATCHED.load(Ordering::Relaxed) {
+        made(size);
+    }
+    object
+}
+
+/// Counts an object just made on the heap, for whoever is watching.
+#[cold]
+#[inline(never)]
+fn made(size: u64) {
+    count_live(1);
     crate::stats::count(|c| {
         crate::stats::bump(&c.allocated, 1);
         crate::stats::bump(&c.bytes, size);
     });
-    object
+}
+
+/// Counts an object just freed from the heap, for whoever is watching.
+#[cold]
+#[inline(never)]
+fn freed() {
+    count_live(-1);
+    crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
 }
 
 /// Adds a reference to `object`.
@@ -269,8 +320,9 @@ unsafe fn free(object: *mut Header) {
         return;
     }
     crate::alloc::free_object(object as *mut u8);
-    LIVE.fetch_sub(1, Ordering::Relaxed);
-    crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
+    if WATCHED.load(Ordering::Relaxed) {
+        freed();
+    }
 }
 
 /// Whether `object` has no other reference, so it can be changed in place
@@ -337,7 +389,7 @@ pub unsafe extern "C" fn hex_share(object: *mut Header) {
                 .unwrap_or_else(|e| e.into_inner())
                 .push(object as usize);
             if (*object).size != 0 {
-                LIVE.fetch_sub(1, Ordering::Relaxed);
+                count_live(-1);
             }
             crate::stats::count(|c| crate::stats::bump(&c.immortal, 1));
             if let Some(drop) = (*object).drop {
@@ -452,14 +504,17 @@ pub unsafe extern "C" fn hex_free(object: *mut Header) {
         return;
     }
     crate::alloc::free_object(object as *mut u8);
-    LIVE.fetch_sub(1, Ordering::Relaxed);
-    crate::stats::count(|c| crate::stats::bump(&c.freed, 1));
+    if WATCHED.load(Ordering::Relaxed) {
+        freed();
+    }
 }
 
 /// Serializes the tests that allocate, so [`live_objects`] can be checked.
 #[cfg(test)]
 pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Before any of these tests makes an object.
+    count_live_objects();
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 

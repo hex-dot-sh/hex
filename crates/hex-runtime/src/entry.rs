@@ -101,6 +101,10 @@ pub unsafe extern "C" fn hex_start(
         crate::flag::set_program(&name.to_string_lossy());
     }
     let leak_check = std::env::var("HEX_LEAK_CHECK").is_ok_and(|v| !v.is_empty() && v != "0");
+    if leak_check {
+        // Before the first object, the arguments, is made.
+        crate::object::count_live_objects();
+    }
     if std::env::var("HEX_STATS").is_ok_and(|v| !v.is_empty() && v != "0") {
         crate::stats::enable();
     }

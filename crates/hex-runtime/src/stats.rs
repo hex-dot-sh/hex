@@ -63,12 +63,14 @@ pub fn enabled() -> bool {
 
 /// Turns counting on, and the report as the program ends.
 pub fn enable() {
+    crate::object::watch();
     ENABLED.store(true, Ordering::Relaxed);
     REPORTED.store(true, Ordering::Relaxed);
 }
 
 /// Turns counting on without the report, for `hex test -bench` (T137).
 pub fn enable_quietly() {
+    crate::object::watch();
     ENABLED.store(true, Ordering::Relaxed);
 }
 

@@ -2771,7 +2771,7 @@ Cara kerja F12:
       `hex/sqlite` tanpa satu mutex bersama. Menjalankan panggilan
       `blocking` di worker dengan thread penjaga (D130 opsi c) ditanyakan
       lagi sesudah T196.
-- [ ] **T195: Hitungan objek hidup tanpa atomik global** (runtime).
+- [x] **T195: Hitungan objek hidup tanpa atomik global** (runtime).
   - **Masalah:** `LIVE` (`object.rs`) di-`fetch_add` dan `fetch_sub` di
     setiap alloc dan free. Satu cache line diperebutkan semua worker,
     padahal `LIVE` hanya dipakai `HEX_LEAK_CHECK` dan `count_kept` arena.
@@ -2782,6 +2782,50 @@ Cara kerja F12:
   - **Test:** leak check e2e tetap menemukan leak, termasuk objek arena
     yang dipertahankan dan objek yang dibebaskan di thread lain. Angka
     HTTP 64 dan 256 koneksi sebelum dan sesudah.
+  - **Catatan hasil (2026-11-19):** selesai, dengan alternatifnya: objek
+    hidup hanya dihitung saat diminta.
+    - **Yang dibuat:** `object::count_live_objects()` menyalakan
+      hitungan. `hex_start` memanggilnya saat `HEX_LEAK_CHECK` diset,
+      sebelum objek pertama (argumen program) dibuat. Tanpa itu
+      `live_objects()` nol dan `LIVE` tidak pernah ditulis.
+    - **Satu pemeriksaan:** `WATCHED` benar kalau hitungan objek hidup
+      atau `HEX_STATS` menyala. Jalur alloc dan free heap membaca itu
+      sekali; hitungannya sendiri ada di fungsi dingin `made` dan
+      `freed`.
+    - **Kenapa bukan hitungan per thread:** di macOS setiap akses
+      thread-local adalah panggilan `_tlv_get_addr`. Binary trees satu
+      task menjadi 8% lebih lambat (instruksi +8%), padahal `ldadd` yang
+      tidak diperebutkan hampir gratis di Apple Silicon.
+    - **Kenapa satu pemeriksaan, bukan dua:** dengan pemeriksaan
+      terpisah untuk `LIVE` dan `HEX_STATS`, binary trees memakai 5–8%
+      lebih banyak siklus dengan jumlah instruksi yang sama, dan
+      selisihnya ada di sisi alloc. Dengan satu pemeriksaan selisihnya
+      +1,2%.
+    - **Angka (macOS arm64, release):**
+      | Program | Sebelum | Sesudah |
+      |---|---|---|
+      | 8 task, masing-masing 4.000 pohon berkedalaman 10 | 13,1 s, CPU user 103 s | 0,38 s, CPU user 2,9 s |
+      | Binary trees depth 18, satu task | 8,27 miliar siklus, 2,24 s | 8,37 miliar, 2,27 s |
+      | HTTP `/plaintext` 64 koneksi | 168,7 ribu req/s | 169–170 ribu |
+      | HTTP `/plaintext` 256 koneksi | 171–172 ribu req/s | 169–173 ribu |
+      | sqlite `single`, 8 worker | 135 ribu query/s, CPU user 9,3 s | 137 ribu, 8,3 s |
+      HTTP tidak berubah karena request memakai arena (satu alokasi heap
+      per request). Yang untung adalah task yang mengalokasi di heap
+      bersamaan.
+    - **Penjaga:** tanpa regresi; binary trees +3,1%, JSON −4,0%,
+      `HEX_STATS` sama persis. Dua baris sqlite Hex ditandai terhadap
+      nilai yang ditulis T206 (157 dan 155 ribu), yang ternyata dari
+      satu run yang tinggi: A/B langsung dengan runtime T206 memberi 135
+      ribu, dan dengan T195 137 ribu. Baseline dikoreksi ke 140 dan 138
+      ribu.
+    - **Test:** `tests/live.rs`, satu test di prosesnya sendiri: sebelum
+      diminta tidak ada yang dihitung; sesudahnya tiga objek terhitung,
+      satu dibebaskan thread lain, dan `finish` melaporkan dua yang
+      tersisa dengan status 1. Test yang membandingkan `live_objects()`
+      menyalakan hitungan lewat kunci test-nya (`test_lock` di runtime
+      dan `hex-ffi`, `lock()` di `tests/share.rs`, `channel.rs`,
+      `shared.rs`). Objek arena yang dipertahankan tetap diuji
+      `an_arena_left_with_live_objects_is_kept_as_a_leak`.
 - [ ] **T196: Jalur cepat RC di kode LLVM** (codegen, D122).
   - **Masalah:** `inc` dan `dec` di `llvm.rs` selalu memanggil `hex_inc`
     dan `hex_dec`, dan LLVM tidak bisa meng-inline runtime Rust.

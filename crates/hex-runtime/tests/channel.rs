@@ -15,6 +15,13 @@ use hex_runtime::sched::{run, spawn};
 /// The tests count live objects, which every test changes.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// One test at a time, with live objects counted: they are counted only
+/// when asked, before the first is made.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    hex_runtime::object::count_live_objects();
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[derive(Clone, Copy)]
 struct Handle(*mut Header);
 
@@ -31,7 +38,7 @@ impl Handle {
 fn every_value_reaches_one_receiver_in_order() {
     const SENDERS: i64 = 4;
     const EACH: i64 = 20_000;
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let live = live_objects();
     let done = Arc::new(AtomicBool::new(false));
     let finished = done.clone();
@@ -115,7 +122,7 @@ fn every_value_reaches_one_receiver_in_order() {
 fn receivers_waiting_when_the_sender_goes_end() {
     // The receivers wait on an empty channel; releasing the sender must
     // wake them, or `run` never ends (a watchdog fails the test then).
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let done = Arc::new(AtomicBool::new(false));
     let finished = done.clone();
     std::thread::spawn(move || {

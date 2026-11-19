@@ -18,6 +18,13 @@ use hex_runtime::task::yield_now;
 /// The tests count live objects, which every test changes.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// One test at a time, with live objects counted: they are counted only
+/// when asked, before the first is made.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    hex_runtime::object::count_live_objects();
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 const ALIVE: u64 = 0xA11CE;
 const DEAD: u64 = 0xDEAD;
 
@@ -51,7 +58,7 @@ impl Handle {
 
 #[test]
 fn readers_never_get_a_released_object() {
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let live = live_objects();
     let bad = Arc::new(AtomicUsize::new(0));
     let seen = bad.clone();
@@ -119,7 +126,7 @@ fn additions_never_land_inside_an_update() {
     // An addition landing inside an update would be lost. Many rounds, as
     // this also caught a lost wake in the scheduler (T70): a task handed
     // the lock parked for good, and a watchdog fails the test then.
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock();
     let live = live_objects();
     let done = Arc::new(AtomicUsize::new(0));
     let finished = done.clone();

@@ -158,5 +158,7 @@ fn hex_ffi_test_lock() -> std::sync::MutexGuard<'static, ()> {
     // The unit tests lock the same process-global counter. This test crate
     // is its own process, so its own lock is enough.
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Live objects are counted only when asked, before the first is made.
+    hex_runtime::object::count_live_objects();
     LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
 }

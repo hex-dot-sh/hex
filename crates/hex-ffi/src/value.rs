@@ -612,6 +612,8 @@ unsafe fn write_object<T: HexValue<Abi = *mut Header>>(ptr: *mut u8, value: T) {
 #[cfg(test)]
 pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Live objects are counted only when asked, before the first is made.
+    hex_runtime::object::count_live_objects();
     LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
