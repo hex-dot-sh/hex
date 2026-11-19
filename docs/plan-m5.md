@@ -1,8 +1,8 @@
 # Rencana M5: web lengkap
 
 **Status: selesai (2026-11-19, T146; T207 menyusul hari itu juga
-sesudah D130 c diputuskan).** T200–T203 belum dikerjakan dan
-boleh pindah ke M6 (D122); T142–T144 ditunda (D113). Disetujui
+sesudah D130 c diputuskan).** T200 selesai 2026-11-19; T201–T203
+belum dikerjakan dan boleh pindah ke M6 (D122); T142–T144 ditunda (D113). Disetujui
 2026-11-13 (D83–D92), lalu ditulis ulang
 2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
 untuk `Sql` dan nama pendek sendiri untuk `Crypto`. F0 (T147–T152) dan
@@ -3192,7 +3192,7 @@ Cara kerja F12:
       test; sekarang kedua salinan `hex/sqlite` berisi kode yang sama.
     - **Sisa jarak ke Go:** mutex WAL milik SQLite, yang juga dipakai
       Go, dan konversi nilai di batas Rust dan Hex.
-- [ ] **T200: Inlining dan closure inlining di IR Hex** (Performance plan
+- [x] **T200: Inlining dan closure inlining di IR Hex** (Performance plan
   prioritas 2: closure inlining).
   - **Apa:** di `--release`, fungsi kecil dan closure yang langsung
     diberikan ke `Array.map`, `filter`, `reduce` dan `forEach` di-inline.
@@ -3204,6 +3204,95 @@ Cara kerja F12:
     debug tetap tanpa inlining.
   - **Test:** `HEX_STATS` program `map`/`filter` tanpa alokasi closure,
     snapshot IR, angka.
+  - **Catatan hasil (2026-11-19):** selesai. Pass baru
+    `crates/hex-codegen/src/inline.rs` jalan di `--release` saja
+    (`hex_codegen::lower_release`), pada IR yang belum menghitung
+    referensi, sebelum reuse, borrow inference dan escape analysis.
+    - **Yang diganti dengan isinya:**
+      - fungsi kecil (paling banyak 12 pernyataan IR);
+      - fungsi yang memanggil parameternya, kalau argumennya closure
+        yang dibuat di pemanggil (paling banyak 64 pernyataan):
+        `Array.map`, `filter`, `reduce`, `forEach` dan sejenisnya, juga
+        `Shared.update`, dan fungsi yang meneruskan parameternya ke
+        salah satunya;
+      - kode closure yang dibuat di pemanggil, di tempat ia dipanggil
+        (paling banyak 64 pernyataan). Kode yang lebih besar dipanggil
+        dengan namanya, bukan lewat alamat.
+
+      Satu fungsi bertambah paling banyak 256 pernyataan ditambah
+      ukurannya sendiri, sedalam 8 tingkat.
+    - **Closure tidak dibuat lagi:** bacaan nilai tangkapan memakai
+      variabel aslinya, lalu closure yang tidak dibaca siapa pun
+      dihapus bersama alamat kodenya. `let mut` yang diubah closure
+      tetap di box-nya, dan box itu sekarang bisa di stack.
+    - **Konstruktor lokal turun ke stack:** escape analysis sekarang
+      jalan dua kali. Yang pertama, sebelum reuse, menaruh di stack
+      objek yang pasti tidak keluar apa pun yang dilakukan fungsi yang
+      dipanggil; reuse tidak menyentuh objek itu. Tanpa ini reuse
+      mengambil objek yang mati untuk konstruktor berikutnya, dan
+      keduanya ke heap. Ini berlaku juga di build debug: satu snapshot
+      IR berubah (`try_and_conversions`: objek lokal ke stack, objek
+      hasilnya dialokasikan sendiri; jumlah alokasinya sama).
+    - **Yang dijaga supaya perilaku tidak berubah:**
+      - **Tail call (§5):** panggilan di posisi ekor diganti dengan
+        isi fungsi yang `return`-nya dibiarkan, jadi tail call di
+        dalamnya tetap tail call.
+      - **Rekursi, budget dan cek stack (D30, D46):** fungsi yang
+        sampai ke dirinya sendiri, lewat panggilan atau lewat closure
+        yang dibuatnya, tetap fungsi. Tidak ada fungsi yang ditaruh di
+        dalam dirinya, jadi setiap siklus panggilan tetap masuk ke
+        satu fungsi.
+      - **Kapan nilai dilepas (D31):** tidak pernah sebelum
+        panggilannya. Parameter yang tidak dibaca tetap diikat ke
+        argumennya, jadi `Console.log(tx)` masih menahan sender sampai
+        di situ. Closure hanya dihapus kalau kodenya sudah di tempat
+        panggilannya, tempat tangkapannya dibaca.
+      - **`Arena.scope` tetap fungsi sendiri:** saat panic, frame
+        closure melepas isi arena sebelum guard-nya mengakhiri arena.
+        Dalam satu frame urutan itu tidak terjamin, dan test arena
+        gagal dengan 5 objek bocor sebelum ini dijaga.
+      - **Copy-on-write:** parameter yang hanya dibaca memakai
+        variabel pemanggil; yang lain menjadi variabel sendiri yang
+        mengambil alih argumennya, jadi salinan tetap dibuat kalau
+        pemanggil masih memegang nilainya.
+    - **Angka (macOS arm64, A/B `hex` sebelum dan sesudah, dua run):**
+      | Program | Sebelum | Sesudah |
+      |---|---|---|
+      | `map`, `filter`, `reduce`, `forEach` atas 1 juta `int`, 50 putaran | 35,44 miliar instruksi, 1,53 s, 225 juta `inc` | 7,20 miliar (4,9×), 0,37 s, 100 `inc` |
+      | `add` dan `dot` atas record dua field, 50 juta putaran | 22,68 miliar instruksi, 1,20 s, 50.000.005 alokasi | 6,82 miliar (3,3×), 0,31 s, 5 alokasi |
+      | Binary trees depth 16 | 10,853 miliar instruksi | 10,854 miliar |
+      | JSON 5.000 record × 20 | 3,813 miliar instruksi | 3,798 miliar (−0,4%) |
+      - **Ukuran binary `--release` tidak membengkak:** binary trees
+        868.552 → 867.368 byte, JSON 1.057.352 → 1.055.992,
+        `examples/todo-api` 2.957.464 → 2.937.816; build `--release`
+        `todo-api` 3,0 → 2,6 s.
+      - **`HEX_STATS` suite:** alokasi sama; `inc` binary trees 2 → 1
+        dan JSON 26 → 24, `dec` turun sebanyak itu.
+    - **Penjaga (`bench/check.sh`):** `HEX_STATS` tidak naik (`inc`
+      dan `dec` turun, empat baris di baseline diganti), build debug
+      5.415 → 5.367 ms. Penjaga menandai `update.256.hex.rps` −13,9%
+      di dua run, saat Go di baris yang sama juga −13,9% (mesin
+      sibuk). A/B langsung server record update, compiler lama dan
+      baru bergantian: 64 koneksi 165,2 dan 165,1 ribu req/s
+      (rata-rata empat putaran), 256 koneksi 154,2 dan 159,2 ribu
+      (tiga putaran). Tidak ada regresi; baseline waktu tidak diubah.
+    - **Test:** `calls_put_in_place_change_nothing` (e2e, kedua build:
+      tangkapan yang diisi di dua jalur, `let mut` yang diubah closure,
+      closure yang dikembalikan fungsi, rekursi lewat closure, lewat
+      dua fungsi di posisi ekor dan lewat `let rec` lokal,
+      copy-on-write di fungsi kecil, sender yang ditahan sampai
+      pemakaian terakhirnya, panic di dalam arena);
+      `release_builds_no_closure_for_an_array_function` (e2e:
+      seratus putaran tambahan mengalokasikan paling tidak 500 objek
+      lebih sedikit di `--release` daripada di debug); tiga snapshot
+      IR `a_release_build_*` (lower.rs). macOS: 751 test.
+    - **Yang perlu diketahui:** di dalam isi fungsi yang ditaruh di
+      tempat panggilannya, argumen yang hanya dibaca dilepas sesudah
+      bacaan terakhirnya (D31), bukan sesudah panggilan selesai seperti
+      di build debug, tempat pemanggil memegangnya selama panggilan
+      (T82). Ini hanya terlihat kalau fungsi kecil membaca sender lalu
+      menunggu channel yang sama; tidak ada test yang bergantung
+      padanya.
 - [ ] **T201: String pendek inline** (Performance plan, data layout).
   - **Apa:** string sampai 15 byte disimpan tanpa alokasi, seperti di
     spec. Nilai string menjadi lebih lebar dari satu pointer, jadi

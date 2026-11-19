@@ -299,11 +299,14 @@ fn compile(
         return Err(failed(path, errors));
     }
 
-    let program =
-        hex_codegen::lower(&file, &parsed.module, &res, &checked).map_err(|diagnostics| {
-            let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
-            failed(path, errors)
-        })?;
+    let lower = match opt {
+        Opt::None => hex_codegen::lower,
+        Opt::Speed => hex_codegen::lower_release,
+    };
+    let program = lower(&file, &parsed.module, &res, &checked).map_err(|diagnostics| {
+        let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
+        failed(path, errors)
+    })?;
     // A package's program is `src/main.hex` in the package's directory.
     let root = match name {
         Some(_) => path.parent().and_then(Path::parent),

@@ -10142,3 +10142,133 @@ fn fetch_over_http2_keeps_the_body_limit() {
         "/small: 200 900\n/big: InvalidResponse(\"the answer's body is larger than 1000 bytes\")\n"
     );
 }
+
+/// A program whose calls a `--release` build replaces by what they call
+/// (T200), where each replaced call could change what the program does.
+const INLINED: &str = r#"type point = {x: int, y: int}
+
+let add = (a: point, b: point): point => {x: a.x + b.x, y: a.y + b.y}
+let twice = (f: int => int): (int => int) => x => f(f(x))
+let apply = (f: int => int, x: int): int => f(x)
+let rec depth = (n: int): int => if n == 0 { 0 } else { apply(m => 1 + depth(m), n - 1) }
+let rec step = (n: int, acc: int): int => if n == 0 { acc } else { down(n - 1, acc + n) }
+and down = (n: int, acc: int): int => step(n, acc)
+let first = (xs: array<string>): string => xs->Array.get(0)->Option.getOr("none")
+let grown = (xs: array<int>): array<int> => {
+  let mut ys = xs
+  ys->Array.push(0)
+  ys
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let rounds = args->Array.get(0)->Option.getOr("1")->Int.parse->Option.getOr(1)
+  let mut xs = []
+  for i in 1 to 100 { xs->Array.push(i) }
+  let mut sums = 0
+  for round in 1 to rounds {
+    // Set on two paths, and captured.
+    let k = if round % 2 == 0 { 7 } else { 3 }
+    let ys = xs->Array.map(x => x * k)
+    let zs = ys->Array.filter(y => y % 2 == 0)
+    let total = zs->Array.reduce(0, (acc, z) => acc + z)
+    // A `let mut` a closure changes, and an array it grows.
+    let mut count = 0
+    let mut names = []
+    zs->Array.forEach(z => {
+      count = count + 1
+      if z < 20 { names->Array.push(`z${z}`) }
+    })
+    sums = sums + total + count + Array.length(names)
+  }
+  Console.log(sums)
+  // Records that only go from one small function to the next.
+  Console.log(add(add({x: 1, y: 2}, {x: 3, y: 4}), {x: 5, y: 6}))
+  // A closure a function gives back, and one named before it is given.
+  let inc = x => x + 1
+  let add2 = twice(inc)
+  Console.log(`${add2(40)} ${[1, 2, 3]->Array.map(inc)}`)
+  // Recursion through a closure, through two functions that call each
+  // other in tail position, and of a local function.
+  let rec fact = (m: int): int => if m <= 1 { 1 } else { m * fact(m - 1) }
+  Console.log(`${depth(1000)} ${step(1000000, 0)} ${[1, 5]->Array.map(fact)}`)
+  // A small function that copies before it changes: `xs` stays as it was.
+  Console.log(`${Array.length(grown(xs))} ${Array.length(xs)} ${first(["a"])}`)
+  // A sender is open until its last use, which here reads nothing of it.
+  let (tx, rx) = Channel.bounded(1)
+  tx->Channel.send("kept")
+  Console.log(Task.timeout(~ms=30, () => for got in rx { Console.log(got) }))
+  Console.log(tx)
+  // A panic inside an arena releases what it allocated before the arena.
+  Console.log(Task.isolate(() => Arena.scope(() => {
+    let made = [1, 2, 3]->Array.map(n => `n${n}`)
+    if Array.length(made) == 3 { panic("inside") }
+    made
+  })))
+  Ok()
+}
+"#;
+
+#[test]
+fn calls_put_in_place_change_nothing() {
+    // T200: a `--release` build replaces calls to small functions, to the
+    // `Array` functions given a closure, and to closures built where they
+    // are called. The program prints what it printed, and leaks nothing.
+    for (case, run, _) in run_each("inlined", INLINED, &[&["3"]]) {
+        assert_eq!(
+            run.stdout,
+            "33307\n{x: 9, y: 12}\n42 [2, 3, 4]\n1000 500000500000 [1, 120]\n101 100 a\n\
+             kept\nError(Timeout)\n<Channel.sender>\nError({message: \"inside\"})\n",
+            "{case}"
+        );
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(run.status, 0, "{case}");
+    }
+}
+
+#[test]
+#[cfg(feature = "llvm")]
+fn release_builds_no_closure_for_an_array_function() {
+    // T200: each round of the loop gives a closure to `map`, `filter`,
+    // `reduce` and `forEach`, and one of them changes a `let mut` of the
+    // round. A debug build allocates those; a `--release` build has their
+    // code in the loop and allocates none of them.
+    runtime();
+    let dir = workdir("noclosures");
+    let file = dir.join("noclosures.hex");
+    std::fs::write(&file, INLINED).unwrap();
+    let mut allocated = Vec::new();
+    for flags in [&[][..], &["--release"][..]] {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .args(flags)
+            .arg(&file)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}", text(&built).1);
+        let mut counts = Vec::new();
+        for rounds in ["1", "101"] {
+            let output = Command::new(dir.join("noclosures"))
+                .arg(rounds)
+                .env("HEX_STATS", "1")
+                .output()
+                .unwrap();
+            let (_, stderr) = text(&output);
+            let line = (stderr.lines())
+                .find(|line| line.starts_with("hex stats: allocated="))
+                .unwrap_or_else(|| panic!("no stats in {stderr}"));
+            let count: u64 = line["hex stats: allocated=".len()..]
+                .split(' ')
+                .next()
+                .and_then(|n| n.parse().ok())
+                .expect("a count");
+            counts.push(count);
+        }
+        // What a hundred rounds more allocate.
+        allocated.push(counts[1] - counts[0]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let (debug, release) = (allocated[0], allocated[1]);
+    // Four closures and the box of `count` each round, at least.
+    assert!(release + 500 <= debug, "debug {debug}, release {release}");
+}

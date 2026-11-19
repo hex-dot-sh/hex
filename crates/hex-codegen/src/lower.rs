@@ -49,7 +49,18 @@ pub fn lower(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, false)
+    lower_as(root, module, res, checked, false, false)
+}
+
+/// [`lower`] for a `--release` build: small functions and closures are
+/// put in place of their calls first ([`crate::inline`], T200).
+pub fn lower_release(
+    root: &SourceFile,
+    module: &SourceModule,
+    res: &Resolution,
+    checked: &Checked,
+) -> Result<Program, Vec<Diagnostic>> {
+    lower_as(root, module, res, checked, false, true)
 }
 
 /// The test program of `hex test` (T76): its `hex_main` registers the
@@ -60,7 +71,7 @@ pub fn lower_tests(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, true)
+    lower_as(root, module, res, checked, true, false)
 }
 
 fn lower_as(
@@ -69,6 +80,7 @@ fn lower_as(
     res: &Resolution,
     checked: &Checked,
     tests: bool,
+    inline: bool,
 ) -> Result<Program, Vec<Diagnostic>> {
     let files = std::iter::once(root)
         .chain(res.files.iter().map(|f| &f.file))
@@ -94,6 +106,7 @@ fn lower_as(
         globals: HashMap::new(),
         top_lazy: HashMap::new(),
         uncounted: HashSet::new(),
+        inline,
         diagnostics: Vec::new(),
     };
     for loaded in &res.files {
@@ -159,6 +172,9 @@ impl Lowerer<'_> {
             return Err(self.diagnostics);
         }
         let mut program = self.program;
+        if self.inline {
+            crate::inline::inline(&mut program, &self.uncounted);
+        }
         rc::insert_all(&mut program, &self.uncounted);
         Ok(program)
     }
@@ -205,6 +221,8 @@ struct Lowerer<'a> {
     /// Functions that count references themselves: drop functions and
     /// derived functions, which only borrow.
     uncounted: HashSet<FuncId>,
+    /// Whether calls are replaced by what they call (T200): `--release`.
+    inline: bool,
     diagnostics: Vec<Diagnostic>,
 }
 

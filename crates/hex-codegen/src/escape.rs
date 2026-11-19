@@ -25,6 +25,13 @@
 //! staying and drops those that do not, round the whole program until
 //! nothing changes, as [`Modes::infer`] does.
 //!
+//! The objects that stay whatever the functions called do with their
+//! arguments are found first, before [`crate::rc::reuse`] (T200,
+//! [`place_local`]): reuse leaves them alone, so an object built and read
+//! in one function is in the frame, not in the memory of one that died
+//! before it. The others are found once the parameters each function
+//! borrows are known.
+//!
 //! Each constructor has one slot in the frame, which a loop uses again in
 //! each round, so one in a loop goes on the stack only when no variable of
 //! its family is live where it runs: the object of the round before is
@@ -66,6 +73,9 @@ pub struct Stays {
     /// themselves or through others: the derived functions that reach an
     /// `impl`'s operation (T101), which may let an argument out.
     reaching: HashSet<FuncId>,
+    /// Nothing is known of any function yet ([`place_local`]): every
+    /// uncounted one may let an argument out.
+    unknown: bool,
 }
 
 impl Stays {
@@ -80,7 +90,7 @@ impl Stays {
 
     /// Whether a borrowing call of `function` may let its arguments out.
     fn reaches(&self, function: FuncId) -> bool {
-        self.reaching.contains(&function)
+        self.unknown || self.reaching.contains(&function)
     }
 
     /// The parameters that stay (see the module).
@@ -106,6 +116,7 @@ impl Stays {
         }
         let mut stays = Stays {
             reaching,
+            unknown: false,
             stays: (functions.iter().enumerate())
                 .map(|(i, function)| {
                     let id = FuncId(i as u32);
@@ -243,29 +254,45 @@ fn object_size(fields: &[VarId], vars: &[Ty]) -> u32 {
 }
 
 /// Puts on the stack the constructors of `function` whose objects stay in
-/// it, as long as there is room.
-fn place(function: &mut Function, modes: &Modes, stays: &Stays) {
+/// it whatever the functions it calls do with their arguments: the
+/// objects it only reads and changes itself. Gives the variables that may
+/// hold one of them.
+///
+/// This comes before [`crate::rc::reuse`] (T200), which leaves those
+/// variables alone: an object in the frame costs nothing, so its memory is
+/// not worth keeping for the next constructor, and that constructor, if
+/// its object stays too, is better off in the frame than in the memory of
+/// another. Before a function's calls were replaced by what they call,
+/// hardly an object was built and read in one function.
+pub(crate) fn place_local(function: &mut Function) -> Live {
+    let unknown = Stays {
+        unknown: true,
+        ..Stays::default()
+    };
+    place(function, &Modes::default(), &unknown)
+}
+
+/// Puts on the stack the constructors of `function` whose objects stay in
+/// it, as long as there is room, and gives the variables that may hold
+/// one of them.
+fn place(function: &mut Function, modes: &Modes, stays: &Stays) -> Live {
     let mut sites: Vec<(VarId, u32)> = Vec::new();
+    let mut room = MAX_FRAME;
     each_block(&function.body, &mut |stmts| {
         for stmt in stmts {
-            if let Stmt::Let(
-                x,
-                Value::Construct {
-                    fields,
-                    alloc: Alloc::Heap,
-                    ..
-                },
-            ) = stmt
-            {
+            if let Stmt::Let(x, Value::Construct { fields, alloc, .. }) = stmt {
                 let size = object_size(fields, &function.vars);
-                if size <= MAX_OBJECT {
-                    sites.push((*x, size));
+                match alloc {
+                    Alloc::Heap if size <= MAX_OBJECT => sites.push((*x, size)),
+                    // What [`place_local`] put there.
+                    Alloc::Stack => room = room.saturating_sub(size),
+                    _ => {}
                 }
             }
         }
     });
     if sites.is_empty() {
-        return;
+        return Live::new();
     }
     let families = Families::of(function);
     let mut out = families.let_out(function, modes, stays);
@@ -274,6 +301,9 @@ fn place(function: &mut Function, modes: &Modes, stays: &Stays) {
         .filter(|(x, _)| !out.contains(&families.root(*x)))
         .map(|(x, _)| *x)
         .collect();
+    if candidates.is_empty() {
+        return Live::new();
+    }
     let mut reused = HashSet::new();
     in_loops(
         &function.body,
@@ -284,7 +314,6 @@ fn place(function: &mut Function, modes: &Modes, stays: &Stays) {
         &candidates,
         &mut reused,
     );
-    let mut room = MAX_FRAME;
     let mut stack = HashSet::new();
     for (x, size) in sites {
         if candidates.contains(&x) && !reused.contains(&x) && size <= room {
@@ -293,6 +322,11 @@ fn place(function: &mut Function, modes: &Modes, stays: &Stays) {
         }
     }
     mark(&mut function.body, &stack);
+    let placed: HashSet<usize> = stack.iter().map(|x| families.root(*x)).collect();
+    (0..function.vars.len() as u32)
+        .map(VarId)
+        .filter(|v| placed.contains(&families.root(*v)))
+        .collect()
 }
 
 /// Adds to `reused` the constructors among `sites` that run in a loop

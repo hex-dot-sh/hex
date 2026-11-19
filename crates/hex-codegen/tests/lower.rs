@@ -368,3 +368,95 @@ fn a_release_build_runs_a_for_loop_in_chunks() {
     program.functions = vec![split];
     insta::assert_snapshot!(program.to_string());
 }
+
+/// The IR of the function `name` in a `--release` build of a program
+/// (T200).
+fn release_function(text: &str, name: &str) -> String {
+    let file = SourceFile::new("main.hex", text);
+    let parsed = parse(&file);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &res);
+    let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let program = hex_codegen::lower_release(&file, &parsed.module, &res, &checked)
+        .expect("lowers")
+        .to_string();
+    let start = program.find(&format!("fn {name}(")).expect("the function");
+    let end = start + program[start..].find("\n}\n").expect("its end") + 3;
+    program[start..end].to_string()
+}
+
+#[test]
+fn a_release_build_puts_closures_where_they_are_called() {
+    // T200: `map` and `forEach` are in `main`, with the code of their
+    // closures in the loops. What the first captured, `k`, is read where
+    // it is, and the box of `total`, which the second changes, is the
+    // one `main` made. No closure is built, and none is called.
+    let main = release_function(
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let xs = [1, 2, 3]\n  let k = 10\n  let ys = xs->Array.map(x => x * k)\n  \
+         let mut total = 0\n  ys->Array.forEach(y => {\n    total = total + y\n  })\n  \
+         Console.log(total)\n  Ok()\n}\n",
+        "Main.main",
+    );
+    assert!(!main.contains("call closure"), "{main}");
+    assert!(!main.contains("addr "), "{main}");
+    assert!(!main.contains("call Array."), "{main}");
+    insta::assert_snapshot!(main);
+}
+
+#[test]
+fn a_release_build_keeps_the_objects_of_small_functions_in_the_frame() {
+    // T200: `add` and `dot` are in the loop of `main`, so the three
+    // points never leave it: each is built on the stack, and none in the
+    // memory of another.
+    let main = release_function(
+        "type point = {x: int, y: int}\n\
+         let add = (a: point, b: point): point => {x: a.x + b.x, y: a.y + b.y}\n\
+         let dot = (a: point, b: point): int => a.x * b.x + a.y * b.y\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let mut total = 0\n  for i in 1 to Array.length(args) {\n    \
+         let p = add({x: i, y: 1}, {x: 2, y: i})\n    total = total + dot(p, p)\n  }\n  \
+         Console.log(total)\n  Ok()\n}\n",
+        "Main.main",
+    );
+    assert_eq!(main.matches("on stack").count(), 3, "{main}");
+    assert!(
+        !main.contains("reset") && !main.contains("call Main."),
+        "{main}"
+    );
+    insta::assert_snapshot!(main);
+}
+
+#[test]
+fn a_release_build_keeps_tail_calls_recursion_and_last_uses() {
+    let text = "let rec count = (n: int, acc: int): int => if n == 0 { acc } else { count(n - 1, acc + 1) }\n\
+         let from = (n: int): int => count(n, 0)\n\
+         let start = (n: int): int => from(n + 1)\n\
+         let rec walk = (xs: array<int>, depth: int): int =>\n  \
+         if depth == 0 { 0 } else { xs->Array.reduce(0, (acc, x) => acc + x + walk(xs, depth - 1)) }\n\
+         let ignore = (_tx: Channel.sender<int>): int => 1\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let (tx, _rx) = Channel.bounded(1)\n  tx->Channel.send(start(3))\n  \
+         Console.log(ignore(tx) + walk([1, 2], 2))\n  Ok()\n}\n";
+    // `from` is in `start`, in tail position: its call of `count` is
+    // still a call followed by `return`, a tail call (§5). `count` calls
+    // itself, so it stays a function.
+    let start = release_function(text, "Main.start");
+    assert!(start.contains("call Main.count("), "{start}");
+    assert!(!start.contains("call Main.from("), "{start}");
+    // `reduce` and the closure are in `walk`, which the closure calls: the
+    // function is not put in itself.
+    let walk = release_function(text, "Main.walk");
+    assert!(walk.contains("call Main.walk("), "{walk}");
+    assert!(
+        !walk.contains("call closure") && !walk.contains("call Array."),
+        "{walk}"
+    );
+    // `ignore` reads nothing of the sender, and is in `main`: the sender
+    // is still held up to there, and released there (D31).
+    let main = release_function(text, "Main.main");
+    assert!(!main.contains("call Main.ignore("), "{main}");
+    insta::assert_snapshot!(format!("{start}\n{walk}\n{main}"));
+}

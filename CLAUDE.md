@@ -40,8 +40,9 @@ akhirnya di `docs/bench/m5.md`.
 
 Berikutnya M6: `docs/plan-m6.md` masih draf dan belum disetujui. Yang
 terbawa dari M5:
-- T200–T203 (sisa F12: inlining, string pendek, array record datar,
-  eliminasi cek), yang boleh pindah ke M6 (D122);
+- T201–T203 (sisa F12: string pendek, array record datar, eliminasi
+  cek), yang boleh pindah ke M6 (D122); T200 (inlining di IR Hex untuk
+  `--release`) selesai;
 - Windows (T142–T144) ditunda di semua milestone (D113).
 
 Yang tetap berlaku:

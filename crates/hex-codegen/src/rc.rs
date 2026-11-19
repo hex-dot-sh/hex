@@ -671,7 +671,12 @@ type Shapes = BTreeMap<VarId, Vec<Ty>>;
 /// constructor of fields stored the same way comes after it, and has that constructor
 /// build in its token (see the module). For a function that counts
 /// nothing yet.
+///
+/// First the objects that stay in the function whatever it calls go on
+/// the stack ([`crate::escape::place_local`]); those are left as they
+/// are, neither reset nor built in the memory of another.
 pub fn reuse(function: &mut Function) {
+    let kept = crate::escape::place_local(function);
     let body = std::mem::take(&mut function.body);
     function.body = reuse_block(
         body,
@@ -679,6 +684,7 @@ pub fn reuse(function: &mut Function) {
         &[],
         &Shapes::new(),
         None,
+        &kept,
         &mut function.vars,
     );
 }
@@ -692,6 +698,7 @@ fn reuse_block(
     loops: &[Target],
     shapes: &Shapes,
     inside: Option<&Live>,
+    kept: &Live,
     vars: &mut Vec<Ty>,
 ) -> Vec<Stmt> {
     // What is live before each statement, and after the last.
@@ -719,7 +726,7 @@ fn reuse_block(
         let stmt = std::mem::replace(&mut stmts[i], Stmt::Unreachable);
         result.push(match stmt {
             Stmt::Shape(x, fields) => {
-                if vars[x.0 as usize] == Ty::Obj {
+                if vars[x.0 as usize] == Ty::Obj && !kept.contains(&x) {
                     shapes.insert(x, fields.clone());
                 }
                 Stmt::Shape(x, fields)
@@ -739,8 +746,8 @@ fn reuse_block(
                 }
                 Stmt::If {
                     cond,
-                    then: reuse_block(then, after, loops, &shapes, inside, vars),
-                    else_: reuse_block(else_, after, loops, &shared, inside, vars),
+                    then: reuse_block(then, after, loops, &shapes, inside, kept, vars),
+                    else_: reuse_block(else_, after, loops, &shared, inside, kept, vars),
                 }
             }
             Stmt::Block { label, body } => {
@@ -749,7 +756,7 @@ fn reuse_block(
                     label,
                     exit: after.clone(),
                 });
-                let body = reuse_block(body, after, &nested, &shapes, inside, vars);
+                let body = reuse_block(body, after, &nested, &shapes, inside, kept, vars);
                 Stmt::Block { label, body }
             }
             Stmt::Loop {
@@ -777,8 +784,8 @@ fn reuse_block(
                 // Only what the loop sets may be reset in it, and that has
                 // no shape yet at its start.
                 let none = Shapes::new();
-                let body = reuse_block(body, &next, &nested, &none, Some(&set), vars);
-                let step = reuse_block(step, &head, &nested, &none, Some(&set), vars);
+                let body = reuse_block(body, &next, &nested, &none, Some(&set), kept, vars);
+                let step = reuse_block(step, &head, &nested, &none, Some(&set), kept, vars);
                 shapes.retain(|x, _| !set.contains(x));
                 Stmt::Loop {
                     body,
