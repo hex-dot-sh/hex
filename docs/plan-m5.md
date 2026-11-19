@@ -3369,9 +3369,10 @@ Cara kerja F12:
         (`FUNCTION_ALIGN` di llvm.rs). Dengan 16 byte binary trees
         masih +6%; dengan 32 dan 64 byte +1 sampai +3%.
       - D131 mengusulkan cek hanya untuk nilai bertipe string kalau
-        biayanya lebih dari 1%. Itu **belum dikerjakan**: instruksi
-        +0,7%, penjaga +1,3%, A/B siklus +4%; tipe baru di IR
-        menyentuh 226 tempat di codegen. Ditanyakan.
+        biayanya lebih dari 1%. Hasil ukurnya di perbatasan: instruksi
+        +0,7%, penjaga +1,3%, A/B siklus +4%. **Diputuskan tidak
+        dikerjakan sekarang** (Damaera, 2026-11-19): tipe baru di IR
+        menyentuh 226 tempat di codegen, dan ditinjau lagi saat T202.
     - **Platform:** Linux arm64 di commit T201 lolos: `--quick` (752
       test), suite e2e `--release` dan `HEX_STATS` (tidak naik; baris
       yang turun diganti di baseline stats). Di amd64 teremulasi suite
@@ -3396,6 +3397,8 @@ Cara kerja F12:
     pointer.
   - `option` dari pointer memakai null; tata letak sekarang dicek dulu.
   - **Keputusan dulu:** tata letaknya diputuskan dulu, seperti T201.
+  - **Ditinjau di sini (D131):** tipe sendiri di IR untuk string, supaya
+    cek tanda string pendek hanya dipasang untuk nilai string.
   - **Test:** e2e, `HEX_STATS`, angka JSON dan benchmark T194.
 - [ ] **T203: Eliminasi cek di loop** (Performance plan prioritas 3).
   - **Apa:** cek bounds dan overflow dihapus di IR Hex kalau terbukti

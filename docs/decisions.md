@@ -58,7 +58,7 @@ Masih di sini (2026-11-14):
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
-| D131 | diputuskan | T201 selesai; cek tanda hanya untuk string ditanyakan |
+| D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
 
 ---
 
@@ -2256,8 +2256,8 @@ Masih di sini (2026-11-14):
 - **Hasil** (T201, macOS arm64): JSON 4.600.092 → 3.200.091 alokasi,
   waktu −11%. Cek tanda di `inc`/`dec` untuk semua objek: binary trees
   +0,7% instruksi, +1,3% di penjaga, +4% siklus pada A/B depth 16.
-- **Masih terbuka:** usulan di atas memasang cek hanya untuk nilai
-  bertipe string kalau biayanya lebih dari 1%. Cek bertipe butuh tipe
-  baru di IR (226 tempat di codegen) dan belum dikerjakan; ditanyakan
-  2026-11-19.
-- **Status:** diputuskan (Damaera, 2026-11-19); cek bertipe ditanyakan
+- **Cek hanya untuk nilai bertipe string:** tidak dikerjakan sekarang
+  (Damaera, 2026-11-19). Cek tanda tetap untuk semua objek; biayanya
+  pada binary trees diterima. Tipe string sendiri di IR (226 tempat di
+  codegen) ditinjau lagi saat T202, yang juga mengubah tipe nilai.
+- **Status:** diputuskan (Damaera, 2026-11-19)
