@@ -2826,6 +2826,8 @@ Cara kerja F12:
       dan `hex-ffi`, `lock()` di `tests/share.rs`, `channel.rs`,
       `shared.rs`). Objek arena yang dipertahankan tetap diuji
       `an_arena_left_with_live_objects_is_kept_as_a_leak`.
+    - **Platform:** macOS 734 test; Linux `--quick` lolos di arm64 dan
+      amd64 (733 test masing-masing) dari 585aa5a.
 - [ ] **T196: Jalur cepat RC di kode LLVM** (codegen, D122).
   - **Masalah:** `inc` dan `dec` di `llvm.rs` selalu memanggil `hex_inc`
     dan `hex_dec`, dan LLVM tidak bisa meng-inline runtime Rust.
