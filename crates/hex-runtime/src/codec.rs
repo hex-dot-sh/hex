@@ -196,7 +196,7 @@ pub extern "C" fn hex_bytes_write_message(
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_bytes_encode(text: *const Header, kind: i64) -> *mut Header {
-    let text = std::str::from_utf8_unchecked(crate::string::bytes(text));
+    let text = std::str::from_utf8_unchecked(crate::string::bytes(&text));
     let units = text.encode_utf16();
     let out: Vec<u8> = if kind == 1 {
         units.flat_map(|u| u.to_le_bytes()).collect()
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn hex_bytes_to_base64(
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_bytes_base64_problem(text: *const Header, url: bool) -> i64 {
-    from_base64(crate::string::bytes(text), url)
+    from_base64(crate::string::bytes(&text), url)
         .err()
         .unwrap_or(-1)
 }
@@ -418,7 +418,7 @@ pub unsafe extern "C" fn hex_bytes_base64_problem(text: *const Header, url: bool
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_bytes_from_base64(text: *const Header, url: bool) -> *mut Header {
-    filled(&from_base64(crate::string::bytes(text), url).unwrap_or_default())
+    filled(&from_base64(crate::string::bytes(&text), url).unwrap_or_default())
 }
 
 /// `object` as lowercase hex.
@@ -443,7 +443,7 @@ pub unsafe extern "C" fn hex_bytes_to_hex(object: *const Header) -> *mut Header 
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_bytes_hex_problem(text: *const Header) -> i64 {
-    from_hex(crate::string::bytes(text)).err().unwrap_or(-1)
+    from_hex(crate::string::bytes(&text)).err().unwrap_or(-1)
 }
 
 /// The bytes of the hex `text`, which [`hex_bytes_hex_problem`] accepted.
@@ -453,7 +453,7 @@ pub unsafe extern "C" fn hex_bytes_hex_problem(text: *const Header) -> i64 {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_bytes_from_hex(text: *const Header) -> *mut Header {
-    filled(&from_hex(crate::string::bytes(text)).unwrap_or_default())
+    filled(&from_hex(crate::string::bytes(&text)).unwrap_or_default())
 }
 
 #[cfg(test)]

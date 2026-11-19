@@ -119,7 +119,7 @@ pub(crate) fn text(s: &str) -> *mut Header {
     crate::string::string_of(s.as_bytes())
 }
 
-pub(crate) unsafe fn str_of<'a>(s: *const Header) -> &'a str {
+pub(crate) unsafe fn str_of<V: crate::string::Value>(s: &V) -> &str {
     std::str::from_utf8_unchecked(crate::string::bytes(s))
 }
 
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn hex_net_listen(host: *const Header, port: i64) -> *mut 
             drop_server,
         )
     };
-    let host = str_of(host).to_string();
+    let host = str_of(&host).to_string();
     let Ok(port) = u16::try_from(port) else {
         set_last(OTHER, format!("listen ERR_SOCKET_BAD_PORT {port}"));
         return empty();
@@ -625,7 +625,7 @@ pub unsafe extern "C" fn hex_net_connect(
     port: i64,
     timeout: i64,
 ) -> *mut Header {
-    let socket = connect_to(str_of(host), port, timeout).unwrap_or_else(Socket::empty);
+    let socket = connect_to(str_of(&host), port, timeout).unwrap_or_else(Socket::empty);
     handle(Arc::new(socket), drop_socket)
 }
 
@@ -906,7 +906,7 @@ pub extern "C" fn hex_net_problem() -> *mut Header {
 /// `host` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_dns_lookup(host: *const Header) -> *mut Header {
-    let host = str_of(host).to_string();
+    let host = str_of(&host).to_string();
     let mut found: Vec<String> = Vec::new();
     if let Some(addrs) = resolve(&host, 0) {
         for addr in addrs {
@@ -1009,7 +1009,7 @@ pub extern "C" fn hex_dgram_create(v6: bool) -> *mut Header {
 #[no_mangle]
 pub unsafe extern "C" fn hex_dgram_bind(socket: *const Header, host: *const Header, port: i64) {
     let socket = inner_of::<Datagram>(socket);
-    let host = str_of(host);
+    let host = str_of(&host);
     let Ok(port) = u16::try_from(port) else {
         set_last(OTHER, format!("bind ERR_SOCKET_BAD_PORT {port}"));
         return;
@@ -1046,7 +1046,7 @@ pub unsafe extern "C" fn hex_dgram_send(
         set_last(OTHER, format!("send ERR_SOCKET_BAD_PORT {port}"));
         return;
     };
-    let Some(target) = socket.target(str_of(host), port) else {
+    let Some(target) = socket.target(str_of(&host), port) else {
         return;
     };
     let pair = match socket.bound.get() {

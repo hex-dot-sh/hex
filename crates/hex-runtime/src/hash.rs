@@ -101,7 +101,7 @@ pub extern "C" fn hex_hash_finish(hash: i64) -> i64 {
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_hash_string(object: *const Header) -> i64 {
-    hash_slice(crate::string::bytes(object))
+    hash_slice(crate::string::bytes(&object))
 }
 
 /// The hash of the bytes of `object`.

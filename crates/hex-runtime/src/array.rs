@@ -109,22 +109,23 @@ pub extern "C" fn hex_array_with_capacity(cap: i64, size: u64, objects: bool) ->
 pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Header) -> *mut Header {
     // The size first, then one string of it (T91).
     let count = len(object);
-    let sep = crate::string::bytes(sep);
+    let sep = crate::string::bytes(&sep);
     let total = (0..count)
-        .map(|i| crate::string::bytes(object_at(object, i)).len())
+        .map(|i| crate::string::bytes(&object_at(object, i)).len())
         .sum::<usize>()
         + sep.len() * count.saturating_sub(1) as usize;
-    let (joined, mut at) = crate::string::new_uninit(total);
-    for index in 0..count {
-        if index > 0 {
-            std::ptr::copy_nonoverlapping(sep.as_ptr(), at, sep.len());
-            at = at.add(sep.len());
+    crate::string::build(total, |mut at| {
+        for index in 0..count {
+            if index > 0 {
+                std::ptr::copy_nonoverlapping(sep.as_ptr(), at, sep.len());
+                at = at.add(sep.len());
+            }
+            let part = object_at(object, index);
+            let part = crate::string::bytes(&part);
+            std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
+            at = at.add(part.len());
         }
-        let part = crate::string::bytes(object_at(object, index));
-        std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
-        at = at.add(part.len());
-    }
-    joined
+    })
 }
 
 /// Whether `object` can be changed in place: it owns its buffer and this
@@ -381,7 +382,7 @@ mod tests {
     fn strings(texts: &[&str]) -> Vec<*mut Header> {
         texts
             .iter()
-            .map(|s| unsafe { hex_string_new(s.as_ptr(), s.len() as u64) })
+            .map(|s| crate::string::string_object(s.as_bytes()))
             .collect()
     }
 
@@ -392,7 +393,7 @@ mod tests {
         unsafe {
             let array = of_objects(&strings(&["a", "bc"]));
             assert_eq!(len(array), 2);
-            assert_eq!(bytes(object_at(array, 1)), b"bc");
+            assert_eq!(bytes(&object_at(array, 1)), b"bc");
             assert_eq!(live_objects(), live + 3);
             hex_dec(array);
         }
@@ -408,17 +409,17 @@ mod tests {
             let rest = hex_array_slice(array, 1);
             let last = hex_array_slice(rest, 1);
             assert_eq!((len(rest), len(last)), (2, 1));
-            assert_eq!(bytes(object_at(last, 0)), b"c");
+            assert_eq!(bytes(&object_at(last, 0)), b"c");
             assert_eq!(owner(last), array);
             assert!(!hex_array_is_unique(rest));
             // The owner lives on until its last slice goes.
             hex_dec(array);
             hex_dec(rest);
-            assert_eq!(bytes(object_at(last, 0)), b"c");
+            assert_eq!(bytes(&object_at(last, 0)), b"c");
             let copy = hex_array_copy(last);
             assert!(hex_array_is_unique(copy));
             hex_dec(last);
-            assert_eq!(bytes(object_at(copy, 0)), b"c");
+            assert_eq!(bytes(&object_at(copy, 0)), b"c");
             hex_dec(copy);
         }
         assert_eq!(live_objects(), live);
@@ -432,7 +433,7 @@ mod tests {
             let array = of_objects(&strings(&["a", "b", "c"]));
             let texts = |array| {
                 (0..len(array))
-                    .map(|i| bytes(object_at(array, i)).to_vec())
+                    .map(|i| bytes(&object_at(array, i)).to_vec())
                     .collect::<Vec<_>>()
             };
             hex_array_remove(array, 2);
@@ -493,14 +494,14 @@ mod tests {
             let array = of_objects(&strings(&["a", "bc", ""]));
             let sep = hex_string_new(", ".as_ptr(), 2);
             let joined = hex_array_join(array, sep);
-            assert_eq!(bytes(joined), b"a, bc, ");
+            assert_eq!(bytes(&joined), b"a, bc, ");
             let empty = hex_array_with_capacity(10, 8, true);
             assert_eq!(len(empty), 0);
             let index = hex_array_push_slot(empty);
             assert_eq!((index, field::<u64>(empty, CAP).read()), (0, 10));
             field::<u64>(empty, LEN).write(0);
             let nothing = hex_array_join(empty, sep);
-            assert_eq!(bytes(nothing), b"");
+            assert_eq!(bytes(&nothing), b"");
             for object in [array, sep, joined, empty, nothing] {
                 hex_dec(object);
             }
@@ -513,7 +514,7 @@ mod tests {
         let _lock = test_lock();
         let text = hex_index_message(5, 3);
         assert_eq!(
-            unsafe { bytes(text) },
+            unsafe { bytes(&text) },
             b"index 5 out of bounds for array of length 3"
         );
         unsafe { hex_dec(text) };

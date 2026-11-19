@@ -31,7 +31,7 @@ pub extern "C" fn hex_flag_program() -> *mut Header {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_flag_asked(text: *const Header) {
-    let text = String::from_utf8_lossy(unsafe { crate::string::bytes(text) }).into_owned();
+    let text = String::from_utf8_lossy(unsafe { crate::string::bytes(&text) }).into_owned();
     *HELP.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
 }
 

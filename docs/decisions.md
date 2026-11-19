@@ -58,7 +58,7 @@ Masih di sini (2026-11-14):
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
-| D131 | terbuka | T201 (tata letak string) |
+| D131 | diputuskan | T201 selesai; cek tanda hanya untuk string ditanyakan |
 
 ---
 
@@ -2251,4 +2251,13 @@ Masih di sini (2026-11-14):
     itu hanya dipasang untuk nilai bertipe string (tipe sendiri di IR).
   - (b) tidak menutup (a): kalau data nyata menunjukkan string 8–15
     byte penting, lebar nilai bisa diputuskan lagi nanti.
-- **Status:** terbuka
+- **Keputusan:** (b), sesuai usulan. Kalimat di overview, Data layout,
+  diganti: 15 byte menjadi 7 byte, di dalam nilainya.
+- **Hasil** (T201, macOS arm64): JSON 4.600.092 → 3.200.091 alokasi,
+  waktu −11%. Cek tanda di `inc`/`dec` untuk semua objek: binary trees
+  +0,7% instruksi, +1,3% di penjaga, +4% siklus pada A/B depth 16.
+- **Masih terbuka:** usulan di atas memasang cek hanya untuk nilai
+  bertipe string kalau biayanya lebih dari 1%. Cek bertipe butuh tipe
+  baru di IR (226 tempat di codegen) dan belum dikerjakan; ditanyakan
+  2026-11-19.
+- **Status:** diputuskan (Damaera, 2026-11-19); cek bertipe ditanyakan

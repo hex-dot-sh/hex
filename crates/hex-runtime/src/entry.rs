@@ -156,8 +156,8 @@ mod tests {
         unsafe {
             let array = program_args(3, argv.as_ptr());
             assert_eq!(array::len(array), 2);
-            assert_eq!(crate::string::bytes(array::object_at(array, 0)), b"--port");
-            assert_eq!(crate::string::bytes(array::object_at(array, 1)), b"8080");
+            assert_eq!(crate::string::bytes(&array::object_at(array, 0)), b"--port");
+            assert_eq!(crate::string::bytes(&array::object_at(array, 1)), b"8080");
             hex_dec(array);
         }
         assert_eq!(live_objects(), live);

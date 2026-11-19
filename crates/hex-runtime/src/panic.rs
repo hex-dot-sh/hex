@@ -113,7 +113,7 @@ pub unsafe extern "C" fn hex_panic_string(
     line: u32,
     col: u32,
 ) {
-    let message = String::from_utf8_lossy(string::bytes(message)).into_owned();
+    let message = String::from_utf8_lossy(string::bytes(&message)).into_owned();
     let file = text(file, file_len);
     record(&message, Some((file, line, col)))
 }

@@ -811,6 +811,11 @@ enum Step {
     Index(VarId, Span, Ty),
 }
 
+/// What a slot holds while its object is taken out to be changed: the
+/// value of the empty short string (`hex_runtime::string::inline`), which
+/// is no object, so nothing counts it.
+const HOLE: i128 = 1;
+
 /// Where each field starts, in 8-byte slots, for fields stored as `tys`:
 /// one slot each, two for a 128-bit integer, none for a `unit`.
 fn slots(tys: &[Ty]) -> Vec<Option<u32>> {
@@ -1422,10 +1427,12 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// their steps, to put back with [`Self::put_back`]. The indexes were
     /// checked by [`Self::check_place`].
     ///
-    /// The hole a part leaves holds null until it is put back (R6), which
-    /// releasing skips: a panic meanwhile, in the code that changes the
-    /// part or as a cancelled task stops, releases the part only as the
-    /// variable that holds it, not again with its parent.
+    /// The hole a part leaves holds no object until it is put back (R6),
+    /// which releasing skips: a panic meanwhile, in the code that changes
+    /// the part or as a cancelled task stops, releases the part only as
+    /// the variable that holds it, not again with its parent. What it
+    /// holds is the value of an empty short string ([`HOLE`], D131), so
+    /// the one test compiled code makes before it counts covers both.
     fn take_all(&mut self, root: VarId, steps: Vec<(Step, Type)>) -> (VarId, Vec<(VarId, Step)>) {
         let mut object = root;
         let mut taken = Vec::new();
@@ -1437,8 +1444,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let part = self.let_(stored, Value::Field(object, slot));
                     self.push(Stmt::DecField(object, slot));
                     if stored == Ty::Obj {
-                        let null = self.let_(arrays::U64, Value::Const(Const::Int(0)));
-                        self.push(Stmt::Store(object, slot, null));
+                        let hole = self.let_(arrays::U64, Value::Const(Const::Int(HOLE)));
+                        self.push(Stmt::Store(object, slot, hole));
                     }
                     part
                 }
@@ -1447,8 +1454,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let part = self.let_(stored, Value::Element(object, index));
                     self.push(Stmt::DecElement(object, index));
                     if stored == Ty::Obj {
-                        let null = self.let_(arrays::U64, Value::Const(Const::Int(0)));
-                        self.push(Stmt::StoreElement(object, index, null));
+                        let hole = self.let_(arrays::U64, Value::Const(Const::Int(HOLE)));
+                        self.push(Stmt::StoreElement(object, index, hole));
                     }
                     part
                 }

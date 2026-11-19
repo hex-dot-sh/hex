@@ -1,7 +1,21 @@
-//! Strings: immutable UTF-8 bytes in an object (§2, D13).
+//! Strings: immutable UTF-8 bytes in an object (§2, D13), or, for a
+//! string of at most [`INLINE_MAX`] bytes, in the value itself (D131).
 //!
-//! Layout: the [`Header`], the length in bytes as a `u64`, then the bytes.
-//! A literal is a static object of the same layout in the program's data.
+//! Layout of the object: the [`Header`], the length in bytes as a `u64`,
+//! then the bytes. A literal is a static object of the same layout in the
+//! program's data.
+//!
+//! A short string is no object: its value, where a longer string has the
+//! address of its object, holds the text. The lowest bit is 1, which no
+//! address has, as objects are aligned to 8 bytes; the three bits above
+//! it are the length; and the seven bytes above the lowest are the text,
+//! the first byte lowest, the rest zero. So nothing is allocated for it
+//! and nothing counted, two short strings are equal when their values
+//! are, and [`bytes`] reads the text out of the variable that holds the
+//! value. What makes a string ([`hex_string_new`], [`build`]) makes a
+//! short one this way; a string written in parts (a template, an append)
+//! may stay an object however short it ends up, so a short text is not
+//! always in this form.
 //!
 //! A string's object may be larger than its text: what its `size` says
 //! beyond the bytes is room for more, which a string nothing else holds
@@ -14,6 +28,60 @@ use std::sync::atomic::Ordering;
 /// Where the bytes of a string start.
 pub const STRING_DATA: usize = HEADER_SIZE + 8;
 
+/// The most bytes of a string held in its value (D131).
+pub const INLINE_MAX: usize = 7;
+
+// The text of a short string is read from the bytes of its value, the
+// lowest first.
+#[cfg(target_endian = "big")]
+compile_error!("short strings are laid out for a little-endian target");
+
+/// Whether `value` is a short string, held in the value itself, and no
+/// object: nothing to count, share or copy.
+#[inline]
+pub fn is_inline(value: *const Header) -> bool {
+    value as usize & 1 != 0
+}
+
+/// The value of the short string `text`, as a number, or `None` when
+/// `text` is longer than [`INLINE_MAX`] bytes: what the compiler writes
+/// for a short literal.
+#[inline]
+pub fn inline_word(text: &[u8]) -> Option<u64> {
+    if text.len() > INLINE_MAX {
+        return None;
+    }
+    let mut word = [0u8; 8];
+    word[0] = ((text.len() as u8) << 1) | 1;
+    word[1..1 + text.len()].copy_from_slice(text);
+    Some(u64::from_le_bytes(word))
+}
+
+/// The value of the short string `text`, of at most [`INLINE_MAX`] bytes.
+#[inline]
+pub fn inline(text: &[u8]) -> *mut Header {
+    let word = inline_word(text).expect("a short string");
+    word as usize as *mut Header
+}
+
+/// A value that is a string: the address of its object, or the short
+/// string itself.
+pub trait Value: Copy {
+    fn address(self) -> *const Header;
+}
+
+impl Value for *const Header {
+    fn address(self) -> *const Header {
+        self
+    }
+}
+
+impl Value for *mut Header {
+    fn address(self) -> *const Header {
+        self
+    }
+}
+
 /// A new string with a copy of `len` bytes at `bytes`, which must be UTF-8.
 ///
 /// # Safety
@@ -21,6 +89,9 @@ pub const STRING_DATA: usize = HEADER_SIZE + 8;
 /// `bytes` must point to `len` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header {
+    if len as usize <= INLINE_MAX {
+        return inline(std::slice::from_raw_parts(bytes, len as usize));
+    }
     let object = hex_alloc((STRING_DATA as u64) + len, None);
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(len);
@@ -28,14 +99,32 @@ pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Head
     object
 }
 
-/// A new string of `len` bytes, whose bytes the caller writes at the
-/// address it also gives.
+/// A new string of `len` bytes, which `fill` writes at the address it is
+/// given: in the string's object, or, for a short string, in a buffer
+/// its value is then made of.
+///
+/// # Safety
+///
+/// `fill` must write `len` bytes of UTF-8 there.
+pub unsafe fn build(len: usize, fill: impl FnOnce(*mut u8)) -> *mut Header {
+    if len <= INLINE_MAX {
+        let mut text = [0u8; INLINE_MAX];
+        fill(text.as_mut_ptr());
+        return inline(&text[..len]);
+    }
+    let (object, at) = new_uninit(len);
+    fill(at);
+    object
+}
+
+/// A new string object of `len` bytes, whose bytes the caller writes at
+/// the address it also gives.
 ///
 /// # Safety
 ///
 /// The caller must write `len` bytes of UTF-8 there before the string is
 /// used.
-pub unsafe fn new_uninit(len: usize) -> (*mut Header, *mut u8) {
+unsafe fn new_uninit(len: usize) -> (*mut Header, *mut u8) {
     let Some(size) = STRING_DATA.checked_add(len) else {
         crate::panic::panic_message("out of memory", None)
     };
@@ -43,6 +132,18 @@ pub unsafe fn new_uninit(len: usize) -> (*mut Header, *mut u8) {
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
     (object, base.add(STRING_DATA))
+}
+
+/// A string object with the UTF-8 bytes `text`, however short: as a
+/// template leaves one, and for what must be an object, such as a test
+/// that counts or shares one.
+pub fn string_object(text: &[u8]) -> *mut Header {
+    // SAFETY: the bytes are written before the string is given.
+    unsafe {
+        let (object, at) = new_uninit(text.len());
+        std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len());
+        object
+    }
 }
 
 /// A new string with the UTF-8 bytes `text`.
@@ -58,14 +159,14 @@ pub fn string_of(text: &[u8]) -> *mut Header {
 ///
 /// Each part must be a live string.
 pub unsafe fn joined(parts: &[*const Header]) -> *mut Header {
-    let total = parts.iter().map(|p| bytes(*p).len()).sum();
-    let (object, mut at) = new_uninit(total);
-    for part in parts {
-        let part = bytes(*part);
-        std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
-        at = at.add(part.len());
-    }
-    object
+    let total = parts.iter().map(|p| bytes(p).len()).sum();
+    build(total, |mut at| {
+        for part in parts {
+            let part = bytes(part);
+            std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
+            at = at.add(part.len());
+        }
+    })
 }
 
 /// `a`, which the caller hands over, with room after its text for `extra`
@@ -86,10 +187,21 @@ pub unsafe fn joined(parts: &[*const Header]) -> *mut Header {
 /// string returned has the length of `a`, which the caller sets once it
 /// has written the bytes.
 unsafe fn with_room(a: *mut Header, extra: usize) -> *mut Header {
-    let len = bytes(a).len();
+    let text = bytes(&a);
+    let len = text.len();
     let Some(need) = (STRING_DATA + len).checked_add(extra) else {
         crate::panic::panic_message("out of memory", None)
     };
+    if is_inline(a) {
+        // A short string has no memory to grow in: an object with its
+        // text, and room as for a first append.
+        let size = need.saturating_add((need / 8).max(16));
+        let object = hex_alloc(size as u64, None);
+        let base = object as *mut u8;
+        (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
+        std::ptr::copy_nonoverlapping(text.as_ptr(), base.add(STRING_DATA), len);
+        return object;
+    }
     let count = count_word(a);
     // As in `hex_is_unique`: the threads that released the other
     // references are done with it.
@@ -130,6 +242,16 @@ unsafe fn with_room(a: *mut Header, extra: usize) -> *mut Header {
 ///
 /// As [`with_room`]; `text` must not be the bytes of `a`.
 pub(crate) unsafe fn append_bytes(a: *mut Header, text: &[u8]) -> *mut Header {
+    if is_inline(a) {
+        let start = bytes(&a);
+        if start.len() + text.len() <= INLINE_MAX {
+            // Still short: no object.
+            let mut all = [0u8; INLINE_MAX];
+            all[..start.len()].copy_from_slice(start);
+            all[start.len()..start.len() + text.len()].copy_from_slice(text);
+            return inline(&all[..start.len() + text.len()]);
+        }
+    }
     let object = with_room(a, text.len());
     let base = object as *mut u8;
     let len = (base.add(HEADER_SIZE) as *const u64).read() as usize;
@@ -141,13 +263,24 @@ pub(crate) unsafe fn append_bytes(a: *mut Header, text: &[u8]) -> *mut Header {
 /// `a`, handed over, followed by the strings `parts`, which are borrowed
 /// and none of which is `a`.
 unsafe fn appended(a: *mut Header, parts: &[*const Header]) -> *mut Header {
-    let extra = parts.iter().map(|p| bytes(*p).len()).sum();
+    let extra: usize = parts.iter().map(|p| bytes(p).len()).sum();
+    if is_inline(a) && bytes(&a).len() + extra <= INLINE_MAX {
+        // Still short: no object.
+        let mut all = [0u8; INLINE_MAX];
+        let mut len = 0;
+        for part in std::iter::once(&(a as *const Header)).chain(parts) {
+            let part = bytes(part);
+            all[len..len + part.len()].copy_from_slice(part);
+            len += part.len();
+        }
+        return inline(&all[..len]);
+    }
     let object = with_room(a, extra);
     let base = object as *mut u8;
     let len = (base.add(HEADER_SIZE) as *const u64).read() as usize;
     let mut at = base.add(STRING_DATA + len);
     for part in parts {
-        let part = bytes(*part);
+        let part = bytes(part);
         std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
         at = at.add(part.len());
     }
@@ -217,7 +350,7 @@ pub extern "C" fn hex_string_with(room: u64) -> *mut Header {
 /// `a` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_start(a: *const Header, room: u64) -> *mut Header {
-    let text = bytes(a);
+    let text = bytes(&a);
     let Some(size) = ((STRING_DATA + text.len()) as u64).checked_add(room) else {
         crate::panic::panic_message("out of memory", None)
     };
@@ -344,7 +477,7 @@ pub unsafe extern "C" fn hex_string_append_char(a: *mut Header, c: u32) -> *mut 
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_length(object: *const Header) -> i64 {
-    bytes(object).len() as i64
+    bytes(&object).len() as i64
 }
 
 /// Whether two strings have the same bytes.
@@ -354,7 +487,9 @@ pub unsafe extern "C" fn hex_string_length(object: *const Header) -> i64 {
 /// Both must be live strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_eq(a: *const Header, b: *const Header) -> bool {
-    std::ptr::eq(a, b) || bytes(a) == bytes(b)
+    // The same object, or the same short string; two short strings that
+    // differ are not equal, without a look at their bytes (D131).
+    std::ptr::eq(a, b) || (!(is_inline(a) && is_inline(b)) && bytes(&a) == bytes(&b))
 }
 
 /// -1, 0 or 1 as `a` sorts before, with or after `b`: byte by byte, which
@@ -365,10 +500,10 @@ pub unsafe extern "C" fn hex_string_eq(a: *const Header, b: *const Header) -> bo
 /// Both must be live strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_compare(a: *const Header, b: *const Header) -> i64 {
-    bytes(a).cmp(bytes(b)) as i64
+    bytes(&a).cmp(bytes(&b)) as i64
 }
 
-unsafe fn text<'a>(object: *const Header) -> &'a str {
+unsafe fn text<V: Value>(object: &V) -> &str {
     std::str::from_utf8_unchecked(bytes(object))
 }
 
@@ -383,7 +518,7 @@ fn string(text: &str) -> *mut Header {
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim(object: *const Header) -> *mut Header {
-    string(text(object).trim())
+    string(text(&object).trim())
 }
 
 /// The parts of `object` between the places `sep` occurs, empty ones
@@ -398,7 +533,7 @@ pub unsafe extern "C" fn hex_string_split(
     object: *const Header,
     sep: *const Header,
 ) -> *mut Header {
-    let (whole, sep) = (text(object), text(sep));
+    let (whole, sep) = (text(&object), text(&sep));
     let parts: Vec<*mut Header> = if sep.is_empty() {
         whole
             .chars()
@@ -418,7 +553,7 @@ pub unsafe extern "C" fn hex_string_starts_with(
     object: *const Header,
     prefix: *const Header,
 ) -> bool {
-    bytes(object).starts_with(bytes(prefix))
+    bytes(&object).starts_with(bytes(&prefix))
 }
 
 /// # Safety
@@ -429,7 +564,7 @@ pub unsafe extern "C" fn hex_string_ends_with(
     object: *const Header,
     suffix: *const Header,
 ) -> bool {
-    bytes(object).ends_with(bytes(suffix))
+    bytes(&object).ends_with(bytes(&suffix))
 }
 
 /// The characters of `object`, as an `array<char>` (`String.chars`).
@@ -439,7 +574,7 @@ pub unsafe extern "C" fn hex_string_ends_with(
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_chars(object: *const Header) -> *mut Header {
-    let chars: Vec<u32> = text(object).chars().map(u32::from).collect();
+    let chars: Vec<u32> = text(&object).chars().map(u32::from).collect();
     let array = crate::array::hex_array_new(chars.len() as u64, 4, false);
     if !chars.is_empty() {
         std::ptr::copy_nonoverlapping(
@@ -464,7 +599,7 @@ fn index_in(index: i64, len: i64) -> i64 {
 /// The byte range `String.slice(object, start, end)` takes; empty when the
 /// start is not before the end.
 unsafe fn slice_range(object: *const Header, start: i64, end: i64) -> (usize, usize) {
-    let len = text(object).len() as i64;
+    let len = text(&object).len() as i64;
     let (from, to) = (index_in(start, len), index_in(end, len));
     (from as usize, to.max(from) as usize)
 }
@@ -472,7 +607,7 @@ unsafe fn slice_range(object: *const Header, start: i64, end: i64) -> (usize, us
 /// Why `String.slice(object, start, end)` cannot be taken, if it cannot:
 /// a bound cuts a character.
 unsafe fn slice_problem(object: *const Header, start: i64, end: i64) -> Option<String> {
-    let whole = text(object);
+    let whole = text(&object);
     let (from, to) = slice_range(object, start, end);
     for at in [from, to] {
         if !whole.is_char_boundary(at) {
@@ -521,7 +656,7 @@ pub unsafe extern "C" fn hex_string_slice(
     end: i64,
 ) -> *mut Header {
     let (from, to) = slice_range(object, start, end);
-    let part = &bytes(object)[from..to];
+    let part = &bytes(&object)[from..to];
     hex_string_new(part.as_ptr(), part.len() as u64)
 }
 
@@ -532,7 +667,7 @@ pub unsafe extern "C" fn hex_string_slice(
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim_start(object: *const Header) -> *mut Header {
-    string(text(object).trim_start())
+    string(text(&object).trim_start())
 }
 
 /// `String.trimEnd`.
@@ -542,7 +677,7 @@ pub unsafe extern "C" fn hex_string_trim_start(object: *const Header) -> *mut He
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim_end(object: *const Header) -> *mut Header {
-    string(text(object).trim_end())
+    string(text(&object).trim_end())
 }
 
 /// The byte offset of the first `part` in `object`, or -1.
@@ -552,7 +687,7 @@ pub unsafe extern "C" fn hex_string_trim_end(object: *const Header) -> *mut Head
 /// Both must be live strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_index_of(object: *const Header, part: *const Header) -> i64 {
-    text(object).find(text(part)).map_or(-1, |at| at as i64)
+    text(&object).find(text(&part)).map_or(-1, |at| at as i64)
 }
 
 /// The byte offset of the last `part` in `object`, or -1.
@@ -565,7 +700,7 @@ pub unsafe extern "C" fn hex_string_last_index_of(
     object: *const Header,
     part: *const Header,
 ) -> i64 {
-    text(object).rfind(text(part)).map_or(-1, |at| at as i64)
+    text(&object).rfind(text(&part)).map_or(-1, |at| at as i64)
 }
 
 /// `object` with the first `pattern` replaced by `with`, taken as it is
@@ -580,7 +715,7 @@ pub unsafe extern "C" fn hex_string_replace(
     pattern: *const Header,
     with: *const Header,
 ) -> *mut Header {
-    string(&text(object).replacen(text(pattern), text(with), 1))
+    string(&text(&object).replacen(text(&pattern), text(&with), 1))
 }
 
 /// `object` with every `pattern` replaced by `with`; an empty pattern
@@ -595,7 +730,7 @@ pub unsafe extern "C" fn hex_string_replace_all(
     pattern: *const Header,
     with: *const Header,
 ) -> *mut Header {
-    string(&text(object).replace(text(pattern), text(with)))
+    string(&text(&object).replace(text(&pattern), text(&with)))
 }
 
 /// `String.toUpperCase`: Unicode's full mapping, so `"ß"` gives `"SS"`.
@@ -605,7 +740,7 @@ pub unsafe extern "C" fn hex_string_replace_all(
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_upper(object: *const Header) -> *mut Header {
-    string(&text(object).to_uppercase())
+    string(&text(&object).to_uppercase())
 }
 
 /// `String.toLowerCase`, with a final sigma as `ς`.
@@ -615,7 +750,7 @@ pub unsafe extern "C" fn hex_string_upper(object: *const Header) -> *mut Header 
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_lower(object: *const Header) -> *mut Header {
-    string(&text(object).to_lowercase())
+    string(&text(&object).to_lowercase())
 }
 
 /// `object` `count` times; the caller checked that `count` is not negative.
@@ -628,7 +763,7 @@ pub unsafe extern "C" fn hex_string_repeat(object: *const Header, count: i64) ->
     // Not `str::repeat`, which panics inside this `extern "C"` function
     // when the size overflows, and aborts (R7): `String.repeat` checks
     // that first, and a size too big to allocate is out of memory.
-    let part = bytes(object);
+    let part = bytes(&object);
     let count = usize::try_from(count).unwrap_or(0);
     let Some(total) = part.len().checked_mul(count) else {
         crate::panic::panic_message("out of memory", None)
@@ -655,7 +790,7 @@ pub unsafe extern "C" fn hex_string_pad(
     pad: *const Header,
     at_start: bool,
 ) -> *mut Header {
-    let (whole, pad) = (text(object), text(pad));
+    let (whole, pad) = (text(&object), text(&pad));
     let have = whole.chars().count() as i64;
     if have >= length || pad.is_empty() {
         return string(whole);
@@ -668,12 +803,21 @@ pub unsafe extern "C" fn hex_string_pad(
     }
 }
 
-/// The bytes of the string `object`, which the caller keeps alive.
+/// The bytes of the string in `value`, which the caller keeps alive: in
+/// its object, or, for a short string, in `value` itself, which is why it
+/// is given by reference and the bytes last as long as it does (D131).
 ///
 /// # Safety
 ///
-/// `object` must be a live string.
-pub unsafe fn bytes<'a>(object: *const Header) -> &'a [u8] {
+/// `value` must be a live string.
+#[inline]
+pub unsafe fn bytes<V: Value>(value: &V) -> &[u8] {
+    let object = value.address();
+    if is_inline(object) {
+        let len = (object as usize >> 1) & INLINE_MAX;
+        // The seven bytes above the lowest of the value.
+        return std::slice::from_raw_parts((value as *const V as *const u8).add(1), len);
+    }
     let base = object as *const u8;
     let len = (base.add(HEADER_SIZE) as *const u64).read();
     std::slice::from_raw_parts(base.add(STRING_DATA), len as usize)
@@ -689,25 +833,84 @@ mod tests {
         let _lock = test_lock();
         let live = live_objects();
         unsafe {
-            let text = "héllo";
+            let text = "héllo, wörld";
             let s = hex_string_new(text.as_ptr(), text.len() as u64);
-            assert_eq!(bytes(s), text.as_bytes());
-            assert_eq!(hex_string_length(s), 6);
+            assert_eq!(bytes(&s), text.as_bytes());
+            assert_eq!(hex_string_length(s), 14);
             assert_eq!((*s).size, (STRING_DATA + text.len()) as u64);
             hex_dec(s);
         }
         assert_eq!(live_objects(), live);
     }
 
+    #[test]
+    fn a_short_string_is_held_in_its_value() {
+        // D131: up to seven bytes are in the value, with nothing
+        // allocated, counted or shared, and read as any other string.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            for text in ["", "a", "héllo", "1234567"] {
+                let s = hex_string_new(text.as_ptr(), text.len() as u64);
+                assert!(is_inline(s), "{text}");
+                assert_eq!(live_objects(), live, "{text}");
+                assert_eq!(bytes(&s), text.as_bytes());
+                assert_eq!(hex_string_length(s), text.len() as i64);
+                hex_inc(s);
+                hex_share(s);
+                hex_dec(s);
+                hex_dec(s);
+                assert!(!crate::object::hex_is_unique(s));
+                // The same text in an object is the same string.
+                let object = string_object(text.as_bytes());
+                assert!(!is_inline(object));
+                assert!(hex_string_eq(s, object) && hex_string_eq(object, s));
+                assert_eq!(hex_string_compare(s, object), 0);
+                assert_eq!(
+                    crate::hash::hex_hash_string(s),
+                    crate::hash::hex_hash_string(object)
+                );
+                hex_dec(object);
+            }
+            let a = hex_string_new("abc".as_ptr(), 3);
+            let b = hex_string_new("abd".as_ptr(), 3);
+            assert!(!hex_string_eq(a, b));
+            assert_eq!(hex_string_compare(a, b), -1);
+            // Eight bytes are an object.
+            let long = hex_string_new("12345678".as_ptr(), 8);
+            assert!(!is_inline(long));
+            // An append that stays short makes no object; one that does
+            // not makes an object with the text of both.
+            let abcd = hex_string_append(a, hex_string_new("d".as_ptr(), 1));
+            assert!(is_inline(abcd));
+            assert_eq!(bytes(&abcd), b"abcd");
+            let grown = hex_string_append(abcd, long);
+            assert!(!is_inline(grown));
+            assert_eq!(bytes(&grown), b"abcd12345678");
+            hex_dec(grown);
+            hex_dec(long);
+            // The parts of a longer string that are short are values too.
+            let comma = hex_string_new(",".as_ptr(), 1);
+            let list = string_object(b"ab,cdefghijkl,");
+            let parts = hex_string_split(list, comma);
+            assert!(is_inline(crate::array::object_at(parts, 0)));
+            assert!(!is_inline(crate::array::object_at(parts, 1)));
+            assert!(is_inline(crate::array::object_at(parts, 2)));
+            assert_eq!(strings_of(parts), ["ab", "cdefghijkl", ""]);
+            hex_dec(list);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
     fn owned(object: *mut Header) -> String {
-        let s = unsafe { text(object) }.to_string();
+        let s = unsafe { text(&object) }.to_string();
         unsafe { hex_dec(object) };
         s
     }
 
     fn strings_of(array: *mut Header) -> Vec<String> {
         let parts = (0..unsafe { crate::array::len(array) })
-            .map(|i| unsafe { text(crate::array::object_at(array, i)) }.to_string())
+            .map(|i| unsafe { text(&crate::array::object_at(array, i)) }.to_string())
             .collect();
         unsafe { hex_dec(array) };
         parts
@@ -837,10 +1040,10 @@ mod tests {
                 let before = s;
                 s = hex_string_append(s, part);
                 moves += usize::from(s != before);
-                assert_eq!(bytes(s).len(), 2 * i);
+                assert_eq!(bytes(&s).len(), 2 * i);
             }
             assert!(moves < 40, "{moves} copies for 10000 appends");
-            assert!(text(s).bytes().step_by(2).all(|b| b == b'a'));
+            assert!(text(&s).bytes().step_by(2).all(|b| b == b'a'));
             assert_eq!((*s).rc, 1);
             // With room asked for first, the parts after it all fit.
             let t = hex_string_start(part, 30);
@@ -855,7 +1058,7 @@ mod tests {
             u = hex_string_append_char(u, 'é' as u32);
             assert_eq!(u, t);
             assert_eq!(
-                text(u),
+                text(&u),
                 "abab-922337203685477580818446744073709551615falseé"
             );
             u = hex_string_append_f64(u, -0.0);
@@ -865,9 +1068,9 @@ mod tests {
             u = hex_string_append_f64(u, f64::NAN);
             u = hex_string_append_i64(u, 0);
             assert!(
-                text(u).ends_with("é-0.01e21-Infinity0.1NaN0"),
+                text(&u).ends_with("é-0.01e21-Infinity0.1NaN0"),
                 "{}",
-                text(u)
+                text(&u)
             );
             for object in [part, s, u] {
                 hex_dec(object);
@@ -888,7 +1091,7 @@ mod tests {
             hex_inc(held);
             let copy = hex_string_append(held, part);
             assert_ne!(copy, held);
-            assert_eq!((text(held), text(copy)), ("held", "held!"));
+            assert_eq!((text(&held), text(&copy)), ("held", "held!"));
             assert_eq!((*held).rc, 1);
             // The size they make, with no room kept.
             assert_eq!((*copy).size, (STRING_DATA + 5) as u64);
@@ -897,11 +1100,11 @@ mod tests {
             hex_inc(held);
             let copy2 = hex_string_append_i64(held, 7);
             assert_ne!(copy2, held);
-            assert_eq!((text(held), text(copy2)), ("held", "held7"));
+            assert_eq!((text(&held), text(&copy2)), ("held", "held7"));
             // The last reference to a shared one: its owner's again.
             let same = hex_string_append(held, part);
             assert_eq!(same, held);
-            assert_eq!((text(same), (*same).rc), ("held!", 1));
+            assert_eq!((text(&same), (*same).rc), ("held!", 1));
 
             static LITERAL: StaticString = StaticString {
                 header: Header {
@@ -914,11 +1117,11 @@ mod tests {
             };
             let literal = &LITERAL as *const StaticString as *mut Header;
             let hi = hex_string_append(literal, part);
-            assert_eq!(text(hi), "hi!");
-            assert_eq!(text(literal), "hi");
+            assert_eq!(text(&hi), "hi!");
+            assert_eq!(text(&literal), "hi");
             let hi2 = hex_string_reserve(literal, 3);
             assert_ne!(hi2, literal);
-            assert_eq!(text(hi2), "hi");
+            assert_eq!(text(&hi2), "hi");
             for object in [part, copy, copy2, same, hi, hi2] {
                 hex_dec(object);
             }

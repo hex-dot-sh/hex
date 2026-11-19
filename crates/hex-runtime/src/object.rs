@@ -7,6 +7,11 @@
 //! a stack frame (T86) is counted like any other, and its size of 0 tells
 //! that releasing it only releases what it holds.
 //!
+//! A value where an object's address is expected may be a short string
+//! instead, held in the value itself (D131, [`crate::string`]): its lowest
+//! bit is set. It is no object, so counting, sharing and copying out of
+//! an arena leave it as it is.
+//!
 //! Counts are plain until an object is shared between tasks, which may run
 //! on different threads (D41, T65): [`hex_share`] then sets [`SHARED`] in
 //! the count of the object and of everything it holds, and from then on
@@ -22,6 +27,37 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{fence, AtomicBool, AtomicI64, AtomicU64, Ordering};
+
+use crate::string::is_inline;
+
+// The functions every allocation and release goes through each start a
+// section of their own, aligned to a cache line (T201). Without that,
+// where they lie depends on the size of whatever code comes before them:
+// after an unrelated change to the strings, binary trees ran 5% slower
+// with the very same instructions in `hex_dec`, and as before once its
+// functions were aligned.
+macro_rules! own_section {
+    ($macos:literal, $linux:literal) => {
+        #[cfg(target_os = "macos")]
+        std::arch::global_asm!(
+            concat!(".section __TEXT,", $macos, ",regular,pure_instructions"),
+            ".p2align 6",
+            ".text"
+        );
+        #[cfg(target_os = "linux")]
+        std::arch::global_asm!(
+            concat!(".section ", $linux, ",\"ax\",@progbits"),
+            ".p2align 6",
+            ".previous"
+        );
+    };
+}
+
+own_section!("__hex_alloc", ".text.hex_alloc");
+own_section!("__hex_allocheap", ".text.hex_alloc_heap");
+own_section!("__hex_inc", ".text.hex_inc");
+own_section!("__hex_dec", ".text.hex_dec");
+own_section!("__hex_free", ".text.hex_free");
 
 /// Called with [`RELEASE`] to release what an object holds, such as the
 /// elements of an array, just before the object itself is freed; with
@@ -161,6 +197,11 @@ pub fn count_kept(n: i64) {
 /// `size` must be at least [`HEADER_SIZE`], and `drop`, if given, must
 /// accept this object.
 #[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_alloc,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc")]
 pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Header {
     if let Some(arena) = crate::arena::current() {
         return (*arena).alloc(size, drop);
@@ -175,6 +216,11 @@ pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Head
 ///
 /// As [`hex_alloc`].
 #[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_allocheap,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_heap")]
 pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
     alloc_heap(size, drop)
 }
@@ -221,7 +267,15 @@ fn freed() {
 ///
 /// `object` must be a live object.
 #[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_inc,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_inc")]
 pub unsafe extern "C" fn hex_inc(object: *mut Header) {
+    if is_inline(object) {
+        return;
+    }
     let count = count_word(object);
     let rc = count.load(Ordering::Relaxed);
     if rc == STATIC_RC {
@@ -248,8 +302,13 @@ pub unsafe extern "C" fn hex_inc(object: *mut Header) {
 /// or null, which is skipped: the hole a part of a place leaves while it is
 /// taken out to change (R6), which a panic may release with its parent.
 #[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_dec,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_dec")]
 pub unsafe extern "C" fn hex_dec(object: *mut Header) {
-    if object.is_null() {
+    if object.is_null() || is_inline(object) {
         return;
     }
     let count = count_word(object);
@@ -304,6 +363,11 @@ thread_local! {
 }
 
 /// Runs the drop function of an object whose count is zero, then frees it.
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_free,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_free")]
 unsafe fn free(object: *mut Header) {
     let header = &*object;
     if let Some(drop) = header.drop {
@@ -341,6 +405,9 @@ unsafe fn free(object: *mut Header) {
 /// `object` must be a live object, and the caller must own a reference.
 #[no_mangle]
 pub unsafe extern "C" fn hex_is_unique(object: *const Header) -> bool {
+    if is_inline(object) {
+        return false;
+    }
     let current = crate::arena::current_tag();
     if current != 0 && tag_of(object) != current {
         return false;
@@ -369,6 +436,9 @@ pub unsafe extern "C" fn hex_is_unique(object: *const Header) -> bool {
 /// `object` must be a live object that no other thread can reach yet.
 #[no_mangle]
 pub unsafe extern "C" fn hex_share(object: *mut Header) {
+    if is_inline(object) {
+        return;
+    }
     // A drop function shares an object's fields by calling this again; as
     // in `hex_dec`, those wait in `TO_SHARE`, so long lists need no deep
     // recursion.
@@ -471,6 +541,9 @@ pub unsafe extern "C" fn hex_immortal(object: *mut Header) {
 ///
 /// `object` must be a live object.
 pub unsafe fn is_shared(object: *const Header) -> bool {
+    if is_inline(object) {
+        return false;
+    }
     let rc = count_word(object).load(Ordering::Relaxed);
     rc != STATIC_RC && rc & SHARED != 0
 }

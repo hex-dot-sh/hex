@@ -179,7 +179,17 @@ fn fields(object: *mut Header) -> *mut u8 {
     (object as *mut u8).wrapping_add(FIELDS)
 }
 
-unsafe fn string_bytes<'a>(object: *const Header) -> &'a [u8] {
+/// The bytes of the string in `value`: in its object, or, for a string of
+/// at most seven bytes, in the value itself, whose lowest bit is then set
+/// and whose next three bits are the length (D131; the layout matches
+/// `hex-runtime`).
+unsafe fn string_bytes(value: &*mut Header) -> &[u8] {
+    let word = *value as usize;
+    if word & 1 != 0 {
+        let len = (word >> 1) & 7;
+        return slice::from_raw_parts((value as *const *mut Header as *const u8).add(1), len);
+    }
+    let object = *value as *const Header;
     let len = read_u64(object, STRING_LEN) as usize;
     slice::from_raw_parts((object as *const u8).add(STRING_DATA), len)
 }
@@ -447,7 +457,7 @@ impl HexValue for String {
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
-        match std::str::from_utf8(string_bytes(value)) {
+        match std::str::from_utf8(string_bytes(&value)) {
             Ok(text) => text.to_string(),
             Err(_) => panic!("a Hex string must be UTF-8"),
         }
@@ -753,12 +763,13 @@ mod tests {
     fn copies_do_not_alias_and_tags_match_the_compiler() {
         let _lock = lock();
         let before = live();
-        let text = String::from("hello").into_abi();
+        // Longer than a string held in its value (D131), so it is an object.
+        let text = String::from("hello there").into_abi();
         let copied = unsafe { String::from_abi(text) };
         unsafe {
             *((text as *mut u8).add(STRING_DATA)) = b'H';
         }
-        assert_eq!(copied, "hello");
+        assert_eq!(copied, "hello there");
         unsafe { release(text) };
 
         let bytes = vec![1u8, 2, 3].into_abi();

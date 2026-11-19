@@ -93,7 +93,7 @@ pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
                 continue;
             }
             Step::Member(pair) => {
-                quote(&mut out, bytes(field::<*const Header>(pair, 0)));
+                quote(&mut out, bytes(&field::<*const Header>(pair, 0)));
                 out.push(b':');
                 field::<*const Header>(pair, 8)
             }
@@ -119,7 +119,7 @@ pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
                     out.extend_from_slice(b"null");
                 }
             }
-            4 => quote(&mut out, bytes(field::<*const Header>(value, 0))),
+            4 => quote(&mut out, bytes(&field::<*const Header>(value, 0))),
             tag @ (5 | 6) => {
                 let items = field::<*const Header>(value, 0);
                 let (open, close): (u8, &'static [u8]) =
@@ -339,12 +339,12 @@ impl<'de> Visitor<'de> for Value {
         while let Some(key) = map.next_key_seed(Key)? {
             let value = map.next_value_seed(item)?;
             // SAFETY: the keys are live strings.
-            let text = unsafe { bytes(key.0) };
+            let text = unsafe { bytes(&key.0) };
             let seen = match &places {
                 Some(places) => places.get(text).copied(),
                 None => members
                     .iter()
-                    .position(|(k, _)| unsafe { bytes(k.0) } == text),
+                    .position(|(k, _)| unsafe { bytes(&k.0) } == text),
             };
             match seen {
                 // The first place, the last value (D48).
@@ -358,7 +358,7 @@ impl<'de> Visitor<'de> for Value {
                         let found = members
                             .iter()
                             .enumerate()
-                            .map(|(i, (k, _))| (unsafe { bytes(k.0) }.to_vec(), i))
+                            .map(|(i, (k, _))| (unsafe { bytes(&k.0) }.to_vec(), i))
                             .collect();
                         places = Some(found);
                     }
@@ -426,7 +426,7 @@ pub unsafe extern "C" fn hex_json_parse(
         drops: Drops { node, member },
         depth: 0,
     };
-    let source = bytes(text);
+    let source = bytes(&text);
     ZERO.with(|z| z.set(false));
     let mut de = sonic_rs::Deserializer::from_slice(source);
     let parsed = value
@@ -498,7 +498,7 @@ mod tests {
             let json = hex_json_parse(source, drop_one, drop_two);
             let ok = hex_json_parsed();
             let printed = hex_json_print(json);
-            let shown = String::from_utf8(bytes(printed).to_vec()).unwrap();
+            let shown = String::from_utf8(bytes(&printed).to_vec()).unwrap();
             for object in [source, json, printed] {
                 hex_dec(object);
             }

@@ -127,7 +127,7 @@ pub unsafe extern "C" fn hex_int_parses(
     bits: i64,
     signed: bool,
 ) -> bool {
-    integer(bytes(text), radix, bits, signed).is_some()
+    integer(bytes(&text), radix, bits, signed).is_some()
 }
 
 /// The value of `text`, for which [`hex_int_parses`] holds, as the bits of
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn hex_int_parsed(
     bits: i64,
     signed: bool,
 ) -> i128 {
-    integer(bytes(text), radix, bits, signed).unwrap_or(0)
+    integer(bytes(&text), radix, bits, signed).unwrap_or(0)
 }
 
 /// The text of an integer in base `radix` (2 to 36), with lowercase
@@ -181,7 +181,7 @@ pub extern "C" fn hex_int_format(value: i128, radix: i64, signed: bool) -> *mut 
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_float_is_decimal(text: *const Header) -> bool {
-    float(bytes(text)).is_some()
+    float(bytes(&text)).is_some()
 }
 
 /// The value of `text`, for which [`hex_float_is_decimal`] holds.
@@ -191,7 +191,7 @@ pub unsafe extern "C" fn hex_float_is_decimal(text: *const Header) -> bool {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_float_from_decimal(text: *const Header) -> f64 {
-    float(bytes(text)).unwrap_or(f64::NAN)
+    float(bytes(&text)).unwrap_or(f64::NAN)
 }
 
 /// `==` as IEEE 754 has it: NaN equals nothing, itself included.
@@ -275,7 +275,7 @@ mod tests {
 
     fn text(value: i128, radix: i64, signed: bool) -> String {
         let s = hex_int_format(value, radix, signed);
-        let text = unsafe { String::from_utf8(bytes(s).to_vec()).unwrap() };
+        let text = unsafe { String::from_utf8(bytes(&s).to_vec()).unwrap() };
         unsafe { crate::object::hex_dec(s) };
         text
     }
@@ -518,7 +518,7 @@ pub extern "C" fn hex_f32_ieee_equal(a: f32, b: f32) -> bool {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_f32_is_decimal(text: *const Header) -> bool {
-    float(bytes(text)).is_some()
+    float(bytes(&text)).is_some()
 }
 
 /// The value of `text`, for which [`hex_f32_is_decimal`] holds, read as
@@ -529,7 +529,7 @@ pub unsafe extern "C" fn hex_f32_is_decimal(text: *const Header) -> bool {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_f32_from_decimal(text: *const Header) -> f32 {
-    let bytes = bytes(text);
+    let bytes = bytes(&text);
     match float(bytes) {
         Some(x) if x.is_finite() => std::str::from_utf8(bytes)
             .ok()

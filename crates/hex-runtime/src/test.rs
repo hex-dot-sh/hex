@@ -232,7 +232,7 @@ fn run_corpus(case: &Arc<Case>, target: &FuzzTarget, pattern: Option<&str>) {
 ///
 /// `s` must be a live string.
 unsafe fn text(s: *const Header) -> String {
-    String::from_utf8_lossy(unsafe { bytes(s) }).into_owned()
+    String::from_utf8_lossy(unsafe { bytes(&s) }).into_owned()
 }
 
 /// Registers the test `name`, which `call` runs `closure`, a `() => unit`

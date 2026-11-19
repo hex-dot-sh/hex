@@ -156,7 +156,7 @@ pub unsafe extern "C" fn hex_buf_finish(object: *const Header) -> *mut Header {
 /// `object` must be a live buffer and `text` a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_buf_text(object: *const Header, text: *const Header) {
-    buf(object).extend_from_slice(bytes(text));
+    buf(object).extend_from_slice(bytes(&text));
 }
 
 /// Adds `value` as lowercase hex, with no spaces (`Show` of `bytes`).
@@ -183,7 +183,7 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 /// `object` must be a live buffer and `text` a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_buf_string(object: *const Header, text: *const Header) {
-    let text = std::str::from_utf8_unchecked(bytes(text));
+    let text = std::str::from_utf8_unchecked(bytes(&text));
     let out = buf(object);
     out.push(b'"');
     for c in text.chars() {
@@ -288,7 +288,7 @@ mod tests {
     use crate::object::{hex_dec, live_objects, test_lock};
 
     fn text(object: *mut Header) -> String {
-        let text = String::from_utf8(unsafe { bytes(object) }.to_vec()).unwrap();
+        let text = String::from_utf8(unsafe { bytes(&object) }.to_vec()).unwrap();
         unsafe { hex_dec(object) };
         text
     }

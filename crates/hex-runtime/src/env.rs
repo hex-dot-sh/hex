@@ -8,7 +8,7 @@ use crate::string::{bytes, hex_string_new};
 /// `name` must be a live string.
 unsafe fn lookup(name: *const Header) -> Option<String> {
     // SAFETY: a string's bytes are UTF-8.
-    let name = unsafe { std::str::from_utf8_unchecked(bytes(name)) };
+    let name = unsafe { std::str::from_utf8_unchecked(bytes(&name)) };
     // A name with `=` or NUL cannot be set; `var_os` would panic on it.
     if name.is_empty() || name.contains(['=', '\0']) {
         return None;

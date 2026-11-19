@@ -56,7 +56,7 @@ fn describe(e: &std::io::Error) -> String {
     }
 }
 
-unsafe fn text<'a>(object: *const Header) -> &'a str {
+unsafe fn text<V: crate::string::Value>(object: &V) -> &str {
     std::str::from_utf8_unchecked(bytes(object))
 }
 
@@ -74,7 +74,7 @@ fn string(text: &str) -> *mut Header {
 /// `path` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
-    let path = text(path).to_string();
+    let path = text(&path).to_string();
     if let Some(memory) = crate::scope::context::<Memory>() {
         let found = memory.lock().get(&path).cloned();
         set_last(match &found {
@@ -116,13 +116,13 @@ pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
 /// Both must be live strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Header) {
-    let path = text(path).to_string();
+    let path = text(&path).to_string();
     if let Some(memory) = crate::scope::context::<Memory>() {
-        memory.lock().insert(path, text(content).to_string());
+        memory.lock().insert(path, text(&content).to_string());
         set_last((OK, String::new()));
         return;
     }
-    let content = bytes(content).to_vec();
+    let content = bytes(&content).to_vec();
     let written = {
         let path = path.clone();
         blocking(move || std::fs::write(path, content))
@@ -199,8 +199,8 @@ pub unsafe extern "C" fn hex_fs_memory_new(
     let mut files = std::collections::BTreeMap::new();
     unsafe {
         for i in 0..len(paths).min(len(texts)) {
-            let path = text(object_at(paths, i)).to_string();
-            files.insert(path, text(object_at(texts, i)).to_string());
+            let path = text(&object_at(paths, i)).to_string();
+            files.insert(path, text(&object_at(texts, i)).to_string());
         }
     }
     let memory = std::sync::Arc::new(Memory(std::sync::Mutex::new(files)));
@@ -276,7 +276,7 @@ mod tests {
     use crate::object::{hex_dec, live_objects, test_lock};
 
     fn owned(object: *mut Header) -> String {
-        let s = unsafe { text(object) }.to_string();
+        let s = unsafe { text(&object) }.to_string();
         unsafe { hex_dec(object) };
         s
     }

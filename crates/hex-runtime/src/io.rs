@@ -93,7 +93,7 @@ pub fn write_stderr(bytes: &[u8]) {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
-    let bytes = string::bytes(text);
+    let bytes = string::bytes(&text);
     if crate::test::capture_stdout(bytes) {
         return;
     }
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_console_error_string(text: *const Header) {
-    let bytes = string::bytes(text);
+    let bytes = string::bytes(&text);
     let mut line = Vec::with_capacity(bytes.len() + 1);
     line.extend_from_slice(bytes);
     line.push(b'\n');

@@ -1,8 +1,9 @@
 # Rencana M5: web lengkap
 
 **Status: selesai (2026-11-19, T146; T207 menyusul hari itu juga
-sesudah D130 c diputuskan).** T200 selesai 2026-11-19; T201–T203
-belum dikerjakan dan boleh pindah ke M6 (D122); T142–T144 ditunda (D113). Disetujui
+sesudah D130 c diputuskan).** T200 dan T201 selesai 2026-11-19;
+T202–T203 belum dikerjakan dan boleh pindah ke M6 (D122); T142–T144
+ditunda (D113). Disetujui
 2026-11-13 (D83–D92), lalu ditulis ulang
 2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
 untuk `Sql` dan nama pendek sendiri untuk `Crypto`. F0 (T147–T152) dan
@@ -3301,7 +3302,7 @@ Cara kerja F12:
       (T82). Ini hanya terlihat kalau fungsi kecil membaca sender lalu
       menunggu channel yang sama; tidak ada test yang bergantung
       padanya.
-- [ ] **T201: String pendek inline** (Performance plan, data layout).
+- [x] **T201: String pendek inline** (Performance plan, data layout).
   - **Apa:** string sampai 15 byte disimpan tanpa alokasi, seperti di
     spec. Nilai string menjadi lebih lebar dari satu pointer, jadi
     runtime, kedua backend, `hex-ffi` dan `Json` ikut berubah.
@@ -3310,6 +3311,77 @@ Cara kerja F12:
     R17, baru dikerjakan.
   - **Test:** e2e kedua backend, alokasi JSON di `HEX_STATS` turun, angka
     JSON.
+  - **Catatan hasil (2026-11-19):** selesai, dengan tata letak D131 (b):
+    nilai string tetap 8 byte, dan string sampai **7 byte** disimpan di
+    nilainya sendiri. Kalimat di overview diganti.
+    - **Tata letak:** bit terendah nilai 1 (alamat objek selalu rata 8
+      byte, jadi bit itu 0), tiga bit berikutnya panjang, tujuh byte di
+      atasnya isi string, sisanya nol. Dua string pendek sama kalau
+      nilainya sama. String panjang tetap objek seperti sebelumnya;
+      kapasitas untuk append (R17) tetap sisa `size` objeknya.
+    - **Yang membuat string pendek:** `hex_string_new` dan `build` di
+      runtime, jadi hasil parse JSON, `split`, `slice`, `trim`,
+      `Int.toString`, argumen program, dan literal sampai 7 byte (kedua
+      backend menulisnya sebagai konstanta). Append yang hasilnya masih
+      7 byte tetap tanpa objek. Template (`hex_string_with`) tetap
+      membuat objek walau hasilnya pendek, jadi teks pendek tidak selalu
+      dalam bentuk nilai; `==`, urutan dan hash membaca byte-nya, jadi
+      kedua bentuk sama.
+    - **Runtime:** `string::bytes` menerima nilai lewat referensi dan
+      membaca teks pendek dari variabel yang memegangnya (sekitar 110
+      pemanggil disesuaikan). `hex_inc`, `hex_dec`, `hex_is_unique`,
+      `hex_share` dan salinan keluar arena melewati nilai bertanda.
+    - **Codegen:** `inc`/`dec` yang ditulis sebagai IR (T196) mengecek
+      bit tanda dulu. `dec` tetap satu tes: lubang yang ditinggalkan
+      bagian yang sedang diubah (R6) sekarang berisi nilai string
+      kosong (1), bukan null, jadi tes null di kode hasil kompilasi
+      diganti tes bit itu. Atribut `align 8 dereferenceable(24)` di
+      parameter dan hasil fungsi Hex (T198) dicabut, karena nilai
+      string pendek bukan alamat; `nonnull noundef` tetap.
+    - **`hex-ffi`:** `String` dari Hex membaca kedua bentuk; ke Hex lewat
+      `hex_string_new`. ABI tidak berubah.
+    - **Angka (macOS arm64, A/B sebelum dan sesudah, tiga run):**
+      | Program | Sebelum | Sesudah |
+      |---|---|---|
+      | JSON 5.000 record × 20, alokasi | 4.600.092 (216,4 MB) | 3.200.091 (165,9 MB), −30% |
+      | JSON, instruksi dan siklus | 3,41–3,45 miliar; 692–710 juta | 3,08–3,10 miliar (−10%); 615–629 juta (−11%) |
+      | `hex test -bench`, `split` atas `"a,b,c,d"` | 5 alokasi, 196 B per putaran | 1 alokasi, 64 B |
+      | Binary trees depth 16, instruksi | 8,351 miliar | 8,413 miliar (+0,7%) |
+      | Binary trees depth 16, siklus (median enam run) | 1,68 miliar | 1,75 miliar (+4%) |
+    - **Penjaga (`bench/check.sh`):** lolos. JSON 181,3 → 161,3 ms
+      (−11,0%), binary trees 2.154 → 2.182 ms (+1,3%), `HEX_STATS` JSON
+      −30% alokasi; baris stats yang turun diganti di baseline. HTTP,
+      record update dan database turun 7–15% bersama pembandingnya
+      (mesin sibuk); terhadap pembanding +1 sampai +4%. Satu
+      runner pembanding (`bun:sqlite`) macet 16 menit dan dihentikan
+      dengan tangan; ia bukan baris yang dijaga.
+    - **Biaya di binary trees dan tata letak kode.** Run penjaga yang
+      pertama gagal: binary trees +6,8%. Yang ditemukan:
+      - Cek tanda sendiri murah (+0,7% instruksi sesudah tes null
+        digabung). Sisanya tata letak: letak `hex_dec` dan fungsi hasil
+        kompilasi bergeser karena ukuran kode lain berubah, dan kode
+        yang sama jalan sampai 7% lebih lambat atau lebih cepat.
+      - **Fungsi panas runtime** (`hex_alloc`, `hex_alloc_heap`,
+        `hex_inc`, `hex_dec`, `free`) sekarang masing-masing di section
+        sendiri yang rata 64 byte, jadi letaknya tidak lagi bergantung
+        pada kode lain. Ukuran binary tidak berubah.
+      - **Fungsi hasil kompilasi `--release`** diratakan 64 byte
+        (`FUNCTION_ALIGN` di llvm.rs). Dengan 16 byte binary trees
+        masih +6%; dengan 32 dan 64 byte +1 sampai +3%.
+      - D131 mengusulkan cek hanya untuk nilai bertipe string kalau
+        biayanya lebih dari 1%. Itu **belum dikerjakan**: instruksi
+        +0,7%, penjaga +1,3%, A/B siklus +4%; tipe baru di IR
+        menyentuh 226 tempat di codegen. Ditanyakan.
+    - **Ukuran binary `--release`:** JSON 1.055.992 → 1.072.584 byte
+      (+1,6%), binary trees +80 byte.
+    - **Test:** `string::tests::a_short_string_is_held_in_its_value`
+      (runtime); `short_strings_are_held_in_their_values` (e2e, kedua
+      build: tumbuh melewati 7 byte, bentuk objek dan nilai yang sama
+      sebagai kunci `Map`, `switch` atas string, JSON, `Shared`,
+      `Channel`, task lain, arena; seribu `split` tambahan
+      mengalokasikan paling banyak seribu objek). Snapshot
+      `hex_test_runs_benchmarks`, `llvm_counts` dan `llvm_described`
+      berubah. macOS: 753 test.
 - [ ] **T202: Array record datar dan `option` tanpa ruang tambahan**
   (Performance plan, data layout).
   - `array` berisi record menyimpan record-nya secara datar, bukan

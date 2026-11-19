@@ -29,6 +29,13 @@ use std::collections::HashMap;
 
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
 use hex_runtime::task;
+
+/// The alignment of every compiled function: a cache line of 64 bytes
+/// (T201). With the default of 4, where a function's loops fall in a
+/// cache line depends on the size of the functions before it, and the
+/// same code ran up to 7% slower or faster from one build to the next
+/// (binary trees); at 16 bytes it still did, at 32 and 64 no more.
+const FUNCTION_ALIGN: u32 = 64;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
@@ -268,17 +275,13 @@ impl<'ctx> Gen<'ctx> {
     }
 
     /// Says of an object a Hex function takes or gives that it is one
-    /// (T198): never null, with a header to read, at an address of 8-byte
-    /// alignment. A slot of an object may hold null for a while (while a
-    /// place in it changes), but no variable does.
+    /// (T198): never null. A slot of an object may hold null for a while
+    /// (while a place in it changes), but no variable does. It is not
+    /// said to have a header to read at an aligned address: a short
+    /// string is no object, and its value no address (D131).
     fn object_attributes(&self, f: FunctionValue<'ctx>, at: AttributeLoc) {
         f.add_attribute(at, self.enum_attribute("nonnull"));
         f.add_attribute(at, self.enum_attribute("noundef"));
-        f.add_attribute(at, self.int_attribute("align", 8));
-        f.add_attribute(
-            at,
-            self.int_attribute("dereferenceable", HEADER_SIZE as u64),
-        );
     }
 
     /// Declares every function, string literal and top-level value, so any
@@ -296,6 +299,7 @@ impl<'ctx> Gen<'ctx> {
                 None => (symbol_name(index, &function.name), Linkage::Internal),
             };
             let value = self.module.add_function(&name, fn_type, Some(linkage));
+            value.as_global_value().set_alignment(FUNCTION_ALIGN);
             if function.conv == Conv::Hex {
                 value.set_call_conventions(TAILCC);
                 // Only these: what the runtime calls takes what the
@@ -792,18 +796,39 @@ impl<'ctx> Emit<'_, 'ctx> {
             .map_err(err)
     }
 
+    /// Whether `object` is no object but a short string, held in the
+    /// value itself (D131): its lowest bit is set, which no address of an
+    /// object has. Such a value is not counted.
+    fn is_inline(&mut self, object: PointerValue<'ctx>) -> Result<IntValue<'ctx>> {
+        let i64 = self.gen.i64();
+        let word = self
+            .builder
+            .build_ptr_to_int(object, i64, "")
+            .map_err(err)?;
+        let bit = self.builder.build_and(word, self.i64(1), "").map_err(err)?;
+        self.builder
+            .build_int_compare(IntPredicate::NE, bit, self.i64(0), "")
+            .map_err(err)
+    }
+
     /// Adds a reference to `object`, as `hex_inc` does. The usual case is
     /// written here, because LLVM cannot inline the runtime (T196): an
     /// object that is neither shared nor static has its count read, and
     /// written one higher. A static object is left alone; a shared one,
     /// and any while `HEX_STATS` counts, goes to the runtime.
     fn inc(&mut self, object: PointerValue<'ctx>) -> Result<()> {
-        let (plain, other, runtime, done) = (
+        let (some, plain, other, runtime, done) = (
+            self.block_named("inc.some"),
             self.block_named("inc"),
             self.block_named("inc.other"),
             self.block_named("inc.runtime"),
             self.block_named("inc.done"),
         );
+        let inline = self.is_inline(object)?;
+        self.builder
+            .build_conditional_branch(inline, done, some)
+            .map_err(err)?;
+        self.builder.position_at_end(some);
         let i64 = self.gen.i64();
         let count = self.load(i64.into(), object, 0)?.into_int_value();
         // A shared count has `SHARED` set, and the static count is the
@@ -840,7 +865,7 @@ impl<'ctx> Emit<'_, 'ctx> {
     }
 
     /// Removes a reference to `object`, as `hex_dec` does. Written here
-    /// (T196): null is skipped, and an object that is neither shared nor
+    /// (T196): a short string is skipped, and an object that is neither shared nor
     /// static, and has another reference left, has its count written one
     /// lower. A static object is left alone. The last reference, a shared
     /// object, and any while `HEX_STATS` counts, go to the runtime.
@@ -852,9 +877,11 @@ impl<'ctx> Emit<'_, 'ctx> {
             self.block_named("dec.runtime"),
             self.block_named("dec.done"),
         );
-        let null = self.builder.build_is_null(object, "").map_err(err)?;
+        // The one test: no variable or slot holds null, as a slot whose
+        // object is taken out holds an empty short string (R6, D131).
+        let inline = self.is_inline(object)?;
         self.builder
-            .build_conditional_branch(null, done, some)
+            .build_conditional_branch(inline, done, some)
             .map_err(err)?;
         self.builder.position_at_end(some);
         let i64 = self.gen.i64();
@@ -1663,8 +1690,16 @@ impl<'ctx> Emit<'_, 'ctx> {
                 (Const::Char(c), Some(t)) => {
                     Some(t.into_int_type().const_int(*c as u64, false).into())
                 }
-                (Const::Str(id), Some(_)) => {
-                    Some(self.gen.strings[id.0 as usize].as_pointer_value().into())
+                (Const::Str(id), Some(t)) => {
+                    let text = self.program.strings[id.0 as usize].as_bytes();
+                    match hex_runtime::string::inline_word(text) {
+                        // A short string is its value (D131).
+                        Some(word) => {
+                            let word = self.gen.i64().const_int(word, false);
+                            Some(word.const_to_pointer(t.into_pointer_type()).into())
+                        }
+                        None => Some(self.gen.strings[id.0 as usize].as_pointer_value().into()),
+                    }
                 }
             },
             Value::CallClosure(closure, args) => {

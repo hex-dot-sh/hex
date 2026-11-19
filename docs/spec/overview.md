@@ -182,7 +182,7 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 
 ### Data layout
 
-- Strings up to 15 bytes are stored inline, with no allocation.
+- Strings up to 7 bytes are stored in the value itself, with no allocation (D131).
 - Arrays of records store the records flat and unboxed, not as pointers.
 - `Map` and `Set` are B-trees that change in place when nothing else holds them; `option` of a pointer uses the null value and takes no extra space.
 - `array` is the only built-in sequence. Pattern matching with `[x, ...rest]` takes a slice of the same memory instead of copying, so recursive code stays fast.

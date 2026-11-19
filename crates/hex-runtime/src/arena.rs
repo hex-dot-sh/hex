@@ -263,6 +263,10 @@ enum From {
 
 impl From {
     unsafe fn holds(self, object: *const Header) -> bool {
+        // A short string is in its value, and in no arena (D131).
+        if crate::string::is_inline(object) {
+            return false;
+        }
         let size = (*object).size;
         match self {
             From::Any => size & ARENA != 0,
@@ -391,7 +395,7 @@ pub unsafe fn out_of_arenas(object: *mut Header) -> *mut Header {
 #[no_mangle]
 pub unsafe extern "C" fn hex_arena_keep(object: *mut Header, value: *mut Header) -> *mut Header {
     let tag = tag_of(object);
-    if (*value).size & ARENA == 0 || tag_of(value) == tag {
+    if crate::string::is_inline(value) || (*value).size & ARENA == 0 || tag_of(value) == tag {
         hex_inc(value);
         return value;
     }
@@ -474,11 +478,11 @@ mod tests {
     use super::*;
     use crate::object::{hex_is_unique, live_objects, test_lock};
     use crate::sched::run;
-    use crate::string::{bytes, hex_string_new};
+    use crate::string::bytes;
 
     fn text(s: &str) -> *mut Header {
-        // SAFETY: valid UTF-8 of that length.
-        unsafe { hex_string_new(s.as_ptr(), s.len() as u64) }
+        // An object, however short the text (D131).
+        crate::string::string_object(s.as_bytes())
     }
 
     #[test]
@@ -506,7 +510,7 @@ mod tests {
             assert_eq!((*copied_list).size & ARENA, 0);
             assert_eq!(crate::array::object_at(copied_list, 0), copied_young);
             assert_eq!(crate::array::object_at(copied_list, 1), old);
-            assert_eq!(bytes(copied_young), b"young");
+            assert_eq!(bytes(&copied_young), b"young");
             hex_dec(pair);
             assert_eq!((*arena).live, 0);
             leave(arena);
@@ -527,7 +531,7 @@ mod tests {
             let stray = text("stray");
             leave(arena);
             // Still readable: the arena kept its memory.
-            assert_eq!(bytes(stray), b"stray");
+            assert_eq!(bytes(&stray), b"stray");
             KEPT.store(stray as u64, Ordering::Relaxed);
         })
         .unwrap();

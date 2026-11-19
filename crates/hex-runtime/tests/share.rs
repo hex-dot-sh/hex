@@ -12,7 +12,7 @@ use hex_runtime::object::{
     Header, HEADER_SIZE, RELEASE, SHARE,
 };
 use hex_runtime::sched::{run, spawn};
-use hex_runtime::string::{bytes, hex_string_new};
+use hex_runtime::string::bytes;
 use hex_runtime::task::yield_now;
 
 /// An object handed to another task; its count is shared.
@@ -42,7 +42,8 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 
 fn text(s: &str) -> *mut Header {
     // SAFETY: `s` is valid UTF-8 of that length.
-    unsafe { hex_string_new(s.as_ptr(), s.len() as u64) }
+    // An object, however short the text (D131).
+    hex_runtime::string::string_object(s.as_bytes())
 }
 
 /// `[["a", "b", ...], ["x"]]`: arrays of strings in an array.
@@ -104,7 +105,7 @@ fn many_tasks_count_one_shared_object() {
                         hex_inc(inner);
                         let word = object_at(inner, (round % 50) as u64);
                         hex_inc(word);
-                        if bytes(word).starts_with(b"word") {
+                        if bytes(&word).starts_with(b"word") {
                             r.fetch_add(1, Ordering::Relaxed);
                         }
                         hex_dec(word);
@@ -234,7 +235,7 @@ fn an_object_handed_on_changes_in_place_once_alone() {
                         }
                         assert!(!is_shared(object));
                         let old = field(object);
-                        let name = format!("{}.{hop}", std::str::from_utf8(bytes(old)).unwrap());
+                        let name = format!("{}.{hop}", std::str::from_utf8(bytes(&old)).unwrap());
                         let new = text(&name);
                         assert!(!is_shared(new));
                         *(payload(object) as *mut *mut Header) = new;
@@ -246,7 +247,7 @@ fn an_object_handed_on_changes_in_place_once_alone() {
                         assert!(is_shared(field(object)));
                         hex_inc(object);
                         q[hop + 1].lock().unwrap().push_back(Handle(object));
-                        assert!(bytes(field(object)).ends_with(name.as_bytes()));
+                        assert!(bytes(&field(object)).ends_with(name.as_bytes()));
                         hex_dec(object);
                     }
                 }
@@ -264,7 +265,7 @@ fn an_object_handed_on_changes_in_place_once_alone() {
             format!("b{i}") + &(0..HOPS).map(|h| format!(".{h}")).collect::<String>();
         // SAFETY: every task has ended; this is the only reference.
         unsafe {
-            assert_eq!(bytes(field(object)), want.as_bytes());
+            assert_eq!(bytes(&field(object)), want.as_bytes());
             hex_dec(object);
         }
     }

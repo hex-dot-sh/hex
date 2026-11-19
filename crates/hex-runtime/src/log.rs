@@ -28,7 +28,7 @@ pub extern "C" fn hex_log_stamp() -> *mut Header {
 #[no_mangle]
 pub unsafe extern "C" fn hex_log_quote(text: *const Header) -> *mut Header {
     // SAFETY: a string's bytes are UTF-8.
-    let s = unsafe { std::str::from_utf8_unchecked(bytes(text)) };
+    let s = unsafe { std::str::from_utf8_unchecked(bytes(&text)) };
     let quoted = quote(s);
     // SAFETY: valid UTF-8 of that length.
     unsafe { hex_string_new(quoted.as_ptr(), quoted.len() as u64) }
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn hex_log_quote(text: *const Header) -> *mut Header {
 /// `line` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_log_write(line: *const Header) {
-    let mut out = unsafe { bytes(line) }.to_vec();
+    let mut out = unsafe { bytes(&line) }.to_vec();
     out.push(b'\n');
     crate::io::write_stderr(&out);
 }

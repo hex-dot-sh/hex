@@ -40,16 +40,20 @@ akhirnya di `docs/bench/m5.md`.
 
 Berikutnya M6: `docs/plan-m6.md` masih draf dan belum disetujui. Yang
 terbawa dari M5:
-- T201–T203 (sisa F12: string pendek, array record datar, eliminasi
-  cek), yang boleh pindah ke M6 (D122); T200 (inlining di IR Hex untuk
-  `--release`) selesai;
+- T202–T203 (sisa F12: array record datar, eliminasi cek), yang boleh
+  pindah ke M6 (D122); T200 (inlining di IR Hex untuk `--release`) dan
+  T201 (string sampai 7 byte di dalam nilainya, D131) selesai;
 - Windows (T142–T144) ditunda di semua milestone (D113).
 
-Yang tetap berlaku:
-- Suite benchmark dan penjaganya (`bench/check.sh`, T81) dijalankan
-  sebelum commit tugas yang menyentuh codegen atau runtime.
-- Setiap tugas runtime diuji di macOS dan Linux (Docker, D47), di arm64
-  dan x86-64.
+Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
+- Selama mengerjakan tugas, hanya test yang tersentuh yang dijalankan;
+  `cargo test` penuh sekali per tugas, sebelum commit.
+- Tugas yang menyentuh codegen atau runtime: `bench/check.sh
+  --stats-only` sebelum commit, dan A/B langsung pada benchmark yang
+  relevan kalau tugasnya bisa mengubah kecepatan. Suite benchmark penuh
+  (`bench/check.sh`, T81) di akhir fase, di mesin yang tenang.
+- Tugas runtime diuji di macOS dan Linux arm64 (`--quick`, Docker, D47)
+  per tugas; cek Linux penuh di arm64 dan x86-64 di akhir fase.
 
 ## Struktur
 Cargo workspace di `crates/`:

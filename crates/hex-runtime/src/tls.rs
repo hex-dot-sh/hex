@@ -396,7 +396,7 @@ pub(crate) fn client_config(
 unsafe fn byte_strings(array: *const Header) -> Vec<Vec<u8>> {
     use crate::array::{len, object_at};
     (0..len(array))
-        .map(|i| crate::string::bytes(object_at(array, i)).to_vec())
+        .map(|i| crate::string::bytes(&object_at(array, i)).to_vec())
         .collect()
 }
 
@@ -501,7 +501,7 @@ fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> *mut Header {
 
 /// The settings of a client call, or `None` with the problem recorded.
 unsafe fn settings(ca: *const Header, alpn: *const Header, reject: bool) -> Option<ClientConfig> {
-    match client_config(str_of(ca), byte_strings(alpn), reject) {
+    match client_config(str_of(&ca), byte_strings(alpn), reject) {
         Ok(config) => Some(config),
         Err(message) => {
             set_last(INVALID, message);
@@ -530,14 +530,14 @@ pub unsafe extern "C" fn hex_tls_connect(
     let Some(config) = settings(ca, alpn, reject) else {
         return empty_tls();
     };
-    let host = str_of(host);
+    let host = str_of(&host);
     let Some(net) = connect_to(host, port, 0) else {
         return empty_tls();
     };
-    let name = if str_of(servername).is_empty() {
+    let name = if str_of(&servername).is_empty() {
         host
     } else {
-        str_of(servername)
+        str_of(&servername)
     };
     secure(Arc::new(net), name, config)
 }
@@ -562,10 +562,10 @@ pub unsafe extern "C" fn hex_tls_upgrade(
         return empty_tls();
     };
     let net = inner_of::<Socket>(socket);
-    let name = if str_of(servername).is_empty() {
-        str_of(host)
+    let name = if str_of(&servername).is_empty() {
+        str_of(&host)
     } else {
-        str_of(servername)
+        str_of(&servername)
     };
     secure(net, name, config)
 }
@@ -769,7 +769,7 @@ pub unsafe extern "C" fn hex_tls_context(
     cert: *const Header,
     ca: *const Header,
 ) -> *mut Header {
-    let config = match server_config(str_of(key), str_of(cert), str_of(ca)) {
+    let config = match server_config(str_of(&key), str_of(&cert), str_of(&ca)) {
         Ok(config) => {
             crate::net::ok();
             config

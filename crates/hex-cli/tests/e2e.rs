@@ -5021,7 +5021,9 @@ let benchNothing = () => ()
     assert_eq!(words.first(), Some(&"benchSplit"), "{}", timed.stdout);
     let n: u64 = words[1].parse().unwrap();
     assert!(n > 1, "{line}");
-    assert!(line.ends_with("B/op       5 allocs/op"), "{line}");
+    // The array; its four parts are short strings, held in their values
+    // (D131).
+    assert!(line.ends_with("B/op       1 allocs/op"), "{line}");
     assert_eq!(
         timed.stdout.lines().nth(1),
         Some("ok    benches-timed  1 test, 1 benchmark  <t>")
@@ -10271,4 +10273,101 @@ fn release_builds_no_closure_for_an_array_function() {
     let (debug, release) = (allocated[0], allocated[1]);
     // Four closures and the box of `count` each round, at least.
     assert!(release + 500 <= debug, "debug {debug}, release {release}");
+}
+
+#[test]
+fn short_strings_are_held_in_their_values() {
+    // T201 (D131): a string of at most seven bytes is in its value, with
+    // nothing allocated or counted. It reads, compares, hashes and prints
+    // as any other, also next to the same text in an object (a template
+    // leaves one), through a channel, a `Shared` cell, another task and
+    // an arena.
+    let source = r#"type item = {name: string, tags: array<string>}
+
+let kind = (s: string): string =>
+  switch s {
+  | "" => "empty"
+  | "GET" => "get"
+  | "a longer one" => "long"
+  | _ => "other"
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let rounds = args->Array.get(0)->Option.getOr("0")->Int.parse->Option.getOr(0)
+  let abc = "abc"
+  // Grows past seven bytes, part by part.
+  let mut grown = abc
+  for i in 1 to 6 { grown = `${grown}${i}` }
+  Console.log(`${grown} ${String.length(grown)} ${String.length(abc)}`)
+  // A template leaves an object, which equals the same text in a value.
+  let made = `${abc}`
+  Console.log(made == "abc" && "abc" == made && made != "abd" && "ab" < made && made < "abcd")
+  let parts = "a,bb,ccc,dddddddd,,héllo"->String.split(",")
+  Console.log(parts)
+  Console.log(parts->Array.map(p => String.toUpperCase(p))->Array.join("-"))
+  Console.log(`${kind("")} ${kind("GET")} ${kind(`${"G"}ET`)} ${kind("a longer one")} ${kind("x")}`)
+  let mut seen = Map.make()
+  for p in parts { seen->Map.set(p, String.length(p)) }
+  seen->Map.set(`${"b"}b`, 22)
+  Console.log(`${seen->Map.get("bb")} ${seen->Map.get("héllo")} ${seen->Map.get("zz")} ${Map.size(seen)}`)
+  let it = {name: "widget", tags: ["red", "round", "a much longer tag"]}
+  let it = {...it, name: `${it.name}!`}
+  Console.log(it)
+  switch Json.parse(`{"id":7,"name":"wid","tags":["a","b0","a longer value"]}`) {
+  | Ok(json) => Console.log(json)
+  | Error(e) => Console.log(e)
+  }
+  let cell = Shared.make(["one", "two"])
+  let (tx, rx) = Channel.bounded(2)
+  let got = Task.both(() => {
+    tx->Channel.send("sent")
+    cell->Shared.get
+  }, () => "three")
+  Console.log(got)
+  Console.log(Task.timeout(~ms=1000, () => for word in rx { Console.log(word) }))
+  Console.log(Arena.scope(() => ["in", "an arena", `made ${abc}`]))
+  Console.log(`${Int.toString(42) == "42"} ${Int.parse("1234567")} ${"é"->String.chars}`)
+  // Each round splits into four short strings: only the array is new.
+  let mut total = 0
+  for _ in 1 to rounds { total = total + Array.length("a,b,c,d"->String.split(",")) }
+  Console.log(total)
+  Ok()
+}
+"#;
+    let expected = "abc123456 9 3\ntrue\n[\"a\", \"bb\", \"ccc\", \"dddddddd\", \"\", \"héllo\"]\n\
+                    A-BB-CCC-DDDDDDDD--HÉLLO\nempty get get long other\n\
+                    Some(22) Some(6) None 6\n{name: \"widget!\", tags: [\"red\", \"round\", \"a much longer tag\"]}\n\
+                    {\"id\":7,\"name\":\"wid\",\"tags\":[\"a\",\"b0\",\"a longer value\"]}\n\
+                    ([\"one\", \"two\"], \"three\")\nsent\nOk()\n[\"in\", \"an arena\", \"made abc\"]\n\
+                    true Some(1234567) ['é']\n";
+    for (case, run, _) in run_each("shortstrings", source, &[&["0"]]) {
+        assert_eq!(run.stdout, format!("{expected}0\n"), "{case}");
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(run.status, 0, "{case}");
+    }
+    // What a thousand rounds more allocate: an array each, no string.
+    let dir = workdir("shortstats");
+    let file = dir.join("shortstats.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let allocated = |rounds: &str| -> u64 {
+        let output = Command::new(dir.join("shortstats"))
+            .arg(rounds)
+            .env("HEX_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&output);
+        let line = (stderr.lines())
+            .find(|line| line.starts_with("hex stats: allocated="))
+            .unwrap_or_else(|| panic!("no stats in {stderr}"));
+        line["hex stats: allocated=".len()..]
+            .split(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .expect("a count")
+    };
+    let more = allocated("1000") - allocated("0");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(more <= 1000, "{more} objects for 1000 splits");
 }

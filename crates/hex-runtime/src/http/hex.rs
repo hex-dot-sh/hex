@@ -68,7 +68,7 @@ fn text(s: &str) -> *mut Header {
 /// # Safety
 ///
 /// `s` must be a live string.
-unsafe fn str_of<'a>(s: *const Header) -> &'a str {
+unsafe fn str_of<V: crate::string::Value>(s: &V) -> &str {
     // SAFETY: a string's bytes are UTF-8.
     unsafe { std::str::from_utf8_unchecked(bytes(s)) }
 }
@@ -90,17 +90,17 @@ pub unsafe extern "C" fn hex_http_raw_new(
     use crate::array::{len, object_at};
     let request = unsafe {
         Request {
-            method: str_of(method).to_string(),
-            target: str_of(target).to_string(),
+            method: str_of(&method).to_string(),
+            target: str_of(&target).to_string(),
             headers: (0..len(names).min(len(values)))
                 .map(|i| {
                     (
-                        str_of(object_at(names, i)).to_ascii_lowercase(),
-                        str_of(object_at(values, i)).to_string(),
+                        str_of(&object_at(names, i)).to_ascii_lowercase(),
+                        str_of(&object_at(values, i)).to_string(),
                     )
                 })
                 .collect(),
-            body: bytes(body).to_vec(),
+            body: bytes(&body).to_vec(),
         }
     };
     new_raw(request)
@@ -199,8 +199,8 @@ pub unsafe extern "C" fn hex_http_stream_write(
         (0..len(names).min(len(values)))
             .map(|i| {
                 (
-                    str_of(object_at(names, i)).to_string(),
-                    str_of(object_at(values, i)).to_string(),
+                    str_of(&object_at(names, i)).to_string(),
+                    str_of(&object_at(values, i)).to_string(),
                 )
             })
             .collect()
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn hex_http_add_header(
     name: *const Header,
     value: *const Header,
 ) {
-    let (name, value) = unsafe { (str_of(name).to_string(), str_of(value).to_string()) };
+    let (name, value) = unsafe { (str_of(&name).to_string(), str_of(&value).to_string()) };
     unsafe { with(raw, |inner| inner.headers.push((name, value))) }
 }
 
@@ -291,7 +291,7 @@ pub unsafe extern "C" fn hex_http_set_body(raw: *mut Header, body: *const Header
 /// `s` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_decode(s: *const Header) -> *mut Header {
-    text(&decode(unsafe { str_of(s) }))
+    text(&decode(unsafe { str_of(&s) }))
 }
 
 pub fn path(target: &str) -> &str {

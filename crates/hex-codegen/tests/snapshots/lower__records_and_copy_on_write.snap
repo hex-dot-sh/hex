@@ -216,7 +216,7 @@ fn Main.rename(v0: obj) -> obj {
   }
   v8: obj = field v1.1
   dec v1.1
-  v9: u64 = 0
+  v9: u64 = 1
   store v1.1 = v9
   v10: bool = runtime hex_is_unique(v8)
   if v10 {

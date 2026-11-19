@@ -917,8 +917,8 @@ unsafe fn pairs(names: *const Header, values: *const Header) -> Vec<(String, Str
     (0..len(names).min(len(values)))
         .map(|i| {
             (
-                str_of(object_at(names, i)).to_string(),
-                str_of(object_at(values, i)).to_string(),
+                str_of(&object_at(names, i)).to_string(),
+                str_of(&object_at(values, i)).to_string(),
             )
         })
         .collect()
@@ -1008,15 +1008,15 @@ pub unsafe extern "C" fn hex_http_fetch(
     body: *const Header,
     deadline: i64,
 ) -> *mut Header {
-    let Some((secure, host, port, target)) = split_url(str_of(url)) else {
-        set_last(OTHER, format!("fetch cannot load {}", str_of(url)));
+    let Some((secure, host, port, target)) = split_url(str_of(&url)) else {
+        set_last(OTHER, format!("fetch cannot load {}", str_of(&url)));
         return empty_answer();
     };
     let ask = Ask {
         secure,
         host,
         port,
-        method: str_of(method),
+        method: str_of(&method),
         target,
         headers: pairs(names, values),
         body: crate::bytes::bytes(body),
@@ -1027,7 +1027,7 @@ pub unsafe extern "C" fn hex_http_fetch(
         return empty_answer();
     }
     if let Some(mock) = crate::scope::context::<Mock>() {
-        return match mocked(&mock, ask.method, str_of(url), &ask) {
+        return match mocked(&mock, ask.method, str_of(&url), &ask) {
             Some(answer) => handle(answer, drop_answer),
             None => empty_answer(),
         };
@@ -1137,7 +1137,7 @@ pub unsafe extern "C" fn hex_http_mock_add(
     let mock = inner_of::<Mock>(mock);
     let answer = Answer {
         status: u16::try_from(status).unwrap_or(0),
-        reason: str_of(reason).to_string(),
+        reason: str_of(&reason).to_string(),
         headers: pairs(names, values)
             .into_iter()
             .map(|(n, v)| (n.to_ascii_lowercase(), v))
@@ -1147,7 +1147,7 @@ pub unsafe extern "C" fn hex_http_mock_add(
     mock.routes
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push((str_of(url).to_string(), Arc::new(answer)));
+        .push((str_of(&url).to_string(), Arc::new(answer)));
 }
 
 /// Runs `closure`, through `call`, with `mock` answering its fetches, as

@@ -204,7 +204,7 @@ pub unsafe extern "C" fn hex_bytes_concat(a: *const Header, b: *const Header) ->
 /// `text` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_bytes_from_string(text: *const Header) -> *mut Header {
-    let text = crate::string::bytes(text);
+    let text = crate::string::bytes(&text);
     hex_bytes_new(text.as_ptr(), text.len() as u64)
 }
 
@@ -587,11 +587,11 @@ mod tests {
             let bytes = hex_bytes_from_string(text);
             assert!(hex_bytes_utf8_ok(bytes));
             let shown = hex_bytes_as_string(bytes);
-            assert_eq!(crate::string::bytes(shown), "héllo".as_bytes());
+            assert_eq!(crate::string::bytes(&shown), "héllo".as_bytes());
             let bad = owned(&[0xff]);
             assert!(!hex_bytes_utf8_ok(bad));
             let problem = hex_bytes_utf8_message(bad);
-            assert_eq!(crate::string::bytes(problem), b"invalid UTF-8 at byte 0");
+            assert_eq!(crate::string::bytes(&problem), b"invalid UTF-8 at byte 0");
             let array = crate::array::hex_array_new(2, 1, false);
             crate::array::data(array).write(1);
             crate::array::data(array).add(1).write(2);
@@ -610,7 +610,7 @@ mod tests {
             assert!(!hex_byte_ok(256));
             let empty = owned(b"");
             let empty_text = hex_bytes_as_string(empty);
-            assert_eq!(crate::string::bytes(empty_text), b"");
+            assert_eq!(crate::string::bytes(&empty_text), b"");
             for object in [
                 text, bytes, shown, bad, problem, array, from, back, a, b, c, empty, empty_text,
             ] {

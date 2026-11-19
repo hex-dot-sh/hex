@@ -1355,9 +1355,16 @@ impl Emit<'_, '_> {
                 (Const::Bool(v), Some(t)) => Some(b.ins().iconst(t, i64::from(*v))),
                 (Const::Char(c), Some(t)) => Some(b.ins().iconst(t, *c as i64)),
                 (Const::Str(id), Some(t)) => {
-                    let data = self.backend.strings[id.0 as usize];
-                    let gv = self.backend.module.declare_data_in_func(data, b.func);
-                    Some(b.ins().symbol_value(t, gv))
+                    let text = self.program.strings[id.0 as usize].as_bytes();
+                    match hex_runtime::string::inline_word(text) {
+                        // A short string is its value (D131).
+                        Some(word) => Some(b.ins().iconst(t, word as i64)),
+                        None => {
+                            let data = self.backend.strings[id.0 as usize];
+                            let gv = self.backend.module.declare_data_in_func(data, b.func);
+                            Some(b.ins().symbol_value(t, gv))
+                        }
+                    }
                 }
             },
             Value::CallClosure(closure, args) => {
