@@ -2320,4 +2320,9 @@ Masih di sini (2026-11-14):
 - **Keputusan:** (a). Bagian 1 dan 2 dikerjakan sebagai T202; array
   record datar menjadi tugas sendiri di M6, dengan benchmark array
   record dibuat lebih dulu.
+- **Hasil** (T202, macOS arm64): bagian 1: binary trees depth 18
+  137,0 → 68,3 juta alokasi, instruksi −41%. Bagian 2: benchmark
+  `option<record>` 2.296.884 → 46.884 alokasi, instruksi −42%. Kalimat
+  di overview disesuaikan: `None` adalah nilai yang tidak dimiliki
+  pointer mana pun, bukan nol.
 - **Status:** diputuskan (Damaera, 2026-11-19)

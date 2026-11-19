@@ -543,6 +543,29 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// For an `option` of what is stored as an object, the value of its
+    /// `None` (D132): such an `option` is no object of its own, `Some(x)`
+    /// is `x` itself, and `None` a value no `x` can be. `None` (of Rust)
+    /// for any other type, whose `Some` is an object with one field.
+    ///
+    /// The `None` of `option<option<string>>` differs from that of the
+    /// `option<string>` inside it, by how deep the options go, so that
+    /// `Some(None)` is not `None`.
+    fn bare_none(&mut self, ty: &Type, at: Span) -> Option<u64> {
+        let Type::Con(TyCon::Option, args) = self.unfold(ty) else {
+            return None;
+        };
+        let inner = args.first()?;
+        if matches!(inner, Type::Var(_) | Type::Error) || self.ty(inner, at) != Ty::Obj {
+            return None;
+        }
+        let depth = match self.bare_none(inner, at) {
+            Some(none) => (none >> 8) + 1,
+            None => 0,
+        };
+        Some(hex_runtime::object::bare_none(depth))
+    }
+
     /// `ty` with the aliases at its top expanded: an `opaque` alias is
     /// still one outside its file (D29), but stored as what it stands for.
     fn unfold(&self, ty: &Type) -> Type {
@@ -866,6 +889,9 @@ struct Builder<'a, 'b> {
     /// Whether [`crate::rc`] counts the function's references; a derived
     /// function counts its own (see `derive`).
     counted: bool,
+    /// In a derived function of an `option` that is what it holds (D132):
+    /// the one part of its `Some` is the value itself.
+    bare: bool,
     /// The source file of the code being lowered, where its `opaque` types
     /// are their representation (D29); none for generated functions.
     file: Option<u32>,
@@ -894,6 +920,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             gives_back: None,
             shapes: Vec::new(),
             counted: true,
+            bare: false,
             file: None,
         }
     }
@@ -1281,10 +1308,12 @@ impl<'a, 'b> Builder<'a, 'b> {
         for (i, decl) in declared.iter().enumerate() {
             let part = match (given.remove(decl.name.as_str()), base) {
                 // `age: 54` stores `Some(54)`; `age: ?x` stores `x`.
-                (Some((value, false)), _) if decl.optional => self.construct_fields(1, vec![value]),
+                (Some((value, false)), _) if decl.optional => {
+                    self.some_of(&decl.ty, value, expr.span)
+                }
                 (Some((value, _)), _) => value,
                 (None, Some(base)) => self.field(base, slots[i], storage[i]),
-                (None, None) => self.construct_fields(0, Vec::new()),
+                (None, None) => self.none_of(&decl.ty, expr.span),
             };
             parts.push(part);
         }
@@ -2121,8 +2150,64 @@ impl<'a, 'b> Builder<'a, 'b> {
             // variant's object (see `Lowerer::record`).
             return self.expr(record);
         }
+        let ty = self.type_at(expr.span);
+        if self.cx.bare_none(&ty, expr.span).is_some() {
+            // `Some(x)` is `x`, and `None` a value of its own (D132).
+            return match args {
+                [value] => {
+                    let value = self.expr(value);
+                    self.some_of(&ty, value, expr.span)
+                }
+                _ => self.none_of(&ty, expr.span),
+            };
+        }
         let parts = args.iter().map(|arg| self.expr(arg)).collect();
         self.construct_fields(tag, parts)
+    }
+
+    /// The tag of the variant or `option` in `value`, of type `ty`.
+    fn tag_of(&mut self, value: VarId, ty: &Type, at: Span) -> VarId {
+        let i32 = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        match self.cx.bare_none(ty, at) {
+            Some(none) => self.let_(i32, Value::Bare(value, none)),
+            None => self.let_(i32, Value::Tag(value)),
+        }
+    }
+
+    /// `Some(value)` of the `option` type `ty`: `value` itself, in a
+    /// variable of its own, when the type holds what is stored as an
+    /// object (D132), else an object with it.
+    fn some_of(&mut self, ty: &Type, value: VarId, at: Span) -> VarId {
+        if self.cx.bare_none(ty, at).is_none() {
+            return self.construct_fields(1, vec![value]);
+        }
+        let some = self.var(Ty::Obj);
+        self.push(Stmt::Assign(some, value));
+        some
+    }
+
+    /// `None` of the `option` type `ty`.
+    fn none_of(&mut self, ty: &Type, at: Span) -> VarId {
+        match self.cx.bare_none(ty, at) {
+            Some(none) => self.let_(Ty::Obj, Value::Const(Const::Int(none.into()))),
+            None => self.construct_fields(0, Vec::new()),
+        }
+    }
+
+    /// What `option`, a `Some` of the `option` type `ty`, holds, stored
+    /// as `stored`.
+    fn payload_of(&mut self, option: VarId, ty: &Type, stored: Ty, at: Span) -> VarId {
+        if self.cx.bare_none(ty, at).is_some() {
+            // The value itself, counted as a field read out is.
+            let value = self.var(Ty::Obj);
+            self.push(Stmt::Assign(value, option));
+            return value;
+        }
+        self.shape(option, &[stored]);
+        self.field(option, (stored != Ty::Unit).then_some(0), stored)
     }
 
     /// A new object with tag `tag` holding `parts`; a `unit` takes no

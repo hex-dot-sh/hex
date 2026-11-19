@@ -436,7 +436,7 @@ impl Builder<'_, '_> {
             let skip = config.is_some_and(|c| c.skip);
             if skip {
                 // Read as `None`.
-                values.push(self.construct_fields(0, Vec::new()));
+                values.push(self.none_of(&field.ty, at));
                 continue;
             }
             let text = config.is_some_and(|c| c.as_string);

@@ -10471,3 +10471,124 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(more <= 1000, "{more} objects for 1000 rounds");
 }
+
+#[test]
+fn an_option_of_an_object_is_what_it_holds() {
+    // T202 (D132): `Some(x)` of what is stored as an object is `x` itself,
+    // and `None` a value of its own, one for each depth of nesting, so
+    // `Some(None)`, `Some(Leaf)` and `Some("")` are not `None`. Options of
+    // numbers keep their object. Everything an option does stays as it
+    // was: matching, `==`, order, hash, printing, optional fields and
+    // parameters, `Some` as a function, JSON, a channel, a `Shared` cell.
+    let source = r#"type rec tree = Leaf | Node(tree, tree)
+
+@deriving(json)
+type user = {name: string, nick?: string, age?: int}
+
+let pick = (xs: array<string>, i: int): option<string> => xs->Array.get(i)
+let greet = (~name: option<string>=?, ~times: option<int>=?): string =>
+  switch (name, times) {
+  | (Some(n), Some(t)) => `${n} x${t}`
+  | (Some(n), None) => n
+  | (None, Some(t)) => `nobody x${t}`
+  | (None, None) => "nobody"
+  }
+let deep = (o: option<option<string>>): string =>
+  switch o {
+  | None => "none"
+  | Some(None) => "some(none)"
+  | Some(Some(s)) => `some(some(${s}))`
+  }
+let leafy = (o: option<tree>): string =>
+  switch o {
+  | None => "none"
+  | Some(Leaf) => "leaf"
+  | Some(Node(_, _)) => "node"
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let rounds = args->Array.get(0)->Option.getOr("0")->Int.parse->Option.getOr(0)
+  let words = ["", "a", "a much longer word"]
+  Console.log(`${pick(words, 0)} ${pick(words, 2)} ${pick(words, 9)} ${pick(words, 0) == Some("")}`)
+  Console.log(`${pick(words, 9) == None} ${pick(words, 1) < pick(words, 2)} ${None < pick(words, 0)}`)
+  Console.log(`${deep(None)} ${deep(Some(None))} ${deep(Some(Some("x")))} ${Some(None) == Some(pick(words, 9))}`)
+  Console.log(`${leafy(None)} ${leafy(Some(Leaf))} ${leafy(Some(Node(Leaf, Leaf)))}`)
+  Console.log(`${greet()} / ${greet(~name="Ada")} / ${greet(~times=2)} / ${greet(~name="Ada", ~times=3)}`)
+  Console.log(words->Array.map(Some))
+  Console.log([Some([1, 2]), None]->Array.map(o => o->Option.map(xs => Array.length(xs))->Option.getOr(-1)))
+  let mut seen = Map.make()
+  seen->Map.set(Some("k"), 1)
+  seen->Map.set(None, 2)
+  seen->Map.set(Some(`${"k"}`), 3)
+  Console.log(`${Map.size(seen)} ${seen->Map.get(Some("k"))} ${seen->Map.get(None)} ${seen->Map.get(Some("z"))}`)
+  let ada = {name: "Ada", nick: "countess"}
+  let bob = {name: "Bob", age: 41}
+  Console.log(`${ada} ${bob} ${ada.nick} ${bob.nick} ${bob.age}`)
+  Console.log(`${userToJson(ada)->Json.print} ${userToJson(bob)->Json.print}`)
+  switch Json.parse(`{"name":"Cy","nick":"c"}`)->Result.flatMap(userFromJson) {
+  | Ok(cy) => Console.log(`${cy.nick} ${cy.age}`)
+  | Error(e) => Console.log(e)
+  }
+  let cell = Shared.make(Some("shared"))
+  let (tx, rx) = Channel.bounded(2)
+  let got = Task.both(() => {
+    tx->Channel.send(Some("sent"))
+    tx->Channel.send(None)
+    cell->Shared.get
+  }, () => pick(words, 9))
+  Console.log(got)
+  Console.log(Task.timeout(~ms=1000, () => for o in rx { Console.log(o) }))
+  // Each round holds a `Some` of a string and one of an array: no object
+  // of their own.
+  let mut total = 0
+  let shared = [1, 2, 3]
+  for i in 1 to rounds {
+    let word = pick(words, 2 - i % 2)
+    let list = if i % 3 == 0 { None } else { Some(shared) }
+    total = total + String.length(Option.getOr(word, "")) + Array.length(Option.getOr(list, []))
+  }
+  Console.log(total)
+  Ok()
+}
+"#;
+    let expected = "Some(\"\") Some(\"a much longer word\") None true\ntrue true true\n\
+                    none some(none) some(some(x)) true\nnone leaf node\n\
+                    nobody / Ada / nobody x2 / Ada x3\n\
+                    [Some(\"\"), Some(\"a\"), Some(\"a much longer word\")]\n[2, -1]\n\
+                    2 Some(3) Some(2) None\n\
+                    {name: \"Ada\", nick: Some(\"countess\"), age: None} {name: \"Bob\", nick: None, age: Some(41)} \
+                    Some(\"countess\") None Some(41)\n\
+                    {\"name\":\"Ada\",\"nick\":\"countess\"} {\"name\":\"Bob\",\"age\":41}\n\
+                    Some(\"c\") None\n\
+                    (Some(\"shared\"), None)\nSome(\"sent\")\nNone\nOk()\n";
+    for (case, run, _) in run_each("bareoptions", source, &[&["0"]]) {
+        assert_eq!(run.stdout, format!("{expected}0\n"), "{case}");
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(run.status, 0, "{case}");
+    }
+    let dir = workdir("barestats");
+    let file = dir.join("barestats.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let allocated = |rounds: &str| -> u64 {
+        let output = Command::new(dir.join("barestats"))
+            .arg(rounds)
+            .env("HEX_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&output);
+        let line = (stderr.lines())
+            .find(|line| line.starts_with("hex stats: allocated="))
+            .unwrap_or_else(|| panic!("no stats in {stderr}"));
+        line["hex stats: allocated=".len()..]
+            .split(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .expect("a count")
+    };
+    // The empty array each round gives to `getOr`, and no option.
+    let more = allocated("1000") - allocated("0");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(more <= 1000, "{more} objects for 1000 rounds");
+}

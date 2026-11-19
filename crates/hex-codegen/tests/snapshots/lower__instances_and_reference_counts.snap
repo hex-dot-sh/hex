@@ -25,7 +25,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v7: i64 = 42
   v8: i64 = call Main.id<int>(v7)
   v9: obj = str4
-  v10: obj = construct #1(v9) drop drop(obj) on stack
+  v10 = v9
   dec v10
   v11: obj = construct #0()
   return v11
@@ -134,27 +134,6 @@ fn Main.pick(v0: obj, v1: borrowed obj) -> obj {
 
 fn Main.id<int>(v0: i64) -> i64 {
   return v0
-}
-
-extern fn drop(obj)(v0: obj, v1: u64) -> unit {
-  v4: u64 = 0
-  v3: bool = eq v1, v4
-  if v3 {
-    dec v0.0
-  } else {
-    v5: u64 = 1
-    v6: bool = eq v1, v5
-    if v6 {
-      v7: obj = peek v0.0
-      v8: unit = runtime hex_share(v7)
-    } else {
-      v7: obj = peek v0.0
-      v9: obj = runtime hex_promote_field(v7)
-      store v0.0 = v9
-    }
-  }
-  v2: unit = ()
-  return v2
 }
 
 fn Main.greet(v0: borrowed obj) -> unit {

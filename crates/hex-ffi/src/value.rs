@@ -32,6 +32,8 @@ const TAG: usize = HEADER;
 const FIELDS: usize = HEADER + 8;
 /// The lowest byte of the value of a constructor without fields (D132).
 const NO_FIELDS: u64 = 0x11;
+/// The lowest byte of the `None` of an option of an object (D132).
+const BARE_NONE: u64 = 0x21;
 const STRING_LEN: usize = HEADER;
 const STRING_DATA: usize = HEADER + 8;
 const ARRAY_LEN: usize = HEADER;
@@ -348,6 +350,13 @@ fn alloc_variant(slot: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
     }
 }
 
+/// The `None` of an `Option<T>` whose `T` is an object: the lowest byte
+/// `0x21`, and above it how deep `T`'s own such options go (D132; the
+/// layout matches `hex-runtime`).
+fn bare_none<T: HexValue>() -> u64 {
+    T::BARE_OPTIONS << 8 | BARE_NONE
+}
+
 fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
     let drop = if T::OBJECT {
         Some(drop_slot as DropFn)
@@ -402,6 +411,11 @@ pub trait HexValue: Sized {
     /// Rust only borrows it, as `&T` (D79), so it is never an argument by
     /// value.
     const HOLDS_OPAQUE: bool = false;
+    /// How many `option`s deep the type is that are what they hold: an
+    /// `Option` of an object type is one deeper than that type, any other
+    /// type 0. It tells the `None`s of nested options apart (D132; as the
+    /// compiler counts it).
+    const BARE_OPTIONS: u64 = 0;
 
     /// # Safety
     ///
@@ -568,8 +582,17 @@ impl<T: HexValue> HexValue for Option<T> {
     const OBJECT: bool = true;
     const ELEM: u64 = 8;
     const SLOT: u64 = 8;
+    const BARE_OPTIONS: u64 = if T::OBJECT { T::BARE_OPTIONS + 1 } else { 0 };
 
     unsafe fn from_abi(value: *mut Header) -> Self {
+        if T::OBJECT {
+            // An option of an object is what it holds, or the `None` of
+            // its depth, which is no object (D132).
+            if value as u64 == bare_none::<T>() {
+                return None;
+            }
+            return Some(T::read_elem(&value as *const *mut Header as *const u8));
+        }
         match tag_of(value) {
             TAG_FIRST => None,
             TAG_SECOND => Some(T::read_elem(fields(value))),
@@ -579,6 +602,13 @@ impl<T: HexValue> HexValue for Option<T> {
 
     fn into_abi(self) -> *mut Header {
         match self {
+            None if T::OBJECT => bare_none::<T>() as usize as *mut Header,
+            Some(value) if T::OBJECT => {
+                let mut held: *mut Header = ptr::null_mut();
+                // SAFETY: a slot of 8 bytes, which an object's element is.
+                unsafe { T::write_elem(&mut held as *mut *mut Header as *mut u8, value) };
+                held
+            }
             None => alloc_variant(0, TAG_FIRST, None),
             Some(value) => alloc_payload(TAG_SECOND, value),
         }
@@ -817,7 +847,9 @@ mod tests {
         let none = None::<i32>.into_abi();
         let some = Some(7i32).into_abi();
         let wide = Some(i128::MIN).into_abi();
-        let held = Some(String::from("z")).into_abi();
+        let held = Some(String::from("held as it is")).into_abi();
+        let absent = None::<String>.into_abi();
+        let nested = Some(None::<String>).into_abi();
         unsafe {
             // No fields: the value itself, and no object (D132).
             assert_eq!(tag_of(none), TAG_FIRST);
@@ -828,7 +860,23 @@ mod tests {
             assert_eq!(read_u64(some, 16), 0);
             assert_eq!(read_u64(wide, 8), (FIELDS + 16) as u64);
             assert_eq!(ptr::read_unaligned(fields(wide) as *const i128), i128::MIN);
-            assert_ne!(read_u64(held, 16), 0);
+            // An option of an object is what it holds, and its `None` a
+            // value of its depth, no object (D132).
+            assert_eq!(String::from_abi(held), "held as it is");
+            assert_eq!(
+                Option::<String>::from_abi(held).as_deref(),
+                Some("held as it is")
+            );
+            assert_eq!(absent as u64, hex_runtime::object::bare_none(0));
+            assert_eq!(Option::<String>::from_abi(absent), None);
+            assert_eq!(nested as u64, hex_runtime::object::bare_none(0));
+            assert_eq!(
+                Option::<Option<String>>::from_abi(nested),
+                Some(None::<String>)
+            );
+            let outer = None::<Option<String>>.into_abi();
+            assert_eq!(outer as u64, hex_runtime::object::bare_none(1));
+            assert_eq!(Option::<Option<String>>::from_abi(outer), None);
             release(none);
             release(some);
             release(wide);

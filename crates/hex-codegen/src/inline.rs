@@ -806,6 +806,7 @@ fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
         Value::Reset(v)
         | Value::Emptied(v)
         | Value::Tag(v)
+        | Value::Bare(v, _)
         | Value::Neg(v, _)
         | Value::Not(v)
         | Value::IntToFloat(v)

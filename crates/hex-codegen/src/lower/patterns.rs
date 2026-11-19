@@ -428,11 +428,7 @@ impl Builder<'_, '_> {
         }
         let all = self.cx.constructors(&occ.ty);
         let complete = all.iter().all(|c| named.contains(c));
-        let i32_ = Ty::Int {
-            bits: 32,
-            signed: true,
-        };
-        let tag = self.let_(i32_, Value::Tag(occ.var));
+        let tag = self.tag_of(occ.var, &occ.ty, occ_span());
         self.constructor_chain(&occs, &rows, column, &named, complete, tag, exits);
     }
 
@@ -517,9 +513,12 @@ impl Builder<'_, '_> {
             types.len(),
             &sub,
             |s, i| {
-                // An inline record is the variant's object itself.
+                // An inline record is the variant's object itself, and
+                // the `Some` of an `option` of objects what it holds.
                 let var = if inline {
                     occ.var
+                } else if s.cx.bare_none(&occ.ty, occ_span()).is_some() {
+                    s.payload_of(occ.var, &occ.ty, storage[i], occ_span())
                 } else {
                     s.shape(occ.var, &storage);
                     s.field(occ.var, slots[i], storage[i])

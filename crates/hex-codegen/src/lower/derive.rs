@@ -569,10 +569,11 @@ impl Builder<'_, '_> {
 
     fn derive_variant(&mut self, kind: Derive, ty: &Type, ctors: &[DefId], at: Span) {
         let (a, b) = (VarId(0), VarId(1));
-        let tag = self.let_(I32, Value::Tag(a));
+        self.bare = self.cx.bare_none(ty, at).is_some();
+        let tag = self.tag_of(a, ty, at);
         if kind != Derive::Show {
             // Different constructors: not equal, and ordered by case.
-            let other = self.let_(I32, Value::Tag(b));
+            let other = self.tag_of(b, ty, at);
             let same = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, other));
             let (differ, _) = self.nested(|s| {
                 if kind == Derive::Eq {
@@ -744,6 +745,10 @@ impl Builder<'_, '_> {
 
     /// The part at `slot` of `object`, borrowed, or `()` for a `unit`.
     fn peek(&mut self, object: VarId, slot: Option<u32>, stored: Ty) -> VarId {
+        if self.bare {
+            // The `Some` of such an `option` is what it holds.
+            return object;
+        }
         match slot {
             Some(slot) => self.let_(stored, Value::Peek(object, slot)),
             None => self.unit(),
@@ -912,7 +917,8 @@ impl Builder<'_, '_> {
 
     fn hash_variant(&mut self, ty: &Type, ctors: &[DefId], at: Span) {
         let object = VarId(0);
-        let tag = self.let_(I32, Value::Tag(object));
+        self.bare = self.cx.bare_none(ty, at).is_some();
+        let tag = self.tag_of(object, ty, at);
         let wide = self.let_(I64, Value::IntToInt(tag));
         let tag_hash = self.hash_bits(wide);
         for &ctor in ctors {

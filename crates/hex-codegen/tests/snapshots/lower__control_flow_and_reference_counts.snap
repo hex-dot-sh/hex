@@ -76,7 +76,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v38: i64 = 0
   v39: i64 = call Main.count(v37, v38)
   v40: obj = str3
-  v41: obj = construct #1(v40) drop drop(obj) on stack
+  v41 = v40
   on panic dec v41
   v42: obj = call Main.first(v41)
   dec v41
@@ -199,11 +199,11 @@ fn Main.count(v0: i64, v1: i64) -> i64 {
 
 fn Main.first(v0: borrowed obj) -> obj {
   b0: {
-    v1: i32 = tag v0
+    v1: i32 = bare tag v0, none 0x21
     v2: i32 = 1
     v3: bool = eq v1, v2
     if v3 {
-      v4: obj = peek v0.0
+      v4 = v0
       v5 = v4
       exit b0
     }
@@ -212,25 +212,4 @@ fn Main.first(v0: borrowed obj) -> obj {
   }
   inc v5
   return v5
-}
-
-extern fn drop(obj)(v0: obj, v1: u64) -> unit {
-  v4: u64 = 0
-  v3: bool = eq v1, v4
-  if v3 {
-    dec v0.0
-  } else {
-    v5: u64 = 1
-    v6: bool = eq v1, v5
-    if v6 {
-      v7: obj = peek v0.0
-      v8: unit = runtime hex_share(v7)
-    } else {
-      v7: obj = peek v0.0
-      v9: obj = runtime hex_promote_field(v7)
-      store v0.0 = v9
-    }
-  }
-  v2: unit = ()
-  return v2
 }

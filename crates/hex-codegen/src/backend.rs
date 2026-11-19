@@ -1578,6 +1578,12 @@ impl Emit<'_, '_> {
                 b.switch_to_block(done);
                 Some(b.block_params(done)[0])
             }
+            Value::Bare(option, none) => {
+                // `None` is one value; anything else is a `Some` (D132).
+                let option = self.get(b, *option).expect("an option");
+                let some = b.ins().icmp_imm_u(IntCC::NotEqual, option, *none as i64);
+                Some(b.ins().uextend(types::I32, some))
+            }
             Value::Length(array) => {
                 let array = self.get(b, *array).expect("an array");
                 Some(b.ins().load(types::I64, flags, array, ARRAY_LEN))

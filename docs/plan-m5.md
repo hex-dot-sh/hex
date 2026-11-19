@@ -3433,6 +3433,42 @@ Cara kerja F12:
       membuat `Leaf`, `None`, `Ok()` dan `Red` mengalokasikan paling
       banyak seribu objek); `a_constructor_without_fields_is_its_value`
       (runtime). macOS: 755 test.
+  - **Catatan hasil, bagian 2 (2026-11-19):** `option` dari apa yang
+    disimpan sebagai objek (string, record, array, varian, closure,
+    `option` lain) tidak lagi punya objek sendiri: `Some(x)` adalah `x`.
+    - **Tata letak:** `None` adalah nilai bertanda dengan byte terendah
+      `0x21` dan kedalaman sarang di atasnya
+      (`hex_runtime::object::bare_none`), jadi `Some(None)`,
+      `Some(Leaf)` dan `Some("")` tetap berbeda dari `None`. `option`
+      dari angka tetap seperti sebelumnya: `Some` satu objek, `None`
+      nilai dari bagian 1.
+    - **Yang berubah:** nilai IR baru `bare tag` (0 kalau variabel
+      berisi `None` tipenya, selain itu 1), dan empat helper di lowering
+      (`tag_of`, `some_of`, `none_of`, `payload_of`) yang dipakai semua
+      tempat yang membuat atau membongkar `option`: konstruktor,
+      `switch`, field dan parameter opsional, nilai default, `Some`
+      sebagai fungsi, `for` atas channel, fungsi turunan (`==`, urutan,
+      hash, cetak), field JSON yang dilewati. Codec JSON dan SQL memakai
+      fungsi generik stdlib, jadi ikut tanpa perubahan. `hex-ffi`:
+      `Option<T>` dari tipe objek memakai tata letak yang sama.
+    - **Angka (macOS arm64, A/B, median tiga run):** mencari record di
+      array dan menyimpan hasilnya (`option<user>`), 3 juta putaran:
+      | | Sebelum (bagian 1) | Sesudah |
+      |---|---|---|
+      | Alokasi | 2.296.884 | 46.884 (−98%) |
+      | Instruksi | 1,563 miliar | 0,904 miliar (−42%) |
+      | Siklus | 322,6 juta | 209,2 juta (−35%) |
+      Benchmark suite tidak berubah (alokasi JSON dan binary trees
+      masing-masing turun 2 dan 1), karena tidak ada yang menyimpan
+      `option` dari objek.
+    - **Penjaga:** `bench/check.sh --stats-only` lolos.
+    - **Test:** `an_option_of_an_object_is_what_it_holds` (e2e, kedua
+      build: `option` bersarang, `option<tree>` dengan `Some(Leaf)`,
+      kunci `Map`, field dan parameter opsional, `Array.map(Some)`,
+      `@deriving(json)`, `Shared`, `Channel`; seribu putaran yang
+      memegang dua `Some` tidak mengalokasikan `option`); test
+      `Option` di `hex-ffi` diperluas. Tiga snapshot IR berubah. macOS:
+      756 test.
 - [ ] **T203: Eliminasi cek di loop** (Performance plan prioritas 3).
   - **Apa:** cek bounds dan overflow dihapus di IR Hex kalau terbukti
     aman, misalnya akses elemen dengan indeks dari loop yang dibatasi

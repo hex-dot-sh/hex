@@ -122,7 +122,8 @@ impl Builder<'_, '_> {
     fn or_default(&mut self, option: VarId, ty: &Type, default: &Expr) -> VarId {
         let stored = self.cx.ty(ty, default.span);
         let result = self.var(stored);
-        let tag = self.let_(I32, Value::Tag(option));
+        let option_ty = Type::Con(hex_types::TyCon::Option, vec![ty.clone()]);
+        let tag = self.tag_of(option, &option_ty, default.span);
         let none = self.let_(I32, Value::Const(Const::Int(0)));
         let missing = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, none));
         let (then, _) = self.nested(|s| {
@@ -130,8 +131,7 @@ impl Builder<'_, '_> {
             s.push(Stmt::Assign(result, value));
         });
         let (else_, _) = self.nested(|s| {
-            s.shape(option, &[stored]);
-            let value = s.field(option, (stored != Ty::Unit).then_some(0), stored);
+            let value = s.payload_of(option, &option_ty, stored, default.span);
             s.push(Stmt::Assign(result, value));
         });
         self.push(Stmt::If {
@@ -207,10 +207,12 @@ impl Builder<'_, '_> {
                     .find(|(l, _)| *l == label.as_str())
                     .map(|(_, v)| *v),
             };
+            // An optional parameter is passed as an `option` of its type.
+            let option = Type::Con(hex_types::TyCon::Option, vec![param.ty.clone()]);
             full.push(match given {
-                Some(value) if param.optional => Some(self.construct_fields(1, vec![value])),
+                Some(value) if param.optional => Some(self.some_of(&option, value, expr.span)),
                 Some(value) => Some(value),
-                None if param.optional && !partial => Some(self.construct_fields(0, Vec::new())),
+                None if param.optional && !partial => Some(self.none_of(&option, expr.span)),
                 None => None,
             });
         }

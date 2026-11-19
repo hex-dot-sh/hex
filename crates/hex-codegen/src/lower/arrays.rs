@@ -166,7 +166,10 @@ impl Builder<'_, '_> {
         element: Type,
     ) -> VarId {
         let option = Type::Con(TyCon::Option, vec![element.clone()]);
-        let receive = Type::Fun(vec![Param::positional(ty.clone())], Box::new(option));
+        let receive = Type::Fun(
+            vec![Param::positional(ty.clone())],
+            Box::new(option.clone()),
+        );
         let Some(func) = self
             .cx
             .stdlib_instance("Channel", "receive", &receive, items.span)
@@ -183,7 +186,7 @@ impl Builder<'_, '_> {
         };
         let (body, _) = self.nested(|s| {
             let item = s.let_(Ty::Obj, Value::Call(func, vec![receiver]));
-            let tag = s.let_(i32, Value::Tag(item));
+            let tag = s.tag_of(item, &option, items.span);
             let none = s.let_(i32, Value::Const(Const::Int(0)));
             let ended = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, none));
             let (stop, _) = s.nested(|s| {
@@ -194,7 +197,11 @@ impl Builder<'_, '_> {
                 then: stop,
                 else_: Vec::new(),
             });
-            let value = s.field(item, (stored != Ty::Unit).then_some(0), stored);
+            let value = if s.cx.bare_none(&option, items.span).is_some() {
+                s.payload_of(item, &option, stored, items.span)
+            } else {
+                s.field(item, (stored != Ty::Unit).then_some(0), stored)
+            };
             s.bind_pattern(pattern, value, &element);
             s.expr(body);
         });

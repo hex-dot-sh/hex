@@ -127,6 +127,18 @@ pub const fn no_fields(tag: u64) -> u64 {
     tag << 8 | NO_FIELDS
 }
 
+/// The lowest byte of the `None` of an `option` whose `Some(x)` is `x`
+/// itself (D132): an `option` of what is stored as an object. No object,
+/// no short string and no constructor without fields has this byte.
+pub const BARE_NONE: u64 = 0x21;
+
+/// The `None` of such an `option`, when what it holds is itself such an
+/// `option` `depth` deep (0 for any other type): each level has a `None`
+/// of its own, so `Some(None)` is not `None`.
+pub const fn bare_none(depth: u64) -> u64 {
+    depth << 8 | BARE_NONE
+}
+
 /// The tag of the constructor that made the variant `value`: read from
 /// its object, or, for a constructor without fields, from the value.
 ///

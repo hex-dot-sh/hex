@@ -277,6 +277,10 @@ pub enum Value {
     NoReuse,
     /// The constructor tag of a variant object, as an `i32`; borrows it.
     Tag(VarId),
+    /// The tag of an `option` whose `Some(x)` is `x` itself (D132), as an
+    /// `i32`: 0 when the variable holds this value, the type's `None`,
+    /// else 1. Borrows it, and reads nothing of it.
+    Bare(VarId, u64),
     /// Arithmetic on two numbers of the same type. Integer `+`, `-`, `*`
     /// panic at `at` on overflow, `/` and `%` also when dividing by zero
     /// (D17); the wrapping forms never panic.
@@ -528,7 +532,7 @@ impl Value {
                 fields.iter().chain(token).map(|v| (*v, true)).collect()
             }
             Value::Reset(v) | Value::Emptied(v) => vec![(*v, true)],
-            Value::Tag(var) => vec![(*var, false)],
+            Value::Tag(var) | Value::Bare(var, _) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
             Value::Neg(v, _)
             | Value::Not(v)
@@ -633,6 +637,7 @@ fn block(
                     Value::Emptied(v) => write!(line, "emptied {}", var(v)),
                     Value::NoReuse => write!(line, "no memory"),
                     Value::Tag(v) => write!(line, "tag {}", var(v)),
+                    Value::Bare(v, none) => write!(line, "bare tag {}, none {none:#x}", var(v)),
                     Value::Arith(op, a, b, at) => write!(
                         line,
                         "{} {}, {}{}",

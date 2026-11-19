@@ -1674,6 +1674,12 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(match value {
             Value::Const(c) => match (c, self.gen.ty(ty)) {
                 (Const::Unit, _) | (_, None) => None,
+                // A value that is no object, in a variable of objects:
+                // the `None` of an `option` (D132).
+                (Const::Int(n), Some(t)) if ty == Ty::Obj => {
+                    let word = self.gen.i64().const_int(*n as u64, false);
+                    Some(word.const_to_pointer(t.into_pointer_type()).into())
+                }
                 (Const::Int(n), Some(t)) => {
                     let t = t.into_int_type();
                     Some(if t.get_bit_width() == 128 {
@@ -1791,6 +1797,23 @@ impl<'ctx> Emit<'_, 'ctx> {
                     (&in_object as &dyn BasicValue, loaded),
                 ]);
                 Some(tag.as_basic_value())
+            }
+            Value::Bare(option, none) => {
+                // `None` is one value; anything else is a `Some` (D132).
+                let option = self.get_ptr(*option)?;
+                let word = self
+                    .builder
+                    .build_ptr_to_int(option, self.gen.i64(), "")
+                    .map_err(err)?;
+                let some = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, word, self.i64(*none), "")
+                    .map_err(err)?;
+                let tag = self
+                    .builder
+                    .build_int_z_extend(some, self.gen.context.i32_type(), "")
+                    .map_err(err)?;
+                Some(tag.into())
             }
             Value::Length(array) => {
                 let array = self.get_ptr(*array)?;

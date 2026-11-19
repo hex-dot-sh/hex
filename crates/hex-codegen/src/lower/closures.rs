@@ -296,12 +296,21 @@ impl Lowerer<'_> {
     /// The code of a closure for the constructor `ctor`, with tag `tag`,
     /// whose payload is stored as `params`. An inline record is the
     /// variant's object already (see [`Lowerer::record`]).
-    fn constructor_code(&mut self, ctor: DefId, tag: u32, params: &[Ty], ret: Ty) -> FuncId {
-        let key = format!("constructor {}({params:?})", ctor.0);
+    /// `bare` tells that it is the `Some` of an `option` that is what it
+    /// holds (D132).
+    fn constructor_code(
+        &mut self,
+        ctor: DefId,
+        tag: u32,
+        params: &[Ty],
+        ret: Ty,
+        bare: bool,
+    ) -> FuncId {
+        let key = format!("constructor {}({params:?}) {bare}", ctor.0);
         if let Some(code) = self.wrappers.get(&key) {
             return *code;
         }
-        let inline = self.checked.types.contains_key(&ctor);
+        let inline = bare || self.checked.types.contains_key(&ctor);
         let stored: Vec<Ty> = params.iter().copied().filter(|t| *t != Ty::Unit).collect();
         let drop = self.drop_for(&stored);
         let name = format!("{}.value", self.res.def(ctor).name);
@@ -660,8 +669,9 @@ impl Builder<'_, '_> {
             .iter()
             .map(|p| self.cx.ty(&p.ty, expr.span))
             .collect();
+        let bare = self.cx.bare_none(&ret, expr.span).is_some();
         let ret = self.cx.ty(&ret, expr.span);
-        let code = self.cx.constructor_code(ctor, tag, &params, ret);
+        let code = self.cx.constructor_code(ctor, tag, &params, ret, bare);
         let address = self.let_(U64, Value::FuncAddr(code));
         self.construct_fields(0, vec![address])
     }

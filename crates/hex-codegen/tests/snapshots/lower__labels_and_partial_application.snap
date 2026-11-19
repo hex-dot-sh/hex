@@ -13,7 +13,7 @@ str6 = "Hello"
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 1
   v2: obj = str1
-  v3: obj = construct #0() on stack
+  v3: obj = 33
   on panic dec v3
   v4: obj = call Main.greet(v1, v3, v2)
   dec v3
@@ -21,7 +21,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v5: obj = str2
   v6: obj = str3
   v7: i64 = 2
-  v8: obj = construct #1(v5) drop drop(obj) on stack
+  v8 = v5
   on panic dec v8
   v9: obj = call Main.greet(v7, v8, v6)
   dec v8
@@ -128,40 +128,19 @@ fn Error.text(v0: borrowed obj) -> obj {
 }
 
 fn Main.greet(v2: i64, v1: borrowed obj, v0: obj) -> obj {
-  v4: i32 = tag v1
+  v4: i32 = bare tag v1, none 0x21
   v5: i32 = 0
   v6: bool = eq v4, v5
   if v6 {
     v7: obj = str6
     v3 = v7
   } else {
-    v8: obj = peek v1.0
+    v8 = v1
     inc v8
     v3 = v8
   }
   v9: obj = construct #0(v3, v0, v2) drop drop(obj, obj, i64)
   return v9
-}
-
-extern fn drop(obj)(v0: obj, v1: u64) -> unit {
-  v4: u64 = 0
-  v3: bool = eq v1, v4
-  if v3 {
-    dec v0.0
-  } else {
-    v5: u64 = 1
-    v6: bool = eq v1, v5
-    if v6 {
-      v7: obj = peek v0.0
-      v8: unit = runtime hex_share(v7)
-    } else {
-      v7: obj = peek v0.0
-      v9: obj = runtime hex_promote_field(v7)
-      store v0.0 = v9
-    }
-  }
-  v2: unit = ()
-  return v2
 }
 
 fn Main.add(v0: i64, v1: i64) -> i64 {
