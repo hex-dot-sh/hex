@@ -2888,7 +2888,7 @@ Cara kerja F12:
       baseline). Linux amd64: `--quick` lolos (734 test). Suite e2e
       `--release` di amd64 tidak selesai: `cargo` di dalam emulasi macet
       menunggu `rustc` yang sudah mati (bukan kode Hex), jadi bagian itu
-      dicek bersama T197.
+      dicek bersama T197, dan lolos di sana.
 - [x] **T197: Budget dan cek stack yang lebih murah** (codegen, D30, D46).
   - **Budget:** `budget_check` memuat, mengurangi dan menyimpan budget di
     header task di setiap awal fungsi dan setiap putaran loop. Simpanan ke
@@ -2984,6 +2984,10 @@ Cara kerja F12:
         dan `--release`.
       - Test preemption dan stack overflow yang ada lolos di kedua
         backend. macOS: 739 test.
+    - **Platform:** Linux arm64 dan amd64, satu per satu: `--quick`
+      lolos (738 test), lalu suite e2e `--release` dan `bench/check.sh
+      --stats-only` (`HEX_STATS` sama dengan baseline). Seluruhnya 15
+      menit, setiap langkah dengan batas waktu di dalam container.
 - [x] **T198: Atribut dan metadata LLVM** (codegen).
   - **Objek:** `nonnull`, `noundef`, `align 8` dan
     `dereferenceable(HEADER_SIZE)` di parameter dan hasil berupa objek,
