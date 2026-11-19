@@ -58,6 +58,7 @@ Masih di sini (2026-11-14):
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
+| D131 | terbuka | T201 (tata letak string) |
 
 ---
 
@@ -2193,3 +2194,61 @@ Masih di sini (2026-11-14):
 - **Hasil (c)** (macOS arm64, 8 worker): sqlite 140 → 612 ribu
   query/detik (0,16 → 0,70× Go); Postgres tidak berubah.
 - **Status:** (b) dan (c) diputuskan (Damaera, 2026-11-19)
+
+## [2026-11-19] D131. Tata letak string pendek (T201)
+- **Konteks:** overview, Data layout: "Strings up to 15 bytes are stored
+  inline, with no allocation." T201 meminta tata letaknya diputuskan
+  sekali, bersama kapasitas untuk append di tempat (R17), sebelum
+  dikerjakan. Sekarang setiap string adalah objek: header 24 byte,
+  panjang 8 byte, lalu byte-nya; nilai string adalah satu pointer
+  (8 byte). String 5 byte memakai 40 byte di heap, satu alokasi dan satu
+  hitungan referensi.
+- **Yang diukur** (penghitung sementara di runtime, macOS arm64):
+  | Program | Alokasi | String baru | ≤ 7 byte | 8–15 byte | Lebih panjang |
+  |---|---|---|---|---|---|
+  | JSON 5.000 record × 20 | 4.600.092 | 1.600.024 | 1.400.001 (30% alokasi) | 100.002 (2%) | 100.021 |
+  | Record update, 1.000 request | 88 per request (arena) | 19 per request | 14 | 0 | 5 |
+
+  Hampir semuanya kunci objek dan nilai pendek di pohon `Json` (`id`,
+  `name`, `tags`, `"a"`, `"Jakarta"`). Generator benchmark memakai kunci
+  pendek; di data nyata kunci 8–15 byte (`created_at`, `description`)
+  lebih sering daripada di sini. Decoder `@deriving(json)` tidak
+  mengalokasikan kunci sama sekali.
+- **Opsi:**
+  - (a) **Nilai 16 byte, seperti spec:** sampai 15 byte di dalam nilai;
+    yang lebih panjang pointer dan panjang. Menghapus 33% alokasi
+    benchmark JSON.
+    - Setiap tempat string menjadi dua kali lebar: field record, elemen
+      `array<string>`, kunci `Map`, parameter.
+    - Yang ikut berubah: tipe baru di IR, kedua backend, hitungan
+      referensi, ABI semua fungsi runtime yang menerima atau memberi
+      string (ratusan), `hex-ffi`, pohon `Json`, `Channel` dan `Shared`
+      berisi string. Ini perombakan terbesar sejak M3.
+  - (b) **Nilai tetap 8 byte, dengan tanda di pointer:** objek selalu
+    rata 8 byte, jadi bit terendah pointer selalu 0. Bit terendah 1
+    berarti string inline: byte pertama memuat tanda dan panjang (0–7),
+    tujuh byte sisanya isi string. Menghapus 30% alokasi benchmark JSON
+    (93% dari string pendeknya).
+    - Lebar nilai, ABI runtime dan `hex-ffi` tidak berubah.
+    - Yang berubah: jalur hitungan (`inc`, `dec`, cek unik, shared,
+      arena) melewati nilai bertanda, dan pembaca byte string di runtime
+      membaca dari nilainya.
+    - `==` dua string inline menjadi satu perbandingan kata; `""` dan
+      literal sampai 7 byte menjadi konstanta tanpa objek.
+    - Kalimat di overview berubah dari 15 menjadi 7 byte.
+  - (c) **Tidak sekarang:** T201 pindah ke M6 (D122 mengizinkan) dan
+    diputuskan bersama rencana M6.
+- **Kapasitas (R17), untuk (a) dan (b):** tetap seperti sekarang, yaitu
+  sisa `size` objek di luar teksnya. String inline tidak punya
+  kapasitas: append yang hasilnya masih muat tetap inline, yang tidak
+  muat membuat objek dengan ruang lebih seperti sekarang. Tidak ada
+  field kapasitas baru.
+- **Usulan:** (b).
+  - Hampir semua hasil (a) pada kedua benchmark, dengan perubahan yang
+    jauh lebih kecil dan tanpa melebarkan record dan array.
+  - Langkah pertama T201 mengukur biaya cek tanda di `inc`/`dec` pada
+    binary trees, yang tidak memakai string. Kalau lebih dari 1%, cek
+    itu hanya dipasang untuk nilai bertipe string (tipe sendiri di IR).
+  - (b) tidak menutup (a): kalau data nyata menunjukkan string 8–15
+    byte penting, lebar nilai bisa diputuskan lagi nanti.
+- **Status:** terbuka
