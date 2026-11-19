@@ -3372,6 +3372,14 @@ Cara kerja F12:
         biayanya lebih dari 1%. Itu **belum dikerjakan**: instruksi
         +0,7%, penjaga +1,3%, A/B siklus +4%; tipe baru di IR
         menyentuh 226 tempat di codegen. Ditanyakan.
+    - **Platform:** Linux arm64 di commit T201 lolos: `--quick` (752
+      test), suite e2e `--release` dan `HEX_STATS` (tidak naik; baris
+      yang turun diganti di baseline stats). Di amd64 teremulasi suite
+      e2e `--release` dan `HEX_STATS` lolos; run `--quick`-nya
+      menggantung sekali di `m2_acceptance_todo_api`, yang lolos saat
+      dijalankan sendiri, dan run ulangnya dihentikan di 509 test tanpa
+      kegagalan: amd64 penuh menunggu akhir fase, sesuai aturan
+      verifikasi di `CLAUDE.md`.
     - **Ukuran binary `--release`:** JSON 1.055.992 → 1.072.584 byte
       (+1,6%), binary trees +80 byte.
     - **Test:** `string::tests::a_short_string_is_held_in_its_value`
