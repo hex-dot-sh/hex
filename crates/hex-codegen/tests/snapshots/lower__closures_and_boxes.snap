@@ -89,35 +89,40 @@ fn Error.text(v0: borrowed obj) -> obj {
   v10: i64 = length v9
   v12: i64 = 0
   v11 = v12
-  loop, on cancel dec v7 {
-    v13: bool = ge v11, v10
-    if v13 {
-      break
+  v13: bool = gt v10, v12
+  if v13 {
+    v14: i64 = 1
+    v15: i64 = wrappingsub v10, v14
+    loop in chunks, on cancel dec v7 {
+      v16: obj = peek v9[v11]
+      v17: obj = str1
+      v18: obj = runtime hex_string_append(v17, v16)
+      v19: bool = runtime hex_array_is_unique(v7)
+      if v19 {
+      } else {
+        v20: obj = runtime hex_array_copy(v7)
+        dec v7
+        v7 = v20
+      }
+      v21: i64 = runtime hex_array_push_slot(v7)
+      store v7[v21] = v18
+      v22: unit = ()
+    } step {
+      v23: bool = eq v11, v15
+      if v23 {
+        break
+      }
+      v25: i64 = 1
+      v26: i64 = wrappingadd v11, v25
+      v11 = v26
     }
-    v15: obj = peek v9[v11]
-    v16: obj = str1
-    v17: obj = runtime hex_string_append(v16, v15)
-    v18: bool = runtime hex_array_is_unique(v7)
-    if v18 {
-    } else {
-      v19: obj = runtime hex_array_copy(v7)
-      dec v7
-      v7 = v19
-    }
-    v20: i64 = runtime hex_array_push_slot(v7)
-    store v7[v20] = v17
-    v21: unit = ()
-  } step {
-    v22: i64 = 1
-    v23: i64 = wrappingadd v11, v22
-    v11 = v23
   }
-  v24: unit = ()
-  v25: obj = str2
-  v26: obj = runtime hex_array_join(v7, v25)
+  v27: unit = ()
+  v28: obj = str2
+  v29: obj = runtime hex_array_join(v7, v28)
   dec v7
-  dec v25
-  return v26
+  dec v28
+  return v29
 }
 
 fn Main.apply(v0: obj, v1: i64) -> i64 {
@@ -154,23 +159,30 @@ fn Main.each(v0: borrowed obj, v1: obj) -> unit {
   v3: i64 = length v2
   v5: i64 = 0
   v4 = v5
-  loop, on cancel dec v1 {
-    v6: bool = ge v4, v3
-    if v6 {
-      dec v1
-      break
+  v6: bool = gt v3, v5
+  if v6 {
+    v7: i64 = 1
+    v8: i64 = wrappingsub v3, v7
+    loop in chunks, on cancel dec v1 {
+      v9: i64 = element v2[v4]
+      inc v1
+      on panic dec v1
+      v10: unit = call closure v1(v9)
+    } step {
+      v11: bool = eq v4, v8
+      if v11 {
+        dec v1
+        break
+      }
+      v13: i64 = 1
+      v14: i64 = wrappingadd v4, v13
+      v4 = v14
     }
-    v8: i64 = element v2[v4]
-    inc v1
-    on panic dec v1
-    v9: unit = call closure v1(v8)
-  } step {
-    v10: i64 = 1
-    v11: i64 = wrappingadd v4, v10
-    v4 = v11
+  } else {
+    dec v1
   }
-  v12: unit = ()
-  return v12
+  v15: unit = ()
+  return v15
 }
 
 fn Main.main.closure@11:13(v0: obj, v2: i64) -> unit {

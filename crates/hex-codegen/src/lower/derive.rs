@@ -21,7 +21,7 @@ use hex_types::types::Param;
 use hex_types::{DefId, TyCon, Type};
 
 use super::{slots, Builder, Lowerer};
-use crate::ir::{ArithOp, CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, Charge, CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 /// What a derived function computes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -563,6 +563,7 @@ impl Builder<'_, '_> {
             body: inner,
             step,
             held: Vec::new(),
+            charge: Charge::One,
         });
     }
 

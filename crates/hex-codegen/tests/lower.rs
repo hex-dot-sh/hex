@@ -342,3 +342,29 @@ fn reads_from_an_owned_object_are_lent() {
          found(1)\n  Console.log(`${total(1)}${names(2)}${grown(3)}${longest(4)}`)\n  Ok()\n}\n"
     ));
 }
+
+#[test]
+fn a_release_build_runs_a_for_loop_in_chunks() {
+    // What lowering writes is one loop, marked; the LLVM backend makes two
+    // of it (T197): a `break` leaves both, and what `rc` releases as the
+    // loop ends or goes on is kept.
+    let file = SourceFile::new(
+        "main.hex",
+        "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let mut seen = 0\n  for arg in args {\n    if seen == 3 {\n      break\n    }\n    \
+         Console.log(arg)\n    seen = seen + 1\n  }\n  \
+         for i in 10 downto 1 {\n    Console.log(`${i}`)\n  }\n  Ok()\n}\n",
+    );
+    let parsed = parse(&file);
+    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &res);
+    let mut program = lower(&file, &parsed.module, &res, &checked).expect("lowers");
+    let main = (program.functions.iter())
+        .position(|f| f.name == "Main.main")
+        .expect("main");
+    let marked = program.to_string();
+    assert!(marked.contains("loop in chunks"), "{marked}");
+    let split = hex_codegen::chunks::split(&program.functions[main]).expect("has loops to split");
+    program.functions = vec![split];
+    insta::assert_snapshot!(program.to_string());
+}

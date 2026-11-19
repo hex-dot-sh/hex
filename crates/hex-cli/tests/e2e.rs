@@ -3682,6 +3682,103 @@ fn a_kept_scope_cannot_start_tasks() {
 }
 
 #[test]
+fn for_loops_run_every_round_whatever_the_chunks() {
+    // T197: a `for` loop runs in chunks of 1024 rounds, with a budget
+    // point per chunk. Ranges and arrays of 0, 1, 1023, 1024 and 1025
+    // rounds and more, up and down, at the ends of `int`, with `break`
+    // and `continue`, alone and nested, give what one loop gave.
+    let source = r#"let up = (a: int, b: int): int => {
+  let mut n = 0
+  for i in a to b { n = n + i }
+  n
+}
+
+let upW = (a: int, b: int): int => {
+  let mut n = 0
+  for i in a to b { n = n +% i }
+  n
+}
+
+let downW = (a: int, b: int): int => {
+  let mut n = 0
+  for i in a downto b { n = n +% i }
+  n
+}
+
+let down = (a: int, b: int): int => {
+  let mut n = 0
+  for i in a downto b { n = n * 3 % 1000003 + i }
+  n
+}
+
+let upTo = (a: int, b: int, stop: int): int => {
+  let mut n = 0
+  for i in a to b {
+    if i == stop { break }
+    if i % 3 == 0 { continue }
+    n = n + i
+  }
+  n
+}
+
+let rec fill = (a: array<int>, n: int): array<int> =>
+  if n == 0 { a } else { fill(a->Array.concat([n]), n - 1) }
+
+let each = (a: array<int>): int => {
+  let mut n = 0
+  for x in a { n = n +% x }
+  n
+}
+
+let eachTo = (a: array<int>, stop: int): int => {
+  let mut n = 0
+  for x in a {
+    if x == stop { break }
+    if x % 2 == 0 { continue }
+    n = n + x
+  }
+  n
+}
+
+let nested = (rows: int, cols: int): int => {
+  let mut n = 0
+  for i in 1 to rows {
+    for j in 1 to cols {
+      if j > i { break }
+      n = n + i * j
+    }
+  }
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`up ${up(1, 0)} ${up(5, 5)} ${up(1, 1023)} ${up(1, 1024)} ${up(1, 1025)} ${up(-3000, 3000)} ${up(1, 100000)}`)
+  Console.log(`down ${down(0, 1)} ${down(5, 5)} ${down(1024, 1)} ${down(1025, 1)} ${down(5000, -5000)}`)
+  Console.log(`edge ${upW(9223372036854775805, 9223372036854775807)} ${downW(-9223372036854775806, -9223372036854775807 - 1)} ${upW(9223372036854775807 - 2500, 9223372036854775807)}`)
+  Console.log(`upTo ${upTo(1, 5000, 2000)} ${upTo(1, 5000, 1024)} ${upTo(1, 5000, 1025)} ${upTo(1, 5000, 9999)} ${upTo(1, 5000, 1)}`)
+  let a = fill([], 3000)
+  Console.log(`each ${each([])} ${each([7])} ${each(fill([], 1023))} ${each(fill([], 1024))} ${each(fill([], 1025))} ${each(a)}`)
+  Console.log(`eachTo ${eachTo(a, 1500)} ${eachTo(a, 3000)} ${eachTo(a, -1)} ${eachTo(a, 1976)}`)
+  Console.log(`nested ${nested(0, 5)} ${nested(3, 3)} ${nested(1500, 1100)}`)
+  Ok()
+}
+"#;
+    let run = run("chunks", source, &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "up 0 5 523776 524800 525825 0 5000050000\n\
+         down 0 5 465875 41878 -33984\n\
+         edge 9223372036854775802 -9223372036854775805 9223372036851647057\n\
+         upTo 1332667 348843 349867 8336667 0\n\
+         each 0 7 523776 524800 525825 4501500\n\
+         eachTo 1687500 0 2250000 1273856\n\
+         nested 0 25 498574647175\n"
+    );
+}
+
+#[test]
 fn a_long_loop_does_not_hold_up_other_tasks() {
     // T63's budget points: a task that never waits still lets others run.
     // With one worker the order is certain: the busy task starts first,

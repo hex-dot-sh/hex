@@ -1,0 +1,164 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: program.to_string()
+---
+str0 = "error: "
+str1 = "  caused by: "
+str2 = "\n"
+
+fn Main.main(v0: borrowed obj) -> obj {
+  v1: i64 = 0
+  v2 = v1
+  v3 = v0
+  v4: i64 = length v3
+  v6: i64 = 0
+  v5 = v6
+  v7: bool = gt v4, v6
+  if v7 {
+    v8: i64 = 1
+    v9: i64 = wrappingsub v4, v8
+    v40: u64 = int_to_int v5
+    v41: u64 = int_to_int v9
+    v42: u64 = wrappingsub v41, v40
+    v43: u64 = 1023
+    v44: bool = gt v42, v43
+    if v44 {
+      v45: i64 = 1023
+      v46: i64 = wrappingadd v5, v45
+      v38 = v46
+      v47: u64 = 1024
+      v39 = v47
+    } else {
+      v48: i64 = int_to_int v9
+      v38 = v48
+      v49: u64 = 1
+      v50: u64 = wrappingadd v42, v49
+      v39 = v50
+    }
+    b0: {
+      loop counting v39 {
+        loop uncounted {
+          v10: obj = peek v3[v5]
+          v11: i64 = 3
+          v12: bool = eq v2, v11
+          if v12 {
+            exit b0
+          } else {
+            v15: unit = ()
+            v13 = v15
+          }
+          v16: unit = runtime hex_console_log_string(v10)
+          v17: i64 = 1
+          v18: i64 = add v2, v17 at 8:17
+          v2 = v18
+          v19: unit = ()
+        } step {
+          v20: bool = eq v5, v38
+          if v20 {
+            break
+          }
+          v22: i64 = 1
+          v23: i64 = wrappingadd v5, v22
+          v5 = v23
+        }
+        v51: bool = eq v5, v9
+        if v51 {
+          break
+        }
+      } step {
+        v52: i64 = 1
+        v53: i64 = wrappingadd v5, v52
+        v5 = v53
+        v54: u64 = int_to_int v5
+        v55: u64 = int_to_int v9
+        v56: u64 = wrappingsub v55, v54
+        v57: u64 = 1023
+        v58: bool = gt v56, v57
+        if v58 {
+          v59: i64 = 1023
+          v60: i64 = wrappingadd v5, v59
+          v38 = v60
+          v61: u64 = 1024
+          v39 = v61
+        } else {
+          v62: i64 = int_to_int v9
+          v38 = v62
+          v63: u64 = 1
+          v64: u64 = wrappingadd v56, v63
+          v39 = v64
+        }
+      }
+    }
+  }
+  v24: unit = ()
+  v25: i64 = 10
+  v26: i64 = 1
+  v27 = v25
+  v28: bool = ge v25, v26
+  if v28 {
+    v67: u64 = int_to_int v27
+    v68: u64 = int_to_int v26
+    v69: u64 = wrappingsub v67, v68
+    v70: u64 = 1023
+    v71: bool = gt v69, v70
+    if v71 {
+      v72: i64 = 1023
+      v73: i64 = wrappingsub v27, v72
+      v65 = v73
+      v74: u64 = 1024
+      v66 = v74
+    } else {
+      v75: i64 = int_to_int v26
+      v65 = v75
+      v76: u64 = 1
+      v77: u64 = wrappingadd v69, v76
+      v66 = v77
+    }
+    b1: {
+      loop counting v66 {
+        loop uncounted {
+          v29: obj = runtime hex_show_i64(v27)
+          v30: unit = runtime hex_console_log_string(v29)
+          dec v29
+        } step {
+          v31: bool = eq v27, v65
+          if v31 {
+            break
+          }
+          v33: i64 = 1
+          v34: i64 = wrappingsub v27, v33
+          v27 = v34
+        }
+        v78: bool = eq v27, v26
+        if v78 {
+          break
+        }
+      } step {
+        v79: i64 = 1
+        v80: i64 = wrappingsub v27, v79
+        v27 = v80
+        v81: u64 = int_to_int v27
+        v82: u64 = int_to_int v26
+        v83: u64 = wrappingsub v81, v82
+        v84: u64 = 1023
+        v85: bool = gt v83, v84
+        if v85 {
+          v86: i64 = 1023
+          v87: i64 = wrappingsub v27, v86
+          v65 = v87
+          v88: u64 = 1024
+          v66 = v88
+        } else {
+          v89: i64 = int_to_int v26
+          v65 = v89
+          v90: u64 = 1
+          v91: u64 = wrappingadd v83, v90
+          v66 = v91
+        }
+      }
+    }
+  }
+  v35: unit = ()
+  v36: obj = construct #0()
+  return v36
+}

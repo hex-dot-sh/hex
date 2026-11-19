@@ -6,7 +6,7 @@ use hex_codegen::lower;
 use hex_syntax::{parse, SourceFile};
 use hex_types::{check, resolve_program, NoFiles};
 
-fn ir(text: &str) -> String {
+fn program(text: &str) -> hex_codegen::ir::Program {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -14,8 +14,11 @@ fn ir(text: &str) -> String {
     let checked = check(&parsed.module, &res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
-    let program = lower(&file, &parsed.module, &res, &checked).expect("lowers");
-    hex_codegen::llvm::ir(&program, "main").expect("compiles")
+    lower(&file, &parsed.module, &res, &checked).expect("lowers")
+}
+
+fn ir(text: &str) -> String {
+    hex_codegen::llvm::ir(&program(text), "main").expect("compiles")
 }
 
 /// The lines of `ir` after the first that starts with `from`, up to and
@@ -97,4 +100,69 @@ fn counts_change_in_the_code_itself() {
     // The second `inc` of the program and the `dec` after it: the first
     // `inc` ends where this begins.
     insta::assert_snapshot!("llvm_counts", excerpt(&ir, "inc.done:", "dec.done:"));
+}
+
+#[test]
+fn a_loop_over_numbers_becomes_vector_code() {
+    // A `for` loop runs in chunks, and the loop over one chunk's rounds
+    // writes no budget and calls nothing (T197): LLVM adds the elements
+    // several at a time. `+%` wraps; `+` panics on overflow, a way out of
+    // the loop in every round, which LLVM does not make vector code of.
+    let text = "let rec fill = (a: array<int>, n: int): array<int> =>\n  \
+                if n == 0 { a } else { fill(a->Array.concat([n]), n - 1) }\n\
+                pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                let a = fill([], 3000)\n  let mut total = 0\n  \
+                for x in a { total = total +% x }\n  \
+                Console.log(Int.toString(total))\n  Ok()\n}\n";
+    let optimized = hex_codegen::llvm::optimized_ir(&program(text), "main").expect("compiles");
+    assert!(
+        optimized.contains("x i64>"),
+        "no vector of integers in:\n{optimized}"
+    );
+    // The same loop with `+` stays one element at a time.
+    let checked = text.replace("+%", "+");
+    let optimized = hex_codegen::llvm::optimized_ir(&program(&checked), "main").expect("compiles");
+    assert!(!optimized.contains("x i64>"), "{optimized}");
+}
+
+#[test]
+fn a_small_function_that_calls_nothing_starts_without_a_stack_check() {
+    // T197: `step` calls no function, so it is never part of a recursion,
+    // and its frame is small: the room its caller's check found holds it.
+    // `count` calls itself, and checks as it starts.
+    let text = "let step = (state: int): int => (state *% 48271) % 2147483647\n\
+                let rec count = (n: int, state: int): int =>\n  \
+                if n == 0 { state } else { count(n - 1, step(state)) }\n\
+                pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                Console.log(Int.toString(count(1000, 7)))\n  Ok()\n}\n";
+    let program = program(text);
+    let checks = |name: &str| {
+        program
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no function `{name}`"))
+            .checks_stack()
+    };
+    assert!(!checks("Main.step"));
+    assert!(checks("Main.count"));
+    assert!(checks("Main.main"));
+    let ir = hex_codegen::llvm::ir(&program, "main").expect("compiles");
+    let overflow = |name: &str| body(&ir, name).contains("@hex_stack_overflow");
+    assert!(!overflow("Main_step"), "{ir}");
+    assert!(overflow("Main_count"), "{ir}");
+}
+
+/// The body of the function whose name ends with `name`: what is between
+/// its braces.
+fn body(ir: &str, name: &str) -> String {
+    let mut lines = ir.lines();
+    let found = lines
+        .by_ref()
+        .any(|line| line.starts_with("define ") && line.contains(&format!("{name}(")));
+    assert!(found, "no function `{name}` in:\n{ir}");
+    lines
+        .take_while(|line| *line != "}")
+        .collect::<Vec<_>>()
+        .join("\n")
 }

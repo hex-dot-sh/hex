@@ -752,7 +752,12 @@ fn reuse_block(
                 let body = reuse_block(body, after, &nested, &shapes, inside, vars);
                 Stmt::Block { label, body }
             }
-            Stmt::Loop { body, step, held } => {
+            Stmt::Loop {
+                body,
+                step,
+                held,
+                charge,
+            } => {
                 let (head, next) = loop_head(&body, &step, after, loops);
                 let mut nested = loops.to_vec();
                 nested.push(Target::Loop {
@@ -775,7 +780,12 @@ fn reuse_block(
                 let body = reuse_block(body, &next, &nested, &none, Some(&set), vars);
                 let step = reuse_block(step, &head, &nested, &none, Some(&set), vars);
                 shapes.retain(|x, _| !set.contains(x));
-                Stmt::Loop { body, step, held }
+                Stmt::Loop {
+                    body,
+                    step,
+                    held,
+                    charge,
+                }
             }
             stmt => {
                 if let Stmt::Let(x, _) | Stmt::Assign(x, _) = &stmt {
@@ -929,7 +939,12 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
                 then: specialize(then, &shapes, vars),
                 else_: specialize(else_, &shapes, vars),
             }),
-            Stmt::Loop { body, step, held } => {
+            Stmt::Loop {
+                body,
+                step,
+                held,
+                charge,
+            } => {
                 // A variable set in the loop may hold another object in a
                 // later round.
                 let mut inner = shapes.clone();
@@ -939,6 +954,7 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
                     body: specialize(body, &inner, vars),
                     step: specialize(step, &inner, vars),
                     held,
+                    charge,
                 });
                 shapes = inner;
             }
@@ -1211,7 +1227,10 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<St
                 continue;
             }
             Stmt::Loop {
-                body: inner, step, ..
+                body: inner,
+                step,
+                charge,
+                ..
             } => {
                 let (head, next) = loop_head(inner, step, after, loops);
                 let mut nested = loops.to_vec();
@@ -1225,6 +1244,7 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<St
                     // What each round starts with, released if the task is
                     // cancelled at its budget point.
                     held: head.iter().filter(|v| cx.owns(v)).copied().collect(),
+                    charge: *charge,
                 });
                 continue;
             }
@@ -1343,7 +1363,7 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{ArithOp, Const, FuncId, LocId, Location, Program, StrId, Value};
+    use crate::ir::{ArithOp, Charge, Const, FuncId, LocId, Location, Program, StrId, Value};
 
     fn function(params: Vec<VarId>, vars: Vec<Ty>, body: Vec<Stmt>) -> Function {
         Function {
@@ -1893,6 +1913,7 @@ mod tests {
                     ],
                     step: Vec::new(),
                     held: Vec::new(),
+                    charge: Charge::One,
                 },
                 Stmt::Let(v(4), Value::Const(Const::Unit)),
                 Stmt::Return(v(4)),
@@ -2001,6 +2022,7 @@ mod tests {
                 ],
                 step: Vec::new(),
                 held: Vec::new(),
+                charge: Charge::One,
             },
             Stmt::Let(v(9), Value::Runtime("log", vec![v(1)])),
             Stmt::Return(v(5)),

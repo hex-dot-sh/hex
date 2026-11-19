@@ -42,9 +42,11 @@ pub const GUARD_SIZE: usize = 64 << 10;
 /// The lowest usable byte of a stack, from the start of its region.
 pub const STACK_FLOOR: usize = HEADER_SPACE + GUARD_SIZE;
 
-/// The room a function may still need when it starts (D46): its frame and
-/// the runtime functions it calls. A function entered with less panics with
-/// `stack overflow` instead of reaching the guard page.
+/// The room a function may still need when it starts (D46): its frame,
+/// the frame of a small function it calls that has no check of its own
+/// because it calls nothing (T197), and the runtime functions they reach.
+/// A function entered with less panics with `stack overflow` instead of
+/// reaching the guard page.
 pub const RED_ZONE: usize = 64 << 10;
 
 /// A stack pointer whose offset in its region is below this has overflowed.

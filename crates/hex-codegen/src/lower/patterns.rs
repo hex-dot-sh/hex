@@ -768,7 +768,7 @@ impl Builder<'_, '_> {
             .collect()
     }
 
-    fn label(&mut self) -> u32 {
+    pub(super) fn label(&mut self) -> u32 {
         self.labels += 1;
         self.labels - 1
     }

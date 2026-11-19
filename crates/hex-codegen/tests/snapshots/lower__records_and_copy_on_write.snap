@@ -84,35 +84,40 @@ fn Error.text(v0: borrowed obj) -> obj {
   v10: i64 = length v9
   v12: i64 = 0
   v11 = v12
-  loop, on cancel dec v7 {
-    v13: bool = ge v11, v10
-    if v13 {
-      break
+  v13: bool = gt v10, v12
+  if v13 {
+    v14: i64 = 1
+    v15: i64 = wrappingsub v10, v14
+    loop in chunks, on cancel dec v7 {
+      v16: obj = peek v9[v11]
+      v17: obj = str2
+      v18: obj = runtime hex_string_append(v17, v16)
+      v19: bool = runtime hex_array_is_unique(v7)
+      if v19 {
+      } else {
+        v20: obj = runtime hex_array_copy(v7)
+        dec v7
+        v7 = v20
+      }
+      v21: i64 = runtime hex_array_push_slot(v7)
+      store v7[v21] = v18
+      v22: unit = ()
+    } step {
+      v23: bool = eq v11, v15
+      if v23 {
+        break
+      }
+      v25: i64 = 1
+      v26: i64 = wrappingadd v11, v25
+      v11 = v26
     }
-    v15: obj = peek v9[v11]
-    v16: obj = str2
-    v17: obj = runtime hex_string_append(v16, v15)
-    v18: bool = runtime hex_array_is_unique(v7)
-    if v18 {
-    } else {
-      v19: obj = runtime hex_array_copy(v7)
-      dec v7
-      v7 = v19
-    }
-    v20: i64 = runtime hex_array_push_slot(v7)
-    store v7[v20] = v17
-    v21: unit = ()
-  } step {
-    v22: i64 = 1
-    v23: i64 = wrappingadd v11, v22
-    v11 = v23
   }
-  v24: unit = ()
-  v25: obj = str3
-  v26: obj = runtime hex_array_join(v7, v25)
+  v27: unit = ()
+  v28: obj = str3
+  v29: obj = runtime hex_array_join(v7, v28)
   dec v7
-  dec v25
-  return v26
+  dec v28
+  return v29
 }
 
 fn Main.build(v0: obj) -> obj {

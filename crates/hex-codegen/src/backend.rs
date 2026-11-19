@@ -47,7 +47,7 @@ use hex_runtime::task;
 
 use crate::cache::Cache;
 use crate::ir::{
-    Alloc, ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
+    Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
 };
 
 /// Where the tag of a variant object is.
@@ -816,7 +816,7 @@ impl Backend<'_> {
         // deeply, and must not panic while a panic unwinds; the functions
         // through which the runtime calls closures start a task's stack.
         let runtime_called = function.conv == Conv::C && function.export.is_none();
-        if !runtime_called {
+        if !runtime_called && function.checks_stack() {
             emit.stack_check(&mut b);
         }
         if function.conv == Conv::Hex {
@@ -826,7 +826,7 @@ impl Backend<'_> {
                 .iter()
                 .filter_map(|p| emit.get(&mut b, *p))
                 .collect();
-            emit.budget_check(&mut b, &held);
+            emit.budget_check(&mut b, &held, None);
         }
         emit.block(&mut b, &function.body);
         if !emit.done {
@@ -1015,14 +1015,24 @@ impl Emit<'_, '_> {
     /// At the start of a function and of every loop round: counts down the
     /// task's budget in the header at the start of its region, and lets
     /// other tasks run when it is spent (D30, T63). A task that was
-    /// cancelled meanwhile releases `held` and unwinds (T69).
-    fn budget_check(&mut self, b: &mut FunctionBuilder, held: &[ClifValue]) {
+    /// cancelled meanwhile releases `held` and unwinds (T69). It counts
+    /// one, or the `rounds` of the chunk a `for` loop is about to run
+    /// (T197).
+    fn budget_check(
+        &mut self,
+        b: &mut FunctionBuilder,
+        held: &[ClifValue],
+        rounds: Option<ClifValue>,
+    ) {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
         let sp = b.ins().get_stack_pointer(pointer);
         let header = b.ins().band_imm_s(sp, !(task::STACK_ALIGN as i64 - 1));
         let budget = b.ins().load(types::I64, flags, header, 0);
-        let left = b.ins().iadd_imm_s(budget, -1);
+        let left = match rounds {
+            Some(rounds) => b.ins().isub(budget, rounds),
+            None => b.ins().iadd_imm_s(budget, -1),
+        };
         b.ins().store(flags, left, header, 0);
         let spent = b.ins().icmp_imm_s(IntCC::SignedLessThan, left, 0);
         let (preempt, next) = (b.create_block(), b.create_block());
@@ -1256,14 +1266,23 @@ impl Emit<'_, '_> {
                     None => self.done = true,
                 }
             }
-            Stmt::Loop { body, step, held } => {
+            Stmt::Loop {
+                body,
+                step,
+                held,
+                charge,
+            } => {
                 let (head, next, exit) = (b.create_block(), b.create_block(), b.create_block());
                 b.ins().jump(head, &[]);
                 b.switch_to_block(head);
-                if self.function.conv == Conv::Hex {
+                if self.function.conv == Conv::Hex && *charge != Charge::Free {
                     let held: Vec<ClifValue> =
                         held.iter().filter_map(|v| self.get(b, *v)).collect();
-                    self.budget_check(b, &held);
+                    let rounds = match charge {
+                        Charge::Rounds(n) => self.get(b, *n),
+                        _ => None,
+                    };
+                    self.budget_check(b, &held, rounds);
                 }
                 self.loops.push((exit, next));
                 self.done = false;

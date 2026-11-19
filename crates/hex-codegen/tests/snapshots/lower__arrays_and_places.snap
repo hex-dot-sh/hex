@@ -28,51 +28,58 @@ fn Main.main(v0: borrowed obj) -> obj {
   v12: i64 = length v11
   v14: i64 = 0
   v13 = v14
-  loop, on cancel dec v6, v11 {
-    v15: bool = ge v13, v12
-    if v15 {
-      dec v11
-      break
+  v15: bool = gt v12, v14
+  if v15 {
+    v16: i64 = 1
+    v17: i64 = wrappingsub v12, v16
+    loop in chunks, on cancel dec v6, v11 {
+      v18: obj = peek v11[v13]
+      v19: i64 = 1
+      on panic dec v6, v11
+      v20: i64 = add v10, v19 at 15:23
+      v10 = v20
+      v21: unit = ()
+    } step {
+      v22: bool = eq v13, v17
+      if v22 {
+        dec v11
+        break
+      }
+      v24: i64 = 1
+      v25: i64 = wrappingadd v13, v24
+      v13 = v25
     }
-    v17: obj = peek v11[v13]
-    v18: i64 = 1
-    on panic dec v6, v11
-    v19: i64 = add v10, v18 at 15:23
-    v10 = v19
-    v20: unit = ()
-  } step {
-    v21: i64 = 1
-    v22: i64 = wrappingadd v13, v21
-    v13 = v22
+  } else {
+    dec v11
   }
-  v23: unit = ()
+  v26: unit = ()
   on panic dec v6
-  v24: obj = call Main.first(v6)
-  dec v24
-  v25: obj = str3
-  v26: u64 = 0
-  v27: u64 = 8
-  v28: bool = true
-  v29: obj = runtime hex_array_new(v26, v27, v28)
-  v30: obj = construct #0(v25, v29) drop drop(obj, obj)
-  v31: i64 = 1
-  v32: u64 = length v6
-  v33: u64 = int_to_int v31
-  v34: bool = lt v33, v32
-  if v34 {
+  v27: obj = call Main.first(v6)
+  dec v27
+  v28: obj = str3
+  v29: u64 = 0
+  v30: u64 = 8
+  v31: bool = true
+  v32: obj = runtime hex_array_new(v29, v30, v31)
+  v33: obj = construct #0(v28, v32) drop drop(obj, obj)
+  v34: i64 = 1
+  v35: u64 = length v6
+  v36: u64 = int_to_int v34
+  v37: bool = lt v36, v35
+  if v37 {
   } else {
     dec v6
-    dec v30
-    v35: obj = runtime hex_index_message(v31, v32)
-    on panic dec v35
-    panic v35 at 17:40
+    dec v33
+    v38: obj = runtime hex_index_message(v34, v35)
+    on panic dec v38
+    panic v38 at 17:40
   }
-  v37: obj = element v6[v31]
+  v40: obj = element v6[v34]
   dec v6
-  v38: obj = call Main.tag(v30, v37)
-  dec v38
-  v39: obj = construct #0()
-  return v39
+  v41: obj = call Main.tag(v33, v40)
+  dec v41
+  v42: obj = construct #0()
+  return v42
 }
 
 export fn hex_main(v0: obj) -> i32 {
@@ -126,35 +133,40 @@ fn Error.text(v0: borrowed obj) -> obj {
   v10: i64 = length v9
   v12: i64 = 0
   v11 = v12
-  loop, on cancel dec v7 {
-    v13: bool = ge v11, v10
-    if v13 {
-      break
+  v13: bool = gt v10, v12
+  if v13 {
+    v14: i64 = 1
+    v15: i64 = wrappingsub v10, v14
+    loop in chunks, on cancel dec v7 {
+      v16: obj = peek v9[v11]
+      v17: obj = str4
+      v18: obj = runtime hex_string_append(v17, v16)
+      v19: bool = runtime hex_array_is_unique(v7)
+      if v19 {
+      } else {
+        v20: obj = runtime hex_array_copy(v7)
+        dec v7
+        v7 = v20
+      }
+      v21: i64 = runtime hex_array_push_slot(v7)
+      store v7[v21] = v18
+      v22: unit = ()
+    } step {
+      v23: bool = eq v11, v15
+      if v23 {
+        break
+      }
+      v25: i64 = 1
+      v26: i64 = wrappingadd v11, v25
+      v11 = v26
     }
-    v15: obj = peek v9[v11]
-    v16: obj = str4
-    v17: obj = runtime hex_string_append(v16, v15)
-    v18: bool = runtime hex_array_is_unique(v7)
-    if v18 {
-    } else {
-      v19: obj = runtime hex_array_copy(v7)
-      dec v7
-      v7 = v19
-    }
-    v20: i64 = runtime hex_array_push_slot(v7)
-    store v7[v20] = v17
-    v21: unit = ()
-  } step {
-    v22: i64 = 1
-    v23: i64 = wrappingadd v11, v22
-    v11 = v23
   }
-  v24: unit = ()
-  v25: obj = str5
-  v26: obj = runtime hex_array_join(v7, v25)
+  v27: unit = ()
+  v28: obj = str5
+  v29: obj = runtime hex_array_join(v7, v28)
   dec v7
-  dec v25
-  return v26
+  dec v28
+  return v29
 }
 
 fn Main.first(v0: borrowed obj) -> obj {

@@ -80,35 +80,40 @@ fn Error.text(v0: borrowed obj) -> obj {
   v10: i64 = length v9
   v12: i64 = 0
   v11 = v12
-  loop, on cancel dec v7 {
-    v13: bool = ge v11, v10
-    if v13 {
-      break
+  v13: bool = gt v10, v12
+  if v13 {
+    v14: i64 = 1
+    v15: i64 = wrappingsub v10, v14
+    loop in chunks, on cancel dec v7 {
+      v16: obj = peek v9[v11]
+      v17: obj = str2
+      v18: obj = runtime hex_string_append(v17, v16)
+      v19: bool = runtime hex_array_is_unique(v7)
+      if v19 {
+      } else {
+        v20: obj = runtime hex_array_copy(v7)
+        dec v7
+        v7 = v20
+      }
+      v21: i64 = runtime hex_array_push_slot(v7)
+      store v7[v21] = v18
+      v22: unit = ()
+    } step {
+      v23: bool = eq v11, v15
+      if v23 {
+        break
+      }
+      v25: i64 = 1
+      v26: i64 = wrappingadd v11, v25
+      v11 = v26
     }
-    v15: obj = peek v9[v11]
-    v16: obj = str2
-    v17: obj = runtime hex_string_append(v16, v15)
-    v18: bool = runtime hex_array_is_unique(v7)
-    if v18 {
-    } else {
-      v19: obj = runtime hex_array_copy(v7)
-      dec v7
-      v7 = v19
-    }
-    v20: i64 = runtime hex_array_push_slot(v7)
-    store v7[v20] = v17
-    v21: unit = ()
-  } step {
-    v22: i64 = 1
-    v23: i64 = wrappingadd v11, v22
-    v11 = v23
   }
-  v24: unit = ()
-  v25: obj = str3
-  v26: obj = runtime hex_array_join(v7, v25)
+  v27: unit = ()
+  v28: obj = str3
+  v29: obj = runtime hex_array_join(v7, v28)
   dec v7
-  dec v25
-  return v26
+  dec v28
+  return v29
 }
 
 fn Array.map<string, int>(v0: borrowed obj, v1: obj) -> obj {
@@ -121,33 +126,40 @@ fn Array.map<string, int>(v0: borrowed obj, v1: obj) -> obj {
   v8: i64 = length v7
   v10: i64 = 0
   v9 = v10
-  loop, on cancel dec v1, v6 {
-    v11: bool = ge v9, v8
-    if v11 {
-      dec v1
-      break
+  v11: bool = gt v8, v10
+  if v11 {
+    v12: i64 = 1
+    v13: i64 = wrappingsub v8, v12
+    loop in chunks, on cancel dec v1, v6 {
+      v14: obj = peek v7[v9]
+      inc v1
+      inc v14
+      on panic dec v1, v6
+      v15: i64 = call closure v1(v14)
+      v16: bool = runtime hex_array_is_unique(v6)
+      if v16 {
+      } else {
+        v17: obj = runtime hex_array_copy(v6)
+        dec v6
+        v6 = v17
+      }
+      v18: i64 = runtime hex_array_push_slot(v6)
+      store v6[v18] = v15
+      v19: unit = ()
+    } step {
+      v20: bool = eq v9, v13
+      if v20 {
+        dec v1
+        break
+      }
+      v22: i64 = 1
+      v23: i64 = wrappingadd v9, v22
+      v9 = v23
     }
-    v13: obj = peek v7[v9]
-    inc v1
-    inc v13
-    on panic dec v1, v6
-    v14: i64 = call closure v1(v13)
-    v15: bool = runtime hex_array_is_unique(v6)
-    if v15 {
-    } else {
-      v16: obj = runtime hex_array_copy(v6)
-      dec v6
-      v6 = v16
-    }
-    v17: i64 = runtime hex_array_push_slot(v6)
-    store v6[v17] = v14
-    v18: unit = ()
-  } step {
-    v19: i64 = 1
-    v20: i64 = wrappingadd v9, v19
-    v9 = v20
+  } else {
+    dec v1
   }
-  v21: unit = ()
+  v24: unit = ()
   return v6
 }
 
@@ -163,23 +175,30 @@ fn Array.forEach<int>(v0: borrowed obj, v1: obj) -> unit {
   v3: i64 = length v2
   v5: i64 = 0
   v4 = v5
-  loop, on cancel dec v1 {
-    v6: bool = ge v4, v3
-    if v6 {
-      dec v1
-      break
+  v6: bool = gt v3, v5
+  if v6 {
+    v7: i64 = 1
+    v8: i64 = wrappingsub v3, v7
+    loop in chunks, on cancel dec v1 {
+      v9: i64 = element v2[v4]
+      inc v1
+      on panic dec v1
+      v10: unit = call closure v1(v9)
+    } step {
+      v11: bool = eq v4, v8
+      if v11 {
+        dec v1
+        break
+      }
+      v13: i64 = 1
+      v14: i64 = wrappingadd v4, v13
+      v4 = v14
     }
-    v8: i64 = element v2[v4]
-    inc v1
-    on panic dec v1
-    v9: unit = call closure v1(v8)
-  } step {
-    v10: i64 = 1
-    v11: i64 = wrappingadd v4, v10
-    v4 = v11
+  } else {
+    dec v1
   }
-  v12: unit = ()
-  return v12
+  v15: unit = ()
+  return v15
 }
 
 fn Console.log.value(v0: obj, v1: i64) -> unit {

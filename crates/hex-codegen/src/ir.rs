@@ -71,7 +71,7 @@ pub struct Program {
     pub globals: Vec<(String, Ty)>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Function {
     /// The source name, with the type arguments of a generic instance:
     /// `Main.main`, `Main.id<int>`.
@@ -92,6 +92,52 @@ pub struct Function {
     /// reference, and the function neither releases them nor lists them
     /// to release on a panic. Set by [`crate::rc::insert_all`].
     pub borrowed: Vec<VarId>,
+}
+
+/// The most variables a function that calls nothing may have and still
+/// start without a check of its stack ([`Function::checks_stack`]): its
+/// frame then stays under a kilobyte or so, a small part of the room a
+/// check leaves (`hex_runtime::task::RED_ZONE`).
+pub const LEAF_VARS: usize = 64;
+
+impl Function {
+    /// Whether the function checks, as it starts, that its task's stack
+    /// has room left (D46).
+    ///
+    /// A function that calls nothing and has a small frame does not
+    /// (T197): the room its caller's check found holds its frame as well.
+    /// It calls nothing when it calls no Hex function, no closure, and no
+    /// function of the runtime, which might call a closure in turn: so it
+    /// is never part of a recursion, and whatever calls it has checked.
+    /// What it still reaches without a call written here (allocating,
+    /// releasing an object, a panic) is the runtime's own, which the room
+    /// a check leaves is for. Its frame is small when it has at most
+    /// [`LEAF_VARS`] variables and keeps no object in it (T86).
+    pub fn checks_stack(&self) -> bool {
+        if self.conv != Conv::Hex || self.vars.len() > LEAF_VARS {
+            return true;
+        }
+        fn calls(stmts: &[Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                Stmt::Let(_, value) => matches!(
+                    value,
+                    Value::Call(..)
+                        | Value::Borrow(..)
+                        | Value::CallClosure(..)
+                        | Value::Runtime(..)
+                        | Value::Construct {
+                            alloc: Alloc::Stack,
+                            ..
+                        }
+                ),
+                Stmt::If { then, else_, .. } => calls(then) || calls(else_),
+                Stmt::Loop { body, step, .. } => calls(body) || calls(step),
+                Stmt::Block { body, .. } => calls(body),
+                _ => false,
+            })
+        }
+        calls(&self.body)
+    }
 }
 
 /// How a function is called.
@@ -139,13 +185,15 @@ pub enum Stmt {
     },
     /// Runs `body` then `step` again and again, until a `break`.
     /// `continue` in `body` goes on with `step`, which is how a `for` loop
-    /// still counts. Each round starts at a budget point (D30), where a
-    /// cancelled task unwinds (T69), releasing `held`: the objects the
-    /// function holds there, added by [`crate::rc::insert`].
+    /// still counts. Each round starts at a budget point (D30), unless
+    /// `charge` says the loop has none; there a cancelled task unwinds
+    /// (T69), releasing `held`: the objects the function holds there,
+    /// added by [`crate::rc::insert`].
     Loop {
         body: Vec<Stmt>,
         step: Vec<Stmt>,
         held: Vec<VarId>,
+        charge: Charge,
     },
     /// Runs `body`; an [`Stmt::Exit`] with the same label leaves it early.
     /// Labels are unique in a function.
@@ -312,6 +360,44 @@ impl ArithOp {
                 | ArithOp::ShiftRight
         )
     }
+}
+
+/// What a round of a loop counts against its task's budget (D30).
+///
+/// A `for` loop runs in chunks (T197): the loop over the chunks counts a
+/// whole chunk at once, and the loop over the rounds of one chunk counts
+/// nothing, so it holds no budget point: nothing in it writes the budget
+/// or calls the runtime, and LLVM may turn it into vector code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Charge {
+    /// One, at the budget point each round starts with.
+    One,
+    /// As many as this `u64` variable holds, at the budget point each
+    /// round starts with.
+    Rounds(VarId),
+    /// Nothing: the loop has no budget point.
+    Free,
+    /// A `for` loop as lowering writes it, one loop still. For the LLVM
+    /// backend [`crate::chunks::split`] makes the loop over the chunks
+    /// and the loop over a chunk's rounds of it. Left as it is, as in a
+    /// debug build, it counts one each round.
+    Chunks(Chunks),
+}
+
+/// A `for` loop to run in chunks ([`Charge::Chunks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chunks {
+    /// The 64-bit integer that counts the rounds, one up each round, or
+    /// one down.
+    pub counter: VarId,
+    /// The counter's value in the last round.
+    pub end: VarId,
+    pub down: bool,
+    /// A label of the function no block has yet, for the block a `break`
+    /// leaves.
+    pub label: u32,
+    /// For the arithmetic on the counter, which never overflows.
+    pub at: LocId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -618,12 +704,25 @@ fn block(
                 writeln!(f, "{pad}}}")?;
                 continue;
             }
-            Stmt::Loop { body, step, held } => {
-                if held.is_empty() {
-                    writeln!(f, "{pad}loop {{")?;
+            Stmt::Loop {
+                body,
+                step,
+                held,
+                charge,
+            } => {
+                // A loop with no budget point is never left there.
+                let free = *charge == Charge::Free;
+                let charge = match charge {
+                    Charge::One => String::new(),
+                    Charge::Rounds(n) => format!(" counting {}", var(n)),
+                    Charge::Free => " uncounted".to_string(),
+                    Charge::Chunks(_) => " in chunks".to_string(),
+                };
+                if held.is_empty() || free {
+                    writeln!(f, "{pad}loop{charge} {{")?;
                 } else {
                     let held: Vec<String> = held.iter().map(var).collect();
-                    writeln!(f, "{pad}loop, on cancel dec {} {{", held.join(", "))?;
+                    writeln!(f, "{pad}loop{charge}, on cancel dec {} {{", held.join(", "))?;
                 }
                 block(f, program, function, body, depth + 1)?;
                 if !step.is_empty() {

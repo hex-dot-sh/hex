@@ -15,7 +15,7 @@ use hex_types::{TyCon, Type};
 
 use super::{Builder, Lowerer};
 use crate::backend::element_size;
-use crate::ir::{ArithOp, CmpOp, Const, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, Charge, CmpOp, Const, Stmt, Ty, Value, VarId};
 
 pub(super) const I64: Ty = Ty::Int {
     bits: 64,
@@ -136,29 +136,21 @@ impl Builder<'_, '_> {
         self.push(Stmt::Assign(i, zero));
         let stored = self.cx.ty(&element, items.span);
         let at = self.cx.loc(pattern.span);
-        let (body, _) = self.nested(|s| {
-            let done = s.let_(Ty::Bool, Value::Compare(CmpOp::Ge, i, len));
-            let (stop, _) = s.nested(|s| {
-                s.leave(Stmt::Break);
-            });
-            s.push(Stmt::If {
-                cond: done,
-                then: stop,
-                else_: Vec::new(),
-            });
-            let item = s.let_(stored, Value::Element(array, i));
-            s.bind_pattern(pattern, item, &element);
-            s.expr(body);
-        });
-        let (step, _) = self.nested(|s| {
+        // The indexes from 0 to the last, when there is one.
+        let any = self.let_(Ty::Bool, Value::Compare(CmpOp::Gt, len, zero));
+        let (then, _) = self.nested(|s| {
             let one = s.let_(I64, Value::Const(Const::Int(1)));
-            let next = s.let_(I64, Value::Arith(ArithOp::WrappingAdd, i, one, at));
-            s.push(Stmt::Assign(i, next));
+            let last = s.let_(I64, Value::Arith(ArithOp::WrappingSub, len, one, at));
+            s.rounds(i, last, false, at, |s| {
+                let item = s.let_(stored, Value::Element(array, i));
+                s.bind_pattern(pattern, item, &element);
+                s.expr(body);
+            });
         });
-        self.push(Stmt::Loop {
-            body,
-            step,
-            held: Vec::new(),
+        self.push(Stmt::If {
+            cond: any,
+            then,
+            else_: Vec::new(),
         });
         self.unit()
     }
@@ -210,6 +202,7 @@ impl Builder<'_, '_> {
             body,
             step: Vec::new(),
             held: Vec::new(),
+            charge: Charge::One,
         });
         self.unit()
     }

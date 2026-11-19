@@ -2883,7 +2883,13 @@ Cara kerja F12:
       nilai dan blok yang dinormalkan supaya tidak berubah oleh kode di
       sekitarnya; `llvm::ir` mengembalikan IR itu. Suite e2e `--release`
       dan leak check lolos.
-- [ ] **T197: Budget dan cek stack yang lebih murah** (codegen, D30, D46).
+    - **Platform:** macOS 735 test. Linux arm64: cek penuh lolos (736
+      test, suite e2e `--release`, cross build, `HEX_STATS` sama dengan
+      baseline). Linux amd64: `--quick` lolos (734 test). Suite e2e
+      `--release` di amd64 tidak selesai: `cargo` di dalam emulasi macet
+      menunggu `rustc` yang sudah mati (bukan kode Hex), jadi bagian itu
+      dicek bersama T197.
+- [x] **T197: Budget dan cek stack yang lebih murah** (codegen, D30, D46).
   - **Budget:** `budget_check` memuat, mengurangi dan menyimpan budget di
     header task di setiap awal fungsi dan setiap putaran loop. Simpanan ke
     memori itu juga menghalangi vektorisasi. Perbaikan:
@@ -2902,6 +2908,82 @@ Cara kerja F12:
     - loop numerik kecil (jumlah array `int`) terlihat divektorisasi di
       IR;
     - angka sebelum dan sesudah.
+  - **Catatan hasil (2026-11-19):** selesai, dengan satu penyimpangan
+    dari rencana (budget per chunk hanya di `--release`, lihat di bawah).
+    - **Budget per chunk:** lowering menulis loop `for` sebagai satu loop
+      yang ditandai (`Charge::Chunks`): rentang `to`/`downto` dengan
+      counter 64-bit, dan `for x in array`. Backend LLVM memecahnya
+      (`chunks.rs`, baru) menjadi dua loop:
+      - loop luar, satu putaran per chunk paling banyak 1.024 putaran. Di
+        budget point-nya seluruh chunk dibayar sekaligus;
+      - loop dalam, putaran satu chunk, tanpa budget point. Tidak ada
+        yang menulis budget atau memanggil runtime di sana, jadi LLVM
+        boleh memvektorkannya.
+
+      `break` keluar dari kedua loop lewat blok berlabel. `dec` yang
+      disisipkan RC di ujung loop (saat loop selesai dan saat lanjut)
+      dipertahankan. Kalau bentuk step loop tidak dikenali, loop
+      dibiarkan satu, dengan budget point per putaran.
+    - **Yang tetap satu budget point per putaran:** `while`, `for` atas
+      channel, loop di fungsi turunan (`each_index`), dan rentang dengan
+      counter lebih sempit dari 64 bit.
+    - **Batas D30:** task paling terlambat satu chunk memberi giliran:
+      1.024 putaran, dari budget 20.000.
+    - **Penyimpangan: hanya `--release`.** Rencana menyebut kedua
+      backend. Yang terukur pada build debug proyek 100.000 baris
+      (penjaga `compile.hex.ms`):
+      | Cara | Instruksi | Waktu |
+      |---|---|---|
+      | T196 | 86,7 miliar | 5,5 s |
+      | Dua loop ditulis lowering, sebelum RC | 133 miliar (+54%) | 8,2 s |
+      | Dua loop sesudah RC, di kedua backend | 95,8 miliar (+10%) | 6,2 s |
+      | Dua loop hanya di LLVM (yang dipakai) | 87,8 miliar (+1,2%) | 5,7 s |
+      - Baris kedua: analisis liveness di `rc.rs` mengulang isi loop
+        sampai tidak berubah, sekali lagi untuk setiap loop di luarnya,
+        jadi satu tingkat loop tambahan di setiap `for` mahal. Ini sudah
+        begitu sebelum T197 untuk loop bersarang di kode pengguna, dan
+        belum diperbaiki.
+      - Baris ketiga: sisanya adalah Cranelift yang mengompilasi dua
+        loop. Build debug dibuat untuk kompilasi cepat (D60), jadi di
+        sana loop `for` tetap satu loop dengan budget point per putaran,
+        seperti sebelum T197.
+    - **Cek stack (kedua backend):** fungsi mulai tanpa cek kalau tidak
+      memanggil apa pun dan punya paling banyak 64 variabel
+      (`Function::checks_stack`). "Tidak memanggil apa pun" lebih ketat
+      dari rencana: bukan hanya fungsi Hex dan closure, tetapi juga
+      fungsi runtime, karena fungsi runtime yang menerima closure
+      memanggil balik kode Hex. `RED_ZONE` (64 KB) tidak berubah; ruang
+      itu sekarang juga untuk frame fungsi kecil tanpa cek.
+    - **Angka (macOS arm64, release, A/B dengan runtime yang sama):**
+      | Program | T196 | T197 |
+      |---|---|---|
+      | Jumlah array `int` dengan `+%` | 2,25 miliar instruksi, 0,145 s | 0,63 miliar, 0,035 s |
+      | `for` dengan `+` (overflow dicek) | 4,78 miliar instruksi, 0,88 miliar siklus | 3,27 miliar, 0,71 miliar |
+      | `while` yang memanggil fungsi kecil | sama | sama (LLVM sudah meng-inline) |
+      | Binary trees, JSON | sama | sama |
+      | HTTP `/json` 64 koneksi | 149–156 ribu req/s | 160–163 ribu |
+      | Record update 64 dan 256 koneksi | 147–156 ribu req/s | 146–161 ribu |
+      Hanya `+%` yang divektorkan: `+` panik saat overflow di semua
+      build (spec), jadi putarannya tidak bisa digabung.
+    - **Penjaga:** `HEX_STATS` sama persis; `compile.hex.ms` dan
+      `rebuild.hex.ms` dalam batas sesudah perbaikan di atas. Baris HTTP
+      dan record update turun 7–10% di kedua run, tetapi mesin sedang
+      sibuk (load 13–17; baris Go ikut turun): A/B langsung, dua server
+      bergantian, ada di tabel di atas dan tidak menunjukkan regresi.
+      Baseline macOS **tidak** diperbarui, karena waktu yang terukur
+      sekarang lebih rendah dari mesin yang tenang.
+    - **Test:**
+      - `tests/llvm.rs`: IR sesudah optimasi berisi vektor `i64` untuk
+        jumlah dengan `+%` dan tidak untuk `+`; fungsi kecil yang tidak
+        memanggil apa pun tidak berisi cek stack.
+      - `tests/lower.rs`: snapshot dua loop hasil `chunks::split`, dengan
+        `break` dan `downto`.
+      - e2e `for_loops_run_every_round_whatever_the_chunks`: batas
+        chunk (0, 1, 1.023, 1.024, 1.025 putaran), `downto`, ujung
+        rentang `int`, `break` dan `continue`, loop bersarang, di debug
+        dan `--release`.
+      - Test preemption dan stack overflow yang ada lolos di kedua
+        backend. macOS: 739 test.
 - [ ] **T198: Atribut dan metadata LLVM** (codegen).
   - **Objek:** `nonnull`, `noundef`, `align 8` dan
     `dereferenceable(HEADER_SIZE)` di parameter dan hasil berupa objek,

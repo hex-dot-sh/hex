@@ -49,7 +49,7 @@ use inkwell::{AddressSpace, FloatPredicate, IntPredicate, OptimizationLevel};
 
 use crate::backend::element_size;
 use crate::ir::{
-    Alloc, ArithOp, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
+    Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
 };
 use crate::target::{Os, Target as HexTarget};
 
@@ -92,9 +92,7 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
 pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<u8>> {
     let context = Context::create();
     let (gen, machine) = module(&context, program, name, goal)?;
-    gen.module
-        .run_passes("default<O2>", &machine, PassBuilderOptions::create())
-        .map_err(|e| e.to_string())?;
+    optimize(&gen, &machine)?;
     let buffer = machine
         .write_to_memory_buffer(&gen.module, FileType::Object)
         .map_err(|e| e.to_string())?;
@@ -107,6 +105,22 @@ pub fn ir(program: &Program, name: &str) -> Result<String> {
     let context = Context::create();
     let (gen, _) = module(&context, program, name, HexTarget::host())?;
     Ok(gen.module.print_to_string().to_string())
+}
+
+/// The LLVM IR of `program` for the host after LLVM has optimized it as
+/// `--release` does: for tests of what LLVM makes of what is written.
+pub fn optimized_ir(program: &Program, name: &str) -> Result<String> {
+    let context = Context::create();
+    let (gen, machine) = module(&context, program, name, HexTarget::host())?;
+    optimize(&gen, &machine)?;
+    Ok(gen.module.print_to_string().to_string())
+}
+
+/// Runs the passes of `--release` over the module.
+fn optimize(gen: &Gen, machine: &TargetMachine) -> Result<()> {
+    gen.module
+        .run_passes("default<O2>", machine, PassBuilderOptions::create())
+        .map_err(|e| e.to_string())
 }
 
 /// The module of `program` for `goal`, verified, and the machine to
@@ -501,7 +515,9 @@ impl<'ctx> Gen<'ctx> {
     }
 
     fn define(&mut self, program: &Program, index: usize) -> Result<()> {
-        let function = &program.functions[index];
+        // Each `for` loop as its two loops (T197).
+        let split = crate::chunks::split(&program.functions[index]);
+        let function = split.as_ref().unwrap_or(&program.functions[index]);
         let value = self.functions[index];
         let builder = self.context.create_builder();
         let entry = self.context.append_basic_block(value, "entry");
@@ -541,13 +557,13 @@ impl<'ctx> Gen<'ctx> {
         // deeply, and must not panic while a panic unwinds; the functions
         // through which the runtime calls closures start a task's stack.
         let runtime_called = function.conv == Conv::C && function.export.is_none();
-        if !runtime_called {
+        if !runtime_called && function.checks_stack() {
             emit.stack_check()?;
         }
         if function.conv == Conv::Hex {
             // The function owns the objects passed to it.
             let held = function.entry_cleanup.clone();
-            emit.budget_check(&held)?;
+            emit.budget_check(&held, None)?;
         }
         emit.block(&function.body)?;
         if !emit.done {
@@ -942,8 +958,10 @@ impl<'ctx> Emit<'_, 'ctx> {
 
     /// At the start of a function and of every loop round: counts down the
     /// task's budget, and lets other tasks run when it is spent (D30). A
-    /// task cancelled meanwhile releases `held` and unwinds (T69).
-    fn budget_check(&mut self, held: &[VarId]) -> Result<()> {
+    /// task cancelled meanwhile releases `held` and unwinds (T69). It
+    /// counts one, or the `rounds` of the chunk a `for` loop is about to
+    /// run (T197).
+    fn budget_check(&mut self, held: &[VarId], rounds: Option<IntValue<'ctx>>) -> Result<()> {
         let header = self.header()?;
         let i64 = self.gen.i64();
         let budget = self
@@ -953,7 +971,7 @@ impl<'ctx> Emit<'_, 'ctx> {
             .into_int_value();
         let left = self
             .builder
-            .build_int_sub(budget, self.i64(1), "")
+            .build_int_sub(budget, rounds.unwrap_or(self.i64(1)), "")
             .map_err(err)?;
         self.builder.build_store(header, left).map_err(err)?;
         let spent = self
@@ -1279,7 +1297,12 @@ impl<'ctx> Emit<'_, 'ctx> {
                     None => self.done = true,
                 }
             }
-            Stmt::Loop { body, step, held } => {
+            Stmt::Loop {
+                body,
+                step,
+                held,
+                charge,
+            } => {
                 let (head, next, exit) = (
                     self.block_named("loop"),
                     self.block_named("step"),
@@ -1287,8 +1310,12 @@ impl<'ctx> Emit<'_, 'ctx> {
                 );
                 self.builder.build_unconditional_branch(head).map_err(err)?;
                 self.builder.position_at_end(head);
-                if self.function.conv == Conv::Hex {
-                    self.budget_check(held)?;
+                if self.function.conv == Conv::Hex && *charge != Charge::Free {
+                    let rounds = match charge {
+                        Charge::Rounds(n) => Some(self.get_int(*n)?),
+                        _ => None,
+                    };
+                    self.budget_check(held, rounds)?;
                 }
                 self.loops.push((exit, next));
                 self.done = false;

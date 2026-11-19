@@ -526,6 +526,7 @@ mod tests {
                 body,
                 step: Vec::new(),
                 held: Vec::new(),
+                charge: crate::ir::Charge::One,
             }
         };
         let looped = named(

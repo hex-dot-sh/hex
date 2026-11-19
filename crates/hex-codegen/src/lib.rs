@@ -7,6 +7,7 @@
 
 pub mod backend;
 pub mod cache;
+pub mod chunks;
 pub mod escape;
 pub mod ir;
 #[cfg(feature = "llvm")]

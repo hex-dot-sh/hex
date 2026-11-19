@@ -20,8 +20,8 @@ use hex_types::types::substitute;
 use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
 
 use crate::ir::{
-    Alloc, ArithOp, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId, Location, Program, Stmt,
-    StrId, Ty, Value, VarId,
+    Alloc, ArithOp, Charge, Chunks, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId,
+    Location, Program, Stmt, StrId, Ty, Value, VarId,
 };
 use crate::rc;
 use patterns::Case;
@@ -1170,6 +1170,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     body,
                     step: Vec::new(),
                     held: Vec::new(),
+                    charge: Charge::One,
                 });
                 self.unit()
             }
@@ -1855,33 +1856,9 @@ impl<'a, 'b> Builder<'a, 'b> {
         let counter_ty = self.type_at(start_span);
         let at = self.cx.loc(pattern.span);
         let (then, _) = self.nested(|s| {
-            let (body, _) = s.nested(|s| {
+            s.rounds(counter, end, down, at, |s| {
                 s.bind_pattern(pattern, counter, &counter_ty);
                 s.expr(body);
-            });
-            let (step, _) = s.nested(|s| {
-                let last = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, counter, end));
-                let (stop, _) = s.nested(|s| {
-                    s.leave(Stmt::Break);
-                });
-                s.push(Stmt::If {
-                    cond: last,
-                    then: stop,
-                    else_: Vec::new(),
-                });
-                let one = s.let_(ty, Value::Const(Const::Int(1)));
-                let op = if down {
-                    ArithOp::WrappingSub
-                } else {
-                    ArithOp::WrappingAdd
-                };
-                let next = s.let_(ty, Value::Arith(op, counter, one, at));
-                s.push(Stmt::Assign(counter, next));
-            });
-            s.push(Stmt::Loop {
-                body,
-                step,
-                held: Vec::new(),
             });
         });
         self.push(Stmt::If {
@@ -1890,6 +1867,65 @@ impl<'a, 'b> Builder<'a, 'b> {
             else_: Vec::new(),
         });
         self.unit()
+    }
+
+    /// Runs `body` with `counter` at each value from the one it has to
+    /// `end`, one up each round, or one down; `counter` is not past `end`
+    /// when this starts.
+    ///
+    /// This writes one loop. With a 64-bit counter it is marked to run in
+    /// chunks ([`Charge::Chunks`], T197), and [`crate::chunks::split`]
+    /// makes two loops of it for a `--release` build. A narrower counter
+    /// has too few values for chunks: its loop keeps a budget point each
+    /// round.
+    pub(super) fn rounds(
+        &mut self,
+        counter: VarId,
+        end: VarId,
+        down: bool,
+        at: LocId,
+        body: impl FnOnce(&mut Self),
+    ) {
+        let ty = self.vars[counter.0 as usize];
+        let charge = if matches!(ty, Ty::Int { bits: 64, .. }) {
+            Charge::Chunks(Chunks {
+                counter,
+                end,
+                down,
+                label: self.label(),
+                at,
+            })
+        } else {
+            Charge::One
+        };
+        let (body, _) = self.nested(body);
+        // `chunks::split` reads this step: the test for the last round,
+        // then the count to the next.
+        let (step, _) = self.nested(|s| {
+            let last = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, counter, end));
+            let (stop, _) = s.nested(|s| {
+                s.leave(Stmt::Break);
+            });
+            s.push(Stmt::If {
+                cond: last,
+                then: stop,
+                else_: Vec::new(),
+            });
+            let one = s.let_(ty, Value::Const(Const::Int(1)));
+            let op = if down {
+                ArithOp::WrappingSub
+            } else {
+                ArithOp::WrappingAdd
+            };
+            let next = s.let_(ty, Value::Arith(op, counter, one, at));
+            s.push(Stmt::Assign(counter, next));
+        });
+        self.push(Stmt::Loop {
+            body,
+            step,
+            held: Vec::new(),
+            charge,
+        });
     }
 
     /// The statements of a block, and the value of the last one if it is

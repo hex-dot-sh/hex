@@ -86,35 +86,40 @@ fn Error.text(v0: borrowed obj) -> obj {
   v10: i64 = length v9
   v12: i64 = 0
   v11 = v12
-  loop, on cancel dec v7 {
-    v13: bool = ge v11, v10
-    if v13 {
-      break
+  v13: bool = gt v10, v12
+  if v13 {
+    v14: i64 = 1
+    v15: i64 = wrappingsub v10, v14
+    loop in chunks, on cancel dec v7 {
+      v16: obj = peek v9[v11]
+      v17: obj = str1
+      v18: obj = runtime hex_string_append(v17, v16)
+      v19: bool = runtime hex_array_is_unique(v7)
+      if v19 {
+      } else {
+        v20: obj = runtime hex_array_copy(v7)
+        dec v7
+        v7 = v20
+      }
+      v21: i64 = runtime hex_array_push_slot(v7)
+      store v7[v21] = v18
+      v22: unit = ()
+    } step {
+      v23: bool = eq v11, v15
+      if v23 {
+        break
+      }
+      v25: i64 = 1
+      v26: i64 = wrappingadd v11, v25
+      v11 = v26
     }
-    v15: obj = peek v9[v11]
-    v16: obj = str1
-    v17: obj = runtime hex_string_append(v16, v15)
-    v18: bool = runtime hex_array_is_unique(v7)
-    if v18 {
-    } else {
-      v19: obj = runtime hex_array_copy(v7)
-      dec v7
-      v7 = v19
-    }
-    v20: i64 = runtime hex_array_push_slot(v7)
-    store v7[v20] = v17
-    v21: unit = ()
-  } step {
-    v22: i64 = 1
-    v23: i64 = wrappingadd v11, v22
-    v11 = v23
   }
-  v24: unit = ()
-  v25: obj = str2
-  v26: obj = runtime hex_array_join(v7, v25)
+  v27: unit = ()
+  v28: obj = str2
+  v29: obj = runtime hex_array_join(v7, v28)
   dec v7
-  dec v25
-  return v26
+  dec v28
+  return v29
 }
 
 fn Main.found(v0: i64) -> unit {
@@ -132,33 +137,40 @@ fn Main.found(v0: i64) -> unit {
   v11: i64 = length v10
   v13: i64 = 0
   v12 = v13
-  loop, on cancel dec v10 {
-    v14: bool = ge v12, v11
-    if v14 {
-      dec v10
-      break
+  v14: bool = gt v11, v13
+  if v14 {
+    v15: i64 = 1
+    v16: i64 = wrappingsub v11, v15
+    loop in chunks, on cancel dec v10 {
+      v17: obj = element v10[v12]
+      v18: i64 = runtime hex_string_length(v17)
+      v19: i64 = 1
+      v20: bool = gt v18, v19
+      if v20 {
+        dec v10
+        v22: unit = runtime hex_console_log_string(v17)
+        dec v17
+        break
+      } else {
+        dec v17
+        v24: unit = ()
+        v21 = v24
+      }
+    } step {
+      v25: bool = eq v12, v16
+      if v25 {
+        dec v10
+        break
+      }
+      v27: i64 = 1
+      v28: i64 = wrappingadd v12, v27
+      v12 = v28
     }
-    v16: obj = element v10[v12]
-    v17: i64 = runtime hex_string_length(v16)
-    v18: i64 = 1
-    v19: bool = gt v17, v18
-    if v19 {
-      dec v10
-      v21: unit = runtime hex_console_log_string(v16)
-      dec v16
-      break
-    } else {
-      dec v16
-      v23: unit = ()
-      v20 = v23
-    }
-  } step {
-    v24: i64 = 1
-    v25: i64 = wrappingadd v12, v24
-    v12 = v25
+  } else {
+    dec v10
   }
-  v26: unit = ()
-  return v26
+  v29: unit = ()
+  return v29
 }
 
 fn Main.total(v0: i64) -> i64 {
@@ -184,24 +196,31 @@ fn Main.total(v0: i64) -> i64 {
   v18: i64 = length v17
   v20: i64 = 0
   v19 = v20
-  loop, on cancel dec v17 {
-    v21: bool = ge v19, v18
-    if v21 {
-      dec v17
-      break
+  v21: bool = gt v18, v20
+  if v21 {
+    v22: i64 = 1
+    v23: i64 = wrappingsub v18, v22
+    loop in chunks, on cancel dec v17 {
+      v24: obj = peek v17[v19]
+      v25: i64 = runtime hex_string_length(v24)
+      on panic dec v17
+      v26: i64 = add v16, v25 at 5:27
+      v16 = v26
+      v27: unit = ()
+    } step {
+      v28: bool = eq v19, v23
+      if v28 {
+        dec v17
+        break
+      }
+      v30: i64 = 1
+      v31: i64 = wrappingadd v19, v30
+      v19 = v31
     }
-    v23: obj = peek v17[v19]
-    v24: i64 = runtime hex_string_length(v23)
-    on panic dec v17
-    v25: i64 = add v16, v24 at 5:27
-    v16 = v25
-    v26: unit = ()
-  } step {
-    v27: i64 = 1
-    v28: i64 = wrappingadd v19, v27
-    v19 = v28
+  } else {
+    dec v17
   }
-  v29: unit = ()
+  v32: unit = ()
   return v16
 }
 
@@ -233,47 +252,59 @@ fn Main.names(v0: i64) -> i64 {
   v23: i64 = length v22
   v25: i64 = 0
   v24 = v25
-  loop, on cancel dec v22 {
-    v26: bool = ge v24, v23
-    if v26 {
-      dec v22
-      break
-    }
-    v28: obj = peek v22[v24]
-    v29: obj = peek v28.0
-    v30: i64 = runtime hex_string_length(v29)
-    on panic dec v22
-    v31: i64 = add v21, v30 at 12:15
-    v21 = v31
-    v32: unit = ()
-    v33: obj = peek v28.1
-    v34 = v33
-    v35: i64 = length v34
-    v37: i64 = 0
-    v36 = v37
-    loop, on cancel dec v22 {
-      v38: bool = ge v36, v35
-      if v38 {
+  v26: bool = gt v23, v25
+  if v26 {
+    v27: i64 = 1
+    v28: i64 = wrappingsub v23, v27
+    loop in chunks, on cancel dec v22 {
+      v29: obj = peek v22[v24]
+      v30: obj = peek v29.0
+      v31: i64 = runtime hex_string_length(v30)
+      on panic dec v22
+      v32: i64 = add v21, v31 at 12:15
+      v21 = v32
+      v33: unit = ()
+      v34: obj = peek v29.1
+      v35 = v34
+      v36: i64 = length v35
+      v38: i64 = 0
+      v37 = v38
+      v39: bool = gt v36, v38
+      if v39 {
+        v40: i64 = 1
+        v41: i64 = wrappingsub v36, v40
+        loop in chunks, on cancel dec v22 {
+          v42: obj = peek v35[v37]
+          v43: i64 = runtime hex_string_length(v42)
+          on panic dec v22
+          v44: i64 = add v21, v43 at 13:34
+          v21 = v44
+          v45: unit = ()
+        } step {
+          v46: bool = eq v37, v41
+          if v46 {
+            break
+          }
+          v48: i64 = 1
+          v49: i64 = wrappingadd v37, v48
+          v37 = v49
+        }
+      }
+      v50: unit = ()
+    } step {
+      v51: bool = eq v24, v28
+      if v51 {
+        dec v22
         break
       }
-      v40: obj = peek v34[v36]
-      v41: i64 = runtime hex_string_length(v40)
-      on panic dec v22
-      v42: i64 = add v21, v41 at 13:34
-      v21 = v42
-      v43: unit = ()
-    } step {
-      v44: i64 = 1
-      v45: i64 = wrappingadd v36, v44
-      v36 = v45
+      v53: i64 = 1
+      v54: i64 = wrappingadd v24, v53
+      v24 = v54
     }
-    v46: unit = ()
-  } step {
-    v47: i64 = 1
-    v48: i64 = wrappingadd v24, v47
-    v24 = v48
+  } else {
+    dec v22
   }
-  v49: unit = ()
+  v55: unit = ()
   return v21
 }
 
@@ -343,32 +374,39 @@ fn Main.longest(v0: i64) -> obj {
   v18: i64 = length v17
   v20: i64 = 0
   v19 = v20
-  loop, on cancel dec v16, v17 {
-    v21: bool = ge v19, v18
-    if v21 {
-      dec v17
-      break
+  v21: bool = gt v18, v20
+  if v21 {
+    v22: i64 = 1
+    v23: i64 = wrappingsub v18, v22
+    loop in chunks, on cancel dec v16, v17 {
+      v24: obj = element v17[v19]
+      v25: i64 = runtime hex_string_length(v24)
+      v26: i64 = runtime hex_string_length(v16)
+      v27: bool = gt v25, v26
+      if v27 {
+        dec v16
+        v16 = v24
+        v29: unit = ()
+        v28 = v29
+      } else {
+        dec v24
+        v30: unit = ()
+        v28 = v30
+      }
+    } step {
+      v31: bool = eq v19, v23
+      if v31 {
+        dec v17
+        break
+      }
+      v33: i64 = 1
+      v34: i64 = wrappingadd v19, v33
+      v19 = v34
     }
-    v23: obj = element v17[v19]
-    v24: i64 = runtime hex_string_length(v23)
-    v25: i64 = runtime hex_string_length(v16)
-    v26: bool = gt v24, v25
-    if v26 {
-      dec v16
-      v16 = v23
-      v28: unit = ()
-      v27 = v28
-    } else {
-      dec v23
-      v29: unit = ()
-      v27 = v29
-    }
-  } step {
-    v30: i64 = 1
-    v31: i64 = wrappingadd v19, v30
-    v19 = v31
+  } else {
+    dec v17
   }
-  v32: unit = ()
+  v35: unit = ()
   return v16
 }
 
