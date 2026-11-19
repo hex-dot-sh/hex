@@ -3037,7 +3037,7 @@ Cara kerja F12:
       `objects_lengths_and_the_runtime_are_described_to_llvm` (snapshot
       baris IR yang membawa atribut, rentang dan flag); suite e2e
       `--release` lolos. macOS: 740 test.
-- [ ] **T199: Pipeline `--release`** (codegen, D60, D122).
+- [x] **T199: Pipeline `--release`** (codegen, D60, D122).
   - `default<O2>` diganti `default<O3>` kalau terukur lebih cepat tanpa
     build yang jauh lebih lama. Sekarang build `--release` program JSON
     0,38 detik.
@@ -3045,6 +3045,36 @@ Cara kerja F12:
     `Map`) dicari dengan `hex prof` (T139) atau `perf`. Yang layak ditulis
     sebagai IR seperti T196 (D122: tanpa LTO dengan runtime).
   - **Test:** e2e `--release`; waktu build `--release` dicatat.
+  - **Catatan hasil (2026-11-19):** selesai, tanpa perubahan kode:
+    kedua hal diukur dan tidak ada yang layak diubah.
+    - **`O3` tidak dipakai.** A/B kompiler yang sama dengan
+      `default<O2>` dan `default<O3>` (macOS arm64, instruksi, dua run):
+      | Program | O2 | O3 |
+      |---|---|---|
+      | Binary trees depth 18 | 39,06 dan 39,19 miliar | 38,70 dan 38,38 miliar (−1,3%) |
+      | JSON 5.000 record × 20 | 3,437 dan 3,440 miliar | 3,431 dan 3,432 miliar (−0,2%) |
+      | `for` dengan `+` | 3,12 dan 3,15 miliar | 3,19 dan 3,17 miliar (+1,4%) |
+      | Build `--release` program JSON | 0,93–0,99 s | 0,89–0,95 s |
+      Ukuran binary sama persis. Selisihnya kecil dan dua arah, jadi
+      `O2` tetap. Waktu build di atas diukur saat mesin sibuk (cek Linux
+      teremulasi berjalan); di mesin tenang build program JSON 0,38 s.
+    - **Panggilan runtime yang panas:** profil (`sample`, 4 detik) pada
+      benchmark JSON dan server record update tidak menemukan fungsi
+      string, array atau `Map` yang dipanggil kode hasil kompilasi di
+      daftar teratas.
+      - JSON: waktunya di dalam runtime sendiri: parser (`sonic_rs`),
+        `json::quote`, format float, lalu `hex_dec` saat pohon hasil
+        parse dilepas (referensi terakhir, yang memang harus ke runtime)
+        dan `hex_alloc`.
+      - Record update: `read`, `sendto`, `recvfrom`, lalu `malloc` dan
+        `memset`. Fungsi Hex hasil kompilasi sekitar 5% dari sampel yang
+        tidak sedang menunggu.
+
+      Jadi tidak ada yang ditulis sebagai IR. Yang terlihat dan belum
+      dikerjakan: `memset` dan `malloc` di jalur alokasi server (objek
+      di-nol-kan saat dibuat).
+    - **Test:** tidak ada kode yang berubah; suite e2e `--release` lolos
+      di T198 (740 test).
 - [ ] **T200: Inlining dan closure inlining di IR Hex** (Performance plan
   prioritas 2: closure inlining).
   - **Apa:** di `--release`, fungsi kecil dan closure yang langsung
