@@ -36,7 +36,7 @@ inc.done:
   %14 = ptrtoint ptr %13 to i64
   %15 = and i64 %14, 1
   %16 = icmp ne i64 %15, 0
-  br i1 %16, label %dec.done, label %dec.object
+  br i1 %16, label %dec.done, label %dec
 
 dec:
   %17 = getelementptr i8, ptr %13, i64 0
