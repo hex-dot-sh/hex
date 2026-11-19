@@ -57,7 +57,7 @@ Masih di sini (2026-11-14):
 | D117 | diputuskan | T134 (`hex-ffi` untuk crate dari registry) |
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
-| D130 | (b) diputuskan, (c) terbuka | F12: T206; (c) ditanyakan lagi 2026-11-19 (sqlite 0,16× Go), menunggu jawaban |
+| D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
 
 ---
 
@@ -2186,4 +2186,10 @@ Masih di sini (2026-11-14):
   0,16× Go. T195 dan T196 tidak mengubahnya. Dari (d) yang tersisa
   adalah pool koneksi `hex/sqlite` tanpa satu mutex bersama; (c) masih
   menunggu keputusan, dan sudah ditanyakan lagi hari ini.
-- **Status:** (b) diputuskan (Damaera, 2026-11-19); (c) terbuka
+- **Keputusan (c)** (Damaera, 2026-11-19): dikerjakan, sebagai T207.
+  Panggilan blocking jalan di stack thread worker yang menjalankan
+  task-nya; thread penjaga mengganti worker yang tertahan lama dengan
+  worker cadangan. Kalimat di reference §13 diganti.
+- **Hasil (c)** (macOS arm64, 8 worker): sqlite 140 → 612 ribu
+  query/detik (0,16 → 0,70× Go); Postgres tidak berubah.
+- **Status:** (b) dan (c) diputuskan (Damaera, 2026-11-19)

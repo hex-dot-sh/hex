@@ -1,6 +1,7 @@
 # Rencana M5: web lengkap
 
-**Status: selesai (2026-11-19, T146).** T200–T203 belum dikerjakan dan
+**Status: selesai (2026-11-19, T146; T207 menyusul hari itu juga
+sesudah D130 c diputuskan).** T200–T203 belum dikerjakan dan
 boleh pindah ke M6 (D122); T142–T144 ditunda (D113). Disetujui
 2026-11-13 (D83–D92), lalu ditulis ulang
 2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
@@ -3087,6 +3088,70 @@ Cara kerja F12:
       di-nol-kan saat dibuat).
     - **Test:** tidak ada kode yang berubah; suite e2e `--release` lolos
       di T198 (740 test).
+- [x] **T207: Panggilan blocking di worker, dengan penjaga** (runtime,
+  D130 opsi c, reference §13). Dikerjakan sesudah T146, setelah (c)
+  diputuskan 2026-11-19.
+  - **Masalah:** setiap panggilan blocking (file, DNS, dan setiap
+    `#[export(blocking)]`, jadi setiap query `hex/sqlite`) pindah ke
+    thread pool dan kembali: dua kali membangunkan thread untuk query
+    yang hanya beberapa mikrodetik. SQLite 0,16× Go sejak T206.
+  - **Catatan hasil (2026-11-19):** selesai.
+    - **Panggilan di stack worker:** task menitipkan panggilannya
+      (`task::call_on_worker`) lalu pindah kembali ke worker-nya; worker
+      menjalankannya di stack thread-nya sendiri dan langsung
+      melanjutkan task itu. Panggilan pendek tidak membangunkan thread
+      mana pun. Bagi waker, task tetap "runnable" selama panggilan, jadi
+      wake yang datang saat itu membuat `park` berikutnya langsung
+      kembali. Pool 16 thread dihapus.
+    - **Penjaga (`hex-monitor`, seperti `sysmon` Go):** thread yang
+      dimulai pada panggilan blocking pertama. Ia melihat slot setiap
+      worker; worker yang masih di panggilan yang sama pada dua kali
+      lihat, saat ada task menunggu dan tidak ada worker menganggur,
+      diganti worker cadangan. Worker yang diganti menyerahkan task-nya
+      ke antrean bersama saat panggilannya kembali, lalu menunggu
+      sebagai cadangan.
+      - Jeda lihat 50 µs sesudah ia mengganti worker, lalu melambat
+        sampai 10 ms kalau tidak ada yang dikerjakan. Task yang masuk
+        antrean saat ada worker tertahan dan tidak ada yang menganggur
+        membangunkan penjaga.
+      - Paling banyak 16 worker cadangan. Saat semuanya terpakai,
+        panggilan baru menunggu sampai satu panggilan lama kembali,
+        seperti antrean pool sebelumnya; worker yang ada tetap
+        menjalankan task.
+    - **Spec:** kalimat `#[export(blocking)]` di reference §13 diganti:
+      panggilan jalan di stack thread worker, dan worker lain mengambil
+      alih kalau panggilannya lama.
+    - **Yang berubah bagi pengguna:** task lain di antrean worker yang
+      sama bisa menunggu sampai penjaga melihat panggilan itu lama
+      (paling lama sekitar dua jeda lihat, 20 ms), kalau semua worker
+      lain sibuk. Sebelumnya tidak ada jeda itu, tetapi setiap panggilan
+      membayar pindah thread.
+    - **Angka (macOS arm64, 8 worker, A/B runtime sebelum dan
+      sesudah):**
+      | Benchmark | Sebelum | Sesudah |
+      |---|---|---|
+      | SQLite, satu query | 138–141 ribu query/s (0,16× Go) | 610–616 ribu (0,70× Go) |
+      | SQLite, 20 query | 140–145 ribu query/s | 597–614 ribu (0,70× Go) |
+      | Postgres | 24 ribu query/s | sama (dalam noise) |
+      | HTTP `/json` 64 koneksi, enam putaran | rata-rata 158,5 ribu req/s | 158,6 ribu |
+      | HTTP `/plaintext` 256 koneksi | 158,8 ribu req/s | 160,0 ribu |
+      | Program yang diam 5 detik sesudah satu `Fs.readText` | 40,5 juta instruksi | 45,5 juta (penjaga) |
+      Versi pertama membuat HTTP sekitar 1% lebih lambat: worker yang
+      kehabisan kerja mencoba mencuri dari 16 antrean cadangan yang
+      kosong. Sekarang hanya antrean yang punya thread yang dilihat.
+    - **Penjaga benchmark:** tanpa regresi; `HEX_STATS` sama persis. Dua
+      baris SQLite Hex di baseline macOS diganti dengan angka run
+      penjaga (555 dan 591 ribu); baris lain tidak diubah karena mesin
+      sedang sibuk.
+    - **Test** (`tests/io.rs`): task yang dibangunkan timer saat kedua
+      worker ada di panggilan 300 ms tetap jalan lebih dulu; panggilan
+      jalan di stack thread, bukan di stack task; 40 panggilan 30 ms di
+      dua worker jalan paling banyak 18 sekaligus dan semuanya selesai;
+      test lama (satu worker, panic di dalam panggilan, 64 task dengan
+      300 panggilan pendek) tetap lolos. macOS: 745 test.
+    - **Belum dikerjakan:** pool koneksi `hex/sqlite` masih memakai satu
+      mutex, dan `hex-ffi` masih membuat satu channel per panggilan
+      blocking; keduanya sisa jarak ke Go.
 - [ ] **T200: Inlining dan closure inlining di IR Hex** (Performance plan
   prioritas 2: closure inlining).
   - **Apa:** di `--release`, fungsi kecil dan closure yang langsung

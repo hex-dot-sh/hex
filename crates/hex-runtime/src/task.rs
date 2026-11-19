@@ -392,7 +392,13 @@ pub(crate) struct Task {
     pub(crate) panic: Option<Box<dyn std::any::Any + Send>>,
     /// Where [`Waker::wake`] queues the task again; null for [`Local`].
     pub(crate) runtime: *const crate::sched::Shared,
+    /// A call the task switched back to have its worker make, on the
+    /// worker's own stack ([`call_on_worker`]).
+    pub(crate) call: Option<Call>,
 }
+
+/// A call a task has its worker make ([`call_on_worker`]).
+pub(crate) type Call = Box<dyn FnOnce()>;
 
 /// Tasks taking turns on the current thread.
 pub struct Local {
@@ -516,6 +522,7 @@ pub(crate) fn new_task(
         state: AtomicU8::new(state::RUNNABLE),
         panic: None,
         runtime,
+        call: None,
     });
     let arg: *mut Task = &mut *task;
     // SAFETY: the stack lives in the boxed task, which is never moved out
@@ -547,6 +554,28 @@ fn leave(state: u8) {
             // its `wake` (see `park`).
             (*task).state.swap(state, Ordering::AcqRel);
         }
+        switch(&mut (*task).sp, *running.scheduler);
+    }
+}
+
+/// Has the running task's worker make `call` on the worker's own stack,
+/// and returns when it has (D130): for a call that may block or run deep,
+/// such as a file call or an `#[export(blocking)]` function. The task
+/// switches back to its worker and waits, so nothing of it runs
+/// meanwhile; to a waker it stays runnable, so a wake during the call
+/// makes its next [`park`] return at once. It may go on on another
+/// thread, as after any switch. Outside a task of the M:N scheduler,
+/// `call` runs here.
+pub(crate) fn call_on_worker(call: Call) {
+    let Some(running) = running().filter(|_| can_park()) else {
+        return call();
+    };
+    // SAFETY: `running.task` is this task and `running.scheduler` holds
+    // the context `resume` saved for it; the worker takes the call, makes
+    // it, and switches back here.
+    unsafe {
+        let task = running.task;
+        (*task).call = Some(call);
         switch(&mut (*task).sp, *running.scheduler);
     }
 }
@@ -593,8 +622,9 @@ pub fn park() {
     }
 }
 
-/// A handle that wakes a parked task, from any thread.
-#[derive(Clone, Copy)]
+/// A handle that wakes a parked task, from any thread. Two are equal when
+/// they wake the same task.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Waker {
     task: *mut Task,
 }

@@ -66,8 +66,8 @@ fn string(text: &str) -> *mut Header {
 
 /// The text of the file at `path`, or `""` when it cannot be read; the
 /// outcome goes to [`hex_fs_status`]. A file that is not UTF-8 is `Other`
-/// (D13). The file is read on the blocking pool, so a task parks meanwhile
-/// (T66).
+/// (D13). The file is read as a blocking call, which holds up no other
+/// task (T66).
 ///
 /// # Safety
 ///
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
 }
 
 /// Writes `content` to the file at `path`, created or replaced; the
-/// outcome goes to [`hex_fs_status`]. The write runs on the blocking pool.
+/// outcome goes to [`hex_fs_status`]. The write is a blocking call.
 ///
 /// # Safety
 ///

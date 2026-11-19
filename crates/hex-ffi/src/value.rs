@@ -86,7 +86,7 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
     }
 }
 
-/// Runs `work` on the blocking pool while this Hex task parks. `true` means
+/// Runs `work` as a blocking call of this Hex task. `true` means
 /// the call panicked and the message is already recorded on this thread.
 pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
     match run_blocking(work) {

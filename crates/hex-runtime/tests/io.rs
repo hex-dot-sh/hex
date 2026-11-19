@@ -1,5 +1,5 @@
 //! io and timers for tasks (T66): sleeping tasks let others run, sockets
-//! wait in the reactor, and blocking calls run off the workers.
+//! wait in the reactor, and blocking calls hold up no other task.
 
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -182,7 +182,8 @@ fn an_echo_server_serves_many_clients() {
 
 #[test]
 fn a_blocking_call_does_not_hold_up_its_worker() {
-    // One worker: the other task runs while the first waits for the pool.
+    // One worker: it makes the call itself, and a spare worker runs the
+    // other task once the monitor sees the call last.
     let log = Arc::new(Mutex::new(Vec::new()));
     let l = log.clone();
     run(1, move || {
@@ -203,13 +204,61 @@ fn a_blocking_call_does_not_hold_up_its_worker() {
 }
 
 #[test]
+fn a_task_woken_while_every_worker_is_in_a_call_still_runs() {
+    // Both workers are in calls of 300 ms when a timer wakes a third
+    // task. No worker is idle to take it: the monitor has a spare worker
+    // run it, long before the calls return.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let l = log.clone();
+    run(2, move || {
+        let woken = l.clone();
+        spawn(move || {
+            sleep(Duration::from_millis(30));
+            woken.lock().unwrap().push("woken");
+        })
+        .unwrap();
+        // Lets it start its sleep.
+        sleep(Duration::from_millis(5));
+        let other = l.clone();
+        spawn(move || {
+            blocking(|| std::thread::sleep(Duration::from_millis(300)));
+            other.lock().unwrap().push("call done");
+        })
+        .unwrap();
+        blocking(|| std::thread::sleep(Duration::from_millis(300)));
+        l.lock().unwrap().push("call done");
+    })
+    .unwrap();
+    assert_eq!(*log.lock().unwrap(), ["woken", "call done", "call done"]);
+}
+
+#[test]
+fn a_blocking_call_runs_on_its_workers_stack() {
+    // Not on the task's: inside the call no task is running on the
+    // thread, and its stack is the thread's own.
+    run(2, move || {
+        let here = 0u8;
+        let task = hex_runtime::task::header_of(std::ptr::addr_of!(here) as usize) as usize;
+        assert!(hex_runtime::task::stack_room() < 1 << 20);
+        let (room, there) = blocking(|| {
+            let here = 0u8;
+            let region = hex_runtime::task::header_of(std::ptr::addr_of!(here) as usize);
+            (hex_runtime::task::stack_room(), region as usize)
+        });
+        assert_eq!(room, usize::MAX);
+        assert_ne!(there, task);
+    })
+    .unwrap();
+}
+
+#[test]
 fn a_panic_in_a_blocking_call_reaches_the_task() {
     let caught = Arc::new(Mutex::new(false));
     let c = caught.clone();
     run(2, move || {
         let result = std::panic::catch_unwind(|| blocking(|| -> u8 { panic!("boom") }));
         *c.lock().unwrap() = result.is_err();
-        // The pool still works.
+        // The worker still makes calls.
         assert_eq!(blocking(|| 7), 7);
     })
     .unwrap();
@@ -217,10 +266,10 @@ fn a_panic_in_a_blocking_call_reaches_the_task() {
 }
 
 #[test]
-fn many_tasks_call_the_pool_at_once_and_each_gets_its_own_answer() {
-    // Short calls from many tasks on several workers: the pool's threads
-    // go to sleep and are woken again and again. A wake that is lost
-    // leaves a call waiting for ever, and this test with it.
+fn many_tasks_make_short_calls_and_each_gets_its_own_answer() {
+    // Short calls from many tasks on several workers, each made by the
+    // task's worker on its own stack: a call that is lost, or answered
+    // with another's result, fails this test or leaves it waiting.
     const TASKS: usize = 64;
     const CALLS: usize = 300;
     let sum = Arc::new(AtomicUsize::new(0));
@@ -247,8 +296,8 @@ fn many_tasks_call_the_pool_at_once_and_each_gets_its_own_answer() {
 }
 
 #[test]
-fn calls_arriving_one_at_a_time_find_the_pool_asleep() {
-    // Each call comes after the pool's threads have gone back to sleep.
+fn calls_arrive_one_at_a_time() {
+    // Each call comes after the monitor has gone back to long sleeps.
     run(2, move || {
         for n in 0..50 {
             sleep(Duration::from_millis(1));
@@ -259,9 +308,11 @@ fn calls_arriving_one_at_a_time_find_the_pool_asleep() {
 }
 
 #[test]
-fn more_calls_than_threads_wait_their_turn() {
-    // The pool has sixteen threads: forty calls of 30 ms run at most
-    // sixteen at a time, so they take three rounds, and all of them end.
+fn more_calls_than_spares_wait_their_turn() {
+    // A worker in a long call gets a spare in its place, sixteen at most
+    // (D130); then new calls wait. Forty calls of 30 ms on two workers
+    // run at most sixteen at a time, and two more that had started as the
+    // last spare went to work: three rounds, and all of them end.
     const CALLS: usize = 40;
     let running = Arc::new(AtomicUsize::new(0));
     let most = Arc::new(AtomicUsize::new(0));
@@ -286,7 +337,7 @@ fn more_calls_than_threads_wait_their_turn() {
     .unwrap();
     assert_eq!(done.load(Ordering::Relaxed), CALLS);
     let most = most.load(Ordering::SeqCst);
-    assert!(most <= 16, "{most} calls ran at once");
+    assert!(most <= 16 + 2, "{most} calls ran at once");
     assert!(most > 1, "the calls ran one after another");
     assert!(started.elapsed() >= Duration::from_millis(90));
 }

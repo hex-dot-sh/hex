@@ -602,7 +602,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 | `#[hex::opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
 
 - **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
-- **`#[export(blocking)]`** runs a long call on a separate thread pool and parks the Hex task, so the scheduler never stalls.
+- **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.

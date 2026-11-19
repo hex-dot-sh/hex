@@ -167,8 +167,8 @@ pub(crate) fn ignore_sigpipe() {
     });
 }
 
-/// The addresses of `host` and `port`, from the system's resolver on the
-/// blocking pool; a failure is recorded as Node's `ENOTFOUND`.
+/// The addresses of `host` and `port`, from the system's resolver, as a
+/// blocking call; a failure is recorded as Node's `ENOTFOUND`.
 pub(crate) fn resolve(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
     let name = host.to_string();
     let found = crate::blocking::blocking(move || {

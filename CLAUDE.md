@@ -35,14 +35,13 @@ lengkap) selesai di macOS dan Linux (T56a, T79, T96, T116, T146).
 `examples/m1/`, `examples/todo-api/`, `examples/m4/` dan `examples/m5/`
 jalan persis seperti ditulis dengan kedua backend: Cranelift untuk build
 biasa, LLVM 19 untuk `--release`. Ringkasan M5 ada di `docs/plan-m5.md`
-(T117–T199 dan T206, perbaikan R6–R17; keputusan D83–D130), dan angka
+(T117–T199, T206 dan T207, perbaikan R6–R17; keputusan D83–D130), dan angka
 akhirnya di `docs/bench/m5.md`.
 
 Berikutnya M6: `docs/plan-m6.md` masih draf dan belum disetujui. Yang
 terbawa dari M5:
 - T200–T203 (sisa F12: inlining, string pendek, array record datar,
   eliminasi cek), yang boleh pindah ke M6 (D122);
-- D130 (c): panggilan blocking pendek, untuk SQLite; belum diputuskan;
 - Windows (T142–T144) ditunda di semua milestone (D113).
 
 Yang tetap berlaku:

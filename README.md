@@ -22,7 +22,7 @@ Angka akhir M5 (`docs/bench/m5.md`, Apple M3 Pro):
 - **Build debug proyek 100.000 baris:** 1,64× Go dari awal, dan 0,80×
   Go setelah satu modul berubah.
 - **HTTP:** plaintext dan JSON 0,96–1,01× throughput Go.
-- **Database:** PostgreSQL 0,84× Go, SQLite 0,16×.
+- **Database:** PostgreSQL 0,84× Go, SQLite 0,70×.
 
 Berikutnya M6 (`docs/plan-m6.md`, draf yang belum disetujui).
 
