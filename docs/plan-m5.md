@@ -1,6 +1,8 @@
 # Rencana M5: web lengkap
 
-**Status: aktif.** Disetujui 2026-11-13 (D83–D92), lalu ditulis ulang
+**Status: selesai (2026-11-19, T146).** T200–T203 belum dikerjakan dan
+boleh pindah ke M6 (D122); T142–T144 ditunda (D113). Disetujui
+2026-11-13 (D83–D92), lalu ditulis ulang
 2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
 untuk `Sql` dan nama pendek sendiri untuk `Crypto`. F0 (T147–T152) dan
 T117 sudah selesai. Rencana M4 ada di `docs/plan-m4.md`.
@@ -3041,6 +3043,12 @@ Cara kerja F12:
       `objects_lengths_and_the_runtime_are_described_to_llvm` (snapshot
       baris IR yang membawa atribut, rentang dan flag); suite e2e
       `--release` lolos. macOS: 740 test.
+    - **Platform:** cek Linux penuh akhir F12 (di commit T199, yang
+      memuat T198) lolos di arm64 dan amd64: 741 test, suite e2e
+      `--release`, cross build, `HEX_STATS` sama dengan baseline. Run
+      amd64 pertama gagal di `timers_fire_in_order` (urutan timer 20 ms)
+      saat mesin dipakai test lain; run kedua di mesin yang tenang
+      lolos.
 - [x] **T199: Pipeline `--release`** (codegen, D60, D122).
   - `default<O2>` diganti `default<O3>` kalau terukur lebih cepat tanpa
     build yang jauh lebih lama. Sekarang build `--release` program JSON
@@ -3199,6 +3207,13 @@ Cara kerja F12:
       | JSON: dalam 3× Rust | 1,75× (2,35× terhadap mimalloc) | ya |
       | Build debug: dalam 1,5× Go | 1,64× | belum |
       | Build ulang: tidak lebih lambat dari Go | 0,80× | ya |
+    - **Platform:** cek Linux penuh di commit T146, arm64 lalu amd64,
+      lolos (745 test di masing-masing, suite e2e `--release`, contoh
+      M1, `HEX_STATS` sama dengan baseline). Di dalamnya
+      `m5_acceptance_links` jalan dengan kedua backend, dan
+      `m5_cross_builds_run` mem-build kedua target Linux dan menjalankan
+      binary untuk arsitektur container itu. Binary macOS tidak di-build
+      di Linux (butuh `SDKROOT`).
     - **Dokumen:** `README.md` dan bagian milestone di `CLAUDE.md`
       diperbarui. T200–T203 tidak dikerjakan di M5 (D122 mengizinkan
       pindah ke M6); T142–T144 ditunda (D113).
