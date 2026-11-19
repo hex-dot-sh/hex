@@ -1754,10 +1754,43 @@ impl<'ctx> Emit<'_, 'ctx> {
             Value::Tag(object) => {
                 let object = self.get_ptr(*object)?;
                 let i32 = self.gen.context.i32_type();
-                let tag = self.load(i32.into(), object, TAG_OFFSET)?;
+                // A constructor without fields has its tag in the value,
+                // above the lowest byte (D132); any other in its object.
+                let (held, loaded, done) = (
+                    self.block_named("tag.value"),
+                    self.block_named("tag.object"),
+                    self.block_named("tag.done"),
+                );
+                let inline = self.is_inline(object)?;
+                self.builder
+                    .build_conditional_branch(inline, held, loaded)
+                    .map_err(err)?;
+                self.builder.position_at_end(held);
+                let word = self
+                    .builder
+                    .build_ptr_to_int(object, self.gen.i64(), "")
+                    .map_err(err)?;
+                let above = self
+                    .builder
+                    .build_right_shift(word, self.i64(8), false, "")
+                    .map_err(err)?;
+                let in_value = self
+                    .builder
+                    .build_int_truncate(above, i32, "")
+                    .map_err(err)?;
+                self.builder.build_unconditional_branch(done).map_err(err)?;
+                self.builder.position_at_end(loaded);
+                let in_object = self.load(i32.into(), object, TAG_OFFSET)?;
                 // A constructor's number.
-                self.in_range(tag, i32.const_int(1 << 31, false))?;
-                Some(tag)
+                self.in_range(in_object, i32.const_int(1 << 31, false))?;
+                self.builder.build_unconditional_branch(done).map_err(err)?;
+                self.builder.position_at_end(done);
+                let tag = self.builder.build_phi(i32, "").map_err(err)?;
+                tag.add_incoming(&[
+                    (&in_value as &dyn BasicValue, held),
+                    (&in_object as &dyn BasicValue, loaded),
+                ]);
+                Some(tag.as_basic_value())
             }
             Value::Length(array) => {
                 let array = self.get_ptr(*array)?;
@@ -1963,6 +1996,12 @@ impl<'ctx> Emit<'_, 'ctx> {
         drop: Option<crate::ir::FuncId>,
         alloc: Alloc,
     ) -> Result<PointerValue<'ctx>> {
+        if fields.is_empty() {
+            // A constructor without fields is its value, and no object
+            // (D132).
+            let value = self.i64(hex_runtime::object::no_fields(u64::from(tag)));
+            return Ok(value.const_to_pointer(self.gen.ptr()));
+        }
         let tys: Vec<Ty> = fields
             .iter()
             .map(|f| self.function.vars[f.0 as usize])

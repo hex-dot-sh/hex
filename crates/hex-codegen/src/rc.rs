@@ -923,7 +923,9 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
             Stmt::Shape(x, fields) => {
                 shapes.insert(x, fields);
             }
-            Stmt::Dec(x) if shapes.contains_key(&x) => {
+            // A constructor without fields is no object (D132): there is
+            // nothing to free, and its `dec` is skipped as it is.
+            Stmt::Dec(x) if shapes.get(&x).is_some_and(|fields| !fields.is_empty()) => {
                 let objects = object_slots(&shapes[&x]);
                 release(
                     &mut out,

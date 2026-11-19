@@ -10371,3 +10371,103 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(more <= 1000, "{more} objects for 1000 splits");
 }
+
+#[test]
+fn constructors_without_fields_are_values() {
+    // T202 (D132): a constructor without fields (`None`, `Ok()`, a case of
+    // an enum, the `Leaf` of a tree) is its value, and no object. It
+    // compares, sorts, hashes and prints as before, next to the cases
+    // that have fields, through a channel, a `Shared` cell and JSON, and
+    // making one allocates nothing.
+    let source = r#"type color = Red | Green | Blue
+type rec tree = Leaf | Node(tree, tree)
+type shape = Dot | Circle(int) | Named(string)
+
+let rec size = (t: tree): int =>
+  switch t {
+  | Leaf => 0
+  | Node(l, r) => 1 + size(l) + size(r)
+  }
+
+let name = (c: color): string =>
+  switch c {
+  | Red => "red"
+  | Green => "green"
+  | Blue => "blue"
+  }
+
+let half = (n: int): option<int> => if n % 2 == 0 { Some(n / 2) } else { None }
+let done = (n: int): result<unit, string> => if n > 0 { Ok() } else { Error("none left") }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let rounds = args->Array.get(0)->Option.getOr("0")->Int.parse->Option.getOr(0)
+  let colors = [Blue, Red, Green, Red]
+  Console.log(`${colors} ${colors->Array.map(name)} ${Red == Red} ${Red == Blue} ${Red < Blue}`)
+  Console.log(colors->Array.toSorted((a, b) => compare(a, b)))
+  let mut seen = Map.make()
+  for c in colors { seen->Map.set(c, name(c)) }
+  Console.log(`${Map.size(seen)} ${seen->Map.get(Green)} ${seen->Map.get(Blue)}`)
+  let shapes = [Dot, Circle(2), Named("n"), Dot]
+  Console.log(`${shapes} ${Dot == Dot} ${Dot == Circle(0)} ${Dot < Circle(0)}`)
+  Console.log(`${size(Node(Node(Leaf, Leaf), Leaf))} ${Node(Leaf, Leaf)} ${Leaf == Leaf}`)
+  Console.log(`${half(4)} ${half(3)} ${half(3) == None} ${done(1)} ${done(0)} ${Some(None) == Some(half(1))}`)
+  let cell = Shared.make(Green)
+  let (tx, rx) = Channel.bounded(2)
+  let got = Task.both(() => {
+    tx->Channel.send(Blue)
+    cell->Shared.get
+  }, () => Leaf)
+  Console.log(got)
+  Console.log(Task.timeout(~ms=1000, () => for c in rx { Console.log(c) }))
+  Console.log(Json.parse(`[null, {"a": null}]`))
+  // Each round makes a `Leaf`, a `None`, an `Ok()` and a `Red`.
+  let mut total = 0
+  let mut kept = []
+  for i in 1 to rounds {
+    kept = [Leaf]
+    total = total + size(kept[0]) + Option.getOr(half(1), 1)
+    if done(i) == Ok() && name(Red) == "red" { total = total + 1 }
+  }
+  Console.log(total)
+  Ok()
+}
+"#;
+    let expected =
+        "[Blue, Red, Green, Red] [\"blue\", \"red\", \"green\", \"red\"] true false true\n\
+                    [Red, Red, Green, Blue]\n3 Some(\"green\") Some(\"blue\")\n\
+                    [Dot, Circle(2), Named(\"n\"), Dot] true false true\n\
+                    2 Node(Leaf, Leaf) true\n\
+                    Some(2) None true Ok() Error(\"none left\") true\n\
+                    (Green, Leaf)\nBlue\nOk()\n\
+                    Ok([null,{\"a\":null}])\n";
+    for (case, run, _) in run_each("emptyctors", source, &[&["0"]]) {
+        assert_eq!(run.stdout, format!("{expected}0\n"), "{case}");
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(run.status, 0, "{case}");
+    }
+    let dir = workdir("emptystats");
+    let file = dir.join("emptystats.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let allocated = |rounds: &str| -> u64 {
+        let output = Command::new(dir.join("emptystats"))
+            .arg(rounds)
+            .env("HEX_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&output);
+        let line = (stderr.lines())
+            .find(|line| line.starts_with("hex stats: allocated="))
+            .unwrap_or_else(|| panic!("no stats in {stderr}"));
+        line["hex stats: allocated=".len()..]
+            .split(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .expect("a count")
+    };
+    // The array of each round, and nothing for what it holds.
+    let more = allocated("1000") - allocated("0");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(more <= 1000, "{more} objects for 1000 rounds");
+}

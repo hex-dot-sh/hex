@@ -1462,6 +1462,12 @@ impl Emit<'_, '_> {
                 drop,
                 alloc,
             } => {
+                if fields.is_empty() {
+                    // A constructor without fields is its value, and no
+                    // object (D132).
+                    let value = hex_runtime::object::no_fields(u64::from(*tag));
+                    return Some(b.ins().iconst(pointer, value as i64));
+                }
                 let tys: Vec<Ty> = fields
                     .iter()
                     .map(|f| self.function.vars[f.0 as usize])
@@ -1556,7 +1562,21 @@ impl Emit<'_, '_> {
             }
             Value::Tag(object) => {
                 let object = self.get(b, *object).expect("an object");
-                Some(b.ins().load(types::I32, flags, object, TAG_OFFSET))
+                // A constructor without fields has its tag in the value,
+                // above the lowest byte (D132); any other in its object.
+                let (held, loaded, done) = (b.create_block(), b.create_block(), b.create_block());
+                b.append_block_param(done, types::I32);
+                let inline = b.ins().band_imm_s(object, 1);
+                b.ins().brif(inline, held, &[], loaded, &[]);
+                b.switch_to_block(held);
+                let above = b.ins().ushr_imm_u(object, 8);
+                let in_value = b.ins().ireduce(types::I32, above);
+                b.ins().jump(done, &[BlockArg::Value(in_value)]);
+                b.switch_to_block(loaded);
+                let in_object = b.ins().load(types::I32, flags, object, TAG_OFFSET);
+                b.ins().jump(done, &[BlockArg::Value(in_object)]);
+                b.switch_to_block(done);
+                Some(b.block_params(done)[0])
             }
             Value::Length(array) => {
                 let array = self.get(b, *array).expect("an array");

@@ -115,6 +115,31 @@ pub struct Header {
     pub drop: Option<DropFn>,
 }
 
+/// The lowest byte of the value of a constructor without fields (D132):
+/// `None`, `Ok()`, the `Leaf` of a tree. Such a value is no object: its
+/// lowest bit is set, as a short string's is (D131), so nothing is
+/// allocated for it and counting skips it; this byte is one no short
+/// string has, and the constructor's tag is in the bytes above it.
+pub const NO_FIELDS: u64 = 0x11;
+
+/// The value of the constructor `tag` of a variant, which has no fields.
+pub const fn no_fields(tag: u64) -> u64 {
+    tag << 8 | NO_FIELDS
+}
+
+/// The tag of the constructor that made the variant `value`: read from
+/// its object, or, for a constructor without fields, from the value.
+///
+/// # Safety
+///
+/// `value` must be a live value of a variant type.
+pub unsafe fn constructor(value: *const Header) -> u64 {
+    if is_inline(value) {
+        return value as u64 >> 8;
+    }
+    ((value as *const u8).add(HEADER_SIZE) as *const u64).read()
+}
+
 /// The size of [`Header`]; the value starts this many bytes in.
 pub const HEADER_SIZE: usize = std::mem::size_of::<Header>();
 
@@ -601,6 +626,29 @@ mod tests {
     unsafe extern "C" fn count_drop(_: *mut Header, mode: u64) {
         if mode == RELEASE {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn a_constructor_without_fields_is_its_value() {
+        // D132: the tag is above the lowest byte, the lowest bit is set
+        // so that counting skips it, and no short string has that byte.
+        let none = no_fields(0) as usize as *mut Header;
+        let third = no_fields(2) as usize as *mut Header;
+        assert!(is_inline(none) && is_inline(third));
+        assert_ne!(none, crate::string::inline(b""));
+        unsafe {
+            assert_eq!(constructor(none), 0);
+            assert_eq!(constructor(third), 2);
+            hex_inc(third);
+            hex_share(third);
+            hex_dec(third);
+            assert!(!hex_is_unique(third));
+            // One with fields has its tag in its object.
+            let object = alloc_heap((HEADER_SIZE + 16) as u64, None);
+            ((object as *mut u8).add(HEADER_SIZE) as *mut u64).write(1);
+            assert_eq!(constructor(object), 1);
+            hex_dec(object);
         }
     }
 

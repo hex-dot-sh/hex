@@ -59,7 +59,7 @@ Masih di sini (2026-11-14):
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
 | D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
-| D132 | terbuka | T202 (tata letak `option`, konstruktor tanpa isi, array record) |
+| D132 | diputuskan | T202 (bagian 1 dan 2); array record datar: M6 |
 
 ---
 
@@ -2317,4 +2317,7 @@ Masih di sini (2026-11-14):
   backend, pembuat dan pembaca varian di runtime dan `hex-ffi`).
   Bagian 3 lebih besar dari T201 dan belum punya angka; memutuskannya
   tanpa benchmark berarti menebak.
-- **Status:** terbuka
+- **Keputusan:** (a). Bagian 1 dan 2 dikerjakan sebagai T202; array
+  record datar menjadi tugas sendiri di M6, dengan benchmark array
+  record dibuat lebih dulu.
+- **Status:** diputuskan (Damaera, 2026-11-19)

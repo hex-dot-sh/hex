@@ -30,6 +30,8 @@ pub struct Header {
 const HEADER: usize = std::mem::size_of::<Header>();
 const TAG: usize = HEADER;
 const FIELDS: usize = HEADER + 8;
+/// The lowest byte of the value of a constructor without fields (D132).
+const NO_FIELDS: u64 = 0x11;
 const STRING_LEN: usize = HEADER;
 const STRING_DATA: usize = HEADER + 8;
 const ARRAY_LEN: usize = HEADER;
@@ -268,6 +270,13 @@ pub fn alloc_heap_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mu
 ///
 /// `object` is a live variant or record.
 pub unsafe fn tag_of(object: *const Header) -> u64 {
+    // A constructor without fields is no object: its value holds the tag
+    // above the lowest byte, and its lowest bit is set (D132; the layout
+    // matches `hex-runtime`).
+    let word = object as u64;
+    if word & 1 != 0 {
+        return word >> 8;
+    }
     read_u64(object, TAG)
 }
 
@@ -328,6 +337,10 @@ pub unsafe fn write_ptr(object: *mut Header, offset: usize, ptr: *mut u8) {
 }
 
 fn alloc_variant(slot: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
+    if slot == 0 {
+        // A constructor without fields is its value (D132).
+        return (tag << 8 | NO_FIELDS) as usize as *mut Header;
+    }
     unsafe {
         let object = hex_alloc(FIELDS as u64 + slot, drop);
         ptr::write((object as *mut u8).add(TAG) as *mut u64, tag);
@@ -557,7 +570,7 @@ impl<T: HexValue> HexValue for Option<T> {
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
-        match read_u64(value, TAG) {
+        match tag_of(value) {
             TAG_FIRST => None,
             TAG_SECOND => Some(T::read_elem(fields(value))),
             tag => panic!("option tag {tag} is not 0 (None) or 1 (Some)"),
@@ -588,7 +601,7 @@ impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
-        match read_u64(value, TAG) {
+        match tag_of(value) {
             TAG_FIRST => Ok(T::read_elem(fields(value))),
             TAG_SECOND => Err(E::read_elem(fields(value))),
             tag => panic!("result tag {tag} is not 0 (Ok) or 1 (Error)"),
@@ -806,8 +819,9 @@ mod tests {
         let wide = Some(i128::MIN).into_abi();
         let held = Some(String::from("z")).into_abi();
         unsafe {
-            assert_eq!(read_u64(none, TAG), TAG_FIRST);
-            assert_eq!(read_u64(none, 8), FIELDS as u64);
+            // No fields: the value itself, and no object (D132).
+            assert_eq!(tag_of(none), TAG_FIRST);
+            assert_eq!(none as u64, hex_runtime::object::no_fields(TAG_FIRST));
             assert_eq!(read_u64(some, TAG), TAG_SECOND);
             assert_eq!(read_u64(some, 8), (FIELDS + 8) as u64);
             assert_eq!(ptr::read_unaligned(fields(some) as *const i32), 7);
@@ -825,7 +839,7 @@ mod tests {
         let ok = Result::<String, i32>::Ok(String::from("yes")).into_abi();
         unsafe {
             assert_eq!(read_u64(err, TAG), TAG_SECOND);
-            assert_eq!(read_u64(ok, TAG), TAG_FIRST);
+            assert_eq!(tag_of(ok), TAG_FIRST);
             share(ok);
             release(err);
             release(ok);

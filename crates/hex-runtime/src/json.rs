@@ -30,7 +30,7 @@ const TAG: usize = HEADER_SIZE;
 const FIELD: usize = HEADER_SIZE + 8;
 
 unsafe fn tag(object: *const Header) -> u32 {
-    ((object as *const u8).add(TAG) as *const u32).read()
+    crate::object::constructor(object) as u32
 }
 
 unsafe fn field<T>(object: *const Header, at: usize) -> T {
@@ -226,6 +226,10 @@ struct Drops {
 /// A new object with tag `tag` and the 8-byte fields `fields`, as the
 /// compiler builds a constructor.
 fn object(tag: u64, fields: &[u64], drop: Option<DropFn>) -> Owned {
+    if fields.is_empty() {
+        // A constructor without fields is its value (D132).
+        return Owned(crate::object::no_fields(tag) as usize as *mut Header);
+    }
     let size = FIELD + 8 * fields.len();
     // SAFETY: room for the tag and the fields after the header, and `drop`
     // releases what the compiler says those fields hold.

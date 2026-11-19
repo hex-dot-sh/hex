@@ -3399,7 +3399,40 @@ Cara kerja F12:
   - **Keputusan dulu:** tata letaknya diputuskan dulu, seperti T201.
   - **Ditinjau di sini (D131):** tipe sendiri di IR untuk string, supaya
     cek tanda string pendek hanya dipasang untuk nilai string.
+  - **Keputusan (D132, 2026-11-19):** dua bagian dikerjakan di sini:
+    konstruktor tanpa isi menjadi nilai, dan `Some(x)` dari objek
+    menjadi `x` sendiri. Array record datar menjadi tugas sendiri di M6,
+    dengan benchmark array record dibuat lebih dulu. Tipe string di IR
+    tetap tidak dibutuhkan: nilai bukan-objek yang baru dilewati tes bit
+    yang sama.
   - **Test:** e2e, `HEX_STATS`, angka JSON dan benchmark T194.
+  - **Catatan hasil, bagian 1 (2026-11-19):** konstruktor tanpa isi
+    (`None`, `Ok()`, kasus enum, `Leaf`) sekarang nilai, bukan objek.
+    - **Tata letak:** bit terendah 1, byte terendah `0x11`, tag di
+      atasnya (`hex_runtime::object::no_fields`). Tidak ada alokasi dan
+      tidak ada hitungan: `inc`, `dec`, share dan salinan arena sudah
+      melewati nilai berbit terendah 1 sejak T201.
+    - **Yang berubah:** kedua backend menulis konstanta untuk
+      `construct` tanpa field dan membaca tag dengan satu tes bit lebih
+      dulu; `rc` tidak lagi memakai bentuk kosong untuk melepas tanpa
+      drop function; `json.rs` (`Null`) dan `hex-ffi` (`None`, `Ok(())`,
+      kasus `#[variant]` tanpa field) membuat dan membaca nilai itu.
+      IR tidak berubah, jadi tidak ada snapshot yang berubah.
+    - **Angka (macOS arm64, A/B, median lima run):**
+      | Program | Sebelum | Sesudah |
+      |---|---|---|
+      | Binary trees depth 18, alokasi | 137.013.948 | 68.332.219 (−50%) |
+      | Binary trees depth 18, instruksi | 38,38 miliar | 22,61 miliar (−41%) |
+      | Binary trees depth 18, siklus | 7,99 miliar | 5,10 miliar (−36%) |
+      | JSON 5.000 record × 20, alokasi | 3.200.091 | 3.100.089 (`Null`) |
+    - **Penjaga:** `bench/check.sh --stats-only` lolos; baris stats yang
+      turun diganti di kedua baseline macOS.
+    - **Test:** `constructors_without_fields_are_values` (e2e, kedua
+      build: enum sebagai kunci `Map`, urutan, `==`, cetak, varian
+      campuran, `Shared`, `Channel`, JSON `null`; seribu putaran yang
+      membuat `Leaf`, `None`, `Ok()` dan `Red` mengalokasikan paling
+      banyak seribu objek); `a_constructor_without_fields_is_its_value`
+      (runtime). macOS: 755 test.
 - [ ] **T203: Eliminasi cek di loop** (Performance plan prioritas 3).
   - **Apa:** cek bounds dan overflow dihapus di IR Hex kalau terbukti
     aman, misalnya akses elemen dengan indeks dari loop yang dibatasi
