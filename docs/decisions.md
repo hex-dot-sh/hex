@@ -59,6 +59,7 @@ Masih di sini (2026-11-14):
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
 | D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
+| D132 | terbuka | T202 (tata letak `option`, konstruktor tanpa isi, array record) |
 
 ---
 
@@ -2261,3 +2262,59 @@ Masih di sini (2026-11-14):
   pada binary trees diterima. Tipe string sendiri di IR (226 tempat di
   codegen) ditinjau lagi saat T202, yang juga mengubah tipe nilai.
 - **Status:** diputuskan (Damaera, 2026-11-19)
+
+## [2026-11-19] D132. Tata letak `option`, konstruktor tanpa isi dan array record (T202)
+- **Konteks:** overview, Data layout: "Arrays of records store the
+  records flat and unboxed, not as pointers" dan "`option` of a pointer
+  uses the null value and takes no extra space". T202 meminta tata
+  letaknya diputuskan dulu, dan tata letak sekarang dicek dulu.
+- **Tata letak sekarang** (diukur dengan `HEX_STATS`, seribu nilai
+  masing-masing):
+  - Setiap konstruktor adalah objek, juga yang tanpa isi: `None`,
+    `Leaf`, `Ok()` masing-masing satu alokasi 32 byte.
+  - `Some(x)` satu objek 40 byte, apa pun `x`.
+  - Record di dalam array adalah pointer ke objeknya (48 byte untuk dua
+    `int`).
+- **Yang diukur** (penghitung sementara di runtime, macOS arm64):
+  | Program | Alokasi | Objek tanpa isi (32 byte) | Objek satu isi (40 byte) |
+  |---|---|---|---|
+  | Binary trees depth 16 | 30.059.195 | 15.073.281 (50%): `Leaf` | 2 |
+  | JSON 5.000 record × 20 | 3.200.091 | 100.002 (3%): `Null` | 1.500.045 (47%): simpul `Json` |
+
+  Tidak ada benchmark di suite yang menyimpan record di array, jadi
+  bagian (3) di bawah tidak akan terlihat di angka yang ada.
+- **Tiga bagian, dari yang paling kecil:**
+  1. **Konstruktor tanpa isi menjadi nilai, bukan objek.** Memakai
+     nilai bertanda dari T201: bit terendah 1, byte terendah `0x11`
+     (string pendek tidak pernah memakainya), tag di atasnya. Tidak ada
+     alokasi dan tidak ada hitungan; `inc`/`dec` sudah melewatinya.
+     Membaca tag mendapat satu tes bit. Binary trees kehilangan separuh
+     alokasinya.
+  2. **`option<T>` tanpa objek kalau `T` disimpan sebagai objek:**
+     `Some(x)` adalah `x` sendiri, `None` nilai bertanda dengan byte
+     terendah `0x21` dan kedalaman di atasnya, supaya `Some(None)` dan
+     `Some(Leaf)` tetap berbeda dari `None`. Bukan nol seperti kalimat
+     di overview: kode hasil kompilasi tidak lagi mengetes null (T201),
+     dan nol tidak bisa membedakan `option` bersarang. `Some` dari
+     angka (`option<int>`) tetap objek; `None`-nya ikut bagian 1.
+  3. **Array record datar.** Elemen menyimpan field record langsung.
+     Ini yang terbesar: array butuh keterangan per elemen (field mana
+     yang dihitung) sebagai ganti satu flag; semua fungsi array di
+     runtime, salinan keluar arena, `Shared`, `hex-ffi`, codec JSON dan
+     SQL ikut berubah; membaca satu elemen sebagai nilai butuh objek
+     baru kecuali hanya field-nya yang dibaca.
+- **Opsi:**
+  - (a) Bagian 1 dan 2 sekarang sebagai T202; bagian 3 menjadi tugas
+    sendiri di M6, dengan benchmark array record dibuat lebih dulu.
+  - (b) Ketiganya sekarang.
+  - (c) Bagian 1 saja.
+  - (d) Semuanya pindah ke M6 (D122 mengizinkan).
+- **Tipe string sendiri di IR (D131):** ditinjau di sini seperti
+  diminta. Bagian 1 dan 2 menambah nilai bukan-objek lain, yang semuanya
+  dilewati tes bit yang sama, jadi tipe itu tetap tidak dibutuhkan.
+- **Usulan:** (a). Bagian 1 memberi hasil terbesar yang terukur dengan
+  perubahan yang terpusat (konstruktor dan pembacaan tag di kedua
+  backend, pembuat dan pembaca varian di runtime dan `hex-ffi`).
+  Bagian 3 lebih besar dari T201 dan belum punya angka; memutuskannya
+  tanpa benchmark berarti menebak.
+- **Status:** terbuka
