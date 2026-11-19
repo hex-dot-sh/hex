@@ -1,0 +1,57 @@
+---
+source: crates/hex-codegen/tests/llvm.rs
+expression: "excerpt(&ir, \"inc.done:\", \"dec.done:\")"
+---
+  %0 = load ptr, ptr %v0, align 8
+  %1 = getelementptr i8, ptr %0, i64 0
+  %2 = load i64, ptr %1, align 8
+  %3 = icmp ult i64 %2, 4611686018427387904
+  %4 = load i8, ptr @HEX_STATS_ON, align 1
+  %5 = icmp eq i8 %4, 0
+  %6 = and i1 %3, %5
+  br i1 %6, label %inc, label %inc.other
+
+inc:
+  %7 = add i64 %2, 1
+  %8 = getelementptr i8, ptr %0, i64 0
+  store i64 %7, ptr %8, align 8
+  br label %inc.done
+
+inc.other:
+  %9 = icmp eq i64 %2, -1
+  br i1 %9, label %inc.done, label %inc.runtime
+
+inc.runtime:
+  call void @hex_inc(ptr %0)
+  br label %inc.done
+
+inc.done:
+  %10 = load ptr, ptr %v1, align 8
+  %11 = icmp eq ptr %10, null
+  br i1 %11, label %dec.done, label %dec
+
+dec:
+  %12 = getelementptr i8, ptr %10, i64 0
+  %13 = load i64, ptr %12, align 8
+  %14 = sub i64 %13, 2
+  %15 = icmp ult i64 %14, 4611686018427387902
+  %16 = load i8, ptr @HEX_STATS_ON, align 1
+  %17 = icmp eq i8 %16, 0
+  %18 = and i1 %15, %17
+  br i1 %18, label %dec.plain, label %dec.other
+
+dec.plain:
+  %19 = sub i64 %13, 1
+  %20 = getelementptr i8, ptr %10, i64 0
+  store i64 %19, ptr %20, align 8
+  br label %dec.done
+
+dec.other:
+  %21 = icmp eq i64 %13, -1
+  br i1 %21, label %dec.done, label %dec.runtime
+
+dec.runtime:
+  call void @hex_dec(ptr %10)
+  br label %dec.done
+
+dec.done:

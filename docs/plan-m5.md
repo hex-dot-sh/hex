@@ -2828,7 +2828,7 @@ Cara kerja F12:
       `an_arena_left_with_live_objects_is_kept_as_a_leak`.
     - **Platform:** macOS 734 test; Linux `--quick` lolos di arm64 dan
       amd64 (733 test masing-masing) dari 585aa5a.
-- [ ] **T196: Jalur cepat RC di kode LLVM** (codegen, D122).
+- [x] **T196: Jalur cepat RC di kode LLVM** (codegen, D122).
   - **Masalah:** `inc` dan `dec` di `llvm.rs` selalu memanggil `hex_inc`
     dan `hex_dec`, dan LLVM tidak bisa meng-inline runtime Rust.
   - **Jalur cepat sebagai IR:**
@@ -2844,6 +2844,45 @@ Cara kerja F12:
   - **Test:** e2e `--release` dan leak check lolos, `HEX_STATS` sama
     persis dengan baseline, snapshot IR satu fungsi kecil, angka JSON dan
     HTTP.
+  - **Catatan hasil (2026-11-19):** selesai.
+    - **Yang dibuat:** `inc` dan `dec` di `llvm.rs` menulis jalur cepatnya
+      sebagai blok IR di setiap tempat pakai, seperti `is_unique`.
+      - `inc`: baca count; kalau di bawah `SHARED` (jadi bukan shared dan
+        bukan statis, karena `STATIC_RC` adalah nilai terbesar) dan
+        statistik mati, tulis count + 1. Objek statis dilewati. Sisanya
+        memanggil `hex_inc`.
+      - `dec`: null dilewati (lubang R6); kalau count dari 2 sampai di
+        bawah `SHARED` (satu perbandingan atas count − 2) dan statistik
+        mati, tulis count − 1. Objek statis dilewati. Referensi terakhir,
+        objek shared, dan semuanya saat statistik menyala memanggil
+        `hex_dec`.
+    - **Flag statistik:** `stats::ENABLED` menjadi `HEX_STATS_ON`,
+      simbol yang diekspor runtime (`#[no_mangle]`, satu byte). Kode
+      membacanya di setiap `inc` dan `dec`, jadi `HEX_STATS` tetap persis,
+      juga kalau dinyalakan di tengah jalan (`hex test -bench`).
+    - **Backend Cranelift tidak berubah:** build debug tetap memanggil
+      runtime.
+    - **Angka (macOS arm64, release, A/B dengan runtime yang sama):**
+      | Program | Sebelum | Sesudah |
+      |---|---|---|
+      | Binary trees depth 18 | 8,44 miliar siklus, 2,29 s | 7,76 miliar (−8,1%), 2,10 s |
+      | JSON 5.000 record × 20 | 0,691 miliar siklus, 177 ms | 0,677 miliar (−2,0%), 170 ms |
+      | HTTP `/json` 64 koneksi | 168–170 ribu req/s | 165–170 ribu |
+      Instruksi binary trees naik 4,5%, tetapi siklusnya turun. Di sana
+      hampir setiap `dec` adalah referensi terakhir, yang tetap ke
+      runtime; untungnya datang dari `dec` yang tidak lagi memanggil
+      runtime untuk objek statis dan null (dugaan dari hitungan
+      `HEX_STATS`, tidak diukur terpisah). Ukuran binary: server HTTP
+      +1,3%, server record update +3,1%, JSON +1,6%.
+    - **Penjaga:** tanpa regresi terhadap baseline T194: binary trees
+      2.247 → 2.135 ms (−5,0%), JSON 191,7 → 182,1 ms (−5,0%), record
+      update +1,5–2,0%, HTTP dalam noise; `HEX_STATS` sama persis.
+      Baseline macOS diperbarui dengan run sesudah T196.
+    - **Test:** `tests/llvm.rs` (baru, saat feature `llvm` menyala):
+      snapshot IR satu `inc` dan satu `dec` sebelum optimasi, dengan nama
+      nilai dan blok yang dinormalkan supaya tidak berubah oleh kode di
+      sekitarnya; `llvm::ir` mengembalikan IR itu. Suite e2e `--release`
+      dan leak check lolos.
 - [ ] **T197: Budget dan cek stack yang lebih murah** (codegen, D30, D46).
   - **Budget:** `budget_check` memuat, mengurangi dan menyimpan budget di
     header task di setiap awal fungsi dan setiap putaran loop. Simpanan ke

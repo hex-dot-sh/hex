@@ -23,7 +23,11 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Whether counting is on. Compiled code reads it by this name before it
+/// changes a count without calling the runtime (T196), so the counts stay
+/// exact: one byte, not zero while counting.
+#[no_mangle]
+pub static HEX_STATS_ON: AtomicBool = AtomicBool::new(false);
 /// Whether the counts are printed as the program ends: with `HEX_STATS`,
 /// not when only a benchmark counts (T137).
 static REPORTED: AtomicBool = AtomicBool::new(false);
@@ -58,26 +62,26 @@ thread_local! {
 
 /// Whether counting is on.
 pub fn enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
+    HEX_STATS_ON.load(Ordering::Relaxed)
 }
 
 /// Turns counting on, and the report as the program ends.
 pub fn enable() {
     crate::object::watch();
-    ENABLED.store(true, Ordering::Relaxed);
+    HEX_STATS_ON.store(true, Ordering::Relaxed);
     REPORTED.store(true, Ordering::Relaxed);
 }
 
 /// Turns counting on without the report, for `hex test -bench` (T137).
 pub fn enable_quietly() {
     crate::object::watch();
-    ENABLED.store(true, Ordering::Relaxed);
+    HEX_STATS_ON.store(true, Ordering::Relaxed);
 }
 
 /// Adds to this thread's counts with `f`, when counting is on.
 #[inline]
 pub fn count(f: impl FnOnce(&Counters)) {
-    if ENABLED.load(Ordering::Relaxed) {
+    if HEX_STATS_ON.load(Ordering::Relaxed) {
         MINE.with(|counters| f(counters));
     }
 }

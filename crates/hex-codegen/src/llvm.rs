@@ -90,6 +90,33 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
 /// The object file for `program`, for `goal`: the host's own processor,
 /// or the baseline of another (T141).
 pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<u8>> {
+    let context = Context::create();
+    let (gen, machine) = module(&context, program, name, goal)?;
+    gen.module
+        .run_passes("default<O2>", &machine, PassBuilderOptions::create())
+        .map_err(|e| e.to_string())?;
+    let buffer = machine
+        .write_to_memory_buffer(&gen.module, FileType::Object)
+        .map_err(|e| e.to_string())?;
+    Ok(buffer.as_slice().to_vec())
+}
+
+/// The LLVM IR of `program` for the host, as the backend writes it and
+/// before LLVM optimizes it: for tests of what is written.
+pub fn ir(program: &Program, name: &str) -> Result<String> {
+    let context = Context::create();
+    let (gen, _) = module(&context, program, name, HexTarget::host())?;
+    Ok(gen.module.print_to_string().to_string())
+}
+
+/// The module of `program` for `goal`, verified, and the machine to
+/// compile it for.
+fn module<'ctx>(
+    context: &'ctx Context,
+    program: &Program,
+    name: &str,
+    goal: HexTarget,
+) -> Result<(Gen<'ctx>, TargetMachine)> {
     let (triple, cpu, features) = if goal.native {
         Target::initialize_native(&InitializationConfig::default())?;
         let cpu = TargetMachine::get_host_cpu_name();
@@ -118,12 +145,11 @@ pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<
             CodeModel::Default,
         )
         .ok_or_else(|| format!("LLVM has no target machine for {}", goal.name()))?;
-    let context = Context::create();
     let module = context.create_module(name);
     module.set_triple(&triple);
     module.set_data_layout(&machine.get_target_data().get_data_layout());
     let mut gen = Gen {
-        context: &context,
+        context,
         module,
         functions: Vec::new(),
         strings: Vec::new(),
@@ -132,6 +158,7 @@ pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<
         bytes: HashMap::new(),
         no_reuse: None,
         personality: None,
+        stats: None,
         section: section(goal.os),
     };
     gen.declare(program);
@@ -150,13 +177,7 @@ pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<
         gen.c_main(entry, release, table)?;
     }
     gen.module.verify().map_err(|e| e.to_string())?;
-    gen.module
-        .run_passes("default<O2>", &machine, PassBuilderOptions::create())
-        .map_err(|e| e.to_string())?;
-    let buffer = machine
-        .write_to_memory_buffer(&gen.module, FileType::Object)
-        .map_err(|e| e.to_string())?;
-    Ok(buffer.as_slice().to_vec())
+    Ok((gen, machine))
 }
 
 struct Gen<'ctx> {
@@ -176,6 +197,8 @@ struct Gen<'ctx> {
     no_reuse: Option<GlobalValue<'ctx>>,
     /// The personality of landing pads (D68), once used.
     personality: Option<FunctionValue<'ctx>>,
+    /// The runtime's flag for `HEX_STATS` (T196), once used.
+    stats: Option<GlobalValue<'ctx>>,
     /// The section of the Hex code and its ends, for the target's OS.
     section: (&'static str, &'static str, &'static str),
 }
@@ -388,6 +411,20 @@ impl<'ctx> Gen<'ctx> {
         }
         self.runtime.insert(symbol, f);
         f
+    }
+
+    /// `HEX_STATS_ON` of `hex_runtime::stats`: one byte, not zero while
+    /// the program counts what reference counting costs it.
+    fn stats_flag(&mut self) -> GlobalValue<'ctx> {
+        if let Some(flag) = self.stats {
+            return flag;
+        }
+        let flag = self
+            .module
+            .add_global(self.context.i8_type(), None, "HEX_STATS_ON");
+        flag.set_linkage(Linkage::External);
+        self.stats = Some(flag);
+        flag
     }
 
     /// `hex_code_table`: one range, the section of the Hex code (see
@@ -672,13 +709,121 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(basic(call.try_as_basic_value()))
     }
 
+    /// Whether the program counts nothing (`HEX_STATS`), so compiled code
+    /// may change a count itself: the runtime's flag, read each time.
+    fn quiet(&mut self) -> Result<IntValue<'ctx>> {
+        let flag = self.gen.stats_flag().as_pointer_value();
+        let i8 = self.gen.context.i8_type();
+        let on = self
+            .builder
+            .build_load(i8, flag, "")
+            .map_err(err)?
+            .into_int_value();
+        self.builder
+            .build_int_compare(IntPredicate::EQ, on, i8.const_zero(), "")
+            .map_err(err)
+    }
+
+    /// Adds a reference to `object`, as `hex_inc` does. The usual case is
+    /// written here, because LLVM cannot inline the runtime (T196): an
+    /// object that is neither shared nor static has its count read, and
+    /// written one higher. A static object is left alone; a shared one,
+    /// and any while `HEX_STATS` counts, goes to the runtime.
     fn inc(&mut self, object: PointerValue<'ctx>) -> Result<()> {
+        let (plain, other, runtime, done) = (
+            self.block_named("inc"),
+            self.block_named("inc.other"),
+            self.block_named("inc.runtime"),
+            self.block_named("inc.done"),
+        );
+        let i64 = self.gen.i64();
+        let count = self.load(i64.into(), object, 0)?.into_int_value();
+        // A shared count has `SHARED` set, and the static count is the
+        // largest there is: both are at least `SHARED`.
+        let own = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, count, self.i64(SHARED), "")
+            .map_err(err)?;
+        let quiet = self.quiet()?;
+        let here = self.builder.build_and(own, quiet, "").map_err(err)?;
+        self.builder
+            .build_conditional_branch(here, plain, other)
+            .map_err(err)?;
+        self.builder.position_at_end(plain);
+        let more = self
+            .builder
+            .build_int_add(count, self.i64(1), "")
+            .map_err(err)?;
+        self.store(more.into(), object, 0)?;
+        self.builder.build_unconditional_branch(done).map_err(err)?;
+        self.builder.position_at_end(other);
+        let fixed = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, self.i64(STATIC_RC), "")
+            .map_err(err)?;
+        self.builder
+            .build_conditional_branch(fixed, done, runtime)
+            .map_err(err)?;
+        self.builder.position_at_end(runtime);
         self.call_runtime("hex_inc", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+        self.builder.build_unconditional_branch(done).map_err(err)?;
+        self.builder.position_at_end(done);
         Ok(())
     }
 
+    /// Removes a reference to `object`, as `hex_dec` does. Written here
+    /// (T196): null is skipped, and an object that is neither shared nor
+    /// static, and has another reference left, has its count written one
+    /// lower. A static object is left alone. The last reference, a shared
+    /// object, and any while `HEX_STATS` counts, go to the runtime.
     fn dec(&mut self, object: PointerValue<'ctx>) -> Result<()> {
+        let (some, plain, other, runtime, done) = (
+            self.block_named("dec"),
+            self.block_named("dec.plain"),
+            self.block_named("dec.other"),
+            self.block_named("dec.runtime"),
+            self.block_named("dec.done"),
+        );
+        let null = self.builder.build_is_null(object, "").map_err(err)?;
+        self.builder
+            .build_conditional_branch(null, done, some)
+            .map_err(err)?;
+        self.builder.position_at_end(some);
+        let i64 = self.gen.i64();
+        let count = self.load(i64.into(), object, 0)?.into_int_value();
+        // From 2 up to `SHARED`: one comparison, of the count less 2.
+        let less = self
+            .builder
+            .build_int_sub(count, self.i64(2), "")
+            .map_err(err)?;
+        let own = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, less, self.i64(SHARED - 2), "")
+            .map_err(err)?;
+        let quiet = self.quiet()?;
+        let here = self.builder.build_and(own, quiet, "").map_err(err)?;
+        self.builder
+            .build_conditional_branch(here, plain, other)
+            .map_err(err)?;
+        self.builder.position_at_end(plain);
+        let fewer = self
+            .builder
+            .build_int_sub(count, self.i64(1), "")
+            .map_err(err)?;
+        self.store(fewer.into(), object, 0)?;
+        self.builder.build_unconditional_branch(done).map_err(err)?;
+        self.builder.position_at_end(other);
+        let fixed = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, self.i64(STATIC_RC), "")
+            .map_err(err)?;
+        self.builder
+            .build_conditional_branch(fixed, done, runtime)
+            .map_err(err)?;
+        self.builder.position_at_end(runtime);
         self.call_runtime("hex_dec", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+        self.builder.build_unconditional_branch(done).map_err(err)?;
+        self.builder.position_at_end(done);
         Ok(())
     }
 
