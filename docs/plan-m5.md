@@ -2984,7 +2984,7 @@ Cara kerja F12:
         dan `--release`.
       - Test preemption dan stack overflow yang ada lolos di kedua
         backend. macOS: 739 test.
-- [ ] **T198: Atribut dan metadata LLVM** (codegen).
+- [x] **T198: Atribut dan metadata LLVM** (codegen).
   - **Objek:** `nonnull`, `noundef`, `align 8` dan
     `dereferenceable(HEADER_SIZE)` di parameter dan hasil berupa objek,
     selama objek tidak pernah null (sebelum T202).
@@ -2995,6 +2995,48 @@ Cara kerja F12:
   - **`!invariant.load` tidak dipakai**, karena reuse (T84) dan perubahan
     di tempat (T85) menulis ulang memori objek.
   - **Test:** snapshot IR, e2e `--release`, angka.
+  - **Catatan hasil (2026-11-19):** selesai. Atributnya benar dan
+    terpasang, tetapi **tidak ada perubahan kecepatan yang terukur**.
+    - **Objek:** parameter dan hasil bertipe objek di fungsi Hex
+      (`tailcc`) diberi `nonnull noundef align 8 dereferenceable(24)`.
+      Fungsi yang dipanggil runtime (`hex_main`, fungsi drop, jembatan
+      closure) tidak diberi: argumennya datang dari runtime. Slot objek
+      bisa berisi null sementara (lubang R6), tetapi variabel tidak
+      pernah.
+    - **Rentang:** `!range` di panjang array (0 sampai di bawah 2^63) dan
+      di tag (0 sampai di bawah 2^31). Backend tidak tahu jumlah
+      constructor sebuah tipe, jadi batas tag tidak lebih sempit dari
+      itu. Panjang string tidak dibaca langsung oleh kode hasil kompilasi
+      (lewat runtime), jadi tidak ada yang ditandai di sana.
+    - **Aritmetika:** alamat elemen array ditulis `mul nuw nsw` dan
+      `getelementptr inbounds`, karena indeksnya sudah dicek. Hasil
+      `+`, `-`, `*` yang dicek tetap lewat `llvm.*.with.overflow`: LLVM
+      sudah tahu cabang tanpa overflow dari sana, jadi tidak ada flag
+      yang ditambah.
+    - **Deklarasi runtime:** semua fungsi runtime dan fungsi paket native
+      diberi `nounwind`, kecuali `hex_raise`. Dasarnya: semuanya
+      `extern "C"`, yang tidak bisa dilewati unwind; hanya `hex_raise`
+      yang `extern "C-unwind"`. `hex_alloc` dan `hex_alloc_heap`
+      mengembalikan `noalias nonnull`.
+    - **Angka (macOS arm64, release, A/B kompiler T197 dan T198, runtime
+      sama):**
+      | Program | T197 | T198 |
+      |---|---|---|
+      | Binary trees depth 18 | 38,14 miliar instruksi | 38,14 miliar |
+      | JSON 5.000 record × 20 | 3,438 miliar instruksi | 3,431 miliar (−0,2%) |
+      | Jumlah array, `for` dengan `+` | sama | sama |
+      Kode mesinnya berubah (urutan dan register), jumlah instruksinya
+      tidak; ukuran binary sama persis. Atribut ini tetap dipasang
+      sebagai dasar untuk T199 dan T200, dan harus ditinjau lagi saat
+      T202 membuat objek bisa null.
+    - **Penjaga:** `HEX_STATS` sama persis (`bench/check.sh
+      --stats-only`). Penjaga waktu tidak dijalankan: mesin sedang
+      dipakai cek Linux teremulasi, dan A/B di atas sudah menunjukkan
+      tidak ada perubahan.
+    - **Test:** `tests/llvm.rs`
+      `objects_lengths_and_the_runtime_are_described_to_llvm` (snapshot
+      baris IR yang membawa atribut, rentang dan flag); suite e2e
+      `--release` lolos. macOS: 740 test.
 - [ ] **T199: Pipeline `--release`** (codegen, D60, D122).
   - `default<O2>` diganti `default<O3>` kalau terukur lebih cepat tanpa
     build yang jauh lebih lama. Sekarang build `--release` program JSON

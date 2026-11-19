@@ -259,8 +259,26 @@ impl<'ctx> Gen<'ctx> {
     }
 
     fn enum_attribute(&self, name: &str) -> Attribute {
+        self.int_attribute(name, 0)
+    }
+
+    fn int_attribute(&self, name: &str, value: u64) -> Attribute {
         let kind = Attribute::get_named_enum_kind_id(name);
-        self.context.create_enum_attribute(kind, 0)
+        self.context.create_enum_attribute(kind, value)
+    }
+
+    /// Says of an object a Hex function takes or gives that it is one
+    /// (T198): never null, with a header to read, at an address of 8-byte
+    /// alignment. A slot of an object may hold null for a while (while a
+    /// place in it changes), but no variable does.
+    fn object_attributes(&self, f: FunctionValue<'ctx>, at: AttributeLoc) {
+        f.add_attribute(at, self.enum_attribute("nonnull"));
+        f.add_attribute(at, self.enum_attribute("noundef"));
+        f.add_attribute(at, self.int_attribute("align", 8));
+        f.add_attribute(
+            at,
+            self.int_attribute("dereferenceable", HEADER_SIZE as u64),
+        );
     }
 
     /// Declares every function, string literal and top-level value, so any
@@ -280,6 +298,18 @@ impl<'ctx> Gen<'ctx> {
             let value = self.module.add_function(&name, fn_type, Some(linkage));
             if function.conv == Conv::Hex {
                 value.set_call_conventions(TAILCC);
+                // Only these: what the runtime calls takes what the
+                // runtime gives it.
+                let objects = (params.iter())
+                    .filter(|ty| self.ty(**ty).is_some())
+                    .enumerate()
+                    .filter(|(_, ty)| **ty == Ty::Obj);
+                for (index, _) in objects {
+                    self.object_attributes(value, AttributeLoc::Param(index as u32));
+                }
+                if function.ret == Ty::Obj {
+                    self.object_attributes(value, AttributeLoc::Return);
+                }
             }
             value.add_attribute(
                 AttributeLoc::Function,
@@ -422,6 +452,15 @@ impl<'ctx> Gen<'ctx> {
         }
         if symbol == "hex_raise" {
             f.add_attribute(AttributeLoc::Function, self.enum_attribute("noreturn"));
+        } else {
+            // Every other function of the runtime, and of a native
+            // package, is `extern "C"`, which a panic never leaves (T198).
+            f.add_attribute(AttributeLoc::Function, self.enum_attribute("nounwind"));
+        }
+        if let "hex_alloc" | "hex_alloc_heap" = symbol {
+            // New memory, which nothing else points to yet.
+            f.add_attribute(AttributeLoc::Return, self.enum_attribute("noalias"));
+            f.add_attribute(AttributeLoc::Return, self.enum_attribute("nonnull"));
         }
         self.runtime.insert(symbol, f);
         f
@@ -668,6 +707,19 @@ impl<'ctx> Emit<'_, 'ctx> {
     ) -> Result<BasicValueEnum<'ctx>> {
         let at = self.at(base, offset)?;
         self.builder.build_load(ty, at, "").map_err(err)
+    }
+
+    /// Says of the integer `loaded` just now that it is from 0 to below
+    /// `end` (`!range`, T198).
+    fn in_range(&self, loaded: BasicValueEnum<'ctx>, end: IntValue<'ctx>) -> Result<()> {
+        let c = self.gen.context;
+        let zero = end.get_type().const_zero();
+        let range = c.metadata_node(&[zero.into(), end.into()]);
+        let load = loaded
+            .as_instruction_value()
+            .expect("a load is an instruction");
+        load.set_metadata(range, c.get_kind_id("range"))
+            .map_err(|e| e.to_string())
     }
 
     fn store(
@@ -1107,13 +1159,22 @@ impl<'ctx> Emit<'_, 'ctx> {
         let data = self
             .load(self.gen.ptr().into(), array, ARRAY_DATA)?
             .into_pointer_value();
+        // The index is in bounds, so nothing here wraps (T198).
         let offset = self
             .builder
-            .build_int_mul(index, self.i64(u64::from(element_size(ty))), "")
+            .build_int_nuw_mul(index, self.i64(u64::from(element_size(ty))), "")
             .map_err(err)?;
+        if let Some(mul) = offset.as_instruction() {
+            mul.set_no_signed_wrap_flag(true)
+                .map_err(|e| e.to_string())?;
+        }
         let i8 = self.gen.context.i8_type();
         // SAFETY: an element of the array, in bounds.
-        unsafe { self.builder.build_gep(i8, data, &[offset], "").map_err(err) }
+        unsafe {
+            self.builder
+                .build_in_bounds_gep(i8, data, &[offset], "")
+                .map_err(err)
+        }
     }
 
     /// A new object of `size` bytes with `drop`: on the heap, straight
@@ -1657,11 +1718,18 @@ impl<'ctx> Emit<'_, 'ctx> {
             Value::NoReuse => Some(self.gen.no_reuse().into()),
             Value::Tag(object) => {
                 let object = self.get_ptr(*object)?;
-                Some(self.load(self.gen.context.i32_type().into(), object, TAG_OFFSET)?)
+                let i32 = self.gen.context.i32_type();
+                let tag = self.load(i32.into(), object, TAG_OFFSET)?;
+                // A constructor's number.
+                self.in_range(tag, i32.const_int(1 << 31, false))?;
+                Some(tag)
             }
             Value::Length(array) => {
                 let array = self.get_ptr(*array)?;
-                Some(self.load(self.gen.i64().into(), array, ARRAY_LEN)?)
+                let length = self.load(self.gen.i64().into(), array, ARRAY_LEN)?;
+                // An `int` that is not negative.
+                self.in_range(length, self.i64(1 << 63))?;
+                Some(length)
             }
             Value::Element(array, index) | Value::PeekElement(array, index) => {
                 let Some(t) = self.gen.ty(ty) else {

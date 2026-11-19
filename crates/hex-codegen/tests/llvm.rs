@@ -166,3 +166,49 @@ fn body(ir: &str, name: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+#[test]
+fn objects_lengths_and_the_runtime_are_described_to_llvm() {
+    // T198: what LLVM cannot find out by itself. An object a Hex function
+    // takes or gives is one; a length and a tag are not negative; an
+    // element's address never wraps; the runtime's functions never
+    // unwind, but for `hex_raise`; `hex_alloc` gives new memory.
+    let text = "type shape = Circle(int) | Square(int)\n\
+                let side = (s: shape): int =>\n  switch s {\n  | Circle(r) => r\n  | Square(a) => a\n  }\n\
+                let pick = (items: array<string>, shapes: array<shape>): string =>\n  \
+                if Array.length(items) > side(shapes[0]) { items[1] } else { \"none\" }\n\
+                pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                Console.log(pick(args, [Circle(1), Square(2)]))\n  Ok()\n}\n";
+    let ir = ir(text);
+    let mut lines: Vec<String> = Vec::new();
+    for line in ir.lines() {
+        let line = line.trim();
+        let wanted = (line.starts_with("define") && line.contains("Main_pick"))
+            || (line.starts_with("declare") && line.contains("@hex_alloc_heap"))
+            || line.starts_with("declare void @hex_raise")
+            || line.starts_with("declare void @hex_console_log_string")
+            || line.contains("!range")
+            || line.contains("mul nuw nsw")
+            || line.contains("getelementptr inbounds")
+            || line.starts_with("attributes #")
+            || (line.starts_with('!') && line.contains("i64 0") | line.contains("i32 0"));
+        if wanted {
+            // The section's name is the platform's.
+            let line = plain(line.split(" section ").next().unwrap());
+            // Nor does the function's number matter.
+            let line = match line.split_once("@hx") {
+                Some((before, after)) => {
+                    format!(
+                        "{before}@hx{}",
+                        after.trim_start_matches(|c: char| c.is_ascii_digit())
+                    )
+                }
+                None => line,
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    insta::assert_snapshot!("llvm_described", lines.concat());
+}
