@@ -2491,6 +2491,53 @@ fn sqlite_driver_runs_statements() {
 }
 
 #[test]
+fn tests_reach_the_packages_drivers() {
+    // T146: a test opens a database through the package's drivers, as the
+    // program does. `hex test` gave `no driver for sqlite: URLs` before.
+    runtime();
+    let root = TempDir::new("sqlite-tests");
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        &format!(
+            "\n[dependencies]\nsqlite = {{ path = \"{}\" }}\n",
+            sqlite_package().display()
+        ),
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/store.hex",
+                "pub let one = (): result<array<array<Sql.value>>, Sql.sqlError> => {\n  \
+                 let db = Sql.connect(\"sqlite::memory:\")?\n  \
+                 let rs = db->Sql.execute(\"select 1\", [])?\n  \
+                 db->Sql.close\n  Ok(rs.rows)\n}\n",
+            ),
+            (
+                "src/store_test.hex",
+                "let testOne = () => Test.equal(one(), Ok([[Sql.Int(1)]]))\n",
+            ),
+        ],
+    );
+    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&app)
+        .env("CARGO_TARGET_DIR", sqlite_target())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&tested.stdout);
+    assert!(
+        tested.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&tested.stderr)
+    );
+    assert!(stdout.starts_with("ok "), "{stdout}");
+}
+
+#[test]
 fn sqlite_driver_from_the_registry() {
     // T134 (D117): `hex add hex/sqlite` from `packages/registry`. The
     // archive is opened in the cache, far from the compiler's source, and

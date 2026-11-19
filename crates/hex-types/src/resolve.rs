@@ -428,6 +428,9 @@ pub fn resolve_tests(
             resolver.file_module(&module, at);
         }
     }
+    // A test opens a database through the package's drivers, as the
+    // program does.
+    resolver.sql_drivers();
     resolver.res
 }
 

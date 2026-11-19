@@ -1,0 +1,75 @@
+// The pages, as plain functions that give `Html.t`.
+
+open Html
+
+/// Where a new link lands, and the route that saves one: written once,
+/// for the page and for the router.
+pub let list = Htmx.Id("new")
+pub let addLink = Http.Route.post("/links")
+
+let layout = (~title: string, children: array<Html.t>) =>
+  html(
+    [lang("en")],
+    [
+      head(
+        [],
+        [
+          meta([charset("utf-8")]),
+          Html.title([], [text(title)]),
+          script([src("https://unpkg.com/htmx.org@2"), defer(true)], []),
+          script([src("https://unpkg.com/alpinejs@3"), defer(true)], []),
+        ],
+      ),
+      body([], children),
+    ],
+  )
+
+/// One link: also the fragment htmx puts in the page after a save.
+pub let item = (link: Store.link) =>
+  li(
+    [id(`link-${link.id}`)],
+    [
+      a([href(link.url)], [text(link.title)]),
+      small([], [text(` added ${link.added->String.slice(0, 10)}`)]),
+    ],
+  )
+
+let group = ((host, links): (string, array<Store.link>)) =>
+  section([], [h2([], [text(host)]), ul([], links->Array.map(item))])
+
+// The form stays folded until asked for: Alpine state, with no JavaScript
+// written here.
+let addForm = () => {
+  let shown = Alpine.state("shown", false)
+  div(
+    [Alpine.data([Alpine.declare(shown)])],
+    [
+      button([Alpine.toggle(shown)], [text("Add a link")]),
+      form(
+        [
+          Alpine.show(shown),
+          Alpine.cloak,
+          Htmx.request(addLink),
+          Htmx.target(list),
+          Htmx.swap(Htmx.AfterBegin),
+        ],
+        [
+          label([for_("url")], [text("URL")]),
+          input([id("url"), name("url"), type_("url"), required(true)]),
+          button([], [text("Save")]),
+        ],
+      ),
+    ],
+  )
+}
+
+pub let home = (links: array<Store.link>) =>
+  layout(
+    ~title="Links",
+    [
+      h1([], [text(`${links->Array.length} links`)]),
+      addForm(),
+      ul([id("new")], []),
+      fragment(Store.byHost(links)->Array.map(group)),
+    ],
+  )

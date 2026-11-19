@@ -29,27 +29,27 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
   `Map`, `Date`); yang di JS `undefined`/`null`/`-1` menjadi `option`, yang
   melempar menjadi `result` (D92).
 
-## Milestone sekarang: M5 (web lengkap)
-M1 (bahasa inti), M2 (server), M3 (cepat) dan M4 (ekosistem) selesai di
-macOS dan Linux (T56a, T79, T96, T116). `examples/m1/`,
-`examples/todo-api/` dan `examples/m4/` jalan persis seperti ditulis
-dengan kedua backend: Cranelift untuk build biasa, LLVM 19 untuk
-`--release`. Ringkasan M4 ada di `docs/plan-m4.md` (T97–T116, perbaikan
-R1–R5; keputusan D70–D82). Dari roadmap untuk M5:
-- Html/Attr/Htmx, Sql dengan hex/postgres dan hex/sqlite
-- TLS, HTTP/2, cross-compile antar macOS dan Linux (Windows ditunda di
-  semua milestone, D113)
-- klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
-- binary jadi per platform untuk paket native, dan `Bytes` (D74)
-- stdlib primitif ala JS, `Map`/`Set` dan `Date` (D92)
+## Milestone sekarang: M5 selesai; M6 belum disetujui
+M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem) dan M5 (web
+lengkap) selesai di macOS dan Linux (T56a, T79, T96, T116, T146).
+`examples/m1/`, `examples/todo-api/`, `examples/m4/` dan `examples/m5/`
+jalan persis seperti ditulis dengan kedua backend: Cranelift untuk build
+biasa, LLVM 19 untuk `--release`. Ringkasan M5 ada di `docs/plan-m5.md`
+(T117–T199 dan T206, perbaikan R6–R17; keputusan D83–D130), dan angka
+akhirnya di `docs/bench/m5.md`.
 
-Lihat `docs/plan-m5.md` (T117–T153; keputusan D83–D97 dan D100), disetujui
-2026-11-13 dan ditulis ulang 2026-11-14: API M5 mengikuti Node dan web
-(D94, D95), dengan `Sql` seperti klien Turso dan `Crypto` bernama pendek.
-- Suite benchmark dan penjaganya (`bench/check.sh`, T81) tetap dijalankan
+Berikutnya M6: `docs/plan-m6.md` masih draf dan belum disetujui. Yang
+terbawa dari M5:
+- T200–T203 (sisa F12: inlining, string pendek, array record datar,
+  eliminasi cek), yang boleh pindah ke M6 (D122);
+- D130 (c): panggilan blocking pendek, untuk SQLite; belum diputuskan;
+- Windows (T142–T144) ditunda di semua milestone (D113).
+
+Yang tetap berlaku:
+- Suite benchmark dan penjaganya (`bench/check.sh`, T81) dijalankan
   sebelum commit tugas yang menyentuh codegen atau runtime.
-- Setiap tugas runtime tetap diuji di macOS dan Linux (Docker, D47), di
-  arm64 dan x86-64.
+- Setiap tugas runtime diuji di macOS dan Linux (Docker, D47), di arm64
+  dan x86-64.
 
 ## Struktur
 Cargo workspace di `crates/`:
@@ -64,10 +64,12 @@ Cargo workspace di `crates/`:
   `#[variant]`, `#[opaque]` (D74); proc macro di `hex-ffi-macros`
 
 Program contoh untuk test ada di `examples/m1/` (target M1),
-`examples/todo-api/` (target M2) dan `examples/m4/` (target M4). Benchmark ada di `bench/` (T78).
+`examples/todo-api/` (target M2), `examples/m4/` (target M4) dan
+`examples/m5/` (target M5). Benchmark ada di `bench/` (T78).
 
 ## Aturan kerja
-- Kerjakan satu tugas kecil per kali, sesuai `docs/plan-m5.md`.
+- Kerjakan satu tugas kecil per kali, sesuai rencana milestone yang
+  sedang berjalan (`docs/plan-mN.md`).
 - Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan

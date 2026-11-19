@@ -5840,6 +5840,200 @@ fn m4_acceptance_shelf() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What `links report` of `examples/m5` prints.
+const M5_REPORT: &str = "example.com: An example
+hex.sh: Blog, Overview
+Some(\"https://example.com/a%20path?q=1#top\")
+MTc5NTA3ODgwMDAwMC5hbm4.D6ZqTqoNIBe8bAD7R82dtdr3c6S2869g4vIkjWCqey4
+Some({user: \"ann\", expires: 1795078800000})
+None
+None
+";
+
+/// A browser's part in `m5_acceptance_links`: the page, the form without
+/// and with the page's session, the page again, and the protocol.
+const M5_CLIENT: &str = r#"let form = [("content-type", "application/x-www-form-urlencoded")]
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let base = `https://localhost:${port}`
+  let home = Http.fetch(base)?
+  let page = home->Http.Response.text
+  Console.log(`${home.status} ${page->String.includes("<h1>0 links</h1>")} ${page->String.includes("hx-post=\"/links\"")}`)
+  let body = Http.Text(`url=${Url.encodeURIComponent(`${base}/`)}`)
+  let refused = Http.fetch(`${base}/links`, ~method="POST", ~headers=form, ~body)?
+  Console.log(`${refused.status} ${refused->Http.Response.text}`)
+  let cookie = home.headers->Http.Headers.get("set-cookie")->Option.getOr("")->String.split(";")
+  let signed = Array.concat(form, [("cookie", cookie[0])])
+  let saved = Http.fetch(`${base}/links`, ~method="POST", ~headers=signed, ~body)?
+  let item = saved->Http.Response.text
+  Console.log(`${saved.status} ${item->String.includes(`<a href="${base}/">Links</a>`)}`)
+  let again = Http.fetch(base)?->Http.Response.text
+  Console.log(`${again->String.includes("<h1>1 links</h1>")} ${again->String.includes("<h2>localhost</h2>")}`)
+  let ca = Fs.readText(`${args[1]}/ca.pem`)?
+  let socket = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2", "http/1.1"])?
+  Console.log(socket->Tls.Socket.alpnProtocol)
+  Ok()
+}
+"#;
+
+#[test]
+fn m5_acceptance_links() {
+    // T146: the acceptance of M5, as `docs/plan-m5.md` writes it, in a
+    // copy of `examples/m5`. `hex add` writes the `[dependencies]` and
+    // `hex.lock` the example has, from `packages/registry`; the program
+    // (Cranelift here, LLVM in the release run) prints what the README
+    // says, with no leak; it serves its page over TLS with HTTP/2, takes
+    // the form with the page's session, and asks the linked page for its
+    // title with `Http.fetch`; `hex test` runs its tests, its benchmark
+    // and a fuzz target; `hex prof` profiles it.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m5");
+    let dir = workdir("m5accept");
+    copy_tree(&source, &dir);
+    let links = dir.join("links");
+    for written in ["links", "links.db", "hex.pprof"] {
+        let _ = std::fs::remove_file(links.join(written));
+    }
+    // The copy finds the registry where the example's path points.
+    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/registry")
+        .canonicalize()
+        .unwrap();
+    let example = std::fs::read_to_string(links.join("hex.toml")).unwrap();
+    let toml = example.replace(
+        "../../../packages/registry",
+        &registry.display().to_string(),
+    );
+    assert_ne!(toml, example, "the example names the registry");
+    let cache = dir.join("cache");
+    // Kept between runs: SQLite takes a while to compile.
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-sqlite");
+    let hex = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&links)
+            .env("HEX_CACHE", &cache)
+            .env("CARGO_TARGET_DIR", &target)
+            .output()
+            .unwrap()
+    };
+    runtime();
+
+    // The lock without the manifest's hash, which the registry's path is
+    // part of.
+    let packages = |lock: &str| -> String {
+        lock.lines()
+            .filter(|line| !line.starts_with("manifest = "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let lock = std::fs::read_to_string(links.join("hex.lock")).unwrap();
+    let before = toml.replace(
+        "\n[dependencies]\n\"hex/sqlite\" = \"0.1\"\n\"hex/postgres\" = \"0.1\"\n",
+        "",
+    );
+    assert_ne!(before, toml, "the example depends on both drivers");
+    std::fs::write(links.join("hex.toml"), &before).unwrap();
+    std::fs::remove_file(links.join("hex.lock")).unwrap();
+    for package in ["hex/sqlite", "hex/postgres"] {
+        let added = hex(&["add", package]);
+        assert!(added.status.success(), "{}", text(&added).1);
+    }
+    assert_eq!(
+        std::fs::read_to_string(links.join("hex.toml")).unwrap(),
+        toml
+    );
+    assert_eq!(
+        packages(&std::fs::read_to_string(links.join("hex.lock")).unwrap()),
+        packages(&lock)
+    );
+
+    let built = build_command()
+        .current_dir(&links)
+        .env("HEX_CACHE", &cache)
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    let ran = Command::new(links.join("links"))
+        .arg("report")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, M5_REPORT);
+    assert!(ran.status.success());
+    let readme = std::fs::read_to_string(source.join("README.md")).unwrap();
+    assert!(readme.contains(&stdout), "the README shows what it prints");
+
+    // The server, over TLS: its own certificate authority is the one it
+    // trusts when it asks a linked page, here its own, for its title.
+    let tls = tls_dir();
+    let ca = format!("{tls}/ca.pem");
+    let port = free_port();
+    let child = Command::new(links.join("links"))
+        .arg(port.to_string())
+        .env("HEX_LEAK_CHECK", "1")
+        .env("LINKS_TLS", &tls)
+        .env(
+            "LINKS_DB",
+            format!("file:{}", dir.join("links.db").display()),
+        )
+        .env("SSL_CERT_FILE", &ca)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // `stop` removes the folder it is given.
+    let served = Served::wait(child, port, workdir("m5served"));
+    let client = run_with_env(
+        "m5client",
+        M5_CLIENT,
+        &[&port.to_string(), &tls],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    let server = served.stop();
+    assert_eq!(
+        client.stdout,
+        "200 true true\n403 open the page again\n200 true\ntrue true\nSome(\"h2\")\n",
+        "{}\nserver: {}",
+        client.stderr,
+        server.stderr
+    );
+    assert_eq!(client.status, 0, "{}", client.stderr);
+    assert_eq!(server.stderr, "");
+    assert_eq!(server.stdout, format!("listening on :{port}\n"));
+    assert_eq!(server.status, 0);
+
+    let tested = hex(&["test"]);
+    let (stdout, stderr) = text(&tested);
+    assert!(tested.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("10 tests"), "{stdout}");
+    let benched = hex(&["test", "-bench", ".", "-benchtime", "20x"]);
+    let (stdout, stderr) = text(&benched);
+    assert!(benched.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("benchRenderThePage"), "{stdout}");
+    assert!(stdout.contains("10 tests, 1 benchmark"), "{stdout}");
+    let fuzzed = hex(&["test", "-fuzz", "fuzzATitleComesBack", "-fuzztime", "500x"]);
+    let (stdout, stderr) = text(&fuzzed);
+    assert!(fuzzed.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("500 runs, no failure"), "{stdout}");
+
+    let mut args = vec!["prof"];
+    if release() {
+        args.push("--release");
+    }
+    args.extend(["--", "report"]);
+    let profiled = hex(&args);
+    let (stdout, stderr) = text(&profiled);
+    assert!(profiled.status.success(), "{stderr}");
+    assert_eq!(stdout, M5_REPORT);
+    assert!(stderr.contains("wrote hex.pprof"), "{stderr}");
+    assert!(links.join("hex.pprof").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn m2_acceptance_todo_api() {
     // T79: the acceptance of M2, as `docs/plan-m2.md` writes it. In a copy
@@ -9364,7 +9558,6 @@ fn cross_builds_for_every_target() {
     let source = std::fs::read_to_string("../../examples/m1/fib.hex").unwrap();
     std::fs::write(dir.join("fib.hex"), source).unwrap();
     let want = "fib(20) = 6765\nfibFast(90) = 2880067194370816120\n";
-    let docker = std::env::var_os("HEX_TEST_CROSS_DOCKER").is_some();
     let on_macos = cfg!(target_os = "macos");
     for (target, kind) in [
         ("x86_64-linux", "ELF x86_64"),
@@ -9393,34 +9586,7 @@ fn cross_builds_for_every_target() {
             );
             std::fs::rename(dir.join("fib"), dir.join(&name)).unwrap();
             assert_eq!(binary_kind(&dir.join(&name)), kind, "{name}");
-            let native_arch = if cfg!(target_arch = "x86_64") {
-                "x86_64"
-            } else {
-                "aarch64"
-            };
-            let runs_here = if for_macos {
-                on_macos
-            } else {
-                !on_macos && target.starts_with(native_arch)
-            };
-            let output = if runs_here {
-                Command::new(dir.join(&name)).output().unwrap()
-            } else if docker && !for_macos {
-                let platform = if target.starts_with("x86_64") {
-                    "amd64"
-                } else {
-                    "arm64"
-                };
-                Command::new("docker")
-                    .args(["run", "--rm", "--platform"])
-                    .arg(format!("linux/{platform}"))
-                    .arg("-v")
-                    .arg(format!("{}:/w", dir.display()))
-                    .arg(format!("hex-linux:{platform}"))
-                    .arg(format!("/w/{name}"))
-                    .output()
-                    .unwrap()
-            } else {
+            let Some(output) = run_cross(&dir, &name, target, &[]) else {
                 continue;
             };
             let (stdout, stderr) = text(&output);
@@ -9428,6 +9594,130 @@ fn cross_builds_for_every_target() {
             assert_eq!(output.status.code(), Some(0), "{name}: {stderr}");
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs the binary `name` in `dir`, built for `target`, with `args`: here
+/// when this machine runs such binaries (an x86-64 one on Apple silicon
+/// under Rosetta), a Linux one built on macOS in Docker when
+/// HEX_TEST_CROSS_DOCKER is set, in the `hex-linux:<arch>` image of
+/// scripts/linux.sh. `None` when it can run in neither.
+fn run_cross(dir: &Path, name: &str, target: &str, args: &[&str]) -> Option<Output> {
+    let for_macos = target.ends_with("-macos");
+    let on_macos = cfg!(target_os = "macos");
+    let native_arch = if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else {
+        "aarch64"
+    };
+    let runs_here = if for_macos {
+        on_macos
+    } else {
+        !on_macos && target.starts_with(native_arch)
+    };
+    if runs_here {
+        return Some(
+            Command::new(dir.join(name))
+                .args(args)
+                .env("HEX_LEAK_CHECK", "1")
+                .output()
+                .unwrap(),
+        );
+    }
+    if std::env::var_os("HEX_TEST_CROSS_DOCKER").is_none() || for_macos {
+        return None;
+    }
+    let platform = if target.starts_with("x86_64") {
+        "amd64"
+    } else {
+        "arm64"
+    };
+    Some(
+        Command::new("docker")
+            .args(["run", "--rm", "--platform"])
+            .arg(format!("linux/{platform}"))
+            .args(["-e", "HEX_LEAK_CHECK=1", "-v"])
+            .arg(format!("{}:/w", dir.display()))
+            .arg(format!("hex-linux:{platform}"))
+            .arg(format!("/w/{name}"))
+            .args(args)
+            .output()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn m5_cross_builds_run() {
+    // T146: the M5 example, with its native SQLite driver, built for each
+    // of the four Unix targets in debug and --release; every binary this
+    // machine or Docker can run prints its report. It runs when
+    // HEX_TEST_CROSS is set, as `cross_builds_for_every_target` does
+    // (`scripts/cross.sh`).
+    if std::env::var_os("HEX_TEST_CROSS").is_none() {
+        eprintln!("skipped: set HEX_TEST_CROSS, or run scripts/cross.sh");
+        return;
+    }
+    runtime();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m5");
+    let dir = workdir("m5cross");
+    copy_tree(&source, &dir);
+    let links = dir.join("links");
+    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/registry")
+        .canonicalize()
+        .unwrap();
+    let toml = std::fs::read_to_string(links.join("hex.toml"))
+        .unwrap()
+        .replace(
+            "../../../packages/registry",
+            &registry.display().to_string(),
+        );
+    std::fs::write(links.join("hex.toml"), toml).unwrap();
+    // The lock's hash of the manifest is of the example's own path.
+    std::fs::remove_file(links.join("hex.lock")).unwrap();
+    let target_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-sqlite");
+    let on_macos = cfg!(target_os = "macos");
+    let mut ran = Vec::new();
+    for (target, kind) in [
+        ("x86_64-linux", "ELF x86_64"),
+        ("aarch64-linux", "ELF aarch64"),
+        ("x86_64-macos", "Mach-O x86_64"),
+        ("aarch64-macos", "Mach-O arm64"),
+    ] {
+        if target.ends_with("-macos") && !on_macos && std::env::var_os("SDKROOT").is_none() {
+            eprintln!("{target}: skipped, building for macOS on Linux needs SDKROOT");
+            continue;
+        }
+        for flags in [&[][..], &["--release"][..]] {
+            let name = format!("links-{target}{}", flags.join(""));
+            let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .arg("build")
+                .args(flags)
+                .args(["--target", target])
+                .current_dir(&links)
+                .env("HEX_CACHE", dir.join("cache"))
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .output()
+                .unwrap();
+            assert!(
+                built.status.success(),
+                "{target} {flags:?}: {}",
+                text(&built).1
+            );
+            std::fs::rename(links.join("links"), links.join(&name)).unwrap();
+            assert_eq!(binary_kind(&links.join(&name)), kind, "{name}");
+            let Some(output) = run_cross(&links, &name, target, &["report"]) else {
+                continue;
+            };
+            let (stdout, stderr) = text(&output);
+            assert_eq!(stdout, M5_REPORT, "{name}: {stderr}");
+            assert_eq!(stderr, "", "{name}");
+            assert_eq!(output.status.code(), Some(0), "{name}");
+            ran.push(name);
+        }
+    }
+    assert!(!ran.is_empty(), "no binary could run here");
+    eprintln!("ran: {}", ran.join(", "));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

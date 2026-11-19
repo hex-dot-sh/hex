@@ -1,0 +1,63 @@
+// A page of saved links.
+//
+//   links report     saves three links in memory and prints them by host
+//   links <port>     serves the page; over TLS, with HTTP/2, when LINKS_TLS
+//                    names a folder with server.pem and server-key.pem
+
+let report = (): result<unit, Error.t> => {
+  let db =
+    Store.connect("sqlite::memory:")->Error.context("opening the database")?
+  let at = Date.utc(2026, 10, ~day=19, ~hours=8)
+  let seeds = [
+    ("https://hex.sh/docs/overview", "Overview"),
+    ("https://example.com/a path?q=1#top", "An example"),
+    ("https://hex.sh/blog", "Blog"),
+  ]
+  for (url, title) in seeds {
+    let parsed = Url.parse(url)->Error.context(`reading ${url}`)?
+    let _ = Store.add(db, parsed, title, at)->Error.context(`saving ${url}`)?
+  }
+  let links = Store.all(db)->Error.context("reading the links")?
+  for (host, found) in Store.byHost(links) {
+    Console.log(`${host}: ${found->Array.map(l => l.title)->Array.join(", ")}`)
+  }
+  Console.log(links->Array.map(l => l.url)->Array.at(1))
+  let secret = Bytes.fromString("not a secret")
+  let now = Date.getTime(at)
+  let token = Session.issue(secret, "ann", ~now, ~seconds=3600)
+  Console.log(token)
+  Console.log(Session.check(secret, token, ~now))
+  Console.log(Session.check(secret, token, ~now=now + 3600 * 1000))
+  Console.log(Session.check(Bytes.fromString("another"), token, ~now))
+  db->Sql.close
+  Ok()
+}
+
+let serve = (port: int): result<unit, Error.t> => {
+  let url = Env.get("LINKS_DB")->Option.getOr("sqlite:links.db")
+  let db = Store.connect(url)->Error.context(`opening ${url}`)?
+  let app = App.routes({db, secret: Crypto.randomBytes(32)})
+  Console.log(`listening on :${port}`)
+  switch Env.get("LINKS_TLS") {
+  | Some(dir) => {
+    let tls =
+      Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+      ->Error.context("reading the certificate")?
+    Http.serve(app, ~port, ~tls)->Error.context("serving")?
+  }
+  | None => Http.serve(app, ~port)->Error.context("serving")?
+  }
+  db->Sql.close
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> =>
+  switch args->Array.at(0) {
+  | Some("report") => report()
+  | Some(port) =>
+    switch Int.parse(port) {
+    | Some(n) => serve(n)
+    | None => Error.fail(`${port} is not a port`)
+    }
+  | None => Error.fail("usage: links report | links <port>")
+  }

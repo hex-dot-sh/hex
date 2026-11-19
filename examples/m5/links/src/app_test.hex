@@ -1,0 +1,67 @@
+let form = [("content-type", "application/x-www-form-urlencoded")]
+let docs = "url=https%3A%2F%2Fhex.sh%2Fdocs"
+
+// The router with no socket (`Http.test`), on a database in memory.
+let testThePageAndItsForm = (): result<unit, Sql.sqlError> => {
+  let db = Store.connect("sqlite::memory:")?
+  let app = routes({db, secret: Bytes.fromString("test secret")})
+  let home = Http.test(app, Http.Request.get("/"))
+  Test.equal(home.status, 200)
+  Test.equal(
+    home->Http.Response.text->String.includes("<h1>0 links</h1>"),
+    true,
+  )
+
+  // Without the page's session the form is refused.
+  Test.equal(
+    Http.test(
+      app,
+      Http.Request.post("/links", ~body=docs, ~headers=form),
+    ).status,
+    403,
+  )
+  let cookie =
+    home.headers
+    ->Http.Headers.get("set-cookie")
+    ->Option.getOr("")
+    ->String.split(";")
+  let signed = Array.concat(form, [("cookie", cookie[0])])
+  let (saved, sent) = Http.withMock(
+    [("https://hex.sh/docs", Http.text("<title>Hex docs</title>"))],
+    () =>
+      Http.test(app, Http.Request.post("/links", ~body=docs, ~headers=signed)),
+  )
+  Test.equal(saved.status, 200)
+  Test.equal(
+    saved
+    ->Http.Response.text
+    ->String.includes("<a href=\"https://hex.sh/docs\">Hex docs</a>"),
+    true,
+  )
+  Test.equal(sent->Array.map(s => s.url), ["https://hex.sh/docs"])
+
+  let again = Http.test(app, Http.Request.get("/"))->Http.Response.text
+  Test.equal(again->String.includes("<h1>1 links</h1>"), true)
+  Test.equal(again->String.includes("<h2>hex.sh</h2>"), true)
+  Test.equal(
+    Http.test(
+      app,
+      Http.Request.post("/links", ~body="url=nowhere", ~headers=signed),
+    ).status,
+    400,
+  )
+  db->Sql.close
+  Ok()
+}
+
+let benchRenderThePage = () => {
+  let link = (i: int): Store.link => {
+    id: i,
+    url: `https://host${i % 7}.example/${i}`,
+    title: `Link <${i}>`,
+    host: `host${i % 7}.example`,
+    added: "2026-11-19T08:00:00.000Z",
+  }
+  let links = Array.fromInitializer(200, link)
+  Bench.loop(() => Html.toString(Pages.home(links)))
+}

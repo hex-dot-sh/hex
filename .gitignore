@@ -10,6 +10,10 @@ editors/vscode/out
 # Written when the M4 example is built in place.
 /examples/m4/shelf/shelf
 /examples/m4/shelf/native/Cargo.lock
+# Written when the M5 example is built or run in place.
+/examples/m5/links/links
+/examples/m5/links/links.db
+/examples/m5/links/hex.pprof
 /bench/db/js/node_modules
 /bench/db/rust/target
 /bench/db/ocaml/_build

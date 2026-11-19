@@ -1,0 +1,71 @@
+// The routes: the page of links, and the form that saves one.
+
+pub type config = {db: Sql.t, secret: bytes}
+
+pub type appError = BadRequest(string) | Forbidden | Database(Sql.sqlError)
+
+let toResponse = (e: appError): Http.response =>
+  switch e {
+  | BadRequest(why) => Http.text(why, ~status=400)
+  | Forbidden => Http.text("open the page again", ~status=403)
+  | Database(e) => {
+    Console.error(Sql.message(e))
+    Http.text("internal server error", ~status=500)
+  }
+  }
+
+// The value of the cookie `name`, if the request has it.
+let cookie = (req: Http.request, name: string): option<string> => {
+  let start = `${name}=`
+  req
+  ->Http.Request.headers
+  ->Http.Headers.get("cookie")
+  ->Option.flatMap(
+    all =>
+      all
+      ->String.split("; ")
+      ->Array.find(pair => pair->String.startsWith(start)),
+  )
+  ->Option.map(
+    pair => pair->String.slice(String.length(start), String.length(pair)),
+  )
+}
+
+pub let routes = (config: config): Http.router<appError> =>
+  Http.router(~onError=toResponse)
+  ->Http.get("/", _ => {
+    let links = Store.all(config.db)->Result.mapError(e => Database(e))?
+    // The page comes with a session, which the form sends back.
+    let token = Session.issue(
+      config.secret,
+      "guest",
+      ~now=Date.now(),
+      ~seconds=12 * 3600,
+    )
+    let headers = Http.Headers.fromArray(
+      [
+        ("content-type", "text/html; charset=utf-8"),
+        (
+          "set-cookie",
+          `session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/`,
+        ),
+      ],
+    )
+    Ok({...Http.html(Pages.home(links)), headers})
+  })
+  ->Http.on(Pages.addLink, req => {
+    let token = cookie(req, "session")->Option.okOr(Forbidden)?
+    let _ =
+      Session.check(config.secret, token, ~now=Date.now())
+      ->Option.okOr(Forbidden)?
+    let form =
+      req->Http.Request.formData->Result.mapError(e => BadRequest(`${e}`))?
+    let text =
+      form->Form.get("url")->Option.okOr(BadRequest("the form has no url"))?
+    let url =
+      Url.parse(text)->Result.mapError(_ => BadRequest(`${text} is not a URL`))?
+    let link =
+      Store.add(config.db, url, Titles.fetch(url), Date.make())
+      ->Result.mapError(e => Database(e))?
+    Ok(Http.html(Pages.item(link)))
+  })

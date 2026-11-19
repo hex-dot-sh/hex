@@ -1,0 +1,12 @@
+# Written by `hex`: the exact version of each package.
+manifest = "a49670b1c8faeb74cf4a376ff4e87fe8cff3cc28499dd9eb0e84ed6c31b07490"
+
+[[package]]
+name = "hex/postgres"
+version = "0.1.0"
+checksum = "c2af3704dffac738d12b215f70c4bcad6f6f51b008e1b0346efa6dba2ca410fb"
+
+[[package]]
+name = "hex/sqlite"
+version = "0.1.5"
+checksum = "ef6a30bde234df4f19f593ebd5a552d16dcf1b3e32521e60f2b7a40cc63d3174"

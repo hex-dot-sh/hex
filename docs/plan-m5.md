@@ -3118,7 +3118,7 @@ Cara kerja F12:
 
 ### F10. Penutup
 
-- [ ] **T146: Penerimaan M5.** Aplikasi contoh `examples/m5/` jalan persis
+- [x] **T146: Penerimaan M5.** Aplikasi contoh `examples/m5/` jalan persis
   seperti ditulis, dengan kedua backend, di macOS dan Linux, dan binary
   silangnya jalan di macOS dan Linux. Aplikasi itu memakai:
   - halaman `Html`/`Htmx` dengan form, dirender lewat `Http.html`, dan
@@ -3136,6 +3136,72 @@ Cara kerja F12:
   Suite dan penjaganya lolos, angka akhir dibandingkan dengan target di
   overview, dan `README.md` serta bagian milestone di `CLAUDE.md`
   diperbarui.
+  - **Catatan hasil (2026-11-19):** selesai.
+    - **Aplikasi:** `examples/m5/links`, satu halaman tautan yang
+      disimpan, dengan form untuk menambah tautan
+      (`examples/m5/README.md`):
+      - `pages.hex`: halaman `Html`; form dengan `Htmx.request`,
+        `Htmx.target` dan `Htmx.swap` (route dan target ditulis sekali
+        untuk halaman dan router); state `Alpine` bertipe untuk
+        membuka form.
+      - `app.hex`: router dengan `~onError`; `Http.html` untuk halaman
+        dan fragmen; `Http.Request.formData`; sesi lewat cookie.
+      - `main.hex`: `Http.serve` dengan `~tls` dari `Tls.fromFiles`
+        (HTTP/2 untuk klien yang menawarkan `h2`), dan `links report`
+        yang mencetak isi contoh.
+      - `store.hex`: `Sql` dengan `@deriving(sql)` dan argumen `:name`,
+        sama untuk `hex/sqlite` dan `hex/postgres`; `Map` dan
+        `Array.toSorted` untuk mengelompokkan per host; `Date` untuk
+        waktu simpan.
+      - `titles.hex`: `Http.fetch` ke halaman yang ditautkan untuk
+        judulnya.
+      - `session.hex`: token sesi dengan `Crypto.hmacSha256` dan
+        `Crypto.equal`, `Bytes` untuk base64url; `Url.parse` untuk
+        tautan.
+      - Test: `Http.test` atas router, `Http.withMock`, SQLite dalam
+        memori, PostgreSQL saat `HEX_TEST_POSTGRES` ada, satu `bench`
+        dan dua `fuzz`.
+    - **Bug yang ditemukan contoh ini:** di `hex test`, `Sql.connect`
+      menjawab `no driver for sqlite: URLs` walau paketnya punya
+      dependency driver. `resolve_tests` tidak mendaftarkan driver
+      paket; `resolve_program` sudah. Diperbaiki di `resolve.rs`, dengan
+      test `tests_reach_the_packages_drivers` (package.rs).
+    - **Test penerimaan** `m5_acceptance_links` (e2e.rs), di salinan
+      contoh:
+      - `hex add hex/sqlite` dan `hex add hex/postgres` menulis
+        `[dependencies]` dan `hex.lock` persis seperti di contoh;
+      - `links report` mencetak teks README tanpa leak (Cranelift di run
+        biasa, LLVM di run release);
+      - server jalan lewat TLS; klien Hex mengambil halaman dengan
+        `Http.fetch`, ditolak tanpa sesi (403), menyimpan tautan dengan
+        sesi, dan server sendiri mengambil judul halaman yang ditautkan
+        lewat `Http.fetch`; ALPN `h2`; server berhenti rapi tanpa leak;
+      - `hex test` (10 test), `hex test -bench`, `hex test -fuzz`, dan
+        `hex prof -- report` yang menulis `hex.pprof`.
+    - **Binary silang** `m5_cross_builds_run` (e2e.rs, lewat
+      `scripts/cross.sh`): contoh ini, dengan driver SQLite native,
+      di-build untuk `x86_64-linux`, `aarch64-linux`, `x86_64-macos` dan
+      `aarch64-macos`, debug dan `--release`. Dari macOS, kedelapan
+      binary jalan dan mencetak laporannya tanpa leak: yang macOS di
+      mesin ini (x86-64 lewat Rosetta), yang Linux di Docker.
+    - **PostgreSQL:** `scripts/postgres.sh` sekarang juga menjalankan
+      `m5_acceptance_links` dengan `HEX_TEST_POSTGRES`; `testPostgres`
+      contoh menulis dan membaca di server PostgreSQL 17 di Docker.
+    - **Suite dan penjaga:** macOS 743 test; `bench/check.sh` tanpa
+      regresi, `HEX_STATS` sama persis; baseline macOS diperbarui.
+    - **Angka akhir terhadap target overview** (tabel lengkap di
+      `docs/bench/m5.md`, bagian "Angka akhir M5"):
+      | Target | Angka akhir | Tercapai |
+      |---|---|---|
+      | HTTP: paling tidak Go | 1,01× di 64 koneksi, 0,96× di 256 | sebagian |
+      | Database: paling tidak Go | Postgres 0,84–0,85×, SQLite 0,16× | belum |
+      | Binary trees: tidak lebih lambat dari Rust | 0,76× (malloc sistem), 2,30× (mimalloc) | ya terhadap malloc sistem |
+      | JSON: dalam 3× Rust | 1,75× (2,35× terhadap mimalloc) | ya |
+      | Build debug: dalam 1,5× Go | 1,64× | belum |
+      | Build ulang: tidak lebih lambat dari Go | 0,80× | ya |
+    - **Dokumen:** `README.md` dan bagian milestone di `CLAUDE.md`
+      diperbarui. T200–T203 tidak dikerjakan di M5 (D122 mengizinkan
+      pindah ke M6); T142–T144 ditunda (D113).
 
 ## Belum di M5
 

@@ -1,0 +1,45 @@
+let url = (text: string): Url.t =>
+  switch Url.parse(text) {
+  | Ok(u) => u
+  | Error(_) => panic(`${text} is not a URL`)
+  }
+
+let testFind = () => {
+  Test.equal(
+    find("<html><head><title> Hex </title></head></html>"),
+    Some("Hex"),
+  )
+  Test.equal(find("<p>no title</p>"), None)
+  Test.equal(find("<title>never closed"), None)
+}
+
+// No network: `Http.withMock` answers for the pages, and says what was
+// asked of them.
+let testFetchAsksThePage = () => {
+  let pages = [
+    ("https://hex.sh/docs", Http.text("<html><title>Hex docs</title></html>")),
+    ("https://plain.example.com/", Http.text("no title here")),
+    ("https://down.example.com/", Http.text("down", ~status=503)),
+  ]
+  let (titles, sent) = Http.withMock(
+    pages,
+    () => pages->Array.map(((page, _)) => fetch(url(page))),
+  )
+  Test.equal(titles, ["Hex docs", "plain.example.com", "down.example.com"])
+  Test.equal(
+    sent->Array.map(s => `${s.method} ${s.url}`),
+    [
+      "GET https://hex.sh/docs",
+      "GET https://plain.example.com/",
+      "GET https://down.example.com/",
+    ],
+  )
+}
+
+let fuzzATitleComesBack = (title: string) =>
+  if !title->String.includes("</title>") {
+    Test.equal(
+      find(`<head><title>${title}</title></head>`),
+      Some(title->String.trim),
+    )
+  }

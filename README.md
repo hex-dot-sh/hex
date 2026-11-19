@@ -3,24 +3,28 @@
 Bahasa pemrograman dengan sintaks ReScript, di-compile ke binary native,
 tanpa garbage collector. Situs: hex.sh
 
-Status: **M4 (ekosistem) selesai di macOS dan Linux** (aarch64 dan
-x86-64). `examples/m1/`, `examples/todo-api/` dan `examples/m4/` jalan
-persis seperti ditulis dengan kedua backend: Cranelift untuk build biasa,
-LLVM 19 untuk `--release`. `examples/m4/shelf` memakai trait dan `impl`
-buatan sendiri, dependency dari registry lokal lewat `hex add` dan
-`hex.lock`, crate native Rust, contoh di `hex test`, dan `hex doc`.
-Semuanya tanpa objek yang bocor, juga setelah panic dan pembatalan.
-Linux diuji lewat Docker (`scripts/linux.sh`).
+Status: **M5 (web lengkap) selesai di macOS dan Linux** (aarch64 dan
+x86-64). `examples/m1/`, `examples/todo-api/`, `examples/m4/` dan
+`examples/m5/` jalan persis seperti ditulis dengan kedua backend:
+Cranelift untuk build biasa, LLVM 19 untuk `--release`.
+`examples/m5/links` adalah halaman `Html` dengan `Htmx` dan `Alpine`
+bertipe, dilayani lewat TLS dengan HTTP/2, yang menyimpan tautan di
+SQLite (dan PostgreSQL di test), mengambil judul halaman dengan
+`Http.fetch`, dan menandatangani sesi dengan `Crypto`; binary silangnya
+jalan di macOS dan Linux. Semuanya tanpa objek yang bocor, juga setelah
+panic dan pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
 
-Angka M3 (`docs/bench/m3.md`, Apple M3 Pro):
+Angka akhir M5 (`docs/bench/m5.md`, Apple M3 Pro):
 
-- **Binary trees:** 0,84× Rust.
-- **JSON parse dan print:** sekitar 5,5× Rust; 1,8× sejak T97 (M4).
-- **Build debug proyek 100.000 baris:** 1,3–1,6× Go dari awal, dan 0,74×
+- **Binary trees:** 0,76× waktu Rust dengan malloc sistem; 2,30× Rust
+  dengan mimalloc.
+- **JSON parse dan print:** 1,75× Rust (2,35× dengan mimalloc).
+- **Build debug proyek 100.000 baris:** 1,64× Go dari awal, dan 0,80×
   Go setelah satu modul berubah.
-- **HTTP:** plaintext 0,92–1,03× throughput Go, JSON 0,73–0,95×.
+- **HTTP:** plaintext dan JSON 0,96–1,01× throughput Go.
+- **Database:** PostgreSQL 0,84× Go, SQLite 0,16×.
 
-Berikutnya M5 (web lengkap); lihat `docs/roadmap.md`.
+Berikutnya M6 (`docs/plan-m6.md`, draf yang belum disetujui).
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -72,9 +76,21 @@ Yang ada sekarang:
   menempel ke item di bawahnya, tetap ada setelah `hex fmt`, dan tampil
   di hover.
 
-Yang belum ada (M5): klien HTTP, TLS, HTTP/2, driver database, `Html` dan
-`Htmx`, cross-compile, binary jadi untuk paket native, `Bytes`, `hex
-prof`, fuzz dan bench.
+- **Web (M5):** halaman `Html` dengan `Attr`, `Htmx` dan `Alpine`
+  bertipe, `Http.html` yang streaming, form; klien `Http.fetch` seperti
+  `fetch` web, dengan `Http.withMock`; TLS (`Tls`) dan HTTP/2 untuk
+  server dan klien; `Net`, `Dns`, `Dgram`, `Url`, `Bytes` seperti Node
+  dan web.
+- **Data dan keamanan (M5):** `Sql` seperti klien Turso, dengan driver
+  `hex/sqlite` dan `hex/postgres` dari registry; `Crypto` (hash, HMAC,
+  PBKDF2, AES-GCM, Ed25519); stdlib primitif dengan nama JS, `Map`,
+  `Set` dan `Date`; `Flag` lengkap.
+- **Tooling (M5):** `hex test -bench` dan `-fuzz`, `hex prof`,
+  `hex build --target` antar macOS dan Linux, dan binary jadi per target
+  untuk paket native.
+
+Yang belum ada: Windows (ditunda), island WASM, SQL bertipe, `Path`,
+`Process`, `Toml`, `Regex`, `Compress` dan `Iter` (M6).
 
 ## Mulai
 ```bash
@@ -131,10 +147,13 @@ dilepas dan keluar dengan status 1.
 - `docs/plan-m1.md`   daftar tugas M1 (dibuat oleh Claude Code)
 - `docs/plan-m2.md`   daftar tugas M2
 - `docs/plan-m3.md`   daftar tugas M3
-- `docs/plan-m4.md`   draf rencana M4
+- `docs/plan-m4.md`   daftar tugas M4
+- `docs/plan-m5.md`   daftar tugas M5
+- `docs/plan-m6.md`   draf rencana M6 (belum disetujui)
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/bench/m4.md`  perubahan angka selama M4
+- `docs/bench/m5.md`  angka selama M5 dan F12, dan angka akhir M5
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
   yang masih terbuka atau belum selesai dibuat; yang sudah dibuat
   diarsipkan per milestone di `docs/decisions/`

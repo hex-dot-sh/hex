@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # `hex build --target` for every target (T141, D127): builds the runtimes
 # beside target/debug/hex (scripts/runtimes.sh --debug), then runs
-# `cross_builds_for_every_target` with HEX_TEST_CROSS set. On macOS the
+# `cross_builds_for_every_target` and `m5_cross_builds_run` (T146) with
+# HEX_TEST_CROSS set. On macOS the
 # Linux binaries also run in Docker (HEX_TEST_CROSS_DOCKER), in the
 # hex-linux images of scripts/linux.sh; build those first.
 #
@@ -24,4 +25,6 @@ if [[ $(uname -s) == Darwin && $docker == 1 ]]; then
     export HEX_TEST_CROSS_DOCKER=1
 fi
 cd "$root"
-cargo test -p hex-cli --test e2e -- --exact cross_builds_for_every_target
+# `cross_builds_for_every_target`, and the M5 example with its native
+# driver (`m5_cross_builds_run`, T146).
+cargo test -p hex-cli --test e2e cross_builds
