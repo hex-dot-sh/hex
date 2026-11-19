@@ -57,7 +57,7 @@ Masih di sini (2026-11-14):
 | D117 | diputuskan | T134 (`hex-ffi` untuk crate dari registry) |
 | D118 | diputuskan | T135 (koneksi untuk transaksi `hex/postgres`) |
 | D124 | diputuskan | T138 (bentuk korpus fuzz) |
-| D130 | (b) diputuskan, (c) terbuka | F12: T206; (c) ditanyakan lagi sesudah T196 |
+| D130 | (b) diputuskan, (c) terbuka | F12: T206; (c) ditanyakan lagi 2026-11-19 (sqlite 0,16× Go), menunggu jawaban |
 
 ---
 
@@ -2181,4 +2181,9 @@ Masih di sini (2026-11-14):
   sebelum prototipe (4 koneksi: 83 ribu req/s dengan CPU user 3,6 s,
   dari 66 ribu dan 19,5 s); Postgres 21,2 → 24,9 ribu query/detik;
   sqlite 250 → 157 ribu query/detik (0,16× Go).
+- **Angka sesudah T196 dan sampai akhir M5** (2026-11-19, mesin tenang,
+  `docs/bench/m5.md`): sqlite 139–140 ribu query/detik, Go 862–874 ribu:
+  0,16× Go. T195 dan T196 tidak mengubahnya. Dari (d) yang tersisa
+  adalah pool koneksi `hex/sqlite` tanpa satu mutex bersama; (c) masih
+  menunggu keputusan, dan sudah ditanyakan lagi hari ini.
 - **Status:** (b) diputuskan (Damaera, 2026-11-19); (c) terbuka
