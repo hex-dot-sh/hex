@@ -1590,7 +1590,15 @@ Masih di sini (2026-11-14):
   ada untuk contoh yang mencetak.
 - **Yang harus diubah:** stdlib §7 (tabel prefix dan paragraf
   dokumentasi) dan D103.
-- **Status:** terbuka
+- **Keputusan (Damaera, 2026-11-20):** (a), dijalankan. Dua rincian
+  yang ikut diputuskan:
+  - berlaku untuk paket pengguna juga: `hex test` menjalankan contoh di
+    doc comment paket itu; contoh `lib/std` dijalankan di test repo
+    compiler, bukan di setiap proyek;
+  - contoh hanya melihat item `pub`, seperti kode dari luar modul
+    (seperti doctest Rust), dan semua contoh satu paket di-compile ke
+    satu binary test.
+- **Status:** diputuskan (Damaera, 2026-11-20)
 
 
 ## [2026-11-15] D115. Bentuk `Sql` dan `@deriving(sql)` (T131–T132)
