@@ -1432,8 +1432,8 @@ Masih di sini (2026-11-14):
     memindahkan tipe bersama ke paket kontrak. Untuk API, kontraknya
     adalah route `@deriving(route)` dan tipe `@deriving(json)` (D109),
     yang dipakai `api` untuk handler dan `web` untuk `Contract.Client.*`.
-  - **Perintah dari root:** `hex build`, `hex test`, `hex fmt` dan `hex
-    check` jalan untuk semua member, atau untuk satu member dengan `-p
+  - **Perintah dari root:** `hex build`, `hex test` dan `hex fmt` (bukan
+    `hex check`, yang tidak ada; D142) jalan untuk semua member, atau untuk satu member dengan `-p
     web`. `hex add` di dalam member menulis ke `hex.toml` member itu dan
     ke lock di root.
   - **Satu `target/` di root**, jadi cache compile dan monomorphization
@@ -3271,7 +3271,10 @@ Masih di sini (2026-11-14):
   - (b) `hex check` ditambahkan: cek tipe tanpa membangun binary, untuk
     CI dan editor tanpa LSP. Perintah baru di luar spec.
 - **Usulan:** (a). Spec (reference §13) ditulis tanpa `hex check`.
-- **Status:** terbuka; diputuskan sebelum T188
+- **Keputusan (Damaera, 2026-11-20):** (a), tanpa `hex check`. D110 dan
+  T188 dibaca sebagai tiga perintah: `hex build`, `hex test` dan `hex
+  fmt`.
+- **Status:** diputuskan (Damaera, 2026-11-20)
 
 ## [2026-11-20] D143. Route tanpa kontrak di M6; kontrak ke M7 (menggantikan sebagian D109)
 - **Konteks:** saat D141 dibahas, bentuk `Api.Client.addTodo()` dan

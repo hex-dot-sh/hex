@@ -160,9 +160,8 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
-Masih terbuka: D142 (`hex check` yang disebut D110 tetapi tidak ada;
-sebelum T188), yang muncul saat menulis spec (T154). D141 gugur oleh
-D143. Yang ditanyakan
+Tidak ada keputusan yang masih terbuka (2026-11-20). D141 gugur oleh
+D143, dan D142 diputuskan: tidak ada `hex check`. Yang ditanyakan
 di dalam tugasnya sendiri: crate atau data zona waktu (T165), letak
 SQLite (T226), dan percobaan penerjemahan `Query` per dialek (T180).
 
@@ -855,8 +854,8 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   dan nama yang ada di member dan di `[workspace.dependencies]`; lock
   yang sama dari direktori mana pun.
 - [ ] **T188: Perintah dari root dan `target/` bersama** (D110):
-  - `hex build`, `test`, `fmt` dan `check` untuk semua member, atau
-    `-p <member>`;
+  - `hex build`, `test` dan `fmt` untuk semua member, atau
+    `-p <member>` (D142: tidak ada `hex check`);
   - satu `target/` di root, jadi cache compile dan monomorphization
     (D69) dipakai ulang antar-member;
   - LSP membuka workspace sebagai satu kesatuan: go-to-definition,
