@@ -3,10 +3,10 @@
 **Status: selesai (2026-11-19, T146; T207 menyusul hari itu juga
 sesudah D130 c diputuskan).** F12 selesai: T200, T201 dan T202 pada
 2026-11-19 (array record datar dari T202 pindah ke M6, D132), T203 pada
-2026-11-20. T142–T144 ditunda (D113). **Cek penuh akhir fase belum
-selesai:** dicoba 2026-11-20 saat mesin sedang dipakai (load 14–22),
-dan hasilnya tidak sah sebagai ukuran (lihat "Cek akhir fase F12" di
-`docs/bench/m5.md`). Diulang saat mesin tenang. Disetujui
+2026-11-20. T142–T144 ditunda (D113). **Cek penuh akhir fase F12
+lolos (2026-11-20):** `bench/check.sh` penuh di macOS tanpa regresi,
+dan Linux penuh di arm64 dan x86-64 (lihat "Cek akhir fase F12" di
+`docs/bench/m5.md`). Disetujui
 2026-11-13 (D83–D92), lalu ditulis ulang
 2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
 untuk `Sql` dan nama pendek sendiri untuk `Crypto`. F0 (T147–T152) dan

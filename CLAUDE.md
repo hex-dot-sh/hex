@@ -44,8 +44,8 @@ terbawa dari M5:
   dulu. F12 selesai: T200 (inlining di IR Hex untuk `--release`), T201
   (string sampai 7 byte di dalam nilainya, D131), T202 (konstruktor
   tanpa isi dan `option` dari objek tanpa objek sendiri, D132) dan T203
-  (cek batas yang terbukti aman dihapus). Cek penuh akhir fase belum
-  dijalankan sesudah T200–T203;
+  (cek batas yang terbukti aman dihapus). Cek penuh akhir fase lolos
+  (2026-11-20, macOS dan Linux);
 - Windows (T142–T144) ditunda di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
