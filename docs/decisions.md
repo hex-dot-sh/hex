@@ -78,8 +78,10 @@ Masih di sini (2026-11-14):
   ReScript). Ini fitur baru di luar spec.
 - **Usulan:** A. Tidak mengubah tata bahasa, dan nama lebih jelas di sisi
   pemanggil.
-- **Status:** terbuka (diputuskan sebelum `Fs.open` dibuat di M2). Blok
-  stdlib §4 dikecualikan dari test korpus T18 sampai diputuskan.
+- **Keputusan (Damaera, 2026-11-20):** A, `Fs.openFile`. Tata bahasa
+  tidak berubah; `open` tetap kata kunci.
+- **Status:** diputuskan (Damaera, 2026-11-20). Spec stdlib §4 diganti di
+  T154, dan blok §4 masuk lagi ke test korpus T18 sesudahnya.
 
 ## [2026-11-13] D86. Driver database `hex/postgres` dan `hex/sqlite` (M5)
 - **Konteks:** stdlib §8: driver adalah paket resmi yang di-install dengan

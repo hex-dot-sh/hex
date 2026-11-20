@@ -139,6 +139,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D136, D138 | Std inti (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`) di `lib/core`, sisanya modul bawaan `hex/...` di `lib/hex`, termasuk `hex/postgres` dan `hex/sqlite`; modul bawaan dipakai dengan namanya, tanpa `import` (D138 menggantikan D136 poin 2), dan paket pihak ketiga dengan nama dari `hex.toml` (D73, `as`); file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` hanya di file test; `fsError`, `flagError`, `httpError` keluar dari prelude (k); `hex/query` dan `Http.Reply` (m); test penjaga lapisan (n). Nama yang sama: paket sendiri, lalu `hex.toml`, lalu bawaan, dengan `[modules]` untuk memberi nama lain ke modul bawaan (D138 a); driver yang di-link tidak lagi dari `[sql] drivers` (D138 b digantikan D140) | T219–T227 (T221 batal) |
 | D137 | Penerjemah `Query` ke SQL tetap di compiler dan saat build (D102), sebagai modul sendiri di atas lapisan refleksi D112, dengan setiap dialek di belakang satu antarmuka; pindah ke `hex/query` ditinjau di M7 | T179–T183 |
 | D140 | Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.connect` dihapus; `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`, dan dialek `Query` dari tipe itu saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml` (menggantikan D87, D138 b, dan bagian dialek D102) | T219, T222, T223, T226, T179–T184, T228 |
+| D25 | `Fs.openFile`, bukan `Fs.open`: `open` tetap kata kunci | T154, T160 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D135 | Server untuk htmx 4: cookie bertanda tangan, body streaming dan SSE, WebSocket server di `std` (`Http.WebSocket`), form dengan field file, JSON bertipe, file statis dan `Mime`, middleware dasar; tanpa helper session, form ke record, dan usulan stdlib lain | T212–T218 |
@@ -157,7 +158,6 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
-| D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
 | D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 || D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
 
