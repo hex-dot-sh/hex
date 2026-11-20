@@ -474,9 +474,11 @@ cek Linux hanya diperlukan di T226.
   cabang yang tidak dijalankan. Cover tidak boleh mengubah hasil test.
 - [ ] **T165: Zona waktu bernama di `Date`** (stdlib §9, D107):
   `Date.toLocaleString(~timeZone)` dan getter dengan zona, seperti
-  `Intl`. Datanya dari database zona sistem, atau data tanam lewat
-  `hex.toml`. Crate atau data hasil
-  generate dari IANA ditanyakan sebelum mulai. Test: dibandingkan dengan Node
+  `Intl`. Datanya dari database zona sistem; dengan `[build] tzdata =
+  true` di `hex.toml`, data tanam ikut di binary sebagai cadangan
+  (D107). Tanpa kunci itu ukuran binary tidak berubah, dan zona bernama
+  di mesin tanpa database memberi `Error` yang menyarankannya. Crate
+  atau data hasil generate dari IANA ditanyakan sebelum mulai. Test: dibandingkan dengan Node
   untuk beberapa zona dan peralihan DST.
 - [ ] **T193: `Channel.receive` dan `Channel.trySend`** (reference §12,
   D98, D99):

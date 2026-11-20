@@ -1226,6 +1226,11 @@ Masih di sini (2026-11-14):
     `~timeZone` di `toLocaleString` dan getter dengan zona.
 - **Dependency baru:** `regex`, `flate2`, `brotli`, `toml`, dan data zona
   (crate atau hasil generate dari IANA tzdata; ditanyakan di T165).
+- **Data zona tanam (Damaera, 2026-11-20):** diminta lewat `[build]
+  tzdata = true` di `hex.toml`, dan tetap di M6. Database zona sistem
+  dipakai lebih dulu dan data tanam menjadi cadangan, seperti Go. Tanpa
+  kunci itu binary tidak bertambah besar, dan zona bernama di mesin
+  tanpa database memberi `Error` yang menyarankan kunci ini.
 - **Status:** diputuskan (Damaera, 2026-11-14)
 
 ## [2026-11-14] D108. Nama `Path`, `Process` dan `Regex` (M6, U12)
