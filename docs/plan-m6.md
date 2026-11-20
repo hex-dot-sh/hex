@@ -152,7 +152,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D133 | `Alpine` dihapus; island WASM dibatalkan (menggantikan D101, D105, D106; `Http.live` tetap dihapus); `Htmx` bertipe menargetkan htmx 4 dengan ekstensi resminya | T209–T211 |
 | D107 | `Compress` seperti `zlib` Node termasuk brotli (`flate2`, `brotli`); `Regex` di atas crate `regex`; `Toml` di `std` lewat crate `toml`, menggantikan parser `hex.toml` (D45); zona waktu seperti Go (database sistem, atau data tanam lewat `hex.toml`) | T157–T159, T165 |
 | D108 | `Path` seperti `node:path`; `Process.run` dan `spawn` seperti `child_process.spawn`, tanpa shell; `Regex` seperti `RegExp` | T155, T157, T161 |
-| D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` (hanya untuk `Http.client`, tanpa `Cmd`) dan `Api.href`; menggantikan `Http.Route.json`. Atribut memakai `@route.*` (D102); `Http.Route` (route sebagai nilai, M5) dihapus dan route string `Http.get` tetap; error lewat status di `Http.callError`, tanpa tipe error per route; `hex api openapi` dan `hex api ts` tidak di M6 | T172, T210 |
+| D109, D143 | Route bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)`, parameter dari path dan query, path dicek saat compile, `switch` yang lengkap; dipakai `Http.routes`, `Http.href` dan `Htmx.request` lewat trait `Http.Route`. Tanpa kontrak jawaban: `Reply`, `Http.Call`, `Http.client` dan `Api.Client` tidak dibuat, dan kontrak dibahas di M7 (D143). `Http.Route` M5 (route sebagai nilai) dihapus, route string `Http.get` tetap. Atribut memakai `@route.*` (D102) | T172, T210 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D139 | Paket dari git: `dir` untuk sub-folder repo; kunci di `[dependencies]` adalah nama paket; `git` boleh folder di mesin ini; salah satu dari `tag`, `rev`, `branch` wajib, dan `branch` hanya pindah lewat `hex update`; `hex add --git` dan bentuk pendek `host/path@ref`; `[workspace.dependencies]` | T187, T190 |
@@ -160,10 +160,9 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
-Masih terbuka, keduanya muncul saat menulis spec (T154): D141 (bentuk
-pemanggilan route bertipe, `Http.call` dan `Htmx.request`; sebelum
-T172) dan D142 (`hex check` yang disebut D110 tetapi tidak ada; sebelum
-T188). Yang ditanyakan
+Masih terbuka: D142 (`hex check` yang disebut D110 tetapi tidak ada;
+sebelum T188), yang muncul saat menulis spec (T154). D141 gugur oleh
+D143. Yang ditanyakan
 di dalam tugasnya sendiri: crate atau data zona waktu (T165), letak
 SQLite (T226), dan percobaan penerjemahan `Query` per dialek (T180).
 
@@ -184,8 +183,8 @@ lib/hex     modul bawaan hex/<nama>, dipakai dengan namanya (D138)
             t = Sql.t<dialect>, schema (D140)
   path, process, toml, regex, compress
   htmx      Htmx untuk htmx 4 dan ekstensinya (D133, D134); tanpa Alpine
-  http      ditambah Http.Reply (Reply.t<'a>), Http.routes, Http.client,
-            Http.Call (D109, D136 m): tanpa path sendiri
+  http      ditambah Http.routes, Http.href dan trait Http.Route
+            (D109, D143)
   query     Query.* (D102), path hex/query (D136 m)
 hex-types
   stdlib    tabel modul global dan modul hex/..., masing-masing dengan path
@@ -227,7 +226,7 @@ kerja").
   - reference: `@deriving(table)` dan atribut `@table.*`,
     `@deriving(route)`;
   - stdlib §5 (tabel tingkat interaktivitas tanpa Alpine dan island,
-    `Htmx` untuk htmx 4, routing dengan `Reply`, D109), §6 (`Query`,
+    `Htmx` untuk htmx 4, route bertipe, D109 dan D143), §6 (`Query`,
     `Compress` dengan brotli) dan §4 (`Path`, `Process`);
   - overview: `hex db`.
 
@@ -247,11 +246,13 @@ kerja").
     dependency git, workspace, perintah paket) dan dua baris di §14.
   - **overview:** `hex db`, `hex add` dengan git, dan paragraf stdlib.
   - **Test korpus:** blok stdlib §4 kembali di-parse (`Fs.openFile`).
-    Tiga blok yang memakai `@route.*` pada konstruktor dilewati sampai
+    Dua blok yang memakai `@route.*` pada konstruktor dilewati sampai
     T172, karena parser belum mengenal atribut di sana.
-  - **Yang ditulis spec tetapi belum diputuskan:** bentuk pemanggilan
-    route (`Http.call`, `Htmx.request(call)`), dicatat sebagai D141.
-    `hex check` dari D110 tidak ditulis di spec, dicatat sebagai D142.
+  - **Yang muncul saat menulis:** bentuk pemanggilan route (D141),
+    yang lalu gugur oleh D143: route tidak lagi membawa kontrak, dan
+    stdlib §5 serta reference §8 ditulis ulang menurut D143 hari itu
+    juga. `hex check` dari D110 tidak ditulis di spec, dicatat sebagai
+    D142.
   - **Yang belum masuk spec:** doc comment `/** */` (D103, T191) dan
     `Channel.trySend` (T193) ditulis di tugasnya sendiri.
 - [ ] **T191: Doc comment `/** */`** (D103):
@@ -569,39 +570,41 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   di atas streaming `Http.html` (T129) untuk SSE dan multipart. `hx-ws`
   menunggu T214. Test: snapshot render,
   contoh SSE dan multipart dengan `Http.test`, dan `examples/m6`.
-- [ ] **T172: Route bertipe** (D109):
+- [ ] **T172: Route bertipe** (D109, D143):
   - **`@deriving(route)`:**
-    - atribut method dan path pada konstruktor;
-    - payload: parameter dari path dan query, body JSON, lalu
-      `Reply.t<'res>`;
+    - atribut method dan path pada konstruktor (parser belum mengenal
+      atribut di sana);
+    - payload: satu record parameter, dari path dan query, atau tidak
+      ada;
     - path dicek saat compile, dan route yang bentrok adalah error.
-  - **Server:** `Api.parse` dan `Http.routes(parse, handle)`.
-    `Reply.json`, `Reply.html` dan `Reply.with` memberi `Reply.sent` yang
-    opaque.
-  - **Klien:** `Api.Client.<route>` memberi `Http.Call.t<'res>`, yang
-    dijalankan lewat `Http.client(url)` di server.
-  - **Link:** `Api.href(route)` untuk link dan htmx.
-  - **`Http.Route` dihapus** (`Route.post`, `Http.on`, `Route.path`):
+  - **Trait `Http.Route`** diisi derive: membaca request menjadi route,
+    dan method serta path sebuah route. Diperiksa dulu apakah trait bisa
+    membawa itu (fungsi tanpa `self`, trait di dalam modul); kalau
+    tidak, derive menulis `parse`, `href` dan `request` sebagai fungsi
+    di modulnya, dan itu ditanyakan dulu.
+  - **Pemakaian:** `Http.routes(handle)` dengan handler satu `switch`
+    yang mengembalikan response biasa, dan `Http.href(route)` untuk
+    link. `Htmx.request(route)` di T210.
+  - **Tanpa kontrak (D143):** `Http.Reply`, `Http.Call`, `Http.client`
+    dan `Api.Client` tidak dibuat. Kontrak dibahas di M7.
+  - **`Http.Route` M5 dihapus** (`Route.post`, `Http.on`, `Route.path`):
     route string (`Http.get("/users/:id", ...)`) tetap untuk yang
-    sederhana, dan yang butuh link, htmx atau klien memakai derive ini.
-    `examples/m5/links` dimigrasi; `Htmx` memakai route ini di T210.
-  - Error ke klien adalah status dan body di `Http.callError`; tidak
-    ada tipe error per route. `hex api openapi` dan `hex api ts` tidak
-    di M6.
+    sederhana. `examples/m5/links` dimigrasi.
   - Derive ini ditulis di atas lapisan refleksi internal (D112), yang
     dibuat di tugas ini atau di T179, mana yang lebih dulu.
   - Dari review: hanya lewat lapisan refleksi itu, tanpa aturan route di
     checker atau codegen di luarnya, supaya di M7 bisa pindah ke
-    `lib/hex` tanpa ditulis ulang. `Reply` dan `Http.Call` di bawah
-    `Http` (D136 m).
+    `lib/hex` tanpa ditulis ulang.
+  - Dua blok spec yang dilewati test korpus (`@route.*` pada
+    konstruktor) masuk lagi.
 
   Test:
   - snapshot error untuk `:param` tanpa field, tipe parameter yang tidak
-    bisa diurai, route yang bentrok, dan cabang yang tidak menjawab lewat
-    `Reply`;
+    bisa diurai, dan route yang bentrok;
   - route yang belum punya cabang `switch` adalah error;
-  - route yang sama dipakai router, klien server dan `href`;
-  - error non-2xx, dan `Http.withMock`.
+  - route yang sama dipakai router, `Http.href` dan `Htmx.request`;
+  - request dengan parameter yang tidak terbaca tidak cocok dengan route
+    itu, dan `Http.test` untuk tiap route.
 - [ ] **T178: `hex dev` me-reload browser** (overview):
   - endpoint SSE di build debug, disuntikkan ke halaman `Http.html`;
   - setelah rebuild, browser reload;
@@ -926,7 +929,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   - halaman `Html` dengan htmx 4 dan ekstensinya (T218): pencarian
     dengan `hx-preload`, aliran SSE, obrolan WebSocket, upload multipart,
     dan login dengan cookie bertanda tangan, yang memanggil route
-    bertipe lewat `Api.href`;
+    bertipe lewat `Http.href` dan `Htmx.request`;
   - `Toml` untuk konfigurasi, `Path`, `Regex` untuk validasi, dan
     `Process` di satu perintah admin;
   - respons gzip lewat `Compress`;

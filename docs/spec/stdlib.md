@@ -151,7 +151,7 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 | `Net` | `hex/net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `Net.netError` |
 | `Dns` | `hex/dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `Net.netError` |
 | `Dgram` | `hex/dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `Net.netError` |
-| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, typed routes (`Http.Reply`), middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
+| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, typed routes, middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
 | `Tls` | `hex/tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading | `Tls.tlsError` |
 | `Url` | `hex/url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `Url.urlError` |
 | `Mime` | `hex/mime` | Content types by file name: `Mime.fromPath`, `Mime.extension`; pure | Nothing |
@@ -193,54 +193,48 @@ let version = res->Http.Response.json?->Version.fromJson?
 
 ### Typed routes
 
-`Http.get("/users/:id", handler)` is enough for a few routes. When a route is also linked to, called by htmx or called by another Hex program, it is written once as a constructor of a variant with `@deriving(route)` (Language reference, section 8; D109):
-
-```rescript
-// api.hex
-@deriving(json) type user = {id: int, name: string}
-@deriving(json) type newUser = {name: string}
-
-@deriving(route)
-type t =
-  | @route.get("/users/:id") GetUser({id: int}, Http.Reply.t<user>)
-  | @route.get("/users") ListUsers({q?: string}, Http.Reply.t<array<user>>)
-  | @route.post("/users") CreateUser(newUser, Http.Reply.t<user>)
-```
-
-```rescript
-// The server: one switch answers every route
-let handle = (req: Http.Request.t, route: Api.t) =>
-  switch route {
-  | GetUser({id}, reply) => reply->Http.Reply.json(store->Store.find(id)->Option.okOr(NotFound)?)
-  | ListUsers({q}, reply) => reply->Http.Reply.json(store->Store.search(q))
-  | CreateUser(body, reply) => reply->Http.Reply.json(store->Store.add(body))
-  }
-
-let app = Http.router()->Http.routes(Api.parse, handle)
-
-// Another Hex program: result<user, Http.callError>
-let ann = Http.client("https://api.example.com")->Http.call(Api.Client.getUser({id: 3}))
-
-// A link in a page
-let link = Html.a([Attr.href(Api.href(GetUser({id: 3}, _)))], [Html.text("Ana")])
-```
-
-- **A route that has no branch does not compile,** because the dispatch is a `switch`.
-- **Every branch answers through its reply.** `Http.Reply.json`, `Http.Reply.html` and `Http.Reply.with` (status and headers) are the only ways to make the `Http.Reply.sent` a handler returns, so the answer has the type the route says.
-- **The derive writes** `Api.parse` for the router, `Api.href` for links, and `Api.Client.<route>` for a caller. A call is a value, `Http.Call.t<'res>`: `Http.call(client, call)` sends it from a Hex program, and `Htmx.request(call)` lets a page send it.
-- **Errors** reach a caller as `Http.callError`, with the status and the body. A route has no error type of its own.
-
-### HTML pages
-
-Server-rendered pages are built from plain functions, in the style of Elm: every element is `name(attributes, children)`, and a component is just a function that returns `Html.t`. There is no template language and no JSX.
+`Http.get("/users/:id", handler)` is enough for a few routes. When a route is also linked to or called by htmx, it is written once, as a constructor of a variant with `@deriving(route)` (Language reference, section 8; D109, D143):
 
 ```rescript
 // routes.hex
 @deriving(route)
 type t =
-  | @route.get("/") Home(Http.Reply.t<Html.t>)
-  | @route.post("/todos") AddTodo(Http.Reply.t<Html.t>)
+  | @route.get("/") Home
+  | @route.get("/users/:id") User({id: int})
+  | @route.get("/search") Search({q?: string})
+  | @route.post("/todos") AddTodo
 ```
+
+```rescript
+// The server: one switch answers every route
+let handle = (req: Http.Request.t, route: Routes.t) =>
+  switch route {
+  | Home => Ok(Http.html(todoPage(store->Store.all)))
+  | User({id}) => Ok(Http.html(userPage(store->Store.find(id)->Option.okOr(NotFound)?)))
+  | Search({q}) => Ok(Http.html(results(store->Store.search(q))))
+  | AddTodo => {
+      let title = req->Http.Request.formData?->Form.get("title")->Option.okOr(BadRequest)?
+      Ok(Http.html(todoItem(store->Store.add(title))))   // a fragment for htmx to insert
+    }
+  }
+
+let app = Http.router()->Http.routes(handle)
+
+// A link, and a form that htmx sends
+let link = Html.a([Attr.href(Http.href(Routes.User({id: 3})))], [Html.text("Ana")])
+let add = Html.form([Htmx.request(Routes.AddTodo)], [])
+```
+
+- **Written once.** The router, the links and the htmx attributes use the constructor, so a path is never a string in two places, and a link cannot name a route that does not exist.
+- **A route that has no branch does not compile,** because the dispatch is a `switch`.
+- **Parameters are typed.** A field named in the path (`:id`) is read from the path and the others from the query string; a request whose `:id` is not a number matches no route.
+- **A handler answers as any handler does,** with `Http.html`, `Http.json` or another response, and reads a body with `Http.Request.formData` or `Http.Request.jsonAs`.
+- **How it works:** the derive makes the type an `Http.Route`, a trait: `Http.routes` reads a request into a route, `Http.href(route)` gives its path, and `Htmx.request(route)` its method and path.
+- **What a route answers with is not part of it.** A typed call from another program, and the check that a branch answers with a type its route promises, come later (D143).
+
+### HTML pages
+
+Server-rendered pages are built from plain functions, in the style of Elm: every element is `name(attributes, children)`, and a component is just a function that returns `Html.t`. There is no template language and no JSX.
 
 ```rescript
 open Html
@@ -264,31 +258,22 @@ let todoPage = (todos: array<Todo.t>) =>
   layout(~title="Todos", [
     h1([], [text(`${todos->Array.length} todos`)]),
     ul([id("list")], todos->Array.map(todoItem)),
-    form([Htmx.request(Routes.Client.addTodo()), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd)], [
+    form([Htmx.request(Routes.AddTodo), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd)], [
       input([name("title")]),
       button([], [text("Add")]),
     ]),
   ])
 
-let handle = (req: Http.Request.t, route: Routes.t) =>
-  switch route {
-  | Home(reply) => reply->Http.Reply.html(todoPage(store->Store.all))
-  | AddTodo(reply) => {
-      let title = req->Http.Request.formData?->Form.get("title")->Option.okOr(BadRequest)?
-      reply->Http.Reply.html(todoItem(store->Store.add(title)))   // a fragment for htmx to insert
-    }
-  }
-
 let app =
   Http.router()
   ->Http.static("public", ~prefix="/")
-  ->Http.routes(Routes.parse, handle)
+  ->Http.routes(handle)             // the routes and handle of Typed routes above
 ```
 
 - **Safe by default:** `text` always escapes; `Html.raw` inserts trusted HTML unchanged.
 - **Typed attributes:** `Attr` covers standard attributes (`type_`, because `type` is a keyword), `Attr.custom(name, value)` covers the rest. `open Html` brings the attributes too, except those named like an element (`Attr.title`, `Attr.style`); D104.
 - **Layouts are functions.** A layout is a function that returns `Html.t`, as `layout` above; there is no layout file. A page's own JavaScript and CSS are files in a folder that `Http.static` serves, named in the layout.
-- **Typed htmx 4 (D133, D134):** `Htmx` takes routes and targets as values (`Htmx.request(Routes.Client.addTodo())`, `Htmx.target(Htmx.Id("list"))`, `Htmx.swap(Htmx.BeforeEnd)`), so a route is written once for the router and the page, and only a route that answers HTML fits `Htmx.request`. Each extension is a small module: `Htmx.Sse`, `Htmx.Ws`, `Htmx.Multipart`, `Htmx.Preload`, `Htmx.HistoryCache`, `Htmx.Head`, `Htmx.Targets`, `Htmx.Download` and `Htmx.Pending`.
+- **Typed htmx 4 (D133, D134):** `Htmx` takes routes and targets as values (`Htmx.request(Routes.AddTodo)`, `Htmx.target(Htmx.Id("list"))`, `Htmx.swap(Htmx.BeforeEnd)`), so a route is written once for the router and the page. Each extension is a small module: `Htmx.Sse`, `Htmx.Ws`, `Htmx.Multipart`, `Htmx.Preload`, `Htmx.HistoryCache`, `Htmx.Head`, `Htmx.Targets`, `Htmx.Download` and `Htmx.Pending`.
 - **`hx-live`** holds JavaScript in a string, which Hex otherwise keeps out of attributes. `Htmx.Live` covers the usual cases with types (`class`, `text`, `hidden`, `toggle`, `take`), and `Htmx.Live.unchecked(expr)` writes any other expression, where a reviewer sees it.
 - **`htmx.js` is yours to choose.** Serve your own copy from a static folder, as above; point the `script` tag at a CDN; or use the copy that comes with the compiler and matches `Htmx`, through `Htmx.script()` and a line in the router. That copy is in the binary only when the program uses it, and `Htmx.version` says which htmx `Htmx` is written for.
 - **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)`, `Html(Html.t)` or `Stream(channel)` (D104, D135).

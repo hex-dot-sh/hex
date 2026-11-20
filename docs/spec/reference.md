@@ -288,6 +288,7 @@ type appError = Database(dbError) | Network(httpError)
 | `Num` | `+`, `-`, `*`, `/`, `%`, unary `-` | Built-in numeric types; other types by `impl` |
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
 | `From<'a>` | Error conversion used by `?` | `@deriving(from)` or `impl` |
+| `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(route)` |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing.
@@ -316,7 +317,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(flags)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(sql)` | Conversion between database rows and a record |
 | `@deriving(table)` | A table for typed queries, and the type of a row to insert |
-| `@deriving(route)` | A router, links and typed calls for a variant of HTTP routes |
+| `@deriving(route)` | Routing and links for a variant of HTTP routes |
 
 `@deriving(json)` maps a type field by field with fixed rules. Every field's type must also support JSON, or compilation fails.
 
@@ -378,19 +379,20 @@ type user = {
 }
 ```
 
-`@deriving(route)` (D109) works on a variant whose constructors are HTTP routes. Each has `@route.get`, `@route.post`, `@route.put`, `@route.patch` or `@route.delete` with a literal path, and carries, in this order: a record of parameters, when it has any; a body with `@deriving(json)`, for `post`, `put` and `patch` that have one; and last a `Http.Reply.t<'res>`, which says what the route answers with.
+`@deriving(route)` (D109, D143) works on a variant whose constructors are HTTP routes. Each has `@route.get`, `@route.post`, `@route.put`, `@route.patch` or `@route.delete` with a literal path, and carries one record of parameters, or nothing.
 
 ```rescript
 @deriving(route)
 type t =
-  | @route.get("/users/:id") GetUser({id: int}, Http.Reply.t<user>)
-  | @route.get("/users") ListUsers({q?: string}, Http.Reply.t<array<user>>)
-  | @route.post("/users") CreateUser(newUser, Http.Reply.t<user>)
+  | @route.get("/") Home
+  | @route.get("/users/:id") User({id: int})
+  | @route.get("/search") Search({q?: string})
+  | @route.post("/todos") AddTodo
 ```
 
 - **Parameters.** A field named in the path (`:id`) is read from the path, and the others from the query string. Its type must be one that text can be read into: `int`, `string`, another number, or a variant without payloads.
 - **Checked when compiling:** every `:name` of a path is a field of the record, and two routes that the same request could match are an error. Errors point at the path.
-- **The derive writes** `parse` (a request to a route, for `Http.routes`), `href` (a route to its path, for links), and a module `Client` with one function per route that gives an `Http.Call.t<'res>`. The Standard library tab, section 5, shows them in use.
+- **The derive implements `Http.Route` for the type,** a trait with a route's method and path and the reading of a request into a route. `Http.routes`, `Http.href` and `Htmx.request` use it (Standard library tab, section 5). What a route is answered with is not part of the type.
 
 **Custom deriving** comes after v0.1, through compile-time reflection: a derive is ordinary Hex code that reads a type's fields while compiling, and monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
 

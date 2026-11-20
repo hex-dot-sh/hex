@@ -129,12 +129,6 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
     ),
     (
         "stdlib.md",
-        "// api.hex",
-        Mode::Skip,
-        "§5 attributes on constructors come with `@deriving(route)` (D109)",
-    ),
-    (
-        "stdlib.md",
         "// routes.hex",
         Mode::Skip,
         "§5 attributes on constructors come with `@deriving(route)` (D109)",

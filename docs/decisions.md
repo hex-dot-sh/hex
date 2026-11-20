@@ -1378,7 +1378,11 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** reference "Deriving" (`@deriving(route)`), stdlib
   §5 (routing, `Reply`, `Http.client`, `Http.Call`), dan D105 (U3
   diganti). Spec belum diperbarui (T154).
-- **Status:** diputuskan (Damaera, 2026-11-14)
+- **Status:** diputuskan (Damaera, 2026-11-14). **Sebagian digantikan
+  D143 (2026-11-20):** route tidak lagi membawa kontrak jawabannya.
+  `Reply.t<'a>`, `Api.Client`, `Http.Call` dan `Http.client` tidak
+  dibuat di M6; route sebagai varian, cek path dan `switch` yang
+  lengkap tetap
 
 ## [2026-11-14] D110. Workspace untuk monorepo
 - **Konteks:** yang diinginkan adalah satu repo dengan beberapa paket
@@ -3252,7 +3256,8 @@ Masih di sini (2026-11-14):
     (misalnya `Api.request(route)`) untuk method dan path-nya.
 - **Usulan:** (a). Spec ditulis menurut (a) di T154 (stdlib §5,
   reference §8); kalau (b) yang dipilih, dua tempat itu diganti.
-- **Status:** terbuka; diputuskan sebelum T172
+- **Status:** gugur (2026-11-20): D143 memisahkan kontrak dari route,
+  jadi tidak ada lagi panggilan bertipe yang perlu diberi bentuk di M6
 
 ## [2026-11-20] D142. `hex check` disebut D110, tetapi perintahnya tidak ada
 - **Konteks:** muncul saat menulis spec (T154). D110 dan T188 menulis
@@ -3267,3 +3272,58 @@ Masih di sini (2026-11-14):
     CI dan editor tanpa LSP. Perintah baru di luar spec.
 - **Usulan:** (a). Spec (reference §13) ditulis tanpa `hex check`.
 - **Status:** terbuka; diputuskan sebelum T188
+
+## [2026-11-20] D143. Route tanpa kontrak di M6; kontrak ke M7 (menggantikan sebagian D109)
+- **Konteks:** saat D141 dibahas, bentuk `Api.Client.addTodo()` dan
+  `Api.call(AddTodo(_))` sama-sama membingungkan. Damaera: route-nya
+  ikut membawa kontrak jawaban, mungkin itu masalahnya; bagaimana kalau
+  route sendiri dan kontrak sendiri? Benar: di D109 setiap konstruktor
+  membawa `Reply.t<'res>`, dan dari situ datang lubang `_`, modul
+  `Client`, `Http.Call` dan D141. Kontrak dirancang terutama untuk
+  island WASM, yang sudah dibatalkan (D133); pemakai yang tersisa hanya
+  layanan Hex yang memanggil layanan Hex lain.
+- **Dua hal yang dipisah:**
+  - **Route:** method, path dan parameter. Dipakai router, link dan
+    htmx.
+  - **Kontrak:** tipe body yang masuk dan tipe jawaban yang keluar.
+    Dipakai klien bertipe, dan nanti generator OpenAPI dan TypeScript.
+- **Keputusan (Damaera, 2026-11-20):** M6 hanya route; kontrak ke M7,
+  dibahas lagi di sana ("gimana caranya biar routing terpisah, tapi
+  tetap safe").
+  ```rescript
+  @deriving(route)
+  type t =
+    | @route.get("/") Home
+    | @route.get("/users/:id") User({id: int})
+    | @route.post("/todos") AddTodo
+  ```
+  - **Konstruktor** membawa satu record parameter, atau tidak membawa
+    apa-apa. Field yang namanya ada di path dibaca dari path, sisanya
+    dari query string (seperti D109).
+  - **Handler** adalah satu `switch` yang mengembalikan response biasa
+    (`Http.html`, `Http.json`), seperti handler route string. Body
+    dibaca dengan `Http.Request.formData` atau `jsonAs` (T215).
+  - **Yang tetap dijaga:** path ditulis sekali; parameter bertipe; cek
+    path saat compile dan route yang bentrok (D109); route tanpa cabang
+    `switch` adalah error; link dan htmx tidak bisa menunjuk route yang
+    tidak ada.
+  - **Yang tidak dijaga di M6:** tipe jawaban per route, dan klien
+    bertipe untuk program lain. Layanan Hex yang memanggil layanan Hex
+    lain memakai `Http.fetch` dengan tipe `@deriving(json)` dari paket
+    bersama, dan path dari route.
+  - **Pemakaian:** konstruktornya dipakai langsung, tanpa nama buatan
+    derive: `Http.routes(handle)`, `Http.href(Routes.User({id: 3}))`,
+    `Htmx.request(Routes.AddTodo)`. Usulan pelaksanaan: derive mengisi
+    satu trait, `Http.Route` (membaca request menjadi route, dan method
+    serta path sebuah route). T172 memeriksa dulu apakah trait bisa
+    membawa itu; kalau tidak, derive menulis fungsi di modulnya
+    (`parse`, `href`, `request`), dan itu ditanyakan dulu.
+- **Yang tidak dibuat di M6:** `Http.Reply` (D136 m), `Http.Call`,
+  `Http.callError`, `Http.client`, `Api.Client`. D141 gugur.
+- **Untuk M7:** kontrak dirancang bersama generator OpenAPI dan
+  TypeScript (yang sudah ditunda ke sana, D109) dan lapisan refleksi
+  (D112). Syaratnya dari Damaera: route tetap terpisah dari kontrak,
+  tetapi tetap aman.
+- **Yang harus diubah:** stdlib §5 dan reference §8 (sudah, bersama
+  keputusan ini), `docs/plan-m6.md` T172, `docs/roadmap.md`.
+- **Status:** diputuskan (Damaera, 2026-11-20)

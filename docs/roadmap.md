@@ -56,13 +56,17 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - Server untuk htmx 4 (D135): cookie bertanda tangan, body streaming dan
   SSE, WebSocket, form dengan field file, JSON bertipe, file statis dan
   middleware dasar
-- Routing bertipe dengan pattern matching (D109): route sebagai variant
-  dengan `@deriving(route)`, klien bertipe untuk server
+- Route bertipe dengan pattern matching (D109, D143): route sebagai
+  variant dengan `@deriving(route)`, untuk router, link dan htmx; tanpa
+  kontrak jawaban
 - Paket: workspace untuk monorepo (D110) dan dependency dari git (D111)
 
 ## M7 — Deriving buatan pengguna (D112)
 - Derive ditulis sebagai kode Hex biasa yang membaca tipe saat compile
   (reference §8), di atas lapisan refleksi internal dari M6
+- Kontrak route (D143): tipe body dan jawaban per route, klien bertipe,
+  dan generator OpenAPI dan TypeScript; route tetap terpisah dari
+  kontrak, tetapi tetap aman
 
 ## Setelahnya
 WebSocket, select, dyn dan associated types, stack yang disalin, mode
