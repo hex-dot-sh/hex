@@ -1425,7 +1425,7 @@ Masih di sini (2026-11-14):
 - **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T187–T189). Dua
   pertanyaan lainnya (`[workspace.dependencies]`, `hex cache clean` dan
   `hex fetch`) diputuskan sebelum T187. `[workspace.dependencies]`
-  diusulkan di D139 (e).
+  diputuskan di D139 (e): ada.
 - **Yang harus diubah:** reference §13 (workspace) dan overview (`hex`
   dengan `-p`). Spec belum diperbarui (T154).
 - **Status:** diputuskan (Damaera, 2026-11-14)
