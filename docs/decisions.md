@@ -1433,7 +1433,20 @@ Masih di sini (2026-11-14):
 - **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T187–T189). Dua
   pertanyaan lainnya (`[workspace.dependencies]`, `hex cache clean` dan
   `hex fetch`) diputuskan sebelum T187. `[workspace.dependencies]`
-  diputuskan di D139 (e): ada.
+  diputuskan di D139 (e): ada. **`hex fetch` dan `hex cache clean`
+  diputuskan (Damaera, 2026-11-20):**
+  - `hex fetch` mengunduh semua yang dicatat `hex.lock` (registry dan
+    git) ke cache, tanpa membangun apa pun; di workspace dari root untuk
+    semua member. Kalau lock tidak ada atau tidak cocok dengan
+    `hex.toml`, resolusi dijalankan dan lock ditulis, seperti `hex
+    build`. `hex fetch --locked` gagal kalau lock harus berubah, untuk
+    CI.
+  - `hex cache clean` menghapus seluruh `~/.hex/cache` dan mencetak
+    berapa yang dihapus. Tidak ada pembersihan sebagian, dan `target/`
+    tidak disentuh.
+  - Tidak ada `--offline` di `hex build`: sesudah `hex fetch`, build
+    tidak menghubungi jaringan dengan sendirinya (R15), dan paket yang
+    belum terunduh memberi error yang menyarankan `hex fetch`.
 - **Yang harus diubah:** reference §13 (workspace) dan overview (`hex`
   dengan `-p`). Spec belum diperbarui (T154).
 - **Status:** diputuskan (Damaera, 2026-11-14)
