@@ -2982,8 +2982,10 @@ Masih di sini (2026-11-14):
        Ini kode Hex biasa di `hex/sql`: modul penerus yang dibuat `hex
        build` (D87 a) tidak diperlukan lagi.
      - Usulan: (ii), karena pola `DATABASE_URL` umum.
-  4. **`[sql] schemes` tidak ada lagi** (menggantikan D87 a): driver
-     menyebut skemanya di nilai `driver` (3). `[sql]` atau `[db]` di
+     - **Diputuskan (Damaera, 2026-11-20): (i), `Sql.connect` dihapus.**
+       `Sql.driver` dan nilai `driver` di (ii) tidak dibuat.
+  4. **`[sql] schemes` tidak ada lagi** (menggantikan D87 a): tanpa
+     `Sql.connect` tidak ada yang membaca skema. `[sql]` atau `[db]` di
      `hex.toml` menjadi error yang menyarankan bentuk di kode, supaya
      tidak diam-diam diabaikan.
   5. **Dialek `Query`** (menggantikan `[db] dialects` di D102): SQL
@@ -3007,5 +3009,7 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** stdlib §6 dan §8, reference §13 (`hex.toml`
   tanpa `[sql]` dan `[db]`); `docs/plan-m6.md` T219, T223, T226, T182
   dan T183.
-- **Status:** terbuka. Nama (a) dipilih; rincian 1–6 menunggu keputusan
-  Damaera
+- **Status:** terbuka. Nama (a) dipilih dan `Sql.connect` dihapus (3).
+  Rincian lainnya menunggu keputusan Damaera; yang sedang dibahas: tipe
+  per driver (`Postgres.t` di samping `Sql.t`), dan dari mana `hex db`
+  tahu dialek dan tabelnya (5, 6)
