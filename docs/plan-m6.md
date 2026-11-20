@@ -1,7 +1,7 @@
 # Rencana M6: bertipe dari SQL sampai HTML
 
-**Status: draf, belum disetujui** (ditulis 2026-11-14, saat M5 masih
-berjalan). Cakupan dipilih 2026-11-14: island WASM (D101), SQL bertipe
+**Status: disetujui (Damaera, 2026-11-20); sedang dikerjakan, mulai
+dari T154 dan T219.** Ditulis 2026-11-14, saat M5 masih berjalan. Cakupan dipilih 2026-11-14: island WASM (D101), SQL bertipe
 (D102), dan sisa stdlib yang belum masuk M5. **Diubah 2026-11-20 (D133):**
 island WASM dibatalkan dan `Alpine` dihapus; gantinya `Htmx` bertipe untuk
 htmx 4 dengan ekstensi resminya (D134). Usulan U1–U12 diputuskan

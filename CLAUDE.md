@@ -29,7 +29,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
   `Map`, `Date`); yang di JS `undefined`/`null`/`-1` menjadi `option`, yang
   melempar menjadi `result` (D92).
 
-## Milestone sekarang: M5 selesai; M6 belum disetujui
+## Milestone sekarang: M6 (bertipe dari SQL sampai HTML)
 M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem) dan M5 (web
 lengkap) selesai di macOS dan Linux (T56a, T79, T96, T116, T146).
 `examples/m1/`, `examples/todo-api/`, `examples/m4/` dan `examples/m5/`
@@ -38,8 +38,9 @@ biasa, LLVM 19 untuk `--release`. Ringkasan M5 ada di `docs/plan-m5.md`
 (T117–T199 dan T206–T208, perbaikan R6–R17; keputusan D83–D130), dan angka
 akhirnya di `docs/bench/m5.md`.
 
-Berikutnya M6: `docs/plan-m6.md` masih draf dan belum disetujui. Yang
-terbawa dari M5:
+M6 sedang dikerjakan: `docs/plan-m6.md` disetujui 2026-11-20 (T154
+dan seterusnya; keputusan D131–D140 dan yang lebih lama yang disebut di
+sana). Yang terbawa dari M5:
 - array record datar, yang D132 pindahkan ke M6 dengan benchmark lebih
   dulu. F12 selesai: T200 (inlining di IR Hex untuk `--release`), T201
   (string sampai 7 byte di dalam nilainya, D131), T202 (konstruktor
