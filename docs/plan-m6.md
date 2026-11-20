@@ -29,8 +29,8 @@ Sumber:
   D95 (`Sql` seperti Turso), D101 (diganti D133), D102 (SQL bertipe),
   D104 (`Http.Body`), D133 dan D134 (htmx 4, tanpa Alpine dan island),
   D136 (std inti dan modul bawaan), D138 (tanpa `import`), D139 (paket
-  dari sub-folder repo git, `hex add` untuk git, dan
-  `[workspace.dependencies]`; masih usulan).
+  dari sub-folder repo git dan dari repo git di mesin ini, `hex add`
+  untuk git, dan `[workspace.dependencies]`).
 
 ## Titik awal (perkiraan, saat M5 selesai)
 
@@ -142,6 +142,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` (hanya untuk `Http.client`, tanpa `Cmd`) dan `Api.href`; menggantikan `Http.Route.json`. Atribut memakai `@route.*` (D102); tiga pertanyaan lain (nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
+| D139 | Paket dari git: `dir` untuk sub-folder repo; kunci di `[dependencies]` adalah nama paket; `git` boleh folder di mesin ini; salah satu dari `tag`, `rev`, `branch` wajib, dan `branch` hanya pindah lewat `hex update`; `hex add --git` dan bentuk pendek `host/path@ref`; `[workspace.dependencies]` | T187, T190 |
 | D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
@@ -152,9 +153,7 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | --- | --- | --- |
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
-| D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 |
-| D139 | Paket dari git: `dir` untuk sub-folder repo, kunci adalah nama paket, bentuk `hex add` untuk git, `branch`, repo git di mesin ini, dan `[workspace.dependencies]` | T187, T190 |
-| D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
+| D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 || D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
 
 ## Arsitektur M6
 
@@ -684,7 +683,7 @@ penerjemah.
     paket di seluruh workspace;
   - `hex add` di dalam member menulis ke `hex.toml` member itu dan ke
     lock di root;
-  - `[workspace.dependencies]` di root (D139 e, usulan): `{ workspace =
+  - `[workspace.dependencies]` di root (D139 e): `{ workspace =
     true }` di member mengambil member bernama itu atau baris bernama
     itu di sana, boleh dengan `as`; nama yang ada di keduanya adalah
     error di root.
@@ -713,8 +712,7 @@ penerjemah.
 
   Test: arsip hasil publish tidak berisi `workspace = true`, dan build
   offline setelah `hex fetch`.
-- [ ] **T190: Dependency git** (D111; D139 a–d dan g masih usulan dan
-  diputuskan sebelum mulai):
+- [ ] **T190: Dependency git** (D111, D139):
   - `{ git, tag | rev | branch }` dan `as`; salah satu dari `tag`, `rev`
     atau `branch` wajib ditulis (D139 g);
   - `git` boleh folder di mesin ini, relatif terhadap `hex.toml`

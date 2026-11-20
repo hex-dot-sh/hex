@@ -1486,10 +1486,10 @@ Masih di sini (2026-11-14):
   - apakah `branch` diizinkan, atau hanya `tag` dan `rev`.
 - **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T190). Dua pertanyaan
   lainnya (bentuk `hex add`, dan apakah `branch` diizinkan) diputuskan
-  sebelum T190; keduanya diusulkan di D139 (c) dan (d). D139 juga
-  mengusulkan sub-folder repo (`dir`) dan mengganti kalimat "nama modul
-  dari segmen terakhir URL" di atas: namanya dari kunci di
-  `[dependencies]`, yaitu nama paket.
+  sebelum T190; keduanya diputuskan di D139 (c) dan (d). D139 juga
+  menambah sub-folder repo (`dir`) dan repo git di mesin ini, dan
+  mengganti kalimat "nama modul dari segmen terakhir URL" di atas:
+  namanya dari kunci di `[dependencies]`, yaitu nama paket.
 - **Yang harus diubah:** reference §13 (`[dependencies]` dengan `git`).
   Spec belum diperbarui (T154).
 - **Status:** diputuskan (Damaera, 2026-11-14)
@@ -2915,6 +2915,7 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** reference §13 (`dir`, kunci adalah nama paket,
   `[workspace.dependencies]`), bantuan `hex add`; `docs/plan-m6.md` T187
   dan T190.
-- **Status:** terbuka (usulan; menunggu keputusan Damaera). Yang sudah
-  diputuskan: di (g), branch repo lokal pindah hanya lewat `hex update`
-  (2026-11-20)
+- **Keputusan (Damaera, 2026-11-20):** semua usulan, (a)–(g). Untuk
+  pilihan di (g), branch repo lokal pindah hanya lewat `hex update`.
+- **Status:** diputuskan (Damaera, 2026-11-20). Spec belum diperbarui
+  (T154)
