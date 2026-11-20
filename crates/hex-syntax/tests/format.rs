@@ -62,12 +62,17 @@ fn idempotent(name: &str, text: &str) {
 #[test]
 fn formatting_twice_changes_nothing() {
     let mut count = 0;
-    for dir in ["examples/m1", "examples/todo-api/src", "lib/std"] {
+    for dir in [
+        "examples/m1",
+        "examples/todo-api/src",
+        "lib/core",
+        "lib/hex",
+    ] {
         for path in hex_files(dir) {
             let text = std::fs::read_to_string(&path).unwrap();
             // The templates of the number modules, with `#marker` lines and
             // `{t}` placeholders, are Hex only once the compiler fills them.
-            if dir == "lib/std" && text.lines().any(|line| line.starts_with('#')) {
+            if dir == "lib/core" && text.lines().any(|line| line.starts_with('#')) {
                 continue;
             }
             idempotent(&path.display().to_string(), &text);

@@ -4,7 +4,7 @@
 //! As for JSON (`json.rs`), the compiler writes a writer and a reader for
 //! each type a column needs: the scalars, `option` of them, and variants
 //! without payloads (as the text of a constructor's name). They only take
-//! values apart and build them; the private functions of `std/sql.hex` do
+//! values apart and build them; the private functions of `hex/sql.hex` do
 //! the rest (finding a column, the errors). A writer takes the value and
 //! gives a `Sql.value`; a reader takes a `Sql.value` and its column and
 //! gives `result<ty, Sql.sqlError>`.
@@ -395,13 +395,13 @@ impl Builder<'_, '_> {
         self.cx.checked.sql.get(id).cloned()
     }
 
-    /// A call of the function `name` of `std/sql.hex` without type
+    /// A call of the function `name` of `hex/sql.hex` without type
     /// parameters.
     fn sql_call(&mut self, name: &str, args: &[VarId], at: Span) -> VarId {
         self.sql_generic(name, Type::Error, args, at)
     }
 
-    /// A call of `name` of `std/sql.hex` at the types of `concrete`.
+    /// A call of `name` of `hex/sql.hex` at the types of `concrete`.
     fn sql_generic(&mut self, name: &str, concrete: Type, args: &[VarId], at: Span) -> VarId {
         let Some(func) = self.cx.stdlib_instance("Sql", name, &concrete, at) else {
             self.cx.unsupported(&format!("`Sql.{name}`"), "T132", at);

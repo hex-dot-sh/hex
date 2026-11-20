@@ -1118,13 +1118,12 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `std/float.hex` in the compiler is `lib/std/float.hex` on disk, found by
+/// `core/float.hex` in the compiler is `lib/core/float.hex` on disk, found by
 /// walking up from the open file.
 fn stdlib_path(start: &Path, file_name: &str) -> Option<PathBuf> {
-    let stem = Path::new(file_name).file_name()?;
     let mut dir = start.parent()?;
     loop {
-        let candidate = dir.join("lib").join("std").join(stem);
+        let candidate = dir.join("lib").join(file_name);
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -1628,14 +1627,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Opening `lib/std/*.hex` uses the stdlib's rules, so a declaration
+    /// Opening `lib/core/*.hex` or `lib/hex/*.hex` uses the stdlib's rules, so a declaration
     /// without a body and `@inout` are not errors. A real type error still
     /// is, and a program outside that directory still has to give a value.
     #[test]
     fn stdlib_sources_are_not_errors() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std");
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
         let mut files = 0;
-        for entry in std::fs::read_dir(&root).unwrap() {
+        let entries = ["core", "hex"]
+            .into_iter()
+            .flat_map(|folder| std::fs::read_dir(lib.join(folder)).unwrap());
+        for entry in entries {
             let path = entry.unwrap().path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("hex") {
                 continue;
@@ -1653,7 +1655,7 @@ mod tests {
         }
         assert!(files > 20, "expected the stdlib sources, found {files}");
 
-        let console = root.join("console.hex");
+        let console = lib.join("core/console.hex");
         let broken = "pub let log: 'a => unit where 'a: Show\nlet bad: string = 1\n";
         let analysis = check_file(Some(&console), broken, &HashMap::new());
         let errors = error_messages(&analysis);

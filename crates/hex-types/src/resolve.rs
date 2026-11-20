@@ -342,8 +342,8 @@ pub fn resolve_program_at(
     let mut resolver = Resolver::new(loader, root.name().to_string(), base);
     resolver.probe = probe;
     let name = module_name(root.name());
-    // `lib/std/bytes.hex` and the other embedded sources are the standard
-    // library, including when an editor opens them. `lib/std/prelude.hex`
+    // `lib/core/bytes.hex` and the other embedded sources are the standard
+    // library, including when an editor opens them. `lib/core/prelude.hex`
     // is the prelude itself: its module path stays empty so its traits
     // stay the built-in ones.
     let editing_prelude = stdlib::is_prelude_source(root.name());
@@ -610,7 +610,7 @@ struct Resolver<'a> {
     module_stack: Vec<DefId>,
     /// The offset in the main file whose scope completion asks for.
     probe: Option<u32>,
-    /// The file being resolved is `lib/std/prelude.hex` itself, so its
+    /// The file being resolved is `lib/core/prelude.hex` itself, so its
     /// items are the prelude and the embedded copy is not read again.
     root_is_prelude: bool,
     /// The prelude file is being read: a module it names (`Net.netError`
@@ -1264,7 +1264,7 @@ impl<'a> Resolver<'a> {
         // A file of the program comes first, then a directory, then the
         // stdlib (D29).
         let (file_name, text, stdlib) = match self.loader.file(path) {
-            // A sibling read from `lib/std/*.hex` is the same embedded
+            // A sibling read from `lib/core` or `lib/hex` is the same embedded
             // source, so it keeps the stdlib's rules.
             // `float.hex` there is the template of `Float`, filled in.
             Some((file_name, text)) => {

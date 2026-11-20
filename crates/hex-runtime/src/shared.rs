@@ -1,7 +1,7 @@
 //! `Shared` (reference §12, D22, D56, T70): one value that many tasks read
 //! and change.
 //!
-//! A cell is an object made here, which the stdlib (`lib/std/shared.hex`)
+//! A cell is an object made here, which the stdlib (`lib/core/shared.hex`)
 //! only passes around. It holds its value in one word: the bits of a
 //! number, a `bool` or a `char`, or an object, which is shared (D41) before
 //! it goes in.

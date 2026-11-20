@@ -74,6 +74,10 @@ Cargo workspace di `crates/`:
 - `hex-ffi`      jembatan Rust untuk pengguna: `#[export]`, `#[record]`,
   `#[variant]`, `#[opaque]` (D74); proc macro di `hex-ffi-macros`
 
+Stdlib ditulis dalam Hex di `lib/`: `lib/core` untuk modul inti yang
+terlihat di setiap file, dan `lib/hex` untuk modul bawaan `hex/...`
+(D136). File di `lib/core` tidak boleh menyebut modul `lib/hex`.
+
 Program contoh untuk test ada di `examples/m1/` (target M1),
 `examples/todo-api/` (target M2), `examples/m4/` (target M4) dan
 `examples/m5/` (target M5). Benchmark ada di `bench/` (T78).

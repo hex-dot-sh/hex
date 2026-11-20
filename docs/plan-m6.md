@@ -342,7 +342,7 @@ cek Linux hanya diperlukan di T226.
   path), D86
   ditandai digantikan D136, dan reference §14 mendapat baris "Imports"
   dan "Database choice".
-- [ ] **T220: `lib/std` dipecah menjadi `lib/core` dan `lib/hex`** (D136
+- [x] **T220: `lib/std` dipecah menjadi `lib/core` dan `lib/hex`** (D136
   rincian g), tanpa perubahan perilaku:
   - file dipindah dengan `git mv`;
   - `hex-types/src/stdlib.rs`: tabel modul inti dan tabel modul `hex/...`
@@ -358,6 +358,32 @@ cek Linux hanya diperlukan di T226.
 
   Test: `cargo test` penuh tanpa snapshot yang berubah, kecuali path file
   di pesan error.
+
+  Catatan hasil (2026-11-20):
+  - **File:** 18 ke `lib/core` (prelude, templat `integer` dan `float`,
+    `math`, `char`, `string`, `bytes`, `option`, `result`, `array`,
+    `map`, `set`, `error`, `console`, `json`, `task`, `shared`,
+    `channel`) dan 24 ke `lib/hex`, semuanya dengan `git mv`. `Test`,
+    `Bench` dan `Fuzz` ada di `lib/hex`.
+  - **`stdlib.rs`:** tabel `CORE` dan `BUILT_IN`; `stdlib::path("Http")`
+    memberi `hex/http` dan `None` untuk modul inti; `is_core`;
+    `is_source` mengenal dua folder, dan file bawaan hanya dikenal di
+    foldernya sendiri.
+  - **Nama file di pesan** menjadi `core/array.hex` dan `hex/http.hex`
+    (dulu `std/...`). Snapshot yang memuatnya berubah hanya di situ.
+    `hex doc` tetap mengelompokkan semuanya di bawah `std`.
+  - **Test penjaga** (D136 n): `the_core_names_no_built_in_module` di
+    `stdlib.rs`. Pengecualiannya prelude, yang menyebut `Net` dan `Tls`
+    lewat `httpError`; test itu gagal juga kalau pengecualian itu sudah
+    tidak diperlukan.
+  - **Tidak dikerjakan di sini: pemindahan `fsError`, `flagError` dan
+    `httpError`.** Supaya nama lamanya tetap terlihat global, resolver
+    butuh alias sementara yang dibuang lagi di T225. Pemindahannya
+    digeser ke T225, bersama migrasi kode yang memakainya, jadi tugas
+    ini murni pemindahan file.
+  - `cargo test` penuh: satu test e2e gagal karena kode test-nya masih
+    mencari awalan `std/` saat membuang nomor baris; sesudah dibetulkan
+    lolos di debug dan `--release`.
 - [ ] **T222: Urutan nama modul dan `[modules]`** (D138 rincian a):
   - nama modul dicari di paket sendiri, lalu `hex.toml`, lalu modul
     bawaan; modul sendiri atau dependency yang bernama sama dengan modul
@@ -443,10 +469,12 @@ cek Linux hanya diperlukan di T226.
 - [ ] **T225: Migrasi dan penutupan:**
   - file `_test.hex` di `examples/`, `packages/`, `bench/` dan test
     diganti nama menjadi `.test.hex` (T227);
-  - nama global lama `fsError`, `flagError`, `httpError` dan
-    konstruktornya ditutup (D136 k); pola yang memakainya di kode repo
-    dimigrasi dengan alat sekali pakai yang memakai resolver
-    (`Fs.NotFound(_)`, atau `open`);
+  - `fsError`, `flagError` dan `httpError` pindah dari `prelude.hex` ke
+    `Fs`, `Flag` dan `Http` (D136 k; digeser dari T220), dan nama global
+    lamanya serta konstruktornya hilang; pola yang memakainya di kode
+    repo dimigrasi dengan alat sekali pakai yang memakai resolver
+    (`Fs.NotFound(_)`, atau `open`). Pengecualian prelude di test
+    penjaga lapisan (T220) dihapus;
   - README dan contoh di `CLAUDE.md` diperbarui.
 
   Test: `cargo test` penuh; snapshot codegen (`hex-codegen/tests`) tidak

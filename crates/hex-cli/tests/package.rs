@@ -3418,13 +3418,13 @@ fn a_current_lock_and_a_full_cache_need_no_registry() {
 }
 
 #[test]
-fn a_programs_own_lib_std_is_an_ordinary_module() {
-    // R16: `src/lib/std/string.hex` is the program's module
-    // `Lib.Std.String`, checked as any other: its `float.hex` is not
+fn a_programs_own_lib_core_is_an_ordinary_module() {
+    // R16: `src/lib/core/string.hex` is the program's module
+    // `Lib.Core.String`, checked as any other: its `float.hex` is not
     // rewritten as the stdlib's template, a declaration without a value
-    // is an error there, and so it is in a dependency's `lib/std`.
+    // is an error there, and so it is in a dependency's `lib/core`.
     runtime();
-    let root = TempDir::new("own-lib-std");
+    let root = TempDir::new("own-lib-core");
     let app = root.path().join("app");
     let tools = root.path().join("tools");
     write_pkg(
@@ -3432,7 +3432,7 @@ fn a_programs_own_lib_std_is_an_ordinary_module() {
         "tools",
         "",
         &[(
-            "src/lib/std/array.hex",
+            "src/lib/core/array.hex",
             "pub let twice = (xs: array<int>): array<int> => xs->Array.concat(xs)\n",
         )],
     );
@@ -3447,17 +3447,17 @@ fn a_programs_own_lib_std_is_an_ordinary_module() {
             (
                 "src/main.hex",
                 "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-                 Console.log(Lib.Std.String.shout(\"a\"))\n  \
-                 Console.log(Lib.Std.Float.half(3.0))\n  \
-                 Console.log(Tools.Lib.Std.Array.twice([1]))\n  \
+                 Console.log(Lib.Core.String.shout(\"a\"))\n  \
+                 Console.log(Lib.Core.Float.half(3.0))\n  \
+                 Console.log(Tools.Lib.Core.Array.twice([1]))\n  \
                  Console.log((String.length(\"abc\"), Float.parse(\"1.5\")))\n  Ok()\n}\n",
             ),
             (
-                "src/lib/std/string.hex",
+                "src/lib/core/string.hex",
                 "pub let shout = (s: string): string => `${s}!`\n",
             ),
             (
-                "src/lib/std/float.hex",
+                "src/lib/core/float.hex",
                 "pub let half = (x: float): float => x / 2.0\n",
             ),
         ],
@@ -3483,7 +3483,7 @@ fn a_programs_own_lib_std_is_an_ordinary_module() {
 
     // What only the stdlib may write.
     std::fs::write(
-        app.join("src/lib/std/string.hex"),
+        app.join("src/lib/core/string.hex"),
         "pub let shout: string => string\n",
     )
     .unwrap();
@@ -3495,12 +3495,12 @@ fn a_programs_own_lib_std_is_an_ordinary_module() {
         "{stderr}"
     );
     std::fs::write(
-        app.join("src/lib/std/string.hex"),
+        app.join("src/lib/core/string.hex"),
         "pub let shout = (s: string): string => `${s}!`\n",
     )
     .unwrap();
     std::fs::write(
-        tools.join("src/lib/std/array.hex"),
+        tools.join("src/lib/core/array.hex"),
         "@inout(0)\npub let twice: array<int> => unit\n",
     )
     .unwrap();

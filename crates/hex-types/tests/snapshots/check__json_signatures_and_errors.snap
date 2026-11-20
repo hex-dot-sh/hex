@@ -14,36 +14,36 @@ hidden: _
 inner: Json.t => _
 private: _
 
-error: constructor `Null` is private to `std/json.hex`
+error: constructor `Null` is private to `core/json.hex`
  --> test.hex:9:19
   |
 9 | let hidden = Json.Null
   |                   ^^^^ private
- ::: std/json.hex:6:5
+ ::: core/json.hex:6:5
   |
 6 |   | Null
   |     ---- defined here without `pub`
   |
   = help: to use it from other files, mark it `pub type`
 
-error: constructor `Integer` is private to `std/json.hex`
+error: constructor `Integer` is private to `core/json.hex`
   --> test.hex:10:46
    |
 10 | let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }
    |                                              ^^^^^^^ private
-  ::: std/json.hex:8:5
+  ::: core/json.hex:8:5
    |
  8 |   | Integer(int)
    |     ------- defined here without `pub`
    |
    = help: to use it from other files, mark it `pub type`
 
-error: value `printNode` is private to `std/json.hex`
+error: value `printNode` is private to `core/json.hex`
   --> test.hex:11:20
    |
 11 | let private = Json.printNode
    |                    ^^^^^^^^^ private
-  ::: std/json.hex:39:5
+  ::: core/json.hex:39:5
    |
 39 | let printNode: node => string
    |     --------- defined here without `pub`

@@ -15,17 +15,17 @@ got: result<(bytes, Dgram.remoteInfo), Net.netError>
 same: (Net.socket, Net.socket) => bool
 made: _
 
-error: constructor `SocketHandle` is private to `std/net.hex`
+error: constructor `SocketHandle` is private to `hex/net.hex`
   --> test.hex:12:16
    |
 12 | let made = Net.SocketHandle(() => ())
    |                ^^^^^^^^^^^^ private
-  ::: std/net.hex:32:26
+  ::: hex/net.hex:32:26
    |
 32 | pub opaque type socket = SocketHandle(() => unit)
    |                          ------------ its type is `opaque`
    |
-   = help: only `std/net.hex` can build or match `SocketHandle`; use the functions of its module
+   = help: only `hex/net.hex` can build or match `SocketHandle`; use the functions of its module
 
 error: cannot use `==` on `Net.socket`
   --> test.hex:11:46

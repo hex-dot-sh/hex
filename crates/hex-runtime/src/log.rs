@@ -5,7 +5,7 @@
 //! time=2026-10-29T10:15:02.123Z level=INFO msg=request method=GET path=/todos
 //! ```
 //!
-//! The stdlib (`lib/std/log.hex`) builds the line; this writes it in one
+//! The stdlib (`lib/hex/log.hex`) builds the line; this writes it in one
 //! piece, so the lines of tasks on different threads never mix, and quotes
 //! what needs it.
 

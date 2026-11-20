@@ -2,7 +2,7 @@
 //!
 //! Each function does its work and records how it went, which the stdlib
 //! reads right after with [`hex_fs_status`] and [`hex_fs_problem`] to build
-//! the `result` (see `lib/std/fs.hex`), so the runtime never builds Hex
+//! the `result` (see `lib/hex/fs.hex`), so the runtime never builds Hex
 //! values other than strings.
 
 use std::cell::RefCell;

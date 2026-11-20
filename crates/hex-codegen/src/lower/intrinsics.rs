@@ -1,7 +1,7 @@
 //! The stdlib declarations without a body (T46): each becomes a few
 //! instructions or a call to the runtime.
 //!
-//! Most of the stdlib is written in Hex in `lib/std` and compiled with the
+//! Most of the stdlib is written in Hex in `lib/core` and `lib/hex` and compiled with the
 //! program like any module: only the functions used, one instance per list
 //! of types. What Hex cannot write itself is declared there without a body
 //! (D33) and lowered here, on arguments already computed, so the same code

@@ -12,208 +12,220 @@
 
 /// Read before every file: its items need no module name.
 pub const PRELUDE: (&str, &str) = (
-    "std/prelude.hex",
-    include_str!("../../../lib/std/prelude.hex"),
+    "core/prelude.hex",
+    include_str!("../../../lib/core/prelude.hex"),
 );
 
-const MODULES: &[(&str, &str, &str)] = &[
+/// The core modules (D136): every file sees them, and they name no module
+/// of [`BUILT_IN`]. Module, the file's name in messages, and its text.
+const CORE: &[(&str, &str, &str)] = &[
     (
         "Math",
-        "std/math.hex",
-        include_str!("../../../lib/std/math.hex"),
+        "core/math.hex",
+        include_str!("../../../lib/core/math.hex"),
     ),
     (
         "Char",
-        "std/char.hex",
-        include_str!("../../../lib/std/char.hex"),
+        "core/char.hex",
+        include_str!("../../../lib/core/char.hex"),
     ),
     (
         "String",
-        "std/string.hex",
-        include_str!("../../../lib/std/string.hex"),
+        "core/string.hex",
+        include_str!("../../../lib/core/string.hex"),
     ),
     (
         "Bytes",
-        "std/bytes.hex",
-        include_str!("../../../lib/std/bytes.hex"),
+        "core/bytes.hex",
+        include_str!("../../../lib/core/bytes.hex"),
     ),
     (
         "Array",
-        "std/array.hex",
-        include_str!("../../../lib/std/array.hex"),
+        "core/array.hex",
+        include_str!("../../../lib/core/array.hex"),
     ),
     (
         "Option",
-        "std/option.hex",
-        include_str!("../../../lib/std/option.hex"),
+        "core/option.hex",
+        include_str!("../../../lib/core/option.hex"),
     ),
     (
         "Result",
-        "std/result.hex",
-        include_str!("../../../lib/std/result.hex"),
+        "core/result.hex",
+        include_str!("../../../lib/core/result.hex"),
     ),
     (
         "Console",
-        "std/console.hex",
-        include_str!("../../../lib/std/console.hex"),
+        "core/console.hex",
+        include_str!("../../../lib/core/console.hex"),
     ),
     (
         "Error",
-        "std/error.hex",
-        include_str!("../../../lib/std/error.hex"),
+        "core/error.hex",
+        include_str!("../../../lib/core/error.hex"),
     ),
-    ("Fs", "std/fs.hex", include_str!("../../../lib/std/fs.hex")),
     (
         "Map",
-        "std/map.hex",
-        include_str!("../../../lib/std/map.hex"),
+        "core/map.hex",
+        include_str!("../../../lib/core/map.hex"),
     ),
     (
         "Set",
-        "std/set.hex",
-        include_str!("../../../lib/std/set.hex"),
-    ),
-    (
-        "Flag",
-        "std/flag.hex",
-        include_str!("../../../lib/std/flag.hex"),
+        "core/set.hex",
+        include_str!("../../../lib/core/set.hex"),
     ),
     (
         "Json",
-        "std/json.hex",
-        include_str!("../../../lib/std/json.hex"),
+        "core/json.hex",
+        include_str!("../../../lib/core/json.hex"),
     ),
     (
         "Task",
-        "std/task.hex",
-        include_str!("../../../lib/std/task.hex"),
+        "core/task.hex",
+        include_str!("../../../lib/core/task.hex"),
     ),
     (
         "Shared",
-        "std/shared.hex",
-        include_str!("../../../lib/std/shared.hex"),
-    ),
-    (
-        "Arena",
-        "std/arena.hex",
-        include_str!("../../../lib/std/arena.hex"),
+        "core/shared.hex",
+        include_str!("../../../lib/core/shared.hex"),
     ),
     (
         "Channel",
-        "std/channel.hex",
-        include_str!("../../../lib/std/channel.hex"),
-    ),
-    (
-        "Duration",
-        "std/duration.hex",
-        include_str!("../../../lib/std/duration.hex"),
-    ),
-    (
-        "Time",
-        "std/time.hex",
-        include_str!("../../../lib/std/time.hex"),
-    ),
-    (
-        "Date",
-        "std/date.hex",
-        include_str!("../../../lib/std/date.hex"),
-    ),
-    (
-        "Env",
-        "std/env.hex",
-        include_str!("../../../lib/std/env.hex"),
-    ),
-    (
-        "Log",
-        "std/log.hex",
-        include_str!("../../../lib/std/log.hex"),
-    ),
-    (
-        "Http",
-        "std/http.hex",
-        include_str!("../../../lib/std/http.hex"),
-    ),
-    (
-        "Test",
-        "std/test.hex",
-        include_str!("../../../lib/std/test.hex"),
-    ),
-    (
-        "Bench",
-        "std/bench.hex",
-        include_str!("../../../lib/std/bench.hex"),
-    ),
-    (
-        "Fuzz",
-        "std/fuzz.hex",
-        include_str!("../../../lib/std/fuzz.hex"),
-    ),
-    (
-        "Net",
-        "std/net.hex",
-        include_str!("../../../lib/std/net.hex"),
-    ),
-    (
-        "Dns",
-        "std/dns.hex",
-        include_str!("../../../lib/std/dns.hex"),
-    ),
-    (
-        "Dgram",
-        "std/dgram.hex",
-        include_str!("../../../lib/std/dgram.hex"),
-    ),
-    (
-        "Crypto",
-        "std/crypto.hex",
-        include_str!("../../../lib/std/crypto.hex"),
-    ),
-    (
-        "Tls",
-        "std/tls.hex",
-        include_str!("../../../lib/std/tls.hex"),
-    ),
-    (
-        "Url",
-        "std/url.hex",
-        include_str!("../../../lib/std/url.hex"),
-    ),
-    (
-        "Attr",
-        "std/attr.hex",
-        include_str!("../../../lib/std/attr.hex"),
-    ),
-    (
-        "Html",
-        "std/html.hex",
-        include_str!("../../../lib/std/html.hex"),
-    ),
-    (
-        "Htmx",
-        "std/htmx.hex",
-        include_str!("../../../lib/std/htmx.hex"),
-    ),
-    (
-        "Alpine",
-        "std/alpine.hex",
-        include_str!("../../../lib/std/alpine.hex"),
-    ),
-    (
-        "Form",
-        "std/form.hex",
-        include_str!("../../../lib/std/form.hex"),
-    ),
-    (
-        "Sql",
-        "std/sql.hex",
-        include_str!("../../../lib/std/sql.hex"),
+        "core/channel.hex",
+        include_str!("../../../lib/core/channel.hex"),
     ),
 ];
 
+/// The built-in modules, each with a path of its own: `Http` is
+/// `hex/http` (D136, D138). A program uses them by name, like the core.
+const BUILT_IN: &[(&str, &str, &str)] = &[
+    ("Fs", "hex/fs.hex", include_str!("../../../lib/hex/fs.hex")),
+    (
+        "Flag",
+        "hex/flag.hex",
+        include_str!("../../../lib/hex/flag.hex"),
+    ),
+    (
+        "Arena",
+        "hex/arena.hex",
+        include_str!("../../../lib/hex/arena.hex"),
+    ),
+    (
+        "Duration",
+        "hex/duration.hex",
+        include_str!("../../../lib/hex/duration.hex"),
+    ),
+    (
+        "Time",
+        "hex/time.hex",
+        include_str!("../../../lib/hex/time.hex"),
+    ),
+    (
+        "Date",
+        "hex/date.hex",
+        include_str!("../../../lib/hex/date.hex"),
+    ),
+    (
+        "Env",
+        "hex/env.hex",
+        include_str!("../../../lib/hex/env.hex"),
+    ),
+    (
+        "Log",
+        "hex/log.hex",
+        include_str!("../../../lib/hex/log.hex"),
+    ),
+    (
+        "Http",
+        "hex/http.hex",
+        include_str!("../../../lib/hex/http.hex"),
+    ),
+    (
+        "Test",
+        "hex/test.hex",
+        include_str!("../../../lib/hex/test.hex"),
+    ),
+    (
+        "Bench",
+        "hex/bench.hex",
+        include_str!("../../../lib/hex/bench.hex"),
+    ),
+    (
+        "Fuzz",
+        "hex/fuzz.hex",
+        include_str!("../../../lib/hex/fuzz.hex"),
+    ),
+    (
+        "Net",
+        "hex/net.hex",
+        include_str!("../../../lib/hex/net.hex"),
+    ),
+    (
+        "Dns",
+        "hex/dns.hex",
+        include_str!("../../../lib/hex/dns.hex"),
+    ),
+    (
+        "Dgram",
+        "hex/dgram.hex",
+        include_str!("../../../lib/hex/dgram.hex"),
+    ),
+    (
+        "Crypto",
+        "hex/crypto.hex",
+        include_str!("../../../lib/hex/crypto.hex"),
+    ),
+    (
+        "Tls",
+        "hex/tls.hex",
+        include_str!("../../../lib/hex/tls.hex"),
+    ),
+    (
+        "Url",
+        "hex/url.hex",
+        include_str!("../../../lib/hex/url.hex"),
+    ),
+    (
+        "Attr",
+        "hex/attr.hex",
+        include_str!("../../../lib/hex/attr.hex"),
+    ),
+    (
+        "Html",
+        "hex/html.hex",
+        include_str!("../../../lib/hex/html.hex"),
+    ),
+    (
+        "Htmx",
+        "hex/htmx.hex",
+        include_str!("../../../lib/hex/htmx.hex"),
+    ),
+    (
+        "Alpine",
+        "hex/alpine.hex",
+        include_str!("../../../lib/hex/alpine.hex"),
+    ),
+    (
+        "Form",
+        "hex/form.hex",
+        include_str!("../../../lib/hex/form.hex"),
+    ),
+    (
+        "Sql",
+        "hex/sql.hex",
+        include_str!("../../../lib/hex/sql.hex"),
+    ),
+];
+
+/// Every module that ships with the compiler, the core first.
+fn modules() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    CORE.iter().chain(BUILT_IN)
+}
+
 /// The template of the integer modules (T149, D92).
 const INTEGER: (&str, &str) = (
-    "std/integer.hex",
-    include_str!("../../../lib/std/integer.hex"),
+    "core/integer.hex",
+    include_str!("../../../lib/core/integer.hex"),
 );
 
 /// An integer type with a module of its own: module, type, literal
@@ -259,7 +271,7 @@ const fn integer(
 
 /// The text of the module of `ty` from the template: placeholders filled,
 /// and each line whose markers do not hold for `ty` left empty, so lines
-/// keep their numbers in `lib/std/integer.hex`.
+/// keep their numbers in `lib/core/integer.hex`.
 pub fn integer_module(ty: &IntegerType) -> String {
     integer_module_from(INTEGER.1, ty)
 }
@@ -311,7 +323,10 @@ fn integer_module_from(template: &str, ty: &IntegerType) -> String {
 }
 
 /// The template of the float modules (T150, D92).
-const FLOAT: (&str, &str) = ("std/float.hex", include_str!("../../../lib/std/float.hex"));
+const FLOAT: (&str, &str) = (
+    "core/float.hex",
+    include_str!("../../../lib/core/float.hex"),
+);
 
 /// `Float` and `F32`, each a module written from [`FLOAT`]: module and
 /// type.
@@ -352,8 +367,8 @@ const MARKERS: &[&str] = &[
     "f32",
 ];
 
-/// What an editor checks for a template it opened (`lib/std/integer.hex`
-/// or `lib/std/float.hex`): the buffer written as the module of the
+/// What an editor checks for a template it opened (`lib/core/integer.hex`
+/// or `lib/core/float.hex`): the buffer written as the module of the
 /// template's first type, `Int` or `Float`, so lines keep their numbers.
 pub fn template_instance(path: &str, text: &str) -> Option<String> {
     if !is_source(path) {
@@ -421,51 +436,73 @@ pub fn module(name: &str) -> Option<(&'static str, &'static str)> {
     {
         return Some((file, text.as_str()));
     }
-    MODULES
-        .iter()
+    modules()
         .find(|(module, ..)| *module == name)
         .map(|(_, file, text)| (*file, *text))
 }
 
-/// Where the sources embedded above are on disk: `lib/std` of the
-/// compiler's own source tree, when `hex` runs from one.
-fn root() -> Option<&'static std::path::Path> {
-    static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| {
-        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std"))
-            .canonicalize()
-            .ok()
+/// The path of the built-in module `name`, such as `hex/http` for `Http`
+/// (D136). `None` for a core module, which has none, and for a name that
+/// is no module of the compiler's.
+pub fn path(name: &str) -> Option<&'static str> {
+    BUILT_IN
+        .iter()
+        .find(|(module, ..)| *module == name)
+        .and_then(|(_, file, _)| file.strip_suffix(".hex"))
+}
+
+/// Whether `name` is a core module: one every file sees, with no path.
+pub fn is_core(name: &str) -> bool {
+    CORE.iter().any(|(module, ..)| *module == name)
+        || generated_modules()
+            .iter()
+            .any(|(module, ..)| *module == name)
+}
+
+/// Where the sources embedded above are on disk: `lib/core` and `lib/hex`
+/// of the compiler's own source tree, when `hex` runs from one.
+fn roots() -> &'static [(&'static str, std::path::PathBuf)] {
+    static ROOTS: std::sync::OnceLock<Vec<(&'static str, std::path::PathBuf)>> =
+        std::sync::OnceLock::new();
+    ROOTS.get_or_init(|| {
+        ["core", "hex"]
+            .into_iter()
+            .filter_map(|folder| {
+                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../lib")
+                    .join(folder);
+                Some((folder, dir.canonicalize().ok()?))
+            })
+            .collect()
     })
-    .as_deref()
 }
 
 /// Whether `path` is one of the sources embedded above, on disk in the
-/// compiler's `lib/std`. The editor checks that buffer with the same
-/// rules as the embedded copy: a declaration without a body, and
+/// compiler's `lib/core` or `lib/hex`. The editor checks that buffer with
+/// the same rules as the embedded copy: a declaration without a body, and
 /// `@inout`, are allowed there.
 ///
 /// It is known by that directory, not by how the path ends (R16): a
-/// program's or a dependency's own `lib/std/array.hex`, the module
-/// `Lib.Std.Array`, is an ordinary file.
+/// program's or a dependency's own `lib/core/array.hex`, the module
+/// `Lib.Core.Array`, is an ordinary file.
 pub fn is_source(path: &str) -> bool {
     let path = std::path::Path::new(path);
     let Some(file) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    if !known_file(file) {
-        return false;
-    }
-    let Some(root) = root() else {
         return false;
     };
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => std::path::Path::new("."),
     };
-    dir.canonicalize().is_ok_and(|dir| dir == root)
+    let Ok(dir) = dir.canonicalize() else {
+        return false;
+    };
+    roots()
+        .iter()
+        .any(|(folder, root)| *root == dir && known_file(&format!("{folder}/{file}")))
 }
 
-/// Whether `path` is `lib/std/prelude.hex`, which is the prelude itself
+/// Whether `path` is `lib/core/prelude.hex`, which is the prelude itself
 /// rather than a module a program names.
 pub fn is_prelude_source(path: &str) -> bool {
     is_source(path)
@@ -475,16 +512,13 @@ pub fn is_prelude_source(path: &str) -> bool {
             == Some("prelude.hex")
 }
 
+/// Whether `file`, such as `core/array.hex`, is the name of an embedded
+/// source.
 fn known_file(file: &str) -> bool {
-    file == "prelude.hex"
-        || file == file_name(INTEGER.0)
-        || file == file_name(FLOAT.0)
-        || MODULES.iter().any(|(_, name, _)| {
-            std::path::Path::new(name)
-                .file_name()
-                .and_then(|name| name.to_str())
-                == Some(file)
-        })
+    file == PRELUDE.0
+        || file == INTEGER.0
+        || file == FLOAT.0
+        || modules().any(|(_, name, _)| *name == file)
 }
 
 #[cfg(test)]
@@ -511,7 +545,7 @@ mod integer_tests {
             );
             assert_eq!(
                 module(ty.module).map(|(file, _)| file),
-                Some("std/integer.hex")
+                Some("core/integer.hex")
             );
         }
         let u8 = integer_module(&INTEGER_TYPES[6]);
@@ -537,7 +571,7 @@ mod integer_tests {
             assert_eq!(text.lines().count(), lines, "{module}");
             assert!(!text.contains("{t}") && !text.contains("{z}"), "{module}");
             assert!(!text.lines().any(|line| line.starts_with('#')), "{module}");
-            assert_eq!(module_file(module), Some("std/float.hex"));
+            assert_eq!(module_file(module), Some("core/float.hex"));
         }
         let f32 = float_module("F32", "f32");
         assert!(f32.contains("pub let fromFloat: float => f32"), "{f32}");
@@ -558,16 +592,16 @@ mod integer_tests {
                 }
             }
         }
-        // Only in the compiler's own `lib/std` (R16).
+        // Only in the compiler's own `lib/core` (R16).
         let own =
-            |file: &str| concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/").to_string() + file;
+            |file: &str| concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/core/").to_string() + file;
         let int = template_instance(&own("integer.hex"), INTEGER.1);
         assert_eq!(
             int.as_deref(),
             Some(integer_module(&INTEGER_TYPES[0]).as_str())
         );
         assert!(template_instance(&own("float.hex"), FLOAT.1).is_some());
-        assert!(template_instance("/x/lib/std/float.hex", FLOAT.1).is_none());
+        assert!(template_instance("/x/lib/core/float.hex", FLOAT.1).is_none());
         assert!(template_instance("/x/src/float.hex", FLOAT.1).is_none());
         assert!(template_instance(&own("math.hex"), "").is_none());
     }
@@ -582,10 +616,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_compilers_lib_std_is_the_stdlib() {
+    fn only_the_compilers_lib_is_the_stdlib() {
         // R16: the stdlib's sources are known by the compiler's own
-        // `lib/std`, not by a path that ends like it.
-        let own = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std");
+        // `lib/core` and `lib/hex`, not by a path that ends like them.
+        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let own = lib.join("core");
+        // A built-in module's file is one in its folder, and not in the
+        // core's.
+        assert!(is_source(&lib.join("hex/http.hex").display().to_string()));
+        assert!(!is_source(&lib.join("core/http.hex").display().to_string()));
+        assert!(!is_source(&lib.join("hex/array.hex").display().to_string()));
         assert!(is_source(&own.join("array.hex").display().to_string()));
         assert!(is_source(&own.join("float.hex").display().to_string()));
         assert!(is_prelude_source(
@@ -593,9 +633,9 @@ mod tests {
         ));
         // A file the stdlib does not have, in that directory.
         assert!(!is_source(&own.join("mine.hex").display().to_string()));
-        // The same names somewhere else: a program's `Lib.Std.Array`.
+        // The same names somewhere else: a program's `Lib.Core.Array`.
         let dir = std::env::temp_dir().join(format!("hex-not-std-{}", std::process::id()));
-        let theirs = dir.join("src/lib/std");
+        let theirs = dir.join("src/lib/core");
         std::fs::create_dir_all(&theirs).unwrap();
         for file in ["array.hex", "float.hex", "prelude.hex"] {
             std::fs::write(theirs.join(file), "").unwrap();
@@ -611,7 +651,71 @@ mod tests {
             template_instance(&theirs.join("float.hex").display().to_string(), "x"),
             None
         );
-        assert!(!is_source("lib/std/no-such-directory/array.hex"));
+        assert!(!is_source("lib/core/no-such-directory/array.hex"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_built_in_module_has_a_path_and_a_core_module_has_none() {
+        // D136: `Http` is `hex/http`; the core is used by name alone.
+        assert_eq!(path("Http"), Some("hex/http"));
+        assert_eq!(path("Sql"), Some("hex/sql"));
+        assert_eq!(path("Array"), None);
+        assert_eq!(path("Int"), None);
+        assert_eq!(path("NoSuchModule"), None);
+        for name in [
+            "Array", "Json", "Task", "Shared", "Channel", "Console", "Error",
+        ] {
+            assert!(is_core(name), "{name}");
+        }
+        for name in ["Int", "U8", "Float", "F32"] {
+            assert!(is_core(name), "{name}");
+        }
+        assert!(!is_core("Http"));
+        // Each has one file, in the folder of its table.
+        for (name, file, _) in CORE {
+            assert_eq!(*file, format!("core/{}.hex", name.to_lowercase()), "{name}");
+        }
+        for (name, file, _) in BUILT_IN {
+            assert_eq!(*file, format!("hex/{}.hex", name.to_lowercase()), "{name}");
+            assert_eq!(path(name), Some(&file[..file.len() - 4]), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_core_names_no_built_in_module() {
+        // D136 (n): what every file sees does not lean on a module outside
+        // it. The prelude still holds `httpError`, which names `Net` and
+        // `Tls`, until the error types move to their modules (D136 k).
+        let allowed: &[(&str, &str)] = &[("core/prelude.hex", "Net"), ("core/prelude.hex", "Tls")];
+        let core = CORE
+            .iter()
+            .map(|(_, file, text)| (*file, *text))
+            .chain([PRELUDE, INTEGER, FLOAT]);
+        let mut found = Vec::new();
+        for (file, text) in core {
+            let source = hex_syntax::SourceFile::new(file, text);
+            let lexed = hex_syntax::lex(&source);
+            for pair in lexed.tokens.windows(2) {
+                if pair[0].kind != hex_syntax::TokenKind::UpperIdent
+                    || pair[1].kind != hex_syntax::TokenKind::Dot
+                {
+                    continue;
+                }
+                let name = source.slice(pair[0].span);
+                if path(name).is_some() && !allowed.contains(&(file, name)) {
+                    found.push(format!("{file} names {name}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        // The exceptions are still needed: one that is not goes.
+        for (file, name) in allowed {
+            let text = if *file == PRELUDE.0 { PRELUDE.1 } else { "" };
+            assert!(
+                text.contains(&format!("{name}.")),
+                "{file} no longer names {name}"
+            );
+        }
     }
 }

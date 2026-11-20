@@ -4306,7 +4306,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             assert_eq!(
                 run.stderr,
                 "panic: Channel.bounded: room for 0 values; there must be room for at least 1\n  \
-                 at std/channel.hex:35:5\n",
+                 at core/channel.hex:35:5\n",
                 "{case}"
             );
             assert_eq!(run.status, 101, "{case}");
@@ -4542,10 +4542,13 @@ fn request_log(stderr: &str) -> String {
     log_lines(stderr)
         .lines()
         .map(|line| {
-            let line = match line.split_once(" at=std/") {
-                Some((before, at)) => {
+            let line = match [" at=core/", " at=hex/"]
+                .into_iter()
+                .find_map(|prefix| Some((prefix, line.split_once(prefix)?)))
+            {
+                Some((prefix, (before, at))) => {
                     let file = at.split(':').next().unwrap_or(at);
-                    format!("{before} at=std/{file}")
+                    format!("{before}{prefix}{file}")
                 }
                 None => line.to_string(),
             };
@@ -8566,12 +8569,12 @@ let testOutside = () => {
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 1);
-    // Where in `std/http.hex` it panics moves as that file changes.
+    // Where in `hex/http.hex` it panics moves as that file changes.
     let stdout: String = run
         .stdout
         .lines()
-        .map(|l| match l.find("at std/http.hex:") {
-            Some(at) => format!("{}at std/http.hex:<line>\n", &l[..at]),
+        .map(|l| match l.find("at hex/http.hex:") {
+            Some(at) => format!("{}at hex/http.hex:<line>\n", &l[..at]),
             None => format!("{l}\n"),
         })
         .collect();

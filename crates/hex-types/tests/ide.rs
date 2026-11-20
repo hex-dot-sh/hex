@@ -358,7 +358,7 @@ fn a_stdlib_value_hover_shows_its_doc_comment() {
         );
     }
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/array.hex");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/core/array.hex");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SourceFile::new(path.display().to_string(), text.clone());
     let mut loader = PackageLoader {

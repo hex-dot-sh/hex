@@ -1,7 +1,7 @@
 //! `Channel` (reference §12, D31, D49, T71): a bounded queue between tasks.
 //!
 //! `Channel.bounded(n)` makes a channel and its two ends, a sender and a
-//! receiver: objects made here, which the stdlib (`lib/std/channel.hex`)
+//! receiver: objects made here, which the stdlib (`lib/core/channel.hex`)
 //! only passes around, each holding the channel. Copies of an end are
 //! references to the same object, so when the last reference to the
 //! sender is released (D31) the channel is closed, and the receivers get
