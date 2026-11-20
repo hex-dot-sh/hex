@@ -554,8 +554,10 @@ cek Linux hanya diperlukan di T226.
     `.test.hex` files";
   - `hex build` tetap tidak menyertakan file test; LSP, `hex fmt`, `hex
     doc` (fungsi `example`), `-cover` dan `-run` mengikuti nama baru;
-  - file test di `examples/`, `packages/` dan `bench/` diganti nama
-    dengan `git mv` di T225.
+  - file test di repo diganti nama dengan `git mv` di tugas ini, bukan
+    di T225 (D146): enam file di `examples/m4`, `examples/m5` dan
+    `examples/todo-api`, ditambah fixture di test Rust. Kalau ditunda,
+    `hex test` pada contoh (test e2e M4 dan M5) gagal sampai T225.
 
   Test: snapshot error untuk `_test.hex` dan untuk `Test` di file biasa;
   `hex test` menemukan test, bench, fuzz dan example di `.test.hex`; test
@@ -570,8 +572,6 @@ cek Linux hanya diperlukan di T226.
 
   Test: test LSP untuk hover dan completion; snapshot `hex doc`.
 - [ ] **T225: Migrasi dan penutupan:**
-  - file `_test.hex` di `examples/`, `packages/`, `bench/` dan test
-    diganti nama menjadi `.test.hex` (T227);
   - `fsError`, `flagError` dan `httpError` pindah dari `prelude.hex` ke
     `Fs`, `Flag` dan `Http` (D136 k; digeser dari T220), dan nama global
     lamanya serta konstruktornya hilang; pola yang memakainya di kode

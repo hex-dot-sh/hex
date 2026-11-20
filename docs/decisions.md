@@ -3478,8 +3478,10 @@ Masih di sini (2026-11-14):
 - **Dipilih (Damaera, 2026-11-20):** (a). `docs/plan-m6.md` diubah: T223
   pindah ke sesudah T226, di daftar F0b dan di "Urutan dan
   ketergantungan".
-- **Catatan:** T227 dan T225 punya bentuk yang sama dan belum diperiksa
-  di kode: T227 menjadikan `_test.hex` error, sedangkan file test di
-  `examples/`, `packages/` dan `bench/` baru diganti nama di T225.
-  Diperiksa saat T227 dimulai.
+- **T227 dan T225 punya bentuk yang sama:** T227 menjadikan `_test.hex`
+  error, sedangkan file test di repo baru diganti nama di T225. Ada
+  enam file (`examples/m4`, `examples/m5`, `examples/todo-api`), dan
+  test e2e M4 dan M5 menjalankan `hex test` padanya. Menukar urutan
+  tidak menolong, karena `.test.hex` baru dikenal sesudah T227; jadi
+  penggantian nama dipindah dari T225 ke T227 (Damaera, 2026-11-20).
 - **Status:** diputuskan (Damaera, 2026-11-20)
