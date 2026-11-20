@@ -154,7 +154,7 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
 | D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 || D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
-| D140 | Driver database dipilih di kode (`Postgres.connect`, `Sqlite.connect`, sudah dipilih); rinciannya masih usulan: `Sql.connect(url, ~drivers)`, driver di-link kalau terjangkau, dialek `Query` dari driver yang terjangkau, `[sql]` dan `[db]` hilang dari `hex.toml`. Tugas di kanan masih ditulis menurut D87, D102 dan D138 (b), dan disesuaikan sesudah D140 diputuskan | T219, T223, T226, T182, T183 |
+| D140 | Database dipilih di kode. Sudah diputuskan: `Postgres.connect` dan `Sqlite.connect`, dan `Sql.connect` dihapus. Masih usulan: `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`; dialek `Query` dari tipe database saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate(db, schema)` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml`. Tugas di kanan masih ditulis menurut D87, D102 dan D138 (b), dan disesuaikan sesudah D140 diputuskan | T219, T223, T226, T179–T184 |
 
 ## Arsitektur M6
 

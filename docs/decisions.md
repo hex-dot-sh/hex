@@ -2920,7 +2920,7 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-11-20). Spec belum diperbarui
   (T154)
 
-## [2026-11-20] D140. Driver database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, tanpa `[sql]` dan `[db]` di `hex.toml`
+## [2026-11-20] D140. Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.t<'d>`, skema dan migration; tanpa `[sql]` dan `[db]` di `hex.toml`
 - **Konteks:** saat isi `hex.toml` didaftar, ada tiga kunci untuk
   database:
   - `[sql] drivers` (D138 b): driver bawaan mana yang di-link;
@@ -2945,15 +2945,28 @@ Masih di sini (2026-11-14):
     menambah arti.
 - **Dipilih (Damaera, 2026-11-20):** (a).
 - **Rincian yang diusulkan** (belum diputuskan):
-  1. **Bentuk.** `Postgres.connect` dan `Sqlite.connect` bertipe
-     `string => result<Sql.t, Sql.sqlError>`. `Sql` (`execute`,
-     `transaction`, `sqlError`) dan `Query` bekerja di atas `Sql.t`, apa
-     pun driver-nya.
+  1. **Bentuk dan tipe.** Satu tipe `Sql.t<'d>`, dengan `'d` sebagai tanda
+     dialeknya. Setiap driver punya tipe tanda `dialect` dan `t =
+     Sql.t<dialect>`; `connect` bertipe `string => result<t,
+     Sql.sqlError>`.
      ```rescript
-     let db = Postgres.connect(url)?
-     let cache = Sqlite.connect("sqlite:cache.db")?   // keduanya di satu program
+     let db = Postgres.connect(url)?                  // Postgres.t
+     let cache = Sqlite.connect("sqlite:cache.db")?   // Sqlite.t, di program yang sama
      let users = db->Query.all(activeUsers)?
+     let findUser = (db: Sql.t<'d>, id: string) => ...   // untuk driver apa pun
      ```
+     - Damaera menanyakan `Postgres.Sql.t` yang "extend" `Sql.t`. Hex
+       tidak punya subtype, jadi hubungan itu ditulis sebagai parameter
+       tipe; namanya `Postgres.t`. Parameter yang hanya menjadi tanda
+       sudah dipakai di stdlib (`Alpine.var<'a>`).
+     - `Sql` (`execute`, `transaction`, `sqlError`) dan `Query` menerima
+       `Sql.t<'d>` apa pun. Fungsi khusus satu driver menerima tipe
+       driver itu saja, jadi tidak bisa dipanggil dengan database lain.
+     - Isi `Sql.t` saat jalan tidak berubah (record fungsi milik driver,
+       D87); parameternya hanya ada di tipe.
+     - Satu variabel tidak bisa berisi "Postgres atau SQLite". Program
+       yang memilih saat jalan menulis fungsi generik yang dipanggil
+       dari dua cabang, atau varian `Pg(Postgres.t) | Lite(Sqlite.t)`.
      - Ini menggantikan `Postgres.Driver.connect` (D116 b) untuk driver
        bawaan.
      - **Driver pihak ketiga tetap `Mysql.Driver.connect(url)`,** karena
@@ -2988,28 +3001,145 @@ Masih di sini (2026-11-14):
      `Sql.connect` tidak ada yang membaca skema. `[sql]` atau `[db]` di
      `hex.toml` menjadi error yang menyarankan bentuk di kode, supaya
      tidak diam-diam diabaikan.
-  5. **Dialek `Query`** (menggantikan `[db] dialects` di D102): SQL
-     dibuat saat build untuk dialek driver bawaan yang terjangkau dari
-     `main`. Kalau keduanya terjangkau, keduanya dibuat dan dipilih saat
-     jalan dari `Sql.t`, seperti di D102.
-     - Ekspresi yang tidak bisa diterjemahkan untuk salah satu dialek
-       itu adalah error build yang menyebut dialeknya.
-     - `Query` dengan `Sql.t` dari driver pihak ketiga memberi `Error`
-       yang mengatakan dialeknya tidak dikenal. Dialek dari pustaka
-       ditinjau di M7 (D137).
-  6. **`hex db generate`** menulis migration untuk dialek yang sama
-     dengan (5), dengan `--dialect` untuk memilih sendiri. `hex db
-     migrate` memakai URL yang diberikan.
+  5. **Dialek `Query`** (menggantikan `[db] dialects` di D102). Yang
+     menjalankan query (`Query.all`, `first`, `run`, `migrate`) menerima
+     `Sql.t<'d>`, jadi dialeknya diketahui saat build di setiap
+     pemanggilan, sesudah generik dijadikan konkret (di `hex-codegen`).
+     - SQL dibuat untuk dialek yang dipakai program untuk menjalankan
+       query. Tidak ada daftar di `hex.toml`, dan tidak ada pilihan
+       dialek saat jalan.
+     - Nilai `query<'a>` tetap tanpa dialek: satu query bisa dijalankan
+       di dua database.
+     - Penerjemahan jadi dua langkah: saat cek tipe, lambda diubah
+       menjadi pohon tanpa dialek (error yang tidak bergantung dialek
+       muncul di sini); teks SQL per dialek ditulis saat generik
+       dijadikan konkret, lewat antarmuka dialek D137. Ini mengubah satu
+       kalimat D137: antarmuka itu dipanggil juga dari `hex-codegen`.
+     - Ekspresi yang tidak bisa ditulis untuk dialek yang dipakai adalah
+       error build yang menyebut dialeknya.
+     - `Query` dengan database driver pihak ketiga adalah error build di
+       pemanggilannya. Dialek dari pustaka ditinjau di M7 (D137).
+     - **Belum dibuktikan.** T180 dimulai dengan percobaan kecil bahwa
+       dua langkah ini jalan bersama cache compile (D69), sebelum
+       sisanya ditulis.
+  6. **Skema ditulis di kode.** Satu skema adalah daftar tabel satu
+     database, dengan dialeknya:
+     ```rescript
+     // src/tenant.hex
+     @deriving(table) type project = {...}
+     @deriving(table) type task = {...}
+
+     pub let schema = Postgres.schema("tenant", [projects, tasks])
+     ```
+     - `Postgres.schema` dan `Sqlite.schema` memberi `Query.schema<'d>`
+       dengan dialek driver-nya.
+     - Skema harus `let` di tingkat modul, dengan nama berupa literal
+       dan daftar tabel yang ditulis langsung. Selain itu error build,
+       karena `hex db` dan `hex build` membacanya tanpa menjalankan
+       program.
+     - Nama skema unik di satu paket (huruf kecil, angka, `-` dan `_`),
+       dan menjadi nama folder migration-nya.
+     - Satu program boleh punya beberapa skema, juga beberapa dengan
+       dialek yang sama (control plane dan database per client). Tabel
+       yang sama untuk dua dialek ditulis sebagai dua skema.
+     - `hex db generate` memberi peringatan untuk tabel yang tidak ada
+       di skema mana pun.
+     - Driver pihak ketiga belum punya `schema`, sampai dialek dari
+       pustaka ada (M7).
+  7. **Folder migration dan `hex db`.**
+     ```
+     migrations/
+       control/   0001_init.sql  0002_add_plan.sql  snapshot.json
+       tenant/    0001_init.sql                     snapshot.json
+     ```
+     - `migrations/<nama>/` ada di root paket dan di-commit.
+     - `hex db generate [nama]` untuk semua skema paket atau satu skema.
+       Aturan D102 tetap: dibandingkan dengan snapshot, rename
+       ditanyakan atau `--rename`, perubahan yang membuang data butuh
+       konfirmasi, file boleh diubah tangan.
+     - `hex db generate --check` keluar dengan status bukan nol kalau
+       ada skema yang berubah tanpa migration, untuk CI.
+     - `hex db migrate [nama] --url <url>` dan `hex db push [nama] --url
+       <url>`. `[nama]` boleh ditinggal kalau paket punya satu skema.
+       URL juga dibaca dari `DATABASE_URL`, dan tidak pernah ditulis di
+       `hex.toml`. Skema URL yang tidak cocok dengan dialek skemanya
+       adalah error.
+     - Di workspace: `-p <member>` (D110).
+  8. **`Query.migrate(db, schema)`** bertipe `(Sql.t<'d>,
+     Query.schema<'d>) => result<unit, Sql.sqlError>`, untuk database
+     yang baru ada saat program jalan.
+     ```rescript
+     let onboard = (control: Postgres.t, name: string) => {
+       let url = createDatabase(control, name)?   // SQL milik program
+       let db = Postgres.connect(url)?
+       db->Query.migrate(Tenant.schema)?
+       db->Tenant.seed?
+     }
+     ```
+     - `hex build` menaruh isi `migrations/<nama>/` di binary sebagai
+       bagian dari nilai skema. Ini pekerjaan baru: sekarang belum ada
+       cara menanam file pengguna, dan yang ditambah hanya untuk ini.
+     - Yang dijalankan adalah migration yang belum tercatat di tabel
+       riwayat, berurutan, masing-masing di dalam transaksi. Sama dengan
+       `hex db migrate`, dan aman dijalankan berulang.
+     - Dua proses yang menjalankannya bersamaan tidak boleh menjalankan
+       satu migration dua kali. Caranya per dialek ditentukan di T183.
+     - Riwayat yang memuat migration yang tidak ada di binary (database
+       lebih baru dari program) adalah `Error` yang menyebutnya.
+     - Database client yang sudah ada dimigrasi oleh kode program saat
+       versi baru jalan (daftar client dibaca dari control plane, lalu
+       `Query.migrate` satu per satu). `hex db` tidak tahu daftar itu.
+  9. **Seed** adalah kode Hex biasa; tidak ada `hex db seed`.
+     - Data yang wajib ada di setiap database (role, pengaturan bawaan)
+       ditulis di file migration (D102), jadi ikut ke database baru.
+     - Data contoh atau data awal per client adalah fungsi yang memakai
+       `Query.insert`, dipanggil sesudah `Query.migrate` atau dari
+       sub-perintah program.
+  10. **Satu paket per database** tetap bisa dan tidak wajib: paket itu
+      berisi tabel, skema, `migrations/` dan seed-nya, dan dipakai
+      beberapa aplikasi di satu workspace (D110). `migrations/` milik
+      paket dependency dibaca dari paket itu saat build.
+  11. **Skema di beberapa tempat dalam satu workspace** (Damaera: skema
+      di root monorepo dan skema di dalam member, dua lokasi, bagaimana
+      aturannya?). Aturannya satu: **skema milik paket yang
+      menuliskannya, dan foldernya di paket itu.**
+      ```
+      hex.toml               # [workspace], dan [package] kalau root juga paket
+      src/shared.hex         # Postgres.schema("shared", ...)
+      migrations/shared/     # milik paket root
+      api/
+        src/tenant.hex       # Postgres.schema("tenant", ...)
+        migrations/tenant/   # milik member api
+      ```
+      - Skema di `src/` root hanya ada kalau root juga paket (D110).
+        Root yang hanya `[workspace]` tidak punya skema, dan
+        `migrations/` di sana tidak dibaca.
+      - Tidak ada folder migration bersama: skema member tidak pernah
+        ditulis ke `migrations/` root, dan sebaliknya.
+      - Nama skema unik per paket, bukan per workspace. Dua paket boleh
+        sama-sama punya `main`; itu dua skema dengan dua folder.
+      - `hex db generate` dari root berjalan untuk semua member, seperti
+        `hex build`; `-p <member>`, atau dijalankan di dalam member,
+        untuk satu paket. `hex db migrate <nama>` dari root dengan nama
+        yang ada di dua paket adalah error yang meminta `-p`.
+      - Skema boleh memuat tabel dari paket dependency (`[Auth.users,
+        orders]`); migration untuk tabel itu ada di paket yang menulis
+        skemanya.
+      - Beberapa skema boleh dijalankan di satu database (skema milik
+        paket `auth` dan skema milik aplikasi). Tabel riwayat mencatat
+        skema sebagai `<paket>/<nama>`, jadi riwayatnya tidak bercampur.
 - **Harganya:**
   - `Sql.connect(url)` dengan satu argumen, yang dipakai contoh stdlib
     §6, hilang; contoh dan `examples/m5` berubah satu baris.
   - nama driver bawaan dan pihak ketiga berbeda satu segmen (1).
+  - fungsi yang menerima database menulis `Postgres.t` atau
+    `Sql.t<'d>`, bukan `Sql.t` (1).
 - **Yang digantikan:** D87 (a) dan (c); D116 (b) untuk driver bawaan;
-  bagian `[db] dialects` di D102; D136 poin 3; D138 (b).
+  bagian `[db] dialects` dan pilihan dialek saat jalan di D102; satu
+  kalimat D137 (5); D136 poin 3; D138 (b).
 - **Yang harus diubah:** stdlib §6 dan §8, reference §13 (`hex.toml`
-  tanpa `[sql]` dan `[db]`); `docs/plan-m6.md` T219, T223, T226, T182
-  dan T183.
-- **Status:** terbuka. Nama (a) dipilih dan `Sql.connect` dihapus (3).
-  Rincian lainnya menunggu keputusan Damaera; yang sedang dibahas: tipe
-  per driver (`Postgres.t` di samping `Sql.t`), dan dari mana `hex db`
-  tahu dialek dan tabelnya (5, 6)
+  tanpa `[sql]` dan `[db]`, folder `migrations/`); `docs/plan-m6.md`
+  T219, T223, T226 dan T179–T184.
+- **Status:** terbuka. Sudah diputuskan: nama (a), dan `Sql.connect`
+  dihapus (3). Rincian lainnya (1, 2, 4–11) usulan, menunggu keputusan
+  Damaera
