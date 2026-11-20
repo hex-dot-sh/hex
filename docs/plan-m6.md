@@ -9,7 +9,10 @@ hari itu juga sebagai D105–D108. Sesudahnya ditambah routing bertipe
 (D109), workspace (D110) dan dependency git (D111). D102 diputuskan
 hari itu juga. D25 masih terbuka. **Ditambah 2026-11-20 (D136):** std
 dipecah menjadi inti yang global dan modul `hex/...` yang di-import
-dengan `module X = import "..."` (fase F0b). Rencana M5 ada di
+dengan `module X = import "..."` (fase F0b). **Ditinjau 2026-11-20:**
+apa yang seharusnya di compiler dan apa yang di `hex/...`; hasilnya
+rincian (j)–(n) di D136 dan D137, semuanya masih usulan, dan catatan
+"Dari review" di tugas yang terkena. Rencana M5 ada di
 `docs/plan-m5.md`.
 
 Sumber:
@@ -124,7 +127,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
-| D136 | Std inti global (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`); semua `hex/...` bawaan compiler, termasuk `hex/postgres` dan `hex/sqlite`, lewat `module X = import "..."`, wajib per file, juga untuk paket pihak ketiga; `as` di `hex.toml` hilang; file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` tanpa import; migrasi langsung. Rincian (a)–(i) dikonfirmasi sebelum T221 | T219–T227 |
+| D136 | Std inti global (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`); semua `hex/...` bawaan compiler, termasuk `hex/postgres` dan `hex/sqlite`, lewat `module X = import "..."`, wajib per file, juga untuk paket pihak ketiga; `as` di `hex.toml` hilang; file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` tanpa import; migrasi langsung. Rincian (a)–(n) dikonfirmasi sebelum T221 ((l) sebelum T226) | T219–T227 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D135 | Server untuk htmx 4: cookie bertanda tangan, body streaming dan SSE, WebSocket server di `std` (`Http.WebSocket`), form dengan field file, JSON bertipe, file statis dan `Mime`, middleware dasar; tanpa helper session, form ke record, dan usulan stdlib lain | T212–T218 |
@@ -145,6 +148,8 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
 | D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 |
+| D136 (j)–(n) | Deriving butuh import modulnya; tipe error modul import keluar dari prelude; driver di-link hanya kalau di-import; `hex/query` dan `Http.Reply`; test penjaga lapisan | T220–T226 |
+| D137 | Letak penerjemah `Query` ke SQL: di compiler, di pustaka lewat kutipan, atau di compiler tetapi terpisah | T179–T183 |
 
 ## Arsitektur M6
 
@@ -162,8 +167,9 @@ lib/hex     modul hex/<nama>, lewat import (D136)
   postgres, sqlite   driver bawaan, dari packages/ (T226)
   path, process, toml, regex, compress
   htmx      Htmx untuk htmx 4 dan ekstensinya (D133, D134); tanpa Alpine
-  reply     Reply.t<'a>, Http.routes, Http.client, Http.Call (D109)
-  query     Query.* (D102)
+  reply     Reply.t<'a>, Http.routes, Http.client, Http.Call (D109);
+            usulan D136 (m): di bawah Http, tanpa path sendiri
+  query     Query.* (D102); usulan D136 (m): path hex/query
 hex-syntax
   import    module X = import "..." (D136)
 hex-types
@@ -171,7 +177,7 @@ hex-types
   resolve   alias import per file; dependency lewat kunci di hex.toml
   route     @deriving(route): parse, Client, href; cek path (D109)
   deriving  @deriving(table), tipe insert
-  query     penerjemahan lambda Query ke ekspresi SQL
+  query     penerjemahan lambda Query ke ekspresi SQL (letaknya: D137)
 hex-codegen
   cover     instrumentasi untuk -cover
 hex-cli
@@ -276,6 +282,11 @@ berubah.
 
   Test: `cargo test` penuh tanpa snapshot yang berubah, kecuali path file
   di pesan error.
+
+  Dari review (D136 n, kalau disetujui): satu test repo yang gagal kalau
+  file di `lib/core` menyebut modul `lib/hex`. Sekarang hanya
+  `prelude.hex` yang melanggarnya, lewat `httpError` (D136 k), jadi test
+  itu baru bisa hijau sesudah (k) diputuskan.
 - [ ] **T221: Sintaks `module X = import "..."`** (D136 poin 2, rincian
   b):
   - `import` di daftar kata kunci lexer;
@@ -284,7 +295,8 @@ berubah.
     error parser yang menyarankan memindahkannya ke atas file;
   - `hex fmt` mencetaknya apa adanya, satu per baris, dengan satu baris
     kosong sesudah kelompok import;
-  - rincian (a)–(i) D136 dikonfirmasi Damaera sebelum mulai.
+  - rincian (a)–(n) D136 dikonfirmasi Damaera sebelum mulai ((l) boleh
+    menunggu sampai T226).
 
   Test: snapshot parser untuk import yang sah, path bukan string, nama
   huruf kecil, dan import di tempat yang salah; `hex fmt` stabil.
@@ -304,6 +316,12 @@ berubah.
 
   Test: snapshot error per kasus (e); e2e yang sama dengan alias `Http`
   dan alias lain; peringatan import yang tidak dipakai.
+
+  Dari review (D136 j, kalau opsi A): `@deriving(sql)` dan
+  `@deriving(flags)` di file yang tidak meng-import `hex/sql` atau
+  `hex/flag` adalah error yang menyarankan baris import-nya; snapshot
+  error per deriving. `@deriving(table)` dan `@deriving(route)`
+  mengikuti aturan yang sama di T179 dan T172.
 - [ ] **T223: Import untuk paket dependency** (D136 poin 1, 2, rincian
   c):
   - `module W = import "acme/widget"` mencari kunci `"acme/widget"` di
@@ -333,6 +351,11 @@ berubah.
   - compiler mengenal `postgres://`, `postgresql://` dan `sqlite:` untuk
     `Sql.connect` tanpa `hex.toml`; modul driver D87 dibuat dari driver
     bawaan ditambah `[sql] schemes` dependency;
+  - dari review (D136 l, kalau opsi A): driver bawaan masuk modul driver
+    D87, dan ikut di-link, hanya kalau path-nya di-import di suatu file
+    program; scheme yang driver-nya tidak di-import memberi error yang
+    menyebut baris import-nya. Ukuran binary program yang hanya memakai
+    Postgres diukur dengan dan tanpa aturan ini;
   - `packages/postgres`, `packages/sqlite` dan arsipnya di
     `packages/registry` dihapus; `examples/m5/links/hex.toml` tanpa
     `[dependencies]` untuk keduanya;
@@ -380,6 +403,10 @@ berubah.
     snapshot-nya diperbarui;
   - nama modul `hex/...` tanpa import menjadi error (rincian e), dan nama
     global dari `hex.toml` (D73) dihapus;
+  - dari review (D136 k, kalau opsi A): `fsError`, `flagError` dan
+    `httpError` pindah dari `prelude.hex` ke `Fs`, `Flag` dan `Http`, dan
+    pola yang memakai konstruktornya di kode repo ikut dimigrasi oleh
+    alat yang sama;
   - README dan contoh di `CLAUDE.md` diperbarui.
 
   Test: `cargo test` penuh; snapshot codegen (`hex-codegen/tests`) tidak
@@ -397,6 +424,14 @@ berubah.
     `enumerate`, `reduce`, `find`, `some`, `every` dan `toArray`.
   - Rangkaian yang terlihat utuh difusi menjadi satu loop saat compile,
     tanpa objek iterator di heap.
+  - Dari review: tanpa pass fusi khusus. Sejak T200 closure yang dibuat
+    di pemanggil ditaruh di tempat panggilannya, dan sejak T202 `None`
+    tidak dialokasikan, jadi `Iter` ditulis sebagai Hex biasa di
+    `lib/core` dan diukur dengan `HEX_STATS`. Pola yang tidak lebur
+    diperbaiki di inliner umum (`inline.rs`), bukan dengan aturan untuk
+    `Iter`. `Some(int)` masih satu objek (T202), jadi bentuk iterator
+    yang memberi `option<int>` per langkah bergantung pada escape
+    analysis; bentuk yang mendorong nilai ke sebuah fungsi tidak.
   - Test: hasilnya sama dengan versi `Array`, dan statistik alokasi
     (`HEX_STATS`) nol untuk rangkaian yang difusi.
   - Bench di suite: `Iter` dibandingkan dengan loop tangan.
@@ -504,6 +539,12 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
 
   Test: snapshot render atribut, error tipe untuk target dan route yang
   salah, dan `examples/m5` yang naik ke htmx 4.
+
+  Dari review: `hex html-to-hex` (`html_to_hex.rs`) menyimpan kosakata
+  `Html`, `Attr` dan `Htmx` untuk kedua kalinya, dalam Rust. Tugas ini
+  menambah satu test yang membandingkan tabel konverter dengan item
+  `pub` di `lib/hex/attr.hex` dan `htmx.hex`, supaya keduanya tidak
+  berpisah saat naik ke htmx 4.
 - [ ] **T211: Ekstensi htmx 4** (D134): kosakata bertipe untuk ekstensi
   yang dipilih D134, tiap ekstensi satu modul kecil di bawah `Htmx`
   (misalnya `Htmx.Sse`, `Htmx.Multipart`, `Htmx.Preload`,
@@ -527,6 +568,10 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   - Tiga pertanyaan terbuka D109 diputuskan sebelum mulai.
   - Derive ini ditulis di atas lapisan refleksi internal (D112), yang
     dibuat di tugas ini atau di T179, mana yang lebih dulu.
+  - Dari review: hanya lewat lapisan refleksi itu, tanpa aturan route di
+    checker atau codegen di luarnya, supaya di M7 bisa pindah ke
+    `lib/hex` tanpa ditulis ulang. `Reply` dan `Http.Call` di bawah
+    `Http` (D136 m), dan derive ini butuh import `hex/http` (D136 j).
 
   Test:
   - snapshot error untuk `:param` tanpa field, tipe parameter yang tidak
@@ -617,6 +662,12 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   SSE dan WebSocket.
 
 ### F6. SQL bertipe (D102)
+
+Dari review: letak penerjemah `Query` ke SQL (di compiler seperti di
+bawah, di pustaka `hex/query` lewat kutipan lambda, atau di compiler
+tetapi terpisah di atas lapisan refleksi dengan dialek di belakang satu
+antarmuka) adalah D137, yang diputuskan sebelum T179. Tugas di bawah
+ditulis menurut D102 dan disesuaikan sesudahnya.
 
 - [ ] **T179: `@deriving(table)`** (D102): nilai `Query.table<'a>`,
   atribut `@table.*`, tipe kolom per dialek, tipe insert, dan

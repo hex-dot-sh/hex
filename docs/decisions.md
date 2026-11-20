@@ -60,7 +60,8 @@ Masih di sini (2026-11-14):
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
 | D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
 | D132 | diputuskan | T202 (bagian 1 dan 2); array record datar: M6 |
-| D136 | diputuskan; rincian (a)–(i) usulan | M6: F0b (T219–T227) |
+| D136 | diputuskan; rincian (a)–(n) usulan | M6: F0b (T219–T227) |
+| D137 | terbuka | M6: sebelum T179 (letak penerjemah `Query`) |
 
 ---
 
@@ -2564,6 +2565,58 @@ Masih di sini (2026-11-14):
     jadi tidak terpengaruh.
   - (i) **`hex html-to-hex`** menulis `module Html = import "hex/html"`
     dan `open Html` di atas hasilnya kalau diminta menulis file utuh.
+- **Rincian tambahan dari review 2026-11-20** (usulan, belum diputuskan;
+  diputuskan bersama (a)–(i) sebelum T221, kecuali (l) sebelum T226).
+  Review itu melihat arah sebaliknya dari poin 4: pengetahuan pustaka
+  yang ada di compiler dan prelude.
+  - (j) **Deriving milik modulnya.** `Json` global karena
+    `@deriving(json)`, tetapi `@deriving(sql)` dan `@deriving(flags)`
+    ditulis di compiler dengan cara yang sama (`lower/sql.rs`,
+    `lower/flags.rs`), sedangkan `Sql` dan `Flag` lewat import; M6
+    menambah `@deriving(table)` (`Query`) dan `@deriving(route)`
+    (`Http`).
+    - Opsi A: `@deriving(sql)`, `flags`, `table` dan `route` hanya sah di
+      file yang meng-import modulnya (`hex/sql`, `hex/flag`,
+      `hex/query`, `hex/http`); tanpa itu error yang menyarankan baris
+      import-nya. `@deriving(json)`, `from` dan trait bawaan tanpa import.
+    - Opsi B: deriving boleh tanpa import; hanya pemakaian nama modulnya
+      yang butuh import (rincian f seperti tertulis).
+    - Usulan: A, supaya ketergantungan sebuah file terlihat di file itu,
+      dan pemecahan runtime per modul nanti bisa membacanya.
+  - (k) **Tipe error modul import di prelude.** `prelude.hex`
+    mendefinisikan `fsError`, `flagError` dan `httpError`, dan
+    `httpError` memuat `Net.netError` dan `Tls.tlsError`. Jadi
+    `NotFound`, `Bind`, `Io`, `InvalidJson` adalah nama global di setiap
+    file, dan inti bergantung pada `Net` dan `Tls`.
+    - Opsi A: pindah ke modulnya (`Fs.fsError`, `Flag.flagError`,
+      `Http.httpError`); konstruktornya lewat alias (`Fs.NotFound(_)`)
+      atau `open`. `taskError` tetap di prelude, karena `Task` inti.
+    - Opsi B: tetap di prelude, sebagai pengecualian yang dicatat.
+    - Usulan: A. Ini mengubah pola seperti `| Error(NotFound(_))` di
+      kode pengguna, jadi ikut migrasi T225.
+  - (l) **Driver yang di-link** (masukan untuk poin 7). `Sql.connect(url)`
+    baru tahu scheme-nya saat jalan, jadi kalau compiler mengenal semua
+    scheme bawaan tanpa syarat (poin 3), setiap program yang memakai
+    `hex/sql` membawa SQLite juga; dead-strip tidak bisa membuangnya.
+    Sekarang binary hanya membawa yang dipakai: binary trees 866 KB,
+    server HTTP 2,6 MB, dari `libhex_runtime.a` 28,6 MB.
+    - Opsi A: driver bawaan di-link hanya kalau `hex/sqlite` atau
+      `hex/postgres` di-import di suatu file program; scheme yang
+      driver-nya tidak di-import memberi error yang menyebut baris
+      import-nya (saat build kalau URL-nya literal, selain itu saat
+      `Sql.connect`).
+    - Opsi B: seperti poin 3, semua driver bawaan selalu ikut.
+    - Usulan: A. Poin 3 berubah satu kalimat: `Sql.connect` tetap tidak
+      memanggil driver lewat namanya, tetapi driver-nya harus di-import
+      sekali di program.
+  - (m) **Path yang belum ada di poin 4.** Bagian arsitektur
+    `docs/plan-m6.md` menaruh `reply` dan `query` di `lib/hex`. Usulan:
+    `hex/query` untuk `Query` (D102), dan `Reply` di bawah `Http`
+    (`Http.Reply`, seperti `Http.Middleware`), tanpa path sendiri.
+  - (n) **Penjaga lapisan.** Rincian (f) membiarkan semua file `lib/`
+    saling melihat, jadi tidak ada yang menjaga inti tetap inti. Usulan:
+    satu test repo yang gagal kalau file di `lib/core` menyebut modul
+    `lib/hex`. Sekarang hanya prelude yang melanggarnya, lewat (k).
 - **Bukan bagian keputusan ini:** binary tidak mengecil karena pemisahan
   ini. Compiler sudah hanya memuat modul std yang disebut program, dan
   `hex-runtime` tetap satu crate yang membawa `ring`, `rustls` dan `h2`.
@@ -2579,5 +2632,39 @@ Masih di sini (2026-11-14):
   (a) hanya untuk driver pihak ketiga. Rencana: fase F0b di
   `docs/plan-m6.md` (T219–T227).
 - **Status:** diputuskan (Damaera, 2026-11-20), termasuk driver bawaan
-  dan `.test.hex` (poin 1, 3, 6, 7); rincian (a)–(i) usulan, dikonfirmasi
-  sebelum T221.
+  dan `.test.hex` (poin 1, 3, 6, 7); rincian (a)–(n) usulan, dikonfirmasi
+  sebelum T221 ((l) sebelum T226).
+
+## [2026-11-20] D137. Di mana penerjemah `Query` ke SQL berada (F6)
+- **Konteks:** D102 memutuskan `Query.*` dengan lambda yang
+  "diterjemahkan ke SQL saat build". Rencana M6 menaruh penerjemahnya di
+  `hex-types` (`query`: lambda ke ekspresi SQL), tipe kolom dan DDL per
+  dialek di `@deriving(table)`, dan migration di `hex-cli` (`hex db`).
+  Akibatnya compiler tahu dialek Postgres dan SQLite, daftar dialek ada
+  di `[db] dialects`, dan dialek ketiga (`hex/mysql`) butuh rilis
+  compiler. Ini muncul di review D136 (2026-11-20): pengetahuan sebuah
+  pustaka masuk ke compiler, sedangkan D112 sudah merencanakan lapisan
+  refleksi internal untuk `@deriving(table)` dan `@deriving(route)`.
+- **Opsi:**
+  - (a) **Seperti rencana:** semuanya di compiler. SQL adalah konstanta
+    di binary, dan ekspresi yang tidak bisa diterjemahkan adalah error
+    build.
+  - (b) **Kutipan di compiler, terjemahan di pustaka:** compiler hanya
+    mengubah lambda yang diberikan ke `Query.*` menjadi pohon ekspresi
+    bertipe, lewat lapisan refleksi D112; `hex/query`, ditulis dalam
+    Hex, menerjemahkannya ke SQL per dialek, sekali per tempat query
+    saat program mulai. Compiler tidak tahu SQL sama sekali, dan dialek
+    baru adalah pustaka. Harganya: SQL bukan konstanta build; error yang
+    bergantung dialek muncul saat start, bukan saat build; T184 (selisih
+    di bawah 2%) bergantung pada cache per tempat query. Ini mengubah
+    D102.
+  - (c) **Tetap di compiler, tetapi terpisah:** penerjemah menjadi modul
+    sendiri yang hanya memakai lapisan refleksi, dan setiap dialek ada
+    di belakang satu antarmuka (tipe kolom, kutipan nama, bentuk
+    `returning`, DDL). Sifat D102 tetap. Pindah ke pustaka ditinjau di
+    M7, saat deriving buatan pengguna (D112) dibuka.
+- **Usulan:** (c). D102 sudah diputuskan dan T184 bergantung pada SQL
+  yang konstan; (b) baru layak dinilai sesudah lapisan refleksi ada dan
+  terpakai oleh dua deriving. (c) menjaga jalan ke (b) tetap terbuka
+  tanpa menulis ulang.
+- **Status:** terbuka
