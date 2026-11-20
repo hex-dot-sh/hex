@@ -500,18 +500,8 @@ cek Linux hanya diperlukan di T226.
   - `cargo test` penuh (sub-agen): 778 lolos dan 1 gagal karena snapshot
     yang ditulis sebelum satu pesan diubah; sesudah dibetulkan file
     test itu lolos (54). Suite penuh tidak diulang sesudah itu.
-- [ ] **T223: Scope `hex/` tertutup** (D136 poin 1):
-  - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
-    error yang menyebut bahwa modul itu bawaan;
-  - `hex publish` dan registry menolak semua nama di scope `hex/`;
-  - nama dependency tetap seperti D73 (segmen terakhir, atau `as`);
-  - `[sql]` dan `[db]` di `hex.toml` adalah error yang menyarankan bentuk
-    di kode (D140 rincian 4); `sql_schemes` dihapus dari parser.
-
-  Test: `crates/hex-cli/tests/package.rs` dengan paket uji di luar scope
-  `hex/`, dan snapshot error.
 - [ ] **T226: `hex/postgres` dan `hex/sqlite` bawaan** (D136 poin 1 dan
-  7, D140 rincian 1–4; menggantikan D86 dan D87), sesudah T223:
+  7, D140 rincian 1–4; menggantikan D86 dan D87), sebelum T223 (D146):
   - letak SQLite diputuskan dulu (D136 poin 7): ukuran binary hello world
     dan `examples/m5` diukur dengan dan tanpa SQLite di-link;
   - `packages/postgres/src` pindah ke `lib/hex/postgres/`, dan
@@ -540,6 +530,20 @@ cek Linux hanya diperlukan di T226.
   database driver lain; ukuran binary yang tidak memakai SQLite tidak
   naik. Kalau runtime berubah: `bench/check.sh --stats-only` dan Linux
   arm64 `--quick`.
+- [ ] **T223: Scope `hex/` tertutup** (D136 poin 1), sesudah T226
+  (D146): sebelum T226 driver dan `examples/m5` masih memakai paket
+  `hex/...` dan `[sql] schemes`, jadi tugas ini akan merusak build:
+  - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
+    error yang menyebut bahwa modul itu bawaan;
+  - `hex publish` dan registry menolak semua nama di scope `hex/`;
+  - nama dependency tetap seperti D73 (segmen terakhir, atau `as`);
+  - `[sql]` dan `[db]` di `hex.toml` adalah error yang menyarankan bentuk
+    di kode (D140 rincian 4); `sql_schemes` dihapus dari parser, bersama
+    sisa `sql_drivers` di loader, resolver, checker dan codegen kalau
+    T226 belum membuangnya.
+
+  Test: `crates/hex-cli/tests/package.rs` dengan paket uji di luar scope
+  `hex/`, dan snapshot error.
 - [ ] **T227: File test `.test.hex`** (D136 poin 6):
   - `hex test` mencari `*.test.hex`, dan nama modulnya diambil dari
     bagian sebelum `.test` (`store.test.hex` menguji `Store`, dengan
@@ -1108,8 +1112,10 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   T192 boleh berjalan sejajar dengan F1–F3, asalkan modul yang sedang
   diubah tugas lain tidak didokumentasikan bersamaan.
 - **F0b sesudah T191,** dan sebelum T192, F1, F2, F6 dan F7. Urutannya
-  T219, T220, T222, T231, lalu T223, T226, T227 dan T224 satu per satu
-  (semuanya menyentuh resolver atau loader), dan T225 terakhir. F6 (SQL
+  T219, T220, T222, T231, lalu T226, T223, T227 dan T224 satu per satu
+  (semuanya menyentuh resolver atau loader), dan T225 terakhir. T223
+  sesudah T226 (D146): ia menolak paket `hex/...` dan `[sql]`, yang
+  dipakai driver sampai T226 selesai. F6 (SQL
   bertipe) menunggu
   T226, karena `Query` dibangun di atas driver bawaan.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh

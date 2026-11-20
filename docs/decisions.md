@@ -3438,3 +3438,48 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** reference §9 dan §13, stdlib §7 (nama file
   test); `docs/plan-m6.md` T231.
 - **Status:** diputuskan (Damaera, 2026-11-20)
+
+## [2026-11-20] D146. T223 tidak bisa dikerjakan sebelum T226 (urutan F0b)
+- **Konteks:** `docs/plan-m6.md` mengurutkan T223 (scope `hex/` tertutup)
+  sebelum T226 (`hex/postgres` dan `hex/sqlite` menjadi bawaan). Saat
+  T223 mau dimulai, tiga isinya ternyata menolak hal yang masih dipakai
+  repo sampai T226 selesai:
+  - **`"hex/..."` di `[dependencies]` menjadi error "modul itu bawaan".**
+    `hex/postgres` dan `hex/sqlite` belum bawaan (`lib/hex` belum punya
+    keduanya); `examples/m5/links/hex.toml`, test e2e-nya
+    (`hex add hex/sqlite`, `hex add hex/postgres`) dan `bench/db/run.sh`
+    masih mengambilnya dari `packages/registry/hex/`.
+  - **`[sql]` menjadi error dan `sql_schemes` dihapus.**
+    `packages/postgres/hex.toml` dan `packages/sqlite/hex.toml` memakai
+    `[sql] schemes`, dan `Sql.connect` memilih driver dari situ (D87)
+    lewat loader, resolver, checker dan codegen. `Sql.connect` baru
+    dihapus di T226 (D140 rincian 3).
+  - **`hex publish` menolak scope `hex/`:** tidak merusak apa pun, tetapi
+    arsip `packages/registry/hex/` tetap dibaca sampai T226.
+
+  Jadi T223 seperti tertulis membuat `cargo test` gagal dan
+  `examples/m5` tidak ter-build sampai T226 selesai. Sebaliknya, T226
+  tidak membutuhkan apa pun dari T223.
+- **Opsi:**
+  - (a) **Urutan ditukar:** T226 dulu, lalu T223 tanpa perubahan isi.
+    Sesudah T226 tidak ada lagi yang memakai `[sql]` atau paket
+    `hex/...`, jadi T223 tinggal pembersihan kecil dan tidak ada keadaan
+    antara yang rusak. Tugas berikutnya menjadi T226, yang besar,
+    menyentuh runtime, dan dimulai dengan mengukur letak SQLite (D136
+    poin 7).
+  - (b) **T223 dipecah:** sekarang hanya yang tidak bergantung pada
+    T226 (`hex publish` menolak `hex/`, `[db]` menjadi error, paket uji
+    di `package.rs` pindah ke scope lain); error `"hex/..."` di
+    `[dependencies]`, error `[sql]` dan penghapusan `sql_schemes` masuk
+    ke T226. Dua tugas lalu menyentuh hal yang sama, dan `[db]` ditolak
+    sementara `[sql]` masih diterima.
+  - (c) T223 dan T226 dikerjakan sebagai satu tugas.
+- **Usulan:** (a).
+- **Dipilih (Damaera, 2026-11-20):** (a). `docs/plan-m6.md` diubah: T223
+  pindah ke sesudah T226, di daftar F0b dan di "Urutan dan
+  ketergantungan".
+- **Catatan:** T227 dan T225 punya bentuk yang sama dan belum diperiksa
+  di kode: T227 menjadikan `_test.hex` error, sedangkan file test di
+  `examples/`, `packages/` dan `bench/` baru diganti nama di T225.
+  Diperiksa saat T227 dimulai.
+- **Status:** diputuskan (Damaera, 2026-11-20)
