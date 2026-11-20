@@ -1391,8 +1391,10 @@ Masih di sini (2026-11-14):
   # web/hex.toml
   [dependencies]
   contract = { workspace = true }   # seperti "workspace:*" di pnpm
-  "hex/postgres" = "2.3"
+  slugify = "1.2"
   ```
+  (Contoh dibetulkan 2026-11-20: semula `"hex/postgres" = "2.3"`, yang
+  sejak D136 dan D138 tidak ditulis di `[dependencies]`.)
 - **Rincian (a):**
   - **Satu `hex.lock` di root.** Resolusi dilakukan sekali untuk semua
     member, dan satu versi per paket berlaku di seluruh workspace.
@@ -1422,7 +1424,8 @@ Masih di sini (2026-11-14):
     lebih dulu (`hex fetch`, untuk build offline).
 - **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T187–T189). Dua
   pertanyaan lainnya (`[workspace.dependencies]`, `hex cache clean` dan
-  `hex fetch`) diputuskan sebelum T187.
+  `hex fetch`) diputuskan sebelum T187. `[workspace.dependencies]`
+  diusulkan di D139 (e).
 - **Yang harus diubah:** reference §13 (workspace) dan overview (`hex`
   dengan `-p`). Spec belum diperbarui (T154).
 - **Status:** diputuskan (Damaera, 2026-11-14)
@@ -1483,7 +1486,10 @@ Masih di sini (2026-11-14):
   - apakah `branch` diizinkan, atau hanya `tag` dan `rev`.
 - **Keputusan:** (a), di M6 (`docs/plan-m6.md`, T190). Dua pertanyaan
   lainnya (bentuk `hex add`, dan apakah `branch` diizinkan) diputuskan
-  sebelum T190.
+  sebelum T190; keduanya diusulkan di D139 (c) dan (d). D139 juga
+  mengusulkan sub-folder repo (`dir`) dan mengganti kalimat "nama modul
+  dari segmen terakhir URL" di atas: namanya dari kunci di
+  `[dependencies]`, yaitu nama paket.
 - **Yang harus diubah:** reference §13 (`[dependencies]` dengan `git`).
   Spec belum diperbarui (T154).
 - **Status:** diputuskan (Damaera, 2026-11-14)
@@ -2753,3 +2759,126 @@ Masih di sini (2026-11-14):
   `docs/plan-m6.md` fase F0b: T221 batal, T222–T225 mengecil.
 - **Status:** diputuskan (Damaera, 2026-11-20), termasuk rincian (a)
   dan (b)
+
+## [2026-11-20] D139. Paket dari git: sub-folder, `hex add`, `branch`, dan `[workspace.dependencies]` (F7)
+- **Konteks:** Damaera menanyakan cara memasang paket dari tempat lain
+  (GitHub, folder), seperti `"github.com/gofiber/fiber/v3"` di Go, dan
+  cara kerja monorepo. Sumbernya sendiri sudah diputuskan:
+  - folder: `path` (D72, sudah ada);
+  - registry: versi, dengan registry lain lewat `[registry]` `path` atau
+    `url` (D72, sudah ada);
+  - git: D111 (T190, belum dibuat);
+  - monorepo: workspace, D110 (T187–T189, belum dibuat).
+
+  Yang belum:
+  - **Paket di sub-folder repo.** D111 mengandaikan satu repo berisi satu
+    paket. `fiber/v3`, atau satu member dari workspace orang lain, tidak
+    bisa ditunjuk.
+  - **Nama.** D111 menulis "nama modul dari segmen terakhir URL", tetapi
+    contohnya memakai kunci `slugify` untuk repo `hex-slugify`. Dengan
+    sub-folder, segmen terakhir URL adalah nama repo, bukan nama paket.
+  - **Tiga pertanyaan terbuka:** bentuk `hex add` untuk git dan apakah
+    `branch` diizinkan (D111), dan `[workspace.dependencies]` (D110).
+  - **Contoh D110** menulis `"hex/postgres" = "2.3"` di `[dependencies]`,
+    yang sejak D136 dan D138 tidak ditulis di sana.
+- **Usulan:**
+  - (a) **Sub-folder ditulis dengan `dir`.**
+    ```toml
+    [dependencies]
+    fiber = { git = "https://github.com/gofiber/fiber", tag = "v3.0.0", dir = "v3" }
+    ```
+    Opsi lain dan mengapa tidak diusulkan:
+    - `path` di samping `git`: `path` jadi punya dua arti (folder di
+      mesin ini, dan folder di dalam repo);
+    - seperti Cargo, mencari paket bernama itu di seluruh repo: seluruh
+      repo harus dibaca, dan dua paket bernama sama jadi ambigu;
+    - seperti Go, folder menjadi bagian URL: di host dengan grup
+      bertingkat (GitLab) tidak bisa diketahui di mana repo berakhir.
+
+    Rincian:
+    - `dir` relatif terhadap root repo, tanpa `..`. Kalau tidak ada
+      `hex.toml` di sana, error-nya menyebut folder di repo itu yang
+      punya `hex.toml`.
+    - Unduhan, cache dan sha256 tetap per commit untuk seluruh repo
+      (D111); `dir` hanya memilih. Dua paket dari satu repo pada satu
+      commit adalah satu unduhan. `hex.lock` mencatat `dir`.
+    - Dependency paket itu dibaca dari commit yang sama: `path` yang
+      tetap di dalam repo, dan `{ workspace = true }` kalau repo itu
+      workspace (`hex.toml` di root repo dibaca untuk `members` dan
+      `[workspace.dependencies]`). `path` yang keluar dari repo adalah
+      error.
+    - `hex.lock` milik repo itu tidak dipakai: yang berlaku lock milik
+      program yang memakainya, seperti untuk paket registry.
+    - Satu paket (URL dan `dir` yang sama) pada dua commit berbeda di
+      satu program adalah error yang menunjuk kedua barisnya.
+  - (b) **Kunci di `[dependencies]` adalah nama paket,** yaitu `name` di
+    `hex.toml` paket itu, seperti yang sudah ditulis `hex add --path`.
+    Kunci yang berbeda adalah error yang menyebut nama yang benar. Nama
+    modul di kode diambil dari kunci itu atau dari `as` (D73), bukan
+    dari URL. Ini menggantikan kalimat "segmen terakhir URL" di D111.
+  - (c) **`hex add` untuk git punya dua bentuk** yang menulis baris yang
+    sama:
+    ```
+    hex add --git https://github.com/gofiber/fiber --tag v3.0.0 --dir v3
+    hex add github.com/gofiber/fiber@v3.0.0 --dir v3
+    ```
+    - Bentuk pertama sejajar dengan `hex add --path` yang sudah ada:
+      `--git <url>` dengan salah satu dari `--tag`, `--rev`, `--branch`,
+      ditambah `--dir` dan `--as`.
+    - Bentuk kedua untuk kasus yang paling sering. Argumen yang segmen
+      pertamanya berisi titik adalah host git, dibaca sebagai
+      `https://<argumen>`. Nama paket registry tidak boleh berisi titik,
+      jadi keduanya tidak pernah tertukar.
+    - `@<ref>` dicari di remote sebagai tag, lalu branch, lalu sha
+      commit. Yang ditemukan ditulis terang di `hex.toml` sebagai `tag`,
+      `branch` atau `rev`.
+    - Tanpa `@<ref>`: tag semver tertinggi (`v1.2.3` atau `1.2.3`). Kalau
+      repo tidak punya tag semver, error yang meminta `@<tag>`,
+      `--branch` atau `--rev`. Branch utama tidak pernah dipilih diam-diam.
+    - Sub-folder tidak ditebak dari argumen (alasan yang sama dengan
+      (a)): selalu `--dir`.
+    - `hex add` mengunduh commit itu, membaca `hex.toml` di `dir` untuk
+      nama paketnya (b), menulis satu baris dan memperbarui `hex.lock`.
+      Kalau gagal, `hex.toml` tidak berubah, seperti sekarang.
+  - (d) **`branch` diizinkan.** Gunanya memakai perbaikan yang belum
+    diberi tag. Build tetap bisa diulang, karena `hex.lock` mencatat sha
+    dan hanya `hex update` yang memindahkannya (D111). Opsi lain: hanya
+    `tag` dan `rev`, dengan `rev` untuk kasus itu.
+  - (e) **`[workspace.dependencies]` ada.** Dengan satu `hex.lock`, dua
+    member yang menulis tag berbeda untuk satu repo adalah error (a);
+    satu tempat untuk menulisnya mencegah itu.
+    ```toml
+    # hex.toml di root
+    [workspace]
+    members = ["api", "web", "contract"]
+
+    [workspace.dependencies]
+    fiber   = { git = "https://github.com/gofiber/fiber", tag = "v3.0.0", dir = "v3" }
+    slugify = "1.2"
+
+    # web/hex.toml
+    [dependencies]
+    contract = { workspace = true }   # member
+    fiber    = { workspace = true }   # dari [workspace.dependencies]
+    ```
+    - `{ workspace = true }` berarti "ambil dari workspace": member
+      bernama itu, atau baris bernama itu di `[workspace.dependencies]`.
+      Nama yang ada di keduanya adalah error di `hex.toml` root.
+    - Member boleh menambah `as`: `{ workspace = true, as = "F" }`.
+    - Member tetap boleh menulis sumbernya sendiri.
+    - `hex add` di dalam member tetap menulis ke `hex.toml` member itu
+      (D110).
+  - (f) **Pembetulan:** contoh D110 memakai paket pihak ketiga, bukan
+    `"hex/postgres"`; D111 merujuk ke sini untuk nama dan kedua
+    pertanyaannya.
+- **Yang tidak diusulkan:**
+  - URL repo sebagai nama paket di kode, seperti Go: sudah ditolak di
+    D111 (b), dan D138 memutuskan tidak ada `import`.
+  - Dependency dari arsip `tar.gz` di sembarang URL: git dan registry
+    sudah menutup kebutuhannya.
+  - `hex fetch` dan `hex cache clean` tidak dibahas di sini; tetap
+    diputuskan sebelum T189 (D110).
+- **Yang harus diubah:** reference §13 (`dir`, kunci adalah nama paket,
+  `[workspace.dependencies]`), bantuan `hex add`; `docs/plan-m6.md` T187
+  dan T190.
+- **Status:** terbuka (usulan; menunggu keputusan Damaera)

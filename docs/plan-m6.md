@@ -28,7 +28,9 @@ Sumber:
 - D25 (`Fs.open`), D86–D87 (driver `Sql`), D88 (target), D92 (`Date`),
   D95 (`Sql` seperti Turso), D101 (diganti D133), D102 (SQL bertipe),
   D104 (`Http.Body`), D133 dan D134 (htmx 4, tanpa Alpine dan island),
-  D136 (std inti dan modul bawaan), D138 (tanpa `import`).
+  D136 (std inti dan modul bawaan), D138 (tanpa `import`), D139 (paket
+  dari sub-folder repo git, `hex add` untuk git, dan
+  `[workspace.dependencies]`; masih usulan).
 
 ## Titik awal (perkiraan, saat M5 selesai)
 
@@ -151,6 +153,8 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
 | D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 |
+| D139 | Paket dari git: `dir` untuk sub-folder repo, kunci adalah nama paket, bentuk `hex add` untuk git, `branch`, dan `[workspace.dependencies]` | T187, T190 |
+| D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
 
 ## Arsitektur M6
 
@@ -671,7 +675,7 @@ penerjemah.
   ulang dengan `Query`. Selisihnya dengan `Sql.execute` harus di bawah
   2%, karena SQL-nya konstanta. Hasilnya masuk suite dan penjaganya.
 
-### F7. Paket (D110, D111)
+### F7. Paket (D110, D111, D139)
 
 - [ ] **T187: Manifest dan lock workspace** (D110):
   - `[workspace] members` di `hex.toml` root, dan root boleh juga paket;
@@ -679,12 +683,17 @@ penerjemah.
   - satu `hex.lock` di root, dengan satu resolusi dan satu versi per
     paket di seluruh workspace;
   - `hex add` di dalam member menulis ke `hex.toml` member itu dan ke
-    lock di root.
+    lock di root;
+  - `[workspace.dependencies]` di root (D139 e, usulan): `{ workspace =
+    true }` di member mengambil member bernama itu atau baris bernama
+    itu di sana, boleh dengan `as`; nama yang ada di keduanya adalah
+    error di root.
 
   Ketergantungan melingkar tetap error, dengan saran memakai paket
-  kontrak. `[workspace.dependencies]` diputuskan sebelum mulai. Test:
-  snapshot error untuk member yang tidak ada, siklus, dan versi yang
-  bentrok; lock yang sama dari direktori mana pun.
+  kontrak. Test: snapshot error untuk member yang tidak ada, siklus,
+  versi yang bentrok, `{ workspace = true }` yang tidak ada di mana pun,
+  dan nama yang ada di member dan di `[workspace.dependencies]`; lock
+  yang sama dari direktori mana pun.
 - [ ] **T188: Perintah dari root dan `target/` bersama** (D110):
   - `hex build`, `test`, `fmt` dan `check` untuk semua member, atau
     `-p <member>`;
@@ -704,19 +713,33 @@ penerjemah.
 
   Test: arsip hasil publish tidak berisi `workspace = true`, dan build
   offline setelah `hex fetch`.
-- [ ] **T190: Dependency git** (D111):
+- [ ] **T190: Dependency git** (D111; D139 a–d masih usulan dan
+  diputuskan sebelum mulai):
   - `{ git, tag | rev | branch }` dan `as`;
-  - `hex.lock` mencatat sha commit dan sha256 isinya;
+  - `dir` untuk paket di sub-folder repo (D139 a): relatif terhadap root
+    repo, tanpa `..`; `path` dan `{ workspace = true }` milik paket itu
+    dibaca dari commit yang sama, dan `path` yang keluar dari repo
+    adalah error;
+  - kunci di `[dependencies]` adalah nama paket di `hex.toml`-nya, dan
+    nama modul diambil dari kunci itu atau `as`, bukan dari URL
+    (D139 b);
+  - `hex.lock` mencatat sha commit, sha256 isinya dan `dir`;
   - arsip per commit lewat `curl` untuk GitHub, GitLab dan Codeberg,
     dan perintah `git` untuk host lain dan repo privat;
-  - cache di `~/.hex/cache/git/`;
-  - `hex update` untuk `branch`;
+  - cache di `~/.hex/cache/git/`, sekali per commit untuk seluruh repo;
+  - `hex update` untuk `branch` (D139 d);
   - publish ditolak untuk paket dengan dependency git;
-  - bentuk `hex add` untuk git, dan apakah `branch` diizinkan,
-    diputuskan sebelum mulai.
+  - `hex add --git <url>` dengan `--tag`, `--rev` atau `--branch`,
+    ditambah `--dir` dan `--as`; dan bentuk pendek `hex add
+    github.com/ana/hex-slugify@v1.2.0`, dengan tag semver tertinggi
+    kalau `@<ref>` tidak ditulis (D139 c).
 
   Test: repo git lokal (`file://`) tanpa jaringan, tag yang dipindah
   memberi error checksum, dan paket native dari git dibuild dari sumber.
+  Untuk D139: paket di sub-folder, member dari repo yang berupa
+  workspace, dua paket dari satu repo dengan satu unduhan, dan snapshot
+  error untuk `dir` tanpa `hex.toml`, kunci yang bukan nama paket, satu
+  paket pada dua commit, dan `hex add` ke repo tanpa tag semver.
 
 ### F8. Penutup
 
