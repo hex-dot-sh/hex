@@ -2577,7 +2577,8 @@ Masih di sini (2026-11-14):
   ditolak):
   - (a) **Arti "murni" di poin 4** adalah daftar `core` di stdlib §3,
     bukan semua modul tanpa io. `Path`, `Url`, `Duration`, `Regex`,
-    `Toml` dan `Html` tetap lewat import, walaupun murni.
+    `Toml` dan `Html` adalah modul bawaan `hex/...`, walaupun murni
+    (semula "tetap lewat import"; diganti mengikuti D138).
   - (b) **Letak import:** hanya di tingkat atas file, sebelum item lain,
     seperti Go. Import di dalam `module X = { ... }` atau di tengah file
     adalah error yang menyarankan memindahkannya ke atas. `hex fmt` tidak
@@ -2589,7 +2590,7 @@ Masih di sini (2026-11-14):
     `"hex/postgres/pool"`. D80 tetap: path dicari di `hex.toml` paket yang
     meng-import.
   - (d) **Modul paket sendiri tidak berubah:** `src/store.hex` tetap
-    `Store` tanpa import (reference §9).
+    `Store`, seperti sekarang (reference §9).
   - (e) **Error dan peringatan:**
     - nama modul yang ada di `hex/...` tetapi tidak di-import: error
       "`Http` is not imported", dengan saran baris importnya, dan code
@@ -2607,7 +2608,8 @@ Masih di sini (2026-11-14):
     `@deriving(flags)`, modul driver D87) memanggil modul bawaan langsung
     tanpa import di file pengguna.
   - (g) **Letak file:** `lib/std/` dipecah menjadi `lib/core/` (global)
-    dan `lib/hex/` (lewat import), sesuai path-nya.
+    dan `lib/hex/` (modul bawaan, dipakai dengan namanya), sesuai
+    path-nya.
   - (h) **Spec:** contoh yang berupa file utuh menulis importnya; potongan
     pendek boleh tanpa import. Test korpus hanya mem-parse blok spec,
     jadi tidak terpengaruh.
@@ -2686,7 +2688,8 @@ Masih di sini (2026-11-14):
   digantikan D138 (2026-11-20):** poin 2 (sintaks `import`), kata "lewat
   import" di poin 4, dan rincian (b), (e), (f), (i) dan (j) tidak berlaku
   lagi; (c), (h) dan (l) berubah; sisanya tetap. Rincian (a), (d) dan (g)
-  masih usulan.
+  diputuskan seperti tertulis (Damaera, 2026-11-20), dengan kata "lewat
+  import" diganti mengikuti D138.
   **Poin 3 digantikan D140 (2026-11-20):** `Sql.connect` dihapus, dan
   compiler tidak mengenal skema URL.
 
