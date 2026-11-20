@@ -141,6 +141,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D140 | Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.connect` dihapus; `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`, dan dialek `Query` dari tipe itu saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml` (menggantikan D87, D138 b, dan bagian dialek D102) | T219, T222, T223, T226, T179–T184, T228 |
 | D25 | `Fs.openFile`, bukan `Fs.open`: `open` tetap kata kunci | T154, T160 |
 | D114 | Contoh di `## Examples` dijalankan `hex test` (ekspresi `bool` harus `true`), juga untuk paket pengguna; hanya melihat item `pub`; pagar `hex ignore` dilewati | T192 |
+| D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (salinan bawaan yang tidak wajib, file sendiri di `public/`, atau CDN), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T216 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D135 | Server untuk htmx 4: cookie bertanda tangan, body streaming dan SSE, WebSocket server di `std` (`Http.WebSocket`), form dengan field file, JSON bertipe, file statis dan `Mime`, middleware dasar; tanpa helper session, form ke record, dan usulan stdlib lain | T212–T218 |
@@ -159,7 +160,6 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
-| D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 || D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
 
 ## Arsitektur M6
 
@@ -197,7 +197,8 @@ hex-codegen
   query     teks SQL per dialek saat generik dijadikan konkret, lewat
             antarmuka dialek; migration ditaruh di binary (D140)
 hex-cli
-  build     htmx.js dan ekstensi ditanam di binary, kalau D134 memilihnya
+  build     salinan bawaan htmx.js dan ekstensinya, masuk ke binary
+            kalau program memakainya (D134)
   dev       reload browser lewat SSE
   db        hex db generate, migrate, push; skema dibaca dari kode,
             migrations/<nama>/ per paket (D140)
@@ -503,7 +504,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   memakainya (e2e, `check.rs`, `html_to_hex`). Mengubah perilaku `hex
   html-to-hex`, jadi snapshot-nya diperbarui di tugas yang sama. Test:
   `cargo test` penuh, dan `examples/m5` jalan dengan kedua backend.
-- [ ] **T210: `Htmx` untuk htmx 4** (D133, D134, sesudah D134 diputuskan):
+- [ ] **T210: `Htmx` untuk htmx 4** (D133, D134):
   - periksa dulu apa yang `Htmx` M5 (T128) sudah punya, dibandingkan
     dengan `four.htmx.org`;
   - atribut inti: `hx-action`, `hx-method`, `hx-query`, `hx-status`,

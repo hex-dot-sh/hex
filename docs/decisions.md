@@ -2427,7 +2427,30 @@ Masih di sini (2026-11-14):
   `hx-multipart`, `hx-preload`, `hx-history-cache`, `hx-head`,
   `hx-targets`, `hx-download`, `hx-pending`); `htmx.js` v4 dan
   ekstensinya ditanam di binary dengan versi dikunci di `hex.toml`.
-- **Status:** terbuka; diputuskan sebelum T210.
+- **Keputusan (Damaera, 2026-11-20):**
+  - **`hx-live`: (b).** Kosakata kecil bertipe (`Htmx.Live.class`,
+    `text`, `hidden`, `toggle`, `take`) ditambah jalan keluar
+    `Htmx.Live.unchecked(expr)`.
+  - **Ekstensi: semua ekstensi inti,** termasuk `hx-ws`, karena server
+    WebSocket masuk M6 lewat D135: `hx-sse`, `hx-ws`, `hx-multipart`,
+    `hx-preload`, `hx-history-cache`, `hx-head`, `hx-targets`,
+    `hx-download` dan `hx-pending`. `hx-alpine-compat` tidak.
+  - **`htmx.js`: terserah pengguna** (Damaera: "mungkin terserah
+    user?"), dengan tiga cara:
+    - salinan bawaan yang ikut rilis compiler, dilayani lewat satu
+      baris di router dan `Htmx.script()` di layout; hanya masuk ke
+      binary kalau dipakai. Bentuk persisnya di T210;
+    - file sendiri di `public/` dengan tag `<script>` yang ditulis
+      sendiri;
+    - CDN, dengan tag `<script>` yang ditulis sendiri.
+
+    `Htmx` punya konstanta versi htmx yang ditargetkannya. Tidak ada
+    kunci versi di `hex.toml` (berbeda dari usulan di atas).
+  - **Folder `public/`** dilayani lewat `Http.static` (T216) yang
+    ditulis di router, bukan otomatis. **Layout** adalah fungsi Hex
+    biasa yang mengembalikan `Html.t`; JS dan CSS sendiri adalah file di
+    `public/` yang disebut di sana. Tidak ada halaman layout khusus.
+- **Status:** diputuskan (Damaera, 2026-11-20)
 
 ## [2026-11-20] D135. Server web untuk htmx 4: SSE, WebSocket, form, JSON dan cookie di `Http` (T212–T218)
 - **Konteks:** htmx 4 dengan ekstensinya (D133, D134) hanya berguna kalau
