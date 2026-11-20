@@ -3384,3 +3384,57 @@ Masih di sini (2026-11-14):
   bahwa modul itu menutup modul inti atau bawaan, dengan test yang
   menegaskan perilakunya. D138 (a) dibaca dengan urutan ini.
 - **Status:** diputuskan (Damaera, 2026-11-20)
+
+## [2026-11-20] D145. Nama modul dari nama file saja: folder tidak ikut, dan huruf pertama dibesarkan (menggantikan D14)
+- **Konteks:** sekarang nama modul diturunkan dari path dengan mengubah
+  bentuknya (D14): `http_client.hex` adalah `HttpClient`, dan
+  `src/net/http.hex` adalah `Net.Http`. Yang ditulis di kode tidak sama
+  dengan yang ada di disk. Damaera, saat membahas urutan modul (D144):
+  nama file seharusnya nama modul; folder tidak perlu ikut, supaya
+  memindahkan file antar-folder tidak mengubah kode; dan huruf besar
+  cukup sebagai konvensi, dengan aturan aslinya membesarkan huruf
+  pertama saja, seperti OCaml.
+- **Pembanding:** ReScript dan OCaml (dune dengan `include_subdirs
+  unqualified`) persis begini: folder hanya untuk merapikan, dan modul
+  adalah nama file dengan huruf pertama besar. Elm dan Haskell memakai
+  folder sebagai bagian nama dan memaksa huruf besar. Usulan sebelumnya
+  di percakapan ini (file dipaksa PascalCase, folder tetap bagian nama)
+  tidak dipilih.
+- **Keputusan (Damaera, 2026-11-20):**
+  1. **Folder tidak ikut ke nama modul.** `src/net/Http.hex` adalah
+     `Http`, bukan `Net.Http`. Modul bersarang tetap ada lewat `module
+     X = { ... }` di dalam file.
+  2. **Nama modul adalah nama file tanpa `.hex`, dengan huruf pertama
+     dibesarkan,** dan tidak diubah selain itu:
+     | File | Modul |
+     |---|---|
+     | `Http.hex`, `http.hex` | `Http` |
+     | `HttpClient.hex`, `httpClient.hex` | `HttpClient` |
+     | `http_client.hex` | `Http_client` |
+  3. **Konvensinya huruf besar** (`HttpClient.hex`), tidak dipaksa.
+  4. **Nama modul unik di satu paket.** Dua file yang memberi nama modul
+     yang sama (`admin/Users.hex` dan `api/Users.hex`, atau `Http.hex`
+     dan `http.hex`) adalah error yang menunjuk keduanya.
+  5. **Folder `testdata/` tidak dibaca sebagai modul.**
+  6. **Dependency tetap di bawah nama paketnya:** `Slugify.Text`,
+     `Postgres.Driver`.
+  7. **File test** mengikuti nama modulnya: `HttpClient.test.hex`
+     menguji `HttpClient` (T227).
+- **Yang diterima bersama keputusan ini:**
+  - nama yang lebih spesifik saat dua folder punya file bernama sama
+    (`AdminUsers.hex`), seperti di ReScript;
+  - menutup modul bawaan atau inti tanpa sengaja jadi lebih mudah:
+    `src/db/sql.hex` dulu `Db.Sql`, sekarang `Sql`. Karena nama sendiri
+    menang tanpa error (D144), pesan yang menjelaskannya menjadi wajib,
+    dan dikerjakan di tugas yang sama;
+  - `http_client.hex` berganti arti dari `HttpClient` menjadi
+    `Http_client`; file satu kata (`store.hex`, `main.hex`) tidak
+    berubah;
+  - loader membaca seluruh `src/` sekali untuk membuat daftar file,
+    karena folder tidak lagi menunjukkan letak modul.
+- **Yang digantikan:** D14 (folder sebagai bagian nama modul, dan
+  pengubahan `snake_case` menjadi `PascalCase`); urutan "file, lalu
+  folder" di D29 tidak punya arti lagi untuk folder.
+- **Yang harus diubah:** reference §9 dan §13, stdlib §7 (nama file
+  test); `docs/plan-m6.md` T231.
+- **Status:** diputuskan (Damaera, 2026-11-20)

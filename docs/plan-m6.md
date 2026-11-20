@@ -113,7 +113,7 @@ Penomoran tugas melanjutkan M5 (T154 dan seterusnya). Kalau M5 masih
 menambah tugas saat rencana ini disetujui, nomor di sini digeser dulu.
 Seperti di M5, nomor tidak diubah saat rencana ditambah, jadi urutannya
 mengikuti fase, bukan nomor: T191–T192 ada di F0, T219–T227 di F0b,
-T193 di F2, T228 di F6, T229–T230 di F5, dan fase
+T193 di F2, T228 di F6, T229–T230 di F5, T231 di F0b, dan fase
 paket (T187–T190) ada sebelum penutup (T185–T186).
 
 ## Cara kerja
@@ -146,6 +146,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D25 | `Fs.openFile`, bukan `Fs.open`: `open` tetap kata kunci | T154, T160 |
 | D114 | Contoh di `## Examples` dijalankan `hex test` (ekspresi `bool` harus `true`), juga untuk paket pengguna; hanya melihat item `pub`; pagar `hex ignore` dilewati | T192 |
 | D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (salinan bawaan yang tidak wajib, file sendiri di `public/`, atau CDN), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T216 |
+| D144, D145 | Urutan nama modul: paket sendiri, `hex.toml`, bawaan, lalu inti, tanpa error. Nama modul adalah nama file dengan huruf pertama dibesarkan; folder tidak ikut (menggantikan D14), nama unik per paket, `testdata/` bukan modul | T222, T231 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D135 | Server untuk htmx 4: cookie bertanda tangan, body streaming dan SSE, WebSocket server di `std` (`Http.WebSocket`), form dengan field file, JSON bertipe, file statis dan `Mime`, middleware dasar; tanpa helper session, form ke record, dan usulan stdlib lain | T212–T218 |
@@ -160,9 +161,10 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
-Masih terbuka: D144 (file sendiri yang bernama seperti modul inti,
-muncul di T222). D141 gugur oleh D143, dan D142 diputuskan: tidak ada
-`hex check`. Yang ditanyakan
+Tidak ada keputusan yang masih terbuka (2026-11-20). D141 gugur oleh
+D143; D142 diputuskan (tidak ada `hex check`); D144 diputuskan (nama
+sendiri menang, juga atas modul inti), dengan pesannya di T231. Yang
+ditanyakan
 di dalam tugasnya sendiri: crate atau data zona waktu (T165), letak
 SQLite (T226), dan percobaan penerjemahan `Query` per dialek (T180).
 
@@ -431,11 +433,41 @@ cek Linux hanya diperlukan di T226.
       halaman, dan dua halaman bisa sama-sama bernama `Http` (T224);
     - di dalam file sebuah dependency yang dipasang sebagai `Http`,
       nama `Http` berarti modul bawaan.
-  - **Menunggu D144:** file sendiri yang bernama seperti modul inti
-    (`src/array.hex`) masih menutup modul inti, seperti sebelum tugas
-    ini, dan tidak ada test yang menegaskannya.
+  - **D144 (diputuskan sesudah tugas ini):** file sendiri yang bernama
+    seperti modul inti (`src/array.hex`) menutup modul inti, seperti
+    sebelum tugas ini. Pesan yang menjelaskannya dan test-nya ada di
+    T231.
   - `cargo test` penuh: 771 lolos. `bench/check.sh --stats-only` tanpa
     regresi.
+- [ ] **T231: Nama modul dari nama file, tanpa folder** (D145, D144),
+  sesudah T222 dan sebelum T223:
+  - **Loader:** daftar semua file `.hex` di bawah `src/`, dibuat sekali,
+    tanpa folder `testdata/` dan tanpa file test. Nama modul adalah nama
+    file dengan huruf pertama dibesarkan; `module_name` dan
+    `module_file` (yang mengubah `snake_case`) diganti daftar itu.
+    Berlaku di `DirLoader`, `PackageLoader`, loader di memori untuk
+    test, dan language server.
+  - **Error baru:**
+    - dua file yang memberi nama modul yang sama, menunjuk keduanya;
+    - `Net.Http` saat `Http` ada di folder `net/`: "folder bukan bagian
+      nama modul", dengan saran `Http`.
+  - **Pesan D144:** "tidak ditemukan" pada modul milik paket yang
+    menutup modul bawaan atau inti menyebut hal itu, dan untuk modul
+    bawaan menyarankan `[modules]`. Test yang menegaskan urutan D144,
+    termasuk file sendiri yang bernama seperti modul inti.
+  - **Alat lain:** `hex test` (mencari file test dan modul yang
+    diujinya), `hex doc`, `hex fmt`, dan completion nama modul.
+  - **Migrasi:** file dengan `_` di `examples/`, `packages/`, `bench/`
+    dan test diganti nama menurut konvensi (`HttpClient.hex`); modul
+    yang sekarang lewat folder diratakan; file `lib/core` dan `lib/hex`
+    menjadi huruf besar (`Array.hex`, `Http.hex`), jadi nama di pesan
+    menjadi `core/Array.hex`.
+  - **Spec:** reference §9 dan §13, stdlib §7.
+
+  Test: snapshot kedua error; satu program yang file-nya dipindah ke
+  folder lain tanpa mengubah kode; `http_client.hex` menjadi
+  `Http_client`; file `.hex` di `testdata/` tidak menjadi modul;
+  dependency tetap di bawah nama paketnya. `cargo test` penuh.
 - [ ] **T223: Scope `hex/` tertutup** (D136 poin 1):
   - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
     error yang menyebut bahwa modul itu bawaan;
@@ -1038,7 +1070,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   T192 boleh berjalan sejajar dengan F1–F3, asalkan modul yang sedang
   diubah tugas lain tidak didokumentasikan bersamaan.
 - **F0b sesudah T191,** dan sebelum T192, F1, F2, F6 dan F7. Urutannya
-  T219, T220, T222, lalu T223, T226, T227 dan T224 satu per satu
+  T219, T220, T222, T231, lalu T223, T226, T227 dan T224 satu per satu
   (semuanya menyentuh resolver atau loader), dan T225 terakhir. F6 (SQL
   bertipe) menunggu
   T226, karena `Query` dibangun di atas driver bawaan.
