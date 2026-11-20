@@ -2897,7 +2897,8 @@ Masih di sini (2026-11-14):
       sama seperti untuk URL (D111). Untuk selalu melihat isi terbaru
       ada `path`. Opsi lain: branch di repo lokal dibaca ulang di setiap
       build; tidak diusulkan, karena build jadi tidak bisa diulang dari
-      `hex.lock` dan aturannya berbeda dari URL.
+      `hex.lock` dan aturannya berbeda dari URL. **Diputuskan (Damaera,
+      2026-11-20): lewat `hex update`.**
     - Di mesin lain, repo itu harus ada di tempat yang sama dan memuat
       commit yang dicatat lock. Kalau tidak, error-nya menyebut folder
       dan sha-nya.
@@ -2914,4 +2915,6 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** reference §13 (`dir`, kunci adalah nama paket,
   `[workspace.dependencies]`), bantuan `hex add`; `docs/plan-m6.md` T187
   dan T190.
-- **Status:** terbuka (usulan; menunggu keputusan Damaera)
+- **Status:** terbuka (usulan; menunggu keputusan Damaera). Yang sudah
+  diputuskan: di (g), branch repo lokal pindah hanya lewat `hex update`
+  (2026-11-20)
