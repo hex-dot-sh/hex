@@ -25,7 +25,7 @@ pub use ide::{
     SymbolKind,
 };
 pub use loader::{
-    module_name, BuiltInName, DepRoot, DirLoader, Loader, MemoryLoader, Mounts, NoFiles,
+    module_name, BuiltInName, DepRoot, DirLoader, Loader, MemoryLoader, Modules, Mounts, NoFiles,
     PackageLoader,
 };
 pub use resolve::{

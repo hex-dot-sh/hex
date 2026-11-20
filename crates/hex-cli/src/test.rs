@@ -13,7 +13,7 @@ use std::process::{Command, ExitCode};
 use hex_codegen::backend::Opt;
 use hex_syntax::{parse, Diagnostic, SourceFile};
 use hex_types::loader::Mounts;
-use hex_types::{check, module_name, resolve_tests, DirLoader, PackageLoader};
+use hex_types::{check, resolve_tests, DirLoader, Modules, PackageLoader};
 
 use crate::build;
 use crate::cli::{self, FAILED};
@@ -119,9 +119,18 @@ pub fn run(args: &[String]) -> ExitCode {
         .map(|dir| dir.strip_prefix(".").unwrap_or(dir).to_path_buf())
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("src"));
-    let mut modules = Vec::new();
-    find_tests(&src, &mut Vec::new(), &mut modules);
-    modules.sort();
+    // Every module with a `_test.hex` file, wherever the file is in `src/`.
+    let listed = Modules::read(&src);
+    let twice = listed.twice_errors(&src);
+    if !twice.is_empty() {
+        for error in &twice {
+            eprintln!("hex: {error}");
+        }
+        return ExitCode::from(FAILED);
+    }
+    let modules: Vec<Vec<String>> = (listed.tested())
+        .map(|module| vec![module.to_string()])
+        .collect();
     if modules.is_empty() {
         println!("?     {}  no test files", pkg.name);
         return ExitCode::SUCCESS;
@@ -204,35 +213,6 @@ fn usage(message: &str) -> ExitCode {
     cli::usage_error("test", message, USAGE)
 }
 
-/// The module paths of the `_test.hex` files under `dir`, whose module
-/// path is `prefix`: `src/net/http_test.hex` is `Net.Http`.
-fn find_tests(dir: &Path, prefix: &mut Vec<String>, modules: &mut Vec<Vec<String>>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        let path = entry.path();
-        let Some(name) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(str::to_string)
-        else {
-            continue;
-        };
-        if path.is_dir() {
-            prefix.push(module_name(&name));
-            find_tests(&path, prefix, modules);
-            prefix.pop();
-        } else if let Some(stem) = name.strip_suffix("_test.hex") {
-            let mut module = prefix.clone();
-            module.push(module_name(stem));
-            modules.push(module);
-        }
-    }
-}
-
 /// Builds the test program of `modules` into `binary`.
 fn build_tests(
     src: &Path,
@@ -245,9 +225,7 @@ fn build_tests(
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
     let res = if mounts.is_empty() {
-        let mut loader = DirLoader {
-            root: src.to_path_buf(),
-        };
+        let mut loader = DirLoader::new(src.to_path_buf());
         resolve_tests(&root, &mut loader, modules)
     } else {
         let mut loader = PackageLoader::new(src.to_path_buf(), mounts);

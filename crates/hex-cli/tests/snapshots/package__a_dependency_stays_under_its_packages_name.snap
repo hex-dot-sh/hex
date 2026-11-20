@@ -1,0 +1,29 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: stderr
+---
+error: `Slugify.Inner.Text` is the module `Slugify.Text`: a folder is no part of a module's name
+ --> ./src/main.hex:2:15
+  |
+2 |   Console.log(Slugify.Inner.Text.slug(Words.Text.title))
+  |               ^^^^^^^^^^^^^^^^^^ `inner/` is a folder
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; write `Slugify.Text`
+
+error: `Words.Text` is the module `Text`: a folder is no part of a module's name
+ --> ./src/main.hex:2:39
+  |
+2 |   Console.log(Slugify.Inner.Text.slug(Words.Text.title))
+  |                                       ^^^^^^^^^^ `words/` is a folder
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; write `Text`
+
+error: cannot find module `Slugify.Words`
+ --> ./src/main.hex:3:41
+  |
+3 |   Console.log(Slugify.Dash.join(Slugify.Words.x))
+  |                                         ^^^^^ not found
+  |
+  = help: the package `Slugify` has no file `Words.hex` in its `src/`
+
+hex: could not build `./src/main.hex` (3 errors)

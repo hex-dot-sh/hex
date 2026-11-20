@@ -1,0 +1,24 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let a = Users.count\\nlet b = Users.count\\nlet c = Http.port\\n\",\n&[(\"admin/Users.hex\", \"pub let count = 1\\n\"),\n(\"api/Users.hex\", \"pub let count = 2\\n\"), (\"Http.hex\", \"pub let port = 80\\n\"),\n(\"http.hex\", \"pub let port = 81\\n\"),],)"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, admin/Users.hex, Http.hex]
+a: int
+b: int
+c: int
+
+error: `admin/Users.hex` and `api/Users.hex` are both the module `Users`
+ --> main.hex:1:9
+  |
+1 | let a = Users.count
+  |         ^^^^^ two files have this name
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; rename one of the two files, as in `AdminUsers.hex`
+
+error: `Http.hex` and `http.hex` are both the module `Http`
+ --> main.hex:3:9
+  |
+3 | let c = Http.port
+  |         ^^^^ two files have this name
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; rename one of the two files

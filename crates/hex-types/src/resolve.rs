@@ -7,8 +7,9 @@
 //! itself and its partners when written `let rec ... and` or
 //! `type rec ... and` (reference §4, §7).
 //!
-//! Modules (§9, D14, D29): `module` items, and files that are loaded the
-//! first time another file names their module, each resolved before the
+//! Modules (§9, D29): `module` items, and files that are loaded the first
+//! time another file names their module (a module is named by its file
+//! alone, whatever folder it is in), each resolved before the
 //! file that uses it; a cycle between files is an error. Items without
 //! `pub` are visible only in their own file, `pub(package)` only in their
 //! package (T103), and the constructors and fields of an `opaque` type
@@ -277,7 +278,8 @@ pub enum ClosureMark {
 pub struct LoadedFile {
     /// The file id, as in [`Def::file`].
     pub id: u32,
-    /// The module path, such as `["Net", "Http"]`.
+    /// The module path: `["Http"]`, or `["Postgres", "Pool"]` for a
+    /// module of a dependency.
     pub path: Vec<String>,
     pub file: SourceFile,
     pub module: SourceModule,
@@ -325,7 +327,8 @@ pub fn resolve(module: &SourceModule) -> Resolution {
 }
 
 /// Resolves the program whose main file is `root`, loading the files of
-/// the modules it uses through `loader`, which looks next to `root` (D14).
+/// the modules it uses through `loader`, which looks in the package of
+/// `root`.
 pub fn resolve_program(
     root: &SourceFile,
     module: &SourceModule,
@@ -487,13 +490,14 @@ impl Ns {
     }
 }
 
-/// What a module name in the root directory is (D14).
+/// What a module name is in the package being resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FileState {
     /// Being resolved: a use now closes a cycle.
     Loading(DefId),
     Done(DefId),
-    /// A directory of modules, such as `net/` for `Net.Http`.
+    /// A package of modules: a dependency, such as `Postgres` for
+    /// `Postgres.Pool`.
     Dir,
     Missing,
 }
@@ -971,8 +975,9 @@ impl<'a> Resolver<'a> {
         self.file_module(path, at)
     }
 
-    /// The file module, or module in a directory, that `segments` starts
-    /// with (D14), and how many segments name it.
+    /// The file module that `segments` starts with, and how many segments
+    /// name it: one for a module of the package, two for a module of a
+    /// dependency, which is under the dependency's name.
     fn root_module(&mut self, segments: &[Name]) -> Option<(DefId, usize)> {
         let (first, mut rest) = segments.split_first()?;
         let mut path = vec![first.text.clone()];
@@ -985,7 +990,7 @@ impl<'a> Resolver<'a> {
                     let Some((next, more)) = rest.split_first() else {
                         let text = path.join(".");
                         self.report(
-                            Diagnostic::error(format!("`{text}` is a directory of modules"), at)
+                            Diagnostic::error(format!("`{text}` is a package of modules"), at)
                                 .with_label("not a module")
                                 .with_help(format!(
                                     "name one of the modules in it, such as `{text}.Name`"
@@ -998,6 +1003,11 @@ impl<'a> Resolver<'a> {
                     rest = more;
                 }
                 FileState::Missing if path.len() == 1 => {
+                    let counts = 1..segments.len();
+                    if let Some(diagnostic) = self.folder_in_name(None, &[], segments, counts) {
+                        self.report(diagnostic);
+                        return None;
+                    }
                     if STDLIB_MODULES.contains(&first.text.as_str()) {
                         return None;
                     }
@@ -1006,17 +1016,128 @@ impl<'a> Resolver<'a> {
                     return None;
                 }
                 FileState::Missing => {
+                    // A module of a dependency: `Postgres.Pool`.
+                    let package = &path[0];
+                    let importer = self.package_of(self.file);
+                    let mounted = (self.loader.dependency(importer, package))
+                        .unwrap_or_else(|| package.clone());
+                    let (outer, inner) = segments.split_at(1);
+                    let found = self.folder_in_name(Some(mounted), outer, inner, 1..inner.len());
+                    if let Some(diagnostic) = found {
+                        self.report(diagnostic);
+                        return None;
+                    }
                     let text = path.join(".");
-                    let file = crate::loader::module_file(&path);
+                    let name = &path[path.len() - 1];
                     self.report(
                         Diagnostic::error(format!("cannot find module `{text}`"), at)
                             .with_label("not found")
-                            .with_help(format!("there is no file `{file}.hex`")),
+                            .with_help(format!(
+                                "the package `{package}` has no file `{name}.hex` in its `src/`"
+                            )),
                     );
                     return None;
                 }
             }
         }
+    }
+
+    /// The error for a path that names a folder before a module, as in
+    /// `Net.Http` for `net/Http.hex`: `written` starts with the folders
+    /// the file of a module is in, then names that module. `counts` is
+    /// how many folders there may be. `package` is the dependency the
+    /// path is in, which `outer` names before `written`; it is `None`
+    /// for the package of the file being resolved.
+    fn folder_in_name(
+        &mut self,
+        package: Option<String>,
+        outer: &[Name],
+        written: &[Name],
+        counts: std::ops::Range<usize>,
+    ) -> Option<Diagnostic> {
+        let package = package.or_else(|| self.package_prefix());
+        // A folder is written as it is named, or as it was before folders
+        // left the names of modules: `http_client/` as `HttpClient`.
+        let plain = |name: &str| name.replace('_', "").to_ascii_lowercase();
+        for count in counts {
+            let module = written.get(count)?;
+            let path: Vec<String> = (package.iter().cloned())
+                .chain([module.text.clone()])
+                .collect();
+            let Some(folders) = self.loader.folders(&path) else {
+                continue;
+            };
+            let named = folders.len() >= count
+                && (folders[folders.len() - count..].iter())
+                    .zip(written)
+                    .all(|(folder, name)| plain(folder) == plain(&name.text));
+            if !named {
+                continue;
+            }
+            let start = outer.first().unwrap_or(&written[0]).span.start;
+            let span = Span::new(start, module.span.end);
+            let text = |names: &[Name]| -> Vec<String> {
+                names.iter().map(|name| name.text.clone()).collect()
+            };
+            let all = [text(outer), text(&written[..=count])].concat().join(".");
+            let name = &[text(outer), vec![module.text.clone()]].concat().join(".");
+            let folder = folders[folders.len() - count..].join("/");
+            return Some(
+                Diagnostic::error(
+                    format!(
+                        "`{all}` is the module `{name}`: a folder is no part of a module's name"
+                    ),
+                    span,
+                )
+                .with_label(format!("`{folder}/` is a folder"))
+                .with_fix(format!("Change to `{name}`"), vec![(span, name.clone())])
+                .with_help(format!(
+                    "a module is named by its file alone, whatever folder the file is in; \
+                     write `{name}`"
+                )),
+            );
+        }
+        None
+    }
+
+    /// What to say when a name is not found in `module`, a file of the
+    /// package being resolved that hides a module of the standard library
+    /// with the same name: the package's own module comes first.
+    fn hides(&self, module: DefId) -> Option<String> {
+        let def = self.res.def(module);
+        let file = def.file;
+        if file == 0 || self.res.stdlib_files.contains(&file) {
+            return None;
+        }
+        if self.package_of(file) != self.package_of(self.file) {
+            return None;
+        }
+        // The module of a file, not a `module X = { ... }` inside one.
+        let path: Vec<String> = (self.res.file_modules.get(file as usize)?.split('.'))
+            .map(str::to_string)
+            .collect();
+        let whole = matches!(
+            self.file_state.get(&path),
+            Some(FileState::Done(id) | FileState::Loading(id)) if *id == module
+        );
+        let name = path.last()?;
+        if !whole {
+            return None;
+        }
+        stdlib::module(name)?;
+        let file_name = self.res.file_names.get(file as usize)?;
+        let file_name = file_name.strip_prefix("./").unwrap_or(file_name);
+        Some(match stdlib::path(name) {
+            Some(built_in) if !stdlib::is_core(name) => format!(
+                "`{name}` here is `{file_name}`, which hides the built-in module `{name}`; to \
+                 use both, give the built-in module another name in `[modules]` of `hex.toml`, \
+                 as in `Hex{name} = \"{built_in}\"`"
+            ),
+            _ => format!(
+                "`{name}` here is `{file_name}`, which hides the core module `{name}`; to use \
+                 the core module, rename the file"
+            ),
+        })
     }
 
     fn no_module(&mut self, name: &Name) -> Diagnostic {
@@ -1035,7 +1156,22 @@ impl<'a> Resolver<'a> {
             };
             return diagnostic.with_help(*help);
         }
-        let file = crate::loader::module_file(std::slice::from_ref(text));
+        // `HttpClient` for `http_client.hex`, which is `Http_client`.
+        let own: Vec<String> = (self.package_prefix().into_iter())
+            .chain([text.clone()])
+            .collect();
+        if let Some(near) = self.loader.similar(&own) {
+            return Diagnostic::error(format!("cannot find module `{text}`"), name.span)
+                .with_label(format!("the file is the module `{near}`"))
+                .with_fix(
+                    format!("Change to `{near}`"),
+                    vec![(name.span, near.clone())],
+                )
+                .with_help(format!(
+                    "a module is named by its file, with only the first letter raised; write \
+                     `{near}`, or rename the file to `{text}.hex`"
+                ));
+        }
         let mut candidates: Vec<&str> = STDLIB_MODULES.to_vec();
         for scope in &self.scopes {
             candidates.extend(scope.modules.iter().map(|(n, _)| n.as_str()));
@@ -1048,7 +1184,7 @@ impl<'a> Resolver<'a> {
             ),
             Some(c) => format!("did you mean `{c}`?"),
             None => format!(
-                "define it with `module {text} = {{ ... }}`, or create `{file}.hex` next to `{}`",
+                "define it with `module {text} = {{ ... }}`, or create `{text}.hex` next to `{}`",
                 self.res.file_names[0]
             ),
         };
@@ -1117,6 +1253,14 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
+            // `Net.Http`, where `Net` is a module and `net/` a folder too.
+            let written: Vec<Name> = path.iter().chain([name]).cloned().collect();
+            let folders = path.len()..path.len() + 1;
+            if let Some(diagnostic) = self.folder_in_name(None, &[], &written, folders) {
+                self.report(diagnostic);
+                return None;
+            }
+            let hides = self.hides(module);
             let candidates: Vec<&str> = match ns {
                 Ns::Value => &members.values,
                 Ns::Type => &members.types,
@@ -1133,7 +1277,12 @@ impl<'a> Resolver<'a> {
                         format!("Change to `{module_text}.{c}`"),
                         vec![(name.span, c.to_string())],
                     )
-                    .with_help(format!("did you mean `{module_text}.{c}`?"));
+                    .with_help(match &hides {
+                        Some(hides) => format!("{hides}; or did you mean `{module_text}.{c}`?"),
+                        None => format!("did you mean `{module_text}.{c}`?"),
+                    });
+            } else if let Some(hides) = hides {
+                diagnostic = diagnostic.with_help(hides);
             }
             self.report(diagnostic);
             return None;
@@ -1303,8 +1452,20 @@ impl<'a> Resolver<'a> {
             }
             return state;
         }
-        // A file of the program comes first, then a directory, then the
-        // stdlib (D29).
+        if let Some((first, second)) = self.loader.twice(path) {
+            let name = path.last().map_or("", String::as_str);
+            let first = first.strip_prefix("./").unwrap_or(&first);
+            let second = second.strip_prefix("./").unwrap_or(&second);
+            self.report(
+                Diagnostic::error(
+                    format!("`{first}` and `{second}` are both the module `{name}`"),
+                    at,
+                )
+                .with_label("two files have this name")
+                .with_help(crate::loader::twice_help(first, second, name)),
+            );
+        }
+        // A file of the package comes first, then the stdlib (D29, D144).
         let (file_name, text, stdlib) = match self.loader.file(path) {
             // A sibling read from `lib/core` or `lib/hex` is the same embedded
             // source, so it keeps the stdlib's rules.
@@ -1316,7 +1477,7 @@ impl<'a> Resolver<'a> {
             }
             // A module that has only tests.
             None if self.tests && self.loader.test_file(path).is_some() => (
-                format!("{}.hex", crate::loader::module_file(path)),
+                format!("{}.hex", path.last().map_or("", String::as_str)),
                 String::new(),
                 false,
             ),

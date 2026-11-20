@@ -1,22 +1,46 @@
-//! Finding the file of a module (D14).
+//! Finding the file of a module (reference §9).
 //!
-//! The directory of the file being built is the root: `Geometry` is
-//! `geometry.hex`, `HttpClient` is `http_client.hex`, and `Net.Http` is
-//! `net/http.hex`. Files ending in `_test.hex` are never modules.
+//! A module is named by its file alone: the file name without `.hex`, with
+//! its first letter raised. `http.hex` and `Http.hex` are `Http`, and
+//! `http_client.hex` is `Http_client`. The folder is no part of the name:
+//! `net/Http.hex` is `Http` too. So the files of a package are listed
+//! once ([`Modules`]), and a module is looked up in that list by name.
+//! Files ending in `_test.hex` are tests, never modules, and a folder
+//! named `testdata` is not read.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 /// Reads the files of modules, for [`crate::resolve_program`].
+///
+/// A path is one name for a module of the program itself (`["Http"]`),
+/// and two for a module of a dependency: the name the dependency is
+/// loaded under, then the module (`["Postgres", "Pool"]`).
 pub trait Loader {
     /// The file name and text of the module at `path`, if it has a file.
     fn file(&mut self, path: &[String]) -> Option<(String, String)>;
-    /// Whether `path` is a directory of modules, such as `Net` for
-    /// `net/http.hex`.
+    /// Whether `path` is a package of modules: a dependency, under the
+    /// name it is loaded under.
     fn dir(&mut self, path: &[String]) -> bool;
     /// The file name and text of the tests of the module at `path`, for
-    /// `hex test`: `strings_test.hex` beside `strings.hex` (stdlib §7).
+    /// `hex test`: `strings_test.hex` for `strings.hex` (stdlib §7).
     fn test_file(&mut self, _path: &[String]) -> Option<(String, String)> {
+        None
+    }
+    /// The first two files that both give the module at `path` its name,
+    /// when more than one does: `admin/Users.hex` and `api/Users.hex`.
+    fn twice(&mut self, _path: &[String]) -> Option<(String, String)> {
+        None
+    }
+    /// The folders the file of the module at `path` is in, below the
+    /// root of its package: `["net"]` for `net/Http.hex`.
+    fn folders(&mut self, _path: &[String]) -> Option<Vec<String>> {
+        None
+    }
+    /// The module of the same package whose name is the one at `path`
+    /// but for case and `_`: `Http_client` for `HttpClient`, which is how
+    /// `http_client.hex` was named before.
+    fn similar(&mut self, _path: &[String]) -> Option<String> {
         None
     }
     /// The package that owns the module at `path`. The program being built
@@ -48,104 +72,331 @@ pub trait Loader {
     }
 }
 
-/// The file of the module at `path`, relative to the root, without
-/// `.hex`: `["Net", "Http"]` is `net/http`.
-pub fn module_file(path: &[String]) -> String {
-    path.iter()
-        .map(|name| {
-            let mut file = String::new();
-            for (i, c) in name.chars().enumerate() {
-                if c.is_ascii_uppercase() && i > 0 {
-                    file.push('_');
-                }
-                file.push(c.to_ascii_lowercase());
-            }
-            file
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// The module name of a file name: `http_client.hex` is `HttpClient`.
+/// The module name of a file name: the name without its folders and
+/// without `.hex`, with the first letter raised. `net/http.hex` is `Http`,
+/// and `http_client.hex` is `Http_client`.
 pub fn module_name(file_name: &str) -> String {
-    let stem = file_name.rsplit('/').next().unwrap_or(file_name);
+    let stem = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
     let stem = stem.strip_suffix(".hex").unwrap_or(stem);
-    stem.split('_')
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect()
+    let mut chars = stem.chars();
+    match chars.next() {
+        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+        None => String::new(),
+    }
 }
 
-/// Whether `file` (from [`module_file`]) may hold a module.
-fn is_module_file(file: &str) -> bool {
-    !file.ends_with("_test")
+/// The modules of one package: every `.hex` file under its root (`src/`),
+/// by module name. Made once for a build, as a folder does not say where
+/// a module is.
+#[derive(Clone, Debug, Default)]
+pub struct Modules {
+    /// The files of each module, relative to the root with `/`, in order.
+    /// The first is the module; any other is an error to report.
+    files: BTreeMap<String, Vec<String>>,
+    /// The `_test.hex` files of each module, in the same way.
+    tests: BTreeMap<String, Vec<String>>,
+}
+
+impl Modules {
+    /// Lists the `.hex` files under `root`, in every folder but those
+    /// named `testdata`, hidden ones, `target`, `node_modules`, and one
+    /// with a `hex.toml` of its own, which is another package.
+    pub fn read(root: &Path) -> Modules {
+        let mut names = Vec::new();
+        list(root, "", &mut names);
+        Modules::from_names(names.iter().map(String::as_str))
+    }
+
+    /// The modules of the files `names`, each relative to the root.
+    pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Modules {
+        let mut names: Vec<&str> = names.into_iter().collect();
+        names.sort_unstable();
+        names.dedup();
+        let mut modules = Modules::default();
+        for name in names {
+            modules.insert(name);
+        }
+        modules
+    }
+
+    /// Adds the file `name`, relative to the root, after those there.
+    pub fn insert(&mut self, name: &str) {
+        let mut parts: Vec<&str> = name.split('/').collect();
+        let Some(stem) = parts.pop().and_then(|file| file.strip_suffix(".hex")) else {
+            return;
+        };
+        if parts.contains(&"testdata") {
+            return;
+        }
+        let (stem, list) = match stem.strip_suffix("_test") {
+            Some(tested) => (tested, &mut self.tests),
+            None => (stem, &mut self.files),
+        };
+        let module = module_name(stem);
+        if module.is_empty() {
+            return;
+        }
+        let files = list.entry(module).or_default();
+        if !files.iter().any(|file| file == name) {
+            files.push(name.to_string());
+        }
+    }
+
+    /// The file of the module `name`, relative to the root.
+    pub fn file(&self, name: &str) -> Option<&str> {
+        self.files.get(name)?.first().map(String::as_str)
+    }
+
+    /// The file of the tests of the module `name`, relative to the root.
+    pub fn test_file(&self, name: &str) -> Option<&str> {
+        self.tests.get(name)?.first().map(String::as_str)
+    }
+
+    /// The modules that have a file, in order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+
+    /// The modules that have tests, in order.
+    pub fn tested(&self) -> impl Iterator<Item = &str> {
+        self.tests.keys().map(String::as_str)
+    }
+
+    /// The first two files that both are the module `name`.
+    pub fn twice(&self, name: &str) -> Option<(&str, &str)> {
+        match self.files.get(name)?.as_slice() {
+            [first, second, ..] => Some((first, second)),
+            _ => None,
+        }
+    }
+
+    /// What to tell the user for every module name that two files give,
+    /// and every module with two files of tests. `root` is where the
+    /// files are, as it is shown: `src`.
+    pub fn twice_errors(&self, root: &Path) -> Vec<String> {
+        let full = |file: &str| root.join(file).display().to_string();
+        let both = |list: &BTreeMap<String, Vec<String>>, what: &str| -> Vec<String> {
+            (list.iter())
+                .filter_map(|(name, files)| match files.as_slice() {
+                    [first, second, ..] => Some(format!(
+                        "`{}` and `{}` are both {what} `{name}`; {}",
+                        full(first),
+                        full(second),
+                        twice_help(first, second, name)
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut errors = both(&self.files, "the module");
+        errors.extend(both(&self.tests, "the tests of the module"));
+        errors
+    }
+
+    /// The module whose name is `name` but for case and `_`.
+    fn similar(&self, name: &str) -> Option<String> {
+        let plain = |name: &str| name.replace('_', "").to_ascii_lowercase();
+        let wanted = plain(name);
+        self.names()
+            .find(|module| *module != name && plain(module) == wanted)
+            .map(str::to_string)
+    }
+
+    /// The folders the file of the module `name` is in.
+    fn folders(&self, name: &str) -> Option<Vec<String>> {
+        let mut parts: Vec<&str> = self.file(name)?.split('/').collect();
+        parts.pop();
+        Some(parts.into_iter().map(str::to_string).collect())
+    }
+}
+
+/// The `.hex` files under `dir`, whose name from the root is `prefix`.
+/// A link to a folder is not followed, so the walk ends.
+fn list(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            let skipped = name.starts_with('.')
+                || matches!(name, "testdata" | "target" | "node_modules")
+                || entry.path().join("hex.toml").is_file();
+            if !skipped {
+                list(&entry.path(), &format!("{prefix}{name}/"), out);
+            }
+        } else if name.ends_with(".hex") && (kind.is_file() || entry.path().is_file()) {
+            out.push(format!("{prefix}{name}"));
+        }
+    }
+}
+
+/// What two files with one module name are told: `first` and `second`
+/// are both the module `module`.
+pub fn twice_help(first: &str, second: &str, module: &str) -> String {
+    let folder = |file: &str| {
+        let mut parts: Vec<&str> = file.split('/').collect();
+        parts.pop();
+        parts.pop().map(module_name).unwrap_or_default()
+    };
+    let (a, b) = (folder(first), folder(second));
+    let example = if a != b && !a.is_empty() {
+        format!(", as in `{a}{module}.hex`")
+    } else if a != b && !b.is_empty() {
+        format!(", as in `{b}{module}.hex`")
+    } else {
+        String::new()
+    };
+    format!(
+        "a module is named by its file alone, whatever folder the file is in; rename one of \
+         the two files{example}"
+    )
 }
 
 /// Loads modules from a directory on disk.
 pub struct DirLoader {
     pub root: PathBuf,
+    /// The files under `root`, listed when the first module is asked for.
+    modules: Option<Modules>,
+}
+
+impl DirLoader {
+    /// The modules of the files under `root`.
+    pub fn new(root: PathBuf) -> DirLoader {
+        DirLoader {
+            root,
+            modules: None,
+        }
+    }
+
+    fn modules(&mut self) -> &Modules {
+        let root = &self.root;
+        self.modules.get_or_insert_with(|| Modules::read(root))
+    }
+
+    fn full(&self, file: &str) -> String {
+        self.root.join(file).display().to_string()
+    }
 }
 
 impl Loader for DirLoader {
     fn file(&mut self, path: &[String]) -> Option<(String, String)> {
-        let file = module_file(path);
-        if !is_module_file(&file) {
+        let [name] = path else {
             return None;
-        }
-        let full = self.root.join(format!("{file}.hex"));
+        };
+        let file = self.modules().file(name)?.to_string();
+        let full = self.root.join(file);
         let text = std::fs::read_to_string(&full).ok()?;
         Some((full.display().to_string(), text))
     }
 
-    fn dir(&mut self, path: &[String]) -> bool {
-        self.root.join(module_file(path)).is_dir()
+    fn dir(&mut self, _: &[String]) -> bool {
+        false
     }
 
     fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
-        let full = self.root.join(format!("{}_test.hex", module_file(path)));
+        let [name] = path else {
+            return None;
+        };
+        let file = self.modules().test_file(name)?.to_string();
+        let full = self.root.join(file);
         let text = std::fs::read_to_string(&full).ok()?;
         Some((full.display().to_string(), text))
+    }
+
+    fn twice(&mut self, path: &[String]) -> Option<(String, String)> {
+        let [name] = path else {
+            return None;
+        };
+        let (first, second) = self.modules().twice(name)?;
+        let (first, second) = (first.to_string(), second.to_string());
+        Some((self.full(&first), self.full(&second)))
+    }
+
+    fn folders(&mut self, path: &[String]) -> Option<Vec<String>> {
+        let [name] = path else {
+            return None;
+        };
+        self.modules().folders(name)
+    }
+
+    fn similar(&mut self, path: &[String]) -> Option<String> {
+        let [name] = path else {
+            return None;
+        };
+        self.modules().similar(name)
     }
 }
 
 /// Loads modules from memory, by relative file name such as
-/// `net/http.hex`; for tests and tools.
+/// `net/Http.hex`; for tests and tools.
 #[derive(Default)]
 pub struct MemoryLoader {
     pub files: HashMap<String, String>,
 }
 
+impl MemoryLoader {
+    fn modules(&self) -> Modules {
+        Modules::from_names(self.files.keys().map(String::as_str))
+    }
+}
+
 impl Loader for MemoryLoader {
     fn file(&mut self, path: &[String]) -> Option<(String, String)> {
-        let file = module_file(path);
-        if !is_module_file(&file) {
+        let [name] = path else {
             return None;
-        }
-        let name = format!("{file}.hex");
-        let text = self.files.get(&name)?.clone();
-        Some((name, text))
+        };
+        let file = self.modules().file(name)?.to_string();
+        let text = self.files.get(&file)?.clone();
+        Some((file, text))
     }
 
-    fn dir(&mut self, path: &[String]) -> bool {
-        let prefix = format!("{}/", module_file(path));
-        self.files.keys().any(|name| name.starts_with(&prefix))
+    fn dir(&mut self, _: &[String]) -> bool {
+        false
     }
 
     fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
-        let name = format!("{}_test.hex", module_file(path));
-        let text = self.files.get(&name)?.clone();
-        Some((name, text))
+        let [name] = path else {
+            return None;
+        };
+        let file = self.modules().test_file(name)?.to_string();
+        let text = self.files.get(&file)?.clone();
+        Some((file, text))
+    }
+
+    fn twice(&mut self, path: &[String]) -> Option<(String, String)> {
+        let [name] = path else {
+            return None;
+        };
+        let modules = self.modules();
+        let (first, second) = modules.twice(name)?;
+        Some((first.to_string(), second.to_string()))
+    }
+
+    fn folders(&mut self, path: &[String]) -> Option<Vec<String>> {
+        let [name] = path else {
+            return None;
+        };
+        self.modules().folders(name)
+    }
+
+    fn similar(&mut self, path: &[String]) -> Option<String> {
+        let [name] = path else {
+            return None;
+        };
+        self.modules().similar(name)
     }
 }
 
 /// A dependency package mounted under one module name (D73, T103).
-/// `src/pool.hex` in that package is `Postgres.Pool` when `module` is
-/// `Postgres`.
+/// `src/Pool.hex` in that package is `Postgres.Pool` when `module` is
+/// `Postgres`, and so is `src/db/Pool.hex`.
 #[derive(Clone, Debug)]
 pub struct DepRoot {
     /// The path its modules are loaded under: the module name a package
@@ -201,6 +452,11 @@ pub struct PackageLoader {
     pub deps: Vec<DepRoot>,
     /// The names `[modules]` gives to built-in modules, per package.
     pub built_in: Vec<BuiltInName>,
+    /// The files under `root`, listed when the first module is asked for.
+    own: Option<Modules>,
+    /// The files of each dependency that was asked for a module, by its
+    /// package id.
+    of_deps: HashMap<u32, Modules>,
 }
 
 impl PackageLoader {
@@ -210,6 +466,8 @@ impl PackageLoader {
             root,
             deps: mounts.deps.clone(),
             built_in: mounts.built_in.clone(),
+            own: None,
+            of_deps: HashMap::new(),
         }
     }
 
@@ -218,54 +476,53 @@ impl PackageLoader {
         self.deps.iter().find(|dep| &dep.module == first)
     }
 
-    /// The file `path` would be read from, for an editor that has that
-    /// file open.
-    pub fn module_path(&self, path: &[String]) -> Option<PathBuf> {
-        let relative = module_file(path);
-        if !is_module_file(&relative) {
-            return None;
-        }
-        if let Some(dep) = self.dep(path) {
-            if path.len() == 1 {
-                return None;
+    /// The modules of the program itself.
+    pub fn modules(&mut self) -> &mut Modules {
+        let root = &self.root;
+        self.own.get_or_insert_with(|| Modules::read(root))
+    }
+
+    /// The package that has the module at `path`: its files, its root,
+    /// and the module's name in it. `None` for a path that names no
+    /// single module, such as a dependency alone.
+    fn place(&mut self, path: &[String]) -> Option<(&Modules, PathBuf, String)> {
+        let dep = self.dep(path).map(|dep| (dep.package, dep.src.clone()));
+        match (dep, path) {
+            (Some((package, src)), [_, name]) => {
+                let modules = (self.of_deps.entry(package)).or_insert_with(|| Modules::read(&src));
+                Some((modules, src, name.clone()))
             }
-            return Some(dep.src.join(format!("{}.hex", module_file(&path[1..]))));
+            (None, [name]) => {
+                let root = self.root.clone();
+                Some((self.modules(), root, name.clone()))
+            }
+            _ => None,
         }
-        Some(self.root.join(format!("{relative}.hex")))
+    }
+
+    /// The file `path` is read from, for an editor that has that file
+    /// open.
+    pub fn module_path(&mut self, path: &[String]) -> Option<PathBuf> {
+        let (modules, root, name) = self.place(path)?;
+        Some(root.join(modules.file(&name)?))
+    }
+
+    fn read(full: PathBuf) -> Option<(String, String)> {
+        let text = std::fs::read_to_string(&full).ok()?;
+        Some((full.display().to_string(), text))
     }
 }
 
 impl Loader for PackageLoader {
     fn file(&mut self, path: &[String]) -> Option<(String, String)> {
-        if let Some(dep) = self.dep(path) {
-            if path.len() == 1 {
-                return None;
-            }
-            return DirLoader {
-                root: dep.src.clone(),
-            }
-            .file(&path[1..]);
-        }
-        DirLoader {
-            root: self.root.clone(),
-        }
-        .file(path)
+        PackageLoader::read(self.module_path(path)?)
     }
 
     fn dir(&mut self, path: &[String]) -> bool {
-        if let Some(dep) = self.dep(path) {
-            if path.len() == 1 {
-                return dep.src.is_dir();
-            }
-            return DirLoader {
-                root: dep.src.clone(),
-            }
-            .dir(&path[1..]);
+        match self.dep(path) {
+            Some(dep) => path.len() == 1 && dep.src.is_dir(),
+            None => false,
         }
-        DirLoader {
-            root: self.root.clone(),
-        }
-        .dir(path)
     }
 
     fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
@@ -273,10 +530,25 @@ impl Loader for PackageLoader {
         if self.dep(path).is_some() {
             return None;
         }
-        DirLoader {
-            root: self.root.clone(),
-        }
-        .test_file(path)
+        let (modules, root, name) = self.place(path)?;
+        PackageLoader::read(root.join(modules.test_file(&name)?))
+    }
+
+    fn twice(&mut self, path: &[String]) -> Option<(String, String)> {
+        let (modules, root, name) = self.place(path)?;
+        let (first, second) = modules.twice(&name)?;
+        let full = |file: &str| root.join(file).display().to_string();
+        Some((full(first), full(second)))
+    }
+
+    fn folders(&mut self, path: &[String]) -> Option<Vec<String>> {
+        let (modules, _, name) = self.place(path)?;
+        modules.folders(&name)
+    }
+
+    fn similar(&mut self, path: &[String]) -> Option<String> {
+        let (modules, _, name) = self.place(path)?;
+        modules.similar(&name)
     }
 
     fn package(&mut self, path: &[String]) -> u32 {

@@ -430,7 +430,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 | `fuzz` | Any typed parameters | A fuzz target, with `-fuzz`; inputs are generated from the parameter types |
 | `example` | `() => unit`, ending in `// Output:` | A checked example, also shown by `hex doc` |
 
-- **Files:** `strings.test.hex` sits beside `strings.hex`, sees its private items, and is left out of builds (D136).
+- **Files:** `Strings.test.hex` holds the tests of the module `Strings`, by its name: it sits beside `Strings.hex` by convention, sees its private items, and is left out of builds (D136).
 - **Examples in doc comments** (D114): each `hex` fence under `## Examples` in the doc comment of a `pub` item is run by `hex test`. Every line that is a `bool` expression must be `true`, and a failure points at the line in the comment. An example sees only `pub` items, as code outside the module does, and a fence marked `hex ignore` is not run, for an example that needs a network or a file. This holds for your packages as for the standard library.
 - **Subtests:** `Test.run(name, f)` gives each table case its own name and result.
 - **Checks:** `Test.equal` prints a diff on mismatch; `Test.error` records a failure and continues, while `Test.fatal` stops the test.
@@ -440,7 +440,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 - **Benchmarks:** as in Go, each prints its iterations, nanoseconds, bytes and allocations per iteration; `Bench.loop` runs once per benchmark, in rounds that grow until one lasts `-benchtime` (1 s).
 
 ```rescript
-// strings.test.hex
+// Strings.test.hex
 let testSplit = () => {
   let cases = [
     ("a,b,c", ",", ["a", "b", "c"]),
@@ -488,7 +488,7 @@ Every io module also ships test overrides that replace the real implementation f
 | `Crypto.withSeed(n, f)` | Secure random | Repeatable random values |
 
 ```rescript
-// cleanup.test.hex
+// Cleanup.test.hex
 let testRemovesCompressedLogs = () => {
   let files = Map.fromEntries([("logs/a.gz", ""), ("logs/b.txt", "")])
   let (_, after) = Fs.withMemory(files, () => Cleanup.run("logs"))

@@ -16,7 +16,7 @@ use hex_types::loader::DepRoot;
 use hex_types::resolve::{PRELUDE_FILE, STDLIB_MODULES};
 use hex_types::types::{CtorPayload, DeclBody, Printer, Type, TypeDecl};
 use hex_types::{
-    check, doc_examples, module_name, resolve_modules, Checked, DefId, Loader, PackageLoader,
+    check, doc_examples, resolve_modules, Checked, DefId, Loader, Modules, PackageLoader,
     Resolution,
 };
 
@@ -64,10 +64,22 @@ fn write(pkg: &Package) -> Result<String, u8> {
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("src"));
-    let mut modules = Vec::new();
-    collect(&src, &[], &mut modules);
+    // Every module of the package and of its dependencies, wherever its
+    // file is in `src/`.
+    let listed = Modules::read(&src);
+    let twice = listed.twice_errors(src.strip_prefix(".").unwrap_or(&src));
+    if !twice.is_empty() {
+        for error in &twice {
+            eprintln!("hex: {error}");
+        }
+        return Err(FAILED);
+    }
+    let mut modules: Vec<Vec<String>> = (listed.names())
+        .map(|module| vec![module.to_string()])
+        .collect();
     for dep in &pkg.mounts.deps {
-        collect(&dep.src, std::slice::from_ref(&dep.module), &mut modules);
+        let listed = Modules::read(&dep.src);
+        modules.extend((listed.names()).map(|module| vec![dep.module.clone(), module.to_string()]));
     }
     for name in STDLIB_MODULES {
         modules.push(vec![(*name).to_string()]);
@@ -149,34 +161,9 @@ fn write(pkg: &Package) -> Result<String, u8> {
     Ok(index_path.display().to_string())
 }
 
-fn collect(dir: &Path, prefix: &[String], out: &mut Vec<Vec<String>>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.filter_map(|entry| entry.ok()).collect();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" {
-            continue;
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            let mut next = prefix.to_vec();
-            next.push(module_name(&name));
-            collect(&path, &next, out);
-        } else if name.ends_with(".hex") && !name.ends_with("_test.hex") {
-            let mut module = prefix.to_vec();
-            module.push(module_name(&name));
-            out.push(module);
-        }
-    }
-}
-
 struct Page {
     group: String,
-    /// `Greet` or `Net.Http`.
+    /// `Greet`, or `Slugify.Text` in a dependency.
     module: String,
     file: String,
     /// The `/*** */` at the top of the module's file, without its markers.

@@ -1,0 +1,15 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "format!(\"{built}\\n{tested}\")"
+---
+error: `src/admin/Users.hex` and `src/api/Users.hex` are both the module `Users`
+ --> ./src/main.hex:2:15
+  |
+2 |   Console.log(Users.count)
+  |               ^^^^^ two files have this name
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; rename one of the two files, as in `AdminUsers.hex`
+
+hex: could not build `./src/main.hex` (1 error)
+
+hex: `src/admin/Users.hex` and `src/api/Users.hex` are both the module `Users`; a module is named by its file alone, whatever folder the file is in; rename one of the two files, as in `AdminUsers.hex`

@@ -292,7 +292,7 @@ fn compile(
         root
     };
     let res = if mounts.is_empty() {
-        let mut loader = DirLoader { root };
+        let mut loader = DirLoader::new(root);
         resolve_program(&file, &parsed.module, &mut loader)
     } else {
         let mut loader = PackageLoader::new(root, mounts);

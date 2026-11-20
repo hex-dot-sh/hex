@@ -1,0 +1,18 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let a = Http.port\\n\\\n         let b = HttpClient.get\\n\\\n         let c = JsonRpc.version\\n\\\n         let d = Deep.depth\\n\\\n         let e = Fixture.rows\\n\",\n&[(\"net/http.hex\", \"pub let port = 8080\\n\"),\n(\"net/HttpClient.hex\", \"pub let get = \\\"GET\\\"\\n\"),\n(\"jsonRpc.hex\", \"pub let version = \\\"2.0\\\"\\n\"),\n(\"a/b/c/Deep.hex\", \"pub let depth = 3\\n\"),\n(\"testdata/Fixture.hex\", \"pub let rows = 2\\n\"),\n(\"store/testdata/Fixture.hex\", \"pub let rows = 3\\n\"),],)"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, net/http.hex, net/HttpClient.hex, jsonRpc.hex, a/b/c/Deep.hex]
+a: int
+b: string
+c: string
+d: int
+e: _
+
+error: cannot find module `Fixture`
+ --> main.hex:5:9
+  |
+5 | let e = Fixture.rows
+  |         ^^^^^^^ not found
+  |
+  = help: define it with `module Fixture = { ... }`, or create `Fixture.hex` next to `main.hex`

@@ -4,7 +4,7 @@
 use hex_syntax::SourceFile;
 use hex_types::{
     analyze, definition, document_symbols, hover, references, type_definition, MemoryLoader,
-    NoFiles, PackageLoader, SourceLoc, Symbol,
+    Mounts, NoFiles, PackageLoader, SourceLoc, Symbol,
 };
 
 /// `source` with probe lines removed. A probe is a line whose first
@@ -361,11 +361,7 @@ fn a_stdlib_value_hover_shows_its_doc_comment() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/core/array.hex");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SourceFile::new(path.display().to_string(), text.clone());
-    let mut loader = PackageLoader {
-        root: path.parent().unwrap().to_path_buf(),
-        deps: Vec::new(),
-        built_in: Vec::new(),
-    };
+    let mut loader = PackageLoader::new(path.parent().unwrap().to_path_buf(), &Mounts::default());
     let analysis = analyze(file, &mut loader);
     let at = text.find("pub let length").unwrap() + "pub let ".len();
     let on_length = hover(&analysis, at as u32).expect("length in its file");

@@ -407,10 +407,18 @@ pub let toJson = (value: 'a): Json.t where 'a: Record =>
 
 ## 9. Modules and visibility
 
-Every `.hex` file is a module named after the file (`http_client.hex` becomes `HttpClient`), and its items are private unless marked `pub`.
+Every `.hex` file is a module, and its items are private unless marked `pub`. The module is named by its file alone: the file name without `.hex`, with its first letter raised and nothing else changed. The folder is no part of the name, so a file moves to another folder with no change in the code.
+
+| File | Module |
+| --- | --- |
+| `Http.hex`, `http.hex`, `net/Http.hex` | `Http` |
+| `HttpClient.hex`, `httpClient.hex` | `HttpClient` |
+| `http_client.hex` | `Http_client` |
+
+A capital first letter (`HttpClient.hex`) is the convention, not a rule.
 
 ```rescript
-// geometry.hex
+// Geometry.hex
 pub type point = {x: float, y: float}
 pub opaque type id = int        // name exported, representation hidden
 
@@ -418,7 +426,7 @@ pub module Vec = {
   pub let add = (a: point, b: point) => {x: a.x + b.x, y: a.y + b.y}
 }
 
-let epsilon = 1e-9              // private to geometry.hex
+let epsilon = 1e-9              // private to Geometry.hex
 
 // main.hex
 open Geometry
@@ -432,8 +440,10 @@ let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})
 | `pub` | Any package that depends on this one |
 | `pub opaque type` | Type name exported; constructors and fields stay private |
 
-- Directories group modules: `src/net/http.hex` is `Net.Http`.
-- **There is no `import`.** A module is used by its name, and the name is looked for in three places, in this order: the package's own modules; the dependencies of its `hex.toml`, each named by the last part of its name or by `as` (section 13); and the modules built into the compiler, such as `Http` and `Fs` (Standard library tab, section 2). A module of your own or a dependency with the name of a built-in module takes its place, with no error, so a module added to a later compiler never breaks a program. The core modules (`Array`, `Json` and the others of the Standard library tab, section 3) cannot be replaced.
+- Folders only keep files in order: `src/net/Http.hex` is `Http`, and `Net.Http` is an error that says so. A module inside a module is written with `module X = { ... }` in a file.
+- A module name is used once in a package. Two files that give the same name (`admin/Users.hex` and `api/Users.hex`, or `Http.hex` and `http.hex`) are an error that names both; the fix is a more exact name, such as `AdminUsers.hex`.
+- A folder named `testdata` is never read for modules.
+- **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library tab, section 2); and the core modules (`Array`, `Json` and the others of the Standard library tab, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is. A dependency may not have the name of a core module: that is an error that suggests `as`.
 - A package sees its own dependencies only, not those of the packages it depends on.
 - `open` brings `pub` items into scope; inside a block it lasts only for that block.
 - `include` copies another module's items into the current one.
@@ -563,9 +573,9 @@ myapp/
   src/
     main.hex
     net/
-      http.hex          // module Net.Http
-      http.test.hex     // tests for Net.Http
-      testdata/         // fixtures and golden files
+      Http.hex          // module Http: the folder is no part of the name
+      Http.test.hex     // tests for Http
+      testdata/         // fixtures and golden files, never read for modules
   migrations/           // one folder per database schema (Standard library tab, section 6)
 ```
 

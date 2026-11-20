@@ -3419,10 +3419,12 @@ fn a_current_lock_and_a_full_cache_need_no_registry() {
 
 #[test]
 fn a_programs_own_lib_core_is_an_ordinary_module() {
-    // R16: `src/lib/core/string.hex` is the program's module
-    // `Lib.Core.String`, checked as any other: its `float.hex` is not
-    // rewritten as the stdlib's template, a declaration without a value
-    // is an error there, and so it is in a dependency's `lib/core`.
+    // R16: `src/lib/core/string.hex` is the program's own module, checked
+    // as any other: its `float.hex` is not rewritten as the stdlib's
+    // template, a declaration without a value is an error there, and so
+    // it is in a dependency's `lib/core`. As a folder is no part of a
+    // module's name, the files are `String` and `Float`, which hide the
+    // core modules in the program, and `Tools.Bytes`.
     runtime();
     let root = TempDir::new("own-lib-core");
     let app = root.path().join("app");
@@ -3432,7 +3434,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
         "tools",
         "",
         &[(
-            "src/lib/core/array.hex",
+            "src/lib/core/bytes.hex",
             "pub let twice = (xs: array<int>): array<int> => xs->Array.concat(xs)\n",
         )],
     );
@@ -3447,10 +3449,10 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
             (
                 "src/main.hex",
                 "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-                 Console.log(Lib.Core.String.shout(\"a\"))\n  \
-                 Console.log(Lib.Core.Float.half(3.0))\n  \
-                 Console.log(Tools.Lib.Core.Array.twice([1]))\n  \
-                 Console.log((String.length(\"abc\"), Float.parse(\"1.5\")))\n  Ok()\n}\n",
+                 Console.log(String.shout(\"a\"))\n  \
+                 Console.log(Float.half(3.0))\n  \
+                 Console.log(Tools.Bytes.twice([1]))\n  \
+                 Console.log((Bytes.fromString(\"abc\")->Bytes.length, 1.5 + 1.0))\n  Ok()\n}\n",
             ),
             (
                 "src/lib/core/string.hex",
@@ -3478,8 +3480,26 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
     let ran = Command::new(app.join("app")).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "a!\n1.5\n[1, 1]\n(3, Some(1.5))\n"
+        "a!\n1.5\n[1, 1]\n(3, 2.5)\n"
     );
+
+    // The core `String` is hidden in the program, and the error says so.
+    let main = std::fs::read_to_string(app.join("src/main.hex")).unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        main.replace("String.shout(\"a\")", "String.toUpperCase(\"a\")"),
+    )
+    .unwrap();
+    let hidden = build();
+    assert_eq!(hidden.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&hidden.stderr);
+    assert!(
+        stderr.contains(
+            "`String` here is `src/lib/core/string.hex`, which hides the core module `String`"
+        ),
+        "{stderr}"
+    );
+    std::fs::write(app.join("src/main.hex"), main).unwrap();
 
     // What only the stdlib may write.
     std::fs::write(
@@ -3500,7 +3520,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
     )
     .unwrap();
     std::fs::write(
-        tools.join("src/lib/core/array.hex"),
+        tools.join("src/lib/core/bytes.hex"),
         "@inout(0)\npub let twice: array<int> => unit\n",
     )
     .unwrap();
@@ -3508,7 +3528,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
     assert_eq!(refused.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("array.hex") && stderr.contains("has no value"),
+        stderr.contains("bytes.hex") && stderr.contains("has no value"),
         "{stderr}"
     );
 }
@@ -3616,10 +3636,176 @@ fn build_and_run(dir: &Path, name: &str, args: &[&str]) -> (Option<i32>, String,
     )
 }
 
+/// Runs `hex` with `args` in the package `dir`: its status and output.
+fn hex_in(dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    (
+        ran.status.code(),
+        String::from_utf8_lossy(&ran.stdout).into_owned(),
+        String::from_utf8_lossy(&ran.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn a_file_moved_to_another_folder_is_the_same_module() {
+    // A module is named by its file alone: the program, its tests and its
+    // documentation are the same wherever the file is, with no change in
+    // the code.
+    runtime();
+    let root = TempDir::new("moved");
+    let app = root.path();
+    write_pkg(
+        app,
+        "app",
+        "",
+        &[
+            (
+                "src/main.hex",
+                &program(
+                    "  Console.log(Greeting.hello(\"Ada\"))\n  Console.log(Http_client.verb)\n",
+                ),
+            ),
+            (
+                "src/Greeting.hex",
+                "pub let hello = (name: string): string => `hello, ${name}`\n",
+            ),
+            (
+                "src/Greeting_test.hex",
+                "let testHello = () => Test.equal(hello(\"a\"), \"hello, a\")\n",
+            ),
+            // Only the first letter is raised.
+            ("src/http_client.hex", "pub let verb = \"GET\"\n"),
+            // Never read for modules.
+            ("src/testdata/Greeting.hex", "pub let hello = 1\n"),
+        ],
+    );
+    let check = |place: &str| {
+        let (status, stdout, stderr) = build_and_run(app, "app", &[]);
+        assert_eq!(
+            (status, stdout.as_str()),
+            (Some(0), "hello, Ada\nGET\n"),
+            "{place}: {stderr}"
+        );
+        let (status, stdout, stderr) = hex_in(app, &["test"]);
+        assert_eq!(status, Some(0), "{place}: {stdout}{stderr}");
+        assert!(stdout.starts_with("ok    app  1 test"), "{place}: {stdout}");
+        let (status, _, stderr) = hex_in(app, &["doc"]);
+        assert_eq!(status, Some(0), "{place}: {stderr}");
+        assert!(
+            app.join("target/doc/app/Greeting.html").is_file(),
+            "{place}"
+        );
+        assert!(
+            app.join("target/doc/app/Http_client.html").is_file(),
+            "{place}"
+        );
+    };
+    check("src/");
+    let deep = app.join("src/text/words");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::rename(app.join("src/Greeting.hex"), deep.join("Greeting.hex")).unwrap();
+    check("the module in src/text/words/");
+    // The tests are found by the module's name, wherever they are.
+    std::fs::create_dir_all(app.join("src/checks")).unwrap();
+    std::fs::rename(
+        app.join("src/Greeting_test.hex"),
+        app.join("src/checks/Greeting_test.hex"),
+    )
+    .unwrap();
+    check("the tests in src/checks/");
+}
+
+#[test]
+fn two_files_with_one_module_name_are_an_error() {
+    // A module name is used once in a package: the build points at the
+    // name where it is used, and names both files; `hex test` and
+    // `hex doc`, which read every module, refuse the package.
+    let root = TempDir::new("twice");
+    let app = root.path();
+    write_pkg(
+        app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", &program("  Console.log(Users.count)\n")),
+            ("src/admin/Users.hex", "pub let count = 1\n"),
+            ("src/api/Users.hex", "pub let count = 2\n"),
+            (
+                "src/api/Users_test.hex",
+                "let testCount = () => Test.equal(count, 2)\n",
+            ),
+        ],
+    );
+    let (status, built) = build_in(app);
+    assert_eq!(status, Some(1), "{built}");
+    let (status, _, tested) = hex_in(app, &["test"]);
+    assert_eq!(status, Some(1), "{tested}");
+    let (status, _, documented) = hex_in(app, &["doc"]);
+    assert_eq!(status, Some(1), "{documented}");
+    assert_eq!(tested, documented);
+    insta::assert_snapshot!(format!("{built}\n{tested}"));
+}
+
+#[test]
+fn a_dependency_stays_under_its_packages_name() {
+    // A dependency's module is under the package's name, in whatever
+    // folder of the dependency its file is: `Slugify.Text`. The program's
+    // own `Text` is another module. The dependency's folder is no part of
+    // the name either.
+    runtime();
+    let root = TempDir::new("dep-name");
+    let app = root.path().join("app");
+    write_pkg(
+        &root.path().join("slugify"),
+        "slugify",
+        "",
+        &[
+            (
+                "src/inner/Text.hex",
+                "pub let slug = (s: string): string => Dash.join(s)\n",
+            ),
+            (
+                "src/inner/more/Dash.hex",
+                "pub let join = (s: string): string => s->String.replaceAll(\" \", \"-\")\n",
+            ),
+        ],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nslugify = { path = \"../slugify\" }\n",
+        &[
+            (
+                "src/main.hex",
+                &program("  Console.log(Slugify.Text.slug(Text.title))\n"),
+            ),
+            ("src/words/Text.hex", "pub let title = \"a b c\"\n"),
+        ],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stdout.as_str()), (Some(0), "a-b-c\n"), "{stderr}");
+
+    std::fs::write(
+        app.join("src/main.hex"),
+        program(
+            "  Console.log(Slugify.Inner.Text.slug(Words.Text.title))\n  \
+             Console.log(Slugify.Dash.join(Slugify.Words.x))\n",
+        ),
+    )
+    .unwrap();
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(1), "{stderr}");
+    insta::assert_snapshot!(stderr);
+}
+
 #[test]
 fn a_modules_name_cannot_be_a_module_of_the_package() {
     // D138: a module of the package would hide the name, so `[modules]`
-    // may not give it: a file, and a directory of modules.
+    // may not give it: a file, in whatever folder it is.
     let root = TempDir::new("mod-own");
     write_pkg(
         root.path(),
@@ -3628,8 +3814,8 @@ fn a_modules_name_cannot_be_a_module_of_the_package() {
         &[
             ("src/main.hex", &program("")),
             ("src/store.hex", "pub let n = 1\n"),
-            ("src/net/client.hex", "pub let n = 1\n"),
-            ("src/hex_http.hex", "pub let n = 1\n"),
+            ("src/io/Net.hex", "pub let n = 1\n"),
+            ("src/HexHttp.hex", "pub let n = 1\n"),
         ],
     );
     let (status, stderr) = build_in(root.path());

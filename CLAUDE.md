@@ -77,6 +77,9 @@ Cargo workspace di `crates/`:
 Stdlib ditulis dalam Hex di `lib/`: `lib/core` untuk modul inti yang
 terlihat di setiap file, dan `lib/hex` untuk modul bawaan `hex/...`
 (D136). File di `lib/core` tidak boleh menyebut modul `lib/hex`.
+Nama modul adalah nama file dengan huruf pertama dibesarkan; folder
+tidak ikut, dan nama modul unik per paket (D145). Urutan pencarian:
+paket sendiri, `hex.toml`, modul bawaan, lalu modul inti (D144).
 
 Program contoh untuk test ada di `examples/m1/` (target M1),
 `examples/todo-api/` (target M2), `examples/m4/` (target M4) dan

@@ -1,0 +1,35 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let own = Array.pair(1)\\n\\\n         let core = [1, 2]->Array.length\\n\\\n         let near = Array.pairs(1)\\n\\\n         let port = Http.port\\n\\\n         let server = Http.serve\\n\\\n         let other = Json.parse\\n\",\n&[(\"array.hex\", \"pub let pair = (n: int) => (n, n)\\n\"),\n(\"web/Http.hex\", \"pub let port = 8080\\n\"),],)"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, array.hex, web/Http.hex, core/integer.hex, core/math.hex, core/float.hex, core/result.hex, core/json.hex]
+own: (int, int)
+core: _
+near: _
+port: int
+server: _
+other: string => result<Json.t, Json.decodeError>
+
+error: `Array` has no value `length`
+ --> main.hex:2:26
+  |
+2 | let core = [1, 2]->Array.length
+  |                          ^^^^^^ not found in `Array`
+  |
+  = help: `Array` here is `array.hex`, which hides the core module `Array`; to use the core module, rename the file
+
+error: `Array` has no value `pairs`
+ --> main.hex:3:18
+  |
+3 | let near = Array.pairs(1)
+  |                  ^^^^^ not found in `Array`
+  |
+  = help: `Array` here is `array.hex`, which hides the core module `Array`; to use the core module, rename the file; or did you mean `Array.pair`?
+
+error: `Http` has no value `serve`
+ --> main.hex:5:19
+  |
+5 | let server = Http.serve
+  |                   ^^^^^ not found in `Http`
+  |
+  = help: `Http` here is `web/Http.hex`, which hides the built-in module `Http`; to use both, give the built-in module another name in `[modules]` of `hex.toml`, as in `HexHttp = "hex/http"`

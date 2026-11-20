@@ -499,8 +499,8 @@ fn roots() -> &'static [(&'static str, std::path::PathBuf)] {
 /// `@inout`, are allowed there.
 ///
 /// It is known by that directory, not by how the path ends (R16): a
-/// program's or a dependency's own `lib/core/array.hex`, the module
-/// `Lib.Core.Array`, is an ordinary file.
+/// program's or a dependency's own `lib/core/array.hex`, its module
+/// `Array`, is an ordinary file.
 pub fn is_source(path: &str) -> bool {
     let path = std::path::Path::new(path);
     let Some(file) = path.file_name().and_then(|name| name.to_str()) else {

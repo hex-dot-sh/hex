@@ -1,0 +1,50 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let a = Net.Http.port\\n\\\n         let b = Db.Pool.size\\n\\\n         let c: Db.Pool.t = 1\\n\\\n         let d = HttpClient.Retry.times\\n\\\n         let e = Other.Pool.size\\n\",\n&[(\"net/Http.hex\", \"pub let port = 8080\\n\"),\n(\"db/Pool.hex\", \"pub type t = int\\npub let size = 4\\n\"),\n(\"http_client/Retry.hex\", \"pub let times = 3\\n\"),],)"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex]
+a: _
+b: _
+c: _
+d: _
+e: _
+
+error: `Net.Http` is the module `Http`: a folder is no part of a module's name
+ --> main.hex:1:9
+  |
+1 | let a = Net.Http.port
+  |         ^^^^^^^^ `net/` is a folder
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; write `Http`
+
+error: `Db.Pool` is the module `Pool`: a folder is no part of a module's name
+ --> main.hex:2:9
+  |
+2 | let b = Db.Pool.size
+  |         ^^^^^^^ `db/` is a folder
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; write `Pool`
+
+error: `Db.Pool` is the module `Pool`: a folder is no part of a module's name
+ --> main.hex:3:8
+  |
+3 | let c: Db.Pool.t = 1
+  |        ^^^^^^^ `db/` is a folder
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; write `Pool`
+
+error: `HttpClient.Retry` is the module `Retry`: a folder is no part of a module's name
+ --> main.hex:4:9
+  |
+4 | let d = HttpClient.Retry.times
+  |         ^^^^^^^^^^^^^^^^ `http_client/` is a folder
+  |
+  = help: a module is named by its file alone, whatever folder the file is in; write `Retry`
+
+error: cannot find module `Other`
+ --> main.hex:5:9
+  |
+5 | let e = Other.Pool.size
+  |         ^^^^^ not found
+  |
+  = help: define it with `module Other = { ... }`, or create `Other.hex` next to `main.hex`

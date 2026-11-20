@@ -231,7 +231,7 @@ fn module_def(analysis: &Analysis, path: &[String]) -> Option<DefId> {
     let mut found = in_scope;
     let mut used = 1;
     if found.is_none() {
-        // The longest loaded file module that starts the path: `Net.Http`.
+        // The longest loaded file module that starts the path: `Slugify.Text`.
         for file in &res.files {
             let n = file.path.len();
             if n <= path.len()

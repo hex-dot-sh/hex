@@ -205,9 +205,7 @@ fn examples_resolve_without_errors() {
             let text = std::fs::read_to_string(&path).unwrap();
             let file = SourceFile::new(path.display().to_string(), text);
             // Each file is a main file, loading the modules it uses (D14).
-            let mut loader = DirLoader {
-                root: path.parent().unwrap().to_path_buf(),
-            };
+            let mut loader = DirLoader::new(path.parent().unwrap().to_path_buf());
             let res = resolve_program(&file, &parse(&file).module, &mut loader);
             let files: Vec<&SourceFile> = std::iter::once(&file)
                 .chain(res.files.iter().map(|f| &f.file))

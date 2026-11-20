@@ -1,5 +1,6 @@
-//! Snapshot tests for modules (§9, D14, D29): nested modules, files loaded
-//! on demand, visibility, `opaque`, `open`, `include` and cycles.
+//! Snapshot tests for modules (§9): nested modules, files loaded on
+//! demand and named by the file alone, visibility, `opaque`, `open`,
+//! `include` and cycles.
 
 use hex_syntax::ast::{ItemKind, PatternKind};
 use hex_syntax::{parse, SourceFile};
@@ -76,7 +77,7 @@ fn modules_across_files() {
          let i = Geometry.makeId(1)->Geometry.next\n\
          let label = Geometry.show(i)\n\
          let near = close(1.0, 1.0)\n\
-         let first = Net.Http.port\n\
+         let first = Http.port\n\
          let total = Math.pi\n\
          let json = (User.toJson, User.fromJson, User.createFromJson)\n",
         &[
@@ -86,7 +87,8 @@ fn modules_across_files() {
                 "@deriving(json)\npub type t = {name: string}\n\
                  @deriving(json)\npub type create = {name: string}\n",
             ),
-            ("net/http.hex", "pub let port = 8080\n"),
+            // The folder is no part of the name.
+            ("net/Http.hex", "pub let port = 8080\n"),
             ("unused.hex", "let broken: int = \"never read\"\n"),
         ],
     ));
@@ -122,8 +124,8 @@ fn module_errors() {
          let i = (s: Store.t) => s.count\n\
          let j = (b: Store.box) => switch b {\n| Store.Box(n) => n\n}\n\
          let k: Store.t = {count: 1}\n\
-         let l = Net.port\n\
-         let m = Net\n\
+         let l = Net.Http.port\n\
+         let m = Db.Sql.Pool.size\n\
          let n = {\n  open Store\n  count\n}\n\
          let o = count\n",
         &[
@@ -137,6 +139,7 @@ fn module_errors() {
                  pub let size = (s: t) => s.count\n",
             ),
             ("net/http.hex", "pub let port = 8080\n"),
+            ("db/sql/Pool.hex", "pub let size = 4\n"),
         ],
     ));
 }
@@ -183,11 +186,83 @@ fn two_files_using_each_other() {
 
 #[test]
 fn test_files_are_not_modules() {
+    // `http_client.hex` is `Http_client`: only the first letter is raised.
     insta::assert_snapshot!(program(
-        "let x = ApiTest.run\nlet y = HttpClient.get\n",
+        "let x = ApiTest.run\nlet y = Http_client.get\nlet z = HttpClient.get\n",
         &[
             ("api_test.hex", "pub let run = 1\n"),
             ("http_client.hex", "pub let get = \"GET\"\n"),
+        ],
+    ));
+}
+
+#[test]
+fn a_module_is_named_by_its_file_alone() {
+    // The first letter is raised and nothing else changes, in whatever
+    // folder the file is; a folder named `testdata` is not read.
+    insta::assert_snapshot!(program(
+        "let a = Http.port\n\
+         let b = HttpClient.get\n\
+         let c = JsonRpc.version\n\
+         let d = Deep.depth\n\
+         let e = Fixture.rows\n",
+        &[
+            ("net/http.hex", "pub let port = 8080\n"),
+            ("net/HttpClient.hex", "pub let get = \"GET\"\n"),
+            ("jsonRpc.hex", "pub let version = \"2.0\"\n"),
+            ("a/b/c/Deep.hex", "pub let depth = 3\n"),
+            ("testdata/Fixture.hex", "pub let rows = 2\n"),
+            ("store/testdata/Fixture.hex", "pub let rows = 3\n"),
+        ],
+    ));
+}
+
+#[test]
+fn two_files_with_one_module_name() {
+    // Used twice, reported once; `Http.hex` and `http.hex` are one name too.
+    insta::assert_snapshot!(program(
+        "let a = Users.count\nlet b = Users.count\nlet c = Http.port\n",
+        &[
+            ("admin/Users.hex", "pub let count = 1\n"),
+            ("api/Users.hex", "pub let count = 2\n"),
+            ("Http.hex", "pub let port = 80\n"),
+            ("http.hex", "pub let port = 81\n"),
+        ],
+    ));
+}
+
+#[test]
+fn a_folder_is_no_part_of_a_module_name() {
+    // `Net` is a built-in module and `Db` is none; `http_client/` was
+    // `HttpClient` when folders were part of the name.
+    insta::assert_snapshot!(program(
+        "let a = Net.Http.port\n\
+         let b = Db.Pool.size\n\
+         let c: Db.Pool.t = 1\n\
+         let d = HttpClient.Retry.times\n\
+         let e = Other.Pool.size\n",
+        &[
+            ("net/Http.hex", "pub let port = 8080\n"),
+            ("db/Pool.hex", "pub type t = int\npub let size = 4\n"),
+            ("http_client/Retry.hex", "pub let times = 3\n"),
+        ],
+    ));
+}
+
+#[test]
+fn a_file_of_the_package_hides_the_stdlib() {
+    // The package's own module comes first, with no error; a name that is
+    // not in it says which file the module is, and what it hides.
+    insta::assert_snapshot!(program(
+        "let own = Array.pair(1)\n\
+         let core = [1, 2]->Array.length\n\
+         let near = Array.pairs(1)\n\
+         let port = Http.port\n\
+         let server = Http.serve\n\
+         let other = Json.parse\n",
+        &[
+            ("array.hex", "pub let pair = (n: int) => (n, n)\n"),
+            ("web/Http.hex", "pub let port = 8080\n"),
         ],
     ));
 }

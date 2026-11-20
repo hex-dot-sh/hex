@@ -186,9 +186,7 @@ fn m1_examples_check() {
             let file = SourceFile::new(path.display().to_string(), text);
             let module = parse(&file).module;
             // Each file is a main file, loading the modules it uses (D14).
-            let mut loader = DirLoader {
-                root: path.parent().unwrap().to_path_buf(),
-            };
+            let mut loader = DirLoader::new(path.parent().unwrap().to_path_buf());
             let res = resolve_program(&file, &module, &mut loader);
             let checked = check(&module, &res);
             let files: Vec<&SourceFile> = std::iter::once(&file)

@@ -439,7 +439,7 @@ cek Linux hanya diperlukan di T226.
     T231.
   - `cargo test` penuh: 771 lolos. `bench/check.sh --stats-only` tanpa
     regresi.
-- [ ] **T231: Nama modul dari nama file, tanpa folder** (D145, D144),
+- [x] **T231: Nama modul dari nama file, tanpa folder** (D145, D144),
   sesudah T222 dan sebelum T223:
   - **Loader:** daftar semua file `.hex` di bawah `src/`, dibuat sekali,
     tanpa folder `testdata/` dan tanpa file test. Nama modul adalah nama
@@ -468,6 +468,38 @@ cek Linux hanya diperlukan di T226.
   folder lain tanpa mengubah kode; `http_client.hex` menjadi
   `Http_client`; file `.hex` di `testdata/` tidak menjadi modul;
   dependency tetap di bawah nama paketnya. `cargo test` penuh.
+
+  Catatan hasil (2026-11-20):
+  - **Loader:** `Modules`, daftar per paket dari nama modul ke file,
+    dibuat sekali dengan menelusuri `src/`. `module_name` hanya
+    membesarkan huruf pertama; `module_file` dan pencarian lewat path
+    dihapus. Yang dilewati: `testdata`, folder tersembunyi, `target`,
+    `node_modules`, dan folder yang punya `hex.toml` sendiri.
+  - **Error:** dua file dengan satu nama modul (menunjuk keduanya);
+    `Net.Http` saat `Http` ada di folder `net/`, dengan perbaikan cepat;
+    dan pesan D144 pada "has no value" kalau modul milik paket menutup
+    modul bawaan (saran `[modules]`) atau inti (saran ganti nama file).
+    Tambahan di luar teks tugas: `HttpClient` saat file-nya
+    `http_client.hex` menyebut bahwa modulnya `Http_client`.
+  - **Alat:** `hex test`, `hex doc` dan language server memakai daftar
+    yang sama; completion mengenal modul di dalam folder.
+  - **Spec:** reference §9 dan §13, stdlib §7.
+  - **Migrasi:** tidak ada file sungguhan yang perlu diganti nama; di
+    `examples/`, `packages/` dan `bench/` tidak ada file dengan `_` dan
+    tidak ada modul lewat folder. Beberapa fixture test disesuaikan.
+  - **Digeser ke T225:** file `lib/core` dan `lib/hex` menjadi huruf
+    besar. Itu rename murni yang mengubah banyak snapshot.
+  - **Batasan yang diketahui:**
+    - dua file bernama sama yang tidak disebut kode mana pun tidak
+      dilaporkan `hex build`; `hex test` dan `hex doc` selalu menolak;
+    - file tanpa `hex.toml` membuat seluruh foldernya ditelusuri pada
+      tiap build, jadi `hex run ~/x.hex` menelusuri folder home;
+    - pesan D144 hanya untuk file, bukan untuk `module Array = {...}`
+      bersarang atau kalau yang menutup adalah file utama;
+    - language server menelusuri ulang file paket pada tiap pengecekan.
+  - `cargo test` penuh (sub-agen): 778 lolos dan 1 gagal karena snapshot
+    yang ditulis sebelum satu pesan diubah; sesudah dibetulkan file
+    test itu lolos (54). Suite penuh tidak diulang sesudah itu.
 - [ ] **T223: Scope `hex/` tertutup** (D136 poin 1):
   - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
     error yang menyebut bahwa modul itu bawaan;
@@ -542,6 +574,12 @@ cek Linux hanya diperlukan di T226.
     repo dimigrasi dengan alat sekali pakai yang memakai resolver
     (`Fs.NotFound(_)`, atau `open`). Pengecualian prelude di test
     penjaga lapisan (T220) dihapus;
+  - file `lib/core` dan `lib/hex` menjadi huruf besar menurut konvensi
+    D145 (`Array.hex`, `Http.hex`; digeser dari T231), dengan nama di
+    pesan menjadi `core/Array.hex`. Path di `include_str!` harus sama
+    persis hurufnya, karena Linux membedakannya;
+  - file tanpa `hex.toml` tidak boleh membuat seluruh foldernya
+    ditelusuri tanpa batas (batasan T231);
   - README dan contoh di `CLAUDE.md` diperbarui.
 
   Test: `cargo test` penuh; snapshot codegen (`hex-codegen/tests`) tidak

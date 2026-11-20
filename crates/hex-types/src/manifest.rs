@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use hex_syntax::{Diagnostic, SourceFile, Span};
 
-use crate::loader::{module_file, module_name, BuiltInName, DepRoot, Mounts};
+use crate::loader::{module_name, BuiltInName, DepRoot, Modules, Mounts};
 use crate::stdlib;
 use crate::suggest::closest;
 
@@ -690,36 +690,13 @@ fn cycle(dep: &DepDecl, frames: &[Frame]) -> Diagnostic {
         )
 }
 
-/// The modules of the package at `dir`: its files and directories in
-/// `src/`, each with its name there.
+/// The modules of the package at `dir`: the files under its `src/`, each
+/// with its name there.
 fn local_modules(dir: &Path) -> Vec<(String, String)> {
-    let Ok(entries) = std::fs::read_dir(dir.join("src")) else {
-        return Vec::new();
-    };
-    let mut local = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let module = if entry.path().is_dir() {
-            if name.starts_with('.') || name == "target" {
-                continue;
-            }
-            module_name(name)
-        } else if let Some(stem) = name.strip_suffix(".hex") {
-            if stem.ends_with("_test") {
-                continue;
-            }
-            module_name(stem)
-        } else {
-            continue;
-        };
-        if !module.is_empty() {
-            local.push((module, name.to_string()));
-        }
-    }
-    local
+    let modules = Modules::read(&dir.join("src"));
+    (modules.names())
+        .filter_map(|name| Some((name.to_string(), modules.file(name)?.to_string())))
+        .collect()
 }
 
 /// Keeps the `[modules]` names of the package `package` in `dir`, whose
@@ -1425,8 +1402,10 @@ impl<'a> Parser<'a> {
         }
         let Some(rest) = path.strip_prefix("hex/") else {
             // `http` or `Http` for `hex/http`.
-            let meant = format!("hex/{}", module_file(&[path.to_string()]));
-            let help = if stdlib::built_in(&meant).is_some() {
+            let meant = stdlib::paths().find(|built_in| {
+                (built_in.strip_prefix("hex/")).is_some_and(|name| name.eq_ignore_ascii_case(path))
+            });
+            let help = if let Some(meant) = meant {
                 format!("did you mean `{meant}`?")
             } else {
                 "only built-in modules have paths, which start with `hex/`, as in \

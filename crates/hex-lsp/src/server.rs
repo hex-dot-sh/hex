@@ -567,7 +567,7 @@ impl World {
             let offset = offset_in(doc, at.position, self.encoding);
             let name = doc.analysis.file.name().to_string();
             let mut loader = loader_for(doc.path.as_deref(), &open);
-            let modules = module_names(doc.path.as_deref(), &loader);
+            let modules = module_names(&mut loader);
             complete(&doc.text, offset, &name, &mut loader, &modules)
                 .into_iter()
                 .map(|item| lsp_types::CompletionItem {
@@ -765,25 +765,48 @@ fn check_file(path: Option<&Path>, text: &str, open: &HashMap<PathBuf, String>) 
     }
 }
 
-/// The modules the file at `path` loads: those next to it, the editor's
-/// open copies first, and what its package's `hex.toml` names.
+/// The modules the file at `path` loads: those of its package, the
+/// editor's open copies first, and what its package's `hex.toml` names.
 fn loader_for<'a>(path: Option<&Path>, open: &'a HashMap<PathBuf, String>) -> OpenLoader<'a> {
-    let root = path
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .filter(|root| !root.as_os_str().is_empty())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let root = path.map(module_root).unwrap_or_else(|| PathBuf::from("."));
     let mounts = path.map(mounts_of).unwrap_or_default();
-    OpenLoader {
-        modules: PackageLoader::new(root, &mounts),
-        open,
+    let mut modules = PackageLoader::new(root, &mounts);
+    // A file the editor has open is a module before it is saved.
+    let shown = key_path(&modules.root);
+    for file in open.keys() {
+        let name = file.strip_prefix(&shown).ok().and_then(Path::to_str);
+        if let Some(name) = name.filter(|name| name.ends_with(".hex")) {
+            let folders: Vec<&str> = name.split(['/', '\\']).collect();
+            let hidden = (folders.iter().rev().skip(1))
+                .any(|folder| folder.starts_with('.') || *folder == "target");
+            if !hidden && !Path::new(file).is_file() {
+                modules.modules().insert(&folders.join("/"));
+            }
+        }
     }
+    OpenLoader { modules, open }
 }
 
-/// The module names a path in the file at `path` may start with besides
-/// those in scope: the files beside it, its package's dependencies, and
-/// the names its `hex.toml` gives to built-in modules.
-fn module_names(path: Option<&Path>, loader: &OpenLoader<'_>) -> Vec<String> {
+/// Where the modules of the file at `path` are: the `src/` of its
+/// package when the file is in it, in whatever folder, and the file's
+/// own folder otherwise.
+fn module_root(path: &Path) -> PathBuf {
+    if let Some(src) = package_dir(path).map(|dir| dir.join("src")) {
+        if path.starts_with(&src) {
+            return src;
+        }
+    }
+    path.parent()
+        .map(Path::to_path_buf)
+        .filter(|root| !root.as_os_str().is_empty())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The module names a path in a file may start with besides those in
+/// scope: the modules of its package, in whatever folder their files
+/// are, its package's dependencies, and the names its `hex.toml` gives to
+/// built-in modules.
+fn module_names(loader: &mut OpenLoader<'_>) -> Vec<String> {
     let mut out: Vec<String> = (loader.modules.deps.iter())
         .flat_map(|dep| dep.imported.iter())
         .filter(|(importer, _)| *importer == 0)
@@ -794,21 +817,9 @@ fn module_names(path: Option<&Path>, loader: &OpenLoader<'_>) -> Vec<String> {
             .filter(|alias| alias.package == 0)
             .map(|alias| alias.name.clone()),
     );
-    if let Some(Ok(entries)) = path.and_then(Path::parent).map(std::fs::read_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            let stem = match name.strip_suffix(".hex") {
-                Some(stem) if !stem.ends_with("_test") => stem,
-                None if entry.path().is_dir() && !name.starts_with('.') => name,
-                _ => continue,
-            };
-            let module = hex_types::module_name(stem);
-            if !module.is_empty() && !out.contains(&module) {
-                out.push(module);
-            }
+    for module in loader.modules.modules().names() {
+        if !out.iter().any(|name| name == module) {
+            out.push(module.to_string());
         }
     }
     out
@@ -925,6 +936,18 @@ impl Loader for OpenLoader<'_> {
 
     fn dir(&mut self, path: &[String]) -> bool {
         self.modules.dir(path)
+    }
+
+    fn twice(&mut self, path: &[String]) -> Option<(String, String)> {
+        self.modules.twice(path)
+    }
+
+    fn folders(&mut self, path: &[String]) -> Option<Vec<String>> {
+        self.modules.folders(path)
+    }
+
+    fn similar(&mut self, path: &[String]) -> Option<String> {
+        self.modules.similar(path)
     }
 
     fn package(&mut self, path: &[String]) -> u32 {
@@ -1736,6 +1759,129 @@ mod tests {
         );
 
         ask(&client, 6, "shutdown", json!(null));
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_module_in_a_folder_is_found_by_its_name() {
+        // A module is named by its file alone: `src/store/Shelf.hex` is
+        // `Shelf` for the build and for the editor, which completes the
+        // name, goes to the file, and checks a file that is in a folder
+        // with the modules of the whole package.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/store/deep")).unwrap();
+        std::fs::create_dir_all(dir.join("src/testdata")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/store/Shelf.hex"), "pub let size = 4\n").unwrap();
+        let label = dir.join("src/store/deep/Label.hex");
+        let label_text = "pub let width: int = Shelf.size * 2\n";
+        std::fs::write(&label, label_text).unwrap();
+        std::fs::write(dir.join("src/testdata/Sample.hex"), "pub let n = 1\n").unwrap();
+        let main = dir.join("src/main.hex");
+        let text = "let n: int = Shelf.size\n\
+                    let m: int = Label.width\n\
+                    let bad: int = Store.Shelf.size\n";
+        std::fs::write(&main, text).unwrap();
+        let uri = file_uri(&key_path(&main)).unwrap();
+        let label_uri = file_uri(&key_path(&label)).unwrap();
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        ask(&client, 1, "initialize", json!({ "capabilities": {} }));
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        let open = |uri: &Uri, text: &str| -> PublishDiagnosticsParams {
+            client.send(Message::Notification(Notification::new(
+                "textDocument/didOpen".into(),
+                json!({ "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": text } }),
+            )));
+            match client.recv() {
+                Message::Notification(note) => serde_json::from_value(note.params).unwrap(),
+                other => panic!("expected diagnostics, got {other:?}"),
+            }
+        };
+        // Only the path that names the folder is wrong.
+        let published = open(&uri, text);
+        let messages: Vec<&str> = (published.diagnostics.iter())
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(
+            messages[0].contains("a folder is no part of a module's name"),
+            "{messages:?}"
+        );
+        assert_eq!(published.diagnostics[0].range.start.line, 2);
+
+        let position = |needle: &str, extra: usize| {
+            let at = text.find(needle).unwrap() + extra;
+            let line = text[..at].matches('\n').count();
+            let character = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+            json!({ "line": line, "character": character })
+        };
+        let doc = json!({ "uri": uri });
+        let labels = |items: &serde_json::Value| -> Vec<String> {
+            (items.as_array().unwrap().iter())
+                .map(|item| item["label"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // The names of the modules, whatever folder their files are in; a
+        // folder is no name, and `testdata/` is not read.
+        let items = ask(
+            &client,
+            2,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("Shelf.size", 1) }),
+        );
+        let names = labels(&items);
+        assert!(names.contains(&"Shelf".to_string()), "{names:?}");
+        assert!(names.contains(&"String".to_string()), "{names:?}");
+        assert!(!names.contains(&"Store".to_string()), "{names:?}");
+        assert!(!names.contains(&"Sample".to_string()), "{names:?}");
+        let items = ask(
+            &client,
+            6,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("Label.width", 2) }),
+        );
+        assert_eq!(labels(&items), ["Label"]);
+        let items = ask(
+            &client,
+            3,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("Shelf.size", "Shelf.".len()) }),
+        );
+        assert_eq!(labels(&items), ["size"]);
+        let def = ask(
+            &client,
+            4,
+            "textDocument/definition",
+            json!({ "textDocument": doc, "position": position("Label.width", "Label.wi".len()) }),
+        );
+        assert_eq!(def["uri"].as_str(), Some(label_uri.as_str()), "{def}");
+
+        // A file in a folder sees the modules of the package, not only
+        // the files beside it.
+        let published = open(&label_uri, label_text);
+        assert_eq!(published.uri, label_uri);
+        assert!(
+            published.diagnostics.is_empty(),
+            "{:?}",
+            published.diagnostics
+        );
+
+        ask(&client, 5, "shutdown", json!(null));
         client.send(Message::Notification(Notification::new(
             "exit".into(),
             json!(null),
