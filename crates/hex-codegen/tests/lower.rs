@@ -460,3 +460,27 @@ fn a_release_build_keeps_tail_calls_recursion_and_last_uses() {
     assert!(!main.contains("call Main.ignore("), "{main}");
     insta::assert_snapshot!(format!("{start}\n{walk}\n{main}"));
 }
+
+#[test]
+fn a_release_build_drops_the_bounds_checks_that_cannot_fail() {
+    // T203: the counter of each loop stays in the indexes of `xs`, whose
+    // length the loop's end (or, counting down, its start) was computed
+    // from, so `xs[i]` is read with no test. `ys[i]` keeps its test: its
+    // length is another array's. So does `zs[i]` in the last loop, where
+    // `zs` is changed in the loop.
+    let text = "let both = (xs: array<int>, ys: array<int>): int => {\n  \
+         let n = Array.length(xs)\n  let mut t = 0\n  \
+         for i in 0 to n - 1 { t = t +% xs[i] *% ys[i] }\n  \
+         for i in Array.length(xs) - 1 downto 0 { t = t +% xs[i] }\n  t\n}\n\
+         let grows = (zs: array<int>): int => {\n  let mut zs = zs\n  let mut t = 0\n  \
+         for i in 0 to Array.length(zs) - 1 {\n    t = t +% zs[i]\n    \
+         if t < 0 { zs->Array.push(t) }\n  }\n  t\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(both([1, 2], [3, 4]) + grows([5]))\n  Ok()\n}\n";
+    let both = release_function(text, "Main.both");
+    // One panic left, for `ys[i]`.
+    assert_eq!(both.matches("panic v").count(), 1, "{both}");
+    let grows = release_function(text, "Main.grows");
+    assert_eq!(grows.matches("panic v").count(), 1, "{grows}");
+    insta::assert_snapshot!(format!("{both}\n{grows}"));
+}

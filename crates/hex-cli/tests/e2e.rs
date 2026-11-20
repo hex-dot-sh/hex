@@ -10592,3 +10592,77 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(more <= 1000, "{more} objects for 1000 rounds");
 }
+
+#[test]
+fn bounds_checks_that_can_fail_still_panic() {
+    // T203: a `--release` build reads `xs[i]` with no test where the loop
+    // keeps `i` in the indexes of `xs`. Where it does not (an end one too
+    // far, an array that shrinks or is replaced in the loop, the length of
+    // another array, a negative start), the panic and its message are
+    // the ones of a debug build.
+    let source = r#"let sum = (xs: array<int>): int => {
+  let mut t = 0
+  for i in 0 to Array.length(xs) - 1 { t = t + xs[i] }
+  for i in Array.length(xs) - 1 downto 0 { t = t + xs[i] * 2 }
+  t
+}
+let pastEnd = (xs: array<int>): int => {
+  let mut t = 0
+  for i in 0 to Array.length(xs) { t = t + xs[i] }
+  t
+}
+let shrinks = (xs: array<int>): int => {
+  let mut xs = xs
+  let mut t = 0
+  for i in 0 to Array.length(xs) - 1 {
+    t = t + xs[i]
+    let _ = xs->Array.pop
+  }
+  t
+}
+let replaced = (xs: array<int>): int => {
+  let mut xs = xs
+  let mut t = 0
+  for i in 0 to Array.length(xs) - 1 {
+    t = t + xs[i]
+    xs = [t]
+  }
+  t
+}
+let other = (xs: array<int>, ys: array<int>): int => {
+  let mut t = 0
+  for i in 0 to Array.length(xs) - 1 { t = t + ys[i] }
+  t
+}
+let below = (xs: array<int>): int => {
+  let mut t = 0
+  for i in -1 to Array.length(xs) - 1 { t = t + xs[i] }
+  t
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let xs = [1, 2, 3, 4]
+  let none: array<int> = []
+  Console.log(`${sum(xs)} ${sum(none)} ${other(xs, [5, 6, 7, 8, 9])}`)
+  Console.log(Task.isolate(() => pastEnd(xs)))
+  Console.log(Task.isolate(() => shrinks(xs)))
+  Console.log(Task.isolate(() => replaced(xs)))
+  Console.log(Task.isolate(() => other(xs, [1])))
+  Console.log(Task.isolate(() => below(xs)))
+  Ok()
+}
+"#;
+    for (case, run, _) in run_each("boundschecks", source, &[&[]]) {
+        assert_eq!(
+            run.stdout,
+            "30 0 26\n\
+             Error({message: \"index 4 out of bounds for array of length 4\"})\n\
+             Error({message: \"index 2 out of bounds for array of length 2\"})\n\
+             Error({message: \"index 1 out of bounds for array of length 1\"})\n\
+             Error({message: \"index 1 out of bounds for array of length 1\"})\n\
+             Error({message: \"index -1 out of bounds for array of length 4\"})\n",
+            "{case}"
+        );
+        assert_eq!(run.status, 0, "{case}");
+    }
+}

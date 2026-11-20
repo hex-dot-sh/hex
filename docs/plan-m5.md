@@ -1,9 +1,11 @@
 # Rencana M5: web lengkap
 
 **Status: selesai (2026-11-19, T146; T207 menyusul hari itu juga
-sesudah D130 c diputuskan).** T200, T201 dan T202 selesai 2026-11-19
-(array record datar dari T202 pindah ke M6, D132); T203 belum
-dikerjakan dan boleh pindah ke M6 (D122); T142–T144 ditunda (D113). Disetujui
+sesudah D130 c diputuskan).** F12 selesai: T200, T201 dan T202 pada
+2026-11-19 (array record datar dari T202 pindah ke M6, D132), T203 pada
+2026-11-20. T142–T144 ditunda (D113). Cek penuh akhir fase (suite
+benchmark penuh di mesin tenang, Linux arm64 dan x86-64) belum
+dijalankan sesudah T200–T203. Disetujui
 2026-11-13 (D83–D92), lalu ditulis ulang
 2026-11-14 setelah D93–D95: API M5 mengikuti Node dan web, dengan Turso
 untuk `Sql` dan nama pendek sendiri untuk `Crypto`. F0 (T147–T152) dan
@@ -3476,7 +3478,7 @@ Cara kerja F12:
   - **Tidak dikerjakan di sini:** array record datar (D132), yang
     menjadi tugas sendiri di M6 dengan benchmark array record lebih
     dulu.
-- [ ] **T203: Eliminasi cek di loop** (Performance plan prioritas 3).
+- [x] **T203: Eliminasi cek di loop** (Performance plan prioritas 3).
   - **Apa:** cek bounds dan overflow dihapus di IR Hex kalau terbukti
     aman, misalnya akses elemen dengan indeks dari loop yang dibatasi
     panjang array, dan penghitung loop `for`. LLVM tidak tahu bahwa
@@ -3484,6 +3486,45 @@ Cara kerja F12:
     Hex.
   - **Test:** snapshot IR. Loop yang tidak terbukti aman tetap memberi
     panic dan pesan yang sama. Angka sebelum dan sesudah.
+  - **Catatan hasil (2026-11-20):** selesai untuk cek batas. Pass baru
+    `crates/hex-codegen/src/checks.rs` jalan di `--release` saja,
+    sesudah inlining (T200) dan sebelum referensi dihitung.
+    - **Yang dihapus:** tes `i < length a` untuk penghitung `i` sebuah
+      loop `for`, kalau tiga hal terbukti:
+      - penghitung tidak pernah di bawah konstanta yang tidak negatif
+        (awalnya kalau menghitung naik, akhirnya kalau `downto`);
+      - penghitung tidak pernah di atas `length a - k` dengan `k`
+        konstanta paling sedikit 1 (akhirnya kalau naik, awalnya kalau
+        `downto`), juga lewat `let n = Array.length(xs)`;
+      - `a` di batas itu dan di tesnya satu variabel yang diisi sekali
+        (atau salinannya yang diisi sekali), dan tidak ada yang mengubah
+        array-nya di tempat. Panjang array hanya berubah lewat variabel
+        yang lalu diisi salinan, jadi variabel yang diisi sekali
+        memegang array dengan satu panjang; `for x in xs` sudah
+        bergantung pada hal yang sama.
+    - **Yang tetap dites:** indeks yang dihitung dari penghitung
+      (`xs[i + 1]`), loop `while`, panjang dari array lain, array yang
+      diubah atau diganti di dalam loop, awal yang negatif.
+    - **Overflow:** tidak ada yang diubah. Penghitung loop `for` sudah
+      dihitung tanpa cek sejak T197; aritmetika pengguna tetap dicek,
+      karena jangkauannya tidak terbukti dari bentuk loop saja.
+    - **Angka (macOS arm64, A/B, median tiga run):** tiga loop
+      berindeks atas 1 juta `int`, 300 putaran (jumlah dengan `+%`,
+      jumlah dengan `+` dan `%`, dan `downto`): 7,85 → 5,76 miliar
+      instruksi (−27%), 1,73 → 1,51 miliar siklus (−12%), 0,53 → 0,45
+      s. `bench/check.sh --stats-only` lolos, tanpa perubahan.
+    - **Test:** `a_release_build_drops_the_bounds_checks_that_cannot_fail`
+      (snapshot IR: `xs[i]` tanpa tes di loop naik dan turun, `ys[i]`
+      dan array yang tumbuh tetap dites);
+      `bounds_checks_that_can_fail_still_panic` (e2e, kedua build: akhir
+      yang kelebihan satu, array yang menyusut atau diganti di dalam
+      loop, panjang array lain, awal negatif, semuanya panic dengan
+      pesan yang sama). macOS: 758 test; satu kegagalan di run penuh,
+      `fetch_over_https` ("Address already in use", tabrakan port antar
+      test), lolos tiga kali saat dijalankan sendiri.
+    - **Platform:** tidak ada cek Linux untuk tugas ini: perubahannya
+      hanya di codegen `--release`, yang tidak dijalankan `--quick`;
+      ikut cek penuh akhir fase.
 
 ### F10. Penutup
 

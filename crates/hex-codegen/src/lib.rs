@@ -4,11 +4,13 @@
 //! LLVM (module `llvm`, with the `llvm` feature; D60, T92).
 //! Cranelift builds keep what they compiled in a [`cache::Cache`] (T95).
 //! A `--release` build first puts small functions and closures in place of
-//! their calls ([`inline`], T200).
+//! their calls ([`inline`], T200), then removes the bounds checks that
+//! cannot fail ([`checks`], T203).
 //! M1: plain reference counting (no Perceus yet); see docs/roadmap.md.
 
 pub mod backend;
 pub mod cache;
+pub mod checks;
 pub mod chunks;
 pub mod escape;
 pub mod inline;

@@ -40,11 +40,12 @@ akhirnya di `docs/bench/m5.md`.
 
 Berikutnya M6: `docs/plan-m6.md` masih draf dan belum disetujui. Yang
 terbawa dari M5:
-- T203 (sisa F12: eliminasi cek), yang boleh pindah ke M6 (D122), dan
-  array record datar, yang D132 pindahkan ke M6 dengan benchmark lebih
-  dulu; T200 (inlining di IR Hex untuk `--release`), T201 (string
-  sampai 7 byte di dalam nilainya, D131) dan T202 (konstruktor tanpa
-  isi dan `option` dari objek tanpa objek sendiri, D132) selesai;
+- array record datar, yang D132 pindahkan ke M6 dengan benchmark lebih
+  dulu. F12 selesai: T200 (inlining di IR Hex untuk `--release`), T201
+  (string sampai 7 byte di dalam nilainya, D131), T202 (konstruktor
+  tanpa isi dan `option` dari objek tanpa objek sendiri, D132) dan T203
+  (cek batas yang terbukti aman dihapus). Cek penuh akhir fase belum
+  dijalankan sesudah T200–T203;
 - Windows (T142–T144) ditunda di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):

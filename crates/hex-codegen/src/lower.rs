@@ -174,6 +174,7 @@ impl Lowerer<'_> {
         let mut program = self.program;
         if self.inline {
             crate::inline::inline(&mut program, &self.uncounted);
+            crate::checks::remove(&mut program, &self.uncounted);
         }
         rc::insert_all(&mut program, &self.uncounted);
         Ok(program)
@@ -221,7 +222,8 @@ struct Lowerer<'a> {
     /// Functions that count references themselves: drop functions and
     /// derived functions, which only borrow.
     uncounted: HashSet<FuncId>,
-    /// Whether calls are replaced by what they call (T200): `--release`.
+    /// Whether calls are replaced by what they call (T200) and bounds
+    /// checks that cannot fail removed (T203): `--release`.
     inline: bool,
     diagnostics: Vec<Diagnostic>,
 }
