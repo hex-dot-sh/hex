@@ -4,10 +4,11 @@
 berjalan). Cakupan dipilih 2026-11-14: island WASM (D101), SQL bertipe
 (D102), dan sisa stdlib yang belum masuk M5. **Diubah 2026-11-20 (D133):**
 island WASM dibatalkan dan `Alpine` dihapus; gantinya `Htmx` bertipe untuk
-htmx 4 dengan ekstensi resminya (D134 masih terbuka). Usulan U1–U12 diputuskan
+htmx 4 dengan ekstensi resminya (D134). Usulan U1–U12 diputuskan
 hari itu juga sebagai D105–D108. Sesudahnya ditambah routing bertipe
 (D109), workspace (D110) dan dependency git (D111). D102 diputuskan
-hari itu juga. D25 masih terbuka. **Ditambah 2026-11-20 (D136):** std
+hari itu juga. **Diputuskan 2026-11-20:** D25, D114, D134, sisa D109 dan
+D110, dan D139–D140; tidak ada keputusan yang masih terbuka. **Ditambah 2026-11-20 (D136):** std
 dipecah menjadi inti dan modul bawaan `hex/...` (fase F0b); sintaks
 `import` dari D136 dibatalkan hari itu juga oleh D138, jadi modul bawaan
 tetap dipakai dengan namanya. **Ditinjau 2026-11-20:**
@@ -51,7 +52,7 @@ rencana disetujui.
 - **Runtime:** satu crate `hex-runtime` dengan `std`, `mio`, `mimalloc`,
   `ring`, `rustls` dan `h2`.
 - **Stdlib:** belum ada `Path`, `Process`, `Toml`, `Regex`, `Compress`,
-  `Iter`, `Fs.open` dengan handle file (D25 masih terbuka), atau zona
+  `Iter`, `Fs.openFile` dengan handle file (D25), atau zona
   waktu bernama di `Date`. Trait `Iterable` sudah ada (prelude).
   Semua 44 modul ada datar di `lib/std/` dan dipakai dengan nama tanpa
   import; paket dari registry juga lewat nama global (D73).
@@ -91,7 +92,7 @@ M6 selesai kalau:
     kode, dan bisa dijalankan program sendiri dengan `Query.migrate`;
   - Postgres dan SQLite sama-sama didukung, juga di satu program;
 - **sisa stdlib:** `Path`, `Process`, `Toml`, `Regex`, `Compress`,
-  `Iter`, `Fs.open` dengan `File`, dan zona waktu bernama;
+  `Iter`, `Fs.openFile` dengan `File`, dan zona waktu bernama;
 - **sisa test:** `Test.golden`, `Test.serial`, `-cover`, `./sub/...`,
   dan override `Time`, `Env` dan `Log`;
 - **`hex dev`** me-reload browser setelah setiap perubahan, termasuk
@@ -119,7 +120,7 @@ Sama dengan M5, ditambah:
 - **Bertipe di server.** Query dan halaman ditulis dalam Hex. Atribut
   htmx menerima route dan id target sebagai nilai, dan tidak ada string
   SQL untuk query yang tercakup `Query`. Jalan keluarnya
-  (`Htmx.Live.unchecked` kalau D134 memilihnya, `Sql.execute`) tetap ada
+  (`Htmx.Live.unchecked`, `Sql.execute`) tetap ada
   dan terlihat waktu review.
 - **Satu sumber untuk htmx 4.** Kosakata `Htmx` mengikuti
   `four.htmx.org` untuk versi yang dikunci (D134), bukan dokumentasi
@@ -148,7 +149,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D133 | `Alpine` dihapus; island WASM dibatalkan (menggantikan D101, D105, D106; `Http.live` tetap dihapus); `Htmx` bertipe menargetkan htmx 4 dengan ekstensi resminya | T209–T211 |
 | D107 | `Compress` seperti `zlib` Node termasuk brotli (`flate2`, `brotli`); `Regex` di atas crate `regex`; `Toml` di `std` lewat crate `toml`, menggantikan parser `hex.toml` (D45); zona waktu seperti Go (database sistem, atau data tanam lewat `hex.toml`) | T157–T159, T165 |
 | D108 | `Path` seperti `node:path`; `Process.run` dan `spawn` seperti `child_process.spawn`, tanpa shell; `Regex` seperti `RegExp` | T155, T157, T161 |
-| D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` (hanya untuk `Http.client`, tanpa `Cmd`) dan `Api.href`; menggantikan `Http.Route.json`. Atribut memakai `@route.*` (D102); tiga pertanyaan lain (nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
+| D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` (hanya untuk `Http.client`, tanpa `Cmd`) dan `Api.href`; menggantikan `Http.Route.json`. Atribut memakai `@route.*` (D102); `Http.Route` (route sebagai nilai, M5) dihapus dan route string `Http.get` tetap; error lewat status di `Http.callError`, tanpa tipe error per route; `hex api openapi` dan `hex api ts` tidak di M6 | T172, T210 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D139 | Paket dari git: `dir` untuk sub-folder repo; kunci di `[dependencies]` adalah nama paket; `git` boleh folder di mesin ini; salah satu dari `tag`, `rev`, `branch` wajib, dan `branch` hanya pindah lewat `hex update`; `hex add --git` dan bentuk pendek `host/path@ref`; `[workspace.dependencies]` | T187, T190 |
@@ -156,10 +157,9 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
-Masih terbuka, diputuskan sebelum tugas yang memakainya:
-
-| Keputusan | Isi | Tugas |
-| --- | --- | --- |
+Tidak ada keputusan yang masih terbuka (2026-11-20). Yang ditanyakan
+di dalam tugasnya sendiri: crate atau data zona waktu (T165), letak
+SQLite (T226), dan percobaan penerjemahan `Query` per dialek (T180).
 
 ## Arsitektur M6
 
@@ -216,8 +216,8 @@ Fase ini dikerjakan pertama. Semua kode M6 sesudahnya langsung memakai
 `/** */`, dan modul baru datang dengan dokumentasinya (lihat "Cara
 kerja").
 
-- [ ] **T154: Spec M6.** Spec diperbarui untuk D102, D107–D113 dan D133,
-  setelah D25 diputuskan:
+- [ ] **T154: Spec M6.** Spec diperbarui untuk D25, D102, D107–D114, D133–D135
+  dan D139–D140:
   - reference: `@deriving(table)` dan atribut `@table.*`,
     `@deriving(route)`;
   - stdlib §5 (tabel tingkat interaktivitas tanpa Alpine dan island,
@@ -433,10 +433,9 @@ cek Linux hanya diperlukan di T226.
 
 ### F2. Sistem dan test
 
-- [ ] **T160: `Fs.open` dan `File`** (stdlib §4, D25): handle file
+- [ ] **T160: `Fs.openFile` dan `File`** (stdlib §4, D25): handle file
   dengan mode, `read`, `write`, `seek` dan `sync`. Handle ditutup saat
-  referensi terakhirnya lepas (stdlib §1, prinsip 3). Namanya mengikuti
-  D25. Blok stdlib §4 masuk lagi ke test korpus T18. Test: append dari
+  referensi terakhirnya lepas (stdlib §1, prinsip 3). Blok stdlib §4 masuk lagi ke test korpus T18. Test: append dari
   banyak task, dan tidak ada fd yang bocor.
 - [ ] **T161: `Process`** (stdlib §4, D108): `run` dan `spawn` dengan
   pipe, kode keluar, sinyal, `processError`, dan pengganti
@@ -548,7 +547,13 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   - **Klien:** `Api.Client.<route>` memberi `Http.Call.t<'res>`, yang
     dijalankan lewat `Http.client(url)` di server.
   - **Link:** `Api.href(route)` untuk link dan htmx.
-  - Tiga pertanyaan terbuka D109 diputuskan sebelum mulai.
+  - **`Http.Route` dihapus** (`Route.post`, `Http.on`, `Route.path`):
+    route string (`Http.get("/users/:id", ...)`) tetap untuk yang
+    sederhana, dan yang butuh link, htmx atau klien memakai derive ini.
+    `examples/m5/links` dimigrasi; `Htmx` memakai route ini di T210.
+  - Error ke klien adalah status dan body di `Http.callError`; tidak
+    ada tipe error per route. `hex api openapi` dan `hex api ts` tidak
+    di M6.
   - Derive ini ditulis di atas lapisan refleksi internal (D112), yang
     dibuat di tugas ini atau di T179, mana yang lebih dulu.
   - Dari review: hanya lewat lapisan refleksi itu, tanpa aturan route di
@@ -875,15 +880,15 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   T226, karena `Query` dibangun di atas driver bawaan.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
   `lib/std` dan modul runtime masing-masing.
-- **F3:** T209 (hapus `Alpine`) boleh langsung sesudah T154. T210 dan
-  T211 menunggu D134, dan T211 menunggu T129 (streaming `Http.html`, M5)
-  dan T210. T172 menunggu tiga pertanyaan terbuka D109. T178 (`hex dev`)
+- **F3:** T209 (hapus `Alpine`) boleh langsung sesudah T154. T211
+  menunggu T129 (streaming `Http.html`, M5) dan T210. T210 memakai route
+  dari T172, karena `Http.Route` dihapus (D109). T178 (`hex dev`)
   tidak bergantung pada yang lain di F3.
 - **F4:** T212 dulu, karena T217 (CSRF) memakai cookie. T213 menunggu
   T193 (`Channel.trySend`) dan T159 (brotli) untuk T216. T214 memakai
   `Crypto` dan `Channel` dan boleh sejajar dengan T213, tapi keduanya
   menyentuh `hex-runtime/src/http` dan `conns.rs`, jadi jangan bersamaan.
-  T215 menyentuh `http/form.rs` dan T160 (`Fs.open`) untuk file
+  T215 menyentuh `http/form.rs` dan T160 (`Fs.openFile`) untuk file
   sementara. T218 terakhir.
 - **F6 tidak bergantung pada F3,** dan bisa dimulai sejajar setelah
   T154 dan T226 (`Sql.t<'d>`, D140). Aturan workspace di T183 menunggu

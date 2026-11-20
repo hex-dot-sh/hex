@@ -1364,6 +1364,16 @@ Masih di sini (2026-11-14):
 - **Keputusan:** (b), dengan (c) tetap ada sebagai jalan keluar.
   Pertanyaan pertama dijawab oleh D102 (`@route.*`); tiga sisanya
   diputuskan sebelum T172 dimulai.
+- **Tiga sisanya (Damaera, 2026-11-20):**
+  - **Cara lama.** Route string (`Http.get("/users/:id", handler)`)
+    tetap, untuk yang paling sederhana. `Http.Route` dari M5 (route
+    sebagai nilai: `Route.post`, `Http.on`, `Route.path`) dihapus dan
+    digantikan `@deriving(route)`, supaya tidak ada tiga cara.
+    `examples/m5/links` dan `Htmx` (T210) dimigrasi.
+  - **Error.** Cukup status HTTP: klien mendapat `Http.callError`
+    berisi status dan body. Tidak ada tipe error per route di v1.
+  - **`hex api openapi` dan `hex api ts`** tidak masuk M6; ditinjau
+    sesudah lapisan refleksi dibuka di M7 (D112).
 - **Yang harus diubah:** reference "Deriving" (`@deriving(route)`), stdlib
   §5 (routing, `Reply`, `Http.client`, `Http.Call`), dan D105 (U3
   diganti). Spec belum diperbarui (T154).
