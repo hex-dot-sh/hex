@@ -60,8 +60,8 @@ Masih di sini (2026-11-14):
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
 | D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
 | D132 | diputuskan | T202 (bagian 1 dan 2); array record datar: M6 |
-| D136 | diputuskan; rincian (a)–(n) usulan | M6: F0b (T219–T227) |
-| D137 | terbuka | M6: sebelum T179 (letak penerjemah `Query`) |
+| D136 | diputuskan, termasuk (j)–(n); rincian (a)–(i) usulan | M6: F0b (T219–T227) |
+| D137 | diputuskan | M6: T179–T183 (`Query` di compiler, terpisah) |
 
 ---
 
@@ -2565,10 +2565,12 @@ Masih di sini (2026-11-14):
     jadi tidak terpengaruh.
   - (i) **`hex html-to-hex`** menulis `module Html = import "hex/html"`
     dan `open Html` di atas hasilnya kalau diminta menulis file utuh.
-- **Rincian tambahan dari review 2026-11-20** (usulan, belum diputuskan;
-  diputuskan bersama (a)–(i) sebelum T221, kecuali (l) sebelum T226).
-  Review itu melihat arah sebaliknya dari poin 4: pengetahuan pustaka
-  yang ada di compiler dan prelude.
+- **Rincian tambahan dari review 2026-11-20,** diputuskan Damaera hari
+  itu juga: usulan di setiap butir diterima ((j) A, (k) A, (l) A, (m),
+  (n)). Review itu melihat arah sebaliknya dari poin 4: pengetahuan
+  pustaka yang ada di compiler dan prelude. Karena (l), kalimat di poin
+  3 menjadi: `Sql.connect(url)` jalan tanpa memanggil driver lewat
+  namanya, asalkan driver untuk scheme itu di-import sekali di program.
   - (j) **Deriving milik modulnya.** `Json` global karena
     `@deriving(json)`, tetapi `@deriving(sql)` dan `@deriving(flags)`
     ditulis di compiler dengan cara yang sama (`lower/sql.rs`,
@@ -2632,8 +2634,8 @@ Masih di sini (2026-11-14):
   (a) hanya untuk driver pihak ketiga. Rencana: fase F0b di
   `docs/plan-m6.md` (T219–T227).
 - **Status:** diputuskan (Damaera, 2026-11-20), termasuk driver bawaan
-  dan `.test.hex` (poin 1, 3, 6, 7); rincian (a)–(n) usulan, dikonfirmasi
-  sebelum T221 ((l) sebelum T226).
+  dan `.test.hex` (poin 1, 3, 6, 7), dan rincian (j)–(n); rincian
+  (a)–(i) usulan, dikonfirmasi sebelum T221.
 
 ## [2026-11-20] D137. Di mana penerjemah `Query` ke SQL berada (F6)
 - **Konteks:** D102 memutuskan `Query.*` dengan lambda yang
@@ -2667,4 +2669,8 @@ Masih di sini (2026-11-14):
   yang konstan; (b) baru layak dinilai sesudah lapisan refleksi ada dan
   terpakai oleh dua deriving. (c) menjaga jalan ke (b) tetap terbuka
   tanpa menulis ulang.
-- **Status:** terbuka
+- **Keputusan:** (c), sesuai usulan. Penerjemah `Query` tetap di
+  compiler dan SQL tetap dibuat saat build (D102), sebagai modul sendiri
+  yang hanya memakai lapisan refleksi D112, dengan setiap dialek di
+  belakang satu antarmuka. Pindah ke `hex/query` ditinjau di M7.
+- **Status:** diputuskan (Damaera, 2026-11-20)
