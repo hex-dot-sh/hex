@@ -2,10 +2,15 @@
 
 **Status: draf, belum disetujui** (ditulis 2026-11-14, saat M5 masih
 berjalan). Cakupan dipilih 2026-11-14: island WASM (D101), SQL bertipe
-(D102), dan sisa stdlib yang belum masuk M5. Usulan U1–U12 diputuskan
+(D102), dan sisa stdlib yang belum masuk M5. **Diubah 2026-11-20 (D133):**
+island WASM dibatalkan dan `Alpine` dihapus; gantinya `Htmx` bertipe untuk
+htmx 4 dengan ekstensi resminya (D134 masih terbuka). Usulan U1–U12 diputuskan
 hari itu juga sebagai D105–D108. Sesudahnya ditambah routing bertipe
 (D109), workspace (D110) dan dependency git (D111). D102 diputuskan
-hari itu juga. D25 masih terbuka. Rencana M5 ada di `docs/plan-m5.md`.
+hari itu juga. D25 masih terbuka. **Ditambah 2026-11-20 (D136):** std
+dipecah menjadi inti yang global dan modul `hex/...` yang di-import
+dengan `module X = import "..."` (fase F0b). Rencana M5 ada di
+`docs/plan-m5.md`.
 
 Sumber:
 
@@ -17,37 +22,31 @@ Sumber:
 - reference §8 (Deriving, `Iterable`) dan §13 (Programs and packages);
 - overview (`hex dev` me-reload browser; Non-goals: mode tanpa runtime);
 - D25 (`Fs.open`), D86–D87 (driver `Sql`), D88 (target), D92 (`Date`),
-  D95 (`Sql` seperti Turso), D101 (island WASM), D102 (SQL bertipe),
-  D104 (`Http.Body`).
+  D95 (`Sql` seperti Turso), D101 (diganti D133), D102 (SQL bertipe),
+  D104 (`Http.Body`), D133 dan D134 (htmx 4, tanpa Alpine dan island),
+  D136 (std inti dan import).
 
 ## Titik awal (perkiraan, saat M5 selesai)
 
 Bagian ini ditulis sebelum M5 selesai. Isinya diperiksa ulang saat
 rencana disetujui.
 
-- **Web:** `Html`, `Attr`, `Htmx` dan `Alpine` bertipe (T128, D101,
-  D104), `Http.html` dengan streaming dan form (T129), TLS, HTTP/2, dan
-  `Http.fetch`. `Html.t` hanya untuk server; belum ada event, vdom, atau
-  kode yang jalan di browser.
+- **Web:** `Html`, `Attr`, `Htmx` (htmx 2) dan `Alpine` bertipe (T128,
+  D101, D104), `Http.html` dengan streaming dan form (T129), TLS, HTTP/2,
+  dan `Http.fetch`. `Html.t` hanya untuk server; tidak ada kode yang jalan
+  di browser selain htmx.
 - **Database:** `Sql` seperti Turso dengan `@deriving(sql)` (T131–T133),
   `hex/sqlite` dan `hex/postgres` (T134–T135). Query ditulis sebagai
   string SQL.
 - **Codegen:** Cranelift untuk debug dan LLVM 19 untuk `--release`, dengan
-  `--target` untuk macOS dan Linux (T141; Windows ditunda, D113). Keluaran
-  LLVM menganggap ada runtime penuh:
-  - stack task dicek di awal setiap fungsi (D46), dan budget dihitung
-    mundur (D30);
-  - panic lewat unwinder sistem (D68);
-  - `hex_code_table` dan frame pointer dipakai untuk profil (D22, T139).
-  
-  Belum ada target `wasm32`.
+  `--target` untuk macOS dan Linux (T141; Windows ditunda, D113).
 - **Runtime:** satu crate `hex-runtime` dengan `std`, `mio`, `mimalloc`,
-  `ring`, `rustls` dan `h2`. Objek, string, array, angka, `Show` dan
-  `Json` ada di crate itu juga, jadi belum bisa dipakai tanpa sistem
-  operasi.
+  `ring`, `rustls` dan `h2`.
 - **Stdlib:** belum ada `Path`, `Process`, `Toml`, `Regex`, `Compress`,
   `Iter`, `Fs.open` dengan handle file (D25 masih terbuka), atau zona
   waktu bernama di `Date`. Trait `Iterable` sudah ada (prelude).
+  Semua 44 modul ada datar di `lib/std/` dan dipakai dengan nama tanpa
+  import; paket dari registry juga lewat nama global (D73).
 - **Test:** belum ada `Test.golden`, `Test.serial`, `hex test -cover`,
   `hex test ./sub/...`, `Time.withFixed`, `Env.withVars` atau
   `Log.collect`.
@@ -62,14 +61,18 @@ rencana disetujui.
 
 M6 selesai kalau:
 
-- **island:**
-  - island yang ditulis dalam Hex (`Island.make`, D105), dengan `init`, `update` dan
-    `view` seperti Elm, dikompilasi ke WebAssembly lewat LLVM;
-  - props dicek di kedua sisi;
-  - halaman dirender di server lalu di-hydrate di browser;
-  - satu modul wasm per app;
-- **ukuran:** app contoh di bawah 50 KB gzip, dan ukurannya dijaga
-  penjaga regresi seperti suite benchmark;
+- **std inti dan import (D136):** hanya modul inti yang global; modul
+  `hex/...` (termasuk `hex/postgres` dan `hex/sqlite`, tanpa `hex.toml`)
+  dan paket pihak ketiga dipakai lewat `module X = import "..."`, dan
+  file test bernama `.test.hex`, di semua kode repo, spec dan README;
+- **web (D133, D134):**
+  - `Alpine` sudah tidak ada di stdlib, `hex html-to-hex`, spec, README
+    dan contoh;
+  - `Htmx` bertipe menargetkan htmx 4, dengan ekstensi resmi yang dipilih
+    D134;
+  - server melayani htmx 4 (D135): cookie bertanda tangan, body streaming
+    dan SSE, WebSocket, form dengan field file, JSON yang didekode ke
+    tipe, file statis, dan middleware dasar;
 - **SQL bertipe (D102):**
   - tabel ditulis sebagai record dengan `@deriving(table)`, dan query
     sebagai rangkaian `Query.*` yang diterjemahkan ke SQL saat build;
@@ -80,41 +83,35 @@ M6 selesai kalau:
 - **sisa test:** `Test.golden`, `Test.serial`, `-cover`, `./sub/...`,
   dan override `Time`, `Env` dan `Log`;
 - **`hex dev`** me-reload browser setelah setiap perubahan, termasuk
-  perubahan island;
+  perubahan halaman;
 - **paket:** workspace dengan satu `hex.lock` di root, perintah dari
   root, `target/` bersama dan LSP lintas member (D110), dan dependency
   dari git (D111);
 - **penerimaan:**
   - aplikasi contoh `examples/m6/` jalan persis seperti ditulis (T186),
-    dengan kedua backend untuk server, di macOS dan Linux;
-  - island-nya diuji di browser sungguhan;
+    dengan kedua backend, di macOS dan Linux;
   - penerimaan M1–M5 tetap lolos, dan penjaga regresi (T81) tidak
     menemukan regresi.
 
 Penomoran tugas melanjutkan M5 (T154 dan seterusnya). Kalau M5 masih
 menambah tugas saat rencana ini disetujui, nomor di sini digeser dulu.
 Seperti di M5, nomor tidak diubah saat rencana ditambah, jadi urutannya
-mengikuti fase, bukan nomor: T191–T192 ada di F0, T193 di F2, dan fase
+mengikuti fase, bukan nomor: T191–T192 ada di F0, T219–T227 di F0b,
+T193 di F2, dan fase
 paket (T187–T190) ada sebelum penutup (T185–T186).
 
 ## Cara kerja
 
 Sama dengan M5, ditambah:
 
-- **Satu bahasa di kedua sisi.** Island, query dan halaman ditulis dalam
-  Hex. Tidak ada string JS di atribut (sudah di D101), dan tidak ada
-  string SQL untuk query yang tercakup `Query`. Jalan keluarnya
-  (`Alpine.unchecked`, `Sql.execute`) tetap ada dan terlihat waktu
-  review.
-- **Bagian bersama tidak boleh melambat.** Pemecahan runtime (T167)
-  menyentuh objek, string dan angka yang dipakai server, jadi tugas itu
-  wajib lolos penjaga T81 di macOS dan Linux sebelum commit.
-- **Ukuran adalah fitur.** Setiap tugas F4–F5 mencatat ukuran wasm
-  contoh (raw, gzip, brotli) di pesan commit. Bench ukuran (T176) masuk
-  suite.
-- **Test di browser sungguhan** jalan di Docker (Chromium headless),
-  seperti PostgreSQL di M5. Logika island (`update`, `view`) tetap diuji
-  dengan `hex test` biasa di host, tanpa browser.
+- **Bertipe di server.** Query dan halaman ditulis dalam Hex. Atribut
+  htmx menerima route dan id target sebagai nilai, dan tidak ada string
+  SQL untuk query yang tercakup `Query`. Jalan keluarnya
+  (`Htmx.Live.unchecked` kalau D134 memilihnya, `Sql.execute`) tetap ada
+  dan terlihat waktu review.
+- **Satu sumber untuk htmx 4.** Kosakata `Htmx` mengikuti
+  `four.htmx.org` untuk versi yang dikunci (D134), bukan dokumentasi
+  `htmx.org` yang masih 2.x.
 - **Nama dari JS dan Node** untuk modul stdlib baru (D92, D94), kecuali
   ada alasan tertulis: `Path` seperti `path`, `Regex` seperti `RegExp`.
 - **Dokumentasi ikut di tugas yang sama.** Setelah T191 dan T192, setiap
@@ -127,14 +124,14 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
+| D136 | Std inti global (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`); semua `hex/...` bawaan compiler, termasuk `hex/postgres` dan `hex/sqlite`, lewat `module X = import "..."`, wajib per file, juga untuk paket pihak ketiga; `as` di `hex.toml` hilang; file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` tanpa import; migrasi langsung. Rincian (a)–(i) dikonfirmasi sebelum T221 | T219–T227 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
-| D101 | Island ditulis dalam Hex dan dikompilasi ke WASM lewat LLVM; satu modul wasm per app; di bawah 50 KB gzip; `Http.live` dihapus | F3–F5 |
-| D105 | `Html.node<'msg>` dengan `Html.t = node<unit>`; island sebagai nilai `@client let x = Island.make(~init, ~update, ~view)`, beberapa per file; `Island.mount`; panggilan ke server lewat `Cmd.call` dengan route bertipe (bentuknya di D109); kode island hanya memakai `core`, `Json`, `Html`, `Attr`, `Events`, `Cmd`, `Island`, `Time`, `Date` dan `Log`, dicek dari fungsi yang dicapainya | T169–T174 |
-| D106 | Panic menjadi trap untuk semua island; `tail-call` wajib; `hex-runtime-core` (`no_std`) dengan `ryu` dan parser float/JSON sendiri; aset ditanam di binary, path bawaan `/_hex/` dan bisa diubah di `hex.toml`; island selalu lewat LLVM (`-O1` dengan cache untuk debug); test dengan `Island.test`, `wasmi` dan Chromium di Docker | T166–T168, T175–T178 |
+| D135 | Server untuk htmx 4: cookie bertanda tangan, body streaming dan SSE, WebSocket server di `std` (`Http.WebSocket`), form dengan field file, JSON bertipe, file statis dan `Mime`, middleware dasar; tanpa helper session, form ke record, dan usulan stdlib lain | T212–T218 |
+| D133 | `Alpine` dihapus; island WASM dibatalkan (menggantikan D101, D105, D106; `Http.live` tetap dihapus); `Htmx` bertipe menargetkan htmx 4 dengan ekstensi resminya | T209–T211 |
 | D107 | `Compress` seperti `zlib` Node termasuk brotli (`flate2`, `brotli`); `Regex` di atas crate `regex`; `Toml` di `std` lewat crate `toml`, menggantikan parser `hex.toml` (D45); zona waktu seperti Go (database sistem, atau data tanam lewat `hex.toml`) | T157–T159, T165 |
 | D108 | `Path` seperti `node:path`; `Process.run` dan `spawn` seperti `child_process.spawn`, tanpa shell; `Regex` seperti `RegExp` | T155, T157, T161 |
-| D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` dan `Api.href`; menggantikan `Http.Route.json` di D105. Atribut memakai `@route.*` (D102); tiga pertanyaan lain (nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
+| D109 | Routing bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)` dan `Reply.t<'a>`; `Api.parse`, `Api.Client.*` (hanya untuk `Http.client`, tanpa `Cmd`) dan `Api.href`; menggantikan `Http.Route.json`. Atribut memakai `@route.*` (D102); tiga pertanyaan lain (nasib `Http.Route` M5, error bertipe, `hex api`) diputuskan sebelum T172 | T172 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
@@ -147,40 +144,38 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | --- | --- | --- |
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
+| D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 |
 
 ## Arsitektur M6
 
 ```
-hex-runtime-core (baru, no_std)
-  object, rc, string, array, map, set, num, show, hash, json
-  fmt       format dan parse float lewat ryu, tanpa core::fmt (D106)
 hex-runtime
-  memakai hex-runtime-core; scheduler, io, http, tls, crypto seperti M5
+  scheduler, io, http, tls, crypto seperti M5
   process   Process.run dan spawn, pipe, sinyal; Unix (D113)
   fs        File (D25)
   regex, compress, toml, tz
-hex-runtime-wasm (baru, no_std, wasm32)
-  alloc     size-class
-  dom       jembatan DOM lewat import, vdom, diff, keyed list, hydrate
-  cmd       Cmd.call lewat fetch milik browser, Cmd.after
-  glue.js   ditanam di hex-cli
-lib/std
-  path, process, toml, regex, compress, iter
-  html      Html.node<'msg>, Html.t = node<unit> (D105)
-  events, cmd, island (D105)
+lib/core    modul global (D136): prelude, angka, Math, Char, String, Bytes,
+            Option, Result, Array, Map, Set, Iter, Error, Console, Json,
+            Task, Shared, Channel
+  iter
+lib/hex     modul hex/<nama>, lewat import (D136)
+  postgres, sqlite   driver bawaan, dari packages/ (T226)
+  path, process, toml, regex, compress
+  htmx      Htmx untuk htmx 4 dan ekstensinya (D133, D134); tanpa Alpine
   reply     Reply.t<'a>, Http.routes, Http.client, Http.Call (D109)
   query     Query.* (D102)
+hex-syntax
+  import    module X = import "..." (D136)
 hex-types
-  client    Island.make: tanda tangan, batas kode island (D105)
+  stdlib    tabel modul global dan modul hex/..., masing-masing dengan path
+  resolve   alias import per file; dependency lewat kunci di hex.toml
   route     @deriving(route): parse, Client, href; cek path (D109)
   deriving  @deriving(table), tipe insert
   query     penerjemahan lambda Query ke ekspresi SQL
 hex-codegen
-  wasm      target wasm32 di LLVM: tanpa cek stack, budget, unwind,
-            dan tabel kode; tail-call (D106)
   cover     instrumentasi untuk -cover
 hex-cli
-  build     app.wasm ditanam di binary (D106)
+  build     htmx.js dan ekstensi ditanam di binary, kalau D134 memilihnya
   dev       reload browser lewat SSE
   db        hex db generate, migrate, push
   test      -cover, -update, ./sub/...
@@ -197,14 +192,14 @@ Fase ini dikerjakan pertama. Semua kode M6 sesudahnya langsung memakai
 `/** */`, dan modul baru datang dengan dokumentasinya (lihat "Cara
 kerja").
 
-- [ ] **T154: Spec M6.** Spec diperbarui untuk D102 dan D105–D113,
+- [ ] **T154: Spec M6.** Spec diperbarui untuk D102, D107–D113 dan D133,
   setelah D25 diputuskan:
-  - reference: `@client`, `@deriving(table)` dan atribut `@table.*`,
+  - reference: `@deriving(table)` dan atribut `@table.*`,
     `@deriving(route)`;
-  - stdlib §5 (island, `Events`, `Cmd`, `Island`, routing dengan
-    `Reply`, D109), §6 (`Query`, `Compress` dengan brotli) dan §4
-    (`Path`, `Process`);
-  - overview: `hex db`, dan wasm di urutan langkah compiler.
+  - stdlib §5 (tabel tingkat interaktivitas tanpa Alpine dan island,
+    `Htmx` untuk htmx 4, routing dengan `Reply`, D109), §6 (`Query`,
+    `Compress` dengan brotli) dan §4 (`Path`, `Process`);
+  - overview: `hex db`.
 
   Tidak ada kode di tugas ini.
 - [ ] **T191: Doc comment `/** */`** (D103):
@@ -232,7 +227,164 @@ kerja").
   - satu test di repo gagal kalau ada item `pub` di `lib/std` tanpa
     `/** */` atau tanpa `## Examples`;
   - apakah contoh-contoh ini dijalankan `hex test` mengikuti D114, yang
-    diputuskan sebelum tugas ini dimulai.
+    diputuskan sebelum tugas ini dimulai;
+  - dikerjakan sesudah F0b, jadi file-nya sudah di `lib/core/` dan
+    `lib/hex/`, dan contoh untuk modul `hex/...` dimulai dengan baris
+    import-nya.
+
+### F0b. Std inti dan `import` (D136)
+
+Fase ini dikerjakan sesudah T191 dan sebelum T192, F1 dan F2. T191 dan
+fase ini sama-sama menyentuh lexer, parser, `hex fmt` dan LSP, jadi tidak
+dikerjakan bersamaan. Modul baru dari F1 dan F2 (`Path`, `Regex`, `Toml`,
+`Compress`, `Process`, `Mime`) langsung dibuat di `lib/hex/`, dan
+dokumentasi T192 langsung memakai import.
+
+Sampai T225, nama modul tanpa import masih diterima, supaya setiap
+tugas bisa lolos `cargo test` tanpa menyentuh semua kode sekaligus. Ini
+hanya keadaan sementara di dalam repo, bukan masa transisi untuk
+pengguna (D136 poin 5): T225 memindahkan semua kode dan menutupnya.
+
+Fase ini tidak menyentuh codegen atau runtime, kecuali T226 kalau SQLite
+masuk ke `hex-runtime` (D136 poin 7). `bench/check.sh` dan cek Linux
+hanya diperlukan di T226; T225 memeriksa bahwa snapshot codegen tidak
+berubah.
+
+- [ ] **T219: Spec D136.** Tidak ada kode di tugas ini.
+  - stdlib §1 (prinsip: modul inti dipakai dengan nama, modul lain lewat
+    import), §2 (lapisan: inti global, `hex/...` bawaan, paket pihak
+    ketiga), §7 (`.test.hex`, `Test`, `Bench` dan `Fuzz` tanpa import),
+    §8 (paket resmi menjadi bawaan), dan kolom path di setiap tabel modul
+    §3–§7;
+  - reference §1 (kata kunci `import`), §9 (`module X = import "..."`,
+    letak import, path untuk bawaan dan dependency), §13 (`hex.toml`
+    tanpa `as` dan tanpa `hex/...`, contoh `module Pg = import
+    "hex/postgres"`, test di `.test.hex`);
+  - overview dan contoh file utuh di spec diberi baris import (D136
+    rincian h);
+  - D73 dan D86 ditandai digantikan oleh D136 di arsipnya.
+
+  Bisa digabung dengan T154 kalau keduanya dikerjakan di hari yang sama.
+- [ ] **T220: `lib/std` dipecah menjadi `lib/core` dan `lib/hex`** (D136
+  rincian g), tanpa perubahan perilaku:
+  - file dipindah dengan `git mv`;
+  - `hex-types/src/stdlib.rs`: tabel modul global dan tabel modul `hex/...`
+    dengan path-nya (`"hex/http"`), `is_source`, `root`, dan
+    `template_instance`;
+  - rujukan ke `lib/std` di `hex-lsp`, `hex-cli` (`native.rs`, `hex doc`),
+    `hex-codegen`, komentar `hex-runtime`, dan test.
+
+  Test: `cargo test` penuh tanpa snapshot yang berubah, kecuali path file
+  di pesan error.
+- [ ] **T221: Sintaks `module X = import "..."`** (D136 poin 2, rincian
+  b):
+  - `import` di daftar kata kunci lexer;
+  - item baru di AST dengan nama, path dan span-nya;
+  - import di dalam `module X = { ... }` atau sesudah item lain adalah
+    error parser yang menyarankan memindahkannya ke atas file;
+  - `hex fmt` mencetaknya apa adanya, satu per baris, dengan satu baris
+    kosong sesudah kelompok import;
+  - rincian (a)–(i) D136 dikonfirmasi Damaera sebelum mulai.
+
+  Test: snapshot parser untuk import yang sah, path bukan string, nama
+  huruf kecil, dan import di tempat yang salah; `hex fmt` stabil.
+- [ ] **T222: Resolver untuk modul `hex/...`** (D136 poin 1, 2, 4,
+  rincian e, f):
+  - alias import terlihat di seluruh file yang meng-import-nya saja;
+  - `module H = import "hex/http"` memberi modul yang sama dengan
+    `Http`, termasuk tipe (`H.Request.t`), submodul (`H.Middleware`), dan
+    `open H`;
+  - pengecekan fungsi khusus (`is_stdlib`, misalnya `Sql.rows`) mengenali
+    definisi lewat identitas, jadi alias dengan nama lain tetap dikenali;
+  - file di `lib/` saling melihat tanpa import, dan kode yang ditulis
+    compiler (`@deriving(sql)`, `@deriving(flags)`, modul driver D87)
+    menunjuk modul bawaan langsung;
+  - error dan peringatan dari rincian (e), kecuali "not imported", yang
+    baru menjadi error di T225.
+
+  Test: snapshot error per kasus (e); e2e yang sama dengan alias `Http`
+  dan alias lain; peringatan import yang tidak dipakai.
+- [ ] **T223: Import untuk paket dependency** (D136 poin 1, 2, rincian
+  c):
+  - `module W = import "acme/widget"` mencari kunci `"acme/widget"` di
+    `hex.toml` paket yang meng-import (D80), termasuk dependency `path`;
+  - submodul paket lewat alias (`W.Pool`);
+  - `as` di `hex.toml` menjadi error yang menyarankan memilih nama di
+    baris import;
+  - `hex.toml` yang mendaftarkan nama `hex/...` adalah error yang
+    menyebut bahwa modul itu bawaan;
+  - `hex publish` dan registry menolak semua nama di scope `hex/`;
+  - driver pihak ketiga tetap ditemukan lewat `[sql] schemes` tanpa
+    import (D87 (a));
+  - T187 (workspace) dan T190 (git) ditulis sesudah tugas ini, dan
+    langsung memakai import.
+
+  Test: `crates/hex-cli/tests/package.rs` untuk dependency registry dan
+  `path` (dengan paket uji di luar scope `hex/`), dua paket yang
+  sama-sama punya submodul `Pool`, dependency transitif yang tidak
+  terlihat (D80), dan snapshot error per kasus.
+- [ ] **T226: `hex/postgres` dan `hex/sqlite` bawaan** (D136 poin 1, 3,
+  7; menggantikan D86), sesudah T223:
+  - letak SQLite diputuskan dulu (D136 poin 7): ukuran binary hello world
+    dan `examples/m5` diukur dengan dan tanpa SQLite di-link;
+  - `packages/postgres/src` pindah ke `lib/hex/postgres/`, dan
+    `packages/sqlite` (Hex dan crate native-nya) ke `lib/hex/sqlite/`
+    ditambah runtime atau library jadi sesuai keputusan itu;
+  - compiler mengenal `postgres://`, `postgresql://` dan `sqlite:` untuk
+    `Sql.connect` tanpa `hex.toml`; modul driver D87 dibuat dari driver
+    bawaan ditambah `[sql] schemes` dependency;
+  - `packages/postgres`, `packages/sqlite` dan arsipnya di
+    `packages/registry` dihapus; `examples/m5/links/hex.toml` tanpa
+    `[dependencies]` untuk keduanya;
+  - build silang (T141, `--target`) membawa SQLite untuk target itu.
+
+  Test: test driver yang ada (SQLite di memori, Postgres di Docker)
+  tanpa `hex.toml`; `Sql.connect` dengan setiap scheme; `module Pg =
+  import "hex/postgres"` dipanggil langsung; ukuran binary yang tidak
+  memakai SQLite tidak naik. Kalau runtime berubah: `bench/check.sh
+  --stats-only` dan Linux arm64 `--quick`.
+- [ ] **T227: File test `.test.hex`** (D136 poin 6), sesudah T222:
+  - `hex test` mencari `*.test.hex`, dan nama modulnya diambil dari
+    bagian sebelum `.test` (`store.test.hex` menguji `Store`, dengan
+    akses ke item privat);
+  - `_test.hex` menjadi error yang menyarankan nama barunya;
+  - `Test`, `Bench` dan `Fuzz` terlihat tanpa import hanya di file
+    `.test.hex`; di file lain memakainya adalah error "`Test` is only
+    available in `.test.hex` files";
+  - `hex build` tetap tidak menyertakan file test; LSP, `hex fmt`, `hex
+    doc` (fungsi `example`), `-cover` dan `-run` mengikuti nama baru;
+  - file test di `examples/`, `packages/` dan `bench/` diganti nama
+    dengan `git mv` di T225.
+
+  Test: snapshot error untuk `_test.hex` dan untuk `Test` di file biasa;
+  `hex test` menemukan test, bench, fuzz dan example di `.test.hex`; test
+  di file test melihat item privat modulnya.
+- [ ] **T224: Tooling untuk import** (D136 rincian e, i):
+  - LSP: completion path sesudah `import "` (modul bawaan dan kunci di
+    `hex.toml`), hover pada alias menampilkan path-nya, go-to-definition
+    ke file di `lib/hex/` atau paket;
+  - code action "add import" untuk modul yang belum di-import, yang
+    menambah baris di kelompok import (D82 diperluas);
+  - `hex doc`: halaman modul `hex/...` menampilkan baris import-nya;
+  - `hex html-to-hex` menulis baris import dan `open Html` untuk file
+    utuh.
+
+  Test: test LSP untuk completion, hover dan code action; snapshot
+  `hex doc` dan `html_to_hex`.
+- [ ] **T225: Migrasi dan penutupan** (D136 poin 5):
+  - semua file `.hex` di `examples/`, `packages/` dan `bench/` (sekitar
+    48 file pada 2026-11-20) diberi import, ditulis dengan alat sekali
+    pakai yang memakai resolver, bukan tangan;
+  - file `_test.hex` diganti nama menjadi `.test.hex` (T227);
+  - kode Hex di dalam test Rust (sekitar 49 file di `crates/*/tests`) dan
+    snapshot-nya diperbarui;
+  - nama modul `hex/...` tanpa import menjadi error (rincian e), dan nama
+    global dari `hex.toml` (D73) dihapus;
+  - README dan contoh di `CLAUDE.md` diperbarui.
+
+  Test: `cargo test` penuh; snapshot codegen (`hex-codegen/tests`) tidak
+  berubah selain path; `examples/m1`, `todo-api`, `m4` dan `m5` jalan
+  dengan kedua backend; `bench/` ter-build.
 
 ### F1. Stdlib murni
 
@@ -323,54 +475,44 @@ kerja").
   penuh (hasilnya `Closed`). Karena menyentuh runtime, `bench/check.sh`
   dijalankan.
 
-### F3. Backend wasm
+### F3. Web: htmx 4 tanpa Alpine (D133, D134)
 
-- [ ] **T166: Target `wasm32` di LLVM** (D101, D106):
-  - Target `wasm32` hanya untuk kode island.
-  - Tanpa cek stack, budget, `invoke` dan unwind; panic menjadi
-    `unreachable` sesudah pesannya dikirim ke glue.
-  - Tail-call wajib.
-  - Fungsi yang diekspor dan diimpor memakai konvensi C; fungsi Hex
-    memakai `tailcc`.
+T166–T177 (backend wasm, island, build wasm, ukuran dan test browser)
+dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
 
-  Test: program kecil (rekursi ekor sedalam satu juta, closure,
-  `Map`, panic) dijalankan di `wasmi`.
-- [ ] **T167: `hex-runtime-core`** (D106): objek, RC, string, array,
-  `Map`/`Set`, angka, `Show`, hash dan JSON dipindah ke crate `no_std`.
-  `hex-runtime` memakainya tanpa mengubah perilaku. Format dan parse
-  float lewat `ryu` dan parser sendiri, tanpa `core::fmt`. Test: suite lengkap, `examples/` dengan
-  kedua backend, dan penjaga T81 di macOS dan Linux. Statistik suite tidak
-  boleh regresi.
-- [ ] **T168: `hex-runtime-wasm`** (D106): allocator size-class, panic,
-  dan jembatan import/export ke glue JS. Test: alokasi dan pelepasan
-  berulang tanpa pertumbuhan memori di `wasmi`, dan ukuran modul kosong
-  dicatat.
+- [ ] **T209: Hapus `Alpine`** (D133): modul `Alpine` (`state`, `declare`,
+  `data`, `toggle`, `set`, `show`, `model`, `text`, `class`, `cloak`,
+  `unchecked`) dan tipe `Alpine.var` di `hex-types`, konversi `x-*` di
+  `hex html-to-hex` (atribut `x-*` menjadi atribut biasa), stdlib §5,
+  README, `examples/m5/links`, dan test serta snapshot yang
+  memakainya (e2e, `check.rs`, `html_to_hex`). Mengubah perilaku `hex
+  html-to-hex`, jadi snapshot-nya diperbarui di tugas yang sama. Test:
+  `cargo test` penuh, dan `examples/m5` jalan dengan kedua backend.
+- [ ] **T210: `Htmx` untuk htmx 4** (D133, D134, sesudah D134 diputuskan):
+  - periksa dulu apa yang `Htmx` M5 (T128) sudah punya, dibandingkan
+    dengan `four.htmx.org`;
+  - atribut inti: `hx-action`, `hx-method`, `hx-query`, `hx-status`,
+    `hx-validate`, `hx-config`, `hx-sync`, `hx-include` (karena `hx-get`
+    tidak lagi menyertakan form), pewarisan eksplisit (`:inherited`),
+    `hx-swap` dengan gaya baru (`innerMorph`, `outerMorph`, `delete`) dan
+    `<hx-partial>`;
+  - header: `HX-Source` dan `HX-Target` (menggantikan `HX-Trigger`),
+    `HX-Request-Type`, dan respons `HX-Trigger`, `HX-Retarget`,
+    `HX-Reswap`, `HX-Reselect`; `HX-Trigger-After-*` tidak ada;
+  - respons 4xx dan 5xx ikut di-swap secara bawaan, jadi `Http.html`
+    dan contohnya diperiksa.
 
-### F4. Island
-
-- [ ] **T169: `Html.node<'msg>` dan `Events`** (D105): elemen dan `Attr`
-  menjadi generik, dengan `Html.t = Html.node<unit>`. `Events` hanya
-  boleh di kode island. Render server untuk `node` apa pun. Kode M5 yang
-  memakai `Html.t` tidak berubah. Test: snapshot render, error
-  `Events` di modul server, dan `examples/m5` tanpa perubahan.
-- [ ] **T170: `Island.make` dan batas kode island** (D105):
-  - `@client let x = Island.make(~init, ~update, ~view)` memberi
-    `Island.t<'props>`;
-  - checker memeriksa tanda tangan ketiga fungsi dan `@deriving(json)`
-    pada props;
-  - semua fungsi yang dicapai island hanya boleh memakai modul yang
-    diizinkan D105. `Time`, `Date` dan `Log` di wasm memakai API
-    browser.
-
-  LSP menampilkan error yang sama. Test: snapshot error untuk tanda
-  tangan yang salah, props tanpa `@deriving(json)`, `Sql` dua panggilan
-  jauhnya, dan file yang berisi island serta kode server sekaligus.
-- [ ] **T171: vdom, diff dan DOM** (D106): vdom dan diff di
-  `hex-runtime-wasm`, keyed list (`Attr.key`), event yang menjadi
-  `msg`, dan antrean `update` satu per satu. Test: diff dibandingkan
-  dengan DOM palsu di `wasmi`, dan e2e Counter serta Todo di Chromium
-  (T177).
-- [ ] **T172: Route bertipe dan `Cmd`** (D105, D109):
+  Test: snapshot render atribut, error tipe untuk target dan route yang
+  salah, dan `examples/m5` yang naik ke htmx 4.
+- [ ] **T211: Ekstensi htmx 4** (D134): kosakata bertipe untuk ekstensi
+  yang dipilih D134, tiap ekstensi satu modul kecil di bawah `Htmx`
+  (misalnya `Htmx.Sse`, `Htmx.Multipart`, `Htmx.Preload`,
+  `Htmx.HistoryCache`, `Htmx.Head`, `Htmx.Targets`, `Htmx.Download`,
+  `Htmx.Pending`, dan `Htmx.Live` menurut D134), dengan sisi servernya
+  di atas streaming `Http.html` (T129) untuk SSE dan multipart. `hx-ws`
+  menunggu T214. Test: snapshot render,
+  contoh SSE dan multipart dengan `Http.test`, dan `examples/m6`.
+- [ ] **T172: Route bertipe** (D109):
   - **`@deriving(route)`:**
     - atribut method dan path pada konstruktor;
     - payload: parameter dari path dan query, body JSON, lalu
@@ -380,11 +522,8 @@ kerja").
     `Reply.json`, `Reply.html` dan `Reply.with` memberi `Reply.sent` yang
     opaque.
   - **Klien:** `Api.Client.<route>` memberi `Http.Call.t<'res>`, yang
-    dijalankan lewat `Http.client(url)` di server, atau lewat `Cmd.call`
-    di island (`fetch` milik browser lewat glue, dan `Http.test` di
-    `Island.test`).
+    dijalankan lewat `Http.client(url)` di server.
   - **Link:** `Api.href(route)` untuk link dan htmx.
-  - **`Cmd`:** `none`, `batch`, `after` dan `call`.
   - Tiga pertanyaan terbuka D109 diputuskan sebelum mulai.
   - Derive ini ditulis di atas lapisan refleksi internal (D112), yang
     dibuat di tugas ini atau di T179, mana yang lebih dulu.
@@ -394,46 +533,88 @@ kerja").
     bisa diurai, route yang bentrok, dan cabang yang tidak menjawab lewat
     `Reply`;
   - route yang belum punya cabang `switch` adalah error;
-  - route yang sama dipakai router, klien server, island dan `href`;
-  - error non-2xx, dan `Http.withMock` di `Island.test`.
-- [ ] **T173: SSR, `Island.mount` dan hydrate** (D105, D106):
-  `Island.mount(island, props)`, penanda island (path modul dan nama nilai),
-  props dalam JSON yang di-escape, dan hydrate yang memakai DOM yang ada
-  tanpa render ulang. Kalau DOM tidak cocok, subtree diganti, dengan
-  peringatan di build debug. Test: e2e halaman dengan dua island dan
-  props berbeda, dan tidak ada flash saat hydrate.
-- [ ] **T174: `Island.test`** (D106): `init` dan `update` dijalankan untuk
-  daftar `msg`, lalu model dan view terakhirnya diberikan, di host.
-  Test: test island ditulis seperti test biasa dan jalan paralel.
-
-### F5. Build, dev dan ukuran
-
-- [ ] **T175: `hex build` dengan island** (D106):
-  - semua island dalam paket dan dependency-nya menjadi satu
-    `app.wasm`;
-  - `wasm-opt` tidak wajib; kalau ada di `PATH`, dipakai di
-    `--release`;
-  - wasm dan glue ditanam di binary, dengan gzip dan brotli dari T159,
-    dan dilayani di `/_hex/` atau path dari `[web] assets` di
-    `hex.toml`.
-
-  Test: binary tanpa file lain melayani halaman dengan island, dan hash
-  berubah hanya kalau isinya berubah.
-- [ ] **T176: Bench ukuran** (D101): Counter, Todo dan island
-  `examples/m6` di suite (raw, gzip, brotli), dengan penjaga yang gagal
-  kalau ukuran naik lebih dari 5% atau melewati 50 KB gzip. Angkanya
-  dibandingkan dengan prototipe D101.
-- [ ] **T177: Test browser** (D106): image Docker dengan Chromium
-  headless dan runner kecil yang membuka halaman dan menjalankan langkah,
-  dipakai test e2e T171–T175. Test dilewati dengan pesan jelas kalau
-  Docker tidak ada.
+  - route yang sama dipakai router, klien server dan `href`;
+  - error non-2xx, dan `Http.withMock`.
 - [ ] **T178: `hex dev` me-reload browser** (overview):
   - endpoint SSE di build debug, disuntikkan ke halaman `Http.html`;
   - setelah rebuild, browser reload;
-  - island dibuild ulang lewat LLVM `-O1` dengan cache (D106).
 
-  Test: e2e perubahan teks dan perubahan island, dan waktu rebuild
-  dicatat.
+  Test: e2e perubahan teks, dan waktu rebuild dicatat.
+
+
+### F4. Server web untuk htmx (D135)
+
+Yang M5 sudah punya (diperiksa 2026-11-20): `Http.json`, `Request.json`,
+`formData` untuk `urlencoded` dan field teks `multipart`, body streaming
+untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
+
+- [ ] **T212: `Http.Cookie`** (D135): baca header `cookie` jadi peta,
+  `Http.Cookie.set(res, name, value, ~maxAge, ~path, ~domain, ~sameSite,
+  ~secure, ~httpOnly)` dan `delete`, dengan bawaan aman (`HttpOnly`,
+  `SameSite=Lax`). Cookie bertanda tangan lewat `Crypto` (HMAC) dengan
+  kunci dari `Env`, yang menolak nilai yang diubah. `examples/m5/links`
+  memakainya menggantikan kode tangan. Test: snapshot header
+  `set-cookie`, nilai yang dirusak, kunci yang diganti, dan beberapa
+  cookie dalam satu respons.
+- [ ] **T213: Body streaming dan SSE** (D135, D134, sesudah T193):
+  - `Body.Stream(Channel<bytes>)` untuk body apa pun, dengan `Http.stream(
+    ~status, ~headers, ch)`; `Body.Html` tetap;
+  - `Http.sse(ch: Channel<Http.Sse.event>)` dengan `event`, `data`
+    (beberapa baris), `id`, `retry`, dan komentar sebagai keepalive;
+  - `Last-Event-ID` dibaca dari request, supaya reconnect `hx-sse`
+    bisa melanjutkan;
+  - klien yang putus menutup channel, dan task pengirimnya berhenti
+    lewat `Task.timeout` atau `Channel.trySend` yang memberi `Closed`;
+  - `multipart/mixed` untuk `hx-multipart` memakai mekanisme yang sama.
+
+  Test: `Http.test` membaca potongan SSE, klien yang putus di tengah,
+  keepalive, dan 1000 koneksi SSE bersamaan dengan memori yang tidak
+  tumbuh. Karena menyentuh runtime (`conns`, `http/hex`), `bench/check.sh`
+  dijalankan.
+- [ ] **T214: Server WebSocket** (D135): `Http.WebSocket.upgrade(req,
+  handler)` di dalam `Http.serve` (HTTP/1.1; HTTP/2 tidak mendukung
+  upgrade), dengan `conn` yang punya `receive` dan `send` untuk teks dan
+  byte, `ping` dan `pong` otomatis, `close(code)`, batas ukuran pesan,
+  dan pesan fragmen. Tiap koneksi satu `Task`, dan `Channel` untuk
+  siaran antar koneksi (pubsub dari T193). Bentuk pesan `hx-ws` (JSON
+  `{content, target, swap, select}`) punya pembantu bertipe. Handshake
+  lewat `crypto` (SHA-1 dan base64). Test: percakapan echo dengan klien
+  uji, `Origin` yang ditolak, pesan besar, dan koneksi yang diputus
+  tiba-tiba. Hasilnya diuji dengan Autobahn (subset) di Docker.
+- [ ] **T215: Form dan JSON lengkap** (D135):
+  - `Http.Request.formData` mengembalikan juga field file dari
+    `multipart/form-data`: nama, `filename`, `contentType`, dan
+    isinya, dengan batas ukuran dan jumlah (`~maxBytes`), dan body yang
+    besar ditulis ke file sementara lewat `Fs`;
+  - `Http.Request.jsonAs<'a>(req)` untuk `'a` dengan `@deriving(json)`,
+    dengan error yang menunjuk field yang salah, dan `Http.json` yang
+    menerima nilai `@deriving(json)`;
+  - `Content-Type` yang tidak cocok memberi 415, dan body terlalu besar
+    memberi 413;
+  - decode form ke record ditunda (D135).
+
+  Test: snapshot error per field, upload satu dan banyak file, file
+  melewati batas, dan `hx-encoding="multipart/form-data"` serta
+  `json-enc` dari htmx dalam satu halaman contoh.
+- [ ] **T216: File statis dan `Mime`** (D135): `Http.static(dir, ~prefix,
+  ~cacheControl)` dengan `ETag` dan `If-None-Match`, `Last-Modified`,
+  `Range` untuk satu rentang, `Content-Type` dari modul `Mime`
+  (`Mime.fromPath` dan `Mime.extension`, tabel kecil bawaan), brotli
+  atau gzip yang sudah dikompres lebih dulu (T159), dan penolakan
+  `..` serta symlink keluar. Melayani `htmx.js` dari D134 lewat jalur
+  yang sama. Test: snapshot header, rentang, 304, dan path berbahaya.
+- [ ] **T217: Middleware dasar** (D135): `Middleware.recover` (panic di
+  handler menjadi 500 tanpa mematikan server, dan tercatat di `Log`),
+  `requestId`, `cors`, `csrf` (token dalam cookie dari T212, dicek di
+  `POST`, `PUT`, `PATCH` dan `DELETE`, dan `Origin` harus cocok), dan `rateLimit` (per kunci, di memori).
+  Test: `Http.test` per middleware, urutan beberapa middleware, dan
+  CSRF yang menolak form tanpa token.
+- [ ] **T218: Contoh `examples/m6/htmx`** (D133–D135): halaman dengan
+  pencarian (`hx-preload`), aliran SSE untuk progres, obrolan lewat
+  WebSocket (`hx-ws`), upload dengan form multipart, login dengan cookie
+  bertanda tangan dan CSRF, dan file statis. Semua dijalankan dengan
+  kedua backend dan diuji dengan `Http.test`, dan e2e HTTP lokal untuk
+  SSE dan WebSocket.
 
 ### F6. SQL bertipe (D102)
 
@@ -526,27 +707,28 @@ kerja").
 
 ### F8. Penutup
 
-- [ ] **T185: Dokumentasi.** Bagian island, `Query`, routing bertipe
+- [ ] **T185: Dokumentasi.** Bagian htmx 4, `Query`, routing bertipe
   dan workspace di `README.md`. Dokumentasi stdlib sudah dijaga sejak
   T192, jadi di sini hanya diperiksa bahwa `hex doc` untuk semua modul
   baru terbaca utuh.
 - [ ] **T186: Penerimaan M6.** Aplikasi contoh `examples/m6/` jalan
-  persis seperti ditulis: server dengan kedua backend di macOS dan Linux,
-  dan island-nya di Chromium. Aplikasi itu memakai:
+  persis seperti ditulis, dengan kedua backend di macOS dan Linux.
+  Aplikasi itu memakai:
   - tabel dengan `@deriving(table)`, query `Query` dengan join, dan
     migration dari `hex db generate`, di SQLite dan Postgres;
-  - halaman `Html` dengan htmx, dan dua island (misalnya keranjang dan
-    pencarian) yang memanggil route bertipe lewat `Cmd.call`;
+  - halaman `Html` dengan htmx 4 dan ekstensinya (T218): pencarian
+    dengan `hx-preload`, aliran SSE, obrolan WebSocket, upload multipart,
+    dan login dengan cookie bertanda tangan, yang memanggil route
+    bertipe lewat `Api.href`;
   - `Toml` untuk konfigurasi, `Path`, `Regex` untuk validasi, dan
     `Process` di satu perintah admin;
   - respons gzip lewat `Compress`;
-  - test dengan `Island.test`, `Test.golden`, `Time.withFixed` dan
-    `-cover`, dan satu test e2e di browser;
+  - test dengan `Test.golden`, `Time.withFixed` dan `-cover`;
   - susunan workspace: `contract` (route `@deriving(route)` dan tipe
     bersama), `api` dan `web`, dengan satu `hex.lock` di root, dan satu
     dependency git dari repo lokal di test.
 
-  Suite dan penjaganya lolos, ukuran wasm di bawah 50 KB gzip, dan
+  Suite dan penjaganya lolos, dan
   `README.md`, `docs/roadmap.md` serta bagian milestone di `CLAUDE.md`
   diperbarui.
 
@@ -558,26 +740,46 @@ kerja").
   lexer, `hex fmt` dan LSP, dan semua kode sesudahnya memakai `/** */`.
   T192 boleh berjalan sejajar dengan F1–F3, asalkan modul yang sedang
   diubah tugas lain tidak didokumentasikan bersamaan.
+- **F0b sesudah T191,** dan sebelum T192, F1, F2, F6 dan F7. Urutannya
+  T219, T220, T221, T222, lalu T223, T226, T227 dan T224 satu per satu
+  (semuanya menyentuh resolver atau loader), dan T225 terakhir. T225
+  menyentuh hampir semua contoh dan test, jadi tidak ada tugas lain yang
+  berjalan bersamaannya. F6 (SQL bertipe) menunggu T226, karena
+  `Query` dibangun di atas driver bawaan.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
-  `lib/std` dan modul runtime masing-masing. Sebaiknya T167 (pemecahan
-  runtime) dikerjakan saat tidak ada tugas lain yang menyentuh
-  `hex-runtime`.
-- **F4 butuh F3.** F5 butuh F4 dan T159 (gzip).
-- **F6 tidak bergantung pada F3–F5,** dan bisa dimulai sejajar setelah
+  `lib/std` dan modul runtime masing-masing.
+- **F3:** T209 (hapus `Alpine`) boleh langsung sesudah T154. T210 dan
+  T211 menunggu D134, dan T211 menunggu T129 (streaming `Http.html`, M5)
+  dan T210. T172 menunggu tiga pertanyaan terbuka D109. T178 (`hex dev`)
+  tidak bergantung pada yang lain di F3.
+- **F4:** T212 dulu, karena T217 (CSRF) memakai cookie. T213 menunggu
+  T193 (`Channel.trySend`) dan T159 (brotli) untuk T216. T214 memakai
+  `Crypto` dan `Channel` dan boleh sejajar dengan T213, tapi keduanya
+  menyentuh `hex-runtime/src/http` dan `conns.rs`, jadi jangan bersamaan.
+  T215 menyentuh `http/form.rs` dan T160 (`Fs.open`) untuk file
+  sementara. T218 terakhir.
+- **F6 tidak bergantung pada F3,** dan bisa dimulai sejajar setelah
   T154.
 - **F7 tidak bergantung pada fase lain,** kecuali T158: `Toml`
   menggantikan parser `hex.toml` (D107), jadi T158 selesai sebelum T187.
   T188 menyentuh LSP dan cache compile, jadi jangan dikerjakan sejajar
   dengan tugas lain yang menyentuh `hex-lsp` atau `cache.rs`.
-- Risiko terbesar ada di T166–T167 (backend dan pemecahan runtime) dan
-  T180 (penerjemahan lambda). Dua tugas itu dikerjakan lebih dulu di
+- Risiko terbesar ada di T180 (penerjemahan lambda), dan di T210–T211
+  karena sumbernya htmx 4 yang baru dirilis (4.0.2, 2026-11-18) dan
+  dokumentasinya masih bergeser. T180 dikerjakan lebih dulu di
   fasenya.
 
 ## Belum di M6
 
-- **Island:** `Sub` (timer dan event window), island per modul wasm,
-  unwinding wasm (D106), SSR streaming untuk island, dan island yang
-  ditulis di paket yang dipasang dengan `hex add` tetapi dibuild terpisah.
+- **Island dan wasm:** dibatalkan (D133), bukan ditunda. Ditinjau lagi
+  hanya kalau ada kebutuhan nyata yang tidak tertutup htmx 4 dengan
+  `hx-live`.
+- **htmx:** ekstensi komunitas di luar D134, dan klien WebSocket
+  (`hex/websocket`, bawaan menurut D136).
+- **Usulan stdlib di luar M6 (D135):** hashing password
+  (argon2), email SMTP, job dan cron, cache dengan TTL, metrics dan
+  tracing, CSV, `Decimal`, Markdown, sanitasi HTML, OpenAPI dari route
+  bertipe, penyimpanan objek S3. Migrasi database sudah ada (T183).
 - **SQL:** MySQL (`hex/mysql`), `Query.filter` satu ke banyak di dalam
   `map` (D102), dan `lateral` join.
 - **Platform:** Windows, x86-64 dan arm64 (D113).
@@ -585,3 +787,8 @@ kerja").
   types, dan mode embedded (overview, Non-goals).
 - **M7:** deriving buatan pengguna, di atas lapisan refleksi internal
   dari T172 dan T179 (D112).
+- **Runtime per modul `hex/...`:** binary tidak mengecil karena D136;
+  memecah `hex-runtime` dengan feature flag (tanpa `rustls`, `h2` dan
+  `ring` untuk program yang tidak meng-import `hex/http`, `hex/tls` atau
+  `hex/crypto`) adalah keputusan terpisah, setelah M6.
+- **Destructuring modul** (`let {exec} = Sql`): tidak di M6 (D136 poin 2).

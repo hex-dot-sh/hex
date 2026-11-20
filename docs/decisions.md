@@ -60,6 +60,7 @@ Masih di sini (2026-11-14):
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
 | D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
 | D132 | diputuskan | T202 (bagian 1 dan 2); array record datar: M6 |
+| D136 | diputuskan; rincian (a)–(i) usulan | M6: F0b (T219–T227) |
 
 ---
 
@@ -780,6 +781,8 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-11-15)
 
 ## [2026-11-14] D101. Web interaktif: htmx dan Alpine bertipe di M5, island WASM di M6, tanpa `Http.live`
+- **Catatan 2026-11-20:** bagian Alpine (dihapus di M6) dan island WASM
+  (dibatalkan) digantikan D133; `Http.live` tetap dihapus.
 - **Konteks:** stdlib §5 memberi tiga tingkat interaktivitas: HTML over
   the wire (htmx atau Alpine, v0.1), `Http.live` (setelah v0.1), dan
   island yang ditulis di ReScript atau TypeScript. Tujuannya app web yang
@@ -2326,3 +2329,255 @@ Masih di sini (2026-11-14):
   di overview disesuaikan: `None` adalah nilai yang tidak dimiliki
   pointer mana pun, bukan nol.
 - **Status:** diputuskan (Damaera, 2026-11-19)
+
+## [2026-11-20] D133. M6 berfokus ke htmx 4 dan ekstensinya: `Alpine` dihapus, island WASM dibatalkan
+- **Konteks:** D101 memilih htmx dan Alpine di M5 dan island WASM di M6,
+  karena Hex tidak punya jalan lain untuk state di sisi klien tanpa string
+  JS. htmx 4 (4.0.2, 2026-11-18; dokumentasi di `four.htmx.org`, dibaca
+  2026-11-20) menambah `hx-live`, ekstensi untuk state dan binding di DOM
+  (`:class`, `:text`, `:hidden`, `hx-live="..."`, `data-*` sebagai state)
+  tanpa round-trip ke server, dan memindahkan SSE, WebSocket, multipart
+  streaming, preload, riwayat dan merge `<head>` ke ekstensi resmi.
+  Dokumentasi di `htmx.org` masih menulis 2.x.
+- **Dua pertanyaan Damaera:** apakah Alpine masih perlu, dan apakah
+  island masih perlu kalau htmx dengan ekstensinya cukup.
+- **Keputusan:**
+  - **`Alpine` dihapus di M6** (T209): modul `Alpine`, konversi `x-*` di
+    `hex html-to-hex`, test dan snapshot-nya, stdlib §5, README dan
+    `examples/m5/links`. Atribut `x-*` yang tidak dikenal tetap lewat
+    jalan keluar `Attr` biasa.
+  - **Island WASM dibatalkan**, bukan ditunda: F3 (backend wasm), F4
+    (island) dan F5 (build wasm, ukuran, test browser) keluar dari M6.
+    Tugas T166–T177 dibatalkan; nomornya tidak dipakai lagi. T178 (`hex dev`
+    me-reload browser) tetap.
+    `hex-runtime-core` (T167) ikut batal, karena alasannya hanya wasm.
+    Ditinjau lagi hanya kalau ada kebutuhan nyata yang tidak tertutup
+    htmx 4.
+  - **`Htmx` bertipe menargetkan htmx 4**, bersama ekstensi resminya
+    (T210–T211).
+  - D101 (bagian Alpine dan M6), D105 dan D106 digantikan oleh keputusan
+    ini. `Http.live` tetap dihapus. D109 tetap, tanpa `Cmd` dan tanpa
+    pemanggil island; `Api.Client` hanya untuk `Http.client` di server
+    dan `Api.href` untuk link dan htmx.
+- **Yang harus diubah:** plan-m6 (sudah, 2026-11-20), roadmap (sudah), lalu
+  di T154: stdlib §5 (tabel tingkat interaktivitas), reference
+  (`@client` tidak jadi ditambah), overview (wasm di urutan langkah
+  compiler tidak jadi ditambah).
+- **Yang belum diputuskan:** lihat D134.
+- **Status:** diputuskan (Damaera, 2026-11-20)
+
+## [2026-11-20] D134. Bentuk `Htmx` bertipe untuk htmx 4, ekstensi, dan `hx-live` (T210–T211)
+- **Konteks:** tujuan "bertipe dari SQL sampai HTML" menolak string JS di
+  atribut (D101). `hx-live` justru berisi ekspresi JS sebagai string
+  (`:class="open && 'active'"`, `hx-live="..."`), dan dievaluasi lewat
+  `new Function()` (jadi butuh `hx-csp` kalau CSP ketat). htmx 4 juga
+  mengubah banyak hal dari 2.x: `hx-get` tidak lagi menyertakan form
+  (`hx-include="closest form"`), pewarisan atribut harus eksplisit
+  (`:inherited`), `hx-sse:*` dan `hx-ws:*` menggantikan `sse-*` dan
+  `ws-*`, header `HX-Source` dan `HX-Target` menggantikan `HX-Trigger`,
+  `HX-Trigger-After-*` dihapus, respons 4xx dan 5xx ikut di-swap, dan
+  ada atribut baru (`hx-action`, `hx-method`, `hx-query`, `hx-status`,
+  `hx-validate`, `hx-config`, `hx-pending`, `<hx-partial>`).
+- **Opsi `hx-live`:**
+  - (a) Hanya jalan keluar yang terlihat: `Htmx.Live.unchecked(expr)`,
+    seperti `Alpine.unchecked` dulu; tanpa kosakata bertipe.
+  - (b) Kosakata kecil bertipe atas `data-*`, `aria-*` dan class
+    (`Htmx.Live.class`, `text`, `hidden`, `toggle`, `take`), yang
+    diterjemahkan ke ekspresi saat render, ditambah jalan keluar (a).
+  - (c) Tidak ada dukungan `hx-live` di stdlib; pengguna menulis atribut
+    mentah lewat `Attr`.
+- **Opsi ekstensi:** semua ekstensi inti (`hx-sse`, `hx-ws`,
+  `hx-multipart`, `hx-preload`, `hx-history-cache`, `hx-head`,
+  `hx-targets`, `hx-download`, `hx-pending`, `hx-alpine-compat` tidak
+  perlu) atau hanya yang punya sisi server di Hex. `hx-ws` butuh server
+  WebSocket, yang masih "setelah v0.1"; `hx-sse` dan `hx-multipart` bisa
+  di atas streaming `Http.html` (T129).
+- **Pertanyaan lain:** bagaimana `htmx.js` dan ekstensinya dilayani
+  (ditanam di binary seperti aset D106, atau dari CDN), dan versi mana
+  yang dikunci.
+- **Usulan:** (b) untuk `hx-live`, karena memberi tipe untuk kasus yang
+  paling umum dan tetap memperlihatkan jalan keluarnya waktu review;
+  ekstensi: semua yang bisa dilayani tanpa WebSocket (`hx-sse`,
+  `hx-multipart`, `hx-preload`, `hx-history-cache`, `hx-head`,
+  `hx-targets`, `hx-download`, `hx-pending`); `htmx.js` v4 dan
+  ekstensinya ditanam di binary dengan versi dikunci di `hex.toml`.
+- **Status:** terbuka; diputuskan sebelum T210.
+
+## [2026-11-20] D135. Server web untuk htmx 4: SSE, WebSocket, form, JSON dan cookie di `Http` (T212–T218)
+- **Konteks:** htmx 4 dengan ekstensinya (D133, D134) hanya berguna kalau
+  server Hex bisa melayaninya. Diperiksa di kode dan `lib/std/http.hex`
+  (2026-11-20), M5 sudah punya:
+  - JSON: `Http.json`, `Http.Request.json`, `Response.json`;
+  - form: `Http.Request.formData` untuk `urlencoded` dan **field teks**
+    `multipart/form-data`; field file sengaja dilewati ("with a later
+    task", `http/form.rs`);
+  - body streaming hanya untuk `Html` (`Body.Html`, T129);
+  - satu middleware (`Http.Middleware.logger`), `Http.use`, dan header
+    `set-cookie` yang dipisah per nilai di `Http.Headers.entries`.
+  Belum ada: API cookie (`examples/m5/links` membaca dan menandatangani
+  cookie dengan tangan), body streaming untuk selain `Html`, SSE, server
+  WebSocket, field file di `formData`, file statis dan `Mime`, dan
+  middleware lain (CORS, CSRF, rate limit, request id, recover).
+  Spec (`stdlib.md` §8) menaruh WebSocket sebagai paket resmi
+  `hex/websocket`, dan §9 menanyakan apakah ia masuk `std`; roadmap
+  menaruhnya "setelahnya".
+- **Permintaan Damaera (2026-11-20):** server harus punya SSE, WebSocket,
+  form dan JSON, sekurang-kurangnya untuk melayani htmx, dan mungkin
+  cookie.
+- **Keputusan:** masuk M6 sebagai tugas T212–T218 di `docs/plan-m6.md`:
+  cookie (dengan cookie bertanda tangan), body streaming dan SSE, server
+  WebSocket, form dengan field file dan JSON yang didekode ke tipe,
+  file statis dengan `Mime`, dan middleware dasar. WebSocket tidak lagi
+  "setelah v0.1" untuk sisi server.
+- **Masih terbuka:**
+  - (a) WebSocket di `std` (`Http.WebSocket`), atau tetap paket
+    `hex/websocket` yang dibuat di M6. Usulan: `std` untuk server, karena
+    `hx-ws` butuh upgrade di dalam `Http.serve`; klien WebSocket tetap
+    paket.
+  - (b) Helper session di atas cookie bertanda tangan (`Http.Session`
+    dengan penyimpanan di memori, `Shared<Map>`) atau hanya cookie.
+    Usulan: hanya cookie bertanda tangan di M6; session mengikuti kalau
+    contohnya memerlukannya.
+  - (c) Form ke record lewat `@deriving(from)` atau hanya `Form.t`.
+  - (d) Usulan tambahan dari tinjauan stdlib (hashing password argon2,
+    email SMTP, job dan cron, cache dengan TTL, metrics, CSV, Decimal,
+    Markdown, OpenAPI dari route bertipe, S3): tidak masuk M6 kecuali
+    Damaera memilihnya. Migrasi database sudah ada di T183 (`hex db`).
+- **Usulan:** (a) `std` untuk server, (b) hanya cookie, (c) `Form.t` dulu
+  dan decode ke record ditunda, (d) semuanya setelah M6, kecuali hashing
+  password dan job/cron yang ditinjau sebelum penerimaan T186.
+- **Keputusan (Damaera, 2026-11-20):** sesuai usulan. (a) server
+  WebSocket di `std` sebagai `Http.WebSocket`, klien tetap paket
+  `hex/websocket`; spec §8 dan §9 diubah di T154. (b) hanya cookie
+  bertanda tangan. (c) `Form.t` dulu, decode ke record ditunda. (d)
+  usulan tambahan di luar M6, kecuali hashing password dan job/cron yang
+  ditinjau sebelum penerimaan T186.
+- **Status:** diputuskan (Damaera, 2026-11-20)
+
+## [2026-11-20] D136. Std inti tanpa import, modul lain lewat `module X = import "hex/..."`
+- **Konteks:** stdlib §2 membagi pustaka menjadi `core` (tanpa runtime)
+  dan `std` (butuh runtime), tetapi keduanya dipakai dengan nama tanpa
+  import ("Modules in `core` and `std` are used by name"). Di kode tidak
+  ada pemisahan sama sekali: 44 file datar di `lib/std/`, ditanam lewat
+  `include_str!` di `hex-types/src/stdlib.rs` dan dikenali resolver dari
+  nama modul pertama (`resolve.rs`). Paket dari registry juga dipakai
+  lewat nama global dari `hex.toml` (D73: segmen terakhir, `as` untuk
+  bentrokan; D80: tiap paket hanya melihat dependency-nya sendiri).
+  Bahasa belum punya `import`, dan `module X = Y` hanya ada dalam bentuk
+  `module X = { ... }`. Damaera (2026-11-20): std seharusnya hanya inti
+  (array, string, ...), sedangkan `Http`, `Html`, `Crypto` dan
+  sejenisnya dipanggil seperti di Node dan Bun, dan cara memanggil modul
+  luar juga boleh diubah.
+- **Keputusan (Damaera, 2026-11-20):**
+  1. **Nama:** semua modul `hex/...` dikirim bersama compiler, seperti
+     `bun:sqlite` dan `Bun.sql` di Bun: `hex/http`, `hex/fs`, dan juga
+     driver `hex/postgres` dan `hex/sqlite`, yang sebelumnya paket
+     registry (D86). Tidak perlu baris di `hex.toml`, dan `hex.toml` yang
+     mendaftarkan `hex/...` sebagai dependency adalah error. Registry
+     menolak semua nama di scope `hex/`, jadi `hex.toml` hanya untuk
+     paket pihak ketiga, dependency `path` dan git. Paket resmi yang
+     datang nanti (`hex/websocket` untuk klien, `hex/mysql`) juga
+     bawaan. Gantinya, perbaikan driver ikut rilis compiler. `hex:http`
+     ditolak karena memberi dua bentuk nama.
+  2. **Sintaks:** `module Http = import "hex/http"`, wajib di setiap file
+     yang memakainya, dan berlaku juga untuk paket dari registry
+     (`module Pg = import "hex/postgres"`). `import` menjadi kata kunci.
+     Nama di kiri dipilih penulis, jadi `as` di `hex.toml` (D73) tidak
+     diperlukan lagi. Belum ada destructuring modul (`let {exec} = Sql`
+     tetap error, karena modul bukan nilai); yang sudah jalan adalah
+     `let exec = Sql.exec` dan `open Sql`.
+  3. **`Sql`** menjadi `hex/sql`. Compiler mengenal scheme driver bawaan
+     (`postgres://`, `postgresql://`, `sqlite:`) tanpa `hex.toml`, jadi
+     `Sql.connect(url)` jalan tanpa meng-import driver-nya. Driver tetap
+     bisa dipanggil langsung lewat import (`module Pg = import
+     "hex/postgres"`, D87 (c)). `[sql] schemes` di `hex.toml` tetap untuk
+     driver pihak ketiga.
+  4. **Global, tanpa import:** prelude dan traitnya, `Int`, `Float` dan
+     modul angka lebar tetap, `Math`, `Char`, `String`, `Bytes`,
+     `Option`, `Result`, `Array`, `Map`, `Set`, `Iter`, ditambah empat yang
+     dipakai bahasa itu sendiri: `Error` (`main` dan `?`), `Console`,
+     `Json` (`@deriving(json)`), dan `Task`, `Shared`, `Channel`
+     (reference §12). Semua modul lain lewat import, satu modul satu path
+     dengan nama file-nya: `hex/fs`, `hex/path`, `hex/env`,
+     `hex/process`, `hex/time`, `hex/duration`, `hex/date`, `hex/log`,
+     `hex/net`, `hex/dns`, `hex/dgram`, `hex/http`, `hex/tls`, `hex/url`,
+     `hex/form`, `hex/html`, `hex/attr`, `hex/htmx`, `hex/crypto`,
+     `hex/sql`, `hex/postgres`, `hex/sqlite`, `hex/flag`, `hex/regex`,
+     `hex/toml`, `hex/compress`, `hex/arena`, `hex/mime`. Modul di dalam
+     modul tetap di bawahnya (`Http.Middleware`, `Http.WebSocket`).
+     `Http` tetap lewat import walaupun bawaan, seperti `net/http` di Go
+     dan `node:http` di Node.
+  5. **Migrasi langsung,** tanpa masa transisi untuk pengguna: semua kode
+     di `examples/`, `packages/`, `bench/` dan test pindah di fase yang
+     sama. Belum ada pengguna di luar repo ini.
+  6. **File test bernama `.test.hex`,** seperti Bun, Jest dan Vitest,
+     menggantikan `_test.hex` (stdlib §7). `store.test.hex` menguji
+     `Store` dan melihat item privatnya, seperti sekarang. Di file test,
+     `Test`, `Bench` dan `Fuzz` tersedia tanpa import, seperti `bun
+     test`. Di file lain ketiganya tidak terlihat sama sekali, dan
+     memakainya adalah error yang menyebut file `.test.hex`. Tidak ada
+     path `hex/test`, dan tidak ada `assertEqual` di prelude. Modul lain
+     yang dipakai test (`Http.withMock`, `Fs.withMemory`) tetap
+     di-import.
+  7. **SQLite di dalam compiler:** dependency `rusqlite` dengan SQLite
+     bawaan disetujui bersama poin 1. Letaknya (di `hex-runtime`, atau
+     library jadi yang dikirim bersama `hex` dan di-link hanya kalau
+     `hex/sqlite` di-import) diputuskan sebelum T226, setelah ukuran
+     binary tanpa SQLite diukur.
+- **Rincian yang diusulkan** (diputuskan sebelum T221 kalau ada yang
+  ditolak):
+  - (a) **Arti "murni" di poin 4** adalah daftar `core` di stdlib §3,
+    bukan semua modul tanpa io. `Path`, `Url`, `Duration`, `Regex`,
+    `Toml` dan `Html` tetap lewat import, walaupun murni.
+  - (b) **Letak import:** hanya di tingkat atas file, sebelum item lain,
+    seperti Go. Import di dalam `module X = { ... }` atau di tengah file
+    adalah error yang menyarankan memindahkannya ke atas. `hex fmt` tidak
+    mengurutkannya.
+  - (c) **Path:** `hex/<nama>` untuk modul bawaan; selain itu, kunci di
+    `[dependencies]` paket yang meng-import (`"acme/widget"`, nama
+    dependency `path`, member workspace D110 dan dependency git D111).
+    Submodul diakses lewat aliasnya (`Pg.Pool`), tanpa path seperti
+    `"hex/postgres/pool"`. D80 tetap: path dicari di `hex.toml` paket yang
+    meng-import.
+  - (d) **Modul paket sendiri tidak berubah:** `src/store.hex` tetap
+    `Store` tanpa import (reference §9).
+  - (e) **Error dan peringatan:**
+    - nama modul yang ada di `hex/...` tetapi tidak di-import: error
+      "`Http` is not imported", dengan saran baris importnya, dan code
+      action yang menambahkannya (memperluas D82);
+    - path yang tidak dikenal: error dengan saran "did you mean";
+    - path dependency yang tidak ada di `hex.toml`: error dengan saran
+      `hex add`;
+    - nama alias yang bentrok dengan modul lokal, modul global, atau alias
+      lain di file yang sama: error yang menyarankan nama lain;
+    - path yang sama di-import dua kali di satu file: error;
+    - import yang tidak dipakai: peringatan.
+  - (f) **Di dalam pustaka bawaan,** file `lib/` saling melihat tanpa
+    import (`http.hex` memakai `Url` dan `Tls` langsung), seperti
+    sekarang. Kode yang ditulis compiler (`@deriving(sql)`,
+    `@deriving(flags)`, modul driver D87) memanggil modul bawaan langsung
+    tanpa import di file pengguna.
+  - (g) **Letak file:** `lib/std/` dipecah menjadi `lib/core/` (global)
+    dan `lib/hex/` (lewat import), sesuai path-nya.
+  - (h) **Spec:** contoh yang berupa file utuh menulis importnya; potongan
+    pendek boleh tanpa import. Test korpus hanya mem-parse blok spec,
+    jadi tidak terpengaruh.
+  - (i) **`hex html-to-hex`** menulis `module Html = import "hex/html"`
+    dan `open Html` di atas hasilnya kalau diminta menulis file utuh.
+- **Bukan bagian keputusan ini:** binary tidak mengecil karena pemisahan
+  ini. Compiler sudah hanya memuat modul std yang disebut program, dan
+  `hex-runtime` tetap satu crate yang membawa `ring`, `rustls` dan `h2`.
+  Memecah runtime dengan feature flag per modul `hex/...` adalah
+  keputusan terpisah, setelah M6.
+- **Yang harus diubah:** stdlib §1 (prinsip), §2 (lapisan: tanpa
+  lapisan paket resmi yang terpisah), §7 (`.test.hex`, `Test` tanpa
+  import), §8 (paket resmi menjadi bawaan), dan setiap tabel modul dengan
+  path-nya; reference §1 (kata kunci `import`), §9 (modul) dan §13
+  (paket, tanpa `as`, test di `.test.hex`); overview. D73 (nama dari
+  `hex.toml` dan `as`) digantikan poin 2; D86 (letak driver di
+  `packages/` dan registry) digantikan poin 1; D87 (b) dan (c) tetap,
+  (a) hanya untuk driver pihak ketiga. Rencana: fase F0b di
+  `docs/plan-m6.md` (T219–T227).
+- **Status:** diputuskan (Damaera, 2026-11-20), termasuk driver bawaan
+  dan `.test.hex` (poin 1, 3, 6, 7); rincian (a)–(i) usulan, dikonfirmasi
+  sebelum T221.

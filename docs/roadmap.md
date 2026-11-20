@@ -41,18 +41,23 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - Klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 
 ## M6 — Bertipe dari SQL sampai HTML (`docs/plan-m6.md`)
-- Island WASM (D101, D105): island yang ditulis dalam Hex sebagai nilai
-  `Island.make` dengan `init`, `update` dan `view` seperti Elm, dikompilasi ke WebAssembly
-  lewat LLVM. Props bertipe yang dicek di kedua sisi; SSR lalu hydrate;
-  satu modul wasm per app, di bawah 50 KB gzip untuk app biasa
+- Std inti dan import (D136): hanya modul inti yang global; `Http`,
+  `Fs`, `Crypto` dan modul lain lewat `module X = import "hex/..."`;
+  `hex/postgres` dan `hex/sqlite` bawaan tanpa `hex.toml`; file test
+  `.test.hex` dengan `Test` tanpa import
+- Web: htmx 4 bertipe dengan ekstensi resminya (D133, D134), `Alpine`
+  dihapus, dan island WASM dibatalkan
 - SQL bertipe (D102): `@deriving(table)`, `Query` yang diterjemahkan ke
   SQL saat build, migration lewat `hex db`; Postgres dan SQLite
 - Sisa stdlib: `Path`, `Process`, `Toml`, `Regex`, `Compress`, `Iter`,
   `Fs.open` dengan `File`, zona waktu bernama; `Test.golden`,
   `Test.serial`, `-cover`, override `Time`/`Env`/`Log`; `hex dev`
   me-reload browser
+- Server untuk htmx 4 (D135): cookie bertanda tangan, body streaming dan
+  SSE, WebSocket, form dengan field file, JSON bertipe, file statis dan
+  middleware dasar
 - Routing bertipe dengan pattern matching (D109): route sebagai variant
-  dengan `@deriving(route)`, klien bertipe untuk server dan island
+  dengan `@deriving(route)`, klien bertipe untuk server
 - Paket: workspace untuk monorepo (D110) dan dependency dari git (D111)
 
 ## M7 — Deriving buatan pengguna (D112)
