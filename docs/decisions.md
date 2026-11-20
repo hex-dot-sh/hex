@@ -3375,5 +3375,12 @@ Masih di sini (2026-11-14):
   compiler bertambah modul; pesan error-nya yang dibuat menjelaskan.
   Dependency yang bernama seperti modul inti tetap error dengan saran
   `as`, karena nama paket orang lain bukan pilihan penulis program.
-- **Status:** terbuka. T222 dikerjakan tanpa mengubah perilaku file
-  sendiri; hanya butir ini yang menunggu.
+- **Keputusan (Damaera, 2026-11-20):** (b), "setuju tentang urutan
+  module". Urutannya satu: modul paket sendiri, nama dari `hex.toml`,
+  modul bawaan, lalu modul inti; yang di atas menutup yang di bawah
+  tanpa error. Dependency yang bernama seperti modul inti tetap error
+  dengan saran `as`.
+- **Yang masih dikerjakan:** pesan "tidak ditemukan" yang menyebut
+  bahwa modul itu menutup modul inti atau bawaan, dengan test yang
+  menegaskan perilakunya. D138 (a) dibaca dengan urutan ini.
+- **Status:** diputuskan (Damaera, 2026-11-20)
