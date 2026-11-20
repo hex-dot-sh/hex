@@ -784,11 +784,17 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   clean`** (D110):
   - `{ workspace = true }` diganti dengan versi member saat terbit;
   - terbit ditolak kalau member yang dipakai belum terbit;
-  - bentuk persis `hex fetch` (unduh lebih dulu, untuk build offline) dan
-    `hex cache clean` diputuskan sebelum mulai.
+  - `hex fetch` mengunduh semua yang dicatat `hex.lock` (registry dan
+    git) tanpa membangun, dari root untuk semua member; `--locked` gagal
+    kalau lock harus berubah;
+  - `hex cache clean` menghapus seluruh `~/.hex/cache` dan mencetak
+    berapa yang dihapus;
+  - paket yang belum terunduh saat build tanpa jaringan memberi error
+    yang menyarankan `hex fetch`. Tidak ada `--offline`.
 
-  Test: arsip hasil publish tidak berisi `workspace = true`, dan build
-  offline setelah `hex fetch`.
+  Test: arsip hasil publish tidak berisi `workspace = true`; build tanpa
+  jaringan setelah `hex fetch`; `--locked` dengan lock yang usang; build
+  sesudah `hex cache clean` mengunduh lagi.
 - [ ] **T190: Dependency git** (D111, D139):
   - `{ git, tag | rev | branch }` dan `as`; salah satu dari `tag`, `rev`
     atau `branch` wajib ditulis (D139 g);
