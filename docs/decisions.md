@@ -2919,3 +2919,93 @@ Masih di sini (2026-11-14):
   pilihan di (g), branch repo lokal pindah hanya lewat `hex update`.
 - **Status:** diputuskan (Damaera, 2026-11-20). Spec belum diperbarui
   (T154)
+
+## [2026-11-20] D140. Driver database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, tanpa `[sql]` dan `[db]` di `hex.toml`
+- **Konteks:** saat isi `hex.toml` didaftar, ada tiga kunci untuk
+  database:
+  - `[sql] drivers` (D138 b): driver bawaan mana yang di-link;
+  - `[db] dialects` (D102): dialek mana yang dibuatkan SQL oleh `Query`;
+  - `[sql] schemes` (D87 a): skema URL milik driver pihak ketiga.
+
+  Dua yang pertama hampir selalu berisi hal yang sama. Damaera: dialek
+  lebih baik di kode, supaya pengguna bebas memakai SQLite, Postgres,
+  atau keduanya di satu program; bentuknya `Sql.Postgres` dan
+  `Sql.Sqlite`, atau `Postgres.Sql` dan `Sqlite.Sql`?
+
+  Akar ketiganya satu: `Sql.connect(url)` baru tahu skemanya saat jalan
+  (D87), jadi compiler tidak bisa membaca dari kode driver mana yang
+  dipakai, dan jawabannya ditaruh di `hex.toml`.
+- **Opsi nama:**
+  - (a) **Modul driver di atas sendiri:** `Postgres.connect(url)`,
+    `Sqlite.connect(url)`. Fitur khusus driver ada di modulnya.
+  - (b) Di dalam `Sql`: `Sql.Postgres.connect(url)`. Mengetik `Sql.`
+    menampilkan driver yang ada, tetapi driver pihak ketiga tidak bisa
+    masuk ke `Sql`, dan fitur khusus driver bercampur di sana.
+  - (c) `Postgres.Sql.connect(url)`: paling panjang, dan `.Sql` tidak
+    menambah arti.
+- **Dipilih (Damaera, 2026-11-20):** (a).
+- **Rincian yang diusulkan** (belum diputuskan):
+  1. **Bentuk.** `Postgres.connect` dan `Sqlite.connect` bertipe
+     `string => result<Sql.t, Sql.sqlError>`. `Sql` (`execute`,
+     `transaction`, `sqlError`) dan `Query` bekerja di atas `Sql.t`, apa
+     pun driver-nya.
+     ```rescript
+     let db = Postgres.connect(url)?
+     let cache = Sqlite.connect("sqlite:cache.db")?   // keduanya di satu program
+     let users = db->Query.all(activeUsers)?
+     ```
+     - Ini menggantikan `Postgres.Driver.connect` (D116 b) untuk driver
+       bawaan.
+     - **Driver pihak ketiga tetap `Mysql.Driver.connect(url)`,** karena
+       paket tidak punya modul akar (D116). Jadi bawaan dan pihak ketiga
+       berbeda satu segmen. Opsi lain: bawaan tetap memakai `.Driver`
+       supaya sama; atau paket boleh punya modul akar (D116 c), yang
+       mengubah cara semua paket dipasang dan layak keputusan sendiri.
+     - T226 memeriksa bahwa modul bawaan bisa punya nilai di akarnya di
+       samping sub-modulnya (`Postgres.Config`).
+  2. **Driver yang di-link** (menggantikan D138 b): driver ikut kalau
+     modulnya terjangkau dari `main`, seperti fungsi lain. Program yang
+     hanya menyebut `Postgres` tidak membawa SQLite. `[sql] drivers`
+     tidak ada. Letak SQLite (D136 poin 7) tetap diputuskan sebelum
+     T226.
+  3. **`Sql.connect`** tidak bisa lagi memilih driver sendiri.
+     - (i) Dihapus. Program yang membaca `DATABASE_URL` untuk SQLite di
+       dev dan Postgres di produksi menulis `switch` sendiri.
+     - (ii) **Daftar driver ditulis di kode:**
+       ```rescript
+       let db = Sql.connect(url, ~drivers=[Postgres.driver, Sqlite.driver])?
+       ```
+       `Sql.driver` adalah record `{schemes: array<string>, connect:
+       string => result<Sql.t, Sql.sqlError>}`, dan setiap driver punya
+       nilai `driver`. `~drivers` wajib. Skema yang tidak ada di daftar
+       memberi `Error` yang menyebut skema itu dan skema yang terdaftar.
+       Ini kode Hex biasa di `hex/sql`: modul penerus yang dibuat `hex
+       build` (D87 a) tidak diperlukan lagi.
+     - Usulan: (ii), karena pola `DATABASE_URL` umum.
+  4. **`[sql] schemes` tidak ada lagi** (menggantikan D87 a): driver
+     menyebut skemanya di nilai `driver` (3). `[sql]` atau `[db]` di
+     `hex.toml` menjadi error yang menyarankan bentuk di kode, supaya
+     tidak diam-diam diabaikan.
+  5. **Dialek `Query`** (menggantikan `[db] dialects` di D102): SQL
+     dibuat saat build untuk dialek driver bawaan yang terjangkau dari
+     `main`. Kalau keduanya terjangkau, keduanya dibuat dan dipilih saat
+     jalan dari `Sql.t`, seperti di D102.
+     - Ekspresi yang tidak bisa diterjemahkan untuk salah satu dialek
+       itu adalah error build yang menyebut dialeknya.
+     - `Query` dengan `Sql.t` dari driver pihak ketiga memberi `Error`
+       yang mengatakan dialeknya tidak dikenal. Dialek dari pustaka
+       ditinjau di M7 (D137).
+  6. **`hex db generate`** menulis migration untuk dialek yang sama
+     dengan (5), dengan `--dialect` untuk memilih sendiri. `hex db
+     migrate` memakai URL yang diberikan.
+- **Harganya:**
+  - `Sql.connect(url)` dengan satu argumen, yang dipakai contoh stdlib
+    §6, hilang; contoh dan `examples/m5` berubah satu baris.
+  - nama driver bawaan dan pihak ketiga berbeda satu segmen (1).
+- **Yang digantikan:** D87 (a) dan (c); D116 (b) untuk driver bawaan;
+  bagian `[db] dialects` di D102; D136 poin 3; D138 (b).
+- **Yang harus diubah:** stdlib §6 dan §8, reference §13 (`hex.toml`
+  tanpa `[sql]` dan `[db]`); `docs/plan-m6.md` T219, T223, T226, T182
+  dan T183.
+- **Status:** terbuka. Nama (a) dipilih; rincian 1–6 menunggu keputusan
+  Damaera
