@@ -102,7 +102,8 @@ Masih di sini (2026-11-14):
 - **Keputusan:** `hex/postgres` ditulis dalam Hex di atas `Net` dan `Tls`; `hex/sqlite`
   lewat `rusqlite` dengan SQLite bawaan; paket di `packages/`, diterbitkan
   ke `packages/registry/`.
-- **Status:** diputuskan (Damaera, 2026-11-13)
+- **Status:** diputuskan (Damaera, 2026-11-13). **Digantikan D136
+  (2026-11-20):** kedua driver menjadi modul bawaan compiler, bukan paket
 
 ## [2026-11-13] D87. Cara `Sql.connect` menemukan driver (M5)
 - **Konteks:** stdlib §6 memakai `Sql.connect(Env.get("DATABASE_URL")...)`:
@@ -2382,6 +2383,9 @@ Masih di sini (2026-11-14):
   `option<record>` 2.296.884 → 46.884 alokasi, instruksi −42%. Kalimat
   di overview disesuaikan: `None` adalah nilai yang tidak dimiliki
   pointer mana pun, bukan nol.
+- **Array record datar masuk M6 (Damaera, 2026-11-20):** fase F5 di
+  `docs/plan-m6.md`, T229 (benchmark lebih dulu) dan T230 (tata letak
+  diputuskan dengan angka itu, lalu dikerjakan atau dihentikan).
 - **Status:** diputuskan (Damaera, 2026-11-19)
 
 ## [2026-11-20] D133. M6 berfokus ke htmx 4 dan ekstensinya: `Alpine` dihapus, island WASM dibatalkan
@@ -2994,8 +2998,8 @@ Masih di sini (2026-11-14):
   dan T190.
 - **Keputusan (Damaera, 2026-11-20):** semua usulan, (a)–(g). Untuk
   pilihan di (g), branch repo lokal pindah hanya lewat `hex update`.
-- **Status:** diputuskan (Damaera, 2026-11-20). Spec belum diperbarui
-  (T154)
+- **Status:** diputuskan (Damaera, 2026-11-20). Spec diperbarui di
+  T154 (reference §13)
 
 ## [2026-11-20] D140. Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.t<'d>`, skema dan migration; tanpa `[sql]` dan `[db]` di `hex.toml`
 - **Konteks:** saat isi `hex.toml` didaftar, ada tiga kunci untuk
@@ -3221,6 +3225,45 @@ Masih di sini (2026-11-14):
   (3 i); rincian 1, 2 dan 4–11 sesuai usulan. Di rincian 1, driver
   pihak ketiga tetap `X.Driver.connect`; modul akar untuk paket tidak
   diputuskan di sini.
-- **Status:** diputuskan (Damaera, 2026-11-20). Spec belum diperbarui
-  (T219, T154). Yang belum dibuktikan dan dicoba lebih dulu: dua langkah
+- **Status:** diputuskan (Damaera, 2026-11-20). Spec diperbarui di T219
+  dan T154 (stdlib §6, reference §8 dan §13). Yang belum dibuktikan dan dicoba lebih dulu: dua langkah
   penerjemahan di (5), di awal T180
+
+## [2026-11-20] D141. Bentuk pemanggilan route bertipe: `Http.call` dan `Htmx.request` (T172, T210)
+- **Konteks:** muncul saat menulis spec (T154). D109 tidak konsisten soal
+  cara klien memanggil route:
+  - contohnya menulis `Http.client(url)->Api.Client.getUser({id: 3})?`,
+    jadi `getUser` menerima klien dan langsung memberi hasil;
+  - rinciannya menulis `Api.Client.<route>(params, body?)` memberi nilai
+    `Http.Call.t<'res>` "untuk dijalankan lewat `Http.client(url)`",
+    tanpa menyebut fungsi yang menjalankannya.
+
+  Selain itu `Http.Route` dihapus (D109, 2026-11-20), padahal
+  `Htmx.request` sekarang menerima `Http.Route.t`. D133 hanya bilang
+  `Htmx` menerima route sebagai nilai.
+- **Opsi:**
+  - (a) **Panggilan adalah nilai.** `Api.Client.getUser({id: 3})` memberi
+    `Http.Call.t<user>`. `Http.call(client, call)` mengirimnya dari
+    program Hex, dan `Htmx.request(call)` menerima `Http.Call.t<Html.t>`,
+    jadi hanya route yang menjawab HTML yang cocok untuk htmx. Satu
+    bentuk untuk dua pemakai.
+  - (b) Seperti contoh D109: `Api.Client.getUser(client, {id: 3})`
+    langsung memberi `result`. `Htmx` lalu butuh fungsi derive lain
+    (misalnya `Api.request(route)`) untuk method dan path-nya.
+- **Usulan:** (a). Spec ditulis menurut (a) di T154 (stdlib §5,
+  reference §8); kalau (b) yang dipilih, dua tempat itu diganti.
+- **Status:** terbuka; diputuskan sebelum T172
+
+## [2026-11-20] D142. `hex check` disebut D110, tetapi perintahnya tidak ada
+- **Konteks:** muncul saat menulis spec (T154). D110 dan T188 menulis
+  "`hex build`, `hex test`, `hex fmt` dan `hex check` jalan untuk semua
+  member". Perintah `hex` yang ada: `add`, `build`, `fmt`,
+  `html-to-hex`, `dev`, `test`, `prof`, `doc`, `publish`, `lsp`. Tabel
+  perintah di overview juga tidak memuat `check`.
+- **Opsi:**
+  - (a) `hex check` tidak ada; D110 dan T188 dibetulkan menjadi tiga
+    perintah.
+  - (b) `hex check` ditambahkan: cek tipe tanpa membangun binary, untuk
+    CI dan editor tanpa LSP. Perintah baru di luar spec.
+- **Usulan:** (a). Spec (reference §13) ditulis tanpa `hex check`.
+- **Status:** terbuka; diputuskan sebelum T188

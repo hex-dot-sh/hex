@@ -315,6 +315,8 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(from)` | `From` implementations for each wrapped error, so `?` converts errors |
 | `@deriving(flags)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(sql)` | Conversion between database rows and a record |
+| `@deriving(table)` | A table for typed queries, and the type of a row to insert |
+| `@deriving(route)` | A router, links and typed calls for a variant of HTTP routes |
 
 `@deriving(json)` maps a type field by field with fixed rules. Every field's type must also support JSON, or compilation fails.
 
@@ -358,11 +360,37 @@ type user = {
   @sql.column("seen") lastSeen?: float,  // NULL reads as None
 }
 
-let copy = (db: Sql.t, ann: user): result<array<user>, Sql.sqlError> => {
+let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
   let _ = db->Sql.execute("insert into users values (:id, :full_name, :seen)", [], ~named=userToSql(ann))?
   db->Sql.execute("select * from users", [])?->Sql.rows
 }
 ```
+
+`@deriving(table)` (D102) works on a record, and makes it a table that `Query` reads and writes: a value of type `Query.table<user>` named by `@table.name`, or like the type without it, and a second type, `userInsert`, without the fields a database fills in. The attributes are `@table.primary`, `@table.uuid`, `@table.default(value)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(type)`. A field holds what a column of `@deriving(sql)` holds, or a `Date.t`; a variant with a payload or a nested record is a compile error. The Standard library tab, section 6, shows queries, schemas and migrations.
+
+```rescript
+@deriving(table)
+@table.name("users")
+type user = {
+  @table.primary @table.uuid id: string,   // filled in by the database
+  @table.unique email: string,
+  @table.maxLength(40) name?: string,      // a nullable column
+}
+```
+
+`@deriving(route)` (D109) works on a variant whose constructors are HTTP routes. Each has `@route.get`, `@route.post`, `@route.put`, `@route.patch` or `@route.delete` with a literal path, and carries, in this order: a record of parameters, when it has any; a body with `@deriving(json)`, for `post`, `put` and `patch` that have one; and last a `Http.Reply.t<'res>`, which says what the route answers with.
+
+```rescript
+@deriving(route)
+type t =
+  | @route.get("/users/:id") GetUser({id: int}, Http.Reply.t<user>)
+  | @route.get("/users") ListUsers({q?: string}, Http.Reply.t<array<user>>)
+  | @route.post("/users") CreateUser(newUser, Http.Reply.t<user>)
+```
+
+- **Parameters.** A field named in the path (`:id`) is read from the path, and the others from the query string. Its type must be one that text can be read into: `int`, `string`, another number, or a variant without payloads.
+- **Checked when compiling:** every `:name` of a path is a field of the record, and two routes that the same request could match are an error. Errors point at the path.
+- **The derive writes** `parse` (a request to a route, for `Http.routes`), `href` (a route to its path, for links), and a module `Client` with one function per route that gives an `Http.Call.t<'res>`. The Standard library tab, section 5, shows them in use.
 
 **Custom deriving** comes after v0.1, through compile-time reflection: a derive is ordinary Hex code that reads a type's fields while compiling, and monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
 
@@ -402,6 +430,8 @@ let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})
 | `pub opaque type` | Type name exported; constructors and fields stay private |
 
 - Directories group modules: `src/net/http.hex` is `Net.Http`.
+- **There is no `import`.** A module is used by its name, and the name is looked for in three places, in this order: the package's own modules; the dependencies of its `hex.toml`, each named by the last part of its name or by `as` (section 13); and the modules built into the compiler, such as `Http` and `Fs` (Standard library tab, section 2). A module of your own or a dependency with the name of a built-in module takes its place, with no error, so a module added to a later compiler never breaks a program. The core modules (`Array`, `Json` and the others of the Standard library tab, section 3) cannot be replaced.
+- A package sees its own dependencies only, not those of the packages it depends on.
 - `open` brings `pub` items into scope; inside a block it lasts only for that block.
 - `include` copies another module's items into the current one.
 
@@ -526,12 +556,14 @@ A program is a package whose `src/main.hex` exports `main`, and `hex build` turn
 ```
 myapp/
   hex.toml
+  hex.lock              // the exact versions and commits, written by hex
   src/
     main.hex
     net/
       http.hex          // module Net.Http
-      http_test.hex     // tests for Net.Http
+      http.test.hex     // tests for Net.Http
       testdata/         // fixtures and golden files
+  migrations/           // one folder per database schema (Standard library tab, section 6)
 ```
 
 ```toml
@@ -541,7 +573,7 @@ version = "0.1.0"
 hex = "0.1"
 
 [dependencies]
-"hex/postgres" = "2.3"
+slugify = "1.2"
 ```
 
 ```rescript
@@ -553,8 +585,60 @@ pub let main = (args: array<string>): result<unit, appError> => {
 ```
 
 - If `main` returns an `Error`, Hex prints it through `Show` and exits with status 1; if `main` itself panics, the program exits with status 101.
-- Tests live in `_test.hex` files beside the code they test and run with `hex test`; the Standard library tab, section 7, gives the conventions.
+- Tests live in `.test.hex` files beside the code they test and run with `hex test`; the Standard library tab, section 7, gives the conventions.
 - `hex.toml` pins the language version, so new editions never silently change old code.
+
+### hex.toml
+
+| Section | Keys | For |
+| --- | --- | --- |
+| `[package]` | `name`, `version`, `hex` | The package and the language version it is written in |
+| `[dependencies]` | one line per package | Packages from a registry, a folder or a git repository |
+| `[workspace]` | `members` | Several packages in one repository; in the root `hex.toml` only |
+| `[workspace.dependencies]` | one line per package | A source and version written once for every member |
+| `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
+| `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library tab, section 4) |
+| `[registry]` | `path` or `url` | A registry other than the default |
+| `[native]` | `crate` | Native code from Rust (below) |
+
+`hex.toml` says nothing about databases: a driver is chosen in code (Standard library tab, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
+
+```toml
+[dependencies]
+slugify  = "1.2"                                    # a registry: the newest 1.x from 1.2 on
+utils    = { path = "../utils" }                    # a folder, read as it is
+fiber    = { git = "https://github.com/gofiber/fiber", tag = "v3.0.0", dir = "v3" }
+tools    = { git = "../tools", branch = "dev" }     # a git repository on this machine
+"acme/http" = { version = "2.0", as = "AcmeHttp" } # used as AcmeHttp in code
+contract = { workspace = true }                     # a member, or a line of [workspace.dependencies]
+
+[modules]
+HexHttp = "hex/http"       # when a package of your own is named Http
+```
+
+- **Names.** The key is the package's name: its name in the registry, or for a folder or a git repository the `name` in its own `hex.toml`; another key is an error that says the right one. In code the package is the module named by the last part of the key with a capital (`acme/slugify` is `Slugify`), or by `as`.
+- **`path`** reads a folder as it is now, with the changes that are not committed.
+- **`git`** (D111, D139) reads one commit, of a URL or of a folder on this machine. One of `tag`, `rev` or `branch` is required. `dir` names the package's folder in the repository, for a repository that holds several. `hex.lock` records the commit and a checksum of its contents, so a tag that was moved is an error, and a `branch` moves only with `hex update`. A package with a git dependency cannot be published to a registry.
+- **Workspaces** (D110, D139). The root `hex.toml` lists the member folders. There is one `hex.lock` and one `target/`, in the root, and one version of each package for all members. `hex build`, `hex test` and `hex fmt` run for every member from the root, or for one with `-p <member>`. `{ workspace = true }` takes the member of that name, or the line of that name in `[workspace.dependencies]`. Members that depend on each other in a circle are an error; types that two members share go in a member of their own.
+
+```toml
+# hex.toml in the root
+[workspace]
+members = ["api", "web", "contract"]
+
+[workspace.dependencies]
+slugify = "1.2"
+```
+
+| Command | Does |
+| --- | --- |
+| `hex add slugify`, `hex add slugify@1.2` | Adds a package from the registry |
+| `hex add --path ../utils` | Adds a folder |
+| `hex add --git <url> --tag v3.0.0 --dir v3` | Adds a commit of a git repository; `--rev` and `--branch` instead of `--tag`, and `--as` |
+| `hex add github.com/gofiber/fiber@v3.0.0` | The same, shorter: an argument that starts with a host is a git repository, and without `@` its highest version tag is taken |
+| `hex update` | Moves the `branch` dependencies to their newest commits |
+| `hex fetch` | Downloads what `hex.lock` names, so that a build needs no network; `--locked` fails when `hex.lock` would change |
+| `hex cache clean` | Empties the cache of downloaded packages in `~/.hex/cache` |
 
 ### Native code from Rust
 
@@ -625,6 +709,8 @@ These choices keep the reference complete, and each can change before v0.1 is fr
 | Visibility keyword | `pub` | `public` |
 | Program arguments | Parameter of `main` | Read through `Env.args()` |
 | Test discovery | Name prefixes such as test and bench, as in Go | @test decorators |
+| Imports | None; a module is found by its name, in the package, in hex.toml, then among the built-in modules | An import in every file, as in Go and Node |
+| Database choice | In code: the driver opens the database, and its type carries the dialect | A list of drivers or dialects in hex.toml |
 | Functors | Left out of v0.1 | OCaml-style functors |
 | Polymorphic variants | Left out of v0.1 | ReScript-style #tags |
 | Record extension | Type spread copies fields into a new nominal type; no subtyping | Structural subtyping, as in TypeScript extends |

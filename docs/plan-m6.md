@@ -91,6 +91,9 @@ M6 selesai kalau:
   - migration dibuat oleh `hex db generate` dari skema yang ditulis di
     kode, dan bisa dijalankan program sendiri dengan `Query.migrate`;
   - Postgres dan SQLite sama-sama didukung, juga di satu program;
+- **tata letak data (D132):** benchmark array record ada di suite, dan
+  array record datar dikerjakan atau diputuskan tidak dikerjakan dengan
+  angka itu sebagai dasarnya (T229, T230);
 - **sisa stdlib:** `Path`, `Process`, `Toml`, `Regex`, `Compress`,
   `Iter`, `Fs.openFile` dengan `File`, dan zona waktu bernama;
 - **sisa test:** `Test.golden`, `Test.serial`, `-cover`, `./sub/...`,
@@ -110,7 +113,7 @@ Penomoran tugas melanjutkan M5 (T154 dan seterusnya). Kalau M5 masih
 menambah tugas saat rencana ini disetujui, nomor di sini digeser dulu.
 Seperti di M5, nomor tidak diubah saat rencana ditambah, jadi urutannya
 mengikuti fase, bukan nomor: T191–T192 ada di F0, T219–T227 di F0b,
-T193 di F2, T228 di F6, dan fase
+T193 di F2, T228 di F6, T229–T230 di F5, dan fase
 paket (T187–T190) ada sebelum penutup (T185–T186).
 
 ## Cara kerja
@@ -157,7 +160,10 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
-Tidak ada keputusan yang masih terbuka (2026-11-20). Yang ditanyakan
+Masih terbuka, keduanya muncul saat menulis spec (T154): D141 (bentuk
+pemanggilan route bertipe, `Http.call` dan `Htmx.request`; sebelum
+T172) dan D142 (`hex check` yang disebut D110 tetapi tidak ada; sebelum
+T188). Yang ditanyakan
 di dalam tugasnya sendiri: crate atau data zona waktu (T165), letak
 SQLite (T226), dan percobaan penerjemahan `Query` per dialek (T180).
 
@@ -216,7 +222,7 @@ Fase ini dikerjakan pertama. Semua kode M6 sesudahnya langsung memakai
 `/** */`, dan modul baru datang dengan dokumentasinya (lihat "Cara
 kerja").
 
-- [ ] **T154: Spec M6.** Spec diperbarui untuk D25, D102, D107–D114, D133–D135
+- [x] **T154: Spec M6.** Spec diperbarui untuk D25, D102, D107–D114, D133–D135
   dan D139–D140:
   - reference: `@deriving(table)` dan atribut `@table.*`,
     `@deriving(route)`;
@@ -226,6 +232,28 @@ kerja").
   - overview: `hex db`.
 
   Tidak ada kode di tugas ini.
+
+  Catatan hasil (2026-11-20), dikerjakan bersama T219:
+  - **stdlib:** §2 (lapisan), §4 (`Fs.openFile`, `Path`, `Process`,
+    zona waktu bernama dan `[build] tzdata`), §5 (cookie, streaming dan
+    SSE, WebSocket, form dan JSON, file statis, middleware,
+    `Http.prerender`; bagian baru "Typed routes"; halaman HTML untuk
+    htmx 4 tanpa Alpine dan island), §6 (`Regex`, `Compress`, `Toml`;
+    bagian baru "Databases": `Sql.t<'d>`, `@deriving(table)`, `Query`,
+    skema dan migration), §7 (`.test.hex`, contoh di doc comment,
+    `Process.withMock`), §8 (modul yang menyusul) dan §9.
+  - **reference:** §8 (`@deriving(table)` dan `@deriving(route)`), §9
+    (urutan nama modul, tanpa `import`), §13 (isi `hex.toml`,
+    dependency git, workspace, perintah paket) dan dua baris di §14.
+  - **overview:** `hex db`, `hex add` dengan git, dan paragraf stdlib.
+  - **Test korpus:** blok stdlib §4 kembali di-parse (`Fs.openFile`).
+    Tiga blok yang memakai `@route.*` pada konstruktor dilewati sampai
+    T172, karena parser belum mengenal atribut di sana.
+  - **Yang ditulis spec tetapi belum diputuskan:** bentuk pemanggilan
+    route (`Http.call`, `Htmx.request(call)`), dicatat sebagai D141.
+    `hex check` dari D110 tidak ditulis di spec, dicatat sebagai D142.
+  - **Yang belum masuk spec:** doc comment `/** */` (D103, T191) dan
+    `Channel.trySend` (T193) ditulis di tugasnya sendiri.
 - [ ] **T191: Doc comment `/** */`** (D103):
   - `/** */` menempel ke item berikutnya, termasuk di atas decorator,
     dan `/***` di awal file adalah dokumen modul;
@@ -270,7 +298,7 @@ Fase ini tidak menyentuh codegen atau runtime, kecuali T226 kalau SQLite
 masuk ke `hex-runtime` (D136 poin 7). `bench/check.sh --stats-only` dan
 cek Linux hanya diperlukan di T226.
 
-- [ ] **T219: Spec D136 dan D138.** Tidak ada kode di tugas ini.
+- [x] **T219: Spec D136 dan D138.** Tidak ada kode di tugas ini.
   - stdlib §1 dan §2 (lapisan: inti, modul bawaan `hex/...` yang dipakai
     dengan namanya, paket pihak ketiga), §7 (`.test.hex`, `Test`, `Bench`
     dan `Fuzz` hanya di file test), §8 (paket resmi menjadi bawaan), dan
@@ -285,6 +313,12 @@ cek Linux hanya diperlukan di T226.
   - D86 ditandai digantikan oleh D136 di arsipnya; D73 tetap berlaku.
 
   Bisa digabung dengan T154 kalau keduanya dikerjakan di hari yang sama.
+
+  Catatan hasil (2026-11-20): dikerjakan bersama T154; rinciannya di
+  sana. Tabel modul di stdlib §4–§6 punya kolom path (inti di §3 tidak punya
+  path), D86
+  ditandai digantikan D136, dan reference §14 mendapat baris "Imports"
+  dan "Database choice".
 - [ ] **T220: `lib/std` dipecah menjadi `lib/core` dan `lib/hex`** (D136
   rincian g), tanpa perubahan perilaku:
   - file dipindah dengan `git mv`;
@@ -649,6 +683,46 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   kedua backend dan diuji dengan `Http.test`, dan e2e HTTP lokal untuk
   SSE dan WebSocket.
 
+### F5. Tata letak data: array record datar (D132)
+
+Terbawa dari M5 (T202, D132) dan masuk M6 atas keputusan Damaera
+(2026-11-20). Nomor fase F5 dulu milik build wasm, yang dibatalkan
+D133. Fase ini menyentuh codegen dan runtime secara luas, jadi tidak
+dikerjakan sejajar dengan tugas lain yang menyentuh `hex-runtime` atau
+`hex-codegen`, dan ditutup dengan cek akhir fase (suite benchmark penuh
+di mesin yang tenang, Linux penuh di arm64 dan x86-64).
+
+- [ ] **T229: Benchmark array record** (D132): belum ada benchmark di
+  suite yang menyimpan record di array, jadi hasil T230 tidak akan
+  terlihat. Program Hex dengan pembandingnya di Rust (`Vec<struct>`)
+  dan Go (`[]struct`): membangun array record, membaca satu field dari
+  semua elemen, mengubah satu field di tempat, `map` dan `filter`,
+  mengurutkan menurut satu field, dan array record yang berisi string.
+  Dicatat: waktu, instruksi, dan `HEX_STATS` (alokasi dan byte per
+  elemen). Masuk suite dan penjaganya (`bench/check.sh`), dengan
+  baseline di tiga platform. Tidak mengubah compiler atau runtime.
+- [ ] **T230: Array record datar** (D132, overview "Data layout"),
+  sesudah T229:
+  - **Keputusan dulu,** seperti T201 dan T202: tata letaknya ditulis
+    sebagai keputusan dengan angka T229, dan ditanyakan sebelum kode.
+    Yang harus dijawab di sana: keterangan per elemen (field mana yang
+    dihitung) sebagai ganti satu flag; record mana yang layak datar
+    (ukuran, field `mut`, record generik, record di dalam record);
+    apa yang terjadi saat satu elemen dibaca sebagai nilai (objek baru,
+    kecuali hanya field-nya yang dibaca); dan apakah `array<option<T>>`
+    serta tuple ikut.
+  - **Yang ikut berubah:** semua fungsi array di runtime, salinan
+    keluar arena, `Shared`, `hex-ffi`, codec JSON dan SQL, pola
+    `[x, ...rest]`, dan copy-on-write per elemen.
+  - **Boleh berhenti.** Kalau angka T229 atau percobaan pertama
+    menunjukkan hasilnya kecil dibanding perubahan itu, tugas ini
+    berhenti di keputusannya dan kalimat di overview diganti.
+
+  Test: semua test array yang ada tetap lolos tanpa diubah; test baru
+  untuk elemen yang dibaca sebagai nilai lalu disimpan, array di dalam
+  `Shared` dan arena, dan `hex-ffi`. `bench/check.sh --stats-only`, A/B
+  pada benchmark T229 dan binary trees, dan Linux arm64 `--quick`.
+
 ### F6. SQL bertipe (D102)
 
 Dari review (D137): penerjemah `Query` ke SQL tetap di compiler dan
@@ -890,6 +964,9 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   menyentuh `hex-runtime/src/http` dan `conns.rs`, jadi jangan bersamaan.
   T215 menyentuh `http/form.rs` dan T160 (`Fs.openFile`) untuk file
   sementara. T218 terakhir.
+- **F5 (T229, T230)** paling akhir sebelum F8: T230 mengubah codec JSON
+  dan SQL serta fungsi array, jadi lebih aman sesudah F1, F4 dan F6
+  selesai memakainya. T229 boleh kapan saja sesudah T220.
 - **F6 tidak bergantung pada F3,** dan bisa dimulai sejajar setelah
   T154 dan T226 (`Sql.t<'d>`, D140). Aturan workspace di T183 menunggu
   T188.

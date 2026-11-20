@@ -118,8 +118,26 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
     (
         "stdlib.md",
         "let config = Fs.readText",
+        Mode::Statements,
+        "§4 calls at the top level",
+    ),
+    (
+        "reference.md",
+        "@deriving(route)",
         Mode::Skip,
-        "§4 `Fs.open` uses the keyword `open` as a name, D25 is open",
+        "§8 attributes on constructors come with `@deriving(route)` (D109)",
+    ),
+    (
+        "stdlib.md",
+        "// api.hex",
+        Mode::Skip,
+        "§5 attributes on constructors come with `@deriving(route)` (D109)",
+    ),
+    (
+        "stdlib.md",
+        "// routes.hex",
+        Mode::Skip,
+        "§5 attributes on constructors come with `@deriving(route)` (D109)",
     ),
 ];
 

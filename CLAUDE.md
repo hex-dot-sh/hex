@@ -18,7 +18,8 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 ## Keputusan penting (ringkasan; detailnya di spec)
 - Tidak ada: null, exception/try-catch, effects (`! io`), async/await,
   functor, polymorphic variant, list bawaan, operator `++`, tipe `never`,
-  `unique`/`local`, pointer mentah, FFI ke C.
+  `unique`/`local`, pointer mentah, FFI ke C, `import` (modul dipakai
+  dengan namanya: paket sendiri, `hex.toml`, lalu bawaan `hex/...`; D138).
 - Ada: `let` (immutable), `let mut` dan field `mut` (copy-on-write),
   `return`, `?` (singkatan return + From), `let ... else`, trait kecil
   (Eq/Ord/Hash/Show otomatis), `@deriving(json, from)`, `pub`, `opaque`.
@@ -28,6 +29,8 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Stdlib: nama dan perilaku mengikuti JS (`Math.floor`, `Array.at`,
   `Map`, `Date`); yang di JS `undefined`/`null`/`-1` menjadi `option`, yang
   melempar menjadi `result` (D92).
+- Database dipilih di kode, bukan di `hex.toml`: `Postgres.connect` dan
+  `Sqlite.connect`, `Sql.t<'d>`, skema dan `Query.migrate` (D140).
 
 ## Milestone sekarang: M6 (bertipe dari SQL sampai HTML)
 M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem) dan M5 (web
@@ -42,7 +45,7 @@ M6 sedang dikerjakan: `docs/plan-m6.md` disetujui 2026-11-20 (T154
 dan seterusnya; keputusan D131–D140 dan yang lebih lama yang disebut di
 sana). Yang terbawa dari M5:
 - array record datar, yang D132 pindahkan ke M6 dengan benchmark lebih
-  dulu. F12 selesai: T200 (inlining di IR Hex untuk `--release`), T201
+  dulu (fase F5: T229 dan T230). F12 selesai: T200 (inlining di IR Hex untuk `--release`), T201
   (string sampai 7 byte di dalam nilainya, D131), T202 (konstruktor
   tanpa isi dan `option` dari objek tanpa objek sendiri, D132) dan T203
   (cek batas yang terbukti aman dihapus). Cek penuh akhir fase lolos

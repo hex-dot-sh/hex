@@ -8,28 +8,33 @@ Hex ships one standard library large enough to build and test a production backe
 
 Six rules shape every module, and a new API that breaks one needs a written reason.
 
-1. **Errors in every signature.** io functions return a `result` with a typed error per module (`fsError`, `httpError`), so callers see what can go wrong.
+1. **Errors in every signature.** io functions return a `result` with a typed error per module (`Fs.fsError`, `Http.httpError`), so callers see what can go wrong.
 2. **Fakes ship with the real thing.** Every io module provides test overrides that replace it in tests (section 7).
 3. **Resources close themselves.** Files, sockets and connections close when their last reference drops; there is no `defer` or `close()` to forget.
 4. **One calling style.** There are no callback, promise or sync variants: calls suspend the task, and concurrency is `Task` (Language reference, section 12).
 5. **Data first, JavaScript names.** The main value is always the first argument, so `->` reads left to right, and names and behaviour follow JavaScript: `xs.at(-1)` becomes `xs->Array.at(-1)`, `Math.floor(x)` stays `Math.floor(x)`. Where JavaScript returns `undefined`, `null` or `-1`, Hex returns `option`; where it throws, `result` (D92).
-6. **Stable within a major version.** As with Go's compatibility promise, std never breaks existing code; new APIs start marked `@experimental`.
+6. **Stable within a major version.** As with Go's compatibility promise, the standard library never breaks existing code; new APIs start marked `@experimental`.
 
 ## 2. Layers
 
-The library has two layers that ship with the compiler, plus official packages released on their own schedule.
+Everything in this document ships with the compiler. There are no official packages on a schedule of their own (D136).
 
-| Layer | Needs runtime | Contents | Released with |
+| Layer | Path | Contents | In code |
 | --- | --- | --- | --- |
-| `core` | No | Primitives and data structures; all pure | The compiler |
-| `std` | Yes | System, network, concurrency, formats, security, tooling | The compiler |
-| Official packages (`hex/...`) | Yes | Database drivers and protocols that change often | Their own versions |
+| Core | none | Primitives, data structures, and the modules the language itself uses: `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel` | Always in scope |
+| Built-in modules | `hex/<name>` | System, network, formats, security, databases, tooling | Used by name, with nothing to write |
+| Third-party packages | named in `hex.toml` | Whatever a registry, a git repository or a folder holds | Used by the name `hex.toml` gives them |
 
-Modules in `core` and `std` are used by name (`Fs.readText`) with no import. Keeping `core` free of the runtime leaves room for the embedded mode deferred from v1.
+- **No imports.** Hex has no `import` (D138). A module is found by its name: in the package itself first, then among the dependencies in `hex.toml`, then among the built-in modules (Language reference, section 9). `Http.serve` and `Fs.readText` work in a file with nothing written above them.
+- **Paths** name a built-in module in documentation and in `hex.toml`: `Http` is `hex/http`. When a package of your own takes a built-in module's name, `[modules]` in `hex.toml` gives the built-in one another name (Language reference, section 13).
+- **The `hex/` scope is closed.** A registry holds no package under `hex/`, and listing one under `[dependencies]` is an error that says the module is built in.
+- **Only what a program uses is linked.** A program that never names `Sqlite` carries no SQLite.
+
+Core modules other than `Console`, `Task`, `Shared` and `Channel` need no operating system, which leaves room for the embedded mode deferred from v1.
 
 ## 3. core modules
 
-`core` holds everything that needs no operating system.
+Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared` and `Channel` are core too, and are described in sections 4 and 6.
 
 | Module | Contents |
 | --- | --- |
@@ -58,7 +63,7 @@ Primitive modules use the JavaScript name and behaviour for everything JavaScrip
 | `xs.map((x, i) => ...)` | `xs->Array.mapWithIndex((x, i) => ...)` | Functions are called with every argument |
 | `xs.sort()` sorts as text | `xs->Array.sort(compare)`; the comparator is required | Sorting numbers as text is never wanted |
 | `s.length` counts UTF-16 units | `String.length` counts bytes (D13) | Strings are UTF-8 |
-| `Math.random()` | Secure random in `Crypto` (section 6) | `core` has no runtime; tests seed it with `Crypto.withSeed` |
+| `Math.random()` | Secure random in `Crypto` (section 6) | Core has no source of randomness; tests seed `Crypto` with `Crypto.withSeed` |
 | Object as a dictionary | `Map` | Records have fixed fields |
 
 - **In place or new.** As in JavaScript, `push`, `pop`, `shift`, `unshift`, `sort`, `reverse` and `fill` change the array, and `Date` setters change the date, while `toSorted`, `toReversed` and `with` return a new array. The changing forms need a `let mut` variable; on a plain `let` the compiler suggests `let mut` or the `to...` form.
@@ -101,16 +106,16 @@ let loadConfig = (path: string): result<config, Error.t> => {
 
 The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages and Node's `fs`, `path` and `child_process` do.
 
-| Module | Contents | Error type |
-| --- | --- | --- |
-| `Fs` | Read and write files, directories, metadata, temp files, watching; open File handles | `fsError` |
-| `Path` | Join, split, normalize, extension; pure | Nothing |
-| `Env` | Environment variables, working directory | Nothing; lookups return `option` |
-| `Process` | Run subprocesses, pipes, exit codes, signals | `processError` |
-| `Time`, `Duration` | Wall clock and monotonic clock for measuring, `Duration`, formatting | Nothing |
-| `Date` | Calendar dates like JS `Date`: `Date.make()`, `getFullYear`, `getMonth`, `setDate`, `toISOString`; local time and UTC | Nothing; `Date.fromString` returns `option` |
-| `Console` | stdout, stderr, reading stdin lines | Nothing |
-| `Log` | Structured logging: levels, fields, text or JSON output | Nothing |
+| Module | Path | Contents | Error type |
+| --- | --- | --- | --- |
+| `Fs` | `hex/fs` | Read and write files as text or `Bytes`, directories (`mkdir`, `readDir`, `copy`, `remove`), metadata, temp files, watching; `Fs.openFile` gives a `File` handle | `Fs.fsError` |
+| `Path` | `hex/path` | Like Node `path`, with POSIX rules: `join`, `resolve`, `dirname`, `basename`, `extname`, `normalize`, `relative`, `isAbsolute`, `parse`, `sep`; pure | Nothing |
+| `Env` | `hex/env` | Environment variables, working directory | Nothing; lookups return `option` |
+| `Process` | `hex/process` | `Process.run(cmd, args)`, and `Process.spawn` with pipes; exit codes and signals; options as Node's `child_process.spawn` (`~cwd`, `~env`, `~stdin`); never through a shell | `Process.processError` |
+| `Time`, `Duration` | `hex/time`, `hex/duration` | Wall clock and monotonic clock for measuring, `Duration`, formatting | Nothing |
+| `Date` | `hex/date` | Calendar dates like JS `Date`: `Date.make()`, `getFullYear`, `getMonth`, `setDate`, `toISOString`; local time, UTC and named time zones | Nothing; `Date.fromString` returns `option` |
+| `Console` | core | stdout, stderr, reading stdin lines | Nothing |
+| `Log` | `hex/log` | Structured logging: levels, fields, text or JSON output | Nothing |
 
 ```rescript
 let config = Fs.readText("config.toml")?
@@ -120,7 +125,7 @@ for entry in Fs.readDir("logs")? {
   if entry.name->String.endsWith(".gz") { Fs.remove(entry.path)? }
 }
 
-let log = Fs.open("app.log", ~mode=Fs.Append)?
+let log = Fs.openFile("app.log", ~mode=Fs.Append)?
 log->File.write("started\n")?        // closed when log is dropped
 
 let commit = Process.run("git", ["rev-parse", "HEAD"])?.stdout
@@ -133,20 +138,25 @@ due->Date.setDate(Date.getDate(due) + 30)   // rolls into the next month, as in 
 Log.info(`invoice due ${due->Date.toISOString}`)
 ```
 
+- **`Fs.openFile`**, not `open`: `open` is a keyword (D25). A `File` has `read`, `write`, `seek` and `sync`, and closes when its last reference drops.
+- **Named time zones** (D107): `Date.toLocaleString(~timeZone="Asia/Jakarta")` and the getters that take a zone read the system's zone database. `[build] tzdata = true` in `hex.toml` puts a copy of the database in the binary, used where the system has none, such as a `scratch` container. Without that line the binary does not grow, and a named zone on a machine with no database is an `Error` that suggests it.
+- **`Path` and `Process`** follow POSIX and Unix for now; Windows comes with the Windows port (D113).
+
 ## 5. Network modules
 
 `Http` is meant to run production services directly, the way Go's `net/http` does, with no framework required.
 
-| Module | Contents | Error type |
-| --- | --- | --- |
-| `Net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `netError` |
-| `Dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `netError` |
-| `Dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `netError` |
-| `Http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, middleware, streaming bodies and form parsing (`Form`); HTTP/1.1 and HTTP/2 | `httpError` |
-| `Tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading | `tlsError` |
-| `Url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `urlError` |
-| `Html` | Elements as plain functions, text (escaped) and raw; renders straight into a response | Nothing |
-| `Attr`, `Htmx` | HTML attributes, and typed helpers for htmx | Nothing |
+| Module | Path | Contents | Error type |
+| --- | --- | --- | --- |
+| `Net` | `hex/net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `Net.netError` |
+| `Dns` | `hex/dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `Net.netError` |
+| `Dgram` | `hex/dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `Net.netError` |
+| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, typed routes (`Http.Reply`), middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
+| `Tls` | `hex/tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading | `Tls.tlsError` |
+| `Url` | `hex/url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `Url.urlError` |
+| `Mime` | `hex/mime` | Content types by file name: `Mime.fromPath`, `Mime.extension`; pure | Nothing |
+| `Html` | `hex/html` | Elements as plain functions, text (escaped) and raw; renders straight into a response | Nothing |
+| `Attr`, `Htmx` | `hex/attr`, `hex/htmx` | HTML attributes, and typed helpers for htmx 4 and its extensions | Nothing |
 
 ```rescript
 let app =
@@ -172,21 +182,78 @@ let version = res->Http.Response.json?->Version.fromJson?
 - **Server:** each request runs in its own task, with header and body timeouts and graceful shutdown on SIGTERM.
 - **Connection limit:** `Http.serve`, `Net.serve` and `Tls.serve` together keep at most the soft `RLIMIT_NOFILE` less a reserve (a tenth, 64 at least) of connections open (D120). At the limit a server stops accepting, so new connections wait in the kernel's backlog, and `Http.serve` first closes its longest idle connection. The TLS handshake and the head of a connection's first request must arrive within the header timeout (10 s); later requests may wait the idle timeout (60 s). An HTTP/2 connection is limited to 256 streams with handlers running, and the handler of a stream the client resets is cancelled.
 - **Client:** connections are pooled per host, and HTTP/2 streams are reused. Without `~timeout` an answer's head must come within 300 s and its body may pause no longer than 300 s, as undici's `headersTimeout` and `bodyTimeout`, else `Error(TimedOut)`; a body larger than 64 MB is `Error(InvalidResponse(...))`, as are more than 32 informational answers before the real one (D121). `~timeout` can only make the time shorter.
-- HTTP/3 and WebSockets start as official packages (section 8).
+- **Cookies:** `Http.Cookie` reads a request's cookies and sets them on a response (`Http.Cookie.set(res, name, value, ~maxAge, ~path, ~sameSite, ...)`, `Http.Cookie.delete`), `HttpOnly` and `SameSite=Lax` unless told otherwise. A signed cookie carries an HMAC made with a key from the environment, and a value that was changed is refused.
+- **Streaming and server-sent events:** `Http.stream(~status, ~headers, ch)` answers with what a `Channel<bytes>` gives, and `Http.sse(ch)` with events (`event`, `data`, `id`, `retry`), sending a comment now and then to keep the connection open. A request carries its `Last-Event-ID`, so a client that reconnects goes on where it was. When the client goes away the channel closes, and the task that feeds it stops.
+- **WebSockets:** `Http.WebSocket.upgrade(req, handler)` in a route turns the connection into a WebSocket (HTTP/1.1). The handler gets a connection with `receive`, `send` for text and bytes, and `close(code)`; pings are answered for it. Each connection is a task, and a `Channel` carries what one connection says to the others.
+- **Forms and JSON:** `Http.Request.formData` gives the text fields and, from `multipart/form-data`, the files (name, `filename`, `contentType`, contents) up to `~maxBytes`. `Http.Request.jsonAs` reads a body into a type with `@deriving(json)`, and its error names the field that is wrong. A body of the wrong content type is answered with 415, one too large with 413.
+- **Static files:** `Http.static(dir, ~prefix, ~cacheControl)` serves a folder, with `ETag`, `Last-Modified`, one `Range`, and a file compressed beforehand when the client takes it. A path that leaves the folder is refused. Nothing is served that a router does not name: a `public/` folder is served because a line says so.
+- **Middleware:** `Http.Middleware.logger`, `recover` (a handler's panic becomes a 500 and a log line), `requestId`, `cors`, `csrf` and `rateLimit`. `Http.serve(app, ~compress=true)` answers with brotli or gzip when the client takes it.
+- **Static sites:** `Http.prerender(app, ~paths, ~outDir)` writes what the same router answers into a folder (D123).
+- A WebSocket client and HTTP/3 come later (section 8).
+
+### Typed routes
+
+`Http.get("/users/:id", handler)` is enough for a few routes. When a route is also linked to, called by htmx or called by another Hex program, it is written once as a constructor of a variant with `@deriving(route)` (Language reference, section 8; D109):
+
+```rescript
+// api.hex
+@deriving(json) type user = {id: int, name: string}
+@deriving(json) type newUser = {name: string}
+
+@deriving(route)
+type t =
+  | @route.get("/users/:id") GetUser({id: int}, Http.Reply.t<user>)
+  | @route.get("/users") ListUsers({q?: string}, Http.Reply.t<array<user>>)
+  | @route.post("/users") CreateUser(newUser, Http.Reply.t<user>)
+```
+
+```rescript
+// The server: one switch answers every route
+let handle = (req: Http.Request.t, route: Api.t) =>
+  switch route {
+  | GetUser({id}, reply) => reply->Http.Reply.json(store->Store.find(id)->Option.okOr(NotFound)?)
+  | ListUsers({q}, reply) => reply->Http.Reply.json(store->Store.search(q))
+  | CreateUser(body, reply) => reply->Http.Reply.json(store->Store.add(body))
+  }
+
+let app = Http.router()->Http.routes(Api.parse, handle)
+
+// Another Hex program: result<user, Http.callError>
+let ann = Http.client("https://api.example.com")->Http.call(Api.Client.getUser({id: 3}))
+
+// A link in a page
+let link = Html.a([Attr.href(Api.href(GetUser({id: 3}, _)))], [Html.text("Ana")])
+```
+
+- **A route that has no branch does not compile,** because the dispatch is a `switch`.
+- **Every branch answers through its reply.** `Http.Reply.json`, `Http.Reply.html` and `Http.Reply.with` (status and headers) are the only ways to make the `Http.Reply.sent` a handler returns, so the answer has the type the route says.
+- **The derive writes** `Api.parse` for the router, `Api.href` for links, and `Api.Client.<route>` for a caller. A call is a value, `Http.Call.t<'res>`: `Http.call(client, call)` sends it from a Hex program, and `Htmx.request(call)` lets a page send it.
+- **Errors** reach a caller as `Http.callError`, with the status and the body. A route has no error type of its own.
 
 ### HTML pages
 
 Server-rendered pages are built from plain functions, in the style of Elm: every element is `name(attributes, children)`, and a component is just a function that returns `Html.t`. There is no template language and no JSX.
 
 ```rescript
+// routes.hex
+@deriving(route)
+type t =
+  | @route.get("/") Home(Http.Reply.t<Html.t>)
+  | @route.post("/todos") AddTodo(Http.Reply.t<Html.t>)
+```
+
+```rescript
 open Html
 
 let list = Htmx.Id("list")
-let addTodo = Http.Route.post("/todos")
 
 let layout = (~title: string, children: array<Html.t>) =>
   html([], [
-    head([], [Html.title([], [text(title)]), script([src("/htmx.min.js")], [])]),
+    head([], [
+      Html.title([], [text(title)]),
+      link([rel("stylesheet"), href("/app.css")]),
+      script([src("/htmx.js")], []),
+    ]),
     body([], children),
   ])
 
@@ -197,50 +264,57 @@ let todoPage = (todos: array<Todo.t>) =>
   layout(~title="Todos", [
     h1([], [text(`${todos->Array.length} todos`)]),
     ul([id("list")], todos->Array.map(todoItem)),
-    form([Htmx.request(addTodo), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd)], [
+    form([Htmx.request(Routes.Client.addTodo()), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd)], [
       input([name("title")]),
       button([], [text("Add")]),
     ]),
   ])
 
-// In the router
-->Http.get("/", _ => Ok(Http.html(todoPage(store->Store.all))))
-->Http.on(addTodo, req => {
-    let title = req->Http.Request.formData?->Form.get("title")->Option.okOr(BadRequest)?
-    Ok(Http.html(todoItem(store->Store.add(title))))   // a fragment for htmx to insert
-  })
+let handle = (req: Http.Request.t, route: Routes.t) =>
+  switch route {
+  | Home(reply) => reply->Http.Reply.html(todoPage(store->Store.all))
+  | AddTodo(reply) => {
+      let title = req->Http.Request.formData?->Form.get("title")->Option.okOr(BadRequest)?
+      reply->Http.Reply.html(todoItem(store->Store.add(title)))   // a fragment for htmx to insert
+    }
+  }
+
+let app =
+  Http.router()
+  ->Http.static("public", ~prefix="/")
+  ->Http.routes(Routes.parse, handle)
 ```
 
 - **Safe by default:** `text` always escapes; `Html.raw` inserts trusted HTML unchanged.
 - **Typed attributes:** `Attr` covers standard attributes (`type_`, because `type` is a keyword), `Attr.custom(name, value)` covers the rest. `open Html` brings the attributes too, except those named like an element (`Attr.title`, `Attr.style`); D104.
-- **Typed htmx and Alpine (D101):** `Htmx` takes routes and targets as values (`Htmx.request(route)`, `Htmx.target(Htmx.Id("list"))`, `Htmx.swap(Htmx.BeforeEnd)`), so a route is written once for the router and the page. `Alpine` gives typed state without JavaScript in strings: `Alpine.state("open", false)` is an `Alpine.var<bool>` for `Alpine.toggle`, `show`, `set`, `model` and `class`; `Alpine.unchecked` writes any other directive, visibly.
-- **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)` or `Html(Html.t)` (D104).
+- **Layouts are functions.** A layout is a function that returns `Html.t`, as `layout` above; there is no layout file. A page's own JavaScript and CSS are files in a folder that `Http.static` serves, named in the layout.
+- **Typed htmx 4 (D133, D134):** `Htmx` takes routes and targets as values (`Htmx.request(Routes.Client.addTodo())`, `Htmx.target(Htmx.Id("list"))`, `Htmx.swap(Htmx.BeforeEnd)`), so a route is written once for the router and the page, and only a route that answers HTML fits `Htmx.request`. Each extension is a small module: `Htmx.Sse`, `Htmx.Ws`, `Htmx.Multipart`, `Htmx.Preload`, `Htmx.HistoryCache`, `Htmx.Head`, `Htmx.Targets`, `Htmx.Download` and `Htmx.Pending`.
+- **`hx-live`** holds JavaScript in a string, which Hex otherwise keeps out of attributes. `Htmx.Live` covers the usual cases with types (`class`, `text`, `hidden`, `toggle`, `take`), and `Htmx.Live.unchecked(expr)` writes any other expression, where a reviewer sees it.
+- **`htmx.js` is yours to choose.** Serve your own copy from a static folder, as above; point the `script` tag at a CDN; or use the copy that comes with the compiler and matches `Htmx`, through `Htmx.script()` and a line in the router. That copy is in the binary only when the program uses it, and `Htmx.version` says which htmx `Htmx` is written for.
+- **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)`, `Html(Html.t)` or `Stream(channel)` (D104, D135).
 - **Testable:** `Html.t` implements `Eq`, so tests compare rendered values directly with `Test.equal`.
 - **Tooling:** `hex html-to-hex` turns a pasted HTML snippet into Hex code, and `hex dev` reloads the browser after each change.
 
-| Level | How it works | Ships |
-| --- | --- | --- |
-| HTML over the wire | The server returns HTML fragments, and htmx or Alpine swaps them in, both typed through `Htmx` and `Alpine` | v0.1 |
-| Islands | Highly interactive widgets are written in Hex as `@client` modules with `init`, `update` and `view` as in Elm, compiled to WebAssembly, with typed props checked on both sides (D101) | M6 |
-
-There are no server-held live views: each click would cost a round trip and each visitor a WebSocket (D101).
+Pages are HTML over the wire: the server returns HTML fragments and htmx swaps them in. There are no client-side islands compiled from Hex, and no server-held live views, where each click would cost a round trip and each visitor a WebSocket (D133).
 
 ## 6. Data, security and tooling
 
-The remaining `std` modules handle formats, cryptography and the pieces every service and CLI needs.
+The remaining modules handle formats, cryptography, databases and the pieces every service and CLI needs.
 
-| Module | Contents |
-| --- | --- |
-| `Json` | Parse and print, a `Json.t` value type, typed conversion via `@deriving(json)` |
-| `Toml` | Parse and print; also reads `hex.toml` |
-| `Regex` | Linear-time regular expressions with RE2 semantics, no backtracking |
-| `Compress` | gzip and deflate streams |
-| `Crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
-| `Flag` | Command-line parsing into a record via `@deriving(flags)` |
-| `Test`, `Bench` | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
-| `Sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(sql)` (D95) |
-| `Task`, `Shared`, `Channel` | Concurrency (Language reference, section 12) |
-| `Arena` | Request-shaped memory regions: Arena.scope(f) frees everything allocated inside f in one step (Overview, Performance plan) |
+| Module | Path | Contents |
+| --- | --- | --- |
+| `Json` | core | Parse and print, a `Json.t` value type, typed conversion via `@deriving(json)` |
+| `Toml` | `hex/toml` | `Toml.parse`, `Toml.stringify` and a `Toml.t` value, as `Json`; also reads `hex.toml` |
+| `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~flags)`, then `test`, `exec` (with named groups), `String.match`, `matchAll`, `replaceRegex` and `split`; flags `g`, `i`, `m`, `s`, `u` |
+| `Compress` | `hex/compress` | Like Node `zlib`: gzip, deflate, raw deflate and brotli, for `Bytes` and for streaming bodies |
+| `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
+| `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(flags)` |
+| `Test`, `Bench`, `Fuzz` | test files only | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
+| `Sql` | `hex/sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(sql)` (D95). A database is a `Sql.t<'d>`, where `'d` says which driver opened it |
+| `Postgres`, `Sqlite` | `hex/postgres`, `hex/sqlite` | The drivers: `Postgres.connect(url)` and `Sqlite.connect(url)` open a database; SQLite itself is bundled |
+| `Query` | `hex/query` | Typed queries over records with `@deriving(table)`, turned into SQL when the program is built; schemas and migrations (see Databases below) |
+| `Task`, `Shared`, `Channel` | core | Concurrency (Language reference, section 12) |
+| `Arena` | `hex/arena` | Request-shaped memory regions: Arena.scope(f) frees everything allocated inside f in one step (Overview, Performance plan) |
 
 ```rescript
 @deriving(flags)
@@ -251,7 +325,7 @@ type user = {id: int, name: string}
 
 pub let main = args => {
   let opts = Flag.parse(args)?            // --port 8080 --verbose
-  let db = Sql.connect(Env.get("DATABASE_URL")->Option.okOr(MissingDb)?)?
+  let db = Postgres.connect(Env.get("DATABASE_URL")->Option.okOr(MissingDb)?)?
   let users: array<user> = db->Sql.execute("select id, name from users", [])?->Sql.rows?
   Console.log(`${users->Array.length} users, port ${opts.port}`)
   Ok()
@@ -268,9 +342,101 @@ pub let main = args => {
 - **Errors:** `flagError` shows as a sentence, such as `unknown flag --prot; did you mean --port?`.
 - **Help:** `-h` and `--help` give `Error(Help(text))`, with a usage line and one line per flag with its type, help and default. A `main` that returns it, directly or as a cause, prints the text to standard output and exits with 0.
 
+### Databases
+
+A database is opened by its driver, and its type says which driver that was (D140). Nothing about it is written in `hex.toml`.
+
+```rescript
+let db = Postgres.connect(url)?                  // Postgres.t
+let cache = Sqlite.connect("sqlite:cache.db")?   // Sqlite.t, in the same program
+
+let allUsers = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> =>   // any database
+  db->Sql.execute("select id, name from users", [])?->Sql.rows
+```
+
+- **`Sql.t<'d>`** is one type for every database, with the driver's dialect as `'d`: `Postgres.t` is `Sql.t<Postgres.dialect>`, and `Sqlite.t` is `Sql.t<Sqlite.dialect>`. `Sql` and `Query` take any of them; a function that belongs to one driver takes only its own.
+- **There is no `Sql.connect`.** A program that picks its database while it runs calls one generic function from two branches, or holds a variant such as `Pg(Postgres.t) | Lite(Sqlite.t)`.
+- **A driver is linked when the program names it.** A program that only names `Postgres` carries no SQLite.
+- **Other drivers** are packages, opened as `Mysql.Driver.connect(url)`: a package has no module of its own name (section 9).
+
+**Tables and queries (D102).** A record with `@deriving(table)` is a table, and a query is written with the functions of `Query` over it. The lambdas are type checked like any other, then translated to SQL, never run.
+
+```rescript
+type status = Active | Deleted
+
+@deriving(table)
+@table.name("users")
+type user = {
+  @table.primary @table.uuid id: string,
+  @table.maxLength(12) name?: string,
+  status?: status,
+}
+
+@deriving(table)
+@table.name("orders")
+type order = {
+  @table.primary @table.uuid id: string,
+  @table.references(user) userId: string,
+  total: int,
+  createdAt: Date.t,
+}
+
+type orderRow = {id: string, total: int, user: option<user>}
+
+let recentOrders = (~userId: string) =>
+  orders
+  ->Query.filter(o => o.userId == userId)
+  ->Query.sortBy(o => o.createdAt, Desc)
+  ->Query.take(20)
+  ->Query.map(o => {
+    id: o.id,
+    total: o.total,
+    user: users->Query.find(u => u.id == o.userId),
+  })
+
+let list = (db: Postgres.t, userId: string): result<array<orderRow>, Sql.sqlError> =>
+  db->Query.all(recentOrders(~userId))
+```
+
+For Postgres that query is:
+
+```sql
+select o.id, o.total, u.id, u.name, u.status
+from orders o left join users u on u.id = o.user_id
+where o.user_id = $1 order by o.created_at desc limit 20
+```
+
+- **Tables.** The derive makes a value of type `Query.table<user>`, named by `@table.name` (`users`), or like the type without it. The record is the type of a row. Attributes: `@table.primary`, `@table.uuid`, `@table.default(v)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(t)`. An optional field (`name?`) is a nullable column.
+- **Columns.** `int` is `bigint`, `float` `double precision`, `string` `text`, `bool` `boolean`, `bytes` `bytea`, `Date.t` `timestamptz`, with SQLite's own types in SQLite (a `Date.t` there is ISO 8601 text in UTC). A variant without payloads is stored as its constructor's name. Strings compare and sort by bytes, as in Hex. A variant with a payload or a nested record is a compile error.
+- **Inserting.** A field with `@table.uuid`, `@table.default` or `?` may be left out, so the derive makes a second type for it: `userInsert` for `user`. `Query.insert(users, {name: "Ana"})` returns the whole row.
+- **Queries.** `Query.filter`, `sortBy`, `take`, `skip`, `map`, `find`, `first`, `count`, `exists`, `insert`, `update` and `delete` build a `query<'a>` and run nothing; `Query.all`, `Query.first` and `Query.run` run one on a database.
+- **What translates.** Field access, comparisons, `&&`, `||`, `!`, arithmetic, literals, and the functions SQL has a form for (`String.startsWith`, `endsWith`, `includes`, `toLowerCase`, `Option.isNone`, `isSome`). A variable from outside the lambda becomes a parameter, never text in the SQL. Anything else is a compile error that points at the expression and says to call it after `Query.all`.
+- **The dialect comes from the database's type.** The SQL is written for the dialect of the database each query is run on, when the program is built. A query run on both a `Postgres.t` and a `Sqlite.t` is written for both; one that a dialect cannot express is a compile error that names the dialect; and `Query` on a database from a driver the compiler knows no dialect for is a compile error where it is called.
+- **Outside `Query`:** `Sql.execute` with `@deriving(sql)` stays, for what `Query` does not cover.
+
+**Schemas and migrations (D140).** A schema is the list of the tables of one database, written in code:
+
+```rescript
+// tenant.hex
+pub let schema = Postgres.schema("tenant", [projects, tasks])
+
+// A database made while the program runs: one per client
+let onboard = (url: string): result<unit, Sql.sqlError> => {
+  let db = Postgres.connect(url)?
+  db->Query.migrate(schema)?
+  seed(db)
+}
+```
+
+- **A schema** is a `let` at the top of a module, with its name and its tables written out, because `hex db` and `hex build` read it without running the program. A program may have several, also several for one driver, and a name is used once in a package.
+- **Migrations** of a schema are numbered SQL files in `migrations/<name>/`, in the package that writes the schema, beside a snapshot of the tables they add up to. `hex db generate` compares each schema with its snapshot and writes the next file; a rename is asked about (`--rename old=new` for CI), and a change that loses data needs a yes. A file may be edited by hand, for instance to fill a table. `hex db generate --check` fails when a schema changed and no migration says so.
+- **Running them:** `hex db migrate <name> --url <url>` (or `DATABASE_URL`) runs the files a database has not run yet, each in a transaction, and records them in a table of the database; `hex db push` makes a development database match without files. A URL is never written in `hex.toml`.
+- **`Query.migrate(db, schema)`** does the same from the program: `hex build` puts the migrations in the binary, as part of the schema. A schema for Postgres only fits a `Postgres.t`. Running it again does nothing, two processes running it at once run each migration once, and a database that ran a migration the binary does not have is an `Error` that names it.
+- **Seeds** are ordinary functions. What every database of a schema needs goes in a migration; sample data is a function that calls `Query.insert`.
+
 ## 7. Testing
 
-Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. Tests run in parallel by default, because data races cannot compile.
+Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench` and `Fuzz` exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
 
 | Name prefix | Signature | Runs as |
 | --- | --- | --- |
@@ -279,7 +445,8 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 | `fuzz` | Any typed parameters | A fuzz target, with `-fuzz`; inputs are generated from the parameter types |
 | `example` | `() => unit`, ending in `// Output:` | A checked example, also shown by `hex doc` |
 
-- **Files:** `strings_test.hex` sits beside `strings.hex`, sees its private items, and is left out of builds.
+- **Files:** `strings.test.hex` sits beside `strings.hex`, sees its private items, and is left out of builds (D136).
+- **Examples in doc comments** (D114): each `hex` fence under `## Examples` in the doc comment of a `pub` item is run by `hex test`. Every line that is a `bool` expression must be `true`, and a failure points at the line in the comment. An example sees only `pub` items, as code outside the module does, and a fence marked `hex ignore` is not run, for an example that needs a network or a file. This holds for your packages as for the standard library.
 - **Subtests:** `Test.run(name, f)` gives each table case its own name and result.
 - **Checks:** `Test.equal` prints a diff on mismatch; `Test.error` records a failure and continues, while `Test.fatal` stops the test.
 - **Fixtures:** a `testdata/` folder beside the tests holds inputs and golden files; `Test.golden(name, output)` compares, and `hex test -update` rewrites them.
@@ -288,7 +455,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 - **Benchmarks:** as in Go, each prints its iterations, nanoseconds, bytes and allocations per iteration; `Bench.loop` runs once per benchmark, in rounds that grow until one lasts `-benchtime` (1 s).
 
 ```rescript
-// strings_test.hex
+// strings.test.hex
 let testSplit = () => {
   let cases = [
     ("a,b,c", ",", ["a", "b", "c"]),
@@ -329,13 +496,14 @@ Every io module also ships test overrides that replace the real implementation f
 | `Fs.withMemory(files, f)` | The file system | In-memory files; returns the result and the final files |
 | `Http.withMock(routes, f)` | Outgoing HTTP | Canned responses per URL, plus a log of requests made |
 | `Http.test(app, req)` | A running server | Calls a router directly with no socket |
+| `Process.withMock(programs, f)` | Subprocesses | Canned output and exit codes per program |
 | `Time.withFixed(t, f)` | Clock and sleeps | Frozen time that tests advance by hand |
 | `Env.withVars(vars, f)` | Environment | A fixed set of variables |
 | `Log.collect(f)` | Log output | The result plus every log line |
 | `Crypto.withSeed(n, f)` | Secure random | Repeatable random values |
 
 ```rescript
-// cleanup_test.hex
+// cleanup.test.hex
 let testRemovesCompressedLogs = () => {
   let files = Map.fromEntries([("logs/a.gz", ""), ("logs/b.txt", "")])
   let (_, after) = Fs.withMemory(files, () => Cleanup.run("logs"))
@@ -358,24 +526,21 @@ hex prof app.hex -- --port 8080   # profile until the program ends
 hex prof --release -o cpu.pprof   # a package's optimized build
 ```
 
-## 8. Official packages
+## 8. Modules that come later
 
-Drivers and fast-moving protocols live outside `std`. The Hex team maintains them, versions them independently, and they install with `hex add`.
+Everything under `hex/` ships with the compiler (section 2), so what used to be planned as official packages becomes built-in modules as they are written. `hex/postgres` and `hex/sqlite` are there now (section 6).
 
-| Package | Purpose |
+| Module | Purpose |
 | --- | --- |
-| `hex/postgres` | PostgreSQL driver for `Sql` |
-| `hex/sqlite` | SQLite driver for `Sql`, with SQLite bundled |
-| `hex/mysql` | MySQL and MariaDB driver for `Sql` |
+| `hex/mysql` | MySQL and MariaDB driver for `Sql`, with its dialect for `Query` |
 | `hex/redis` | Redis client |
 | `hex/grpc` | gRPC client and server with Protobuf code generation |
-| `hex/websocket` | WebSocket client and server built on `Http` |
+| `hex/websocket` | WebSocket client; the server is `Http.WebSocket` (section 5) |
 | `hex/http3` | HTTP/3 over QUIC |
 | `hex/yaml` | YAML parse and print |
 
 ## 9. Open questions
 
-- Should `Json` move into `core`, since parsing and printing are pure?
-- Are WebSockets common enough in backend work to belong in `std`?
 - Which log format is the default: text in development and JSON in production, or one format everywhere?
-- When does `Date` get named time zones beyond local time and UTC, and where does the zone database come from?
+- Should a package have a module of its own name, so that a driver from a package is `Mysql.connect` and not `Mysql.Driver.connect`?
+- When does `Query` take a dialect from a package, so that a database without a built-in driver can use it? This waits for compile-time reflection (Language reference, section 8).
