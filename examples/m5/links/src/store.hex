@@ -1,5 +1,5 @@
-// Saved links, in any database `Sql.connect` opens: SQLite for the app,
-// PostgreSQL in a test.
+// Saved links, in any database: SQLite for the app, PostgreSQL in a
+// test. Each function takes a `Sql.t<'d>`, the database of any driver.
 
 @deriving(sql)
 pub type link = {
@@ -10,9 +10,8 @@ pub type link = {
   added: string,
 }
 
-/** Opens the database at `url`, with the table of links in it. */
-pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {
-  let db = Sql.connect(url)?
+/** Makes the table of links in `db`, if it is not there. */
+pub let prepare = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {
   let id = if db.dialect == "postgres" {
     "serial primary key"
   } else {
@@ -21,13 +20,19 @@ pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {
   db
   ->Sql.executeMultiple(
     `create table if not exists links (id ${id}, url text not null unique, title text not null, host text not null, added text not null)`,
-  )?
+  )
+}
+
+/** Opens the SQLite database at `url`, with the table of links in it. */
+pub let connect = (url: string): result<Sqlite.t, Sql.sqlError> => {
+  let db = Sqlite.connect(url)?
+  prepare(db)?
   Ok(db)
 }
 
 /** Saves `url` with its title, as added at `at`, and gives the link. */
 pub let add = (
-  db: Sql.t,
+  db: Sql.t<'d>,
   url: Url.t,
   title: string,
   at: Date.t,
@@ -58,7 +63,7 @@ pub let add = (
 }
 
 /** Every link, oldest first. */
-pub let all = (db: Sql.t): result<array<link>, Sql.sqlError> =>
+pub let all = (db: Sql.t<'d>): result<array<link>, Sql.sqlError> =>
   db
   ->Sql.execute(
     "select id, url, title, host, added from links order by id",

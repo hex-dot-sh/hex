@@ -65,11 +65,6 @@ pub trait Loader {
     fn built_in(&mut self, _importer: u32, _name: &str) -> Option<String> {
         None
     }
-    /// The program's dependencies with `[sql] schemes`: the name the
-    /// program gives each, and its schemes (D87, T133).
-    fn sql_drivers(&mut self) -> Vec<(String, Vec<String>)> {
-        Vec::new()
-    }
 }
 
 /// The module name of a file name: the name without its folders and
@@ -573,16 +568,6 @@ impl Loader for PackageLoader {
         (self.built_in.iter())
             .find(|alias| alias.package == importer && alias.name == name)
             .map(|alias| alias.module.clone())
-    }
-
-    fn sql_drivers(&mut self) -> Vec<(String, Vec<String>)> {
-        (self.deps.iter())
-            .filter(|dep| !dep.sql_schemes.is_empty())
-            .filter_map(|dep| {
-                let (_, name) = dep.imported.iter().find(|(p, _)| *p == 0)?;
-                Some((name.clone(), dep.sql_schemes.clone()))
-            })
-            .collect()
     }
 }
 

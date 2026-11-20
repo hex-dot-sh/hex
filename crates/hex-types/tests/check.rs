@@ -1919,11 +1919,11 @@ fn sql_signatures_like_turso() {
     // T131 (D95, D115): `Sql` shaped like Turso's client, over a record of
     // a driver's functions; values and errors as variants.
     insta::assert_snapshot!(dump(
-        r#"let run = (db: Sql.t) => db->Sql.execute("select * from t where id = ?", [Sql.Int(1)])
-let named = (db: Sql.t) => db->Sql.execute("insert into t values (:name)", [], ~named=[("name", Sql.Text("a"))])
+        r#"let run = (db: Sql.t<'d>) => db->Sql.execute("select * from t where id = ?", [Sql.Int(1)])
+let named = (db: Sql.t<'d>) => db->Sql.execute("insert into t values (:name)", [], ~named=[("name", Sql.Text("a"))])
 let many = Sql.executeMultiple
-let all = (db: Sql.t) => db->Sql.batch([Sql.statement("delete from t"), Sql.statement("insert into t values (?)", ~args=[Sql.Null])])
-let tx = (db: Sql.t) => db->Sql.transaction(tx => tx->Sql.execute("select 1", []))
+let all = (db: Sql.t<'d>) => db->Sql.batch([Sql.statement("delete from t"), Sql.statement("insert into t values (?)", ~args=[Sql.Null])])
+let tx = (db: Sql.t<'d>) => db->Sql.transaction(tx => tx->Sql.execute("select 1", []))
 let cell = Sql.get
 let pool = Sql.Pool.make(~max=4, () => Ok(1))
 let used = pool->Sql.Pool.use(n => Ok(n + 1))
@@ -1932,7 +1932,34 @@ let kind = (e: Sql.sqlError) =>
   | Sql.Database({code, message: _}) => code
   | _ => "other"
   }
-let wrong = (db: Sql.t) => db->Sql.execute("select 1", [1])
+let wrong = (db: Sql.t<'d>) => db->Sql.execute("select 1", [1])
+"#
+    ));
+}
+
+#[test]
+fn the_driver_opens_the_database() {
+    // T226 (D140): `Postgres.connect` and `Sqlite.connect` give a
+    // `Sql.t<'d>` with the driver's dialect, which `Sql` takes whatever it
+    // is. A function for one driver does not take another's database;
+    // `Sql.connect` and `.Driver` are gone, and say what to write.
+    insta::assert_snapshot!(dump(
+        r#"let count = (db: Sql.t<'d>) => db->Sql.execute("select count(*) from t", [])
+let listen = (db: Postgres.t, channel: string) => db->Sql.executeMultiple(`listen ${channel}`)
+
+let both = (): result<unit, Sql.sqlError> => {
+  let pg = Postgres.connect("postgres://localhost/app")?
+  let lite = Sqlite.connect("sqlite:cache.db")?
+  let _ = count(pg)?
+  let _ = count(lite)?
+  listen(pg, "jobs")?
+  listen(lite, "jobs")
+}
+
+let old = Sql.connect("sqlite:app.db")
+let older = Postgres.Driver.connect("postgres://localhost/app")
+let oldest = Sqlite.Driver.connect("sqlite:app.db")
+let bare = (db: Sql.t) => db->Sql.close
 "#
     ));
 }

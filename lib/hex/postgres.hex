@@ -1,0 +1,1063 @@
+// Postgres (stdlib §6, T135, T226, D118, D136, D140): PostgreSQL as a
+// `Sql.t<dialect>`, written in Hex on `Net`, `Tls` and `Crypto`.
+//
+// Connections come from a `Sql.Pool` of `max` (10 by default), opened when
+// needed. A statement borrows one for its run; a transaction holds one
+// from `begin` to `finish`. `:name` placeholders become `$n`.
+//
+// The modules below are the driver's own: `Scram` (the password
+// exchange), `Wire` (the messages), `Named` (`:name` to `$n`), `Config`
+// (the URL) and `Connection` (one connection).
+
+/** The mark of PostgreSQL's dialect in a database's type. */
+pub opaque type dialect = Dialect
+
+/** A PostgreSQL database: `Sql` and `Query` take it as any `Sql.t<'d>`. */
+pub type t = Sql.t<dialect>
+
+module Scram = {
+  // SCRAM-SHA-256 (RFC 5802, RFC 7677), as PostgreSQL asks for it (T135).
+  // The user name in the messages is empty: the server takes the one of the
+  // startup message. Channel binding is not used (`n,,`).
+
+  /** The client's first message, and its nonce for the rest. */
+  pub type start = {message: string, nonce: string}
+
+  pub let start = (): start => {
+    let nonce = Crypto.randomBytes(18)->Bytes.toBase64
+    {message: `n,,n=,r=${nonce}`, nonce}
+  }
+
+  /** The parts of a message such as `r=...,s=...,i=4096`, by letter. */
+  let parts = (message: string): array<(string, string)> =>
+    message
+    ->String.split(",")
+    ->Array.map(part =>
+      switch part->String.indexOf("=") {
+      | Some(i) => (
+        part->String.slice(0, i),
+        part->String.slice(i + 1, String.length(part)),
+      )
+      | None => (part, "")
+      })
+
+  let part = (message: string, name: string): option<string> =>
+    parts(message)->Array.find(((n, _)) => n == name)->Option.map(((_, v)) => v)
+
+  let xor = (a: bytes, b: bytes): bytes => {
+    let mut out = Bytes.withCapacity(Bytes.length(a))
+    for i in 0 to Bytes.length(a) - 1 {
+      let x = a->Bytes.get(i)->Option.getOr(0)
+      let y = b->Bytes.get(i)->Option.getOr(0)
+      out->Bytes.push(Int.bitXor(x, y))
+    }
+    out
+  }
+
+  /**
+  The client's final message for the server's first, and the signature
+  the server must answer with.
+  */
+  pub type proof = {message: string, serverSignature: bytes}
+
+  pub let prove = (
+    s: start,
+    serverFirst: string,
+    password: string,
+  ): result<proof, string> => {
+    let nonce = part(serverFirst, "r")->Option.getOr("")
+    let salt = part(serverFirst, "s")->Option.getOr("")
+    let rounds =
+      part(serverFirst, "i")->Option.flatMap(Int.parse(_))->Option.getOr(0)
+    if !nonce->String.startsWith(s.nonce) || rounds < 1 {
+      return Error("the server's SCRAM-SHA-256 message is not valid")
+    }
+    let salt = switch Bytes.fromBase64(salt) {
+    | Ok(b) => b
+    | Error(_) => return Error("the server's SCRAM-SHA-256 salt is not base64")
+    }
+    let salted = Crypto.pbkdf2Sha256(
+      Bytes.fromString(password),
+      salt,
+      ~iterations=rounds,
+      ~length=32,
+    )
+    let clientKey = Crypto.hmacSha256(salted, Bytes.fromString("Client Key"))
+    let storedKey = Crypto.sha256(clientKey)
+    let withoutProof = `c=biws,r=${nonce}`
+    let firstBare = s.message->String.slice(3, String.length(s.message))
+    let auth = Bytes.fromString(`${firstBare},${serverFirst},${withoutProof}`)
+    let signature = Crypto.hmacSha256(storedKey, auth)
+    let proof = xor(clientKey, signature)->Bytes.toBase64
+    let serverKey = Crypto.hmacSha256(salted, Bytes.fromString("Server Key"))
+    Ok(
+      {
+        message: `${withoutProof},p=${proof}`,
+        serverSignature: Crypto.hmacSha256(serverKey, auth),
+      },
+    )
+  }
+
+  /** Whether the server's final message proves it knows the password. */
+  pub let verify = (p: proof, serverFinal: string): bool =>
+    switch part(serverFinal, "v")->Option.map(v => Bytes.fromBase64(v)) {
+    | Some(Ok(signature)) => Crypto.equal(signature, p.serverSignature)
+    | _ => false
+    }
+}
+
+module Wire = {
+  // Messages of PostgreSQL's frontend/backend protocol 3.0 (T135): each is a
+  // type byte, a 32-bit length that counts itself, then its body. Startup
+  // and SSL requests have no type byte.
+
+  /** A connection's stream, before or after TLS. */
+  pub type stream = Plain(Net.socket) | Secure(Tls.socket)
+
+  /** Reads what the server sent next; `None` when it closed the stream. */
+  pub let read = (s: stream): result<option<bytes>, string> =>
+    switch s {
+    | Plain(n) => n->Net.Socket.read->Result.mapError(Net.message)
+    | Secure(t) => t->Tls.Socket.read->Result.mapError(Tls.message)
+    }
+
+  pub let write = (s: stream, data: bytes): result<unit, string> =>
+    switch s {
+    | Plain(n) => n->Net.Socket.write(data)->Result.mapError(Net.message)
+    | Secure(t) => t->Tls.Socket.write(data)->Result.mapError(Tls.message)
+    }
+
+  pub let end = (s: stream): unit =>
+    switch s {
+    | Plain(n) => n->Net.Socket.end
+    | Secure(t) => t->Tls.Socket.end
+    }
+
+  pub let int32 = (n: int): bytes => {
+    let mut b = Bytes.alloc(4)
+    b->Bytes.writeInt32BE(0, n)
+    b
+  }
+
+  pub let int16 = (n: int): bytes => {
+    let mut b = Bytes.alloc(2)
+    b->Bytes.writeInt16BE(0, n)
+    b
+  }
+
+  /** `text` as UTF-8 with a zero byte after it. */
+  pub let cstring = (text: string): bytes => {
+    let mut b = Bytes.fromString(text)
+    b->Bytes.push(0)
+    b
+  }
+
+  /** A message of type `kind` (a byte such as `80` for `P`). */
+  pub let message = (kind: int, body: bytes): bytes => {
+    let mut out = Bytes.withCapacity(Bytes.length(body) + 5)
+    out->Bytes.push(kind)
+    out->Bytes.append(int32(Bytes.length(body) + 4))
+    out->Bytes.append(body)
+    out
+  }
+
+  /** The startup message, with protocol 3.0 and `params`. */
+  pub let startup = (params: array<(string, string)>): bytes => {
+    let mut body = int32(196608)
+    for (name, value) in params {
+      body->Bytes.append(cstring(name))
+      body->Bytes.append(cstring(value))
+    }
+    body->Bytes.push(0)
+    let mut out = int32(Bytes.length(body) + 4)
+    out->Bytes.append(body)
+    out
+  }
+
+  /** Asks the server whether it speaks TLS; it answers one byte. */
+  pub let sslRequest = (): bytes => Bytes.concat([int32(8), int32(80877103)])
+
+  // Messages of the frontend, by type byte.
+  pub let parse = (name: string, sql: string, types: array<int>): bytes => {
+    let mut body = cstring(name)
+    body->Bytes.append(cstring(sql))
+    body->Bytes.append(int16(Array.length(types)))
+    for t in types { body->Bytes.append(int32(t)) }
+    message(80, body)
+  }
+
+  /** A statement's description: its parameters and its row. */
+  pub let describeStatement = (name: string): bytes => {
+    let mut body = Bytes.fromString("S")
+    body->Bytes.append(cstring(name))
+    message(68, body)
+  }
+
+  /**
+  Binds `values` (`None` for NULL) in the formats `formats` (0 text, 1
+  binary) to the unnamed portal; every column comes back as text.
+  */
+  pub let bind = (
+    statement: string,
+    formats: array<int>,
+    values: array<option<bytes>>,
+  ): bytes => {
+    let mut body = cstring("")
+    body->Bytes.append(cstring(statement))
+    body->Bytes.append(int16(Array.length(formats)))
+    for f in formats { body->Bytes.append(int16(f)) }
+    body->Bytes.append(int16(Array.length(values)))
+    for v in values {
+      switch v {
+      | Some(b) => {
+        body->Bytes.append(int32(Bytes.length(b)))
+        body->Bytes.append(b)
+      }
+      | None => body->Bytes.append(int32(-1))
+      }
+    }
+    body->Bytes.append(int16(0))
+    message(66, body)
+  }
+
+  /** Runs the unnamed portal to its end. */
+  pub let execute = (): bytes => {
+    let mut body = cstring("")
+    body->Bytes.append(int32(0))
+    message(69, body)
+  }
+
+  pub let sync = (): bytes => message(83, Bytes.alloc(0))
+
+  /** Statements in one text, run by the simple query protocol. */
+  pub let query = (sql: string): bytes => message(81, cstring(sql))
+
+  pub let terminate = (): bytes => message(88, Bytes.alloc(0))
+
+  /** A password, or a SASL response. */
+  pub let password = (body: bytes): bytes => message(112, body)
+
+  /** What has come from the server and is not read yet. */
+  pub type inbox = {stream: stream, data: bytes, at: int}
+
+  pub let inbox = (s: stream, data: bytes): inbox => {stream: s, data, at: 0}
+
+  /** The next message: its type byte, its body, and the inbox after it. */
+  pub let rec next = (box: inbox): result<(int, bytes, inbox), string> => {
+    let size = Bytes.length(box.data)
+    let have = size - box.at
+    let length = if have >= 5 {
+      box.data->Bytes.readInt32BE(box.at + 1)->Option.getOr(0)
+    } else {
+      -1
+    }
+    if length >= 4 && have >= length + 1 {
+      let kind = box.data->Bytes.readUInt8(box.at)->Option.getOr(0)
+      let body = box.data->Bytes.slice(box.at + 5, box.at + 1 + length)
+      Ok((kind, body, {...box, at: box.at + 1 + length}))
+    } else if have >= 5 && length < 4 {
+      Error(`the server sent a message of length ${length}`)
+    } else {
+      let rest = box.data->Bytes.slice(box.at, size)
+      switch read(box.stream) {
+      | Ok(Some(more)) =>
+        next(
+          {
+            ...box,
+            data: if have == 0 { more } else { Bytes.concat([rest, more]) },
+            at: 0,
+          },
+        )
+      | Ok(None) => Error("the server closed the connection")
+      | Error(m) => Error(m)
+      }
+    }
+  }
+
+  /** What has not been read yet, for the next exchange. */
+  pub let rest = (box: inbox): bytes =>
+    box.data->Bytes.slice(box.at, Bytes.length(box.data))
+
+  /** The zero-ended text at `at` in `body`, and where the next one starts. */
+  pub let textAt = (body: bytes, at: int): (string, int) => {
+    let end = switch body
+    ->Bytes.slice(at, Bytes.length(body))
+    ->Bytes.indexOf(Bytes.alloc(1)) {
+    | Some(i) => at + i
+    | None => Bytes.length(body)
+    }
+    let text = body->Bytes.slice(at, end)->Bytes.toString->Result.getOr("")
+    (text, end + 1)
+  }
+
+  /** The fields of an `ErrorResponse` or `NoticeResponse`, by code byte. */
+  pub let fields = (body: bytes): array<(int, string)> => {
+    let mut out = []
+    let mut at = 0
+    let size = Bytes.length(body)
+    while at < size && body->Bytes.readUInt8(at) != Some(0) {
+      let code = body->Bytes.readUInt8(at)->Option.getOr(0)
+      let (text, after) = textAt(body, at + 1)
+      out->Array.push((code, text))
+      at = after
+    }
+    out
+  }
+
+  /** The server's error as `Sql.Database`, with its SQLSTATE as the code. */
+  pub let failure = (body: bytes): Sql.sqlError => {
+    let found = fields(body)
+    let field = (code: int): string =>
+      switch found->Array.find(((c, _)) => c == code) {
+      | Some((_, text)) => text
+      | None => ""
+      }
+    let detail = field(68)
+    let message = if detail == "" {
+      field(77)
+    } else {
+      `${field(77)}: ${detail}`
+    }
+    Sql.Database({code: field(67), message})
+  }
+}
+
+module Named = {
+  // `:name` placeholders, as `Sql.execute(~named)` and `toSql` of
+  // `@deriving(sql)` give them, rewritten to PostgreSQL's `$n` (T135, D115).
+  // Text in quotes, comments and dollar quotes is left alone, as is a
+  // `::type` cast.
+
+  let isNameStart = (c: int): bool =>
+    c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 95
+
+  let isNamePart = (c: int): bool => isNameStart(c) || c >= 48 && c <= 57
+
+  let at = (b: bytes, i: int): int => b->Bytes.get(i)->Option.getOr(-1)
+
+  // Where the quoted text that starts at `i` with `quote` ends; a doubled
+  // quote stays inside.
+  let rec quoted = (b: bytes, i: int, quote: int): int => {
+    let n = Bytes.length(b)
+    if i >= n {
+      n
+    } else if at(b, i) == quote {
+      if at(b, i + 1) == quote { quoted(b, i + 2, quote) } else { i + 1 }
+    } else {
+      quoted(b, i + 1, quote)
+    }
+  }
+
+  // The end of a dollar quote such as `$tag$...$tag$` that starts at `i`, or
+  // `None` when `$` there is not one (`$1` is a placeholder).
+  let dollarQuote = (b: bytes, i: int): option<int> => {
+    let n = Bytes.length(b)
+    let mut j = i + 1
+    while j < n
+      && isNamePart(at(b, j))
+      && !(j == i + 1 && at(b, j) >= 48 && at(b, j) <= 57) { j = j + 1 }
+    if at(b, j) != 36 { return None }
+    let tag = b->Bytes.slice(i, j + 1)
+    switch b->Bytes.slice(j + 1, n)->Bytes.indexOf(tag) {
+    | Some(k) => Some(j + 1 + k + Bytes.length(tag))
+    | None => Some(n)
+    }
+  }
+
+  /**
+  `sql` with each `:name` in `names` as `$n`, counting from `first`, and
+  the names in the order of their numbers. A name used twice gets one
+  number; a `:name` that is not in `names` is left as it is.
+  */
+  pub let rewrite = (
+    sql: string,
+    names: array<string>,
+    first: int,
+  ): (string, array<string>) => {
+    if Array.length(names) == 0 { return (sql, []) }
+    let b = Bytes.fromString(sql)
+    let n = Bytes.length(b)
+    let mut out = Bytes.withCapacity(n + 8)
+    let mut order = []
+    let mut i = 0
+    let mut from = 0
+    while i < n {
+      let c = at(b, i)
+      if c == 39 || c == 34 {
+        i = quoted(b, i + 1, c)
+      } else if c == 45 && at(b, i + 1) == 45 {
+        i = switch b->Bytes.slice(i, n)->Bytes.indexOf(Bytes.fromString("\n")) {
+        | Some(k) => i + k + 1
+        | None => n
+        }
+      } else if c == 47 && at(b, i + 1) == 42 {
+        let rest = b->Bytes.slice(i + 2, n)
+        i = switch rest->Bytes.indexOf(Bytes.fromString("*/")) {
+        | Some(k) => i + 2 + k + 2
+        | None => n
+        }
+      } else if c == 36 {
+        i = dollarQuote(b, i)->Option.getOr(i + 1)
+      } else if c == 58 && at(b, i + 1) == 58 {
+        i = i + 2
+      } else if c == 58 && isNameStart(at(b, i + 1)) {
+        let mut j = i + 1
+        while j < n && isNamePart(at(b, j)) { j = j + 1 }
+        let name = b->Bytes.slice(i + 1, j)->Bytes.toString->Result.getOr("")
+        if names->Array.includes(name) {
+          let number = switch order->Array.indexOf(name) {
+          | Some(k) => first + k
+          | None => {
+            order->Array.push(name)
+            first + Array.length(order) - 1
+          }
+          }
+          out->Bytes.append(b->Bytes.slice(from, i))
+          out->Bytes.append(Bytes.fromString(`$${number}`))
+          from = j
+        }
+        i = j
+      } else {
+        i = i + 1
+      }
+    }
+    out->Bytes.append(b->Bytes.slice(from, n))
+    (out->Bytes.toString->Result.getOr(sql), order)
+  }
+}
+
+module Config = {
+  // What a `postgres://` URL says (T135), read as node-postgres's
+  // `pg-connection-string` reads it:
+  //
+  //   postgres://user:password@host:port/database?sslmode=require&max=20
+  //
+  // - `sslmode`: `disable` (or none) is plain TCP; `prefer`, `require`,
+  //   `verify-ca` and `verify-full` are TLS with the certificate checked, as
+  //   node-postgres does; `no-verify` is TLS without checking it.
+  // - `sslrootcert`: a PEM file of authorities for the server's certificate.
+  // - `max`: how many connections the pool keeps, 10 by default.
+  // - `application_name`, and `connect_timeout` in seconds.
+
+  pub type tls = Off | Checked(option<string>) | Unchecked
+
+  pub type t = {
+    host: string,
+    port: int,
+    user: string,
+    password: string,
+    database: string,
+    tls: tls,
+    max: int,
+    applicationName: string,
+    connectTimeout: option<Duration.t>,
+  }
+
+  // The modes of `sslmode` that check the server's certificate.
+  let checkedModes = ["prefer", "require", "verify-ca", "verify-full"]
+
+  let decoded = (text: string): string =>
+    Url.decodeURIComponent(text)->Result.getOr(text)
+
+  pub let parse = (url: string): result<t, string> => {
+    let u = switch Url.parse(url) {
+    | Ok(u) => u
+    | Error(_) => return Error(`"${url}" is not a URL`)
+    }
+    let params = u->Url.searchParams
+    let param = (name: string): option<string> =>
+      params->Url.SearchParams.get(name)
+    let user = decoded(u->Url.username)
+    let user = if user == "" { "postgres" } else { user }
+    let path = u->Url.pathname
+    let database = decoded(path->String.slice(1, String.length(path)))
+    let host = decoded(u->Url.hostname)
+    let ca = switch param("sslrootcert") {
+    | Some(file) =>
+      switch Fs.readText(file) {
+      | Ok(pem) => Some(pem)
+      | Error(e) => return Error(`cannot read sslrootcert ${file}: ${e}`)
+      }
+    | None => None
+    }
+    let tls = switch param("sslmode") {
+    | None | Some("disable") | Some("allow") => Off
+    | Some(mode) if checkedModes->Array.includes(mode) => Checked(ca)
+    | Some("no-verify") => Unchecked
+    | Some(other) =>
+      return Error(
+        `sslmode=${other} is not one of disable, prefer, require, verify-ca, verify-full or no-verify`,
+      )
+    }
+    let max = switch param("max") {
+    | Some(text) =>
+      switch Int.parse(text) {
+      | Some(n) if n >= 1 => n
+      | _ => return Error(`max=${text} is not a number of connections`)
+      }
+    | None => 10
+    }
+    let connectTimeout = switch param("connect_timeout") {
+    | Some(text) =>
+      switch Int.parse(text) {
+      | Some(n) if n > 0 => Some(Duration.seconds(n))
+      | Some(_) => None
+      | None =>
+        return Error(`connect_timeout=${text} is not a number of seconds`)
+      }
+    | None => None
+    }
+    let config: t = {
+      host: if host == "" { "localhost" } else { host },
+      port: u->Url.port->Option.getOr(5432),
+      user,
+      password: decoded(u->Url.password),
+      database: if database == "" { user } else { database },
+      tls,
+      max,
+      applicationName: param("application_name")->Option.getOr(""),
+      connectTimeout,
+    }
+    Ok(config)
+  }
+}
+
+module Connection = {
+  // One connection to PostgreSQL (T135): TLS when the URL asks for it,
+  // SCRAM-SHA-256 or a password, then statements by the extended query
+  // protocol. Each statement is prepared once per connection and kept by
+  // its text and the types of its arguments; later runs only bind and
+  // execute it, in one round trip.
+
+  /** A column of a statement's rows. */
+  pub type column = {name: string, oid: int}
+
+  // A statement prepared on this connection.
+  type prepared = {name: string, columns: array<column>}
+
+  /**
+  A connection. It is used by one task at a time (the pool lends it),
+  and keeps what it needs between statements in `Shared` cells.
+  */
+  pub type t = {
+    stream: Wire.stream,
+    pending: Shared.t<bytes>,
+    statements: Shared.t<Map.t<string, prepared>>,
+    made: Shared.t<int>,
+  }
+
+  /** What a statement gave. */
+  pub type outcome = {
+    columns: array<string>,
+    rows: array<array<Sql.value>>,
+    affected: int,
+  }
+
+  // How many statements a connection keeps prepared; past that, a statement
+  // is prepared unnamed each time it runs.
+  let kept = 256
+
+  let io = (r: result<'a, string>): result<'a, Sql.sqlError> =>
+    r->Result.mapError(m => Sql.Connection(m))
+
+  let send = (s: Wire.stream, data: bytes): result<unit, Sql.sqlError> =>
+    io(Wire.write(s, data))
+
+  // The first byte the server answers an SSL request with.
+  let sslAnswer = (net: Net.socket): result<int, Sql.sqlError> =>
+    switch net->Net.Socket.read {
+    | Ok(Some(b)) if Bytes.length(b) == 1 =>
+      Ok(b->Bytes.get(0)->Option.getOr(0))
+    | Ok(Some(_)) =>
+      Error(
+        Sql.Connection(
+          "the server answered the SSL request with more than one byte",
+        ),
+      )
+    | Ok(None) => Error(Sql.Connection("the server closed the connection"))
+    | Error(e) => Error(Sql.Connection(Net.message(e)))
+    }
+
+  let secured = (
+    net: Net.socket,
+    c: Config.t,
+  ): result<Wire.stream, Sql.sqlError> => {
+    send(Wire.Plain(net), Wire.sslRequest())?
+    if sslAnswer(net)? != 83 {
+      return Error(
+        Sql.Connection(
+          `${c.host}:${c.port} does not accept TLS; connect with sslmode=disable, or turn ssl on in the server`,
+        ),
+      )
+    }
+    let socket = switch c.tls {
+    | Config.Checked(Some(ca)) =>
+      Tls.connect(~host=c.host, ~port=c.port, ~socket=net, ~ca)
+    | Config.Unchecked =>
+      Tls.connect(
+        ~host=c.host,
+        ~port=c.port,
+        ~socket=net,
+        ~rejectUnauthorized=false,
+      )
+    | _ => Tls.connect(~host=c.host, ~port=c.port, ~socket=net)
+    }
+    switch socket {
+    | Ok(s) => Ok(Wire.Secure(s))
+    | Error(e) => Error(Sql.Connection(`TLS with ${c.host}: ${Tls.message(e)}`))
+    }
+  }
+
+  // The SASL mechanisms an `AuthenticationSASL` body names.
+  let mechanisms = (body: bytes): array<string> => {
+    let mut out = []
+    let mut at = 4
+    while at < Bytes.length(body) && body->Bytes.readUInt8(at) != Some(0) {
+      let (name, after) = Wire.textAt(body, at)
+      out->Array.push(name)
+      at = after
+    }
+    out
+  }
+
+  let saslInitial = (mechanism: string, message: string): bytes => {
+    let first = Bytes.fromString(message)
+    let mut body = Wire.cstring(mechanism)
+    body->Bytes.append(Wire.int32(Bytes.length(first)))
+    body->Bytes.append(first)
+    Wire.password(body)
+  }
+
+  let afterCode = (body: bytes): string =>
+    body->Bytes.slice(4, Bytes.length(body))->Bytes.toString->Result.getOr("")
+
+  /** Opens a connection and signs in. */
+  pub let connect = (c: Config.t): result<t, Sql.sqlError> => {
+    let net = switch c.connectTimeout {
+    | Some(wait) => Net.connect(~host=c.host, ~port=c.port, ~timeout=wait)
+    | None => Net.connect(~host=c.host, ~port=c.port)
+    }
+    let net = switch net {
+    | Ok(s) => s
+    | Error(e) =>
+      return Error(
+        Sql.Connection(
+          `cannot connect to ${c.host}:${c.port}: ${Net.message(e)}`,
+        ),
+      )
+    }
+    net->Net.Socket.setNoDelay(true)
+    let stream = switch c.tls {
+    | Config.Off => Wire.Plain(net)
+    | _ => secured(net, c)?
+    }
+    let mut params = [
+      ("user", c.user),
+      ("database", c.database),
+      ("client_encoding", "UTF8"),
+    ]
+    if c.applicationName != "" {
+      params->Array.push(("application_name", c.applicationName))
+    }
+    send(stream, Wire.startup(params))?
+    let mut box = Wire.inbox(stream, Bytes.alloc(0))
+    let mut scram = None
+    let mut proof = None
+    let mut ready = false
+    while !ready {
+      let (kind, body, after) = io(Wire.next(box))?
+      box = after
+      if kind == 82 {
+        let code = body->Bytes.readInt32BE(0)->Option.getOr(-1)
+        if code == 3 {
+          send(stream, Wire.password(Wire.cstring(c.password)))?
+        } else if code == 5 {
+          return Error(
+            Sql.Connection(
+              "the server asks for an md5 password, which hex/postgres does not send; set password_encryption to scram-sha-256 and set the password again",
+            ),
+          )
+        } else if code == 10 {
+          if !mechanisms(body)->Array.includes("SCRAM-SHA-256") {
+            return Error(
+              Sql.Connection(
+                "the server offers no SASL mechanism hex/postgres knows",
+              ),
+            )
+          }
+          let s = Scram.start()
+          scram = Some(s)
+          send(stream, saslInitial("SCRAM-SHA-256", s.message))?
+        } else if code == 11 {
+          let s = switch scram {
+          | Some(s) => s
+          | None =>
+            return Error(
+              Sql.Connection("the server sent SASLContinue before SASL"),
+            )
+          }
+          let p = io(Scram.prove(s, afterCode(body), c.password))?
+          proof = Some(p)
+          send(stream, Wire.password(Bytes.fromString(p.message)))?
+        } else if code == 12 {
+          let trusted = switch proof {
+          | Some(p) => Scram.verify(p, afterCode(body))
+          | None => false
+          }
+          if !trusted {
+            return Error(
+              Sql.Connection(
+                "the server could not prove it knows the password",
+              ),
+            )
+          }
+        } else if code != 0 {
+          return Error(
+            Sql.Connection(
+              `the server asks for authentication ${code}, which hex/postgres does not support`,
+            ),
+          )
+        }
+      } else if kind == 69 {
+        Wire.end(stream)
+        return Error(Wire.failure(body))
+      } else if kind == 90 {
+        ready = true
+      }
+    }
+    Ok(
+      {
+        stream,
+        pending: Shared.make(Wire.rest(box)),
+        statements: Shared.make(Map.make()),
+        made: Shared.make(0),
+      },
+    )
+  }
+
+  /** Says goodbye and closes the stream. */
+  pub let close = (conn: t): unit => {
+    let _ = Wire.write(conn.stream, Wire.terminate())
+    Wire.end(conn.stream)
+  }
+
+  // The type an argument is sent as: none, as node-postgres does, so the
+  // server takes the type the statement needs (`int4` for
+  // `pg_terminate_backend($1)`, `timestamptz`, `jsonb`), except for `Blob`,
+  // which is sent in binary.
+  let oidOf = (v: Sql.value): int =>
+    switch v {
+    | Sql.Blob(_) => 17
+    | _ => 0
+    }
+
+  let encode = (v: Sql.value): option<bytes> =>
+    switch v {
+    | Sql.Null => None
+    | Sql.Int(n) => Some(Bytes.fromString(`${n}`))
+    | Sql.Float(f) => Some(Bytes.fromString(`${f}`))
+    | Sql.Text(s) => Some(Bytes.fromString(s))
+    | Sql.Blob(b) => Some(b)
+    | Sql.Bool(b) => Some(Bytes.fromString(if b { "t" } else { "f" }))
+    }
+
+  let formatOf = (v: Sql.value): int =>
+    switch v {
+    | Sql.Blob(_) => 1
+    | _ => 0
+    }
+
+  // A value of a column, from its text.
+  let decode = (oid: int, text: bytes): Sql.value => {
+    let s = text->Bytes.toString->Result.getOr("")
+    if oid == 20 || oid == 23 || oid == 21 || oid == 26 {
+      switch Int.parse(s) {
+      | Some(n) => Sql.Int(n)
+      | None => Sql.Text(s)
+      }
+    } else if oid == 701 || oid == 700 {
+      switch Float.parse(s) {
+      | Some(f) => Sql.Float(f)
+      | None => Sql.Text(s)
+      }
+    } else if oid == 16 {
+      Sql.Bool(s == "t")
+    } else if oid == 17 && s->String.startsWith("\\x") {
+      switch Bytes.fromHex(s->String.slice(2, String.length(s))) {
+      | Ok(b) => Sql.Blob(b)
+      | Error(_) => Sql.Text(s)
+      }
+    } else {
+      Sql.Text(s)
+    }
+  }
+
+  // The columns of a `RowDescription`.
+  let describe = (body: bytes): array<column> => {
+    let count = body->Bytes.readInt16BE(0)->Option.getOr(0)
+    let mut out = []
+    let mut at = 2
+    for _ in 1 to count {
+      let (name, after) = Wire.textAt(body, at)
+      let oid = body->Bytes.readInt32BE(after + 6)->Option.getOr(0)
+      out->Array.push({name, oid})
+      at = after + 18
+    }
+    out
+  }
+
+  // The values of a `DataRow`.
+  let row = (body: bytes, columns: array<column>): array<Sql.value> => {
+    let count = body->Bytes.readInt16BE(0)->Option.getOr(0)
+    let mut out = []
+    let mut at = 2
+    for i in 0 to count - 1 {
+      let size = body->Bytes.readInt32BE(at)->Option.getOr(-1)
+      if size < 0 {
+        out->Array.push(Sql.Null)
+        at = at + 4
+      } else {
+        let oid = switch columns->Array.at(i) {
+        | Some(c) => c.oid
+        | None => 25
+        }
+        out->Array.push(decode(oid, body->Bytes.slice(at + 4, at + 4 + size)))
+        at = at + 4 + size
+      }
+    }
+    out
+  }
+
+  // The rows a command tag such as `UPDATE 3` or `INSERT 0 1` says it changed.
+  let affected = (tag: string): int => {
+    let words = tag->String.split(" ")
+    let verb = words->Array.at(0)->Option.getOr("")
+    if verb == "INSERT"
+      || verb == "UPDATE"
+      || verb == "DELETE"
+      || verb == "MERGE"
+      || verb == "COPY" {
+      words->Array.at(-1)->Option.flatMap(Int.parse(_))->Option.getOr(0)
+    } else {
+      0
+    }
+  }
+
+  // What a cached statement can no longer be used for: the server dropped
+  // it, or the table under it changed.
+  let stale = (e: Sql.sqlError): bool =>
+    switch e {
+    | Sql.Database({code}) => code == "0A000" || code == "26000"
+    | _ => false
+    }
+
+  /** Runs `sql` with `args` for `$1`, `$2` and so on. */
+  pub let query = (
+    conn: t,
+    sql: string,
+    args: array<Sql.value>,
+  ): result<outcome, Sql.sqlError> => {
+    let types = args->Array.map(oidOf)
+    let key = `${types->Array.map(t => `${t}`)->Array.join(",")}\n${sql}`
+    let cached = conn.statements->Shared.get->Map.get(key)
+    let mut out = Bytes.withCapacity(64 + String.length(sql))
+    let (name, fresh) = switch cached {
+    | Some(p) => (p.name, false)
+    | None => {
+      let count = conn.made->Shared.update(n => n + 1)
+      let name = if count <= kept { `s${count}` } else { "" }
+      out->Bytes.append(Wire.parse(name, sql, types))
+      out->Bytes.append(Wire.describeStatement(name))
+      (name, true)
+    }
+    }
+    out
+    ->Bytes.append(
+      Wire.bind(name, args->Array.map(formatOf), args->Array.map(encode)),
+    )
+    out->Bytes.append(Wire.execute())
+    out->Bytes.append(Wire.sync())
+    send(conn.stream, out)?
+    let mut columns = switch cached {
+    | Some(p) => p.columns
+    | None => []
+    }
+    let mut rows = []
+    let mut count = 0
+    let mut failed = None
+    let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
+    let mut ready = false
+    while !ready {
+      let (kind, body, after) = io(Wire.next(box))?
+      box = after
+      if kind == 68 {
+        rows->Array.push(row(body, columns))
+      } else if kind == 84 {
+        columns = describe(body)
+      } else if kind == 67 {
+        let (tag, _) = Wire.textAt(body, 0)
+        count = affected(tag)
+      } else if kind == 69 {
+        failed = Some(Wire.failure(body))
+      } else if kind == 90 {
+        ready = true
+      }
+    }
+    let _ = conn.pending->Shared.update(_ => Wire.rest(box))
+    switch failed {
+    | Some(e) => {
+      if !fresh && stale(e) {
+        let _ = conn.statements->Shared.update(m => {
+          let mut m = m
+          let _ = m->Map.delete(key)
+          m
+        })
+      }
+      Error(e)
+    }
+    | None => {
+      if fresh && name != "" {
+        let _ = conn.statements->Shared.update(m => {
+          let mut m = m
+          m->Map.set(key, {name, columns})
+          m
+        })
+      }
+      Ok({columns: columns->Array.map(c => c.name), rows, affected: count})
+    }
+    }
+  }
+
+  /**
+  Runs statements in one text with no arguments, by the simple query
+  protocol, such as a schema or `BEGIN`.
+  */
+  pub let simple = (conn: t, sql: string): result<unit, Sql.sqlError> => {
+    send(conn.stream, Wire.query(sql))?
+    let mut failed = None
+    let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
+    let mut ready = false
+    while !ready {
+      let (kind, body, after) = io(Wire.next(box))?
+      box = after
+      if kind == 69 && failed->Option.isNone {
+        failed = Some(Wire.failure(body))
+      } else if kind == 90 {
+        ready = true
+      }
+    }
+    let _ = conn.pending->Shared.update(_ => Wire.rest(box))
+    switch failed {
+    | Some(e) => Error(e)
+    | None => Ok()
+    }
+  }
+}
+
+let resultSet = (o: Connection.outcome): Sql.resultSet => {
+  columns: o.columns,
+  rows: o.rows,
+  rowsAffected: o.affected,
+  lastInsertRowid: None,
+}
+
+// `named` values after the positional ones, as `$n` after theirs.
+let run = (
+  conn: Connection.t,
+  sql: string,
+  args: array<Sql.value>,
+  named: array<(string, Sql.value)>,
+): result<Sql.resultSet, Sql.sqlError> => {
+  let names = named->Array.map(((name, _)) => name)
+  let (sql, order) = Named.rewrite(sql, names, Array.length(args) + 1)
+  let values = order->Array.map(name =>
+    switch named->Array.find(((n, _)) => n == name) {
+    | Some((_, v)) => v
+    | None => Sql.Null
+    })
+  Connection.query(conn, sql, args->Array.concat(values))->Result.map(resultSet)
+}
+
+let closed = (): Sql.sqlError => Sql.Connection("the database is closed")
+
+let brokenBy = (r: result<'a, Sql.sqlError>): bool =>
+  switch r {
+  | Error(Sql.Connection(_)) => true
+  | _ => false
+  }
+
+// The database of one transaction's connection.
+let inTransaction = (conn: Connection.t): t => {
+  dialect: "postgres",
+  execute: (sql, args, named) => run(conn, sql, args, named),
+  executeMultiple: sql => Connection.simple(conn, sql),
+  begin: () =>
+    Error(
+      Sql.Database(
+        {
+          code: "25001",
+          message: "cannot start a transaction within a transaction",
+        },
+      ),
+    ),
+  close: () => (),
+}
+
+let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
+  dialect: "postgres",
+  execute: (sql, args, named) =>
+    if shut->Shared.get {
+      Error(closed())
+    } else {
+      pool->Sql.Pool.use(conn => run(conn, sql, args, named))
+    },
+  executeMultiple: sql =>
+    if shut->Shared.get {
+      Error(closed())
+    } else {
+      pool->Sql.Pool.use(conn => Connection.simple(conn, sql))
+    },
+  begin: () => {
+    if shut->Shared.get { return Error(closed()) }
+    let conn = pool->Sql.Pool.connect?
+    let started = Connection.simple(conn, "BEGIN")
+    switch started {
+    | Ok() => {
+      let finish = (commit: bool): result<unit, Sql.sqlError> => {
+        let ended = Connection.simple(
+          conn,
+          if commit { "COMMIT" } else { "ROLLBACK" },
+        )
+        pool->Sql.Pool.release(conn, ~broken=brokenBy(ended))
+        ended
+      }
+      Ok((inTransaction(conn), finish))
+    }
+    | Error(e) => {
+      pool->Sql.Pool.release(conn, ~broken=brokenBy(started))
+      Error(e)
+    }
+    }
+  },
+  close: () => {
+    let _ = shut->Shared.update(_ => true)
+  },
+}
+
+/**
+Connects to the PostgreSQL server at `url`, as node-postgres's
+connection strings: `postgres://user:password@host:5432/database`, with
+`sslmode`, `sslrootcert`, `max`, `application_name` and
+`connect_timeout` in its query. The first connection is opened now, so
+a wrong address or password is an error here.
+*/
+pub let connect = (url: string): result<t, Sql.sqlError> => {
+  let config = switch Config.parse(url) {
+  | Ok(c) => c
+  | Error(m) => return Error(Sql.Connection(m))
+  }
+  let pool = Sql.Pool.make(~max=config.max, () => Connection.connect(config))
+  let first = pool->Sql.Pool.connect?
+  pool->Sql.Pool.release(first)
+  Ok(database(pool, Shared.make(false)))
+}

@@ -2,10 +2,3 @@
 name = "links"
 version = "0.1.0"
 hex = "0.1"
-
-[registry]
-path = "../../../packages/registry"
-
-[dependencies]
-"hex/sqlite" = "0.1"
-"hex/postgres" = "0.1"

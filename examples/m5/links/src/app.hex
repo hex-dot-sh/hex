@@ -1,6 +1,6 @@
 // The routes: the page of links, and the form that saves one.
 
-pub type config = {db: Sql.t, secret: bytes}
+pub type config = {db: Sqlite.t, secret: bytes}
 
 pub type appError = BadRequest(string) | Forbidden | Database(Sql.sqlError)
 

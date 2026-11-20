@@ -1,5 +1,10 @@
-//! SQLite for `hex/sqlite` (T134, D86), through `rusqlite` with SQLite
-//! bundled. `src/driver.hex` turns these functions into a `Sql.t`.
+//! SQLite for `hex/sqlite` (T134, T226, D136, D147), through `rusqlite`
+//! with SQLite bundled. `lib/hex/sqlite.hex` turns these functions into a
+//! `Sqlite.t`. A program that does not name `Sqlite` calls none of them,
+//! and the linker leaves SQLite out of it.
+//!
+//! The functions are written with `hex-ffi`, as a `[native]` crate's
+//! are: `sqlite_open` is the symbol `hex_export_hex_runtime_sqliteOpen`.
 //!
 //! A database keeps a few connections and lends one to each call, which
 //! is a blocking call (`#[export(blocking)]`). An in-memory database
@@ -605,7 +610,7 @@ fn run_prepared(
 
 /// Opens the database at `url` (`sqlite:` or `file:`), creating its file.
 #[export(blocking)]
-pub fn connect(url: String) -> Result<Database, Failure> {
+pub fn sqlite_open(url: String) -> Result<Database, Failure> {
     let path = path_of(&url)?;
     let memory = path == ":memory:";
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -647,7 +652,7 @@ pub fn connect(url: String) -> Result<Database, Failure> {
 /// Runs one statement with positional `args`, and `named` values for the
 /// `:name`, `@name` or `$name` placeholders in `names`.
 #[export(blocking)]
-pub fn execute(
+pub fn sqlite_execute(
     db: &Database,
     sql: String,
     args: Vec<Value>,
@@ -662,7 +667,7 @@ pub fn execute(
 
 /// Runs statements separated by `;`, with no arguments.
 #[export(blocking)]
-pub fn execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
+pub fn sqlite_execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
     let (slot, connection) = lend(&db.shared)?;
     let done = take_writer(&db.shared).and_then(|()| {
         let done = connection.execute_batch(&sql).map_err(failure);
@@ -675,7 +680,7 @@ pub fn execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
 
 /// A connection inside `BEGIN IMMEDIATE`, as Turso's write transaction.
 #[export(blocking)]
-pub fn begin(db: &Database) -> Result<Transaction, Failure> {
+pub fn sqlite_begin(db: &Database) -> Result<Transaction, Failure> {
     let (slot, connection) = lend(&db.shared)?;
     if let Err(f) = take_writer(&db.shared) {
         give_back(&db.shared, slot, connection);
@@ -707,7 +712,7 @@ fn within<T>(
 }
 
 #[export(blocking)]
-pub fn tx_execute(
+pub fn sqlite_tx_execute(
     tx: &Transaction,
     sql: String,
     args: Vec<Value>,
@@ -720,7 +725,7 @@ pub fn tx_execute(
 }
 
 #[export(blocking)]
-pub fn tx_execute_multiple(tx: &Transaction, sql: String) -> Result<i64, Failure> {
+pub fn sqlite_tx_execute_multiple(tx: &Transaction, sql: String) -> Result<i64, Failure> {
     within(tx, |connection| {
         connection.execute_batch(&sql).map_err(failure)?;
         Ok(0)
@@ -730,7 +735,7 @@ pub fn tx_execute_multiple(tx: &Transaction, sql: String) -> Result<i64, Failure
 /// Commits (`commit` is 1) or rolls back the transaction, and gives its
 /// connection back.
 #[export(blocking)]
-pub fn finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
+pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     let taken = tx
         .connection
         .lock()
@@ -754,7 +759,7 @@ pub fn finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
 
 /// Closes the idle connections; the others close when they come back.
 #[export]
-pub fn close(db: &Database) -> i64 {
+pub fn sqlite_close(db: &Database) -> i64 {
     db.shared.closed.store(true, Ordering::SeqCst);
     close_idle(&db.shared);
     // The calls that wait for a connection learn it is closed.
@@ -784,9 +789,9 @@ mod tests {
 
     #[test]
     fn a_statement_run_again_uses_the_new_arguments() {
-        let db = connect("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
         let ran = |sql: &str, args: Vec<Value>| {
-            execute(&db, sql.into(), args, vec![], vec![])
+            sqlite_execute(&db, sql.into(), args, vec![], vec![])
                 .unwrap_or_else(|f| panic!("{}", f.message))
         };
         let insert = "INSERT INTO t (id, n) VALUES (?, ?)";

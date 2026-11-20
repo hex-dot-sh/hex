@@ -1,0 +1,50 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let count = (db: Sql.t<'d>) => db->Sql.execute(\"select count(*) from t\", [])\nlet listen = (db: Postgres.t, channel: string) => db->Sql.executeMultiple(`listen ${channel}`)\n\nlet both = (): result<unit, Sql.sqlError> => {\n  let pg = Postgres.connect(\"postgres://localhost/app\")?\n  let lite = Sqlite.connect(\"sqlite:cache.db\")?\n  let _ = count(pg)?\n  let _ = count(lite)?\n  listen(pg, \"jobs\")?\n  listen(lite, \"jobs\")\n}\n\nlet old = Sql.connect(\"sqlite:app.db\")\nlet older = Postgres.Driver.connect(\"postgres://localhost/app\")\nlet oldest = Sqlite.Driver.connect(\"sqlite:app.db\")\nlet bare = (db: Sql.t) => db->Sql.close\n\"#)"
+---
+count: Sql.t<'d> => result<Sql.resultSet, Sql.sqlError>
+listen: (Sql.t<Postgres.dialect>, string) => result<unit, Sql.sqlError>
+both: () => result<unit, Sql.sqlError>
+old: _
+older: _
+oldest: _
+bare: _ => unit
+
+error: `Sql` has no value `connect`
+  --> test.hex:13:15
+   |
+13 | let old = Sql.connect("sqlite:app.db")
+   |               ^^^^^^^ not found in `Sql`
+   |
+   = help: there is no `Sql.connect`: a database is opened by its driver, whose type carries the dialect; write `Postgres.connect(url)` or `Sqlite.connect(url)`
+
+error: `Postgres` has no module `Driver`
+  --> test.hex:14:22
+   |
+14 | let older = Postgres.Driver.connect("postgres://localhost/app")
+   |                      ^^^^^^ not found in `Postgres`
+   |
+   = help: the driver is built in, and `connect` is in the module itself: write `Postgres.connect(url)`
+
+error: `Sqlite` has no module `Driver`
+  --> test.hex:15:21
+   |
+15 | let oldest = Sqlite.Driver.connect("sqlite:app.db")
+   |                     ^^^^^^ not found in `Sqlite`
+   |
+   = help: the driver is built in, and `connect` is in the module itself: write `Sqlite.connect(url)`
+
+error: mismatched types
+  --> test.hex:10:10
+   |
+10 |   listen(lite, "jobs")
+   |   ------ the parameter's type comes from here
+   |          ^^^^ expected `Sql.t<Postgres.dialect>`, found `Sql.t<Sqlite.dialect>`
+
+error: `Sql.t` needs the database's dialect
+  --> test.hex:16:17
+   |
+16 | let bare = (db: Sql.t) => db->Sql.close
+   |                 ^^^^^ a database of which driver?
+   |
+   = help: write `Sql.t<'d>` for the database of any driver, or the driver's own type: `Postgres.t` or `Sqlite.t`

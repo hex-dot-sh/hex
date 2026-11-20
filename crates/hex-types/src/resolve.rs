@@ -206,10 +206,6 @@ pub struct Resolution {
     pub sql_values: HashMap<DefId, (Span, bool)>,
     /// The `Sql` module, once a type derives `sql`.
     pub sql_module: Option<DefId>,
-    /// The program's database drivers: the URL schemes each opens
-    /// (`[sql] schemes`, D87, T133), the name the program gives the
-    /// package, and the `connect` of its `Driver` module (D116).
-    pub sql_drivers: Vec<(Vec<String>, String, Option<DefId>)>,
     /// The test functions of `_test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
@@ -385,7 +381,6 @@ pub fn resolve_program_at(
     resolver.loading_prelude = editing_prelude;
     resolver.items(&module.items, true);
     resolver.loading_prelude = false;
-    resolver.sql_drivers();
     resolver.res
 }
 
@@ -438,7 +433,6 @@ pub fn resolve_tests(
     }
     // A test opens a database through the package's drivers, as the
     // program does.
-    resolver.sql_drivers();
     resolver.res
 }
 
@@ -1253,6 +1247,35 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
+            // `Sql.connect` and `Postgres.Driver.connect` (D140, T226): the
+            // built-in module itself, whatever the program calls it.
+            let built_in = (stdlib.then(|| self.res.def(module).file as usize))
+                .and_then(|file| self.res.file_modules.get(file))
+                .map(String::as_str);
+            if built_in == Some("Sql") && text == "connect" {
+                let diagnostic = diagnostic.with_help(
+                    "there is no `Sql.connect`: a database is opened by its driver, whose \
+                     type carries the dialect; write `Postgres.connect(url)` or \
+                     `Sqlite.connect(url)`",
+                );
+                self.report(diagnostic);
+                return None;
+            }
+            if matches!(built_in, Some("Postgres" | "Sqlite")) && text == "Driver" {
+                // The fix drops `.Driver`.
+                let start = path.last().map_or(name.span.start, |m| m.span.end);
+                let diagnostic = diagnostic
+                    .with_fix(
+                        format!("Change to `{module_text}`"),
+                        vec![(Span::new(start, name.span.end), String::new())],
+                    )
+                    .with_help(format!(
+                        "the driver is built in, and `connect` is in the module itself: \
+                         write `{module_text}.connect(url)`"
+                    ));
+                self.report(diagnostic);
+                return None;
+            }
             // `Net.Http`, where `Net` is a module and `net/` a folder too.
             let written: Vec<Name> = path.iter().chain([name]).cloned().collect();
             let folders = path.len()..path.len() + 1;
@@ -1364,43 +1387,6 @@ impl<'a> Resolver<'a> {
                 .stack
                 .first()
                 .is_some_and(|(root, at)| at.is_none() && root.as_slice() == path)
-    }
-
-    /// When the program uses `Sql`, the modules of its drivers, which
-    /// `Sql.connect` hands URLs to by scheme (D87, T133).
-    fn sql_drivers(&mut self) {
-        if self.loaded_stdlib_module("Sql").is_none() {
-            return;
-        }
-        for (name, schemes) in self.loader.sql_drivers() {
-            let path = [name.clone(), "Driver".to_string()];
-            let connect = match self.rooted(&path, Span::empty(0)) {
-                FileState::Done(def) => self
-                    .res
-                    .modules
-                    .get(&def)
-                    .and_then(|m| m.get(Ns::Value, "connect")),
-                _ => None,
-            };
-            self.res.sql_drivers.push((schemes, name, connect));
-        }
-    }
-
-    /// The stdlib module `name` if the program has loaded it, whatever
-    /// else has that name in the program.
-    fn loaded_stdlib_module(&self, name: &str) -> Option<DefId> {
-        let copy = vec![STD_COPY.to_string(), name.to_string()];
-        let plain = vec![name.to_string()];
-        [copy, plain]
-            .iter()
-            .find_map(|key| match self.file_state.get(key) {
-                Some(FileState::Done(def))
-                    if self.res.stdlib_files.contains(&self.res.def(*def).file) =>
-                {
-                    Some(*def)
-                }
-                _ => None,
-            })
     }
 
     /// The stdlib module `name` itself: what the stdlib means by the name,

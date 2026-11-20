@@ -11,7 +11,7 @@
 #   record update         a handler reads JSON, updates a record, and
 #                         answers (bench/update/run.sh, T194): Hex against
 #                         Rust (serde, clone) and Go
-#   database queries      hex/postgres and hex/sqlite against Go, no HTTP
+#   database queries      Postgres and Sqlite against Go, no HTTP
 #                         (bench/db/run.sh, T136). SKIP_DB=1 leaves this
 #                         out, for a Linux container that has no Docker
 #

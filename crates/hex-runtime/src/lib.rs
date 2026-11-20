@@ -44,6 +44,7 @@ pub mod scope;
 pub mod shared;
 pub mod show;
 pub mod signal;
+pub mod sqlite;
 pub mod stats;
 pub mod string;
 pub mod task;

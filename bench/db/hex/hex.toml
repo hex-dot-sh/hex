@@ -2,7 +2,3 @@
 name = "bench-db-hex"
 version = "0.1.0"
 hex = "0.1"
-
-[dependencies]
-postgres = { path = "../../../packages/postgres" }
-sqlite = { path = "../../../packages/sqlite" }

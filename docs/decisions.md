@@ -3550,4 +3550,5 @@ Masih di sini (2026-11-14):
     bawaannya).
   - **Usulan:** (i).
   - **Dipilih (Damaera, 2026-11-20):** (i), satu file per driver.
-- **Status:** diputuskan (Damaera, 2026-11-20)
+- **Status:** diputuskan (Damaera, 2026-11-20); dikerjakan di T226, dengan `-g0` di
+  `scripts/zig-cc` untuk info debug C di Linux

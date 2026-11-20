@@ -2157,70 +2157,63 @@ pub fn finished() -> i64 {
     run();
 }
 
-/// A fake database driver: its `Driver.connect` gives a database whose
-/// dialect is `name` and whose `execute` answers with the URL.
-fn fake_driver(dir: &Path, name: &str, schemes: &str) {
-    write_pkg(
-        dir,
-        name,
-        &format!("\n[sql]\nschemes = [{schemes}]\n"),
-        &[(
-            "src/driver.hex",
-            &format!(
-                "pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {{\n  \
-                 let rec db = (): Sql.t => {{\n    \
-                 dialect: \"{name}\",\n    \
-                 execute: (_, _, _) => Ok({{columns: [\"url\"], rows: [[Sql.Text(url)]], rowsAffected: 0, lastInsertRowid: None}}),\n    \
-                 executeMultiple: _ => Ok(),\n    \
-                 begin: () => Ok((db(), _ => Ok())),\n    \
-                 close: () => (),\n  \
-                 }}\n  \
-                 Ok(db())\n}}\n"
-            ),
-        )],
-    );
-}
-
 #[test]
-fn sql_connect_finds_drivers_by_scheme() {
-    // T133 (D87, D116): two drivers as path dependencies, with `[sql]
-    // schemes`; `Sql.connect` hands each URL to the driver of its scheme,
-    // in any case; a scheme with no driver is `NoDriver`, suggesting the
-    // package; a driver is also called directly. A driver without
-    // `Driver.connect` is a build error.
+fn a_third_party_driver_has_its_own_dialect() {
+    // T226 (D140, D116): a driver from a package is called by its module,
+    // `Fake.Driver.connect`, and gives a `Sql.t` with its own dialect,
+    // which `Sql` takes as it takes a built-in driver's. `Sql.connect` is
+    // gone: nothing reads a URL's scheme to pick a driver.
     runtime();
     let root = TempDir::new("sqldrivers");
     let app = root.path().join("app");
-    fake_driver(&root.path().join("fakea"), "fakea", "\"fakea\"");
-    fake_driver(&root.path().join("fakeb"), "fakeb", "\"fakeb\", \"fb\"");
     write_pkg(
-        &app,
-        "app",
-        "\n[dependencies]\nfakea = { path = \"../fakea\" }\nfakeb = { path = \"../fakeb\" }\n",
+        &root.path().join("fake"),
+        "fake",
+        "",
         &[(
-            "src/main.hex",
-            "let shown = (r: result<Sql.t, Sql.sqlError>): string =>\n  \
-             switch r {\n  \
-             | Ok(db) =>\n    \
-             switch db->Sql.execute(\"select\", []) {\n    \
-             | Ok(rs) => `${db.dialect} ${rs->Sql.get(0, \"url\")}`\n    \
-             | Error(e) => `${e}`\n    \
+            "src/driver.hex",
+            "pub opaque type dialect = Dialect\n\
+             pub type t = Sql.t<dialect>\n\n\
+             pub let connect = (url: string): result<t, Sql.sqlError> => {\n  \
+             let rec db = (): t => {\n    \
+             dialect: \"fake\",\n    \
+             execute: (_, _, _) => Ok({columns: [\"url\"], rows: [[Sql.Text(url)]], rowsAffected: 0, lastInsertRowid: None}),\n    \
+             executeMultiple: _ => Ok(),\n    \
+             begin: () => Ok((db(), _ => Ok())),\n    \
+             close: () => (),\n  \
              }\n  \
-             | Error(e) => `${e}`\n  \
-             }\n\n\
-             pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-             for url in [\"fakea://a/b\", \"FB:x.db\", \"fakeb://h\", \"postgres://db/app\", \"file:app.db\", \"redis://x\", \"nothing\"] {\n    \
-             Console.log(shown(Sql.connect(url)))\n  \
-             }\n  \
-             Console.log(shown(Fakea.Driver.connect(\"direct\")))\n  \
-             Ok()\n}\n",
+             Ok(db())\n}\n",
         )],
     );
-    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
-        .current_dir(&app)
-        .output()
-        .unwrap();
+    let main = |open: &str| {
+        format!(
+            "let shown = (db: Sql.t<'d>): string =>\n  \
+             switch db->Sql.execute(\"select\", []) {{\n  \
+             | Ok(rs) => `${{db.dialect}} ${{rs->Sql.get(0, \"url\")}}`\n  \
+             | Error(e) => `${{e}}`\n  \
+             }}\n\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             let db = {open}?\n  \
+             Console.log(shown(db))\n  \
+             Console.log(db->Sql.transaction(tx => Ok(shown(tx)))->Result.isOk)\n  \
+             Console.log(shown(Sqlite.connect(\"sqlite::memory:\")?))\n  \
+             Ok()\n}}\n"
+        )
+    };
+    let build = |open: &str| {
+        write_pkg(
+            &app,
+            "app",
+            "\n[dependencies]\nfake = { path = \"../fake\" }\n",
+            &[("src/main.hex", &main(open))],
+        );
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .output()
+            .unwrap()
+    };
+    let built = build("Fake.Driver.connect(\"fake://a/b\")");
     assert!(
         built.status.success(),
         "{}",
@@ -2237,99 +2230,30 @@ fn sql_connect_finds_drivers_by_scheme() {
     );
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "fakea Some(Text(\"fakea://a/b\"))\n\
-         fakeb Some(Text(\"FB:x.db\"))\n\
-         fakeb Some(Text(\"fakeb://h\"))\n\
-         no driver for postgres: URLs; add its driver with `hex add hex/postgres`\n\
-         no driver for file: URLs; add its driver with `hex add hex/sqlite`\n\
-         no driver for redis: URLs; add a driver whose hex.toml has [sql] schemes = [\"redis\"]\n\
-         \"nothing\" is not a database URL: it has no scheme, as in postgres://\n\
-         fakea Some(Text(\"direct\"))\n"
+        "fake Some(Text(\"fake://a/b\"))\ntrue\nincomplete input (SQLITE_ERROR)\n"
     );
-    // A driver with no `Driver.connect`.
-    let broken = root.path().join("broken");
-    write_pkg(
-        &broken,
-        "broken",
-        "\n[sql]\nschemes = [\"broken\"]\n",
-        &[("src/other.hex", "pub let x = 1\n")],
-    );
-    write_pkg(
-        &app,
-        "app",
-        "\n[dependencies]\nbroken = { path = \"../broken\" }\n",
-        &[(
-            "src/main.hex",
-            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-             let _ = Sql.connect(\"broken:x\")\n  Ok()\n}\n",
-        )],
-    );
-    let failed = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
-        .current_dir(&app)
-        .output()
-        .unwrap();
+    let failed = build("Sql.connect(\"fake://a/b\")");
     assert!(!failed.status.success());
     let stderr = String::from_utf8_lossy(&failed.stderr);
     assert!(
-        stderr.contains("error: the database driver `Broken` has no `Driver.connect`"),
+        stderr.contains("error: `Sql` has no value `connect`"),
         "{stderr}"
     );
     assert!(
-        stderr.contains("its `hex.toml` names it a driver of broken"),
+        stderr.contains("write `Postgres.connect(url)` or `Sqlite.connect(url)`"),
         "{stderr}"
     );
-    // A driver whose `connect` has another type.
-    write_pkg(
-        &broken,
-        "broken",
-        "\n[sql]\nschemes = [\"broken\"]\n",
-        &[(
-            "src/driver.hex",
-            "pub let connect = (url: string): string => url\n",
-        )],
-    );
-    let failed = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
-        .current_dir(&app)
-        .output()
-        .unwrap();
-    assert!(!failed.status.success());
-    let stderr = String::from_utf8_lossy(&failed.stderr);
-    assert!(
-        stderr.contains("error: `Broken.Driver.connect` is not what `Sql.connect` calls"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("it must be `string => result<Sql.t, Sql.sqlError>`"),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("(D116)"), "{stderr}");
-}
-
-/// `packages/sqlite`, the `hex/sqlite` driver (T134).
-fn sqlite_package() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/sqlite")
-        .canonicalize()
-        .unwrap()
-}
-
-/// Where the native crates of the `hex/sqlite` tests are built, kept
-/// between runs, since SQLite takes a while to compile.
-fn sqlite_target() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-sqlite")
 }
 
 const SQLITE_APP: &str = r##"@deriving(sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>}
 
-let everyone = (db: Sql.t): result<array<user>, Sql.sqlError> => {
+let everyone = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> => {
   let rs = db->Sql.execute("select id, name, email, admin, avatar from users order by id", [])?
   rs->Sql.rows
 }
 
-let count = (db: Sql.t, table: string): int =>
+let count = (db: Sql.t<'d>, table: string): int =>
   switch db->Sql.execute(`select count(*) as n from ${table}`, []) {
   | Ok(rs) =>
     switch rs->Sql.get(0, "n") {
@@ -2340,7 +2264,7 @@ let count = (db: Sql.t, table: string): int =>
   }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let db = Sql.connect("sqlite::memory:")?
+  let db = Sqlite.connect("sqlite::memory:")?
   Console.log(db.dialect)
   db->Sql.executeMultiple("create table users (id integer primary key, name text not null, email text unique not null, admin integer not null, avatar blob);")?
   let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png"))}
@@ -2393,7 +2317,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(db->Sql.execute("select 1", []))
 
   let url = Env.get("TEST_DB")->Option.getOr("sqlite::memory:")
-  let file = Sql.connect(url)?
+  let file = Sqlite.connect(url)?
   file->Sql.executeMultiple("create table hits (task integer not null, n integer not null)")?
   Task.scope(s => {
     for t in 1 to 8 {
@@ -2409,11 +2333,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   })
   Console.log(count(file, "hits"))
   file->Sql.close
-  let again = Sql.connect(url)?
+  let again = Sqlite.connect(url)?
   Console.log(count(again, "hits"))
   again->Sql.close
-  Console.log(Sql.connect("sqlite:"))
-  Console.log(Sql.connect("file:/no/such/dir/x.db"))
+  Console.log(Sqlite.connect("sqlite:"))
+  Console.log(Sqlite.connect("file:/no/such/dir/x.db"))
   Ok()
 }
 "##;
@@ -2444,29 +2368,19 @@ Error(cannot open /no/such/dir/x.db: unable to open database file (SQLITE_CANTOP
 
 #[test]
 fn sqlite_driver_runs_statements() {
-    // T134 (stdlib §8, D86, D117): `hex/sqlite` as a path dependency.
-    // `Sql.connect` finds it by `sqlite:`; CRUD with positional and named
+    // T134, T226 (stdlib §6, D140, D147): `Sqlite`, built in, with no
+    // line in `hex.toml`. CRUD with positional and named
     // arguments; SQLite's errors with their codes; `batch` and
     // `transaction` all or nothing; a closed database; eight tasks
     // writing one file, each write waiting for the others rather than
-    // failing with SQLITE_BUSY; and no leak. Its crate names `hex-ffi` by
-    // version, which `hex build` gives from this compiler.
+    // failing with SQLITE_BUSY; and no leak.
     runtime();
     let root = TempDir::new("sqlite");
     let app = root.path().join("app");
-    write_pkg(
-        &app,
-        "app",
-        &format!(
-            "\n[dependencies]\nsqlite = {{ path = \"{}\" }}\n",
-            sqlite_package().display()
-        ),
-        &[("src/main.hex", SQLITE_APP)],
-    );
+    write_pkg(&app, "app", "", &[("src/main.hex", SQLITE_APP)]);
     let built = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("build")
         .current_dir(&app)
-        .env("CARGO_TARGET_DIR", sqlite_target())
         .output()
         .unwrap();
     assert!(
@@ -2500,7 +2414,7 @@ fn sqlite_calls_share_the_connections() {
     runtime();
     let root = TempDir::new("sqlite-slots");
     let app = root.path().join("app");
-    let source = r#"let total = (db: Sql.t, tasks: int, calls: int): int => {
+    let source = r#"let total = (db: Sql.t<'d>, tasks: int, calls: int): int => {
   let sum = Shared.make(0)
   Task.scope(s => {
     for t in 1 to tasks {
@@ -2524,9 +2438,9 @@ fn sqlite_calls_share_the_connections() {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let memory = Sql.connect("sqlite::memory:")?
+  let memory = Sqlite.connect("sqlite::memory:")?
   Console.log(total(memory, 16, 200))
-  let file = Sql.connect(args[0])?
+  let file = Sqlite.connect(args[0])?
   Console.log(total(file, 16, 200))
   // Closed while a transaction holds the only connection: the call that
   // waits for it is refused, and so is the next.
@@ -2547,19 +2461,10 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Ok()
 }
 "#;
-    write_pkg(
-        &app,
-        "app",
-        &format!(
-            "\n[dependencies]\nsqlite = {{ path = \"{}\" }}\n",
-            sqlite_package().display()
-        ),
-        &[("src/main.hex", source)],
-    );
+    write_pkg(&app, "app", "", &[("src/main.hex", source)]);
     let built = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("build")
         .current_dir(&app)
-        .env("CARGO_TARGET_DIR", sqlite_target())
         .output()
         .unwrap();
     assert!(
@@ -2584,19 +2489,16 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
-fn tests_reach_the_packages_drivers() {
-    // T146: a test opens a database through the package's drivers, as the
-    // program does. `hex test` gave `no driver for sqlite: URLs` before.
+fn tests_reach_the_built_in_drivers() {
+    // T146, T226: a test opens a database through a built-in driver, as
+    // the program does.
     runtime();
     let root = TempDir::new("sqlite-tests");
     let app = root.path().join("app");
     write_pkg(
         &app,
         "app",
-        &format!(
-            "\n[dependencies]\nsqlite = {{ path = \"{}\" }}\n",
-            sqlite_package().display()
-        ),
+        "",
         &[
             (
                 "src/main.hex",
@@ -2605,7 +2507,7 @@ fn tests_reach_the_packages_drivers() {
             (
                 "src/store.hex",
                 "pub let one = (): result<array<array<Sql.value>>, Sql.sqlError> => {\n  \
-                 let db = Sql.connect(\"sqlite::memory:\")?\n  \
+                 let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
                  let rs = db->Sql.execute(\"select 1\", [])?\n  \
                  db->Sql.close\n  Ok(rs.rows)\n}\n",
             ),
@@ -2618,7 +2520,6 @@ fn tests_reach_the_packages_drivers() {
     let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("test")
         .current_dir(&app)
-        .env("CARGO_TARGET_DIR", sqlite_target())
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&tested.stdout);
@@ -2631,83 +2532,61 @@ fn tests_reach_the_packages_drivers() {
 }
 
 #[test]
-fn sqlite_driver_from_the_registry() {
-    // T134 (D117): `hex add hex/sqlite` from `packages/registry`. The
-    // archive is opened in the cache, far from the compiler's source, and
-    // its crate still finds `hex-ffi`, which `hex build` gives cargo.
+fn only_a_program_that_names_sqlite_holds_it() {
+    // T226 (D140 point 2, D147): SQLite is in the runtime, and the linker
+    // leaves it out of a program that does not call it. A program that
+    // only names `Postgres` carries no SQLite; one that names `Sqlite`
+    // does. The header of a database file stands for SQLite's code.
     runtime();
-    let root = TempDir::new("sqlite-registry");
-    let app = root.path().join("app");
-    let registry = sqlite_package().join("../registry");
-    write_pkg(
-        &app,
-        "app",
-        &format!("\n[registry]\npath = \"{}\"\n", registry.display()),
-        &[(
-            "src/main.hex",
-            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-             let db = Sql.connect(\"file::memory:\")?\n  \
-             let rs = db->Sql.execute(\"select sqlite_version() like '3.%' as ok, ? + 1 as n\", [Sql.Int(41)])?\n  \
-             Console.log(rs.rows)\n  \
-             Ok()\n}\n",
-        )],
-    );
-    let added = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(["add", "hex/sqlite"])
-        .current_dir(&app)
-        .env("HEX_CACHE", root.path().join("cache"))
-        .output()
-        .unwrap();
-    assert!(
-        added.status.success(),
-        "{}",
-        String::from_utf8_lossy(&added.stderr)
-    );
-    let manifest = std::fs::read_to_string(app.join("hex.toml")).unwrap();
-    assert!(manifest.contains("\"hex/sqlite\" = \"0.1\""), "{manifest}");
-    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
-        .current_dir(&app)
-        .env("HEX_CACHE", root.path().join("cache"))
-        .env("CARGO_TARGET_DIR", sqlite_target())
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    // The archive brings the crate's `Cargo.lock` (D119, R14): built with
-    // `cargo --locked`, without the warning of an archive that has none.
-    assert!(
-        !String::from_utf8_lossy(&built.stderr).contains("warning"),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let ran = Command::new(app.join("app"))
-        .env("HEX_LEAK_CHECK", "1")
-        .output()
-        .unwrap();
-    assert!(
-        ran.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stdout),
-        "[[Int(1), Int(42)]]\n"
-    );
+    let root = TempDir::new("sqlite-linked");
+    let holds_sqlite = |name: &str, body: &str| {
+        let app = root.path().join(name);
+        write_pkg(
+            &app,
+            name,
+            "",
+            &[(
+                "src/main.hex",
+                &format!(
+                    "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                     {body}\n  Ok()\n}}\n"
+                ),
+            )],
+        );
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let binary = std::fs::read(app.join(name)).unwrap();
+        let needle = b"SQLite format 3";
+        binary.windows(needle.len()).any(|w| w == needle)
+    };
+    assert!(!holds_sqlite("plain", "Console.log(\"hello\")"));
+    assert!(!holds_sqlite(
+        "pg",
+        "Console.log(Postgres.connect(\"postgres://app@127.0.0.1:1/app\")->Result.isOk)"
+    ));
+    assert!(holds_sqlite(
+        "lite",
+        "Console.log(Sqlite.connect(\"sqlite::memory:\")->Result.isOk)"
+    ));
 }
 
 const POSTGRES_APP: &str = r##"@deriving(sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>, score: option<float>}
 
-let everyone = (db: Sql.t): result<array<user>, Sql.sqlError> => {
+let everyone = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> => {
   let rs = db->Sql.execute("select id, name, email, admin, avatar, score from users order by id", [])?
   rs->Sql.rows
 }
 
-let count = (db: Sql.t, table: string): int =>
+let count = (db: Sql.t<'d>, table: string): int =>
   switch db->Sql.execute(`select count(*) as n from ${table}`, []) {
   | Ok(rs) =>
     switch rs->Sql.get(0, "n") {
@@ -2717,7 +2596,7 @@ let count = (db: Sql.t, table: string): int =>
   | Error(_) => -1
   }
 
-let pid = (db: Sql.t): int =>
+let pid = (db: Sql.t<'d>): int =>
   switch db->Sql.execute("select pg_backend_pid() as pid", []) {
   | Ok(rs) =>
     switch rs->Sql.get(0, "pid") {
@@ -2737,7 +2616,7 @@ let code = (r: result<'a, Sql.sqlError>): string =>
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let url = Env.get("TEST_DB")->Option.getOr("")
-  let db = Sql.connect(`${url}?application_name=hextest&max=4`)?
+  let db = Postgres.connect(`${url}?application_name=hextest&max=4`)?
   Console.log(db.dialect)
   db->Sql.executeMultiple("drop table if exists users; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")?
   let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png")), score: Some(1.5)}
@@ -2808,7 +2687,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(active.rows)
 
   // A connection the server drops: one error, then a new connection.
-  let single = Sql.connect(`${url}?max=1`)?
+  let single = Postgres.connect(`${url}?max=1`)?
   let before = pid(single)
   let _ = db->Sql.execute("select pg_terminate_backend($1)", [Sql.Int(before)])?
   Console.log(code(single->Sql.execute("select 1", [])))
@@ -2817,12 +2696,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   single->Sql.close
 
   // TLS, unchecked, then checked against a certificate no one signed.
-  let secure = Sql.connect(`${url}?sslmode=no-verify`)?
+  let secure = Postgres.connect(`${url}?sslmode=no-verify`)?
   Console.log(secure->Sql.execute("select ssl from pg_stat_ssl where pid = pg_backend_pid()", [])?.rows)
   secure->Sql.close
-  Console.log(code(Sql.connect(`${url}?sslmode=require`)))
-  Console.log(code(Sql.connect(url->String.replace(":secret@", ":wrong@"))))
-  Console.log(code(Sql.connect("postgres://postgres@localhost:1/x")))
+  Console.log(code(Postgres.connect(`${url}?sslmode=require`)))
+  Console.log(code(Postgres.connect(url->String.replace(":secret@", ":wrong@"))))
+  Console.log(code(Postgres.connect("postgres://postgres@localhost:1/x")))
   db->Sql.executeMultiple("drop table users; drop table hits")?
   db->Sql.close
   Console.log(code(db->Sql.execute("select 1", [])))
@@ -2862,7 +2741,7 @@ connection
 
 #[test]
 fn postgres_driver_runs_statements() {
-    // T135 (stdlib §8, D86, D118): `hex/postgres`, in Hex over `Net` and
+    // T135, T226 (stdlib §6, D118, D140): `Postgres`, built in, in Hex over `Net` and
     // `Tls`, against a real server. It runs when `HEX_TEST_POSTGRES` is the
     // URL of one, as `scripts/postgres.sh` sets it: CRUD with `$n` and
     // `:name` arguments, the types of columns, SQLSTATE codes, `batch` and
@@ -2875,15 +2754,7 @@ fn postgres_driver_runs_statements() {
     runtime();
     let root = TempDir::new("postgres");
     let app = root.path().join("app");
-    write_pkg(
-        &app,
-        "app",
-        &format!(
-            "\n[dependencies]\npostgres = {{ path = \"{}\" }}\n",
-            sqlite_package().join("../postgres").display()
-        ),
-        &[("src/main.hex", POSTGRES_APP)],
-    );
+    write_pkg(&app, "app", "", &[("src/main.hex", POSTGRES_APP)]);
     let built = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("build")
         .current_dir(&app)
@@ -2905,64 +2776,6 @@ fn postgres_driver_runs_statements() {
         String::from_utf8_lossy(&ran.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&ran.stdout), POSTGRES_OUT);
-}
-
-#[test]
-fn postgres_driver_from_the_registry() {
-    // T135: `hex add hex/postgres` from `packages/registry`, built from the
-    // cache with no server: `Sql.connect` reaches the driver, and a closed
-    // port is a `Connection` error.
-    runtime();
-    let root = TempDir::new("postgres-registry");
-    let app = root.path().join("app");
-    let registry = sqlite_package().join("../registry");
-    write_pkg(
-        &app,
-        "app",
-        &format!("\n[registry]\npath = \"{}\"\n", registry.display()),
-        &[(
-            "src/main.hex",
-            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-             switch Sql.connect(\"postgresql://app@127.0.0.1:1/app\") {\n  \
-             | Ok(_) => Console.log(\"connected\")\n  \
-             | Error(Sql.Connection(m)) => Console.log(m->String.startsWith(\"cannot connect to 127.0.0.1:1\"))\n  \
-             | Error(e) => Console.log(e)\n  \
-             }\n  \
-             Ok()\n}\n",
-        )],
-    );
-    let added = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(["add", "hex/postgres"])
-        .current_dir(&app)
-        .env("HEX_CACHE", root.path().join("cache"))
-        .output()
-        .unwrap();
-    assert!(
-        added.status.success(),
-        "{}",
-        String::from_utf8_lossy(&added.stderr)
-    );
-    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
-        .current_dir(&app)
-        .env("HEX_CACHE", root.path().join("cache"))
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let ran = Command::new(app.join("app"))
-        .env("HEX_LEAK_CHECK", "1")
-        .output()
-        .unwrap();
-    assert!(
-        ran.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "true\n");
 }
 
 #[test]

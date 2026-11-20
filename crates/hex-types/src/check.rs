@@ -237,7 +237,6 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     checker.file = 0;
     checker.subst.transparent.clear();
     checker.items(&module.items);
-    checker.check_sql_drivers();
     let closures = escape::analyze(module, res);
     let mut checked = checker.finish();
     checked.keeps = closures.keeps;
@@ -4463,6 +4462,21 @@ impl Checker<'_> {
                     // type whose declaration had an error.
                     return Type::Con(TyCon::Named(*id), args);
                 };
+                if args.is_empty()
+                    && self.stdlib_type(&Type::Con(TyCon::Named(*id), Vec::new()))
+                        == Some(("Sql", "t"))
+                {
+                    // `Sql.t` as it was before D140 (T226).
+                    self.report(
+                        Diagnostic::error("`Sql.t` needs the database's dialect", ty.span)
+                            .with_label("a database of which driver?")
+                            .with_help(
+                                "write `Sql.t<'d>` for the database of any driver, or the \
+                                 driver's own type: `Postgres.t` or `Sqlite.t`",
+                            ),
+                    );
+                    return Type::Error;
+                }
                 if args.len() != decl.params.len() {
                     let (name, arity) = (decl.name.clone(), decl.params.len());
                     self.wrong_arity(&name, arity, args.len(), ty.span);

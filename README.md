@@ -82,7 +82,7 @@ Yang ada sekarang:
   server dan klien; `Net`, `Dns`, `Dgram`, `Url`, `Bytes` seperti Node
   dan web.
 - **Data dan keamanan (M5):** `Sql` seperti klien Turso, dengan driver
-  `hex/sqlite` dan `hex/postgres` dari registry; `Crypto` (hash, HMAC,
+  bawaan `Sqlite` dan `Postgres` (`Sqlite.connect`, `Postgres.connect`); `Crypto` (hash, HMAC,
   PBKDF2, AES-GCM, Ed25519); stdlib primitif dengan nama JS, `Map`,
   `Set` dan `Date`; `Flag` lengkap.
 - **Tooling (M5):** `hex test -bench` dan `-fuzz`, `hex prof`,

@@ -1,9 +1,40 @@
-// SQLite as a `Sql.t` (T134, D86, D116). `Sql.connect` calls `connect`
-// for `sqlite:` and `file:` URLs, as `[sql] schemes` in `hex.toml` says;
-// it can also be called directly, as `Sqlite.Driver.connect(url)`.
-//
-// The work is in `native/` (`rusqlite`, with SQLite bundled), and each
-// call runs off the scheduler. Here the values are turned into `Sql`'s.
+// Sqlite (stdlib §6, T134, T226, D136, D140, D147): SQLite as a
+// `Sql.t<dialect>`. SQLite itself is in the runtime
+// (`crates/hex-runtime/src/sqlite.rs`, `rusqlite` with SQLite bundled),
+// and each call runs off the scheduler. Here the values are turned into
+// `Sql`'s. A program that does not name `Sqlite` carries no SQLite.
+
+/** The mark of SQLite's dialect in a database's type. */
+pub opaque type dialect = Dialect
+
+/** A SQLite database: `Sql` and `Query` take it as any `Sql.t<'d>`. */
+pub type t = Sql.t<dialect>
+
+// What the runtime gives, as `hex-ffi` writes it for a `[native]` crate.
+module Native = {
+  pub type value = Null | Int(i64) | Float(float) | Text(string) | Blob(bytes)
+  pub type answer = {
+    columns: array<string>,
+    rows: array<array<value>>,
+    changed: i64,
+    inserted: option<i64>,
+  }
+  pub type failure = {code: string, message: string}
+  pub opaque type database = {handle: int}
+  pub opaque type transaction = {handle: int}
+  // Short names, so that each declaration fits a line.
+  pub type values = array<value>
+  pub type names = array<string>
+  pub type found = result<answer, failure>
+  pub let begin: database => result<transaction, failure>
+  pub let close: database => i64
+  pub let openAt: string => result<database, failure>
+  pub let execute: (database, string, values, names, values) => found
+  pub let executeMultiple: (database, string) => result<i64, failure>
+  pub let finish: (transaction, i64) => result<i64, failure>
+  pub let txExecute: (transaction, string, values, names, values) => found
+  pub let txExecuteMultiple: (transaction, string) => result<i64, failure>
+}
 
 let toNative = (v: Sql.value): Native.value =>
   switch v {
@@ -64,7 +95,7 @@ let values = (named: array<(string, Sql.value)>): array<Native.value> =>
   named->Array.map(((_, v)) => toNative(v))
 
 // The database of one transaction's connection.
-let inTransaction = (tx: Native.transaction): Sql.t => {
+let inTransaction = (tx: Native.transaction): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
     answered(
@@ -83,7 +114,7 @@ let inTransaction = (tx: Native.transaction): Sql.t => {
   close: () => (),
 }
 
-let database = (db: Native.database): Sql.t => {
+let database = (db: Native.database): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
     answered(Native.execute(db, sql, args(given), names(named), values(named))),
@@ -107,8 +138,8 @@ Opens the SQLite database at `url`, creating its file: `sqlite:app.db`,
 `file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one
 in memory, as Turso's client takes them.
 */
-pub let connect = (url: string): result<Sql.t, Sql.sqlError> =>
-  switch Native.connect(url) {
+pub let connect = (url: string): result<t, Sql.sqlError> =>
+  switch Native.openAt(url) {
   | Ok(db) => Ok(database(db))
   | Error(f) => Error(failed(f))
   }

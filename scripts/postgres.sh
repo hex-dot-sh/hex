@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run hex/postgres's test against a real PostgreSQL in Docker (T135).
+# Run the test of `Postgres` against a real PostgreSQL in Docker (T135).
 #
 #   scripts/postgres.sh                 # PostgreSQL 17, then the test
 #   scripts/postgres.sh --image postgres:16

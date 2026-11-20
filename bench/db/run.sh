@@ -8,7 +8,7 @@
 #
 # Each language runs WORKERS workers (8). A worker keeps its own connection,
 # except Hex, whose `Sql.execute` borrows one from the driver's pool for
-# every call. The pool is the same size as the worker count. hex/sqlite will
+# every call. The pool is the same size as the worker count. `Sqlite` will
 # not open more than 8, so 8 is the default.
 #
 # The Postgres container accepts connections without a password
@@ -79,10 +79,6 @@ SQL
 
 mkdir -p "$work/hex"
 cp -R "$root/bench/db/hex/src" "$root/bench/db/hex/hex.toml" "$work/hex/"
-sed -i.bak \
-    -e "s|path = \"../../../packages/postgres\"|path = \"$root/packages/postgres\"|" \
-    -e "s|path = \"../../../packages/sqlite\"|path = \"$root/packages/sqlite\"|" \
-    "$work/hex/hex.toml"
 (cd "$work/hex" && "$hex" build --release >/dev/null)
 langs=(hex)
 
@@ -189,8 +185,8 @@ label() {
 }
 driver() {
     case $1,$2 in
-        hex,postgres) echo "hex/postgres" ;;
-        hex,sqlite) echo "hex/sqlite" ;;
+        hex,postgres) echo "Postgres" ;;
+        hex,sqlite) echo "Sqlite" ;;
         go,postgres) echo "pgx" ;;
         go,sqlite) echo "go-sqlite3" ;;
         rust,postgres) echo "tokio-postgres" ;;

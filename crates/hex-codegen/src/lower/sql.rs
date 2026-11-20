@@ -117,62 +117,6 @@ impl Lowerer<'_> {
         func
     }
 
-    /// `Sql.connect`: the driver of the URL's scheme, among the program's
-    /// (`[sql] schemes`, D87, T133), written once.
-    pub(super) fn sql_connect(&mut self, at: Span) -> FuncId {
-        if let Some(func) = self.sql_connect {
-            return func;
-        }
-        let func = self.add(Function {
-            name: "Sql.connect(drivers)".to_string(),
-            export: None,
-            conv: Conv::Hex,
-            params: vec![VarId(0)],
-            ret: Ty::Obj,
-            vars: Vec::new(),
-            body: Vec::new(),
-            entry_cleanup: Vec::new(),
-            borrowed: Vec::new(),
-        });
-        self.sql_connect = Some(func);
-        let drivers: Vec<(Vec<String>, DefId)> = self
-            .res
-            .sql_drivers
-            .iter()
-            .filter_map(|(schemes, _, connect)| Some((schemes.clone(), (*connect)?)))
-            .collect();
-        let mut builder = Builder::new(self, "Sql.connect(drivers)".to_string(), HashMap::new());
-        builder.vars = vec![Ty::Obj];
-        let url = VarId(0);
-        let scheme = builder.sql_call("schemeOf", &[url], at);
-        for (schemes, connect) in drivers {
-            let target = builder.cx.instance(connect, HashMap::new(), at);
-            for name in schemes {
-                let want = builder.text_const(&name);
-                let same = builder.let_(
-                    Ty::Bool,
-                    Value::Runtime("hex_string_eq", vec![scheme, want]),
-                );
-                let (then, _) = builder.nested(|s| {
-                    let opened = s.let_(Ty::Obj, Value::Call(target, vec![url]));
-                    s.leave(Stmt::Return(opened));
-                });
-                builder.push(Stmt::If {
-                    cond: same,
-                    then,
-                    else_: Vec::new(),
-                });
-            }
-        }
-        let missing = builder.sql_call("noDriver", &[url], at);
-        builder.leave(Stmt::Return(missing));
-        let (vars, body) = (builder.vars, builder.body);
-        let target = &mut self.program.functions[func.0 as usize];
-        target.vars = vars;
-        target.body = body;
-        func
-    }
-
     /// `Sql.value` and `Sql.sqlError`.
     fn sql_types(&self) -> (Type, Type) {
         let find = |name: &str| {

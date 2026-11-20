@@ -5890,8 +5890,8 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 #[test]
 fn m5_acceptance_links() {
     // T146: the acceptance of M5, as `docs/plan-m5.md` writes it, in a
-    // copy of `examples/m5`. `hex add` writes the `[dependencies]` and
-    // `hex.lock` the example has, from `packages/registry`; the program
+    // copy of `examples/m5`. Its drivers are built in since T226, so it
+    // has no `[dependencies]` and no `hex.lock`; the program
     // (Cranelift here, LLVM in the release run) prints what the README
     // says, with no leak; it serves its page over TLS with HTTP/2, takes
     // the form with the page's session, and asks the linked page for its
@@ -5904,66 +5904,21 @@ fn m5_acceptance_links() {
     for written in ["links", "links.db", "hex.pprof"] {
         let _ = std::fs::remove_file(links.join(written));
     }
-    // The copy finds the registry where the example's path points.
-    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/registry")
-        .canonicalize()
-        .unwrap();
-    let example = std::fs::read_to_string(links.join("hex.toml")).unwrap();
-    let toml = example.replace(
-        "../../../packages/registry",
-        &registry.display().to_string(),
-    );
-    assert_ne!(toml, example, "the example names the registry");
-    let cache = dir.join("cache");
-    // Kept between runs: SQLite takes a while to compile.
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-sqlite");
+    // The drivers are built in (T226): the example has no dependencies,
+    // and so no lock.
+    let toml = std::fs::read_to_string(links.join("hex.toml")).unwrap();
+    assert!(!toml.contains("[dependencies]"), "{toml}");
+    assert!(!links.join("hex.lock").exists());
     let hex = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(args)
             .current_dir(&links)
-            .env("HEX_CACHE", &cache)
-            .env("CARGO_TARGET_DIR", &target)
             .output()
             .unwrap()
     };
     runtime();
 
-    // The lock without the manifest's hash, which the registry's path is
-    // part of.
-    let packages = |lock: &str| -> String {
-        lock.lines()
-            .filter(|line| !line.starts_with("manifest = "))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    let lock = std::fs::read_to_string(links.join("hex.lock")).unwrap();
-    let before = toml.replace(
-        "\n[dependencies]\n\"hex/sqlite\" = \"0.1\"\n\"hex/postgres\" = \"0.1\"\n",
-        "",
-    );
-    assert_ne!(before, toml, "the example depends on both drivers");
-    std::fs::write(links.join("hex.toml"), &before).unwrap();
-    std::fs::remove_file(links.join("hex.lock")).unwrap();
-    for package in ["hex/sqlite", "hex/postgres"] {
-        let added = hex(&["add", package]);
-        assert!(added.status.success(), "{}", text(&added).1);
-    }
-    assert_eq!(
-        std::fs::read_to_string(links.join("hex.toml")).unwrap(),
-        toml
-    );
-    assert_eq!(
-        packages(&std::fs::read_to_string(links.join("hex.lock")).unwrap()),
-        packages(&lock)
-    );
-
-    let built = build_command()
-        .current_dir(&links)
-        .env("HEX_CACHE", &cache)
-        .env("CARGO_TARGET_DIR", &target)
-        .output()
-        .unwrap();
+    let built = build_command().current_dir(&links).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
     let ran = Command::new(links.join("links"))
         .arg("report")
@@ -9127,9 +9082,11 @@ fn sql_runs_statements_through_a_driver() {
     let run = run(
         "sqldriver",
         r##"// A database in memory, as a driver would give one: one table of names.
-let fake = (): Sql.t => {
+type dialect = Fake
+
+let fake = (): Sql.t<dialect> => {
   let rows = Shared.make([])
-  let rec db = (inTx: bool): Sql.t => {
+  let rec db = (inTx: bool): Sql.t<dialect> => {
     dialect: "fake",
     execute: (sql, args, named) =>
       if sql == "insert" {
@@ -9161,13 +9118,13 @@ let fake = (): Sql.t => {
   db(false)
 }
 
-let names = (db: Sql.t) =>
+let names = (db: Sql.t<'d>) =>
   switch db->Sql.execute("select", []) {
   | Ok(rs) => rs.rows->Array.map(r => `${r}`)->Array.join(",")
   | Error(e) => `${e}`
   }
 
-let match_get = (db: Sql.t) =>
+let match_get = (db: Sql.t<'d>) =>
   switch db->Sql.execute("select", []) {
   | Ok(rs) => Console.log((rs->Sql.get(1, "name"), rs->Sql.get(9, "name"), rs->Sql.get(0, "nope")))
   | Error(e) => Console.log(e)
@@ -9658,7 +9615,7 @@ fn run_cross(dir: &Path, name: &str, target: &str, args: &[&str]) -> Option<Outp
 
 #[test]
 fn m5_cross_builds_run() {
-    // T146: the M5 example, with its native SQLite driver, built for each
+    // T146: the M5 example, with SQLite from each target's runtime, built for each
     // of the four Unix targets in debug and --release; every binary this
     // machine or Docker can run prints its report. It runs when
     // HEX_TEST_CROSS is set, as `cross_builds_for_every_target` does
@@ -9672,20 +9629,6 @@ fn m5_cross_builds_run() {
     let dir = workdir("m5cross");
     copy_tree(&source, &dir);
     let links = dir.join("links");
-    let registry = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/registry")
-        .canonicalize()
-        .unwrap();
-    let toml = std::fs::read_to_string(links.join("hex.toml"))
-        .unwrap()
-        .replace(
-            "../../../packages/registry",
-            &registry.display().to_string(),
-        );
-    std::fs::write(links.join("hex.toml"), toml).unwrap();
-    // The lock's hash of the manifest is of the example's own path.
-    std::fs::remove_file(links.join("hex.lock")).unwrap();
-    let target_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hex-sqlite");
     let on_macos = cfg!(target_os = "macos");
     let mut ran = Vec::new();
     for (target, kind) in [
@@ -9705,8 +9648,6 @@ fn m5_cross_builds_run() {
                 .args(flags)
                 .args(["--target", target])
                 .current_dir(&links)
-                .env("HEX_CACHE", dir.join("cache"))
-                .env("CARGO_TARGET_DIR", &target_dir)
                 .output()
                 .unwrap();
             assert!(

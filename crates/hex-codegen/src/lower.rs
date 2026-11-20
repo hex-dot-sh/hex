@@ -99,7 +99,6 @@ fn lower_as(
         derived: HashMap::new(),
         json_codecs: HashMap::new(),
         sql_codecs: HashMap::new(),
-        sql_connect: None,
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
         values: Vec::new(),
@@ -205,8 +204,6 @@ struct Lowerer<'a> {
     json_codecs: HashMap<(bool, bool, bool, String), FuncId>,
     /// The writers and readers of `@deriving(sql)` (T132), by role and type.
     sql_codecs: HashMap<(sql::Role, String), FuncId>,
-    /// `Sql.connect`'s dispatch to the program's drivers (T133).
-    sql_connect: Option<FuncId>,
     /// The code of the closures for named functions and constructors used
     /// as values.
     wrappers: HashMap<String, FuncId>,

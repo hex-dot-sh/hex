@@ -3,9 +3,9 @@
 // `Sql`, which is how a program uses them. A worker does not hold a
 // connection of its own; `Sql.execute` borrows one for the call.
 
-let next = (state: int): int => (state * 48271) % 2147483647
+let next = (state: int): int => state * 48271 % 2147483647
 
-let one = (db: Sql.t, sql: string, state: int): int => {
+let one = (db: Sql.t<'d>, sql: string, state: int): int => {
   let state = next(state)
   let id = 1 + state % 10000
   switch db->Sql.execute(sql, [Sql.Int(id)]) {
@@ -23,7 +23,7 @@ let one = (db: Sql.t, sql: string, state: int): int => {
 }
 
 let worker = (
-  db: Sql.t,
+  db: Sql.t<'d>,
   sql: string,
   per: int,
   seconds: int,
@@ -31,23 +31,25 @@ let worker = (
 ): int => {
   let mut state = seed
   for _ in 1 to 20 {
-    for _ in 1 to per {
-      state = one(db, sql, state)
-    }
+    for _ in 1 to per { state = one(db, sql, state) }
   }
   let mut n = 0
   let start = Time.now()
   let limit = Duration.seconds(seconds)
   while Time.since(start) < limit {
-    for _ in 1 to per {
-      state = one(db, sql, state)
-    }
+    for _ in 1 to per { state = one(db, sql, state) }
     n = n + per
   }
   n
 }
 
-let run = (db: Sql.t, sql: string, per: int, seconds: int, workers: int): int => {
+let run = (
+  db: Sql.t<'d>,
+  sql: string,
+  per: int,
+  seconds: int,
+  workers: int,
+): int => {
   let total = Shared.make(0)
   Task.scope(s => {
     let start = (seed: int) => {
@@ -56,9 +58,7 @@ let run = (db: Sql.t, sql: string, per: int, seconds: int, workers: int): int =>
         let _ = total->Shared.update(t => t + n)
       })
     }
-    for w in 1 to workers {
-      start(w * 997 + 1)
-    }
+    for w in 1 to workers { start(w * 997 + 1) }
   })
   total->Shared.get
 }
@@ -66,7 +66,10 @@ let run = (db: Sql.t, sql: string, per: int, seconds: int, workers: int): int =>
 let arg = (args: array<string>, i: int, name: string): string =>
   switch args->Array.at(i) {
   | Some(s) => s
-  | None => panic(`usage: bench-db-hex <postgres|sqlite> <single|queries20> <seconds> <workers>; missing ${name}`)
+  | None =>
+    panic(
+      `usage: bench-db-hex <postgres|sqlite> <single|queries20> <seconds> <workers>; missing ${name}`,
+    )
   }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
@@ -86,14 +89,16 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   } else {
     "SELECT id, randomnumber FROM world WHERE id = ?"
   }
-  let url = if engine == "postgres" {
+  // The driver is chosen here, and `run` is compiled once for each.
+  if engine == "postgres" {
     let base = Env.get("DATABASE_URL")->Option.getOr("")
-    `${base}?max=${workers}`
+    let db =
+      Postgres.connect(`${base}?max=${workers}`)->Error.context("connecting")?
+    Console.log(run(db, sql, per, seconds, workers))
   } else {
     let path = Env.get("SQLITE_PATH")->Option.getOr("")
-    `sqlite:${path}`
+    let db = Sqlite.connect(`sqlite:${path}`)->Error.context("connecting")?
+    Console.log(run(db, sql, per, seconds, workers))
   }
-  let db = Sql.connect(url)->Error.context("connecting")?
-  Console.log(run(db, sql, per, seconds, workers))
   Ok()
 }

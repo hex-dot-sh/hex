@@ -1,8 +1,10 @@
 // Sql (stdlib §6, D87, D95, D115): one interface for every database
 // driver, shaped like Turso's client (`@libsql/client`). A driver gives a
-// `Sql.t`, a record of its functions (D87); everything else here works the
-// same for every driver: `batch` and `transaction` run on one connection
-// of the driver's, and roll back on an `Error` or a panic.
+// `Sql.t<'d>`, a record of its functions with its dialect as `'d` (D87,
+// D140): `Postgres.connect` and `Sqlite.connect` open one. Everything
+// else here works the same for every driver: `batch` and `transaction`
+// run on one connection of the driver's, and roll back on an `Error` or
+// a panic.
 //
 // Statements are SQL text with the driver's placeholders (`?` in SQLite,
 // `$1` in Postgres), and arguments as `Sql.value`s; `~named` gives `:name`
@@ -26,7 +28,6 @@ pub type sqlError =
   | Connection(string)
   | Database({code: string, message: string})
   | Decode(string)
-  | NoDriver(string)
 
 /** The message of the error. */
 pub let message = (e: sqlError): string =>
@@ -34,7 +35,6 @@ pub let message = (e: sqlError): string =>
   | Connection(m) => m
   | Database({code, message}) => `${message} (${code})`
   | Decode(m) => m
-  | NoDriver(m) => m
   }
 
 impl Show for sqlError = {
@@ -80,11 +80,11 @@ A database, as a driver gives it (D87): the dialect of its SQL
 functions on one connection inside a transaction, and how to end it
 (`true` to commit).
 */
-pub type rec t = {
+pub type rec t<'d> = {
   dialect: string,
   execute: (string, array<value>, named) => result<resultSet, sqlError>,
   executeMultiple: string => result<unit, sqlError>,
-  begin: () => result<(t, bool => result<unit, sqlError>), sqlError>,
+  begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
   close: () => unit,
 }
 
@@ -93,7 +93,7 @@ Runs one statement with `args` for its placeholders, and `~named` for
 its `:name` ones, as Turso's `execute`.
 */
 pub let execute = (
-  db: t,
+  db: t<'d>,
   sql: string,
   args: array<value>,
   ~named: option<array<(string, value)>>=?,
@@ -103,7 +103,7 @@ pub let execute = (
 Runs several statements with no arguments, such as a schema, as
 Turso's `executeMultiple`.
 */
-pub let executeMultiple = (db: t, sql: string): result<unit, sqlError> =>
+pub let executeMultiple = (db: t<'d>, sql: string): result<unit, sqlError> =>
   db.executeMultiple(sql)
 
 /**
@@ -112,8 +112,8 @@ committed when `f` gives `Ok`, rolled back when it gives `Error` or
 panics (the panic goes on).
 */
 pub let transaction = (
-  db: t,
-  f: t => result<'a, 'e>,
+  db: t<'d>,
+  f: t<'d> => result<'a, 'e>,
 ): result<result<'a, 'e>, sqlError> => {
   let (tx, finish) = db.begin()?
   switch Task.isolate(() => f(tx)) {
@@ -137,7 +137,7 @@ Runs `statements` in order in one transaction, as Turso's `batch`: all
 of them, or none when one fails.
 */
 pub let batch = (
-  db: t,
+  db: t<'d>,
   statements: array<statement>,
 ): result<array<resultSet>, sqlError> =>
   switch transaction(db, tx => {
@@ -153,7 +153,7 @@ pub let batch = (
   }
 
 /** Closes the database and its connections. */
-pub let close = (db: t): unit => db.close()
+pub let close = (db: t<'d>): unit => db.close()
 
 /**
 The value of `column` in row `i`, or `None` when there is no such row
@@ -167,7 +167,7 @@ pub let get = (rs: resultSet, i: int, column: string): option<value> =>
 
 /**
 Connections shared by tasks, at most `max` open at once: for a driver
-that opens connections of its own, such as `hex/postgres`.
+that opens connections of its own, such as `Postgres`.
 */
 pub opaque type pool<'c> = {
   slots: Channel.sender<option<'c>>,
@@ -383,44 +383,3 @@ pub(package) let unknownName = (
   names: string,
 ): sqlError =>
   Decode(`column ${column} holds "${text}", which is not one of ${names}`)
-
-/**
-Connects to the database at `url` through the driver of its scheme:
-a dependency whose `hex.toml` has `[sql] schemes` with it (D87), such
-as `hex/postgres` for `postgres://` and `hex/sqlite` for `sqlite:` and
-`file:`. `NoDriver` when no dependency opens the scheme.
-*/
-pub let connect: string => result<t, sqlError>
-
-// What `Sql.connect` compiles to (T133): the scheme of a URL, lowercased,
-// and the error when no driver opens it.
-pub(package) let schemeOf = (url: string): string =>
-  switch url->String.indexOf(":") {
-  | Some(i) => url->String.slice(0, i)->String.toLowerCase
-  | None => ""
-  }
-
-pub(package) let noDriver = (url: string): result<t, sqlError> => {
-  let scheme = schemeOf(url)
-  let package = switch scheme {
-  | "postgres" | "postgresql" => "hex/postgres"
-  | "sqlite" | "file" => "hex/sqlite"
-  | "mysql" | "mariadb" => "hex/mysql"
-  | _ => ""
-  }
-  let hint = if package == "" {
-    `add a driver whose hex.toml has [sql] schemes = ["${scheme}"]`
-  } else {
-    let tick = "\u{60}"
-    `add its driver with ${tick}hex add ${package}${tick}`
-  }
-  if scheme == "" {
-    Error(
-      NoDriver(
-        `"${url}" is not a database URL: it has no scheme, as in postgres://`,
-      ),
-    )
-  } else {
-    Error(NoDriver(`no driver for ${scheme}: URLs; ${hint}`))
-  }
-}

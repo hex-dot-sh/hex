@@ -3,6 +3,10 @@
 # that cc-rs can call when it builds the runtime for another target (D127,
 # T141). cc-rs adds `--target=<Rust triple>`, which zig does not read, so
 # that argument is left out.
+#
+# `-g0` comes last: zig gives C its debug info otherwise, and the linker
+# keeps that of code it drops (`--gc-sections`), so every program would
+# carry SQLite's 7 MB of it, whether or not it calls SQLite (T226, D147).
 set -euo pipefail
 args=()
 for arg in "$@"; do
@@ -11,4 +15,4 @@ for arg in "$@"; do
         *) args+=("$arg") ;;
     esac
 done
-exec zig cc -target "${HEX_ZIG_TARGET:?set HEX_ZIG_TARGET, such as aarch64-linux-musl}" ${args[@]+"${args[@]}"}
+exec zig cc -target "${HEX_ZIG_TARGET:?set HEX_ZIG_TARGET, such as aarch64-linux-musl}" ${args[@]+"${args[@]}"} -g0

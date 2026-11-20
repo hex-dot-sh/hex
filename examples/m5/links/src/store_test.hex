@@ -19,8 +19,8 @@ let testByHost = () => {
 }
 
 // The same statements for every driver.
-let saveAndRead = (database: string): result<unit, Sql.sqlError> => {
-  let db = connect(database)?
+let saveAndRead = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {
+  prepare(db)?
   let at = Date.utc(2026, 10, ~day=19)
   let docs = add(db, url("https://hex.sh/docs"), "Docs", at)?
   Test.equal(
@@ -39,17 +39,17 @@ let saveAndRead = (database: string): result<unit, Sql.sqlError> => {
   Ok()
 }
 
-let testSqlite = () => saveAndRead("sqlite::memory:")
+let testSqlite = (): result<unit, Sql.sqlError> =>
+  saveAndRead(Sqlite.connect("sqlite::memory:")?)
 
 // Against a real server, when HEX_TEST_POSTGRES is the URL of one, as
 // scripts/postgres.sh at the compiler's root starts it in Docker.
 let testPostgres = (): result<unit, Sql.sqlError> =>
   switch Env.get("HEX_TEST_POSTGRES") {
   | Some(database) => {
-    let db = Sql.connect(database)?
+    let db = Postgres.connect(database)?
     db->Sql.executeMultiple("drop table if exists links")?
-    db->Sql.close
-    saveAndRead(database)
+    saveAndRead(db)
   }
   | None => Ok()
   }

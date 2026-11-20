@@ -8,9 +8,9 @@ dengan form untuk menambah tautan. Ia memakai:
   `Http.html`, dengan form yang dibaca `Http.Request.formData`
   (`src/pages.hex`, `src/app.hex`);
 - `Http.serve` lewat TLS dengan HTTP/2 (`src/main.hex`);
-- `hex/sqlite` dan `hex/postgres` dari registry lewat `hex add`: SQLite
-  untuk aplikasinya, PostgreSQL di test yang memakai Docker
-  (`src/store.hex`, `src/store_test.hex`);
+- driver bawaan `Sqlite` dan `Postgres` (sejak T226, tanpa baris di
+  `hex.toml`): `Sqlite.connect` untuk aplikasinya, `Postgres.connect` di
+  test yang memakai Docker (`src/store.hex`, `src/store_test.hex`);
 - `Http.fetch` ke halaman yang ditautkan untuk membaca judulnya, dengan
   `Http.withMock` di test (`src/titles.hex`);
 - `Crypto` untuk token sesi (HMAC-SHA256, dibandingkan dengan
@@ -21,9 +21,8 @@ dengan form untuk menambah tautan. Ia memakai:
 
 ## Menjalankan
 
-Bagian `[dependencies]` di `links/hex.toml` dan seluruh `hex.lock`
-ditulis oleh `hex add hex/sqlite` lalu `hex add hex/postgres`, dari
-registry di `packages/registry`. Lalu, di `links/`:
+Contoh ini tidak punya dependency, jadi tidak ada `[dependencies]` dan
+`hex.lock`. Di `links/`:
 
 ```bash
 hex build && ./links report
@@ -69,6 +68,5 @@ hex prof -- report
 PostgreSQL, seperti yang dijalankan `scripts/postgres.sh` di Docker;
 tanpa itu ia lolos tanpa melakukan apa-apa.
 
-Driver SQLite adalah crate native: tanpa binary jadi untuk platformnya
-di arsip paket, ia di-build dari sumber dan butuh toolchain Rust
-(`cargo`).
+SQLite sendiri ada di runtime yang dikirim bersama `hex`, jadi build
+tidak butuh toolchain Rust.

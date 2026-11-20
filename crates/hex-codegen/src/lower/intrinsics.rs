@@ -23,6 +23,28 @@ use crate::ir::{ArithOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 /// The declarations the runtime implements: module, name, and the runtime
 /// function, which borrows its arguments and returns a new object.
 const RUNTIME: &[(&str, &str, &str)] = &[
+    // `Sqlite.Native` (T226): `sqlite.rs` of the runtime, written with
+    // `hex-ffi`, so a call asks afterwards whether it panicked.
+    ("Sqlite", "openAt", "hex_export_hex_runtime_sqliteOpen"),
+    ("Sqlite", "execute", "hex_export_hex_runtime_sqliteExecute"),
+    (
+        "Sqlite",
+        "executeMultiple",
+        "hex_export_hex_runtime_sqliteExecuteMultiple",
+    ),
+    ("Sqlite", "begin", "hex_export_hex_runtime_sqliteBegin"),
+    ("Sqlite", "finish", "hex_export_hex_runtime_sqliteFinish"),
+    (
+        "Sqlite",
+        "txExecute",
+        "hex_export_hex_runtime_sqliteTxExecute",
+    ),
+    (
+        "Sqlite",
+        "txExecuteMultiple",
+        "hex_export_hex_runtime_sqliteTxExecuteMultiple",
+    ),
+    ("Sqlite", "close", "hex_export_hex_runtime_sqliteClose"),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),
@@ -506,11 +528,6 @@ impl Builder<'_, '_> {
             }
             // `Sql.rows` (T132): `Sql.rowsWith` with the row type's reader.
             (("Sql", "rows"), [rs]) => self.sql_rows(*rs, ret, span)?,
-            // `Sql.connect` (T133): the driver of the URL's scheme.
-            (("Sql", "connect"), [url]) => {
-                let dispatch = self.cx.sql_connect(span);
-                self.let_(Ty::Obj, Value::Call(dispatch, vec![*url]))
-            }
             // `Http.withMock` (T125): the same, with a mock answering.
             (("Http", "mockRun"), [mock, closure]) => {
                 let call = self.cx.closure_caller(false);
@@ -743,7 +760,22 @@ impl Builder<'_, '_> {
                 let (_, _, symbol) = RUNTIME
                     .iter()
                     .find(|(m, n, _)| (*m, *n) == (module, name))?;
-                self.let_(stored, Value::Runtime(symbol, args.to_vec()))
+                let value = self.let_(stored, Value::Runtime(symbol, args.to_vec()));
+                if symbol.starts_with("hex_export_") {
+                    // Written with `hex-ffi` (`Sqlite`, T226): a Rust panic
+                    // was caught at the boundary and recorded, as in a
+                    // `[native]` crate. Unwind this task (T110).
+                    let failed = self.let_(Ty::Bool, Value::Runtime("hex_native_failed", vec![]));
+                    let (then, _) = self.nested(|s| {
+                        s.leave(Stmt::Unwind);
+                    });
+                    self.push(Stmt::If {
+                        cond: failed,
+                        then,
+                        else_: Vec::new(),
+                    });
+                }
+                value
             }
         })
     }

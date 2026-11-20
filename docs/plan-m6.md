@@ -530,6 +530,85 @@ cek Linux hanya diperlukan di T226.
   database driver lain; ukuran binary yang tidak memakai SQLite tidak
   naik. Kalau runtime berubah: `bench/check.sh --stats-only` dan Linux
   arm64 `--quick`.
+
+  Catatan hasil (2026-11-20):
+  - **Letak SQLite (D147): di `hex-runtime`.** `rusqlite` 0.42 dengan
+    SQLite bawaan menjadi dependency runtime. `sqlite.rs` adalah crate
+    native yang lama, dipindah dengan `git mv` dan tetap ditulis dengan
+    `hex-ffi` (`#[export(blocking)]`), jadi runtime sekarang bergantung
+    pada `hex-ffi`. Simbolnya `hex_export_hex_runtime_sqlite*`; deklarasi
+    tanpa isi di `Sqlite.Native` dipetakan ke sana lewat tabel `RUNTIME`
+    codegen, dan pemanggilannya menanyakan `hex_native_failed`, seperti
+    crate `[native]`.
+  - **Bentuk file (D147): satu file per driver.** `lib/hex/sqlite.hex`
+    dan `lib/hex/postgres.hex` (1.063 baris; `Scram`, `Wire`, `Named`,
+    `Config` dan `Connection` menjadi modul bersarang yang tidak `pub`).
+    Nilai di akar modul bawaan di samping modul bersarangnya jalan tanpa
+    perubahan compiler.
+  - **`Sql.t<'d>`:** parameter yang hanya menjadi tanda diterima apa
+    adanya. Tipe tandanya `pub opaque type dialect = Dialect`, dan `t =
+    Sql.t<dialect>` di tiap driver.
+  - **Yang dihapus:** `Sql.connect`, `schemeOf`, `noDriver` dan
+    konstruktor `NoDriver` di `sql.hex`; `sql_drivers` di loader dan
+    resolver, `check_sql_drivers` di checker, dan fungsi `Sql.connect(drivers)`
+    yang ditulis codegen (modul penerus D87). `[sql] schemes` masih dibaca
+    parser dan diabaikan sampai T223.
+  - **Error baru** (snapshot `the_driver_opens_the_database`):
+    `Sql.connect` (saran `Postgres.connect` atau `Sqlite.connect`),
+    `Postgres.Driver` dan `Sqlite.Driver` (dengan perbaikan cepat yang
+    membuang `.Driver`), `Sql.t` tanpa dialek, dan fungsi untuk
+    `Postgres.t` yang diberi `Sqlite.t` ("expected
+    `Sql.t<Postgres.dialect>`, found `Sql.t<Sqlite.dialect>`").
+  - **Migrasi:** `examples/m5/links` tanpa `[dependencies]`, `[registry]`
+    dan `hex.lock` (`Store.prepare` generik, aplikasinya `Sqlite.t`),
+    `bench/db` (driver dipilih di `main`, `run` dikompilasi sekali per
+    driver), dan test. `packages/` dihapus seluruhnya.
+  - **Test:** yang hilang `sql_connect_finds_drivers_by_scheme` dan dua
+    test "driver dari registry"; crate native dari registry tetap diuji
+    test lain (`a_registry_package_carries_its_native_crate`,
+    `native_crates_from_a_registry_build_locked`). Yang baru: driver
+    pihak ketiga dengan dialeknya sendiri di samping `Sqlite`
+    (`a_third_party_driver_has_its_own_dialect`), dan
+    `only_a_program_that_names_sqlite_holds_it`.
+  - **Ukuran binary** (build tanpa `--release`, runtime `--release`;
+    "sebelum" memakai paket lama sebagai dependency `path`):
+
+    | program | macOS arm64 | `--target aarch64-linux` |
+    |---|---|---|
+    | hello | 867.368 → 867.592 byte | 9.254.760 → 7.644.752 |
+    | hanya Postgres | 3.012.960 → 3.012.544 | 11.464.672 → 9.850.520 |
+    | hanya SQLite | 3.900.080 → 2.840.272 | 35.736.000 → 9.615.088 |
+
+    - Program yang tidak menyebut `Sqlite` tidak membawa SQLite; 224
+      byte di hello macOS datang dari runtime, asalnya tidak dicari.
+    - Program SQLite mengecil karena tidak lagi membawa `staticlib`
+      kedua dengan pustaka standar Rust-nya sendiri.
+    - **Linux:** `scripts/zig-cc` sekarang memberi `-g0`. Tanpa itu `zig
+      cc` memberi C info debug, dan linker menyimpan info debug kode yang
+      dibuangnya, jadi setiap binary membawa 7,3 MB DWARF SQLite (hello
+      16,6 MB). Angka Linux di tabel turun juga karena C lain (`ring`)
+      ikut tanpa info debug. Tanpa bagian `.debug_*`, hello Linux
+      1.163.256 → 1.183.336 byte.
+    - Arsip runtime: macOS 28,6 → 31,5 MB, aarch64-linux 40,9 → 41,8 MB.
+  - **Dibersihkan dari disk:** `target/hex-sqlite` (1,5 GB) dan
+    `packages/sqlite/native/target` (680 MB), hasil build lama yang tidak
+    dipakai lagi.
+  - **Batasan yang diketahui:**
+    - binary Linux hasil `--target` masih membawa sekitar 6,5 MB info
+      debug dari musl dan pustaka standar Rust (hello 7,6 MB, 1,2 MB
+      tanpanya). Itu sudah begitu sebelum tugas ini; belum ada tugasnya;
+    - `sql_schemes` di manifest dan `Dep` tinggal tanpa pembaca, sampai
+      T223;
+    - pesan driver Postgres masih menyebut dirinya `hex/postgres`.
+  - **Verifikasi (macOS):** `cargo test` penuh 781 lolos dan 1 gagal
+    (`formatting_twice_changes_nothing`: dua deklarasi di `sqlite.hex`
+    lebih dari 80 kolom); sesudah dibetulkan, test itu dan test SQLite
+    lolos, dan suite penuh tidak diulang. `scripts/postgres.sh` (server
+    PostgreSQL 17 di Docker) lolos. `bench/check.sh --stats-only` tanpa
+    regresi. A/B kecepatan `bench/db` tidak dijalankan: kode SQLite-nya
+    sama, hanya pindah crate.
+  - **Linux arm64 `--quick`:** berjalan saat commit ini dibuat; hasilnya
+    dicatat di commit berikutnya, dan kotak tugas ini dicentang di sana.
 - [ ] **T223: Scope `hex/` tertutup** (D136 poin 1), sesudah T226
   (D146): sebelum T226 driver dan `examples/m5` masih memakai paket
   `hex/...` dan `[sql] schemes`, jadi tugas ini akan merusak build:
