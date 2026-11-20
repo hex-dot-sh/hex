@@ -62,7 +62,7 @@ Masih di sini (2026-11-14):
 | D132 | diputuskan | T202 (bagian 1 dan 2); array record datar: M6 |
 | D136 | diputuskan; poin 2 dan sebagian rinciannya digantikan D138 | M6: F0b (T219–T227) |
 | D137 | diputuskan | M6: T179–T183 (`Query` di compiler, terpisah) |
-| D138 | diputuskan; dua rincian usulan | M6: F0b (modul dengan nama, tanpa `import`) |
+| D138 | diputuskan | M6: F0b (modul dengan nama, tanpa `import`) |
 
 ---
 
@@ -2727,8 +2727,7 @@ Masih di sini (2026-11-14):
      error "not imported" dan import ganda, (f), (i) baris import dari
      `hex html-to-hex`, dan (j) deriving yang butuh import. Rincian (h):
      contoh di spec tetap tanpa baris import.
-- **Rincian yang diusulkan** (belum dikonfirmasi; diputuskan sebelum
-  tugas resolver di F0b):
+- **Rincian,** diputuskan Damaera 2026-11-20 sesuai usulan:
   - (a) **Siapa yang menang kalau nama sama:** modul paket sendiri, lalu
     nama dari `hex.toml`, lalu modul bawaan, tanpa error. Dengan urutan
     ini modul bawaan baru di rilis compiler berikutnya tidak pernah
@@ -2750,7 +2749,7 @@ Masih di sini (2026-11-14):
   dan dead-strip untuk runtime).
 - **Yang harus diubah:** spec seperti D136 minus sintaks import
   (reference §1 dan §9 tidak mendapat `import`; §13 tetap dengan `as`,
-  ditambah `[modules]` dan `[sql] drivers` kalau rinciannya disetujui);
+  ditambah `[modules]` dan `[sql] drivers`);
   `docs/plan-m6.md` fase F0b: T221 batal, T222–T225 mengecil.
-- **Status:** diputuskan (Damaera, 2026-11-20); rincian (a) dan (b)
-  usulan
+- **Status:** diputuskan (Damaera, 2026-11-20), termasuk rincian (a)
+  dan (b)

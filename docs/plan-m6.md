@@ -129,7 +129,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
-| D136, D138 | Std inti (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`) di `lib/core`, sisanya modul bawaan `hex/...` di `lib/hex`, termasuk `hex/postgres` dan `hex/sqlite`; modul bawaan dipakai dengan namanya, tanpa `import` (D138 menggantikan D136 poin 2), dan paket pihak ketiga dengan nama dari `hex.toml` (D73, `as`); file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` hanya di file test; `fsError`, `flagError`, `httpError` keluar dari prelude (k); `hex/query` dan `Http.Reply` (m); test penjaga lapisan (n). Rincian D138 (a) urutan nama dan `[modules]`, (b) `[sql] drivers`, masih usulan | T219–T227 (T221 batal) |
+| D136, D138 | Std inti (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`) di `lib/core`, sisanya modul bawaan `hex/...` di `lib/hex`, termasuk `hex/postgres` dan `hex/sqlite`; modul bawaan dipakai dengan namanya, tanpa `import` (D138 menggantikan D136 poin 2), dan paket pihak ketiga dengan nama dari `hex.toml` (D73, `as`); file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` hanya di file test; `fsError`, `flagError`, `httpError` keluar dari prelude (k); `hex/query` dan `Http.Reply` (m); test penjaga lapisan (n). Nama yang sama: paket sendiri, lalu `hex.toml`, lalu bawaan, dengan `[modules]` untuk memberi nama lain ke modul bawaan (D138 a); `[sql] drivers` menentukan driver yang di-link (D138 b) | T219–T227 (T221 batal) |
 | D137 | Penerjemah `Query` ke SQL tetap di compiler dan saat build (D102), sebagai modul sendiri di atas lapisan refleksi D112, dengan setiap dialek di belakang satu antarmuka; pindah ke `hex/query` ditinjau di M7 | T179–T183 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
@@ -261,8 +261,8 @@ cek Linux hanya diperlukan di T226.
     dan `Fuzz` hanya di file test), §8 (paket resmi menjadi bawaan), dan
     kolom path di setiap tabel modul §3–§7;
   - reference §9 (urutan nama modul: paket sendiri, `hex.toml`, bawaan)
-    dan §13 (`hex.toml`: `as` tetap, `[modules]` dan `[sql] drivers`
-    kalau rincian D138 disetujui; test di `.test.hex`); reference §1
+    dan §13 (`hex.toml`: `as` tetap, `[modules]` dan `[sql] drivers`;
+    test di `.test.hex`); reference §1
     tidak berubah, karena tidak ada kata kunci baru;
   - D86 ditandai digantikan oleh D136 di arsipnya; D73 tetap berlaku.
 
@@ -283,8 +283,7 @@ cek Linux hanya diperlukan di T226.
 
   Test: `cargo test` penuh tanpa snapshot yang berubah, kecuali path file
   di pesan error.
-- [ ] **T222: Urutan nama modul dan `[modules]`** (D138 rincian a, sesudah
-  dikonfirmasi):
+- [ ] **T222: Urutan nama modul dan `[modules]`** (D138 rincian a):
   - nama modul dicari di paket sendiri, lalu `hex.toml`, lalu modul
     bawaan; modul sendiri atau dependency yang bernama sama dengan modul
     bawaan menutupnya tanpa error;
@@ -320,7 +319,7 @@ cek Linux hanya diperlukan di T226.
   - compiler mengenal `postgres://`, `postgresql://` dan `sqlite:` untuk
     `Sql.connect` tanpa `[dependencies]`; modul driver D87 dibuat dari
     driver bawaan ditambah `[sql] schemes` dependency;
-  - driver yang di-link (D138 rincian b, sesudah dikonfirmasi):
+  - driver yang di-link (D138 rincian b):
     `hex/postgres` selalu, `hex/sqlite` kalau ada di `[sql] drivers` atau
     dipanggil langsung dengan namanya; scheme yang driver-nya tidak ikut
     memberi error yang menyebut baris `hex.toml`-nya. Ukuran binary
@@ -756,8 +755,8 @@ penerjemah.
   diubah tugas lain tidak didokumentasikan bersamaan.
 - **F0b sesudah T191,** dan sebelum T192, F1, F2, F6 dan F7. Urutannya
   T219, T220, T222, lalu T223, T226, T227 dan T224 satu per satu
-  (semuanya menyentuh resolver atau loader), dan T225 terakhir. T222 dan
-  T226 menunggu rincian D138 (a) dan (b). F6 (SQL bertipe) menunggu
+  (semuanya menyentuh resolver atau loader), dan T225 terakhir. F6 (SQL
+  bertipe) menunggu
   T226, karena `Query` dibangun di atas driver bawaan.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
   `lib/std` dan modul runtime masing-masing.
