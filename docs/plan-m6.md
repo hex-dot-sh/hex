@@ -500,7 +500,7 @@ cek Linux hanya diperlukan di T226.
   - `cargo test` penuh (sub-agen): 778 lolos dan 1 gagal karena snapshot
     yang ditulis sebelum satu pesan diubah; sesudah dibetulkan file
     test itu lolos (54). Suite penuh tidak diulang sesudah itu.
-- [ ] **T226: `hex/postgres` dan `hex/sqlite` bawaan** (D136 poin 1 dan
+- [x] **T226: `hex/postgres` dan `hex/sqlite` bawaan** (D136 poin 1 dan
   7, D140 rincian 1–4; menggantikan D86 dan D87), sebelum T223 (D146):
   - letak SQLite diputuskan dulu (D136 poin 7): ukuran binary hello world
     dan `examples/m5` diukur dengan dan tanpa SQLite di-link;
@@ -607,8 +607,14 @@ cek Linux hanya diperlukan di T226.
     PostgreSQL 17 di Docker) lolos. `bench/check.sh --stats-only` tanpa
     regresi. A/B kecepatan `bench/db` tidak dijalankan: kode SQLite-nya
     sama, hanya pindah crate.
-  - **Linux arm64 `--quick`:** berjalan saat commit ini dibuat; hasilnya
-    dicatat di commit berikutnya, dan kotak tugas ini dicentang di sana.
+  - **Linux arm64 `--quick`** (Docker): lolos, 781 test, termasuk
+    `only_a_program_that_names_sqlite_holds_it` pada binary yang di-link
+    `cc` di Linux. Percobaan pertama berhenti sebelum test jalan: linker
+    dimatikan karena kehabisan memori saat beberapa binary test di-link
+    bersamaan (`ld terminated with signal 9`); dengan
+    `CARGO_BUILD_JOBS=2` lolos. Ukuran binary Linux yang di-link di
+    mesinnya sendiri tidak diukur. Build silang penuh (`scripts/cross.sh`)
+    dan x86-64 menunggu akhir fase.
 - [ ] **T223: Scope `hex/` tertutup** (D136 poin 1), sesudah T226
   (D146): sebelum T226 driver dan `examples/m5` masih memakai paket
   `hex/...` dan `[sql] schemes`, jadi tugas ini akan merusak build:
