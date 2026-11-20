@@ -60,8 +60,9 @@ Masih di sini (2026-11-14):
 | D130 | (b) dan (c) diputuskan | selesai: T206 dan T207 |
 | D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
 | D132 | diputuskan | T202 (bagian 1 dan 2); array record datar: M6 |
-| D136 | diputuskan, termasuk (j)–(n); rincian (a)–(i) usulan | M6: F0b (T219–T227) |
+| D136 | diputuskan; poin 2 dan sebagian rinciannya digantikan D138 | M6: F0b (T219–T227) |
 | D137 | diputuskan | M6: T179–T183 (`Query` di compiler, terpisah) |
+| D138 | diputuskan; dua rincian usulan | M6: F0b (modul dengan nama, tanpa `import`) |
 
 ---
 
@@ -2634,8 +2635,11 @@ Masih di sini (2026-11-14):
   (a) hanya untuk driver pihak ketiga. Rencana: fase F0b di
   `docs/plan-m6.md` (T219–T227).
 - **Status:** diputuskan (Damaera, 2026-11-20), termasuk driver bawaan
-  dan `.test.hex` (poin 1, 3, 6, 7), dan rincian (j)–(n); rincian
-  (a)–(i) usulan, dikonfirmasi sebelum T221.
+  dan `.test.hex` (poin 1, 3, 6, 7), dan rincian (j)–(n). **Sebagian
+  digantikan D138 (2026-11-20):** poin 2 (sintaks `import`), kata "lewat
+  import" di poin 4, dan rincian (b), (e), (f), (i) dan (j) tidak berlaku
+  lagi; (c), (h) dan (l) berubah; sisanya tetap. Rincian (a), (d) dan (g)
+  masih usulan.
 
 ## [2026-11-20] D137. Di mana penerjemah `Query` ke SQL berada (F6)
 - **Konteks:** D102 memutuskan `Query.*` dengan lambda yang
@@ -2674,3 +2678,79 @@ Masih di sini (2026-11-14):
   yang hanya memakai lapisan refleksi D112, dengan setiap dialek di
   belakang satu antarmuka. Pindah ke `hex/query` ditinjau di M7.
 - **Status:** diputuskan (Damaera, 2026-11-20)
+
+## [2026-11-20] D138. Modul di luar inti dipakai dengan namanya, tanpa `import` (menggantikan D136 poin 2)
+- **Konteks:** D136 poin 2 mewajibkan `module X = import "hex/..."` di
+  setiap file. Saat ditinjau lagi, Damaera menanyakan pengulangan baris
+  itu di banyak file dan alias (`hex/http` sebagai `HexHttp` kalau ada
+  `acme/http`), lalu: Hex sudah memuat modul secara otomatis, jadi
+  `import` di bahasa bisa membingungkan; bukankah lebih baik terpusat di
+  `hex.toml`? Keberatannya berdasar: modul paket sendiri sudah otomatis
+  (`src/store.hex` adalah `Store`, reference §9), jadi `import` per file
+  memberi dua cara untuk hal yang sama. Belum ada kode F0b yang ditulis.
+- **Pembanding:** OCaml dan ReScript tidak punya `import` di kode:
+  `Stdlib` selalu ada, pustaka lain didaftar di berkas build (`dune`,
+  `rescript.json`), termasuk `unix` dan `str` yang bawaan. Rust sejak
+  2018: dependency di `Cargo.toml`, namanya terlihat di seluruh crate.
+  Go dan Node: import per file.
+- **Opsi:**
+  - (A) **Terpusat, bawaan otomatis:** tanpa sintaks `import`. Modul
+    bawaan dipakai dengan nama bakunya (`Http`, `Sql`) tanpa ditulis di
+    mana pun; `hex.toml` hanya untuk paket pihak ketiga dan nama lain.
+  - (B) **Terpusat, wajib didaftar,** seperti OCaml: setiap modul di luar
+    inti, termasuk bawaan, didaftar di `hex.toml` sebelum bisa dipakai.
+    `hex.toml` jadi manifes lengkap dan soal driver SQL selesai sendiri,
+    tetapi program satu file tanpa `hex.toml` tidak bisa memakai `Http`,
+    dan test repo yang membangun program satu file perlu `hex.toml`.
+  - (C) **Import per file** (D136 poin 2), ditutup tooling yang menambah
+    dan membuang import otomatis.
+- **Keputusan (Damaera, 2026-11-20):** (A), "simple".
+  1. **Tidak ada `import`.** `import` tidak menjadi kata kunci, dan
+     `module X = import "..."` tidak ada. Nama modul dicari seperti di
+     M5: modul paket sendiri, nama dari `hex.toml`, lalu modul bawaan.
+  2. **Modul bawaan** (`hex/http`, `hex/sql`, `hex/fs`, dan seterusnya,
+     D136 poin 1 dan 4) terlihat dengan nama bakunya di setiap file,
+     tanpa `hex.toml`. Path `hex/<nama>` tetap ada sebagai nama resminya:
+     di dokumentasi, di letak file (`lib/hex/`), dan di `hex.toml` saat
+     diberi nama lain.
+  3. **Paket pihak ketiga** terlihat dengan nama dari `hex.toml` seperti
+     D73 (segmen terakhir, atau `as`), yang berlaku lagi. D80 tetap:
+     tiap paket hanya melihat dependency-nya sendiri.
+  4. **Yang tetap dari D136:** semua `hex/...` dan driver bawaan
+     compiler, registry menolak scope `hex/` (poin 1); daftar modul inti
+     (poin 4), sekarang sebagai pemisahan di repo dan dokumentasi
+     (`lib/core` dan `lib/hex`, rincian g dan n), bukan sebagai aturan
+     siapa yang perlu ditulis; `.test.hex` dengan `Test`, `Bench`, `Fuzz`
+     hanya di file test (poin 6); SQLite (poin 7); tipe error keluar
+     dari prelude (k); `Query` dan `Http.Reply` (m).
+  5. **Yang gugur dari D136:** poin 2; rincian (b) letak import, (e)
+     error "not imported" dan import ganda, (f), (i) baris import dari
+     `hex html-to-hex`, dan (j) deriving yang butuh import. Rincian (h):
+     contoh di spec tetap tanpa baris import.
+- **Rincian yang diusulkan** (belum dikonfirmasi; diputuskan sebelum
+  tugas resolver di F0b):
+  - (a) **Siapa yang menang kalau nama sama:** modul paket sendiri, lalu
+    nama dari `hex.toml`, lalu modul bawaan, tanpa error. Dengan urutan
+    ini modul bawaan baru di rilis compiler berikutnya tidak pernah
+    merusak program yang sudah punya nama itu. Modul bawaan yang
+    tertutup tetap bisa dipakai lewat nama lain:
+    `[modules] HexHttp = "hex/http"` di `hex.toml`. `[modules]` hanya
+    untuk modul bawaan; paket pihak ketiga memakai `as` (D73). Nama
+    modul inti (`Array`, `Json`) tidak bisa ditutup, seperti sekarang.
+  - (b) **Driver SQL yang di-link** (menggantikan D136 l): `Sql.connect`
+    baru tahu scheme-nya saat jalan, dan tanpa import tidak ada lagi
+    tanda "driver ini dipakai" di kode. Usulan: `[sql] drivers =
+    ["hex/sqlite"]` di `hex.toml`; tanpa itu hanya `hex/postgres` (yang
+    ditulis dalam Hex) yang ikut. Scheme yang driver-nya tidak ikut
+    memberi error yang menyebut baris itu. Driver yang dipanggil
+    langsung dengan namanya (`Sqlite.open`) ikut tanpa perlu didaftar.
+- **Yang tidak didapat:** "std hanya inti" tidak terlihat di kode
+  pengguna; `Http` tetap bisa dipakai tanpa menulis apa pun. Binary
+  tetap hanya membawa yang dipakai (fungsi yang terjangkau dari `main`,
+  dan dead-strip untuk runtime).
+- **Yang harus diubah:** spec seperti D136 minus sintaks import
+  (reference §1 dan §9 tidak mendapat `import`; §13 tetap dengan `as`,
+  ditambah `[modules]` dan `[sql] drivers` kalau rinciannya disetujui);
+  `docs/plan-m6.md` fase F0b: T221 batal, T222–T225 mengecil.
+- **Status:** diputuskan (Damaera, 2026-11-20); rincian (a) dan (b)
+  usulan

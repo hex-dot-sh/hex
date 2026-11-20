@@ -8,8 +8,9 @@ htmx 4 dengan ekstensi resminya (D134 masih terbuka). Usulan U1–U12 diputuskan
 hari itu juga sebagai D105–D108. Sesudahnya ditambah routing bertipe
 (D109), workspace (D110) dan dependency git (D111). D102 diputuskan
 hari itu juga. D25 masih terbuka. **Ditambah 2026-11-20 (D136):** std
-dipecah menjadi inti yang global dan modul `hex/...` yang di-import
-dengan `module X = import "..."` (fase F0b). **Ditinjau 2026-11-20:**
+dipecah menjadi inti dan modul bawaan `hex/...` (fase F0b); sintaks
+`import` dari D136 dibatalkan hari itu juga oleh D138, jadi modul bawaan
+tetap dipakai dengan namanya. **Ditinjau 2026-11-20:**
 apa yang seharusnya di compiler dan apa yang di `hex/...`; hasilnya
 rincian (j)–(n) di D136 dan D137, diputuskan hari itu juga, dan catatan
 "Dari review" di tugas yang terkena. Rencana M5 ada di
@@ -27,7 +28,7 @@ Sumber:
 - D25 (`Fs.open`), D86–D87 (driver `Sql`), D88 (target), D92 (`Date`),
   D95 (`Sql` seperti Turso), D101 (diganti D133), D102 (SQL bertipe),
   D104 (`Http.Body`), D133 dan D134 (htmx 4, tanpa Alpine dan island),
-  D136 (std inti dan import).
+  D136 (std inti dan modul bawaan), D138 (tanpa `import`).
 
 ## Titik awal (perkiraan, saat M5 selesai)
 
@@ -64,10 +65,11 @@ rencana disetujui.
 
 M6 selesai kalau:
 
-- **std inti dan import (D136):** hanya modul inti yang global; modul
-  `hex/...` (termasuk `hex/postgres` dan `hex/sqlite`, tanpa `hex.toml`)
-  dan paket pihak ketiga dipakai lewat `module X = import "..."`, dan
-  file test bernama `.test.hex`, di semua kode repo, spec dan README;
+- **std inti dan modul bawaan (D136, D138):** `lib/core` dan `lib/hex`
+  terpisah dan dijaga test; modul `hex/...` (termasuk `hex/postgres` dan
+  `hex/sqlite`, tanpa `[dependencies]`) dipakai dengan namanya; tipe
+  error modul bawaan keluar dari prelude; dan file test bernama
+  `.test.hex`, di semua kode repo, spec dan README;
 - **web (D133, D134):**
   - `Alpine` sudah tidak ada di stdlib, `hex html-to-hex`, spec, README
     dan contoh;
@@ -127,7 +129,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
-| D136 | Std inti global (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`); semua `hex/...` bawaan compiler, termasuk `hex/postgres` dan `hex/sqlite`, lewat `module X = import "..."`, wajib per file, juga untuk paket pihak ketiga; `as` di `hex.toml` hilang; file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` tanpa import; migrasi langsung. Dari review: deriving butuh import modulnya (j); `fsError`, `flagError`, `httpError` keluar dari prelude (k); driver bawaan di-link hanya kalau di-import (l); `hex/query` dan `Http.Reply` (m); test penjaga lapisan (n). Rincian (a)–(i) dikonfirmasi sebelum T221 | T219–T227 |
+| D136, D138 | Std inti (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`) di `lib/core`, sisanya modul bawaan `hex/...` di `lib/hex`, termasuk `hex/postgres` dan `hex/sqlite`; modul bawaan dipakai dengan namanya, tanpa `import` (D138 menggantikan D136 poin 2), dan paket pihak ketiga dengan nama dari `hex.toml` (D73, `as`); file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` hanya di file test; `fsError`, `flagError`, `httpError` keluar dari prelude (k); `hex/query` dan `Http.Reply` (m); test penjaga lapisan (n). Rincian D138 (a) urutan nama dan `[modules]`, (b) `[sql] drivers`, masih usulan | T219–T227 (T221 batal) |
 | D137 | Penerjemah `Query` ke SQL tetap di compiler dan saat build (D102), sebagai modul sendiri di atas lapisan refleksi D112, dengan setiap dialek di belakang satu antarmuka; pindah ke `hex/query` ditinjau di M7 | T179–T183 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
@@ -162,18 +164,17 @@ lib/core    modul global (D136): prelude, angka, Math, Char, String, Bytes,
             Option, Result, Array, Map, Set, Iter, Error, Console, Json,
             Task, Shared, Channel
   iter
-lib/hex     modul hex/<nama>, lewat import (D136)
+lib/hex     modul bawaan hex/<nama>, dipakai dengan namanya (D138)
   postgres, sqlite   driver bawaan, dari packages/ (T226)
   path, process, toml, regex, compress
   htmx      Htmx untuk htmx 4 dan ekstensinya (D133, D134); tanpa Alpine
   http      ditambah Http.Reply (Reply.t<'a>), Http.routes, Http.client,
             Http.Call (D109, D136 m): tanpa path sendiri
   query     Query.* (D102), path hex/query (D136 m)
-hex-syntax
-  import    module X = import "..." (D136)
 hex-types
   stdlib    tabel modul global dan modul hex/..., masing-masing dengan path
-  resolve   alias import per file; dependency lewat kunci di hex.toml
+  resolve   urutan nama: paket sendiri, hex.toml, bawaan; [modules]
+            (D138 rincian a)
   route     @deriving(route): parse, Client, href; cek path (D109)
   deriving  @deriving(table), tipe insert
   reflect   lapisan refleksi internal (D112): field, atribut, varian,
@@ -237,114 +238,78 @@ kerja").
   - apakah contoh-contoh ini dijalankan `hex test` mengikuti D114, yang
     diputuskan sebelum tugas ini dimulai;
   - dikerjakan sesudah F0b, jadi file-nya sudah di `lib/core/` dan
-    `lib/hex/`, dan contoh untuk modul `hex/...` dimulai dengan baris
-    import-nya.
+    `lib/hex/`.
 
-### F0b. Std inti dan `import` (D136)
+### F0b. Std inti dan modul bawaan (D136, D138)
 
-Fase ini dikerjakan sesudah T191 dan sebelum T192, F1 dan F2. T191 dan
-fase ini sama-sama menyentuh lexer, parser, `hex fmt` dan LSP, jadi tidak
-dikerjakan bersamaan. Modul baru dari F1 dan F2 (`Path`, `Regex`, `Toml`,
-`Compress`, `Process`, `Mime`) langsung dibuat di `lib/hex/`, dan
-dokumentasi T192 langsung memakai import.
+Fase ini dikerjakan sesudah T191 dan sebelum T192, F1 dan F2. Modul baru
+dari F1 dan F2 (`Path`, `Regex`, `Toml`, `Compress`, `Process`, `Mime`)
+langsung dibuat di `lib/hex/`.
 
-Sampai T225, nama modul tanpa import masih diterima, supaya setiap
-tugas bisa lolos `cargo test` tanpa menyentuh semua kode sekaligus. Ini
-hanya keadaan sementara di dalam repo, bukan masa transisi untuk
-pengguna (D136 poin 5): T225 memindahkan semua kode dan menutupnya.
+D138 (2026-11-20) menggantikan sintaks `import` dari D136: modul bawaan
+tetap dipakai dengan namanya, seperti di M5, jadi fase ini tidak lagi
+menyentuh lexer dan parser, dan tidak ada migrasi import. T221 batal dan
+nomornya tidak dipakai lagi; T222–T225 mengecil.
 
 Fase ini tidak menyentuh codegen atau runtime, kecuali T226 kalau SQLite
-masuk ke `hex-runtime` (D136 poin 7). `bench/check.sh` dan cek Linux
-hanya diperlukan di T226; T225 memeriksa bahwa snapshot codegen tidak
-berubah.
+masuk ke `hex-runtime` (D136 poin 7). `bench/check.sh --stats-only` dan
+cek Linux hanya diperlukan di T226.
 
-- [ ] **T219: Spec D136.** Tidak ada kode di tugas ini.
-  - stdlib §1 (prinsip: modul inti dipakai dengan nama, modul lain lewat
-    import), §2 (lapisan: inti global, `hex/...` bawaan, paket pihak
-    ketiga), §7 (`.test.hex`, `Test`, `Bench` dan `Fuzz` tanpa import),
-    §8 (paket resmi menjadi bawaan), dan kolom path di setiap tabel modul
-    §3–§7;
-  - reference §1 (kata kunci `import`), §9 (`module X = import "..."`,
-    letak import, path untuk bawaan dan dependency), §13 (`hex.toml`
-    tanpa `as` dan tanpa `hex/...`, contoh `module Pg = import
-    "hex/postgres"`, test di `.test.hex`);
-  - overview dan contoh file utuh di spec diberi baris import (D136
-    rincian h);
-  - D73 dan D86 ditandai digantikan oleh D136 di arsipnya.
+- [ ] **T219: Spec D136 dan D138.** Tidak ada kode di tugas ini.
+  - stdlib §1 dan §2 (lapisan: inti, modul bawaan `hex/...` yang dipakai
+    dengan namanya, paket pihak ketiga), §7 (`.test.hex`, `Test`, `Bench`
+    dan `Fuzz` hanya di file test), §8 (paket resmi menjadi bawaan), dan
+    kolom path di setiap tabel modul §3–§7;
+  - reference §9 (urutan nama modul: paket sendiri, `hex.toml`, bawaan)
+    dan §13 (`hex.toml`: `as` tetap, `[modules]` dan `[sql] drivers`
+    kalau rincian D138 disetujui; test di `.test.hex`); reference §1
+    tidak berubah, karena tidak ada kata kunci baru;
+  - D86 ditandai digantikan oleh D136 di arsipnya; D73 tetap berlaku.
 
   Bisa digabung dengan T154 kalau keduanya dikerjakan di hari yang sama.
 - [ ] **T220: `lib/std` dipecah menjadi `lib/core` dan `lib/hex`** (D136
   rincian g), tanpa perubahan perilaku:
   - file dipindah dengan `git mv`;
-  - `hex-types/src/stdlib.rs`: tabel modul global dan tabel modul `hex/...`
+  - `hex-types/src/stdlib.rs`: tabel modul inti dan tabel modul `hex/...`
     dengan path-nya (`"hex/http"`), `is_source`, `root`, dan
     `template_instance`;
   - rujukan ke `lib/std` di `hex-lsp`, `hex-cli` (`native.rs`, `hex doc`),
-    `hex-codegen`, komentar `hex-runtime`, dan test.
+    `hex-codegen`, komentar `hex-runtime`, dan test;
+  - `fsError`, `flagError` dan `httpError` pindah dari `prelude.hex` ke
+    `Fs`, `Flag` dan `Http` (D136 k), dengan nama lamanya tetap terlihat
+    global sampai T225;
+  - satu test repo yang gagal kalau file di `lib/core` menyebut modul
+    `lib/hex` (D136 n).
 
   Test: `cargo test` penuh tanpa snapshot yang berubah, kecuali path file
   di pesan error.
+- [ ] **T222: Urutan nama modul dan `[modules]`** (D138 rincian a, sesudah
+  dikonfirmasi):
+  - nama modul dicari di paket sendiri, lalu `hex.toml`, lalu modul
+    bawaan; modul sendiri atau dependency yang bernama sama dengan modul
+    bawaan menutupnya tanpa error;
+  - `[modules] HexHttp = "hex/http"` memberi nama lain ke modul bawaan,
+    termasuk tipe (`HexHttp.Request.t`), submodul dan `open`;
+  - pengecekan fungsi khusus (`is_stdlib`, misalnya `Sql.rows`) dan kode
+    yang ditulis compiler (`@deriving(sql)`, `@deriving(flags)`, modul
+    driver D87) mengenali modul bawaan lewat identitas, jadi tetap benar
+    saat namanya tertutup atau diganti;
+  - error: path `hex/...` yang tidak ada (dengan "did you mean"), nama di
+    `[modules]` yang sama dengan modul sendiri, modul inti atau nama
+    lain di `hex.toml`.
 
-  Dari review (D136 n): satu test repo yang gagal kalau file di
-  `lib/core` menyebut modul `lib/hex`. Sekarang hanya `prelude.hex` yang
-  melanggarnya, lewat `httpError`, jadi `fsError`, `flagError` dan
-  `httpError` pindah ke `Fs`, `Flag` dan `Http` di tugas ini (D136 k),
-  dengan nama lamanya tetap terlihat global sampai T225, seperti nama
-  modul tanpa import.
-- [ ] **T221: Sintaks `module X = import "..."`** (D136 poin 2, rincian
-  b):
-  - `import` di daftar kata kunci lexer;
-  - item baru di AST dengan nama, path dan span-nya;
-  - import di dalam `module X = { ... }` atau sesudah item lain adalah
-    error parser yang menyarankan memindahkannya ke atas file;
-  - `hex fmt` mencetaknya apa adanya, satu per baris, dengan satu baris
-    kosong sesudah kelompok import;
-  - rincian (a)–(i) D136 dikonfirmasi Damaera sebelum mulai; (j)–(n)
-    sudah diputuskan.
-
-  Test: snapshot parser untuk import yang sah, path bukan string, nama
-  huruf kecil, dan import di tempat yang salah; `hex fmt` stabil.
-- [ ] **T222: Resolver untuk modul `hex/...`** (D136 poin 1, 2, 4,
-  rincian e, f):
-  - alias import terlihat di seluruh file yang meng-import-nya saja;
-  - `module H = import "hex/http"` memberi modul yang sama dengan
-    `Http`, termasuk tipe (`H.Request.t`), submodul (`H.Middleware`), dan
-    `open H`;
-  - pengecekan fungsi khusus (`is_stdlib`, misalnya `Sql.rows`) mengenali
-    definisi lewat identitas, jadi alias dengan nama lain tetap dikenali;
-  - file di `lib/` saling melihat tanpa import, dan kode yang ditulis
-    compiler (`@deriving(sql)`, `@deriving(flags)`, modul driver D87)
-    menunjuk modul bawaan langsung;
-  - error dan peringatan dari rincian (e), kecuali "not imported", yang
-    baru menjadi error di T225.
-
-  Test: snapshot error per kasus (e); e2e yang sama dengan alias `Http`
-  dan alias lain; peringatan import yang tidak dipakai.
-
-  Dari review (D136 j): `@deriving(sql)` dan
-  `@deriving(flags)` di file yang tidak meng-import `hex/sql` atau
-  `hex/flag` adalah error yang menyarankan baris import-nya; snapshot
-  error per deriving. `@deriving(table)` dan `@deriving(route)`
-  mengikuti aturan yang sama di T179 dan T172.
-- [ ] **T223: Import untuk paket dependency** (D136 poin 1, 2, rincian
-  c):
-  - `module W = import "acme/widget"` mencari kunci `"acme/widget"` di
-    `hex.toml` paket yang meng-import (D80), termasuk dependency `path`;
-  - submodul paket lewat alias (`W.Pool`);
-  - `as` di `hex.toml` menjadi error yang menyarankan memilih nama di
-    baris import;
-  - `hex.toml` yang mendaftarkan nama `hex/...` adalah error yang
-    menyebut bahwa modul itu bawaan;
+  Test: snapshot error per kasus; e2e dengan `src/http.hex` milik sendiri
+  di samping `hex/http` yang diberi nama lain; `@deriving(sql)` di
+  program yang menutup nama `Sql`.
+- [ ] **T223: Scope `hex/` tertutup** (D136 poin 1):
+  - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
+    error yang menyebut bahwa modul itu bawaan;
   - `hex publish` dan registry menolak semua nama di scope `hex/`;
-  - driver pihak ketiga tetap ditemukan lewat `[sql] schemes` tanpa
-    import (D87 (a));
-  - T187 (workspace) dan T190 (git) ditulis sesudah tugas ini, dan
-    langsung memakai import.
+  - nama dependency tetap seperti D73 (segmen terakhir, atau `as`), dan
+    driver pihak ketiga tetap ditemukan lewat `[sql] schemes` (D87 (a)).
 
-  Test: `crates/hex-cli/tests/package.rs` untuk dependency registry dan
-  `path` (dengan paket uji di luar scope `hex/`), dua paket yang
-  sama-sama punya submodul `Pool`, dependency transitif yang tidak
-  terlihat (D80), dan snapshot error per kasus.
+  Test: `crates/hex-cli/tests/package.rs` dengan paket uji di luar scope
+  `hex/`, dan snapshot error.
 - [ ] **T226: `hex/postgres` dan `hex/sqlite` bawaan** (D136 poin 1, 3,
   7; menggantikan D86), sesudah T223:
   - letak SQLite diputuskan dulu (D136 poin 7): ukuran binary hello world
@@ -353,31 +318,32 @@ berubah.
     `packages/sqlite` (Hex dan crate native-nya) ke `lib/hex/sqlite/`
     ditambah runtime atau library jadi sesuai keputusan itu;
   - compiler mengenal `postgres://`, `postgresql://` dan `sqlite:` untuk
-    `Sql.connect` tanpa `hex.toml`; modul driver D87 dibuat dari driver
-    bawaan ditambah `[sql] schemes` dependency;
-  - dari review (D136 l): driver bawaan masuk modul driver
-    D87, dan ikut di-link, hanya kalau path-nya di-import di suatu file
-    program; scheme yang driver-nya tidak di-import memberi error yang
-    menyebut baris import-nya. Ukuran binary program yang hanya memakai
-    Postgres diukur dengan dan tanpa aturan ini;
+    `Sql.connect` tanpa `[dependencies]`; modul driver D87 dibuat dari
+    driver bawaan ditambah `[sql] schemes` dependency;
+  - driver yang di-link (D138 rincian b, sesudah dikonfirmasi):
+    `hex/postgres` selalu, `hex/sqlite` kalau ada di `[sql] drivers` atau
+    dipanggil langsung dengan namanya; scheme yang driver-nya tidak ikut
+    memberi error yang menyebut baris `hex.toml`-nya. Ukuran binary
+    program yang hanya memakai Postgres diukur dengan dan tanpa aturan
+    ini;
   - `packages/postgres`, `packages/sqlite` dan arsipnya di
     `packages/registry` dihapus; `examples/m5/links/hex.toml` tanpa
     `[dependencies]` untuk keduanya;
   - build silang (T141, `--target`) membawa SQLite untuk target itu.
 
   Test: test driver yang ada (SQLite di memori, Postgres di Docker)
-  tanpa `hex.toml`; `Sql.connect` dengan setiap scheme; `module Pg =
-  import "hex/postgres"` dipanggil langsung; ukuran binary yang tidak
-  memakai SQLite tidak naik. Kalau runtime berubah: `bench/check.sh
+  tanpa `[dependencies]`; `Sql.connect` dengan setiap scheme; driver
+  dipanggil langsung dengan namanya; ukuran binary yang tidak memakai
+  SQLite tidak naik. Kalau runtime berubah: `bench/check.sh
   --stats-only` dan Linux arm64 `--quick`.
-- [ ] **T227: File test `.test.hex`** (D136 poin 6), sesudah T222:
+- [ ] **T227: File test `.test.hex`** (D136 poin 6):
   - `hex test` mencari `*.test.hex`, dan nama modulnya diambil dari
     bagian sebelum `.test` (`store.test.hex` menguji `Store`, dengan
     akses ke item privat);
   - `_test.hex` menjadi error yang menyarankan nama barunya;
-  - `Test`, `Bench` dan `Fuzz` terlihat tanpa import hanya di file
-    `.test.hex`; di file lain memakainya adalah error "`Test` is only
-    available in `.test.hex` files";
+  - `Test`, `Bench` dan `Fuzz` terlihat hanya di file `.test.hex`; di
+    file lain memakainya adalah error "`Test` is only available in
+    `.test.hex` files";
   - `hex build` tetap tidak menyertakan file test; LSP, `hex fmt`, `hex
     doc` (fungsi `example`), `-cover` dan `-run` mengikuti nama baru;
   - file test di `examples/`, `packages/` dan `bench/` diganti nama
@@ -386,30 +352,20 @@ berubah.
   Test: snapshot error untuk `_test.hex` dan untuk `Test` di file biasa;
   `hex test` menemukan test, bench, fuzz dan example di `.test.hex`; test
   di file test melihat item privat modulnya.
-- [ ] **T224: Tooling untuk import** (D136 rincian e, i):
-  - LSP: completion path sesudah `import "` (modul bawaan dan kunci di
-    `hex.toml`), hover pada alias menampilkan path-nya, go-to-definition
-    ke file di `lib/hex/` atau paket;
-  - code action "add import" untuk modul yang belum di-import, yang
-    menambah baris di kelompok import (D82 diperluas);
-  - `hex doc`: halaman modul `hex/...` menampilkan baris import-nya;
-  - `hex html-to-hex` menulis baris import dan `open Html` untuk file
-    utuh.
+- [ ] **T224: Tooling untuk modul bawaan** (D138):
+  - LSP: hover pada nama modul menampilkan asalnya (`hex/http`, paket
+    sendiri, atau dependency), go-to-definition ke file di `lib/hex/`,
+    dan completion nama modul bawaan;
+  - `hex doc`: halaman modul bawaan menampilkan path-nya.
 
-  Test: test LSP untuk completion, hover dan code action; snapshot
-  `hex doc` dan `html_to_hex`.
-- [ ] **T225: Migrasi dan penutupan** (D136 poin 5):
-  - semua file `.hex` di `examples/`, `packages/` dan `bench/` (sekitar
-    48 file pada 2026-11-20) diberi import, ditulis dengan alat sekali
-    pakai yang memakai resolver, bukan tangan;
-  - file `_test.hex` diganti nama menjadi `.test.hex` (T227);
-  - kode Hex di dalam test Rust (sekitar 49 file di `crates/*/tests`) dan
-    snapshot-nya diperbarui;
-  - nama modul `hex/...` tanpa import menjadi error (rincian e), dan nama
-    global dari `hex.toml` (D73) dihapus;
-  - dari review (D136 k): nama global lama `fsError`, `flagError`,
-    `httpError` dan konstruktornya ditutup; pola yang memakainya di kode
-    repo dimigrasi oleh alat yang sama (`Fs.NotFound(_)`, atau `open`);
+  Test: test LSP untuk hover dan completion; snapshot `hex doc`.
+- [ ] **T225: Migrasi dan penutupan:**
+  - file `_test.hex` di `examples/`, `packages/`, `bench/` dan test
+    diganti nama menjadi `.test.hex` (T227);
+  - nama global lama `fsError`, `flagError`, `httpError` dan
+    konstruktornya ditutup (D136 k); pola yang memakainya di kode repo
+    dimigrasi dengan alat sekali pakai yang memakai resolver
+    (`Fs.NotFound(_)`, atau `open`);
   - README dan contoh di `CLAUDE.md` diperbarui.
 
   Test: `cargo test` penuh; snapshot codegen (`hex-codegen/tests`) tidak
@@ -574,7 +530,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   - Dari review: hanya lewat lapisan refleksi itu, tanpa aturan route di
     checker atau codegen di luarnya, supaya di M7 bisa pindah ke
     `lib/hex` tanpa ditulis ulang. `Reply` dan `Http.Call` di bawah
-    `Http` (D136 m), dan derive ini butuh import `hex/http` (D136 j).
+    `Http` (D136 m).
 
   Test:
   - snapshot error untuk `:param` tanpa field, tipe parameter yang tidak
@@ -799,11 +755,10 @@ penerjemah.
   T192 boleh berjalan sejajar dengan F1–F3, asalkan modul yang sedang
   diubah tugas lain tidak didokumentasikan bersamaan.
 - **F0b sesudah T191,** dan sebelum T192, F1, F2, F6 dan F7. Urutannya
-  T219, T220, T221, T222, lalu T223, T226, T227 dan T224 satu per satu
-  (semuanya menyentuh resolver atau loader), dan T225 terakhir. T225
-  menyentuh hampir semua contoh dan test, jadi tidak ada tugas lain yang
-  berjalan bersamaannya. F6 (SQL bertipe) menunggu T226, karena
-  `Query` dibangun di atas driver bawaan.
+  T219, T220, T222, lalu T223, T226, T227 dan T224 satu per satu
+  (semuanya menyentuh resolver atau loader), dan T225 terakhir. T222 dan
+  T226 menunggu rincian D138 (a) dan (b). F6 (SQL bertipe) menunggu
+  T226, karena `Query` dibangun di atas driver bawaan.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
   `lib/std` dan modul runtime masing-masing.
 - **F3:** T209 (hapus `Alpine`) boleh langsung sesudah T154. T210 dan
@@ -847,6 +802,7 @@ penerjemah.
   dari T172 dan T179 (D112).
 - **Runtime per modul `hex/...`:** binary tidak mengecil karena D136;
   memecah `hex-runtime` dengan feature flag (tanpa `rustls`, `h2` dan
-  `ring` untuk program yang tidak meng-import `hex/http`, `hex/tls` atau
+  `ring` untuk program yang tidak memakai `hex/http`, `hex/tls` atau
   `hex/crypto`) adalah keputusan terpisah, setelah M6.
-- **Destructuring modul** (`let {exec} = Sql`): tidak di M6 (D136 poin 2).
+- **Destructuring modul** (`let {exec} = Sql`): tidak di M6.
+- **`import` di bahasa:** dibatalkan (D138), bukan ditunda.
