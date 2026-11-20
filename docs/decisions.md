@@ -3485,3 +3485,69 @@ Masih di sini (2026-11-14):
   tidak menolong, karena `.test.hex` baru dikenal sesudah T227; jadi
   penggantian nama dipindah dari T225 ke T227 (Damaera, 2026-11-20).
 - **Status:** diputuskan (Damaera, 2026-11-20)
+
+## [2026-11-20] D147. Letak SQLite (D136 poin 7) dan bentuk file driver bawaan (T226)
+- **Konteks:** D136 poin 7 meminta letak SQLite diputuskan sebelum T226,
+  dengan ukuran binary yang tidak memakai SQLite sebagai dasarnya.
+  - (a) **Di `hex-runtime`:** `rusqlite` (SQLite bawaan) menjadi
+    dependency runtime; `libhex_runtime.a` selalu membawanya, dan linker
+    membuang yang tidak dipakai (`-dead_strip`, `--gc-sections`, T97).
+  - (b) **Library sendiri** (`libhex_sqlite.a` per target, dikirim di
+    samping `hex`), di-link hanya kalau `hex/sqlite` terjangkau dari
+    `main`.
+- **Pengukuran** (2026-11-20, runtime `--release` dibangun dua kali:
+  apa adanya, dan dengan `rusqlite` 0.42 ditambah satu fungsi `extern
+  "C"` yang membuka database, menyiapkan dan menjalankan query; program
+  `examples/m1/hello.hex`):
+
+  | | tanpa SQLite | SQLite di runtime |
+  |---|---|---|
+  | hello, macOS arm64, debug | 867.368 byte | 867.352 byte |
+  | hello, macOS arm64, `--release` | 849.704 | 849.688 |
+  | hello, `--target aarch64-linux`, tanpa info debug | 1.163.256 | 1.170.528 (+7 KB) |
+  | hello, `--target aarch64-linux`, seperti di-link sekarang | 9.254.760 | 16.605.504 (+7,35 MB) |
+  | `libhex_runtime.a`, macOS | 28,6 MB | 31,5 MB |
+  | `libhex_runtime.a`, aarch64-linux | 40,9 MB | 57,5 MB |
+  | waktu `hex build` hello | 0,10 s | 0,10 s |
+
+  - Kode SQLite yang tidak dipakai dibuang linker di kedua sistem: di
+    binary Linux tidak ada simbol `sqlite3_*` atau fungsi percobaannya.
+  - **Selisih 7,35 MB di Linux seluruhnya info debug** (DWARF) dari C
+    SQLite, yang tidak dibuang `--gc-sections`. Binary Linux hasil
+    `--target` memang membawa info debug: dari 9,25 MB hello, 7,97 MB
+    adalah bagian `.debug_*` (terutama musl dan C yang dibangun `zig
+    cc`). Itu sudah begitu sebelum tugas ini, dan bukan bagian T226.
+  - Belum diukur: Linux yang di-link `cc` di mesinnya sendiri (Docker);
+    diukur di cek Linux tugas ini.
+- **Yang membedakan keduanya selain ukuran:**
+  - (a) tidak butuh aturan link baru; build silang (`--target`)
+    membawa SQLite dengan sendirinya, karena ada di runtime target itu;
+    program yang memakai SQLite tidak membawa salinan kedua pustaka
+    standar Rust (sekarang crate native-nya `staticlib` sendiri).
+    Harganya: build runtime mengompilasi `sqlite3.c` (sekali, lalu
+    di-cache), dan arsip runtime bertambah 2,8 MB per target.
+  - (b) menjaga runtime tetap seperti sekarang, tetapi butuh satu
+    library lagi per target di samping `hex` dan di `runtimes/<target>/`,
+    serta aturan "link kalau modulnya terjangkau" di `hex build`, `hex
+    test` dan `hex dev`.
+- **Usulan:** (a), dengan C SQLite dibangun tanpa info debug supaya
+  binary Linux yang tidak memakainya tidak naik (dicek dengan ukuran
+  sebelum dan sesudah).
+- **Dipilih (Damaera, 2026-11-20):** (a), SQLite di `hex-runtime`.
+  Ditanyakan dulu apakah SQLite ikut ke build yang tidak memakainya:
+  tidak, menurut tabel di atas.
+- **Bentuk file** (rencana menulis `lib/hex/postgres/` dan
+  `lib/hex/sqlite/`): modul bawaan sekarang selalu satu file
+  (`stdlib.rs`, satu `include_str!` per modul), dan sejak D145 modul
+  adalah file.
+  - (i) **Satu file per driver:** `lib/hex/postgres.hex` (sekitar 1.150
+    baris; `Config`, `Wire`, `Scram`, `Named` dan `Connection` menjadi
+    modul bersarang yang tidak `pub`) dan `lib/hex/sqlite.hex`.
+    `connect` ada di akar file, di samping modul bersarangnya, seperti
+    `Http.serve` di samping `Http.Middleware`.
+  - (ii) Folder berisi beberapa file per modul bawaan: butuh konsep
+    baru di loader (file pembantu yang hanya terlihat dari modul
+    bawaannya).
+  - **Usulan:** (i).
+  - **Dipilih (Damaera, 2026-11-20):** (i), satu file per driver.
+- **Status:** diputuskan (Damaera, 2026-11-20)
