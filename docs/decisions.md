@@ -120,7 +120,9 @@ Masih di sini (2026-11-14):
   secara langsung.
 - **Keputusan:** (c) driver bisa dipanggil langsung, dan `Sql.connect(url)` diteruskan
   saat build lewat `[sql] schemes`.
-- **Status:** diputuskan (Damaera, 2026-11-13)
+- **Status:** diputuskan (Damaera, 2026-11-13). **Digantikan D140
+  (2026-11-20):** `Sql.connect` dan `[sql] schemes` dihapus; driver
+  dipanggil dengan namanya
 
 ## [2026-11-13] D88. Cross-compile dan Windows (M5)
 - **Konteks:** overview: `hex build --target` untuk build silang; v1
@@ -1020,7 +1022,11 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** reference "Deriving" (`@deriving(table)` dan
   atribut `@table.*`), stdlib §6 (`Query` di atas `Sql`), overview
   (perintah `hex db`), dan roadmap. Spec belum diperbarui (T154).
-- **Status:** diputuskan (Damaera, 2026-11-14)
+- **Status:** diputuskan (Damaera, 2026-11-14). **Sebagian digantikan
+  D140 (2026-11-20):** `[db] dialects` dan pilihan dialek saat jalan
+  tidak ada lagi (dialek dari tipe database, `Sql.t<'d>`); tabel
+  dikelompokkan dalam skema di kode, dengan `migrations/<nama>/` dan
+  `Query.migrate`
 
 ## [2026-11-14] D103. Doc comment `/** */`, dan contoh di setiap item stdlib
 - **Konteks:** reference §1 menjadikan `///` doc comment yang menempel ke
@@ -1651,7 +1657,9 @@ Masih di sini (2026-11-14):
   driver.
 - **Keputusan:** (b): `connect` ada di `src/driver.hex` paket driver,
   dipanggil langsung sebagai `Postgres.Driver.connect(url)`.
-- **Status:** diputuskan (Damaera, 2026-11-15)
+- **Status:** diputuskan (Damaera, 2026-11-15). Untuk driver bawaan
+  digantikan D140 (2026-11-20): `Postgres.connect` dan `Sqlite.connect`;
+  driver pihak ketiga tetap `X.Driver.connect`
 
 ## [2026-11-15] D117. Bagaimana crate `[native]` dari registry menemukan `hex-ffi` (T134)
 - **Konteks:** T134 menerbitkan `hex/sqlite` (crate Rust lewat
@@ -2646,6 +2654,8 @@ Masih di sini (2026-11-14):
   import" di poin 4, dan rincian (b), (e), (f), (i) dan (j) tidak berlaku
   lagi; (c), (h) dan (l) berubah; sisanya tetap. Rincian (a), (d) dan (g)
   masih usulan.
+  **Poin 3 digantikan D140 (2026-11-20):** `Sql.connect` dihapus, dan
+  compiler tidak mengenal skema URL.
 
 ## [2026-11-20] D137. Di mana penerjemah `Query` ke SQL berada (F6)
 - **Konteks:** D102 memutuskan `Query.*` dengan lambda yang
@@ -2683,7 +2693,9 @@ Masih di sini (2026-11-14):
   compiler dan SQL tetap dibuat saat build (D102), sebagai modul sendiri
   yang hanya memakai lapisan refleksi D112, dengan setiap dialek di
   belakang satu antarmuka. Pindah ke `hex/query` ditinjau di M7.
-- **Status:** diputuskan (Damaera, 2026-11-20)
+- **Status:** diputuskan (Damaera, 2026-11-20). D140 (5) menambah satu
+  hal: teks SQL per dialek ditulis saat generik dijadikan konkret, jadi
+  antarmuka dialek dipanggil juga dari `hex-codegen`
 
 ## [2026-11-20] D138. Modul di luar inti dipakai dengan namanya, tanpa `import` (menggantikan D136 poin 2)
 - **Konteks:** D136 poin 2 mewajibkan `module X = import "hex/..."` di
@@ -2758,7 +2770,8 @@ Masih di sini (2026-11-14):
   ditambah `[modules]` dan `[sql] drivers`);
   `docs/plan-m6.md` fase F0b: T221 batal, T222–T225 mengecil.
 - **Status:** diputuskan (Damaera, 2026-11-20), termasuk rincian (a)
-  dan (b)
+  dan (b). **Rincian (b) digantikan D140 (2026-11-20):** `[sql] drivers`
+  tidak ada; driver ikut kalau modulnya dipakai program
 
 ## [2026-11-20] D139. Paket dari git: sub-folder, `hex add`, `branch`, dan `[workspace.dependencies]` (F7)
 - **Konteks:** Damaera menanyakan cara memasang paket dari tempat lain
@@ -2944,7 +2957,7 @@ Masih di sini (2026-11-14):
   - (c) `Postgres.Sql.connect(url)`: paling panjang, dan `.Sql` tidak
     menambah arti.
 - **Dipilih (Damaera, 2026-11-20):** (a).
-- **Rincian yang diusulkan** (belum diputuskan):
+- **Rincian** (diusulkan, lalu diputuskan; lihat Keputusan):
   1. **Bentuk dan tipe.** Satu tipe `Sql.t<'d>`, dengan `'d` sebagai tanda
      dialeknya. Setiap driver punya tipe tanda `dialect` dan `t =
      Sql.t<dialect>`; `connect` bertipe `string => result<t,
@@ -3140,6 +3153,10 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** stdlib §6 dan §8, reference §13 (`hex.toml`
   tanpa `[sql]` dan `[db]`, folder `migrations/`); `docs/plan-m6.md`
   T219, T223, T226 dan T179–T184.
-- **Status:** terbuka. Sudah diputuskan: nama (a), dan `Sql.connect`
-  dihapus (3). Rincian lainnya (1, 2, 4–11) usulan, menunggu keputusan
-  Damaera
+- **Keputusan (Damaera, 2026-11-20):** nama (a); `Sql.connect` dihapus
+  (3 i); rincian 1, 2 dan 4–11 sesuai usulan. Di rincian 1, driver
+  pihak ketiga tetap `X.Driver.connect`; modul akar untuk paket tidak
+  diputuskan di sini.
+- **Status:** diputuskan (Damaera, 2026-11-20). Spec belum diperbarui
+  (T219, T154). Yang belum dibuktikan dan dicoba lebih dulu: dua langkah
+  penerjemahan di (5), di awal T180

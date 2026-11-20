@@ -30,7 +30,9 @@ Sumber:
   D104 (`Http.Body`), D133 dan D134 (htmx 4, tanpa Alpine dan island),
   D136 (std inti dan modul bawaan), D138 (tanpa `import`), D139 (paket
   dari sub-folder repo git dan dari repo git di mesin ini, `hex add`
-  untuk git, dan `[workspace.dependencies]`).
+  untuk git, dan `[workspace.dependencies]`), D140 (database dipilih di
+  kode: `Postgres.connect`, `Sql.t<'d>`, skema dan migration; tanpa
+  `[sql]` dan `[db]` di `hex.toml`).
 
 ## Titik awal (perkiraan, saat M5 selesai)
 
@@ -83,8 +85,11 @@ M6 selesai kalau:
 - **SQL bertipe (D102):**
   - tabel ditulis sebagai record dengan `@deriving(table)`, dan query
     sebagai rangkaian `Query.*` yang diterjemahkan ke SQL saat build;
-  - migration dibuat oleh `hex db generate`;
-  - Postgres dan SQLite sama-sama didukung;
+  - database dibuka dengan `Postgres.connect` atau `Sqlite.connect`, dan
+    dialek query diketahui dari tipenya saat build (D140);
+  - migration dibuat oleh `hex db generate` dari skema yang ditulis di
+    kode, dan bisa dijalankan program sendiri dengan `Query.migrate`;
+  - Postgres dan SQLite sama-sama didukung, juga di satu program;
 - **sisa stdlib:** `Path`, `Process`, `Toml`, `Regex`, `Compress`,
   `Iter`, `Fs.open` dengan `File`, dan zona waktu bernama;
 - **sisa test:** `Test.golden`, `Test.serial`, `-cover`, `./sub/...`,
@@ -104,7 +109,7 @@ Penomoran tugas melanjutkan M5 (T154 dan seterusnya). Kalau M5 masih
 menambah tugas saat rencana ini disetujui, nomor di sini digeser dulu.
 Seperti di M5, nomor tidak diubah saat rencana ditambah, jadi urutannya
 mengikuti fase, bukan nomor: T191–T192 ada di F0, T219–T227 di F0b,
-T193 di F2, dan fase
+T193 di F2, T228 di F6, dan fase
 paket (T187–T190) ada sebelum penutup (T185–T186).
 
 ## Cara kerja
@@ -131,8 +136,9 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
-| D136, D138 | Std inti (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`) di `lib/core`, sisanya modul bawaan `hex/...` di `lib/hex`, termasuk `hex/postgres` dan `hex/sqlite`; modul bawaan dipakai dengan namanya, tanpa `import` (D138 menggantikan D136 poin 2), dan paket pihak ketiga dengan nama dari `hex.toml` (D73, `as`); file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` hanya di file test; `fsError`, `flagError`, `httpError` keluar dari prelude (k); `hex/query` dan `Http.Reply` (m); test penjaga lapisan (n). Nama yang sama: paket sendiri, lalu `hex.toml`, lalu bawaan, dengan `[modules]` untuk memberi nama lain ke modul bawaan (D138 a); `[sql] drivers` menentukan driver yang di-link (D138 b) | T219–T227 (T221 batal) |
+| D136, D138 | Std inti (§3 ditambah `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel`) di `lib/core`, sisanya modul bawaan `hex/...` di `lib/hex`, termasuk `hex/postgres` dan `hex/sqlite`; modul bawaan dipakai dengan namanya, tanpa `import` (D138 menggantikan D136 poin 2), dan paket pihak ketiga dengan nama dari `hex.toml` (D73, `as`); file test `.test.hex` dengan `Test`, `Bench`, `Fuzz` hanya di file test; `fsError`, `flagError`, `httpError` keluar dari prelude (k); `hex/query` dan `Http.Reply` (m); test penjaga lapisan (n). Nama yang sama: paket sendiri, lalu `hex.toml`, lalu bawaan, dengan `[modules]` untuk memberi nama lain ke modul bawaan (D138 a); driver yang di-link tidak lagi dari `[sql] drivers` (D138 b digantikan D140) | T219–T227 (T221 batal) |
 | D137 | Penerjemah `Query` ke SQL tetap di compiler dan saat build (D102), sebagai modul sendiri di atas lapisan refleksi D112, dengan setiap dialek di belakang satu antarmuka; pindah ke `hex/query` ditinjau di M7 | T179–T183 |
+| D140 | Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.connect` dihapus; `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`, dan dialek `Query` dari tipe itu saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml` (menggantikan D87, D138 b, dan bagian dialek D102) | T219, T222, T223, T226, T179–T184, T228 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D135 | Server untuk htmx 4: cookie bertanda tangan, body streaming dan SSE, WebSocket server di `std` (`Http.WebSocket`), form dengan field file, JSON bertipe, file statis dan `Mime`, middleware dasar; tanpa helper session, form ke record, dan usulan stdlib lain | T212–T218 |
@@ -154,7 +160,6 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
 | D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 || D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
-| D140 | Database dipilih di kode. Sudah diputuskan: `Postgres.connect` dan `Sqlite.connect`, dan `Sql.connect` dihapus. Masih usulan: `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`; dialek `Query` dari tipe database saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate(db, schema)` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml`. Tugas di kanan masih ditulis menurut D87, D102 dan D138 (b), dan disesuaikan sesudah D140 diputuskan | T219, T223, T226, T179–T184 |
 
 ## Arsitektur M6
 
@@ -169,7 +174,8 @@ lib/core    modul global (D136): prelude, angka, Math, Char, String, Bytes,
             Task, Shared, Channel
   iter
 lib/hex     modul bawaan hex/<nama>, dipakai dengan namanya (D138)
-  postgres, sqlite   driver bawaan, dari packages/ (T226)
+  postgres, sqlite   driver bawaan, dari packages/ (T226): connect,
+            t = Sql.t<dialect>, schema (D140)
   path, process, toml, regex, compress
   htmx      Htmx untuk htmx 4 dan ekstensinya (D133, D134); tanpa Alpine
   http      ditambah Http.Reply (Reply.t<'a>), Http.routes, Http.client,
@@ -183,14 +189,18 @@ hex-types
   deriving  @deriving(table), tipe insert
   reflect   lapisan refleksi internal (D112): field, atribut, varian,
             payload, dan lambda sebagai pohon ekspresi
-  query     penerjemahan lambda Query ke SQL saat build, modul sendiri
-            di atas reflect; satu antarmuka per dialek (D137)
+  query     lambda Query menjadi pohon tanpa dialek saat cek tipe, modul
+            sendiri di atas reflect; satu antarmuka per dialek (D137);
+            skema (D140)
 hex-codegen
   cover     instrumentasi untuk -cover
+  query     teks SQL per dialek saat generik dijadikan konkret, lewat
+            antarmuka dialek; migration ditaruh di binary (D140)
 hex-cli
   build     htmx.js dan ekstensi ditanam di binary, kalau D134 memilihnya
   dev       reload browser lewat SSE
-  db        hex db generate, migrate, push
+  db        hex db generate, migrate, push; skema dibaca dari kode,
+            migrations/<nama>/ per paket (D140)
   test      -cover, -update, ./sub/...
   workspace [workspace], lock di root, -p, target/ bersama (D110)
   git       dependency git, cache git, hex update (D111)
@@ -265,9 +275,12 @@ cek Linux hanya diperlukan di T226.
     dan `Fuzz` hanya di file test), §8 (paket resmi menjadi bawaan), dan
     kolom path di setiap tabel modul §3–§7;
   - reference §9 (urutan nama modul: paket sendiri, `hex.toml`, bawaan)
-    dan §13 (`hex.toml`: `as` tetap, `[modules]` dan `[sql] drivers`;
-    test di `.test.hex`); reference §1
+    dan §13 (`hex.toml`: `as` tetap, `[modules]`; tanpa `[sql]` dan
+    `[db]`, D140; test di `.test.hex`); reference §1
     tidak berubah, karena tidak ada kata kunci baru;
+  - stdlib §6 dan §8 menurut D140: `Sql.t<'d>`, `Postgres.connect` dan
+    `Sqlite.connect` menggantikan `Sql.connect`, skema, `Query.migrate`
+    dan folder `migrations/`;
   - D86 ditandai digantikan oleh D136 di arsipnya; D73 tetap berlaku.
 
   Bisa digabung dengan T154 kalau keduanya dikerjakan di hari yang sama.
@@ -294,8 +307,8 @@ cek Linux hanya diperlukan di T226.
   - `[modules] HexHttp = "hex/http"` memberi nama lain ke modul bawaan,
     termasuk tipe (`HexHttp.Request.t`), submodul dan `open`;
   - pengecekan fungsi khusus (`is_stdlib`, misalnya `Sql.rows`) dan kode
-    yang ditulis compiler (`@deriving(sql)`, `@deriving(flags)`, modul
-    driver D87) mengenali modul bawaan lewat identitas, jadi tetap benar
+    yang ditulis compiler (`@deriving(sql)`, `@deriving(flags)`,
+    `Postgres.schema`) mengenali modul bawaan lewat identitas, jadi tetap benar
     saat namanya tertutup atau diganti;
   - error: path `hex/...` yang tidak ada (dengan "did you mean"), nama di
     `[modules]` yang sama dengan modul sendiri, modul inti atau nama
@@ -308,37 +321,42 @@ cek Linux hanya diperlukan di T226.
   - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
     error yang menyebut bahwa modul itu bawaan;
   - `hex publish` dan registry menolak semua nama di scope `hex/`;
-  - nama dependency tetap seperti D73 (segmen terakhir, atau `as`), dan
-    driver pihak ketiga tetap ditemukan lewat `[sql] schemes` (D87 (a)).
+  - nama dependency tetap seperti D73 (segmen terakhir, atau `as`);
+  - `[sql]` dan `[db]` di `hex.toml` adalah error yang menyarankan bentuk
+    di kode (D140 rincian 4); `sql_schemes` dihapus dari parser.
 
   Test: `crates/hex-cli/tests/package.rs` dengan paket uji di luar scope
   `hex/`, dan snapshot error.
-- [ ] **T226: `hex/postgres` dan `hex/sqlite` bawaan** (D136 poin 1, 3,
-  7; menggantikan D86), sesudah T223:
+- [ ] **T226: `hex/postgres` dan `hex/sqlite` bawaan** (D136 poin 1 dan
+  7, D140 rincian 1–4; menggantikan D86 dan D87), sesudah T223:
   - letak SQLite diputuskan dulu (D136 poin 7): ukuran binary hello world
     dan `examples/m5` diukur dengan dan tanpa SQLite di-link;
   - `packages/postgres/src` pindah ke `lib/hex/postgres/`, dan
     `packages/sqlite` (Hex dan crate native-nya) ke `lib/hex/sqlite/`
     ditambah runtime atau library jadi sesuai keputusan itu;
-  - compiler mengenal `postgres://`, `postgresql://` dan `sqlite:` untuk
-    `Sql.connect` tanpa `[dependencies]`; modul driver D87 dibuat dari
-    driver bawaan ditambah `[sql] schemes` dependency;
-  - driver yang di-link (D138 rincian b):
-    `hex/postgres` selalu, `hex/sqlite` kalau ada di `[sql] drivers` atau
-    dipanggil langsung dengan namanya; scheme yang driver-nya tidak ikut
-    memberi error yang menyebut baris `hex.toml`-nya. Ukuran binary
-    program yang hanya memakai Postgres diukur dengan dan tanpa aturan
-    ini;
+  - `Sql.t` menjadi `Sql.t<'d>`; setiap driver punya tipe tanda
+    `dialect`, `t = Sql.t<dialect>`, dan `connect` di akar modulnya
+    (`Postgres.connect`, `Sqlite.connect`). Diperiksa dulu bahwa modul
+    bawaan bisa punya nilai di akarnya di samping sub-modulnya;
+  - `Sql.connect` dan modul penerus yang dibuat `hex build` (D87)
+    dihapus. Memakai `Sql.connect` atau `Postgres.Driver.connect` adalah
+    error yang menyarankan `Postgres.connect`;
+  - driver ikut di-link kalau modulnya terjangkau dari `main`. Ukuran
+    binary program yang hanya memakai Postgres diukur sebelum dan
+    sesudah;
+  - kode repo yang menulis `Sql.t` atau `Sql.connect` dimigrasi:
+    `lib/`, `examples/m5`, `bench/` dan test;
   - `packages/postgres`, `packages/sqlite` dan arsipnya di
     `packages/registry` dihapus; `examples/m5/links/hex.toml` tanpa
     `[dependencies]` untuk keduanya;
   - build silang (T141, `--target`) membawa SQLite untuk target itu.
 
   Test: test driver yang ada (SQLite di memori, Postgres di Docker)
-  tanpa `[dependencies]`; `Sql.connect` dengan setiap scheme; driver
-  dipanggil langsung dengan namanya; ukuran binary yang tidak memakai
-  SQLite tidak naik. Kalau runtime berubah: `bench/check.sh
-  --stats-only` dan Linux arm64 `--quick`.
+  tanpa `[dependencies]`; Postgres dan SQLite di satu program; snapshot
+  error untuk `Sql.connect`, dan untuk fungsi satu driver yang diberi
+  database driver lain; ukuran binary yang tidak memakai SQLite tidak
+  naik. Kalau runtime berubah: `bench/check.sh --stats-only` dan Linux
+  arm64 `--quick`.
 - [ ] **T227: File test `.test.hex`** (D136 poin 6):
   - `hex test` mencari `*.test.hex`, dan nama modulnya diambil dari
     bagian sebelum `.test` (`store.test.hex` menguji `Store`, dengan
@@ -635,19 +653,35 @@ antarmuka dialek itu; T180–T183 hanya memakainya. Test tambahan: satu
 dialek tiruan di test, untuk membuktikan dialek baru tidak menyentuh
 penerjemah.
 
+Dari D140: dialek tidak lagi dipilih saat jalan atau dari `hex.toml`.
+Yang menjalankan query menerima `Sql.t<'d>`, jadi dialeknya diketahui
+saat generik dijadikan konkret di `hex-codegen`. Penerjemahan menjadi
+dua langkah: pohon tanpa dialek saat cek tipe, lalu teks SQL per dialek
+lewat antarmuka dialek. Ini belum dibuktikan, jadi T180 dimulai dengan
+percobaannya. Tabel dikelompokkan dalam skema yang ditulis di kode
+(T183), dan program bisa menjalankan migration sendiri (T228). F6
+dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
+
 - [ ] **T179: `@deriving(table)`** (D102): nilai `Query.table<'a>`,
   atribut `@table.*`, tipe kolom per dialek, tipe insert, dan
   `@table.references`. Varian dengan data dan record bersarang adalah
   error. Ditulis di atas lapisan refleksi internal (D112): field,
   atribut, varian dan tipe payload, untuk dibuka ke pengguna di M7.
   Test: snapshot DDL untuk Postgres dan SQLite, dan snapshot error.
-- [ ] **T180: `Query` dan penerjemahan lambda** (D102):
+- [ ] **T180: `Query` dan penerjemahan lambda** (D102, D140 rincian 5):
+  - Lebih dulu, percobaan kecil: satu `Query.filter` yang dijalankan
+    lewat `Postgres.t`, `Sqlite.t` dan fungsi generik `Sql.t<'d>`
+    memberi teks SQL yang benar per dialek, juga dari cache compile
+    (D69). Kalau tidak jalan, berhenti dan tanya sebelum sisanya.
+  - Lambda menjadi pohon tanpa dialek saat cek tipe; teks SQL ditulis
+    per dialek yang dipakai program untuk menjalankan query.
   - Fungsi: `filter`, `sortBy`, `take`, `skip`, `map`, `first`,
     `count` dan `exists`.
   - Ekspresi yang bisa diterjemahkan sesuai D102; variabel luar menjadi
     parameter.
   - Ekspresi yang tidak bisa diterjemahkan memberi error yang menunjuk
-    ekspresinya.
+    ekspresinya; kalau hanya satu dialek yang tidak bisa, error-nya
+    menyebut dialek itu.
   - Semantik Hex dijaga: `option ==` dan `nulls last`.
 
   Test: snapshot SQL per dialek, snapshot error, dan hasil yang sama
@@ -662,15 +696,56 @@ penerjemah.
   Test: snapshot SQL, dan jumlah query yang dijalankan (tanpa N+1).
 - [ ] **T182: `insert`, `update`, `delete` dan eksekusi** (D102):
   `Query.all`, `first` dan `run` di atas `Sql.execute` (D95), dengan
-  `returning`, di dalam `Sql.transaction`. Dialek dipilih dari driver
-  saat jalan, dan daftar dialek ada di `[db] dialects`. Test: CRUD yang
-  sama di `hex/sqlite` dan `hex/postgres` (Docker).
-- [ ] **T183: `hex db`** (D102): `generate` membandingkan dengan
-  snapshot yang di-commit dan menulis migration. Rename ditanyakan, atau
-  ditulis lewat `--rename old=new`. Perubahan yang membuang data butuh
-  konfirmasi. `migrate` mencatat riwayat di tabel, dan `push` untuk
-  development. Test: snapshot migration untuk tambah, hapus dan ubah
-  kolom, rename, index, dan `migrate` yang dijalankan dua kali.
+  `returning`, di dalam `Sql.transaction`. Ketiganya menerima
+  `Sql.t<'d>`, dan dialeknya dari tipe itu (D140 rincian 5); database
+  driver pihak ketiga adalah error build di pemanggilannya. Test: CRUD
+  yang sama di `hex/sqlite` dan `hex/postgres` (Docker), satu query yang
+  dijalankan di keduanya dalam satu program, dan snapshot error untuk
+  database tanpa dialek.
+- [ ] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
+  - `Postgres.schema("nama", [tabel, ...])` dan `Sqlite.schema` memberi
+    `Query.schema<'d>`. Skema harus `let` di tingkat modul, dengan nama
+    literal dan daftar tabel yang ditulis langsung; nama unik per paket;
+  - `migrations/<nama>/` di root paket yang menulis skemanya: file
+    bernomor dan `snapshot.json`;
+  - `hex db generate [nama]` membandingkan dengan snapshot yang
+    di-commit dan menulis migration. Rename ditanyakan, atau ditulis
+    lewat `--rename old=new`. Perubahan yang membuang data butuh
+    konfirmasi. Tabel yang tidak ada di skema mana pun memberi
+    peringatan. `--check` keluar bukan nol kalau ada skema yang berubah
+    tanpa migration;
+  - `hex db migrate [nama] --url <url>` mencatat riwayat di tabel,
+    sebagai `<paket>/<nama>`, dan `hex db push [nama] --url <url>` untuk
+    development. URL juga dari `DATABASE_URL`; skema URL yang tidak
+    cocok dengan dialek skemanya adalah error;
+  - di workspace (sesudah T188): dari root untuk semua member, `-p
+    <member>` untuk satu, dan nama yang ada di dua paket meminta `-p`.
+
+  Test: snapshot migration untuk tambah, hapus dan ubah kolom, rename,
+  index, dan `migrate` yang dijalankan dua kali; dua skema Postgres di
+  satu paket dengan dua folder; skema di root dan di member; snapshot
+  error untuk skema yang bukan `let` tingkat modul, nama ganda, dan URL
+  dengan dialek lain.
+- [ ] **T228: `Query.migrate`** (D140 rincian 8–10), sesudah T183:
+  - `Query.migrate(db, schema)` bertipe `(Sql.t<'d>, Query.schema<'d>)
+    => result<unit, Sql.sqlError>`;
+  - `hex build` menaruh isi `migrations/<nama>/` di binary sebagai
+    bagian dari nilai skema, juga untuk skema milik paket dependency.
+    Tidak ada cara umum menanam file yang ditambahkan;
+  - menjalankan migration yang belum tercatat, berurutan, masing-masing
+    di dalam transaksi, dengan tabel riwayat yang sama dengan `hex db
+    migrate`;
+  - dua proses yang menjalankannya bersamaan tidak menjalankan satu
+    migration dua kali; caranya per dialek diputuskan di tugas ini;
+  - riwayat yang memuat migration yang tidak ada di binary adalah
+    `Error` yang menyebutnya.
+
+  Test: database baru dimigrasi dan diisi seed dari kode (pola satu
+  database per client, Postgres di Docker dan SQLite di memori);
+  dijalankan dua kali; dua task bersamaan; skema Postgres dengan
+  `Sqlite.t` adalah error tipe; binary yang dibangun ulang sesudah
+  migration baru menjalankannya. Runtime tersentuh: `bench/check.sh
+  --stats-only` dan Linux arm64 `--quick`.
 - [ ] **T184: Bench `Query`**: single dan multiple query dari T136 ditulis
   ulang dengan `Query`. Selisihnya dengan `Sql.execute` harus di bawah
   2%, karena SQL-nya konstanta. Hasilnya masuk suite dan penjaganya.
@@ -802,7 +877,8 @@ penerjemah.
   T215 menyentuh `http/form.rs` dan T160 (`Fs.open`) untuk file
   sementara. T218 terakhir.
 - **F6 tidak bergantung pada F3,** dan bisa dimulai sejajar setelah
-  T154.
+  T154 dan T226 (`Sql.t<'d>`, D140). Aturan workspace di T183 menunggu
+  T188.
 - **F7 tidak bergantung pada fase lain,** kecuali T158: `Toml`
   menggantikan parser `hex.toml` (D107), jadi T158 selesai sebelum T187.
   T188 menyentuh LSP dan cache compile, jadi jangan dikerjakan sejajar
