@@ -74,14 +74,7 @@ impl Lowerer<'_> {
             self.checked
                 .types
                 .iter()
-                .find(|(id, decl)| {
-                    decl.name == name
-                        && self
-                            .res
-                            .file_modules
-                            .get(self.res.def(**id).file as usize)
-                            .is_some_and(|m| m == "Json")
-                })
+                .find(|(id, decl)| decl.name == name && self.in_stdlib_module(**id, "Json"))
                 .map_or(Type::Error, |(id, _)| {
                     Type::Con(TyCon::Named(*id), Vec::new())
                 })
@@ -96,11 +89,7 @@ impl Lowerer<'_> {
         };
         let decl = &self.checked.types.get(id);
         decl.is_some_and(|d| d.name == "t" || d.name == "node")
-            && self
-                .res
-                .file_modules
-                .get(self.res.def(*id).file as usize)
-                .is_some_and(|m| m == "Json")
+            && self.in_stdlib_module(*id, "Json")
     }
 
     fn json_form(&self, ty: &Type) -> Option<Form> {

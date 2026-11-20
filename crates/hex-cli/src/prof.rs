@@ -105,7 +105,9 @@ pub fn run(args: &[String]) -> ExitCode {
     let dir = temp.path().to_path_buf();
     let built = match files.as_slice() {
         [] => match package::load(Path::new(".")) {
-            Ok(Some(pkg)) => crate::build::build_listed(&pkg.main, opt, &dir, &pkg.name, &pkg.deps),
+            Ok(Some(pkg)) => {
+                crate::build::build_listed(&pkg.main, opt, &dir, &pkg.name, &pkg.mounts)
+            }
             Ok(None) => {
                 return usage(
                     "give one file to profile, as in `hex prof main.hex`, \

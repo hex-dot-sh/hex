@@ -5541,20 +5541,11 @@ impl Checker<'_> {
         );
     }
 
+    /// Whether `callee` names the stdlib's `Flag.parse`, by any name the
+    /// program gives that module; a `parse` in a `flag.hex` of the
+    /// program's own is not it.
     fn is_flag_parse(&self, callee: &Expr) -> bool {
-        let ExprKind::Var(path) = &callee.kind else {
-            return false;
-        };
-        let Some(id) = self.res.uses.get(&path.last().span) else {
-            return false;
-        };
-        let def = self.res.def(*id);
-        def.name == "parse"
-            && self
-                .res
-                .file_modules
-                .get(def.file as usize)
-                .is_some_and(|module| module == "Flag")
+        self.is_stdlib(callee, "Flag", "parse")
     }
 
     /// `Flag.parse` only accepts a record with `@deriving(flags)` (D39).
@@ -5728,7 +5719,9 @@ impl Checker<'_> {
         self.report(diagnostic);
     }
 
-    /// Whether `callee` names the stdlib function `module.name`.
+    /// Whether `callee` names the stdlib function `module.name`: the one
+    /// defined in that file of the stdlib, whatever name the module has
+    /// where it is called (D138).
     fn is_stdlib(&self, callee: &Expr, module: &str, name: &str) -> bool {
         let ExprKind::Var(path) = &callee.kind else {
             return false;

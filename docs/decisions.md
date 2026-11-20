@@ -3337,3 +3337,43 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** stdlib §5 dan reference §8 (sudah, bersama
   keputusan ini), `docs/plan-m6.md` T172, `docs/roadmap.md`.
 - **Status:** diputuskan (Damaera, 2026-11-20)
+
+## [2026-11-20] D144. Modul sendiri yang bernama seperti modul inti (T222)
+- **Konteks:** D138 (a) menulis "nama modul inti (`Array`, `Json`) tidak
+  bisa ditutup, seperti sekarang". Saat T222 dimulai, keadaan sekarang
+  ternyata lain (dicoba dengan `hex` debug, 2026-11-20):
+  - **file sendiri:** `src/array.hex` menjadi modul `Array` paket itu dan
+    menutup modul inti tanpa error. `[1, 2]->Array.length` lalu gagal
+    dengan "`Array` has no value `length`", yang tidak menyebut
+    sebabnya;
+  - **dependency:** paket yang nama modulnya sama dengan modul stdlib
+    mana pun adalah error di `hex.toml`, dengan saran `as`.
+
+  Nama yang terkena: `Array`, `String`, `Bytes`, `Char`, `Math`,
+  `Option`, `Result`, `Map`, `Set`, `Error`, `Console`, `Json`, `Task`,
+  `Shared`, `Channel`, modul angka (`Int`, `Float`, `I8` dan
+  seterusnya), dan nanti `Iter`. Beberapa di antaranya nama yang wajar
+  untuk file aplikasi: `task.hex`, `error.hex`, `result.hex`.
+- **Opsi:**
+  - (a) **Error, seperti D138 tertulis.** `src/task.hex` di akar paket
+    adalah error yang menyarankan nama lain atau folder
+    (`src/model/task.hex` adalah `Model.Task`). Aman dan terang, tetapi
+    sekitar 30 nama file tidak bisa dipakai di akar, dan modul inti baru
+    di rilis berikutnya bisa merusak program yang sudah punya nama itu.
+  - (b) **Satu aturan untuk semua: nama sendiri selalu menang.** File
+    sendiri menutup modul inti di paket itu, seperti sekarang, dan
+    seperti modul bawaan (D138 a). Ditambah satu perbaikan: error "tidak
+    ditemukan" pada modul yang menutup modul inti atau bawaan menyebut
+    hal itu ("`Array` here is `src/array.hex`, which hides the core
+    module `Array`"). Kode buatan compiler (`@deriving(json)`, `?`)
+    tetap memakai modul inti lewat identitas (T222). Modul inti yang
+    tertutup tidak bisa dijangkau dari paket itu, karena tidak punya
+    path untuk `[modules]`.
+  - (c) Seperti (b), dan dependency yang bernama seperti modul inti juga
+    diizinkan (sekarang error).
+- **Usulan:** (b). Aturannya satu dan tidak pernah merusak program saat
+  compiler bertambah modul; pesan error-nya yang dibuat menjelaskan.
+  Dependency yang bernama seperti modul inti tetap error dengan saran
+  `as`, karena nama paket orang lain bukan pilihan penulis program.
+- **Status:** terbuka. T222 dikerjakan tanpa mengubah perilaku file
+  sendiri; hanya butir ini yang menunggu.

@@ -104,9 +104,9 @@ pub fn run(args: &[String]) -> ExitCode {
     if let Some(option) = ours.iter().find(|a| a.starts_with('-')) {
         return usage(&format!("unknown option `{option}`"));
     }
-    let (path, name, deps) = match ours {
+    let (path, name, mounts) = match ours {
         [] => match package::load(Path::new(".")) {
-            Ok(Some(pkg)) => (pkg.main, Some(pkg.name), pkg.deps),
+            Ok(Some(pkg)) => (pkg.main, Some(pkg.name), pkg.mounts),
             Ok(None) => {
                 return usage(
                     "give one file to run, as in `hex dev main.hex`, \
@@ -120,7 +120,7 @@ pub fn run(args: &[String]) -> ExitCode {
             if !path.is_file() {
                 return usage(&format!("`{file}` is not a file"));
             }
-            (path, None, Vec::new())
+            (path, None, hex_types::loader::Mounts::default())
         }
         _ => return usage("give one file to run, as in `hex dev main.hex`"),
     };
@@ -144,18 +144,18 @@ pub fn run(args: &[String]) -> ExitCode {
         root.display()
     );
     let mut watch = vec![root.clone()];
-    for dep in &deps {
+    for dep in &mounts.deps {
         watch.push(dep.src.clone());
     }
     let native_dirs = if name.is_some() {
-        crate::native::crate_dirs(root.parent().unwrap_or(Path::new(".")), &deps)
+        crate::native::crate_dirs(root.parent().unwrap_or(Path::new(".")), &mounts.deps)
     } else {
         Vec::new()
     };
     let mut dev = Dev {
         path,
         name,
-        deps,
+        mounts,
         out,
         args: program_args.to_vec(),
         child: None,
@@ -197,7 +197,7 @@ struct Dev {
     /// Set for a package, whose binary is `[package].name`. A file build is
     /// named after the file.
     name: Option<String>,
-    deps: Vec<hex_types::loader::DepRoot>,
+    mounts: hex_types::loader::Mounts,
     out: PathBuf,
     args: Vec<String>,
     child: Option<Child>,
@@ -209,7 +209,7 @@ impl Dev {
         self.stop();
         let binary = match &self.name {
             Some(name) => {
-                crate::build::build_named(&self.path, Opt::None, &self.out, name, &self.deps)
+                crate::build::build_named(&self.path, Opt::None, &self.out, name, &self.mounts)
             }
             None => crate::build::build_into(&self.path, Opt::None, &self.out),
         };

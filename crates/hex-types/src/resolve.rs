@@ -78,7 +78,8 @@ const RENAMED_MEMBERS: &[(&str, &str, &str)] = &[
 ];
 
 /// The first segment of the key of a stdlib module read apart from the
-/// program's module of the same name; not a name a module can have.
+/// module that has its name in the program (a file, a directory or a
+/// dependency); not a name a module can have.
 const STD_COPY: &str = "#std";
 
 /// The file id of the prelude's definitions.
@@ -224,6 +225,10 @@ pub struct Resolution {
     /// probe offset of [`resolve_program_at`] is used, innermost first,
     /// once each.
     pub scope_at: Option<Vec<(String, DefId)>>,
+    /// For completion: the module that the path at the probe offset goes
+    /// through, as this file names it, which may not be the name its file
+    /// has: a dependency, or a built-in module that `[modules]` renames.
+    pub module_at: Option<DefId>,
 }
 
 impl Resolution {
@@ -414,9 +419,9 @@ pub fn resolve_tests(
     resolver.tests = true;
     let at = Span::empty(0);
     // The runner needs `Test`, and tests without an annotation return
-    // `Error.t` (D42).
-    for module in [["Test".to_string()], ["Error".to_string()]] {
-        resolver.file_module(&module, at);
+    // `Error.t` (D42): the compiler's own, whatever the package names so.
+    for module in ["Test", "Error"] {
+        resolver.stdlib_module(module, at);
     }
     for module in modules {
         resolver.file_module(module, at);
@@ -424,8 +429,8 @@ pub fn resolve_tests(
     // Fuzz targets are registered through `Fuzz`, and read their inputs
     // with `Json` (T138).
     if !resolver.res.fuzzes.is_empty() {
-        for module in [["Fuzz".to_string()], ["Json".to_string()]] {
-            resolver.file_module(&module, at);
+        for module in ["Fuzz", "Json"] {
+            resolver.stdlib_module(module, at);
         }
     }
     // A test opens a database through the package's drivers, as the
@@ -849,11 +854,11 @@ impl<'a> Resolver<'a> {
 
     /// Resolves a use of `path`, which may go through modules.
     fn use_path(&mut self, ns: Ns, path: &Path) {
-        if self.file == 0
+        let probed = self.file == 0
             && self
                 .probe
-                .is_some_and(|at| path.span.start <= at && at <= path.span.end)
-        {
+                .is_some_and(|at| path.span.start <= at && at <= path.span.end);
+        if probed {
             self.res.scope_at = Some(self.visible_names());
         }
         let Some((name, modules)) = path.segments.split_last() else {
@@ -872,6 +877,10 @@ impl<'a> Resolver<'a> {
             }
         }
         if let Some(module) = self.module(modules) {
+            // The probe is on the member, so `modules` is what is asked.
+            if probed && self.probe.is_some_and(|at| name.span.start <= at) {
+                self.res.module_at = Some(module);
+            }
             self.member(module, modules, ns, name);
         }
     }
@@ -907,16 +916,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The module `path` names from the current file: a dependency its
-    /// package declares, a module of its own package, or the stdlib. A
-    /// package sees only the dependencies in its own `hex.toml` (D80).
+    /// The module `path` names from the current file: a module of its own
+    /// package or a name from its `hex.toml` (a dependency, or a built-in
+    /// module that `[modules]` names), and only then a module of the
+    /// stdlib by its usual name (D138). A package sees only its own
+    /// `hex.toml` (D80).
     fn rooted(&mut self, path: &[String], at: Span) -> FileState {
         let importer = self.package_of(self.file);
         let Some(first) = path.first() else {
             return FileState::Missing;
         };
+        let ships = path.len() == 1 && stdlib::module(first).is_some();
         // The stdlib names its own modules, whatever the program's are.
-        if importer == STDLIB_PACKAGE && path.len() == 1 && stdlib::module(first).is_some() {
+        if importer == STDLIB_PACKAGE && ships {
             return self.stdlib_module(first, at);
         }
         if importer != STDLIB_PACKAGE {
@@ -924,6 +936,12 @@ impl<'a> Resolver<'a> {
                 let mut mapped = path.to_vec();
                 mapped[0] = mounted;
                 return self.file_module(&mapped, at);
+            }
+            if let Some(module) = self.loader.built_in(importer, first) {
+                return match path.len() {
+                    1 => self.stdlib_module(&module, at),
+                    _ => FileState::Missing,
+                };
             }
         }
         let prefix = self.package_prefix();
@@ -938,13 +956,16 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        // What is left is the stdlib, by its usual name: neither the name
+        // another package gives a dependency, nor, from a dependency, a
+        // file of the program that uses it. A dependency that a package
+        // names `Http` is `Http` in that package only; in its own files
+        // the name is still the built-in module.
         let own = prefix.as_ref() == Some(first);
-        if !own && self.loader.is_dependency(first) {
-            return FileState::Missing;
+        if ships && (prefix.is_some() || self.loader.is_dependency(first)) {
+            return self.stdlib_module(first, at);
         }
-        // A dependency reaches its own modules and the stdlib, never the
-        // files of the program that uses it.
-        if prefix.is_some() && !own && !(path.len() == 1 && stdlib::module(first).is_some()) {
+        if !own && (prefix.is_some() || self.loader.is_dependency(first)) {
             return FileState::Missing;
         }
         self.file_module(path, at)
@@ -1199,11 +1220,7 @@ impl<'a> Resolver<'a> {
     /// When the program uses `Sql`, the modules of its drivers, which
     /// `Sql.connect` hands URLs to by scheme (D87, T133).
     fn sql_drivers(&mut self) {
-        let uses_sql = matches!(
-            self.file_state.get(&vec!["Sql".to_string()]),
-            Some(FileState::Done(_))
-        );
-        if !uses_sql {
+        if self.loaded_stdlib_module("Sql").is_none() {
             return;
         }
         for (name, schemes) in self.loader.sql_drivers() {
@@ -1220,8 +1237,29 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The stdlib module `name` as the stdlib names it: the program's
-    /// module when it is the same source, or else a copy of its own.
+    /// The stdlib module `name` if the program has loaded it, whatever
+    /// else has that name in the program.
+    fn loaded_stdlib_module(&self, name: &str) -> Option<DefId> {
+        let copy = vec![STD_COPY.to_string(), name.to_string()];
+        let plain = vec![name.to_string()];
+        [copy, plain]
+            .iter()
+            .find_map(|key| match self.file_state.get(key) {
+                Some(FileState::Done(def))
+                    if self.res.stdlib_files.contains(&self.res.def(*def).file) =>
+                {
+                    Some(*def)
+                }
+                _ => None,
+            })
+    }
+
+    /// The stdlib module `name` itself: what the stdlib means by the name,
+    /// what `[modules]` renames, and what the compiler's own code uses
+    /// (`@deriving(sql)`, the test runner). It is loaded under its name
+    /// when nothing else in the program has it, and apart from the
+    /// program's module otherwise: a file or directory of the program, or
+    /// a dependency mounted under that name.
     fn stdlib_module(&mut self, name: &str, at: Span) -> FileState {
         let key = vec![STD_COPY.to_string(), name.to_string()];
         if let Some(&state) = self.file_state.get(&key) {
@@ -1233,7 +1271,11 @@ impl<'a> Resolver<'a> {
         let path = vec![name.to_string()];
         let shadowed = match self.loader.file(&path) {
             Some((file_name, _)) => !stdlib::is_source(&file_name),
-            None => self.loader.dir(&path),
+            // A dependency is a directory under its name; a module with
+            // only tests has no file.
+            None => {
+                self.loader.dir(&path) || (self.tests && self.loader.test_file(&path).is_some())
+            }
         };
         if !shadowed {
             return self.file_module(&path, at);
@@ -1835,7 +1877,9 @@ impl<'a> Resolver<'a> {
                 &mut self.res.sql_module
             };
             if loaded.is_none() {
-                if let FileState::Done(def) = self.file_module(&[module.to_string()], found.span) {
+                // The compiler's own `Json` and `Sql`, not a module of the
+                // program with that name.
+                if let FileState::Done(def) = self.stdlib_module(module, found.span) {
                     if derive == "json" {
                         self.res.json_module = Some(def);
                     } else {

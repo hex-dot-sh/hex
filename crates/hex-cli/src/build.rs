@@ -19,7 +19,7 @@ use hex_codegen::backend::{self, Opt};
 use hex_codegen::cache::Cache;
 use hex_codegen::target::Target;
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
-use hex_types::loader::DepRoot;
+use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 
 use crate::cli::{self, FAILED};
@@ -107,7 +107,7 @@ pub fn run(args: &[String]) -> ExitCode {
                     target,
                     Path::new(""),
                     &pkg.name,
-                    &pkg.deps,
+                    &pkg.mounts,
                     false,
                 )
                 .map(|(binary, _)| binary),
@@ -125,7 +125,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 target,
                 Path::new(""),
                 None,
-                &[],
+                &Mounts::default(),
                 &[],
                 false,
             )
@@ -156,19 +156,30 @@ fn usage(message: &str) -> ExitCode {
 
 /// Builds `path` into a binary in the directory `dir`, named after the file.
 pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
-    compile(path, opt, Target::host(), dir, None, &[], &[], false).map(|(binary, _)| binary)
+    compile(
+        path,
+        opt,
+        Target::host(),
+        dir,
+        None,
+        &Mounts::default(),
+        &[],
+        false,
+    )
+    .map(|(binary, _)| binary)
 }
 
 /// Builds `path` into `dir`, naming the binary `name` (a package build).
-/// `deps` are the package's dependencies, mounted as modules (T103).
+/// `mounts` are the package's dependencies, mounted as modules (T103),
+/// and the names its `hex.toml` gives to built-in modules (D138).
 pub(crate) fn build_named(
     path: &Path,
     opt: Opt,
     dir: &Path,
     name: &str,
-    deps: &[DepRoot],
+    mounts: &Mounts,
 ) -> Result<PathBuf, u8> {
-    named(path, opt, Target::host(), dir, name, deps, false).map(|(binary, _)| binary)
+    named(path, opt, Target::host(), dir, name, mounts, false).map(|(binary, _)| binary)
 }
 
 /// [`build_named`], also giving the name of each compiled function by its
@@ -178,9 +189,9 @@ pub(crate) fn build_listed(
     opt: Opt,
     dir: &Path,
     name: &str,
-    deps: &[DepRoot],
+    mounts: &Mounts,
 ) -> Result<(PathBuf, Vec<String>), u8> {
-    named(path, opt, Target::host(), dir, name, deps, true)
+    named(path, opt, Target::host(), dir, name, mounts, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -190,20 +201,19 @@ fn named(
     target: Target,
     dir: &Path,
     name: &str,
-    deps: &[DepRoot],
+    mounts: &Mounts,
     listed: bool,
 ) -> Result<(PathBuf, Vec<String>), u8> {
     let package_dir = path
         .parent()
         .and_then(Path::parent)
         .unwrap_or(Path::new("."));
-    let natives = crate::native::prepare(package_dir, deps, opt == Opt::Speed, target).map_err(
-        |message| {
+    let natives = crate::native::prepare(package_dir, &mounts.deps, opt == Opt::Speed, target)
+        .map_err(|message| {
             eprintln!("hex: {message}");
             FAILED
-        },
-    )?;
-    compile(path, opt, target, dir, Some(name), deps, &natives, listed)
+        })?;
+    compile(path, opt, target, dir, Some(name), mounts, &natives, listed)
 }
 
 /// [`build_into`], also giving the name of each compiled function by its
@@ -213,7 +223,16 @@ pub(crate) fn build_into_listed(
     opt: Opt,
     dir: &Path,
 ) -> Result<(PathBuf, Vec<String>), u8> {
-    compile(path, opt, Target::host(), dir, None, &[], &[], true)
+    compile(
+        path,
+        opt,
+        Target::host(),
+        dir,
+        None,
+        &Mounts::default(),
+        &[],
+        true,
+    )
 }
 
 /// Builds `path` into a binary in the directory `dir`; gives its path and,
@@ -225,7 +244,7 @@ fn compile(
     target: Target,
     dir: &Path,
     name: Option<&str>,
-    deps: &[DepRoot],
+    mounts: &Mounts,
     natives: &[PathBuf],
     listed: bool,
 ) -> Result<(PathBuf, Vec<String>), u8> {
@@ -272,14 +291,11 @@ fn compile(
     } else {
         root
     };
-    let res = if deps.is_empty() {
+    let res = if mounts.is_empty() {
         let mut loader = DirLoader { root };
         resolve_program(&file, &parsed.module, &mut loader)
     } else {
-        let mut loader = PackageLoader {
-            root,
-            deps: deps.to_vec(),
-        };
+        let mut loader = PackageLoader::new(root, mounts);
         resolve_program(&file, &parsed.module, &mut loader)
     };
     let checked = check(&parsed.module, &res);

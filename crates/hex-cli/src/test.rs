@@ -12,7 +12,7 @@ use std::process::{Command, ExitCode};
 
 use hex_codegen::backend::Opt;
 use hex_syntax::{parse, Diagnostic, SourceFile};
-use hex_types::loader::DepRoot;
+use hex_types::loader::Mounts;
 use hex_types::{check, module_name, resolve_tests, DirLoader, PackageLoader};
 
 use crate::build;
@@ -128,7 +128,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     let natives = match crate::native::prepare(
         Path::new("."),
-        &pkg.deps,
+        &pkg.mounts.deps,
         false,
         hex_codegen::target::Target::host(),
     ) {
@@ -149,7 +149,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let binary = temp.path().join(&pkg.name);
-    if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary, &pkg.deps, &natives) {
+    if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary, &pkg.mounts, &natives) {
         return ExitCode::from(status);
     }
     let mut command = Command::new(&binary);
@@ -239,21 +239,18 @@ fn build_tests(
     modules: &[Vec<String>],
     name: &str,
     binary: &Path,
-    deps: &[DepRoot],
+    mounts: &Mounts,
     natives: &[PathBuf],
 ) -> Result<(), u8> {
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
-    let res = if deps.is_empty() {
+    let res = if mounts.is_empty() {
         let mut loader = DirLoader {
             root: src.to_path_buf(),
         };
         resolve_tests(&root, &mut loader, modules)
     } else {
-        let mut loader = PackageLoader {
-            root: src.to_path_buf(),
-            deps: deps.to_vec(),
-        };
+        let mut loader = PackageLoader::new(src.to_path_buf(), mounts);
         resolve_tests(&root, &mut loader, modules)
     };
     let checked = check(&parsed.module, &res);

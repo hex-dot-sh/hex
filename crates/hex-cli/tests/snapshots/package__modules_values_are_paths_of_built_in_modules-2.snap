@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-unknown\", &modules_manifest(\"Ws = \\\"hex/websocket\\\"\\n\"))"
+---
+error: there is no built-in module `hex/websocket`
+ --> hex.toml:7:6
+  |
+7 | Ws = "hex/websocket"
+  |      ^^^^^^^^^^^^^^^
+  |
+  = help: the path of a built-in module is `hex/` and its name, as in `hex/http` for `Http`; the standard library reference lists them
+
+hex: could not read `hex.toml` (1 error)

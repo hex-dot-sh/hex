@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-dep\",\n&format!(\"{}\\n[modules]\\nHttp = \\\"hex/http\\\"\\nSql = \\\"hex/sql\\\"\\n\\n[dependencies]\\n\\\n             http = {{ path = \\\"../http\\\" }}\\n\\\"acme/postgres\\\" = {{ version = \\\"1.0\\\", as = \\\"Sql\\\" }}\\n\",\nmanifest(\"demo\")))"
+---
+error: the built-in module `hex/http` and the dependency `http` are both the module `Http`
+ --> hex.toml:7:1
+  |
+7 | Http = "hex/http"
+  | ^^^^ a dependency has this name
+  |
+  = help: give one of them another name: `HexHttp = "hex/http"` here, or `as` on the dependency
+
+error: the built-in module `hex/sql` and the dependency `acme/postgres` are both the module `Sql`
+ --> hex.toml:8:1
+  |
+8 | Sql = "hex/sql"
+  | ^^^ a dependency has this name
+  |
+  = help: give one of them another name: `HexSql = "hex/sql"` here, or `as` on the dependency
+
+hex: could not read `hex.toml` (2 errors)

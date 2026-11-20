@@ -5,15 +5,17 @@
 //! `version` and `hex`. `[dependencies]` names other packages, either as
 //! a version (`"hex/postgres" = "2.3"`, which needs a registry) or as a
 //! directory (`left = { path = "../left" }`). `as` chooses the module name
-//! when the default one collides (D73).
+//! when the default one collides (D73). `[modules]` gives a built-in
+//! module another name (`HexHttp = "hex/http"`, D138).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use hex_syntax::{Diagnostic, SourceFile, Span};
 
-use crate::loader::{module_name, DepRoot};
-use crate::resolve::STDLIB_MODULES;
+use crate::loader::{module_file, module_name, BuiltInName, DepRoot, Mounts};
+use crate::stdlib;
+use crate::suggest::closest;
 
 /// The language edition `hex.toml` may pin (reference §13).
 pub const LANGUAGE: &str = "0.1";
@@ -35,14 +37,26 @@ pub enum DepSource {
     Version { version: String, span: Span },
 }
 
-/// What `[package]` and `[dependencies]` say. Path dependencies are not
-/// loaded yet; [`mounts`] does that.
+/// A `[modules]` line: a built-in module under another name (D138).
+#[derive(Clone, Debug)]
+pub struct ModuleDecl {
+    /// The name the package uses: `HexHttp`.
+    pub name: String,
+    pub name_span: Span,
+    /// The built-in module by its usual name: `Http` for `"hex/http"`.
+    pub module: String,
+}
+
+/// What `[package]`, `[dependencies]` and `[modules]` say. Path
+/// dependencies are not loaded yet; [`mounts`] does that.
 #[derive(Clone, Debug)]
 pub struct Parsed {
     pub name: String,
     /// `[package].version`, which may be empty when the field was rejected.
     pub version: String,
     pub dependencies: Vec<DepDecl>,
+    /// `[modules]`: the built-in modules this package gives another name.
+    pub modules: Vec<ModuleDecl>,
     /// `[registry]`, if the file has one (T104).
     pub registry: Option<RegistryDecl>,
     /// `[native] crate`, the Cargo package directory relative to this
@@ -90,22 +104,24 @@ pub fn parse(text: &str) -> Result<Parsed, Vec<Diagnostic>> {
     parser.finish()
 }
 
-/// The dependency packages of `dir`, whose manifest is `file` and whose
-/// path dependencies are `deps`. A package is mounted once, the first time
-/// it is reached. A cycle, a missing package, or two modules with one name
-/// is an error.
+/// What the package in `dir` adds to the names of its modules: its
+/// manifest is `file`, which says `parsed`. The dependency packages are
+/// mounted, each once, the first time it is reached, and every package's
+/// `[modules]` names are kept for that package. A cycle, a missing
+/// package, or two modules with one name is an error.
 ///
 /// For an editor (`editor`), versions come from `hex.lock` and packages
 /// from the cache only: nothing is downloaded or written, as a check runs
 /// on every change.
 pub fn mounts(
     dir: &Path,
-    name: &str,
     file: &SourceFile,
-    deps: &[DepDecl],
-    registry: Option<&RegistryDecl>,
+    parsed: &Parsed,
     editor: bool,
-) -> Result<Vec<DepRoot>, Vec<ManifestFile>> {
+) -> Result<Mounts, Vec<ManifestFile>> {
+    let name = parsed.name.as_str();
+    let deps = parsed.dependencies.as_slice();
+    let registry = parsed.registry.as_ref();
     let mut errors = Vec::new();
     let mut out = Vec::new();
     let mut seen: HashMap<PathBuf, u32> = HashMap::new();
@@ -129,12 +145,15 @@ pub fn mounts(
         name: name.to_string(),
     }];
     let registry = resolve_registry(dir, registry, file, &mut errors);
+    let mut built_in = Vec::new();
+    name_built_in(&root, file, &parsed.modules, 0, &mut built_in, &mut errors);
     let lock_write = {
         let mut walk = Walk {
             stack: &mut stack,
             seen: &mut seen,
             next: &mut next,
             out: &mut out,
+            built_in: &mut built_in,
             errors: &mut errors,
             registry,
             resolved: std::collections::BTreeMap::new(),
@@ -169,7 +188,10 @@ pub fn mounts(
         }
     }
     if errors.is_empty() {
-        Ok(out.into_iter().map(|placed| placed.root).collect())
+        Ok(Mounts {
+            deps: out.into_iter().map(|placed| placed.root).collect(),
+            built_in,
+        })
     } else {
         Err(errors)
     }
@@ -180,6 +202,8 @@ struct Walk<'a> {
     seen: &'a mut HashMap<PathBuf, u32>,
     next: &'a mut u32,
     out: &'a mut Vec<Placed>,
+    /// The `[modules]` names of every package reached.
+    built_in: &'a mut Vec<BuiltInName>,
     /// Every dependency line that mounted a package.
     aliases: Vec<Alias>,
     /// The module names of the program's own `src/`, which a dependency's
@@ -552,6 +576,14 @@ fn walk_deps(
         let package = *walk.next;
         *walk.next += 1;
         walk.seen.insert(canon.clone(), package);
+        name_built_in(
+            &canon,
+            &child_file,
+            &parsed.modules,
+            package,
+            walk.built_in,
+            walk.errors,
+        );
         walk.stack.push(Frame {
             dir: canon.clone(),
             name: parsed.name.clone(),
@@ -690,6 +722,67 @@ fn local_modules(dir: &Path) -> Vec<(String, String)> {
     local
 }
 
+/// Keeps the `[modules]` names of the package `package` in `dir`, whose
+/// `hex.toml` is `file`. A name that a module of the package has is an
+/// error: the package's own module would hide it (D138).
+fn name_built_in(
+    dir: &Path,
+    file: &SourceFile,
+    modules: &[ModuleDecl],
+    package: u32,
+    built_in: &mut Vec<BuiltInName>,
+    errors: &mut Vec<ManifestFile>,
+) {
+    if modules.is_empty() {
+        return;
+    }
+    let local = local_modules(dir);
+    for decl in modules {
+        let Some((_, file_name)) = local.iter().find(|(module, _)| *module == decl.name) else {
+            built_in.push(BuiltInName {
+                package,
+                name: decl.name.clone(),
+                module: decl.module.clone(),
+            });
+            continue;
+        };
+        let path = stdlib::path(&decl.module).unwrap_or_default();
+        note(
+            errors,
+            file,
+            Diagnostic::error(
+                format!(
+                    "the built-in module `{path}` and `src/{file_name}` are both the module `{}`",
+                    decl.name
+                ),
+                decl.name_span,
+            )
+            .with_label("this name is already a module of the package")
+            .with_help(format!(
+                "give the built-in module a name of its own, as in `{} = \"{path}\"`",
+                other_name(&decl.name, &decl.module)
+            )),
+        );
+    }
+}
+
+/// A name to suggest for the built-in module `module` in place of `taken`:
+/// `HexHttp` for `Http`.
+fn other_name(taken: &str, module: &str) -> String {
+    let name = format!("Hex{module}");
+    if name == taken {
+        format!("Std{module}")
+    } else {
+        name
+    }
+}
+
+/// Whether `name` is a core module, which no dependency and no `[modules]`
+/// line may take (D138): one the compiler has, or `Iter`, kept for one.
+fn is_core_name(name: &str) -> bool {
+    stdlib::is_core(name) || name == "Iter"
+}
+
 /// A dependency whose module name is a module of the package that
 /// declares it (D73, D80).
 fn collide_with_local(aliases: &[Alias], errors: &mut Vec<ManifestFile>) {
@@ -771,6 +864,7 @@ enum Section {
     Package,
     Dependencies,
     Registry,
+    Modules,
     Native,
     Sql,
     /// A section this compiler does not read. Its fields are skipped.
@@ -801,6 +895,10 @@ struct Parser<'a> {
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
+    opened_modules: bool,
+    /// Every `[modules]` name, including lines that were rejected.
+    module_names: Vec<String>,
+    modules: Vec<ModuleDecl>,
 }
 
 impl<'a> Parser<'a> {
@@ -827,6 +925,9 @@ impl<'a> Parser<'a> {
             sql_failed: false,
             dep_keys: Vec::new(),
             deps: Vec::new(),
+            opened_modules: false,
+            module_names: Vec::new(),
+            modules: Vec::new(),
         }
     }
 
@@ -835,6 +936,7 @@ impl<'a> Parser<'a> {
         let registry = self.registry_decl();
         let native = self.native_decl();
         let sql_schemes = self.sql_decl();
+        self.modules_and_dependencies();
         self.diagnostics.sort_by_key(|d| d.primary.span.start);
         if self.diagnostics.is_empty() {
             Ok(Parsed {
@@ -843,6 +945,7 @@ impl<'a> Parser<'a> {
                     .expect("package name is set when hex.toml has no errors"),
                 version: self.version.unwrap_or_default(),
                 dependencies: self.deps,
+                modules: self.modules,
                 registry,
                 native,
                 sql_schemes,
@@ -963,6 +1066,20 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if name == "modules" {
+            if self.opened_modules {
+                self.error(
+                    "duplicate section `[modules]`",
+                    span,
+                    "keep a single `[modules]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_modules = true;
+                self.section = Section::Modules;
+            }
+            return;
+        }
         if name.starts_with("dependencies.") {
             self.error(
                 format!("`[{name}]` is not how a dependency is written"),
@@ -1015,8 +1132,8 @@ impl<'a> Parser<'a> {
             self.error(
                 format!("unknown section `[{name}]`"),
                 span,
-                "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[registry]`, `[native]` \
-                 and `[sql]`",
+                "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
+                 `[registry]`, `[native]` and `[sql]`",
             );
         }
         self.section = Section::Skip;
@@ -1041,6 +1158,14 @@ impl<'a> Parser<'a> {
         self.skip_horiz();
         if self.section == Section::Dependencies {
             self.dependency(key, key_span);
+            return;
+        }
+        if self.section == Section::Modules {
+            let value = self.string_value_or(
+                "write the path of a built-in module in double quotes, as in `\"hex/http\"`",
+            );
+            self.finish_line();
+            self.set_module(key, key_span, value);
             return;
         }
         if self.section == Section::Registry {
@@ -1236,15 +1361,134 @@ impl<'a> Parser<'a> {
                 }
             },
         };
-        if STDLIB_MODULES.contains(&module.as_str()) {
+        // A built-in module's name is free: the dependency takes it in
+        // this package (D138). A core module's is not.
+        if is_core_name(&module) {
             self.error(
-                format!("`{module}` is a module of the standard library"),
+                format!("`{module}` is a core module"),
                 module_span,
                 "name this dependency with `as`, as in `as = \"Pg\"`",
             );
             return None;
         }
         Some((module, module_span))
+    }
+
+    /// `HexHttp = "hex/http"` in `[modules]`.
+    fn set_module(&mut self, name: String, name_span: Span, value: Option<(String, Span)>) {
+        if self.module_names.iter().any(|seen| seen == &name) {
+            self.error(
+                format!("module name `{name}` is set twice"),
+                name_span,
+                "remove this line, or give it another name",
+            );
+            return;
+        }
+        self.module_names.push(name.clone());
+        let mut ok = true;
+        if !is_module_name(&name) {
+            ok = false;
+            self.error(
+                format!("`{name}` is not a module name"),
+                name_span,
+                "a module name starts with an uppercase letter, as in `HexHttp = \"hex/http\"`",
+            );
+        } else if is_core_name(&name) {
+            ok = false;
+            self.error(
+                format!("`{name}` is a core module"),
+                name_span,
+                "a core module's name cannot be given to another module; choose another \
+                 name, as in `HexHttp = \"hex/http\"`",
+            );
+        }
+        let Some((path, span)) = value else {
+            return;
+        };
+        let Some(module) = self.built_in_at(&path, span) else {
+            return;
+        };
+        if ok {
+            self.modules.push(ModuleDecl {
+                name,
+                name_span,
+                module: module.to_string(),
+            });
+        }
+    }
+
+    /// The built-in module at `path`, the value of a `[modules]` line, or
+    /// `None` when it is none, with the error reported.
+    fn built_in_at(&mut self, path: &str, span: Span) -> Option<&'static str> {
+        if let Some(module) = stdlib::built_in(path) {
+            return Some(module);
+        }
+        let Some(rest) = path.strip_prefix("hex/") else {
+            // `http` or `Http` for `hex/http`.
+            let meant = format!("hex/{}", module_file(&[path.to_string()]));
+            let help = if stdlib::built_in(&meant).is_some() {
+                format!("did you mean `{meant}`?")
+            } else {
+                "only built-in modules have paths, which start with `hex/`, as in \
+                 `\"hex/http\"`; a package gets another name with `as` in `[dependencies]`"
+                    .to_string()
+            };
+            self.error(
+                format!("`{path}` is not the path of a built-in module"),
+                span,
+                help,
+            );
+            return None;
+        };
+        let core = module_name(rest);
+        if !rest.contains('/') && is_core_name(&core) {
+            self.error(
+                format!("`{core}` is a core module, which has no path"),
+                span,
+                "only built-in modules have paths, as in `\"hex/http\"`; a core module is \
+                 used by its own name, so remove this line",
+            );
+            return None;
+        }
+        // The modules are not listed: there are many, and more with each
+        // compiler.
+        let help = match closest(path, stdlib::paths()) {
+            Some(near) => format!("did you mean `{near}`?"),
+            None => "the path of a built-in module is `hex/` and its name, as in `hex/http` \
+                     for `Http`; the standard library reference lists them"
+                .to_string(),
+        };
+        self.error(format!("there is no built-in module `{path}`"), span, help);
+        None
+    }
+
+    /// A `[modules]` name that a dependency of this file has too (D138).
+    fn modules_and_dependencies(&mut self) {
+        let mut kept = Vec::new();
+        for decl in std::mem::take(&mut self.modules) {
+            let Some(dep) = self.deps.iter().find(|dep| dep.module == decl.name) else {
+                kept.push(decl);
+                continue;
+            };
+            let path = stdlib::path(&decl.module).unwrap_or_default();
+            self.diagnostics.push(
+                Diagnostic::error(
+                    format!(
+                        "the built-in module `{path}` and the dependency `{}` are both the \
+                         module `{}`",
+                        dep.key, decl.name
+                    ),
+                    decl.name_span,
+                )
+                .with_label("a dependency has this name")
+                .with_help(format!(
+                    "give one of them another name: `{} = \"{path}\"` here, or `as` on the \
+                     dependency",
+                    other_name(&decl.name, &decl.module)
+                )),
+            );
+        }
+        self.modules = kept;
     }
 
     fn set_registry(&mut self, key: &str, key_span: Span, value: Option<(String, Span)>) {
@@ -1558,6 +1802,11 @@ impl<'a> Parser<'a> {
     /// A double-quoted string. On failure the bad text is consumed and the
     /// error is already recorded.
     fn string_value(&mut self) -> Option<(String, Span)> {
+        self.string_value_or("write the value in double quotes, as in `\"0.1.0\"`")
+    }
+
+    /// [`Parser::string_value`], with `help` for a value that is no string.
+    fn string_value_or(&mut self, help: &str) -> Option<(String, Span)> {
         let start = self.i;
         if !self.eat('"') {
             if self.peek().is_some_and(|c| c != '\n' && c != '#') {
@@ -1570,11 +1819,7 @@ impl<'a> Parser<'a> {
             } else {
                 self.span_at(start)
             };
-            self.error(
-                "expected a string",
-                span,
-                "write the value in double quotes, as in `\"0.1.0\"`",
-            );
+            self.error("expected a string", span, help);
             return None;
         }
         let mut value = String::new();

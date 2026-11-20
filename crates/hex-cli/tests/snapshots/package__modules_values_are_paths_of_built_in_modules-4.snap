@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-scope\",\n&modules_manifest(\"Pg = \\\"acme/postgres\\\"\\nWeb = \\\"http\\\"\\n\"))"
+---
+error: `acme/postgres` is not the path of a built-in module
+ --> hex.toml:7:6
+  |
+7 | Pg = "acme/postgres"
+  |      ^^^^^^^^^^^^^^^
+  |
+  = help: only built-in modules have paths, which start with `hex/`, as in `"hex/http"`; a package gets another name with `as` in `[dependencies]`
+
+error: `http` is not the path of a built-in module
+ --> hex.toml:8:7
+  |
+8 | Web = "http"
+  |       ^^^^^^
+  |
+  = help: did you mean `hex/http`?
+
+hex: could not read `hex.toml` (2 errors)

@@ -66,7 +66,7 @@ fn write(pkg: &Package) -> Result<String, u8> {
         .unwrap_or_else(|| PathBuf::from("src"));
     let mut modules = Vec::new();
     collect(&src, &[], &mut modules);
-    for dep in &pkg.deps {
+    for dep in &pkg.mounts.deps {
         collect(&dep.src, std::slice::from_ref(&dep.module), &mut modules);
     }
     for name in STDLIB_MODULES {
@@ -76,10 +76,7 @@ fn write(pkg: &Package) -> Result<String, u8> {
     modules.dedup();
 
     let root = SourceFile::new("<doc>", "");
-    let mut loader = PackageLoader {
-        root: src,
-        deps: pkg.deps.clone(),
-    };
+    let mut loader = PackageLoader::new(src, &pkg.mounts);
     let res = resolve_modules(&root, &mut loader, &modules);
     let checked = check(
         &hex_syntax::ast::SourceModule {
@@ -98,15 +95,14 @@ fn write(pkg: &Package) -> Result<String, u8> {
         return Err(build::failed(Path::new(&pkg.name), errors));
     }
 
-    let mut loader = PackageLoader {
-        root: pkg
-            .main
+    let mut loader = PackageLoader::new(
+        pkg.main
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("src")),
-        deps: pkg.deps.clone(),
-    };
-    let pages = pages(&res, &checked, &pkg.name, &pkg.deps, &mut loader);
+        &pkg.mounts,
+    );
+    let pages = pages(&res, &checked, &pkg.name, &pkg.mounts.deps, &mut loader);
     let out = PathBuf::from("target/doc");
     if out.exists() {
         fs::remove_dir_all(&out).map_err(|e| {

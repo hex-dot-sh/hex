@@ -364,6 +364,7 @@ fn a_stdlib_value_hover_shows_its_doc_comment() {
     let mut loader = PackageLoader {
         root: path.parent().unwrap().to_path_buf(),
         deps: Vec::new(),
+        built_in: Vec::new(),
     };
     let analysis = analyze(file, &mut loader);
     let at = text.find("pub let length").unwrap() + "pub let ".len();

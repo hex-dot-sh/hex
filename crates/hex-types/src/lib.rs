@@ -24,7 +24,10 @@ pub use ide::{
     occurrences, references, type_definition, Analysis, Hover, InlayHint, Place, SourceLoc, Symbol,
     SymbolKind,
 };
-pub use loader::{module_name, DepRoot, DirLoader, Loader, MemoryLoader, NoFiles, PackageLoader};
+pub use loader::{
+    module_name, BuiltInName, DepRoot, DirLoader, Loader, MemoryLoader, Mounts, NoFiles,
+    PackageLoader,
+};
 pub use resolve::{
     doc_examples, is_bench_name, is_example_name, is_fuzz_name, is_test_name, resolve,
     resolve_modules, resolve_program, resolve_tests, ClosureMark, Def, DefId, DefKind, LoadedFile,

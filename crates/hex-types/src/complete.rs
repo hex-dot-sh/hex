@@ -269,10 +269,12 @@ fn module_def(analysis: &Analysis, path: &[String]) -> Option<DefId> {
 
 /// The public members of the module or trait `path`.
 fn module_items(analysis: &Analysis, path: &[String]) -> Vec<Completion> {
-    let Some(module) = module_def(analysis, path) else {
+    let res = &analysis.resolution;
+    // No file is loaded under a name that `hex.toml` gives: the file being
+    // completed resolved that path itself.
+    let Some(module) = module_def(analysis, path).or(res.module_at) else {
         return Vec::new();
     };
-    let res = &analysis.resolution;
     let Some(members) = res.modules.get(&module) else {
         return Vec::new();
     };

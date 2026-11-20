@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-near\", &modules_manifest(\"HexHttp = \\\"hex/htpp\\\"\\n\"))"
+---
+error: there is no built-in module `hex/htpp`
+ --> hex.toml:7:11
+  |
+7 | HexHttp = "hex/htpp"
+  |           ^^^^^^^^^^
+  |
+  = help: did you mean `hex/http`?
+
+hex: could not read `hex.toml` (1 error)

@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-core\",\n&modules_manifest(\"Arr = \\\"hex/array\\\"\\nNum = \\\"hex/i32\\\"\\n\"))"
+---
+error: `Array` is a core module, which has no path
+ --> hex.toml:7:7
+  |
+7 | Arr = "hex/array"
+  |       ^^^^^^^^^^^
+  |
+  = help: only built-in modules have paths, as in `"hex/http"`; a core module is used by its own name, so remove this line
+
+error: `I32` is a core module, which has no path
+ --> hex.toml:8:7
+  |
+8 | Num = "hex/i32"
+  |       ^^^^^^^^^
+  |
+  = help: only built-in modules have paths, as in `"hex/http"`; a core module is used by its own name, so remove this line
+
+hex: could not read `hex.toml` (2 errors)

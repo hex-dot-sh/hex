@@ -1,0 +1,29 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-dep-core\",\n&format!(\"{}\\n[dependencies]\\narray = {{ path = \\\"../array\\\" }}\\niter = \\\"1.0\\\"\\n\\\n             json5 = {{ path = \\\"../json5\\\", as = \\\"Json\\\" }}\\n\",\nmanifest(\"demo\")))"
+---
+error: `Array` is a core module
+ --> hex.toml:7:1
+  |
+7 | array = { path = "../array" }
+  | ^^^^^
+  |
+  = help: name this dependency with `as`, as in `as = "Pg"`
+
+error: `Iter` is a core module
+ --> hex.toml:8:1
+  |
+8 | iter = "1.0"
+  | ^^^^
+  |
+  = help: name this dependency with `as`, as in `as = "Pg"`
+
+error: `Json` is a core module
+ --> hex.toml:9:35
+  |
+9 | json5 = { path = "../json5", as = "Json" }
+  |                                   ^^^^^^
+  |
+  = help: name this dependency with `as`, as in `as = "Pg"`
+
+hex: could not read `hex.toml` (3 errors)

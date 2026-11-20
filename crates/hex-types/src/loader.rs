@@ -35,6 +35,12 @@ pub trait Loader {
     fn is_dependency(&mut self, _name: &str) -> bool {
         false
     }
+    /// The built-in module that package `importer` gives the name `name`
+    /// in `[modules]` of its `hex.toml`: `Http` for `HexHttp = "hex/http"`
+    /// (D138). Like a dependency, only that package sees the name.
+    fn built_in(&mut self, _importer: u32, _name: &str) -> Option<String> {
+        None
+    }
     /// The program's dependencies with `[sql] schemes`: the name the
     /// program gives each, and its schemes (D87, T133).
     fn sql_drivers(&mut self) -> Vec<(String, Vec<String>)> {
@@ -158,15 +164,55 @@ pub struct DepRoot {
     pub sql_schemes: Vec<String>,
 }
 
+/// A built-in module under another name (D138): `HexHttp = "hex/http"` in
+/// `[modules]` of a `hex.toml`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltInName {
+    /// The package whose `hex.toml` says so; `0` is the program being
+    /// built. Only that package sees the name.
+    pub package: u32,
+    /// The name it gives: `HexHttp`.
+    pub name: String,
+    /// The built-in module by its usual name: `Http`.
+    pub module: String,
+}
+
+/// What the `hex.toml` files of a program add to the names of its
+/// modules (reference §9): the dependency packages, and the built-in
+/// modules that a package gives another name.
+#[derive(Clone, Debug, Default)]
+pub struct Mounts {
+    pub deps: Vec<DepRoot>,
+    pub built_in: Vec<BuiltInName>,
+}
+
+impl Mounts {
+    /// Nothing but the program's own files and the standard library.
+    pub fn is_empty(&self) -> bool {
+        self.deps.is_empty() && self.built_in.is_empty()
+    }
+}
+
 /// Loads the program's modules from `root`, and each dependency's modules
 /// under its module name (T103).
 #[derive(Clone, Debug)]
 pub struct PackageLoader {
     pub root: PathBuf,
     pub deps: Vec<DepRoot>,
+    /// The names `[modules]` gives to built-in modules, per package.
+    pub built_in: Vec<BuiltInName>,
 }
 
 impl PackageLoader {
+    /// The modules in `root` with what `mounts` adds to them.
+    pub fn new(root: PathBuf, mounts: &Mounts) -> PackageLoader {
+        PackageLoader {
+            root,
+            deps: mounts.deps.clone(),
+            built_in: mounts.built_in.clone(),
+        }
+    }
+
     fn dep(&self, path: &[String]) -> Option<&DepRoot> {
         let first = path.first()?;
         self.deps.iter().find(|dep| &dep.module == first)
@@ -249,6 +295,12 @@ impl Loader for PackageLoader {
 
     fn is_dependency(&mut self, name: &str) -> bool {
         self.deps.iter().any(|dep| dep.module == name)
+    }
+
+    fn built_in(&mut self, importer: u32, name: &str) -> Option<String> {
+        (self.built_in.iter())
+            .find(|alias| alias.package == importer && alias.name == name)
+            .map(|alias| alias.module.clone())
     }
 
     fn sql_drivers(&mut self) -> Vec<(String, Vec<String>)> {

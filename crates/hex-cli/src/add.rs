@@ -152,14 +152,7 @@ pub fn run(args: &[String]) -> ExitCode {
             }]);
         }
     };
-    if let Err(files) = manifest::mounts(
-        Path::new("."),
-        &reread.name,
-        &written,
-        &reread.dependencies,
-        reread.registry.as_ref(),
-        false,
-    ) {
+    if let Err(files) = manifest::mounts(Path::new("."), &written, &reread, false) {
         let _ = std::fs::write(manifest_path, &original);
         return show(&files);
     }

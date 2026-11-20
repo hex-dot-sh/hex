@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use hex_syntax::SourceFile;
-use hex_types::loader::DepRoot;
+use hex_types::loader::Mounts;
 use hex_types::manifest::{self, ManifestFile};
 
 use crate::cli::{self, FAILED};
@@ -25,8 +25,9 @@ pub(crate) struct Package {
     pub(crate) name: String,
     /// `src/main.hex`.
     pub(crate) main: PathBuf,
-    /// Dependency packages mounted as modules (T103).
-    pub(crate) deps: Vec<DepRoot>,
+    /// What `hex.toml` adds to the module names: dependency packages
+    /// mounted as modules (T103), and the names of `[modules]` (D138).
+    pub(crate) mounts: Mounts,
 }
 
 /// The package in `dir`, if `dir/hex.toml` exists.
@@ -64,15 +65,8 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Package>, u8> {
             return Err(show(&[ManifestFile { file, diagnostics }]));
         }
     };
-    let deps = match manifest::mounts(
-        dir,
-        &parsed.name,
-        &file,
-        &parsed.dependencies,
-        parsed.registry.as_ref(),
-        false,
-    ) {
-        Ok(deps) => deps,
+    let mounts = match manifest::mounts(dir, &file, &parsed, false) {
+        Ok(mounts) => mounts,
         Err(files) => return Err(show(&files)),
     };
     let main = dir.join("src").join("main.hex");
@@ -86,7 +80,7 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Package>, u8> {
     Ok(Some(Package {
         name: parsed.name,
         main,
-        deps,
+        mounts,
     }))
 }
 

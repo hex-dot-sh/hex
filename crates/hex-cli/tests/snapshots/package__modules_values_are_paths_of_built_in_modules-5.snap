@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-string\",\n&modules_manifest(\"Raw = hex/http\\nPort = 3\\n\"))"
+---
+error: expected a string
+ --> hex.toml:7:7
+  |
+7 | Raw = hex/http
+  |       ^^^^^^^^
+  |
+  = help: write the path of a built-in module in double quotes, as in `"hex/http"`
+
+error: expected a string
+ --> hex.toml:8:8
+  |
+8 | Port = 3
+  |        ^
+  |
+  = help: write the path of a built-in module in double quotes, as in `"hex/http"`
+
+hex: could not read `hex.toml` (2 errors)

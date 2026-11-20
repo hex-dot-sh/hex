@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-lower\", &modules_manifest(\"hexHttp = \\\"hex/http\\\"\\n\"))"
+---
+error: `hexHttp` is not a module name
+ --> hex.toml:7:1
+  |
+7 | hexHttp = "hex/http"
+  | ^^^^^^^
+  |
+  = help: a module name starts with an uppercase letter, as in `HexHttp = "hex/http"`
+
+hex: could not read `hex.toml` (1 error)

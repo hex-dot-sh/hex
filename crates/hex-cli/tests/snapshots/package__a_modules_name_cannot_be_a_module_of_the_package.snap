@@ -1,0 +1,29 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: stderr
+---
+error: the built-in module `hex/http` and `src/store.hex` are both the module `Store`
+ --> hex.toml:7:1
+  |
+7 | Store = "hex/http"
+  | ^^^^^ this name is already a module of the package
+  |
+  = help: give the built-in module a name of its own, as in `HexHttp = "hex/http"`
+
+error: the built-in module `hex/net` and `src/net` are both the module `Net`
+ --> hex.toml:8:1
+  |
+8 | Net = "hex/net"
+  | ^^^ this name is already a module of the package
+  |
+  = help: give the built-in module a name of its own, as in `HexNet = "hex/net"`
+
+error: the built-in module `hex/http` and `src/hex_http.hex` are both the module `HexHttp`
+ --> hex.toml:9:1
+  |
+9 | HexHttp = "hex/http"
+  | ^^^^^^^ this name is already a module of the package
+  |
+  = help: give the built-in module a name of its own, as in `StdHttp = "hex/http"`
+
+hex: could not read `hex.toml` (3 errors)

@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-core-name\",\n&modules_manifest(\"Array = \\\"hex/http\\\"\\nIter = \\\"hex/fs\\\"\\n\"))"
+---
+error: `Array` is a core module
+ --> hex.toml:7:1
+  |
+7 | Array = "hex/http"
+  | ^^^^^
+  |
+  = help: a core module's name cannot be given to another module; choose another name, as in `HexHttp = "hex/http"`
+
+error: `Iter` is a core module
+ --> hex.toml:8:1
+  |
+8 | Iter = "hex/fs"
+  | ^^^^
+  |
+  = help: a core module's name cannot be given to another module; choose another name, as in `HexHttp = "hex/http"`
+
+hex: could not read `hex.toml` (2 errors)

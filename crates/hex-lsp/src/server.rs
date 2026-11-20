@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use hex_syntax::format::{self, FormatError};
 use hex_syntax::{Diagnostic as HexDiagnostic, Severity, SourceFile, Span};
-use hex_types::loader::DepRoot;
+use hex_types::loader::Mounts;
 use hex_types::{
     analyze, complete, definition, definition_place, document_symbols, file_symbols, hover,
     inlay_hints, occurrences, references, signature_help, type_definition, Analysis, Loader,
@@ -766,28 +766,34 @@ fn check_file(path: Option<&Path>, text: &str, open: &HashMap<PathBuf, String>) 
 }
 
 /// The modules the file at `path` loads: those next to it, the editor's
-/// open copies first, and its package's dependencies.
+/// open copies first, and what its package's `hex.toml` names.
 fn loader_for<'a>(path: Option<&Path>, open: &'a HashMap<PathBuf, String>) -> OpenLoader<'a> {
     let root = path
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .filter(|root| !root.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("."));
-    let deps = path.map(dependencies_of).unwrap_or_default();
+    let mounts = path.map(mounts_of).unwrap_or_default();
     OpenLoader {
-        modules: PackageLoader { root, deps },
+        modules: PackageLoader::new(root, &mounts),
         open,
     }
 }
 
 /// The module names a path in the file at `path` may start with besides
-/// those in scope: the files beside it and its package's dependencies.
+/// those in scope: the files beside it, its package's dependencies, and
+/// the names its `hex.toml` gives to built-in modules.
 fn module_names(path: Option<&Path>, loader: &OpenLoader<'_>) -> Vec<String> {
     let mut out: Vec<String> = (loader.modules.deps.iter())
         .flat_map(|dep| dep.imported.iter())
         .filter(|(importer, _)| *importer == 0)
         .map(|(_, name)| name.clone())
         .collect();
+    out.extend(
+        (loader.modules.built_in.iter())
+            .filter(|alias| alias.package == 0)
+            .map(|alias| alias.name.clone()),
+    );
     if let Some(Ok(entries)) = path.and_then(Path::parent).map(std::fs::read_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name();
@@ -899,7 +905,8 @@ fn completion_kind(kind: HexSymbolKind) -> lsp_types::CompletionItemKind {
 }
 
 /// Modules the editor has open win over the copies on disk. Dependency
-/// packages from `hex.toml` are mounted under their module names (T103).
+/// packages from `hex.toml` are mounted under their module names (T103),
+/// and its `[modules]` names are the built-in modules they rename (D138).
 struct OpenLoader<'a> {
     modules: PackageLoader,
     open: &'a HashMap<PathBuf, String>,
@@ -931,42 +938,40 @@ impl Loader for OpenLoader<'_> {
     fn is_dependency(&mut self, name: &str) -> bool {
         self.modules.is_dependency(name)
     }
+
+    fn built_in(&mut self, importer: u32, name: &str) -> Option<String> {
+        self.modules.built_in(importer, name)
+    }
 }
 
-/// Path dependencies of the package that contains `file`, when `file` is
-/// under that package's `src/`. A broken manifest leaves the file on its own.
-fn dependencies_of(file: &Path) -> Vec<DepRoot> {
+/// What the `hex.toml` of the package that contains `file` adds to its
+/// module names, when `file` is under that package's `src/`: its
+/// dependencies and the names of `[modules]`. A broken manifest leaves the
+/// file on its own.
+fn mounts_of(file: &Path) -> Mounts {
     let mut dir = match file.parent() {
         Some(dir) => dir,
-        None => return Vec::new(),
+        None => return Mounts::default(),
     };
     loop {
         let manifest = dir.join("hex.toml");
         if manifest.is_file() {
             let src = dir.join("src");
             if !file.starts_with(&src) {
-                return Vec::new();
+                return Mounts::default();
             }
             let Ok(text) = std::fs::read_to_string(&manifest) else {
-                return Vec::new();
+                return Mounts::default();
             };
             let source = hex_syntax::SourceFile::new(manifest.display().to_string(), text);
             let Ok(parsed) = hex_types::manifest::parse(source.text()) else {
-                return Vec::new();
+                return Mounts::default();
             };
-            return hex_types::manifest::mounts(
-                dir,
-                &parsed.name,
-                &source,
-                &parsed.dependencies,
-                parsed.registry.as_ref(),
-                true,
-            )
-            .unwrap_or_default();
+            return hex_types::manifest::mounts(dir, &source, &parsed, true).unwrap_or_default();
         }
         match dir.parent() {
             Some(parent) if parent != dir => dir = parent,
-            _ => return Vec::new(),
+            _ => return Mounts::default(),
         }
     }
 }
@@ -1619,6 +1624,118 @@ mod tests {
         );
 
         ask(&client, 10, "shutdown", json!(null));
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_built_in_module_under_another_name() {
+        // D138: `[modules]` of the package's `hex.toml` names the built-in
+        // `Http` `HexHttp`, and the package's own `src/http.hex` is `Http`.
+        // The editor checks the file as a build does, and completes the
+        // new name and the members of the module behind it.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-modules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [modules]\nHexHttp = \"hex/http\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/http.hex"), "pub let mine = 1\n").unwrap();
+        let main = dir.join("src/main.hex");
+        let text = "let n: int = Http.mine\n\
+                    let res: HexHttp.Response.t = HexHttp.text(\"hi\")\n\
+                    let bad: int = HexHttp.text(\"hi\")\n";
+        std::fs::write(&main, text).unwrap();
+        let uri = file_uri(&key_path(&main)).unwrap();
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        ask(&client, 1, "initialize", json!({ "capabilities": {} }));
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        client.send(Message::Notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({ "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": text } }),
+        )));
+        let published = match client.recv() {
+            Message::Notification(note) => note,
+            other => panic!("expected diagnostics, got {other:?}"),
+        };
+        let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
+        // Only the line that is wrong: both names are known, and the type
+        // of the built-in `text` is.
+        let messages: Vec<&str> = (published.diagnostics.iter())
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("mismatched"), "{messages:?}");
+        assert_eq!(published.diagnostics[0].range.start.line, 2);
+
+        let position = |needle: &str, extra: usize| {
+            let at = text.find(needle).unwrap() + extra;
+            let line = text[..at].matches('\n').count();
+            let character = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+            json!({ "line": line, "character": character })
+        };
+        let doc = json!({ "uri": uri });
+        let labels = |items: &serde_json::Value| -> Vec<String> {
+            (items.as_array().unwrap().iter())
+                .map(|item| item["label"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // The members of the built-in module, not of `src/http.hex`.
+        let items = ask(
+            &client,
+            2,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("HexHttp.text", "HexHttp.".len()) }),
+        );
+        let members = labels(&items);
+        assert!(members.contains(&"text".to_string()), "{members:?}");
+        assert!(members.contains(&"serve".to_string()), "{members:?}");
+        assert!(!members.contains(&"mine".to_string()), "{members:?}");
+        // The package's own `Http`.
+        let items = ask(
+            &client,
+            3,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("Http.mine", "Http.".len()) }),
+        );
+        assert_eq!(labels(&items), ["mine"]);
+        // The name itself.
+        let items = ask(
+            &client,
+            4,
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": position("HexHttp.Response", 3) }),
+        );
+        let names = labels(&items);
+        assert!(names.contains(&"HexHttp".to_string()), "{names:?}");
+
+        let hover = ask(
+            &client,
+            5,
+            "textDocument/hover",
+            json!({ "textDocument": doc, "position": position("HexHttp.text", "HexHttp.te".len()) }),
+        );
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("response"),
+            "{hover}"
+        );
+
+        ask(&client, 6, "shutdown", json!(null));
         client.send(Message::Notification(Notification::new(
             "exit".into(),
             json!(null),

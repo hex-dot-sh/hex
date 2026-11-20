@@ -451,6 +451,22 @@ pub fn path(name: &str) -> Option<&'static str> {
         .and_then(|(_, file, _)| file.strip_suffix(".hex"))
 }
 
+/// The built-in module at `path`: `Http` for `hex/http`. `None` for any
+/// other text, a core module's file included.
+pub fn built_in(path: &str) -> Option<&'static str> {
+    BUILT_IN
+        .iter()
+        .find(|(_, file, _)| file.strip_suffix(".hex") == Some(path))
+        .map(|(module, ..)| *module)
+}
+
+/// The path of every built-in module, in the order of [`BUILT_IN`].
+pub fn paths() -> impl Iterator<Item = &'static str> {
+    BUILT_IN
+        .iter()
+        .filter_map(|(_, file, _)| file.strip_suffix(".hex"))
+}
+
 /// Whether `name` is a core module: one every file sees, with no path.
 pub fn is_core(name: &str) -> bool {
     CORE.iter().any(|(module, ..)| *module == name)

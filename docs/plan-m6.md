@@ -160,8 +160,9 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
-Tidak ada keputusan yang masih terbuka (2026-11-20). D141 gugur oleh
-D143, dan D142 diputuskan: tidak ada `hex check`. Yang ditanyakan
+Masih terbuka: D144 (file sendiri yang bernama seperti modul inti,
+muncul di T222). D141 gugur oleh D143, dan D142 diputuskan: tidak ada
+`hex check`. Yang ditanyakan
 di dalam tugasnya sendiri: crate atau data zona waktu (T165), letak
 SQLite (T226), dan percobaan penerjemahan `Query` per dialek (T180).
 
@@ -384,7 +385,7 @@ cek Linux hanya diperlukan di T226.
   - `cargo test` penuh: satu test e2e gagal karena kode test-nya masih
     mencari awalan `std/` saat membuang nomor baris; sesudah dibetulkan
     lolos di debug dan `--release`.
-- [ ] **T222: Urutan nama modul dan `[modules]`** (D138 rincian a):
+- [x] **T222: Urutan nama modul dan `[modules]`** (D138 rincian a):
   - nama modul dicari di paket sendiri, lalu `hex.toml`, lalu modul
     bawaan; modul sendiri atau dependency yang bernama sama dengan modul
     bawaan menutupnya tanpa error;
@@ -401,6 +402,40 @@ cek Linux hanya diperlukan di T226.
   Test: snapshot error per kasus; e2e dengan `src/http.hex` milik sendiri
   di samping `hex/http` yang diberi nama lain; `@deriving(sql)` di
   program yang menutup nama `Sql`.
+
+  Catatan hasil (2026-11-20):
+  - **Urutan:** nama dari `hex.toml` paket itu (dependency, lalu
+    `[modules]`), modul paket sendiri, lalu modul bawaan. Bentrok antara
+    nama `hex.toml` dan modul sendiri tetap error, jadi urutan keduanya
+    tidak pernah menentukan.
+  - **Dependency boleh bernama seperti modul bawaan** (`Http`), dan
+    mengambil nama itu di paket yang mendeklarasikannya. Yang tetap
+    error hanya nama modul inti dan `Iter`. Nama modul bawaan yang belum
+    ada (`Path`, `Regex`, `Toml`) sekarang bebas dipakai dependency.
+  - **`[modules]`** berlaku per paket, untuk nilai, tipe, submodul dan
+    `open`. Sembilan error-nya punya snapshot; path yang hampir benar
+    mendapat "did you mean".
+  - **Identitas:** modul bawaan dikenali dari file definisinya, bukan
+    dari nama di kode. `@deriving(json)`, `@deriving(sql)`, pemuatan
+    `Test`, `Error`, `Fuzz` dan driver SQL memakai `stdlib_module`.
+    Dua tempat yang hanya membandingkan nama diperbaiki: `Flag.parse` di
+    checker, dan pencarian `Json`, `Sql` serta `Map` di codegen.
+  - **`mounts`** sekarang memberi `Mounts { deps, built_in }`, supaya
+    `[modules]` sampai ke loader juga untuk paket tanpa dependency.
+    Language server meneruskannya, dan completion mengenal nama baru.
+  - **Batasan yang diketahui:**
+    - tipe dari modul yang diberi nama lain dicetak dengan nama aslinya
+      di pesan error (`HexHttp.Response.t` tampil sebagai
+      `Http.response`), juga kalau program punya `Http` sendiri;
+    - `hex doc` belum diubah: modul bawaan yang tertutup bisa tanpa
+      halaman, dan dua halaman bisa sama-sama bernama `Http` (T224);
+    - di dalam file sebuah dependency yang dipasang sebagai `Http`,
+      nama `Http` berarti modul bawaan.
+  - **Menunggu D144:** file sendiri yang bernama seperti modul inti
+    (`src/array.hex`) masih menutup modul inti, seperti sebelum tugas
+    ini, dan tidak ada test yang menegaskannya.
+  - `cargo test` penuh: 771 lolos. `bench/check.sh --stats-only` tanpa
+    regresi.
 - [ ] **T223: Scope `hex/` tertutup** (D136 poin 1):
   - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
     error yang menyebut bahwa modul itu bawaan;

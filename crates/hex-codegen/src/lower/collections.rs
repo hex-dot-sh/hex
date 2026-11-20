@@ -17,7 +17,9 @@ use super::{bind, Builder, Lowerer};
 use crate::ir::{Const, Stmt, Ty, Value, VarId};
 
 impl Lowerer<'_> {
-    /// The instance of `module.name` at the concrete type `concrete`.
+    /// The instance of the stdlib's `module.name` at the concrete type
+    /// `concrete`. A module of the program with that name is not it
+    /// (D138).
     pub(super) fn stdlib_instance(
         &mut self,
         module: &str,
@@ -27,18 +29,25 @@ impl Lowerer<'_> {
     ) -> Option<crate::ir::FuncId> {
         let id = self.bodies.iter().find_map(|(id, _)| {
             let def = self.res.def(*id);
-            let same = def.name == name
-                && self
-                    .res
-                    .file_modules
-                    .get(def.file as usize)
-                    .is_some_and(|m| m == module);
+            let same = def.name == name && self.in_stdlib_module(*id, module);
             same.then_some(*id)
         })?;
         let scheme = self.checked.def_types.get(&id)?.clone();
         let mut subst = std::collections::HashMap::new();
         bind(&scheme.ty, concrete, &mut subst);
         Some(self.instance(id, subst, at))
+    }
+
+    /// Whether `id` is defined in the stdlib's module `module`: in that
+    /// file of the stdlib, not in a file of the program with its name.
+    pub(super) fn in_stdlib_module(&self, id: DefId, module: &str) -> bool {
+        let file = self.res.def(id).file;
+        self.res.stdlib_files.contains(&file)
+            && self
+                .res
+                .file_modules
+                .get(file as usize)
+                .is_some_and(|m| m == module)
     }
 
     /// The module and name of the stdlib type `id`, such as `("Channel",
@@ -61,12 +70,7 @@ impl Lowerer<'_> {
         let Some(decl) = self.checked.types.get(&id) else {
             return false;
         };
-        decl.name == "t"
-            && self
-                .res
-                .file_modules
-                .get(self.res.def(id).file as usize)
-                .is_some_and(|module| module == "Map")
+        decl.name == "t" && self.in_stdlib_module(id, "Map")
     }
 
     /// The stdlib module and function that write Show of `ty`, for the
@@ -77,8 +81,8 @@ impl Lowerer<'_> {
             return None;
         };
         let decl = self.checked.types.get(id)?;
-        let module = self.res.file_modules.get(self.res.def(*id).file as usize)?;
-        let function = match (module.as_str(), decl.name.as_str()) {
+        let (module, _) = self.stdlib_name(*id)?;
+        let function = match (module, decl.name.as_str()) {
             ("Map" | "Set" | "Json" | "Shared" | "Time" | "Duration", "t") => "text",
             ("Json", "decodeError") => "errorText",
             ("Channel", "sender") => "senderText",
@@ -87,7 +91,7 @@ impl Lowerer<'_> {
             ("Http", "router") => "routerText",
             _ => return None,
         };
-        Some((module.clone(), function))
+        Some((module.to_string(), function))
     }
 }
 

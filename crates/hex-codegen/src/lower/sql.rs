@@ -179,14 +179,7 @@ impl Lowerer<'_> {
             self.checked
                 .types
                 .iter()
-                .find(|(id, decl)| {
-                    decl.name == name
-                        && self
-                            .res
-                            .file_modules
-                            .get(self.res.def(**id).file as usize)
-                            .is_some_and(|m| m == "Sql")
-                })
+                .find(|(id, decl)| decl.name == name && self.in_stdlib_module(**id, "Sql"))
                 .map_or(Type::Error, |(id, _)| {
                     Type::Con(TyCon::Named(*id), Vec::new())
                 })

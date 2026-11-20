@@ -3512,3 +3512,407 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
         "{stderr}"
     );
 }
+
+/// A manifest with the lines `lines` in `[modules]`.
+fn modules_manifest(lines: &str) -> String {
+    format!("{}\n[modules]\n{lines}", manifest("demo"))
+}
+
+#[test]
+fn modules_values_are_paths_of_built_in_modules() {
+    // D138: the value of a `[modules]` line is the path of a built-in
+    // module. A misspelled path names the one that is close; a core
+    // module has no path; a path outside `hex/` is no built-in module;
+    // and the value is a string.
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-near",
+        &modules_manifest("HexHttp = \"hex/htpp\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-unknown",
+        &modules_manifest("Ws = \"hex/websocket\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-core",
+        &modules_manifest("Arr = \"hex/array\"\nNum = \"hex/i32\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-scope",
+        &modules_manifest("Pg = \"acme/postgres\"\nWeb = \"http\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-string",
+        &modules_manifest("Raw = hex/http\nPort = 3\n")
+    ));
+}
+
+#[test]
+fn modules_names_are_new_module_names() {
+    // D138: the name of a `[modules]` line is an uppercase module name
+    // that is no core module, is written once, and is not the module of
+    // a dependency of the same `hex.toml`; and there is one `[modules]`.
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-lower",
+        &modules_manifest("hexHttp = \"hex/http\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-core-name",
+        &modules_manifest("Array = \"hex/http\"\nIter = \"hex/fs\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-twice",
+        &modules_manifest("HexFs = \"hex/fs\"\nHexFs = \"hex/http\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-section",
+        &modules_manifest("HexFs = \"hex/fs\"\n\n[modules]\nHexHttp = \"hex/http\"\n")
+    ));
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-dep",
+        &format!(
+            "{}\n[modules]\nHttp = \"hex/http\"\nSql = \"hex/sql\"\n\n[dependencies]\n\
+             http = {{ path = \"../http\" }}\n\"acme/postgres\" = {{ version = \"1.0\", as = \"Sql\" }}\n",
+            manifest("demo")
+        )
+    ));
+}
+
+#[test]
+fn a_dependency_cannot_take_the_name_of_a_core_module() {
+    // D138: a dependency may have the name of a built-in module such as
+    // `Http`, but not of a core module, nor `Iter`, which is kept for one.
+    insta::assert_snapshot!(manifest_error(
+        "e-dep-core",
+        &format!(
+            "{}\n[dependencies]\narray = {{ path = \"../array\" }}\niter = \"1.0\"\n\
+             json5 = {{ path = \"../json5\", as = \"Json\" }}\n",
+            manifest("demo")
+        )
+    ));
+}
+
+/// `hex build` in `dir`: its status and what it wrote to standard error.
+fn build_in(dir: &Path) -> (Option<i32>, String) {
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    (
+        built.status.code(),
+        String::from_utf8_lossy(&built.stderr).into_owned(),
+    )
+}
+
+/// Builds the package in `dir` and runs its binary `name`: what it prints.
+fn build_and_run(dir: &Path, name: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    let (status, stderr) = build_in(dir);
+    assert_eq!(status, Some(0), "{stderr}");
+    let ran = Command::new(dir.join(name)).args(args).output().unwrap();
+    (
+        ran.status.code(),
+        String::from_utf8_lossy(&ran.stdout).into_owned(),
+        String::from_utf8_lossy(&ran.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn a_modules_name_cannot_be_a_module_of_the_package() {
+    // D138: a module of the package would hide the name, so `[modules]`
+    // may not give it: a file, and a directory of modules.
+    let root = TempDir::new("mod-own");
+    write_pkg(
+        root.path(),
+        "app",
+        "\n[modules]\nStore = \"hex/http\"\nNet = \"hex/net\"\nHexHttp = \"hex/http\"\n",
+        &[
+            ("src/main.hex", &program("")),
+            ("src/store.hex", "pub let n = 1\n"),
+            ("src/net/client.hex", "pub let n = 1\n"),
+            ("src/hex_http.hex", "pub let n = 1\n"),
+        ],
+    );
+    let (status, stderr) = build_in(root.path());
+    assert_eq!(status, Some(1), "{stderr}");
+    insta::assert_snapshot!(stderr);
+}
+
+#[test]
+fn a_module_of_the_package_takes_the_name_of_a_built_in_module() {
+    // D138: the package's `src/http.hex` is `Http` in it, with no error,
+    // and `[modules]` gives the built-in `Http` another name: for a value,
+    // a type, a nested module and `open`. The built-in modules that are
+    // not hidden keep their names, and their own `Http` is the built-in
+    // one: `Htmx.request` takes the route `HexHttp.Route.get` gives. So
+    // is the `Http` of a dependency, which never sees the program's files.
+    runtime();
+    let root = TempDir::new("mod-http");
+    let app = root.path().join("app");
+    write_pkg(
+        &root.path().join("tools"),
+        "tools",
+        "",
+        &[(
+            "src/probe.hex",
+            "pub let status = (): int => Http.text(\"x\", ~status=203).status\n",
+        )],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ntools = { path = \"../tools\" }\n\n[modules]\nHexHttp = \"hex/http\"\n",
+        &[
+            (
+                "src/http.hex",
+                "pub type response = Mine(string)\n\
+                 pub let text = (body: string): response => Mine(body)\n\
+                 pub module Response = {\n  \
+                 pub let text = (res: response): string => switch res {\n  \
+                 | Mine(body) => `own ${body}`\n  }\n}\n",
+            ),
+            (
+                "src/main.hex",
+                "let status = (res: HexHttp.Response.t): int => res.status\n\n\
+                 let opened = (): string => {\n  open HexHttp\n  \
+                 Response.text(text(\"opened\"))\n}\n\n\
+                 pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Http.Response.text(Http.text(\"mine\")))\n  \
+                 let res = HexHttp.text(\"built in\", ~status=201)\n  \
+                 Console.log(status(res))\n  \
+                 Console.log(HexHttp.Response.text(res))\n  \
+                 let headers = HexHttp.Headers.fromArray([(\"x-a\", \"1\")])\n  \
+                 Console.log(HexHttp.Headers.get(headers, \"X-A\"))\n  \
+                 Console.log(opened())\n  \
+                 let get = Htmx.request(HexHttp.Route.get(\"/todos\"))\n  \
+                 Console.log(Html.toString(Html.button([get], [Html.text(\"load\")])))\n  \
+                 Console.log(Tools.Probe.status())\n  \
+                 Ok()\n}\n",
+            ),
+        ],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "own mine\n201\nbuilt in\nSome(\"1\")\nopened\n<button hx-get=\"/todos\">load</button>\n203\n"
+    );
+
+    // Without the hidden module's file, `Http` is the built-in one again,
+    // and both names are one module.
+    std::fs::remove_file(app.join("src/http.hex")).unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "let same = (res: Http.Response.t): HexHttp.Response.t => res\n\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(HexHttp.Response.text(same(Http.text(\"one module\"))))\n  \
+         Ok()\n}\n",
+    )
+    .unwrap();
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(stdout, "one module\n");
+}
+
+#[test]
+fn a_dependency_takes_the_name_of_a_built_in_module() {
+    // D138: a dependency whose module is `Http` is `Http` in the package
+    // that declares it, and `[modules]` names the built-in one. Each
+    // package sees its own `hex.toml` only: in the dependency's files
+    // `Http` is the built-in module, its `Web` is not a name in the
+    // program, and the program's `HexHttp` is not a name in it.
+    runtime();
+    let root = TempDir::new("mod-dep");
+    let app = root.path().join("app");
+    let http = root.path().join("http");
+    write_pkg(
+        &http,
+        "http",
+        "\n[modules]\nWeb = \"hex/http\"\n",
+        &[
+            (
+                "src/client.hex",
+                "pub let name = (): string => Wrap.wrap(\"client\")\n\
+                 pub let status = (): int => Http.text(\"x\", ~status=204).status\n\
+                 pub let body = (): string => Web.Response.text(Web.text(\"web\"))\n",
+            ),
+            (
+                "src/wrap.hex",
+                "pub let wrap = (s: string): string => `[${s}]`\n",
+            ),
+        ],
+    );
+    let main = |last: &str| {
+        format!(
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             Console.log(Http.Client.name())\n  \
+             Console.log(Http.Client.status())\n  \
+             Console.log(Http.Client.body())\n  \
+             Console.log(HexHttp.Response.text(HexHttp.text(\"built in\")))\n  \
+             let get = Htmx.request(HexHttp.Route.get(\"/todos\"))\n  \
+             Console.log(Html.toString(Html.button([get], [])))\n  \
+             {last}\n  Ok()\n}}\n"
+        )
+    };
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nhttp = { path = \"../http\" }\n\n[modules]\nHexHttp = \"hex/http\"\n",
+        &[("src/main.hex", &main(""))],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "[client]\n204\nweb\nbuilt in\n<button hx-get=\"/todos\"></button>\n"
+    );
+
+    // A package that does not declare that dependency keeps the built-in
+    // `Http` under its name, in its files and in its tests, also when a
+    // package it depends on declares it.
+    let (left, top) = (root.path().join("left"), root.path().join("top"));
+    write_pkg(
+        &left,
+        "left",
+        "\n[dependencies]\nhttp = { path = \"../http\" }\n",
+        &[(
+            "src/greet.hex",
+            "pub let greet = (): string => `left ${Http.Client.name()}`\n",
+        )],
+    );
+    write_pkg(
+        &top,
+        "top",
+        "\n[dependencies]\nleft = { path = \"../left\" }\n",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Left.Greet.greet())\n  \
+                 Console.log(Http.Response.text(Http.text(\"the built-in one\")))\n  \
+                 Ok()\n}\n",
+            ),
+            (
+                "src/main_test.hex",
+                "let testBuiltIn = () => {\n  \
+                 Test.equal(Http.text(\"x\", ~status=202).status, 202)\n  \
+                 Test.equal(Left.Greet.greet(), \"left [client]\")\n}\n",
+            ),
+        ],
+    );
+    let (status, stdout, stderr) = build_and_run(&top, "top", &[]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(stdout, "left [client]\nthe built-in one\n");
+    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&top)
+        .output()
+        .unwrap();
+    assert!(
+        tested.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&tested.stdout),
+        String::from_utf8_lossy(&tested.stderr)
+    );
+
+    std::fs::write(
+        app.join("src/main.hex"),
+        main("Console.log(Web.text(\"x\"))"),
+    )
+    .unwrap();
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("cannot find module `Web`"), "{stderr}");
+
+    std::fs::write(app.join("src/main.hex"), main("")).unwrap();
+    std::fs::write(
+        http.join("src/wrap.hex"),
+        "pub let wrap = (s: string): string => HexHttp.Response.text(HexHttp.text(s))\n",
+    )
+    .unwrap();
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("cannot find module `HexHttp`"), "{stderr}");
+}
+
+#[test]
+fn deriving_uses_the_built_in_modules_whatever_their_names() {
+    // D138: `@deriving(sql)`, `Sql.rows`, `@deriving(flags)` and
+    // `Flag.parse` mean the built-in `Sql` and `Flag` in a package whose
+    // own `src/sql.hex` and `src/flag.hex` have those names, and which
+    // names the built-in ones `HexSql` and `HexFlag`. The package's own
+    // `rows`, `parse` and the functions the compiler looks for by name
+    // (`rowsWith`, `specs`, `run`) are ordinary functions.
+    runtime();
+    let root = TempDir::new("mod-derive");
+    write_pkg(
+        root.path(),
+        "app",
+        "\n[modules]\nHexSql = \"hex/sql\"\nHexFlag = \"hex/flag\"\n",
+        &[
+            (
+                "src/sql.hex",
+                "pub type value = Mine(string)\n\
+                 pub type sqlError = Broken\n\
+                 pub let rows = (n: int): string => `own rows ${n}`\n\
+                 pub let rowsWith = (): string => \"own rowsWith\"\n",
+            ),
+            (
+                "src/flag.hex",
+                "pub let parse = (n: int): string => `own parse ${n}`\n\
+                 pub let specs = (): string => \"own specs\"\n\
+                 pub let addSpec = (): string => \"own addSpec\"\n\
+                 pub let run = (): string => \"own run\"\n\
+                 pub let reportMain = (): string => \"own reportMain\"\n",
+            ),
+            (
+                "src/main.hex",
+                "@deriving(sql)\ntype user = {id: int, name: string}\n\n\
+                 @deriving(flags)\ntype options = {port: int, verbose: bool}\n\n\
+                 let rs = (columns: array<string>, rows: array<array<HexSql.value>>): HexSql.resultSet => {\n  \
+                 columns,\n  rows,\n  rowsAffected: 0,\n  lastInsertRowid: None,\n}\n\n\
+                 pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Sql.rows(2))\n  \
+                 Console.log(Sql.Mine(\"v\"))\n  \
+                 Console.log(Flag.parse(3))\n  \
+                 Console.log(userToSql({id: 1, name: \"Ann\"}))\n  \
+                 let users: array<user> = rs([\"id\", \"name\"], [[HexSql.Int(1), HexSql.Text(\"Ann\")]])->HexSql.rows?\n  \
+                 Console.log(users)\n  \
+                 let o = HexFlag.parse(args, ~defaults={port: 80, verbose: false})?\n  \
+                 Console.log(o)\n  Ok()\n}\n",
+            ),
+        ],
+    );
+    let (status, stdout, stderr) = build_and_run(root.path(), "app", &["--port", "9", "--verbose"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "own rows 2\nMine(\"v\")\nown parse 3\n[(\"id\", Int(1)), (\"name\", Text(\"Ann\"))]\n\
+         [{id: 1, name: \"Ann\"}]\n{port: 9, verbose: true}\n"
+    );
+    // The error of the built-in `Flag.parse` reaches `main`'s caller as
+    // any other.
+    let ran = Command::new(root.path().join("app"))
+        .arg("--bogus")
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(stderr.contains("unknown flag --bogus"), "{stderr}");
+
+    // A wrong use of the built-in functions is still caught under their
+    // new names.
+    std::fs::write(
+        root.path().join("src/main.hex"),
+        "type plain = {port: int}\n\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let o: plain = HexFlag.parse(args, ~defaults={port: 80})?\n  \
+         Console.log(o)\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let (status, stderr) = build_in(root.path());
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("`plain` has no `@deriving(flags)`"),
+        "{stderr}"
+    );
+}

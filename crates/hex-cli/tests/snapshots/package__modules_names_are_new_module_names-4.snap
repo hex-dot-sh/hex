@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-section\",\n&modules_manifest(\"HexFs = \\\"hex/fs\\\"\\n\\n[modules]\\nHexHttp = \\\"hex/http\\\"\\n\"))"
+---
+error: duplicate section `[modules]`
+ --> hex.toml:9:1
+  |
+9 | [modules]
+  | ^^^^^^^^^
+  |
+  = help: keep a single `[modules]` section
+
+hex: could not read `hex.toml` (1 error)
