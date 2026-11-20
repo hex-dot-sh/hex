@@ -24,31 +24,31 @@ pub let okOr = (o: option<'a>, error: 'e): result<'a, 'e> =>
   | None => Error(error)
   }
 
-/// Whether it is a `Some`.
+/** Whether it is a `Some`. */
 pub let isSome = (o: option<'a>): bool =>
   switch o {
   | Some(_) => true
   | None => false
   }
 
-/// Whether it is `None`.
+/** Whether it is `None`. */
 pub let isNone = (o: option<'a>): bool => !isSome(o)
 
-/// The value when `keep` holds for it, otherwise `None`.
+/** The value when `keep` holds for it, otherwise `None`. */
 pub let filter = (o: option<'a>, keep: 'a => bool): option<'a> =>
   switch o {
   | Some(x) if keep(x) => Some(x)
   | _ => None
   }
 
-/// `o` itself when it is a `Some`, otherwise `other`.
+/** `o` itself when it is a `Some`, otherwise `other`. */
 pub let orElse = (o: option<'a>, other: option<'a>): option<'a> =>
   switch o {
   | Some(x) => Some(x)
   | None => other
   }
 
-/// Runs `f` on the value, if there is one.
+/** Runs `f` on the value, if there is one. */
 pub let forEach = (o: option<'a>, f: 'a => unit): unit =>
   switch o {
   | Some(x) => f(x)

@@ -1,23 +1,28 @@
 ---
 source: crates/hex-syntax/tests/lexer.rs
-expression: "dump(\"// header\\n\\\n         /// Area of a shape.\\n\\\n         ///\\n\\\n         let area = s => s // trailing\\r\\n\\\n         //// not a doc comment\\n\\\n         a / b //\\n\\\n         // last line without newline\")"
+expression: "dump(\"/*** The module. */\\n\\\n         // header\\n\\\n         /// three slashes are a comment like two\\n\\\n         /** Area of a shape. */\\n\\\n         let area = s => s // trailing\\r\\n\\\n         //// and four\\n\\\n         /**\\n * Several lines,\\n * as in JSDoc.\\n */\\n\\\n         a / b //\\n\\\n         /**/ /***/ /**** a banner */\\n\\\n         // last line without newline\")"
 ---
-4:1    nl Let              let
-4:5       LowerIdent       area
-4:10      Eq               =
-4:12      LowerIdent       s
-4:14      FatArrow         =>
-4:17      LowerIdent       s
-6:1    nl LowerIdent       a
-6:3       Slash            /
-6:5       LowerIdent       b
-7:29   nl Eof
+5:1    nl Let              let
+5:5       LowerIdent       area
+5:10      Eq               =
+5:12      LowerIdent       s
+5:14      FatArrow         =>
+5:17      LowerIdent       s
+11:1   nl LowerIdent       a
+11:3      Slash            /
+11:5      LowerIdent       b
+13:29  nl Eof
 
 comments:
-1:1       Line             "// header"
-2:1       Doc              "/// Area of a shape."
-3:1       Doc              "///"
-4:19      Line             "// trailing"
-5:1       Line             "//// not a doc comment"
-6:7       Line             "//"
-7:1       Line             "// last line without newline"
+1:1       ModuleDoc        "/*** The module. */"
+2:1       Line             "// header"
+3:1       Line             "/// three slashes are a comment like two"
+4:1       Doc              "/** Area of a shape. */"
+5:19      Line             "// trailing"
+6:1       Line             "//// and four"
+7:1       Doc              "/**\n * Several lines,\n * as in JSDoc.\n */"
+11:7      Line             "//"
+12:1      Block            "/**/"
+12:6      Block            "/***/"
+12:12     Block            "/**** a banner */"
+13:1      Line             "// last line without newline"

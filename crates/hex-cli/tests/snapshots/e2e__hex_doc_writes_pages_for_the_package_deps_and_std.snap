@@ -19,8 +19,15 @@ a { color: #0645ad; }
 <body>
 <p><a href="../index.html">guide</a> / guide</p>
 <h1>Greet</h1>
+<div class="doc">Greetings and colors.</div>
 <h2 id="hello">let hello: string =&gt; string</h2>
-<div class="doc">Greets someone by name.</div>
+<div class="doc">`hello(name)` greets someone by name.
+
+## Examples
+
+```hex
+hello(&quot;Hex&quot;) == &quot;hi Hex&quot;
+```</div>
 <pre class="example">let exampleHello = () =&gt; {
   Console.log(hello(&quot;Hex&quot;))
   // Output: hi Hex
@@ -31,5 +38,6 @@ a { color: #0645ad; }
 <div class="doc">A color.</div>
 <h2 id="paint">let paint: <a href="#color">Greet.color</a> =&gt; <a href="#color">Greet.color</a></h2>
 <div class="doc">Gives the same color back.</div>
+<h2 id="plain">let plain: int</h2>
 </body>
 </html>

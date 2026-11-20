@@ -97,11 +97,13 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): Sql.t => {
   },
 }
 
-/// Connects to the PostgreSQL server at `url`, as node-postgres's
-/// connection strings: `postgres://user:password@host:5432/database`, with
-/// `sslmode`, `sslrootcert`, `max`, `application_name` and
-/// `connect_timeout` in its query. The first connection is opened now, so
-/// a wrong address or password is an error here.
+/**
+Connects to the PostgreSQL server at `url`, as node-postgres's
+connection strings: `postgres://user:password@host:5432/database`, with
+`sslmode`, `sslrootcert`, `max`, `application_name` and
+`connect_timeout` in its query. The first connection is opened now, so
+a wrong address or password is an error here.
+*/
 pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {
   let config = switch Config.parse(url) {
   | Ok(c) => c

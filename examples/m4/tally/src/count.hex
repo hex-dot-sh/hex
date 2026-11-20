@@ -1,6 +1,6 @@
-/// The sum of the numbers.
+/** The sum of the numbers. */
 pub let total = (xs: array<int>): int => xs->Array.reduce(0, (sum, x) => sum + x)
 
-/// `n` with the word that counts it: `1 book`, `2 books`.
+/** `n` with the word that counts it: `1 book`, `2 books`. */
 pub let label = (n: int, word: string): string =>
   if n == 1 { `1 ${word}` } else { `${n} ${word}s` }

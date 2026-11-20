@@ -1,6 +1,6 @@
 // The title of a linked page, asked of the page itself.
 
-/// What `<title>` holds in `page`, if it has one.
+/** What `<title>` holds in `page`, if it has one. */
 pub let find = (page: string): option<string> =>
   switch page->String.indexOf("<title>") {
   | Some(start) => {
@@ -13,8 +13,10 @@ pub let find = (page: string): option<string> =>
   | None => None
   }
 
-/// The title of the page at `url`; its host when the page has none, or
-/// does not answer within three seconds.
+/**
+The title of the page at `url`; its host when the page has none, or
+does not answer within three seconds.
+*/
 pub let fetch = (url: Url.t): string => {
   let host = url->Url.hostname
   switch Http.fetch(url->Url.href, ~timeout=Duration.seconds(3)) {

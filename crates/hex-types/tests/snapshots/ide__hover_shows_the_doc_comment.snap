@@ -1,72 +1,92 @@
 ---
 source: crates/hex-types/tests/ide.rs
-expression: "dump(\"\\\n/// The identity function.\n/// It gives its argument back.\nlet id = (x: int): int => x\n          ^param\n    ^def\nlet n = id(1)\n        ^use\n/// A color.\ntype color =\n     ^ty\n  | Red\ntrait Bag = {\n      ^trait\n  /// The first element.\n  let first: self => int\n      ^member\n}\n/// Not attached.\n\nlet orphan = 1\n    ^orphan\n\",)"
+expression: "dump(\"\\\n/**\nThe identity function.\nIt gives its argument back.\n\n## Examples\n\n```hex\nid(1) == 1\n```\n*/\nlet id = (x: int): int => x\n          ^param\n    ^def\nlet n = id(1)\n        ^use\n/** A color. */\ntype color =\n     ^ty\n  | Red\ntrait Bag = {\n      ^trait\n  /**\n   * The first element,\n   * in the style of JSDoc.\n   */\n  let first: self => int\n      ^member\n}\n/** Not attached. */\n\nlet orphan = 1\n    ^orphan\n/// Three slashes are a comment, not a doc.\nlet plain = 2\n    ^plain\n\",)"
 ---
-@69 param
+@104 param
   hover: int
-  def: test.hex:3:11-3:12
+  def: test.hex:11:11-11:12
   type: -
   refs:
-    test.hex:3:11-3:12
-    test.hex:3:27-3:28
-@63 def
+    test.hex:11:11-11:12
+    test.hex:11:27-11:28
+@98 def
   hover: int => int
   doc: The identity function.
   doc: It gives its argument back.
-  def: test.hex:3:5-3:7
+  doc: 
+  doc: ## Examples
+  doc: 
+  doc: ```hex
+  doc: id(1) == 1
+  doc: ```
+  def: test.hex:11:5-11:7
   type: -
   refs:
-    test.hex:3:5-3:7
-    test.hex:4:9-4:11
-@95 use
+    test.hex:11:5-11:7
+    test.hex:12:9-12:11
+@130 use
   hover: int => int
   doc: The identity function.
   doc: It gives its argument back.
-  def: test.hex:3:5-3:7
+  doc: 
+  doc: ## Examples
+  doc: 
+  doc: ```hex
+  doc: id(1) == 1
+  doc: ```
+  def: test.hex:11:5-11:7
   type: -
   refs:
-    test.hex:3:5-3:7
-    test.hex:4:9-4:11
-@119 ty
+    test.hex:11:5-11:7
+    test.hex:12:9-12:11
+@157 ty
   hover: color
   doc: A color.
-  def: test.hex:6:6-6:11
-  type: test.hex:6:6-6:11
+  def: test.hex:14:6-14:11
+  type: test.hex:14:6-14:11
   refs:
-    test.hex:6:6-6:11
-@141 trait
+    test.hex:14:6-14:11
+@179 trait
   hover: trait Bag
-  def: test.hex:8:7-8:10
-  type: test.hex:8:7-8:10
+  def: test.hex:16:7-16:10
+  type: test.hex:16:7-16:10
   refs:
-    test.hex:8:7-8:10
-@180 member
+    test.hex:16:7-16:10
+@257 member
   hover: self => int where self: Bag
-  doc: The first element.
-  def: test.hex:10:7-10:12
+  doc: The first element,
+  doc: in the style of JSDoc.
+  def: test.hex:21:7-21:12
   type: -
   refs:
-    test.hex:10:7-10:12
-@224 orphan
+    test.hex:21:7-21:12
+@304 orphan
   hover: int
-  def: test.hex:14:5-14:11
+  def: test.hex:25:5-25:11
   type: -
   refs:
-    test.hex:14:5-14:11
+    test.hex:25:5-25:11
+@363 plain
+  hover: int
+  def: test.hex:27:5-27:10
+  type: -
+  refs:
+    test.hex:27:5-27:10
 diagnostics:
 warning: this doc comment is not followed by an item
-  --> test.hex:12:1
+  --> test.hex:23:1
    |
-12 | /// Not attached.
-   | ^^^^^^^^^^^^^^^^^ nothing for this comment to document
+23 | /** Not attached. */
+   | ^^^^^^^^^^^^^^^^^^^^ nothing for this comment to document
    |
-   = help: put it on the line above the item it documents, with no blank line in between
+   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing
 
 symbols:
-function id 3:5 id
-constant n 4:5 n
-variant color 6:6 color
-  constructor Red 7:5 Red
-trait Bag 8:7 Bag
-  function first 10:7 first
-constant orphan 14:5 orphan
+function id 11:5 id
+constant n 12:5 n
+variant color 14:6 color
+  constructor Red 15:5 Red
+trait Bag 16:7 Bag
+  function first 21:7 first
+constant orphan 25:5 orphan
+constant plain 27:5 plain

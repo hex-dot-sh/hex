@@ -124,21 +124,35 @@ let main=(_args:array<string>):result<unit,Error.t> =>{
 #[test]
 fn doc_comments_stay_above_their_item() {
     let once = fmt(
-        "/// Adds two numbers.\n/// The second line.\nlet add = (a: int, b: int): int => a + b\n",
+        "/**\nAdds two numbers.\nThe second line.\n*/\nlet add = (a: int, b: int): int => a + b\n",
     );
     assert!(
-        once.starts_with("/// Adds two numbers.\n/// The second line.\nlet add"),
+        once.starts_with("/**\nAdds two numbers.\nThe second line.\n*/\nlet add"),
         "{once}"
     );
     assert_eq!(fmt(&once), once);
-    assert_eq!(fmt("/// nowhere\n"), "/// nowhere\n");
+    assert_eq!(fmt("/** nowhere */\n"), "/** nowhere */\n");
+    assert_eq!(
+        fmt("/*** The module. */\nlet x = 1\n"),
+        "/*** The module. */\nlet x = 1\n"
+    );
+    // Three slashes are a comment like two.
+    assert_eq!(fmt("/// plain\nlet x = 1\n"), "/// plain\nlet x = 1\n");
+}
+
+#[test]
+fn doc_comments_move_with_their_item() {
+    let messy = "module Box = {\n/**\nThe value,\n  indented more.\n\non two lines.\n*/\nlet value = 1\n      /**\n       * In JSDoc style.\n       */\n      let other = 2\n}\n";
+    let formatted = fmt(messy);
+    insta::assert_snapshot!(formatted);
+    idempotent("doc comments", &formatted);
 }
 
 #[test]
 fn comments_stay_with_their_code() {
     insta::assert_snapshot!(fmt(r#"// The file's first comment.
 
-/// Adds two numbers.
+/** Adds two numbers. */
 let add = (a: int, b: int) => a + b    // same line, kept apart
 
 
@@ -240,7 +254,7 @@ fn a_file_with_errors_is_not_formatted() {
 #[test]
 fn traits_come_out_in_one_layout() {
     // T98: a trait's declarations, one per line, with their comments.
-    let messy = "/// Things that describe themselves.\n\
+    let messy = "/** Things that describe themselves. */\n\
                  pub trait Describe = {\n  // The text shown to people.\n  \
                  let describe:   self=>string\n  \
                  let named : (self, string) => self   // a copy with a name\n}\n\

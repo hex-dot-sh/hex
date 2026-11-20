@@ -213,6 +213,31 @@ impl Formatter<'_> {
         self.file.slice(comment.span).trim_end().to_string()
     }
 
+    /// The comment on lines of its own. A doc comment of several lines
+    /// moves with the item under it: each line keeps the indentation it
+    /// has beyond the comment's first line, and starts where the comment
+    /// is printed.
+    fn comment_doc(&self, comment: &Comment) -> Doc {
+        let whole = self.comment_text(comment);
+        let is_doc = matches!(comment.kind, CommentKind::Doc | CommentKind::ModuleDoc);
+        if !is_doc || !whole.contains('\n') {
+            return text(whole);
+        }
+        let before = self.slice(0, comment.span.start);
+        let column = before.len() - before.rfind('\n').map_or(0, |at| at + 1);
+        let mut docs = Vec::new();
+        for (index, line) in whole.split('\n').enumerate() {
+            let mut line = line.trim_end();
+            if index > 0 {
+                docs.push(hard());
+                let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+                line = &line[indent.min(column)..];
+            }
+            docs.push(text(line));
+        }
+        concat(docs)
+    }
+
     /// Whether a blank line separates `end` from `start`.
     fn blank_between(&self, end: u32, start: u32) -> bool {
         self.slice(end, start).matches('\n').count() >= 2
@@ -253,7 +278,7 @@ impl Formatter<'_> {
         let mut docs = Vec::new();
         while let Some(c) = self.comment_before(before) {
             docs.push(hard());
-            docs.push(text(self.comment_text(&c)));
+            docs.push(self.comment_doc(&c));
             docs.push(break_parent());
             self.next += 1;
         }
@@ -285,7 +310,7 @@ impl Formatter<'_> {
             let limit = elems.get(i + 1).map_or(end, |next| span(next).start);
             while let Some(c) = self.comment_before(at.start) {
                 separate(self, &mut parts, prev, c.span.start);
-                parts.push(text(self.comment_text(&c)));
+                parts.push(self.comment_doc(&c));
                 self.next += 1;
                 prev = Some(c.span.end);
             }
@@ -298,7 +323,7 @@ impl Formatter<'_> {
         }
         while let Some(c) = self.comment_before(end) {
             separate(self, &mut parts, prev, c.span.start);
-            parts.push(text(self.comment_text(&c)));
+            parts.push(self.comment_doc(&c));
             self.next += 1;
             prev = Some(c.span.end);
         }
@@ -344,7 +369,7 @@ impl Formatter<'_> {
         for (i, elem) in elems.iter().enumerate() {
             let at = elem.span();
             while let Some(c) = self.comment_before(at.start) {
-                inner.push(text(self.comment_text(&c)));
+                inner.push(self.comment_doc(&c));
                 if self.inline(&c) && !self.slice(c.span.end, at.start).contains('\n') {
                     inner.push(text(" "));
                 } else {
@@ -374,7 +399,7 @@ impl Formatter<'_> {
         if let Some(end) = end {
             while let Some(c) = self.comment_before(end) {
                 inner.push(hard());
-                inner.push(text(self.comment_text(&c)));
+                inner.push(self.comment_doc(&c));
                 inner.push(break_parent());
                 self.next += 1;
             }
@@ -626,7 +651,7 @@ impl Formatter<'_> {
             let limit = ctors.get(i + 1).map_or(end, |next| next.span.start);
             inner.push(line());
             while let Some(c) = self.comment_before(ctor.span.start) {
-                inner.push(text(self.comment_text(&c)));
+                inner.push(self.comment_doc(&c));
                 inner.push(hard());
                 inner.push(break_parent());
                 self.next += 1;
@@ -939,7 +964,7 @@ impl Formatter<'_> {
                 }
                 prev = end;
                 while let Some(c) = self.comment_before(func.span.start) {
-                    comments.push(text(self.comment_text(&c)));
+                    comments.push(self.comment_doc(&c));
                     comments.push(hard());
                     comments.push(break_parent());
                     self.next += 1;

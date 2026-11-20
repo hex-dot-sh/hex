@@ -20,9 +20,9 @@ error: constructor `SocketHandle` is private to `std/net.hex`
    |
 12 | let made = Net.SocketHandle(() => ())
    |                ^^^^^^^^^^^^ private
-  ::: std/net.hex:30:26
+  ::: std/net.hex:32:26
    |
-30 | pub opaque type socket = SocketHandle(() => unit)
+32 | pub opaque type socket = SocketHandle(() => unit)
    |                          ------------ its type is `opaque`
    |
    = help: only `std/net.hex` can build or match `SocketHandle`; use the functions of its module

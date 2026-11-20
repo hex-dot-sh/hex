@@ -10,7 +10,7 @@ pub type link = {
   added: string,
 }
 
-/// Opens the database at `url`, with the table of links in it.
+/** Opens the database at `url`, with the table of links in it. */
 pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {
   let db = Sql.connect(url)?
   let id = if db.dialect == "postgres" {
@@ -25,7 +25,7 @@ pub let connect = (url: string): result<Sql.t, Sql.sqlError> => {
   Ok(db)
 }
 
-/// Saves `url` with its title, as added at `at`, and gives the link.
+/** Saves `url` with its title, as added at `at`, and gives the link. */
 pub let add = (
   db: Sql.t,
   url: Url.t,
@@ -57,7 +57,7 @@ pub let add = (
   saved->Array.at(0)->Option.okOr(Sql.Decode(`${href} was not saved`))
 }
 
-/// Every link, oldest first.
+/** Every link, oldest first. */
 pub let all = (db: Sql.t): result<array<link>, Sql.sqlError> =>
   db
   ->Sql.execute(
@@ -66,7 +66,7 @@ pub let all = (db: Sql.t): result<array<link>, Sql.sqlError> =>
   )?
   ->Sql.rows
 
-/// The links of each host: hosts by name, a host's links newest first.
+/** The links of each host: hosts by name, a host's links newest first. */
 pub let byHost = (links: array<link>): array<(string, array<link>)> => {
   let mut hosts: Map.t<string, array<link>> = Map.make()
   for link in links {

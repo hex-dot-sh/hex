@@ -173,16 +173,10 @@ impl Lexer<'_> {
     }
 
     fn line_comment(&mut self, start: usize) {
-        let is_doc = self.rest().starts_with("///") && !self.rest().starts_with("////");
         let line = self.rest().split('\n').next().unwrap_or_default();
         self.pos += line.strip_suffix('\r').unwrap_or(line).len();
-        let kind = if is_doc {
-            CommentKind::Doc
-        } else {
-            CommentKind::Line
-        };
         self.comments.push(Comment {
-            kind,
+            kind: CommentKind::Line,
             span: self.span(start),
         });
     }
@@ -190,6 +184,15 @@ impl Lexer<'_> {
     /// A newline inside a block comment counts as a newline between the
     /// tokens around it, like a line comment's does.
     fn block_comment(&mut self, start: usize) {
+        // `/**` opens a doc comment and `/***` a module's (D103), unless
+        // the comment ends there (`/**/`, `/***/`) or more stars follow.
+        let kind = match self.rest().as_bytes() {
+            [b'/', b'*', b'*', b'*', b'*' | b'/', ..] => CommentKind::Block,
+            [b'/', b'*', b'*', b'*', ..] => CommentKind::ModuleDoc,
+            [b'/', b'*', b'*', b'/', ..] => CommentKind::Block,
+            [b'/', b'*', b'*', ..] => CommentKind::Doc,
+            _ => CommentKind::Block,
+        };
         // Start offsets of the comments that are still open, outermost first.
         let mut open = vec![start];
         self.pos += 2;
@@ -230,7 +233,7 @@ impl Lexer<'_> {
             }
         }
         self.comments.push(Comment {
-            kind: CommentKind::Block,
+            kind,
             span: self.span(start),
         });
     }

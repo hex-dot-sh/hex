@@ -318,16 +318,11 @@ fn hit_rank(hit: Hit) -> u8 {
     }
 }
 
-/// The doc comment of `id`, one line per `///`, without the marker.
+/// The doc comment of `id`, without its `/**` and `*/`.
 fn doc_text(analysis: &Analysis, id: DefId) -> Option<String> {
     let span = *analysis.resolution.docs.get(&id)?;
     let file = analysis.source(analysis.resolution.def(id).file)?;
-    let mut lines = Vec::new();
-    for line in file.slice(span).lines() {
-        let rest = line.trim_start().strip_prefix("///").unwrap_or(line);
-        lines.push(rest.strip_prefix(' ').unwrap_or(rest));
-    }
-    let text = lines.join("\n").trim().to_string();
+    let text = hex_syntax::doc_text(file.slice(span));
     if text.is_empty() {
         None
     } else {

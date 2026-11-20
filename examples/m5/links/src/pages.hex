@@ -2,8 +2,10 @@
 
 open Html
 
-/// Where a new link lands, and the route that saves one: written once,
-/// for the page and for the router.
+/**
+Where a new link lands, and the route that saves one: written once,
+for the page and for the router.
+*/
 pub let list = Htmx.Id("new")
 pub let addLink = Http.Route.post("/links")
 
@@ -24,7 +26,7 @@ let layout = (~title: string, children: array<Html.t>) =>
     ],
   )
 
-/// One link: also the fragment htmx puts in the page after a save.
+/** One link: also the fragment htmx puts in the page after a save. */
 pub let item = (link: Store.link) =>
   li(
     [id(`link-${link.id}`)],

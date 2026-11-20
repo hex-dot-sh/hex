@@ -1081,6 +1081,13 @@ Masih di sini (2026-11-14):
 - **Jadwal (2026-11-14):** dikerjakan di awal M6: sintaks di T191, isi
   untuk semua item `pub` di `lib/std` di T192 (`docs/plan-m6.md`, F0).
   Sisa M5 masih memakai `///`, yang diubah otomatis di T191.
+- **Diubah (Damaera, 2026-11-20), sebelum T191:** komentar mengikuti JS.
+  `///` adalah `//` yang diikuti `/`, jadi komentar biasa di mana pun:
+  error "`///` langsung di atas item" dari opsi (a) tidak dibuat.
+  `/* */` tetap boleh bersarang, seperti ReScript. Teks di dalam
+  `/** */` boleh ditulis dengan `*` di awal tiap baris, seperti JSDoc,
+  atau tanpa itu, seperti ReScript; hover dan `hex doc` membuang
+  penandanya.
 - **Status:** diputuskan (Damaera, 2026-11-14)
 
 ## [2026-11-14] D105. Island: tipe tampilan, bentuk, panggilan ke server dan batasnya (M6, U1–U4)

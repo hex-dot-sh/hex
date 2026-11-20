@@ -2,64 +2,70 @@
 // take any type with Ord, so they serve integers too. There is no
 // `Math.random`: random numbers come from `Crypto`.
 
-/// The ratio of a circle's circumference to its diameter.
+/** The ratio of a circle's circumference to its diameter. */
 pub let pi: float
-/// The base of natural logarithms.
+/** The base of natural logarithms. */
 pub let e: float
 
-/// The largest integer not above `x`.
+/** The largest integer not above `x`. */
 pub let floor: float => float
-/// The smallest integer not below `x`.
+/** The smallest integer not below `x`. */
 pub let ceil: float => float
-/// `x` rounded to the nearest integer, a tie toward +∞ as in JS:
-/// `Math.round(2.5)` is `3.0` and `Math.round(-2.5)` is `-2.0`.
+/**
+`x` rounded to the nearest integer, a tie toward +∞ as in JS:
+`Math.round(2.5)` is `3.0` and `Math.round(-2.5)` is `-2.0`.
+*/
 pub let round: float => float
-/// The integer part of `x`, rounded toward zero.
+/** The integer part of `x`, rounded toward zero. */
 pub let trunc: float => float
-/// `x` without its sign; `Int.abs` for an `int`.
+/** `x` without its sign; `Int.abs` for an `int`. */
 pub let abs: float => float
-/// `-1.0`, `1.0`, or `x` itself for a zero or NaN.
+/** `-1.0`, `1.0`, or `x` itself for a zero or NaN. */
 pub let sign: float => float
 
-/// The square root; NaN below zero.
+/** The square root; NaN below zero. */
 pub let sqrt: float => float
-/// The cube root.
+/** The cube root. */
 pub let cbrt: float => float
-/// `x` to the power `y` (`x ** y` in JS); `Int.pow` for an `int`.
+/** `x` to the power `y` (`x ** y` in JS); `Int.pow` for an `int`. */
 pub let pow: (float, float) => float
-/// e to the power `x`.
+/** e to the power `x`. */
 pub let exp: float => float
-/// The natural logarithm; NaN below zero, -∞ at zero.
+/** The natural logarithm; NaN below zero, -∞ at zero. */
 pub let log: float => float
-/// The base-2 logarithm.
+/** The base-2 logarithm. */
 pub let log2: float => float
-/// The base-10 logarithm.
+/** The base-10 logarithm. */
 pub let log10: float => float
 
-/// The sine of `x` radians.
+/** The sine of `x` radians. */
 pub let sin: float => float
-/// The cosine of `x` radians.
+/** The cosine of `x` radians. */
 pub let cos: float => float
-/// The tangent of `x` radians.
+/** The tangent of `x` radians. */
 pub let tan: float => float
-/// The arcsine, in radians.
+/** The arcsine, in radians. */
 pub let asin: float => float
-/// The arccosine, in radians.
+/** The arccosine, in radians. */
 pub let acos: float => float
-/// The arctangent, in radians.
+/** The arctangent, in radians. */
 pub let atan: float => float
-/// The angle of the point (`x`, `y`) from the x axis, in radians; note
-/// that `y` comes first, as in JS.
+/**
+The angle of the point (`x`, `y`) from the x axis, in radians; note
+that `y` comes first, as in JS.
+*/
 pub let atan2: (float, float) => float
-/// `sqrt(x * x + y * y)`, without overflow in between.
+/** `sqrt(x * x + y * y)`, without overflow in between. */
 pub let hypot: (float, float) => float
 
-/// The smaller of the two, by Ord; `a` when they are equal. Unlike JS,
-/// NaN is the largest float (§8), so `Math.min(Float.nan, 1.0)` is `1.0`.
+/**
+The smaller of the two, by Ord; `a` when they are equal. Unlike JS,
+NaN is the largest float (§8), so `Math.min(Float.nan, 1.0)` is `1.0`.
+*/
 pub let min = (a: 'a, b: 'a): 'a where 'a: Ord => if compare(b, a) < 0 { b } else { a }
-/// The larger of the two, by Ord; `a` when they are equal.
+/** The larger of the two, by Ord; `a` when they are equal. */
 pub let max = (a: 'a, b: 'a): 'a where 'a: Ord => if compare(b, a) > 0 { b } else { a }
-/// `x` within `low` to `high`; panics when `low` is above `high`.
+/** `x` within `low` to `high`; panics when `low` is above `high`. */
 pub let clamp = (x: 'a, low: 'a, high: 'a): 'a where 'a: Ord => {
   if compare(low, high) > 0 {
     panic("Math.clamp: the low bound is above the high one")

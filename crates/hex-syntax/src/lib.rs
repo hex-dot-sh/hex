@@ -14,4 +14,4 @@ pub use diagnostic::{Diagnostic, Fix, Label, Severity};
 pub use lexer::{lex, unquote, Lexed};
 pub use parser::{parse, Parsed};
 pub use source::{LineCol, SourceFile, Span};
-pub use token::{Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKind};
+pub use token::{doc_text, Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKind};

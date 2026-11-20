@@ -9,7 +9,7 @@
 // placeholders their values, which `toSql` of `@deriving(sql)` writes
 // (T132). Rows come back as values, which `Sql.rows` turns into records.
 
-/// A value of a column, or of an argument, as Turso's `Value`.
+/** A value of a column, or of an argument, as Turso's `Value`. */
 pub type value =
   | Null
   | Int(int)
@@ -18,15 +18,17 @@ pub type value =
   | Blob(bytes)
   | Bool(bool)
 
-/// Why a database call failed. `Database` carries the database's own code,
-/// such as `SQLITE_CONSTRAINT_UNIQUE` or the SQLSTATE `23505`.
+/**
+Why a database call failed. `Database` carries the database's own code,
+such as `SQLITE_CONSTRAINT_UNIQUE` or the SQLSTATE `23505`.
+*/
 pub type sqlError =
   | Connection(string)
   | Database({code: string, message: string})
   | Decode(string)
   | NoDriver(string)
 
-/// The message of the error.
+/** The message of the error. */
 pub let message = (e: sqlError): string =>
   switch e {
   | Connection(m) => m
@@ -39,12 +41,14 @@ impl Show for sqlError = {
   let show = e => message(e)
 }
 
-/// Named arguments: each `:name` placeholder's value.
+/** Named arguments: each `:name` placeholder's value. */
 pub type named = array<(string, value)>
 
-/// What a statement gives, as Turso's `ResultSet`: the column names, the
-/// rows (each a value per column), how many rows it changed, and the id
-/// of the row it inserted, when it did.
+/**
+What a statement gives, as Turso's `ResultSet`: the column names, the
+rows (each a value per column), how many rows it changed, and the id
+of the row it inserted, when it did.
+*/
 pub type resultSet = {
   columns: array<string>,
   rows: array<array<value>>,
@@ -52,14 +56,14 @@ pub type resultSet = {
   lastInsertRowid: option<int>,
 }
 
-/// A statement with its arguments, for `Sql.batch`.
+/** A statement with its arguments, for `Sql.batch`. */
 pub type statement = {
   sql: string,
   args: array<value>,
   named: array<(string, value)>,
 }
 
-/// A statement for `Sql.batch`.
+/** A statement for `Sql.batch`. */
 pub let statement = (
   sql: string,
   ~args: option<array<value>>=?,
@@ -70,10 +74,12 @@ pub let statement = (
   named: named->Option.getOr([]),
 }
 
-/// A database, as a driver gives it (D87): the dialect of its SQL
-/// (`"sqlite"`, `"postgres"`), and its functions. `begin` gives the same
-/// functions on one connection inside a transaction, and how to end it
-/// (`true` to commit).
+/**
+A database, as a driver gives it (D87): the dialect of its SQL
+(`"sqlite"`, `"postgres"`), and its functions. `begin` gives the same
+functions on one connection inside a transaction, and how to end it
+(`true` to commit).
+*/
 pub type rec t = {
   dialect: string,
   execute: (string, array<value>, named) => result<resultSet, sqlError>,
@@ -82,8 +88,10 @@ pub type rec t = {
   close: () => unit,
 }
 
-/// Runs one statement with `args` for its placeholders, and `~named` for
-/// its `:name` ones, as Turso's `execute`.
+/**
+Runs one statement with `args` for its placeholders, and `~named` for
+its `:name` ones, as Turso's `execute`.
+*/
 pub let execute = (
   db: t,
   sql: string,
@@ -91,14 +99,18 @@ pub let execute = (
   ~named: option<array<(string, value)>>=?,
 ): result<resultSet, sqlError> => db.execute(sql, args, named->Option.getOr([]))
 
-/// Runs several statements with no arguments, such as a schema, as
-/// Turso's `executeMultiple`.
+/**
+Runs several statements with no arguments, such as a schema, as
+Turso's `executeMultiple`.
+*/
 pub let executeMultiple = (db: t, sql: string): result<unit, sqlError> =>
   db.executeMultiple(sql)
 
-/// Runs `f` with a database inside a transaction on one connection:
-/// committed when `f` gives `Ok`, rolled back when it gives `Error` or
-/// panics (the panic goes on).
+/**
+Runs `f` with a database inside a transaction on one connection:
+committed when `f` gives `Ok`, rolled back when it gives `Error` or
+panics (the panic goes on).
+*/
 pub let transaction = (
   db: t,
   f: t => result<'a, 'e>,
@@ -120,8 +132,10 @@ pub let transaction = (
   }
 }
 
-/// Runs `statements` in order in one transaction, as Turso's `batch`: all
-/// of them, or none when one fails.
+/**
+Runs `statements` in order in one transaction, as Turso's `batch`: all
+of them, or none when one fails.
+*/
 pub let batch = (
   db: t,
   statements: array<statement>,
@@ -138,19 +152,23 @@ pub let batch = (
   | Error(e) => Error(e)
   }
 
-/// Closes the database and its connections.
+/** Closes the database and its connections. */
 pub let close = (db: t): unit => db.close()
 
-/// The value of `column` in row `i`, or `None` when there is no such row
-/// or column.
+/**
+The value of `column` in row `i`, or `None` when there is no such row
+or column.
+*/
 pub let get = (rs: resultSet, i: int, column: string): option<value> =>
   switch rs.columns->Array.indexOf(column) {
   | Some(at) => rs.rows->Array.at(i)->Option.flatMap(row => row->Array.at(at))
   | None => None
   }
 
-/// Connections shared by tasks, at most `max` open at once: for a driver
-/// that opens connections of its own, such as `hex/postgres`.
+/**
+Connections shared by tasks, at most `max` open at once: for a driver
+that opens connections of its own, such as `hex/postgres`.
+*/
 pub opaque type pool<'c> = {
   slots: Channel.sender<option<'c>>,
   free: Channel.receiver<option<'c>>,
@@ -158,8 +176,10 @@ pub opaque type pool<'c> = {
 }
 
 pub module Pool = {
-  /// A pool that opens a connection with `connect` when no open one is free,
-  /// up to `max`, and otherwise waits for one.
+  /**
+  A pool that opens a connection with `connect` when no open one is free,
+  up to `max`, and otherwise waits for one.
+  */
   pub let make = (~max: int, connect: () => result<'c, sqlError>): pool<'c> => {
     if max < 1 {
       panic(`Sql.Pool.make: ~max is ${max}; a pool needs at least 1`)
@@ -169,9 +189,11 @@ pub module Pool = {
     {slots, free, connect}
   }
 
-  /// A connection of the pool, as node-postgres's `pool.connect()`: an open
-  /// one that is free, or a new one when fewer than `max` are open;
-  /// otherwise it waits. Give it back with `release` (D118).
+  /**
+  A connection of the pool, as node-postgres's `pool.connect()`: an open
+  one that is free, or a new one when fewer than `max` are open;
+  otherwise it waits. Give it back with `release` (D118).
+  */
   pub let connect = (p: pool<'c>): result<'c, sqlError> => {
     let mut slot = None
     for s in p.free {
@@ -191,8 +213,10 @@ pub module Pool = {
     }
   }
 
-  /// Gives back a connection from `connect`, as `client.release(err)`:
-  /// with `~broken=true` it is dropped, and the next one is opened again.
+  /**
+  Gives back a connection from `connect`, as `client.release(err)`:
+  with `~broken=true` it is dropped, and the next one is opened again.
+  */
   pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
     if broken->Option.getOr(false) {
       p.slots->Channel.send(None)
@@ -200,9 +224,11 @@ pub module Pool = {
       p.slots->Channel.send(Some(c))
     }
 
-  /// Runs `f` with a connection of the pool, then gives it back. A
-  /// connection whose call failed with `Connection`, or panicked, is
-  /// dropped; the next one is opened again.
+  /**
+  Runs `f` with a connection of the pool, then gives it back. A
+  connection whose call failed with `Connection`, or panicked, is
+  dropped; the next one is opened again.
+  */
   pub let use = (
     p: pool<'c>,
     f: 'c => result<'a, sqlError>,
@@ -225,10 +251,12 @@ pub module Pool = {
   }
 }
 
-/// The rows of `rs` as records of a type with `@deriving(sql)` (T132,
-/// D115): each column by the field's name, after `@sql.case` and
-/// `@sql.column`. A column that is missing, or holds a value of another
-/// type, is `Decode`, naming the column; `NULL` fits only an `option`.
+/**
+The rows of `rs` as records of a type with `@deriving(sql)` (T132,
+D115): each column by the field's name, after `@sql.case` and
+`@sql.column`. A column that is missing, or holds a value of another
+type, is `Decode`, naming the column; `NULL` fits only an `option`.
+*/
 pub let rows: resultSet => result<array<'a>, sqlError>
 
 // What `@deriving(sql)` compiles to (T132): `Sql.rows` hands each row to
@@ -356,10 +384,12 @@ pub(package) let unknownName = (
 ): sqlError =>
   Decode(`column ${column} holds "${text}", which is not one of ${names}`)
 
-/// Connects to the database at `url` through the driver of its scheme:
-/// a dependency whose `hex.toml` has `[sql] schemes` with it (D87), such
-/// as `hex/postgres` for `postgres://` and `hex/sqlite` for `sqlite:` and
-/// `file:`. `NoDriver` when no dependency opens the scheme.
+/**
+Connects to the database at `url` through the driver of its scheme:
+a dependency whose `hex.toml` has `[sql] schemes` with it (D87), such
+as `hex/postgres` for `postgres://` and `hex/sqlite` for `sqlite:` and
+`file:`. `NoDriver` when no dependency opens the scheme.
+*/
 pub let connect: string => result<t, sqlError>
 
 // What `Sql.connect` compiles to (T133): the scheme of a URL, lowercased,

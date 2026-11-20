@@ -8,8 +8,10 @@
 // right after it, before any Hex function runs, since a task may move to
 // another thread when a function starts (T64).
 
-/// Why a network call failed, with Node's message, such as
-/// `connect ECONNREFUSED 127.0.0.1:8080`; `Net.code` gives the code.
+/**
+Why a network call failed, with Node's message, such as
+`connect ECONNREFUSED 127.0.0.1:8080`; `Net.code` gives the code.
+*/
 pub type netError =
   | ConnectionRefused(string)
   | ConnectionReset(string)
@@ -20,13 +22,13 @@ pub type netError =
   | Unreachable(string)
   | Other(string)
 
-/// An address and port, as Node's `server.address()`; `family` is 4 or 6.
+/** An address and port, as Node's `server.address()`; `family` is 4 or 6. */
 pub type address = {address: string, family: int, port: int}
 
-/// A listening TCP server (`Net.listen`).
+/** A listening TCP server (`Net.listen`). */
 pub opaque type server = ServerHandle(() => unit)
 
-/// A TCP connection (`Net.connect`, `Net.Server.accept`).
+/** A TCP connection (`Net.connect`, `Net.Server.accept`). */
 pub opaque type socket = SocketHandle(() => unit)
 
 let status: () => int
@@ -47,8 +49,10 @@ pub(package) let failure = (code: int, message: string): netError =>
   | _ => Other(message)
   }
 
-/// Node's message for the error, such as
-/// `connect ECONNREFUSED 127.0.0.1:8080`.
+/**
+Node's message for the error, such as
+`connect ECONNREFUSED 127.0.0.1:8080`.
+*/
 pub let message = (e: netError): string =>
   switch e {
   | ConnectionRefused(m) => m
@@ -66,7 +70,7 @@ impl Show for netError = {
   let show = e => message(e)
 }
 
-/// Node's code for the error, such as `"ECONNREFUSED"` or `"ENOTFOUND"`.
+/** Node's code for the error, such as `"ECONNREFUSED"` or `"ENOTFOUND"`. */
 pub let code = (e: netError): string =>
   message(e)->String.split(" ")->Array.at(1)->Option.getOr("")
 
@@ -93,9 +97,11 @@ let setTimeoutRaw: (socket, Duration.t) => unit
 let setNoDelayRaw: (socket, bool) => unit
 let setKeepAliveRaw: (socket, bool, Duration.t) => unit
 
-/// Listens for TCP connections on `port`, on `host` or on every address
-/// (IPv6 and IPv4) without it; port 0 picks a free one, which
-/// `Net.Server.address` tells.
+/**
+Listens for TCP connections on `port`, on `host` or on every address
+(IPv6 and IPv4) without it; port 0 picks a free one, which
+`Net.Server.address` tells.
+*/
 pub let listen = (~port: int, ~host: option<string>=?): result<server, netError> => {
   let s = listenRaw(host->Option.getOr(""), port)
   let code = status()
@@ -103,10 +109,12 @@ pub let listen = (~port: int, ~host: option<string>=?): result<server, netError>
   if code == 0 { Ok(s) } else { Error(failure(code, problem())) }
 }
 
-/// Listens on `port` and runs `handler` with each connection, each on a
-/// task of its own, as `net.createServer(handler).listen(port)`. Runs
-/// until SIGTERM or SIGINT, then waits up to 10 seconds for open
-/// connections. An `Error` from the handler is logged.
+/**
+Listens on `port` and runs `handler` with each connection, each on a
+task of its own, as `net.createServer(handler).listen(port)`. Runs
+until SIGTERM or SIGINT, then waits up to 10 seconds for open
+connections. An `Error` from the handler is logged.
+*/
 pub let serve = (
   handler: socket => result<unit, 'e>,
   ~port: int,
@@ -127,9 +135,11 @@ pub let serve = (
   if code == 0 { Ok() } else { Error(failure(code, problem())) }
 }
 
-/// A connection to `host` (`localhost` without it) and `port`, trying
-/// each of the host's addresses in turn; each try gives up after
-/// `~timeout`.
+/**
+A connection to `host` (`localhost` without it) and `port`, trying
+each of the host's addresses in turn; each try gives up after
+`~timeout`.
+*/
 pub let connect = (
   ~host: option<string>=?,
   ~port: int,
@@ -146,13 +156,13 @@ pub let connect = (
 }
 
 pub module Server = {
-  /// A listening TCP server.
+  /** A listening TCP server. */
   pub type t = server
 
-  /// Where the server listens, as Node's `server.address()`.
+  /** Where the server listens, as Node's `server.address()`. */
   pub let address = (s: server): address => addressOf(serverHost(s), serverPort(s))
 
-  /// The next connection, waiting for one.
+  /** The next connection, waiting for one. */
   pub let accept = (s: server): result<socket, netError> => {
     let c = acceptRaw(s)
     let code = status()
@@ -162,11 +172,13 @@ pub module Server = {
 }
 
 pub module Socket = {
-  /// A TCP connection.
+  /** A TCP connection. */
   pub type t = socket
 
-  /// What arrived next, waiting for it: up to 64 KiB, or `None` once the
-  /// other side has ended (Node's `end` event).
+  /**
+  What arrived next, waiting for it: up to 64 KiB, or `None` once the
+  other side has ended (Node's `end` event).
+  */
   pub let read = (s: socket): result<option<bytes>, netError> => {
     let b = readRaw(s)
     let code = status()
@@ -178,7 +190,7 @@ pub module Socket = {
     }
   }
 
-  /// Sends all of `data`, waiting while the connection is full.
+  /** Sends all of `data`, waiting while the connection is full. */
   pub let write = (s: socket, data: bytes): result<unit, netError> => {
     writeRaw(s, data)
     let code = status()
@@ -186,24 +198,28 @@ pub module Socket = {
     if code == 0 { Ok() } else { Error(failure(code, problem())) }
   }
 
-  /// Stops sending: the other side reads the end, and can still send, as
-  /// Node's `socket.end()`.
+  /**
+  Stops sending: the other side reads the end, and can still send, as
+  Node's `socket.end()`.
+  */
   pub let end = (s: socket): unit => endRaw(s)
 
-  /// The other side's address and port.
+  /** The other side's address and port. */
   pub let remoteAddress = (s: socket): address => addressOf(socketHost(s, true), socketPort(s, true))
 
-  /// This side's address and port.
+  /** This side's address and port. */
   pub let localAddress = (s: socket): address => addressOf(socketHost(s, false), socketPort(s, false))
 
-  /// A `read` or `write` that waits longer than `d` fails with
-  /// `TimedOut`; `Duration.seconds(0)` waits for ever, as at first.
+  /**
+  A `read` or `write` that waits longer than `d` fails with
+  `TimedOut`; `Duration.seconds(0)` waits for ever, as at first.
+  */
   pub let setTimeout = (s: socket, d: Duration.t): unit => setTimeoutRaw(s, d)
 
-  /// Whether small writes go out at once, without Nagle's algorithm.
+  /** Whether small writes go out at once, without Nagle's algorithm. */
   pub let setNoDelay = (s: socket, on: bool): unit => setNoDelayRaw(s, on)
 
-  /// TCP keep-alive probes, the first after `~initialDelay` idle.
+  /** TCP keep-alive probes, the first after `~initialDelay` idle. */
   pub let setKeepAlive = (s: socket, on: bool, ~initialDelay: option<Duration.t>=?): unit =>
     setKeepAliveRaw(
       s,

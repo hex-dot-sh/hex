@@ -272,10 +272,94 @@ pub struct Comment {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CommentKind {
-    /// `// ...`, and also `//// ...` (four or more slashes).
+    /// `// ...`, with any number of slashes: `/// ...` is `//` and a `/`.
     Line,
-    /// `/// ...`, attached to the next item.
+    /// `/** ... */`, attached to the next item (D103).
     Doc,
-    /// `/* ... */`, which can nest.
+    /// `/*** ... */`, the documentation of a file's module when it is the
+    /// first thing in the file.
+    ModuleDoc,
+    /// `/* ... */`, which can nest. `/**/` and `/**** ... */` are block
+    /// comments too.
     Block,
+}
+
+/// The text of a doc comment, `comment`, without its `/**` (or `/***`)
+/// and `*/`, for a hover or a page of `hex doc`.
+///
+/// A comment on one line is its text. In one of several lines, the
+/// lines lose the indentation they share, and when each starts with `*`,
+/// as in JSDoc, that `*` and one space after it.
+pub fn doc_text(comment: &str) -> String {
+    let body = comment
+        .strip_prefix("/***")
+        .or_else(|| comment.strip_prefix("/**"))
+        .unwrap_or(comment);
+    let body = body.strip_suffix("*/").unwrap_or(body);
+    let mut lines: Vec<&str> = body.lines().collect();
+    // The text after the opener is on the comment's own line, so it has
+    // no indentation to share with the lines below it.
+    let first = lines.first().map(|line| line.trim()).unwrap_or_default();
+    let rest: Vec<&str> = if lines.is_empty() {
+        Vec::new()
+    } else {
+        lines.split_off(1)
+    };
+    let starred = rest.iter().any(|line| !line.trim().is_empty())
+        && rest
+            .iter()
+            .filter(|line| !line.trim().is_empty())
+            .all(|line| line.trim_start().starts_with('*'));
+    let rest: Vec<&str> = if starred {
+        rest.iter()
+            .map(|line| {
+                let line = line.trim_start();
+                let line = line.strip_prefix('*').unwrap_or(line);
+                line.strip_prefix(' ').unwrap_or(line)
+            })
+            .collect()
+    } else {
+        let shared = rest
+            .iter()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.len() - line.trim_start().len())
+            .min()
+            .unwrap_or(0);
+        rest.iter()
+            .map(|line| line.get(shared..).unwrap_or_else(|| line.trim_start()))
+            .collect()
+    };
+    let mut out = String::from(first);
+    for line in rest {
+        out.push('\n');
+        out.push_str(line.trim_end());
+    }
+    out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::doc_text;
+
+    #[test]
+    fn a_doc_comment_loses_its_markers() {
+        assert_eq!(doc_text("/** One line. */"), "One line.");
+        assert_eq!(doc_text("/*** The module. */"), "The module.");
+        assert_eq!(doc_text("/** */"), "");
+        assert_eq!(doc_text("/**\nFirst.\n\nSecond.\n*/"), "First.\n\nSecond.");
+        // The lines lose the indentation they share, and no more.
+        assert_eq!(
+            doc_text("/**\n  `f(x)` does it.\n\n  ```hex\n    f(1) == 2\n  ```\n  */"),
+            "`f(x)` does it.\n\n```hex\n  f(1) == 2\n```"
+        );
+        // JSDoc: a `*` at the start of each line goes, with one space.
+        assert_eq!(
+            doc_text("/**\n * Adds.\n *\n *   indented\n */"),
+            "Adds.\n\n  indented"
+        );
+        assert_eq!(
+            doc_text("/** Starts here\n * and goes on. */"),
+            "Starts here\nand goes on."
+        );
+    }
 }

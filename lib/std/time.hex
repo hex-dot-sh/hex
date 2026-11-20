@@ -18,7 +18,7 @@ pub let now = (): t => {mono: monotonic(), wall: wallClock()}
 // How long ago `start` was, by the monotonic clock.
 pub let since: t => Duration.t
 
-/// The calendar date of the wall clock's time (D92, T153).
+/** The calendar date of the wall clock's time (D92, T153). */
 pub let toDate = (time: t): Date.t => Date.fromTime(time.wall / 1000000)
 
 // Show (D48).

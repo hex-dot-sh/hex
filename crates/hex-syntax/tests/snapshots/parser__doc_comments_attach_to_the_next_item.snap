@@ -1,32 +1,59 @@
 ---
 source: crates/hex-syntax/tests/parser.rs
-expression: "docs(\"\\\n/// The port.\nlet port = 8080\n@deriving(json)\n/// After the decorator.\npub type user = { name: string }\n/// Before the decorator.\n@noShow\ntype hidden = int\n/// The module.\nmodule Box = {\n  /// The value.\n  let value = 1\n}\n/// The program.\nlet main = () => {\n  /// inside\n  let x = 1\n  x\n}\n\n/// detached\n\")"
+expression: "docs(\"\\\n// A header comment.\n/*** What this file is for. */\n\n/** The port. */\nlet port = 8080\n@deriving(json)\n/** After the decorator. */\npub type user = { name: string }\n/**\n * Before the decorator,\n * on two lines.\n */\n@noShow\ntype hidden = int\n/** The module. */\nmodule Box = {\n  /**\n  The value.\n  */\n  let value = 1\n}\n/// Three slashes are a comment, not a doc.\nlet plain = 1\n/* A block comment is not one either. */\nlet block = 2\n/** The program. */\nlet main = () => {\n  /** inside */\n  let x = 1\n  x\n}\n/** first */\n/** second wins */\nlet twice = 3\n\n/*** not at the top */\n/** detached */\n\")"
 ---
+MODULE DOC
+/*** What this file is for. */
 DOC let port = 8080
-/// The port.
+/** The port. */
 DOC @deriving(json)
-/// After the decorator.
+/** After the decorator. */
 DOC @noShow
-/// Before the decorator.
+/**
+ * Before the decorator,
+ * on two lines.
+ */
 DOC module Box = {
-/// The module.
+/** The module. */
 DOC let value = 1
-/// The value.
+/**
+  The value.
+  */
+(no doc) let plain = 1
+(no doc) let block = 2
 DOC let main = () => {
-/// The program.
+/** The program. */
+DOC let twice = 3
+/** second wins */
 
 warning: this doc comment is not followed by an item
-  --> test.hex:16:3
+  --> test.hex:28:3
    |
-16 |   /// inside
-   |   ^^^^^^^^^^ nothing for this comment to document
+28 |   /** inside */
+   |   ^^^^^^^^^^^^^ nothing for this comment to document
    |
-   = help: put it on the line above the item it documents, with no blank line in between
+   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing
 
 warning: this doc comment is not followed by an item
-  --> test.hex:21:1
+  --> test.hex:32:1
    |
-21 | /// detached
+32 | /** first */
    | ^^^^^^^^^^^^ nothing for this comment to document
    |
-   = help: put it on the line above the item it documents, with no blank line in between
+   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing
+
+warning: this module doc comment is not at the top of the file
+  --> test.hex:36:1
+   |
+36 | /*** not at the top */
+   | ^^^^^^^^^^^^^^^^^^^^^^ `/***` documents the file's module
+   |
+   = help: move it above the first item of the file, or write `/** */` to document the item below it
+
+warning: this doc comment is not followed by an item
+  --> test.hex:37:1
+   |
+37 | /** detached */
+   | ^^^^^^^^^^^^^^^ nothing for this comment to document
+   |
+   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing

@@ -2,7 +2,7 @@
 // system's resolver, as a blocking call, so `/etc/hosts` and the
 // system's settings apply.
 
-/// An address `Dns.lookup` found; `family` is 4 or 6.
+/** An address `Dns.lookup` found; `family` is 4 or 6. */
 pub type lookupAddress = {address: string, family: int}
 
 let status: () => int
@@ -11,8 +11,10 @@ let cancelled: () => bool
 let stop: () => unit
 let lookupRaw: string => array<string>
 
-/// Every address of `host`, in the order the resolver gives them, as
-/// Node's `dns.lookup(host, {all: true})`.
+/**
+Every address of `host`, in the order the resolver gives them, as
+Node's `dns.lookup(host, {all: true})`.
+*/
 pub let lookupAll = (host: string): result<array<lookupAddress>, Net.netError> => {
   let found = lookupRaw(host)
   let code = status()
@@ -23,7 +25,7 @@ pub let lookupAll = (host: string): result<array<lookupAddress>, Net.netError> =
   Ok(found->Array.map(a => {address: a, family: Net.addressOf(a, 0).family}))
 }
 
-/// The first address of `host`, as Node's `dns.lookup(host)`.
+/** The first address of `host`, as Node's `dns.lookup(host)`. */
 pub let lookup = (host: string): result<lookupAddress, Net.netError> => {
   let all = lookupAll(host)?
   switch all->Array.at(0) {

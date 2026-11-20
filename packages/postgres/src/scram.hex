@@ -2,7 +2,7 @@
 // The user name in the messages is empty: the server takes the one of the
 // startup message. Channel binding is not used (`n,,`).
 
-/// The client's first message, and its nonce for the rest.
+/** The client's first message, and its nonce for the rest. */
 pub type start = {message: string, nonce: string}
 
 pub let start = (): start => {
@@ -10,7 +10,7 @@ pub let start = (): start => {
   {message: `n,,n=,r=${nonce}`, nonce}
 }
 
-/// The parts of a message such as `r=...,s=...,i=4096`, by letter.
+/** The parts of a message such as `r=...,s=...,i=4096`, by letter. */
 let parts = (message: string): array<(string, string)> =>
   message
   ->String.split(",")
@@ -36,8 +36,10 @@ let xor = (a: bytes, b: bytes): bytes => {
   out
 }
 
-/// The client's final message for the server's first, and the signature
-/// the server must answer with.
+/**
+The client's final message for the server's first, and the signature
+the server must answer with.
+*/
 pub type proof = {message: string, serverSignature: bytes}
 
 pub let prove = (
@@ -78,7 +80,7 @@ pub let prove = (
   )
 }
 
-/// Whether the server's final message proves it knows the password.
+/** Whether the server's final message proves it knows the password. */
 pub let verify = (p: proof, serverFinal: string): bool =>
   switch part(serverFinal, "v")->Option.map(v => Bytes.fromBase64(v)) {
   | Some(Ok(signature)) => Crypto.equal(signature, p.serverSignature)

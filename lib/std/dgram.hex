@@ -3,16 +3,16 @@
 // `bind`, or to a free port by its first `send`, as in Node; it closes
 // when its last reference goes.
 
-/// Which IP version a socket uses, as Node's `"udp4"` and `"udp6"`.
+/** Which IP version a socket uses, as Node's `"udp4"` and `"udp6"`. */
 pub type kind = Udp4 | Udp6
 
-/// Who sent a datagram, as Node's `rinfo`; `family` is 4 or 6.
+/** Who sent a datagram, as Node's `rinfo`; `family` is 4 or 6. */
 pub type remoteInfo = {address: string, family: int, port: int, size: int}
 
-/// A UDP socket (`Dgram.createSocket`).
+/** A UDP socket (`Dgram.createSocket`). */
 pub opaque type socket = DatagramHandle(() => unit)
 
-/// A UDP socket.
+/** A UDP socket. */
 pub type t = socket
 
 let status: () => int
@@ -28,7 +28,7 @@ let senderPort: () => int
 let boundHost: socket => string
 let boundPort: socket => int
 
-/// A UDP socket for IPv4 or IPv6, not bound yet.
+/** A UDP socket for IPv4 or IPv6, not bound yet. */
 pub let createSocket = (kind: kind): socket =>
   createRaw(
     switch kind {
@@ -37,8 +37,10 @@ pub let createSocket = (kind: kind): socket =>
     },
   )
 
-/// Binds the socket to `port` (0 for a free one) on `~address`, or on
-/// every address without it.
+/**
+Binds the socket to `port` (0 for a free one) on `~address`, or on
+every address without it.
+*/
 pub let bind = (s: socket, ~port: int, ~address: option<string>=?): result<unit, Net.netError> => {
   bindRaw(s, address->Option.getOr(""), port)
   let code = status()
@@ -46,8 +48,10 @@ pub let bind = (s: socket, ~port: int, ~address: option<string>=?): result<unit,
   if code == 0 { Ok() } else { Error(Net.failure(code, problem())) }
 }
 
-/// Sends `msg` as one datagram to `~address` (the loopback address
-/// without it) and `~port`.
+/**
+Sends `msg` as one datagram to `~address` (the loopback address
+without it) and `~port`.
+*/
 pub let send = (
   s: socket,
   msg: bytes,
@@ -60,7 +64,7 @@ pub let send = (
   if code == 0 { Ok() } else { Error(Net.failure(code, problem())) }
 }
 
-/// The next datagram, waiting for it, and who sent it.
+/** The next datagram, waiting for it, and who sent it. */
 pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
   let msg = receiveRaw(s)
   let code = status()
@@ -74,6 +78,8 @@ pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
   Ok((msg, {address: from.address, family: from.family, port, size: Bytes.length(msg)}))
 }
 
-/// Where the socket is bound, as Node's `socket.address()`; port 0 before
-/// it is.
+/**
+Where the socket is bound, as Node's `socket.address()`; port 0 before
+it is.
+*/
 pub let address = (s: socket): Net.address => Net.addressOf(boundHost(s), boundPort(s))

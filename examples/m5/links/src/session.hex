@@ -12,8 +12,10 @@ let decode = (text: string): option<bytes> =>
   | Error(_) => None
   }
 
-/// A token for `user`, good for `seconds` after `now` (milliseconds, as
-/// `Date.now()`).
+/**
+A token for `user`, good for `seconds` after `now` (milliseconds, as
+`Date.now()`).
+*/
 pub let issue = (
   secret: bytes,
   user: string,
@@ -38,8 +40,10 @@ let read = (payload: string): option<session> =>
   | None => None
   }
 
-/// Whose token this is, when the server signed it and it has not expired
-/// at `now`.
+/**
+Whose token this is, when the server signed it and it has not expired
+at `now`.
+*/
 pub let check = (secret: bytes, token: string, ~now: int): option<session> => {
   let parts = token->String.split(".")
   if Array.length(parts) != 2 { return None }

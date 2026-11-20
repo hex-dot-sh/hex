@@ -15,7 +15,7 @@
 
 include Attr.Standard
 
-/// HTML: an element, text, or several of them.
+/** HTML: an element, text, or several of them. */
 pub opaque type rec t =
   | Element(string, array<Attr.t>, array<t>)
   | Void(string, array<Attr.t>)
@@ -23,13 +23,13 @@ pub opaque type rec t =
   | Raw(string)
   | Fragment(array<t>)
 
-/// Text, escaped when rendered.
+/** Text, escaped when rendered. */
 pub let text = (s: string): t => Text(s)
 
-/// HTML written as it is, unescaped: only for HTML you trust.
+/** HTML written as it is, unescaped: only for HTML you trust. */
 pub let raw = (html: string): t => Raw(html)
 
-/// Several nodes with no element around them; `fragment([])` is nothing.
+/** Several nodes with no element around them; `fragment([])` is nothing. */
 pub let fragment = (children: array<t>): t => Fragment(children)
 
 // The elements with no content and no end tag.
@@ -69,9 +69,11 @@ let validTag = (name: string): bool => {
   ok
 }
 
-/// An element `Html` has no function for, such as a custom element. Panics
-/// when `name` cannot be an element's name, or when an element with no
-/// content gets children.
+/**
+An element `Html` has no function for, such as a custom element. Panics
+when `name` cannot be an element's name, or when an element with no
+content gets children.
+*/
 pub let node = (
   name: string,
   attributes: array<Attr.t>,
@@ -318,8 +320,10 @@ let doctype = (node: t): string =>
   | _ => ""
   }
 
-/// The HTML of `node`, as a browser reads it. A page whose root is `html`
-/// starts with `<!DOCTYPE html>`.
+/**
+The HTML of `node`, as a browser reads it. A page whose root is `html`
+starts with `<!DOCTYPE html>`.
+*/
 pub let toString = (node: t): string => {
   let out = {flush: _ => (), limit: Int.maxValue}
   let (parts, _) = emit([doctype(node)], 0, node, false, out)

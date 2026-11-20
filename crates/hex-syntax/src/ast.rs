@@ -31,14 +31,17 @@ impl Path {
 /// One source file, which is also a module (reference §9).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceModule {
+    /// The `/*** */` comment at the top of the file, markers included:
+    /// the documentation of the module (D103).
+    pub doc: Option<Span>,
     pub items: Vec<Item>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub decorators: Vec<Decorator>,
-    /// The `///` lines directly above this item, markers included (T111).
-    /// `None` when the item has no doc comment.
+    /// The `/** */` comment directly above this item, markers included
+    /// (T111, D103). `None` when the item has no doc comment.
     pub doc: Option<Span>,
     pub visibility: Visibility,
     pub kind: ItemKind,

@@ -102,9 +102,11 @@ let database = (db: Native.database): Sql.t => {
   },
 }
 
-/// Opens the SQLite database at `url`, creating its file: `sqlite:app.db`,
-/// `file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one
-/// in memory, as Turso's client takes them.
+/**
+Opens the SQLite database at `url`, creating its file: `sqlite:app.db`,
+`file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one
+in memory, as Turso's client takes them.
+*/
 pub let connect = (url: string): result<Sql.t, Sql.sqlError> =>
   switch Native.connect(url) {
   | Ok(db) => Ok(database(db))

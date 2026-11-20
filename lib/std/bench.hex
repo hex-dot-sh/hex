@@ -8,8 +8,10 @@
 // measure, -1 outside a benchmark.
 let next: () => int
 
-/// Runs `f` as many times as the benchmark needs, in rounds, and keeps
-/// what it gives alive no longer than an iteration.
+/**
+Runs `f` as many times as the benchmark needs, in rounds, and keeps
+what it gives alive no longer than an iteration.
+*/
 pub let loop = (f: () => 'a): unit => {
   let mut n = next()
   if n < 0 {

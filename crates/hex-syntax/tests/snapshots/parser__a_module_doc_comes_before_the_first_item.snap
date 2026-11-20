@@ -1,0 +1,14 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "docs(\"let first = 1\\n/*** too late */\\nlet second = 2\\n\")"
+---
+(no doc) let first = 1
+(no doc) let second = 2
+
+warning: this module doc comment is not at the top of the file
+ --> test.hex:2:1
+  |
+2 | /*** too late */
+  | ^^^^^^^^^^^^^^^^ `/***` documents the file's module
+  |
+  = help: move it above the first item of the file, or write `/** */` to document the item below it

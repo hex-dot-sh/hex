@@ -8,7 +8,7 @@ fn loader() -> MemoryLoader {
     let mut files = HashMap::new();
     files.insert(
         "geometry.hex".to_string(),
-        "/// A point in the plane.\npub type point = {x: float, y: float}\n\
+        "/** A point in the plane. */\npub type point = {x: float, y: float}\n\
          pub let origin = {x: 0.0, y: 0.0}\n\
          pub let distance = (a: point, b: point): float => a.x - b.x\n\
          let hidden = 1\n"

@@ -1,0 +1,17 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: formatted
+---
+module Box = {
+  /**
+  The value,
+    indented more.
+
+  on two lines.
+  */
+  let value = 1
+  /**
+   * In JSDoc style.
+   */
+  let other = 2
+}

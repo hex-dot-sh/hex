@@ -1,4 +1,4 @@
-/// Something with a short description.
+/** Something with a short description. */
 pub trait Describe = {
   let describe: self => string
 }
@@ -16,7 +16,7 @@ impl Eq for book = {
   let equal = (a, b) => a.title == b.title
 }
 
-/// Things in the order they were put on the shelf.
+/** Things in the order they were put on the shelf. */
 pub type t<'a> = {items: array<'a>}
 
 pub let empty = (): t<'a> => {items: []}

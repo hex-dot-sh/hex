@@ -7,20 +7,24 @@
 // Names and behaviour follow JavaScript's `Number` (D92). The functions of
 // `Math.floor`, `Math.sqrt` and the like are in `Math`, as in JS.
 
-/// Not a number, as `0.0 / 0.0` gives. Unlike in JS, `==` finds it equal
-/// to itself, and it sorts after every other number (§2).
+/**
+Not a number, as `0.0 / 0.0` gives. Unlike in JS, `==` finds it equal
+to itself, and it sorts after every other number (§2).
+*/
 pub let nan: {t}
-/// Positive infinity; `-Float.infinity` is negative infinity.
+/** Positive infinity; `-Float.infinity` is negative infinity. */
 pub let infinity: {t}
-/// The gap between `1.0` and the next `{t}` (`Number.EPSILON` in JS).
+/** The gap between `1.0` and the next `{t}` (`Number.EPSILON` in JS). */
 pub let epsilon: {t}
 
-/// IEEE 754 equality, where NaN is not equal to itself and `0.0` equals
-/// `-0.0`, as `===` in JS.
+/**
+IEEE 754 equality, where NaN is not equal to itself and `0.0` equals
+`-0.0`, as `===` in JS.
+*/
 pub let ieeeEqual: ({t}, {t}) => bool
-/// Whether `x` is NaN.
+/** Whether `x` is NaN. */
 pub let isNaN = (x: {t}): bool => !ieeeEqual(x, x)
-/// Whether `x` is neither NaN nor infinite.
+/** Whether `x` is neither NaN nor infinite. */
 pub let isFinite = (x: {t}): bool => ieeeEqual(x - x, {z})
 
 #f32 /// The `float` with the same value: every `f32` is one exactly.
@@ -38,13 +42,17 @@ pub let isFinite = (x: {t}): bool => ieeeEqual(x - x, {z})
 let isDecimal: string => bool
 let fromDecimal: string => {t}
 
-/// The `{t}` the text writes: a decimal number, or `NaN`, `Infinity` or
-/// `-Infinity`. Stricter than JS's `parseFloat`: `"1.5kg"` gives `None`.
+/**
+The `{t}` the text writes: a decimal number, or `NaN`, `Infinity` or
+`-Infinity`. Stricter than JS's `parseFloat`: `"1.5kg"` gives `None`.
+*/
 pub let parse = (text: string): option<{t}> =>
   if isDecimal(text) { Some(fromDecimal(text)) } else { None }
 
-/// The text of `x`, the same as `${x}`: the shortest digits that read back
-/// as `x`, always with a point or an exponent (`1.0`, `0.1`, `1e21`).
+/**
+The text of `x`, the same as `${x}`: the shortest digits that read back
+as `x`, always with a point or an exponent (`1.0`, `0.1`, `1e21`).
+*/
 pub let toString = (x: {t}): string => `${x}`
 
 #float let fixed: (float, int) => string

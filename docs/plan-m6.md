@@ -254,19 +254,42 @@ kerja").
     D142.
   - **Yang belum masuk spec:** doc comment `/** */` (D103, T191) dan
     `Channel.trySend` (T193) ditulis di tugasnya sendiri.
-- [ ] **T191: Doc comment `/** */`** (D103):
+- [x] **T191: Doc comment `/** */`** (D103):
   - `/** */` menempel ke item berikutnya, termasuk di atas decorator,
     dan `/***` di awal file adalah dokumen modul;
-  - `///` kembali menjadi komentar biasa, dan `///` langsung di atas item
-    adalah error yang menyarankan `/** */`;
+  - `///` kembali menjadi komentar biasa, di mana pun, seperti di JS
+    (D103, diubah 2026-11-20: tanpa error untuk `///` di atas item);
+    `/* */` tetap boleh bersarang;
+  - baris di dalam `/** */` boleh diawali `*` seperti JSDoc;
   - `hex fmt`, hover dan `hex doc` menampilkan teksnya tanpa `/**` dan
     `*/`, termasuk contoh di bawah `## Examples`;
   - reference §1 diperbarui;
   - semua `///` di `lib/std`, `examples/`, `packages/`, `bench/` dan test
     diubah otomatis, termasuk yang ditulis selama sisa M5.
 
-  Test: snapshot lexer dan parser, snapshot error untuk `///`, `hex fmt`
-  yang stabil, dan hover serta `hex doc` dengan contoh.
+  Test: snapshot lexer dan parser, `///` di atas item yang tidak menjadi
+  dokumentasi, `hex fmt` yang stabil, dan hover serta `hex doc` dengan
+  contoh.
+
+  Catatan hasil (2026-11-20):
+  - **Lexer:** `/** */` adalah doc comment dan `/*** */` dokumen modul;
+    `/**/`, `/***/` dan empat bintang atau lebih tetap komentar blok.
+    `///` komentar baris biasa.
+  - **Parser:** doc adalah satu komentar `/** */` tepat di atas item,
+    juga di atas decorator. `/*** */` sebelum token pertama file masuk
+    ke `SourceModule.doc`. Peringatan untuk `/** */` yang tidak diikuti
+    item, dan untuk `/*** */` yang bukan di awal file.
+  - **Teks doc** dibaca satu fungsi, `hex_syntax::doc_text`, dipakai
+    hover dan `hex doc`: penanda dibuang, indentasi bersama dibuang, dan
+    `*` di awal tiap baris (gaya JSDoc) dibuang.
+  - **`hex fmt`:** doc comment beberapa baris ikut indentasi item di
+    bawahnya; baris di dalamnya mempertahankan indentasi relatifnya.
+  - **`hex doc`:** dokumen modul tampil di bawah nama modul.
+  - **Migrasi:** 467 komentar di 37 file `.hex` (`lib/std`, `examples`,
+    `packages`) diubah oleh skrip sekali pakai. Satu diubah tangan,
+    karena teksnya berisi `*/*` (`Http.fetch`).
+  - **Tidak dikerjakan di sini:** hover pada nama modul, yang belum ada
+    untuk modul dari file lain; dokumen modulnya ikut di T224.
 - [ ] **T192: Deskripsi dan contoh untuk setiap item `pub` di `lib/std`**
   (D103):
   - bentuknya seperti stdlib ReScript: baris pertama menyebut
@@ -410,8 +433,10 @@ cek Linux hanya diperlukan di T226.
   di file test melihat item privat modulnya.
 - [ ] **T224: Tooling untuk modul bawaan** (D138):
   - LSP: hover pada nama modul menampilkan asalnya (`hex/http`, paket
-    sendiri, atau dependency), go-to-definition ke file di `lib/hex/`,
-    dan completion nama modul bawaan;
+    sendiri, atau dependency) dan dokumen modulnya (`/*** */` di awal
+    file, yang sejak T191 sudah ada di `SourceModule.doc` dan dipakai
+    `hex doc`), go-to-definition ke file di `lib/hex/`, dan completion
+    nama modul bawaan;
   - `hex doc`: halaman modul bawaan menampilkan path-nya.
 
   Test: test LSP untuk hover dan completion; snapshot `hex doc`.

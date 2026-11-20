@@ -8,7 +8,8 @@ This tab defines Hex v0.1 construct by construct, from tokens up to whole progra
 
 Source files are UTF-8 text with the `.hex` extension. Newlines and whitespace separate tokens, and there are no semicolons.
 
-- **Comments:** `//` runs to the end of the line, `/* ... */` can nest, and `///` is a doc comment attached to the next item.
+- **Comments** are those of JavaScript: `//` runs to the end of the line, and `/* ... */` is a block, which unlike JavaScript's can nest.
+- **Doc comments** (D103): `/** ... */` documents the item below it, also from above a decorator, and `/*** ... */` before the first item of a file documents the file's module. The text is Markdown, with examples under `## Examples`; its lines may start with `*`, as in JSDoc, or not. `hex doc` and an editor's hover show it without the markers.
 - **Lowercase names:** values, functions, record fields and types, as in ReScript: `count`, `parseUser`, `option<'a>`.
 - **Uppercase names:** variant constructors, modules and traits: `Some`, `Http`, `Eq`, `Log`.
 - **Prefixed names:** type variables start with an apostrophe (`'a`, `'err`).

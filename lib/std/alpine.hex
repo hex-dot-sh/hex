@@ -7,7 +7,7 @@
 // other directive, with its name in the code for review. Each function
 // gives an `Attr.t`.
 
-/// A value Alpine's state can hold, as a JavaScript literal.
+/** A value Alpine's state can hold, as a JavaScript literal. */
 pub trait Literal = {
   let literal: self => string
 }
@@ -28,10 +28,10 @@ impl Literal for string = {
   let literal = s => Json.print(Json.string(s))
 }
 
-/// A variable of Alpine's state, holding an `'a`.
+/** A variable of Alpine's state, holding an `'a`. */
 pub opaque type var<'a> = Var(string, string)
 
-/// A variable as `Alpine.data` declares it.
+/** A variable as `Alpine.data` declares it. */
 pub opaque type declaration = Declaration(string, string)
 
 let reserved = [
@@ -117,8 +117,10 @@ let nameOf = (v: var<'a>): string =>
   | Var(name, _) => name
   }
 
-/// A variable `name` that starts as `initial`. Panics when `name` is not a
-/// JavaScript name.
+/**
+A variable `name` that starts as `initial`. Panics when `name` is not a
+JavaScript name.
+*/
 pub let state = (name: string, initial: 'a): var<'a> where 'a: Literal => {
   if !validName(name) {
     panic(`Alpine.state: "${name}" is not a JavaScript name`)
@@ -126,13 +128,13 @@ pub let state = (name: string, initial: 'a): var<'a> where 'a: Literal => {
   Var(name, Literal.literal(initial))
 }
 
-/// The variable for `Alpine.data`.
+/** The variable for `Alpine.data`. */
 pub let declare = (v: var<'a>): declaration =>
   switch v {
   | Var(name, initial) => Declaration(name, initial)
   }
 
-/// `x-data`: the state of the element and what is inside it.
+/** `x-data`: the state of the element and what is inside it. */
 pub let data = (variables: array<declaration>): Attr.t => {
   let fields = variables->Array.map(d =>
     switch d {
@@ -147,13 +149,13 @@ let handler = (on: option<string>, caller: string): string => {
   `x-on:${event}`
 }
 
-/// Flips `v` when the event comes (`click` without `~on`).
+/** Flips `v` when the event comes (`click` without `~on`). */
 pub let toggle = (v: var<bool>, ~on: option<string>=?): Attr.t => {
   let name = nameOf(v)
   Attr.custom(handler(on, "Alpine.toggle"), `${name} = !${name}`)
 }
 
-/// Sets `v` to `value` when the event comes (`click` without `~on`).
+/** Sets `v` to `value` when the event comes (`click` without `~on`). */
 pub let set = (
   v: var<'a>,
   value: 'a,
@@ -164,27 +166,29 @@ pub let set = (
     `${nameOf(v)} = ${Literal.literal(value)}`,
   )
 
-/// `x-show`: the element shows while `v` is true.
+/** `x-show`: the element shows while `v` is true. */
 pub let show = (v: var<bool>): Attr.t => Attr.custom("x-show", nameOf(v))
 
-/// `x-model`: an input that edits `v`.
+/** `x-model`: an input that edits `v`. */
 pub let model = (v: var<string>): Attr.t => Attr.custom("x-model", nameOf(v))
 
-/// `x-text`: the element's text is `v`.
+/** `x-text`: the element's text is `v`. */
 pub let text = (v: var<'a>): Attr.t => Attr.custom("x-text", nameOf(v))
 
-/// The class `name` while `v` is true.
+/** The class `name` while `v` is true. */
 pub let class = (name: string, v: var<bool>): Attr.t =>
   Attr.custom(
     "x-bind:class",
     `{ ${Json.print(Json.string(name))}: ${nameOf(v)} }`,
   )
 
-/// `x-cloak`: hidden until Alpine starts.
+/** `x-cloak`: hidden until Alpine starts. */
 pub let cloak = Attr.flag("x-cloak", true)
 
-/// Any other directive, with its JavaScript as it is: `x-…`, `x-on:…`
-/// (`@…`) or `x-bind:…` (`:…`). Panics on another name.
+/**
+Any other directive, with its JavaScript as it is: `x-…`, `x-on:…`
+(`@…`) or `x-bind:…` (`:…`). Panics on another name.
+*/
 pub let unchecked = (directive: string, expression: string): Attr.t => {
   let fits =
     directive->String.startsWith("x-")

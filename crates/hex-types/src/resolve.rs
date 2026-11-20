@@ -158,7 +158,7 @@ pub struct Resolution {
     pub uses: HashMap<Span, DefId>,
     /// The definition each binding creates, by the span of the bound name.
     pub bindings: HashMap<Span, DefId>,
-    /// The `///` comment of a definition, markers included (T111).
+    /// The `/** */` comment of a definition, markers included (T111, D103).
     pub docs: HashMap<DefId, Span>,
     /// The members of each module, by the module's definition, and of
     /// each trait.

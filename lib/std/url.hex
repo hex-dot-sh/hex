@@ -9,18 +9,22 @@
 // The text is read as UTF-8 bytes: every delimiter is ASCII, so slicing
 // at one never cuts a character.
 
-/// Why a text is not a URL (`InvalidUrl`, Node's `ERR_INVALID_URL`), or
-/// why `decodeURIComponent` could not decode one (`MalformedUri`, JS's
-/// `URIError`). Each holds the text.
+/**
+Why a text is not a URL (`InvalidUrl`, Node's `ERR_INVALID_URL`), or
+why `decodeURIComponent` could not decode one (`MalformedUri`, JS's
+`URIError`). Each holds the text.
+*/
 pub type urlError = InvalidUrl(string) | MalformedUri(string)
 
 // A path is a list of segments, or opaque for a URL such as
 // `mailto:a@b.c` that cannot be a base.
 type path = Opaque(string) | Segments(array<string>)
 
-/// A parsed URL (`Url.parse`). Its parts are read with `protocol`,
-/// `hostname`, `pathname` and the other getters, and changed in place
-/// with `setPathname` and the other setters.
+/**
+A parsed URL (`Url.parse`). Its parts are read with `protocol`,
+`hostname`, `pathname` and the other getters, and changed in place
+with `setPathname` and the other setters.
+*/
 pub opaque type t = {
   scheme: string,
   username: string,
@@ -749,8 +753,10 @@ let parsed = (b: bytes, base: option<t>): option<t> => {
   Some({scheme, username: "", password: "", host: None, port: None, path, query, fragment})
 }
 
-/// The URL `input` writes, read against `~base` when it is relative, as
-/// `new URL(input, base)`; `InvalidUrl` where JS throws.
+/**
+The URL `input` writes, read against `~base` when it is relative, as
+`new URL(input, base)`; `InvalidUrl` where JS throws.
+*/
 pub let parse = (input: string, ~base: option<string>=?): result<t, urlError> => {
   let against = switch base {
   | Some(text) =>
@@ -766,7 +772,7 @@ pub let parse = (input: string, ~base: option<string>=?): result<t, urlError> =>
   }
 }
 
-/// Whether `Url.parse` would accept `input`, as `URL.canParse`.
+/** Whether `Url.parse` would accept `input`, as `URL.canParse`. */
 pub let canParse = (input: string, ~base: option<string>=?): bool =>
   switch base {
   | Some(b) => parse(input, ~base=b)->Result.isOk
@@ -775,57 +781,63 @@ pub let canParse = (input: string, ~base: option<string>=?): bool =>
 
 // Getters, named as JS's properties.
 
-/// The scheme with its colon: `"https:"`.
+/** The scheme with its colon: `"https:"`. */
 pub let protocol = (u: t): string => `${u.scheme}:`
 
-/// The user name, percent-encoded; `""` without one.
+/** The user name, percent-encoded; `""` without one. */
 pub let username = (u: t): string => u.username
 
-/// The password, percent-encoded; `""` without one.
+/** The password, percent-encoded; `""` without one. */
 pub let password = (u: t): string => u.password
 
-/// The host without its port: `"example.com"`, `"[::1]"`; `""` without
-/// one.
+/**
+The host without its port: `"example.com"`, `"[::1]"`; `""` without
+one.
+*/
 pub let hostname = (u: t): string => u.host->Option.getOr("")
 
-/// The port, or `None` without one or when it is the scheme's default.
-/// (JS gives a string, empty without one.)
+/**
+The port, or `None` without one or when it is the scheme's default.
+(JS gives a string, empty without one.)
+*/
 pub let port = (u: t): option<int> => u.port
 
-/// The host with its port: `"example.com:8080"`.
+/** The host with its port: `"example.com:8080"`. */
 pub let host = (u: t): string =>
   switch u.port {
   | Some(p) => `${hostname(u)}:${p}`
   | None => hostname(u)
   }
 
-/// The path: `"/a/b"`.
+/** The path: `"/a/b"`. */
 pub let pathname = (u: t): string =>
   switch u.path {
   | Opaque(p) => p
   | Segments(s) => s->Array.map(x => `/${x}`)->Array.join("")
   }
 
-/// The query with its `?`, or `""` without one or when it is empty.
+/** The query with its `?`, or `""` without one or when it is empty. */
 pub let search = (u: t): string =>
   switch u.query {
   | Some(q) if q != "" => `?${q}`
   | _ => ""
   }
 
-/// The fragment with its `#`, or `""` without one or when it is empty.
+/** The fragment with its `#`, or `""` without one or when it is empty. */
 pub let hash = (u: t): string =>
   switch u.fragment {
   | Some(f) if f != "" => `#${f}`
   | _ => ""
   }
 
-/// The scheme, host and port for `http`, `https`, `ws`, `wss` and `ftp`;
-/// `"null"` for any other scheme.
+/**
+The scheme, host and port for `http`, `https`, `ws`, `wss` and `ftp`;
+`"null"` for any other scheme.
+*/
 pub let origin = (u: t): string =>
   if isSpecial(u.scheme) && u.scheme != "file" { `${u.scheme}://${host(u)}` } else { "null" }
 
-/// The whole URL, as JS's `href`.
+/** The whole URL, as JS's `href`. */
 pub let href = (u: t): string => {
   let mut out = [protocol(u)]
   switch u.host {
@@ -865,7 +877,7 @@ pub let href = (u: t): string => {
   out->Array.join("")
 }
 
-/// The whole URL, as `href`.
+/** The whole URL, as `href`. */
 pub let toString = (u: t): string => href(u)
 
 // A URL shows as its `href`, as in JS's template strings.
@@ -971,34 +983,38 @@ let withHash = (u: t, value: string): t => {
   if value == "" { {...u, fragment: None} } else { {...u, fragment: Some(encode(text, inFragmentSet))} }
 }
 
-/// Changes the scheme, as JS's `url.protocol = value`; a special scheme
-/// (`http`, `https`, `ws`, `wss`, `ftp`, `file`) cannot become another
-/// kind.
+/**
+Changes the scheme, as JS's `url.protocol = value`; a special scheme
+(`http`, `https`, `ws`, `wss`, `ftp`, `file`) cannot become another
+kind.
+*/
 @inout(0)
 pub let setProtocol: (t, string) => unit
-/// Changes the user name, percent-encoded.
+/** Changes the user name, percent-encoded. */
 @inout(0)
 pub let setUsername: (t, string) => unit
-/// Changes the password, percent-encoded.
+/** Changes the password, percent-encoded. */
 @inout(0)
 pub let setPassword: (t, string) => unit
-/// Changes the host and, when the value has one, the port.
+/** Changes the host and, when the value has one, the port. */
 @inout(0)
 pub let setHost: (t, string) => unit
-/// Changes the host, keeping the port.
+/** Changes the host, keeping the port. */
 @inout(0)
 pub let setHostname: (t, string) => unit
-/// Changes the port; `None` removes it, and the scheme's default port is
-/// removed too.
+/**
+Changes the port; `None` removes it, and the scheme's default port is
+removed too.
+*/
 @inout(0)
 pub let setPort: (t, option<int>) => unit
-/// Changes the path, resolving `.` and `..`.
+/** Changes the path, resolving `.` and `..`. */
 @inout(0)
 pub let setPathname: (t, string) => unit
-/// Changes the query; `""` removes it.
+/** Changes the query; `""` removes it. */
 @inout(0)
 pub let setSearch: (t, string) => unit
-/// Changes the fragment; `""` removes it.
+/** Changes the fragment; `""` removes it. */
 @inout(0)
 pub let setHash: (t, string) => unit
 
@@ -1010,12 +1026,16 @@ let hexOf = (c: int): string => {
   out->Bytes.toString->Result.getOr("")
 }
 
-/// The text with every byte except letters, digits and `-_.!~*'()`
-/// written as `%XX`, as JS's `encodeURIComponent`.
+/**
+The text with every byte except letters, digits and `-_.!~*'()`
+written as `%XX`, as JS's `encodeURIComponent`.
+*/
 pub let encodeURIComponent = (text: string): string => encode(text, inComponentSet)
 
-/// As `encodeURIComponent`, but also keeping `;,/?:@&=+$#`, as JS's
-/// `encodeURI`.
+/**
+As `encodeURIComponent`, but also keeping `;,/?:@&=+$#`, as JS's
+`encodeURI`.
+*/
 pub let encodeURI = (text: string): string => encode(text, inUriSet)
 
 let decodeWith = (text: string, keep: int => bool): result<string, urlError> => {
@@ -1047,12 +1067,16 @@ let decodeWith = (text: string, keep: int => bool): result<string, urlError> => 
   }
 }
 
-/// The text with each `%XX` decoded, as JS's `decodeURIComponent`;
-/// `MalformedUri` where JS throws a `URIError`.
+/**
+The text with each `%XX` decoded, as JS's `decodeURIComponent`;
+`MalformedUri` where JS throws a `URIError`.
+*/
 pub let decodeURIComponent = (text: string): result<string, urlError> => decodeWith(text, _ => false)
 
-/// As `decodeURIComponent`, but leaving escapes of `;,/?:@&=+$#` as they
-/// are, as JS's `decodeURI`.
+/**
+As `decodeURIComponent`, but leaving escapes of `;,/?:@&=+$#` as they
+are, as JS's `decodeURI`.
+*/
 pub let decodeURI = (text: string): result<string, urlError> =>
   decodeWith(text, c => c == 59 || c == 44 || c == 47 || c == 63 || c == 58 || c == 64 || c == 38 || c == 61 || c == 43 || c == 36 || c == 35)
 
@@ -1092,7 +1116,7 @@ let formDecode = (b: bytes, from: int, until: int): string => {
   }
 }
 
-/// Name and value pairs in order, as JS's `URLSearchParams`.
+/** Name and value pairs in order, as JS's `URLSearchParams`. */
 pub opaque type searchParams = {pairs: array<(string, string)>}
 
 let paramsOf = (text: string): searchParams => {
@@ -1150,11 +1174,13 @@ let withSearchParams = (u: t, p: searchParams): t => {
   if text == "" { {...u, query: None} } else { {...u, query: Some(text)} }
 }
 
-/// The query of the URL as search parameters, as JS's `url.searchParams`;
-/// a copy, which `setSearchParams` writes back.
+/**
+The query of the URL as search parameters, as JS's `url.searchParams`;
+a copy, which `setSearchParams` writes back.
+*/
 pub let searchParams = (u: t): searchParams => paramsOf(u.query->Option.getOr(""))
 
-/// Replaces the query with `p`.
+/** Replaces the query with `p`. */
 @inout(0)
 pub let setSearchParams: (t, searchParams) => unit
 
@@ -1164,59 +1190,63 @@ impl Show for searchParams = {
 }
 
 pub module SearchParams = {
-  /// Name and value pairs in order, as JS's `URLSearchParams`.
+  /** Name and value pairs in order, as JS's `URLSearchParams`. */
   pub type t = searchParams
 
-  /// No pairs.
+  /** No pairs. */
   pub let make = (): searchParams => {pairs: []}
 
-  /// The pairs of a query string, with or without its `?`; `+` is a
-  /// space, and `%XX` is decoded.
+  /**
+  The pairs of a query string, with or without its `?`; `+` is a
+  space, and `%XX` is decoded.
+  */
   pub let fromString = (text: string): searchParams => paramsOf(text)
 
-  /// The pairs, in order.
+  /** The pairs, in order. */
   pub let fromEntries = (pairs: array<(string, string)>): searchParams => {pairs: pairs}
 
-  /// The first value of `name`, or `None`.
+  /** The first value of `name`, or `None`. */
   pub let get = (p: searchParams, name: string): option<string> =>
     p.pairs->Array.find(((k, _)) => k == name)->Option.map(((_, v)) => v)
 
-  /// Every value of `name`, in order.
+  /** Every value of `name`, in order. */
   pub let getAll = (p: searchParams, name: string): array<string> =>
     p.pairs->Array.filterMap(((k, v)) => if k == name { Some(v) } else { None })
 
-  /// Whether `name` has a value.
+  /** Whether `name` has a value. */
   pub let has = (p: searchParams, name: string): bool => p.pairs->Array.some(((k, _)) => k == name)
 
-  /// The number of pairs.
+  /** The number of pairs. */
   pub let size = (p: searchParams): int => Array.length(p.pairs)
 
-  /// The pairs, in order.
+  /** The pairs, in order. */
   pub let entries = (p: searchParams): array<(string, string)> => p.pairs
 
-  /// The names, in order, repeats included.
+  /** The names, in order, repeats included. */
   pub let keys = (p: searchParams): array<string> => p.pairs->Array.map(((k, _)) => k)
 
-  /// The values, in order.
+  /** The values, in order. */
   pub let values = (p: searchParams): array<string> => p.pairs->Array.map(((_, v)) => v)
 
-  /// The pairs as a query string, without `?`: a space is `+`.
+  /** The pairs as a query string, without `?`: a space is `+`. */
   pub let toString = (p: searchParams): string => paramsText(p)
 
-  /// Adds a pair at the end.
+  /** Adds a pair at the end. */
   @inout(0)
   pub let append: (searchParams, string, string) => unit
 
-  /// Sets the first value of `name` and removes the others, or adds the
-  /// pair at the end.
+  /**
+  Sets the first value of `name` and removes the others, or adds the
+  pair at the end.
+  */
   @inout(0)
   pub let set: (searchParams, string, string) => unit
 
-  /// Removes every pair of `name`.
+  /** Removes every pair of `name`. */
   @inout(0)
   pub let delete: (searchParams, string) => unit
 
-  /// Sorts the pairs by name, keeping the order of equal names.
+  /** Sorts the pairs by name, keeping the order of equal names. */
   @inout(0)
   pub let sort: searchParams => unit
 }

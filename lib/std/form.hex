@@ -1,11 +1,13 @@
 // Form (stdlib §5, T129, D104): the fields of a form, as JS's `FormData`,
 // which `Http.Request.formData` reads from a request.
 
-/// A form's fields: names and values, in order; a name can come more than
-/// once.
+/**
+A form's fields: names and values, in order; a name can come more than
+once.
+*/
 pub opaque type t = Fields(array<(string, string)>)
 
-/// A form with these fields, as `new FormData()` and `append`.
+/** A form with these fields, as `new FormData()` and `append`. */
 pub let fromEntries = (pairs: array<(string, string)>): t => Fields(pairs)
 
 let fields = (f: t): array<(string, string)> =>
@@ -13,23 +15,23 @@ let fields = (f: t): array<(string, string)> =>
   | Fields(pairs) => pairs
   }
 
-/// The first value of `name`, or `None`.
+/** The first value of `name`, or `None`. */
 pub let get = (f: t, name: string): option<string> =>
   fields(f)->Array.find(((n, _)) => n == name)->Option.map(((_, v)) => v)
 
-/// Every value of `name`, in order.
+/** Every value of `name`, in order. */
 pub let getAll = (f: t, name: string): array<string> =>
   fields(f)->Array.filter(((n, _)) => n == name)->Array.map(((_, v)) => v)
 
-/// Whether `name` has a value.
+/** Whether `name` has a value. */
 pub let has = (f: t, name: string): bool =>
   fields(f)->Array.some(((n, _)) => n == name)
 
-/// The fields, in order.
+/** The fields, in order. */
 pub let entries = (f: t): array<(string, string)> => fields(f)
 
-/// The names of the fields, in order.
+/** The names of the fields, in order. */
 pub let keys = (f: t): array<string> => fields(f)->Array.map(((n, _)) => n)
 
-/// The values of the fields, in order.
+/** The values of the fields, in order. */
 pub let values = (f: t): array<string> => fields(f)->Array.map(((_, v)) => v)

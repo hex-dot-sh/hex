@@ -3,28 +3,34 @@
 // functions change a `let mut` buffer in place, as `Array.push` does, and
 // copy it first when something else still holds it.
 
-/// How text is stored as bytes, for `fromString` and `toString`.
+/** How text is stored as bytes, for `fromString` and `toString`. */
 pub type encoding = Utf8 | Utf16le | Latin1
 
-/// A base64 alphabet: the standard one, or the URL-safe one with `-` and
-/// `_`.
+/**
+A base64 alphabet: the standard one, or the URL-safe one with `-` and
+`_`.
+*/
 pub type alphabet = Base64 | Base64Url
 
-/// Why `fromBase64` or `fromHex` refused a text: the byte offset of the
-/// first character that does not belong there, or the length of a text
-/// that stops in the middle of a byte.
+/**
+Why `fromBase64` or `fromHex` refused a text: the byte offset of the
+first character that does not belong there, or the length of a text
+that stops in the middle of a byte.
+*/
 pub type encodingError = InvalidCharacter(int) | InvalidLength(int)
 
-/// The number of bytes.
+/** The number of bytes. */
 pub let length: bytes => int
 let byteAt: (bytes, int) => int
 
-/// The byte at `i`, from 0 to 255, or `None` when `i` is outside.
+/** The byte at `i`, from 0 to 255, or `None` when `i` is outside. */
 pub let get = (b: bytes, i: int): option<int> =>
   if i >= 0 && i < length(b) { Some(byteAt(b, i)) } else { None }
 
-/// The byte at `i`, counting from the end when `i` is negative, as JS's
-/// `at`; `None` outside.
+/**
+The byte at `i`, counting from the end when `i` is negative, as JS's
+`at`; `None` outside.
+*/
 pub let at = (b: bytes, i: int): option<int> => get(b, if i < 0 { length(b) + i } else { i })
 
 let view: (bytes, int, int) => bytes
@@ -40,10 +46,12 @@ let indexIn = (index: int, n: int): int =>
     index
   }
 
-/// The bytes from `start` to `end` (not included), as JS's `slice`: a
-/// negative index counts from the end, and an index past either end is
-/// clamped. The result shares the buffer, like Node's `subarray`, so it
-/// also keeps all of it in memory.
+/**
+The bytes from `start` to `end` (not included), as JS's `slice`: a
+negative index counts from the end, and an index past either end is
+clamped. The result shares the buffer, like Node's `subarray`, so it
+also keeps all of it in memory.
+*/
 pub let slice = (b: bytes, start: int, end: int): bytes => {
   let n = length(b)
   let from = indexIn(start, n)
@@ -53,22 +61,24 @@ pub let slice = (b: bytes, start: int, end: int): bytes => {
 
 let found: (bytes, bytes) => int
 
-/// Where `needle` first starts in `b`, or `None`.
+/** Where `needle` first starts in `b`, or `None`. */
 pub let indexOf = (b: bytes, needle: bytes): option<int> => {
   let i = found(b, needle)
   if i < 0 { None } else { Some(i) }
 }
 
-/// Whether `needle` is somewhere in `b`.
+/** Whether `needle` is somewhere in `b`. */
 pub let includes = (b: bytes, needle: bytes): bool => found(b, needle) >= 0
 
-/// An empty buffer with room for `n` bytes. A negative `n` leaves no room.
+/** An empty buffer with room for `n` bytes. A negative `n` leaves no room. */
 pub let withCapacity: int => bytes
 
 let zeros: int => bytes
 
-/// `n` zero bytes, as Node's `Buffer.alloc`. Panics when `n` is negative,
-/// where Node throws a RangeError.
+/**
+`n` zero bytes, as Node's `Buffer.alloc`. Panics when `n` is negative,
+where Node throws a RangeError.
+*/
 pub let alloc = (n: int): bytes => {
   if n < 0 {
     panic(`size ${n} must not be negative`)
@@ -76,17 +86,21 @@ pub let alloc = (n: int): bytes => {
   zeros(n)
 }
 
-/// Adds `byte` at the end, changing the caller's buffer in place (D9).
-/// Panics when `byte` is not in 0 to 255.
+/**
+Adds `byte` at the end, changing the caller's buffer in place (D9).
+Panics when `byte` is not in 0 to 255.
+*/
 @inout(0)
 pub let push: (bytes, int) => unit
 
-/// Adds the bytes of `more` at the end, changing the caller's buffer in
-/// place (D9).
+/**
+Adds the bytes of `more` at the end, changing the caller's buffer in
+place (D9).
+*/
 @inout(0)
 pub let append: (bytes, bytes) => unit
 
-/// All the parts one after another, as Node's `Buffer.concat`.
+/** All the parts one after another, as Node's `Buffer.concat`. */
 pub let concat = (parts: array<bytes>): bytes => {
   let mut out = withCapacity(parts->Array.reduce(0, (n, p) => n + length(p)))
   for p in parts {
@@ -98,8 +112,10 @@ pub let concat = (parts: array<bytes>): bytes => {
 let utf8Bytes: string => bytes
 let encoded: (string, int) => bytes
 
-/// The text as bytes: UTF-8 unless `~encoding` says otherwise. `Latin1`
-/// keeps the low byte of each UTF-16 unit, as Node does.
+/**
+The text as bytes: UTF-8 unless `~encoding` says otherwise. `Latin1`
+keeps the low byte of each UTF-16 unit, as Node does.
+*/
 pub let fromString = (text: string, ~encoding: option<encoding>=?): bytes =>
   switch encoding {
   | Some(Utf16le) => encoded(text, 1)
@@ -114,8 +130,10 @@ let utf8Message: bytes => string
 let decodeProblem: (bytes, int) => int
 let decoded: (bytes, int) => string
 
-/// The bytes as text, UTF-8 unless `~encoding` says otherwise, or an error
-/// that names the first byte that does not decode.
+/**
+The bytes as text, UTF-8 unless `~encoding` says otherwise, or an error
+that names the first byte that does not decode.
+*/
 pub let toString = (b: bytes, ~encoding: option<encoding>=?): result<string, string> =>
   switch encoding {
   | Some(Utf16le) => {
@@ -139,82 +157,88 @@ let read = (b: bytes, offset: int, width: int, flags: int): option<int> =>
 let readUnsigned64 = (b: bytes, offset: int, flags: int): option<u64> =>
   if offset >= 0 && offset <= length(b) - 8 { Some(readBits(b, offset, flags)) } else { None }
 
-/// The byte at `offset`, as Node's `readUInt8`; `None` outside.
+/** The byte at `offset`, as Node's `readUInt8`; `None` outside. */
 pub let readUInt8 = (b: bytes, offset: int): option<int> => read(b, offset, 1, 0)
-/// The byte at `offset` as a signed number; `None` outside.
+/** The byte at `offset` as a signed number; `None` outside. */
 pub let readInt8 = (b: bytes, offset: int): option<int> => read(b, offset, 1, 1)
-/// Two bytes at `offset`, big-endian; `None` when they are not all there.
+/** Two bytes at `offset`, big-endian; `None` when they are not all there. */
 pub let readUInt16BE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 0)
-/// Two bytes at `offset`, little-endian; `None` when they are not all
-/// there.
+/**
+Two bytes at `offset`, little-endian; `None` when they are not all
+there.
+*/
 pub let readUInt16LE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 2)
-/// Two bytes at `offset`, big-endian and signed.
+/** Two bytes at `offset`, big-endian and signed. */
 pub let readInt16BE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 1)
-/// Two bytes at `offset`, little-endian and signed.
+/** Two bytes at `offset`, little-endian and signed. */
 pub let readInt16LE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 3)
-/// Four bytes at `offset`, big-endian; `None` when they are not all there.
+/** Four bytes at `offset`, big-endian; `None` when they are not all there. */
 pub let readUInt32BE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 0)
-/// Four bytes at `offset`, little-endian.
+/** Four bytes at `offset`, little-endian. */
 pub let readUInt32LE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 2)
-/// Four bytes at `offset`, big-endian and signed.
+/** Four bytes at `offset`, big-endian and signed. */
 pub let readInt32BE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 1)
-/// Four bytes at `offset`, little-endian and signed.
+/** Four bytes at `offset`, little-endian and signed. */
 pub let readInt32LE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 3)
-/// Eight bytes at `offset`, big-endian, as a `u64` (Node's
-/// `readBigUInt64BE`).
+/**
+Eight bytes at `offset`, big-endian, as a `u64` (Node's
+`readBigUInt64BE`).
+*/
 pub let readUInt64BE = (b: bytes, offset: int): option<u64> => readUnsigned64(b, offset, 0)
-/// Eight bytes at `offset`, little-endian, as a `u64`.
+/** Eight bytes at `offset`, little-endian, as a `u64`. */
 pub let readUInt64LE = (b: bytes, offset: int): option<u64> => readUnsigned64(b, offset, 2)
-/// Eight bytes at `offset`, big-endian, as an `int` (Node's
-/// `readBigInt64BE`).
+/**
+Eight bytes at `offset`, big-endian, as an `int` (Node's
+`readBigInt64BE`).
+*/
 pub let readInt64BE = (b: bytes, offset: int): option<int> => read(b, offset, 8, 1)
-/// Eight bytes at `offset`, little-endian, as an `int`.
+/** Eight bytes at `offset`, little-endian, as an `int`. */
 pub let readInt64LE = (b: bytes, offset: int): option<int> => read(b, offset, 8, 3)
 
 // Each `write...` changes the caller's buffer in place (D9), and panics
 // when the bytes would not all fit in it or the value does not fit in the
 // width, where Node throws a RangeError.
 
-/// Writes `value`, from 0 to 255, at `offset`.
+/** Writes `value`, from 0 to 255, at `offset`. */
 @inout(0)
 pub let writeUInt8: (bytes, int, int) => unit
-/// Writes `value`, from -128 to 127, at `offset`.
+/** Writes `value`, from -128 to 127, at `offset`. */
 @inout(0)
 pub let writeInt8: (bytes, int, int) => unit
-/// Writes `value`, from 0 to 65535, at `offset`, big-endian.
+/** Writes `value`, from 0 to 65535, at `offset`, big-endian. */
 @inout(0)
 pub let writeUInt16BE: (bytes, int, int) => unit
-/// Writes `value`, from 0 to 65535, at `offset`, little-endian.
+/** Writes `value`, from 0 to 65535, at `offset`, little-endian. */
 @inout(0)
 pub let writeUInt16LE: (bytes, int, int) => unit
-/// Writes a signed 16-bit `value` at `offset`, big-endian.
+/** Writes a signed 16-bit `value` at `offset`, big-endian. */
 @inout(0)
 pub let writeInt16BE: (bytes, int, int) => unit
-/// Writes a signed 16-bit `value` at `offset`, little-endian.
+/** Writes a signed 16-bit `value` at `offset`, little-endian. */
 @inout(0)
 pub let writeInt16LE: (bytes, int, int) => unit
-/// Writes `value`, from 0 to 4294967295, at `offset`, big-endian.
+/** Writes `value`, from 0 to 4294967295, at `offset`, big-endian. */
 @inout(0)
 pub let writeUInt32BE: (bytes, int, int) => unit
-/// Writes `value`, from 0 to 4294967295, at `offset`, little-endian.
+/** Writes `value`, from 0 to 4294967295, at `offset`, little-endian. */
 @inout(0)
 pub let writeUInt32LE: (bytes, int, int) => unit
-/// Writes a signed 32-bit `value` at `offset`, big-endian.
+/** Writes a signed 32-bit `value` at `offset`, big-endian. */
 @inout(0)
 pub let writeInt32BE: (bytes, int, int) => unit
-/// Writes a signed 32-bit `value` at `offset`, little-endian.
+/** Writes a signed 32-bit `value` at `offset`, little-endian. */
 @inout(0)
 pub let writeInt32LE: (bytes, int, int) => unit
-/// Writes a `u64` at `offset`, big-endian.
+/** Writes a `u64` at `offset`, big-endian. */
 @inout(0)
 pub let writeUInt64BE: (bytes, int, u64) => unit
-/// Writes a `u64` at `offset`, little-endian.
+/** Writes a `u64` at `offset`, little-endian. */
 @inout(0)
 pub let writeUInt64LE: (bytes, int, u64) => unit
-/// Writes an `int` at `offset`, big-endian.
+/** Writes an `int` at `offset`, big-endian. */
 @inout(0)
 pub let writeInt64BE: (bytes, int, int) => unit
-/// Writes an `int` at `offset`, little-endian.
+/** Writes an `int` at `offset`, little-endian. */
 @inout(0)
 pub let writeInt64LE: (bytes, int, int) => unit
 
@@ -237,25 +261,27 @@ let urlSafe = (a: option<alphabet>): bool =>
 let refused = (problem: int, text: string): encodingError =>
   if problem == -2 { InvalidLength(String.length(text)) } else { InvalidCharacter(problem) }
 
-/// The bytes in base64, with `=` padding unless `~omitPadding=true`.
+/** The bytes in base64, with `=` padding unless `~omitPadding=true`. */
 pub let toBase64 = (
   b: bytes,
   ~alphabet: option<alphabet>=?,
   ~omitPadding: option<bool>=?,
 ): string => base64Text(b, urlSafe(alphabet), omitPadding == Some(true))
 
-/// The bytes a base64 text holds. Padding may be left out, and ASCII
-/// whitespace is skipped, as in JS's `Uint8Array.fromBase64`.
+/**
+The bytes a base64 text holds. Padding may be left out, and ASCII
+whitespace is skipped, as in JS's `Uint8Array.fromBase64`.
+*/
 pub let fromBase64 = (text: string, ~alphabet: option<alphabet>=?): result<bytes, encodingError> => {
   let url = urlSafe(alphabet)
   let problem = base64Problem(text, url)
   if problem == -1 { Ok(base64Bytes(text, url)) } else { Error(refused(problem, text)) }
 }
 
-/// The bytes as lowercase hex, two digits each.
+/** The bytes as lowercase hex, two digits each. */
 pub let toHex: bytes => string
 
-/// The bytes a hex text holds, in either case.
+/** The bytes a hex text holds, in either case. */
 pub let fromHex = (text: string): result<bytes, encodingError> => {
   let problem = hexProblem(text)
   if problem == -1 { Ok(hexBytes(text)) } else { Error(refused(problem, text)) }

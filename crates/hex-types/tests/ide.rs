@@ -189,27 +189,41 @@ let (left, right) = (1, 2)
 fn hover_shows_the_doc_comment() {
     insta::assert_snapshot!(dump(
         "\
-/// The identity function.
-/// It gives its argument back.
+/**
+The identity function.
+It gives its argument back.
+
+## Examples
+
+```hex
+id(1) == 1
+```
+*/
 let id = (x: int): int => x
           ^param
     ^def
 let n = id(1)
         ^use
-/// A color.
+/** A color. */
 type color =
      ^ty
   | Red
 trait Bag = {
       ^trait
-  /// The first element.
+  /**
+   * The first element,
+   * in the style of JSDoc.
+   */
   let first: self => int
       ^member
 }
-/// Not attached.
+/** Not attached. */
 
 let orphan = 1
     ^orphan
+/// Three slashes are a comment, not a doc.
+let plain = 2
+    ^plain
 ",
     ));
 }

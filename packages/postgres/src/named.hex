@@ -39,9 +39,11 @@ let dollarQuote = (b: bytes, i: int): option<int> => {
   }
 }
 
-/// `sql` with each `:name` in `names` as `$n`, counting from `first`, and
-/// the names in the order of their numbers. A name used twice gets one
-/// number; a `:name` that is not in `names` is left as it is.
+/**
+`sql` with each `:name` in `names` as `$n`, counting from `first`, and
+the names in the order of their numbers. A name used twice gets one
+number; a `:name` that is not in `names` is left as it is.
+*/
 pub let rewrite = (
   sql: string,
   names: array<string>,

@@ -98,12 +98,15 @@ fn unexpected_characters() {
 #[test]
 fn line_and_doc_comments() {
     insta::assert_snapshot!(dump(
-        "// header\n\
-         /// Area of a shape.\n\
-         ///\n\
+        "/*** The module. */\n\
+         // header\n\
+         /// three slashes are a comment like two\n\
+         /** Area of a shape. */\n\
          let area = s => s // trailing\r\n\
-         //// not a doc comment\n\
+         //// and four\n\
+         /**\n * Several lines,\n * as in JSDoc.\n */\n\
          a / b //\n\
+         /**/ /***/ /**** a banner */\n\
          // last line without newline"
     ));
 }

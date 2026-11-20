@@ -123,19 +123,23 @@ let fromUtc = (p: parts): t =>
 // A year from 0 to 99 is 1900 to 1999, as in JavaScript.
 let fullYear = (year: int): int => if year >= 0 && year <= 99 { 1900 + year } else { year }
 
-/// The milliseconds since 1970 now, as JavaScript's `Date.now()`.
+/** The milliseconds since 1970 now, as JavaScript's `Date.now()`. */
 pub let now = (): int => floorDiv(wallClock(), 1000000)
 
-/// The date now, as JavaScript's `new Date()`.
+/** The date now, as JavaScript's `new Date()`. */
 pub let make = (): t => {ms: now()}
 
-/// The date `ms` milliseconds after 1970-01-01T00:00:00Z, as JavaScript's
-/// `new Date(ms)`. Panics outside ±8.64e15.
+/**
+The date `ms` milliseconds after 1970-01-01T00:00:00Z, as JavaScript's
+`new Date(ms)`. Panics outside ±8.64e15.
+*/
 pub let fromTime = (ms: int): t => clip(ms)
 
-/// The date of a local time, as JavaScript's `new Date(year, month, ...)`:
-/// `month` from 0, and every part carried over when it is out of its
-/// range. A year from 0 to 99 is 1900 to 1999.
+/**
+The date of a local time, as JavaScript's `new Date(year, month, ...)`:
+`month` from 0, and every part carried over when it is out of its
+range. A year from 0 to 99 is 1900 to 1999.
+*/
 pub let local = (
   year: int,
   month: int,
@@ -146,8 +150,10 @@ pub let local = (
   ~ms: int=0,
 ): t => clip(localToUtc(compose(fullYear(year), month, day, hours, minutes, seconds, ms)))
 
-/// The date of a time in UTC, as JavaScript's `Date.UTC(year, month,
-/// ...)`, but a date rather than a number.
+/**
+The date of a time in UTC, as JavaScript's `Date.UTC(year, month,
+...)`, but a date rather than a number.
+*/
 pub let utc = (
   year: int,
   month: int,
@@ -158,15 +164,15 @@ pub let utc = (
   ~ms: int=0,
 ): t => clip(compose(fullYear(year), month, day, hours, minutes, seconds, ms))
 
-/// The milliseconds since 1970.
+/** The milliseconds since 1970. */
 pub let getTime = (d: t): int => d.ms
 
 pub let getFullYear = (d: t): int => localParts(d).year
-/// From 0 for January.
+/** From 0 for January. */
 pub let getMonth = (d: t): int => localParts(d).month
-/// The day of the month, from 1.
+/** The day of the month, from 1. */
 pub let getDate = (d: t): int => localParts(d).date
-/// The day of the week, from 0 for Sunday.
+/** The day of the week, from 0 for Sunday. */
 pub let getDay = (d: t): int => localParts(d).day
 pub let getHours = (d: t): int => localParts(d).hours
 pub let getMinutes = (d: t): int => localParts(d).minutes
@@ -182,9 +188,11 @@ pub let getUTCMinutes = (d: t): int => partsOf(d.ms).minutes
 pub let getUTCSeconds = (d: t): int => partsOf(d.ms).seconds
 pub let getUTCMilliseconds = (d: t): int => partsOf(d.ms).ms
 
-/// Minutes from local time to UTC, positive west of Greenwich, as in
-/// JavaScript: -420 in Jakarta, 300 in New York in winter. An offset with
-/// seconds, from before standard time, is rounded toward zero.
+/**
+Minutes from local time to UTC, positive west of Greenwich, as in
+JavaScript: -420 in Jakarta, 300 in New York in winter. An offset with
+seconds, from before standard time, is rounded toward zero.
+*/
 pub let getTimezoneOffset = (d: t): int => 0 - utcOffset(d.ms) / msPerMinute
 
 // The setters: each changes the caller's `let mut` date (D9), through the
@@ -238,9 +246,11 @@ let withUTCMilliseconds = (d: t, n: int): t => fromUtc({...partsOf(d.ms), ms: n}
 
 let pad = (n: int, width: int): string => `${n}`->String.padStart(width, "0")
 
-/// The date in UTC as ISO 8601, as JavaScript writes it:
-/// `2024-03-07T10:20:30.123Z`, or `+275760-09-13T00:00:00.000Z` for a
-/// year outside 0 to 9999.
+/**
+The date in UTC as ISO 8601, as JavaScript writes it:
+`2024-03-07T10:20:30.123Z`, or `+275760-09-13T00:00:00.000Z` for a
+year outside 0 to 9999.
+*/
 pub let toISOString = (d: t): string => {
   let p = partsOf(d.ms)
   let year = if p.year >= 0 && p.year <= 9999 {
@@ -277,11 +287,13 @@ let digitsAt = (cs: array<char>, at: int, count: int): option<int> => {
 let charAt = (cs: array<char>, at: int): option<char> =>
   if at < Array.length(cs) { Some(cs[at]) } else { None }
 
-/// The date of an ISO 8601 text, as JavaScript reads it: `2024-03-07`,
-/// `2024-03`, `2024`, `2024-03-07T10:20`, with `:30`, `.123` and `Z` or an
-/// offset such as `+07:00` or `-0230`, and years such as `+002024` or
-/// `-000001`. A date alone is UTC; a time without an offset is local.
-/// `None` for anything else, or a date outside the range.
+/**
+The date of an ISO 8601 text, as JavaScript reads it: `2024-03-07`,
+`2024-03`, `2024`, `2024-03-07T10:20`, with `:30`, `.123` and `Z` or an
+offset such as `+07:00` or `-0230`, and years such as `+002024` or
+`-000001`. A date alone is UTC; a time without an offset is local.
+`None` for anything else, or a date outside the range.
+*/
 pub let fromString = (text: string): option<t> => {
   let cs = text->String.chars
   let n = Array.length(cs)

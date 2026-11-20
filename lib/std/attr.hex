@@ -11,8 +11,10 @@
 // Go's `html/template` does; `Attr.custom` writes any value as it is, only
 // escaped.
 
-/// An attribute of an element: a name with a value, or a boolean one that
-/// is there or not.
+/**
+An attribute of an element: a name with a value, or a boolean one that
+is there or not.
+*/
 pub opaque type t = Value(string, string) | Flag(string) | Absent
 
 // Whether `name` can be an attribute's name: letters, digits, `-`, `_`,
@@ -55,8 +57,10 @@ let safeUrl = (url: string): string => {
   }
 }
 
-/// `name="value"`, for an attribute `Attr` has no function for. Panics when
-/// `name` cannot be an attribute's name.
+/**
+`name="value"`, for an attribute `Attr` has no function for. Panics when
+`name` cannot be an attribute's name.
+*/
 pub let custom = (name: string, value: string): t => {
   if !validName(name) {
     panic(`Attr.custom: "${name}" is not an attribute name`)
@@ -64,16 +68,16 @@ pub let custom = (name: string, value: string): t => {
   Value(name, value)
 }
 
-/// A boolean attribute, such as `disabled`: there when `on`.
+/** A boolean attribute, such as `disabled`: there when `on`. */
 pub let flag = (name: string, on: bool): t => {
   if !validName(name) { panic(`Attr.flag: "${name}" is not an attribute name`) }
   if on { Flag(name) } else { Absent }
 }
 
-/// No attribute: for a list that has one only sometimes.
+/** No attribute: for a list that has one only sometimes. */
 pub let none = Absent
 
-/// The name and value of `a`, `None` for a boolean one, or nothing.
+/** The name and value of `a`, `None` for a boolean one, or nothing. */
 pub(package) let parts = (a: t): option<(string, option<string>)> =>
   switch a {
   | Value(n, v) => Some((n, Some(v)))
@@ -81,8 +85,10 @@ pub(package) let parts = (a: t): option<(string, option<string>)> =>
   | Absent => None
   }
 
-/// The attributes with a function of their own, which `Attr` and `Html`
-/// include.
+/**
+The attributes with a function of their own, which `Attr` and `Html`
+include.
+*/
 pub module Standard = {
   // Global attributes.
   pub let id = (v: string): t => Value("id", v)
@@ -102,15 +108,15 @@ pub module Standard = {
   pub let spellcheck = (on: bool): t =>
     Value("spellcheck", if on { "true" } else { "false" })
 
-  /// `data-name="value"`.
+  /** `data-name="value"`. */
   pub let data = (name: string, value: string): t =>
     custom(`data-${name}`, value)
 
-  /// `aria-name="value"`.
+  /** `aria-name="value"`. */
   pub let aria = (name: string, value: string): t =>
     custom(`aria-${name}`, value)
 
-  /// The classes whose condition holds, as Elm's `classList`.
+  /** The classes whose condition holds, as Elm's `classList`. */
   pub let classList = (classes: array<(string, bool)>): t =>
     Value(
       "class",

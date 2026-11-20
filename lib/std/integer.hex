@@ -13,9 +13,9 @@
 // as `NaN` or throws is an `option` here, or a panic for a broken
 // contract (a radix outside 2..36, a shift outside the width).
 
-/// The smallest `{t}`.
+/** The smallest `{t}`. */
 pub let minValue: {t} = {min}
-/// The largest `{t}`.
+/** The largest `{t}`. */
 pub let maxValue: {t} = {max}
 
 // A radix of 2 to 36, as `parseInt` and `toString` take in JS.
@@ -31,9 +31,11 @@ let radixOf = (radix: option<int>): int =>
 let parsesAs: (string, int) => bool
 let parsedAs: (string, int) => {t}
 
-/// The `{t}` the text writes in base `radix` (10 by default): digits with
-/// an optional sign, and nothing else. Stricter than JS's `parseInt`:
-/// `"42px"` gives `None`, as does a number out of range.
+/**
+The `{t}` the text writes in base `radix` (10 by default): digits with
+an optional sign, and nothing else. Stricter than JS's `parseInt`:
+`"42px"` gives `None`, as does a number out of range.
+*/
 pub let parse = (text: string, ~radix: option<int>=?): option<{t}> => {
   let radix = radixOf(radix)
   if parsesAs(text, radix) { Some(parsedAs(text, radix)) } else { None }
@@ -41,8 +43,10 @@ pub let parse = (text: string, ~radix: option<int>=?): option<{t}> => {
 
 let formatted: ({t}, int) => string
 
-/// The text of `n` in base `radix` (10 by default), with lowercase digits,
-/// as JS writes it; base 10 is the same text as `${n}`.
+/**
+The text of `n` in base `radix` (10 by default), with lowercase digits,
+as JS writes it; base 10 is the same text as `${n}`.
+*/
 pub let toString = (n: {t}, ~radix: option<int>=?): string => formatted(n, radixOf(radix))
 
 #signed /// `n` without its sign; panics for `minValue`, which has no positive.
@@ -50,8 +54,10 @@ pub let toString = (n: {t}, ~radix: option<int>=?): string => formatted(n, radix
 #unsigned /// `n` itself: an unsigned number has no sign.
 #unsigned pub let abs = (n: {t}): {t} => n
 
-/// `n` to the power `exp` (`n ** exp` in JS); panics when the result does
-/// not fit, or for a negative `exp`.
+/**
+`n` to the power `exp` (`n ** exp` in JS); panics when the result does
+not fit, or for a negative `exp`.
+*/
 pub let pow = (n: {t}, exp: int): {t} => {
   if exp < 0 {
     panic(`negative exponent ${exp}`)
@@ -71,7 +77,7 @@ pub let pow = (n: {t}, exp: int): {t} => {
   result
 }
 
-/// The sum of the numbers; panics when it does not fit.
+/** The sum of the numbers; panics when it does not fit. */
 pub let sum = (xs: array<{t}>): {t} => xs->Array.reduce({z}, (total, x) => total + x)
 
 #signed /// `a + b`, or `None` when it does not fit.
@@ -95,7 +101,7 @@ pub let sum = (xs: array<{t}>): {t} => xs->Array.reduce({z}, (total, x) => total
 #unsigned pub let checkedSub = (a: {t}, b: {t}): option<{t}> =>
 #unsigned   if b > a { None } else { Some(a -% b) }
 
-/// `a * b`, or `None` when it does not fit.
+/** `a * b`, or `None` when it does not fit. */
 pub let checkedMul = (a: {t}, b: {t}): option<{t}> =>
   if a == {z} || b == {z} {
     Some({z})
@@ -106,8 +112,10 @@ pub let checkedMul = (a: {t}, b: {t}): option<{t}> =>
     if product / b == a { Some(product) } else { None }
   }
 
-/// `a / b` rounded toward zero, or `None` when `b` is zero or the result
-/// does not fit.
+/**
+`a / b` rounded toward zero, or `None` when `b` is zero or the result
+does not fit.
+*/
 pub let checkedDiv = (a: {t}, b: {t}): option<{t}> =>
   if b == {z} {
     None
@@ -117,13 +125,13 @@ pub let checkedDiv = (a: {t}, b: {t}): option<{t}> =>
     Some(a / b)
   }
 
-/// The bits set in both (`a & b` in JS).
+/** The bits set in both (`a & b` in JS). */
 pub let bitAnd: ({t}, {t}) => {t}
-/// The bits set in either (`a | b`).
+/** The bits set in either (`a | b`). */
 pub let bitOr: ({t}, {t}) => {t}
-/// The bits set in one only (`a ^ b`).
+/** The bits set in one only (`a ^ b`). */
 pub let bitXor: ({t}, {t}) => {t}
-/// Every bit flipped (`~a`).
+/** Every bit flipped (`~a`). */
 pub let bitNot: {t} => {t}
 
 let shiftedLeft: ({t}, int) => {t}
@@ -137,10 +145,12 @@ let placesOf = (places: int): int =>
     places
   }
 
-/// `n << places`; the bits shifted out are lost.
+/** `n << places`; the bits shifted out are lost. */
 pub let shiftLeft = (n: {t}, places: int): {t} => shiftedLeft(n, placesOf(places))
-/// `n >> places`: arithmetic for a signed type, keeping the sign, and
-/// logical for an unsigned one (`>>>` in JS).
+/**
+`n >> places`: arithmetic for a signed type, keeping the sign, and
+logical for an unsigned one (`>>>` in JS).
+*/
 pub let shiftRight = (n: {t}, places: int): {t} => shiftedRight(n, placesOf(places))
 
 #int pub let toFloat: int => float

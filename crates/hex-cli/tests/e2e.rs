@@ -5376,7 +5376,8 @@ fn hex_test_runs_tests_at_the_same_time() {
 fn hex_doc_writes_pages_for_the_package_deps_and_std() {
     // T113 (D75): `hex doc` writes one HTML page per module to `target/doc`,
     // for this package, a path dependency, and `std`. A `pub` item shows
-    // its signature, its `///` comment, and the `example...` that names it.
+    // its signature, its `/** */` comment, and the `example...` that names it.
+    // The `/*** */` at the top of a file is shown under the module's name (D103).
     let dir = workdir("hexdoc");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::create_dir_all(dir.join("side/src")).unwrap();
@@ -5403,14 +5404,18 @@ fn hex_doc_writes_pages_for_the_package_deps_and_std() {
     .unwrap();
     std::fs::write(
         dir.join("src/greet.hex"),
-        "/// Greets someone by name.\n\
+        "/***\nGreetings and colors.\n*/\n\n\
+         /**\n`hello(name)` greets someone by name.\n\n\
+         ## Examples\n\n```hex\nhello(\"Hex\") == \"hi Hex\"\n```\n*/\n\
          pub let hello = (name: string): string => `hi ${name}`\n\n\
-         /// A color.\n\
+         /** A color. */\n\
          pub type color =\n  \
          | Red\n  \
          | Blue\n\n\
-         /// Gives the same color back.\n\
-         pub let paint = (c: color): color => c\n",
+         /**\n * Gives the same color back.\n */\n\
+         pub let paint = (c: color): color => c\n\n\
+         /// Three slashes are a comment, so this has no description.\n\
+         pub let plain = 1\n",
     )
     .unwrap();
     std::fs::write(
@@ -5422,7 +5427,7 @@ fn hex_doc_writes_pages_for_the_package_deps_and_std() {
     .unwrap();
     std::fs::write(
         dir.join("side/src/note.hex"),
-        "/// A short note.\npub let shout = (text: string): string => text\n",
+        "/** A short note. */\npub let shout = (text: string): string => text\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_hex"))

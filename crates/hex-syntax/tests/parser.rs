@@ -126,7 +126,8 @@ fn decorator_without_item() {
     ));
 }
 
-/// The doc attached to each item, then any warning for a `///` that was left.
+/// The module's doc, the doc attached to each item, then any warning for a
+/// doc comment that documents nothing.
 fn docs(text: &str) -> String {
     let file = SourceFile::new("test.hex", text);
     let parsed = parse(&file);
@@ -146,6 +147,9 @@ fn docs(text: &str) -> String {
             }
         }
     }
+    if let Some(span) = parsed.module.doc {
+        out.push_str(&format!("MODULE DOC\n{}\n", file.slice(span)));
+    }
     walk(&file, &parsed.module.items, &mut out);
     for diagnostic in &parsed.diagnostics {
         out.push('\n');
@@ -158,27 +162,48 @@ fn docs(text: &str) -> String {
 fn doc_comments_attach_to_the_next_item() {
     insta::assert_snapshot!(docs(
         "\
-/// The port.
+// A header comment.
+/*** What this file is for. */
+
+/** The port. */
 let port = 8080
 @deriving(json)
-/// After the decorator.
+/** After the decorator. */
 pub type user = { name: string }
-/// Before the decorator.
+/**
+ * Before the decorator,
+ * on two lines.
+ */
 @noShow
 type hidden = int
-/// The module.
+/** The module. */
 module Box = {
-  /// The value.
+  /**
+  The value.
+  */
   let value = 1
 }
-/// The program.
+/// Three slashes are a comment, not a doc.
+let plain = 1
+/* A block comment is not one either. */
+let block = 2
+/** The program. */
 let main = () => {
-  /// inside
+  /** inside */
   let x = 1
   x
 }
+/** first */
+/** second wins */
+let twice = 3
 
-/// detached
+/*** not at the top */
+/** detached */
 "
     ));
+}
+
+#[test]
+fn a_module_doc_comes_before_the_first_item() {
+    insta::assert_snapshot!(docs("let first = 1\n/*** too late */\nlet second = 2\n"));
 }

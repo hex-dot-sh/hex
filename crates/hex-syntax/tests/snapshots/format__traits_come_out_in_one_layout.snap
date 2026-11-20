@@ -2,7 +2,7 @@
 source: crates/hex-syntax/tests/format.rs
 expression: formatted
 ---
-/// Things that describe themselves.
+/** Things that describe themselves. */
 pub trait Describe = {
   // The text shown to people.
   let describe: self => string

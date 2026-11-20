@@ -2,10 +2,10 @@
 // type byte, a 32-bit length that counts itself, then its body. Startup
 // and SSL requests have no type byte.
 
-/// A connection's stream, before or after TLS.
+/** A connection's stream, before or after TLS. */
 pub type stream = Plain(Net.socket) | Secure(Tls.socket)
 
-/// Reads what the server sent next; `None` when it closed the stream.
+/** Reads what the server sent next; `None` when it closed the stream. */
 pub let read = (s: stream): result<option<bytes>, string> =>
   switch s {
   | Plain(n) => n->Net.Socket.read->Result.mapError(Net.message)
@@ -36,14 +36,14 @@ pub let int16 = (n: int): bytes => {
   b
 }
 
-/// `text` as UTF-8 with a zero byte after it.
+/** `text` as UTF-8 with a zero byte after it. */
 pub let cstring = (text: string): bytes => {
   let mut b = Bytes.fromString(text)
   b->Bytes.push(0)
   b
 }
 
-/// A message of type `kind` (a byte such as `80` for `P`).
+/** A message of type `kind` (a byte such as `80` for `P`). */
 pub let message = (kind: int, body: bytes): bytes => {
   let mut out = Bytes.withCapacity(Bytes.length(body) + 5)
   out->Bytes.push(kind)
@@ -52,7 +52,7 @@ pub let message = (kind: int, body: bytes): bytes => {
   out
 }
 
-/// The startup message, with protocol 3.0 and `params`.
+/** The startup message, with protocol 3.0 and `params`. */
 pub let startup = (params: array<(string, string)>): bytes => {
   let mut body = int32(196608)
   for (name, value) in params {
@@ -65,7 +65,7 @@ pub let startup = (params: array<(string, string)>): bytes => {
   out
 }
 
-/// Asks the server whether it speaks TLS; it answers one byte.
+/** Asks the server whether it speaks TLS; it answers one byte. */
 pub let sslRequest = (): bytes => Bytes.concat([int32(8), int32(80877103)])
 
 // Messages of the frontend, by type byte.
@@ -77,15 +77,17 @@ pub let parse = (name: string, sql: string, types: array<int>): bytes => {
   message(80, body)
 }
 
-/// A statement's description: its parameters and its row.
+/** A statement's description: its parameters and its row. */
 pub let describeStatement = (name: string): bytes => {
   let mut body = Bytes.fromString("S")
   body->Bytes.append(cstring(name))
   message(68, body)
 }
 
-/// Binds `values` (`None` for NULL) in the formats `formats` (0 text, 1
-/// binary) to the unnamed portal; every column comes back as text.
+/**
+Binds `values` (`None` for NULL) in the formats `formats` (0 text, 1
+binary) to the unnamed portal; every column comes back as text.
+*/
 pub let bind = (
   statement: string,
   formats: array<int>,
@@ -109,7 +111,7 @@ pub let bind = (
   message(66, body)
 }
 
-/// Runs the unnamed portal to its end.
+/** Runs the unnamed portal to its end. */
 pub let execute = (): bytes => {
   let mut body = cstring("")
   body->Bytes.append(int32(0))
@@ -118,20 +120,20 @@ pub let execute = (): bytes => {
 
 pub let sync = (): bytes => message(83, Bytes.alloc(0))
 
-/// Statements in one text, run by the simple query protocol.
+/** Statements in one text, run by the simple query protocol. */
 pub let query = (sql: string): bytes => message(81, cstring(sql))
 
 pub let terminate = (): bytes => message(88, Bytes.alloc(0))
 
-/// A password, or a SASL response.
+/** A password, or a SASL response. */
 pub let password = (body: bytes): bytes => message(112, body)
 
-/// What has come from the server and is not read yet.
+/** What has come from the server and is not read yet. */
 pub type inbox = {stream: stream, data: bytes, at: int}
 
 pub let inbox = (s: stream, data: bytes): inbox => {stream: s, data, at: 0}
 
-/// The next message: its type byte, its body, and the inbox after it.
+/** The next message: its type byte, its body, and the inbox after it. */
 pub let rec next = (box: inbox): result<(int, bytes, inbox), string> => {
   let size = Bytes.length(box.data)
   let have = size - box.at
@@ -163,11 +165,11 @@ pub let rec next = (box: inbox): result<(int, bytes, inbox), string> => {
   }
 }
 
-/// What has not been read yet, for the next exchange.
+/** What has not been read yet, for the next exchange. */
 pub let rest = (box: inbox): bytes =>
   box.data->Bytes.slice(box.at, Bytes.length(box.data))
 
-/// The zero-ended text at `at` in `body`, and where the next one starts.
+/** The zero-ended text at `at` in `body`, and where the next one starts. */
 pub let textAt = (body: bytes, at: int): (string, int) => {
   let end = switch body
   ->Bytes.slice(at, Bytes.length(body))
@@ -179,7 +181,7 @@ pub let textAt = (body: bytes, at: int): (string, int) => {
   (text, end + 1)
 }
 
-/// The fields of an `ErrorResponse` or `NoticeResponse`, by code byte.
+/** The fields of an `ErrorResponse` or `NoticeResponse`, by code byte. */
 pub let fields = (body: bytes): array<(int, string)> => {
   let mut out = []
   let mut at = 0
@@ -193,7 +195,7 @@ pub let fields = (body: bytes): array<(int, string)> => {
   out
 }
 
-/// The server's error as `Sql.Database`, with its SQLSTATE as the code.
+/** The server's error as `Sql.Database`, with its SQLSTATE as the code. */
 pub let failure = (body: bytes): Sql.sqlError => {
   let found = fields(body)
   let field = (code: int): string =>

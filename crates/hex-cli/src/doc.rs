@@ -1,8 +1,8 @@
 //! `hex doc`: static HTML for the public items of this package, its
 //! dependencies, and `std` (overview, D75, T113).
 //!
-//! Each module is one page in `target/doc/`, with the signature, the `///`
-//! comment, and any `example...` from the module's `_test.hex`. A name in a
+//! Each module is one page in `target/doc/`, with the signature, the
+//! `/** */` comment, and any `example...` from the module's `_test.hex`. A name in a
 //! signature links to the type it names.
 
 use std::collections::HashMap;
@@ -33,7 +33,7 @@ Usage: hex doc
 
 In a directory that has `hex.toml`, writes one HTML page per module to
 `target/doc/`: this package, its dependencies, and `std`. A page lists each
-`pub` item with its signature, its `///` comment, and an `example...`
+`pub` item with its signature, its `/** */` comment, and an `example...`
 from the module's `_test.hex` (`exampleSplit` belongs to `split`).
 ";
 
@@ -81,7 +81,13 @@ fn write(pkg: &Package) -> Result<String, u8> {
         deps: pkg.deps.clone(),
     };
     let res = resolve_modules(&root, &mut loader, &modules);
-    let checked = check(&hex_syntax::ast::SourceModule { items: Vec::new() }, &res);
+    let checked = check(
+        &hex_syntax::ast::SourceModule {
+            doc: None,
+            items: Vec::new(),
+        },
+        &res,
+    );
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|file| &file.file))
         .collect();
@@ -177,6 +183,8 @@ struct Page {
     /// `Greet` or `Net.Http`.
     module: String,
     file: String,
+    /// The `/*** */` at the top of the module's file, without its markers.
+    doc: Option<String>,
     examples: Vec<String>,
     items: Vec<DocItem>,
 }
@@ -229,10 +237,16 @@ fn pages(
         if items.is_empty() && module_examples.is_empty() {
             continue;
         }
+        let doc = loaded
+            .module
+            .doc
+            .map(|span| doc_text(&loaded.file, span))
+            .filter(|text| !text.is_empty());
         pages.push(Page {
             group,
             file: format!("{module}.html"),
             module,
+            doc,
             examples: module_examples,
             items,
         });
@@ -349,12 +363,7 @@ fn find_item(items: &[Item], span: Span) -> Option<&Item> {
 }
 
 fn doc_text(file: &SourceFile, span: Span) -> String {
-    let mut lines = Vec::new();
-    for line in file.slice(span).lines() {
-        let rest = line.trim_start().strip_prefix("///").unwrap_or(line);
-        lines.push(rest.strip_prefix(' ').unwrap_or(rest));
-    }
-    lines.join("\n").trim().to_string()
+    hex_syntax::doc_text(file.slice(span))
 }
 
 fn signature(res: &Resolution, checked: &Checked, id: DefId) -> String {
@@ -517,6 +526,11 @@ fn page_html(package: &str, page: &Page, pages: &[Page]) -> String {
         escape(&page.group)
     ));
     out.push_str(&format!("<h1>{}</h1>\n", escape(&page.module)));
+    if let Some(doc) = &page.doc {
+        out.push_str("<div class=\"doc\">");
+        out.push_str(&escape(doc));
+        out.push_str("</div>\n");
+    }
     for source in &page.examples {
         out.push_str("<pre class=\"example\">");
         out.push_str(&escape(source));

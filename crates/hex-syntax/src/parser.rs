@@ -52,10 +52,11 @@ fn parse_here(file: &SourceFile) -> Parsed {
         no_record: false,
         no_lambda: false,
     };
+    let doc = parser.module_doc();
     let items = parser.items(false);
     parser.warn_unused_docs();
     Parsed {
-        module: SourceModule { items },
+        module: SourceModule { doc, items },
         diagnostics: parser.diagnostics,
     }
 }
@@ -461,31 +462,39 @@ impl Parser<'_> {
         })
     }
 
-    /// The `///` lines that end at `at`, with only whitespace and single
-    /// newlines between them and `at`. A blank line, or any other comment,
-    /// stops the group.
-    fn find_doc(&self, at: u32) -> Option<(Span, Vec<usize>)> {
-        let mut cursor = at;
-        let mut indexes = Vec::new();
-        for (index, comment) in self.comments.iter().enumerate().rev() {
-            if comment.span.end > cursor {
-                continue;
-            }
-            if comment.span.start < self.doc_from {
-                break;
-            }
-            if !self.tight(comment.span.end, cursor) || comment.kind != CommentKind::Doc {
-                break;
-            }
-            indexes.push(index);
-            cursor = comment.span.start;
+    /// The `/*** */` comment before the first token of the file: the
+    /// documentation of the file's module (D103).
+    fn module_doc(&mut self) -> Option<Span> {
+        let first_token = self.tokens.first().map(|token| token.span.start)?;
+        let index = self
+            .comments
+            .iter()
+            .position(|comment| comment.kind == CommentKind::ModuleDoc)?;
+        let comment = self.comments[index];
+        if comment.span.start > first_token {
+            return None;
         }
-        let last = *indexes.first()?;
-        let first = *indexes.last()?;
-        Some((
-            self.comments[first].span.to(self.comments[last].span),
-            indexes,
-        ))
+        self.doc_used[index] = true;
+        Some(comment.span)
+    }
+
+    /// The `/** */` comment that ends at `at`, with only whitespace and at
+    /// most one newline between it and `at`. A blank line, or any other
+    /// comment in between, means there is none.
+    fn find_doc(&self, at: u32) -> Option<(Span, Vec<usize>)> {
+        let (index, comment) = self
+            .comments
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, comment)| comment.span.end <= at)?;
+        if comment.span.start < self.doc_from
+            || comment.kind != CommentKind::Doc
+            || !self.tight(comment.span.end, at)
+        {
+            return None;
+        }
+        Some((comment.span, vec![index]))
     }
 
     /// Whether `from..to` is whitespace with at most one newline.
@@ -498,34 +507,36 @@ impl Parser<'_> {
             && gap.bytes().filter(|byte| *byte == b'\n').count() < 2
     }
 
-    /// `///` that no item took: inside a function, after a blank line, or
-    /// with nothing after it.
+    /// Doc comments that document nothing: a `/** */` inside a function,
+    /// before a blank line, or with nothing after it, and a `/*** */` that
+    /// is not at the top of the file.
     fn warn_unused_docs(&mut self) {
-        let mut index = 0;
-        while index < self.comments.len() {
-            if self.comments[index].kind != CommentKind::Doc || self.doc_used[index] {
-                index += 1;
+        for index in 0..self.comments.len() {
+            let comment = self.comments[index];
+            if self.doc_used[index] {
                 continue;
             }
-            let start = index;
-            let mut end = index;
-            index += 1;
-            while index < self.comments.len()
-                && self.comments[index].kind == CommentKind::Doc
-                && !self.doc_used[index]
-                && self.tight(self.comments[end].span.end, self.comments[index].span.start)
-            {
-                end = index;
-                index += 1;
-            }
-            let span = self.comments[start].span.to(self.comments[end].span);
-            self.diagnostics.push(
-                Diagnostic::warning("this doc comment is not followed by an item", span)
-                    .with_label("nothing for this comment to document")
-                    .with_help(
-                        "put it on the line above the item it documents, with no blank line in between",
-                    ),
-            );
+            let diagnostic = match comment.kind {
+                CommentKind::Doc => {
+                    Diagnostic::warning("this doc comment is not followed by an item", comment.span)
+                        .with_label("nothing for this comment to document")
+                        .with_help(
+                            "put it on the line above the item it documents, with no blank line \
+                             in between; `/* */` is a comment that documents nothing",
+                        )
+                }
+                CommentKind::ModuleDoc => Diagnostic::warning(
+                    "this module doc comment is not at the top of the file",
+                    comment.span,
+                )
+                .with_label("`/***` documents the file's module")
+                .with_help(
+                    "move it above the first item of the file, or write `/** */` to document \
+                     the item below it",
+                ),
+                CommentKind::Line | CommentKind::Block => continue,
+            };
+            self.diagnostics.push(diagnostic);
         }
     }
 

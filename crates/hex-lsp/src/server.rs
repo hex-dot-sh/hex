@@ -1352,7 +1352,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("main.hex");
         let uri = file_uri(&path).unwrap();
-        let text = "/// The port.\nlet port = 8080\n/// nowhere\n";
+        let text = "/** The port. */\nlet port = 8080\n/** nowhere */\n";
         let column = "let port".find("port").unwrap() as u32;
 
         let (client, server) = pair();
@@ -1405,7 +1405,7 @@ mod tests {
         assert!(value.contains("```hex\n"), "{value}");
         assert!(value.contains("int"), "{value}");
         assert!(value.contains("\n\nThe port."), "{value}");
-        assert!(!value.contains("///"), "{value}");
+        assert!(!value.contains("/**"), "{value}");
 
         client.send(Message::Request(Request::new(
             RequestId::from(3),

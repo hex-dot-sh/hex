@@ -2,58 +2,68 @@
 // JavaScript's `String` (D92); offsets and lengths are in bytes (D13),
 // except the target length of `padStart` and `padEnd` (D93).
 
-/// The length in bytes (D13); `s->String.chars->Array.length` counts
-/// characters.
+/**
+The length in bytes (D13); `s->String.chars->Array.length` counts
+characters.
+*/
 pub let length: string => int
-/// The text without the white space at either end.
+/** The text without the white space at either end. */
 pub let trim: string => string
-/// The text without the white space at its start.
+/** The text without the white space at its start. */
 pub let trimStart: string => string
-/// The text without the white space at its end.
+/** The text without the white space at its end. */
 pub let trimEnd: string => string
-/// The parts between the separators, empty ones included, so joining them
-/// with the separator gives the text back; an empty separator splits into
-/// characters.
+/**
+The parts between the separators, empty ones included, so joining them
+with the separator gives the text back; an empty separator splits into
+characters.
+*/
 pub let split: (string, string) => array<string>
-/// Whether the text starts with `prefix`.
+/** Whether the text starts with `prefix`. */
 pub let startsWith: (string, string) => bool
-/// Whether the text ends with `suffix`.
+/** Whether the text ends with `suffix`. */
 pub let endsWith: (string, string) => bool
-/// The characters, one `char` each.
+/** The characters, one `char` each. */
 pub let chars: string => array<char>
 
 let found: (string, string) => int
 let foundLast: (string, string) => int
 
-/// Whether `part` occurs in the text; an empty `part` always does.
+/** Whether `part` occurs in the text; an empty `part` always does. */
 pub let includes = (text: string, part: string): bool => found(text, part) >= 0
-/// The byte offset of the first `part` in the text, or `None` (`-1` in JS).
+/** The byte offset of the first `part` in the text, or `None` (`-1` in JS). */
 pub let indexOf = (text: string, part: string): option<int> => {
   let at = found(text, part)
   if at < 0 { None } else { Some(at) }
 }
-/// The byte offset of the last `part` in the text, or `None`.
+/** The byte offset of the last `part` in the text, or `None`. */
 pub let lastIndexOf = (text: string, part: string): option<int> => {
   let at = foundLast(text, part)
   if at < 0 { None } else { Some(at) }
 }
 
-/// The text with the first `pattern` replaced by `replacement`, which is
-/// used as it is: JS's `$&` patterns are not read (D93).
+/**
+The text with the first `pattern` replaced by `replacement`, which is
+used as it is: JS's `$&` patterns are not read (D93).
+*/
 pub let replace: (string, string, string) => string
-/// The text with every `pattern` replaced by `replacement`.
+/** The text with every `pattern` replaced by `replacement`. */
 pub let replaceAll: (string, string, string) => string
 
-/// The text in upper case, by Unicode's full mapping: `"straße"` gives
-/// `"STRASSE"`.
+/**
+The text in upper case, by Unicode's full mapping: `"straße"` gives
+`"STRASSE"`.
+*/
 pub let toUpperCase: string => string
-/// The text in lower case, by Unicode's full mapping.
+/** The text in lower case, by Unicode's full mapping. */
 pub let toLowerCase: string => string
 
 let repeated: (string, int) => string
 
-/// The text `count` times; panics for a negative `count`, where JS throws,
-/// and for a result too long to be a string (R7).
+/**
+The text `count` times; panics for a negative `count`, where JS throws,
+and for a result too long to be a string (R7).
+*/
 pub let repeat = (text: string, count: int): string => {
   if count < 0 {
     panic(`repeat count ${count} is negative`)
@@ -68,20 +78,28 @@ pub let repeat = (text: string, count: int): string => {
 
 let padded: (string, int, string, bool) => string
 
-/// The text with `pad` repeated before it, cut to fit, until it is
-/// `length` characters long (D93): `"7"->String.padStart(3, "0")` is
-/// `"007"`. Unchanged when it is that long already, or `pad` is empty.
+/**
+The text with `pad` repeated before it, cut to fit, until it is
+`length` characters long (D93): `"7"->String.padStart(3, "0")` is
+`"007"`. Unchanged when it is that long already, or `pad` is empty.
+*/
 pub let padStart = (text: string, length: int, pad: string): string => padded(text, length, pad, true)
-/// The same with the pad after the text: `"ab"->String.padEnd(4, ".")` is
-/// `"ab.."`.
+/**
+The same with the pad after the text: `"ab"->String.padEnd(4, ".")` is
+`"ab.."`.
+*/
 pub let padEnd = (text: string, length: int, pad: string): string => padded(text, length, pad, false)
 
-/// The one-character text with this code point, or `None` for a
-/// surrogate or a number outside 0 to 0x10FFFF, where JS throws.
+/**
+The one-character text with this code point, or `None` for a
+surrogate or a number outside 0 to 0x10FFFF, where JS throws.
+*/
 pub let fromCodePoint = (n: int): option<string> => Char.fromCodePoint(n)->Option.map(c => `${c}`)
 
-/// The bytes from `start` to `end` (not included), as JS's `slice`: a
-/// negative index counts from the end, an index past either end is
-/// clamped, and an empty text comes back when `start` is not before `end`.
-/// Panics when a bound falls inside a character (D13).
+/**
+The bytes from `start` to `end` (not included), as JS's `slice`: a
+negative index counts from the end, an index past either end is
+clamped, and an empty text comes back when `start` is not before `end`.
+Panics when a bound falls inside a character (D13).
+*/
 pub let slice: (string, int, int) => string
