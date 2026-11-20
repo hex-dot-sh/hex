@@ -2871,6 +2871,39 @@ Masih di sini (2026-11-14):
   - (f) **Pembetulan:** contoh D110 memakai paket pihak ketiga, bukan
     `"hex/postgres"`; D111 merujuk ke sini untuk nama dan kedua
     pertanyaannya.
+  - (g) **Repo git di mesin ini** (ditambah 2026-11-20; Damaera: "di
+    lokal, kalau ada gitnya, harus bisa ke branch juga"). `git` menerima
+    folder, bukan hanya URL:
+    ```toml
+    [dependencies]
+    fiber = { git = "../fiber", branch = "dev" }
+    core  = { git = "../mono", tag = "v3.0.0", dir = "packages/core" }
+    ```
+    - **Beda dengan `path`:** `path` membaca folder apa adanya, termasuk
+      perubahan yang belum di-commit. `git` membaca satu commit: branch
+      yang sedang di-checkout dan perubahan yang belum di-commit tidak
+      berpengaruh. Jadi `dev` bisa dipakai selagi foldernya berada di
+      `main`.
+    - Folder ditulis relatif terhadap `hex.toml` yang menulisnya, seperti
+      `path`. `file://` tetap diterima.
+    - `tag`, `rev`, `branch`, `dir` dan `as` berlaku sama seperti untuk
+      URL. Isinya dibaca dengan perintah `git`, tanpa jaringan; kalau
+      `git` tidak terpasang, error-nya mengatakan itu.
+    - **Salah satu dari `tag`, `rev` atau `branch` wajib ditulis,** untuk
+      folder maupun URL. Tanpa itu error, yang untuk folder menyarankan
+      `path` kalau yang dimaksud folder apa adanya.
+    - **`branch` tidak mengikuti commit baru dengan sendirinya:**
+      `hex.lock` mencatat sha, dan `hex update` yang memindahkannya,
+      sama seperti untuk URL (D111). Untuk selalu melihat isi terbaru
+      ada `path`. Opsi lain: branch di repo lokal dibaca ulang di setiap
+      build; tidak diusulkan, karena build jadi tidak bisa diulang dari
+      `hex.lock` dan aturannya berbeda dari URL.
+    - Di mesin lain, repo itu harus ada di tempat yang sama dan memuat
+      commit yang dicatat lock. Kalau tidak, error-nya menyebut folder
+      dan sha-nya.
+    - `hex add --git ../fiber --branch dev`. Bentuk pendek (c) hanya
+      untuk host.
+    - `hex publish` menolaknya, seperti dependency git lain (D111).
 - **Yang tidak diusulkan:**
   - URL repo sebagai nama paket di kode, seperti Go: sudah ditolak di
     D111 (b), dan D138 memutuskan tidak ada `import`.

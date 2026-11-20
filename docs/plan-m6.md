@@ -153,7 +153,7 @@ Masih terbuka, diputuskan sebelum tugas yang memakainya:
 | D25 | Nama `Fs.open` (`open` adalah kata kunci) | T160 |
 | D114 | Apakah contoh di doc comment dijalankan `hex test`, seperti doctest | T192 |
 | D134 | Bentuk `Htmx` untuk htmx 4: `hx-live` (jalan keluar atau kosakata bertipe), ekstensi mana, dan cara `htmx.js` dilayani | T210–T211 |
-| D139 | Paket dari git: `dir` untuk sub-folder repo, kunci adalah nama paket, bentuk `hex add` untuk git, `branch`, dan `[workspace.dependencies]` | T187, T190 |
+| D139 | Paket dari git: `dir` untuk sub-folder repo, kunci adalah nama paket, bentuk `hex add` untuk git, `branch`, repo git di mesin ini, dan `[workspace.dependencies]` | T187, T190 |
 | D110 | Bentuk `hex fetch` dan `hex cache clean` | T189 |
 
 ## Arsitektur M6
@@ -713,9 +713,13 @@ penerjemah.
 
   Test: arsip hasil publish tidak berisi `workspace = true`, dan build
   offline setelah `hex fetch`.
-- [ ] **T190: Dependency git** (D111; D139 a–d masih usulan dan
+- [ ] **T190: Dependency git** (D111; D139 a–d dan g masih usulan dan
   diputuskan sebelum mulai):
-  - `{ git, tag | rev | branch }` dan `as`;
+  - `{ git, tag | rev | branch }` dan `as`; salah satu dari `tag`, `rev`
+    atau `branch` wajib ditulis (D139 g);
+  - `git` boleh folder di mesin ini, relatif terhadap `hex.toml`
+    (D139 g): yang dibaca commit-nya lewat perintah `git`, bukan isi
+    folder, dan `branch` hanya pindah lewat `hex update`;
   - `dir` untuk paket di sub-folder repo (D139 a): relatif terhadap root
     repo, tanpa `..`; `path` dan `{ workspace = true }` milik paket itu
     dibaca dari commit yang sama, dan `path` yang keluar dari repo
@@ -739,7 +743,12 @@ penerjemah.
   Untuk D139: paket di sub-folder, member dari repo yang berupa
   workspace, dua paket dari satu repo dengan satu unduhan, dan snapshot
   error untuk `dir` tanpa `hex.toml`, kunci yang bukan nama paket, satu
-  paket pada dua commit, dan `hex add` ke repo tanpa tag semver.
+  paket pada dua commit, dan `hex add` ke repo tanpa tag semver. Untuk
+  repo lokal: branch yang bukan branch yang sedang di-checkout,
+  perubahan yang belum di-commit tidak terbaca, commit baru baru
+  terpakai sesudah `hex update`, dan snapshot error untuk dependency
+  `git` tanpa `tag`, `rev` maupun `branch`, dan untuk commit di lock
+  yang tidak ada di repo itu.
 
 ### F8. Penutup
 
