@@ -345,6 +345,13 @@ pub struct Resolution {
     /// comment (stdlib §7, T112). `None` when that comment is missing or
     /// not at the end; the diagnostic is already recorded.
     pub examples: Vec<Example>,
+    /// The examples in doc comments that `hex test` runs (stdlib §7,
+    /// D114): the function each was read as, and the name it runs under,
+    /// which is its item's (`Array.length`). See [`crate::examples`].
+    pub doc_examples: Vec<(DefId, String)>,
+    /// The statements of those examples that are expressions, by span:
+    /// each one that is a `bool` must be `true`.
+    pub doc_lines: HashSet<Span>,
     /// Benchmarks, `bench...`, for `hex test -bench` (stdlib §7, T137).
     pub benches: Vec<DefId>,
     /// Fuzz targets, `fuzz...`, for `hex test -fuzz` (stdlib §7, T138).
@@ -542,18 +549,32 @@ pub fn resolve_modules(
 }
 
 /// Resolves the modules at `modules` for `hex test`, each with its tests
-/// (its `.test.hex` file), which see its private items. `root` is an
-/// empty file that stands for the test program itself.
+/// (its `.test.hex` file), which see its private items, and with the
+/// examples in its doc comments, which do not (D114). `root` is an empty
+/// file that stands for the test program itself.
 pub fn resolve_tests(
     root: &SourceFile,
     loader: &mut dyn Loader,
     modules: &[Vec<String>],
+) -> Resolution {
+    resolve_tests_with(root, loader, modules, &[])
+}
+
+/// [`resolve_tests`], with the examples in the doc comments of the
+/// standard library's modules `library` too: what keeps the library's own
+/// documentation true. A package's `hex test` never asks for them.
+pub fn resolve_tests_with(
+    root: &SourceFile,
+    loader: &mut dyn Loader,
+    modules: &[Vec<String>],
+    library: &[String],
 ) -> Resolution {
     let base = root.full_span().end + 1;
     let mut resolver = Resolver::new(loader, root.name().to_string(), base);
     resolver.res.file_modules.push(String::new());
     resolver.prelude();
     resolver.tests = true;
+    resolver.library = library.to_vec();
     let at = Span::empty(0);
     // The runner needs `Test`, and tests without an annotation return
     // `Error.t` (D42): the compiler's own, whatever the package names so.
@@ -562,6 +583,17 @@ pub fn resolve_tests(
     }
     for module in modules {
         resolver.file_module(module, at);
+    }
+    for module in library {
+        resolver.stdlib_module(module, at);
+    }
+    // The examples are read last, when no file is half read: each may
+    // name any module, one that uses the module it documents too. Reading
+    // one may load a module that has examples of its own.
+    let mut next = 0;
+    while let Some(&index) = resolver.with_examples.get(next) {
+        resolver.load_examples(index);
+        next += 1;
     }
     // Fuzz targets are registered through `Fuzz`, and read their inputs
     // with `Json` (T138).
@@ -745,6 +777,12 @@ struct Resolver<'a> {
     /// The test file being resolved and its module: in it, `Api.routes`
     /// names the module's own `routes` (T77).
     test_file: Option<(Span, Vec<String>)>,
+    /// The modules of the standard library whose examples run too, as
+    /// those of the package's own modules do (D114).
+    library: Vec<String>,
+    /// The files in [`Resolution::files`] whose doc comments have
+    /// examples to read, once every module asked for is loaded.
+    with_examples: Vec<usize>,
     /// Where `self` may name a type: in a trait, the trait's `self`; in an
     /// `impl`, the type it is for (T99).
     self_type: SelfType,
@@ -831,6 +869,8 @@ impl<'a> Resolver<'a> {
             spreading: false,
             tests: false,
             test_file: None,
+            library: Vec::new(),
+            with_examples: Vec::new(),
             self_type: SelfType::Nothing,
             module_stack: Vec::new(),
             probe: None,
@@ -1479,7 +1519,11 @@ impl<'a> Resolver<'a> {
             Some(c) => format!("did you mean `{c}`?"),
             None => format!(
                 "define it with `module {text} = {{ ... }}`, or create `{text}.hex` next to `{}`",
-                self.res.file_names[0]
+                // `hex test` has no main file: the file that names it.
+                match self.tests {
+                    true => &self.res.file_names[self.file as usize],
+                    false => &self.res.file_names[0],
+                }
             ),
         };
         let mut diagnostic = Diagnostic::error(format!("cannot find module `{text}`"), name.span)
@@ -1894,6 +1938,15 @@ impl<'a> Resolver<'a> {
             self.res.error_type = members.get(Ns::Type, "t");
         }
         self.res.modules.insert(def, members);
+        // The examples in its doc comments run with the tests of the
+        // package's own modules, not with those of what it depends on.
+        let runs = match stdlib {
+            true => self.library.iter().any(|module| path == [module.as_str()]),
+            false => package == 0,
+        };
+        if self.tests && runs && crate::examples::any(&file, &parsed.module) {
+            self.with_examples.push(self.res.files.len());
+        }
         self.res.files.push(LoadedFile {
             id,
             path: path.to_vec(),
@@ -1945,6 +1998,62 @@ impl<'a> Resolver<'a> {
             self.file_state.insert(key, FileState::Done(def));
         }
         def
+    }
+
+    /// Reads the examples in the doc comments of the file at `index` of
+    /// [`Resolution::files`] as a module of their own, in the package
+    /// being tested: they see the module they document as another file
+    /// does, by its name and its `pub` items alone (D114).
+    fn load_examples(&mut self, index: usize) {
+        let loaded = &self.res.files[index];
+        let path = loaded.path.clone();
+        let name = path.join(".");
+        // The same text at another place: a span in an example is a place
+        // in the doc comment, in a file that is not the module's own.
+        let copy = SourceFile::with_base(loaded.file.name(), loaded.file.text(), self.next_base);
+        let found = crate::examples::of_module(&copy, &loaded.module, loaded.file.base(), &name);
+        self.next_base = copy.full_span().end + 1;
+        let id = self.res.file_names.len() as u32;
+        self.res.file_names.push(copy.name().to_string());
+        self.res.file_modules.push(format!("{name}.examples"));
+        self.file_packages.push(0);
+        self.res.diagnostics.extend(found.diagnostics);
+
+        let outer_file = std::mem::replace(&mut self.file, id);
+        let outer_visibility = std::mem::replace(&mut self.visibility, Visibility::Public);
+        let def = self.new_def(&name, DefKind::Module, None);
+        self.visibility = Visibility::Private;
+        let outer_scopes = self.scopes.split_off(1);
+        let outer_type_vars =
+            std::mem::replace(&mut self.type_vars, TypeVars::Implicit(Vec::new()));
+        let outer_modules = std::mem::take(&mut self.module_stack);
+        let outer_test = self.test_file.take();
+        let members = self.items(&found.items, true);
+        self.test_file = outer_test;
+        self.scopes.truncate(1);
+        self.scopes.extend(outer_scopes);
+        self.type_vars = outer_type_vars;
+        self.module_stack = outer_modules;
+        self.file = outer_file;
+        self.visibility = outer_visibility;
+
+        self.res.modules.insert(def, members);
+        for (span, shown) in found.names {
+            if let Some(&id) = self.res.bindings.get(&span) {
+                self.res.doc_examples.push((id, shown));
+            }
+        }
+        self.res.doc_lines.extend(found.lines);
+        self.res.files.push(LoadedFile {
+            id,
+            path,
+            file: copy,
+            module: SourceModule {
+                doc: None,
+                items: found.items,
+            },
+            def,
+        });
     }
 
     /// Reports that naming `path` at `at` closes a cycle of files.

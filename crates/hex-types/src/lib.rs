@@ -5,6 +5,7 @@
 pub mod check;
 pub mod complete;
 mod escape;
+pub mod examples;
 mod exhaustive;
 pub mod ide;
 mod literal;
@@ -30,8 +31,8 @@ pub use loader::{
 };
 pub use resolve::{
     doc_examples, is_bench_name, is_example_name, is_fuzz_name, is_test_name, resolve,
-    resolve_modules, resolve_program, resolve_tests, ClosureMark, Def, DefId, DefKind, LoadedFile,
-    Members, ModuleOrigin, ModuleUse, Resolution,
+    resolve_modules, resolve_program, resolve_tests, resolve_tests_with, ClosureMark, Def, DefId,
+    DefKind, LoadedFile, Members, ModuleOrigin, ModuleUse, Resolution,
 };
 pub use types::{
     flag_name, CtorPayload, CtorType, DeclBody, FieldType, FlagField, JsonDefault, JsonField,

@@ -247,7 +247,12 @@ impl Lowerer<'_> {
         });
         let init = self.init_function();
         let release = self.release_function();
-        let tests = self.res.tests.clone();
+        // The examples in doc comments run as tests, each under the name
+        // of its item (D114).
+        let tests: Vec<(DefId, String)> = (self.res.tests.iter())
+            .map(|&id| (id, self.res.def(id).name.clone()))
+            .chain(self.res.doc_examples.iter().cloned())
+            .collect();
         let examples: Vec<(DefId, String, Span)> = self
             .res
             .examples
@@ -264,7 +269,7 @@ impl Lowerer<'_> {
         if let Some(init) = init {
             b.let_(Ty::Unit, Value::Call(init, Vec::new()));
         }
-        for id in tests {
+        for (id, name) in tests {
             let Some(scheme) = b.cx.checked.def_types.get(&id) else {
                 continue;
             };
@@ -272,7 +277,6 @@ impl Lowerer<'_> {
                 continue;
             };
             let span = b.cx.res.def(id).span.unwrap_or(Span::empty(0));
-            let name = b.cx.res.def(id).name.clone();
             // The test as a closure, as when it is named as a value.
             let instance = b.cx.instance(id, HashMap::new(), span);
             let stored = b.cx.ty(&ret, span);

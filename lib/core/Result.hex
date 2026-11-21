@@ -1,30 +1,98 @@
-// Result (D12).
+/***
+Functions on `result<'a, 'e>`: `Ok(x)` when something worked and gave `x`,
+`Error(e)` when it failed with `e`.
 
+## Examples
+
+```hex
+let parsed = Int.parse("42")->Option.okOr("not a number")
+parsed->Result.map(n => n + 1)->Result.getOr(0) == 43
+```
+*/
+
+/**
+`map(r, f)` returns `Ok(f(x))` when `r` is `Ok(x)`, and `r` unchanged when
+it is an `Error`.
+
+## Examples
+
+```hex
+Ok(2)->Result.map(x => x * 10) == Ok(20)
+Error("no")->Result.map(x => x * 10) == Error("no")
+```
+*/
 pub let map = (r: result<'a, 'e>, f: 'a => 'b): result<'b, 'e> =>
   switch r {
   | Ok(x) => Ok(f(x))
   | Error(e) => Error(e)
   }
 
+/**
+`flatMap(r, f)` returns `f(x)` when `r` is `Ok(x)`, and `r` unchanged when
+it is an `Error`. Unlike `map`, `f` itself returns a result, so a chain of
+steps stops at the first one that fails.
+
+## Examples
+
+```hex
+let positive = x => if x > 0 { Ok(x) } else { Error("not positive") }
+Ok(3)->Result.flatMap(positive) == Ok(3)
+Ok(-3)->Result.flatMap(positive) == Error("not positive")
+Error("no")->Result.flatMap(positive) == Error("no")
+```
+*/
 pub let flatMap = (r: result<'a, 'e>, f: 'a => result<'b, 'e>): result<'b, 'e> =>
   switch r {
   | Ok(x) => f(x)
   | Error(e) => Error(e)
   }
 
+/**
+`mapError(r, f)` returns `Error(f(e))` when `r` is `Error(e)`, and `r`
+unchanged when it is an `Ok`.
+
+## Examples
+
+```hex
+Error(404)->Result.mapError(code => `status ${code}`) == Error("status 404")
+Ok(1)->Result.mapError(code => `status ${code}`) == Ok(1)
+```
+*/
 pub let mapError = (r: result<'a, 'e>, f: 'e => 'f): result<'a, 'f> =>
   switch r {
   | Ok(x) => Ok(x)
   | Error(e) => Error(f(e))
   }
 
+/**
+`getOr(r, fallback)` returns `x` when `r` is `Ok(x)`, and `fallback` when
+`r` is an `Error`.
+
+## Examples
+
+```hex
+Ok(3)->Result.getOr(0) == 3
+Error("no")->Result.getOr(0) == 0
+```
+*/
 pub let getOr = (r: result<'a, 'e>, fallback: 'a): 'a =>
   switch r {
   | Ok(x) => x
   | Error(_) => fallback
   }
 
-// The first error, or every value.
+/**
+`all(rs)` returns `Ok` with every value of `rs`, in order, when each is an
+`Ok`, and otherwise the first `Error` in `rs`.
+
+## Examples
+
+```hex
+Result.all([Ok(1), Ok(2)]) == Ok([1, 2])
+Result.all([Ok(1), Error("a"), Error("b")]) == Error("a")
+Result.all([]) == Ok([])
+```
+*/
 pub let all = (rs: array<result<'a, 'e>>): result<array<'a>, 'e> => {
   let mut values = []
   for r in rs {
@@ -36,17 +104,49 @@ pub let all = (rs: array<result<'a, 'e>>): result<array<'a>, 'e> => {
   Ok(values)
 }
 
-/** Whether it is an `Ok`. */
+/**
+`isOk(r)` returns `true` when `r` is `Ok(x)`, and `false` when `r` is an
+`Error`.
+
+## Examples
+
+```hex
+Ok(1)->Result.isOk == true
+Error("no")->Result.isOk == false
+```
+*/
 pub let isOk = (r: result<'a, 'e>): bool =>
   switch r {
   | Ok(_) => true
   | Error(_) => false
   }
 
-/** Whether it is an `Error`. */
+/**
+`isError(r)` returns `true` when `r` is `Error(e)`, and `false` when `r` is
+an `Ok`.
+
+## Examples
+
+```hex
+Error("no")->Result.isError == true
+Ok(1)->Result.isError == false
+```
+*/
 pub let isError = (r: result<'a, 'e>): bool => !isOk(r)
 
-/** Runs `f` on the value, if it is an `Ok`. */
+/**
+`forEach(r, f)` calls `f(x)` when `r` is `Ok(x)`, and does nothing when `r`
+is an `Error`.
+
+## Examples
+
+```hex
+let mut seen = []
+Ok(5)->Result.forEach(x => seen->Array.push(x))
+Error("no")->Result.forEach(x => seen->Array.push(x))
+seen == [5]
+```
+*/
 pub let forEach = (r: result<'a, 'e>, f: 'a => unit): unit =>
   switch r {
   | Ok(x) => f(x)

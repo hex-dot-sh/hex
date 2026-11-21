@@ -6,6 +6,10 @@
 //! their modules into one test program, which runs every function named
 //! `test...` at once, each on its own task (see `hex_runtime::test`), and
 //! prints the failures and a line for the package.
+//!
+//! Each `hex` fence under `## Examples` in a doc comment of the package
+//! is a test of the same program (D114, see `hex_types::examples`), so a
+//! module with such a comment is built too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -13,7 +17,7 @@ use std::process::{Command, ExitCode};
 use hex_codegen::backend::Opt;
 use hex_syntax::{parse, Diagnostic, SourceFile};
 use hex_types::loader::Mounts;
-use hex_types::{check, resolve_tests, DirLoader, Modules, PackageLoader};
+use hex_types::{check, resolve_tests_with, DirLoader, Modules, PackageLoader};
 
 use crate::build;
 use crate::cli::{self, FAILED};
@@ -33,6 +37,10 @@ top-level function named `test...` that takes nothing and gives `unit` or
 a `result`; it fails on a failed check, a returned `Error`, or a panic.
 A function named `example...` is a checked example: `hex test` runs it and
 compares what it prints with the `// Output:` comment at its end.
+Each block fenced with ```hex under `## Examples` in the doc comment of a
+`pub` item or of a module is a test too, named as its item (`Store.add`):
+it is written as code in another file would be, and every line that is a
+`bool` must be `true`. A block fenced with ```hex ignore is not run.
 Tests run at the same time. Only failures are printed, then one line for
 the package; the exit status is 1 when a test failed.
 A function named `bench...` is a benchmark: it calls `Bench.loop` with
@@ -68,10 +76,15 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut benchtime = None;
     let mut fuzz = None;
     let mut fuzztime = None;
+    let mut library = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-v" => verbose = true,
+            // Not in the help: the compiler's own tests ask with it for
+            // the examples in the standard library's doc comments, in
+            // place of the package's tests. No package runs them (D114).
+            "-std" => library = true,
             "-run" => match args.next() {
                 Some(p) => pattern = Some(p.clone()),
                 None => return usage("`-run` needs a pattern, as in `-run Split`"),
@@ -130,11 +143,33 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         return ExitCode::from(FAILED);
     }
-    let modules: Vec<Vec<String>> = (listed.tested())
-        .map(|module| vec![module.to_string()])
-        .collect();
-    if modules.is_empty() {
-        println!("?     {}  no test files", pkg.name);
+    // And every module whose doc comments have an example (D114).
+    let documented = |module: &&str| {
+        (listed.file(module))
+            .and_then(|file| std::fs::read_to_string(src.join(file)).ok())
+            .is_some_and(|text| may_have_examples(&text))
+    };
+    let (name, modules, library): (&str, Vec<Vec<String>>, Vec<String>) = if library {
+        let library = hex_types::stdlib::names()
+            .filter(|module| {
+                hex_types::stdlib::module(module).is_some_and(|(_, text)| may_have_examples(text))
+            })
+            .map(str::to_string)
+            .collect();
+        ("std", Vec::new(), library)
+    } else {
+        // The modules with tests first, as before there were examples.
+        let tested: Vec<&str> = listed.tested().collect();
+        let others =
+            (listed.names()).filter(|module| !tested.contains(module) && documented(module));
+        let modules = (tested.iter().copied())
+            .chain(others)
+            .map(|module| vec![module.to_string()])
+            .collect();
+        (&pkg.name, modules, Vec::new())
+    };
+    if modules.is_empty() && library.is_empty() {
+        println!("?     {name}  no test files");
         return ExitCode::SUCCESS;
     }
     let natives = match crate::native::prepare(
@@ -159,12 +194,17 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(FAILED);
         }
     };
-    let binary = temp.path().join(&pkg.name);
-    if let Err(status) = build_tests(&src, &modules, &pkg.name, &binary, &pkg.mounts, &natives) {
+    let binary = temp.path().join(name);
+    let sources = Sources {
+        src: &src,
+        modules: &modules,
+        library: &library,
+    };
+    if let Err(status) = build_tests(&sources, name, &binary, &pkg.mounts, &natives) {
         return ExitCode::from(status);
     }
     let mut command = Command::new(&binary);
-    command.arg("-package").arg(&pkg.name);
+    command.arg("-package").arg(name);
     if verbose {
         command.arg("-v");
     }
@@ -215,23 +255,41 @@ fn usage(message: &str) -> ExitCode {
     cli::usage_error("test", message, USAGE)
 }
 
-/// Builds the test program of `modules` into `binary`.
+/// Whether a file with the text `text` may have an example in a doc
+/// comment: only its doc comments, once read, say whether it has.
+fn may_have_examples(text: &str) -> bool {
+    text.contains(hex_types::examples::HEADING)
+}
+
+/// What a test program is built from: the modules of the package in
+/// `src`, and the modules of the standard library whose examples it runs.
+struct Sources<'a> {
+    src: &'a Path,
+    modules: &'a [Vec<String>],
+    library: &'a [String],
+}
+
+/// Builds the test program of `sources` into `binary`.
 fn build_tests(
-    src: &Path,
-    modules: &[Vec<String>],
+    sources: &Sources,
     name: &str,
     binary: &Path,
     mounts: &Mounts,
     natives: &[PathBuf],
 ) -> Result<(), u8> {
+    let Sources {
+        src,
+        modules,
+        library,
+    } = *sources;
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
     let res = if mounts.is_empty() {
         let mut loader = DirLoader::new(src.to_path_buf());
-        resolve_tests(&root, &mut loader, modules)
+        resolve_tests_with(&root, &mut loader, modules, library)
     } else {
         let mut loader = PackageLoader::new(src.to_path_buf(), mounts);
-        resolve_tests(&root, &mut loader, modules)
+        resolve_tests_with(&root, &mut loader, modules, library)
     };
     let checked = check(&parsed.module, &res);
     let files: Vec<&SourceFile> = std::iter::once(&root)

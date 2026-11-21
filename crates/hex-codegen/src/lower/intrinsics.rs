@@ -10,7 +10,7 @@
 //! expressions instead (see `Builder::push_element`). A few declarations
 //! are constants (`Math.pi`).
 
-use hex_syntax::ast::Expr;
+use hex_syntax::ast::{BinaryOp, Expr, ExprKind};
 use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{DefId, TyCon, Type};
@@ -956,6 +956,65 @@ impl super::Lowerer<'_> {
 impl Builder<'_, '_> {
     /// The place of `span` as a string, `src/x.test.hex:3:5`, as a panic
     /// shows it (T76).
+    /// A line of an example in a doc comment, which is an expression
+    /// (stdlib §7, D114): one that is a `bool` must be `true`, or the
+    /// example fails at this line, which is shown. `a == b` shows both
+    /// values, as `Test.equal` does. A line of another type only runs.
+    pub(super) fn doc_line(&mut self, line: &Expr) {
+        let span = line.span;
+        let string = Type::con(TyCon::String);
+        let shown = self.cx.file_of(span).slice(span);
+        let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = |b: &mut Self| {
+            let id = b.cx.string(&shown);
+            b.let_(Ty::Obj, Value::Const(Const::Str(id)))
+        };
+        if let ExprKind::Binary {
+            op: BinaryOp::Eq,
+            lhs,
+            rhs,
+            ..
+        } = &line.kind
+        {
+            let ty = self.type_at(lhs.span);
+            let (got, want) = (self.expr(lhs), self.expr(rhs));
+            let check = Type::Fun(
+                vec![
+                    Param::positional(ty.clone()),
+                    Param::positional(ty),
+                    Param::positional(string.clone()),
+                    Param::positional(string),
+                ],
+                Box::new(Type::unit()),
+            );
+            if let Some(func) = self
+                .cx
+                .stdlib_instance("Test", "exampleEqual", &check, span)
+            {
+                let (shown, at) = (text(self), self.call_place(span));
+                self.let_(Ty::Unit, Value::Call(func, vec![got, want, shown, at]));
+            }
+            return;
+        }
+        let ty = self.type_at(span);
+        let value = self.expr(line);
+        if !matches!(self.cx.unfold(&ty), Type::Con(TyCon::Bool, _)) {
+            return;
+        }
+        let check = Type::Fun(
+            vec![
+                Param::positional(Type::bool()),
+                Param::positional(string.clone()),
+                Param::positional(string),
+            ],
+            Box::new(Type::unit()),
+        );
+        if let Some(func) = self.cx.stdlib_instance("Test", "exampleTrue", &check, span) {
+            let (shown, at) = (text(self), self.call_place(span));
+            self.let_(Ty::Unit, Value::Call(func, vec![value, shown, at]));
+        }
+    }
+
     fn call_place(&mut self, span: Span) -> VarId {
         let text = self.cx.place_text(span);
         let id = self.cx.string(&text);

@@ -43,6 +43,27 @@ let failAt = (message: string, at: string, fatal: bool): unit => {
   if fatal { stop() }
 }
 
+// What the compiler turns the lines of an example in a doc comment into
+// (D114), with the line as it is written and its place. `a == b`:
+let exampleEqual = (
+  got: 'a,
+  want: 'a,
+  line: string,
+  at: string,
+): unit where 'a: Eq, 'a: Show =>
+  if got != want {
+    let message = `${line}\ngot:  ${shown(got)}\nwant: ${shown(want)}`
+    if !failed(message, at) { outside("An example of a doc comment") }
+    stop()
+  }
+
+// Any other line that is a `bool`:
+let exampleTrue = (holds: bool, line: string, at: string): unit =>
+  if !holds {
+    if !failed(`${line}\nis false`, at) { outside("An example of a doc comment") }
+    stop()
+  }
+
 // The compiler registers each test with one of these (D42).
 let registerUnit = (name: string, f: () => unit): unit => add(name, f)
 

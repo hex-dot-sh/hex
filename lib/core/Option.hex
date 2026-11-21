@@ -1,54 +1,165 @@
-// Option (D12).
+/***
+Functions on `option<'a>`: `Some(x)` when there is a value, `None` when
+there is not.
 
+## Examples
+
+```hex
+let first = [3, 4]->Array.at(0)
+first->Option.map(x => x + 1)->Option.getOr(0) == 4
+```
+*/
+
+/**
+`map(o, f)` returns `Some(f(x))` when `o` is `Some(x)`, and `None` when `o`
+is `None`.
+
+## Examples
+
+```hex
+Some(2)->Option.map(x => x * 10) == Some(20)
+None->Option.map(x => x * 10) == None
+```
+*/
 pub let map = (o: option<'a>, f: 'a => 'b): option<'b> =>
   switch o {
   | Some(x) => Some(f(x))
   | None => None
   }
 
+/**
+`flatMap(o, f)` returns `f(x)` when `o` is `Some(x)`, and `None` when `o` is
+`None`. Unlike `map`, `f` itself returns an option, and the result is not
+nested.
+
+## Examples
+
+```hex
+let half = x => if x % 2 == 0 { Some(x / 2) } else { None }
+Some(8)->Option.flatMap(half) == Some(4)
+Some(3)->Option.flatMap(half) == None
+None->Option.flatMap(half) == None
+```
+*/
 pub let flatMap = (o: option<'a>, f: 'a => option<'b>): option<'b> =>
   switch o {
   | Some(x) => f(x)
   | None => None
   }
 
+/**
+`getOr(o, fallback)` returns `x` when `o` is `Some(x)`, and `fallback` when
+`o` is `None`.
+
+## Examples
+
+```hex
+Some(3)->Option.getOr(0) == 3
+None->Option.getOr(0) == 0
+```
+*/
 pub let getOr = (o: option<'a>, fallback: 'a): 'a =>
   switch o {
   | Some(x) => x
   | None => fallback
   }
 
+/**
+`okOr(o, error)` returns `Ok(x)` when `o` is `Some(x)`, and `Error(error)`
+when `o` is `None`.
+
+## Examples
+
+```hex
+Some(3)->Option.okOr("empty") == Ok(3)
+None->Option.okOr("empty") == Error("empty")
+```
+*/
 pub let okOr = (o: option<'a>, error: 'e): result<'a, 'e> =>
   switch o {
   | Some(x) => Ok(x)
   | None => Error(error)
   }
 
-/** Whether it is a `Some`. */
+/**
+`isSome(o)` returns `true` when `o` is `Some(x)`, and `false` when `o` is
+`None`.
+
+## Examples
+
+```hex
+Some(1)->Option.isSome == true
+None->Option.isSome == false
+```
+*/
 pub let isSome = (o: option<'a>): bool =>
   switch o {
   | Some(_) => true
   | None => false
   }
 
-/** Whether it is `None`. */
+/**
+`isNone(o)` returns `true` when `o` is `None`, and `false` when `o` is
+`Some(x)`.
+
+## Examples
+
+```hex
+None->Option.isNone == true
+Some(1)->Option.isNone == false
+```
+*/
 pub let isNone = (o: option<'a>): bool => !isSome(o)
 
-/** The value when `keep` holds for it, otherwise `None`. */
+/**
+`filter(o, keep)` returns `o` when it is `Some(x)` and `keep(x)` is `true`,
+and `None` otherwise.
+
+## Examples
+
+```hex
+Some(4)->Option.filter(x => x > 3) == Some(4)
+Some(2)->Option.filter(x => x > 3) == None
+None->Option.filter(x => x > 3) == None
+```
+*/
 pub let filter = (o: option<'a>, keep: 'a => bool): option<'a> =>
   switch o {
   | Some(x) if keep(x) => Some(x)
   | _ => None
   }
 
-/** `o` itself when it is a `Some`, otherwise `other`. */
+/**
+`orElse(o, other)` returns `o` when it is `Some(x)`, and `other` when `o` is
+`None`.
+
+## Examples
+
+```hex
+Some(1)->Option.orElse(Some(2)) == Some(1)
+None->Option.orElse(Some(2)) == Some(2)
+None->Option.orElse(None) == None
+```
+*/
 pub let orElse = (o: option<'a>, other: option<'a>): option<'a> =>
   switch o {
   | Some(x) => Some(x)
   | None => other
   }
 
-/** Runs `f` on the value, if there is one. */
+/**
+`forEach(o, f)` calls `f(x)` when `o` is `Some(x)`, and does nothing when
+`o` is `None`.
+
+## Examples
+
+```hex
+let mut seen = []
+Some(5)->Option.forEach(x => seen->Array.push(x))
+None->Option.forEach(x => seen->Array.push(x))
+seen == [5]
+```
+*/
 pub let forEach = (o: option<'a>, f: 'a => unit): unit =>
   switch o {
   | Some(x) => f(x)

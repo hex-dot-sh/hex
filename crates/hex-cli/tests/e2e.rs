@@ -5056,6 +5056,224 @@ let fuzzSplitJoin = (parts: array<int>) => {
     assert_eq!(text(&ran).0, "[\"a\", \"b\"]\n");
 }
 
+/// A module whose doc comments have examples (D114): two that pass, one
+/// on a JSDoc comment, one that is not run, and a fence that is text.
+const SHELF: &str = r#"/***
+A shelf of numbers.
+
+## Examples
+
+```hex
+let shelf = Shelf.add([1], 2)
+shelf == [1, 2]
+Shelf.count(shelf) == 2
+```
+*/
+
+/**
+`add(shelf, n)` returns `shelf` with `n` at its end.
+
+```hex
+this fence is not under the heading, so it is text
+```
+
+## Examples
+
+```hex
+Shelf.add([], 7) == [7]
+[Shelf.add([1], 2), []]->Array.length == 2
+```
+
+```hex ignore
+Shelf.add(fromTheNetwork(), 1) == [1]
+```
+
+```text
+neither is this one compiled
+```
+*/
+pub let add = (shelf: array<int>, n: int): array<int> => shelf->Array.concat([n])
+
+/**
+An example on an item that no other file sees is text.
+
+## Examples
+
+```hex
+this is not compiled either
+```
+*/
+let hidden = (shelf: array<int>): int => Array.length(shelf)
+
+/**
+ * `count(shelf)` returns how many numbers `shelf` has.
+ *
+ * ## Examples
+ *
+ * ```hex
+ * Shelf.count([]) == 0
+ * Shelf.count([4, 5]) > 1
+ * ```
+ */
+pub let count = (shelf: array<int>): int => hidden(shelf)
+"#;
+
+const SHELF_MAIN: &str = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(Shelf.count(Shelf.add([], 1)))\n  Ok()\n}\n";
+
+#[test]
+fn hex_test_runs_the_examples_of_doc_comments() {
+    // D114 (stdlib §7): each `hex` fence under `## Examples`, in the doc
+    // comment of a `pub` item or of the module, is a test named as its
+    // item. A module needs no test file for them to run; they run beside
+    // the tests of one that has, and count with them.
+    let files = [("src/main.hex", SHELF_MAIN), ("src/Shelf.hex", SHELF)];
+    let run = hex_test("shelf", &files, &["-v"]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "--- PASS: Shelf\n--- PASS: Shelf.add\n--- PASS: Shelf.count\nok    shelf  3 tests  <t>\n"
+    );
+    assert_eq!(run.status, 0);
+
+    // `-run` picks them by name.
+    let picked = hex_test("shelf-run", &files, &["-v", "-run", "Shelf.count"]);
+    assert_eq!(
+        picked.stdout, "--- PASS: Shelf.count\nok    shelf-run  1 test  <t>\n",
+        "{}",
+        picked.stderr
+    );
+
+    // With the tests of a test file, which see the private items.
+    let with_tests = [
+        ("src/main.hex", SHELF_MAIN),
+        ("src/Shelf.hex", SHELF),
+        (
+            "src/Shelf.test.hex",
+            "let testHidden = () => Test.equal(hidden([1, 2]), 2)\n",
+        ),
+    ];
+    let both = hex_test("shelf-both", &with_tests, &["-v"]);
+    assert_eq!(
+        both.stdout,
+        "--- PASS: testHidden\n--- PASS: Shelf\n--- PASS: Shelf.add\n--- PASS: Shelf.count\n\
+         ok    shelf-both  4 tests  <t>\n",
+        "{}",
+        both.stderr
+    );
+}
+
+#[test]
+fn hex_test_reports_the_failed_line_of_an_example() {
+    // A line that is `false` fails its example at the line in the doc
+    // comment, with the expression; `a == b` shows both values. The
+    // example stops there, and the others run. A second example of one
+    // item is named `#2`.
+    let shelf = SHELF
+        .replace("Shelf.add([], 7) == [7]", "Shelf.add([], 7) == [7, 8]")
+        .replace("Shelf.count([4, 5]) > 1", "Shelf.count([4, 5]) > 2")
+        .replace(
+            "```hex ignore\nShelf.add(fromTheNetwork(), 1) == [1]",
+            "```hex\nlet long = Shelf.add(\n  [1, 2],\n  3,\n)\n!(Shelf.count(long) == 3)\nShelf.count(long) == 0",
+        );
+    let files = [("src/main.hex", SHELF_MAIN), ("src/Shelf.hex", &*shelf)];
+    let run = hex_test("shelf-fails", &files, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn an_example_that_does_not_compile_stops_hex_test() {
+    // An example is checked as code in another file of the package: a
+    // type error and a name that is not found point at the line in the
+    // doc comment, and a private item of its own module is private to it.
+    // `hex build` never reads the examples.
+    let shelf = SHELF
+        .replace("Shelf.add([], 7) == [7]", "Shelf.add([], \"seven\") == [7]")
+        .replace("Shelf.count([]) == 0", "Shelf.hidden([]) == 0")
+        .replace("Shelf.count(shelf) == 2", "Shelves.count(shelf) == 2");
+    let files = [("src/main.hex", SHELF_MAIN), ("src/Shelf.hex", &*shelf)];
+    let run = hex_test("shelf-errors", &files, &[]);
+    assert_eq!(run.stdout, "");
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stderr);
+
+    // A fence that the comment ends in is said, not skipped; so is a
+    // bracket that an example leaves open.
+    let open = SHELF
+        .replace(
+            "Shelf.count(shelf) == 2\n```\n",
+            "Shelf.count(shelf) == 2\n",
+        )
+        .replace("Shelf.add([], 7) == [7]", "Shelf.add([], 7 == [7]");
+    let files = [("src/main.hex", SHELF_MAIN), ("src/Shelf.hex", &*open)];
+    let run = hex_test("shelf-open", &files, &[]);
+    assert_eq!(run.status, 1);
+    insta::assert_snapshot!(run.stderr);
+
+    let dir = workdir("shelf-build");
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"shelf\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/main.hex"), SHELF_MAIN).unwrap();
+    std::fs::write(dir.join("src/Shelf.hex"), &shelf).unwrap();
+    runtime();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "{stderr}");
+    let ran = Command::new(dir.join("shelf")).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(text(&ran).0, "1\n");
+}
+
+#[test]
+fn the_examples_of_the_standard_library_run() {
+    // D114: the examples in the doc comments of `lib/core` and `lib/hex`
+    // are run here, by `hex test -std`, and in no package's `hex test`:
+    // a package that only uses `Option` runs none of them.
+    let files = [("src/main.hex", SHELF_MAIN), ("src/Shelf.hex", SHELF)];
+    let run = hex_test("std-examples", &files, &["-std", "-v"]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    // The package's own tests are not in this run.
+    assert!(!run.stdout.contains("Shelf"), "{}", run.stdout);
+    let passed = |name: &str| run.stdout.contains(&format!("--- PASS: {name}\n"));
+    for name in [
+        "Option",
+        "Option.map",
+        "Option.forEach",
+        "Result",
+        "Result.all",
+    ] {
+        assert!(passed(name), "`{name}` did not run:\n{}", run.stdout);
+    }
+    let last = run.stdout.lines().last().unwrap_or_default();
+    assert!(last.starts_with("ok    std  "), "{last}");
+
+    let uses = "/**\n`some(n)` wraps it.\n\n## Examples\n\n```hex\nUses.some(1)->Option.isSome\n```\n*/\npub let some = (n: int): option<int> => Some(n)->Option.map(x => x)\n";
+    let own = hex_test(
+        "std-not-here",
+        &[
+            ("src/main.hex", CALC_MAIN),
+            ("src/calc.hex", CALC),
+            ("src/Uses.hex", uses),
+        ],
+        &["-v"],
+    );
+    assert_eq!(
+        own.stdout, "--- PASS: Uses.some\nok    std-not-here  1 test  <t>\n",
+        "{}",
+        own.stderr
+    );
+}
+
 #[test]
 fn hex_test_runs_benchmarks() {
     // T137 (stdlib §7): `bench...` functions with `Bench.loop`, run by

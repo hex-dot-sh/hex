@@ -1,0 +1,28 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stderr
+---
+error: this example has no end
+ --> src/Shelf.hex:6:1
+  |
+6 | ```hex
+  | ^^^^^^ the comment ends before this fence is closed
+  |
+  = help: end the example with a line of ```
+
+error: expected `]`, found `,`
+  --> src/Shelf.hex:23:19
+   |
+23 | [Shelf.add([1], 2), []]->Array.length == 2
+   | - to close this `[`
+   |                   ^ expected `]`
+
+error: the brackets of this example do not pair up
+  --> src/Shelf.hex:24:1
+   |
+24 | ```
+   | ^^^ the example ends here
+   |
+   = help: an example is the lines of a block: close every `(`, `[` and `{` that it opens, and none that it does not
+
+hex: could not build `shelf-open` (3 errors)

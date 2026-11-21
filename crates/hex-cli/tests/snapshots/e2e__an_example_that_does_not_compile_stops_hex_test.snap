@@ -1,0 +1,32 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stderr
+---
+error: cannot find module `Shelves`
+ --> src/Shelf.hex:9:1
+  |
+9 | Shelves.count(shelf) == 2
+  | ^^^^^^^ not found
+  |
+  = help: define it with `module Shelves = { ... }`, or create `Shelves.hex` next to `src/Shelf.hex`
+
+error: value `hidden` is private to `src/Shelf.hex`
+  --> src/Shelf.hex:54:10
+   |
+54 |  * Shelf.hidden([]) == 0
+   |          ^^^^^^ private
+  ::: src/Shelf.hex:46:5
+   |
+46 | let hidden = (shelf: array<int>): int => Array.length(shelf)
+   |     ------ defined here without `pub`
+   |
+   = help: to use it from other files, mark it `pub let`
+
+error: mismatched types
+  --> src/Shelf.hex:23:15
+   |
+23 | Shelf.add([], "seven") == [7]
+   | --------- the parameter's type comes from here
+   |               ^^^^^^^ expected `int`, found `string`
+
+hex: could not build `shelf-errors` (3 errors)

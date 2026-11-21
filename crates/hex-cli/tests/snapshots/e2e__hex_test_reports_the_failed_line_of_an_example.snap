@@ -1,0 +1,15 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: Shelf.add
+    src/Shelf.hex:23:1: Shelf.add([], 7) == [7, 8]
+      got:  [7]
+      want: [7, 8]
+--- FAIL: Shelf.add#2
+    src/Shelf.hex:32:1: !(Shelf.count(long) == 3)
+      is false
+--- FAIL: Shelf.count
+    src/Shelf.hex:60:4: Shelf.count([4, 5]) > 2
+      is false
+FAIL  shelf-fails  3 of 4 tests failed  <t>

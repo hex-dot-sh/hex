@@ -1991,6 +1991,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                     self.let_binding(binding);
                     None
                 }
+                // A line of an example in a doc comment (D114).
+                StmtKind::Expr(e) if self.cx.res.doc_lines.contains(&e.span) => {
+                    self.doc_line(e);
+                    None
+                }
                 StmtKind::Expr(e) => Some(self.expr(e)),
                 StmtKind::LetRec(bindings) => {
                     self.local_rec(bindings, stmt.span);

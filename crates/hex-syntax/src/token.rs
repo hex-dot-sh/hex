@@ -291,6 +291,17 @@ pub enum CommentKind {
 /// lines lose the indentation they share, and when each starts with `*`,
 /// as in JSDoc, that `*` and one space after it.
 pub fn doc_text(comment: &str) -> String {
+    let lines: Vec<&str> = doc_lines(comment)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    lines.join("\n").trim().to_string()
+}
+
+/// The lines of [`doc_text`] before the blank ones at its ends go, each
+/// with the offset in `comment` where it starts: what is in a doc comment
+/// can be pointed at, as the lines of an example are.
+pub fn doc_lines(comment: &str) -> Vec<(usize, &str)> {
     let body = comment
         .strip_prefix("/***")
         .or_else(|| comment.strip_prefix("/**"))
@@ -299,12 +310,10 @@ pub fn doc_text(comment: &str) -> String {
     let mut lines: Vec<&str> = body.lines().collect();
     // The text after the opener is on the comment's own line, so it has
     // no indentation to share with the lines below it.
-    let first = lines.first().map(|line| line.trim()).unwrap_or_default();
-    let rest: Vec<&str> = if lines.is_empty() {
-        Vec::new()
-    } else {
-        lines.split_off(1)
+    let Some(first) = lines.first().map(|line| line.trim()) else {
+        return Vec::new();
     };
+    let rest: Vec<&str> = lines.split_off(1);
     let starred = rest.iter().any(|line| !line.trim().is_empty())
         && rest
             .iter()
@@ -329,17 +338,35 @@ pub fn doc_text(comment: &str) -> String {
             .map(|line| line.get(shared..).unwrap_or_else(|| line.trim_start()))
             .collect()
     };
-    let mut out = String::from(first);
-    for line in rest {
-        out.push('\n');
-        out.push_str(line.trim_end());
-    }
-    out.trim().to_string()
+    // Each line is a part of `comment`, so where it starts is known.
+    let start = comment.as_ptr() as usize;
+    std::iter::once(first)
+        .chain(rest)
+        .map(|line| {
+            let line = line.trim_end();
+            (line.as_ptr() as usize - start, line)
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::doc_text;
+    use super::{doc_lines, doc_text};
+
+    #[test]
+    fn the_lines_of_a_doc_comment_know_where_they_are() {
+        let comment = "/**\n  `f(x)` does it.\n\n  ```hex\n    f(1) == 2\n  ```\n  */";
+        for (at, line) in doc_lines(comment) {
+            assert_eq!(&comment[at..at + line.len()], line);
+        }
+        let lines = doc_lines(comment);
+        assert_eq!(lines[4], (34, "  f(1) == 2"));
+        // JSDoc: the `*` and the space after it are not in the line.
+        let starred = "/**\n * Adds.\n *\n *   indented\n */";
+        let lines = doc_lines(starred);
+        assert_eq!(lines[1], (7, "Adds."));
+        assert_eq!(lines[3], (19, "  indented"));
+    }
 
     #[test]
     fn a_doc_comment_loses_its_markers() {

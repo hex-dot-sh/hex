@@ -311,6 +311,39 @@ kerja").
   - dikerjakan sesudah F0b, jadi file-nya sudah di `lib/core/` dan
     `lib/hex/`.
 
+  Catatan hasil, bagian pertama (2026-11-21): mekanismenya. Isi per
+  modul belum; tugas ini tetap terbuka.
+  - **`hex test` menjalankan contoh di doc comment** (D114). Tiap pagar
+    `hex` di bawah `## Examples`, di `/** */` item `pub` atau di `/***
+    */` modul, menjadi satu test bernama itemnya (`Store.add`,
+    `Store.add#2`). Baris `a == b` yang salah menampilkan kedua nilai,
+    baris `bool` lain menampilkan "is false", keduanya dengan letak
+    barisnya di komentar. Error compile juga menunjuk baris di komentar.
+    Contoh hanya melihat item `pub`; `hex ignore` dilewati; `hex build`
+    tidak meng-compile contoh.
+  - **Cara kerjanya:** tiap modul yang punya contoh dimuat sekali lagi
+    sebagai modul tersendiri pada posisi teks yang sama, jadi letak
+    error tidak perlu dipetakan, dan aturan `pub` yang biasa berlaku.
+  - **Contoh `lib/` dijalankan di repo ini** lewat flag tersembunyi
+    `hex test -std`, dari satu test e2e; proyek pengguna tidak
+    menjalankannya.
+  - **Test penjaga** `every_pub_item_of_the_library_is_documented`
+    (`crates/hex-types/tests/library_docs.rs`), dengan daftar modul
+    yang belum selesai. Modul yang sudah lengkap tetapi masih di daftar
+    membuat test gagal.
+  - **Aturan yang dipakai, belum diputuskan:** contoh wajib untuk `pub
+    let`; tipe, modul dan trait cukup deskripsi. D103 menulis "setiap
+    item `pub`". Aturannya ada di satu fungsi, `missing()`.
+  - **Selesai:** `Option` dan `Result` (19 contoh). Sisanya ada di
+    daftar test penjaga.
+  - **Batasan:** contoh tidak bisa memakai `?`; `Test`, `Bench` dan
+    `Fuzz` tidak bisa disebut di contoh, jadi contoh `Test.hex` nanti
+    harus `hex ignore` kecuali aturan itu dilonggarkan; hanya baris di
+    tingkat atas pagar yang dicek; contoh di templat angka akan jalan
+    sekali per modul angka.
+  - `cargo test` penuh: 823 lolos. `bench/check.sh --stats-only` tanpa
+    regresi.
+
 ### F0b. Std inti dan modul bawaan (D136, D138)
 
 Fase ini dikerjakan sesudah T191 dan sebelum T192, F1 dan F2. Modul baru
