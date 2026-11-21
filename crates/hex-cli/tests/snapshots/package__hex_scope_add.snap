@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "format!(\"{}{}\", postgres.2, mysql.2)"
+---
+hex add: `hex/postgres` is built into the compiler
+  = help: there is nothing to add; `Postgres` is used by its name, and needs no line in `hex.toml`
+hex add: the `hex/` scope belongs to the compiler, which has no built-in module `hex/mysql`
+  = help: there is nothing to add; did you mean `hex/sql`? `Sql` is used by its name, and needs no line in `hex.toml`

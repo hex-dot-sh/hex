@@ -1,12 +1,12 @@
 ---
 source: crates/hex-cli/tests/package.rs
-expression: "manifest_error(\"e-deps\",\n\"[package]\\n\\\n         name = \\\"myapp\\\"\\n\\\n         version = \\\"0.1.0\\\"\\n\\\n         hex = \\\"0.1\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"hex/postgres\\\" = \\\"2.3\\\"\\n\")"
+expression: "manifest_error(\"e-deps\",\n\"[package]\\n\\\n         name = \\\"myapp\\\"\\n\\\n         version = \\\"0.1.0\\\"\\n\\\n         hex = \\\"0.1\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"acme/postgres\\\" = \\\"2.3\\\"\\n\")"
 ---
-error: dependency `hex/postgres` version `2.3` needs a registry
- --> hex.toml:7:18
+error: dependency `acme/postgres` version `2.3` needs a registry
+ --> hex.toml:7:19
   |
-7 | "hex/postgres" = "2.3"
-  |                  ^^^^^
+7 | "acme/postgres" = "2.3"
+  |                   ^^^^^
   |
   = help: add `[registry]` with `path` or `url`, or depend on a directory with `{ path = "../pkg" }`
 

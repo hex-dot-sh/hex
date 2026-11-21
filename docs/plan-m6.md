@@ -624,7 +624,7 @@ cek Linux hanya diperlukan di T226.
     `CARGO_BUILD_JOBS=2` lolos. Ukuran binary Linux yang di-link di
     mesinnya sendiri tidak diukur. Build silang penuh (`scripts/cross.sh`)
     dan x86-64 menunggu akhir fase.
-- [ ] **T223: Scope `hex/` tertutup** (D136 poin 1), sesudah T226
+- [x] **T223: Scope `hex/` tertutup** (D136 poin 1), sesudah T226
   (D146): sebelum T226 driver dan `examples/m5` masih memakai paket
   `hex/...` dan `[sql] schemes`, jadi tugas ini akan merusak build:
   - `hex.toml` yang mendaftarkan `hex/...` di `[dependencies]` adalah
@@ -638,6 +638,28 @@ cek Linux hanya diperlukan di T226.
 
   Test: `crates/hex-cli/tests/package.rs` dengan paket uji di luar scope
   `hex/`, dan snapshot error.
+
+  Catatan hasil (2026-11-21):
+  - **`[dependencies]`:** kunci di scope `hex/` adalah error pada
+    kuncinya, apa pun nilainya. Modul bawaan: "is built into the
+    compiler", hapus barisnya dan pakai namanya. Bukan modul bawaan:
+    scope itu milik compiler, dengan "did you mean" atau saran scope
+    sendiri. `hex/array` mendapat pesan modul inti.
+  - **`[sql]` dan `[db]`:** satu error di judul bagiannya, yang
+    mengarahkan ke `Postgres.connect(url)` dan `Sqlite.connect(url)`.
+    `sql_schemes` dibuang dari parser dan loader; `sql_drivers` sudah
+    hilang sejak T226.
+  - **Registry:** `hex publish --name hex/...` dan `hex add hex/...`
+    ditolak sebelum registry dibuka, dan index serta arsip di scope
+    `hex/` tidak dibaca, juga lewat dependency paket lain. Scope
+    dicocokkan tanpa membedakan huruf besar dan kecil.
+  - **Perbaikan di luar teks tugas:** `hex publish` mencetak pesan
+    kosong untuk `hex.toml` yang salah, karena mengambil label, bukan
+    pesannya.
+  - **Batasan:** error `hex publish` masih satu baris tanpa penunjuk
+    baris; `hex/mysql` disarankan menjadi `hex/sql`, yang terdekat
+    menurut ejaan tetapi bukan yang dimaksud.
+  - `cargo test` penuh: 787 lolos. Codegen dan runtime tidak tersentuh.
 - [ ] **T227: File test `.test.hex`** (D136 poin 6):
   - `hex test` mencari `*.test.hex`, dan nama modulnya diambil dari
     bagian sebelum `.test` (`store.test.hex` menguji `Store`, dengan

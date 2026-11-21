@@ -28,7 +28,9 @@ release as a compatible requirement: `1.2` when that release is `1.2.3`.
 Other lines of `hex.toml` are not rewritten. `hex.lock` is updated when
 the package has a version dependency. A package that is not in the
 registry, a requirement that matches nothing, or a dependency already
-listed is an error and leaves `hex.toml` unchanged.
+listed is an error and leaves `hex.toml` unchanged. So is a name in the
+scope `hex/`: those modules are built into the compiler, and are used by
+name with no line in `hex.toml`.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -62,6 +64,9 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let addition = match &request {
         Request::Version { package, version } => {
+            if let Some(scope) = manifest::hex_scope(package) {
+                return refuse_hex_scope(&scope, package);
+            }
             let registry = match open_registry(Path::new("."), parsed.registry.as_ref()) {
                 Ok(registry) => registry,
                 Err(message) => {
@@ -157,6 +162,17 @@ pub fn run(args: &[String]) -> ExitCode {
         return show(&files);
     }
     ExitCode::SUCCESS
+}
+
+/// A package in the scope `hex/` is never added: the scope belongs to the
+/// compiler, and its modules need no line in `hex.toml` (D136).
+fn refuse_hex_scope(scope: &manifest::HexScope, package: &str) -> ExitCode {
+    eprintln!(
+        "hex add: {}\n  = help: {}",
+        scope.message(package),
+        scope.help(package, "there is nothing to add")
+    );
+    ExitCode::from(FAILED)
 }
 
 enum Request {

@@ -131,8 +131,49 @@ fn version_dependencies_need_a_registry() {
          hex = \"0.1\"\n\
          \n\
          [dependencies]\n\
-         \"hex/postgres\" = \"2.3\"\n"
+         \"acme/postgres\" = \"2.3\"\n"
     ));
+}
+
+#[test]
+fn the_hex_scope_is_closed_in_dependencies() {
+    // A built-in module is no dependency, as a version, a path or under
+    // another name; the line is refused before any registry is asked.
+    insta::assert_snapshot!(
+        "hex_scope_built_in",
+        manifest_error(
+            "e-hex-scope",
+            "[package]\n\
+             name = \"myapp\"\n\
+             version = \"0.1.0\"\n\
+             hex = \"0.1\"\n\
+             \n\
+             [dependencies]\n\
+             \"hex/postgres\" = \"2.3\"\n\
+             \"hex/http\" = { path = \"../http\", as = \"Web\" }\n\
+             \n\
+             [registry]\n\
+             path = \"reg\"\n"
+        )
+    );
+    // No built-in module: one that is close, none that is, a core module,
+    // and the scope written in another case.
+    insta::assert_snapshot!(
+        "hex_scope_not_built_in",
+        manifest_error(
+            "e-hex-scope-2",
+            "[package]\n\
+             name = \"myapp\"\n\
+             version = \"0.1.0\"\n\
+             hex = \"0.1\"\n\
+             \n\
+             [dependencies]\n\
+             \"hex/mysql\" = \"1.0\"\n\
+             \"hex/htpp\" = \"1.0\"\n\
+             \"hex/array\" = \"1.0\"\n\
+             \"Hex/redis-client\" = { version = \"1.0\", as = \"Redis\" }\n"
+        )
+    );
 }
 
 #[test]
@@ -144,21 +185,25 @@ fn native_needs_a_crate_directory() {
 }
 
 #[test]
-fn sql_section_needs_schemes() {
-    // T133: `[sql]` with no `schemes`, a value that is not a list, a scheme
-    // with `:`, and an unknown field.
-    insta::assert_snapshot!(manifest_error(
-        "e-sql",
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[sql]\nmodule = \"x\"\n"
-    ));
-    insta::assert_snapshot!(manifest_error(
-        "e-sql-2",
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[sql]\nschemes = \"postgres\"\n"
-    ));
-    insta::assert_snapshot!(manifest_error(
-        "e-sql-3",
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[sql]\nschemes = [\"postgres:\", \"pg\"]\n"
-    ));
+fn sql_and_db_sections_are_errors() {
+    // The database is chosen in code: `[sql]` and `[db]` are not read,
+    // whatever is in them, and each is one error.
+    insta::assert_snapshot!(
+        "sql_section",
+        manifest_error(
+            "e-sql",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [sql]\nschemes = [\"postgres\", \"postgresql\"]\ndrivers = \"x\"\n"
+        )
+    );
+    insta::assert_snapshot!(
+        "db_section",
+        manifest_error(
+            "e-db",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [db]\ndialects = [\"postgres\"]\n\n[db.dev]\nurl = \"sqlite:dev.db\"\n"
+        )
+    );
 }
 
 #[test]
@@ -261,7 +306,7 @@ fn every_problem_is_reported() {
          hex = \"9\"\n\
          \n\
          [dependencies]\n\
-         \"hex/postgres\" = \"2.3\"\n\
+         \"acme/postgres\" = \"2.3\"\n\
          \n\
          [native]\n\
          extra = \"no\"\n"
@@ -386,7 +431,7 @@ fn file_argument_ignores_a_broken_manifest() {
     let dir = TempDir::new("file-wins");
     std::fs::write(
         dir.path().join("hex.toml"),
-        "[dependencies]\n\"hex/postgres\" = \"2.3\"\n",
+        "[dependencies]\n\"acme/postgres\" = \"2.3\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -3422,6 +3467,123 @@ fn a_dependency_cannot_take_the_name_of_a_core_module() {
             manifest("demo")
         )
     ));
+}
+
+#[test]
+fn nothing_is_published_or_added_in_the_hex_scope() {
+    // `hex publish --name hex/...` writes nothing, built-in module or
+    // not. `hex add hex/...` says so without looking in the registry,
+    // which here holds both names, and leaves `hex.toml` as it was.
+    let root = TempDir::new("hex-scope");
+    let (reg, held, lib, app) = (
+        root.path().join("reg"),
+        root.path().join("held"),
+        root.path().join("lib"),
+        root.path().join("app"),
+    );
+    write_pkg(&lib, "lib", "", &[("src/a.hex", "pub let a = 1\n")]);
+    std::fs::write(
+        lib.join("hex.toml"),
+        "[package]\nname = \"lib\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    let postgres = hex_in(
+        &lib,
+        &["publish", "--registry", "../reg", "--name", "hex/postgres"],
+    );
+    let tools = hex_in(
+        &lib,
+        &["publish", "--registry", "../reg", "--name", "hex/tools"],
+    );
+    assert_eq!((postgres.0, tools.0), (Some(1), Some(1)));
+    assert!(!reg.exists(), "nothing is written to the registry");
+    insta::assert_snapshot!("hex_scope_publish", format!("{}{}", postgres.2, tools.2));
+
+    // A package that still lists a built-in module, or has `[sql]`, is
+    // not published either, and is told why.
+    let old = root.path().join("old");
+    write_pkg(&old, "old", "", &[("src/a.hex", "pub let a = 1\n")]);
+    std::fs::write(
+        old.join("hex.toml"),
+        "[package]\nname = \"old\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n\n\
+         [sql]\nschemes = [\"old\"]\n\n[dependencies]\n\"hex/postgres\" = \"2.3\"\n",
+    )
+    .unwrap();
+    let listed = hex_in(&old, &["publish", "--registry", "../reg"]);
+    assert_eq!(listed.0, Some(1));
+    assert!(!reg.exists(), "nothing is written to the registry");
+    insta::assert_snapshot!("hex_scope_publish_old_manifest", listed.2);
+
+    publish_by_hand(&lib, &held, "hex/postgres", "1.0.0");
+    publish_by_hand(&lib, &held, "hex/mysql", "1.0.0");
+    write_pkg(&app, "app", "\n[registry]\npath = \"../held\"\n", &[]);
+    let before = std::fs::read_to_string(app.join("hex.toml")).unwrap();
+    let postgres = hex_in(&app, &["add", "hex/postgres"]);
+    let mysql = hex_in(&app, &["add", "hex/mysql@1.0"]);
+    assert_eq!((postgres.0, mysql.0), (Some(1), Some(1)));
+    assert_eq!(
+        std::fs::read_to_string(app.join("hex.toml")).unwrap(),
+        before
+    );
+    assert!(!app.join("hex.lock").exists());
+    insta::assert_snapshot!("hex_scope_add", format!("{}{}", postgres.2, mysql.2));
+}
+
+#[test]
+fn a_registry_is_no_source_for_the_hex_scope() {
+    // A registry made by hand holds `hex/mysql`, and a release of
+    // `acme/orm` that requires it. A program that lists `hex/mysql` is
+    // refused in its `hex.toml`, and one that reaches it through
+    // `acme/orm` when the versions are chosen: the package is never read.
+    runtime();
+    let root = TempDir::new("hex-scope-registry");
+    let (reg, cache, mysql, orm) = (
+        root.path().join("reg"),
+        root.path().join("cache"),
+        root.path().join("mysql"),
+        root.path().join("orm"),
+    );
+    write_pkg(
+        &mysql,
+        "mysql",
+        "",
+        &[("src/driver.hex", "pub let name = \"mysql\"\n")],
+    );
+    write_pkg(
+        &orm,
+        "orm",
+        "",
+        &[("src/table.hex", "pub let name = \"orm\"\n")],
+    );
+    publish_by_hand(&mysql, &reg, "hex/mysql", "1.0.0");
+    publish_by_hand(&orm, &reg, "acme/orm", "1.0.0");
+    let index = reg.join("acme/orm/index.toml");
+    let mut listed = std::fs::read_to_string(&index).unwrap();
+    listed.push_str("dependencies = { \"hex/mysql\" = \"1.0\" }\n");
+    std::fs::write(&index, listed).unwrap();
+
+    let build = |name: &str, dependency: &str| {
+        let app = root.path().join(name);
+        write_pkg(
+            &app,
+            name,
+            &format!("\n[dependencies]\n{dependency}\n\n[registry]\npath = \"../reg\"\n"),
+            &[("src/main.hex", &program("  Console.log(\"built\")"))],
+        );
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .env("HEX_CACHE", &cache)
+            .output()
+            .unwrap();
+        assert_eq!(built.status.code(), Some(1));
+        assert!(!app.join("hex.lock").exists(), "no version was chosen");
+        String::from_utf8_lossy(&built.stderr).into_owned()
+    };
+    let direct = build("direct", "\"hex/mysql\" = \"1.0\"");
+    let through = build("through", "\"acme/orm\" = \"1.0\"");
+    assert!(!cache.join("hex").exists(), "`hex/mysql` was not fetched");
+    insta::assert_snapshot!(format!("direct:\n{direct}\nthrough a package:\n{through}"));
 }
 
 /// `hex build` in `dir`: its status and what it wrote to standard error.

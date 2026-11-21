@@ -1,0 +1,25 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "format!(\"direct:\\n{direct}\\nthrough a package:\\n{through}\")"
+---
+direct:
+error: the `hex/` scope belongs to the compiler, which has no built-in module `hex/mysql`
+ --> hex.toml:7:1
+  |
+7 | "hex/mysql" = "1.0"
+  | ^^^^^^^^^^^
+  |
+  = help: remove this line; did you mean `hex/sql`? `Sql` is used by its name, and needs no line in `hex.toml`
+
+hex: could not read `hex.toml` (1 error)
+
+through a package:
+error: the `hex/` scope belongs to the compiler, which has no built-in module `hex/mysql`
+ --> hex.toml:7:14
+  |
+7 | "acme/orm" = "1.0"
+  |              ^^^^^ required by `through` → `acme/orm` 1.0.0
+  |
+  = help: the package that lists it has to drop that dependency; did you mean `hex/sql`? `Sql` is used by its name, and needs no line in `hex.toml`
+
+hex: could not read `hex.toml` (1 error)

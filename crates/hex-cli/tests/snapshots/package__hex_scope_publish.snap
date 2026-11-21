@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "format!(\"{}{}\", postgres.2, tools.2)"
+---
+hex publish: cannot publish `hex/postgres`: the `hex/` scope belongs to the compiler; publish it in a scope of your own, as in `--name acme/postgres`
+hex publish: cannot publish `hex/tools`: the `hex/` scope belongs to the compiler; publish it in a scope of your own, as in `--name acme/tools`

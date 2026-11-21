@@ -17,7 +17,8 @@ Usage: hex publish --registry <dir> [--name <id>] [--native-targets <targets>]
 Run it in a package directory. The package's `version` must be `x.y.z`,
 and every dependency must be a version, not a path. The registry gains
 `<id>/<version>.tar.gz` and a line in `<id>/index.toml`. `<id>` is
-`--name`, or `[package].name` when `--name` is left out. Publishing the
+`--name`, or `[package].name` when `--name` is left out. The scope `hex/`
+belongs to the compiler: a name in it is not published. Publishing the
 same checksum again does nothing. A different checksum for that version
 is an error: publish a new version.
 
@@ -51,7 +52,7 @@ pub fn run(args: &[String]) -> ExitCode {
             },
             "--name" => match args.next() {
                 Some(id) => name = Some(id.clone()),
-                None => return usage("`--name` needs a package id, as in `hex/postgres`"),
+                None => return usage("`--name` needs a package id, as in `acme/greet`"),
             },
             "--native-targets" => match args.next() {
                 Some(list) => native_targets = Some(list.clone()),

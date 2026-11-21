@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-db\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\\n\\\n             [db]\\ndialects = [\\\"postgres\\\"]\\n\\n[db.dev]\\nurl = \\\"sqlite:dev.db\\\"\\n\")"
+---
+error: `hex.toml` has no `[db]` section: the database is chosen in code
+ --> hex.toml:6:1
+  |
+6 | [db]
+  | ^^^^
+  |
+  = help: remove the section and its fields, and connect with the driver's module, as in `Postgres.connect(url)` or `Sqlite.connect(url)`
+
+error: `hex.toml` has no `[db.dev]` section: the database is chosen in code
+ --> hex.toml:9:1
+  |
+9 | [db.dev]
+  | ^^^^^^^^
+  |
+  = help: remove the section and its fields, and connect with the driver's module, as in `Postgres.connect(url)` or `Sqlite.connect(url)`
+
+hex: could not read `hex.toml` (2 errors)

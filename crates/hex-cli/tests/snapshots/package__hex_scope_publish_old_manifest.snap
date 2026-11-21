@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: listed.2
+---
+hex publish: `hex.toml` has no `[sql]` section: the database is chosen in code; `hex/postgres` is built into the compiler

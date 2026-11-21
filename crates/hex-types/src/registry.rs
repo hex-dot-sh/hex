@@ -14,6 +14,9 @@
 //! the user cache and never replaced; every use checks the archive's
 //! sha256 against the index and each extracted file against what was
 //! extracted.
+//!
+//! The scope `hex/` belongs to the compiler (D136): nothing is published
+//! under it, and a registry that holds such a name is not read for it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -38,9 +41,10 @@ struct Release {
 }
 
 /// Publishes the package in `dir` to the local registry `registry`.
-/// `id` is the registry name (`hex/postgres`); it defaults to the package
-/// name when empty. The same version with the same checksum is already
-/// published. A different checksum for that version is an error.
+/// `id` is the registry name (`acme/greet`); it defaults to the package
+/// name when empty. A name in the scope `hex/` is refused. The same
+/// version with the same checksum is already published. A different
+/// checksum for that version is an error.
 ///
 /// `extra` adds files built for the archive, such as the prebuilt
 /// libraries of a `[native]` crate (D89, D128, T145): a directory, and the
@@ -58,7 +62,7 @@ pub fn publish(
     let parsed = crate::manifest::parse(&text).map_err(|diagnostics| {
         diagnostics
             .into_iter()
-            .map(|d| d.primary.message)
+            .map(|d| d.message)
             .collect::<Vec<_>>()
             .join("; ")
     })?;
@@ -79,6 +83,13 @@ pub fn publish(
         None => parsed.name.clone(),
     };
     package_rel(&id)?;
+    if crate::manifest::hex_scope(&id).is_some() {
+        let rest = id.split_once('/').map_or(id.as_str(), |(_, rest)| rest);
+        return Err(format!(
+            "cannot publish `{id}`: the `hex/` scope belongs to the compiler; publish it in a \
+             scope of your own, as in `--name acme/{rest}`"
+        ));
+    }
     let mut dependencies = Vec::new();
     for dep in &parsed.dependencies {
         match &dep.source {
@@ -182,6 +193,9 @@ pub fn fetch(
     package_rel(id).map_err(|message| {
         Diagnostic::error(message, span).with_help("a package id is names separated by `/`")
     })?;
+    if let Some(refused) = compiler_scope(id, span) {
+        return Err(refused);
+    }
     if version.is_empty() || version.contains('/') || version.contains("..") {
         return Err(Diagnostic::error(
             format!("`{version}` is not a version in the registry"),
@@ -322,6 +336,9 @@ pub fn cached(id: &str, version: &str) -> Result<PathBuf, Diagnostic> {
         .with_help("run `hex build` once to fetch it")
     };
     let rel = package_rel(id).map_err(|_| missing())?;
+    if let Some(refused) = compiler_scope(id, Span::empty(0)) {
+        return Err(refused);
+    }
     // As `fetch`: a version from `hex.lock` is never a path (R15).
     if !is_exact_version(version) {
         return Err(missing());
@@ -345,7 +362,9 @@ pub fn cache_is_complete(packages: &BTreeMap<String, Solved>) -> bool {
         let Ok(rel) = package_rel(id) else {
             return false;
         };
-        if !is_exact_version(&solved.version) {
+        // A lock from before the scope `hex/` was closed: the registry is
+        // asked, and refuses the name.
+        if !is_exact_version(&solved.version) || crate::manifest::hex_scope(id).is_some() {
             return false;
         }
         let home = cache.join(rel);
@@ -682,6 +701,13 @@ struct Solver<'r, 'p> {
 
 impl Solver<'_, '_> {
     fn catalog(&mut self, need: &Need) -> Result<BTreeMap<String, Release>, SolveError> {
+        if let Some(refused) = compiler_scope(&need.id, need.span) {
+            let through = need.chain.join(" → ");
+            return Err(SolveError {
+                diagnostic: Box::new(refused.with_label(format!("required by {through}"))),
+                origin: need.origin,
+            });
+        }
         load_catalog(&mut self.catalogs, self.registry, &need.id, need.span).map_err(|diagnostic| {
             SolveError {
                 diagnostic: Box::new(diagnostic),
@@ -1321,8 +1347,27 @@ fn parse_lock(text: &str) -> Result<Lock, String> {
     Ok(Lock { manifest, packages })
 }
 
+/// The error for a package `id` in the scope `hex/`, which no registry
+/// and no cache is a source for (D136), whatever they hold.
+fn compiler_scope(id: &str, span: Span) -> Option<Diagnostic> {
+    let scope = crate::manifest::hex_scope(id)?;
+    Some(
+        Diagnostic::error(scope.message(id), span)
+            .with_help(scope.help(id, "the package that lists it has to drop that dependency")),
+    )
+}
+
+/// As [`compiler_scope`], for a caller that reports a line of text.
+fn refuse_compiler_scope(id: &str) -> Result<(), String> {
+    match crate::manifest::hex_scope(id) {
+        Some(scope) => Err(scope.message(id)),
+        None => Ok(()),
+    }
+}
+
 fn read_index(registry: &Registry, id: &str) -> Result<String, String> {
     let rel = package_rel(id)?;
+    refuse_compiler_scope(id)?;
     match registry {
         Registry::Dir(dir) => {
             let path = dir.join(&rel).join("index.toml");
@@ -1343,6 +1388,7 @@ fn read_index(registry: &Registry, id: &str) -> Result<String, String> {
 
 fn read_archive(registry: &Registry, id: &str, version: &str) -> Result<Vec<u8>, String> {
     let rel = package_rel(id)?;
+    refuse_compiler_scope(id)?;
     match registry {
         Registry::Dir(dir) => {
             let path = dir.join(&rel).join(format!("{version}.tar.gz"));
@@ -1699,6 +1745,40 @@ mod tests {
             hex_encode(&sha256(&vec![b'a'; 1_000_000])),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
+    }
+
+    #[test]
+    fn a_registry_is_not_read_for_the_hex_scope() {
+        // The index is there, with a release; the name is refused before
+        // any file is read, in any case of the scope.
+        let dir = std::env::temp_dir().join(format!("hex-registry-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let index = format!(
+            "[[release]]\nversion = \"1.0.0\"\nchecksum = \"{}\"\n",
+            "0".repeat(64)
+        );
+        for id in ["hex/mysql", "acme/mysql"] {
+            std::fs::create_dir_all(dir.join(id)).unwrap();
+            std::fs::write(dir.join(id).join("index.toml"), &index).unwrap();
+        }
+        let registry = Registry::Dir(dir.clone());
+        assert_eq!(
+            latest_version(&registry, "acme/mysql"),
+            Ok("1.0.0".to_string())
+        );
+        for id in ["hex/mysql", "Hex/mysql", "hex/postgres"] {
+            let refused = latest_version(&registry, id).unwrap_err();
+            assert!(!refused.contains("registry has no package"), "{refused}");
+            assert!(has_match(&registry, id, "1.0").is_err());
+            assert!(read_archive(&registry, id, "1.0.0").is_err());
+            let fetched = fetch(&registry, id, "1.0.0", Span::empty(0)).unwrap_err();
+            assert_eq!(fetched.message, refused);
+        }
+        assert_eq!(
+            latest_version(&registry, "hex/postgres").unwrap_err(),
+            "`hex/postgres` is built into the compiler"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

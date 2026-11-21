@@ -3,10 +3,11 @@
 //! A small subset of TOML: comments, quoted strings, one field per line,
 //! and an inline table on a dependency line. `[package]` needs `name`,
 //! `version` and `hex`. `[dependencies]` names other packages, either as
-//! a version (`"hex/postgres" = "2.3"`, which needs a registry) or as a
+//! a version (`"acme/greet" = "2.3"`, which needs a registry) or as a
 //! directory (`left = { path = "../left" }`). `as` chooses the module name
 //! when the default one collides (D73). `[modules]` gives a built-in
-//! module another name (`HexHttp = "hex/http"`, D138).
+//! module another name (`HexHttp = "hex/http"`, D138). The scope `hex/`
+//! belongs to the compiler, so no dependency is in it (D136).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,9 +63,6 @@ pub struct Parsed {
     /// `[native] crate`, the Cargo package directory relative to this
     /// file, if the section is present (T108).
     pub native: Option<String>,
-    /// `[sql] schemes`: the URL schemes this package's `connect` opens, as
-    /// a driver of `Sql.connect` (D87, T133).
-    pub sql_schemes: Vec<String>,
 }
 
 /// `path` is a directory; `url` is `https://` or `file://`.
@@ -72,6 +70,75 @@ pub struct Parsed {
 pub struct RegistryDecl {
     pub path: Option<(String, Span)>,
     pub url: Option<(String, Span)>,
+}
+
+/// Why a name in the scope `hex/` is no package (D136): the scope belongs
+/// to the compiler, so the name is a module it ships, or nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HexScope {
+    /// `hex/postgres`: the built-in module `Postgres`.
+    BuiltIn(&'static str),
+    /// `hex/array`: the core module `Array`, which has no path.
+    Core(String),
+    /// `hex/mysql`: no module, with the path of a built-in one close to it.
+    Unknown(Option<&'static str>),
+}
+
+/// What `id`, the name of a package, is in the scope `hex/`; `None` for a
+/// name in another scope or in none. The scope is read without case, as
+/// some file systems would read a registry's directories.
+pub fn hex_scope(id: &str) -> Option<HexScope> {
+    let (scope, rest) = id.split_once('/')?;
+    if !scope.eq_ignore_ascii_case("hex") {
+        return None;
+    }
+    if let Some(module) = stdlib::built_in(id) {
+        return Some(HexScope::BuiltIn(module));
+    }
+    let core = module_name(rest);
+    if !rest.contains('/') && is_core_name(&core) {
+        return Some(HexScope::Core(core));
+    }
+    Some(HexScope::Unknown(closest(id, stdlib::paths())))
+}
+
+impl HexScope {
+    /// The error for `id` where a package is named.
+    pub fn message(&self, id: &str) -> String {
+        match self {
+            HexScope::BuiltIn(_) => format!("`{id}` is built into the compiler"),
+            HexScope::Core(module) => {
+                format!("`{id}` is not a package: `{module}` is a core module")
+            }
+            HexScope::Unknown(_) => format!(
+                "the `hex/` scope belongs to the compiler, which has no built-in module `{id}`"
+            ),
+        }
+    }
+
+    /// What to do about it. `fix` is the step where the name was written:
+    /// `remove this line` in `[dependencies]`.
+    pub fn help(&self, id: &str, fix: &str) -> String {
+        let by_name = |module: &str| {
+            format!("`{module}` is used by its name, and needs no line in `hex.toml`")
+        };
+        match self {
+            HexScope::BuiltIn(module) => format!("{fix}; {}", by_name(module)),
+            HexScope::Core(module) => format!("{fix}; {}", by_name(module)),
+            HexScope::Unknown(Some(near)) => {
+                let module = stdlib::built_in(near).unwrap_or_default();
+                format!("{fix}; did you mean `{near}`? {}", by_name(module))
+            }
+            HexScope::Unknown(None) => {
+                let rest = id.split_once('/').map_or(id, |(_, rest)| rest);
+                format!(
+                    "{fix}; a package from a registry has a scope of its own, as in \
+                     `acme/{rest}`, and the standard library reference lists the built-in \
+                     modules"
+                )
+            }
+        }
+    }
 }
 
 /// One `hex.toml` and the errors in it.
@@ -523,14 +590,8 @@ fn walk_deps(
             continue;
         }
         if let Some(&package) = walk.seen.get(&canon) {
-            // Mounted already, with its schemes.
-            place(
-                walk,
-                dep,
-                &canon,
-                (package, Vec::new()),
-                (importer, from, file),
-            );
+            // Mounted already.
+            place(walk, dep, &canon, package, (importer, from, file));
             continue;
         }
         let text = match std::fs::read_to_string(&manifest) {
@@ -597,13 +658,7 @@ fn walk_deps(
             walk,
         );
         walk.stack.pop();
-        place(
-            walk,
-            dep,
-            &canon,
-            (package, parsed.sql_schemes.clone()),
-            (importer, from, file),
-        );
+        place(walk, dep, &canon, package, (importer, from, file));
     }
 }
 
@@ -621,7 +676,7 @@ fn place(
     walk: &mut Walk<'_>,
     dep: &DepDecl,
     dir: &Path,
-    (package, sql_schemes): (u32, Vec<String>),
+    package: u32,
     (importer, importer_dir, file): (u32, &Path, &SourceFile),
 ) {
     walk.aliases.push(Alias {
@@ -658,7 +713,6 @@ fn place(
             src: dir.join("src"),
             package,
             imported: vec![(importer, dep.module.clone())],
-            sql_schemes,
         },
     });
 }
@@ -843,7 +897,6 @@ enum Section {
     Registry,
     Modules,
     Native,
-    Sql,
     /// A section this compiler does not read. Its fields are skipped.
     Skip,
 }
@@ -865,10 +918,6 @@ struct Parser<'a> {
     registry_url: Option<(String, Span)>,
     native_header: Option<Span>,
     native_crate: Option<(String, Span)>,
-    sql_header: Option<Span>,
-    sql_schemes: Option<Vec<String>>,
-    /// `schemes` was written, and its error reported.
-    sql_failed: bool,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -897,9 +946,6 @@ impl<'a> Parser<'a> {
             registry_url: None,
             native_header: None,
             native_crate: None,
-            sql_header: None,
-            sql_schemes: None,
-            sql_failed: false,
             dep_keys: Vec::new(),
             deps: Vec::new(),
             opened_modules: false,
@@ -912,7 +958,6 @@ impl<'a> Parser<'a> {
         self.require();
         let registry = self.registry_decl();
         let native = self.native_decl();
-        let sql_schemes = self.sql_decl();
         self.modules_and_dependencies();
         self.diagnostics.sort_by_key(|d| d.primary.span.start);
         if self.diagnostics.is_empty() {
@@ -925,7 +970,6 @@ impl<'a> Parser<'a> {
                 modules: self.modules,
                 registry,
                 native,
-                sql_schemes,
             })
         } else {
             Err(self.diagnostics)
@@ -1080,18 +1124,16 @@ impl<'a> Parser<'a> {
             }
             return;
         }
-        if name == "sql" {
-            if self.sql_header.is_some() {
-                self.error(
-                    "duplicate section `[sql]`",
-                    span,
-                    "keep a single `[sql]` section",
-                );
-                self.section = Section::Skip;
-            } else {
-                self.sql_header = Some(span);
-                self.section = Section::Sql;
-            }
+        // The database is chosen in code (D140): neither section is read.
+        let top = name.split('.').next().unwrap_or(name);
+        if top == "sql" || top == "db" {
+            self.error(
+                format!("`hex.toml` has no `[{name}]` section: the database is chosen in code"),
+                span,
+                "remove the section and its fields, and connect with the driver's module, as \
+                 in `Postgres.connect(url)` or `Sqlite.connect(url)`",
+            );
+            self.section = Section::Skip;
             return;
         }
         if name.starts_with("native.") {
@@ -1110,7 +1152,7 @@ impl<'a> Parser<'a> {
                 format!("unknown section `[{name}]`"),
                 span,
                 "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
-                 `[registry]`, `[native]` and `[sql]`",
+                 `[registry]` and `[native]`",
             );
         }
         self.section = Section::Skip;
@@ -1157,10 +1199,6 @@ impl<'a> Parser<'a> {
             self.set_native(&key, key_span, value);
             return;
         }
-        if self.section == Section::Sql {
-            self.set_sql(&key, key_span);
-            return;
-        }
         let value = self.string_value();
         self.finish_line();
         self.set_field(&key, key_span, value);
@@ -1177,6 +1215,15 @@ impl<'a> Parser<'a> {
             return;
         }
         self.dep_keys.push(key.clone());
+        if let Some(scope) = hex_scope(&key) {
+            self.error(
+                scope.message(&key),
+                key_span,
+                scope.help(&key, "remove this line"),
+            );
+            self.skip_line();
+            return;
+        }
         if self.peek() == Some('{') {
             let Some(fields) = self.inline_table() else {
                 return;
@@ -1535,115 +1582,6 @@ impl<'a> Parser<'a> {
             return;
         }
         self.native_crate = Some((text, span));
-    }
-
-    /// `schemes = ["postgres", "postgresql"]` in `[sql]`.
-    fn set_sql(&mut self, key: &str, key_span: Span) {
-        if key != "schemes" {
-            self.skip_line();
-            self.error(
-                format!("unknown sql field `{key}`"),
-                key_span,
-                "`[sql]` has `schemes`, the URL schemes the package's `connect` opens",
-            );
-            return;
-        }
-        let start = self.i;
-        let Some(values) = self.string_array() else {
-            self.sql_failed = true;
-            self.skip_line();
-            return;
-        };
-        self.finish_line();
-        let span = self.span_at(start);
-        if self.sql_schemes.is_some() {
-            self.error(
-                "duplicate field `schemes`",
-                key_span,
-                "keep one `schemes` line",
-            );
-            return;
-        }
-        if values.is_empty() {
-            self.sql_failed = true;
-            self.error(
-                "`schemes` is empty",
-                span,
-                "name the URL schemes the driver opens, as in `[\"postgres\", \"postgresql\"]`",
-            );
-            return;
-        }
-        for scheme in &values {
-            let ok = scheme.starts_with(|c: char| c.is_ascii_lowercase())
-                && scheme
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c));
-            if !ok {
-                self.sql_failed = true;
-                self.error(
-                    format!("`{scheme}` is not a URL scheme"),
-                    span,
-                    "write it in lowercase, without `:` or `//`, as in `\"postgres\"`",
-                );
-                return;
-            }
-        }
-        self.sql_schemes = Some(values);
-    }
-
-    /// `[sql]` read: its schemes, or none without the section.
-    fn sql_decl(&mut self) -> Vec<String> {
-        let Some(header) = self.sql_header else {
-            return Vec::new();
-        };
-        match self.sql_schemes.clone() {
-            Some(schemes) => schemes,
-            None if self.sql_failed => Vec::new(),
-            None => {
-                self.error(
-                    "`[sql]` needs `schemes`",
-                    header,
-                    "add `schemes = [\"postgres\"]`, the URL schemes the package's `connect` opens",
-                );
-                Vec::new()
-            }
-        }
-    }
-
-    /// `["a", "b"]`, strings in brackets on one line. On failure the error
-    /// is recorded.
-    fn string_array(&mut self) -> Option<Vec<String>> {
-        let start = self.i;
-        if !self.eat('[') {
-            self.error(
-                "expected a list of strings",
-                Span::empty(start as u32),
-                "write it in brackets, as in `[\"postgres\", \"postgresql\"]`",
-            );
-            return None;
-        }
-        let mut values = Vec::new();
-        loop {
-            self.skip_horiz();
-            if self.eat(']') {
-                return Some(values);
-            }
-            let (value, _) = self.string_value()?;
-            values.push(value);
-            self.skip_horiz();
-            if self.eat(',') {
-                continue;
-            }
-            if self.eat(']') {
-                return Some(values);
-            }
-            self.error(
-                "unclosed list",
-                self.span_at(start),
-                "separate the strings with `,` and close the list with `]` on the same line",
-            );
-            return None;
-        }
     }
 
     fn native_decl(&mut self) -> Option<String> {

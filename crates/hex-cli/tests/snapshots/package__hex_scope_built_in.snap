@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-hex-scope\",\n\"[package]\\n\\\n             name = \\\"myapp\\\"\\n\\\n             version = \\\"0.1.0\\\"\\n\\\n             hex = \\\"0.1\\\"\\n\\\n             \\n\\\n             [dependencies]\\n\\\n             \\\"hex/postgres\\\" = \\\"2.3\\\"\\n\\\n             \\\"hex/http\\\" = { path = \\\"../http\\\", as = \\\"Web\\\" }\\n\\\n             \\n\\\n             [registry]\\n\\\n             path = \\\"reg\\\"\\n\")"
+---
+error: `hex/postgres` is built into the compiler
+ --> hex.toml:7:1
+  |
+7 | "hex/postgres" = "2.3"
+  | ^^^^^^^^^^^^^^
+  |
+  = help: remove this line; `Postgres` is used by its name, and needs no line in `hex.toml`
+
+error: `hex/http` is built into the compiler
+ --> hex.toml:8:1
+  |
+8 | "hex/http" = { path = "../http", as = "Web" }
+  | ^^^^^^^^^^
+  |
+  = help: remove this line; `Http` is used by its name, and needs no line in `hex.toml`
+
+hex: could not read `hex.toml` (2 errors)

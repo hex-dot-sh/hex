@@ -1,0 +1,37 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-hex-scope-2\",\n\"[package]\\n\\\n             name = \\\"myapp\\\"\\n\\\n             version = \\\"0.1.0\\\"\\n\\\n             hex = \\\"0.1\\\"\\n\\\n             \\n\\\n             [dependencies]\\n\\\n             \\\"hex/mysql\\\" = \\\"1.0\\\"\\n\\\n             \\\"hex/htpp\\\" = \\\"1.0\\\"\\n\\\n             \\\"hex/array\\\" = \\\"1.0\\\"\\n\\\n             \\\"Hex/redis-client\\\" = { version = \\\"1.0\\\", as = \\\"Redis\\\" }\\n\")"
+---
+error: the `hex/` scope belongs to the compiler, which has no built-in module `hex/mysql`
+ --> hex.toml:7:1
+  |
+7 | "hex/mysql" = "1.0"
+  | ^^^^^^^^^^^
+  |
+  = help: remove this line; did you mean `hex/sql`? `Sql` is used by its name, and needs no line in `hex.toml`
+
+error: the `hex/` scope belongs to the compiler, which has no built-in module `hex/htpp`
+ --> hex.toml:8:1
+  |
+8 | "hex/htpp" = "1.0"
+  | ^^^^^^^^^^
+  |
+  = help: remove this line; did you mean `hex/http`? `Http` is used by its name, and needs no line in `hex.toml`
+
+error: `hex/array` is not a package: `Array` is a core module
+ --> hex.toml:9:1
+  |
+9 | "hex/array" = "1.0"
+  | ^^^^^^^^^^^
+  |
+  = help: remove this line; `Array` is used by its name, and needs no line in `hex.toml`
+
+error: the `hex/` scope belongs to the compiler, which has no built-in module `Hex/redis-client`
+  --> hex.toml:10:1
+   |
+10 | "Hex/redis-client" = { version = "1.0", as = "Redis" }
+   | ^^^^^^^^^^^^^^^^^^
+   |
+   = help: remove this line; a package from a registry has a scope of its own, as in `acme/redis-client`, and the standard library reference lists the built-in modules
+
+hex: could not read `hex.toml` (4 errors)

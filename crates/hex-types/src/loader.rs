@@ -405,9 +405,6 @@ pub struct DepRoot {
     /// The packages that declare it, each with the module name its
     /// `hex.toml` gives it. Only those see it (D80).
     pub imported: Vec<(u32, String)>,
-    /// `[sql] schemes` of its `hex.toml`: it is a driver for those URLs of
-    /// `Sql.connect` (D87, T133).
-    pub sql_schemes: Vec<String>,
 }
 
 /// A built-in module under another name (D138): `HexHttp = "hex/http"` in

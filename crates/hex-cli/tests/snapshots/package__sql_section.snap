@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-sql\",\n\"[package]\\nname = \\\"demo\\\"\\nversion = \\\"0.1.0\\\"\\nhex = \\\"0.1\\\"\\n\\n\\\n             [sql]\\nschemes = [\\\"postgres\\\", \\\"postgresql\\\"]\\ndrivers = \\\"x\\\"\\n\")"
+---
+error: `hex.toml` has no `[sql]` section: the database is chosen in code
+ --> hex.toml:6:1
+  |
+6 | [sql]
+  | ^^^^^
+  |
+  = help: remove the section and its fields, and connect with the driver's module, as in `Postgres.connect(url)` or `Sqlite.connect(url)`
+
+hex: could not read `hex.toml` (1 error)

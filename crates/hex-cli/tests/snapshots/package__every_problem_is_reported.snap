@@ -1,6 +1,6 @@
 ---
 source: crates/hex-cli/tests/package.rs
-expression: "manifest_error(\"e-all\",\n\"[package]\\n\\\n         name = \\\"a/b\\\"\\n\\\n         version = \\\"\\\"\\n\\\n         hex = \\\"9\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"hex/postgres\\\" = \\\"2.3\\\"\\n\\\n         \\n\\\n         [native]\\n\\\n         extra = \\\"no\\\"\\n\")"
+expression: "manifest_error(\"e-all\",\n\"[package]\\n\\\n         name = \\\"a/b\\\"\\n\\\n         version = \\\"\\\"\\n\\\n         hex = \\\"9\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"acme/postgres\\\" = \\\"2.3\\\"\\n\\\n         \\n\\\n         [native]\\n\\\n         extra = \\\"no\\\"\\n\")"
 ---
 error: `a/b` is not a valid package name
  --> hex.toml:2:8
