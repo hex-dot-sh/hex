@@ -163,6 +163,80 @@ pub enum DefKind {
     Trait,
 }
 
+/// What a module name stands for where it is written (reference §9): a
+/// name is looked for in the package's own files and its `hex.toml`, then
+/// among the built-in modules, then among the core modules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModuleOrigin {
+    /// A file of the package the name is written in, as that package
+    /// names it: `src/web/Http.hex`.
+    Own { file: String },
+    /// A dependency, by the name its package has in `hex.toml`: the
+    /// package itself (`Postgres` in `Postgres.Pool`), or with `module`
+    /// one of its modules (`Pool`).
+    Dependency { package: String, module: bool },
+    /// A built-in module: its path, `hex/http`, and its usual name,
+    /// `Http`, which `[modules]` of `hex.toml` may have changed.
+    BuiltIn { path: String, module: String },
+    /// A core module, which has no path.
+    Core,
+    /// `Test`, `Bench` or `Fuzz`: built in, for test files alone.
+    Tests,
+    /// A `module X = { ... }` or a trait, which its definition describes.
+    Nested,
+}
+
+impl ModuleOrigin {
+    /// What the standard library's module `module` is, by its usual name.
+    pub fn of_stdlib(module: &str) -> ModuleOrigin {
+        if TEST_MODULES.contains(&module) {
+            return ModuleOrigin::Tests;
+        }
+        match stdlib::path(module) {
+            Some(path) => ModuleOrigin::BuiltIn {
+                path: path.to_string(),
+                module: module.to_string(),
+            },
+            None => ModuleOrigin::Core,
+        }
+    }
+
+    /// One line for an editor, for a module written as `name`; `None` for
+    /// a nested module, whose definition says what it is.
+    pub fn describe(&self, name: &str) -> Option<String> {
+        Some(match self {
+            ModuleOrigin::Own { file } => format!("module of this package, `{file}`"),
+            ModuleOrigin::Dependency {
+                package,
+                module: false,
+            } => format!("dependency `{package}`"),
+            ModuleOrigin::Dependency {
+                package,
+                module: true,
+            } => format!("module of the dependency `{package}`"),
+            ModuleOrigin::BuiltIn { path, module } if module == name => {
+                format!("built-in module `{path}`")
+            }
+            ModuleOrigin::BuiltIn { path, module } => {
+                format!("built-in module `{path}`, usually named `{module}`")
+            }
+            ModuleOrigin::Core => "core module".to_string(),
+            ModuleOrigin::Tests => "built-in module, for test files only".to_string(),
+            ModuleOrigin::Nested => return None,
+        })
+    }
+}
+
+/// A module name in a path, for an editor: `Http` in `Http.serve`, in
+/// `open Http` and in `Http.Response.t`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleUse {
+    /// The module's definition; `None` for the name of a dependency alone,
+    /// which is a package of modules.
+    pub def: Option<DefId>,
+    pub origin: ModuleOrigin,
+}
+
 #[derive(Debug, Default)]
 pub struct Resolution {
     pub defs: Vec<Def>,
@@ -170,6 +244,13 @@ pub struct Resolution {
     /// name: values and constructors in expressions and patterns, types and
     /// type variables. Names left for module resolution are absent.
     pub uses: HashMap<Span, DefId>,
+    /// What each module name that starts a path in the main file stands
+    /// for, by the span of the name: the file modules and the names in
+    /// scope that [`Resolution::uses`] leaves out, and the name of a
+    /// dependency. Kept apart from `uses`, so that the uses of a value or
+    /// a type are what they were; an editor reads it for hover and go to
+    /// definition.
+    pub module_uses: HashMap<Span, ModuleUse>,
     /// The definition each binding creates, by the span of the bound name.
     pub bindings: HashMap<Span, DefId>,
     /// The `/** */` comment of a definition, markers included (T111, D103).
@@ -397,8 +478,11 @@ pub fn resolve_program_at(
     resolver.res
 }
 
-/// Resolves every module in `modules` without its tests, for `hex doc`.
-/// A module's own dependencies are loaded when its items name them.
+/// Resolves every module in `modules` without its tests, and every module
+/// that ships with the compiler, for `hex doc`. A module's own
+/// dependencies are loaded when its items name them. A built-in or core
+/// module whose name a module of the package has is read apart from that
+/// one, so both are in [`Resolution::files`] with the same path.
 pub fn resolve_modules(
     root: &SourceFile,
     loader: &mut dyn Loader,
@@ -411,6 +495,9 @@ pub fn resolve_modules(
     let at = Span::empty(0);
     for module in modules {
         resolver.file_module(module, at);
+    }
+    for module in stdlib::names() {
+        resolver.stdlib_module(module, at);
     }
     resolver.res
 }
@@ -908,6 +995,7 @@ impl<'a> Resolver<'a> {
             Some(id) => (id, 1),
             None => self.root_module(segments)?,
         };
+        self.note_module(&segments[consumed - 1], module);
         if consumed == 1 {
             if let Some(diagnostic) = self.outside_tests(module, first) {
                 self.report(diagnostic);
@@ -918,6 +1006,70 @@ impl<'a> Resolver<'a> {
             module = self.member(module, &segments[..index], Ns::Module, name)?;
         }
         Some(module)
+    }
+
+    /// Records what the module name `name` stands for, for an editor. Only
+    /// the main file is asked about, so only its names are kept.
+    fn note_module(&mut self, name: &Name, module: DefId) {
+        if self.file != 0 {
+            return;
+        }
+        let origin = self.module_origin(module);
+        let noted = ModuleUse {
+            def: Some(module),
+            origin,
+        };
+        self.res.module_uses.insert(name.span, noted);
+    }
+
+    /// The same for `name`, a dependency: a package of modules.
+    fn note_package(&mut self, name: &Name) {
+        if self.file != 0 {
+            return;
+        }
+        let importer = self.package_of(self.file);
+        let mounted =
+            (self.loader.dependency(importer, &name.text)).unwrap_or_else(|| name.text.clone());
+        let package = self.loader.package(&[mounted]);
+        let package = (self.loader.package_name(package)).unwrap_or_else(|| name.text.clone());
+        let origin = ModuleOrigin::Dependency {
+            package,
+            module: false,
+        };
+        self.res
+            .module_uses
+            .insert(name.span, ModuleUse { def: None, origin });
+    }
+
+    /// What `module` is to the file being resolved.
+    fn module_origin(&mut self, module: DefId) -> ModuleOrigin {
+        let def = self.res.def(module);
+        // The module of a file has no name of its own in that file.
+        if def.kind != DefKind::Module || def.span.is_some() {
+            return ModuleOrigin::Nested;
+        }
+        let file = def.file;
+        let name = (self.res.file_modules.get(file as usize))
+            .cloned()
+            .unwrap_or_default();
+        if self.res.stdlib_files.contains(&file) {
+            return ModuleOrigin::of_stdlib(&name);
+        }
+        let package = self.package_of(file);
+        if package != self.package_of(self.file) {
+            let mounted = name.split('.').next().unwrap_or_default().to_string();
+            let package = self.loader.package_name(package).unwrap_or(mounted);
+            return ModuleOrigin::Dependency {
+                package,
+                module: true,
+            };
+        }
+        let path: Vec<String> = name.split('.').map(str::to_string).collect();
+        let file = self.loader.shown_file(&path).unwrap_or_else(|| {
+            let file = (self.res.file_names.get(file as usize)).map_or("", String::as_str);
+            file.strip_prefix("./").unwrap_or(file).to_string()
+        });
+        ModuleOrigin::Own { file }
     }
 
     /// The error for naming `module` as `name` when it is `Test`, `Bench`
@@ -1055,6 +1207,9 @@ impl<'a> Resolver<'a> {
                 FileState::Loading(_) => return None,
                 FileState::Done(id) => return Some((id, path.len())),
                 FileState::Dir => {
+                    if path.len() == 1 {
+                        self.note_package(first);
+                    }
                     let Some((next, more)) = rest.split_first() else {
                         let text = path.join(".");
                         self.report(
@@ -1200,6 +1355,11 @@ impl<'a> Resolver<'a> {
                 "`{name}` here is `{file_name}`, which hides the built-in module `{name}`; to \
                  use both, give the built-in module another name in `[modules]` of `hex.toml`, \
                  as in `Hex{name} = \"{built_in}\"`"
+            ),
+            // `Test`, `Bench` and `Fuzz` have no path to rename them by.
+            None if TEST_MODULES.contains(&name.as_str()) => format!(
+                "`{name}` here is `{file_name}`, which hides the built-in module `{name}` of \
+                 test files; to use the built-in module, rename the file"
             ),
             _ => format!(
                 "`{name}` here is `{file_name}`, which hides the core module `{name}`; to use \

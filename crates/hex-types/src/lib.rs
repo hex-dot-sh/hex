@@ -18,7 +18,7 @@ mod suggest;
 pub mod types;
 
 pub use check::{check, check_main, Checked};
-pub use complete::{complete, signature_help, Completion, SignatureHelp};
+pub use complete::{complete, signature_help, Completion, ModuleName, SignatureHelp};
 pub use ide::{
     analyze, definition, definition_place, document_symbols, file_symbols, hover, inlay_hints,
     occurrences, references, type_definition, Analysis, Hover, InlayHint, Place, SourceLoc, Symbol,
@@ -31,7 +31,7 @@ pub use loader::{
 pub use resolve::{
     doc_examples, is_bench_name, is_example_name, is_fuzz_name, is_test_name, resolve,
     resolve_modules, resolve_program, resolve_tests, ClosureMark, Def, DefId, DefKind, LoadedFile,
-    Members, Resolution,
+    Members, ModuleOrigin, ModuleUse, Resolution,
 };
 pub use types::{
     flag_name, CtorPayload, CtorType, DeclBody, FieldType, FlagField, JsonDefault, JsonField,

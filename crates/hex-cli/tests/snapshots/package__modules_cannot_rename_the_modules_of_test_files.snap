@@ -1,0 +1,29 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-mod-tests\",\n&modules_manifest(\"Check = \\\"hex/test\\\"\\nTimer = \\\"hex/bench\\\"\\nRandom = \\\"hex/fuzz\\\"\\n\"))"
+---
+error: `Test` exists only in test files, and has no path
+ --> hex.toml:7:9
+  |
+7 | Check = "hex/test"
+  |         ^^^^^^^^^^
+  |
+  = help: remove this line; `Test` is used by its own name in a `.test.hex` file, and cannot be given another name
+
+error: `Bench` exists only in test files, and has no path
+ --> hex.toml:8:9
+  |
+8 | Timer = "hex/bench"
+  |         ^^^^^^^^^^^
+  |
+  = help: remove this line; `Bench` is used by its own name in a `.test.hex` file, and cannot be given another name
+
+error: `Fuzz` exists only in test files, and has no path
+ --> hex.toml:9:10
+  |
+9 | Random = "hex/fuzz"
+  |          ^^^^^^^^^^
+  |
+  = help: remove this line; `Fuzz` is used by its own name in a `.test.hex` file, and cannot be given another name
+
+hex: could not read `hex.toml` (3 errors)

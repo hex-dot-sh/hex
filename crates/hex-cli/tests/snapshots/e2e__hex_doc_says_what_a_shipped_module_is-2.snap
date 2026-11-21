@@ -1,0 +1,14 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: "shown.join(\"\\n\")"
+---
+<h1>shop</h1>
+<h2>shop</h2>
+<li><a href="shop/Array.html">Array</a></li>
+<li><a href="shop/Http.html">Http</a></li>
+<h2>std</h2>
+<li><a href="std/Array.html">Array</a> (core module)</li>
+<li><a href="std/Env.html">Env</a> <code>hex/env</code></li>
+<li><a href="std/Http.html">hex/http</a></li>
+<li><a href="std/Map.html">Map</a></li>
+<li><a href="std/Test.html">Test</a></li>

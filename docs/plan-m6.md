@@ -703,7 +703,7 @@ cek Linux hanya diperlukan di T226.
     miliknya sendiri yang usang sesudah satu teks bantuan diubah;
     sesudah dibetulkan file test itu lolos. `-cover` belum ada, jadi
     tidak ada yang disesuaikan.
-- [ ] **T224: Tooling untuk modul bawaan** (D138):
+- [x] **T224: Tooling untuk modul bawaan** (D138):
   - LSP: hover pada nama modul menampilkan asalnya (`hex/http`, paket
     sendiri, atau dependency) dan dokumen modulnya (`/*** */` di awal
     file, yang sejak T191 sudah ada di `SourceModule.doc` dan dipakai
@@ -712,6 +712,30 @@ cek Linux hanya diperlukan di T226.
   - `hex doc`: halaman modul bawaan menampilkan path-nya.
 
   Test: test LSP untuk hover dan completion; snapshot `hex doc`.
+
+  Catatan hasil (2026-11-21):
+  - **Nama modul dicatat sendiri** di `Resolution.module_uses`, dengan
+    asalnya (`ModuleOrigin`: modul paket dengan file-nya, dependency,
+    modul bawaan dengan path-nya, modul inti, modul file test, modul
+    bersarang). `Resolution.uses` tidak berubah, jadi "find references"
+    dan rename untuk nilai dan tipe tetap seperti sebelumnya.
+  - **Hover** pada nama modul menampilkan asal itu dan dokumen modulnya
+    (`/*** */`, atau `/** */` untuk modul bersarang). **Go to
+    definition** membuka file-nya, juga file `lib/` milik compiler.
+  - **Completion** menawarkan modul yang benar-benar ada, dengan
+    asalnya sebagai keterangan, dan tidak menawarkan modul bawaan yang
+    namanya tertutup. Nama modul yang belum dibuat (`Toml`, `Path`,
+    `Regex`, `Iter`) tidak lagi ditawarkan.
+  - **`hex doc`:** halaman modul bawaan menampilkan path-nya, modul inti
+    disebut modul inti, modul yang tertutup tetap punya halaman, dan di
+    index modul bawaan yang tertutup ditulis dengan path-nya saja.
+  - **`Test`, `Bench`, `Fuzz` tidak punya path:** `[modules]` dan
+    `[dependencies]` menolak `hex/test`, `hex/bench` dan `hex/fuzz`.
+  - **Batasan:** belum ada file `lib/` yang punya `/*** */`, jadi hover
+    modul bawaan belum menampilkan dokumen (T192); references dan
+    rename pada nama modul belum ada; tipe di tanda tangan masih
+    dicetak dengan nama asli modulnya (batasan T222).
+  - `cargo test` penuh (sub-agen): 804 lolos.
 - [ ] **T225: Migrasi dan penutupan:**
   - `fsError`, `flagError` dan `httpError` pindah dari `prelude.hex` ke
     `Fs`, `Flag` dan `Http` (D136 k; digeser dari T220), dan nama global

@@ -13,7 +13,7 @@ use hex_syntax::{parse, SourceFile, Span};
 use crate::check::check;
 use crate::ide::{print_scheme, print_type, Analysis, SymbolKind};
 use crate::loader::Loader;
-use crate::resolve::{resolve_program_at, DefId, DefKind, STDLIB_MODULES, TEST_MODULES};
+use crate::resolve::{resolve_program_at, DefId, DefKind, ModuleOrigin, TEST_MODULES};
 use crate::types::{substitute, DeclBody, Param, TyCon, Type};
 use hex_syntax::ast::Visibility;
 
@@ -27,6 +27,14 @@ pub struct Completion {
     pub detail: Option<String>,
     /// What replaces the name being typed.
     pub insert: String,
+}
+
+/// A module name a file may start a path with, and what it stands for in
+/// that file's package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleName {
+    pub name: String,
+    pub origin: ModuleOrigin,
 }
 
 /// The call around the cursor.
@@ -62,13 +70,15 @@ fn is_name_char(c: char) -> bool {
 
 /// The completions at byte `offset` of `text`, the file `name`. `modules`
 /// are the module names the file may start a path with besides those in
-/// scope: its package's files and dependencies.
+/// scope and those that ship with the compiler: its package's files and
+/// the names of its `hex.toml`. Each hides a built-in or core module of
+/// the same name, which is then not offered.
 pub fn complete(
     text: &str,
     offset: u32,
     name: &str,
     loader: &mut dyn Loader,
-    modules: &[String],
+    modules: &[ModuleName],
 ) -> Vec<Completion> {
     let offset = (offset as usize).min(text.len());
     let before = &text[..offset];
@@ -188,8 +198,10 @@ fn item(analysis: &Analysis, label: &str, id: DefId, insert: String) -> Completi
     }
 }
 
-/// The names in scope, and the modules a path may start with.
-fn scope_items(analysis: &Analysis, modules: &[String]) -> Vec<Completion> {
+/// The names in scope, and the modules a path may start with, each with
+/// what it is: a module of the package, a name of its `hex.toml`, a
+/// built-in module with its path, or a core module.
+fn scope_items(analysis: &Analysis, modules: &[ModuleName]) -> Vec<Completion> {
     let mut out = Vec::new();
     for (name, id) in analysis.resolution.scope_at.iter().flatten() {
         let def = analysis.resolution.def(*id);
@@ -200,21 +212,24 @@ fn scope_items(analysis: &Analysis, modules: &[String]) -> Vec<Completion> {
     }
     // `Test` and `Bench` are modules in a test file only.
     let tests = crate::loader::is_test_file(analysis.file.name());
-    let mut extra: Vec<&str> = (STDLIB_MODULES.iter().copied())
+    let shipped = crate::stdlib::names()
         .filter(|module| tests || !TEST_MODULES.contains(module))
-        .collect();
-    extra.extend(modules.iter().map(String::as_str));
-    for module in extra {
+        .map(|module| (module, ModuleOrigin::of_stdlib(module)));
+    // The package's names come first: a module that ships with the
+    // compiler is not what a name means once the package has that name.
+    let named = (modules.iter()).map(|module| (module.name.as_str(), module.origin.clone()));
+    for (module, origin) in named.chain(shipped) {
         if out
             .iter()
             .any(|c| c.label == module && c.kind == SymbolKind::Module)
         {
             continue;
         }
+        let detail = (origin.describe(module)).unwrap_or_else(|| format!("module {module}"));
         out.push(Completion {
             label: module.to_string(),
             kind: SymbolKind::Module,
-            detail: Some(format!("module {module}")),
+            detail: Some(detail),
             insert: module.to_string(),
         });
     }

@@ -1,0 +1,83 @@
+---
+source: crates/hex-types/tests/ide.rs
+expression: "module_dump(\"\\\nopen Geometry\n     ^open\nlet p = Geometry.origin\n        ^own\n               ^justAfter\nlet q: Geometry.point = p\n       ^inType\nlet n = Geometry.Shape.sides\n                 ^nestedInFile\nlet len = Array.length([1])\n          ^core\nlet home = Env.get(\\\"HOME\\\")\n           ^builtIn\nlet log = Http.Middleware.logger\n          ^first\n               ^second\nlet top = I32.maxValue\n          ^fromTemplate\n/** Things of this file. */\nmodule Local = {\n  let one = 1\n}\nlet l = Local.one\n        ^nestedHere\ntrait Bag = {\n  let first: self => int\n}\nlet f = Bag.first\n        ^trait\nlet missing = Geometry.nowhere\n              ^withAnError\n\",\n&[(\"shapes/Geometry.hex\", geometry)],)"
+---
+open
+  hover: module Geometry
+  is: module of this package, `shapes/Geometry.hex`
+  doc: Points in the plane.
+  doc: 
+  doc: Distances are Euclidean.
+  def: Geometry.hex:1:1-1:1
+  refs: 0
+own
+  hover: module Geometry
+  is: module of this package, `shapes/Geometry.hex`
+  doc: Points in the plane.
+  doc: 
+  doc: Distances are Euclidean.
+  def: Geometry.hex:1:1-1:1
+  refs: 0
+justAfter
+  hover: module Geometry
+  is: module of this package, `shapes/Geometry.hex`
+  doc: Points in the plane.
+  doc: 
+  doc: Distances are Euclidean.
+  def: Geometry.hex:1:1-1:1
+  refs: 0
+inType
+  hover: module Geometry
+  is: module of this package, `shapes/Geometry.hex`
+  doc: Points in the plane.
+  doc: 
+  doc: Distances are Euclidean.
+  def: Geometry.hex:1:1-1:1
+  refs: 0
+nestedInFile
+  hover: module Shape
+  doc: Shapes with corners.
+  def: Geometry.hex:10:12-10:17
+  refs: 2
+core
+  hover: module Array
+  is: core module
+  def: core/array.hex, at its start
+  refs: 0
+builtIn
+  hover: module Env
+  is: built-in module `hex/env`
+  def: hex/env.hex, at its start
+  refs: 0
+first
+  hover: module Http
+  is: built-in module `hex/http`
+  def: hex/http.hex, at its start
+  refs: 0
+second
+  hover: module Middleware
+  def: hex/http.hex, at `Middleware`
+  refs: 2
+fromTemplate
+  hover: module I32
+  is: core module
+  def: core/integer.hex, at its start
+  refs: 0
+nestedHere
+  hover: module Local
+  doc: Things of this file.
+  def: main.hex:10:8-10:13
+  refs: 0
+trait
+  hover: trait Bag
+  def: main.hex:14:7-14:10
+  refs: 0
+withAnError
+  hover: module Geometry
+  is: module of this package, `shapes/Geometry.hex`
+  doc: Points in the plane.
+  doc: 
+  doc: Distances are Euclidean.
+  def: Geometry.hex:1:1-1:1
+  refs: 0
+error: `Geometry` has no value `nowhere`

@@ -3425,6 +3425,24 @@ fn modules_values_are_paths_of_built_in_modules() {
 }
 
 #[test]
+fn modules_cannot_rename_the_modules_of_test_files() {
+    // `Test`, `Bench` and `Fuzz` exist in test files alone and have no
+    // path, so `[modules]` cannot give them another name.
+    insta::assert_snapshot!(manifest_error(
+        "e-mod-tests",
+        &modules_manifest("Check = \"hex/test\"\nTimer = \"hex/bench\"\nRandom = \"hex/fuzz\"\n")
+    ));
+    // Nor is one of them a package.
+    insta::assert_snapshot!(manifest_error(
+        "e-dep-tests",
+        &format!(
+            "{}\n[dependencies]\n\"hex/test\" = \"1.0\"\n",
+            manifest("demo")
+        )
+    ));
+}
+
+#[test]
 fn modules_names_are_new_module_names() {
     // D138: the name of a `[modules]` line is an uppercase module name
     // that is no core module, is written once, and is not the module of
@@ -3789,10 +3807,12 @@ fn test_files_named_as_before_are_an_error() {
 #[test]
 fn test_modules_are_only_in_test_files() {
     // `Test`, `Bench` and `Fuzz` are modules in `.test.hex` files only:
-    // not in the program's own files, under a name from `[modules]` or
-    // not, nor in a dependency's. The package's own `Fuzz.hex` is its
-    // module, as any other name. `hex test` says the same of the module
-    // a test file tests, and the test file itself names all three.
+    // not in the program's own files, nor in a dependency's (`[modules]`
+    // cannot give them another name: see
+    // `modules_cannot_rename_the_modules_of_test_files`). The package's
+    // own `Fuzz.hex` is its module, as any other name. `hex test` says
+    // the same of the module a test file tests, and the test file itself
+    // names all three.
     runtime();
     let root = TempDir::new("test-only");
     let app = root.path().join("app");
@@ -3808,12 +3828,12 @@ fn test_modules_are_only_in_test_files() {
     write_pkg(
         &app,
         "app",
-        "\n[dependencies]\nlib = { path = \"../lib\" }\n\n[modules]\nCheck = \"hex/test\"\n",
+        "\n[dependencies]\nlib = { path = \"../lib\" }\n",
         &[
             (
                 "src/main.hex",
                 &program(
-                    "  Test.equal(Store.size, 2)\n  Check.equal(Fuzz.seed, 7)\n  \
+                    "  Test.equal(Store.size, 2)\n  Test.equal(Fuzz.seed, 7)\n  \
                      Lib.Timing.run(() => ())\n",
                 ),
             ),
@@ -3824,7 +3844,7 @@ fn test_modules_are_only_in_test_files() {
             ("src/Fuzz.hex", "pub let seed = 7\n"),
             (
                 "src/Store.test.hex",
-                "let testRows = () => Check.equal(Array.length(rows), size)\n\
+                "let testRows = () => Test.equal(Array.length(rows), size)\n\
                  let benchRows = () => Bench.loop(() => Array.length(rows))\n",
             ),
         ],

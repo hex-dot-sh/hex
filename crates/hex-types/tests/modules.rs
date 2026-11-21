@@ -394,6 +394,16 @@ fn a_file_of_the_package_hides_the_stdlib() {
 }
 
 #[test]
+fn a_file_of_the_package_hides_a_module_of_test_files() {
+    // `Test` has no path, so `[modules]` cannot give it another name: the
+    // help says to rename the file.
+    insta::assert_snapshot!(program(
+        "let own = Test.size\nlet check = Test.equal(1, 1)\n",
+        &[("Test.hex", "pub let size = 1\n")],
+    ));
+}
+
+#[test]
 fn closures_across_files() {
     insta::assert_snapshot!(program(
         "let sum = (xs: array<int>) => {\n  let mut total = 0\n  \

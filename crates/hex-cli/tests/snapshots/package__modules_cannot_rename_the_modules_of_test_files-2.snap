@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "manifest_error(\"e-dep-tests\",\n&format!(\"{}\\n[dependencies]\\n\\\"hex/test\\\" = \\\"1.0\\\"\\n\", manifest(\"demo\")))"
+---
+error: `hex/test` is not a package: `Test` is built in, for test files
+ --> hex.toml:7:1
+  |
+7 | "hex/test" = "1.0"
+  | ^^^^^^^^^^
+  |
+  = help: remove this line; `Test` is used by its name in a `.test.hex` file, and needs no line in `hex.toml`
+
+hex: could not read `hex.toml` (1 error)

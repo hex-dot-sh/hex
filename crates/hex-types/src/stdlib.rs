@@ -451,30 +451,54 @@ pub fn module(name: &str) -> Option<(&'static str, &'static str)> {
         .map(|(_, file, text)| (*file, *text))
 }
 
-/// The path of the built-in module `name`, such as `hex/http` for `Http`
-/// (D136). `None` for a core module, which has none, and for a name that
-/// is no module of the compiler's.
-pub fn path(name: &str) -> Option<&'static str> {
+/// The built-in modules that have a path: every one but `Test`, `Bench`
+/// and `Fuzz`, which exist in test files alone and cannot be renamed.
+fn with_paths() -> impl Iterator<Item = (&'static str, &'static str)> {
     BUILT_IN
         .iter()
-        .find(|(module, ..)| *module == name)
-        .and_then(|(_, file, _)| file.strip_suffix(".hex"))
+        .filter(|(module, ..)| !crate::resolve::TEST_MODULES.contains(module))
+        .filter_map(|(module, file, _)| Some((*module, file.strip_suffix(".hex")?)))
+}
+
+/// The path of the built-in module `name`, such as `hex/http` for `Http`
+/// (D136). `None` for a core module, which has none, for `Test`, `Bench`
+/// and `Fuzz`, which only a test file sees, and for a name that is no
+/// module of the compiler's.
+pub fn path(name: &str) -> Option<&'static str> {
+    with_paths()
+        .find(|(module, _)| *module == name)
+        .map(|(_, path)| path)
 }
 
 /// The built-in module at `path`: `Http` for `hex/http`. `None` for any
 /// other text, a core module's file included.
 pub fn built_in(path: &str) -> Option<&'static str> {
+    with_paths()
+        .find(|(_, built_in)| *built_in == path)
+        .map(|(module, _)| module)
+}
+
+/// The path of every built-in module that has one, in the order of
+/// [`BUILT_IN`].
+pub fn paths() -> impl Iterator<Item = &'static str> {
+    with_paths().map(|(_, path)| path)
+}
+
+/// The module of test files that `path` would be the path of, had it one:
+/// `Test` for `hex/test`.
+pub fn test_only(path: &str) -> Option<&'static str> {
     BUILT_IN
         .iter()
+        .filter(|(module, ..)| crate::resolve::TEST_MODULES.contains(module))
         .find(|(_, file, _)| file.strip_suffix(".hex") == Some(path))
         .map(|(module, ..)| *module)
 }
 
-/// The path of every built-in module, in the order of [`BUILT_IN`].
-pub fn paths() -> impl Iterator<Item = &'static str> {
-    BUILT_IN
-        .iter()
-        .filter_map(|(_, file, _)| file.strip_suffix(".hex"))
+/// The name of every module that ships with the compiler: the core
+/// modules, then the built-in ones.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    (generated_modules().iter().map(|(module, ..)| *module))
+        .chain(modules().map(|(module, ..)| *module))
 }
 
 /// Whether `name` is a core module: one every file sees, with no path.
@@ -501,6 +525,15 @@ fn roots() -> &'static [(&'static str, std::path::PathBuf)] {
             })
             .collect()
     })
+}
+
+/// Where the embedded source `file`, such as `hex/http.hex`, is on disk:
+/// in `lib/` of the compiler's own source tree, when `hex` runs from one.
+pub fn source_path(file: &str) -> Option<std::path::PathBuf> {
+    let (folder, name) = file.split_once('/')?;
+    let (_, root) = roots().iter().find(|(known, _)| *known == folder)?;
+    let path = root.join(name);
+    (known_file(file) && path.is_file()).then_some(path)
 }
 
 /// Whether `path` is one of the sources embedded above, on disk in the
@@ -704,8 +737,24 @@ mod tests {
         }
         for (name, file, _) in BUILT_IN {
             assert_eq!(*file, format!("hex/{}.hex", name.to_lowercase()), "{name}");
+            // `Test`, `Bench` and `Fuzz` are in test files alone, and
+            // `[modules]` cannot name them: they have no path.
+            if crate::resolve::TEST_MODULES.contains(name) {
+                assert_eq!(path(name), None, "{name}");
+                assert_eq!(built_in(&file[..file.len() - 4]), None, "{name}");
+                assert_eq!(test_only(&file[..file.len() - 4]), Some(*name));
+                continue;
+            }
             assert_eq!(path(name), Some(&file[..file.len() - 4]), "{name}");
         }
+        assert!(paths().all(|path| built_in(path).is_some() && test_only(path).is_none()));
+        // Every module that ships is named once.
+        let mut all: Vec<&str> = names().collect();
+        assert!(all.contains(&"Int") && all.contains(&"Array") && all.contains(&"Test"));
+        let count = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), count);
     }
 
     #[test]

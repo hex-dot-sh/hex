@@ -410,3 +410,146 @@ fn cursor_just_after_a_name_still_sees_it() {
     let hover = hover(&analysis, end).expect("the cursor sits on the end of `n`");
     assert_eq!(hover.text, "int");
 }
+
+/// What an editor shows on each `^` probe of `main`, with the files
+/// `files` beside it: the hover with what a module name stands for and
+/// the module's documentation, then where go to definition leads.
+fn module_dump(main: &str, files: &[(&str, &str)]) -> String {
+    let (source, probes) = probes(main);
+    let mut loader = MemoryLoader::default();
+    for (name, text) in files {
+        loader.files.insert(name.to_string(), text.to_string());
+    }
+    let analysis = analyze(SourceFile::new("main.hex", source), &mut loader);
+    let mut out = String::new();
+    for (offset, label) in probes {
+        out.push_str(&format!("{label}\n"));
+        match hover(&analysis, offset) {
+            Some(hover) => {
+                out.push_str(&format!("  hover: {}\n", hover.text));
+                if let Some(origin) = &hover.origin {
+                    out.push_str(&format!("  is: {origin}\n"));
+                }
+                for line in hover.doc.iter().flat_map(|doc| doc.lines()) {
+                    out.push_str(&format!("  doc: {line}\n"));
+                }
+            }
+            None => out.push_str("  hover: -\n"),
+        }
+        // A place in the standard library is shown by its text: its line
+        // changes whenever the file above it does.
+        let def = match definition(&analysis, offset) {
+            Some(loc) if analysis.resolution.stdlib_files.contains(&loc.file) => {
+                let name = analysis.file_name(loc.file).unwrap_or("?");
+                let start = loc.span.is_empty() && loc.span.start == source_base(&analysis, loc);
+                match start {
+                    true => format!("{name}, at its start"),
+                    false => format!("{name}, at `{}`", source_text(&analysis, loc)),
+                }
+            }
+            loc => show_loc(&analysis, loc),
+        };
+        out.push_str(&format!("  def: {def}\n"));
+        let refs = references(&analysis, offset, true).len();
+        out.push_str(&format!("  refs: {refs}\n"));
+    }
+    for diagnostic in &analysis.diagnostics {
+        out.push_str(&format!("error: {}\n", diagnostic.message));
+    }
+    out
+}
+
+fn source_base(analysis: &hex_types::Analysis, loc: SourceLoc) -> u32 {
+    analysis.source(loc.file).map_or(0, SourceFile::base)
+}
+
+fn source_text(analysis: &hex_types::Analysis, loc: SourceLoc) -> &str {
+    analysis
+        .source(loc.file)
+        .map_or("", |file| file.slice(loc.span))
+}
+
+#[test]
+fn a_module_name_says_what_it_is() {
+    // Each module name in a path, in `open` and in a type: a module of the
+    // package with its file and the `/*** */` at the top of that file, a
+    // built-in module with its path, a core module, and a nested module
+    // with its `/** */`. Go to definition leads to the module's file, or
+    // to its `module X = {`.
+    let geometry = "\
+/***
+Points in the plane.
+
+Distances are Euclidean.
+*/
+
+pub type point = {x: float, y: float}
+pub let origin: point = {x: 0.0, y: 0.0}
+/** Shapes with corners. */
+pub module Shape = {
+  pub let sides = 4
+}
+";
+    insta::assert_snapshot!(module_dump(
+        "\
+open Geometry
+     ^open
+let p = Geometry.origin
+        ^own
+               ^justAfter
+let q: Geometry.point = p
+       ^inType
+let n = Geometry.Shape.sides
+                 ^nestedInFile
+let len = Array.length([1])
+          ^core
+let home = Env.get(\"HOME\")
+           ^builtIn
+let log = Http.Middleware.logger
+          ^first
+               ^second
+let top = I32.maxValue
+          ^fromTemplate
+/** Things of this file. */
+module Local = {
+  let one = 1
+}
+let l = Local.one
+        ^nestedHere
+trait Bag = {
+  let first: self => int
+}
+let f = Bag.first
+        ^trait
+let missing = Geometry.nowhere
+              ^withAnError
+",
+        &[("shapes/Geometry.hex", geometry)],
+    ));
+}
+
+#[test]
+fn references_of_a_value_are_not_its_module() {
+    // The module names of a path are kept apart from the uses of values
+    // and types: `origin` is used twice and bound once, as it was, and a
+    // module name has no references.
+    let main = "let p = Geometry.origin\nlet q = Geometry.origin\n";
+    let mut loader = MemoryLoader::default();
+    loader.files.insert(
+        "geometry.hex".to_string(),
+        "pub let origin = 1\n".to_string(),
+    );
+    let analysis = analyze(SourceFile::new("main.hex", main), &mut loader);
+    let origin = main.find("origin").unwrap() as u32;
+    let refs = references(&analysis, origin, true);
+    assert_eq!(refs.len(), 3, "{refs:?}");
+    for loc in &refs {
+        assert_eq!(analysis.source(loc.file).unwrap().slice(loc.span), "origin");
+    }
+    assert!(references(&analysis, 9, true).is_empty());
+    assert_eq!(&main[8..16], "Geometry");
+    assert_eq!(analysis.resolution.module_uses.len(), 2);
+    // The hover of the value is still its type.
+    assert_eq!(hover(&analysis, origin).unwrap().text, "int");
+    assert_eq!(hover(&analysis, origin).unwrap().origin, None);
+}

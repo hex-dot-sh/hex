@@ -72,6 +72,16 @@ pub trait Loader {
     fn built_in(&mut self, _importer: u32, _name: &str) -> Option<String> {
         None
     }
+    /// The name the dependency `package` has in the `hex.toml` that
+    /// declares it, such as `acme/postgres`, for an editor.
+    fn package_name(&mut self, _package: u32) -> Option<String> {
+        None
+    }
+    /// The file of the module at `path` as its package names it, from the
+    /// package's own folder: `src/web/Http.hex`, for an editor.
+    fn shown_file(&mut self, _path: &[String]) -> Option<String> {
+        None
+    }
 }
 
 /// The module name of a file name: the name without its folders and
@@ -321,6 +331,15 @@ pub fn twice_help(first: &str, second: &str, module: &str) -> String {
     )
 }
 
+/// The file `file` of the modules under `root` as its package names it:
+/// with `src/` when that is the root, as in `src/web/Http.hex`.
+fn shown_in(root: &Path, file: &str) -> String {
+    match root.file_name().and_then(|folder| folder.to_str()) {
+        Some("src") => format!("src/{file}"),
+        _ => file.to_string(),
+    }
+}
+
 /// Loads modules from a directory on disk.
 pub struct DirLoader {
     pub root: PathBuf,
@@ -360,6 +379,14 @@ impl Loader for DirLoader {
 
     fn dir(&mut self, _: &[String]) -> bool {
         false
+    }
+
+    fn shown_file(&mut self, path: &[String]) -> Option<String> {
+        let [name] = path else {
+            return None;
+        };
+        let file = self.modules().file(name)?.to_string();
+        Some(shown_in(&self.root, &file))
     }
 
     fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
@@ -431,6 +458,13 @@ impl Loader for MemoryLoader {
         false
     }
 
+    fn shown_file(&mut self, path: &[String]) -> Option<String> {
+        let [name] = path else {
+            return None;
+        };
+        self.modules().file(name).map(str::to_string)
+    }
+
     fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {
         let [name] = path else {
             return None;
@@ -480,6 +514,9 @@ pub struct DepRoot {
     /// gives it, or that name with `~2` when another package already has
     /// it (D80).
     pub module: String,
+    /// The name its package has in the `hex.toml` that first declared it:
+    /// `acme/postgres`.
+    pub key: String,
     /// The dependency's `src/` directory.
     pub src: PathBuf,
     /// Not `0`: that is the program being built.
@@ -581,6 +618,14 @@ impl PackageLoader {
         Some(root.join(modules.file(&name)?))
     }
 
+    /// The file of the module at `path` as its package names it, from the
+    /// package's own folder: `src/web/Http.hex`.
+    pub fn shown_file(&mut self, path: &[String]) -> Option<String> {
+        let (modules, root, name) = self.place(path)?;
+        let file = modules.file(&name)?;
+        Some(shown_in(&root, file))
+    }
+
     fn read(full: PathBuf) -> Option<(String, String)> {
         let text = std::fs::read_to_string(&full).ok()?;
         Some((full.display().to_string(), text))
@@ -653,6 +698,16 @@ impl Loader for PackageLoader {
         (self.built_in.iter())
             .find(|alias| alias.package == importer && alias.name == name)
             .map(|alias| alias.module.clone())
+    }
+
+    fn package_name(&mut self, package: u32) -> Option<String> {
+        (self.deps.iter())
+            .find(|dep| dep.package == package)
+            .map(|dep| dep.key.clone())
+    }
+
+    fn shown_file(&mut self, path: &[String]) -> Option<String> {
+        PackageLoader::shown_file(self, path)
     }
 }
 

@@ -11,7 +11,8 @@ use hex_types::loader::Mounts;
 use hex_types::{
     analyze, complete, definition, definition_place, document_symbols, file_symbols, hover,
     inlay_hints, occurrences, references, signature_help, type_definition, Analysis, Loader,
-    NoFiles, PackageLoader, Place, SourceLoc, Symbol, SymbolKind as HexSymbolKind,
+    ModuleName, ModuleOrigin, NoFiles, PackageLoader, Place, SourceLoc, Symbol,
+    SymbolKind as HexSymbolKind,
 };
 use lsp_server::{Connection, ErrorCode, Message, Notification, ProtocolError, Request, Response};
 use lsp_types::notification::{
@@ -352,6 +353,11 @@ impl World {
 
     fn hover_markdown(hover: &hex_types::Hover) -> String {
         let mut value = format!("```hex\n{}\n```", hover.text);
+        // On a module name: what the name stands for in this package.
+        if let Some(origin) = &hover.origin {
+            value.push_str("\n\n");
+            value.push_str(origin);
+        }
         if let Some(doc) = &hover.doc {
             value.push_str("\n\n");
             value.push_str(doc);
@@ -718,10 +724,11 @@ impl World {
         }
         let name = doc.analysis.file_name(file)?;
         if doc.analysis.resolution.stdlib_files.contains(&file) {
-            let path = doc
-                .path
-                .as_ref()
-                .and_then(|start| stdlib_path(start, name))?;
+            // In the source tree the open file is in, or else in the one
+            // this `hex` was built from.
+            let path = (doc.path.as_ref())
+                .and_then(|start| stdlib_path(start, name))
+                .or_else(|| hex_types::stdlib::source_path(name))?;
             return file_uri(&path);
         }
         let path = PathBuf::from(name);
@@ -803,24 +810,50 @@ fn module_root(path: &Path) -> PathBuf {
 }
 
 /// The module names a path in a file may start with besides those in
-/// scope: the modules of its package, in whatever folder their files
-/// are, its package's dependencies, and the names its `hex.toml` gives to
-/// built-in modules.
-fn module_names(loader: &mut OpenLoader<'_>) -> Vec<String> {
-    let mut out: Vec<String> = (loader.modules.deps.iter())
-        .flat_map(|dep| dep.imported.iter())
-        .filter(|(importer, _)| *importer == 0)
-        .map(|(_, name)| name.clone())
-        .collect();
-    out.extend(
-        (loader.modules.built_in.iter())
-            .filter(|alias| alias.package == 0)
-            .map(|alias| alias.name.clone()),
-    );
-    for module in loader.modules.modules().names() {
-        if !out.iter().any(|name| name == module) {
-            out.push(module.to_string());
+/// scope and those that ship with the compiler, each with what it is: its
+/// package's dependencies, the names its `hex.toml` gives to built-in
+/// modules, and the modules of its package, in whatever folder their
+/// files are.
+fn module_names(loader: &mut OpenLoader<'_>) -> Vec<ModuleName> {
+    let mut out: Vec<ModuleName> = Vec::new();
+    for dep in &loader.modules.deps {
+        for (_, name) in dep.imported.iter().filter(|(importer, _)| *importer == 0) {
+            out.push(ModuleName {
+                name: name.clone(),
+                origin: ModuleOrigin::Dependency {
+                    package: dep.key.clone(),
+                    module: false,
+                },
+            });
         }
+    }
+    for alias in loader.modules.built_in.iter().filter(|a| a.package == 0) {
+        out.push(ModuleName {
+            name: alias.name.clone(),
+            origin: ModuleOrigin::of_stdlib(&alias.module),
+        });
+    }
+    let own: Vec<String> = (loader.modules.modules().names())
+        .map(str::to_string)
+        .collect();
+    for name in own {
+        if out.iter().any(|module| module.name == name) {
+            continue;
+        }
+        let path = [name.clone()];
+        // A file of the compiler's own `lib/` is the module that ships.
+        let shipped = (loader.modules.module_path(&path))
+            .is_some_and(|file| hex_types::stdlib::is_source(&file.display().to_string()));
+        if shipped {
+            continue;
+        }
+        let Some(file) = loader.modules.shown_file(&path) else {
+            continue;
+        };
+        out.push(ModuleName {
+            name,
+            origin: ModuleOrigin::Own { file },
+        });
     }
     out
 }
@@ -968,6 +1001,14 @@ impl Loader for OpenLoader<'_> {
 
     fn built_in(&mut self, importer: u32, name: &str) -> Option<String> {
         self.modules.built_in(importer, name)
+    }
+
+    fn package_name(&mut self, package: u32) -> Option<String> {
+        self.modules.package_name(package)
+    }
+
+    fn shown_file(&mut self, path: &[String]) -> Option<String> {
+        self.modules.shown_file(path)
     }
 }
 
@@ -1772,6 +1813,194 @@ mod tests {
     }
 
     #[test]
+    fn a_module_name_is_explained_and_leads_to_its_file() {
+        // On a module name the editor says what the name is in this
+        // package: a module of its own with its file, a dependency with
+        // its package, a built-in module with its path (and its usual
+        // name, when `[modules]` gives it another), or a core module;
+        // then the `/*** */` at the top of the module's file. Go to
+        // definition opens that file, and completion says the same of
+        // each name, without the built-in `Http` that `src/web/Http.hex`
+        // hides.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (app, left) = (dir.join("app"), dir.join("left"));
+        std::fs::create_dir_all(app.join("src/web")).unwrap();
+        std::fs::create_dir_all(left.join("src")).unwrap();
+        std::fs::write(
+            left.join("hex.toml"),
+            "[package]\nname = \"left\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            left.join("src/Greet.hex"),
+            "/*** Greetings, loud or not. */\n\npub let greet = (name: string): string => name\n",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("hex.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [dependencies]\nleft = { path = \"../left\" }\n\n\
+             [modules]\nHexHttp = \"hex/http\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("src/web/Http.hex"),
+            "/***\nThe pages of the shop.\n*/\n\npub let port = 8080\n\n\
+             /** The cart. */\npub module Cart = {\n  pub let size = 3\n}\n",
+        )
+        .unwrap();
+        let main = app.join("src/main.hex");
+        let text = "let port = Http.port\n\
+                    let size = Http.Cart.size\n\
+                    let res: HexHttp.Response.t = HexHttp.text(\"hi\")\n\
+                    let hi = Left.Greet.greet(\"a\")\n\
+                    let n = Array.length([1])\n\
+                    let home = Env.get(\"HOME\")\n\
+                    let next = Ht\n";
+        std::fs::write(&main, text).unwrap();
+        let uri = file_uri(&key_path(&main)).unwrap();
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        ask(
+            &client,
+            1,
+            "initialize",
+            json!({ "capabilities": { "general": { "positionEncodings": ["utf-8"] } } }),
+        );
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        client.send(Message::Notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({ "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": text } }),
+        )));
+        let position = |needle: &str, extra: usize| {
+            let at = text.find(needle).unwrap() + extra;
+            let line = text[..at].matches('\n').count();
+            let character = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+            json!({ "line": line, "character": character })
+        };
+        let doc = json!({ "uri": uri });
+        let mut id = 1;
+        let mut request = |method: &str, at: serde_json::Value| {
+            id += 1;
+            let params = json!({ "textDocument": doc, "position": at });
+            ask(&client, id, &format!("textDocument/{method}"), params)
+        };
+
+        // Hover: the name, what it is, and the module's documentation.
+        let mut hover = |needle: &str, extra: usize| -> String {
+            let hover = request("hover", position(needle, extra));
+            hover["contents"]["value"].as_str().unwrap().to_string()
+        };
+        assert_eq!(
+            hover("Http.port", 1),
+            "```hex\nmodule Http\n```\n\nmodule of this package, `src/web/Http.hex`\n\n\
+             The pages of the shop."
+        );
+        assert_eq!(
+            hover("Cart.size", 1),
+            "```hex\nmodule Cart\n```\n\nThe cart."
+        );
+        let renamed = "```hex\nmodule HexHttp\n```\n\n\
+                       built-in module `hex/http`, usually named `Http`";
+        assert_eq!(hover("HexHttp.Response", 1), renamed);
+        assert_eq!(hover("HexHttp.text", 1), renamed);
+        assert_eq!(hover("Response.t", 1), "```hex\nmodule Response\n```");
+        assert_eq!(
+            hover("Left.Greet", 1),
+            "```hex\npackage Left\n```\n\ndependency `left`"
+        );
+        assert_eq!(
+            hover("Greet.greet", 1),
+            "```hex\nmodule Greet\n```\n\nmodule of the dependency `left`\n\n\
+             Greetings, loud or not."
+        );
+        assert_eq!(
+            hover("Array.length", 1),
+            "```hex\nmodule Array\n```\n\ncore module"
+        );
+        assert_eq!(
+            hover("Env.get", 1),
+            "```hex\nmodule Env\n```\n\nbuilt-in module `hex/env`"
+        );
+        // A value next to a module name is still its type.
+        assert_eq!(hover("port\n", 1), "```hex\nint\n```");
+
+        // Go to definition: the file of the module, at its start, or the
+        // `module X = {` of a nested one.
+        let mut defined = |needle: &str| -> (String, u64) {
+            let found = request("definition", position(needle, 1));
+            let file = found["uri"].as_str().unwrap_or("").to_string();
+            (file, found["range"]["start"]["line"].as_u64().unwrap_or(0))
+        };
+        let (file, line) = defined("Http.port");
+        assert!(file.ends_with("/app/src/web/Http.hex"), "{file}");
+        assert_eq!(line, 0);
+        let (file, line) = defined("Cart.size");
+        assert!(file.ends_with("/app/src/web/Http.hex"), "{file}");
+        assert_eq!(line, 7);
+        let (file, line) = defined("Greet.greet");
+        assert!(file.ends_with("/left/src/Greet.hex"), "{file}");
+        assert_eq!(line, 0);
+        // The compiler's own sources, which this test runs beside.
+        let (file, line) = defined("HexHttp.text");
+        assert!(file.ends_with("/lib/hex/http.hex"), "{file}");
+        assert_eq!(line, 0);
+        let (file, _) = defined("Env.get");
+        assert!(file.ends_with("/lib/hex/env.hex"), "{file}");
+        let (file, _) = defined("Array.length");
+        assert!(file.ends_with("/lib/core/array.hex"), "{file}");
+        // A dependency alone is no file.
+        assert_eq!(defined("Left.Greet").0, "");
+
+        // Completion: `Http` is the package's, once; the built-in module
+        // is offered under the name `[modules]` gives it.
+        let items = request("completion", position("Ht\n", 2));
+        let offered: Vec<(String, String)> = (items.as_array().unwrap().iter())
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap_or("").to_string();
+                (text("label"), text("detail"))
+            })
+            .collect();
+        let pair = |label: &str, detail: &str| (label.to_string(), detail.to_string());
+        assert_eq!(
+            offered,
+            [
+                pair("Html", "built-in module `hex/html`"),
+                pair("Htmx", "built-in module `hex/htmx`"),
+                pair("Http", "module of this package, `src/web/Http.hex`"),
+            ]
+        );
+        let items = request("completion", position("Left.Greet", 1));
+        let offered: Vec<(String, String)> = (items.as_array().unwrap().iter())
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap_or("").to_string();
+                (text("label"), text("detail"))
+            })
+            .filter(|(label, _)| label == "Left" || label == "Log")
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                pair("Left", "dependency `left`"),
+                pair("Log", "built-in module `hex/log`"),
+            ]
+        );
+
+        ask(&client, 100, "shutdown", json!(null));
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_module_in_a_folder_is_found_by_its_name() {
         // A module is named by its file alone: `src/store/Shelf.hex` is
         // `Shelf` for the build and for the editor, which completes the
@@ -1988,7 +2217,10 @@ mod tests {
         );
         let open = HashMap::new();
         let mut loader = loader_for(Some(&main), &open);
-        assert_eq!(module_names(&mut loader), ["Store"]);
+        let names: Vec<String> = (module_names(&mut loader).into_iter())
+            .map(|module| module.name)
+            .collect();
+        assert_eq!(names, ["Store"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

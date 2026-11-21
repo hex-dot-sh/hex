@@ -1,0 +1,25 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: "page(\"std/Env.html\")"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Env — shop</title>
+<style>
+body { font: 16px/1.5 sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+pre, code, h2 { font-family: ui-monospace, monospace; }
+h2 { font-size: 1rem; font-weight: 600; white-space: pre-wrap; }
+pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
+.doc { white-space: pre-wrap; }
+a { color: #0645ad; }
+</style>
+</head>
+<body>
+<p><a href="../index.html">shop</a> / std</p>
+<h1>Env</h1>
+<p class="origin">Built-in module <code>hex/env</code></p>
+<h2 id="get">let get: string =&gt; option&lt;string&gt;</h2>
+</body>
+</html>

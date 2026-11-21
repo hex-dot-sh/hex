@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let own = Test.size\\nlet check = Test.equal(1, 1)\\n\",\n&[(\"Test.hex\", \"pub let size = 1\\n\")],)"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, Test.hex]
+own: int
+check: _
+
+error: `Test` has no value `equal`
+ --> main.hex:2:18
+  |
+2 | let check = Test.equal(1, 1)
+  |                  ^^^^^ not found in `Test`
+  |
+  = help: `Test` here is `Test.hex`, which hides the built-in module `Test` of test files; to use the built-in module, rename the file

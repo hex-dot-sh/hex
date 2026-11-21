@@ -1,0 +1,5 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: "completions_in(\"geometry.test.hex\", \"let testArea = () => Be$0\\n\", &modules)"
+---
+Bench (module): built-in module, for test files only

@@ -2,13 +2,12 @@
 source: crates/hex-types/tests/complete.rs
 expression: completions(source)
 ---
-Task (module): module Task
-Time (module): module Time
+Task (module): core module
+Time (module): built-in module `hex/time`
 TimedOut (constructor): httpError
 Timeout (constructor): taskError
 Tls (constructor): Tls.tlsError => httpError
-Tls (module): module Tls
-Toml (module): module Toml
+Tls (module): built-in module `hex/tls`
 TooManyRedirects (constructor): string => httpError
 tally (variable): int
 total (variable): int

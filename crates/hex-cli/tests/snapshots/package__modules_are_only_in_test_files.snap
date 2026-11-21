@@ -18,11 +18,11 @@ error: `Test` is only available in `.test.hex` files
   |
   = help: move the code that uses `Test` to a test file: `Store.test.hex` holds the tests of `Store.hex`, and only `hex test` builds it
 
-error: `Check` is `Test`, which is only available in `.test.hex` files
+error: `Test` is only available in `.test.hex` files
  --> ./src/main.hex:3:3
   |
-3 |   Check.equal(Fuzz.seed, 7)
-  |   ^^^^^ not in a test file
+3 |   Test.equal(Fuzz.seed, 7)
+  |   ^^^^ not in a test file
   |
   = help: move the code that uses `Test` to a test file: `main.test.hex` holds the tests of `main.hex`, and only `hex test` builds it
 

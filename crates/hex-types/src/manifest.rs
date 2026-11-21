@@ -80,6 +80,8 @@ pub enum HexScope {
     BuiltIn(&'static str),
     /// `hex/array`: the core module `Array`, which has no path.
     Core(String),
+    /// `hex/test`: `Test`, a module of test files, which has no path.
+    Tests(&'static str),
     /// `hex/mysql`: no module, with the path of a built-in one close to it.
     Unknown(Option<&'static str>),
 }
@@ -94,6 +96,9 @@ pub fn hex_scope(id: &str) -> Option<HexScope> {
     }
     if let Some(module) = stdlib::built_in(id) {
         return Some(HexScope::BuiltIn(module));
+    }
+    if let Some(module) = stdlib::test_only(id) {
+        return Some(HexScope::Tests(module));
     }
     let core = module_name(rest);
     if !rest.contains('/') && is_core_name(&core) {
@@ -110,6 +115,9 @@ impl HexScope {
             HexScope::Core(module) => {
                 format!("`{id}` is not a package: `{module}` is a core module")
             }
+            HexScope::Tests(module) => {
+                format!("`{id}` is not a package: `{module}` is built in, for test files")
+            }
             HexScope::Unknown(_) => format!(
                 "the `hex/` scope belongs to the compiler, which has no built-in module `{id}`"
             ),
@@ -125,6 +133,10 @@ impl HexScope {
         match self {
             HexScope::BuiltIn(module) => format!("{fix}; {}", by_name(module)),
             HexScope::Core(module) => format!("{fix}; {}", by_name(module)),
+            HexScope::Tests(module) => format!(
+                "{fix}; `{module}` is used by its name in a `.test.hex` file, and needs no \
+                 line in `hex.toml`"
+            ),
             HexScope::Unknown(Some(near)) => {
                 let module = stdlib::built_in(near).unwrap_or_default();
                 format!("{fix}; did you mean `{near}`? {}", by_name(module))
@@ -710,6 +722,7 @@ fn place(
     walk.out.push(Placed {
         root: DepRoot {
             module,
+            key: dep.key.clone(),
             src: dir.join("src"),
             package,
             imported: vec![(importer, dep.module.clone())],
@@ -1466,6 +1479,17 @@ impl<'a> Parser<'a> {
             );
             return None;
         };
+        if let Some(module) = stdlib::test_only(path) {
+            self.error(
+                format!("`{module}` exists only in test files, and has no path"),
+                span,
+                format!(
+                    "remove this line; `{module}` is used by its own name in a `.test.hex` \
+                     file, and cannot be given another name"
+                ),
+            );
+            return None;
+        }
         let core = module_name(rest);
         if !rest.contains('/') && is_core_name(&core) {
             self.error(

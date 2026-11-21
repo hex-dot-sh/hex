@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use hex_syntax::ast::{Item, ItemKind, Visibility};
 use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::loader::DepRoot;
-use hex_types::resolve::{PRELUDE_FILE, STDLIB_MODULES};
+use hex_types::resolve::{ModuleOrigin, PRELUDE_FILE};
 use hex_types::types::{CtorPayload, DeclBody, Printer, Type, TypeDecl};
 use hex_types::{
     check, doc_examples, resolve_modules, Checked, DefId, Loader, Modules, PackageLoader,
@@ -85,9 +85,8 @@ fn write(pkg: &Package) -> Result<String, u8> {
         let listed = Modules::read(&dep.src);
         modules.extend((listed.names()).map(|module| vec![dep.module.clone(), module.to_string()]));
     }
-    for name in STDLIB_MODULES {
-        modules.push(vec![(*name).to_string()]);
-    }
+    // The modules that ship with the compiler are read with them, also
+    // those whose name a module of the package has.
     modules.sort();
     modules.dedup();
 
@@ -170,6 +169,12 @@ struct Page {
     /// `Greet`, or `Slugify.Text` in a dependency.
     module: String,
     file: String,
+    /// For a module that ships with the compiler, what it is: a built-in
+    /// module with its path, or a core module.
+    shipped: Option<ModuleOrigin>,
+    /// Whether a module of the package has this module's name, so that in
+    /// the package the name is that one.
+    hidden: bool,
     /// The `/*** */` at the top of the module's file, without its markers.
     doc: Option<String>,
     examples: Vec<String>,
@@ -229,10 +234,17 @@ fn pages(
             .doc
             .map(|span| doc_text(&loaded.file, span))
             .filter(|text| !text.is_empty());
+        let shipped =
+            (res.stdlib_files.contains(&loaded.id)).then(|| ModuleOrigin::of_stdlib(&module));
+        let hidden = shipped.is_some()
+            && (res.files.iter())
+                .any(|other| other.path == loaded.path && !res.stdlib_files.contains(&other.id));
         pages.push(Page {
             group,
             file: format!("{module}.html"),
             module,
+            shipped,
+            hidden,
             doc,
             examples: module_examples,
             items,
@@ -473,11 +485,11 @@ fn index_page(package: &str, pages: &[Page]) -> String {
             group = page.group.clone();
             out.push_str(&format!("<h2>{}</h2>\n<ul>\n", escape(&group)));
         }
+        let (name, note) = listed(page);
         out.push_str(&format!(
-            "<li><a href=\"{}/{}\">{}</a></li>\n",
+            "<li><a href=\"{}/{}\">{name}</a>{note}</li>\n",
             escape(&page.group),
             escape(&page.file),
-            escape(&page.module)
         ));
         if pages
             .get(
@@ -496,8 +508,44 @@ fn index_page(package: &str, pages: &[Page]) -> String {
     out
 }
 
+/// How the index lists `page`: the text of its link, and what follows
+/// it. A built-in module is listed with its path, and one whose name a
+/// module of the package has by that path alone, so that no two lines
+/// have the same name.
+fn listed(page: &Page) -> (String, String) {
+    let name = escape(&page.module);
+    match (&page.shipped, page.hidden) {
+        (Some(ModuleOrigin::BuiltIn { path, .. }), false) => {
+            (name, format!(" <code>{}</code>", escape(path)))
+        }
+        (Some(ModuleOrigin::BuiltIn { path, .. }), true) => (escape(path), String::new()),
+        (Some(ModuleOrigin::Core), true) => (name, " (core module)".to_string()),
+        (Some(ModuleOrigin::Tests), true) => (name, " (built in, for test files)".to_string()),
+        _ => (name, String::new()),
+    }
+}
+
+/// The line under the name of a module that ships with the compiler.
+fn shipped_html(page: &Page) -> Option<String> {
+    let mut out = match page.shipped.as_ref()? {
+        ModuleOrigin::BuiltIn { path, .. } => {
+            format!("Built-in module <code>{}</code>", escape(path))
+        }
+        ModuleOrigin::Core => "Core module".to_string(),
+        ModuleOrigin::Tests => "Built-in module, for test files only".to_string(),
+        _ => return None,
+    };
+    if page.hidden {
+        out.push_str(&format!(
+            ". In this package, <code>{}</code> is the package's own module",
+            escape(&page.module)
+        ));
+    }
+    Some(format!("<p class=\"origin\">{out}</p>\n"))
+}
+
 fn page_html(package: &str, page: &Page, pages: &[Page]) -> String {
-    let links = link_map(pages);
+    let links = link_map(pages, &page.group);
     let mut out =
         String::from("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
     out.push_str(&format!(
@@ -513,6 +561,9 @@ fn page_html(package: &str, page: &Page, pages: &[Page]) -> String {
         escape(&page.group)
     ));
     out.push_str(&format!("<h1>{}</h1>\n", escape(&page.module)));
+    if let Some(shipped) = shipped_html(page) {
+        out.push_str(&shipped);
+    }
     if let Some(doc) = &page.doc {
         out.push_str("<div class=\"doc\">");
         out.push_str(&escape(doc));
@@ -550,9 +601,25 @@ struct Link {
     anchor: String,
 }
 
-fn link_map(pages: &[Page]) -> HashMap<String, Link> {
+/// Where each `Module.item` is, for a page in `group`. Two modules may
+/// have one name, a built-in one and one of the package: a name means the
+/// module of the page's own group first, then the one that ships with the
+/// compiler.
+fn link_map(pages: &[Page], group: &str) -> HashMap<String, Link> {
+    let rank = |page: &Page| -> u8 {
+        if page.group == group {
+            2
+        } else if page.shipped.is_some() {
+            1
+        } else {
+            0
+        }
+    };
+    let mut ordered: Vec<&Page> = pages.iter().collect();
+    ordered.sort_by_key(|page| rank(page));
     let mut map = HashMap::new();
-    for page in pages {
+    // A later page replaces an earlier one that has the same name.
+    for page in ordered {
         for item in &page.items {
             let key = format!("{}.{}", page.module, item.anchor);
             map.insert(

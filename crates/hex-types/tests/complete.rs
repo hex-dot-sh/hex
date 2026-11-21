@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use hex_types::{complete, signature_help, MemoryLoader};
+use hex_types::{complete, signature_help, MemoryLoader, ModuleName, ModuleOrigin};
 
 fn loader() -> MemoryLoader {
     let mut files = HashMap::new();
@@ -17,17 +17,27 @@ fn loader() -> MemoryLoader {
     MemoryLoader { files }
 }
 
+/// The module `name` of the package, whose file is `file`.
+fn own(name: &str, file: &str) -> ModuleName {
+    ModuleName {
+        name: name.to_string(),
+        origin: ModuleOrigin::Own {
+            file: file.to_string(),
+        },
+    }
+}
+
 /// The completions at `$0`, one per line: label, kind and type.
 fn completions(source: &str) -> String {
+    completions_in("main.hex", source, &[own("Geometry", "geometry.hex")])
+}
+
+/// The same in the file `name` of a package whose own modules and
+/// `hex.toml` give the names `modules`.
+fn completions_in(name: &str, source: &str, modules: &[ModuleName]) -> String {
     let offset = source.find("$0").expect("a cursor") as u32;
     let text = source.replace("$0", "");
-    let items = complete(
-        &text,
-        offset,
-        "main.hex",
-        &mut loader(),
-        &["Geometry".to_string()],
-    );
+    let items = complete(&text, offset, name, &mut loader(), modules);
     items
         .iter()
         .map(|item| {
@@ -90,6 +100,48 @@ fn test_modules_are_offered_in_test_files_only() {
     assert_eq!(members, ["equal"]);
     let none = labels_in("main.hex", "let area = () => Test.eq$0\n");
     assert!(none.is_empty(), "{none:?}");
+}
+
+#[test]
+fn module_names_say_what_they_are() {
+    // Where a path may start: the package's own modules with their files,
+    // the names of its `hex.toml`, then the built-in modules with their
+    // paths and the core modules. The package's `Http` hides the built-in
+    // one, which is offered under the name `[modules]` gives it only.
+    let modules = [
+        own("Http", "src/web/Http.hex"),
+        ModuleName {
+            name: "HexHttp".to_string(),
+            origin: ModuleOrigin::of_stdlib("Http"),
+        },
+        ModuleName {
+            name: "Helpers".to_string(),
+            origin: ModuleOrigin::Dependency {
+                package: "acme/helpers".to_string(),
+                module: false,
+            },
+        },
+    ];
+    insta::assert_snapshot!(completions_in("main.hex", "let x = H$0\n", &modules));
+    // A core module, and one that only a test file has.
+    insta::assert_snapshot!(completions_in(
+        "geometry.test.hex",
+        "let testArea = () => Be$0\n",
+        &modules
+    ));
+    let all = completions_in("main.hex", "let x = $0\n", &modules);
+    for line in [
+        "Array (module): core module",
+        "Int (module): core module",
+        "Postgres (module): built-in module `hex/postgres`",
+        "Date (module): built-in module `hex/date`",
+    ] {
+        assert!(all.lines().any(|l| l == line), "{line} in\n{all}");
+    }
+    // Each name once, and none that is no module of this compiler.
+    let https = all.lines().filter(|l| l.starts_with("Http ")).count();
+    assert_eq!(https, 1, "{all}");
+    assert!(!all.lines().any(|l| l.starts_with("Toml ")), "{all}");
 }
 
 #[test]

@@ -12,7 +12,7 @@ use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
 use crate::check::{check, check_main, Checked};
 use crate::loader::Loader;
-use crate::resolve::{resolve_program, DefId, DefKind, Resolution, PRELUDE_FILE};
+use crate::resolve::{resolve_program, DefId, DefKind, ModuleUse, Resolution, PRELUDE_FILE};
 use crate::types::{DeclBody, Printer, Scheme, TyCon, Type};
 
 /// One check of a file and the modules it uses, plus the messages an
@@ -41,7 +41,11 @@ pub struct SourceLoc {
 pub struct Hover {
     pub span: Span,
     pub text: String,
-    /// The item's `///` comment, with the markers removed (T111).
+    /// On a module name, what the name stands for here: `built-in module
+    /// `hex/http``, or the file of a module of the package.
+    pub origin: Option<String>,
+    /// The item's `/** */` comment, with the markers removed (T111); for a
+    /// module name, the `/*** */` comment at the top of the module's file.
     pub doc: Option<String>,
 }
 
@@ -152,6 +156,11 @@ impl Analysis {
 /// The type at `offset`: the scheme on a binding, the instantiated type on
 /// a use, and the type of the smallest expression otherwise.
 pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
+    // A module name is the tightest thing at its place: the path it starts
+    // is an expression around it.
+    if let Some(hover) = module_at(analysis, offset).and_then(|at| module_hover(analysis, at)) {
+        return Some(hover);
+    }
     let (span, hit) = at_offset(analysis, offset, true)?;
     let text = hover_text(analysis, span, hit)?;
     // A use of a name is often covered by the expression span, which wins
@@ -160,14 +169,82 @@ pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
         Hit::Binding(id) | Hit::Use(id) => doc_text(analysis, id),
         Hit::Expr => name_at(analysis, offset).and_then(|(_, id, _)| doc_text(analysis, id)),
     };
-    Some(Hover { span, text, doc })
+    Some(Hover {
+        span,
+        text,
+        origin: None,
+        doc,
+    })
 }
 
-/// Where the name at `offset` is bound. `None` when the cursor is not on a
-/// name, or the definition has no source (a file module, or the prelude).
+/// Where the name at `offset` is bound: for a module name the start of
+/// the module's file, or its `module X = { ... }`. `None` when the cursor
+/// is not on a name, or the definition has no source (the prelude, or a
+/// dependency named without one of its modules).
 pub fn definition(analysis: &Analysis, offset: u32) -> Option<SourceLoc> {
+    if let Some((_, used)) = module_at(analysis, offset) {
+        return module_loc(analysis, used.def?);
+    }
     let (_, id, _) = name_at(analysis, offset)?;
     loc_of_def(analysis, id)
+}
+
+/// The module name at `offset` that starts a path, also when the cursor is
+/// just after it.
+fn module_at(analysis: &Analysis, offset: u32) -> Option<(Span, &ModuleUse)> {
+    let uses = &analysis.resolution.module_uses;
+    uses.iter()
+        .find(|(span, _)| span.start <= offset && offset < span.end)
+        .or_else(|| uses.iter().find(|(span, _)| span.end == offset))
+        .map(|(span, used)| (*span, used))
+}
+
+/// What a module name stands for, and the documentation of its module.
+fn module_hover(analysis: &Analysis, (span, used): (Span, &ModuleUse)) -> Option<Hover> {
+    let written = analysis.file.slice(span);
+    let Some(origin) = used.origin.describe(written) else {
+        // A `module X = { ... }` or a trait, as its definition has it.
+        let id = used.def?;
+        return Some(Hover {
+            span,
+            text: describe(analysis, span, id, false)?,
+            origin: None,
+            doc: doc_text(analysis, id),
+        });
+    };
+    // A dependency alone is no module: it is a package of them.
+    let word = match used.def {
+        Some(_) => "module",
+        None => "package",
+    };
+    Some(Hover {
+        span,
+        text: format!("{word} {written}"),
+        origin: Some(origin),
+        doc: used.def.and_then(|id| module_doc(analysis, id)),
+    })
+}
+
+/// The `/*** */` comment at the top of the file of the module `id`,
+/// without its markers.
+fn module_doc(analysis: &Analysis, id: DefId) -> Option<String> {
+    let loaded = analysis.resolution.files.iter().find(|f| f.def == id)?;
+    let text = hex_syntax::doc_text(loaded.file.slice(loaded.module.doc?));
+    (!text.is_empty()).then_some(text)
+}
+
+/// Where the module `id` is: the start of its file, or the name of its
+/// `module X = { ... }`.
+fn module_loc(analysis: &Analysis, id: DefId) -> Option<SourceLoc> {
+    let def = analysis.resolution.def(id);
+    if def.span.is_some() || def.file == PRELUDE_FILE {
+        return loc_of_def(analysis, id);
+    }
+    let source = analysis.source(def.file)?;
+    Some(SourceLoc {
+        file: def.file,
+        span: Span::empty(source.base()),
+    })
 }
 
 /// Where the type of the name or expression at `offset` is declared.

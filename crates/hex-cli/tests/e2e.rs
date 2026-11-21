@@ -5534,6 +5534,96 @@ fn hex_doc_writes_pages_for_the_package_deps_and_std() {
 }
 
 #[test]
+fn hex_doc_says_what_a_shipped_module_is() {
+    // The page of a built-in module shows its path under its name, and a
+    // core module says that it is one. A module of the package that has
+    // the name of one of them hides it in the package's code, yet both
+    // have a page, and the index lists the shipped one apart: a built-in
+    // module by its path, which is how `[modules]` names it.
+    let dir = workdir("hexdoc-shipped");
+    std::fs::create_dir_all(dir.join("src/web")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/web/Http.hex"),
+        "/*** The pages of the shop. */\n\npub let port = 8080\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/Array.hex"),
+        "pub let pair = (n: int): (int, int) => (n, n)\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("doc")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    assert_eq!(stderr, "", "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let page = |file: &str| std::fs::read_to_string(dir.join("target/doc").join(file)).unwrap();
+    // A whole page of a small built-in module.
+    insta::assert_snapshot!(page("std/Env.html"));
+    // The index: its groups, and the lines of the names that are there
+    // twice, beside one built-in and one core module that are not.
+    let index = page("index.html");
+    let shown: Vec<&str> = (index.lines())
+        .filter(|line| {
+            let named = |name: &str| line.contains(&format!("/{name}.html"));
+            let heading = line.starts_with("<h1>") || line.starts_with("<h2>");
+            heading
+                || ["Http", "Array", "Env", "Map", "Test"]
+                    .into_iter()
+                    .any(named)
+        })
+        .collect();
+    insta::assert_snapshot!(shown.join("\n"));
+    // What is under the name on the other pages.
+    let origin = |file: &str| -> String {
+        let page = page(file);
+        let line = page
+            .lines()
+            .find(|line| line.starts_with("<p class=\"origin\">"));
+        line.unwrap_or("").to_string()
+    };
+    assert_eq!(origin("shop/Http.html"), "");
+    assert!(page("shop/Http.html").contains("The pages of the shop."));
+    assert_eq!(
+        origin("std/Http.html"),
+        "<p class=\"origin\">Built-in module <code>hex/http</code>. In this package, \
+         <code>Http</code> is the package's own module</p>"
+    );
+    assert!(page("std/Http.html").contains("id=\"serve\""));
+    assert_eq!(
+        origin("std/Array.html"),
+        "<p class=\"origin\">Core module. In this package, <code>Array</code> is the \
+         package's own module</p>"
+    );
+    assert_eq!(
+        origin("std/Map.html"),
+        "<p class=\"origin\">Core module</p>"
+    );
+    assert_eq!(
+        origin("std/Test.html"),
+        "<p class=\"origin\">Built-in module, for test files only</p>"
+    );
+    // A signature on a page of the standard library names the standard
+    // library's module, not the package's.
+    let html = page("std/Html.html");
+    assert!(!html.contains("../shop/Http.html"), "{html}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn examples_are_checked_against_their_output() {
     // T112 (stdlib §7): `example...` runs, and what it prints is compared
     // with the `// Output:` comment at the end. A mismatch is a diff like
