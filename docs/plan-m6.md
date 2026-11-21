@@ -800,7 +800,9 @@ cek Linux hanya diperlukan di T226.
   - **README:** satu paragraf tentang modul, satu kalimat tentang
     database, nama tiga tipe error, dan status plan M6.
   - `cargo test` penuh: 814 lolos. `bench/check.sh --stats-only` tanpa
-    regresi. Cek Linux arm64 `--quick` dijalankan sesudah commit.
+    regresi. Linux arm64 `--quick` pada commit `c923b6f`: lolos, 813
+    test, jadi path `lib/` sama persis hurufnya di sistem file yang
+    membedakannya.
 
 ### F1. Stdlib murni
 
