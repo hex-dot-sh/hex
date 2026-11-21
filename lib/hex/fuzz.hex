@@ -1,5 +1,5 @@
 // Fuzz (stdlib §7, D91, D124, T138): the fuzz targets of `hex test`. The
-// compiler registers each `fuzz...` function of a `_test.hex` file with
+// compiler registers each `fuzz...` function of a `.test.hex` file with
 // `register`: a description of its parameters' types, from which the
 // runtime generates inputs as JSON, and a reader of that JSON. The same
 // text is what `testdata/fuzz/` keeps of an input that failed.

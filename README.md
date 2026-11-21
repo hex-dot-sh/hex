@@ -135,7 +135,7 @@ terakhir dilepas.
 ```bash
 cd examples/todo-api
 ../../target/debug/hex dev -- --port 8080   # build, jalankan, ulangi setiap kali disimpan
-../../target/debug/hex test                 # semua fungsi test... di src/*_test.hex
+../../target/debug/hex test                 # semua fungsi test... di src/*.test.hex
 ```
 
 Dengan `HEX_LEAK_CHECK=1`, program melaporkan objek yang tidak pernah

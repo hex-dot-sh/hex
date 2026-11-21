@@ -1,7 +1,7 @@
 //! `hex test`: runs the tests of the package in the working directory
 //! (stdlib §7, D42, D48.8, T76).
 //!
-//! Every `_test.hex` file under `src/` holds the tests of the module
+//! Every `.test.hex` file under `src/` holds the tests of the module
 //! beside it, and sees that module's private items. They are built with
 //! their modules into one test program, which runs every function named
 //! `test...` at once, each on its own task (see `hex_runtime::test`), and
@@ -27,7 +27,7 @@ hex test - run the package's tests
 Usage: hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>]
                 [-fuzz <pattern>] [-fuzztime <time>]
 
-In a directory that has `hex.toml`, builds the tests in every `_test.hex`
+In a directory that has `hex.toml`, builds the tests in every `.test.hex`
 file under `src/` with the modules they test, and runs them. A test is a
 top-level function named `test...` that takes nothing and gives `unit` or
 a `result`; it fails on a failed check, a returned `Error`, or a panic.
@@ -112,18 +112,20 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(None) => return usage("run it in a directory with `hex.toml`"),
         Err(status) => return ExitCode::from(status),
     };
-    // `src`, not `./src`: places read `src/x_test.hex:3:5` (D48.8).
+    // `src`, not `./src`: places read `src/x.test.hex:3:5` (D48.8).
     let src = pkg
         .main
         .parent()
         .map(|dir| dir.strip_prefix(".").unwrap_or(dir).to_path_buf())
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("src"));
-    // Every module with a `_test.hex` file, wherever the file is in `src/`.
+    // Every module with a `.test.hex` file, wherever the file is in `src/`.
+    // A file named `x_test.hex`, as test files were, is told its new name.
     let listed = Modules::read(&src);
-    let twice = listed.twice_errors(&src);
-    if !twice.is_empty() {
-        for error in &twice {
+    let mut misnamed = listed.old_test_errors(&src);
+    misnamed.extend(listed.twice_errors(&src));
+    if !misnamed.is_empty() {
+        for error in &misnamed {
             eprintln!("hex: {error}");
         }
         return ExitCode::from(FAILED);

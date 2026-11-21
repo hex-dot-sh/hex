@@ -5,8 +5,10 @@
 //! `http_client.hex` is `Http_client`. The folder is no part of the name:
 //! `net/Http.hex` is `Http` too. So the files of a package are listed
 //! once ([`Modules`]), and a module is looked up in that list by name.
-//! Files ending in `_test.hex` are tests, never modules, and a folder
-//! named `testdata` is not read.
+//! Files ending in `.test.hex` are tests, never modules: `Http.test.hex`
+//! holds the tests of `Http`. A file named `http_test.hex`, as test files
+//! were named before, is neither, and is an error where tests are looked
+//! for. A folder named `testdata` is not read.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,7 +25,7 @@ pub trait Loader {
     /// name it is loaded under.
     fn dir(&mut self, path: &[String]) -> bool;
     /// The file name and text of the tests of the module at `path`, for
-    /// `hex test`: `strings_test.hex` for `strings.hex` (stdlib §7).
+    /// `hex test`: `strings.test.hex` for `strings.hex` (stdlib §7).
     fn test_file(&mut self, _path: &[String]) -> Option<(String, String)> {
         None
     }
@@ -41,6 +43,11 @@ pub trait Loader {
     /// but for case and `_`: `Http_client` for `HttpClient`, which is how
     /// `http_client.hex` was named before.
     fn similar(&mut self, _path: &[String]) -> Option<String> {
+        None
+    }
+    /// The file named as test files were before that the module at `path`
+    /// would be, were it a module: `store_test.hex` for `Store_test`.
+    fn old_test(&mut self, _path: &[String]) -> Option<String> {
         None
     }
     /// The package that owns the module at `path`. The program being built
@@ -80,6 +87,33 @@ pub fn module_name(file_name: &str) -> String {
     }
 }
 
+/// The module whose tests the file `file_name` holds, when it is a test
+/// file: `Store` for `store.test.hex` and for `checks/Store.test.hex`.
+pub fn tested_module(file_name: &str) -> Option<String> {
+    let file = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+    let stem = file.strip_suffix(".test.hex")?;
+    (!stem.is_empty()).then(|| module_name(stem))
+}
+
+/// Whether `file_name` is a test file: one named `x.test.hex`.
+pub fn is_test_file(file_name: &str) -> bool {
+    tested_module(file_name).is_some()
+}
+
+/// The name `file_name` has as a test file, when it is named as test
+/// files were before: `src/store.test.hex` for `src/store_test.hex`.
+pub fn renamed_test_file(file_name: &str) -> Option<String> {
+    let stem = file_name.strip_suffix("_test.hex")?;
+    let named = !stem.is_empty() && !stem.ends_with(['/', '\\']);
+    named.then(|| format!("{stem}.test.hex"))
+}
+
+/// What a file named as test files were before is told: `new` is its
+/// name as a test file, as it is shown.
+pub fn renamed_test_help(new: &str) -> String {
+    format!("test files end in `.test.hex`; rename the file to `{new}`")
+}
+
 /// The modules of one package: every `.hex` file under its root (`src/`),
 /// by module name. Made once for a build, as a folder does not say where
 /// a module is.
@@ -88,8 +122,11 @@ pub struct Modules {
     /// The files of each module, relative to the root with `/`, in order.
     /// The first is the module; any other is an error to report.
     files: BTreeMap<String, Vec<String>>,
-    /// The `_test.hex` files of each module, in the same way.
+    /// The `.test.hex` files of each module, in the same way.
     tests: BTreeMap<String, Vec<String>>,
+    /// The files named as test files were before, `x_test.hex`, in order.
+    /// They are neither modules nor tests.
+    old_tests: Vec<String>,
 }
 
 impl Modules {
@@ -123,7 +160,13 @@ impl Modules {
         if parts.contains(&"testdata") {
             return;
         }
-        let (stem, list) = match stem.strip_suffix("_test") {
+        if renamed_test_file(name).is_some() {
+            if !self.old_tests.iter().any(|file| file == name) {
+                self.old_tests.push(name.to_string());
+            }
+            return;
+        }
+        let (stem, list) = match stem.strip_suffix(".test") {
             Some(tested) => (tested, &mut self.tests),
             None => (stem, &mut self.files),
         };
@@ -163,6 +206,30 @@ impl Modules {
             [first, second, ..] => Some((first, second)),
             _ => None,
         }
+    }
+
+    /// The file named as test files were before that would be the module
+    /// `name`, were it a module: `store_test.hex` for `Store_test`.
+    pub fn old_test(&self, name: &str) -> Option<&str> {
+        (self.old_tests.iter())
+            .find(|file| module_name(file) == name)
+            .map(String::as_str)
+    }
+
+    /// What to tell the user for every file named as test files were
+    /// before, `x_test.hex`. `root` is where the files are, as it is
+    /// shown: `src`.
+    pub fn old_test_errors(&self, root: &Path) -> Vec<String> {
+        let full = |file: &str| root.join(file).display().to_string();
+        (self.old_tests.iter())
+            .filter_map(|old| {
+                let help = renamed_test_help(&full(&renamed_test_file(old)?));
+                Some(format!(
+                    "`{}` is neither a module nor a test file: {help}",
+                    full(old)
+                ))
+            })
+            .collect()
     }
 
     /// What to tell the user for every module name that two files give,
@@ -327,6 +394,14 @@ impl Loader for DirLoader {
         };
         self.modules().similar(name)
     }
+
+    fn old_test(&mut self, path: &[String]) -> Option<String> {
+        let [name] = path else {
+            return None;
+        };
+        let file = self.modules().old_test(name)?.to_string();
+        Some(self.full(&file))
+    }
 }
 
 /// Loads modules from memory, by relative file name such as
@@ -386,6 +461,13 @@ impl Loader for MemoryLoader {
             return None;
         };
         self.modules().similar(name)
+    }
+
+    fn old_test(&mut self, path: &[String]) -> Option<String> {
+        let [name] = path else {
+            return None;
+        };
+        self.modules().old_test(name).map(str::to_string)
     }
 }
 
@@ -541,6 +623,12 @@ impl Loader for PackageLoader {
     fn similar(&mut self, path: &[String]) -> Option<String> {
         let (modules, _, name) = self.place(path)?;
         modules.similar(&name)
+    }
+
+    fn old_test(&mut self, path: &[String]) -> Option<String> {
+        let (modules, root, name) = self.place(path)?;
+        let file = modules.old_test(&name)?;
+        Some(root.join(file).display().to_string())
     }
 
     fn package(&mut self, path: &[String]) -> u32 {

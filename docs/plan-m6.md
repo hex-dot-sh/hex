@@ -661,7 +661,7 @@ cek Linux hanya diperlukan di T226.
     baris; `hex/mysql` disarankan menjadi `hex/sql`, yang terdekat
     menurut ejaan tetapi bukan yang dimaksud.
   - `cargo test` penuh: 787 lolos. Codegen dan runtime tidak tersentuh.
-- [ ] **T227: File test `.test.hex`** (D136 poin 6):
+- [x] **T227: File test `.test.hex`** (D136 poin 6):
   - `hex test` mencari `*.test.hex`, dan nama modulnya diambil dari
     bagian sebelum `.test` (`store.test.hex` menguji `Store`, dengan
     akses ke item privat);
@@ -679,6 +679,30 @@ cek Linux hanya diperlukan di T226.
   Test: snapshot error untuk `_test.hex` dan untuk `Test` di file biasa;
   `hex test` menemukan test, bench, fuzz dan example di `.test.hex`; test
   di file test melihat item privat modulnya.
+
+  Catatan hasil (2026-11-21):
+  - **Nama:** `X.test.hex` adalah test untuk `X`, menurut aturan nama
+    modul D145, di folder mana pun. Enam file di `examples/` diganti
+    nama dengan `git mv`, dan semua fixture di test Rust ikut.
+  - **`x_test.hex`** bukan modul dan bukan file test. `hex test` dan
+    `hex doc` menolaknya dengan saran nama baru; `hex build`
+    melewatinya seperti file test, dan menyebut `X_test` di kode memberi
+    "cannot find module" dengan saran yang sama.
+  - **`Test`, `Bench` dan `Fuzz`** hanya ada di file test: di file lain
+    error "`Test` is only available in `.test.hex` files". Yang dicek
+    modul hasil pencarian, bukan nama yang ditulis, jadi `Test.hex`
+    milik paket bukan error dan alias `[modules]` ke modul itu error.
+    Completion hanya menawarkannya di file test.
+  - **Perubahan perilaku:** `Test.equal` di program biasa dulu
+    ter-build dan panic saat jalan; sekarang tidak ter-build.
+  - **Batasan:** file bernama lama di dalam dependency tidak
+    dilaporkan; language server masih memeriksa file test sebagai
+    program sendiri (nama privat modulnya tampak tidak ditemukan,
+    seperti sebelum tugas ini); `[modules]` masih menerima `hex/test`.
+  - `cargo test` penuh (sub-agen): 796 lolos dan 1 gagal karena snapshot
+    miliknya sendiri yang usang sesudah satu teks bantuan diubah;
+    sesudah dibetulkan file test itu lolos. `-cover` belum ada, jadi
+    tidak ada yang disesuaikan.
 - [ ] **T224: Tooling untuk modul bawaan** (D138):
   - LSP: hover pada nama modul menampilkan asalnya (`hex/http`, paket
     sendiri, atau dependency) dan dokumen modulnya (`/*** */` di awal

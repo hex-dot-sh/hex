@@ -950,6 +950,10 @@ impl Loader for OpenLoader<'_> {
         self.modules.similar(path)
     }
 
+    fn old_test(&mut self, path: &[String]) -> Option<String> {
+        self.modules.old_test(path)
+    }
+
     fn package(&mut self, path: &[String]) -> u32 {
         self.modules.package(path)
     }
@@ -1947,6 +1951,45 @@ mod tests {
                 .any(|message| message.contains("has no value")),
             "{errors:?}"
         );
+    }
+
+    #[test]
+    fn test_files_are_named_dot_test() {
+        // `store.test.hex` is a test file: it names `Test`, and is no
+        // module. An ordinary file does not name `Test`, and a file named
+        // as test files were before is no module either.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-tests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/checks")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/store.hex"), "pub let size = 2\n").unwrap();
+        std::fs::write(dir.join("src/old_test.hex"), "pub let n = 1\n").unwrap();
+        let tests = dir.join("src/checks/Store.test.hex");
+        let text = "let testSize = () => Test.equal(Store.size, 2)\n\
+                    let benchSize = () => Bench.loop(() => Store.size)\n";
+        std::fs::write(&tests, text).unwrap();
+        let analysis = check_file(Some(&tests), text, &HashMap::new());
+        assert_eq!(error_messages(&analysis), Vec::<String>::new());
+
+        let main = dir.join("src/main.hex");
+        let text = "let check = () => Test.equal(Store.size, 2)\n\
+                    let a = Old_test.n\n";
+        let analysis = check_file(Some(&main), text, &HashMap::new());
+        assert_eq!(
+            error_messages(&analysis),
+            [
+                "`Test` is only available in `.test.hex` files",
+                "cannot find module `Old_test`",
+            ]
+        );
+        let open = HashMap::new();
+        let mut loader = loader_for(Some(&main), &open);
+        assert_eq!(module_names(&mut loader), ["Store"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn error_messages(analysis: &Analysis) -> Vec<String> {

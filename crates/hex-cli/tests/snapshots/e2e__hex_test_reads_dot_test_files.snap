@@ -1,0 +1,10 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: bench_masked(&all.stdout)
+---
+--- PASS: testSplit
+--- PASS: testNamesItsModule
+--- PASS: exampleSplit
+--- PASS: fuzzSplitJoin
+benchSplit 10 <ns> ns/op 64 B/op 1 allocs/op
+ok    dottest  4 tests, 1 benchmark  <t>

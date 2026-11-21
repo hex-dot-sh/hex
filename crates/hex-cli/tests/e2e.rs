@@ -4946,7 +4946,7 @@ fn test_equal_uses_builtin_impls() {
                 "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
             ),
             ("src/money.hex", money),
-            ("src/money_test.hex", tests),
+            ("src/money.test.hex", tests),
         ],
         &[],
     );
@@ -4972,6 +4972,88 @@ fn bench_masked(stdout: &str) -> String {
             }
         })
         .collect()
+}
+
+#[test]
+fn hex_test_reads_dot_test_files() {
+    // A test file is named after its module, `Words.test.hex` for
+    // `words.hex`, in whatever folder it is. Its tests, examples,
+    // benchmarks and fuzz targets are all found, name `Test` and `Bench`,
+    // and see the module's private `separator`. `hex build` leaves the
+    // file out.
+    let words = "let separator = \",\"\n\
+                 pub let split = (text: string): array<string> => text->String.split(separator)\n";
+    let tests = r#"let testSplit = () => Test.equal(split(`a${separator}b`), ["a", "b"])
+
+let testNamesItsModule = () => Test.equal(Words.split("a"), ["a"])
+
+let exampleSplit = () => {
+  Console.log(split("a,b"))
+  // Output:
+  // ["a", "b"]
+}
+
+let benchSplit = () => Bench.loop(() => split("a,b,c"))
+
+let fuzzSplitJoin = (parts: array<int>) => {
+  let text = parts->Array.map(n => `${n}`)->Array.join(separator)
+  if Array.length(parts) > 0 {
+    Test.equal(split(text)->Array.join(separator), text)
+  }
+}
+"#;
+    let files = [
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Words.split(\"a,b\"))\n  Ok()\n}\n",
+        ),
+        ("src/text/words.hex", words),
+        ("src/checks/Words.test.hex", tests),
+    ];
+    let all = hex_test(
+        "dottest",
+        &files,
+        &["-v", "-bench", ".", "-benchtime", "10x"],
+    );
+    assert_eq!((all.status, all.stderr.as_str()), (0, ""), "{}", all.stdout);
+    insta::assert_snapshot!(bench_masked(&all.stdout));
+
+    let one = hex_test("dottest-run", &files, &["-run", "Names"]);
+    assert_eq!(one.stdout, "ok    dottest-run  1 test  <t>\n");
+
+    let fuzzed = hex_test(
+        "dottest-fuzz",
+        &files,
+        &["-fuzz", "SplitJoin", "-fuzztime", "200x"],
+    );
+    assert_eq!(fuzzed.status, 0, "{}{}", fuzzed.stdout, fuzzed.stderr);
+
+    // The program is built without the test file.
+    let dir = workdir("dottest-build");
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"dottest\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A test file that would not build, were it read.
+        let text = text.replace("Test.equal(split(`a", "Test.missing(split(`a");
+        std::fs::write(path, text).unwrap();
+    }
+    runtime();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "{stderr}");
+    let ran = Command::new(dir.join("dottest")).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(text(&ran).0, "[\"a\", \"b\"]\n");
 }
 
 #[test]
@@ -5005,7 +5087,7 @@ let benchNothing = () => ()
             "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
         ),
         ("src/words.hex", words),
-        ("src/words_test.hex", tests),
+        ("src/words.test.hex", tests),
     ];
     let counted = hex_test("benches", &files, &["-bench", ".", "-benchtime", "100x"]);
     assert_eq!(counted.status, 1, "{}", counted.stderr);
@@ -5057,7 +5139,7 @@ let benchNothing = () => ()
             files[0],
             files[1],
             (
-                "src/words_test.hex",
+                "src/words.test.hex",
                 "let benchWords = (n: int) => Bench.loop(() => n)\n",
             ),
         ],
@@ -5149,7 +5231,7 @@ let fuzzNoBigRect = (shapes: array<shape>, label: option<(string, char)>) =>
             "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
         ),
         ("src/words.hex", words),
-        ("src/words_test.hex", tests),
+        ("src/words.test.hex", tests),
     ] {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -5214,7 +5296,7 @@ let fuzzNoBigRect = (shapes: array<shape>, label: option<(string, char)>) =>
 
     // A parameter whose values cannot be made.
     std::fs::write(
-        dir.join("src/words_test.hex"),
+        dir.join("src/words.test.hex"),
         "let fuzzCalls = (f: int => int) => Test.equal(f(1), 1)\n",
     )
     .unwrap();
@@ -5293,7 +5375,7 @@ let tester = (n: int) => n
         &[
             ("src/main.hex", CALC_MAIN),
             ("src/calc.hex", CALC),
-            ("src/calc_test.hex", tests),
+            ("src/calc.test.hex", tests),
         ],
         &[],
     );
@@ -5322,10 +5404,10 @@ let testTable = () => {
     let files = [
         ("src/main.hex", CALC_MAIN),
         ("src/calc.hex", CALC),
-        ("src/calc_test.hex", tests),
+        ("src/calc.test.hex", tests),
         ("src/net/wire.hex", "pub let size = 4\n"),
         (
-            "src/net/wire_test.hex",
+            "src/net/wire.test.hex",
             "let testSize = () => Test.equal(size, 4)\n",
         ),
     ];
@@ -5358,7 +5440,7 @@ fn hex_test_runs_tests_at_the_same_time() {
     let dir_files = [
         ("src/main.hex", CALC_MAIN),
         ("src/calc.hex", CALC),
-        ("src/calc_test.hex", tests.as_str()),
+        ("src/calc.test.hex", tests.as_str()),
     ];
     // The runner's own time, without the compiler's.
     let run = hex_test_raw("calcpar", &dir_files, &[]);
@@ -5422,7 +5504,7 @@ fn hex_doc_writes_pages_for_the_package_deps_and_std() {
     )
     .unwrap();
     std::fs::write(
-        dir.join("src/greet_test.hex"),
+        dir.join("src/greet.test.hex"),
         "let exampleHello = () => {\n  \
          Console.log(hello(\"Hex\"))\n  \
          // Output: hi Hex\n}\n",
@@ -5492,7 +5574,7 @@ let exampleWrong = () => {
             "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
         ),
         ("src/strings.hex", strings),
-        ("src/strings_test.hex", tests),
+        ("src/strings.test.hex", tests),
     ];
     let run = hex_test("examples", &files, &[]);
     assert_eq!(run.stderr, "");
@@ -5512,7 +5594,7 @@ let exampleWrong = () => {
             ),
             ("src/strings.hex", strings),
             (
-                "src/strings_test.hex",
+                "src/strings.test.hex",
                 "let exampleNoOutput = () => { Console.log(\"x\") }\n\
                  let exampleArgs = (n: int) => {\n  Console.log(n)\n  // Output: 1\n}\n\
                  let exampleEarly = () => {\n  // Output: hi\n  Console.log(\"hi\")\n}\n",
@@ -5527,14 +5609,14 @@ let exampleWrong = () => {
 #[test]
 fn hex_test_errors() {
     // A test must take nothing; `-run` needs a pattern; `Test.equal`
-    // outside a test panics.
+    // outside a test file is an error.
     let bad = hex_test(
         "calcbad",
         &[
             ("src/main.hex", CALC_MAIN),
             ("src/calc.hex", CALC),
             (
-                "src/calc_test.hex",
+                "src/calc.test.hex",
                 "let testTwo = (n: int) => Test.equal(n, 2)\n",
             ),
         ],
@@ -5549,18 +5631,21 @@ fn hex_test_errors() {
         "{}",
         usage.stderr
     );
-    let outside = run(
-        "outside",
+    // Outside a test file there is no `Test`, so the program is not built.
+    let dir = workdir("outside");
+    let file = dir.join("outside.hex");
+    std::fs::write(
+        &file,
         "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Test.equal(1, 2)\n  Ok()\n}\n",
-        &[],
-    );
-    assert_eq!(outside.status, 101);
+    )
+    .unwrap();
+    let outside = hex_build(&dir, &file);
+    let (_, stderr) = text(&outside);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(outside.status.code(), Some(1));
     assert!(
-        outside
-            .stderr
-            .starts_with("panic: Test.equal runs only in a test, under \"hex test\"\n"),
-        "{}",
-        outside.stderr
+        stderr.contains("`Test` is only available in `.test.hex` files"),
+        "{stderr}"
     );
 }
 
@@ -5615,7 +5700,7 @@ let testPanicGoesOn = () => {
                 "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
             ),
             ("src/store.hex", store),
-            ("src/store_test.hex", tests),
+            ("src/store.test.hex", tests),
         ],
         &[],
     );
@@ -5626,7 +5711,7 @@ let testPanicGoesOn = () => {
 
 #[test]
 fn todo_api_tests_pass() {
-    // T77: `examples/todo-api/src/api_test.hex` as written passes with
+    // T77: `examples/todo-api/src/api.test.hex` as written passes with
     // `hex test`, through `Http.test` and `Http.Request.*` (D48.8).
     let dir = copy_package("todo-api", "todotests");
     let output = Command::new(env!("CARGO_BIN_EXE_hex"))
@@ -5668,7 +5753,7 @@ fn http_test_turns_a_panic_into_500() {
                 "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
             ),
             ("src/api.hex", api),
-            ("src/api_test.hex", tests),
+            ("src/api.test.hex", tests),
         ],
         &[],
     );
@@ -8518,7 +8603,7 @@ let testOutside = () => {
                 "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
             ),
             ("src/client.hex", client),
-            ("src/client_test.hex", tests),
+            ("src/client.test.hex", tests),
         ],
         &[],
     );
@@ -8796,7 +8881,7 @@ let testDifferent = () => Test.equal(greeting("Bob"), p([class("hi")], [text("He
                 "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
             ),
             ("src/page.hex", page),
-            ("src/page_test.hex", tests),
+            ("src/page.test.hex", tests),
         ],
         &[],
     );
@@ -9009,7 +9094,7 @@ let testPages = () => {
                 "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
             ),
             ("src/api.hex", api),
-            ("src/api_test.hex", tests),
+            ("src/api.test.hex", tests),
         ],
         &["-v"],
     );

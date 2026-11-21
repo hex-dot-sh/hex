@@ -1,5 +1,5 @@
 //! Fuzz targets (stdlib §7, D91, D124, T138): a function named `fuzz...`
-//! in a `_test.hex` file takes one or more positional parameters and gives
+//! in a `.test.hex` file takes one or more positional parameters and gives
 //! `unit`. `hex test -fuzz` generates their values, so each parameter's
 //! type must be one whose values can be built from JSON: numbers, `bool`,
 //! `char`, `string`, `bytes`, and `array`, `option`, `result`, tuples,

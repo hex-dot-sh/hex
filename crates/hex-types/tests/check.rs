@@ -1756,7 +1756,7 @@ fn closure_hints_take_the_arguments_before_them() {
 
 #[test]
 fn test_files_see_private_items_and_default_to_error_t() {
-    // T76 (stdlib §7, D42): `calc_test.hex` is read with `calc.hex`, and
+    // T76 (stdlib §7, D42): `calc.test.hex` is read with `calc.hex`, and
     // sees its private items; a test without an annotation returns
     // `Error.t`, so `?` converts any error; `tester` is not a test; a test
     // must take nothing.
@@ -1766,7 +1766,7 @@ fn test_files_see_private_items_and_default_to_error_t() {
         "pub let add = (a: int, b: int): int => a + b\nlet secret = 2\n".into(),
     );
     loader.files.insert(
-        "calc_test.hex".into(),
+        "calc.test.hex".into(),
         "let testTwoErrors = () => {\n  let n = Int.parse(\"x\")->Option.okOr(\"not a number\")?\n  \
          let text = Fs.readText(\"f\")?\n  Test.equal(add(n, secret), String.length(text))\n  Ok()\n}\n\
          let testPlain = () => Test.equal(secret, 2)\n\

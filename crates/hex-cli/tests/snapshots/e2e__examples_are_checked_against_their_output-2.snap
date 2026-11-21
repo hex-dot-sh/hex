@@ -3,7 +3,7 @@ source: crates/hex-cli/tests/e2e.rs
 expression: bad.stderr
 ---
 error: the example `exampleNoOutput` needs a `// Output:` comment
- --> src/strings_test.hex:1:5
+ --> src/strings.test.hex:1:5
   |
 1 | let exampleNoOutput = () => { Console.log("x") }
   |     ^^^^^^^^^^^^^^^ this example does not say what it prints
@@ -11,7 +11,7 @@ error: the example `exampleNoOutput` needs a `// Output:` comment
   = help: end the function with `// Output:` and the text it should print (stdlib §7)
 
 error: the `// Output:` comment must end the example
- --> src/strings_test.hex:7:3
+ --> src/strings.test.hex:7:3
   |
 7 |   // Output: hi
   |   ^^^^^^^^^^^^^ this is not the last line of the example
@@ -19,11 +19,11 @@ error: the `// Output:` comment must end the example
   = help: move it to the last line of the function, above the closing `}`
 
 error: the example `exampleArgs` must take nothing and give `unit`
- --> src/strings_test.hex:2:5
+ --> src/strings.test.hex:2:5
   |
 2 | let exampleArgs = (n: int) => {
   |     ^^^^^^^^^^^ its type is `int => unit`
   |
-  = help: a function named `example...` in a `_test.hex` file is a checked example: write `() => { ... }` and end it with `// Output:` (stdlib §7)
+  = help: a function named `example...` in a `.test.hex` file is a checked example: write `() => { ... }` and end it with `// Output:` (stdlib §7)
 
 hex: could not build `examplebad` (3 errors)

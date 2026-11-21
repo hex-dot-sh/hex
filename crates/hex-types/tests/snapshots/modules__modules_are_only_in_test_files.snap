@@ -1,0 +1,49 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let a = () => Test.equal(1, 1)\\n\\\n         let b = () => Bench.loop(() => ())\\n\\\n         let c = Fuzz.register\\n\\\n         module Check = {\\n  open Test\\n}\\n\\\n         let d = Store.size\\n\",\n&[(\"net/store.hex\",\n\"pub let size = 1\\nlet check = () => Test.equal(size, 1)\\n\")],)"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, hex/test.hex, hex/bench.hex, core/integer.hex, core/math.hex, core/float.hex, core/result.hex, core/json.hex, hex/fuzz.hex, net/store.hex]
+a: () => _
+b: () => _
+c: _
+d: int
+
+error: `Test` is only available in `.test.hex` files
+ --> main.hex:1:15
+  |
+1 | let a = () => Test.equal(1, 1)
+  |               ^^^^ not in a test file
+  |
+  = help: move the code that uses `Test` to a test file: `main.test.hex` holds the tests of `main.hex`, and only `hex test` builds it
+
+error: `Bench` is only available in `.test.hex` files
+ --> main.hex:2:15
+  |
+2 | let b = () => Bench.loop(() => ())
+  |               ^^^^^ not in a test file
+  |
+  = help: move the code that uses `Bench` to a test file: `main.test.hex` holds the tests of `main.hex`, and only `hex test` builds it
+
+error: `Fuzz` is only available in `.test.hex` files
+ --> main.hex:3:9
+  |
+3 | let c = Fuzz.register
+  |         ^^^^ not in a test file
+  |
+  = help: move the code that uses `Fuzz` to a test file: `main.test.hex` holds the tests of `main.hex`, and only `hex test` builds it
+
+error: `Test` is only available in `.test.hex` files
+ --> main.hex:5:8
+  |
+5 |   open Test
+  |        ^^^^ not in a test file
+  |
+  = help: move the code that uses `Test` to a test file: `main.test.hex` holds the tests of `main.hex`, and only `hex test` builds it
+
+error: `Test` is only available in `.test.hex` files
+ --> net/store.hex:2:19
+  |
+2 | let check = () => Test.equal(size, 1)
+  |                   ^^^^ not in a test file
+  |
+  = help: move the code that uses `Test` to a test file: `store.test.hex` holds the tests of `store.hex`, and only `hex test` builds it

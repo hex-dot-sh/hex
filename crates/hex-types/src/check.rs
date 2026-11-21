@@ -1875,7 +1875,7 @@ impl Checker<'_> {
             )
             .with_label(format!("its type is `{shown}`"))
             .with_help(
-                "a function named `test...` in a `_test.hex` file is a test: write it as \
+                "a function named `test...` in a `.test.hex` file is a test: write it as \
                      `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)",
             ),
         );
@@ -1896,7 +1896,7 @@ impl Checker<'_> {
             )
             .with_label(format!("its type is `{shown}`"))
             .with_help(
-                "a function named `example...` in a `_test.hex` file is a checked example: \
+                "a function named `example...` in a `.test.hex` file is a checked example: \
                  write `() => { ... }` and end it with `// Output:` (stdlib §7)",
             ),
         );
@@ -1916,7 +1916,7 @@ impl Checker<'_> {
             )
             .with_label(format!("its type is `{shown}`"))
             .with_help(
-                "a function named `bench...` in a `_test.hex` file is a benchmark: \
+                "a function named `bench...` in a `.test.hex` file is a benchmark: \
                  write `() => Bench.loop(() => ...)` (stdlib §7)",
             ),
         );

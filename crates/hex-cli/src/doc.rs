@@ -2,7 +2,7 @@
 //! dependencies, and `std` (overview, D75, T113).
 //!
 //! Each module is one page in `target/doc/`, with the signature, the
-//! `/** */` comment, and any `example...` from the module's `_test.hex`. A name in a
+//! `/** */` comment, and any `example...` from the module's `.test.hex`. A name in a
 //! signature links to the type it names.
 
 use std::collections::HashMap;
@@ -34,7 +34,7 @@ Usage: hex doc
 In a directory that has `hex.toml`, writes one HTML page per module to
 `target/doc/`: this package, its dependencies, and `std`. A page lists each
 `pub` item with its signature, its `/** */` comment, and an `example...`
-from the module's `_test.hex` (`exampleSplit` belongs to `split`).
+from the module's `.test.hex` (`exampleSplit` belongs to `split`).
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -66,10 +66,14 @@ fn write(pkg: &Package) -> Result<String, u8> {
         .unwrap_or_else(|| PathBuf::from("src"));
     // Every module of the package and of its dependencies, wherever its
     // file is in `src/`.
+    // A file named `x_test.hex`, as test files were, has no examples to
+    // show until it is renamed.
     let listed = Modules::read(&src);
-    let twice = listed.twice_errors(src.strip_prefix(".").unwrap_or(&src));
-    if !twice.is_empty() {
-        for error in &twice {
+    let shown = src.strip_prefix(".").unwrap_or(&src);
+    let mut misnamed = listed.old_test_errors(shown);
+    misnamed.extend(listed.twice_errors(shown));
+    if !misnamed.is_empty() {
+        for error in &misnamed {
             eprintln!("hex: {error}");
         }
         return Err(FAILED);

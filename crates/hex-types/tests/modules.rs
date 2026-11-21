@@ -190,9 +190,135 @@ fn test_files_are_not_modules() {
     insta::assert_snapshot!(program(
         "let x = ApiTest.run\nlet y = Http_client.get\nlet z = HttpClient.get\n",
         &[
-            ("api_test.hex", "pub let run = 1\n"),
+            ("api.test.hex", "pub let run = 1\n"),
             ("http_client.hex", "pub let get = \"GET\"\n"),
         ],
+    ));
+}
+
+#[test]
+fn old_test_file_names_are_not_modules() {
+    // `store_test.hex`, as test files were named, is neither the tests of
+    // `Store` nor a module `Store_test`: naming it says how to rename it.
+    insta::assert_snapshot!(program(
+        "let a = Store_test.run\nlet b = Store.size\n",
+        &[
+            ("store.hex", "pub let size = 1\n"),
+            ("checks/store_test.hex", "pub let run = 1\n"),
+        ],
+    ));
+}
+
+#[test]
+fn test_modules_are_only_in_test_files() {
+    // `Test`, `Bench` and `Fuzz` are named in test files only: not in the
+    // program's file, nor in a module it uses, nor through `open`.
+    insta::assert_snapshot!(program(
+        "let a = () => Test.equal(1, 1)\n\
+         let b = () => Bench.loop(() => ())\n\
+         let c = Fuzz.register\n\
+         module Check = {\n  open Test\n}\n\
+         let d = Store.size\n",
+        &[(
+            "net/store.hex",
+            "pub let size = 1\nlet check = () => Test.equal(size, 1)\n"
+        )],
+    ));
+}
+
+#[test]
+fn a_module_of_the_package_named_test_is_its_own() {
+    // The package's own module comes first, as for any other name, so
+    // `Test.hex` is no module of the standard library.
+    insta::assert_snapshot!(program(
+        "let a = Test.mine\nlet b = Bench.mine\n",
+        &[
+            ("Test.hex", "pub let mine = 1\n"),
+            ("tools/bench.hex", "pub let mine = \"b\"\n"),
+        ],
+    ));
+}
+
+/// Resolves and checks the modules `tested` with their test files, as
+/// `hex test` does, and prints what it found and every error.
+fn tests(files: &[(&str, &str)], tested: &[&str]) -> String {
+    let mut loader = MemoryLoader::default();
+    for (name, text) in files {
+        loader.files.insert(name.to_string(), text.to_string());
+    }
+    let root = SourceFile::new("<tests>", "");
+    let parsed = parse(&root);
+    let modules: Vec<Vec<String>> = tested.iter().map(|m| vec![m.to_string()]).collect();
+    let res = hex_types::resolve_tests(&root, &mut loader, &modules);
+    let checked = check(&parsed.module, &res);
+    let names = |ids: &[hex_types::DefId]| -> String {
+        let names: Vec<&str> = ids.iter().map(|id| res.def(*id).name.as_str()).collect();
+        names.join(", ")
+    };
+    let examples: Vec<hex_types::DefId> = res.examples.iter().map(|e| e.id).collect();
+    let mut out = String::new();
+    let loaded: Vec<&str> = res.files.iter().map(|f| f.file.name()).collect();
+    out.push_str(&format!("loaded: [{}]\n", loaded.join(", ")));
+    out.push_str(&format!("tests: [{}]\n", names(&res.tests)));
+    out.push_str(&format!("examples: [{}]\n", names(&examples)));
+    out.push_str(&format!("benchmarks: [{}]\n", names(&res.benches)));
+    out.push_str(&format!("fuzz targets: [{}]\n", names(&res.fuzzes)));
+    let files: Vec<&SourceFile> = std::iter::once(&root)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
+    for diagnostic in res.diagnostics.iter().chain(&checked.diagnostics) {
+        out.push('\n');
+        out.push_str(&diagnostic.render_files(&files));
+    }
+    out
+}
+
+#[test]
+fn a_test_file_is_named_after_its_module() {
+    // `Store.test.hex` and `store.test.hex` both hold the tests of
+    // `Store`, in whatever folder: the tests see the private `rows`, name
+    // `Test`, `Bench` and `Fuzz`, and may name their module as `Store`.
+    let store = "pub let size = 2\nlet rows = [1, 2]\n";
+    let checks = "let testRows = () => Test.equal(Array.length(rows), Store.size)\n\
+         let exampleSize = () => {\n  Console.log(size)\n  // Output:\n  // 2\n}\n\
+         let benchRows = () => Bench.loop(() => Array.length(rows))\n\
+         let fuzzSize = (n: int) => Test.equal(n + size, size + n)\n";
+    insta::assert_snapshot!(
+        "test_file_beside_its_module",
+        tests(
+            &[("store.hex", store), ("store.test.hex", checks)],
+            &["Store"]
+        )
+    );
+    insta::assert_snapshot!(
+        "test_file_in_another_folder",
+        tests(
+            &[("db/store.hex", store), ("checks/Store.test.hex", checks)],
+            &["Store"]
+        )
+    );
+}
+
+#[test]
+fn test_modules_under_hex_test() {
+    // Under `hex test` too, only the test file names `Test`: the module
+    // it tests, and a module that one uses, are ordinary files.
+    insta::assert_snapshot!(tests(
+        &[
+            (
+                "store.hex",
+                "pub let size = Rows.count\nlet check = () => Test.equal(size, 1)\n"
+            ),
+            (
+                "rows.hex",
+                "pub let count = 1\nlet time = () => Bench.loop(() => count)\n"
+            ),
+            (
+                "store.test.hex",
+                "let testSize = () => Test.equal(size, Rows.count)\n"
+            ),
+        ],
+        &["Store"]
     ));
 }
 

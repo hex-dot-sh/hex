@@ -954,7 +954,7 @@ impl super::Lowerer<'_> {
 }
 
 impl Builder<'_, '_> {
-    /// The place of `span` as a string, `src/x_test.hex:3:5`, as a panic
+    /// The place of `span` as a string, `src/x.test.hex:3:5`, as a panic
     /// shows it (T76).
     fn call_place(&mut self, span: Span) -> VarId {
         let text = self.cx.place_text(span);

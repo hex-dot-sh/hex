@@ -3,7 +3,7 @@ source: crates/hex-cli/tests/e2e.rs
 expression: run.stdout
 ---
 --- FAIL: exampleWrong
-    src/strings_test.hex:25:3: output
+    src/strings.test.hex:25:3: output
       got:  no
       want: yes
 FAIL  examples  1 of 5 tests failed  <t>

@@ -7,9 +7,9 @@ testPlain: () => unit
 testBad: int => int
 
 error: the test `testBad` must take nothing and give `unit` or a `result`
- --> calc_test.hex:9:5
+ --> calc.test.hex:9:5
   |
 9 | let testBad = (n: int) => n
   |     ^^^^^^^ its type is `int => int`
   |
-  = help: a function named `test...` in a `_test.hex` file is a test: write it as `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)
+  = help: a function named `test...` in a `.test.hex` file is a test: write it as `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)

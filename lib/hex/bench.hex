@@ -1,5 +1,5 @@
 // Bench (stdlib §7, T137): the benchmarks of `hex test -bench`, as Go's.
-// A function named `bench...` in a `_test.hex` file calls `Bench.loop`
+// A function named `bench...` in a `.test.hex` file calls `Bench.loop`
 // once, with the code to measure. The runner says how many times to run
 // it in each round, from 1 up until a round lasts `-benchtime` (1 s), and
 // reports the last round: the time and the allocations per iteration.

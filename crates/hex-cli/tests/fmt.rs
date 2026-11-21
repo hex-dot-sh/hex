@@ -25,6 +25,11 @@ fn formats_files_in_place() {
     std::fs::create_dir_all(dir.join("src/.hidden")).unwrap();
     std::fs::write(dir.join("a.hex"), "let  a=1+2\n").unwrap();
     std::fs::write(dir.join("src/b.hex"), "let b = (x)=>x\n").unwrap();
+    std::fs::write(
+        dir.join("src/b.test.hex"),
+        "let  testB=()=>Test.equal(b(1),1)\n",
+    )
+    .unwrap();
     std::fs::write(dir.join("src/.hidden/c.hex"), "let  c=1\n").unwrap();
     std::fs::write(dir.join("notes.txt"), "let  d=1\n").unwrap();
 
@@ -49,6 +54,11 @@ fn formats_files_in_place() {
     assert_eq!(
         std::fs::read_to_string(dir.join("src/b.hex")).unwrap(),
         "let b = x => x\n"
+    );
+    // A test file is a `.hex` file as any other.
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/b.test.hex")).unwrap(),
+        "let testB = () => Test.equal(b(1), 1)\n"
     );
     // Hidden directories and other files are left alone.
     assert_eq!(

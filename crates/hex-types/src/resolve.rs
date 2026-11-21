@@ -36,6 +36,18 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
 ];
 
+/// The modules of the standard library that only a test file may name:
+/// what `hex test` runs is written with them (stdlib §7).
+pub const TEST_MODULES: &[&str] = &["Test", "Bench", "Fuzz"];
+
+/// The file `file_name` without its folders, and its test file:
+/// `store.hex` and `store.test.hex` for `src/store.hex`.
+fn test_file_name(file_name: &str) -> (&str, String) {
+    let file = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+    let stem = file.strip_suffix(".hex").unwrap_or(file);
+    (file, format!("{stem}.test.hex"))
+}
+
 /// Standard modules that D92 renamed or removed: the old name, its
 /// replacement (if any), and the help shown when a program names it.
 const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
@@ -206,7 +218,7 @@ pub struct Resolution {
     pub sql_values: HashMap<DefId, (Span, bool)>,
     /// The `Sql` module, once a type derives `sql`.
     pub sql_module: Option<DefId>,
-    /// The test functions of `_test.hex` files, in order, for `hex test`
+    /// The test functions of `.test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
     /// Checked examples, `example...`, with the text of their `// Output:`
@@ -353,6 +365,7 @@ pub fn resolve_program_at(
     let editing_prelude = stdlib::is_prelude_source(root.name());
     let editing_stdlib = editing_prelude || stdlib::is_source(root.name());
     resolver.root_is_prelude = editing_prelude;
+    resolver.root_is_test = crate::loader::is_test_file(root.name());
     if editing_prelude {
         resolver.res.file_modules.push(String::new());
     } else {
@@ -403,7 +416,7 @@ pub fn resolve_modules(
 }
 
 /// Resolves the modules at `modules` for `hex test`, each with its tests
-/// (its `_test.hex` file), which see its private items. `root` is an
+/// (its `.test.hex` file), which see its private items. `root` is an
 /// empty file that stands for the test program itself.
 pub fn resolve_tests(
     root: &SourceFile,
@@ -616,6 +629,9 @@ struct Resolver<'a> {
     /// The file being resolved is `lib/core/prelude.hex` itself, so its
     /// items are the prelude and the embedded copy is not read again.
     root_is_prelude: bool,
+    /// Whether the root file is a test file, `x.test.hex`: an editor has
+    /// it open, and it may name `Test`, `Bench` and `Fuzz`.
+    root_is_test: bool,
     /// The prelude file is being read: a module it names (`Net.netError`
     /// in `httpError`) sees the prelude items above that name.
     loading_prelude: bool,
@@ -694,6 +710,7 @@ impl<'a> Resolver<'a> {
             module_stack: Vec::new(),
             probe: None,
             root_is_prelude: false,
+            root_is_test: false,
             loading_prelude: false,
             std_copy: false,
         }
@@ -891,10 +908,67 @@ impl<'a> Resolver<'a> {
             Some(id) => (id, 1),
             None => self.root_module(segments)?,
         };
+        if consumed == 1 {
+            if let Some(diagnostic) = self.outside_tests(module, first) {
+                self.report(diagnostic);
+                return None;
+            }
+        }
         for (index, name) in segments.iter().enumerate().skip(consumed) {
             module = self.member(module, &segments[..index], Ns::Module, name)?;
         }
         Some(module)
+    }
+
+    /// The error for naming `module` as `name` when it is `Test`, `Bench`
+    /// or `Fuzz` of the standard library and `name` is not in a test file.
+    /// The standard library's own files may name them, and a package's own
+    /// module named `Test` is no module of the standard library.
+    fn outside_tests(&self, module: DefId, name: &Name) -> Option<Diagnostic> {
+        let file = self.res.def(module).file;
+        if !self.res.stdlib_files.contains(&file) {
+            return None;
+        }
+        let built_in = self.res.file_modules.get(file as usize)?;
+        if !TEST_MODULES.contains(&built_in.as_str()) {
+            return None;
+        }
+        if self.package_of(self.file) == STDLIB_PACKAGE || self.in_test_file(name.span) {
+            return None;
+        }
+        let current = (self.res.file_names.get(self.file as usize)).map_or("", String::as_str);
+        let help = match crate::loader::renamed_test_file(current) {
+            Some(new) => crate::loader::renamed_test_help(&new),
+            None => {
+                let (file, tests) = test_file_name(current);
+                format!(
+                    "move the code that uses `{built_in}` to a test file: `{tests}` holds the \
+                     tests of `{file}`, and only `hex test` builds it"
+                )
+            }
+        };
+        let text = &name.text;
+        let message = match text == built_in {
+            true => format!("`{text}` is only available in `.test.hex` files"),
+            false => {
+                format!("`{text}` is `{built_in}`, which is only available in `.test.hex` files")
+            }
+        };
+        Some(
+            Diagnostic::error(message, name.span)
+                .with_label("not in a test file")
+                .with_help(help),
+        )
+    }
+
+    /// Whether `span` is in a test file: the tests read with a module for
+    /// `hex test`, or a test file that is itself what is resolved.
+    fn in_test_file(&self, span: Span) -> bool {
+        if self.file == 0 && self.root_is_test {
+            return true;
+        }
+        (self.test_file.as_ref())
+            .is_some_and(|(file, _)| file.start <= span.start && span.end <= file.end)
     }
 
     /// The module prefix of the file being resolved, when that file belongs
@@ -1154,6 +1228,18 @@ impl<'a> Resolver<'a> {
         let own: Vec<String> = (self.package_prefix().into_iter())
             .chain([text.clone()])
             .collect();
+        // `Store_test` for `store_test.hex`, as test files were named.
+        if let Some(old) = self.loader.old_test(&own) {
+            let old = old.strip_prefix("./").unwrap_or(&old);
+            if let Some(new) = crate::loader::renamed_test_file(old) {
+                return Diagnostic::error(format!("cannot find module `{text}`"), name.span)
+                    .with_label(format!("`{old}` is not a module"))
+                    .with_help(format!(
+                        "`{old}` is neither a module nor a test file: {}",
+                        crate::loader::renamed_test_help(&new)
+                    ));
+            }
+        }
         if let Some(near) = self.loader.similar(&own) {
             return Diagnostic::error(format!("cannot find module `{text}`"), name.span)
                 .with_label(format!("the file is the module `{near}`"))
@@ -1166,7 +1252,11 @@ impl<'a> Resolver<'a> {
                      `{near}`, or rename the file to `{text}.hex`"
                 ));
         }
-        let mut candidates: Vec<&str> = STDLIB_MODULES.to_vec();
+        // `Test` is no module to an ordinary file.
+        let tests = self.in_test_file(name.span);
+        let mut candidates: Vec<&str> = (STDLIB_MODULES.iter().copied())
+            .filter(|module| tests || !TEST_MODULES.contains(module))
+            .collect();
         for scope in &self.scopes {
             candidates.extend(scope.modules.iter().map(|(n, _)| n.as_str()));
         }

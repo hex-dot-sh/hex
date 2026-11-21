@@ -1,0 +1,16 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "format!(\"{tested}\\n{built}\")"
+---
+hex: `src/Store_test.hex` is neither a module nor a test file: test files end in `.test.hex`; rename the file to `src/Store.test.hex`
+hex: `src/checks/api_test.hex` is neither a module nor a test file: test files end in `.test.hex`; rename the file to `src/checks/api.test.hex`
+
+error: cannot find module `Store_test`
+ --> ./src/main.hex:2:15
+  |
+2 |   Console.log(Store_test.testSize)
+  |               ^^^^^^^^^^ `src/Store_test.hex` is not a module
+  |
+  = help: `src/Store_test.hex` is neither a module nor a test file: test files end in `.test.hex`; rename the file to `src/Store.test.hex`
+
+hex: could not build `./src/main.hex` (1 error)

@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "tests(&[(\"db/store.hex\", store), (\"checks/Store.test.hex\", checks)],\n&[\"Store\"])"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, hex/test.hex, core/error.hex, core/console.hex, hex/bench.hex, db/store.hex, checks/Store.test.hex, core/integer.hex, core/math.hex, core/float.hex, core/result.hex, core/json.hex, hex/fuzz.hex]
+tests: [testRows]
+examples: [exampleSize]
+benchmarks: [benchRows]
+fuzz targets: [fuzzSize]

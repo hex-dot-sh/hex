@@ -13,7 +13,7 @@ use hex_syntax::{parse, SourceFile, Span};
 use crate::check::check;
 use crate::ide::{print_scheme, print_type, Analysis, SymbolKind};
 use crate::loader::Loader;
-use crate::resolve::{resolve_program_at, DefId, DefKind, STDLIB_MODULES};
+use crate::resolve::{resolve_program_at, DefId, DefKind, STDLIB_MODULES, TEST_MODULES};
 use crate::types::{substitute, DeclBody, Param, TyCon, Type};
 use hex_syntax::ast::Visibility;
 
@@ -99,6 +99,7 @@ pub fn complete(
     let analysis = analyze_at(name, probe_text, probe, loader, &preload);
     let mut out = match &context {
         Context::Scope => scope_items(&analysis, modules),
+        Context::Module(path) if outside_tests(&analysis, path) => Vec::new(),
         Context::Module(path) => module_items(&analysis, path),
         Context::Field(end) => field_items(&analysis, *end),
         Context::Pipe(end) => pipe_items(&analysis, *end),
@@ -197,7 +198,11 @@ fn scope_items(analysis: &Analysis, modules: &[String]) -> Vec<Completion> {
         }
         out.push(item(analysis, name, *id, name.clone()));
     }
-    let mut extra: Vec<&str> = STDLIB_MODULES.to_vec();
+    // `Test` and `Bench` are modules in a test file only.
+    let tests = crate::loader::is_test_file(analysis.file.name());
+    let mut extra: Vec<&str> = (STDLIB_MODULES.iter().copied())
+        .filter(|module| tests || !TEST_MODULES.contains(module))
+        .collect();
     extra.extend(modules.iter().map(String::as_str));
     for module in extra {
         if out
@@ -214,6 +219,21 @@ fn scope_items(analysis: &Analysis, modules: &[String]) -> Vec<Completion> {
         });
     }
     out
+}
+
+/// Whether `path` names `Test`, `Bench` or `Fuzz` of the standard library
+/// in a file that is no test file, where they are not modules.
+fn outside_tests(analysis: &Analysis, path: &[String]) -> bool {
+    let res = &analysis.resolution;
+    if crate::loader::is_test_file(analysis.file.name()) || res.stdlib_files.contains(&0) {
+        return false;
+    }
+    let Some(file) = module_def(analysis, path).map(|id| res.def(id).file) else {
+        return false;
+    };
+    res.stdlib_files.contains(&file)
+        && (res.file_modules.get(file as usize))
+            .is_some_and(|module| TEST_MODULES.contains(&module.as_str()))
 }
 
 /// The module that `path` names: one in scope, or a loaded file module.

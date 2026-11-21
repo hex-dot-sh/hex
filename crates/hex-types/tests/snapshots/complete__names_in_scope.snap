@@ -3,7 +3,6 @@ source: crates/hex-types/tests/complete.rs
 expression: completions(source)
 ---
 Task (module): module Task
-Test (module): module Test
 Time (module): module Time
 TimedOut (constructor): httpError
 Timeout (constructor): taskError

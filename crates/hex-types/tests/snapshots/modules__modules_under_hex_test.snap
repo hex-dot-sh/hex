@@ -1,0 +1,25 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "tests(&[(\"store.hex\",\n\"pub let size = Rows.count\\nlet check = () => Test.equal(size, 1)\\n\"),\n(\"rows.hex\", \"pub let count = 1\\nlet time = () => Bench.loop(() => count)\\n\"),\n(\"store.test.hex\", \"let testSize = () => Test.equal(size, Rows.count)\\n\"),],\n&[\"Store\"])"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, hex/test.hex, core/error.hex, hex/bench.hex, rows.hex, store.hex, store.test.hex]
+tests: [testSize]
+examples: []
+benchmarks: []
+fuzz targets: []
+
+error: `Bench` is only available in `.test.hex` files
+ --> rows.hex:2:18
+  |
+2 | let time = () => Bench.loop(() => count)
+  |                  ^^^^^ not in a test file
+  |
+  = help: move the code that uses `Bench` to a test file: `rows.test.hex` holds the tests of `rows.hex`, and only `hex test` builds it
+
+error: `Test` is only available in `.test.hex` files
+ --> store.hex:2:19
+  |
+2 | let check = () => Test.equal(size, 1)
+  |                   ^^^^ not in a test file
+  |
+  = help: move the code that uses `Test` to a test file: `store.test.hex` holds the tests of `store.hex`, and only `hex test` builds it

@@ -3,35 +3,35 @@ source: crates/hex-cli/tests/e2e.rs
 expression: run.stdout
 ---
 --- FAIL: testSecret
-    src/calc_test.hex:5:24: Test.equal
+    src/calc.test.hex:5:24: Test.equal
       got:  8
       want: 9
 --- FAIL: testTable/2+2
-    src/calc_test.hex:10:33: Test.equal
+    src/calc.test.hex:10:33: Test.equal
       got:  4
       want: 5
 --- FAIL: testStrings
-    src/calc_test.hex:14:25: Test.equal
+    src/calc.test.hex:14:25: Test.equal
       got:  "hello world, this is long text"
       want: "hello world, this is lung text"
                                    ^
 --- FAIL: testRecord
-    src/calc_test.hex:16:24: Test.equal
+    src/calc.test.hex:16:24: Test.equal
       got:  {x: 1, label: "a"}
       want: {x: 1, label: "b"}
 --- FAIL: testErrors
-    src/calc_test.hex:19:3: first problem
-    src/calc_test.hex:20:3: second problem
+    src/calc.test.hex:19:3: first problem
+    src/calc.test.hex:20:3: second problem
 --- FAIL: testFatal
-    src/calc_test.hex:24:3: stop here
+    src/calc.test.hex:24:3: stop here
 --- FAIL: testReturns
     error: reading the input
       caused by: NotFound("/no/such/file")
 --- FAIL: testPanics
     panic: index 3 out of bounds for array of length 1
-      at src/calc_test.hex:38:14
+      at src/calc.test.hex:38:14
 --- FAIL: testInTask
-    src/calc_test.hex:43:5: Test.equal
+    src/calc.test.hex:43:5: Test.equal
       got:  4
       want: 5
 FAIL  calc  9 of 11 tests failed (3 subtests)  <t>

@@ -10,7 +10,7 @@ dengan form untuk menambah tautan. Ia memakai:
 - `Http.serve` lewat TLS dengan HTTP/2 (`src/main.hex`);
 - driver bawaan `Sqlite` dan `Postgres` (sejak T226, tanpa baris di
   `hex.toml`): `Sqlite.connect` untuk aplikasinya, `Postgres.connect` di
-  test yang memakai Docker (`src/store.hex`, `src/store_test.hex`);
+  test yang memakai Docker (`src/store.hex`, `src/store.test.hex`);
 - `Http.fetch` ke halaman yang ditautkan untuk membaca judulnya, dengan
   `Http.withMock` di test (`src/titles.hex`);
 - `Crypto` untuk token sesi (HMAC-SHA256, dibandingkan dengan

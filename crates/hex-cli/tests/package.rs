@@ -628,7 +628,7 @@ fn path_dependencies_are_modules() {
                  Ok()\n}\n",
             ),
             (
-                "src/check_test.hex",
+                "src/check.test.hex",
                 "let testAnswer = (): result<unit, Error.t> => {\n  \
                  Test.equal(Right.Answer.answer(), \"right\")\n  \
                  Ok()\n}\n",
@@ -2557,7 +2557,7 @@ fn tests_reach_the_built_in_drivers() {
                  db->Sql.close\n  Ok(rs.rows)\n}\n",
             ),
             (
-                "src/store_test.hex",
+                "src/store.test.hex",
                 "let testOne = () => Test.equal(one(), Ok([[Sql.Int(1)]]))\n",
             ),
         ],
@@ -3649,7 +3649,7 @@ fn a_file_moved_to_another_folder_is_the_same_module() {
                 "pub let hello = (name: string): string => `hello, ${name}`\n",
             ),
             (
-                "src/Greeting_test.hex",
+                "src/Greeting.test.hex",
                 "let testHello = () => Test.equal(hello(\"a\"), \"hello, a\")\n",
             ),
             // Only the first letter is raised.
@@ -3687,8 +3687,8 @@ fn a_file_moved_to_another_folder_is_the_same_module() {
     // The tests are found by the module's name, wherever they are.
     std::fs::create_dir_all(app.join("src/checks")).unwrap();
     std::fs::rename(
-        app.join("src/Greeting_test.hex"),
-        app.join("src/checks/Greeting_test.hex"),
+        app.join("src/Greeting.test.hex"),
+        app.join("src/checks/Greeting.test.hex"),
     )
     .unwrap();
     check("the tests in src/checks/");
@@ -3710,7 +3710,7 @@ fn two_files_with_one_module_name_are_an_error() {
             ("src/admin/Users.hex", "pub let count = 1\n"),
             ("src/api/Users.hex", "pub let count = 2\n"),
             (
-                "src/api/Users_test.hex",
+                "src/api/Users.test.hex",
                 "let testCount = () => Test.equal(count, 2)\n",
             ),
         ],
@@ -3722,6 +3722,121 @@ fn two_files_with_one_module_name_are_an_error() {
     let (status, _, documented) = hex_in(app, &["doc"]);
     assert_eq!(status, Some(1), "{documented}");
     assert_eq!(tested, documented);
+    insta::assert_snapshot!(format!("{built}\n{tested}"));
+}
+
+#[test]
+fn test_files_named_as_before_are_an_error() {
+    // `store_test.hex` was a test file before test files were named
+    // `store.test.hex`. It is neither a test file nor the module
+    // `Store_test`: `hex test` and `hex doc`, which look for test files,
+    // refuse the package and say how to rename each one, and the build
+    // leaves it out and says the same where the program names it.
+    runtime();
+    let root = TempDir::new("old-tests");
+    let app = root.path();
+    write_pkg(
+        app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", &program("  Console.log(Store.size)\n")),
+            ("src/Store.hex", "pub let size = 2\n"),
+            (
+                "src/Store_test.hex",
+                "let testSize = () => Test.equal(size, 2)\n",
+            ),
+            (
+                "src/checks/api_test.hex",
+                "let testNothing = () => Test.equal(1, 1)\n",
+            ),
+        ],
+    );
+    let (status, stdout, stderr) = build_and_run(app, "app", &[]);
+    assert_eq!((status, stdout.as_str()), (Some(0), "2\n"), "{stderr}");
+    let (status, stdout, tested) = hex_in(app, &["test"]);
+    assert_eq!((status, stdout.as_str()), (Some(1), ""), "{tested}");
+    let (status, _, documented) = hex_in(app, &["doc"]);
+    assert_eq!(status, Some(1), "{documented}");
+    assert_eq!(tested, documented);
+
+    std::fs::write(
+        app.join("src/main.hex"),
+        program("  Console.log(Store_test.testSize)\n"),
+    )
+    .unwrap();
+    let (status, built) = build_in(app);
+    assert_eq!(status, Some(1), "{built}");
+    insta::assert_snapshot!(format!("{tested}\n{built}"));
+
+    // Renamed as the error says, they are the tests of `Store` and `Api`.
+    std::fs::write(app.join("src/main.hex"), program("")).unwrap();
+    std::fs::rename(
+        app.join("src/Store_test.hex"),
+        app.join("src/Store.test.hex"),
+    )
+    .unwrap();
+    std::fs::rename(
+        app.join("src/checks/api_test.hex"),
+        app.join("src/checks/api.test.hex"),
+    )
+    .unwrap();
+    let (status, stdout, stderr) = hex_in(app, &["test"]);
+    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with("ok    app  2 tests"), "{stdout}");
+}
+
+#[test]
+fn test_modules_are_only_in_test_files() {
+    // `Test`, `Bench` and `Fuzz` are modules in `.test.hex` files only:
+    // not in the program's own files, under a name from `[modules]` or
+    // not, nor in a dependency's. The package's own `Fuzz.hex` is its
+    // module, as any other name. `hex test` says the same of the module
+    // a test file tests, and the test file itself names all three.
+    runtime();
+    let root = TempDir::new("test-only");
+    let app = root.path().join("app");
+    write_pkg(
+        &root.path().join("lib"),
+        "lib",
+        "",
+        &[(
+            "src/Timing.hex",
+            "pub let run = (f: () => unit): unit => Bench.loop(f)\n",
+        )],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nlib = { path = \"../lib\" }\n\n[modules]\nCheck = \"hex/test\"\n",
+        &[
+            (
+                "src/main.hex",
+                &program(
+                    "  Test.equal(Store.size, 2)\n  Check.equal(Fuzz.seed, 7)\n  \
+                     Lib.Timing.run(() => ())\n",
+                ),
+            ),
+            (
+                "src/Store.hex",
+                "pub let size = 2\nlet rows = [1, 2]\nlet check = () => Test.equal(size, 2)\n",
+            ),
+            ("src/Fuzz.hex", "pub let seed = 7\n"),
+            (
+                "src/Store.test.hex",
+                "let testRows = () => Check.equal(Array.length(rows), size)\n\
+                 let benchRows = () => Bench.loop(() => Array.length(rows))\n",
+            ),
+        ],
+    );
+    let (status, built) = build_in(&app);
+    assert_eq!(status, Some(1), "{built}");
+    let (status, stdout, tested) = hex_in(&app, &["test"]);
+    assert_eq!((status, stdout.as_str()), (Some(1), ""), "{tested}");
+    let lib = root.path().join("lib");
+    let built = built
+        .replace(&lib.canonicalize().unwrap().display().to_string(), "<lib>")
+        .replace(&lib.display().to_string(), "<lib>");
     insta::assert_snapshot!(format!("{built}\n{tested}"));
 }
 
@@ -3953,7 +4068,7 @@ fn a_dependency_takes_the_name_of_a_built_in_module() {
                  Ok()\n}\n",
             ),
             (
-                "src/main_test.hex",
+                "src/main.test.hex",
                 "let testBuiltIn = () => {\n  \
                  Test.equal(Http.text(\"x\", ~status=202).status, 202)\n  \
                  Test.equal(Left.Greet.greet(), \"left [client]\")\n}\n",

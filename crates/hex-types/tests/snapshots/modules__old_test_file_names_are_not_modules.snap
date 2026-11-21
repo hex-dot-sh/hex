@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let a = Store_test.run\\nlet b = Store.size\\n\",\n&[(\"store.hex\", \"pub let size = 1\\n\"),\n(\"checks/store_test.hex\", \"pub let run = 1\\n\"),],)"
+---
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, store.hex]
+a: _
+b: int
+
+error: cannot find module `Store_test`
+ --> main.hex:1:9
+  |
+1 | let a = Store_test.run
+  |         ^^^^^^^^^^ `checks/store_test.hex` is not a module
+  |
+  = help: `checks/store_test.hex` is neither a module nor a test file: test files end in `.test.hex`; rename the file to `checks/store.test.hex`

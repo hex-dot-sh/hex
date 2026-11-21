@@ -485,7 +485,7 @@ impl<'a> Lowerer<'a> {
         id
     }
 
-    /// Where `span` is, as a panic shows it: `src/x_test.hex:3:5`.
+    /// Where `span` is, as a panic shows it: `src/x.test.hex:3:5`.
     fn place_text(&mut self, span: Span) -> String {
         let file = self.file_of(span);
         let at = file.line_col(span.start);

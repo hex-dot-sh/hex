@@ -25,8 +25,8 @@ pub use ide::{
     SymbolKind,
 };
 pub use loader::{
-    module_name, BuiltInName, DepRoot, DirLoader, Loader, MemoryLoader, Modules, Mounts, NoFiles,
-    PackageLoader,
+    is_test_file, module_name, renamed_test_file, renamed_test_help, tested_module, BuiltInName,
+    DepRoot, DirLoader, Loader, MemoryLoader, Modules, Mounts, NoFiles, PackageLoader,
 };
 pub use resolve::{
     doc_examples, is_bench_name, is_example_name, is_fuzz_name, is_test_name, resolve,

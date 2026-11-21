@@ -64,6 +64,34 @@ fn names_in_scope() {
     }
 }
 
+/// The labels of the completions at `$0` in the file `name`.
+fn labels_in(name: &str, source: &str) -> Vec<String> {
+    let offset = source.find("$0").expect("a cursor") as u32;
+    let text = source.replace("$0", "");
+    complete(&text, offset, name, &mut loader(), &[])
+        .into_iter()
+        .map(|item| item.label)
+        .collect()
+}
+
+#[test]
+fn test_modules_are_offered_in_test_files_only() {
+    // `Test` and `Bench` are modules of a `.test.hex` file alone.
+    let source = "let testArea = () => $0\n";
+    let ordinary = labels_in("main.hex", source);
+    let tests = labels_in("geometry.test.hex", source);
+    for name in ["Test", "Bench"] {
+        assert!(!ordinary.contains(&name.to_string()), "{name} in main.hex");
+        assert!(tests.contains(&name.to_string()), "{name} in {tests:?}");
+    }
+    assert!(ordinary.contains(&"Array".to_string()));
+    // Their members too.
+    let members = labels_in("geometry.test.hex", "let testArea = () => Test.eq$0\n");
+    assert_eq!(members, ["equal"]);
+    let none = labels_in("main.hex", "let area = () => Test.eq$0\n");
+    assert!(none.is_empty(), "{none:?}");
+}
+
 #[test]
 fn members_of_a_module_and_a_trait() {
     // The public members after `Module.`, also of a file module and of a
