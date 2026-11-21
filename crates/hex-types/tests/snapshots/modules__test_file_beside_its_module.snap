@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "tests(&[(\"store.hex\", store), (\"store.test.hex\", checks)], &[\"Store\"])"
 ---
-loaded: [core/prelude.hex, hex/test.hex, core/array.hex, core/error.hex, core/console.hex, hex/bench.hex, store.hex, store.test.hex, core/char.hex, core/option.hex, core/string.hex, core/integer.hex, core/math.hex, core/float.hex, core/map.hex, core/bytes.hex, core/result.hex, core/json.hex, hex/fuzz.hex]
+loaded: [core/prelude.hex, hex/Test.hex, core/Array.hex, core/Error.hex, core/Console.hex, hex/Bench.hex, store.hex, store.test.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, hex/Fuzz.hex]
 tests: [testRows]
 examples: [exampleSize]
 benchmarks: [benchRows]

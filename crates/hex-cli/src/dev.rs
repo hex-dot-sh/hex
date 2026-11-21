@@ -27,14 +27,15 @@ hex dev - run a program, and rebuild and restart it on every save
 Usage: hex dev [<file.hex>] [-- program arguments...]
 
 Builds the program and runs it with the arguments after `--`. The `.hex`
-files next to the program and in its subdirectories are watched; when one
+files next to the program are watched, which are its modules; when one
 changes, the program is stopped, rebuilt and started again, so its state
 in memory starts fresh. When the build fails, its errors are shown and
 `hex dev` waits for the next change. Stop it with Ctrl-C.
 
 With no file, in a directory that has `hex.toml`, the program is
-`src/main.hex`. A `[native]` crate is watched too, so a change to its
-Rust sources rebuilds the program.
+`src/main.hex`, and `src/` is watched with the folders in it. A `[native]`
+crate is watched too, so a change to its Rust sources rebuilds the
+program.
 ";
 
 /// How often the files are looked at.
@@ -52,22 +53,25 @@ pub fn snapshot(root: &Path) -> Snapshot {
 /// The `.hex` files under every directory in `roots`.
 #[cfg(test)]
 pub fn snapshot_all(roots: &[PathBuf]) -> Snapshot {
-    snapshot_dev(roots, &[])
+    snapshot_dev(roots, &[], true)
 }
 
 /// `.hex` files under `roots`, plus Rust sources under `native_dirs`.
-fn snapshot_dev(roots: &[PathBuf], native_dirs: &[PathBuf]) -> Snapshot {
+/// Without `below`, the roots are the folder of a file that is in no
+/// package: only the files in it are its modules, and no folder below is
+/// read, as that folder may be any.
+fn snapshot_dev(roots: &[PathBuf], native_dirs: &[PathBuf], below: bool) -> Snapshot {
     let mut files = Snapshot::new();
     for root in roots {
-        walk(root, &mut files, false);
+        walk(root, &mut files, false, below);
     }
     for dir in native_dirs {
-        walk(dir, &mut files, true);
+        walk(dir, &mut files, true, true);
     }
     files
 }
 
-fn walk(dir: &Path, files: &mut Snapshot, code: bool) {
+fn walk(dir: &Path, files: &mut Snapshot, code: bool, below: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -79,8 +83,8 @@ fn walk(dir: &Path, files: &mut Snapshot, code: bool) {
             continue;
         };
         if meta.is_dir() {
-            if !name.starts_with('.') && name != "target" {
-                walk(&path, files, code);
+            if below && !name.starts_with('.') && name != "target" {
+                walk(&path, files, code, below);
             }
         } else if path.extension().is_some_and(|e| e == "hex")
             || (code
@@ -143,6 +147,9 @@ pub fn run(args: &[String]) -> ExitCode {
         "hex dev: watching `{}`; press Ctrl-C to stop",
         root.display()
     );
+    // A file in no package has the files beside it for modules: its
+    // folder is not walked every poll, as the `src/` of a package is.
+    let below = name.is_some() || !crate::build::alone(&path);
     let mut watch = vec![root.clone()];
     for dep in &mounts.deps {
         watch.push(dep.src.clone());
@@ -163,11 +170,11 @@ pub fn run(args: &[String]) -> ExitCode {
     dev.restart();
     // After the first build, so a generated `src/native.hex` is already
     // part of what we compare (T108).
-    let mut seen = snapshot_dev(&watch, &native_dirs);
+    let mut seen = snapshot_dev(&watch, &native_dirs, below);
     loop {
         std::thread::sleep(POLL);
         dev.check_exit();
-        let now = snapshot_dev(&watch, &native_dirs);
+        let now = snapshot_dev(&watch, &native_dirs, below);
         if now == seen {
             continue;
         }
@@ -176,7 +183,7 @@ pub fn run(args: &[String]) -> ExitCode {
         seen = now;
         loop {
             std::thread::sleep(POLL);
-            let now = snapshot_dev(&watch, &native_dirs);
+            let now = snapshot_dev(&watch, &native_dirs, below);
             if now == seen {
                 break;
             }
@@ -292,6 +299,16 @@ mod tests {
         assert_eq!(added.len(), 3);
         std::fs::remove_file(dir.join("util.hex")).unwrap();
         assert_eq!(snapshot(&dir), changed);
+
+        // For a file in no package, only the files beside it are watched.
+        let beside = snapshot_dev(std::slice::from_ref(&dir), &[], false);
+        assert_eq!(
+            beside.keys().collect::<Vec<_>>(),
+            [&dir.join("main.hex")],
+            "{beside:?}"
+        );
+        std::fs::write(dir.join("net/http.hex"), "let b = 333\n").unwrap();
+        assert_eq!(snapshot_dev(std::slice::from_ref(&dir), &[], false), beside);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

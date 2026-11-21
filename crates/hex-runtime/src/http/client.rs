@@ -2,7 +2,7 @@
 //! answer at a time, over HTTP/1.1 and HTTPS, written in the blocking
 //! style on green threads like the server.
 //!
-//! The stdlib (`lib/hex/http.hex`) parses the URL, follows redirects and
+//! The stdlib (`lib/hex/Http.hex`) parses the URL, follows redirects and
 //! builds the `Http.Response.t`; [`hex_http_fetch`] sends one request to a
 //! host and reads the whole answer. It records how it went as `Net` does
 //! ([`crate::net::hex_net_status`]), with the TLS statuses of `Tls` and

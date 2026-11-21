@@ -9,6 +9,11 @@
 //! holds the tests of `Http`. A file named `http_test.hex`, as test files
 //! were named before, is neither, and is an error where tests are looked
 //! for. A folder named `testdata` is not read.
+//!
+//! A file that is in no package, such as the one of `hex build hello.hex`,
+//! has no `src/` to list: its modules are the files beside it, and no
+//! folder below is read ([`Modules::beside`]). Such a file can be anywhere,
+//! in a home folder too, so its folder is never walked.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -87,6 +92,12 @@ pub trait Loader {
     fn shown_file(&mut self, _path: &[String]) -> Option<String> {
         None
     }
+    /// The file in a folder below the program's that would be the module
+    /// at `path`, when the program is a file in no package, which sees
+    /// only the files beside it: `web/Http.hex` for `Http`.
+    fn below(&mut self, _path: &[String]) -> Option<String> {
+        None
+    }
 }
 
 /// The module name of a file name: the name without its folders and
@@ -129,6 +140,22 @@ pub fn renamed_test_help(new: &str) -> String {
     format!("test files end in `.test.hex`; rename the file to `{new}`")
 }
 
+/// The `src/` of the package that the file at `path` is in: that of the
+/// nearest folder above the file with a `hex.toml`, when the file is under
+/// it, in whatever folder. `None` for a file in no package, as one beside
+/// a `hex.toml` is too. The folders are those `path` is written with, so
+/// it is given whole, from the root.
+pub fn package_src(path: &Path) -> Option<PathBuf> {
+    let mut dir = path.parent()?;
+    loop {
+        if dir.join("hex.toml").is_file() {
+            let src = dir.join("src");
+            return path.starts_with(&src).then_some(src);
+        }
+        dir = dir.parent()?;
+    }
+}
+
 /// The modules of one package: every `.hex` file under its root (`src/`),
 /// by module name. Made once for a build, as a folder does not say where
 /// a module is.
@@ -150,7 +177,19 @@ impl Modules {
     /// with a `hex.toml` of its own, which is another package.
     pub fn read(root: &Path) -> Modules {
         let mut names = Vec::new();
-        list(root, "", &mut names);
+        let mut folders = usize::MAX;
+        list(root, "", usize::MAX, &mut folders, &mut names);
+        Modules::from_names(names.iter().map(String::as_str))
+    }
+
+    /// Lists the `.hex` files in `dir` itself and in no folder below it:
+    /// the modules of a file that is in no package. Only a package's
+    /// `src/` is walked, as such a file may be in any folder, a home
+    /// folder too.
+    pub fn beside(dir: &Path) -> Modules {
+        let mut names = Vec::new();
+        let mut folders = 0;
+        list(dir, "", 0, &mut folders, &mut names);
         Modules::from_names(names.iter().map(String::as_str))
     }
 
@@ -288,8 +327,10 @@ impl Modules {
 }
 
 /// The `.hex` files under `dir`, whose name from the root is `prefix`.
-/// A link to a folder is not followed, so the walk ends.
-fn list(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+/// A link to a folder is not followed, so the walk ends. It goes `levels`
+/// folders deep below `dir`, none when that is `0`, and opens at most
+/// `folders` more folders, which it counts down.
+fn list(dir: &Path, prefix: &str, levels: usize, folders: &mut usize, out: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -302,16 +343,41 @@ fn list(dir: &Path, prefix: &str, out: &mut Vec<String>) {
             continue;
         };
         if kind.is_dir() {
+            if levels == 0 || *folders == 0 {
+                continue;
+            }
             let skipped = name.starts_with('.')
                 || matches!(name, "testdata" | "target" | "node_modules")
                 || entry.path().join("hex.toml").is_file();
             if !skipped {
-                list(&entry.path(), &format!("{prefix}{name}/"), out);
+                *folders -= 1;
+                let prefix = format!("{prefix}{name}/");
+                list(&entry.path(), &prefix, levels - 1, folders, out);
             }
         } else if name.ends_with(".hex") && (kind.is_file() || entry.path().is_file()) {
             out.push(format!("{prefix}{name}"));
         }
     }
+}
+
+/// How far below a file that is in no package a module it does not find
+/// is looked for, to say why: this many folders deep, in at most this many
+/// folders. It is for the message alone, and so it is small.
+const BELOW_LEVELS: usize = 2;
+const BELOW_FOLDERS: usize = 200;
+
+/// The modules in the folders below `dir` that a file in `dir` and in no
+/// package does not see: what [`Modules::beside`] leaves out, as far as
+/// [`BELOW_LEVELS`] and [`BELOW_FOLDERS`] go.
+fn modules_below(dir: &Path) -> Modules {
+    let mut names = Vec::new();
+    let mut folders = BELOW_FOLDERS;
+    list(dir, "", BELOW_LEVELS, &mut folders, &mut names);
+    Modules::from_names(
+        (names.iter())
+            .map(String::as_str)
+            .filter(|name| name.contains('/')),
+    )
 }
 
 /// What two files with one module name are told: `first` and `second`
@@ -348,22 +414,43 @@ fn shown_in(root: &Path, file: &str) -> String {
 /// Loads modules from a directory on disk.
 pub struct DirLoader {
     pub root: PathBuf,
-    /// The files under `root`, listed when the first module is asked for.
+    /// The program is a file in no package: its modules are the files in
+    /// `root` itself, and no folder below is read.
+    alone: bool,
+    /// The files of `root`, listed when the first module is asked for.
     modules: Option<Modules>,
+    /// The modules in the folders below `root`, which a program on its
+    /// own does not see, listed when the first module is not found.
+    below: Option<Modules>,
 }
 
 impl DirLoader {
-    /// The modules of the files under `root`.
+    /// The modules of the files under `root`, the `src/` of a package, in
+    /// whatever folder they are.
     pub fn new(root: PathBuf) -> DirLoader {
         DirLoader {
             root,
+            alone: false,
             modules: None,
+            below: None,
+        }
+    }
+
+    /// The modules of a file in `root` that is in no package: the files
+    /// beside it, and nothing below.
+    pub fn beside(root: PathBuf) -> DirLoader {
+        DirLoader {
+            alone: true,
+            ..DirLoader::new(root)
         }
     }
 
     fn modules(&mut self) -> &Modules {
-        let root = &self.root;
-        self.modules.get_or_insert_with(|| Modules::read(root))
+        let (root, alone) = (&self.root, self.alone);
+        self.modules.get_or_insert_with(|| match alone {
+            true => Modules::beside(root),
+            false => Modules::read(root),
+        })
     }
 
     fn full(&self, file: &str) -> String {
@@ -433,6 +520,15 @@ impl Loader for DirLoader {
         };
         let file = self.modules().old_test(name)?.to_string();
         Some(self.full(&file))
+    }
+
+    fn below(&mut self, path: &[String]) -> Option<String> {
+        let ([name], true) = (path, self.alone) else {
+            return None;
+        };
+        let root = &self.root;
+        let below = self.below.get_or_insert_with(|| modules_below(root));
+        Some(root.join(below.file(name)?).display().to_string())
     }
 }
 
@@ -568,22 +664,40 @@ pub struct PackageLoader {
     pub deps: Vec<DepRoot>,
     /// The names `[modules]` gives to built-in modules, per package.
     pub built_in: Vec<BuiltInName>,
-    /// The files under `root`, listed when the first module is asked for.
+    /// The program is a file in no package: its modules are the files in
+    /// `root` itself, and no folder below is read.
+    alone: bool,
+    /// The files of `root`, listed when the first module is asked for.
     own: Option<Modules>,
     /// The files of each dependency that was asked for a module, by its
     /// package id.
     of_deps: HashMap<u32, Modules>,
+    /// The modules in the folders below `root`, which a program on its
+    /// own does not see, listed when the first module is not found.
+    below: Option<Modules>,
 }
 
 impl PackageLoader {
-    /// The modules in `root` with what `mounts` adds to them.
+    /// The modules under `root`, the `src/` of a package, in whatever
+    /// folder they are, with what `mounts` adds to them.
     pub fn new(root: PathBuf, mounts: &Mounts) -> PackageLoader {
         PackageLoader {
             root,
             deps: mounts.deps.clone(),
             built_in: mounts.built_in.clone(),
+            alone: false,
             own: None,
             of_deps: HashMap::new(),
+            below: None,
+        }
+    }
+
+    /// The modules of a file in `root` that is in no package: the files
+    /// beside it, and nothing below.
+    pub fn beside(root: PathBuf) -> PackageLoader {
+        PackageLoader {
+            alone: true,
+            ..PackageLoader::new(root, &Mounts::default())
         }
     }
 
@@ -594,8 +708,11 @@ impl PackageLoader {
 
     /// The modules of the program itself.
     pub fn modules(&mut self) -> &mut Modules {
-        let root = &self.root;
-        self.own.get_or_insert_with(|| Modules::read(root))
+        let (root, alone) = (&self.root, self.alone);
+        self.own.get_or_insert_with(|| match alone {
+            true => Modules::beside(root),
+            false => Modules::read(root),
+        })
     }
 
     /// The package that has the module at `path`: its files, its root,
@@ -719,6 +836,15 @@ impl Loader for PackageLoader {
 
     fn shown_file(&mut self, path: &[String]) -> Option<String> {
         PackageLoader::shown_file(self, path)
+    }
+
+    fn below(&mut self, path: &[String]) -> Option<String> {
+        let ([name], true) = (path, self.alone) else {
+            return None;
+        };
+        let root = &self.root;
+        let below = self.below.get_or_insert_with(|| modules_below(root));
+        Some(root.join(below.file(name)?).display().to_string())
     }
 }
 

@@ -774,10 +774,14 @@ fn check_file(path: Option<&Path>, text: &str, open: &HashMap<PathBuf, String>) 
 
 /// The modules the file at `path` loads: those of its package, the
 /// editor's open copies first, and what its package's `hex.toml` names.
+/// A file that is in no package has the files beside it, and none of a
+/// folder below, as when it is built.
 fn loader_for<'a>(path: Option<&Path>, open: &'a HashMap<PathBuf, String>) -> OpenLoader<'a> {
-    let root = path.map(module_root).unwrap_or_else(|| PathBuf::from("."));
-    let mounts = path.map(mounts_of).unwrap_or_default();
-    let mut modules = PackageLoader::new(root, &mounts);
+    let (root, in_package) = (path.map(module_root)).unwrap_or_else(|| (PathBuf::from("."), false));
+    let mut modules = match (path, in_package) {
+        (Some(path), true) => PackageLoader::new(root, &mounts_of(path)),
+        _ => PackageLoader::beside(root),
+    };
     // A file the editor has open is a module before it is saved.
     let shown = key_path(&modules.root);
     for file in open.keys() {
@@ -786,7 +790,8 @@ fn loader_for<'a>(path: Option<&Path>, open: &'a HashMap<PathBuf, String>) -> Op
             let folders: Vec<&str> = name.split(['/', '\\']).collect();
             let hidden = (folders.iter().rev().skip(1))
                 .any(|folder| folder.starts_with('.') || *folder == "target");
-            if !hidden && !Path::new(file).is_file() {
+            let seen = in_package || folders.len() == 1;
+            if seen && !hidden && !Path::new(file).is_file() {
                 modules.modules().insert(&folders.join("/"));
             }
         }
@@ -794,19 +799,18 @@ fn loader_for<'a>(path: Option<&Path>, open: &'a HashMap<PathBuf, String>) -> Op
     OpenLoader { modules, open }
 }
 
-/// Where the modules of the file at `path` are: the `src/` of its
-/// package when the file is in it, in whatever folder, and the file's
-/// own folder otherwise.
-fn module_root(path: &Path) -> PathBuf {
-    if let Some(src) = package_dir(path).map(|dir| dir.join("src")) {
-        if path.starts_with(&src) {
-            return src;
-        }
+/// Where the modules of the file at `path` are, and whether that is a
+/// package: the `src/` of its package when the file is in it, in whatever
+/// folder, and the file's own folder otherwise. Only a package's `src/`
+/// is read with the folders below it.
+fn module_root(path: &Path) -> (PathBuf, bool) {
+    if let Some(src) = hex_types::loader::package_src(path) {
+        return (src, true);
     }
-    path.parent()
-        .map(Path::to_path_buf)
+    let beside = (path.parent().map(Path::to_path_buf))
         .filter(|root| !root.as_os_str().is_empty())
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from("."));
+    (beside, false)
 }
 
 /// The module names a path in a file may start with besides those in
@@ -1013,6 +1017,10 @@ impl Loader for OpenLoader<'_> {
 
     fn shown_file(&mut self, path: &[String]) -> Option<String> {
         self.modules.shown_file(path)
+    }
+
+    fn below(&mut self, path: &[String]) -> Option<String> {
+        self.modules.below(path)
     }
 }
 
@@ -1952,12 +1960,12 @@ mod tests {
         assert_eq!(line, 0);
         // The compiler's own sources, which this test runs beside.
         let (file, line) = defined("HexHttp.text");
-        assert!(file.ends_with("/lib/hex/http.hex"), "{file}");
+        assert!(file.ends_with("/lib/hex/Http.hex"), "{file}");
         assert_eq!(line, 0);
         let (file, _) = defined("Env.get");
-        assert!(file.ends_with("/lib/hex/env.hex"), "{file}");
+        assert!(file.ends_with("/lib/hex/Env.hex"), "{file}");
         let (file, _) = defined("Array.length");
-        assert!(file.ends_with("/lib/core/array.hex"), "{file}");
+        assert!(file.ends_with("/lib/core/Array.hex"), "{file}");
         // A dependency alone is no file.
         assert_eq!(defined("Left.Greet").0, "");
 
@@ -1996,6 +2004,107 @@ mod tests {
         );
 
         ask(&client, 100, "shutdown", json!(null));
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_in_no_package_sees_only_the_files_beside_it() {
+        // With no `hex.toml`, the modules of a file are the files beside
+        // it, as when it is built: one in a folder below is no module,
+        // for the check and for completion, and the error says why. A
+        // file the editor has open and has not saved follows the same
+        // rule.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        // The name an editor has for a file that is not saved yet.
+        let dir = key_path(&dir);
+        std::fs::write(dir.join("Greet.hex"), "pub let hi = \"hi\"\n").unwrap();
+        std::fs::write(dir.join("web/Page.hex"), "pub let title = \"Home\"\n").unwrap();
+        // Not read: it is below the file.
+        std::fs::write(dir.join("web/Greet.hex"), "pub let = (\n").unwrap();
+        let main = dir.join("main.hex");
+        let text = "let a: string = Greet.hi\n\
+                    let s: int = Side.n\n\
+                    let b = Page.title\n\
+                    let d = Draft.n\n";
+        std::fs::write(&main, text).unwrap();
+        let uri = file_uri(&key_path(&main)).unwrap();
+        let side = file_uri(&key_path(&dir.join("Side.hex"))).unwrap();
+        let draft = file_uri(&key_path(&dir.join("web/Draft.hex"))).unwrap();
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        ask(&client, 1, "initialize", json!({ "capabilities": {} }));
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        let open = |uri: &Uri, text: &str| -> PublishDiagnosticsParams {
+            client.send(Message::Notification(Notification::new(
+                "textDocument/didOpen".into(),
+                json!({ "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": text } }),
+            )));
+            match client.recv() {
+                Message::Notification(note) => serde_json::from_value(note.params).unwrap(),
+                other => panic!("expected diagnostics, got {other:?}"),
+            }
+        };
+        assert!(open(&side, "pub let n = 1\n").diagnostics.is_empty());
+        assert!(open(&draft, "pub let n = 2\n").diagnostics.is_empty());
+        let published = open(&uri, text);
+        assert_eq!(published.uri, uri);
+        let found: Vec<(u32, &str)> = (published.diagnostics.iter())
+            .map(|d| (d.range.start.line, d.message.as_str()))
+            .collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found[0].0, 2, "{found:?}");
+        assert!(
+            found[0].1.contains("cannot find module `Page`")
+                && found[0].1.contains("sees only the files beside it"),
+            "{found:?}"
+        );
+        assert_eq!(found[1].0, 3, "{found:?}");
+        assert!(
+            found[1].1.contains("cannot find module `Draft`"),
+            "{found:?}"
+        );
+
+        // Completion offers the names that start as the word does.
+        let names = |id: i32, needle: &str| -> Vec<String> {
+            let at = text.find(needle).unwrap() + 1;
+            let line = text[..at].matches('\n').count();
+            let character = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let items = ask(
+                &client,
+                id,
+                "textDocument/completion",
+                json!({
+                    "textDocument": { "uri": uri },
+                    "position": { "line": line, "character": character }
+                }),
+            );
+            (items.as_array().unwrap().iter())
+                .map(|item| item["label"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let greet = names(2, "Greet.hi");
+        assert!(greet.contains(&"Greet".to_string()), "{greet:?}");
+        let side = names(4, "Side.n");
+        assert!(side.contains(&"Side".to_string()), "{side:?}");
+        assert!(side.contains(&"String".to_string()), "{side:?}");
+        let page = names(5, "Page.title");
+        assert!(!page.contains(&"Page".to_string()), "{page:?}");
+        let draft = names(6, "Draft.n");
+        assert!(!draft.contains(&"Draft".to_string()), "{draft:?}");
+        assert!(draft.contains(&"Date".to_string()), "{draft:?}");
+
+        ask(&client, 3, "shutdown", json!(null));
         client.send(Message::Notification(Notification::new(
             "exit".into(),
             json!(null),
@@ -2155,7 +2264,7 @@ mod tests {
         }
         assert!(files > 20, "expected the stdlib sources, found {files}");
 
-        let console = lib.join("core/console.hex");
+        let console = lib.join("core/Console.hex");
         let broken = "pub let log: 'a => unit where 'a: Show\nlet bad: string = 1\n";
         let analysis = check_file(Some(&console), broken, &HashMap::new());
         let errors = error_messages(&analysis);

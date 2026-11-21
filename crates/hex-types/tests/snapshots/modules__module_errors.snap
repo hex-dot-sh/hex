@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let a = Geometry.epsilon\\n\\\n         let b = Geometry.Vec.scale\\n\\\n         let c = Geometry.Vec.ad\\n\\\n         let d = Geomtry.close\\n\\\n         let e = Shapes.area\\n\\\n         let f: Geometry.id = 1\\n\\\n         let g = Geometry.next(5)\\n\\\n         let h = Store.Empty\\n\\\n         let i = (s: Store.t) => s.count\\n\\\n         let j = (b: Store.box) => switch b {\\n| Store.Box(n) => n\\n}\\n\\\n         let k: Store.t = {count: 1}\\n\\\n         let l = Net.Http.port\\n\\\n         let m = Db.Sql.Pool.size\\n\\\n         let n = {\\n  open Store\\n  count\\n}\\n\\\n         let o = count\\n\",\n&[(\"geometry.hex\", GEOMETRY),\n(\"store.hex\",\n\"pub opaque type t = {count: int}\\n\\\n                 pub opaque type box = Box(int) | Empty\\n\\\n                 pub let count = 0\\n\\\n                 pub let make = (): t => {count: 0}\\n\\\n                 pub let size = (s: t) => s.count\\n\",),\n(\"net/http.hex\", \"pub let port = 8080\\n\"),\n(\"db/sql/Pool.hex\", \"pub let size = 4\\n\"),],)"
 ---
-loaded: [core/prelude.hex, geometry.hex, store.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex]
+loaded: [core/prelude.hex, geometry.hex, store.hex, core/Char.hex, core/Option.hex, core/String.hex, core/Array.hex, hex/Duration.hex, hex/Log.hex, hex/Net.hex]
 a: _
 b: _
 c: _

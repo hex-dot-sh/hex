@@ -5,7 +5,7 @@
 //! needs: the derived types, and `option`, `array` and the scalars inside
 //! them, so a reader can be handed on as a closure. Each one only takes
 //! values apart and builds them; the private functions at the end of
-//! `core/json.hex` do the rest (looking keys up, paths, errors). Reference
+//! `core/Json.hex` do the rest (looking keys up, paths, errors). Reference
 //! counts are inserted afterwards, as for any function.
 //!
 //! A writer takes the value and returns a `Json.t`. A reader takes a
@@ -611,13 +611,13 @@ impl Builder<'_, '_> {
         self.construct_fields(0, vec![address])
     }
 
-    /// A call of the function `name` of `core/json.hex` without type
+    /// A call of the function `name` of `core/Json.hex` without type
     /// parameters.
     fn json_call(&mut self, name: &str, args: &[VarId], at: Span) -> VarId {
         self.json_generic(name, Type::Error, args, at)
     }
 
-    /// A call of `name` of `core/json.hex` at the types of `concrete`, which
+    /// A call of `name` of `core/Json.hex` at the types of `concrete`, which
     /// gives its type parameters (the rest may be `Type::Error`).
     fn json_generic(&mut self, name: &str, concrete: Type, args: &[VarId], at: Span) -> VarId {
         let Some(func) = self.cx.stdlib_instance("Json", name, &concrete, at) else {

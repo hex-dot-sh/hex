@@ -4,21 +4,26 @@
 
 use hex_syntax::ast::{ItemKind, PatternKind};
 use hex_syntax::{parse, SourceFile};
-use hex_types::{check, resolve_program, MemoryLoader, Printer};
+use hex_types::{check, resolve_program, DirLoader, Loader, MemoryLoader, Modules, Printer};
 
 /// Checks `main.hex` with the other files next to it, then prints
 /// `name: type` for each top-level binding of `main.hex` and every error.
 fn program(main: &str, files: &[(&str, &str)]) -> String {
-    let root = SourceFile::new("main.hex", main);
-    let parsed = parse(&root);
-    if let Some(d) = parsed.diagnostics.first() {
-        panic!("parse error:\n{}", d.render(&root));
-    }
     let mut loader = MemoryLoader::default();
     for (name, text) in files {
         loader.files.insert(name.to_string(), text.to_string());
     }
-    let res = resolve_program(&root, &parsed.module, &mut loader);
+    program_with("main.hex", main, &mut loader)
+}
+
+/// The same for the main file `name`, with the modules `loader` finds.
+fn program_with(name: &str, main: &str, loader: &mut dyn Loader) -> String {
+    let root = SourceFile::new(name, main);
+    let parsed = parse(&root);
+    if let Some(d) = parsed.diagnostics.first() {
+        panic!("parse error:\n{}", d.render(&root));
+    }
+    let res = resolve_program(&root, &parsed.module, loader);
     let checked = check(&parsed.module, &res);
     let type_name = |id| {
         let def = res.def(id);
@@ -463,4 +468,139 @@ fn impls_across_files() {
             ),
         ],
     ));
+}
+
+/// A folder of files on disk, removed when the test ends.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new(name: &str, files: &[(&str, &str)]) -> Folder {
+        let dir = std::env::temp_dir().join(format!("hex-modules-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (file, text) in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        Folder(dir)
+    }
+
+    /// Checks `main.hex` of the folder as a file that is in no package,
+    /// as `hex build main.hex` does, with the folder shown as `<dir>`.
+    fn alone(&self, main: &str) -> String {
+        let name = self.0.join("main.hex").display().to_string();
+        let mut loader = DirLoader::beside(self.0.clone());
+        program_with(&name, main, &mut loader).replace(&self.0.display().to_string(), "<dir>")
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_file_in_no_package_sees_only_the_files_beside_it() {
+    // `hex build main.hex`, with no `hex.toml`: `Greet.hex` beside it is a
+    // module, and a file in a folder below is not. The error says so for
+    // one that is one or two folders below; further down, in a hidden
+    // folder, in `target` or `node_modules`, and in another package, it
+    // is not looked for.
+    let folder = Folder::new(
+        "beside",
+        &[
+            ("Greet.hex", "pub let hi = \"hi\"\n"),
+            ("web/Page.hex", "pub let title = \"Home\"\n"),
+            ("web/parts/Card.hex", "pub let size = 2\n"),
+            ("a/b/c/Far.hex", "pub let away = 1\n"),
+            (".cache/Secret.hex", "pub let key = 1\n"),
+            ("target/Built.hex", "pub let n = 1\n"),
+            ("node_modules/Dep.hex", "pub let n = 1\n"),
+            ("tool/hex.toml", ""),
+            ("tool/Tool.hex", "pub let name = \"tool\"\n"),
+            ("web/Page.test.hex", ""),
+            ("web/Notes.test.hex", ""),
+        ],
+    );
+    insta::assert_snapshot!(folder.alone(
+        "let a = Greet.hi\n\
+         let b = Page.title\n\
+         let c = Card.size\n\
+         let d = Far.away\n\
+         let e = Secret.key\n\
+         let f = Built.n\n\
+         let g = Dep.n\n\
+         let h = Tool.name\n\
+         let i = Notes.all\n",
+    ));
+}
+
+#[test]
+fn the_folders_below_a_file_in_no_package_are_not_read() {
+    // What is below the file cannot break its build: a second `Greet`,
+    // which in the `src/` of a package is an error, a file that does not
+    // parse, and a module of the same name as a built-in one.
+    let files = [
+        ("Greet.hex", "pub let hi = \"hi\"\n"),
+        ("old/Greet.hex", "pub let hi = 1\n"),
+        ("old/Broken.hex", "pub let = (\n"),
+        ("old/Http.hex", "pub let port = 1\n"),
+        ("old/deep/Greet.hex", "let\n"),
+    ];
+    let folder = Folder::new("not-read", &files);
+    let main = "let a: string = Greet.hi\nlet b = Http.get\n";
+    let alone = folder.alone(main);
+    assert!(alone.contains("<dir>/Greet.hex, "), "{alone}");
+    assert!(alone.contains("hex/Http.hex"), "{alone}");
+    assert!(
+        !alone.contains("/old/") && !alone.contains("error"),
+        "{alone}"
+    );
+
+    let beside = Modules::beside(&folder.0);
+    assert_eq!(beside.names().collect::<Vec<_>>(), ["Greet"]);
+    assert_eq!(beside.twice("Greet"), None);
+    // The same folder as the `src/` of a package is read to the bottom.
+    let package = Modules::read(&folder.0);
+    assert_eq!(
+        package.names().collect::<Vec<_>>(),
+        ["Broken", "Greet", "Http"]
+    );
+    assert_eq!(package.twice("Greet"), Some(("Greet.hex", "old/Greet.hex")));
+    let name = folder.0.join("main.hex").display().to_string();
+    let mut loader = DirLoader::new(folder.0.clone());
+    let in_package = program_with(&name, main, &mut loader);
+    assert!(
+        in_package.contains("are both the module `Greet`"),
+        "{in_package}"
+    );
+}
+
+#[test]
+fn a_file_is_in_a_package_when_it_is_under_its_src() {
+    // Only then are the folders below read: in whatever folder of `src/`
+    // the file is, and not beside the `hex.toml` or in another folder of
+    // the package.
+    let folder = Folder::new(
+        "package-src",
+        &[
+            ("app/hex.toml", ""),
+            ("app/src/main.hex", ""),
+            ("app/src/web/Page.hex", ""),
+            ("app/tool.hex", ""),
+            ("app/scripts/gen.hex", ""),
+            ("app/src/inner/hex.toml", ""),
+            ("app/src/inner/Lib.hex", ""),
+            ("loose/x.hex", ""),
+        ],
+    );
+    let src = |file: &str| hex_types::loader::package_src(&folder.0.join(file));
+    let app = Some(folder.0.join("app/src"));
+    assert_eq!(src("app/src/main.hex"), app);
+    assert_eq!(src("app/src/web/Page.hex"), app);
+    assert_eq!(src("app/tool.hex"), None);
+    assert_eq!(src("app/scripts/gen.hex"), None);
+    assert_eq!(src("app/src/inner/Lib.hex"), None);
+    assert_eq!(src("loose/x.hex"), None);
 }

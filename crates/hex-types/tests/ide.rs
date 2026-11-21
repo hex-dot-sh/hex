@@ -4,7 +4,7 @@
 use hex_syntax::SourceFile;
 use hex_types::{
     analyze, definition, document_symbols, hover, references, type_definition, MemoryLoader,
-    Mounts, NoFiles, PackageLoader, SourceLoc, Symbol,
+    NoFiles, PackageLoader, SourceLoc, Symbol,
 };
 
 /// `source` with probe lines removed. A probe is a line whose first
@@ -358,10 +358,10 @@ fn a_stdlib_value_hover_shows_its_doc_comment() {
         );
     }
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/core/array.hex");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/core/Array.hex");
     let text = std::fs::read_to_string(&path).unwrap();
     let file = SourceFile::new(path.display().to_string(), text.clone());
-    let mut loader = PackageLoader::new(path.parent().unwrap().to_path_buf(), &Mounts::default());
+    let mut loader = PackageLoader::beside(path.parent().unwrap().to_path_buf());
     let analysis = analyze(file, &mut loader);
     let at = text.find("pub let length").unwrap() + "pub let ".len();
     let on_length = hover(&analysis, at as u32).expect("length in its file");
@@ -397,7 +397,7 @@ fn definition_of_a_stdlib_value_points_at_its_file() {
     let pi = source.find("pi").unwrap() as u32;
     let def = definition(&analysis, pi).expect("pi is defined in the stdlib");
     let name = analysis.file_name(def.file).unwrap();
-    assert!(name.ends_with("math.hex"), "{name}");
+    assert!(name.ends_with("core/Math.hex"), "{name}");
     assert_eq!(analysis.source(def.file).unwrap().slice(def.span), "pi");
 }
 

@@ -8,7 +8,7 @@
 //! that wraps it, or `Error.t`. An error that is already an `Error.t` stays
 //! as it is; any other becomes `Error.make` of its Show.
 //!
-//! `Error.t` is written in Hex in `lib/core/error.hex`; its Show is the
+//! `Error.t` is written in Hex in `lib/core/Error.hex`; its Show is the
 //! chain of stdlib §3, built there by the private function `text`.
 
 use std::collections::HashMap;
@@ -36,7 +36,7 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The instance of the function `name` of `lib/core/error.hex`.
+    /// The instance of the function `name` of `lib/core/Error.hex`.
     fn error_function(&mut self, name: &str, at: Span) -> Option<FuncId> {
         let id = (0..self.res.defs.len() as u32).map(DefId).find(|id| {
             let def = self.res.def(*id);

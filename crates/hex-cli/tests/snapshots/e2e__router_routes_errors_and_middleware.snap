@@ -14,5 +14,5 @@ time=<time> level=INFO msg=request method=GET path=/users/ status=404 duration=<
 time=<time> level=INFO msg=request method=DELETE path=/users/7 status=405 duration=<d>
 time=<time> level=INFO msg=request method=GET path=/missing/cat status=404 duration=<d>
 time=<time> level=INFO msg=request method=GET path=/broken status=503 duration=<d>
-time=<time> level=ERROR msg="request panicked" method=GET path=/panic panic="Http.param: the route has no \":nope\"" at=hex/http.hex
+time=<time> level=ERROR msg="request panicked" method=GET path=/panic panic="Http.param: the route has no \":nope\"" at=hex/Http.hex
 time=<time> level=INFO msg=request method=GET path=/ status=200 duration=<d>

@@ -34,8 +34,9 @@ Usage: hex build [--release] [--target <target>] [<file.hex>]
 
 Checks the program and the modules it uses, compiles it, and links it with
 the runtime. With a file, the binary goes to the working directory, named
-after the file: `hex build app.hex` writes `./app`. Modules are found next
-to the file.
+after the file: `hex build app.hex` writes `./app`. Its modules are the
+files next to it; the folders below are read only in the `src/` of a
+package.
 
 With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex` and modules are found in `src/`. The binary is named after
@@ -235,6 +236,14 @@ pub(crate) fn build_into_listed(
     )
 }
 
+/// Whether the file at `path`, given by name, is in no package: not under
+/// the `src/` of a folder with a `hex.toml`. Its modules are the files
+/// beside it. Its folder may be any, a home folder too, so it is not
+/// walked as the `src/` of a package is.
+pub(crate) fn alone(path: &Path) -> bool {
+    (path.canonicalize().ok()).is_none_or(|whole| hex_types::loader::package_src(&whole).is_none())
+}
+
 /// Builds `path` into a binary in the directory `dir`; gives its path and,
 /// when `listed`, the names of its compiled functions, by index.
 #[allow(clippy::too_many_arguments)]
@@ -291,7 +300,10 @@ fn compile(
     } else {
         root
     };
-    let res = if mounts.is_empty() {
+    let res = if name.is_none() && alone(path) {
+        let mut loader = DirLoader::beside(root);
+        resolve_program(&file, &parsed.module, &mut loader)
+    } else if mounts.is_empty() {
         let mut loader = DirLoader::new(root);
         resolve_program(&file, &parsed.module, &mut loader)
     } else {

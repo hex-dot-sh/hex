@@ -1,6 +1,6 @@
 //! The local time zone of `Date` (stdlib §4, D92, D129, T153): from `TZ`,
 //! or the system's `/etc/localtime`, read once with `tz-rs`. The calendar
-//! itself is Hex, in `hex/date.hex`; this gives it the offset of local
+//! itself is Hex, in `hex/Date.hex`; this gives it the offset of local
 //! time from UTC.
 
 use std::sync::OnceLock;

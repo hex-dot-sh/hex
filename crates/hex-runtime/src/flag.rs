@@ -1,4 +1,4 @@
-//! What `Flag` (`hex/flag.hex`, D126, T140) needs from the runtime: the
+//! What `Flag` (`hex/Flag.hex`, D126, T140) needs from the runtime: the
 //! program's name for the usage line of `--help`, and the help text a
 //! `Help` error carried, so `main` can tell that error from others when it
 //! returns it (`Flag.reportMain`).

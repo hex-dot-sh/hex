@@ -42,21 +42,21 @@ nestedInFile
 core
   hover: module Array
   is: core module
-  def: core/array.hex, at its start
+  def: core/Array.hex, at its start
   refs: 0
 builtIn
   hover: module Env
   is: built-in module `hex/env`
-  def: hex/env.hex, at its start
+  def: hex/Env.hex, at its start
   refs: 0
 first
   hover: module Http
   is: built-in module `hex/http`
-  def: hex/http.hex, at its start
+  def: hex/Http.hex, at its start
   refs: 0
 second
   hover: module Middleware
-  def: hex/http.hex, at `Middleware`
+  def: hex/Http.hex, at `Middleware`
   refs: 2
 fromTemplate
   hover: module I32

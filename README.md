@@ -24,14 +24,15 @@ Angka akhir M5 (`docs/bench/m5.md`, Apple M3 Pro):
 - **HTTP:** plaintext dan JSON 0,96–1,01× throughput Go.
 - **Database:** PostgreSQL 0,84× Go, SQLite sekitar 0,85×.
 
-Berikutnya M6 (`docs/plan-m6.md`, draf yang belum disetujui).
+M6 sedang dikerjakan (`docs/plan-m6.md`, disetujui 2026-11-20).
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
   record, variant, `switch` exhaustive, `option`/`result`, `?`, `return`,
   `let mut` dengan copy-on-write, closure, argumen berlabel dan opsional,
-  partial application, modul dan `pub`, serta trait bawaan Eq, Ord, Hash,
-  Show dan Num. `@deriving(json, from, flags)`.
+  partial application, modul (dipakai dengan namanya, tanpa `import`)
+  dan `pub`, serta trait bawaan Eq, Ord, Hash, Show dan Num.
+  `@deriving(json, from, flags)`.
 - **Trait (M4):** `trait` dan `impl` buatan pengguna, juga untuk tipe
   generik dengan `where`; panggilan lewat nama trait (`p->Describe.describe`)
   yang menjadi panggilan langsung. `impl` untuk trait bawaan menggantikan
@@ -56,8 +57,10 @@ Yang ada sekarang:
   ukuran dan waktu, dan shutdown rapi. Router dengan `:param`,
   middleware, `~onError`, `Http.json`, `Http.test`.
 - **Stdlib:** `Int`, `Float`, `String`, `Array`, `Option`, `Result`,
-  `Error`, `Console`, `Fs` (dengan `withMemory`), `Map`, `HashMap`,
-  `HashSet`, `Json`, `Flag`, `Log`, `Time`, `Duration`, `Env`, `Test`.
+  `Error`, `Console`, `Fs` (dengan `withMemory`), `Map`, `Set`,
+  `Json`, `Flag`, `Log`, `Time`, `Duration`, `Env`, `Test`.
+  Tipe error ada di modulnya: `Fs.fsError`, `Flag.flagError` dan
+  `Http.httpError`.
 - **Performa (M3):**
   - Reference counting: borrow inference, drop khusus, reuse (Perceus),
     dan perubahan di tempat untuk nilai yang tidak dibagi lagi.
@@ -114,7 +117,18 @@ butuh LLVM 19 (di macOS: `brew install llvm@19`; lokasinya diatur di
 ./target/debug/hex help                           # semua perintah
 ```
 
+Modul dipakai dengan namanya, tanpa `import`. Nama modul adalah nama
+file dengan huruf pertama dibesarkan, dan folder tidak ikut:
+`src/web/HttpClient.hex` adalah `HttpClient`. Nama dicari di paket
+sendiri, lalu di `hex.toml`, lalu di modul bawaan `hex/...` (`Http`,
+`Fs`, `Sql`), lalu di modul inti (`Array`, `String`). File tanpa
+`hex.toml` hanya melihat file `.hex` di sebelahnya, bukan yang di folder
+di bawahnya. File test bernama `X.test.hex`. Stdlib ditulis dalam Hex
+di `lib/core` (modul inti) dan `lib/hex` (modul bawaan).
+
 Paket (direktori dengan `hex.toml`, program di `src/main.hex`).
+Database dibuka di kode dengan `Postgres.connect` atau `Sqlite.connect`;
+`hex.toml` tidak punya `[sql]`.
 Dependency `path` menjadi modul: `left = { path = "../left" }` dipakai
 sebagai `Left`, dan hanya item `pub` yang terlihat. `hex publish
 --registry <dir>` menulis paket ke registry lokal; `"greet" = "1.0.0"`
@@ -149,7 +163,7 @@ dilepas dan keluar dengan status 1.
 - `docs/plan-m3.md`   daftar tugas M3
 - `docs/plan-m4.md`   daftar tugas M4
 - `docs/plan-m5.md`   daftar tugas M5
-- `docs/plan-m6.md`   draf rencana M6 (belum disetujui)
+- `docs/plan-m6.md`   rencana M6 (disetujui 2026-11-20, sedang dikerjakan)
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/bench/m4.md`  perubahan angka selama M4

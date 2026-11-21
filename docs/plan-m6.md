@@ -736,7 +736,7 @@ cek Linux hanya diperlukan di T226.
     rename pada nama modul belum ada; tipe di tanda tangan masih
     dicetak dengan nama asli modulnya (batasan T222).
   - `cargo test` penuh (sub-agen): 804 lolos.
-- [ ] **T225: Migrasi dan penutupan:**
+- [x] **T225: Migrasi dan penutupan:**
   - `fsError`, `flagError` dan `httpError` pindah dari `prelude.hex` ke
     `Fs`, `Flag` dan `Http` (D136 k; digeser dari T220), dan nama global
     lamanya serta konstruktornya hilang; pola yang memakainya di kode
@@ -777,6 +777,30 @@ cek Linux hanya diperlukan di T226.
     ke `Fs`" alih-alih saran ejaan.
   - `cargo test` penuh: 808 lolos. `bench/check.sh --stats-only` tanpa
     regresi.
+  Catatan hasil, bagian kedua (2026-11-21): nama file, penelusuran
+  folder dan README.
+  - **41 file `lib/` diganti nama** dengan `git mv` lewat nama
+    sementara: 15 di `lib/core` dan 26 di `lib/hex` (`Array.hex`,
+    `Http.hex`). `prelude.hex` dan dua templat (`integer.hex`,
+    `float.hex`) tetap huruf kecil, karena bukan modul yang disebut
+    program. Nama di pesan menjadi `core/Array.hex`.
+  - **Path modul bawaan** (`hex/http`) tidak lagi diturunkan dari nama
+    file, yang akan menjadikannya `hex/Http`; sekarang `hex/` ditambah
+    nama modul dengan huruf kecil.
+  - **Huruf persis:** satu test baru membandingkan isi folder dengan
+    tabel modul huruf demi huruf, jadi salah huruf ketahuan juga di
+    macOS. Pemeriksaan sekali pakai: 81 penyebutan path `lib/...` di
+    `crates/`, semuanya cocok dengan `git ls-files`.
+  - **File tanpa `hex.toml`** hanya melihat file `.hex` di sampingnya.
+    Modul yang ada di folder di bawahnya memberi "cannot find module"
+    dengan saran memindahkan file atau membuat paket. `hex build
+    src/main.hex` di dalam paket tetap menelusuri `src/`. `hex dev`
+    untuk file lepas ikut dibatasi, karena watcher-nya menelusuri
+    seluruh folder tiap 200 ms. Aturan ini ditambahkan ke reference §9.
+  - **README:** satu paragraf tentang modul, satu kalimat tentang
+    database, nama tiga tipe error, dan status plan M6.
+  - `cargo test` penuh: 814 lolos. `bench/check.sh --stats-only` tanpa
+    regresi. Cek Linux arm64 `--quick` dijalankan sesudah commit.
 
 ### F1. Stdlib murni
 

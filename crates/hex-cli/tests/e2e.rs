@@ -4306,7 +4306,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             assert_eq!(
                 run.stderr,
                 "panic: Channel.bounded: room for 0 values; there must be room for at least 1\n  \
-                 at core/channel.hex:35:5\n",
+                 at core/Channel.hex:35:5\n",
                 "{case}"
             );
             assert_eq!(run.status, 101, "{case}");
@@ -4712,7 +4712,7 @@ fn router_mistakes_panic_and_bind_errors_return() {
     assert!(
         shown.starts_with(
             "panic: Http.get: the route GET /users/:name is already in the router, as \
-             /users/:id\n  at http.hex:"
+             /users/:id\n  at Http.hex:"
         ),
         "{shown}"
     );
@@ -8699,12 +8699,12 @@ let testOutside = () => {
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 1);
-    // Where in `hex/http.hex` it panics moves as that file changes.
+    // Where in `hex/Http.hex` it panics moves as that file changes.
     let stdout: String = run
         .stdout
         .lines()
-        .map(|l| match l.find("at hex/http.hex:") {
-            Some(at) => format!("{}at hex/http.hex:<line>\n", &l[..at]),
+        .map(|l| match l.find("at hex/Http.hex:") {
+            Some(at) => format!("{}at hex/Http.hex:<line>\n", &l[..at]),
             None => format!("{l}\n"),
         })
         .collect();

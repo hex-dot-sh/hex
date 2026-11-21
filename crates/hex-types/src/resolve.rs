@@ -478,7 +478,7 @@ pub fn resolve_program_at(
     let mut resolver = Resolver::new(loader, root.name().to_string(), base);
     resolver.probe = probe;
     let name = module_name(root.name());
-    // `lib/core/bytes.hex` and the other embedded sources are the standard
+    // `lib/core/Bytes.hex` and the other embedded sources are the standard
     // library, including when an editor opens them. `lib/core/prelude.hex`
     // is the prelude itself: its module path stays empty so its traits
     // stay the built-in ones.
@@ -497,7 +497,7 @@ pub fn resolve_program_at(
     }
     // The main file is a module too, so a file it uses cannot use it back.
     // The prelude has no such module name. Known before the prelude is
-    // read, so that a stdlib file open in an editor (`map.hex`) is not
+    // read, so that a stdlib file open in an editor (`Map.hex`) is not
     // read a second time for the modules the prelude names.
     if !editing_prelude {
         let root_def = resolver.new_def(&name, DefKind::Module, None);
@@ -1448,6 +1448,18 @@ impl<'a> Resolver<'a> {
                 .with_help(format!(
                     "a module is named by its file, with only the first letter raised; write \
                      `{near}`, or rename the file to `{text}.hex`"
+                ));
+        }
+        // A file in no package does not see `web/Http.hex` below it.
+        if let Some(below) = self.loader.below(&own) {
+            let below = below.strip_prefix("./").unwrap_or(&below);
+            let main = &self.res.file_names[0];
+            return Diagnostic::error(format!("cannot find module `{text}`"), name.span)
+                .with_label(format!("`{below}` is in a folder below"))
+                .with_help(format!(
+                    "a file without `hex.toml` sees only the files beside it: move that file \
+                     next to `{main}`, or make a package (a `hex.toml`, and the files in \
+                     `src/`), where a module can be in any folder"
                 ));
         }
         // `Test` is no module to an ordinary file.

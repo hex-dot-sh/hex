@@ -388,6 +388,93 @@ fn package_builds_from_src_and_a_file_argument_stays_a_file() {
 }
 
 #[test]
+fn a_file_argument_sees_only_the_files_beside_it() {
+    // A file built on its own has no `src/` to list, and it may be in any
+    // folder, a home folder too: its modules are the files beside it, and
+    // the folders below are not read. So what is in them cannot break
+    // the build: a second `Greet`, and a file that does not parse.
+    runtime();
+    let dir = TempDir::new("beside");
+    for folder in ["old/older", "web", ".git"] {
+        std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+    }
+    let write = |file: &str, text: &str| std::fs::write(dir.path().join(file), text).unwrap();
+    write("Greet.hex", "pub let hi = \"from beside\"\n");
+    write("old/Greet.hex", "pub let hi = 1\n");
+    write("old/older/greet.hex", "pub let = (\n");
+    write("old/Broken.hex", "let\n");
+    write(".git/Greet.hex", "let\n");
+    write("web/Page.hex", "pub let title = \"Home\"\n");
+    write("app.hex", &program("  Console.log(Greet.hi)"));
+    let build = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", file])
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let built = build("app.hex");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.path().join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "from beside\n");
+
+    // A module in a folder below is not found, and the error says why.
+    write("site.hex", &program("  Console.log(Page.title)"));
+    let missing = build("site.hex");
+    assert_eq!(missing.status.code(), Some(1));
+    insta::assert_snapshot!(String::from_utf8_lossy(&missing.stderr));
+
+    // The same files as a package: `src/` is read with its folders.
+    std::fs::create_dir_all(dir.path().join("pkg/src/web")).unwrap();
+    write("pkg/hex.toml", &manifest("pkg"));
+    write("pkg/src/web/Page.hex", "pub let title = \"Home\"\n");
+    write("pkg/src/main.hex", &program("  Console.log(Page.title)"));
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir.path().join("pkg"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.path().join("pkg/pkg")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "Home\n");
+    // So it is when a file of that `src/` is given by name, from the
+    // package's folder or from the file's own.
+    for (file, from) in [("src/main.hex", "pkg"), ("main.hex", "pkg/src")] {
+        let named = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", file])
+            .current_dir(dir.path().join(from))
+            .output()
+            .unwrap();
+        assert!(
+            named.status.success(),
+            "{file} in {from}: {}",
+            String::from_utf8_lossy(&named.stderr)
+        );
+    }
+    // A file beside the `hex.toml` is in no package: it is not in `src/`.
+    write("pkg/site.hex", &program("  Console.log(Page.title)"));
+    let beside = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build", "site.hex"])
+        .current_dir(dir.path().join("pkg"))
+        .output()
+        .unwrap();
+    assert_eq!(beside.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&beside.stderr);
+    assert!(
+        stderr.contains("`src/web/Page.hex` is in a folder below"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn binary_name_taken_by_a_directory() {
     // A package called `src` would write its binary over `src/` (T59a).
     runtime();
@@ -3277,8 +3364,9 @@ fn a_current_lock_and_a_full_cache_need_no_registry() {
 
 #[test]
 fn a_programs_own_lib_core_is_an_ordinary_module() {
-    // R16: `src/lib/core/string.hex` is the program's own module, checked
-    // as any other: its `float.hex` is not rewritten as the stdlib's
+    // R16: `src/lib/core/String.hex` is the program's own module, though
+    // the stdlib's file has that very name, and it is checked as any
+    // other: its `float.hex` is not rewritten as the stdlib's
     // template, a declaration without a value is an error there, and so
     // it is in a dependency's `lib/core`. As a folder is no part of a
     // module's name, the files are `String` and `Float`, which hide the
@@ -3292,7 +3380,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
         "tools",
         "",
         &[(
-            "src/lib/core/bytes.hex",
+            "src/lib/core/Bytes.hex",
             "pub let twice = (xs: array<int>): array<int> => xs->Array.concat(xs)\n",
         )],
     );
@@ -3313,7 +3401,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
                  Console.log((Bytes.fromString(\"abc\")->Bytes.length, 1.5 + 1.0))\n  Ok()\n}\n",
             ),
             (
-                "src/lib/core/string.hex",
+                "src/lib/core/String.hex",
                 "pub let shout = (s: string): string => `${s}!`\n",
             ),
             (
@@ -3353,7 +3441,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
     let stderr = String::from_utf8_lossy(&hidden.stderr);
     assert!(
         stderr.contains(
-            "`String` here is `src/lib/core/string.hex`, which hides the core module `String`"
+            "`String` here is `src/lib/core/String.hex`, which hides the core module `String`"
         ),
         "{stderr}"
     );
@@ -3361,7 +3449,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
 
     // What only the stdlib may write.
     std::fs::write(
-        app.join("src/lib/core/string.hex"),
+        app.join("src/lib/core/String.hex"),
         "pub let shout: string => string\n",
     )
     .unwrap();
@@ -3369,16 +3457,16 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
     assert_eq!(refused.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("string.hex") && stderr.contains("has no value"),
+        stderr.contains("String.hex") && stderr.contains("has no value"),
         "{stderr}"
     );
     std::fs::write(
-        app.join("src/lib/core/string.hex"),
+        app.join("src/lib/core/String.hex"),
         "pub let shout = (s: string): string => `${s}!`\n",
     )
     .unwrap();
     std::fs::write(
-        tools.join("src/lib/core/bytes.hex"),
+        tools.join("src/lib/core/Bytes.hex"),
         "@inout(0)\npub let twice: array<int> => unit\n",
     )
     .unwrap();
@@ -3386,7 +3474,7 @@ fn a_programs_own_lib_core_is_an_ordinary_module() {
     assert_eq!(refused.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("bytes.hex") && stderr.contains("has no value"),
+        stderr.contains("Bytes.hex") && stderr.contains("has no value"),
         "{stderr}"
     );
 }

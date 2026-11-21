@@ -1,5 +1,5 @@
 //! SQLite for `hex/sqlite` (T134, T226, D136, D147), through `rusqlite`
-//! with SQLite bundled. `lib/hex/sqlite.hex` turns these functions into a
+//! with SQLite bundled. `lib/hex/Sqlite.hex` turns these functions into a
 //! `Sqlite.t`. A program that does not name `Sqlite` calls none of them,
 //! and the linker leaves SQLite out of it.
 //!

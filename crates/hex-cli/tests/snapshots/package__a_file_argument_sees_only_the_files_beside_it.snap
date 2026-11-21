@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "String::from_utf8_lossy(&missing.stderr)"
+---
+error: cannot find module `Page`
+ --> site.hex:2:15
+  |
+2 |   Console.log(Page.title)
+  |               ^^^^ `web/Page.hex` is in a folder below
+  |
+  = help: a file without `hex.toml` sees only the files beside it: move that file next to `site.hex`, or make a package (a `hex.toml`, and the files in `src/`), where a module can be in any folder
+
+hex: could not build `site.hex` (1 error)

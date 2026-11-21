@@ -4,7 +4,7 @@ expression: bench_masked(&counted.stdout)
 ---
 --- FAIL: testLoopOutside
     panic: Bench.loop runs only in a benchmark, under "hex test -bench"
-      at hex/bench.hex:18:5
+      at hex/Bench.hex:18:5
 benchSplit 100 <ns> ns/op 64 B/op 1 allocs/op
 benchAdd 100 <ns> ns/op 0 B/op 0 allocs/op
 --- FAIL: benchChecked

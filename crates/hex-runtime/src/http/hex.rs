@@ -1,6 +1,6 @@
 //! The server as `Http.serve` uses it (T74): each request goes to a Hex
 //! closure, on the connection's task, with a raw request object that the
-//! stdlib (`lib/hex/http.hex`) reads and writes the answer into.
+//! stdlib (`lib/hex/Http.hex`) reads and writes the answer into.
 //!
 //! Each request allocates in an arena of its own (T87, D65).
 //!

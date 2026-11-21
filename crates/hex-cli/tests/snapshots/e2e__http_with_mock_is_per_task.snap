@@ -4,5 +4,5 @@ expression: stdout
 ---
 --- FAIL: testUnmocked
     panic: Http.withMock: no mock for GET https://b.example.com/x; the mocked URLs are: https://a.example.com/
-      at hex/http.hex:<line>
+      at hex/Http.hex:<line>
 FAIL  httpmock  1 of 5 tests failed  <t>

@@ -3,7 +3,7 @@
 //! instead of callbacks.
 //!
 //! Each call does its work and records how it went, which the stdlib
-//! (`lib/hex/net.hex`, `dns.hex`, `dgram.hex`) reads right after with
+//! (`lib/hex/Net.hex`, `Dns.hex`, `Dgram.hex`) reads right after with
 //! [`hex_net_status`] and [`hex_net_problem`], as `Fs` does. The problem
 //! is Node's message, `connect ECONNREFUSED 127.0.0.1:8080`: the call, the
 //! error's code, and the address.

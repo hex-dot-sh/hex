@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "tests(&[(\"store.hex\",\n\"pub let size = Rows.count\\nlet check = () => Test.equal(size, 1)\\n\"),\n(\"rows.hex\", \"pub let count = 1\\nlet time = () => Bench.loop(() => count)\\n\"),\n(\"store.test.hex\", \"let testSize = () => Test.equal(size, Rows.count)\\n\"),],\n&[\"Store\"])"
 ---
-loaded: [core/prelude.hex, hex/test.hex, core/array.hex, core/error.hex, hex/bench.hex, rows.hex, store.hex, store.test.hex]
+loaded: [core/prelude.hex, hex/Test.hex, core/Array.hex, core/Error.hex, hex/Bench.hex, rows.hex, store.hex, store.test.hex]
 tests: [testSize]
 examples: []
 benchmarks: []

@@ -1,5 +1,5 @@
 //! `Json.print` (T91, D48): the text of a `Json.t` in one buffer. The
-//! stdlib (`lib/core/json.hex`) builds the value and parses; printing it in
+//! stdlib (`lib/core/Json.hex`) builds the value and parses; printing it in
 //! Hex made a string for every character it quoted and every value.
 //!
 //! A value is the compiler's object for a constructor of the stdlib's

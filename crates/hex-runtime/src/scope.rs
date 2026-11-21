@@ -16,7 +16,7 @@
 //! its closure in a scope of its own, on the same task, and cancels it
 //! when the time is up.
 //!
-//! The stdlib (`lib/core/task.hex`) wraps each closure so it returns an
+//! The stdlib (`lib/core/Task.hex`) wraps each closure so it returns an
 //! `outcome`: `Done(value)` as a heap object, whatever the value's type.
 //! The runtime hands those objects back, or [`FAILED`], the `Failed`
 //! constructor, for a panic or a cancellation, or `TimedOut`; for a panic

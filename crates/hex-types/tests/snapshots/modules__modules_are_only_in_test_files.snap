@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let a = () => Test.equal(1, 1)\\n\\\n         let b = () => Bench.loop(() => ())\\n\\\n         let c = Fuzz.register\\n\\\n         module Check = {\\n  open Test\\n}\\n\\\n         let d = Store.size\\n\",\n&[(\"net/store.hex\",\n\"pub let size = 1\\nlet check = () => Test.equal(size, 1)\\n\")],)"
 ---
-loaded: [core/prelude.hex, hex/test.hex, hex/bench.hex, core/array.hex, core/char.hex, core/option.hex, core/string.hex, core/integer.hex, core/math.hex, core/float.hex, core/map.hex, core/bytes.hex, core/result.hex, core/json.hex, hex/fuzz.hex, net/store.hex]
+loaded: [core/prelude.hex, hex/Test.hex, hex/Bench.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, hex/Fuzz.hex, net/store.hex]
 a: () => _
 b: () => _
 c: _

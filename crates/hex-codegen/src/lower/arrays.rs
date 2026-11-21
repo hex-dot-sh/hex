@@ -347,7 +347,7 @@ impl Builder<'_, '_> {
 }
 
 /// The in-place functions of `Url` (T120, D94) and the pure helper of
-/// `lib/hex/url.hex` that each one stores the result of.
+/// `lib/hex/Url.hex` that each one stores the result of.
 pub(super) const URL_INOUT: &[(&str, &str)] = &[
     ("setProtocol", "withProtocol"),
     ("setUsername", "withUsername"),
@@ -366,7 +366,7 @@ pub(super) const URL_INOUT: &[(&str, &str)] = &[
 ];
 
 /// The in-place functions of `Http.Headers` (T124, D100) and the pure
-/// helper of `lib/hex/http.hex` that each one stores the result of.
+/// helper of `lib/hex/Http.hex` that each one stores the result of.
 /// The setters of `Date` (D9, T153), each with the function that gives the
 /// changed date.
 pub(super) const DATE_INOUT: &[(&str, &str)] = &[

@@ -1,7 +1,7 @@
 //! `Flag.parse` for a record with `@deriving(flags)` (D39, D126, T59,
 //! T140).
 //!
-//! The parsing itself is Hex, `Flag.run` in `hex/flag.hex`. This writes
+//! The parsing itself is Hex, `Flag.run` in `hex/Flag.hex`. This writes
 //! its arguments for the record: a `Flag.spec` for each field (its JSON
 //! key, flags, help, and what it holds), the record's JSON writer for
 //! `~defaults`, `Json.objectAt` to take the defaults apart, and the

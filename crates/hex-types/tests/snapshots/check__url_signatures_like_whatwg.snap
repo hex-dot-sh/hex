@@ -22,7 +22,7 @@ error: cannot change `u`, which is not mutable
   |
   = help: make the parameter mutable: `mut u`
 
-error: the fields of `Url.t` are private to `hex/url.hex`
+error: the fields of `Url.t` are private to `hex/Url.hex`
   --> test.hex:10:30
    |
 10 | let scheme = (u: Url.t) => u.scheme

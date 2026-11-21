@@ -1,0 +1,78 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "folder.alone(\"let a = Greet.hi\\n\\\n         let b = Page.title\\n\\\n         let c = Card.size\\n\\\n         let d = Far.away\\n\\\n         let e = Secret.key\\n\\\n         let f = Built.n\\n\\\n         let g = Dep.n\\n\\\n         let h = Tool.name\\n\\\n         let i = Notes.all\\n\",)"
+---
+loaded: [core/prelude.hex, <dir>/Greet.hex]
+a: string
+b: _
+c: _
+d: _
+e: _
+f: _
+g: _
+h: _
+i: _
+
+error: cannot find module `Page`
+ --> <dir>/main.hex:2:9
+  |
+2 | let b = Page.title
+  |         ^^^^ `<dir>/web/Page.hex` is in a folder below
+  |
+  = help: a file without `hex.toml` sees only the files beside it: move that file next to `<dir>/main.hex`, or make a package (a `hex.toml`, and the files in `src/`), where a module can be in any folder
+
+error: cannot find module `Card`
+ --> <dir>/main.hex:3:9
+  |
+3 | let c = Card.size
+  |         ^^^^ `<dir>/web/parts/Card.hex` is in a folder below
+  |
+  = help: a file without `hex.toml` sees only the files beside it: move that file next to `<dir>/main.hex`, or make a package (a `hex.toml`, and the files in `src/`), where a module can be in any folder
+
+error: cannot find module `Far`
+ --> <dir>/main.hex:4:9
+  |
+4 | let d = Far.away
+  |         ^^^ not found
+  |
+  = help: define it with `module Far = { ... }`, or create `Far.hex` next to `<dir>/main.hex`
+
+error: cannot find module `Secret`
+ --> <dir>/main.hex:5:9
+  |
+5 | let e = Secret.key
+  |         ^^^^^^ not found
+  |
+  = help: define it with `module Secret = { ... }`, or create `Secret.hex` next to `<dir>/main.hex`
+
+error: cannot find module `Built`
+ --> <dir>/main.hex:6:9
+  |
+6 | let f = Built.n
+  |         ^^^^^ not found
+  |
+  = help: define it with `module Built = { ... }`, or create `Built.hex` next to `<dir>/main.hex`
+
+error: cannot find module `Dep`
+ --> <dir>/main.hex:7:9
+  |
+7 | let g = Dep.n
+  |         ^^^ not found
+  |
+  = help: define it with `module Dep = { ... }`, or create `Dep.hex` next to `<dir>/main.hex`
+
+error: cannot find module `Tool`
+ --> <dir>/main.hex:8:9
+  |
+8 | let h = Tool.name
+  |         ^^^^ not found
+  |
+  = help: did you mean `Toml`?
+
+error: cannot find module `Notes`
+ --> <dir>/main.hex:9:9
+  |
+9 | let i = Notes.all
+  |         ^^^^^ not found
+  |
+  = help: define it with `module Notes = { ... }`, or create `Notes.hex` next to `<dir>/main.hex`
