@@ -147,6 +147,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D114 | Contoh di `## Examples` dijalankan `hex test` (ekspresi `bool` harus `true`), juga untuk paket pengguna; hanya melihat item `pub`; pagar `hex ignore` dilewati | T192 |
 | D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (salinan bawaan yang tidak wajib, file sendiri di `public/`, atau CDN), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T216 |
 | D144, D145 | Urutan nama modul: paket sendiri, `hex.toml`, bawaan, lalu inti, tanpa error. Nama modul adalah nama file dengan huruf pertama dibesarkan; folder tidak ikut (menggantikan D14), nama unik per paket, `testdata/` bukan modul | T222, T231 |
+| D153 | `@deriving(table)` berdiri sendiri: tidak menyertakan dan tidak mensyaratkan `@deriving(sql)` | T179 |
 | D149 | Komponen bergaya Elm di server lewat htmx, cara Livewire: `init`, `update`, `view`; `model` ikut di halaman bertanda tangan; state client lewat `Htmx.Live`, terpisah lewat tipe; tanpa state di server | T232 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
@@ -1047,7 +1048,11 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   `@table.references`. Varian dengan data dan record bersarang adalah
   error. Ditulis di atas lapisan refleksi internal (D112): field,
   atribut, varian dan tipe payload, untuk dibuka ke pengguna di M7.
-  Test: snapshot DDL untuk Postgres dan SQLite, dan snapshot error.
+  Berdiri sendiri (D153): `Query` membaca dan menulis baris lewat
+  aturan kolom `table`, tanpa `@deriving(sql)`; `userToSql` dan
+  `Sql.rows` hanya ada kalau `@deriving(sql)` juga ditulis.
+  Test: snapshot DDL untuk Postgres dan SQLite, snapshot error, dan
+  satu tabel dengan `Date.t` yang hanya menulis `@deriving(table)`.
 - [ ] **T180: `Query` dan penerjemahan lambda** (D102, D140 rincian 5):
   - Lebih dulu, percobaan kecil: satu `Query.filter` yang dijalankan
     lewat `Postgres.t`, `Sqlite.t` dan fungsi generik `Sql.t<'d>`

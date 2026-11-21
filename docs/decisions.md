@@ -63,6 +63,10 @@ Masih di sini (2026-11-14):
 | D136 | diputuskan; poin 2 dan sebagian rinciannya digantikan D138 | M6: F0b (T219–T227) |
 | D137 | diputuskan | M6: T179–T183 (`Query` di compiler, terpisah) |
 | D138 | diputuskan | M6: F0b (modul dengan nama, tanpa `import`) |
+| D150 | terbuka | bentuk deriving buatan pengguna (M7); syarat lapisan refleksi di T172 dan T179 |
+| D151 | terbuka | ejaan derive: `@deriving(Json)`; sebelum T172 dan T179 |
+| D152 | terbuka | aturan beberapa derive pada satu tipe |
+| D153 | diputuskan | T179 (`@deriving(table)` berdiri sendiri) |
 
 ---
 
@@ -3646,3 +3650,211 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** stdlib §5 (ditulis di tugasnya, sesudah dua
   hal di atas terbukti); `docs/plan-m6.md` T232.
 - **Status:** diputuskan (Damaera, 2026-11-21)
+
+## [2026-11-21] D150. Bentuk deriving buatan pengguna, dan yang dijaga di lapisan refleksi M6 (rincian D112)
+- **Konteks:** D112 menaruh deriving buatan pengguna di M7 dan lapisan
+  refleksi internal di M6 (T172, T179), tetapi belum menentukan bentuk
+  yang nanti dibuka. Lapisan itu belum ada di kode, jadi bentuknya masih
+  bisa diarahkan supaya M7 tinggal membukanya.
+  - Sketsa reference §8 tidak bisa diberi tipe apa adanya:
+    `Type.fields<'a>()->Array.map(field => ... field.get(value))`
+    mengandaikan satu tipe hasil untuk `field.get(value)`, padahal setiap
+    field punya tipe sendiri.
+  - Derive bawaan sekarang (`json`, `sql`) menulis fungsi bernama
+    (`toJson`, `createToJson`, `userToSql`). Kode Hex biasa tidak bisa
+    membuat nama baru tanpa makro, yang ditolak spec.
+  - D149 sudah terbentur hal yang sama: fungsi generik komponen butuh
+    `toJson` dan `fromJson` sebagai trait, bukan fungsi biasa.
+- **Opsi** (cara kode derive menyentuh field yang tipenya berbeda-beda):
+  - (a) **Trait dengan `impl` atas bentuk tipe.** Tipe field abstrak dan
+    hanya boleh dipakai lewat trait yang disebut di `where`. Kode derive
+    dicek sekali di tempat ia ditulis; error untuk pemakai menunjuk
+    field-nya. Saat monomorphization, operasi atas field dibuka menjadi
+    kode per field, lalu di-inline (T200).
+  - (b) Loop saat compile bergaya Zig (`inline for`), tanpa constraint.
+    Lentur, tetapi error baru muncul sesudah monomorphization dan
+    menunjuk ke dalam kode derive: persis yang dihindari §8.
+  - (c) Representasi generik (GHC.Generics, `Mirror` di Scala 3): `impl`
+    lewat induksi atas daftar field di level tipe. Butuh daftar di level
+    tipe, terlalu berat untuk trait Hex yang kecil.
+  - (d) Refleksi saat jalan (Go, `Mirror` di Swift). Lambat dan butuh
+    nilai dinamis; bertentangan dengan "as fast as hand-written".
+- **Usulan:** (a). Sketsa, sintaksnya belum diputuskan:
+  ```rescript
+  pub trait Encode = { let encode: self => Json.t }
+
+  derive Encode for 'a where 'a: Record, fields<'a>: Encode = {
+    let encode = value =>
+      Json.object(
+        Type.fields(value)->Fields.map(f => (f.name, encode(f.value)))
+      )
+  }
+
+  @deriving(Encode)
+  type user = {id: int, name: string}
+  ```
+  1. **Hasil derive adalah `impl` trait,** bukan fungsi bernama. Derive
+     dinamai dengan trait-nya (ejaan: D151).
+  2. **Tetap opt-in:** `impl` itu hanya berlaku untuk tipe yang menulis
+     `@deriving(...)`. Field privat dan tipe `opaque` hanya terbaca atas
+     izin pemilik tipe.
+  3. **Operasi dasar** adalah intrinsik compiler yang sedikit: membaca
+     field sebuah nilai (`Fields.map`, `Fields.fold`), membangun nilai
+     dari fungsi per field (juga yang bisa gagal, untuk decode), dan
+     padanannya untuk varian (konstruktor mana, payload-nya, membangun
+     dari nama konstruktor).
+  4. **Empat tingkat kemampuan,** dibuka terpisah:
+
+     | Tingkat | Butuh | Derive bawaan |
+     | --- | --- | --- |
+     | 1. baca dan bangun per field/varian, atribut, error | refleksi saja | `json`, `sql`, `flags`, `from` |
+     | 2. hitung dan validasi saat compile | evaluasi fungsi Hex saat compile | `route` (mengurai path) |
+     | 3. membuat tipe baru | associated types (overview: masih terbuka) | `table` (tipe insert) |
+     | 4. membaca ekspresi | lambda sebagai pohon | `Query` |
+
+     M7 membuka tingkat 1. Buktinya: `@deriving(json)` ditulis ulang
+     dalam Hex di `lib/core/json.hex` dengan angka benchmark yang sama.
+     Tingkat 2–4 diputuskan sendiri-sendiri sesudahnya.
+  5. **Yang dijaga dari sekarang di lapisan refleksi (T172, T179):**
+     - model bentuk sebagai data polos: record, varian, payload, field
+       (nama, tipe, opsional, atribut), tanpa `DefId` atau AST yang
+       bocor keluar;
+     - atribut lewat skema per derive (nama, tempat, tipe argumen),
+       bukan dicek ad hoc;
+     - error dilaporkan lewat lapisan itu ("di field, konstruktor atau
+       atribut ini, dengan saran"), bukan lewat span langsung;
+     - hasil derive berupa `impl` trait. T172 sudah condong ke sini;
+       jalan cadangannya (fungsi lepas di modul) menyulitkan M7;
+     - tingkat 2–4 menjadi kemampuan terpisah di lapisan itu.
+- **Yang belum terbukti:**
+  - `impl` untuk variabel tipe polos (`for 'a`): tidak ada contohnya di
+    `lib/`, `examples/` maupun test (dicari 2026-11-21). Yang ada hanya
+    `impl Describe for t<'a> where 'a: Describe`.
+  - Constraint atas tipe field (`fields<'a>: Encode`) adalah sintaks
+    baru.
+  - Fungsi trait tanpa `self` di argumen sudah ada (`From.from: 'a =>
+    self`), jadi arah decode (`Json.t => result<self, 'e>`) bisa
+    dideklarasikan. T172 tetap memeriksa trait di dalam modul.
+- **Yang harus diubah kalau diputuskan:** `docs/plan-m6.md` T172 dan
+  T179 (lima syarat di poin 5); sketsa di reference §8; rencana M7.
+- **Status:** terbuka (usulan, 2026-11-21)
+
+## [2026-11-21] D151. Derive dinamai dengan nama yang di-resolve: `@deriving(Json)`
+- **Konteks:** dengan D150, derive buatan pengguna ditulis
+  `@deriving(Encode)`: nama trait, huruf besar. Derive bawaan ditulis
+  huruf kecil (`@deriving(json)`), dan daftarnya tertulis keras di
+  compiler (`check.rs`: `"from" | "flags" | "json" | "sql"`;
+  `resolve.rs` memuat modul `Json` dan `Sql` diam-diam). Dua ejaan untuk
+  hal yang sama.
+- **Opsi:**
+  - (a) **Nama yang di-resolve, untuk semua:** `@deriving(Json)`,
+    `@deriving(From)`, `@deriving(Http.Route)`.
+  - (b) String: `@deriving("json")`.
+  - (c) Tetap dua ejaan: huruf kecil untuk bawaan, nama untuk pengguna.
+- **Usulan:** (a).
+  - Satu aturan: nama di `@deriving` di-resolve seperti nama lain (paket
+    sendiri, `hex.toml`, bawaan; D144). Derive bawaan tidak istimewa.
+  - Tidak ada daftar nama di compiler, dan modulnya dimuat karena
+    namanya disebut, sama seperti D138.
+  - Go-to-definition, rename dan saran salah ketik bekerja seperti untuk
+    nama biasa. String (b) kehilangan semuanya, dan dua paket bisa
+    mengklaim string yang sama.
+  - Pemetaan:
+
+    | Sekarang | Jadi | Menunjuk ke |
+    | --- | --- | --- |
+    | `from` | `From` | trait `From<'a>` di prelude |
+    | `json` | `Json` | modul `Json` |
+    | `sql` | `Sql` | modul `Sql` (`hex/sql`) |
+    | `flags` | `Flag` | modul `Flag` (`hex/flag`) |
+    | `route` | `Http.Route` | trait yang diisi derive itu (§8) |
+    | `table` | `Table` atau `Query.Table` | ditentukan di T179 |
+- **Rincian yang ikut harus diputuskan:**
+  1. **Nama itu menunjuk apa.** `From` dan `Http.Route` adalah trait;
+     `Json` adalah modul yang memberi dua arah. Usulan: trait, atau
+     modul yang mendeklarasikan derive-nya. Kalau hanya trait, pemakai
+     menulis `@deriving(Json.Encode, Json.Decode)`.
+  2. **Namespace atribut** (`@json.key`, `@sql.column`, `@table.*`,
+     `@route.get`; sekitar 60 pemakaian di spec, `lib/` dan contoh).
+     Usulan: tetap huruf kecil, dan derive mendeklarasikan namespace-nya
+     lewat skema atribut (D150 poin 5). Kalau ikut nama derive, jadinya
+     `@Json.key` dan `@Http.Route.get`, yang panjang.
+  3. **Waktu.** `route` dan `table` belum dibuat, jadi bisa lahir dengan
+     ejaan baru di T172 dan T179. Empat yang lama diganti di spec,
+     `lib/`, `examples/m1`–`m5` dan snapshot: mekanis, tetapi mengubah
+     contoh yang sekarang jalan persis seperti ditulis. Ejaan lama
+     menjadi error yang menyarankan ejaan baru.
+- **Yang harus diubah kalau diputuskan:** reference §8 (tabel Deriving
+  dan contohnya), stdlib (§4 `Flag`, §5, §6), `docs/plan-m6.md` T172 dan
+  T179, dan satu tugas baru untuk mengganti empat derive lama.
+- **Status:** terbuka (usulan, 2026-11-21)
+
+## [2026-11-21] D152. Beberapa derive pada satu tipe
+- **Konteks:** `@deriving(from, json)` sudah ada (reference §8), dan
+  checker memeriksa argumennya satu per satu. Begitu derive bisa datang
+  dari paket mana pun (D150), aturan untuk beberapa derive pada satu tipe
+  harus tertulis: urutan, bentrok, dan ketergantungan.
+- **Usulan:**
+  1. **Daftar tanpa urutan.** `@deriving(Json, Sql)` sama dengan
+     `@deriving(Sql, Json)` dan dengan dua baris `@deriving` terpisah.
+     Bisa dijamin karena derive hanya membaca bentuk tipe dan
+     menghasilkan `impl`; tidak ada derive yang mengubah tipe atau
+     melihat hasil derive lain.
+  2. **Tiap derive dicek sendiri.** Kalau satu gagal, yang lain tetap
+     jadi, dan error hanya menyebut derive yang gagal.
+  3. **Nama yang sama dua kali** adalah error, menunjuk yang kedua.
+  4. **`@deriving(X)` bersama `impl X` buatan tangan** adalah error;
+     sarannya menghapus derive-nya.
+  5. **Atribut:** tiap derive hanya membaca namespace-nya sendiri. Dua
+     derive pada satu tipe dengan namespace yang sama adalah error.
+     Atribut yang namespace-nya tidak dimiliki derive mana pun pada tipe
+     itu juga error, supaya `@json.key` tanpa `@deriving(Json)` tidak
+     diabaikan diam-diam.
+  6. **Nama yang dihasilkan:** dengan `impl` trait, dua derive hanya
+     bentrok kalau mengisi trait yang sama, dan itu tertangkap aturan
+     koherensi biasa. Selama derive lama masih menulis fungsi bernama
+     (`toJson`, `userToSql`), bentrok nama dilaporkan sebagai error.
+  7. **Ketergantungan:** derive boleh mensyaratkan trait lain lewat
+     `where` biasa. Kalau belum ada, error-nya menyarankan derive yang
+     kurang. Tidak ada derive yang menyalakan derive lain diam-diam:
+     yang tertulis di tipe adalah semua yang terjadi.
+  8. **Tipe generik:** tiap derive menambah syaratnya sendiri pada
+     parameter tipe. `page<'a>` dengan `@deriving(Json, Sql)` punya
+     `Json` kalau `'a` punya `Json`, terpisah dari `Sql`.
+- **Opsi lain untuk poin 7:** derive boleh menyertakan derive lain
+  (`Table` menyalakan `Sql`). Lebih pendek ditulis, tetapi yang terjadi
+  pada tipe tidak lagi terbaca dari anotasinya. Kasus nyatanya: D153.
+- **Yang harus diubah kalau diputuskan:** reference §8 (bagian
+  Deriving); test snapshot untuk tiap error di atas.
+- **Status:** terbuka (usulan, 2026-11-21)
+
+## [2026-11-21] D153. Apakah `@deriving(table)` menyertakan `@deriving(sql)` (T179)
+- **Konteks:** reference §8 bilang field sebuah tabel memuat "what a
+  column of `@deriving(sql)` holds, or a `Date.t`", dan D102 bilang
+  baris dibaca lewat `@deriving(sql)`. Tetapi semua contoh di reference
+  §8 dan stdlib §6 hanya menulis `@deriving(table)`. Spec tidak bilang
+  apakah `table` menyertakan `sql`, mensyaratkannya, atau berdiri
+  sendiri. Selain itu `table` menerima `Date.t` dan `sql` tidak, jadi
+  tabel dengan kolom tanggal tidak bisa menurunkan `sql` yang sekarang.
+- **Opsi:**
+  - (a) `table` mensyaratkan `sql`, ditulis terang:
+    `@deriving(sql, table)`. Sesuai D152 poin 7, tetapi semua contoh
+    spec berubah, dan `sql` harus menerima `Date.t` lebih dulu.
+  - (b) `table` menyertakan `sql` diam-diam. Contoh spec tetap, tetapi
+    `userToSql` dan `Sql.rows` muncul tanpa tertulis, dan `sql` tetap
+    harus menerima `Date.t`.
+  - (c) **`table` berdiri sendiri:** `Query` membaca dan menulis baris
+    lewat aturan kolom `table` sendiri (yang memakai aturan kolom yang
+    sama di lapisan refleksi). `userToSql` dan `Sql.rows` hanya ada
+    kalau `@deriving(sql)` juga ditulis.
+- **Usulan:** (c). Contoh spec jalan seperti ditulis, tidak ada yang
+  muncul diam-diam (D152 poin 7), dan `Date.t` tidak memaksa perubahan
+  di `sql`. Kalimat D102 "baris dibaca lewat `@deriving(sql)`" diartikan
+  sebagai aturan kolom yang sama, bukan derive yang sama. Pertanyaan
+  sampingan: apakah `sql` juga sebaiknya menerima `Date.t`, supaya satu
+  record bisa menurunkan keduanya.
+- **Keputusan:** (c). `@deriving(table)` berdiri sendiri. Pertanyaan
+  sampingan tentang `Date.t` di `sql` tidak ikut diputuskan.
+- **Yang diubah:** reference §8 (satu kalimat di bagian `table`);
+  `docs/plan-m6.md` T179 dan tabel keputusannya.
+- **Status:** diputuskan (Damaera, 2026-11-21); dikerjakan di T179

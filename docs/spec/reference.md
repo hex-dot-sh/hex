@@ -368,7 +368,7 @@ let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
 }
 ```
 
-`@deriving(table)` (D102) works on a record, and makes it a table that `Query` reads and writes: a value of type `Query.table<user>` named by `@table.name`, or like the type without it, and a second type, `userInsert`, without the fields a database fills in. The attributes are `@table.primary`, `@table.uuid`, `@table.default(value)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(type)`. A field holds what a column of `@deriving(sql)` holds, or a `Date.t`; a variant with a payload or a nested record is a compile error. The Standard library tab, section 6, shows queries, schemas and migrations.
+`@deriving(table)` (D102) works on a record, and makes it a table that `Query` reads and writes: a value of type `Query.table<user>` named by `@table.name`, or like the type without it, and a second type, `userInsert`, without the fields a database fills in. The attributes are `@table.primary`, `@table.uuid`, `@table.default(value)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(type)`. A field holds what a column of `@deriving(sql)` holds, or a `Date.t`; a variant with a payload or a nested record is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
 
 ```rescript
 @deriving(table)
