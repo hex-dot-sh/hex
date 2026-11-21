@@ -181,7 +181,14 @@ pub(crate) fn link(
     // every program, `Json.parse` (T97) too.
     match target.os {
         Os::Macos => cc.arg("-Wl,-dead_strip"),
-        Os::Linux => cc.arg("-Wl,--gc-sections"),
+        // Without `--strip-debug` a Linux program carries the debug info of
+        // the C library and of Rust's standard library, 6.5 MB of a hello
+        // world's 7.6 MB, kept even for code `--gc-sections` drops (D148).
+        // Hex writes none of its own. `cc` keeps the symbols, which `hex
+        // prof` reads; `zig cc` knows one kind of stripping and drops them
+        // too, so a program built with `--target` has no symbol table. On
+        // macOS debug info is never copied into the program.
+        Os::Linux => cc.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]),
     };
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain

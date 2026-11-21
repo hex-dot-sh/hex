@@ -596,7 +596,15 @@ cek Linux hanya diperlukan di T226.
   - **Batasan yang diketahui:**
     - binary Linux hasil `--target` masih membawa sekitar 6,5 MB info
       debug dari musl dan pustaka standar Rust (hello 7,6 MB, 1,2 MB
-      tanpanya). Itu sudah begitu sebelum tugas ini; belum ada tugasnya;
+      tanpanya). Itu sudah begitu sebelum tugas ini. **Dikerjakan
+      sesudahnya (D148, 2026-11-21):** link Linux memakai
+      `--strip-debug`. Hasil `--target aarch64-linux`: hello 7.644.752 →
+      772.752 byte, hanya Postgres 9,85 → 2,46 MB, hanya SQLite 9,62 →
+      2,52 MB; ketiganya jalan di Docker. `zig cc` membuang tabel simbol
+      juga, jadi binary `--target` tanpa nama fungsi; link dengan `cc` di
+      Linux sendiri tetap bersimbol (`a_program_carries_no_debug_info`).
+      `cargo test` penuh di macOS 783 lolos; Linux arm64 `--quick` 782
+      lolos, termasuk test itu dan `hex_prof_shows_the_hot_function_first`;
     - `sql_schemes` di manifest dan `Dep` tinggal tanpa pembaca, sampai
       T223;
     - pesan driver Postgres masih menyebut dirinya `hex/postgres`.

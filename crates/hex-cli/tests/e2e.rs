@@ -9553,6 +9553,7 @@ fn cross_builds_for_every_target() {
             );
             std::fs::rename(dir.join("fib"), dir.join(&name)).unwrap();
             assert_eq!(binary_kind(&dir.join(&name)), kind, "{name}");
+            assert_eq!(debug_sections(&dir.join(&name)), [""; 0], "{name}");
             let Some(output) = run_cross(&dir, &name, target, &[]) else {
                 continue;
             };
@@ -9561,6 +9562,42 @@ fn cross_builds_for_every_target() {
             assert_eq!(output.status.code(), Some(0), "{name}: {stderr}");
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sections of debug info in the program at `path`: `.debug_info` and
+/// the like in ELF, `__debug_info` in Mach-O.
+fn debug_sections(path: &Path) -> Vec<String> {
+    use object::{Object, ObjectSection};
+    let data = std::fs::read(path).unwrap();
+    let file = object::File::parse(&*data).unwrap();
+    file.sections()
+        .filter_map(|section| section.name().ok().map(str::to_string))
+        .filter(|name| name.starts_with(".debug_") || name.starts_with("__debug_"))
+        .collect()
+}
+
+#[test]
+fn a_program_carries_no_debug_info() {
+    // D148: a program holds no debug info, which on Linux is that of the
+    // C library and of Rust's standard library (most of a hello world
+    // before); its symbols stay, since `hex prof` names functions by them.
+    use object::{Object, ObjectSymbol};
+    let dir = workdir("nodebug");
+    let source = std::fs::read_to_string("../../examples/m1/fib.hex").unwrap();
+    std::fs::write(dir.join("fib.hex"), source).unwrap();
+    let built = hex_build_with(&dir, Path::new("fib.hex"), &[]);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let binary = dir.join("fib");
+    assert_eq!(debug_sections(&binary), [""; 0]);
+    let data = std::fs::read(&binary).unwrap();
+    let file = object::File::parse(&*data).unwrap();
+    let hex_functions = file
+        .symbols()
+        .filter_map(|symbol| symbol.name().ok())
+        .filter(|name| name.trim_start_matches('_').starts_with("hx"))
+        .count();
+    assert!(hex_functions > 0, "the symbols of Hex functions are gone");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

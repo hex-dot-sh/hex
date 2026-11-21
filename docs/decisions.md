@@ -3552,3 +3552,34 @@ Masih di sini (2026-11-14):
   - **Dipilih (Damaera, 2026-11-20):** (i), satu file per driver.
 - **Status:** diputuskan (Damaera, 2026-11-20); dikerjakan di T226, dengan `-g0` di
   `scripts/zig-cc` untuk info debug C di Linux
+
+## [2026-11-21] D148. Info debug di binary Linux
+- **Konteks:** ditemukan saat T226. Program Hex untuk Linux membawa info
+  debug (DWARF) dari pustaka C dan pustaka standar Rust di runtime:
+  hello hasil `--target aarch64-linux` 7,6 MB, dan 1,2 MB tanpa bagian
+  `.debug_*`. Linker menyimpannya juga untuk kode yang dibuang
+  `--gc-sections`. Hex sendiri tidak menulis info debug, dan `hex prof`
+  membaca tabel simbol, bukan DWARF. Di macOS info debug tidak pernah
+  disalin ke program.
+- **Yang ditemukan saat mengerjakan:** `zig cc` (linker untuk `--target`)
+  hanya punya satu macam strip. `-Wl,--strip-debug`, `-Wl,-S` dan
+  `-Wl,--strip-all` memberi hasil yang sama: tanpa info debug dan tanpa
+  tabel simbol (zig 0.17.1). `-g0` tidak menolong, karena musl dibangun
+  zig sendiri.
+- **Opsi:**
+  - (a) `--strip-debug` di semua link Linux; di jalur zig tabel simbol
+    ikut hilang. Hello `--target` 0,77 MB.
+  - (b) hex membuang bagian `.debug_*` sendiri sesudah link (crate
+    `object`, fitur `build`), simbol tetap di semua jalur; hello sekitar
+    1,2 MB. Lebih banyak kode dan risiko.
+  - (c) `--strip-debug` hanya untuk link dengan `cc` di Linux; binary
+    `--target` tetap 7,6 MB.
+- **Dipilih (Damaera, 2026-11-21):** (a).
+- **Akibatnya:**
+  - binary hasil `--target` untuk Linux tidak punya nama fungsi untuk
+    `perf` atau `gdb`. Pesan panic Hex tidak memakai simbol;
+  - binary yang di-link di Linux sendiri (`cc`) tetap bersimbol, jadi
+    `hex prof` di Linux tidak berubah;
+  - kalau nanti dibutuhkan simbol di binary `--target`, jalannya opsi
+    (b).
+- **Status:** diputuskan (Damaera, 2026-11-21); dikerjakan sesudah T226
