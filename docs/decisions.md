@@ -3583,3 +3583,66 @@ Masih di sini (2026-11-14):
   - kalau nanti dibutuhkan simbol di binary `--target`, jalannya opsi
     (b).
 - **Status:** diputuskan (Damaera, 2026-11-21); dikerjakan sesudah T226
+
+## [2026-11-21] D149. Komponen bergaya Elm di server, dirender lewat htmx (cara Livewire)
+- **Konteks:** island WASM dibatalkan (D133), dan D101 menolak live view
+  yang state-nya dipegang server (satu WebSocket dan memori per
+  pengunjung). Damaera menanyakan apakah model state seperti Elm atau
+  Phoenix LiveView, yang dulu dirancang untuk island, bisa dipakai
+  untuk merender htmx dan `hx-live`.
+- **Opsi:**
+  - (A) **State ikut di halaman**, seperti Laravel Livewire: `model`
+    dikirim balik pada tiap interaksi, bertanda tangan. Server tanpa
+    state, transport request htmx biasa.
+  - (B) State di satu task per pengunjung lewat `hx-ws`, seperti
+    LiveView. Server bisa mendorong pembaruan, tetapi ini yang ditolak
+    D101.
+- **Keputusan (Damaera, 2026-11-21):** (A).
+  ```rescript
+  @deriving(json) type model = {count: int}
+  @deriving(json) type msg = Increment | Decrement | Reset
+
+  let init = (): model => {count: 0}
+  let update = (m: model, msg: msg): model =>
+    switch msg {
+    | Increment => {count: m.count + 1}
+    | Decrement => {count: m.count - 1}
+    | Reset => init()
+    }
+  let view = (m: model, on: msg => Attr.t) =>
+    div([], [
+      button([on(Decrement)], [text("-")]),
+      span([], [text(`${m.count}`)]),
+      button([on(Increment)], [text("+")]),
+    ])
+  ```
+  - **Jalannya:** `on(msg)` dirender menjadi atribut htmx. Server
+    menjalankan `update` lalu `view`, dan htmx menukar hasilnya dengan
+    swap morph. `update` jalan di server, jadi boleh memanggil database
+    langsung; tidak ada `Cmd`.
+  - **State server dan state client dibedakan tipe.** State server
+    adalah field `model` dan hanya berubah lewat `msg` (`on` hanya
+    menerima `msg`). State client dideklarasikan di `view` lewat
+    `Htmx.Live` (`Htmx.Live.var<'a>`), hanya diterima fungsi
+    `Htmx.Live.*`, dan tidak pernah sampai ke server. Server ke client
+    hanya sebagai nilai awal; client ke server hanya lewat `msg`.
+  - **Keamanan:** `model` di halaman ditandatangani dengan HMAC (kunci
+    yang sama dengan cookie bertanda tangan, T212) dan nilai yang
+    diubah ditolak. State yang berisi rahasia tidak boleh ditaruh di
+    `model`; enkripsi tidak dibuat di v1.
+- **Batas yang diterima:** tiap interaksi satu round trip; `model`
+  harus kecil dan `@deriving(json)`; dua klik cepat diantre per
+  komponen (`hx-sync`); tidak ada yang jalan offline.
+- **Yang harus dibuktikan sebelum kode** (di awal tugasnya):
+  - state `hx-live` bertahan saat elemennya di-morph oleh jawaban
+    server (htmx 4 masih baru);
+  - fungsi generik komponen butuh `toJson` dan `fromJson` dari `model`
+    dan `msg`, yang sekarang fungsi biasa, bukan trait: dioper terang,
+    atau menunggu lapisan refleksi (D112).
+
+  Kalau salah satunya tidak jalan, tugasnya berhenti dan bertanya.
+- **Bukan bagian keputusan ini:** cara (B). Bisa ditinjau di atas
+  `Http.WebSocket` (T214) kalau ada kebutuhan dorongan dari server.
+- **Yang harus diubah:** stdlib §5 (ditulis di tugasnya, sesudah dua
+  hal di atas terbukti); `docs/plan-m6.md` T232.
+- **Status:** diputuskan (Damaera, 2026-11-21)

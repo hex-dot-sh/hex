@@ -113,7 +113,7 @@ Penomoran tugas melanjutkan M5 (T154 dan seterusnya). Kalau M5 masih
 menambah tugas saat rencana ini disetujui, nomor di sini digeser dulu.
 Seperti di M5, nomor tidak diubah saat rencana ditambah, jadi urutannya
 mengikuti fase, bukan nomor: T191–T192 ada di F0, T219–T227 di F0b,
-T193 di F2, T228 di F6, T229–T230 di F5, T231 di F0b, dan fase
+T193 di F2, T228 di F6, T229–T230 di F5, T231 di F0b, T232 di F4, dan fase
 paket (T187–T190) ada sebelum penutup (T185–T186).
 
 ## Cara kerja
@@ -147,6 +147,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D114 | Contoh di `## Examples` dijalankan `hex test` (ekspresi `bool` harus `true`), juga untuk paket pengguna; hanya melihat item `pub`; pagar `hex ignore` dilewati | T192 |
 | D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (salinan bawaan yang tidak wajib, file sendiri di `public/`, atau CDN), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T216 |
 | D144, D145 | Urutan nama modul: paket sendiri, `hex.toml`, bawaan, lalu inti, tanpa error. Nama modul adalah nama file dengan huruf pertama dibesarkan; folder tidak ikut (menggantikan D14), nama unik per paket, `testdata/` bukan modul | T222, T231 |
+| D149 | Komponen bergaya Elm di server lewat htmx, cara Livewire: `init`, `update`, `view`; `model` ikut di halaman bertanda tangan; state client lewat `Htmx.Live`, terpisah lewat tipe; tanpa state di server | T232 |
 | D102 | SQL bertipe: `@deriving(table)` dengan atribut `@table.*`, `Query` yang diterjemahkan ke SQL saat build, migration lewat `hex db`; tipe insert `userInsert`; `Date.t` di SQLite sebagai teks ISO UTC; collation per byte (`collate "C"`) | F6 |
 | D103 | Doc comment `/** */`, dan deskripsi serta contoh seperti ReScript di setiap item `pub` stdlib | T191–T192 |
 | D135 | Server untuk htmx 4: cookie bertanda tangan, body streaming dan SSE, WebSocket server di `std` (`Http.WebSocket`), form dengan field file, JSON bertipe, file statis dan `Mime`, middleware dasar; tanpa helper session, form ke record, dan usulan stdlib lain | T212–T218 |
@@ -939,6 +940,24 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   bertanda tangan dan CSRF, dan file statis. Semua dijalankan dengan
   kedua backend dan diuji dengan `Http.test`, dan e2e HTTP lokal untuk
   SSE dan WebSocket.
+
+- [ ] **T232: Komponen bergaya Elm lewat htmx** (D149), sesudah T172,
+  T210, T211 dan T212:
+  - **Dua percobaan dulu,** sebelum kode lain: state `hx-live` bertahan
+    saat elemennya di-morph oleh jawaban server; dan bentuk fungsi
+    generik komponen dengan `toJson` dan `fromJson` milik `model` dan
+    `msg`. Kalau salah satunya tidak jalan, berhenti dan tanya.
+  - `init`, `update` dan `view` ditulis pengguna; `on(msg)` menjadi
+    atribut htmx; jawaban ditukar dengan swap morph.
+  - `model` ikut di halaman, bertanda tangan HMAC dengan kunci T212;
+    nilai yang diubah ditolak dengan 400.
+  - Interaksi diantre per komponen (`hx-sync`).
+  - State client lewat `Htmx.Live` (T211), terpisah lewat tipe.
+  - Spec stdlib §5 ditulis di tugas ini, sesudah percobaannya lolos.
+
+  Test: `Http.test` untuk satu putaran `msg`, `model` yang dirusak,
+  dua `msg` berurutan, komponen di dalam komponen, dan satu halaman
+  contoh di `examples/m6/htmx` (T218).
 
 ### F5. Tata letak data: array record datar (D132)
 
