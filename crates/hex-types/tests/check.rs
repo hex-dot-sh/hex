@@ -1068,7 +1068,7 @@ fn stdlib_signatures() {
          let h = compare(\"a\", \"b\")\n\
          let i = Math.sqrt(Math.pi)\n\
          let j = Error.make(\"boom\")->Error.message\n\
-         let k = switch Fs.readText(\"x\") {\n| Ok(t) => t\n| Error(NotFound(p) | PermissionDenied(p)) => p\n| Error(Other(m)) => m\n}\n\
+         let k = switch Fs.readText(\"x\") {\n| Ok(t) => t\n| Error(Fs.NotFound(p) | Fs.PermissionDenied(p)) => p\n| Error(Fs.Other(m)) => m\n}\n\
          let grow = (n: int) => {\n  let mut xs = []\n  for i in 1 to n { xs->Array.push(i) }\n  [0]->Array.forEach(x => xs->Array.push(x))\n  xs\n}\n\
          let show = () => Console.log([])\n"
     ));
@@ -1111,7 +1111,7 @@ fn flag_errors() {
          let unknown = Flag.parse([])\n\
          let first = Flag.parse\n\
          let partial = Flag.parse(...)\n\
-         let wrap = (args: array<string>, d: 'a): result<'a, flagError> => Flag.parse(args, ~defaults=d)\n"
+         let wrap = (args: array<string>, d: 'a): result<'a, Flag.flagError> => Flag.parse(args, ~defaults=d)\n"
     ));
 }
 
@@ -1740,12 +1740,44 @@ fn router_types_and_kept_closures() {
 }
 
 #[test]
+fn error_types_that_moved_to_their_modules() {
+    // `fsError`, `flagError` and `httpError` were names of every file, with
+    // their constructors; they are in `Fs`, `Flag` and `Http` now. The old
+    // bare names say where they went, for a type, a constructor in a
+    // pattern and one in an expression; the qualified names and `open`
+    // work.
+    insta::assert_snapshot!(dump(
+        r#"let read = (path: string): result<string, fsError> => Fs.readText(path)
+let kind = (r: result<string, Fs.fsError>) =>
+  switch r {
+  | Ok(_) => "ok"
+  | Error(NotFound(_)) => "missing"
+  | Error(Fs.PermissionDenied(_)) => "locked"
+  | Error(_) => "other"
+  }
+let parsed = (e: flagError) => `${e}`
+let help = Help("usage")
+let sent = (e: httpError) => `${e}`
+let json = InvalidJson("x")
+let opened = (e: Http.httpError) => {
+  open Http
+  switch e {
+  | TimedOut => "slow"
+  | _ => "other"
+  }
+}
+let shown = `${Flag.MissingFlag("--port")}`
+"#
+    ));
+}
+
+#[test]
 fn closure_hints_take_the_arguments_before_them() {
     // T75: in `router->Http.post(path, req => ...)` the closure's error type
     // is the router's, so its first `?` converts an `httpError` with From
     // rather than fixing the type to `httpError`.
     insta::assert_snapshot!(dump(
-        "@deriving(from)\ntype error = BadJson(httpError) | Missing(string)\n\
+        "@deriving(from)\ntype error = BadJson(Http.httpError) | Missing(string)\n\
          let toResponse = (e: error): Http.response => Http.text(\"bad\", ~status=400)\n\
          let need = (s: string): result<string, error> => if s == \"\" { Error(Missing(s)) } else { Ok(s) }\n\
          let app = () =>\n  Http.router(~onError=toResponse)\n  \
@@ -1979,11 +2011,11 @@ let header = (r: Http.Response.t) => r.headers->Http.Headers.get("content-type")
 let entries = Http.Headers.entries
 let made = Http.Headers.fromArray([("a", "1")])
 let mocked = Http.withMock([("https://hex.sh/", Http.text("ok"))], () => 1)
-let kind = (e: httpError) =>
+let kind = (e: Http.httpError) =>
   switch e {
-  | Network(n) => Net.code(n)
-  | Tls(t) => Tls.message(t)
-  | TimedOut => "timeout"
+  | Http.Network(n) => Net.code(n)
+  | Http.Tls(t) => Tls.message(t)
+  | Http.TimedOut => "timeout"
   | _ => "other"
   }
 let wrong = Http.fetch("https://hex.sh", ~body="text")

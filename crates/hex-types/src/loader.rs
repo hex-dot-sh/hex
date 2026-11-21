@@ -72,6 +72,11 @@ pub trait Loader {
     fn built_in(&mut self, _importer: u32, _name: &str) -> Option<String> {
         None
     }
+    /// The other way round: the name package `importer` gives the
+    /// built-in module `module` in `[modules]`, `HexHttp` for `Http`.
+    fn built_in_name(&mut self, _importer: u32, _module: &str) -> Option<String> {
+        None
+    }
     /// The name the dependency `package` has in the `hex.toml` that
     /// declares it, such as `acme/postgres`, for an editor.
     fn package_name(&mut self, _package: u32) -> Option<String> {
@@ -698,6 +703,12 @@ impl Loader for PackageLoader {
         (self.built_in.iter())
             .find(|alias| alias.package == importer && alias.name == name)
             .map(|alias| alias.module.clone())
+    }
+
+    fn built_in_name(&mut self, importer: u32, module: &str) -> Option<String> {
+        (self.built_in.iter())
+            .find(|alias| alias.package == importer && alias.module == module)
+            .map(|alias| alias.name.clone())
     }
 
     fn package_name(&mut self, package: u32) -> Option<String> {

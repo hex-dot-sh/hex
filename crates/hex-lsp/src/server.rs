@@ -1003,6 +1003,10 @@ impl Loader for OpenLoader<'_> {
         self.modules.built_in(importer, name)
     }
 
+    fn built_in_name(&mut self, importer: u32, module: &str) -> Option<String> {
+        self.modules.built_in_name(importer, module)
+    }
+
     fn package_name(&mut self, package: u32) -> Option<String> {
         self.modules.package_name(package)
     }

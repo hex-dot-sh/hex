@@ -760,9 +760,8 @@ mod tests {
     #[test]
     fn the_core_names_no_built_in_module() {
         // D136 (n): what every file sees does not lean on a module outside
-        // it. The prelude still holds `httpError`, which names `Net` and
-        // `Tls`, until the error types move to their modules (D136 k).
-        let allowed: &[(&str, &str)] = &[("core/prelude.hex", "Net"), ("core/prelude.hex", "Tls")];
+        // it. The error types of `Fs`, `Flag` and `Http` are in their
+        // modules (D136 k), so the prelude names none either.
         let core = CORE
             .iter()
             .map(|(_, file, text)| (*file, *text))
@@ -778,19 +777,42 @@ mod tests {
                     continue;
                 }
                 let name = source.slice(pair[0].span);
-                if path(name).is_some() && !allowed.contains(&(file, name)) {
+                if path(name).is_some() {
                     found.push(format!("{file} names {name}"));
                 }
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
-        // The exceptions are still needed: one that is not goes.
-        for (file, name) in allowed {
-            let text = if *file == PRELUDE.0 { PRELUDE.1 } else { "" };
-            assert!(
-                text.contains(&format!("{name}.")),
-                "{file} no longer names {name}"
-            );
+    }
+
+    #[test]
+    fn the_moved_error_types_are_where_the_hint_says() {
+        // The hint for the old bare names (`fsError`, `NotFound`) knows
+        // each type's module and constructors: they are the ones the
+        // module declares, and the prelude has the type no more.
+        use hex_syntax::ast::{ItemKind, TypeBody, Visibility};
+        for (name, ty, constructors) in crate::resolve::MOVED_ERRORS {
+            let (file, text) = module(name).expect("a built-in module");
+            let source = hex_syntax::SourceFile::new(file, text);
+            let parsed = hex_syntax::parse(&source);
+            let declared = parsed
+                .module
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    ItemKind::Type(types) if item.visibility == Visibility::Public => {
+                        types.defs.iter().find(|def| def.name.text == *ty)
+                    }
+                    _ => None,
+                });
+            let declared: Option<Vec<&str>> = declared.and_then(|def| match &def.body {
+                TypeBody::Variant(cases) => {
+                    Some(cases.iter().map(|c| c.name.text.as_str()).collect())
+                }
+                _ => None,
+            });
+            assert_eq!(declared.as_deref(), Some(*constructors), "{name}.{ty}");
+            assert!(!PRELUDE.1.contains(ty), "the prelude has {ty}");
         }
     }
 }

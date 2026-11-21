@@ -3,7 +3,6 @@ source: crates/hex-types/tests/complete.rs
 expression: "completions_in(\"main.hex\", \"let x = H$0\\n\", &modules)"
 ---
 Hash (trait): trait Hash
-Help (constructor): string => flagError
 Helpers (module): dependency `acme/helpers`
 HexHttp (module): built-in module `hex/http`, usually named `Http`
 Html (module): built-in module `hex/html`

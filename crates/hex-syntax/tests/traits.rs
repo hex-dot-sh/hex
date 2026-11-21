@@ -41,7 +41,7 @@ fn decorators_on_items_and_fields() {
          type user = {\n  userId: int,\n  @json.key(\"full_name\") name: string,\n  \
          @json.skip password?: string,\n  @json.default(false) admin: bool,\n  \
          @json.string @json.key(\"big\") mut id: i64,\n}\n\
-         @deriving(from, json)\ntype appError = Database(dbError) | Network(httpError)\n\
+         @deriving(from, json)\ntype appError = Database(dbError) | Network(Http.httpError)\n\
          @noShow\ntype secret = string\n"
     ));
 }

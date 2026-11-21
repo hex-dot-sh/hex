@@ -109,8 +109,8 @@ pub enum TyCon {
     Array,
     Option,
     Result,
-    /// A type declared in Hex: a user type, or a prelude type such as
-    /// `fsError` (its name comes from the resolver).
+    /// A type declared in Hex: a user type, or one of the stdlib such as
+    /// `Fs.fsError` (its name comes from the resolver).
     Named(DefId),
 }
 

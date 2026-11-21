@@ -150,7 +150,7 @@ let add10 = add(10, ...)                      // explicit partial application
 let tagged = items->Array.map(Tag.apply(_, New))  // pipe placeholder
 
 let max = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }
-let read = (path: string): result<string, fsError> => Fs.readText(path)
+let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 ```
 
 - **Labeled arguments** (`~name`) can be passed in any order, after the positional ones.
@@ -277,7 +277,7 @@ let largest = (xs: array<'a>): option<'a> where 'a: Ord =>
     })
 
 @deriving(from, json)
-type appError = Database(dbError) | Network(httpError)
+type appError = Database(dbError) | Network(Http.httpError)
 ```
 
 | Trait | Provides | Implemented |

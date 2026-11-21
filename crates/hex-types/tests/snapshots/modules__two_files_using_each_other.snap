@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let x = Ping.ping\\n\",\n&[(\"ping.hex\", \"pub let ping = Pong.pong\\n\"),\n(\"pong.hex\", \"pub let pong = Main.x\\n\"),],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, pong.hex, ping.hex]
+loaded: [core/prelude.hex, pong.hex, ping.hex]
 x: _
 
 error: modules `Main`, `Ping` and `Pong` use each other in a cycle

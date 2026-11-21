@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"impl Text.Describe for Shapes.point = {\\n  let describe = p => \\\"again\\\"\\n}\\n\\\n         let shown = 1\\n\",\n&[(\"text.hex\",\n\"pub trait Describe = {\\n  let describe: self => string\\n}\\n\",),\n(\"shapes.hex\",\n\"pub type point = {x: int}\\n\\\n                 impl Text.Describe for point = {\\n  let describe = p => `point ${p.x}`\\n}\\n\",),],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, text.hex, shapes.hex]
+loaded: [core/prelude.hex, text.hex, shapes.hex]
 shown: int
 
 error: this `impl` is in neither the module of `Describe` nor of `Shapes.point`

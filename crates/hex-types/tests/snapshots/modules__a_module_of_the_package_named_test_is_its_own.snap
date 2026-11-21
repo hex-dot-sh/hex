@@ -2,6 +2,6 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let a = Test.mine\\nlet b = Bench.mine\\n\",\n&[(\"Test.hex\", \"pub let mine = 1\\n\"),\n(\"tools/bench.hex\", \"pub let mine = \\\"b\\\"\\n\"),],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, Test.hex, tools/bench.hex]
+loaded: [core/prelude.hex, Test.hex, tools/bench.hex]
 a: int
 b: string

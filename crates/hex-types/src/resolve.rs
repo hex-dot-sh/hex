@@ -90,6 +90,45 @@ const RENAMED_MEMBERS: &[(&str, &str, &str)] = &[
     ("Set", "toArray", "values"),
 ];
 
+/// The error types that every file saw by their bare names before they
+/// moved to their modules: the built-in module, the type, and the type's
+/// constructors, which moved with it.
+pub(crate) const MOVED_ERRORS: &[(&str, &str, &[&str])] = &[
+    ("Fs", "fsError", &["NotFound", "PermissionDenied", "Other"]),
+    (
+        "Flag",
+        "flagError",
+        &[
+            "UnknownFlag",
+            "MissingFlag",
+            "MissingValue",
+            "InvalidValue",
+            "UnexpectedArgument",
+            "Help",
+        ],
+    ),
+    (
+        "Http",
+        "httpError",
+        &[
+            "InvalidJson",
+            "BodyTooLarge",
+            "ReadTimeout",
+            "ConnectionClosed",
+            "Bind",
+            "Io",
+            "Network",
+            "Tls",
+            "TimedOut",
+            "TooManyRedirects",
+            "RedirectNotAllowed",
+            "InvalidUrl",
+            "InvalidResponse",
+            "InvalidForm",
+        ],
+    ),
+];
+
 /// The first segment of the key of a stdlib module read apart from the
 /// module that has its name in the program (a file, a directory or a
 /// dependency); not a name a module can have.
@@ -719,8 +758,8 @@ struct Resolver<'a> {
     /// Whether the root file is a test file, `x.test.hex`: an editor has
     /// it open, and it may name `Test`, `Bench` and `Fuzz`.
     root_is_test: bool,
-    /// The prelude file is being read: a module it names (`Net.netError`
-    /// in `httpError`) sees the prelude items above that name.
+    /// The prelude file is being read: a module it names sees the prelude
+    /// items above that name.
     loading_prelude: bool,
     /// A stdlib module is being read for the stdlib while the program has
     /// a module of the same name (`net.hex` and `Net`): it is kept apart.
@@ -737,9 +776,9 @@ enum SelfType {
     Impl(DefId),
 }
 
-/// Built-in names (D21.6 for `panic`), including the error types that the
-/// spec writes without a module (`result<string, fsError>`, stdlib §4–5).
-/// The full prelude module comes in T33.
+/// Built-in names (D21.6 for `panic`). The error types of the built-in
+/// modules are in their modules (`Fs.fsError`, `Http.httpError`); the
+/// prelude's own items are in `lib/core/prelude.hex`.
 const PRELUDE_TYPES: &[&str] = &[
     "int",
     "i8",
@@ -765,7 +804,6 @@ const PRELUDE_TYPES: &[&str] = &[
     "processError",
     "timeError",
     "netError",
-    "httpError",
     "tlsError",
     "urlError",
 ];
@@ -1962,6 +2000,10 @@ impl<'a> Resolver<'a> {
             return;
         }
         let word = ns.word();
+        if let Some(diagnostic) = self.moved_error(ns, name, span) {
+            self.report(diagnostic);
+            return;
+        }
         let mut diagnostic = Diagnostic::error(format!("cannot find {word} `{name}`"), span)
             .with_label("not found in this scope");
         if let Some(help) = self.suggestion(ns, name) {
@@ -1971,6 +2013,71 @@ impl<'a> Resolver<'a> {
             diagnostic = diagnostic.with_help(help);
         }
         self.report(diagnostic);
+    }
+
+    /// What to say of `name`, not found, when it is one of the error types
+    /// that were global before they moved to `Fs`, `Flag` and `Http`, or
+    /// one of their constructors: where it is now, as this file names it.
+    fn moved_error(&mut self, ns: Ns, name: &str, span: Span) -> Option<Diagnostic> {
+        let (module, ty, _) = MOVED_ERRORS.iter().find(|(_, ty, constructors)| match ns {
+            Ns::Type => *ty == name,
+            Ns::Constructor => constructors.contains(&name),
+            Ns::Value | Ns::Module => false,
+        })?;
+        let word = ns.word();
+        let moved = match ns {
+            Ns::Type => format!("`{name}` moved to the built-in module `{module}`"),
+            _ => format!("`{name}` moved to the built-in module `{module}` with its type, `{ty}`"),
+        };
+        let diagnostic = Diagnostic::error(format!("cannot find {word} `{name}`"), span);
+        Some(match self.built_in_here(module) {
+            Some(here) => {
+                let full = format!("{here}.{name}");
+                let open = match ns {
+                    Ns::Constructor => format!(", or put `open {here}` above"),
+                    _ => String::new(),
+                };
+                diagnostic
+                    .with_label(format!("now in `{here}`"))
+                    .with_fix(format!("Change to `{full}`"), vec![(span, full.clone())])
+                    .with_help(format!("{moved}: write `{full}`{open}"))
+            }
+            None => {
+                let path = stdlib::path(module).unwrap_or_default();
+                diagnostic
+                    .with_label(format!("now in the built-in module `{module}`"))
+                    .with_help(format!(
+                        "{moved}, and `{module}` here is another module; give the built-in one \
+                         a name in `[modules]` of `hex.toml`, as in `Hex{module} = \"{path}\"`, \
+                         and write `Hex{module}.{name}`"
+                    ))
+            }
+        })
+    }
+
+    /// The name by which the file being resolved reaches the built-in
+    /// module `module`: its usual name, or the one `[modules]` of the
+    /// package's `hex.toml` gives it when the usual name is another
+    /// module here. Nothing is loaded to find out.
+    fn built_in_here(&mut self, module: &str) -> Option<String> {
+        let importer = self.package_of(self.file);
+        if importer == STDLIB_PACKAGE {
+            return Some(module.to_string());
+        }
+        let own: Vec<String> = (self.package_prefix().into_iter())
+            .chain([module.to_string()])
+            .collect();
+        let hidden = self.find(Ns::Module, module).is_some()
+            || self.loader.dependency(importer, module).is_some()
+            || (self.loader.built_in(importer, module)).is_some_and(|other| other != module)
+            || match self.loader.file(&own) {
+                Some((file_name, _)) => !stdlib::is_source(&file_name),
+                None => self.loader.dir(&own),
+            };
+        if hidden {
+            return self.loader.built_in_name(importer, module);
+        }
+        Some(module.to_string())
     }
 
     fn later_error(&self, ns: Ns, name: &str, span: Span, later: &Later) -> Diagnostic {

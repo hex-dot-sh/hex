@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let a = Store_test.run\\nlet b = Store.size\\n\",\n&[(\"store.hex\", \"pub let size = 1\\n\"),\n(\"checks/store_test.hex\", \"pub let run = 1\\n\"),],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, store.hex]
+loaded: [core/prelude.hex, store.hex]
 a: _
 b: int
 

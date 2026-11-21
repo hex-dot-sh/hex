@@ -4,10 +4,7 @@ expression: completions(source)
 ---
 Task (module): core module
 Time (module): built-in module `hex/time`
-TimedOut (constructor): httpError
 Timeout (constructor): taskError
-Tls (constructor): Tls.tlsError => httpError
 Tls (module): built-in module `hex/tls`
-TooManyRedirects (constructor): string => httpError
 tally (variable): int
 total (variable): int

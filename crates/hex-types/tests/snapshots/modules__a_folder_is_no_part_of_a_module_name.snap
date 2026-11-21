@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let a = Net.Http.port\\n\\\n         let b = Db.Pool.size\\n\\\n         let c: Db.Pool.t = 1\\n\\\n         let d = HttpClient.Retry.times\\n\\\n         let e = Other.Pool.size\\n\",\n&[(\"net/Http.hex\", \"pub let port = 8080\\n\"),\n(\"db/Pool.hex\", \"pub type t = int\\npub let size = 4\\n\"),\n(\"http_client/Retry.hex\", \"pub let times = 3\\n\"),],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex]
+loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex]
 a: _
 b: _
 c: _

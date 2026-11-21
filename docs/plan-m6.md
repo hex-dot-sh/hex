@@ -755,6 +755,29 @@ cek Linux hanya diperlukan di T226.
   berubah selain path; `examples/m1`, `todo-api`, `m4` dan `m5` jalan
   dengan kedua backend; `bench/` ter-build.
 
+  Catatan hasil, bagian pertama (2026-11-21): tipe error.
+  - `fsError`, `flagError` (dengan `impl Show`-nya) dan `httpError`
+    pindah ke `lib/hex/fs.hex`, `flag.hex` dan `http.hex`. Prelude
+    tidak lagi menyebut modul apa pun, dan pengecualian di test penjaga
+    lapisan dihapus.
+  - Nama lama tanpa modul memberi "cannot find type" atau "cannot find
+    constructor" dengan letak barunya dan perbaikan cepat, memakai nama
+    yang dipakai file itu untuk modul bawaannya (`HexFs.NotFound` kalau
+    diberi nama lain di `[modules]`).
+  - Compiler, codegen dan runtime tidak perlu diubah: tidak ada yang
+    mencari tipe ini lewat nama. Hanya `httpError` dibuang dari daftar
+    tipe prelude di resolver.
+  - Migrasi: `lib/hex/tls.hex`, `examples/todo-api`, `bench/update`,
+    test, dan delapan baris di spec. Tanpa alat sekali pakai, karena
+    pemakaiannya sedikit.
+  - Efek samping: prelude tidak lagi memuat `Net`, `Tls`, `Fs` dan
+    lainnya untuk setiap program.
+  - Batasan: konstruktor milik pengguna yang salah ketik dan kebetulan
+    bernama `NotFound`, `Other` atau `Help` mendapat petunjuk "pindah
+    ke `Fs`" alih-alih saran ejaan.
+  - `cargo test` penuh: 808 lolos. `bench/check.sh --stats-only` tanpa
+    regresi.
+
 ### F1. Stdlib murni
 
 - [ ] **T155: `Path`** (stdlib §4, D108): fungsi murni seperti Node

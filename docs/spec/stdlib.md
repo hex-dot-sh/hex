@@ -73,7 +73,7 @@ Primitive modules use the JavaScript name and behaviour for everything JavaScrip
 
 ### Errors
 
-Libraries report failures with their own variants, like `fsError`, so callers can `switch` on each case. Applications usually only need to report what went wrong, and use `Error.t`: a message plus a chain of causes. Any error converts into `Error.t` through `?`, because every type implements `Show`.
+Libraries report failures with their own variants, like `Fs.fsError`, so callers can `switch` on each case. Applications usually only need to report what went wrong, and use `Error.t`: a message plus a chain of causes. Any error converts into `Error.t` through `?`, because every type implements `Show`.
 
 ```rescript
 let loadConfig = (path: string): result<config, Error.t> => {
@@ -181,7 +181,7 @@ let version = res->Http.Response.json?->Version.fromJson?
 - **Handler errors:** a handler returns `result<response, 'e>`; `Error` values go to the router's `~onError` function, which turns them into responses, and unmapped errors are logged and become a 500.
 - **Server:** each request runs in its own task, with header and body timeouts and graceful shutdown on SIGTERM.
 - **Connection limit:** `Http.serve`, `Net.serve` and `Tls.serve` together keep at most the soft `RLIMIT_NOFILE` less a reserve (a tenth, 64 at least) of connections open (D120). At the limit a server stops accepting, so new connections wait in the kernel's backlog, and `Http.serve` first closes its longest idle connection. The TLS handshake and the head of a connection's first request must arrive within the header timeout (10 s); later requests may wait the idle timeout (60 s). An HTTP/2 connection is limited to 256 streams with handlers running, and the handler of a stream the client resets is cancelled.
-- **Client:** connections are pooled per host, and HTTP/2 streams are reused. Without `~timeout` an answer's head must come within 300 s and its body may pause no longer than 300 s, as undici's `headersTimeout` and `bodyTimeout`, else `Error(TimedOut)`; a body larger than 64 MB is `Error(InvalidResponse(...))`, as are more than 32 informational answers before the real one (D121). `~timeout` can only make the time shorter.
+- **Client:** connections are pooled per host, and HTTP/2 streams are reused. Without `~timeout` an answer's head must come within 300 s and its body may pause no longer than 300 s, as undici's `headersTimeout` and `bodyTimeout`, else `Error(Http.TimedOut)`; a body larger than 64 MB is `Error(Http.InvalidResponse(...))`, as are more than 32 informational answers before the real one (D121). `~timeout` can only make the time shorter.
 - **Cookies:** `Http.Cookie` reads a request's cookies and sets them on a response (`Http.Cookie.set(res, name, value, ~maxAge, ~path, ~sameSite, ...)`, `Http.Cookie.delete`), `HttpOnly` and `SameSite=Lax` unless told otherwise. A signed cookie carries an HMAC made with a key from the environment, and a value that was changed is refused.
 - **Streaming and server-sent events:** `Http.stream(~status, ~headers, ch)` answers with what a `Channel<bytes>` gives, and `Http.sse(ch)` with events (`event`, `data`, `id`, `retry`), sending a comment now and then to keep the connection open. A request carries its `Last-Event-ID`, so a client that reconnects goes on where it was. When the client goes away the channel closes, and the task that feeds it stops.
 - **WebSockets:** `Http.WebSocket.upgrade(req, handler)` in a route turns the connection into a WebSocket (HTTP/1.1). The handler gets a connection with `receive`, `send` for text and bytes, and `close(code)`; pings are answered for it. Each connection is a task, and a `Channel` carries what one connection says to the others.
@@ -324,8 +324,8 @@ pub let main = args => {
 - **Types:** `int`, `float`, `bool`, `string` or a choice (a variant whose constructors carry nothing, written in kebab case: `--level very-loud`), an `option` of one, or an `array` of one but `bool`, which each use adds to. A `bool` is set by `--verbose` and cleared by `--no-verbose`.
 - **Defaults:** a field missing from the command line takes its value from `~defaults`; without one, an `option` is `None`, an `array` is `[]`, a `bool` is `false`, and any other is an error.
 - **Attributes:** `@flag.short("p")` adds `-p`, `@flag.name("listen")` renames the flag, `@flag.help("...")` describes it, and `@flag.rest` collects the arguments that are not flags into an `array<string>`; without it they are an error.
-- **Errors:** `flagError` shows as a sentence, such as `unknown flag --prot; did you mean --port?`.
-- **Help:** `-h` and `--help` give `Error(Help(text))`, with a usage line and one line per flag with its type, help and default. A `main` that returns it, directly or as a cause, prints the text to standard output and exits with 0.
+- **Errors:** `Flag.flagError` shows as a sentence, such as `unknown flag --prot; did you mean --port?`.
+- **Help:** `-h` and `--help` give `Error(Flag.Help(text))`, with a usage line and one line per flag with its type, help and default. A `main` that returns it, directly or as a cause, prints the text to standard output and exits with 0.
 
 ### Databases
 

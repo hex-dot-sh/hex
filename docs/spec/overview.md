@@ -100,10 +100,10 @@ Hex has no exceptions and no effect annotations: failure is a value of type `res
 
 ```rescript
 @deriving(from)
-type loadError = ReadFailed(fsError) | ParseFailed(configError)
+type loadError = ReadFailed(Fs.fsError) | ParseFailed(configError)
 
 let loadConfig = (path: string): result<config, loadError> => {
-  let text = Fs.readText(path)?     // fsError becomes loadError via From
+  let text = Fs.readText(path)?     // Fs.fsError becomes loadError via From
   Ok(Config.parse(text)?)
 }
 

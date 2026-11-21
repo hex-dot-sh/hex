@@ -20,7 +20,9 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let app =
     Http.router()->Http.post("/update", req => {
       let item =
-        req->Http.Request.json?->itemFromJson->Result.mapError(e => InvalidJson(`${e}`))?
+        req->Http.Request.json?
+        ->itemFromJson
+        ->Result.mapError(e => Http.InvalidJson(`${e}`))?
       let item = {...item, count: item.count + 1, name: `${item.name}!`}
       Ok(Http.json(item->itemToJson))
     })

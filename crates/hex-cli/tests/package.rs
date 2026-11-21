@@ -4212,3 +4212,91 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
         "{stderr}"
     );
 }
+
+#[test]
+fn error_types_of_built_in_modules_under_other_names() {
+    // `fsError` and `flagError` are in `Fs` and `Flag`, not in every file.
+    // A package whose own `src/Fs.hex` and `src/Flag.hex` have those names
+    // reaches the built-in types and their constructors through the names
+    // `[modules]` gives; its own `NotFound` and `Help` are other things.
+    // What `main` does with the errors does not depend on the names: the
+    // help of `--help` is printed with status 0, and an `Fs` error with 1.
+    runtime();
+    let root = TempDir::new("mod-errors");
+    write_pkg(
+        root.path(),
+        "app",
+        "\n[modules]\nHexFs = \"hex/fs\"\nHexFlag = \"hex/flag\"\n",
+        &[
+            (
+                "src/Fs.hex",
+                "pub type fsError = NotFound(int) | Gone\n\
+                 pub let readText = (n: int): result<string, fsError> => Error(NotFound(n))\n",
+            ),
+            ("src/Flag.hex", "pub type flagError = Help(int)\n"),
+            (
+                "src/main.hex",
+                "@deriving(flags)\ntype options = {file: string}\n\n\
+                 let kind = (r: result<string, HexFs.fsError>): string =>\n  \
+                 switch r {\n  \
+                 | Ok(_) => \"read\"\n  \
+                 | Error(HexFs.NotFound(path)) => `missing ${path}`\n  \
+                 | Error(HexFs.PermissionDenied(_) | HexFs.Other(_)) => \"other\"\n  \
+                 }\n\n\
+                 let helped = (r: result<options, HexFlag.flagError>): bool =>\n  \
+                 switch r {\n  \
+                 | Error(HexFlag.Help(_)) => true\n  \
+                 | _ => false\n  \
+                 }\n\n\
+                 pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Fs.readText(7))\n  \
+                 Console.log(Flag.Help(1))\n  \
+                 Console.log(helped(HexFlag.parse([\"-h\"], ~defaults={file: \"\"})))\n  \
+                 let o: options = HexFlag.parse(args, ~defaults={file: \"no/such/file.txt\"})?\n  \
+                 Console.log(kind(HexFs.readText(o.file)))\n  \
+                 let _ = HexFs.readText(o.file)?\n  \
+                 Ok()\n}\n",
+            ),
+        ],
+    );
+    let (status, stdout, stderr) = build_and_run(root.path(), "app", &[]);
+    assert_eq!(
+        stdout,
+        "Error(NotFound(7))\nHelp(1)\ntrue\nmissing no/such/file.txt\n"
+    );
+    assert_eq!(stderr, "error: NotFound(\"no/such/file.txt\")\n");
+    assert_eq!(status, Some(1));
+    let asked = Command::new(root.path().join("app"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&asked.stdout);
+    assert!(stdout.contains("--file"), "{stdout}");
+    assert_eq!(String::from_utf8_lossy(&asked.stderr), "");
+    assert_eq!(asked.status.code(), Some(0));
+
+    // The old bare names say where the type and its constructors are, by
+    // the name this package gives the module.
+    std::fs::write(
+        root.path().join("src/main.hex"),
+        "let kind = (r: result<string, fsError>): string =>\n  \
+         switch r {\n  \
+         | Error(PermissionDenied(_)) => \"locked\"\n  \
+         | _ => \"other\"\n  \
+         }\n\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(kind(HexFs.readText(\"x\")))\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let (status, stderr) = build_in(root.path());
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot find type `fsError`") && stderr.contains("write `HexFs.fsError`"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("cannot find constructor `PermissionDenied`")
+            && stderr.contains("write `HexFs.PermissionDenied`, or put `open HexFs` above"),
+        "{stderr}"
+    );
+}

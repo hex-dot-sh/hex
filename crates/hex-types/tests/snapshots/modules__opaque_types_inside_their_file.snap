@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let n = Counter.make()->Counter.increment->Counter.value\\n\\\n         let bad: int = Counter.make()\\n\",\n&[(\"counter.hex\",\n\"pub opaque type t = int\\n\\\n             pub let make = (): t => 0\\n\\\n             pub let increment = (c: t): t => c + 1\\n\\\n             pub let value = (c: t): int => c\\n\\\n             let same: t = 41\\n\\\n             let plain: int = same\\n\",)],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, counter.hex]
+loaded: [core/prelude.hex, counter.hex]
 n: int
 bad: int
 

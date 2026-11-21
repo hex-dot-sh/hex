@@ -8,6 +8,32 @@
 // a `main` that returns it prints the text and exits with 0
 // (`reportMain`).
 
+// Why `parse` gave no record (D39, D49, D126). `Help` carries the text of
+// `--help`; a `main` that returns it prints the text and exits with 0.
+pub type flagError =
+  | UnknownFlag({flag: string, suggestion: option<string>})
+  | MissingFlag(string)
+  | MissingValue(string)
+  | InvalidValue({flag: string, value: string, expected: string})
+  | UnexpectedArgument(string)
+  | Help(string)
+
+// A sentence for each, as `main` prints it (D126).
+impl Show for flagError = {
+  let show = e => {
+    let hint = "; run with --help to see the flags"
+    switch e {
+    | UnknownFlag({flag, suggestion: Some(other)}) => `unknown flag ${flag}; did you mean ${other}?`
+    | UnknownFlag({flag, suggestion: None}) => `unknown flag ${flag}${hint}`
+    | MissingFlag(flag) => `${flag} is required${hint}`
+    | MissingValue(flag) => `${flag} needs a value${hint}`
+    | InvalidValue({flag, value, expected}) => `${flag} needs ${expected}, not "${value}"`
+    | UnexpectedArgument(arg) => `unexpected argument "${arg}"${hint}`
+    | Help(text) => text
+    }
+  }
+}
+
 // What the compiler says about one field.
 type spec = {
   // The field's key in the record's JSON form.

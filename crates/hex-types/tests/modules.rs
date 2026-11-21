@@ -394,6 +394,18 @@ fn a_file_of_the_package_hides_the_stdlib() {
 }
 
 #[test]
+fn a_moved_error_type_behind_a_module_of_the_package() {
+    // `fsError` and its constructors are in the built-in `Fs`, which this
+    // package's own `fs.hex` hides: the hint says how to reach it, and
+    // offers no change to `Fs.NotFound`, which would be the package's.
+    insta::assert_snapshot!(program(
+        "let read = (path: string): result<string, fsError> => Error(NotFound(path))\n\
+         let own = Fs.root\n",
+        &[("fs.hex", "pub let root = \"/\"\n")],
+    ));
+}
+
+#[test]
 fn a_file_of_the_package_hides_a_module_of_test_files() {
     // `Test` has no path, so `[modules]` cannot give it another name: the
     // help says to rename the file.

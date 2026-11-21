@@ -1,0 +1,23 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let read = (path: string): result<string, fsError> => Error(NotFound(path))\\n\\\n         let own = Fs.root\\n\",\n&[(\"fs.hex\", \"pub let root = \\\"/\\\"\\n\")],)"
+---
+loaded: [core/prelude.hex, fs.hex]
+read: string => result<string, _>
+own: string
+
+error: cannot find type `fsError`
+ --> main.hex:1:43
+  |
+1 | let read = (path: string): result<string, fsError> => Error(NotFound(path))
+  |                                           ^^^^^^^ now in the built-in module `Fs`
+  |
+  = help: `fsError` moved to the built-in module `Fs`, and `Fs` here is another module; give the built-in one a name in `[modules]` of `hex.toml`, as in `HexFs = "hex/fs"`, and write `HexFs.fsError`
+
+error: cannot find constructor `NotFound`
+ --> main.hex:1:61
+  |
+1 | let read = (path: string): result<string, fsError> => Error(NotFound(path))
+  |                                                             ^^^^^^^^ now in the built-in module `Fs`
+  |
+  = help: `NotFound` moved to the built-in module `Fs` with its type, `fsError`, and `Fs` here is another module; give the built-in one a name in `[modules]` of `hex.toml`, as in `HexFs = "hex/fs"`, and write `HexFs.NotFound`

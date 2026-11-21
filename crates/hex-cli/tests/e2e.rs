@@ -2602,7 +2602,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Console.log(Fs.readText(`${dir}/locked.txt`))
   Console.log(Fs.writeText(`${dir}/no/such/dir.txt`, "x"))
   switch Fs.readText(dir) {
-  | Error(Other(problem)) => Console.log(`other: ${problem->String.startsWith(dir)}`)
+  | Error(Fs.Other(problem)) => Console.log(`other: ${problem->String.startsWith(dir)}`)
   | other => Console.log(other)
   }
   Console.error("to stderr")
@@ -2958,10 +2958,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Flag.parse(["--", "--port", "3"], ~defaults))
   Console.log(Flag.parse(["--", "-x"], ~defaults))
   Console.log(Flag.parse(["--port", "--", "5"], ~defaults))
-  let bare: result<options, flagError> = Flag.parse([])
+  let bare: result<options, Flag.flagError> = Flag.parse([])
   Console.log(bare)
-  let off: result<toggle, flagError> = Flag.parse([])
-  let on: result<toggle, flagError> = Flag.parse(["--verbose"])
+  let off: result<toggle, Flag.flagError> = Flag.parse([])
+  let on: result<toggle, Flag.flagError> = Flag.parse(["--verbose"])
   Console.log(`${off} ${on}`)
   Ok()
 }
@@ -4696,7 +4696,7 @@ fn router_mistakes_panic_and_bind_errors_return() {
   let port = args[1]->Int.parse->Option.getOr(0)
   let result = Http.serve(Http.router()->Http.get("/", _ => Ok(Http.text("a"))), ~port)
   switch result {
-  | Error(Bind({port: p, message: _})) => Console.log(`cannot bind ${p}`)
+  | Error(Http.Bind({port: p, message: _})) => Console.log(`cannot bind ${p}`)
   | other => Console.log(other)
   }
   Ok()
@@ -5746,7 +5746,7 @@ fn fs_with_memory_is_per_task() {
     // it starts, and gives the files as the function left them. Tests run
     // at the same time and never see each other's files; outside, the
     // disk is used again. A panic inside goes on out.
-    let store = "pub let bump = (path: string): result<int, fsError> => {\n  \
+    let store = "pub let bump = (path: string): result<int, Fs.fsError> => {\n  \
                  let n = Fs.readText(path)?->Int.parse->Option.getOr(0)\n  \
                  Task.sleep(~ms=50)\n  \
                  Fs.writeText(path, `${n + 1}`)?\n  Ok(n + 1)\n}\n";
@@ -5770,9 +5770,9 @@ let testB = () => {
 
 let testMissing = () => {
   let (got, _) = Fs.withMemory(Map.make(), () => Fs.readText("count"))
-  Test.equal(got, Error(NotFound("count")))
+  Test.equal(got, Error(Fs.NotFound("count")))
   // Outside, the disk again: there is no `count` here.
-  Test.equal(Fs.readText("count"), Error(NotFound("count")))
+  Test.equal(Fs.readText("count"), Error(Fs.NotFound("count")))
 }
 
 let testPanicGoesOn = () => {
@@ -8435,7 +8435,7 @@ fn fetch_like_whatwg() {
     let closed = free_port();
     let run = run(
         "fetchplain",
-        r#"let shown = (r: result<Http.response, httpError>): string =>
+        r#"let shown = (r: result<Http.response, Http.httpError>): string =>
   switch r {
   | Ok(res) => `${res.status} "${res.statusText}" ok=${res->Http.Response.ok} redirected=${res.redirected} ${res.url} | ${res->Http.Response.text}`
   | Error(e) => `error ${e}`
@@ -8443,7 +8443,7 @@ fn fetch_like_whatwg() {
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let base = `http://127.0.0.1:${args[0]}`
-  let say = (name: string, r: result<Http.response, httpError>) => Console.log(`${name}: ${shown(r)}`)
+  let say = (name: string, r: result<Http.response, Http.httpError>) => Console.log(`${name}: ${shown(r)}`)
   say("hello", Http.fetch(`${base}/hello`))
   say("hello", Http.fetch(`${base}/hello#top`))
   say("count", Http.fetch(`${base}/count`))
@@ -8484,7 +8484,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   say("scheme", Http.fetch("ftp://example.com/x"))
   say("user", Http.fetch(`http://me:pw@127.0.0.1:${args[0]}/hello`))
   say("count", Http.fetch(`${base}/count`))
-  let panics = (f: () => result<Http.response, httpError>) =>
+  let panics = (f: () => result<Http.response, Http.httpError>) =>
     switch Task.isolate(f) {
     | Ok(_) => Console.log("no panic")
     | Error(p) => Console.log(p.message)
@@ -8627,7 +8627,7 @@ fn http_with_mock_is_per_task() {
     // different answers for the same URL, and never see each other's; a
     // redirect in a mock is followed; a URL with no answer panics; outside,
     // the network is used again.
-    let client = r#"pub let version = (): result<string, httpError> => {
+    let client = r#"pub let version = (): result<string, Http.httpError> => {
   let res = Http.fetch("https://api.example.com/version", ~headers=[("authorization", "token")])?
   if !(res->Http.Response.ok) {
     return Ok(`failed with ${res.status}`)
@@ -8680,7 +8680,7 @@ let testUnmocked = () => {
 let testOutside = () => {
   // Outside, the network: nothing listens on port 1.
   switch Http.fetch("http://127.0.0.1:1/") {
-  | Error(Network(_)) => ()
+  | Error(Http.Network(_)) => ()
   | other => Test.error(`${other}`)
   }
 }
@@ -8994,7 +8994,7 @@ fn html_pages_stream_and_forms_read() {
 let rows = (n: int) =>
   html([], [body([], [ul([], Array.fromInitializer(n, i => li([class("row")], [text(`row ${i} <&>`)])))])])
 
-let fields = (req: Http.request): result<Http.response, httpError> => {
+let fields = (req: Http.request): result<Http.response, Http.httpError> => {
   let form = req->Http.Request.formData?
   let shown = form->Form.entries->Array.map(((n, v)) => `${n}=${v}`)->Array.join("|")
   Ok(Http.text(`${shown} has(b)=${form->Form.has("b")} all(a)=${form->Form.getAll("a")}`))
@@ -9003,7 +9003,7 @@ let fields = (req: Http.request): result<Http.response, httpError> => {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args[0]->Int.parse->Option.getOr(0)
   let app =
-    Http.router(~onError=(e: httpError) => Http.text(`${e}`, ~status=400))
+    Http.router(~onError=(e: Http.httpError) => Http.text(`${e}`, ~status=400))
     ->Http.get("/big", _ => Ok(Http.html(rows(30000))))
     ->Http.get("/small", _ => Ok(Http.html(p([], [text("hi")]), ~status=201)))
     ->Http.post("/form", fields)
@@ -9154,7 +9154,7 @@ fn html_and_forms_in_http_test() {
     // headers, so a form can be tested with no socket.
     let api = r#"open Html
 
-pub let app = (): Http.router<httpError> =>
+pub let app = (): Http.router<Http.httpError> =>
   Http.router()
   ->Http.get("/", _ => Ok(Http.html(p([], [text("<home>")]))))
   ->Http.post("/hi", req => {

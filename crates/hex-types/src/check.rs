@@ -4458,8 +4458,8 @@ impl Checker<'_> {
                     return Type::Con(con, args);
                 }
                 let Some(decl) = self.out.types.get(id) else {
-                    // A prelude error type such as `fsError` (M2), or a
-                    // type whose declaration had an error.
+                    // A built-in name without a declaration such as
+                    // `netError`, or a type whose declaration had an error.
                     return Type::Con(TyCon::Named(*id), args);
                 };
                 if args.is_empty()

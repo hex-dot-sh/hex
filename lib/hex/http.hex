@@ -19,6 +19,26 @@
 // `Http.withMock` (D100).
 
 /**
+What goes wrong in `Http` (D49): the server's errors, then those of
+`Http.fetch` (D100). Show is the ordinary variant text (D48).
+*/
+pub type httpError =
+  | InvalidJson(string)
+  | BodyTooLarge(int)
+  | ReadTimeout
+  | ConnectionClosed
+  | Bind({port: int, message: string})
+  | Io(string)
+  | Network(Net.netError)
+  | Tls(Tls.tlsError)
+  | TimedOut
+  | TooManyRedirects(string)
+  | RedirectNotAllowed(string)
+  | InvalidUrl(string)
+  | InvalidResponse(string)
+  | InvalidForm(string)
+
+/**
 HTTP headers, as JS's `Headers` (`Http.Headers`): names lowercased, in
 the order they came.
 */

@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let x = A.a\\nlet y = Main.y\\n\",\n&[(\"a.hex\", \"pub let a = B.b + 1\\n\"), (\"b.hex\", \"pub let b = C.c + 1\\n\"),\n(\"c.hex\", \"pub let c = A.a + 1\\n\"),],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, c.hex, b.hex, a.hex]
+loaded: [core/prelude.hex, c.hex, b.hex, a.hex]
 x: _
 y: _
 

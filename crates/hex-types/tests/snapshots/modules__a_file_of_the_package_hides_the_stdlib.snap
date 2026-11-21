@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let own = Array.pair(1)\\n\\\n         let core = [1, 2]->Array.length\\n\\\n         let near = Array.pairs(1)\\n\\\n         let port = Http.port\\n\\\n         let server = Http.serve\\n\\\n         let other = Json.parse\\n\",\n&[(\"array.hex\", \"pub let pair = (n: int) => (n, n)\\n\"),\n(\"web/Http.hex\", \"pub let port = 8080\\n\"),],)"
 ---
-loaded: [core/prelude.hex, core/char.hex, core/option.hex, core/string.hex, core/array.hex, hex/duration.hex, hex/log.hex, hex/net.hex, core/map.hex, hex/fs.hex, core/bytes.hex, hex/tls.hex, array.hex, web/Http.hex, core/integer.hex, core/math.hex, core/float.hex, core/result.hex, core/json.hex]
+loaded: [core/prelude.hex, array.hex, web/Http.hex, core/array.hex, core/char.hex, core/option.hex, core/string.hex, core/integer.hex, core/math.hex, core/float.hex, core/map.hex, core/bytes.hex, core/result.hex, core/json.hex]
 own: (int, int)
 core: _
 near: _
