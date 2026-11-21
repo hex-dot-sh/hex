@@ -1092,6 +1092,10 @@ Masih di sini (2026-11-14):
   `/** */` boleh ditulis dengan `*` di awal tiap baris, seperti JSDoc,
   atau tanpa itu, seperti ReScript; hover dan `hex doc` membuang
   penandanya.
+- **Dipertegas (Damaera, 2026-11-21), saat T192:** contoh wajib untuk
+  nilai dan fungsi (`pub let`). Tipe, modul dan trait cukup deskripsi;
+  contoh di sana boleh ada. Test penjaga di
+  `crates/hex-types/tests/library_docs.rs` memakai aturan ini.
 - **Status:** diputuskan (Damaera, 2026-11-14)
 
 ## [2026-11-14] D105. Island: tipe tampilan, bentuk, panggilan ke server dan batasnya (M6, U1–U4)

@@ -331,9 +331,9 @@ kerja").
     (`crates/hex-types/tests/library_docs.rs`), dengan daftar modul
     yang belum selesai. Modul yang sudah lengkap tetapi masih di daftar
     membuat test gagal.
-  - **Aturan yang dipakai, belum diputuskan:** contoh wajib untuk `pub
-    let`; tipe, modul dan trait cukup deskripsi. D103 menulis "setiap
-    item `pub`". Aturannya ada di satu fungsi, `missing()`.
+  - **Aturan (dipertegas Damaera, 2026-11-21, dicatat di D103):** contoh
+    wajib untuk `pub let`; tipe, modul dan trait cukup deskripsi.
+    Aturannya ada di satu fungsi, `missing()`.
   - **Selesai:** `Option` dan `Result` (19 contoh). Sisanya ada di
     daftar test penjaga.
   - **Batasan:** contoh tidak bisa memakai `?`; `Test`, `Bench` dan
