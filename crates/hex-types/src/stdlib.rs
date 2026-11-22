@@ -113,6 +113,11 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/hex/File.hex"),
     ),
     (
+        "Process",
+        "hex/Process.hex",
+        include_str!("../../../lib/hex/Process.hex"),
+    ),
+    (
         "Flag",
         "hex/Flag.hex",
         include_str!("../../../lib/hex/Flag.hex"),

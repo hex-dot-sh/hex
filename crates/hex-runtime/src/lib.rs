@@ -40,6 +40,7 @@ pub mod net;
 pub mod num;
 pub mod object;
 pub mod panic;
+pub mod process;
 pub mod prof;
 pub mod reactor;
 pub mod regex;

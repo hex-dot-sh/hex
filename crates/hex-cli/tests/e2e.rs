@@ -3061,6 +3061,323 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn processes_through_pipes() {
+    // T161 (stdlib §4, D108, D163): `Process.run` and `Process.spawn`
+    // with pipes both ways. The line of stdlib §4 as written (with `git`
+    // mocked); a MiB through `cat`, more than a pipe holds, written while
+    // the output is read; stdout and stderr both filled at once; a process
+    // that answers line by line; `~cwd` and `~env`; a child that starts
+    // with `SIGPIPE` as it should (`head` ends `yes`, which says nothing);
+    // and no descriptor of this program open in the child, not an open
+    // file or a socket. Many tasks run processes at once.
+    let files = workdir("process_pipes");
+    let dir = files.to_str().unwrap();
+    let run = run(
+        "pipes",
+        r#"let spec = (): result<string, Process.processError> => {
+  let commit = Process.run("git", ["rev-parse", "HEAD"])?.stdout
+  Ok(commit)
+}
+
+let listFds = "for f in /dev/fd/*; do [ -e \"$f\" ] && [ ! -d \"$f\" ] && echo \"${f##*/}\"; done; true"
+
+let both = "i=0; while [ $i -lt 3000 ]; do echo out$i; echo err$i >&2; i=$((i+1)); done"
+
+let text = (b: option<bytes>) =>
+  b->Option.map(b => Bytes.toString(b)->Result.getOr("?"))
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  let (commit, calls) = Process.withMock([("git", Process.output("abc123\n"))], spec)
+  Console.log(commit)
+  Console.log(calls)
+
+  let big = String.repeat("0123456789abcdef", 65536)
+  let back = Process.run("cat", [], ~stdin=big)?
+  Console.log(back.stdout == big)
+  let out = Process.run("sh", ["-c", both])?
+  let lines = (s: string) => Array.length(s->String.split("\n"))
+  Console.log((lines(out.stdout), lines(out.stderr)))
+
+  let cat = Process.spawn("cat", [])?
+  let mut answered = 0
+  for i in 1 to 200 {
+    cat->Process.write(`line ${i}\n`)?
+    if text(cat->Process.read?) == Some(`line ${i}\n`) { answered = answered + 1 }
+  }
+  Console.log(answered)
+  cat->Process.end
+  Console.log(text(cat->Process.read?))
+  Console.log(Process.wait(cat))
+
+  let env = Map.fromEntries([("HEX_A", "1"), ("PATH", Env.get("PATH")->Option.getOr(""))])
+  let at = Process.run("sh", ["-c", "pwd; echo $HEX_A ${HOME-none}"], ~cwd="/", ~env)?
+  Console.log(at.stdout)
+  Console.log(Process.run("sh", ["-c", "yes | head -1"]))
+
+  let held = Fs.openFile(`${dir}/held.txt`, ~mode=Fs.Write)?
+  let _server = Net.listen(~port=0)
+  Console.log(Process.run("sh", ["-c", listFds])?.stdout)
+  held->File.write("still open")?
+
+  let mut ids = []
+  for i in 1 to 40 { ids->Array.push(i) }
+  let echoed = Task.map(ids, i => Process.run("sh", ["-c", `sleep 0.1; echo ${i}`]))
+  Console.log(echoed->Array.every(r => r->Result.isOk))
+  Ok()
+}
+"#,
+        &[dir],
+    );
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"Ok("abc123\n")
+[{program: "git", args: ["rev-parse", "HEAD"], stdin: ""}]
+true
+(3001, 3001)
+200
+None
+Ok({stdout: "", stderr: "", status: Some(0), signal: None})
+/
+1 none
+
+Ok({stdout: "y\n", stderr: "", status: Some(0), signal: None})
+0
+1
+2
+
+true
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn processes_killed_and_missing() {
+    // T161 (stdlib §4, D163): `Process.kill` with `SIGTERM` by default and
+    // other signals, read by name the same on macOS and Linux (`SIGUSR1`
+    // has another number on each); a process that handles the signal and
+    // exits on its own; a process that kills itself; programs that are not
+    // there or cannot run, and a missing `~cwd`, as errors and not panics;
+    // and a `Process.run` in a task that times out, whose process is killed
+    // and reaped.
+    let files = workdir("process_kills");
+    std::fs::write(files.join("plain.txt"), "not a program").unwrap();
+    let dir = files.to_str().unwrap();
+    let run = run(
+        "kills",
+        r#"let trapped = "trap 'echo bye; exit 0' TERM; echo ready; while :; do sleep 0.05; done"
+
+let gone = (pid: string): bool =>
+  Process.run("sh", ["-c", "kill -0 $1 2>/dev/null", "sh", pid])->Result.isOk == false
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  let p = Process.spawn("sleep", ["30"])?
+  Console.log(p->Process.kill)
+  Console.log(Process.wait(p))
+  Console.log(p->Process.kill)
+  Console.log(p->Process.write("x"))
+  let q = Process.spawn("sleep", ["30"])?
+  Console.log(q->Process.kill(~signal=Process.SIGKILL))
+  Console.log(Process.wait(q))
+  Console.log(Process.run("sh", ["-c", "kill -USR1 $$"]))
+  Console.log(Process.run("sh", ["-c", "kill -9 $$"]))
+
+  let t = Process.spawn("sh", ["-c", trapped])?
+  let _ = t->Process.read?
+  Console.log(t->Process.kill)
+  Console.log(Process.wait(t))
+
+  Console.log(Process.run("hex-no-such-program", ["x"]))
+  Console.log(Process.spawn("/hex/no/such/program", []))
+  Console.log(Process.run(dir, []) == Error(Process.PermissionDenied(dir)))
+  let plain = `${dir}/plain.txt`
+  Console.log(Process.run(plain, []) == Error(Process.PermissionDenied(plain)))
+  Console.log(Process.run("pwd", [], ~cwd="/hex-no-such-folder"))
+
+  let timed = Task.timeout(~ms=300, () => {
+    Process.run("sh", ["-c", `echo $$ > ${dir}/pid; exec sleep 30`])
+  })
+  Console.log(timed->Result.isOk)
+  let pid = Fs.readText(`${dir}/pid`)?->String.trim
+  Task.sleep(~ms=200)
+  Console.log(gone(pid))
+  Ok()
+}
+"#,
+        &[dir],
+    );
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"true
+Error(Failed({stdout: "", stderr: "", status: None, signal: Some("SIGTERM")}))
+false
+Error(Other("sleep: its stdin is closed (EPIPE)"))
+true
+Error(Failed({stdout: "", stderr: "", status: None, signal: Some("SIGKILL")}))
+Error(Failed({stdout: "", stderr: "", status: None, signal: Some("SIGUSR1")}))
+Error(Failed({stdout: "", stderr: "", status: None, signal: Some("SIGKILL")}))
+true
+Ok({stdout: "bye\n", stderr: "", status: Some(0), signal: None})
+Error(NotFound("hex-no-such-program"))
+Error(NotFound("/hex/no/such/program"))
+true
+true
+Error(Other("pwd: the cwd /hex-no-such-folder: No such file or directory"))
+false
+true
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn processes_are_reaped_and_close_their_pipes() {
+    // T161 (stdlib §1, principle 3): a child is waited for when it ends,
+    // also when its handle is dropped unwaited, or the task holding it
+    // panics, so no zombie is left (`kill -0` finds a zombie); and its
+    // pipes close with the last reference. The program runs with 64 file
+    // descriptors and starts processes hundreds of times.
+    let work = workdir("process_reaped");
+    let source = work.join("reaped.hex");
+    std::fs::write(
+        &source,
+        r#"let gone = (pid: int): bool =>
+  Process.run("sh", ["-c", "kill -0 $1 2>/dev/null", "sh", `${pid}`])->Result.isOk == false
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mut dropped = []
+  for i in 1 to 200 {
+    let c = Process.spawn("true", [])?
+    if i % 20 == 0 { dropped->Array.push(Process.pid(c)) }
+  }
+  for _ in 1 to 100 {
+    let cat = Process.spawn("cat", [])?
+    cat->Process.write("x")?
+    let _ = cat->Process.read?
+  }
+  for _ in 1 to 100 {
+    let _ = Process.run("echo", ["hi"])?
+    let _ = Process.run("hex-no-such-program", [])
+  }
+  let mut tasks = []
+  for i in 1 to 100 { tasks->Array.push(i) }
+  let panicked = Task.map(tasks, i => Task.isolate(() => {
+    let c = Process.spawn("true", [])
+    if i > 0 { panic("dropped while unwinding") }
+    c
+  }))
+  Console.log(panicked->Array.every(r => r->Result.isOk == false))
+  Task.sleep(~ms=300)
+  Console.log(dropped->Array.every(gone))
+  let last = Process.run("echo", ["done"])?
+  Console.log(last.stdout)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build(&work, &source);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -n 64 && exec \"$0\" \"$@\"")
+        .arg(work.join("reaped"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "true\ntrue\ndone\n\n");
+    assert!(output.status.success());
+}
+
+#[test]
+fn process_mocks_stay_in_their_task() {
+    // T161 (stdlib §7, D163): `Process.withMock` answers the processes of
+    // the test's task and the tasks it starts, and gives the calls made.
+    // Two tests run at the same time with different answers for the same
+    // program, and never see each other's; outside a mock, a program that
+    // is not installed is `NotFound`, as is one the mock does not have.
+    let tool = r#"pub let version = (): result<string, Process.processError> => {
+  let o = Process.run("hex-tool", ["--version"])?
+  Task.sleep(~ms=50)
+  Ok(String.trim(o.stdout))
+}
+"#;
+    let tests = r#"let testA = () => {
+  let (got, calls) = Process.withMock([("hex-tool", Process.output("1.0\n"))], version)
+  Test.equal(got, Ok("1.0"))
+  Test.equal(Array.length(calls), 1)
+  Test.equal(calls[0].args, ["--version"])
+}
+
+let testB = () => {
+  let (got, calls) = Process.withMock([("hex-tool", Process.output("2.0\n"))], () => {
+    let (a, b) = Task.both(version, version)
+    (a, b)
+  })
+  Test.equal(got, (Ok("2.0"), Ok("2.0")))
+  Test.equal(Array.length(calls), 2)
+}
+
+let testFailed = () => {
+  let broken = Process.output("", ~stderr="bad\n", ~status=2)
+  let (got, _) = Process.withMock([("hex-tool", broken)], version)
+  switch got {
+  | Error(Process.Failed(o)) => Test.equal((o.stderr, o.status), ("bad\n", Some(2)))
+  | other => Test.error(`${other}`)
+  }
+}
+
+let testSpawned = () => {
+  let (got, calls) = Process.withMock([("hex-tool", Process.output("hi"))], () => {
+    let c = Process.spawn("hex-tool", ["-i"])?
+    c->Process.write("one ")?
+    c->Process.end
+    Console.log(Process.kill(c))
+    Process.wait(c)
+  })
+  Test.equal(got->Result.map(o => o.stdout), Ok("hi"))
+  Test.equal(calls[0].stdin, "one ")
+  let (other, _) = Process.withMock([("hex-tool", Process.output(""))], () => Process.run("make", []))
+  Test.equal(other, Error(Process.NotFound("make")))
+}
+
+let testOutside = () => {
+  Test.equal(version(), Error(Process.NotFound("hex-tool")))
+}
+"#;
+    let run = hex_test(
+        "processmock",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/tool.hex", tool),
+            ("src/tool.test.hex", tests),
+        ],
+        &["-v"],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    for name in ["testA", "testB", "testFailed", "testSpawned", "testOutside"] {
+        assert!(
+            run.stdout.contains(&format!("--- PASS: {name}")),
+            "{name}:\n{}",
+            run.stdout
+        );
+    }
+}
+
+#[test]
 fn top_level_values_across_files() {
     // Values are computed before `main`, a module after the modules it
     // uses, and each file in order (D15); two modules may use one name.

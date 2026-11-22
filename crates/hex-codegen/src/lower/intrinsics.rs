@@ -102,6 +102,29 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Fs", "readDirRaw", "hex_export_hex_runtime_fsReadDir"),
     ("Fs", "removeRaw", "hex_export_hex_runtime_fsRemove"),
     ("Fs", "copyRaw", "hex_export_hex_runtime_fsCopy"),
+    // `Process` (T161): `process.rs`, with `hex-ffi`.
+    ("Process", "spawnRaw", "hex_export_hex_runtime_processSpawn"),
+    ("Process", "pidRaw", "hex_export_hex_runtime_processPid"),
+    ("Process", "killRaw", "hex_export_hex_runtime_processKill"),
+    ("Process", "writeRaw", "hex_export_hex_runtime_processWrite"),
+    ("Process", "endRaw", "hex_export_hex_runtime_processEnd"),
+    ("Process", "readRaw", "hex_export_hex_runtime_processRead"),
+    ("Process", "waitRaw", "hex_export_hex_runtime_processWait"),
+    (
+        "Process",
+        "mockNew",
+        "hex_export_hex_runtime_processMockNew",
+    ),
+    (
+        "Process",
+        "mockAdd",
+        "hex_export_hex_runtime_processMockAdd",
+    ),
+    (
+        "Process",
+        "mockCalls",
+        "hex_export_hex_runtime_processMockCalls",
+    ),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),
@@ -584,6 +607,15 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_fs_memory_run", vec![*memory, *closure, call]),
                 )
             }
+            // `Process.withMock` (T161): the same, with mock programs.
+            (("Process", "mockRun"), [mock, closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_process_mock_run", vec![*mock, *closure, call]),
+                )
+            }
             // `Sql.rows` (T132): `Sql.rowsWith` with the row type's reader.
             (("Sql", "rows"), [rs]) => self.sql_rows(*rs, ret, span)?,
             // `Http.withMock` (T125): the same, with a mock answering.
@@ -788,15 +820,20 @@ impl Builder<'_, '_> {
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,
-            (("Fs" | "Shared" | "Net" | "Dns" | "Dgram" | "Tls" | "Http", "cancelled"), []) => {
-                self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
-            }
+            (
+                (
+                    "Fs" | "Shared" | "Net" | "Dns" | "Dgram" | "Tls" | "Http" | "Process",
+                    "cancelled",
+                ),
+                [],
+            ) => self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new())),
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs" | "Crypto" | "Http", "unwind"), [])
+            (("Task", "rethrow") | ("Fs" | "Crypto" | "Http" | "Process", "unwind"), [])
             | (
                 (
-                    "Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram" | "Tls" | "Http",
+                    "Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram" | "Tls" | "Http"
+                    | "Process",
                     "stop",
                 ),
                 [],

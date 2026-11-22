@@ -139,6 +139,7 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 ```
 
 - **`Fs.openFile`**, not `open`: `open` is a keyword (D25). The mode is `Read` (the default), `Write`, `Append` or `ReadWrite`, as Node's `'r'`, `'w'`, `'a'` and `'r+'`. A `File` has `read` (up to `n` bytes), `write` and `writeBytes`, `seek` (from `Start`, `Current` or `End`, as Go's `Seek`) and `sync`, and closes when its last reference drops; tasks may share one, and their writes never mix (D161). Inside `Fs.withMemory` it opens a memory file.
+- **`Process.run`** writes `~stdin` to the program, reads its stdout and stderr together, and returns its `output` (`stdout`, `stderr`, and `status` or `signal`, as Node's `spawnSync`); an exit code other than 0, or a signal, is `Failed(output)`, so `?` stops there. A signal is named as on every system (`"SIGKILL"`). `Process.spawn` gives a running process with `write` and `end` for its stdin, `read` and `readStderr`, `kill` and `wait`; it is always waited for, also when it is dropped (D163).
 - **Named time zones** (D107): `Date.toLocaleString(~timeZone="Asia/Jakarta")` and the getters that take a zone read the system's zone database. `[build] tzdata = true` in `hex.toml` puts a copy of the database in the binary, used where the system has none, such as a `scratch` container. Without that line the binary does not grow, and a named zone on a machine with no database is an `Error` that suggests it.
 - **`Path` and `Process`** follow POSIX and Unix for now; Windows comes with the Windows port (D113).
 
@@ -481,7 +482,7 @@ Every io module also ships test overrides that replace the real implementation f
 | `Fs.withMemory(files, f)` | The file system | In-memory files; returns the result and the final files |
 | `Http.withMock(routes, f)` | Outgoing HTTP | Canned responses per URL, plus a log of requests made |
 | `Http.test(app, req)` | A running server | Calls a router directly with no socket |
-| `Process.withMock(programs, f)` | Subprocesses | Canned output and exit codes per program |
+| `Process.withMock(programs, f)` | Subprocesses | Canned output and exit codes per program, plus a log of the processes started |
 | `Time.withFixed(t, f)` | Clock and sleeps | Frozen time that tests advance by hand |
 | `Env.withVars(vars, f)` | Environment | A fixed set of variables |
 | `Log.collect(f)` | Log output | The result plus every log line |

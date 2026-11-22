@@ -1,0 +1,454 @@
+// Process (stdlib §4, T161, D108, D163): child processes as Node's
+// `child_process.spawn`, never through a shell; Unix only (D113). The
+// runtime side is `crates/hex-runtime/src/process.rs`.
+
+/**
+What a process left: its output, as text with U+FFFD for what is not
+UTF-8, and how it ended. As Node's `spawnSync`, `status` is its exit code
+when it exited, and `signal` the name of the signal that ended it
+(`"SIGKILL"`), the same on every system; the other is `None`.
+
+## Examples
+
+```hex
+let programs = [("git", Process.output("abc\n"))]
+let (got, _) = Process.withMock(programs, () => Process.run("git", []))
+got->Result.map(o => o.status) == Ok(Some(0))
+```
+*/
+pub type output = {
+  stdout: string,
+  stderr: string,
+  status: option<int>,
+  signal: option<string>,
+}
+
+/**
+Why a process could not run, or did not succeed. `NotFound` and
+`PermissionDenied` hold the program, which is not there or cannot be
+run. `Failed` holds the output of a process that exited with a code
+other than 0, or was ended by a signal. `Other` holds the program and
+what went wrong.
+
+## Examples
+
+```hex
+let missing = "hex-no-such-program"
+Process.run(missing, []) == Error(Process.NotFound(missing))
+```
+*/
+pub type processError =
+  | NotFound(string)
+  | PermissionDenied(string)
+  | Failed(output)
+  | Other(string)
+
+/**
+A signal for `kill` to send, by its name, which is the same on every
+system.
+
+## Examples
+
+```hex
+`${Process.SIGTERM}` == "SIGTERM"
+```
+*/
+pub type signal =
+  | SIGTERM
+  | SIGKILL
+  | SIGINT
+  | SIGHUP
+  | SIGQUIT
+  | SIGUSR1
+  | SIGUSR2
+  | SIGSTOP
+  | SIGCONT
+  | SIGTSTP
+  | SIGALRM
+  | SIGPIPE
+  | SIGABRT
+  | SIGWINCH
+
+// A child in the runtime, which its own thread waits for and reaps,
+// and why a call failed: a code (1 `NotFound`, 2 `PermissionDenied`, 3
+// `Other`, 4 the task was cancelled) and a text.
+type native = {handle: int}
+type nativeFailure = {code: int, message: string}
+
+type strings = array<string>
+type started = result<native, nativeFailure>
+
+let spawnRaw: (string, strings, string, int, strings, strings) => started
+let pidRaw: native => int
+let killRaw: (native, int) => int
+let writeRaw: (native, bytes) => result<int, nativeFailure>
+let endRaw: native => int
+let readRaw: (native, int) => result<option<bytes>, nativeFailure>
+let waitRaw: (native, bytes, int) => result<output, nativeFailure>
+
+// Whether the task was cancelled during the call (reference §12), and the
+// unwinding it then does (T69).
+let cancelled: () => bool
+let stop: () => unit
+
+// The result of a runtime call, after which a cancelled task unwinds.
+let finish = (r: result<'a, nativeFailure>): result<'a, processError> => {
+  if cancelled() { stop() }
+  switch r {
+  | Ok(v) => Ok(v)
+  | Error(f) =>
+    switch f.code {
+    | 1 => Error(NotFound(f.message))
+    | 2 => Error(PermissionDenied(f.message))
+    | _ => Error(Other(f.message))
+    }
+  }
+}
+
+// `Ok` for a process that exited with 0, `Failed` otherwise.
+let checked = (o: output): result<output, processError> =>
+  if o.status == Some(0) { Ok(o) } else { Error(Failed(o)) }
+
+/**
+A running process, from `spawn`: its stdin, stdout and stderr are pipes
+to this program. A copy is the same process, and tasks may share it. The
+process is waited for when it ends, also when no one calls `wait`; it is
+not killed when the last value that holds it is dropped.
+
+## Examples
+
+```hex
+let programs = [("cat", Process.output(""))]
+let (shown, _) = Process.withMock(programs, () => {
+  Process.spawn("cat", [])->Result.map(c => `${c}`)
+})
+shown == Ok("Process(\"cat\")")
+```
+*/
+pub opaque type child = {program: string, native: native}
+
+impl Show for child = {
+  let show = c => `Process(${Json.print(Json.string(c.program))})`
+}
+
+let start = (
+  cmd: string,
+  args: array<string>,
+  cwd: option<string>,
+  env: option<Map.t<string, string>>,
+): result<child, processError> => {
+  let (replace, names, values) = switch env {
+  | Some(vars) => (1, vars->Map.keys, vars->Map.values)
+  | None => (0, [], [])
+  }
+  let place = cwd->Option.getOr("")
+  finish(spawnRaw(cmd, args, place, replace, names, values))
+  ->Result.map(native => {program: cmd, native})
+}
+
+/**
+`run(cmd, args, ~cwd=?, ~env=?, ~stdin=?)` runs the program `cmd` with
+`args`, never through a shell, and waits for it: it writes `~stdin` to
+it, and returns its `output` when it exits with 0, or `Failed` with the
+output when not. `~cwd` is the folder it runs in, and `~env` replaces
+its environment, as Node's options do. When the task is cancelled, the
+process is killed with `SIGKILL`.
+
+## Examples
+
+```hex
+let hi = Process.run("echo", ["hi"])->Result.map(o => o.stdout)
+hi == Ok("hi\n")
+let upper = Process.run("tr", ["a-z", "A-Z"], ~stdin="abc")
+upper->Result.map(o => o.stdout) == Ok("ABC")
+let failed = Process.run("sh", ["-c", "exit 2"])
+let code = switch failed {
+| Error(Process.Failed(o)) => o.status
+| _ => None
+}
+code == Some(2)
+```
+*/
+pub let run = (
+  cmd: string,
+  args: array<string>,
+  ~cwd: option<string>=?,
+  ~env: option<Map.t<string, string>>=?,
+  ~stdin: string="",
+): result<output, processError> => {
+  let c = start(cmd, args, cwd, env)?
+  finish(waitRaw(c.native, Bytes.fromString(stdin), 1))->Result.flatMap(checked)
+}
+
+/**
+`spawn(cmd, args, ~cwd=?, ~env=?)` starts the program `cmd` with `args`,
+never through a shell, and returns it without waiting: write to its
+stdin with `write` and `end`, read its stdout with `read` and its stderr
+with `readStderr`, and `wait` for it to end. `~cwd` and `~env` are as in
+`run`.
+
+## Examples
+
+```hex
+let echoed = Process.spawn("cat", [])->Result.flatMap(cat => {
+  cat->Process.write("ping\n")?
+  let line = cat->Process.read?
+  cat->Process.end
+  let _ = cat->Process.wait?
+  Ok(line)
+})
+echoed == Ok(Some(Bytes.fromString("ping\n")))
+```
+*/
+pub let spawn = (
+  cmd: string,
+  args: array<string>,
+  ~cwd: option<string>=?,
+  ~env: option<Map.t<string, string>>=?,
+): result<child, processError> => start(cmd, args, cwd, env)
+
+/**
+`pid(c)` returns the process id of `c`; 0 for one of `withMock`.
+
+## Examples
+
+```hex
+let started = Process.spawn("true", [])
+started->Result.map(c => Process.pid(c) > 0) == Ok(true)
+```
+*/
+pub let pid = (c: child): int => pidRaw(c.native)
+
+/**
+`write(c, text)` writes all of `text` to the stdin of `c`, waiting while
+the pipe is full. A process that has closed its stdin, or ended, is an
+`Other` error (`EPIPE`).
+
+## Examples
+
+```hex
+let programs = [("cat", Process.output(""))]
+let (_, calls) = Process.withMock(programs, () => {
+  let cat = Process.spawn("cat", [])?
+  cat->Process.write("hello")
+})
+calls[0].stdin == "hello"
+```
+*/
+pub let write = (c: child, text: string): result<unit, processError> =>
+  finish(writeRaw(c.native, Bytes.fromString(text)))->Result.map(_ => ())
+
+/**
+`writeBytes(c, b)` writes all of `b` to the stdin of `c`, as `write`
+writes text.
+
+## Examples
+
+```hex
+let programs = [("cat", Process.output(""))]
+let (_, calls) = Process.withMock(programs, () => {
+  let cat = Process.spawn("cat", [])?
+  cat->Process.writeBytes(Bytes.fromString("hi"))
+})
+calls[0].stdin == "hi"
+```
+*/
+pub let writeBytes = (c: child, b: bytes): result<unit, processError> =>
+  finish(writeRaw(c.native, b))->Result.map(_ => ())
+
+/**
+`end(c)` closes the stdin of `c`, so that it reads the end of its input,
+as Node's `stdin.end()`.
+
+## Examples
+
+```hex
+let counted = Process.spawn("wc", ["-c"])->Result.flatMap(wc => {
+  wc->Process.write("abc")?
+  wc->Process.end
+  Process.wait(wc)
+})
+counted->Result.map(o => String.trim(o.stdout)) == Ok("3")
+```
+*/
+pub let end = (c: child): unit => {
+  let _ = endRaw(c.native)
+}
+
+/**
+`read(c)` returns what `c` wrote to its stdout next, waiting for it: up
+to 64 KiB, or `None` once it has closed its stdout.
+
+## Examples
+
+```hex
+let programs = [("git", Process.output("abc\n"))]
+let (got, _) = Process.withMock(programs, () => {
+  let git = Process.spawn("git", ["rev-parse", "HEAD"])?
+  let first = git->Process.read?
+  let after = git->Process.read?
+  Ok((first, after))
+})
+got == Ok((Some(Bytes.fromString("abc\n")), None))
+```
+*/
+pub let read = (c: child): result<option<bytes>, processError> =>
+  finish(readRaw(c.native, 1))
+
+/**
+`readStderr(c)` returns what `c` wrote to its stderr next, as `read`
+does for its stdout.
+
+## Examples
+
+```hex
+let warned = Process.spawn("sh", ["-c", "echo oops >&2"])
+let got = warned->Result.flatMap(Process.readStderr)
+got == Ok(Some(Bytes.fromString("oops\n")))
+```
+*/
+pub let readStderr = (c: child): result<option<bytes>, processError> =>
+  finish(readRaw(c.native, 2))
+
+let signalNumber = (s: signal): int =>
+  switch s {
+  | SIGTERM => 0
+  | SIGKILL => 1
+  | SIGINT => 2
+  | SIGHUP => 3
+  | SIGQUIT => 4
+  | SIGUSR1 => 5
+  | SIGUSR2 => 6
+  | SIGSTOP => 7
+  | SIGCONT => 8
+  | SIGTSTP => 9
+  | SIGALRM => 10
+  | SIGPIPE => 11
+  | SIGABRT => 12
+  | SIGWINCH => 13
+  }
+
+/**
+`kill(c, ~signal=?)` sends `~signal` (`SIGTERM` by default) to `c`, and
+returns whether it was sent: `false` once `c` has ended, as Node's
+`subprocess.kill()`. `wait` then shows the signal, unless `c` handled it.
+
+## Examples
+
+```hex
+let ended = Process.spawn("sleep", ["30"])->Result.flatMap(p => {
+  let _ = p->Process.kill(~signal=Process.SIGKILL)
+  Process.wait(p)
+})
+let signal = switch ended {
+| Error(Process.Failed(o)) => o.signal
+| _ => None
+}
+signal == Some("SIGKILL")
+```
+*/
+pub let kill = (c: child, ~signal: signal=SIGTERM): bool =>
+  killRaw(c.native, signalNumber(signal)) == 1
+
+/**
+`wait(c)` closes the stdin of `c`, reads the rest of its stdout and
+stderr, and waits for it to end. It returns the `output` when `c` exited
+with 0, or `Failed` with the output when not, as `run` does. What `read`
+took already is not in the output.
+
+## Examples
+
+```hex
+let done = Process.spawn("sh", ["-c", "echo out; exit 1"])
+let failed = done->Result.flatMap(Process.wait)
+let out = switch failed {
+| Error(Process.Failed(o)) => o.stdout
+| _ => ""
+}
+out == "out\n"
+```
+*/
+pub let wait = (c: child): result<output, processError> =>
+  finish(waitRaw(c.native, Bytes.alloc(0), 0))->Result.flatMap(checked)
+
+/**
+`output(stdout, ~stderr=?, ~status=?)` is the output of a process that
+wrote `stdout` and `~stderr` (none by default) and exited with `~status`
+(0 by default): an answer for `withMock`.
+
+## Examples
+
+```hex
+let o = Process.output("abc\n", ~status=1)
+o.status == Some(1)
+o.signal == None
+```
+*/
+pub let output = (
+  stdout: string,
+  ~stderr: string="",
+  ~status: int=0,
+): output => {stdout, stderr, status: Some(status), signal: None}
+
+/**
+A process that a program started inside `withMock`: the program, its
+arguments, and the text written to its stdin.
+
+## Examples
+
+```hex
+let programs = [("git", Process.output(""))]
+let (_, calls) = Process.withMock(programs, () => {
+  Process.run("git", ["status"])
+})
+calls == [{program: "git", args: ["status"], stdin: ""}]
+```
+*/
+pub type call = {program: string, args: array<string>, stdin: string}
+
+// `Process.withMock`: the runtime's mock, and how `mockRun` went, as in
+// `Fs.withMemory`.
+type mock = {handle: int}
+type ran<'a> = Stopped | Ran('a)
+let mockNew: () => mock
+let mockAdd: (mock, string, string, string, option<int>, option<string>) => int
+let mockCalls: mock => array<call>
+let mockRun: (mock, () => ran<'a>) => ran<'a>
+// Unwinds on, with the panic or the cancellation `mockRun` stopped for.
+let unwind: () => 'a
+
+/**
+`withMock(programs, f)` runs `f` with `programs`, each a program's name
+and its `output`, standing in for the processes that `f` and the tasks
+it starts run, instead of real ones: `run`, `spawn` and the rest use
+them, and no other task sees them. A program that is not among them is
+`NotFound`. It returns what `f` returns and the processes it started, in
+order.
+
+## Examples
+
+```hex
+let programs = [("git", Process.output("abc\n"))]
+let (commit, calls) = Process.withMock(programs, () => {
+  Process.run("git", ["rev-parse", "HEAD"])->Result.map(o => o.stdout)
+})
+commit == Ok("abc\n")
+calls[0].args == ["rev-parse", "HEAD"]
+let (missing, _) = Process.withMock([], () => Process.run("make", []))
+missing == Error(Process.NotFound("make"))
+```
+*/
+pub let withMock = (
+  programs: array<(string, output)>,
+  f: () => 'a,
+): ('a, array<call>) => {
+  let mock = mockNew()
+  for (name, o) in programs {
+    let _ = mockAdd(mock, name, o.stdout, o.stderr, o.status, o.signal)
+  }
+  let value = switch mockRun(mock, () => Ran(f())) {
+  | Ran(v) => v
+  | Stopped => unwind()
+  }
+  (value, mockCalls(mock))
+}

@@ -75,6 +75,7 @@ Masih di sini (2026-11-14):
 | D160 | diusulkan | bentuk API `Compress` dan aturan `Http.serve(~compress)` (T159) |
 | D161 | diusulkan | bentuk API `File` dan `Fs.openFile` (T160) |
 | D162 | diusulkan | rincian `Fs` direktori: urutan, folder memori, `remove`, `copy` (T204) |
+| D163 | diusulkan | bentuk API `Process`: `output`, `Failed` untuk kode bukan 0, sinyal bernama, `wait`, `withMock` (T161) |
 
 ---
 
@@ -4408,4 +4409,89 @@ Masih di sini (2026-11-14):
     `writeText` dan `writeBytes` di memori tetap tidak meminta folder
     induk, seperti sebelumnya. Path di memori dirapikan tanpa melihat
     disk: `./` dan `/` berganda dibuang, juga `/` di akhir.
+- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+
+## [2026-11-22] D163. Bentuk API `Process`: hasil, error, sinyal, pipe dan `withMock`
+- **Konteks:** stdlib §4 dan D108 hanya menyebut `Process.run(cmd, args)`,
+  `Process.spawn` dengan pipe, "exit codes and signals", opsi seperti
+  `child_process.spawn` (`~cwd`, `~env`, `~stdin`), tanpa shell, error
+  `Process.processError`, dan `Process.withMock(programs, f)` dengan
+  "canned output and exit codes per program" (§7). Contoh §4 menulis
+  `Process.run("git", ["rev-parse", "HEAD"])?.stdout`. Tidak tertulis:
+  bentuk hasil `run`, apakah kode keluar selain 0 adalah error, bentuk
+  sinyal, fungsi apa saja yang dimiliki proses dari `spawn`, apa arti
+  `~stdin` dan `~env`, apa yang terjadi pada proses yang handle-nya lepas
+  atau task-nya dibatalkan, dan apa yang diberikan `withMock`.
+- **Usulan** (dikerjakan di T161, menunggu persetujuan):
+  - **Hasil:** `Process.output = {stdout, stderr, status: option<int>,
+    signal: option<string>}`, seperti hasil `spawnSync` di Node dengan
+    `null` menjadi `None` (D92). `stdout` dan `stderr` adalah teks; byte
+    yang bukan UTF-8 menjadi U+FFFD, seperti Node dengan `encoding`.
+    Tidak dipangkas (Node juga tidak), jadi `git rev-parse` memberi
+    `"abc\n"`.
+  - **Error:** `processError = NotFound(string) | PermissionDenied(string)
+    | Failed(output) | Other(string)`. `NotFound` dan `PermissionDenied`
+    memegang nama program (Node: `spawn git ENOENT`, `EACCES`). **Kode
+    keluar selain 0, atau proses yang diakhiri sinyal, adalah
+    `Failed(output)`**, seperti `execFileSync` di Node (yang melempar,
+    D92) dan `cmd.Output()` di Go: tanpa itu `?.stdout` di contoh §4
+    diam-diam memberi teks kosong saat `git` gagal. Kode yang menerima
+    kode lain (`grep` memberi 1) mencocokkan `Error(Failed(o))`, yang
+    memegang seluruh output. `Other` memuat program dan uraiannya:
+    `~cwd` yang tidak ada diperiksa lebih dulu, supaya tidak dilaporkan
+    sebagai program yang tidak ada (sistem memberi `ENOENT` untuk
+    keduanya).
+    Alternatif: `run` selalu `Ok` dengan `status`, seperti `spawnSync`.
+  - **Sinyal:** di hasil, nama seperti Node (`Some("SIGKILL")`), sama di
+    macOS dan Linux walaupun nomornya berbeda (`SIGUSR1`: 30 dan 10).
+    `kill(c, ~signal=?)` menerima varian bertipe `Process.signal`
+    (`SIGTERM`, bawaannya seperti Node, `SIGKILL`, `SIGINT`, `SIGHUP`,
+    `SIGQUIT`, `SIGUSR1`, `SIGUSR2`, `SIGSTOP`, `SIGCONT`, `SIGTSTP`,
+    `SIGALRM`, `SIGPIPE`, `SIGABRT`, `SIGWINCH`), seperti flag bertipe di
+    `Regex` (D158), dan `Show`-nya adalah nama yang sama. Memberi `bool`
+    seperti `subprocess.kill()`: `false` kalau proses sudah selesai.
+    Alternatif: string seperti Node, dengan panic untuk nama yang salah.
+  - **`run(cmd, args, ~cwd=?, ~env=?, ~stdin="")`:** `~stdin` adalah teks
+    yang ditulis ke proses (`input` di `execFileSync`), lalu stdin
+    ditutup. Input ditulis sambil stdout dan stderr dibaca, jadi input
+    besar tidak membuat keduanya saling menunggu. **Saat task dibatalkan**
+    (misalnya oleh `Task.timeout`), proses dibunuh dengan `SIGKILL`,
+    seperti `exec.CommandContext` di Go, karena tidak ada yang bisa
+    memakainya lagi.
+  - **`spawn(cmd, args, ~cwd=?, ~env=?)`** memberi `Process.child`
+    (opaque; `Show` memberi `Process("cat")`), dengan:
+    `pid`, `write` dan `writeBytes` (ke stdin, menunggu saat pipe penuh;
+    stdin yang sudah tertutup adalah `Other` dengan `EPIPE`), `end`
+    (menutup stdin, seperti `stdin.end()`), `read` dan `readStderr`
+    (sampai 64 KiB, `None` di akhir, seperti `Net.Socket.read`), `kill`,
+    dan `wait`. **`wait` menutup stdin dulu**, membaca sisa stdout dan
+    stderr bersamaan, lalu menunggu proses selesai, dan memberi hasil
+    seperti `run` (termasuk `Failed`); yang sudah diambil `read` tidak
+    ada di hasilnya. Menutup stdin dulu mencegah `wait` menunggu
+    selamanya pada program seperti `cat` (Python `communicate()` juga
+    begitu). Dua task yang membaca pipe yang sama bersamaan: yang kedua
+    mendapat `Other` (`EBUSY`), seperti socket `Net`.
+  - **`~env`** mengganti seluruh environment, seperti `env` di Node:
+    variabel yang tidak disebut tidak ikut, dan program dicari di `PATH`
+    dari `~env`. Karena belum ada `Env.all` (D156), yang ingin menambah
+    satu variabel menyalin `PATH` dan lainnya dengan `Env.get`.
+    Alternatif: `~env` menambah ke environment yang diwarisi (seperti
+    `Command::env` di Rust).
+  - **Handle yang lepas:** proses tidak dibunuh (Node juga tidak), tetapi
+    selalu di-wait oleh thread runtime miliknya, jadi tidak ada zombie,
+    juga kalau task pemegangnya panic. Pipe ditutup bersama referensi
+    terakhir.
+  - **`withMock(programs, f)`:** `programs` adalah `array<(string,
+    output)>` seperti `Http.withMock`, dengan pembantu
+    `Process.output(stdout, ~stderr="", ~status=0)`. Kuncinya nama program
+    persis seperti ditulis. Memberi `('a, array<call>)`, dengan `call =
+    {program, args, stdin}` (yang ditulis ke stdin), seperti log
+    `Http.withMock`. **Program yang tidak ada di mock adalah
+    `NotFound`**, seperti di mesin tanpa program itu, bukan panic seperti
+    URL tanpa jawaban di `Http.withMock`, supaya kode untuk program yang
+    tidak terpasang bisa diuji. Proses mock sudah selesai: `kill` memberi
+    `false`, `pid` memberi 0, dan `read` memberi seluruh output sekaligus.
+- **Yang diubah:** stdlib §4: satu baris tentang `run`, `Failed`, sinyal
+  dan `wait`; §7: `withMock` memberi juga daftar proses yang dijalankan.
+  Dikerjakan di T161.
 - **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.

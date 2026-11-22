@@ -1060,10 +1060,59 @@ cek Linux hanya diperlukan di T226.
     `Fs` dan `File`, dan 2 unit test runtime.
     `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
     --quick` lolos di Linux arm64.
-- [ ] **T161: `Process`** (stdlib §4, D108): `run` dan `spawn` dengan
+- [x] **T161: `Process`** (stdlib §4, D108): `run` dan `spawn` dengan
   pipe, kode keluar, sinyal, `processError`, dan pengganti
   `Process.withMock` untuk test (prinsip 2). Hanya Unix (D113).
   Test: pipe dua arah, proses yang dibunuh, dan program yang tidak ada.
+
+  Catatan hasil (2026-11-22):
+  - **Runtime** (`hex-runtime/src/process.rs`, dengan `hex-ffi`): child
+    dimulai lewat `std::process::Command`, tanpa shell: pipe-nya
+    close-on-exec, `exec` yang gagal kembali sebagai error (`NotFound`,
+    `PermissionDenied`), dan child mulai tanpa sinyal yang diblok dan
+    dengan `SIGPIPE` bawaan, walaupun runtime mengabaikan `SIGPIPE`. Ujung
+    pipe milik program non-blocking dan terdaftar di reactor, jadi task
+    yang menunggu parkir tanpa memegang worker; `wait` menulis input dan
+    membaca stdout dan stderr dalam satu loop yang menunggu mana yang
+    siap lebih dulu. Setiap child punya thread kecil yang menunggunya
+    dengan `waitid(WNOWAIT)` lalu me-reap-nya di bawah kunci child, jadi
+    child selalu di-wait (juga kalau handle lepas atau task-nya panic) dan
+    `kill` tidak pernah mengenai pid yang sudah dipakai proses lain.
+    Status dibaca dengan `WIFSIGNALED`/`WTERMSIG`, dan sinyal diberi nama,
+    bukan nomor. Fitur `os-ext` dari `mio` dinyalakan (tanpa dependency
+    baru).
+  - **API (D163, usulan):** `run(cmd, args, ~cwd=?, ~env=?, ~stdin="")`
+    memberi `output` (`stdout`, `stderr`, `status: option<int>`, `signal:
+    option<string>`, seperti `spawnSync`); kode selain 0 atau sinyal
+    adalah `Failed(output)`, supaya `?.stdout` di contoh §4 berhenti saat
+    gagal. `processError = NotFound | PermissionDenied | Failed | Other`.
+    Task yang dibatalkan di dalam `run` membunuh prosesnya (`SIGKILL`).
+    `spawn` memberi `Process.child` dengan `pid`, `write`, `writeBytes`,
+    `end`, `read`, `readStderr`, `kill(~signal=SIGTERM)` (varian
+    `Process.signal`, memberi `bool`) dan `wait` (menutup stdin, membaca
+    sisanya, memberi hasil seperti `run`). `~env` mengganti seluruh
+    environment, seperti Node. `withMock(programs, f)` dengan
+    `Process.output(stdout, ~stderr=?, ~status=?)` memberi `('a,
+    array<call>)`; program yang tidak ada di mock adalah `NotFound`.
+    Stdlib §4 dapat satu baris, dan tabel §7 menyebut log proses.
+  - **Test:** `processes_through_pipes` (baris stdlib §4 dengan `git`
+    di-mock, 1 MiB lewat `cat` dua arah, stdout dan stderr yang penuh
+    bersamaan, `cat` baris demi baris 200 kali, `~cwd` dan `~env`, `yes |
+    head -1` tanpa pesan `EPIPE`, tidak ada fd program, file atau socket,
+    yang terbuka di child, 40 task bersamaan),
+    `processes_killed_and_missing` (`SIGTERM` bawaan, `SIGKILL`,
+    `SIGUSR1` yang nomornya berbeda di macOS dan Linux, proses yang
+    menangani `SIGTERM` lalu keluar 0, program dan path yang tidak ada,
+    folder dan file biasa sebagai program, `~cwd` yang tidak ada,
+    `Task.timeout` yang membunuh dan me-reap prosesnya),
+    `processes_are_reaped_and_close_their_pipes` (`ulimit -n 64`: ratusan
+    proses yang di-drop tanpa `wait`, di task yang panic, dan yang gagal;
+    `kill -0` tidak menemukan zombie) dan `process_mocks_stay_in_their_task`
+    (dua test paralel dengan jawaban berbeda untuk program yang sama,
+    `Task.both` di dalam mock, `Failed`, `spawn` di mock, dan `NotFound`
+    di luar). 17 contoh doc di `Process` dan 5 unit test runtime.
+    `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
+    --quick` lolos di Linux arm64 (dengan `CARGO_BUILD_JOBS=2`).
 - [x] **T204a: `Fs.readBytes` dan `Fs.writeBytes`** (stdlib §4, D123),
   dipisah dari T204 dan dikerjakan lebih dulu atas permintaan Damaera
   (2026-11-22), supaya gambar dan data biner lain bisa ditulis dalam satu

@@ -18,7 +18,7 @@ crossbeam-deque = "0.8"
 httparse = "1.10.1"
 # Task stacks: mmap and mprotect (D43).
 libc = "0.2.191"
-mio = { version = "1", features = ["os-poll", "net"] }
+mio = { version = "1", features = ["os-poll", "net", "os-ext"] }
 # `Json.parse`: a SIMD parser whose serde visitor builds the Hex value
 # (T97, D76).
 sonic-rs = "0.5"
