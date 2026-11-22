@@ -21,8 +21,6 @@ const NOT_DONE: &[&str] = &[
     "hex/Html.hex",
     "hex/Http.hex",
     "hex/Postgres.hex",
-    "hex/Sql.hex",
-    "hex/Sqlite.hex",
 ];
 
 /// What a `pub` item is, for what its documentation must have.

@@ -29,7 +29,17 @@ pub type sqlError =
   | Database({code: string, message: string})
   | Decode(string)
 
-/** The message of the error. */
+/**
+`message(e)` returns the message of the error.
+
+## Examples
+
+```hex
+Sql.message(Sql.Connection("refused")) == "refused"
+let e = Sql.Database({code: "23505", message: "duplicate"})
+Sql.message(e) == "duplicate (23505)"
+```
+*/
 pub let message = (e: sqlError): string =>
   switch e {
   | Connection(m) => m
@@ -63,7 +73,17 @@ pub type statement = {
   named: array<(string, value)>,
 }
 
-/** A statement for `Sql.batch`. */
+/**
+`statement(sql, ~args=?, ~named=?)` returns a statement for `Sql.batch`.
+
+## Examples
+
+```hex
+let s = Sql.statement("insert into t values (?)", ~args=[Sql.Int(1)])
+s.sql == "insert into t values (?)"
+s.args == [Sql.Int(1)]
+```
+*/
 pub let statement = (
   sql: string,
   ~args: option<array<value>>=?,
@@ -75,10 +95,9 @@ pub let statement = (
 }
 
 /**
-A database, as a driver gives it (D87): the dialect of its SQL
-(`"sqlite"`, `"postgres"`), and its functions. `begin` gives the same
-functions on one connection inside a transaction, and how to end it
-(`true` to commit).
+A database, as a driver gives it: the dialect of its SQL (`"sqlite"`, `"postgres"`), and its
+functions. `begin` gives the same functions on one connection inside a
+transaction, and how to end it (`true` to commit).
 */
 pub type rec t<'d> = {
   dialect: string,
@@ -89,8 +108,21 @@ pub type rec t<'d> = {
 }
 
 /**
-Runs one statement with `args` for its placeholders, and `~named` for
-its `:name` ones, as Turso's `execute`.
+`execute(db, sql, args, ~named=?)` runs one statement with `args` for its placeholders, and `named` for its `:name` ones, as Turso's `execute`.
+
+## Examples
+
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table t (id integer, name text)")
+  let insert = "insert into t values (?, ?)"
+  let done = Sql.execute(db, insert, [Sql.Int(1), Sql.Text("a")])
+  done->Result.map(rs => rs.rowsAffected) == Ok(1)
+}
+| Error(_) => false
+}
+```
 */
 pub let execute = (
   db: t<'d>,
@@ -100,16 +132,42 @@ pub let execute = (
 ): result<resultSet, sqlError> => db.execute(sql, args, named->Option.getOr([]))
 
 /**
-Runs several statements with no arguments, such as a schema, as
-Turso's `executeMultiple`.
+`executeMultiple(db, sql)` runs several statements with no arguments, such as a schema, as Turso's `executeMultiple`.
+
+## Examples
+
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table t (id integer, name text)")
+  Sql.executeMultiple(db, "insert into t values (1, 'a')") == Ok()
+}
+| Error(_) => false
+}
+```
 */
 pub let executeMultiple = (db: t<'d>, sql: string): result<unit, sqlError> =>
   db.executeMultiple(sql)
 
 /**
-Runs `f` with a database inside a transaction on one connection:
-committed when `f` gives `Ok`, rolled back when it gives `Error` or
-panics (the panic goes on).
+`transaction(db, f)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error` or panics (the panic goes on).
+
+## Examples
+
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table t (id integer, name text)")
+  let insert = "insert into t values (1, 'a')"
+  let kept = Sql.transaction(db, tx => {
+    let _ = Sql.execute(tx, insert, [])
+    Ok(7)
+  })
+  kept == Ok(Ok(7))
+}
+| Error(_) => false
+}
+```
 */
 pub let transaction = (
   db: t<'d>,
@@ -133,8 +191,21 @@ pub let transaction = (
 }
 
 /**
-Runs `statements` in order in one transaction, as Turso's `batch`: all
-of them, or none when one fails.
+`batch(db, statements)` runs `statements` in order in one transaction, as Turso's `batch`: all of them, or none when one fails.
+
+## Examples
+
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table t (id integer, name text)")
+  let add = Sql.statement("insert into t values (?, ?)", ~args=[Sql.Int(1), Sql.Text("a")])
+  let sets = Sql.batch(db, [add, add])
+  sets->Result.map(Array.length) == Ok(2)
+}
+| Error(_) => false
+}
+```
 */
 pub let batch = (
   db: t<'d>,
@@ -152,12 +223,33 @@ pub let batch = (
   | Error(e) => Error(e)
   }
 
-/** Closes the database and its connections. */
+/**
+`close(db)` closes the database and its connections.
+
+## Examples
+
+```hex ignore
+let Ok(db) = Sqlite.connect("sqlite::memory:") else { return }
+Sql.close(db)
+```
+*/
 pub let close = (db: t<'d>): unit => db.close()
 
 /**
-The value of `column` in row `i`, or `None` when there is no such row
-or column.
+`get(rs, i, column)` returns the value of `column` in row `i`, or `None` when there is no such row or column.
+
+## Examples
+
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table t (id integer, name text)")
+  let rs = Sql.execute(db, "select 1 as n, 'x' as s", [])
+  rs->Result.map(r => Sql.get(r, 0, "s")) == Ok(Some(Sql.Text("x")))
+}
+| Error(_) => false
+}
+```
 */
 pub let get = (rs: resultSet, i: int, column: string): option<value> =>
   switch rs.columns->Array.indexOf(column) {
@@ -175,10 +267,17 @@ pub opaque type pool<'c> = {
   connect: () => result<'c, sqlError>,
 }
 
+/** The functions on a pool: `make`, `connect`, `release` and `use`. */
 pub module Pool = {
   /**
-  A pool that opens a connection with `connect` when no open one is free,
-  up to `max`, and otherwise waits for one.
+  `make(~max, connect)` returns a pool that opens a connection with `connect` when no open one is free, up to `max`, and otherwise waits for one.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=2, () => Ok(1))
+  Sql.Pool.connect(pool) == Ok(1)
+  ```
   */
   pub let make = (~max: int, connect: () => result<'c, sqlError>): pool<'c> => {
     if max < 1 {
@@ -190,9 +289,14 @@ pub module Pool = {
   }
 
   /**
-  A connection of the pool, as node-postgres's `pool.connect()`: an open
-  one that is free, or a new one when fewer than `max` are open;
-  otherwise it waits. Give it back with `release` (D118).
+  `connect(p)` returns a connection of the pool, as node-postgres's `pool.connect()`: an open one that is free, or a new one when fewer than `max` are open; otherwise it waits. Give it back with `release`.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  Sql.Pool.connect(pool) == Ok("conn")
+  ```
   */
   pub let connect = (p: pool<'c>): result<'c, sqlError> => {
     let mut slot = None
@@ -214,8 +318,16 @@ pub module Pool = {
   }
 
   /**
-  Gives back a connection from `connect`, as `client.release(err)`:
-  with `~broken=true` it is dropped, and the next one is opened again.
+  `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  let c = Sql.Pool.connect(pool)->Result.getOr("")
+  Sql.Pool.release(pool, c)
+  Sql.Pool.connect(pool) == Ok("conn")
+  ```
   */
   pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
     if broken->Option.getOr(false) {
@@ -225,9 +337,15 @@ pub module Pool = {
     }
 
   /**
-  Runs `f` with a connection of the pool, then gives it back. A
-  connection whose call failed with `Connection`, or panicked, is
-  dropped; the next one is opened again.
+  `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, or panicked, is dropped; the next one is opened again.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=1, () => Ok(10))
+  Sql.Pool.use(pool, c => Ok(c + 1)) == Ok(11)
+  Sql.Pool.use(pool, c => Ok(c + 2)) == Ok(12)
+  ```
   */
   pub let use = (
     p: pool<'c>,
@@ -252,10 +370,15 @@ pub module Pool = {
 }
 
 /**
-The rows of `rs` as records of a type with `@deriving(sql)` (T132,
-D115): each column by the field's name, after `@sql.case` and
-`@sql.column`. A column that is missing, or holds a value of another
-type, is `Decode`, naming the column; `NULL` fits only an `option`.
+`rows(rs)` returns the rows of `rs` as records of a type with `@deriving(sql)`: each column by the field's name, after `@sql.case` and `@sql.column`. A column that is missing, or holds a value of another type, is `Decode`, naming the column; `NULL` fits only an `option`.
+
+## Examples
+
+```hex ignore
+@deriving(sql)
+type todo = {id: int, title: string}
+let todos: result<array<todo>, Sql.sqlError> = Sql.rows(resultSet)
+```
 */
 pub let rows: resultSet => result<array<'a>, sqlError>
 
