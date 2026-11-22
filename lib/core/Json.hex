@@ -11,10 +11,12 @@ type rec node =
   | List(array<node>)
   | Fields(array<(string, node)>)
 
+/** A JSON value. Make one with `null`, `bool`, `int`, `float`, `string`, `array` and `object`, or read one with `parse`. */
 pub opaque type t = node
 
-// `Syntax` comes from `parse`; the others from `fromJson` (T61). Paths are
-// written `$`, `$.title`, `$.items[2].id`.
+/**
+Why a JSON text could not be read, or read as a type. `Syntax` comes from `parse`, the others from reading a value into a type. Paths are written `$`, `$.title`, `$.items[2].id`.
+*/
 pub type decodeError =
   | Syntax({line: int, column: int, message: string})
   | MissingField({path: string, field: string})
@@ -25,12 +27,76 @@ pub type decodeError =
 let codeOf: char => int
 let charOf: int => char
 
+/**
+`null` is the JSON value `null`.
+
+## Examples
+
+```hex
+Json.print(Json.null) == "null"
+```
+*/
 pub let null: t = Null
+/**
+`bool(value)` returns `value` as a JSON value.
+
+## Examples
+
+```hex
+Json.print(Json.bool(true)) == "true"
+```
+*/
 pub let bool = (value: bool): t => Boolean(value)
+/**
+`int(value)` returns `value` as a JSON number.
+
+## Examples
+
+```hex
+Json.print(Json.int(42)) == "42"
+```
+*/
 pub let int = (value: int): t => Integer(value)
+/**
+`float(value)` returns `value` as a JSON number. NaN and the infinities have no JSON form, and print as `null`.
+
+## Examples
+
+```hex
+Json.print(Json.float(1.5)) == "1.5"
+Json.print(Json.float(0.0 / 0.0)) == "null"
+```
+*/
 pub let float = (value: float): t => Number(value)
+/**
+`string(value)` returns `value` as a JSON string.
+
+## Examples
+
+```hex
+Json.print(Json.string("hi")) == "\"hi\""
+```
+*/
 pub let string = (value: string): t => Text(value)
+/**
+`array(xs, f)` returns a JSON array of `f(x)` for each `x` of `xs`.
+
+## Examples
+
+```hex
+Json.print(Json.array([1, 2], Json.int)) == "[1,2]"
+```
+*/
 pub let array = (xs: array<'a>, f: 'a => t): t => List(xs->Array.map(f))
+/**
+`object(pairs)` returns a JSON object of the `(key, value)` pairs, in this order.
+
+## Examples
+
+```hex
+Json.print(Json.object([("a", Json.int(1)), ("b", Json.null)])) == "{\"a\":1,\"b\":null}"
+```
+*/
 pub let object = (pairs: array<(string, t)>): t => Fields(pairs)
 
 // Printing, in the runtime (T91): the compact text, with only `"`, `\`
@@ -38,6 +104,15 @@ pub let object = (pairs: array<(string, t)>): t => Fields(pairs)
 // no JSON form (reference §8), and print as `null`.
 let printNode: node => string
 
+/**
+`print(json)` returns the compact text of `json`, in which only `"`, `\` and control characters are escaped in strings.
+
+## Examples
+
+```hex
+Json.print(Json.array([Json.bool(true), Json.string("a\"b")], x => x)) == "[true,\"a\\\"b\"]"
+```
+*/
 pub let print = (json: t): string => printNode(json)
 
 // Show of `t` (D48).
@@ -307,6 +382,16 @@ let located = (cs: array<char>, at: int, message: string): decodeError => {
 let parseFast: string => node
 let parsed: () => bool
 
+/**
+`parse(source)` reads `source` as JSON text, strictly as RFC 8259 says, and returns the value, or `Error(Syntax(...))` with the line, column and message of the first fault.
+
+## Examples
+
+```hex
+Json.parse("[1, 2]")->Result.map(Json.print) == Ok("[1,2]")
+Json.parse("[1,")->Result.isError == true
+```
+*/
 pub let parse = (source: string): result<t, decodeError> => {
   let json = parseFast(source)
   if parsed() { return Ok(json) }

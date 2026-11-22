@@ -19,11 +19,9 @@ use hex_types::stdlib;
 const NOT_DONE: &[&str] = &[
     "core/Array.hex",
     "core/Bytes.hex",
-    "core/Json.hex",
     "core/Math.hex",
     "core/float.hex",
     "core/integer.hex",
-    "core/prelude.hex",
     "hex/Alpine.hex",
     "hex/Attr.hex",
     "hex/Crypto.hex",

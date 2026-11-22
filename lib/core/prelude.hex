@@ -1,25 +1,29 @@
 // Available in every file without a module name (T33).
 // `panic` (D21.6) and the error types of later milestones are built in.
 
-// The built-in traits (§8, D77). Eq, Ord, Hash and Show come structurally
-// for every type, and Num with the numbers; an `impl` replaces them for a
-// type (T101). An `impl Eq` takes away the structural Ord and Hash (D78).
+/**
+Equality, `==`. It comes structurally for every type; an `impl Eq` replaces it for a type, and takes away the structural `Ord` and `Hash`.
+*/
 pub trait Eq = {
   let equal: (self, self) => bool
 }
 
+/** Order, as `compare` gives it. It comes structurally for every type; an `impl Ord` replaces it for a type. */
 pub trait Ord = {
   let compare: (self, self) => int
 }
 
+/** Hashing, as `hash` gives it. It comes structurally for every type; an `impl Hash` replaces it for a type. */
 pub trait Hash = {
   let hash: self => int
 }
 
+/** Text for a value, as `${value}` and `Console.log` show it. It comes structurally for every type; an `impl Show` replaces it for a type. */
 pub trait Show = {
   let show: self => string
 }
 
+/** The arithmetic of the numbers: `+`, `-`, `*`, `/`, `%` and negation. It comes with the number types. */
 pub trait Num = {
   let add: (self, self) => self
   let subtract: (self, self) => self
@@ -29,22 +33,40 @@ pub trait Num = {
   let negate: self => self
 }
 
-// `for x in` over a type of the program (D77): the loop walks the array.
+/** A type of the program that `for x in` can walk, by giving its elements as an array. */
 pub trait Iterable<'a> = {
   let toArray: self => array<'a>
 }
 
-// What `?` converts errors with (§11); `@deriving(from)` writes these.
+/** What `?` converts errors with: `from` makes a `self` out of an `'a`. `@deriving(from)` writes these. */
 pub trait From<'a> = {
   let from: 'a => self
 }
 
-// `Task.timeout` (D49).
+/** Why `Task.timeout` gave no value: `Timeout`. */
 pub type taskError = Timeout
 
-// -1, 0 or 1 (D12).
+/**
+`compare(a, b)` returns -1 when `a` is before `b`, 0 when they are equal, and 1 when `a` is after `b`.
+
+## Examples
+
+```hex
+compare(1, 2) == -1
+compare("b", "a") == 1
+compare([1, 2], [1, 2]) == 0
+```
+*/
 pub let compare: ('a, 'a) => int where 'a: Ord
 
-// A process-keyed hash (D40, D49). Equal values hash the same, including
-// every NaN and `0.0` with `-0.0` (§8).
+/**
+`hash(x)` returns a number for `x` that is the same for equal values, including every NaN, and `0.0` with `-0.0`. It is keyed by the process, so it differs between runs.
+
+## Examples
+
+```hex
+hash("a") == hash("a")
+hash(0.0) == hash(-0.0)
+```
+*/
 pub let hash: 'a => int where 'a: Hash
