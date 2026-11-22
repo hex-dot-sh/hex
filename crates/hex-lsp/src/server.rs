@@ -1921,7 +1921,10 @@ mod tests {
                        built-in module `hex/http`, usually named `Http`";
         assert_eq!(hover("HexHttp.Response", 1), renamed);
         assert_eq!(hover("HexHttp.text", 1), renamed);
-        assert_eq!(hover("Response.t", 1), "```hex\nmodule Response\n```");
+        assert_eq!(
+            hover("Response.t", 1),
+            "```hex\nmodule Response\n```\n\nReading an answer: `ok`, `text`, `json` and `bytes`."
+        );
         assert_eq!(
             hover("Left.Greet", 1),
             "```hex\npackage Left\n```\n\ndependency `left`"

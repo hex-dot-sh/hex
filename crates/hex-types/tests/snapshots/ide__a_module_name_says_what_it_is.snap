@@ -56,6 +56,7 @@ first
   refs: 0
 second
   hover: module Middleware
+  doc: Middleware that comes with `Http`: `logger`.
   def: hex/Http.hex, at `Middleware`
   refs: 2
 fromTemplate

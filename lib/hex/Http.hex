@@ -19,8 +19,8 @@
 // `Http.withMock` (D100).
 
 /**
-What goes wrong in `Http` (D49): the server's errors, then those of
-`Http.fetch` (D100). Show is the ordinary variant text (D48).
+What goes wrong in `Http`: the server's errors, then those of `Http.fetch`.
+Show is the ordinary variant text.
 */
 pub type httpError =
   | InvalidJson(string)
@@ -39,23 +39,24 @@ pub type httpError =
   | InvalidForm(string)
 
 /**
-HTTP headers, as JS's `Headers` (`Http.Headers`): names lowercased, in
-the order they came.
+HTTP headers, as JS's `Headers` (`Http.Headers`): names lowercased, in the
+order they came.
 */
 pub opaque type headers = HeaderList(array<(string, string)>)
 
+/** The body of an answer: `Body.t`. */
 pub module Body = {
   /**
-  An answer's body (D104): its bytes, or a page the server renders
-  straight into the connection as it sends it (`Http.html`). Read it
-  with `Http.Response.bytes`, `text` or `json`, which render a page.
+  An answer's body: its bytes, or a page the server renders straight into the
+  connection as it sends it (`Http.html`). Read it with `Http.Response.bytes`,
+  `text` or `json`, which render a page.
   */
   pub type t = Full(bytes) | Html(Html.t)
 }
 
 /**
-An answer, as JS's `Response`: what a handler gives, what `Http.fetch`
-and `Http.test` give, and what `Http.withMock` answers with. `url` and
+An answer, as JS's `Response`: what a handler gives, what `Http.fetch` and
+`Http.test` give, and what `Http.withMock` answers with. `url` and
 `redirected` are those of `Http.fetch`, empty and `false` otherwise.
 */
 pub type response = {
@@ -124,6 +125,7 @@ impl Show for headers = {
 // only so that Eq, Ord and Hash reject it.
 type raw = Raw(() => unit)
 
+/** A request a handler is given, or `Http.Request.get` and the others make for `Http.test`. */
 pub opaque type request = {
   raw: raw,
   method: string,
@@ -131,6 +133,10 @@ pub opaque type request = {
   params: array<(string, string)>,
 }
 
+/**
+A function that runs around the handlers: it gets the request and the next
+step, and gives the answer.
+*/
 pub type middleware = (request, request => response) => response
 
 type segment = Static(string) | Param(string)
@@ -142,6 +148,7 @@ type route<'e> = {
   handler: request => result<response, 'e>,
 }
 
+/** The routes of a server, and its middleware, built with `Http.router` and `Http.get` and the others. */
 pub opaque type router<'e> = {
   routes: array<route<'e>>,
   middleware: array<middleware>,
@@ -190,7 +197,16 @@ let made = (
   redirected: false,
 }
 
-/** A plain text answer. */
+/**
+`text(body, ~status=?)` returns a plain text answer.
+
+## Examples
+
+```hex
+Http.text("hi")->Http.Response.text == "hi"
+Http.text("gone", ~status=410).status == 410
+```
+*/
 pub let text = (body: string, ~status: option<int>=?): response =>
   made(
     status->Option.getOr(200),
@@ -198,7 +214,16 @@ pub let text = (body: string, ~status: option<int>=?): response =>
     Bytes.fromString(body),
   )
 
-/** A JSON answer, printed compactly (D48). */
+/**
+`json(body, ~status=?)` returns a JSON answer, printed compactly.
+
+## Examples
+
+```hex
+Http.json(Json.int(1))->Http.Response.text == "1"
+Http.json(Json.null, ~status=202).status == 202
+```
+*/
 pub let json = (body: Json.t, ~status: option<int>=?): response =>
   made(
     status->Option.getOr(200),
@@ -206,13 +231,26 @@ pub let json = (body: Json.t, ~status: option<int>=?): response =>
     Bytes.fromString(Json.print(body)),
   )
 
-/** An empty answer: 204, with no body. */
+/**
+`noContent()` returns an empty answer: 204, with no body.
+
+## Examples
+
+```hex
+Http.noContent().status == 204
+```
+*/
 pub let noContent = (): response => made(204, [], Bytes.alloc(0))
 
 /**
-A page (`text/html; charset=utf-8`). The server renders it straight
-into the connection as it sends it, in parts, so the browser starts
-drawing before the page is all written (D104).
+`html(page, ~status=?)` returns a page (`text/html; charset=utf-8`). The server renders it straight into the connection as it sends it, in parts, so the browser starts drawing before the page is all written.
+
+## Examples
+
+```hex
+Http.html(Html.text("hi"))->Http.Response.text == "hi"
+Http.html(Html.text("hi")).status == 200
+```
 */
 pub let html = (page: Html.t, ~status: option<int>=?): response => {
   status: status->Option.getOr(200),
@@ -230,7 +268,17 @@ let parseJson = (text: string): result<Json.t, httpError> =>
   | Error(e) => Error(InvalidJson(`${e}`))
   }
 
-// A new router. `~onError` turns a handler's `Error` into an answer.
+/**
+`router(~onError=?)` returns a new router with no routes. `onError` turns a handler's `Error` into an answer.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+Http.test(app, Http.Request.get("/hi"))->Http.Response.text == "hello"
+Http.test(app, Http.Request.get("/none")).status == 404
+```
+*/
 @stores(onError)
 pub let router = (~onError: option<'e => response>=?): router<'e> => {
   routes: [],
@@ -321,6 +369,16 @@ let add = (
   handler: request => result<response, 'e>,
 ): router<'e> => addAs(r, method, pattern, handler, adder(method))
 
+/**
+`get(r, pattern, handler)` adds a route for `GET`: the pattern has literal segments and `:name` ones, which `Http.param` reads.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+Http.test(app, Http.Request.get("/hi")).status == 200
+```
+*/
 @stores(2)
 pub let get = (
   r: router<'e>,
@@ -328,6 +386,16 @@ pub let get = (
   handler: request => result<response, 'e>,
 ): router<'e> => add(r, "GET", pattern, handler)
 
+/**
+`post(r, pattern, handler)` adds a route for `POST`.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.post("/n", _ => Ok(Http.text("made", ~status=201)))
+Http.test(app, Http.Request.post("/n")).status == 201
+```
+*/
 @stores(2)
 pub let post = (
   r: router<'e>,
@@ -335,6 +403,16 @@ pub let post = (
   handler: request => result<response, 'e>,
 ): router<'e> => add(r, "POST", pattern, handler)
 
+/**
+`patch(r, pattern, handler)` adds a route for `PATCH`.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.patch("/n", _ => Ok(Http.text("ok")))
+Http.test(app, Http.Request.patch("/n")).status == 200
+```
+*/
 @stores(2)
 pub let patch = (
   r: router<'e>,
@@ -342,6 +420,16 @@ pub let patch = (
   handler: request => result<response, 'e>,
 ): router<'e> => add(r, "PATCH", pattern, handler)
 
+/**
+`delete(r, pattern, handler)` adds a route for `DELETE`.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.delete("/n", _ => Ok(Http.noContent()))
+Http.test(app, Http.Request.delete("/n")).status == 204
+```
+*/
 @stores(2)
 pub let delete = (
   r: router<'e>,
@@ -349,6 +437,7 @@ pub let delete = (
   handler: request => result<response, 'e>,
 ): router<'e> => add(r, "DELETE", pattern, handler)
 
+/** Routes as values: `get`, `post`, `patch` and `delete` make one, `path` fills its parameters. */
 pub module Route = {
   /**
   A route as a value (D101): a method and a pattern such as
@@ -368,24 +457,78 @@ pub module Route = {
   }
 
   /**
-  A `GET` route. Panics, as `Http.get` does, on a pattern that is not
-  a route.
+  `get(pattern)` returns a `GET` route. Panics, as `Http.get` does, on a pattern that is not a route.
+
+  ## Examples
+
+  ```hex
+  Http.Route.get("/todos/:id")->Http.Route.method == "GET"
+  ```
   */
   pub let get = (pattern: string): t => make("GET", pattern)
+  /**
+  `post(pattern)` returns a `POST` route.
+
+  ## Examples
+
+  ```hex
+  Http.Route.post("/todos")->Http.Route.method == "POST"
+  ```
+  */
   pub let post = (pattern: string): t => make("POST", pattern)
+  /**
+  `patch(pattern)` returns a `PATCH` route.
+
+  ## Examples
+
+  ```hex
+  Http.Route.patch("/todos/:id")->Http.Route.method == "PATCH"
+  ```
+  */
   pub let patch = (pattern: string): t => make("PATCH", pattern)
+  /**
+  `delete(pattern)` returns a `DELETE` route.
+
+  ## Examples
+
+  ```hex
+  Http.Route.delete("/todos/:id")->Http.Route.method == "DELETE"
+  ```
+  */
   pub let delete = (pattern: string): t => make("DELETE", pattern)
 
-  /** The route's method, such as `GET`. */
+  /**
+  `method(route)` returns the route's method, such as `GET`.
+
+  ## Examples
+
+  ```hex
+  Http.Route.method(Http.Route.get("/a")) == "GET"
+  ```
+  */
   pub let method = (route: t): string => route.method
 
-  /** The route's pattern, such as `/todos/:id`. */
+  /**
+  `pattern(route)` returns the route's pattern, such as `/todos/:id`.
+
+  ## Examples
+
+  ```hex
+  Http.Route.pattern(Http.Route.get("/todos/:id")) == "/todos/:id"
+  ```
+  */
   pub let pattern = (route: t): string => route.pattern
 
   /**
-  The path of `route` with each `:name` replaced by its value in
-  `~params`, percent-encoded: `/todos/7`. Panics when a parameter is
-  missing, or `~params` has one the route does not.
+  `path(route, ~params=?)` returns the path of `route` with each `:name` replaced by its value in `params`, percent-encoded: `/todos/7`. Panics when a parameter is missing, or `params` has one the route does not.
+
+  ## Examples
+
+  ```hex
+  let route = Http.Route.get("/todos/:id")
+  Http.Route.path(route, ~params=[("id", "7")]) == "/todos/7"
+  Http.Route.path(route, ~params=[("id", "a b")]) == "/todos/a%20b"
+  ```
   */
   pub let path = (
     route: t,
@@ -418,8 +561,17 @@ pub module Route = {
 }
 
 /**
-Adds `route` with its handler, as `Http.get` and the others do for a
-pattern.
+`on(r, route, handler)` adds `route` with its handler, as `Http.get` and the others do for a pattern.
+
+## Examples
+
+```hex
+let route = Http.Route.get("/todos/:id")
+let app = Http.router()->Http.on(route, req => {
+  Ok(Http.text(Http.param(req, "id")))
+})
+Http.test(app, Http.Request.get("/todos/7"))->Http.Response.text == "7"
+```
 */
 @stores(2)
 pub let on = (
@@ -428,15 +580,38 @@ pub let on = (
   handler: request => result<response, 'e>,
 ): router<'e> => addAs(r, route.method, route.pattern, handler, "Http.on")
 
-// Adds a middleware, which runs after those added before it.
+/**
+`use(r, m)` adds a middleware, which runs after those added before it.
+
+## Examples
+
+```hex
+let base = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+let app = base->Http.use((req, next) => {
+  let res = next(req)
+  Http.text(`${Http.Response.text(res)}!`)
+})
+Http.test(app, Http.Request.get("/hi"))->Http.Response.text == "hello!"
+```
+*/
 @stores(1)
 pub let use = (r: router<'e>, m: middleware): router<'e> => {
   ...r,
   middleware: Array.concat(r.middleware, [m]),
 }
 
-// The value of the route's `:name` segment, percent-decoded. Panics when
-// the route has no such segment.
+/**
+`param(req, name)` returns the value of the route's `:name` segment, percent-decoded. Panics when the route has no such segment.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.get("/u/:name", req => {
+  Ok(Http.text(Http.param(req, "name")))
+})
+Http.test(app, Http.Request.get("/u/a%20b"))->Http.Response.text == "a b"
+```
+*/
 pub let param = (req: request, name: string): string =>
   switch req.params->Array.find(((n, _)) => n == name) {
   | Some((_, value)) => value
@@ -573,9 +748,17 @@ let reply = (raw: raw, res: response): unit => {
   }
 }
 
-// The answer `app` gives `req`, as the server would give it, with no
-// socket (stdlib §7, T77): through the middleware, and a panic logged and
-// turned into a 500.
+/**
+`test(app, req)` returns the answer `app` gives `req`, as the server would give it, with no socket: through the middleware, and a panic logged and turned into a 500.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+Http.test(app, Http.Request.get("/hi")).status == 200
+Http.test(app, Http.Request.get("/none")).status == 404
+```
+*/
 pub let test = (app: router<'e>, req: request): response where 'e: Show => {
   let handle = pipeline(app)
   switch Task.isolate(() => handle(req)) {
@@ -594,7 +777,16 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
   }
 }
 
-// Serves `app` on `port` on every address, until SIGTERM or SIGINT (D48).
+/**
+`serve(app, ~port, ~tls=?)` serves `app` on `port` on every address, until SIGTERM or SIGINT.
+
+## Examples
+
+```hex ignore
+let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+let served = Http.serve(app, ~port=8080)
+```
+*/
 pub let serve = (
   app: router<'e>,
   ~port: int,
@@ -617,8 +809,8 @@ pub let serve = (
 }
 
 /**
-What `Http.fetch` sends (`~body`). Without a `content-type` in
-`~headers`, it gets JS's: `text/plain;charset=UTF-8` for `Text`,
+What `Http.fetch` sends (`~body`). Without a `content-type` in `~headers`, it
+gets JS's: `text/plain;charset=UTF-8` for `Text`,
 `application/json` for `Json`, and
 `application/x-www-form-urlencoded;charset=UTF-8` for `Form`.
 */
@@ -628,11 +820,12 @@ pub type body =
   | Json(Json.t)
   | Form(Url.searchParams)
 
+/** What `Http.fetch` does with a redirect: `Redirect.t`. */
 pub module Redirect = {
   /**
-  What `Http.fetch` does with a redirect, as `fetch`'s `redirect`:
-  follows it (`Follow`, at most 20), gives it as the answer (`Manual`),
-  or fails with `RedirectNotAllowed` (`Error`).
+  What `Http.fetch` does with a redirect, as `fetch`'s `redirect`: follows it
+  (`Follow`, at most 20), gives it as the answer (`Manual`), or fails with
+  `RedirectNotAllowed` (`Error`).
   */
   pub type t = Follow | Manual | Error
 }
@@ -814,17 +1007,15 @@ let rec follow = (
 }
 
 /**
-Sends a request to `url` and gives the answer, as WHATWG's `fetch`
-(D95): a 4xx or 5xx answer is `Ok` too, as `Response.ok` tells.
-`Error` is for the network, TLS, `~timeout` and redirects:
-- `~method` is `GET` without it, and JS's six methods are uppercased;
-- `~headers` are added to `host`, `accept` (any type) and
-  `user-agent: hex`, and replace them;
-- `~redirect` follows up to 20 redirects without it;
-- `~timeout` bounds all of it, redirects included, with `TimedOut`.
-Connections are kept per host and used again. A cancelled task stops
-its fetch. A GET or HEAD with a body, and a method or header that is
-not valid, panic, where JS throws a `TypeError`.
+`fetch(url, ~method=?, ~headers=?, ~body=?, ~redirect=?, ~timeout=?)` sends a request to `url` and returns the answer, as WHATWG's `fetch`: a 4xx or 5xx answer is `Ok` too, as `Response.ok` tells. `Error` is for the network, TLS, `timeout` and redirects. `method` is `GET` without it; `headers` are added to `host`, `accept` and `user-agent: hex`, and replace them; `redirect` follows up to 20 redirects without it; `timeout` bounds all of it, redirects included, with `TimedOut`. Connections are kept per host and used again. A GET or HEAD with a body, and a method or header that is not valid, panic, where JS throws a `TypeError`.
+
+## Examples
+
+```hex
+let routes = [("https://example.com/a", Http.text("hi"))]
+let (res, _) = Http.withMock(routes, () => Http.fetch("https://example.com/a"))
+res->Result.map(Http.Response.text) == Ok("hi")
+```
 */
 pub let fetch = (
   url: string,
@@ -878,11 +1069,16 @@ let mockBody: (mock, int) => bytes
 let unwind: () => 'a
 
 /**
-Runs `f` with `routes` answering its `Http.fetch` calls, and those of
-the tasks it starts, instead of the network: each URL, as `fetch`
-writes it, gets its answer, and a redirect in one is followed. Other
-tasks still use the network (stdlib §7). Gives what `f` gives and the
-requests it made, in order. A URL with no answer panics.
+`withMock(routes, f)` runs `f` with `routes` answering its `Http.fetch` calls, and those of the tasks it starts, instead of the network: each URL, as `fetch` writes it, gets its answer, and a redirect in one is followed. Other tasks still use the network. It returns what `f` returns and the requests it made, in order. A URL with no answer panics.
+
+## Examples
+
+```hex
+let routes = [("https://example.com/a", Http.text("hi"))]
+let (_, sent) = Http.withMock(routes, () => Http.fetch("https://example.com/a"))
+Array.length(sent) == 1
+sent[0].method == "GET"
+```
 */
 pub let withMock = (
   routes: array<(string, response)>,
@@ -948,26 +1144,80 @@ let made = (
   {raw, method, path: rawPath(raw), params: []}
 }
 
+/** Reading a request, and making one for `Http.test`. */
 pub module Request = {
-  /** The request's body as JSON. */
+  /**
+  `json(req)` returns the request's body as JSON, or `InvalidJson`.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.post("/j", req => {
+    Ok(Http.text(if Http.Request.json(req)->Result.isOk { "yes" } else { "no" }))
+  })
+  Http.test(app, Http.Request.post("/j", ~body="[1]"))->Http.Response.text == "yes"
+  Http.test(app, Http.Request.post("/j", ~body="["))->Http.Response.text == "no"
+  ```
+  */
   pub let json = (req: request): result<Json.t, httpError> =>
     parseJson(rawBody(req.raw))
 
-  /** The request's body. */
+  /**
+  `bytes(req)` returns the request's body.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.post("/b", req => {
+    Ok(Http.text(`${Bytes.length(Http.Request.bytes(req))}`))
+  })
+  Http.test(app, Http.Request.post("/b", ~body="abc"))->Http.Response.text == "3"
+  ```
+  */
   pub let bytes = (req: request): bytes => rawBodyBytes(req.raw)
 
-  /** The request's body as text; bytes that are not UTF-8 read as U+FFFD. */
+  /**
+  `text(req)` returns the request's body as text; bytes that are not UTF-8 read as U+FFFD.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.post("/t", req => Ok(Http.text(Http.Request.text(req))))
+  Http.test(app, Http.Request.post("/t", ~body="hi"))->Http.Response.text == "hi"
+  ```
+  */
   pub let text = (req: request): string => rawBody(req.raw)
 
-  /** The request's headers, names lowercased. */
+  /**
+  `headers(req)` returns the request's headers, names lowercased.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/h", req => {
+    let h = Http.Request.headers(req)
+    Ok(Http.text(Http.Headers.get(h, "x-id")->Option.getOr("none")))
+  })
+  let req = Http.Request.get("/h", ~headers=[("X-Id", "7")])
+  Http.test(app, req)->Http.Response.text == "7"
+  ```
+  */
   pub let headers = (req: request): headers =>
     HeaderList(Array.zip(rawHeaders(req.raw, true), rawHeaders(req.raw, false)))
 
   /**
-  The fields of the request's form, as JS's `request.formData()`: an
-  `application/x-www-form-urlencoded` body, or the text fields of a
-  `multipart/form-data` one. `InvalidForm` for another content-type or
-  a malformed body (D104).
+  `formData(req)` returns the fields of the request's form, as JS's `request.formData()`: an `application/x-www-form-urlencoded` body, or the text fields of a `multipart/form-data` one. `InvalidForm` for another content-type or a malformed body.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.post("/f", req => {
+    let form = Http.Request.formData(req)
+    Ok(Http.text(form->Result.map(f => Form.get(f, "a")->Option.getOr("-"))->Result.getOr("bad")))
+  })
+  let headers = [("content-type", "application/x-www-form-urlencoded")]
+  Http.test(app, Http.Request.post("/f", ~body="a=1&b=2", ~headers=headers))->Http.Response.text == "1"
+  ```
   */
   pub let formData = (req: request): result<Form.t, httpError> =>
     switch formRaw(req.raw, 2)->Array.at(0) {
@@ -977,58 +1227,145 @@ pub module Request = {
     }
 
   /**
-  Requests for `Http.test`: the target is a path, with its query if
-  any, and `~headers` are the request's.
+  `get(target, ~headers=?)` returns a `GET` request for `Http.test`: the target is a path, with its query if any, and `headers` are the request's.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+  Http.test(app, Http.Request.get("/hi")).status == 200
+  ```
   */
   pub let get = (
     target: string,
     ~headers: option<array<(string, string)>>=?,
   ): request => made("GET", target, "", headers)
+  /**
+  `post(target, ~body=?, ~headers=?)` returns a `POST` request for `Http.test`.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.post("/t", req => Ok(Http.text(Http.Request.text(req))))
+  Http.test(app, Http.Request.post("/t", ~body="hi"))->Http.Response.text == "hi"
+  ```
+  */
   pub let post = (
     target: string,
     ~body: option<string>=?,
     ~headers: option<array<(string, string)>>=?,
   ): request => made("POST", target, body->Option.getOr(""), headers)
+  /**
+  `patch(target, ~body=?, ~headers=?)` returns a `PATCH` request for `Http.test`.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.patch("/t", req => Ok(Http.text(Http.Request.text(req))))
+  Http.test(app, Http.Request.patch("/t", ~body="hi"))->Http.Response.text == "hi"
+  ```
+  */
   pub let patch = (
     target: string,
     ~body: option<string>=?,
     ~headers: option<array<(string, string)>>=?,
   ): request => made("PATCH", target, body->Option.getOr(""), headers)
+  /**
+  `delete(target, ~headers=?)` returns a `DELETE` request for `Http.test`.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.delete("/t", _ => Ok(Http.noContent()))
+  Http.test(app, Http.Request.delete("/t")).status == 204
+  ```
+  */
   pub let delete = (
     target: string,
     ~headers: option<array<(string, string)>>=?,
   ): request => made("DELETE", target, "", headers)
 }
 
+/** Reading an answer: `ok`, `text`, `json` and `bytes`. */
 pub module Response = {
-  /** An answer. */
+  /** An answer, as `Http.response`. */
   pub type t = response
 
-  /** Whether the status is from 200 to 299, as JS's `response.ok`. */
+  /**
+  `ok(res)` returns whether the status is from 200 to 299, as JS's `response.ok`.
+
+  ## Examples
+
+  ```hex
+  Http.Response.ok(Http.text("a")) == true
+  Http.Response.ok(Http.text("a", ~status=404)) == false
+  ```
+  */
   pub let ok = (res: response): bool => res.status >= 200 && res.status <= 299
 
-  /** The body as text; bytes that are not UTF-8 read as U+FFFD, as in JS. */
+  /**
+  `text(res)` returns the body as text; bytes that are not UTF-8 read as U+FFFD, as in JS.
+
+  ## Examples
+
+  ```hex
+  Http.Response.text(Http.text("hi")) == "hi"
+  ```
+  */
   pub let text = (res: response): string => lossy(bodyBytes(res.body))
 
-  /** The body as JSON, or `InvalidJson` with what is wrong with it. */
+  /**
+  `json(res)` returns the body as JSON, or `InvalidJson` with what is wrong with it.
+
+  ## Examples
+
+  ```hex
+  Http.Response.json(Http.json(Json.int(1)))->Result.map(Json.print) == Ok("1")
+  Http.Response.json(Http.text("["))->Result.isError == true
+  ```
+  */
   pub let json = (res: response): result<Json.t, httpError> =>
     parseJson(lossy(bodyBytes(res.body)))
 
-  /** The body, a page rendered. */
+  /**
+  `bytes(res)` returns the body, a page rendered.
+
+  ## Examples
+
+  ```hex
+  Http.Response.bytes(Http.text("hi")) == Bytes.fromString("hi")
+  ```
+  */
   pub let bytes = (res: response): bytes => bodyBytes(res.body)
 }
 
+/** HTTP headers, as JS's `Headers`: `fromArray`, `get`, `has`, `entries`, `append`, `set` and `delete`. */
 pub module Headers = {
   /** HTTP headers. */
   pub type t = headers
 
-  /** Headers from name and value pairs, as `new Headers(pairs)`. */
+  /**
+  `fromArray(pairs)` returns headers from name and value pairs, as `new Headers(pairs)`.
+
+  ## Examples
+
+  ```hex
+  Http.Headers.fromArray([("X-Id", "7")])->Http.Headers.get("x-id") == Some("7")
+  ```
+  */
   pub let fromArray = (pairs: array<(string, string)>): headers =>
     headersOf(pairs)
 
   /**
-  Every value of `name`, in any case, joined with `, `; `None` when
-  there is none.
+  `get(h, name)` returns every value of `name`, in any case, joined with `, `; `None` when there is none.
+
+  ## Examples
+
+  ```hex
+  let h = Http.Headers.fromArray([("Accept", "a"), ("accept", "b"), ("X-Id", "7")])
+  Http.Headers.get(h, "ACCEPT") == Some("a, b")
+  Http.Headers.get(h, "none") == None
+  ```
   */
   pub let get = (h: headers, name: string): option<string> => {
     let values = valuesOf(h, name)
@@ -1039,13 +1376,29 @@ pub module Headers = {
     }
   }
 
-  /** Whether `name`, in any case, has a value. */
+  /**
+  `has(h, name)` returns whether `name`, in any case, has a value.
+
+  ## Examples
+
+  ```hex
+  let h = Http.Headers.fromArray([("Accept", "a"), ("accept", "b"), ("X-Id", "7")])
+  Http.Headers.has(h, "x-id") == true
+  Http.Headers.has(h, "x-no") == false
+  ```
+  */
   pub let has = (h: headers, name: string): bool =>
     Array.length(valuesOf(h, name)) > 0
 
   /**
-  The headers sorted by name, the values of a name joined as `get`
-  joins them, but each `set-cookie` on its own, as JS's `entries`.
+  `entries(h)` returns the headers sorted by name, the values of a name joined as `get` joins them, but each `set-cookie` on its own, as JS's `entries`.
+
+  ## Examples
+
+  ```hex
+  let h = Http.Headers.fromArray([("Accept", "a"), ("accept", "b"), ("X-Id", "7")])
+  Http.Headers.entries(h) == [("accept", "a, b"), ("x-id", "7")]
+  ```
   */
   pub let entries = (h: headers): array<(string, string)> => {
     let sorted = pairsOf(h)->Array.toSorted(((a, _), (b, _)) => compare(a, b))
@@ -1066,22 +1419,60 @@ pub module Headers = {
     out
   }
 
-  /** Adds a value of `name` after the others. */
+  /**
+  `append(h, name, value)` adds a value of `name` after the others.
+
+  ## Examples
+
+  ```hex
+  let mut h = Http.Headers.fromArray([("Accept", "a"), ("accept", "b"), ("X-Id", "7")])
+  h->Http.Headers.append("x-id", "8")
+  Http.Headers.get(h, "x-id") == Some("7, 8")
+  ```
+  */
   @inout(0)
   pub let append: (headers, string, string) => unit
 
-  /** Makes `value` the only value of `name`. */
+  /**
+  `set(h, name, value)` makes `value` the only value of `name`.
+
+  ## Examples
+
+  ```hex
+  let mut h = Http.Headers.fromArray([("Accept", "a"), ("accept", "b"), ("X-Id", "7")])
+  h->Http.Headers.set("accept", "c")
+  Http.Headers.get(h, "accept") == Some("c")
+  ```
+  */
   @inout(0)
   pub let set: (headers, string, string) => unit
 
-  /** Removes every value of `name`. */
+  /**
+  `delete(h, name)` removes every value of `name`.
+
+  ## Examples
+
+  ```hex
+  let mut h = Http.Headers.fromArray([("Accept", "a"), ("accept", "b"), ("X-Id", "7")])
+  h->Http.Headers.delete("accept")
+  Http.Headers.has(h, "accept") == false
+  ```
+  */
   @inout(0)
   pub let delete: (headers, string) => unit
 }
 
+/** Middleware that comes with `Http`: `logger`. */
 pub module Middleware = {
-  // Logs each request when its answer is ready (D48):
-  // `msg=request method=GET path=/todos status=200 duration=1.24ms`.
+  /**
+  `logger(req, next)` logs each request when its answer is ready: `msg=request method=GET path=/todos status=200 duration=1.24ms`.
+
+  ## Examples
+
+  ```hex ignore
+  let app = Http.router()->Http.use(Http.Middleware.logger)
+  ```
+  */
   pub let logger = (req: request, next: request => response): response => {
     let started = Time.now()
     let res = next(req)

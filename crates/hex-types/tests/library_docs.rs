@@ -16,12 +16,7 @@ use hex_types::stdlib;
 /// The files whose items are not all documented yet, as they are named
 /// under `lib/`. A file here is not checked. The modules are documented a
 /// few at a time: when one is done, its line goes, and the test says so.
-const NOT_DONE: &[&str] = &[
-    "hex/Attr.hex",
-    "hex/Html.hex",
-    "hex/Http.hex",
-    "hex/Postgres.hex",
-];
+const NOT_DONE: &[&str] = &["hex/Attr.hex", "hex/Html.hex"];
 
 /// What a `pub` item is, for what its documentation must have.
 #[derive(Clone, Copy, PartialEq)]
