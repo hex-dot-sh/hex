@@ -10,6 +10,12 @@
 // time. Setters change a `let mut` date in place (D9), and normalize as
 // JavaScript does: `setDate(32)` in January is the 1st of February.
 
+/**
+A moment as JavaScript's `Date` shows it, in local time or in UTC, as the
+milliseconds since 1970-01-01T00:00:00Z, at most 8.64e15 either way. There is
+no invalid date: `fromString` gives an `option`, and a value outside the range
+panics.
+*/
 pub opaque type t = {ms: int}
 
 let msPerDay = 86400000
@@ -123,22 +129,50 @@ let fromUtc = (p: parts): t =>
 // A year from 0 to 99 is 1900 to 1999, as in JavaScript.
 let fullYear = (year: int): int => if year >= 0 && year <= 99 { 1900 + year } else { year }
 
-/** The milliseconds since 1970 now, as JavaScript's `Date.now()`. */
+/**
+`now()` returns the milliseconds since 1970 now, as JavaScript's `Date.now()`.
+
+## Examples
+
+```hex
+Date.now() > 1700000000000
+```
+*/
 pub let now = (): int => floorDiv(wallClock(), 1000000)
 
-/** The date now, as JavaScript's `new Date()`. */
+/**
+`make()` returns the date now, as JavaScript's `new Date()`.
+
+## Examples
+
+```hex
+Date.getTime(Date.make()) > 1700000000000
+```
+*/
 pub let make = (): t => {ms: now()}
 
 /**
-The date `ms` milliseconds after 1970-01-01T00:00:00Z, as JavaScript's
-`new Date(ms)`. Panics outside ±8.64e15.
+`fromTime(ms)` returns the date `ms` milliseconds after 1970-01-01T00:00:00Z, as JavaScript's `new Date(ms)`. Panics outside ±8.64e15.
+
+## Examples
+
+```hex
+Date.fromTime(0)->Date.toISOString == "1970-01-01T00:00:00.000Z"
+```
 */
 pub let fromTime = (ms: int): t => clip(ms)
 
 /**
-The date of a local time, as JavaScript's `new Date(year, month, ...)`:
-`month` from 0, and every part carried over when it is out of its
-range. A year from 0 to 99 is 1900 to 1999.
+`local(year, month, ~day=?, ~hours=?, ~minutes=?, ~seconds=?, ~ms=?)` returns the date of a local time, as JavaScript's `new Date(year, month, ...)`: `month` from 0, and every part carried over when it is out of its range. A year from 0 to 99 is 1900 to 1999.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 0, ~day=32)
+Date.getMonth(d) == 1
+Date.getDate(d) == 1
+Date.getFullYear(Date.local(99, 0)) == 1999
+```
 */
 pub let local = (
   year: int,
@@ -151,8 +185,14 @@ pub let local = (
 ): t => clip(localToUtc(compose(fullYear(year), month, day, hours, minutes, seconds, ms)))
 
 /**
-The date of a time in UTC, as JavaScript's `Date.UTC(year, month,
-...)`, but a date rather than a number.
+`utc(year, month, ~day=?, ~hours=?, ~minutes=?, ~seconds=?, ~ms=?)` returns the date of a time in UTC, as JavaScript's `Date.UTC(year, month, ...)`, but a date rather than a number.
+
+## Examples
+
+```hex
+let d = Date.utc(2024, 2, ~day=7, ~hours=10)
+Date.toISOString(d) == "2024-03-07T10:00:00.000Z"
+```
 */
 pub let utc = (
   year: int,
@@ -164,67 +204,406 @@ pub let utc = (
   ~ms: int=0,
 ): t => clip(compose(fullYear(year), month, day, hours, minutes, seconds, ms))
 
-/** The milliseconds since 1970. */
+/**
+`getTime(d)` returns the milliseconds since 1970.
+
+## Examples
+
+```hex
+Date.getTime(Date.fromTime(42)) == 42
+```
+*/
 pub let getTime = (d: t): int => d.ms
 
+/**
+`getFullYear(d)` returns the year of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getFullYear(d) == 2024
+```
+*/
 pub let getFullYear = (d: t): int => localParts(d).year
-/** From 0 for January. */
+/**
+`getMonth(d)` returns the month, from 0 of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getMonth(d) == 2
+```
+*/
 pub let getMonth = (d: t): int => localParts(d).month
-/** The day of the month, from 1. */
+/**
+`getDate(d)` returns the day of the month of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getDate(d) == 7
+```
+*/
 pub let getDate = (d: t): int => localParts(d).date
-/** The day of the week, from 0 for Sunday. */
+/**
+`getDay(d)` returns the day of the week, from 0 for Sunday of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getDay(d) == 4
+```
+*/
 pub let getDay = (d: t): int => localParts(d).day
+/**
+`getHours(d)` returns the hours of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getHours(d) == 10
+```
+*/
 pub let getHours = (d: t): int => localParts(d).hours
+/**
+`getMinutes(d)` returns the minutes of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getMinutes(d) == 0
+```
+*/
 pub let getMinutes = (d: t): int => localParts(d).minutes
+/**
+`getSeconds(d)` returns the seconds of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getSeconds(d) == 0
+```
+*/
 pub let getSeconds = (d: t): int => localParts(d).seconds
+/**
+`getMilliseconds(d)` returns the milliseconds of `d` in local time.
+
+## Examples
+
+```hex
+let d = Date.local(2024, 2, ~day=7, ~hours=10)
+Date.getMilliseconds(d) == 0
+```
+*/
 pub let getMilliseconds = (d: t): int => localParts(d).ms
 
+/**
+`getUTCFullYear(d)` returns the year of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCFullYear(d) == 2024
+```
+*/
 pub let getUTCFullYear = (d: t): int => partsOf(d.ms).year
+/**
+`getUTCMonth(d)` returns the month, from 0 of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCMonth(d) == 2
+```
+*/
 pub let getUTCMonth = (d: t): int => partsOf(d.ms).month
+/**
+`getUTCDate(d)` returns the day of the month of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCDate(d) == 7
+```
+*/
 pub let getUTCDate = (d: t): int => partsOf(d.ms).date
+/**
+`getUTCDay(d)` returns the day of the week, from 0 for Sunday of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCDay(d) == 4
+```
+*/
 pub let getUTCDay = (d: t): int => partsOf(d.ms).day
+/**
+`getUTCHours(d)` returns the hours of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCHours(d) == 10
+```
+*/
 pub let getUTCHours = (d: t): int => partsOf(d.ms).hours
+/**
+`getUTCMinutes(d)` returns the minutes of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCMinutes(d) == 20
+```
+*/
 pub let getUTCMinutes = (d: t): int => partsOf(d.ms).minutes
+/**
+`getUTCSeconds(d)` returns the seconds of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCSeconds(d) == 30
+```
+*/
 pub let getUTCSeconds = (d: t): int => partsOf(d.ms).seconds
+/**
+`getUTCMilliseconds(d)` returns the milliseconds of `d` in UTC.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.getUTCMilliseconds(d) == 123
+```
+*/
 pub let getUTCMilliseconds = (d: t): int => partsOf(d.ms).ms
 
 /**
-Minutes from local time to UTC, positive west of Greenwich, as in
-JavaScript: -420 in Jakarta, 300 in New York in winter. An offset with
-seconds, from before standard time, is rounded toward zero.
+`getTimezoneOffset(d)` returns the minutes from local time to UTC, positive west of Greenwich, as in JavaScript: -420 in Jakarta, 300 in New York in winter. An offset with seconds, from before standard time, is rounded toward zero.
+
+## Examples
+
+```hex ignore
+Date.getTimezoneOffset(Date.fromTime(0))
+```
 */
 pub let getTimezoneOffset = (d: t): int => 0 - utcOffset(d.ms) / msPerMinute
 
 // The setters: each changes the caller's `let mut` date (D9), through the
 // `with...` function of the same name, which gives the changed date.
+
+/**
+`setTime(d, value)` changes the date to `value` milliseconds since 1970.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setTime(0)
+Date.getTime(d) == 0
+```
+*/
 @inout(0)
 pub let setTime: (t, int) => unit
+/**
+`setFullYear(d, value)` changes the year, in local time.
+
+## Examples
+
+```hex
+let mut d = Date.local(2024, 2, ~day=7, ~hours=10)
+d->Date.setFullYear(2030)
+Date.getFullYear(d) == 2030
+```
+*/
 @inout(0)
 pub let setFullYear: (t, int) => unit
+/**
+`setMonth(d, value)` changes the month (from 0), in local time.
+
+## Examples
+
+```hex
+let mut d = Date.local(2024, 2, ~day=7, ~hours=10)
+d->Date.setMonth(0)
+Date.getMonth(d) == 0
+```
+*/
 @inout(0)
 pub let setMonth: (t, int) => unit
+/**
+`setDate(d, value)` changes the day of the month, in local time; a day past the month's end carries over into the next one.
+
+## Examples
+
+```hex
+let mut d = Date.local(2024, 2, ~day=7, ~hours=10)
+d->Date.setDate(32)
+Date.getMonth(d) == 3
+Date.getDate(d) == 1
+```
+*/
 @inout(0)
 pub let setDate: (t, int) => unit
+/**
+`setHours(d, value)` changes the hours, in local time; an hour past the day carries over.
+
+## Examples
+
+```hex
+let mut d = Date.local(2024, 2, ~day=7, ~hours=10)
+d->Date.setHours(25)
+Date.getDate(d) == 8
+Date.getHours(d) == 1
+```
+*/
 @inout(0)
 pub let setHours: (t, int) => unit
+/**
+`setMinutes(d, value)` changes the minutes, in local time.
+
+## Examples
+
+```hex
+let mut d = Date.local(2024, 2, ~day=7, ~hours=10)
+d->Date.setMinutes(30)
+Date.getMinutes(d) == 30
+```
+*/
 @inout(0)
 pub let setMinutes: (t, int) => unit
+/**
+`setSeconds(d, value)` changes the seconds, in local time.
+
+## Examples
+
+```hex
+let mut d = Date.local(2024, 2, ~day=7, ~hours=10)
+d->Date.setSeconds(45)
+Date.getSeconds(d) == 45
+```
+*/
 @inout(0)
 pub let setSeconds: (t, int) => unit
+/**
+`setMilliseconds(d, value)` changes the milliseconds, in local time.
+
+## Examples
+
+```hex
+let mut d = Date.local(2024, 2, ~day=7, ~hours=10)
+d->Date.setMilliseconds(500)
+Date.getMilliseconds(d) == 500
+```
+*/
 @inout(0)
 pub let setMilliseconds: (t, int) => unit
+/**
+`setUTCFullYear(d, value)` changes the year, in UTC.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setUTCFullYear(2030)
+Date.getUTCFullYear(d) == 2030
+```
+*/
 @inout(0)
 pub let setUTCFullYear: (t, int) => unit
+/**
+`setUTCMonth(d, value)` changes the month (from 0), in UTC.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setUTCMonth(0)
+Date.getUTCMonth(d) == 0
+```
+*/
 @inout(0)
 pub let setUTCMonth: (t, int) => unit
+/**
+`setUTCDate(d, value)` changes the day of the month, in UTC; a day past the month's end carries over into the next one.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setUTCDate(32)
+Date.getUTCMonth(d) == 3
+Date.getUTCDate(d) == 1
+```
+*/
 @inout(0)
 pub let setUTCDate: (t, int) => unit
+/**
+`setUTCHours(d, value)` changes the hours, in UTC; an hour past the day carries over.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setUTCHours(25)
+Date.getUTCDate(d) == 8
+Date.getUTCHours(d) == 1
+```
+*/
 @inout(0)
 pub let setUTCHours: (t, int) => unit
+/**
+`setUTCMinutes(d, value)` changes the minutes, in UTC.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setUTCMinutes(30)
+Date.getUTCMinutes(d) == 30
+```
+*/
 @inout(0)
 pub let setUTCMinutes: (t, int) => unit
+/**
+`setUTCSeconds(d, value)` changes the seconds, in UTC.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setUTCSeconds(45)
+Date.getUTCSeconds(d) == 45
+```
+*/
 @inout(0)
 pub let setUTCSeconds: (t, int) => unit
+/**
+`setUTCMilliseconds(d, value)` changes the milliseconds, in UTC.
+
+## Examples
+
+```hex
+let mut d = Date.fromTime(1709806830123)
+d->Date.setUTCMilliseconds(500)
+Date.getUTCMilliseconds(d) == 500
+```
+*/
 @inout(0)
 pub let setUTCMilliseconds: (t, int) => unit
 
@@ -247,9 +626,14 @@ let withUTCMilliseconds = (d: t, n: int): t => fromUtc({...partsOf(d.ms), ms: n}
 let pad = (n: int, width: int): string => `${n}`->String.padStart(width, "0")
 
 /**
-The date in UTC as ISO 8601, as JavaScript writes it:
-`2024-03-07T10:20:30.123Z`, or `+275760-09-13T00:00:00.000Z` for a
-year outside 0 to 9999.
+`toISOString(d)` returns the date in UTC as ISO 8601, as JavaScript writes it: `2024-03-07T10:20:30.123Z`, or `+275760-09-13T00:00:00.000Z` for a year outside 0 to 9999.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.toISOString(d) == "2024-03-07T10:20:30.123Z"
+```
 */
 pub let toISOString = (d: t): string => {
   let p = partsOf(d.ms)
@@ -288,11 +672,16 @@ let charAt = (cs: array<char>, at: int): option<char> =>
   if at < Array.length(cs) { Some(cs[at]) } else { None }
 
 /**
-The date of an ISO 8601 text, as JavaScript reads it: `2024-03-07`,
-`2024-03`, `2024`, `2024-03-07T10:20`, with `:30`, `.123` and `Z` or an
-offset such as `+07:00` or `-0230`, and years such as `+002024` or
-`-000001`. A date alone is UTC; a time without an offset is local.
-`None` for anything else, or a date outside the range.
+`fromString(text)` returns the date of an ISO 8601 text, as JavaScript reads it: `2024-03-07`, `2024-03`, `2024`, `2024-03-07T10:20`, with `:30`, `.123` and `Z` or an offset such as `+07:00` or `-0230`, and years such as `+002024` or `-000001`. A date alone is UTC; a time without an offset is local. `None` for anything else, or a date outside the range.
+
+## Examples
+
+```hex
+Date.fromString("2024-03-07T10:20:30.123Z")->Option.map(Date.getTime) == Some(1709806830123)
+Date.fromString("2024-03-07")->Option.map(Date.getTime) == Some(1709769600000)
+Date.fromString("2024-03-07T10:20:30+07:00")->Option.map(Date.getTime) == Some(1709781630000)
+Date.fromString("tomorrow") == None
+```
 */
 pub let fromString = (text: string): option<t> => {
   let cs = text->String.chars
