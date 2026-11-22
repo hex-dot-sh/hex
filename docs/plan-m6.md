@@ -855,6 +855,11 @@ cek Linux hanya diperlukan di T226.
 
 ### F1. Stdlib murni
 
+**Selesai; cek penuh akhir fase lolos (2026-11-22):** `bench/check.sh`
+penuh di macOS tanpa regresi, Linux penuh di arm64, dan Linux x86-64
+(diemulasi) dengan satu perbaikan untuk `Process` dan satu sifat emulator
+yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
+
 - [x] **T155: `Path`** (stdlib §4, D108): fungsi murni seperti Node
   `path`, dengan aturan POSIX (Windows ditunda, D113). Test: tabel
   kasus dibandingkan dengan Node (`path.posix` dan `path.win32`).
@@ -1113,6 +1118,10 @@ cek Linux hanya diperlukan di T226.
     di luar). 17 contoh doc di `Process` dan 5 unit test runtime.
     `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
     --quick` lolos di Linux arm64 (dengan `CARGO_BUILD_JOBS=2`).
+  - **Sesudah cek akhir fase F1** (2026-11-22): child dimulai dengan
+    `fork` dan `exec`, bukan `posix_spawn` (D163), karena di Linux x86-64
+    yang diemulasi Docker program yang tidak ada tidak menjadi
+    `NotFound`. Lihat "Cek akhir fase F1" di `docs/bench/m6.md`.
 - [x] **T204a: `Fs.readBytes` dan `Fs.writeBytes`** (stdlib §4, D123),
   dipisah dari T204 dan dikerjakan lebih dulu atas permintaan Damaera
   (2026-11-22), supaya gambar dan data biner lain bisa ditulis dalam satu

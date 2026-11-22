@@ -5,7 +5,11 @@
 //! its pipes are made close-on-exec, the program is looked up on `PATH`
 //! (the child's own `PATH` when `~env` replaces it, as Node does), and an
 //! `exec` that fails comes back as the error it was, so a program that is
-//! not there is `NotFound` and not a panic. The child starts with no
+//! not there is `NotFound` and not a panic. For that the child is started
+//! with `fork` and `exec`, whose failure comes back through a close-on-exec
+//! pipe, not with glibc's `posix_spawn`: under x86-64 emulation (an amd64
+//! container on an arm64 Mac) `posix_spawn` cannot tell that `exec`
+//! failed, and a missing program would start and exit with 127. The child starts with no
 //! signal blocked and `SIGPIPE` back to its default, even though the
 //! runtime ignores `SIGPIPE` (Node does the same).
 //!
@@ -33,6 +37,7 @@
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -392,6 +397,13 @@ pub fn process_spawn(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Any `pre_exec` makes std use `fork` and `exec` instead of
+    // `posix_spawn` (see the module's notes).
+    // SAFETY: the closure does nothing, so it is safe between `fork` and
+    // `exec`.
+    unsafe {
+        command.pre_exec(|| Ok(()));
+    }
     if !cwd.is_empty() {
         // Checked first: the system says `ENOENT` for a missing folder as
         // for a missing program, and the program would be blamed.

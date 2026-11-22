@@ -4492,6 +4492,15 @@ Masih di sini (2026-11-14):
     URL tanpa jawaban di `Http.withMock`, supaya kode untuk program yang
     tidak terpasang bisa diuji. Proses mock sudah selesai: `kill` memberi
     `false`, `pid` memberi 0, dan `read` memberi seluruh output sekaligus.
+  - **Cara memulai proses** (ditambahkan sesudah cek akhir fase F1,
+    2026-11-22): child dimulai dengan `fork` dan `exec`, bukan
+    `posix_spawn` dari glibc, seperti libuv di Node. Di bawah emulasi
+    x86-64 (container amd64 di Mac arm64, yang sering dipakai untuk
+    develop), `posix_spawn` tidak bisa melihat `exec` yang gagal:
+    program yang tidak ada malah berjalan lalu keluar dengan 127, dan
+    `NotFound` hilang. Program Rust biasa dengan `Command` kena hal yang
+    sama, jadi ini bukan kesalahan Hex. Harganya: `fork` sedikit lebih
+    mahal daripada `posix_spawn` untuk proses yang memorinya besar.
 - **Yang diubah:** stdlib §4: satu baris tentang `run`, `Failed`, sinyal
   dan `wait`; §7: `withMock` memberi juga daftar proses yang dijalankan.
   Dikerjakan di T161.
