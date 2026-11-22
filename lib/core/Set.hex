@@ -3,8 +3,19 @@
 // the compiler calls `included`, `excluded` and `cleared` and writes the
 // set back (D9). Show follows the collection form in D48.
 
+/** A set of distinct values in insertion order, as JavaScript's `Set`. It is changed in place through `let mut`. */
 pub opaque type t<'a> = Map.t<'a, unit>
 
+/**
+`make()` returns an empty set.
+
+## Examples
+
+```hex
+let s: Set.t<int> = Set.make()
+Set.size(s) == 0
+```
+*/
 pub let make = (): t<'a> => Map.make()
 
 let included = (mut set: t<'a>, value: 'a): t<'a> where 'a: Hash, 'a: Eq => {
@@ -23,42 +34,140 @@ let excluded = (
 // What `clear` writes back: an empty set.
 let cleared = (_set: t<'a>): t<'a> => make()
 
+/**
+`add(set, value)` adds `value` when it is not there yet (`Set.add` in JS).
+
+## Examples
+
+```hex
+let mut s = Set.make()
+s->Set.add(1)
+s->Set.add(1)
+Set.size(s) == 1
+```
+*/
 @inout(0)
 pub let add: (t<'a>, 'a) => unit where 'a: Hash, 'a: Eq
 
-// Whether `value` was there.
+/**
+`delete(set, value)` removes `value` and returns whether it was there (`Set.delete` in JS).
+
+## Examples
+
+```hex
+let mut s = Set.fromArray([1, 2])
+s->Set.delete(1) == true
+s->Set.delete(1) == false
+```
+*/
 @inout(0)
 pub let delete: (t<'a>, 'a) => bool where 'a: Hash, 'a: Eq
 
+/**
+`clear(set)` removes every value (`Set.clear` in JS).
+
+## Examples
+
+```hex
+let mut s = Set.fromArray([1, 2])
+s->Set.clear
+Set.size(s) == 0
+```
+*/
 @inout(0)
 pub let clear: t<'a> => unit
 
+/**
+`has(set, value)` returns whether `value` is in `set` (`Set.has` in JS).
+
+## Examples
+
+```hex
+let s = Set.fromArray([1, 2])
+Set.has(s, 1) == true
+Set.has(s, 3) == false
+```
+*/
 pub let has = (set: t<'a>, value: 'a): bool where 'a: Hash, 'a: Eq =>
   Map.has(set, value)
 
+/**
+`size(set)` returns how many values `set` has (`Set.size` in JS).
+
+## Examples
+
+```hex
+Set.size(Set.fromArray([1, 2, 2])) == 2
+```
+*/
 pub let size = (set: t<'a>): int => Map.size(set)
 
-// The values in insertion order.
+/**
+`values(set)` returns the values in insertion order, as an array (`Set.values` in JS).
+
+## Examples
+
+```hex
+Set.fromArray([3, 1, 3, 2])->Set.values == [3, 1, 2]
+```
+*/
 pub let values = (set: t<'a>): array<'a> => Map.keys(set)
 
+/**
+`forEach(set, f)` calls `f(value)` for each value in insertion order (`Set.forEach` in JS).
+
+## Examples
+
+```hex
+let s = Set.fromArray([1, 2, 3])
+let mut total = 0
+s->Set.forEach(v => total = total + v)
+total == 6
+```
+*/
 pub let forEach = (set: t<'a>, f: 'a => unit): unit => {
   for value in values(set) { f(value) }
 }
 
+/**
+`fromArray(values)` returns a set of the values of the array, without repeats (`new Set(values)` in JS).
+
+## Examples
+
+```hex
+Set.fromArray([1, 2, 1])->Set.values == [1, 2]
+```
+*/
 pub let fromArray = (values: array<'a>): t<'a> where 'a: Hash, 'a: Eq => {
   let mut set = make()
   for value in values { set->add(value) }
   set
 }
 
-// The values of `a`, then those of `b` that `a` lacks (ES2025).
+/**
+`union(a, b)` returns the values of `a`, then those of `b` that `a` lacks (`Set.union` in ES2025).
+
+## Examples
+
+```hex
+Set.union(Set.fromArray([1, 2]), Set.fromArray([2, 3]))->Set.values == [1, 2, 3]
+```
+*/
 pub let union = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
   let mut out = a
   for value in values(b) { out->add(value) }
   out
 }
 
-// The values of `a` that are also in `b`, in `a`'s order.
+/**
+`intersection(a, b)` returns the values of `a` that are also in `b`, in `a`'s order (`Set.intersection` in ES2025).
+
+## Examples
+
+```hex
+Set.intersection(Set.fromArray([1, 2, 3]), Set.fromArray([3, 2]))->Set.values == [2, 3]
+```
+*/
 pub let intersection = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
   let mut out = make()
   for value in values(a) {
@@ -67,7 +176,15 @@ pub let intersection = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
   out
 }
 
-// The values of `a` that are not in `b`, in `a`'s order.
+/**
+`difference(a, b)` returns the values of `a` that are not in `b`, in `a`'s order (`Set.difference` in ES2025).
+
+## Examples
+
+```hex
+Set.difference(Set.fromArray([1, 2, 3]), Set.fromArray([2]))->Set.values == [1, 3]
+```
+*/
 pub let difference = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
   let mut out = make()
   for value in values(a) {
@@ -76,6 +193,16 @@ pub let difference = (a: t<'a>, b: t<'a>): t<'a> where 'a: Hash, 'a: Eq => {
   out
 }
 
+/**
+`isSubsetOf(a, b)` returns whether every value of `a` is in `b` (`Set.isSubsetOf` in ES2025).
+
+## Examples
+
+```hex
+Set.isSubsetOf(Set.fromArray([1]), Set.fromArray([1, 2])) == true
+Set.isSubsetOf(Set.fromArray([3]), Set.fromArray([1, 2])) == false
+```
+*/
 pub let isSubsetOf = (a: t<'a>, b: t<'a>): bool where 'a: Hash, 'a: Eq => {
   for value in values(a) {
     if !has(b, value) { return false }

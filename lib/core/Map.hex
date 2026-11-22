@@ -12,6 +12,7 @@
 
 type entry<'k, 'v> = {key: 'k, value: 'v}
 
+/** A hash table in insertion order, as JavaScript's `Map`. It is changed in place through `let mut`. */
 pub opaque type t<'k, 'v> = {
   mut slots: array<int>,
   mut entries: array<option<entry<'k, 'v>>>,
@@ -19,6 +20,16 @@ pub opaque type t<'k, 'v> = {
   mut count: int,
 }
 
+/**
+`make()` returns an empty map.
+
+## Examples
+
+```hex
+let m: Map.t<string, int> = Map.make()
+Map.size(m) == 0
+```
+*/
 pub let make = (): t<'k, 'v> => {slots: [], entries: [], used: 0, count: 0}
 
 let holds = (item: option<entry<'k, 'v>>, key: 'k): bool where 'k: Eq =>
@@ -143,6 +154,18 @@ let without = (
   (map, true)
 }
 
+/**
+`get(map, key)` returns `Some(value)` for `key`, and `None` when it is absent, where JS's `Map.get` gives `undefined`.
+
+## Examples
+
+```hex
+let mut m = Map.make()
+m->Map.set("a", 1)
+m->Map.get("a") == Some(1)
+m->Map.get("b") == None
+```
+*/
 pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq => {
   let (_, index) = locate(map, key)
   if index < 0 { return None }
@@ -152,39 +175,141 @@ pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq => {
   }
 }
 
+/**
+`set(map, key, value)` adds `key` with `value`, or replaces the value of `key` and keeps its place (`Map.set` in JS).
+
+## Examples
+
+```hex
+let mut m = Map.make()
+m->Map.set("a", 1)
+m->Map.set("a", 2)
+m->Map.get("a") == Some(2)
+Map.size(m) == 1
+```
+*/
 @inout(0)
 pub let set: (t<'k, 'v>, 'k, 'v) => unit where 'k: Hash, 'k: Eq
 
-// Whether `key` was there.
+/**
+`delete(map, key)` removes `key` and returns whether it was there (`Map.delete` in JS).
+
+## Examples
+
+```hex
+let mut m = Map.fromEntries([("a", 1)])
+m->Map.delete("a") == true
+m->Map.delete("a") == false
+Map.size(m) == 0
+```
+*/
 @inout(0)
 pub let delete: (t<'k, 'v>, 'k) => bool where 'k: Hash, 'k: Eq
 
+/**
+`clear(map)` removes every entry (`Map.clear` in JS).
+
+## Examples
+
+```hex
+let mut m = Map.fromEntries([("a", 1), ("b", 2)])
+m->Map.clear
+Map.size(m) == 0
+```
+*/
 @inout(0)
 pub let clear: t<'k, 'v> => unit
 
+/**
+`has(map, key)` returns whether `key` is in `map` (`Map.has` in JS).
+
+## Examples
+
+```hex
+let m = Map.fromEntries([("a", 1)])
+Map.has(m, "a") == true
+Map.has(m, "b") == false
+```
+*/
 pub let has = (map: t<'k, 'v>, key: 'k): bool where 'k: Hash, 'k: Eq => {
   let (_, index) = locate(map, key)
   index >= 0
 }
 
+/**
+`keys(map)` returns the keys in insertion order (`Map.keys` in JS, as an array).
+
+## Examples
+
+```hex
+Map.fromEntries([("b", 1), ("a", 2)])->Map.keys == ["b", "a"]
+```
+*/
 pub let keys = (map: t<'k, 'v>): array<'k> =>
   live(map)->Array.map((entry: entry<'k, 'v>) => entry.key)
 
+/**
+`values(map)` returns the values in insertion order (`Map.values` in JS, as an array).
+
+## Examples
+
+```hex
+Map.fromEntries([("b", 1), ("a", 2)])->Map.values == [1, 2]
+```
+*/
 pub let values = (map: t<'k, 'v>): array<'v> =>
   live(map)->Array.map((entry: entry<'k, 'v>) => entry.value)
 
+/**
+`entries(map)` returns the `(key, value)` pairs in insertion order (`Map.entries` in JS).
+
+## Examples
+
+```hex
+Map.fromEntries([("b", 1), ("a", 2)])->Map.entries == [("b", 1), ("a", 2)]
+```
+*/
 pub let entries = (map: t<'k, 'v>): array<('k, 'v)> =>
   live(map)->Array.map((entry: entry<'k, 'v>) => (entry.key, entry.value))
 
-// The value comes first, as in JavaScript.
+/**
+`forEach(map, f)` calls `f(value, key)` for each entry in insertion order. The value comes first, as in JS's `Map.forEach`.
+
+## Examples
+
+```hex
+let m = Map.fromEntries([("a", 1), ("b", 2)])
+let mut total = 0
+m->Map.forEach((v, _k) => total = total + v)
+total == 3
+```
+*/
 pub let forEach = (map: t<'k, 'v>, f: ('v, 'k) => unit): unit => {
   for entry in live(map) { f(entry.value, entry.key) }
 }
 
+/**
+`size(map)` returns how many entries `map` has (`Map.size` in JS).
+
+## Examples
+
+```hex
+Map.size(Map.fromEntries([("a", 1), ("b", 2)])) == 2
+```
+*/
 pub let size = (map: t<'k, 'v>): int => map.count
 
-// A later pair with the same key replaces the earlier value and keeps the
-// first one's place, as `new Map(pairs)` does.
+/**
+`fromEntries(pairs)` returns a map of the `(key, value)` pairs. A later pair with the same key replaces the value and keeps the first one's place (`new Map(pairs)` in JS).
+
+## Examples
+
+```hex
+let m = Map.fromEntries([("a", 1), ("b", 2), ("a", 3)])
+Map.keys(m) == ["a", "b"]
+Map.get(m, "a") == Some(3)
+```
+*/
 pub let fromEntries = (
   pairs: array<('k, 'v)>,
 ): t<'k, 'v> where 'k: Hash, 'k: Eq => {
