@@ -1,0 +1,157 @@
+// T159: `Compress` next to Node's `zlib`. Reads `compress_cases.node`
+// (written by `compress_cases.gen.js`): for each case, decompresses what
+// Node wrote, whole and in chunks of 7 bytes, and compares with what
+// Node got. Then compresses each input at each level, whole and in
+// flushed chunks, checks that it reads back, and prints it for Node to
+// read (`hex <name> <format> <base64>`).
+
+let decompressor = (
+  format: string,
+  limit: option<int>,
+): Compress.Decompressor.t =>
+  switch (format, limit) {
+  | ("gzip", None) => Compress.createGunzip()
+  | ("gzip", Some(n)) => Compress.createGunzip(~maxOutputLength=n)
+  | ("deflate", None) => Compress.createInflate()
+  | ("deflate", Some(n)) => Compress.createInflate(~maxOutputLength=n)
+  | ("deflateRaw", None) => Compress.createInflateRaw()
+  | ("deflateRaw", Some(n)) => Compress.createInflateRaw(~maxOutputLength=n)
+  | (_, None) => Compress.createBrotliDecompress()
+  | (_, Some(n)) => Compress.createBrotliDecompress(~maxOutputLength=n)
+  }
+
+let whole = (
+  format: string,
+  data: bytes,
+  limit: option<int>,
+): result<bytes, Compress.compressError> =>
+  switch (format, limit) {
+  | ("gzip", None) => Compress.gunzip(data)
+  | ("gzip", Some(n)) => Compress.gunzip(data, ~maxOutputLength=n)
+  | ("deflate", None) => Compress.inflate(data)
+  | ("deflate", Some(n)) => Compress.inflate(data, ~maxOutputLength=n)
+  | ("deflateRaw", None) => Compress.inflateRaw(data)
+  | ("deflateRaw", Some(n)) => Compress.inflateRaw(data, ~maxOutputLength=n)
+  | (_, None) => Compress.brotliDecompress(data)
+  | (_, Some(n)) => Compress.brotliDecompress(data, ~maxOutputLength=n)
+  }
+
+let chunked = (
+  format: string,
+  data: bytes,
+  limit: option<int>,
+): result<bytes, Compress.compressError> => {
+  let d = decompressor(format, limit)
+  let mut parts = []
+  let size = Bytes.length(data)
+  let mut at = 0
+  while at < size {
+    let next = Math.min(at + 7, size)
+    parts
+    ->Array.push(d->Compress.Decompressor.write(data->Bytes.slice(at, next))?)
+    at = next
+  }
+  parts->Array.push(d->Compress.Decompressor.end?)
+  Ok(Bytes.concat(parts))
+}
+
+let outcome = (r: result<bytes, Compress.compressError>): string =>
+  switch r {
+  | Ok(out) => Bytes.toHex(Crypto.sha256(out))
+  | Error(Compress.InvalidData(_)) => "!InvalidData"
+  | Error(Compress.UnexpectedEnd) => "!UnexpectedEnd"
+  | Error(Compress.TooLarge(_)) => "!TooLarge"
+  }
+
+let compressor = (format: string, option: int): Compress.Compressor.t =>
+  switch format {
+  | "gzip" => Compress.createGzip(~level=option)
+  | "deflate" => Compress.createDeflate(~level=option)
+  | "deflateRaw" => Compress.createDeflateRaw(~level=option)
+  | _ => Compress.createBrotliCompress(~quality=option)
+  }
+
+let compressed = (format: string, data: bytes, option: int): bytes =>
+  switch format {
+  | "gzip" => Compress.gzip(data, ~level=option)
+  | "deflate" => Compress.deflate(data, ~level=option)
+  | "deflateRaw" => Compress.deflateRaw(data, ~level=option)
+  | _ => Compress.brotliCompress(data, ~quality=option)
+  }
+
+// In chunks of 1000 bytes, each flushed and read back at once.
+let flushed = (format: string, data: bytes, option: int): bool => {
+  let c = compressor(format, option)
+  let d = decompressor(format, None)
+  let size = Bytes.length(data)
+  let mut at = 0
+  let mut good = true
+  while at < size {
+    let next = Math.min(at + 1000, size)
+    let part = data->Bytes.slice(at, next)
+    let ready = c->Compress.Compressor.write(part)
+    let out = Bytes.concat([ready, c->Compress.Compressor.flush])
+    if d->Compress.Decompressor.write(out) != Ok(part) { good = false }
+    at = next
+  }
+  let last = d->Compress.Decompressor.write(c->Compress.Compressor.end)
+  good
+    && last == Ok(Bytes.alloc(0))
+    && d->Compress.Decompressor.end == Ok(Bytes.alloc(0))
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let text = Fs.readText(args[0])->Result.mapError(e => Error.make(`${e}`))?
+  let mut inputs: array<(string, string, bytes)> = []
+  for line in text->String.split("\n") {
+    if line != "" {
+      let fields = line->String.split("\t")
+      let (name, format, option, want) = (
+        fields[0],
+        fields[1],
+        fields[2],
+        fields[4],
+      )
+      let data = Bytes.fromBase64(fields[3])->Result.getOr(Bytes.alloc(0))
+      let limit = if name->String.startsWith("limit") {
+        option->Int.parse
+      } else {
+        None
+      }
+      let a = outcome(whole(format, data, limit))
+      let b = outcome(chunked(format, data, limit))
+      if a == want && b == want {
+        Console.log(`ok ${name} ${format}`)
+      } else {
+        Console.log(
+          `differs ${name} ${format}: node ${want}, hex ${a}, in chunks ${b}`,
+        )
+      }
+      if name->String.endsWith("/6")
+        || format == "brotli" && name->String.endsWith("/4") {
+        let input = name->String.split("/")[0]
+        switch whole(format, data, None) {
+        | Ok(original) => inputs->Array.push((input, format, original))
+        | Error(_) => ()
+        }
+      }
+    }
+  }
+  for (input, format, original) in inputs {
+    let options = if format == "brotli" { [0, 4, 11] } else { [0, 1, 6, 9] }
+    for option in options {
+      let packed = compressed(format, original, option)
+      let back = whole(format, packed, None) == Ok(original)
+      let streamed = flushed(format, original, option)
+      if !back || !streamed {
+        Console.log(
+          `differs ${input}/${option} ${format}: back ${back}, flushed ${streamed}`,
+        )
+      }
+      Console.log(
+        `hex\t${input}/${option}\t${format}\t${Bytes.toBase64(packed)}`,
+      )
+    }
+  }
+  Ok()
+}

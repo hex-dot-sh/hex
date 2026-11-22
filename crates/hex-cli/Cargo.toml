@@ -31,3 +31,7 @@ insta.workspace = true
 # data only: none of it goes into `hex`.
 toml-test-data = "2.14"
 serde_json = "1"
+# Reading what `Http.serve(app, ~compress=true)` sends (T159): the crates
+# the runtime compresses with.
+flate2 = "1.1"
+brotli = { version = "9.1", default-features = false, features = ["std"] }

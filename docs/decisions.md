@@ -73,6 +73,7 @@ Masih di sini (2026-11-14):
 | D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
 | D158 | diputuskan | bentuk API `Regex` (T157) |
 | D159 | lingkup diputuskan; bentuk API diusulkan | bentuk API `Toml`, dan `hex.toml` tetap dibaca parser compiler sampai T187 (T158) |
+| D160 | diusulkan | bentuk API `Compress` dan aturan `Http.serve(~compress)` (T159) |
 
 ---
 
@@ -4238,3 +4239,94 @@ Masih di sini (2026-11-14):
 - **Yang diubah:** stdlib §6 (baris `Toml`); dikerjakan di T158.
 - **Status:** lingkup diputuskan (Damaera, 2026-11-22); bentuk API
   menunggu persetujuan.
+
+## [2026-11-22] D160. Bentuk API `Compress`, dan apa yang dikompres `Http.serve(~compress)`
+- **Konteks:** stdlib §6 dan D107 menulis "seperti `zlib` di Node":
+  `gzip`, `gunzip`, `deflate`, `inflate`, `deflateRaw`, `inflateRaw`,
+  `brotliCompress` dan `brotliDecompress`, "untuk `Bytes` dan untuk body
+  streaming", di atas `flate2` (`miniz_oxide`) dan `brotli`. Stdlib §5
+  menulis `Http.serve(app, ~compress=true)` "answers with brotli or gzip
+  when the client takes it". Tidak tertulis: bentuk stream (Node memakai
+  objek `Transform`), opsi apa yang ikut, error apa, dan jawaban mana yang
+  dikompres server.
+- **Usulan** (dikerjakan di T159, menunggu persetujuan):
+  - **`Bytes`:** delapan nama dari D107, seperti `zlib.gzipSync` dan
+    lainnya. Kompres memberi `bytes`; dekompres memberi
+    `result<bytes, compressError>`.
+  - **Opsi:** `~level` untuk gzip dan deflate (-1 sampai 9, bawaan 6,
+    seperti zlib), `~quality` untuk brotli (0 sampai 11, bawaan 11 seperti
+    Node), dan `~maxOutputLength` untuk dekompres (seperti Node: lebih dari
+    itu memberi `TooLarge`). Nilai di luar rentang membuat panic dengan
+    rentangnya, seperti `RangeError` di Node dan seperti `Crypto`.
+    Parameter brotli lain (`lgwin`, mode, `sizeHint`) dan `unzip` tidak
+    ikut.
+  - **Error:** `compressError = InvalidData(string) | UnexpectedEnd |
+    TooLarge(int)`, yaitu `Z_DATA_ERROR`, `Z_BUF_ERROR` dan
+    `ERR_BUFFER_TOO_LARGE` di Node, dengan `message` dan `Show`.
+  - **Stream:** `createGzip(~level=?)`, `createDeflate`,
+    `createDeflateRaw`, `createBrotliCompress(~quality=?)` memberi
+    `Compress.Compressor.t`; `createGunzip(~maxOutputLength=?)`,
+    `createInflate`, `createInflateRaw`, `createBrotliDecompress` memberi
+    `Compress.Decompressor.t`. Fungsinya di submodul, karena namanya sama
+    dengan tipe hasil yang berbeda: `Compressor.write(c, chunk): bytes`
+    (yang sudah siap, bisa kosong), `Compressor.flush(c): bytes` (sync
+    flush: semua yang ditulis bisa dibaca sekarang) dan
+    `Compressor.end(c): bytes`; `Decompressor.write(d, chunk)` dan
+    `Decompressor.end(d)` memberi `result`. Stream adalah handle seperti
+    file: salinannya menulis ke stream yang sama. Menulis sesudah `end`
+    membuat panic (Node memberi error `write after end`).
+  - **Yang dibaca seperti zlib di Node:** gzip membaca member demi member,
+    dan byte nol sesudah satu member mengakhiri data; deflate dan brotli
+    mengabaikan apa yang menyusul akhirnya. Header gzip seperti zlib: tanpa
+    nama dan waktu, byte OS zlib (3, atau 19 di macOS). Bingkai gzip
+    ditulis dan dibaca sendiri di `compress.rs`, karena backend Rust
+    `flate2` tidak punya `new_gzip`.
+  - **Beda yang diketahui:** `miniz_oxide` tidak menolak back reference
+    ke sebelum awal data (zlib: "invalid distance too far back"); data
+    seperti itu terbaca sebagai nol. Untuk gzip dan deflate checksum
+    menangkapnya; deflate mentah tidak punya checksum. Diuji sebagai satu
+    kasus yang dikecualikan di `compress_like_node`.
+  - **`Http.serve(app, ~compress=true)`** (bawaan `false`):
+    - pengodean dari `accept-encoding` dengan nilai `q`: brotli atau gzip
+      (juga `x-gzip`), yang `q`-nya lebih tinggi, brotli kalau sama; `*`
+      berlaku untuk keduanya; `q=0` menolak;
+    - yang dikompres: status 200 ke atas selain 204 dan 304, tanpa
+      `content-encoding`, tanpa `cache-control: no-transform`,
+      `content-type` teks (`text/*`, `application/json`,
+      `application/javascript`, `application/xml`, `application/wasm`,
+      `+json`, `+xml`), dan untuk body penuh minimal 1024 byte (ambang
+      `compression` di Express); halaman `Http.html` selalu;
+    - jawaban yang bisa dikompres mendapat `vary: Accept-Encoding`, juga
+      kalau klien tidak menerimanya; yang dikompres kehilangan
+      `content-length` dan `etag` kuatnya menjadi lemah (`W/`), seperti
+      nginx;
+    - brotli kualitas 4 dan gzip level 6, yang biasa dipakai untuk
+      jawaban yang dikompres saat dikirim;
+    - halaman yang distream dikompres per bagian (sekitar 16 KB) dengan
+      sync flush, jadi browser tetap mulai menggambar sebelum halaman
+      selesai;
+    - `Http.test` tidak mengompres. `Body.Stream` dari T213 nanti
+      memakai jalur yang sama dengan halaman.
+  - **Pertanyaan terbuka (ukuran binary):** `Http.serve` selalu bisa
+    sampai ke jalur kompresi, jadi setiap server membawa encoder brotli
+    dan deflate, juga tanpa `~compress`: server kecil `--release` di
+    macOS arm64 dari 2,58 MB menjadi 3,81 MB (+1,23 MB). Program yang
+    memakai kompresi apa pun +1,18 MB; dekompresi saja +0,30 MB. Opsi:
+    - (a) terima;
+    - (b) compiler mengkhususkan `serve` saat `~compress` dibiarkan pada
+      nilai bawaannya (argumen bawaan yang konstan), jadi jalurnya tidak
+      tercapai dan linker membuangnya; sintaks spec tetap; tugas
+      compiler sendiri;
+    - (c) `~compress` menerima nilai dari modul `Compress` (misalnya
+      `~compress=Compress.http`), jadi hanya program yang menyebutnya yang
+      membawa encoder; mengubah baris stdlib §5.
+    Usulan: (a) di T159, lalu (b) sebagai tugas terpisah.
+  - **Pertanyaan terbuka:** `Http.fetch` di JS (undici) mengirim
+    `accept-encoding` dan membuka gzip, deflate dan brotli sendiri; Hex
+    belum. Usulan: tugas kecil terpisah, tidak di T159.
+- **Dependency baru:** `flate2` dan `brotli` di `hex-runtime` (disetujui
+  di D107), dan sebagai dev-dependency `hex-cli` untuk membaca jawaban
+  server di test.
+- **Yang diubah:** stdlib §5 (baris middleware) dan §6 (baris
+  `Compress`); dikerjakan di T159.
+- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.

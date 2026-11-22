@@ -208,6 +208,11 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/hex/Toml.hex"),
     ),
     (
+        "Compress",
+        "hex/Compress.hex",
+        include_str!("../../../lib/hex/Compress.hex"),
+    ),
+    (
         "Attr",
         "hex/Attr.hex",
         include_str!("../../../lib/hex/Attr.hex"),

@@ -20,6 +20,7 @@ pub mod bytes;
 pub mod channel;
 pub mod clock;
 pub mod codec;
+pub mod compress;
 pub mod conns;
 pub mod crypto;
 pub mod date;

@@ -1,0 +1,492 @@
+// Compress (stdlib §6, T159, D107, D160): gzip, deflate, raw deflate and
+// brotli, as Node's `zlib`, run by the runtime
+// (`crates/hex-runtime/src/compress.rs`, over `flate2` and `brotli`).
+// Every format is a stream in the runtime: `gzip` and the others below are
+// a stream given one chunk, and `createGzip` and the others give the
+// stream itself, for a body that is sent as it is made.
+
+/**
+Why data could not be decompressed: it is not data of this format, or is
+damaged (`InvalidData`, zlib's `Z_DATA_ERROR`); it stops before its end
+(`UnexpectedEnd`, `Z_BUF_ERROR`); or more than `~maxOutputLength` bytes
+would come out of it (`TooLarge`).
+*/
+pub type compressError = InvalidData(string) | UnexpectedEnd | TooLarge(int)
+
+/**
+`message(e)` returns the message for the error, as Node words it.
+
+## Examples
+
+```hex
+Compress.message(Compress.UnexpectedEnd) == "unexpected end of file"
+Compress.message(Compress.TooLarge(5)) == "more than 5 bytes"
+```
+*/
+pub let message = (e: compressError): string =>
+  switch e {
+  | InvalidData(m) => m
+  | UnexpectedEnd => "unexpected end of file"
+  | TooLarge(n) => `more than ${n} bytes`
+  }
+
+impl Show for compressError = {
+  let show = e => message(e)
+}
+
+// What the runtime gives: `compressError`, and `Ended` for a stream used
+// after its end.
+type problem = Invalid(string) | Short | Large(int) | Ended
+
+// A runtime stream, freed with the last value that holds it.
+type native = {handle: int}
+
+let compressNew: (int, int) => native
+let compressWrite: (native, bytes, int) => option<bytes>
+let decompressNew: (int, int) => native
+let decompressWrite: (native, bytes, int) => result<bytes, problem>
+
+// The formats, as the runtime numbers them.
+let gzipFormat = 0
+let deflateFormat = 1
+let rawFormat = 2
+let brotliFormat = 3
+
+let formatName = (format: int): string =>
+  switch format {
+  | 0 => "gzip"
+  | 1 => "deflate"
+  | 2 => "deflateRaw"
+  | _ => "brotli"
+  }
+
+// zlib's level, -1 for its default (6).
+let zlibLevel = (level: int): int => {
+  if level < -1 || level > 9 { panic(`level ${level} must be from -1 to 9`) }
+  if level == -1 { 6 } else { level }
+}
+
+let brotliQuality = (quality: int): int => {
+  if quality < 0 || quality > 11 {
+    panic(`quality ${quality} must be from 0 to 11`)
+  }
+  quality
+}
+
+let limitOf = (maxOutputLength: option<int>): int =>
+  switch maxOutputLength {
+  | None => -1
+  | Some(n) => {
+    if n < 1 { panic(`maxOutputLength ${n} must be at least 1`) }
+    n
+  }
+  }
+
+let fromProblem = (p: problem, caller: string): compressError =>
+  switch p {
+  | Invalid(m) => InvalidData(m)
+  | Short => UnexpectedEnd
+  | Large(n) => TooLarge(n)
+  | Ended => panic(`${caller}: the stream has already ended`)
+  }
+
+/** A stream that compresses: `createGzip` and the others make one. */
+pub module Compressor = {
+  /**
+  A stream that compresses, from `Compress.createGzip`, `createDeflate`,
+  `createDeflateRaw` or `createBrotliCompress`. It is a handle, as a file
+  is: a copy writes to the same stream.
+  */
+  pub opaque type t = {format: int, native: native}
+
+  impl Show for t = {
+    let show = c => `Compress.Compressor(${formatName(c.format)})`
+  }
+
+  pub(package) let make = (format: int, level: int): t => {
+    format,
+    native: compressNew(format, level),
+  }
+
+  let run = (c: t, chunk: bytes, mode: int, caller: string): bytes =>
+    switch compressWrite(c.native, chunk, mode) {
+    | Some(out) => out
+    | None => panic(`Compress.Compressor.${caller}: the stream has ended`)
+    }
+
+  /**
+  `write(c, chunk)` compresses `chunk` and returns the compressed bytes
+  that are ready, which may be none: the stream keeps what it needs to
+  compress well. Panics after `end`.
+
+  ## Examples
+
+  ```hex
+  let c = Compress.createGzip()
+  let a = c->Compress.Compressor.write(Bytes.fromString("hello "))
+  let b = c->Compress.Compressor.end
+  let back = Compress.gunzip(Bytes.concat([a, b]))
+  back == Ok(Bytes.fromString("hello "))
+  ```
+  */
+  pub let write = (c: t, chunk: bytes): bytes => run(c, chunk, 0, "write")
+
+  /**
+  `flush(c)` returns the rest of what was written, compressed so that
+  everything written so far can be decompressed now: what a body sent as
+  it is made needs before each part goes out (zlib's `Z_SYNC_FLUSH`).
+  Panics after `end`.
+
+  ## Examples
+
+  ```hex
+  let c = Compress.createDeflate()
+  let _ = c->Compress.Compressor.write(Bytes.fromString("<p>hi</p>"))
+  let part = c->Compress.Compressor.flush
+  let d = Compress.createInflate()
+  let back = d->Compress.Decompressor.write(part)
+  back == Ok(Bytes.fromString("<p>hi</p>"))
+  ```
+  */
+  pub let flush = (c: t): bytes => run(c, Bytes.alloc(0), 1, "flush")
+
+  /**
+  `end(c)` returns the rest of the compressed bytes and ends the stream.
+  Panics when it has already ended.
+
+  ## Examples
+
+  ```hex
+  let c = Compress.createBrotliCompress()
+  let all = c->Compress.Compressor.end
+  Compress.brotliDecompress(all) == Ok(Bytes.alloc(0))
+  ```
+  */
+  pub let end = (c: t): bytes => run(c, Bytes.alloc(0), 2, "end")
+}
+
+/** A stream that decompresses: `createGunzip` and the others make one. */
+pub module Decompressor = {
+  /**
+  A stream that decompresses, from `Compress.createGunzip`,
+  `createInflate`, `createInflateRaw` or `createBrotliDecompress`. It is
+  a handle, as a file is: a copy writes to the same stream.
+  */
+  pub opaque type t = {format: int, native: native}
+
+  impl Show for t = {
+    let show = d => `Compress.Decompressor(${formatName(d.format)})`
+  }
+
+  pub(package) let make = (format: int, maxOutputLength: option<int>): t => {
+    format,
+    native: decompressNew(format, limitOf(maxOutputLength)),
+  }
+
+  /**
+  `write(d, chunk)` decompresses `chunk` and returns what came out of it.
+  Once a write has failed, every later one gives the same error. Panics
+  after `end`.
+
+  ## Examples
+
+  ```hex
+  let packed = Compress.gzip(Bytes.fromString("hello"))
+  let (half, size) = (Bytes.length(packed) / 2, Bytes.length(packed))
+  let d = Compress.createGunzip()
+  let first = d->Compress.Decompressor.write(packed->Bytes.slice(0, half))
+  let rest = packed->Bytes.slice(half, size)
+  let second = d->Compress.Decompressor.write(rest)
+  let last = d->Compress.Decompressor.end
+  let all = Result.all([first, second, last])->Result.map(Bytes.concat)
+  all == Ok(Bytes.fromString("hello"))
+  ```
+  */
+  pub let write = (d: t, chunk: bytes): result<bytes, compressError> =>
+    switch decompressWrite(d.native, chunk, 0) {
+    | Ok(out) => Ok(out)
+    | Error(p) => Error(fromProblem(p, "Compress.Decompressor.write"))
+    }
+
+  /**
+  `end(d)` ends the stream: `Error(UnexpectedEnd)` when the data stopped
+  before its end. Panics when it has already ended.
+
+  ## Examples
+
+  ```hex
+  let d = Compress.createInflate()
+  d->Compress.Decompressor.end == Error(Compress.UnexpectedEnd)
+  ```
+  */
+  pub let end = (d: t): result<bytes, compressError> =>
+    switch decompressWrite(d.native, Bytes.alloc(0), 1) {
+    | Ok(out) => Ok(out)
+    | Error(p) => Error(fromProblem(p, "Compress.Decompressor.end"))
+    }
+}
+
+/**
+`createGzip(~level=?)` returns a stream that compresses into gzip.
+`~level` is zlib's, from 0 (none) to 9 (smallest), -1 or 6 by default.
+
+## Examples
+
+```hex
+let c = Compress.createGzip(~level=9)
+let packed = c->Compress.Compressor.end
+Compress.gunzip(packed) == Ok(Bytes.alloc(0))
+```
+*/
+pub let createGzip = (~level: int=6): Compressor.t =>
+  Compressor.make(gzipFormat, zlibLevel(level))
+
+/**
+`createDeflate(~level=?)` returns a stream that compresses into deflate
+with zlib's header and checksum. `~level` is as for `createGzip`.
+
+## Examples
+
+```hex
+let c = Compress.createDeflate()
+Compress.inflate(c->Compress.Compressor.end) == Ok(Bytes.alloc(0))
+```
+*/
+pub let createDeflate = (~level: int=6): Compressor.t =>
+  Compressor.make(deflateFormat, zlibLevel(level))
+
+/**
+`createDeflateRaw(~level=?)` returns a stream that compresses into raw
+deflate, with no header or checksum. `~level` is as for `createGzip`.
+
+## Examples
+
+```hex
+let c = Compress.createDeflateRaw()
+Compress.inflateRaw(c->Compress.Compressor.end) == Ok(Bytes.alloc(0))
+```
+*/
+pub let createDeflateRaw = (~level: int=6): Compressor.t =>
+  Compressor.make(rawFormat, zlibLevel(level))
+
+/**
+`createBrotliCompress(~quality=?)` returns a stream that compresses into
+brotli. `~quality` is from 0 (fastest) to 11 (smallest, Node's default).
+
+## Examples
+
+```hex
+let c = Compress.createBrotliCompress(~quality=4)
+let packed = c->Compress.Compressor.end
+Compress.brotliDecompress(packed) == Ok(Bytes.alloc(0))
+```
+*/
+pub let createBrotliCompress = (~quality: int=11): Compressor.t =>
+  Compressor.make(brotliFormat, brotliQuality(quality))
+
+/**
+`createGunzip(~maxOutputLength=?)` returns a stream that decompresses gzip,
+one member after another, as Node's: a zero byte after a member ends the
+data. More than `~maxOutputLength` bytes in all is `TooLarge`.
+
+## Examples
+
+```hex
+let d = Compress.createGunzip(~maxOutputLength=1)
+let packed = Compress.gzip(Bytes.fromString("ab"))
+d->Compress.Decompressor.write(packed) == Error(Compress.TooLarge(1))
+```
+*/
+pub let createGunzip = (~maxOutputLength: option<int>=?): Decompressor.t =>
+  Decompressor.make(gzipFormat, maxOutputLength)
+
+/**
+`createInflate(~maxOutputLength=?)` returns a stream that decompresses
+deflate with zlib's header, as `createGunzip` does gzip. What follows the
+end is ignored.
+
+## Examples
+
+```hex
+let d = Compress.createInflate()
+let packed = Compress.deflate(Bytes.fromString("ab"))
+d->Compress.Decompressor.write(packed) == Ok(Bytes.fromString("ab"))
+```
+*/
+pub let createInflate = (~maxOutputLength: option<int>=?): Decompressor.t =>
+  Decompressor.make(deflateFormat, maxOutputLength)
+
+/**
+`createInflateRaw(~maxOutputLength=?)` returns a stream that decompresses
+raw deflate, as `createInflate` does deflate.
+
+## Examples
+
+```hex
+let d = Compress.createInflateRaw()
+let packed = Compress.deflateRaw(Bytes.fromString("ab"))
+d->Compress.Decompressor.write(packed) == Ok(Bytes.fromString("ab"))
+```
+*/
+pub let createInflateRaw = (~maxOutputLength: option<int>=?): Decompressor.t =>
+  Decompressor.make(rawFormat, maxOutputLength)
+
+/**
+`createBrotliDecompress(~maxOutputLength=?)` returns a stream that
+decompresses brotli, as `createInflate` does deflate.
+
+## Examples
+
+```hex
+let d = Compress.createBrotliDecompress()
+let packed = Compress.brotliCompress(Bytes.fromString("ab"))
+d->Compress.Decompressor.write(packed) == Ok(Bytes.fromString("ab"))
+```
+*/
+pub let createBrotliDecompress = (
+  ~maxOutputLength: option<int>=?,
+): Decompressor.t => Decompressor.make(brotliFormat, maxOutputLength)
+
+let all = (c: Compressor.t, data: bytes): bytes =>
+  Bytes.concat([c->Compressor.write(data), c->Compressor.end])
+
+let undo = (d: Decompressor.t, data: bytes): result<bytes, compressError> => {
+  let first = d->Decompressor.write(data)?
+  let last = d->Decompressor.end?
+  Ok(Bytes.concat([first, last]))
+}
+
+/**
+`gzip(data, ~level=?)` returns `data` compressed into gzip, as Node's
+`zlib.gzipSync`. `~level` is as for `createGzip`.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("abc"->String.repeat(100))
+let packed = Compress.gzip(data)
+Bytes.length(packed) < 40 && Compress.gunzip(packed) == Ok(data)
+```
+*/
+pub let gzip = (data: bytes, ~level: int=6): bytes =>
+  all(createGzip(~level), data)
+
+/**
+`gunzip(data, ~maxOutputLength=?)` returns the bytes `data` holds in
+gzip, as Node's `zlib.gunzipSync`: `InvalidData` for data that is not
+gzip or is damaged, `UnexpectedEnd` for data that stops early, and
+`TooLarge` when more than `~maxOutputLength` bytes would come out.
+
+## Examples
+
+```hex
+let packed = Compress.gzip(Bytes.fromString("hello"))
+Compress.gunzip(packed) == Ok(Bytes.fromString("hello"))
+let short = packed->Bytes.slice(0, 5)
+Compress.gunzip(short) == Error(Compress.UnexpectedEnd)
+let wrong = Compress.gunzip(Bytes.fromString("hello"))
+wrong == Error(Compress.InvalidData("incorrect header check"))
+```
+*/
+pub let gunzip = (
+  data: bytes,
+  ~maxOutputLength: option<int>=?,
+): result<bytes, compressError> =>
+  undo(Decompressor.make(gzipFormat, maxOutputLength), data)
+
+/**
+`deflate(data, ~level=?)` returns `data` compressed into deflate with
+zlib's header and checksum, as Node's `zlib.deflateSync`.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("hello")
+Compress.inflate(Compress.deflate(data, ~level=1)) == Ok(data)
+```
+*/
+pub let deflate = (data: bytes, ~level: int=6): bytes =>
+  all(createDeflate(~level), data)
+
+/**
+`inflate(data, ~maxOutputLength=?)` returns the bytes `data` holds in
+deflate with zlib's header, as `gunzip` does for gzip.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("hello")
+Compress.inflate(Compress.deflate(data)) == Ok(data)
+Compress.inflate(data)->Result.isError == true
+```
+*/
+pub let inflate = (
+  data: bytes,
+  ~maxOutputLength: option<int>=?,
+): result<bytes, compressError> =>
+  undo(Decompressor.make(deflateFormat, maxOutputLength), data)
+
+/**
+`deflateRaw(data, ~level=?)` returns `data` compressed into raw deflate,
+with no header or checksum, as Node's `zlib.deflateRawSync`.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("hello")
+Compress.inflateRaw(Compress.deflateRaw(data)) == Ok(data)
+```
+*/
+pub let deflateRaw = (data: bytes, ~level: int=6): bytes =>
+  all(createDeflateRaw(~level), data)
+
+/**
+`inflateRaw(data, ~maxOutputLength=?)` returns the bytes `data` holds in
+raw deflate, as `gunzip` does for gzip.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("hello")
+Compress.inflateRaw(Compress.deflateRaw(data)) == Ok(data)
+```
+*/
+pub let inflateRaw = (
+  data: bytes,
+  ~maxOutputLength: option<int>=?,
+): result<bytes, compressError> =>
+  undo(Decompressor.make(rawFormat, maxOutputLength), data)
+
+/**
+`brotliCompress(data, ~quality=?)` returns `data` compressed into brotli,
+as Node's `zlib.brotliCompressSync`. `~quality` is as for
+`createBrotliCompress`: 11 by default, which is slow; a server that
+compresses each answer uses about 4.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("abc"->String.repeat(100))
+let packed = Compress.brotliCompress(data, ~quality=4)
+Bytes.length(packed) < 20 && Compress.brotliDecompress(packed) == Ok(data)
+```
+*/
+pub let brotliCompress = (data: bytes, ~quality: int=11): bytes =>
+  all(createBrotliCompress(~quality), data)
+
+/**
+`brotliDecompress(data, ~maxOutputLength=?)` returns the bytes `data`
+holds in brotli, as `gunzip` does for gzip.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("hello")
+Compress.brotliDecompress(Compress.brotliCompress(data)) == Ok(data)
+```
+*/
+pub let brotliDecompress = (
+  data: bytes,
+  ~maxOutputLength: option<int>=?,
+): result<bytes, compressError> =>
+  undo(Decompressor.make(brotliFormat, maxOutputLength), data)

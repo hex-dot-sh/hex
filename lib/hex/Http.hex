@@ -729,21 +729,164 @@ let pipeline = (r: router<'e>): (request => response) where 'e: Show => {
   next
 }
 
-let reply = (raw: raw, res: response): unit => {
+// How `Http.serve(app, ~compress=true)` answers (T159, D160): brotli or
+// gzip, whichever the client's `accept-encoding` ranks higher, brotli on
+// a tie; `*` stands for both. `None` when it takes neither.
+type encoding = Brotli | Gzip
+
+let wantedEncoding = (req: request): option<encoding> => {
+  let mut br = -1.0
+  let mut gzip = -1.0
+  let mut any = -1.0
+  let all = HeaderList(
+    Array.zip(rawHeaders(req.raw, true), rawHeaders(req.raw, false)),
+  )
+  for value in valuesOf(all, "accept-encoding") {
+    for item in value->String.split(",") {
+      let parts = item->String.split(";")
+      let name = lower(String.trim(parts[0]))
+      let mut q = 1.0
+      for i in 1 to Array.length(parts) - 1 {
+        let param = String.trim(parts[i])
+        if lower(param)->String.startsWith("q=") {
+          let text = param->String.slice(2, String.length(param))
+          q = Float.parse(text)->Option.getOr(0.0)
+        }
+      }
+      switch name {
+      | "br" => br = q
+      | "gzip" | "x-gzip" => gzip = q
+      | "*" => any = q
+      | _ => ()
+      }
+    }
+  }
+  let brQ = if br < 0.0 { any } else { br }
+  let gzipQ = if gzip < 0.0 { any } else { gzip }
+  if brQ > 0.0 && brQ >= gzipQ {
+    Some(Brotli)
+  } else if gzipQ > 0.0 {
+    Some(Gzip)
+  } else {
+    None
+  }
+}
+
+// Whether an answer of this content-type gains from compression: text,
+// JSON, JavaScript, XML, SVG and wasm, as the `compressible` package
+// that Express's `compression` uses says for the common ones.
+let textTypes = [
+  "application/json",
+  "application/javascript",
+  "application/xml",
+  "application/wasm",
+]
+
+let compressibleType = (contentType: string): bool => {
+  let base = lower(String.trim(contentType->String.split(";")[0]))
+  base->String.startsWith("text/")
+    || base->String.endsWith("+json")
+    || base->String.endsWith("+xml")
+    || textTypes->Array.includes(base)
+}
+
+// Whether `res` is compressed when the client takes it: a body that may
+// change in transit, of a type that compresses, not compressed already,
+// and for a body known in full, of 1024 bytes at least (`compression`'s
+// threshold).
+let compressible = (res: response): bool => {
+  let controls = valuesOf(res.headers, "cache-control")
+  let noTransform = controls
+  ->Array.some(v => lower(v)->String.includes("no-transform"))
+  let types = valuesOf(res.headers, "content-type")
+  let large = switch res.body {
+  | Body.Full(data) => Bytes.length(data) >= 1024
+  | Body.Html(_) => true
+  }
+  res.status >= 200
+    && res.status != 204
+    && res.status != 304
+    && !noTransform
+    && valuesOf(res.headers, "content-encoding") == []
+    && types->Array.some(compressibleType)
+    && large
+}
+
+// `res` with the headers of a body compressed with `encoding`: its
+// `content-encoding`, no `content-length`, and an `etag` made weak, since
+// the bytes are no longer those it named.
+let encoded = (res: response, encoding: encoding): response => {
+  let name = switch encoding {
+  | Brotli => "br"
+  | Gzip => "gzip"
+  }
+  let mut headers = headersDeleted(res.headers, "content-length")
+  headers = headersSet(headers, "content-encoding", name)
+  for tag in valuesOf(res.headers, "etag") {
+    if !tag->String.startsWith("W/") {
+      headers = headersSet(headers, "etag", `W/${tag}`)
+    }
+  }
+  {...res, headers}
+}
+
+// `res` with `vary: accept-encoding`, unless it varies on that already.
+let varied = (res: response): response => {
+  let already = valuesOf(res.headers, "vary")->Array.some(v => {
+    let names = lower(v)->String.split(",")->Array.map(String.trim)
+    names->Array.includes("accept-encoding") || names->Array.includes("*")
+  })
+  if already {
+    res
+  } else {
+    {...res, headers: headersAppended(res.headers, "vary", "Accept-Encoding")}
+  }
+}
+
+// The stream for `encoding`: brotli at quality 4 and gzip at level 6,
+// what servers use for answers compressed as they go.
+let compressorFor = (encoding: encoding): Compress.Compressor.t =>
+  switch encoding {
+  | Brotli => Compress.createBrotliCompress(~quality=4)
+  | Gzip => Compress.createGzip(~level=6)
+  }
+
+let reply = (raw: raw, res: response, encoding: option<encoding>): unit => {
+  let res = switch encoding {
+  | Some(e) => encoded(res, e)
+  | None => res
+  }
   let pairs = pairsOf(res.headers)
   switch res.body {
   | Body.Html(page) if streamable() => {
     let names = pairs->Array.map(((n, _)) => n)
     let values = pairs->Array.map(((_, v)) => v)
-    Html.stream(page, part => {
-      let _ = streamWrite(res.status, names, values, Bytes.fromString(part))
-    })
+    let send = (part: bytes) => {
+      let _ = streamWrite(res.status, names, values, part)
+    }
+    switch encoding {
+    | None => Html.stream(page, part => send(Bytes.fromString(part)))
+    | Some(e) => {
+      // Each part is flushed, so the browser can draw it at once.
+      let c = compressorFor(e)
+      Html.stream(page, part => {
+        let ready = c->Compress.Compressor.write(Bytes.fromString(part))
+        send(Bytes.concat([ready, c->Compress.Compressor.flush]))
+      })
+      send(c->Compress.Compressor.end)
+    }
+    }
     let _ = streamEnd()
   }
   | body => {
     setStatus(raw, res.status)
     for (name, value) in pairs { addHeader(raw, name, value) }
-    setBody(raw, bodyBytes(body))
+    let data = bodyBytes(body)
+    setBody(raw, switch encoding {
+    | Some(Brotli) => Compress.brotliCompress(data, ~quality=4)
+    | Some(Gzip) => Compress.gzip(data)
+    | None => data
+    })
   }
   }
 }
@@ -778,24 +921,30 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
 }
 
 /**
-`serve(app, ~port, ~tls=?)` serves `app` on `port` on every address, until SIGTERM or SIGINT.
+`serve(app, ~port, ~tls=?, ~compress=?)` serves `app` on `port` on every address, until SIGTERM or SIGINT. With `~compress=true`, an answer of text, JSON, JavaScript, XML, SVG or wasm (a body known in full of 1 KB at least, or a page) is sent in brotli or gzip when the client's `accept-encoding` takes it, with `vary: Accept-Encoding`; a page is flushed part by part as it renders. `Http.test` does not compress.
 
 ## Examples
 
 ```hex ignore
 let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
-let served = Http.serve(app, ~port=8080)
+let served = Http.serve(app, ~port=8080, ~compress=true)
 ```
 */
 pub let serve = (
   app: router<'e>,
   ~port: int,
   ~tls: option<Tls.context>=?,
+  ~compress: bool=false,
 ): result<unit, httpError> where 'e: Show => {
   let handle = pipeline(app)
   let respond = (raw: raw): unit => {
     let req = {raw, method: rawMethod(raw), path: rawPath(raw), params: []}
-    reply(raw, handle(req))
+    let res = handle(req)
+    if compress && compressible(res) {
+      reply(raw, varied(res), wantedEncoding(req))
+    } else {
+      reply(raw, res, None)
+    }
   }
   let status = switch tls {
   | Some(context) => serveTlsRaw(port, context, respond)

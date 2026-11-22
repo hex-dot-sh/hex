@@ -983,11 +983,40 @@ cek Linux hanya diperlukan di T226.
     (`toml_reads_every_example_manifest_as_the_compiler_does`); tulis
     dan baca kembali, `NotATable`, `DuplicateKey` dan pesan error
     (`toml_writes_and_reads_back`); 5 unit test runtime.
-- [ ] **T159: `Compress`** (stdlib §6, D107): seperti `zlib` di Node,
+- [x] **T159: `Compress`** (stdlib §6, D107, D160): seperti `zlib` di Node,
   yaitu gzip, deflate, deflate mentah dan brotli, untuk `Bytes` dan untuk
   body streaming `Http`. `Http.serve` memakai brotli atau gzip kalau
   klien menerimanya (`~compress`). Test: round-trip, kecocokan dengan
   `zlib` di Node, dan body streaming yang dikompres.
+
+  Catatan hasil (2026-11-22):
+  - **Runtime** (`hex-runtime/src/compress.rs`, ditulis dengan `hex-ffi`,
+    `flate2` 1.1 di atas `miniz_oxide` dan `brotli` 9): setiap format
+    adalah stream (`#[opaque]` dengan `Mutex`), dengan sync flush dan
+    akhir. Bingkai gzip ditulis dan dibaca sendiri, supaya header, member
+    berurutan dan byte nol sesudahnya sama dengan zlib di Node.
+  - **API (D160, usulan):** delapan fungsi `Bytes` dari D107 dengan
+    `~level`, `~quality` dan `~maxOutputLength`; `createGzip` dan
+    lainnya memberi `Compress.Compressor.t` (`write`, `flush`, `end`) atau
+    `Compress.Decompressor.t` (`write`, `end`, memberi `result`);
+    `compressError = InvalidData | UnexpectedEnd | TooLarge`.
+  - **`Http.serve(app, ~compress=true)`:** brotli (kualitas 4) atau gzip
+    (level 6) menurut `accept-encoding` dan `q`; teks, JSON, JavaScript,
+    XML, SVG dan wasm, minimal 1 KB atau halaman; `vary`, tanpa
+    `content-length`, `etag` jadi lemah. Halaman `Http.html` dikompres
+    per bagian dengan sync flush, jadi tetap distream. `Http.test` tidak
+    mengompres.
+  - **Test:** 111 kasus dari Node 24 (`compress_like_node`, ditulis oleh
+    `tests/compress_cases.gen.js`): setiap format dan level, data
+    terpotong, member kedua, sampah dan nol sesudah akhir, data rusak, dan
+    `maxOutputLength`, utuh dan per 7 byte; 75 hasil kompresi Hex dibaca
+    kembali, juga dengan flush per 1000 byte, dan dibaca Node kalau `node`
+    ada. Satu beda yang diketahui (deflate mentah yang rusak, D160).
+    `http_serve_compresses_what_the_client_takes` membaca halaman brotli
+    chunk demi chunk (chunk pertama sudah terbaca), gzip menurut `q`,
+    `*`, `identity`, jawaban kecil, `image/png`, `no-transform`,
+    `content-encoding` yang sudah ada, `etag` dan `HEAD`. 6 unit test
+    runtime.
 
 ### F2. Sistem dan test
 

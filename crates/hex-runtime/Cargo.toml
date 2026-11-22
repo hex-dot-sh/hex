@@ -47,5 +47,9 @@ regex = "1.13"
 # `Toml` (T158, D107): TOML 1.1, read and written by the `toml` crate,
 # keeping the order of keys.
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display", "preserve_order"] }
+# `Compress` (T159, D107): gzip, deflate and raw deflate over flate2's
+# miniz_oxide backend, and brotli; both pure Rust.
+flate2 = "1.1"
+brotli = { version = "9.1", default-features = false, features = ["std"] }
 # `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
 hex-ffi = { path = "../hex-ffi" }

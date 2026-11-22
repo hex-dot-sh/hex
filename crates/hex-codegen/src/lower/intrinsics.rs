@@ -61,6 +61,27 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "hex_export_hex_runtime_tomlStringify",
     ),
     ("Toml", "datetimeRaw", "hex_export_hex_runtime_tomlDatetime"),
+    // `Compress` (T159): `compress.rs` of the runtime, also with `hex-ffi`.
+    (
+        "Compress",
+        "compressNew",
+        "hex_export_hex_runtime_compressNew",
+    ),
+    (
+        "Compress",
+        "compressWrite",
+        "hex_export_hex_runtime_compressWrite",
+    ),
+    (
+        "Compress",
+        "decompressNew",
+        "hex_export_hex_runtime_decompressNew",
+    ),
+    (
+        "Compress",
+        "decompressWrite",
+        "hex_export_hex_runtime_decompressWrite",
+    ),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),

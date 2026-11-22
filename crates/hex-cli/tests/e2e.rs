@@ -11459,3 +11459,268 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
 }
+
+#[test]
+fn compress_like_node() {
+    // T159 (stdlib §6, D107, D160): `Compress` reads what Node's `zlib`
+    // writes, in every format and level, whole and in chunks of 7 bytes,
+    // and fails where Node fails, with the same kind of error
+    // (`tests/compress_cases.gen.js` wrote `tests/compress_cases.node`
+    // with Node 24). What Hex compresses, whole and flushed in chunks,
+    // reads back, and when `node` is installed, Node reads it too.
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compress_cases.node");
+    let run = run(
+        "compressnode",
+        include_str!("compress_cases.hex"),
+        &[cases.to_str().unwrap()],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    let (packed, checked): (Vec<&str>, Vec<&str>) =
+        run.stdout.lines().partition(|l| l.starts_with("hex\t"));
+    // zlib refuses a back reference to before the start of the data;
+    // miniz_oxide reads it as zeros, and raw deflate has no checksum to
+    // catch it (D160).
+    let known = "differs damaged deflateRaw:";
+    for line in &checked {
+        assert!(line.starts_with("ok ") || line.starts_with(known), "{line}");
+    }
+    assert_eq!(checked.len(), 111, "{}", run.stdout);
+    assert_eq!(packed.len(), 75);
+    let node = Command::new("node").arg("--version").output();
+    if !node.is_ok_and(|o| o.status.success()) {
+        eprintln!("compress_like_node: no `node`, so Node does not read Hex's output");
+        return;
+    }
+    use std::io::Write;
+    let mut check = Command::new("node")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compress_cases.gen.js"))
+        .arg("--check")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input: String = packed.iter().map(|l| format!("{}\n", &l[4..])).collect();
+    check
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = check.wait_with_output().unwrap();
+    let read = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(read.lines().count(), 75, "{read}");
+    for line in read.lines() {
+        assert!(line.starts_with("ok "), "{line}");
+    }
+}
+
+/// Sends `request` and gives the answer's head and its body, unchunked,
+/// with the chunks as they came.
+fn answer_of(port: u16, request: &str) -> (String, Vec<u8>, Vec<Vec<u8>>) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(300)))
+        .unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut got = Vec::new();
+    loop {
+        let mut buffer = [0u8; 65536];
+        match stream.read(&mut buffer) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Ok(0) | Err(_) => break,
+            Ok(n) => got.extend_from_slice(&buffer[..n]),
+        }
+    }
+    let end = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head: String = String::from_utf8_lossy(&got[..end])
+        .split("\r\n")
+        .filter(|l| !l.starts_with("date: "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut rest = &got[end + 4..];
+    if !head.contains("transfer-encoding: chunked") {
+        return (head, rest.to_vec(), Vec::new());
+    }
+    let mut chunks = Vec::new();
+    loop {
+        let line = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size = usize::from_str_radix(std::str::from_utf8(&rest[..line]).unwrap(), 16).unwrap();
+        if size == 0 {
+            break;
+        }
+        chunks.push(rest[line + 2..line + 2 + size].to_vec());
+        rest = &rest[line + 4 + size..];
+    }
+    (head, chunks.concat(), chunks)
+}
+
+fn gunzipped(data: &[u8]) -> String {
+    use std::io::Read;
+    let mut out = String::new();
+    flate2::read::GzDecoder::new(data)
+        .read_to_string(&mut out)
+        .unwrap();
+    out
+}
+
+fn unbrotlied(data: &[u8]) -> String {
+    use std::io::Read;
+    let mut out = String::new();
+    brotli::Decompressor::new(data, 4096)
+        .read_to_string(&mut out)
+        .unwrap();
+    out
+}
+
+#[test]
+fn http_serve_compresses_what_the_client_takes() {
+    // T159 (stdlib §5, D160): `Http.serve(app, ~compress=true)` sends
+    // text, JSON and pages in brotli or gzip, as `accept-encoding` ranks
+    // them, with `vary`; a page streams, each part flushed so that the
+    // first chunk already reads as the page's start. Small bodies, other
+    // types, bodies already encoded and `no-transform` go as they are.
+    use std::io::Write;
+    let served = Served::start(
+        "compressserve",
+        r#"open Html
+
+let rows = (n: int) =>
+  html([], [body([], [ul([], Array.fromInitializer(n, i => li([class("row")], [text(`row ${i}`)])))])])
+
+let big = "abcdefgh "->String.repeat(400)
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app =
+    Http.router()
+    ->Http.get("/page", _ => Ok(Http.html(rows(20000))))
+    ->Http.get("/json", _ => Ok(Http.json(Json.string(big))))
+    ->Http.get("/small", _ => Ok(Http.text("hi")))
+    ->Http.get("/png", _ => {
+      let res = Http.text(big)
+      let mut headers = res.headers
+      headers->Http.Headers.set("content-type", "image/png")
+      Ok({...res, headers})
+    })
+    ->Http.get("/tagged", _ => {
+      let res = Http.text(big)
+      let mut headers = res.headers
+      headers->Http.Headers.set("etag", "\"v1\"")
+      Ok({...res, headers})
+    })
+    ->Http.get("/fixed", _ => {
+      let res = Http.text(big)
+      let mut headers = res.headers
+      headers->Http.Headers.set("cache-control", "no-transform")
+      Ok({...res, headers})
+    })
+    ->Http.get("/encoded", _ => {
+      let res = Http.text(big)
+      let mut headers = res.headers
+      headers->Http.Headers.set("content-encoding", "zstd")
+      Ok({...res, headers})
+    })
+  Http.serve(app, ~port, ~compress=true)?
+  Ok()
+}
+"#,
+    );
+    let get = |path: &str, accept: &str| {
+        let accept = if accept.is_empty() {
+            String::new()
+        } else {
+            format!("accept-encoding: {accept}\r\n")
+        };
+        answer_of(
+            served.port,
+            &format!("GET {path} HTTP/1.1\r\nhost: x\r\n{accept}connection: close\r\n\r\n"),
+        )
+    };
+    let big = "abcdefgh ".repeat(400);
+    let json = format!("\"{big}\"");
+
+    // A page, in brotli, chunk by chunk.
+    let (head, body, chunks) = get("/page", "gzip, deflate, br");
+    assert!(head.contains("content-encoding: br"), "{head}");
+    assert!(head.contains("vary: Accept-Encoding"), "{head}");
+    assert!(head.contains("transfer-encoding: chunked"), "{head}");
+    let page = unbrotlied(&body);
+    assert!(
+        page.starts_with("<!DOCTYPE html><html><body><ul>"),
+        "{}",
+        &page[..80]
+    );
+    assert!(page.ends_with("row 19999</li></ul></body></html>"));
+    assert!(
+        body.len() * 10 < page.len(),
+        "{} of {}",
+        body.len(),
+        page.len()
+    );
+    assert!(chunks.len() > 3, "{}", chunks.len());
+    let mut first = Vec::new();
+    brotli::DecompressorWriter::new(&mut first, 4096)
+        .write_all(&chunks[0])
+        .unwrap();
+    assert!(String::from_utf8_lossy(&first).starts_with("<!DOCTYPE html>"));
+
+    // The same page in gzip when the client ranks it higher.
+    let (head, body, _) = get("/page", "br;q=0.5, gzip");
+    assert!(head.contains("content-encoding: gzip"), "{head}");
+    assert_eq!(gunzipped(&body), page);
+
+    // JSON whole, with its length.
+    let (head, body, _) = get("/json", "br");
+    assert!(head.contains("content-encoding: br"), "{head}");
+    assert!(
+        head.contains(&format!("content-length: {}", body.len())),
+        "{head}"
+    );
+    assert_eq!(unbrotlied(&body), json);
+    let (head, body, _) = get("/json", "*");
+    assert!(head.contains("content-encoding: br"), "{head}");
+    assert_eq!(unbrotlied(&body), json);
+    let (head, body, _) = get("/json", "gzip;q=1, br;q=0");
+    assert!(head.contains("content-encoding: gzip"), "{head}");
+    assert_eq!(gunzipped(&body), json);
+
+    // Nothing the client takes: as it is, but still varying.
+    for accept in ["", "identity", "deflate", "br;q=0, gzip;q=0", "*;q=0"] {
+        let (head, body, _) = get("/json", accept);
+        assert!(!head.contains("content-encoding"), "{accept}: {head}");
+        assert!(head.contains("vary: Accept-Encoding"), "{accept}: {head}");
+        assert_eq!(String::from_utf8(body).unwrap(), json);
+    }
+
+    // Small, not text, or not to be changed: never compressed, no vary.
+    for path in ["/small", "/png", "/fixed", "/encoded"] {
+        let (head, _, _) = get(path, "br, gzip");
+        let zstd = path == "/encoded";
+        assert_eq!(
+            head.contains("content-encoding: zstd"),
+            zstd,
+            "{path}: {head}"
+        );
+        assert!(!head.contains("content-encoding: br"), "{path}: {head}");
+        assert!(!head.contains("vary"), "{path}: {head}");
+    }
+
+    // A strong ETag becomes weak, as the bytes are not the ones it names.
+    let (head, body, _) = get("/tagged", "gzip");
+    assert!(head.contains("etag: W/\"v1\""), "{head}");
+    assert_eq!(gunzipped(&body), big);
+    let (head, _, _) = get("/tagged", "");
+    assert!(head.contains("etag: \"v1\""), "{head}");
+
+    // HEAD: the head of the compressed answer, with no body.
+    let (head, body, _) = answer_of(
+        served.port,
+        "HEAD /json HTTP/1.1\r\nhost: x\r\naccept-encoding: gzip\r\nconnection: close\r\n\r\n",
+    );
+    assert!(head.contains("content-encoding: gzip"), "{head}");
+    assert!(body.is_empty());
+
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+}
