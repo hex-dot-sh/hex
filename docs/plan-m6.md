@@ -1020,10 +1020,46 @@ cek Linux hanya diperlukan di T226.
 
 ### F2. Sistem dan test
 
-- [ ] **T160: `Fs.openFile` dan `File`** (stdlib §4, D25): handle file
+- [x] **T160: `Fs.openFile` dan `File`** (stdlib §4, D25): handle file
   dengan mode, `read`, `write`, `seek` dan `sync`. Handle ditutup saat
   referensi terakhirnya lepas (stdlib §1, prinsip 3). Blok stdlib §4 masuk lagi ke test korpus T18. Test: append dari
   banyak task, dan tidak ada fd yang bocor.
+
+  Catatan hasil (2026-11-22):
+  - **Runtime** (`hex-runtime/src/file.rs`, ditulis dengan `hex-ffi`):
+    handle `#[opaque]` dengan kunci; file di disk ditutup oleh `Drop`
+    `std::fs::File` saat nilai Hex terakhir lepas. Setiap panggilan disk
+    adalah blocking call (T66) yang memegang kunci handle, jadi satu
+    `write` tidak pernah tercampur dengan tulisan task lain.
+  - **API (D161, usulan):** `File` adalah modul bawaan `hex/file`;
+    handle-nya `Fs.file` (opaque), karena `Fs` dan `File` tidak boleh
+    saling memakai, dan `File.t` adalah nama lainnya. `Fs.mode = Read |
+    Write | Append | ReadWrite` (flag `r`, `w`, `a`, `r+` di Node,
+    bawaan `Read`); `File.read(f, n)` memberi `bytes`, `write` (teks) dan
+    `writeBytes`, `seek(f, offset, ~from=File.Start)` memberi posisi baru,
+    `sync` adalah `fsync`. Error `Fs.fsError`; `Show` memberi
+    `File("path")`. Stdlib §4 menyebut mode, `seek` dan `hex/file`.
+  - **`Fs.withMemory`** ikut: `openFile` di dalamnya membuka file memori
+    dengan mode yang sama. File memori kini disimpan sebagai byte, jadi
+    `readText` pada byte yang bukan UTF-8 memberi `Other`, seperti di
+    disk.
+  - **Parser:** `Fs.open(...)` menyarankan `Fs.openFile(path)`, dan
+    keyword lain setelah `.` mendapat penjelasan (snapshot
+    `common_errors`). D25 selesai dan pindah ke `docs/decisions/m1.md`.
+    Blok stdlib §4 sudah di-parse test korpus sejak T154; baris
+    `Fs.openFile` dan `File.write`-nya kini juga dikompilasi dan dijalankan
+    di `files_through_handles`.
+  - **Test:** `files_through_handles` (setiap mode, `seek` dari ketiga
+    titik, error dengan path, file memori), `appends_from_many_tasks`
+    (8 task × 400 baris ke satu handle bersama, dan 8 task dengan handle
+    sendiri: tidak ada baris yang hilang, terpotong atau tercampur, dan
+    urutan per task tetap), `file_handles_close_when_dropped` (program
+    dengan `ulimit -n 64` membuka file ribuan kali: di loop, di record,
+    di task, di task yang panic, dan yang gagal; memegang 100 sekaligus
+    ditolak, jadi batasnya benar-benar berlaku). 13 contoh doc baru di
+    `Fs` dan `File`, dan 2 unit test runtime.
+    `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
+    --quick` lolos di Linux arm64.
 - [ ] **T161: `Process`** (stdlib §4, D108): `run` dan `spawn` dengan
   pipe, kode keluar, sinyal, `processError`, dan pengganti
   `Process.withMock` untuk test (prinsip 2). Hanya Unix (D113).

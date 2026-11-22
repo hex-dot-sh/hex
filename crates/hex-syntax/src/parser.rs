@@ -1601,6 +1601,19 @@ impl Parser<'_> {
                 "field names start with a lowercase letter; \
                  to use a module, write its name first, as in `Float.pi`",
             );
+        } else if token.kind == TokenKind::Open && !token.newline_before {
+            // D25: `Fs.open` is the name a JavaScript or Node user tries.
+            diagnostic = diagnostic.with_help(
+                "`open` is a keyword, so nothing can be named `open`; \
+                 to open a file, write `Fs.openFile(path)`",
+            );
+        } else if TokenKind::keyword(self.text(token)) == Some(token.kind) && !token.newline_before
+        {
+            diagnostic = diagnostic.with_help(format!(
+                "`{}` is a keyword, so nothing can be named `{}`",
+                self.text(token),
+                self.text(token)
+            ));
         }
         Err(self.report(diagnostic))
     }

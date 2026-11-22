@@ -1,4 +1,4 @@
-// Fs (D12): files as text.
+// Fs (D12): files as text, and open files for `File` (T160, D161).
 
 /** Why a file could not be read or written. `NotFound` and `PermissionDenied` hold the path, `Other` the path and what went wrong. */
 pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
@@ -77,7 +77,7 @@ pub let writeText = (path: string, text: string): result<unit, fsError> => {
 }
 
 /**
-`withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: `readText` and `writeText` use them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
+`withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: `readText`, `writeText` and `openFile` use them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
 
 ## Examples
 
@@ -105,3 +105,114 @@ pub let withMemory = (
   }
   (value, Map.fromEntries(pairs))
 }
+
+/**
+How `openFile` opens a file, as Node's flags: `Read` (`'r'`) and
+`ReadWrite` (`'r+'`) need a file that is there; `Write` (`'w'`) makes the
+file or empties it; `Append` (`'a'`) makes the file when it is missing,
+and every write goes to its end.
+
+## Examples
+
+```hex
+let read = () => Fs.openFile("x", ~mode=Fs.Read)
+let (opened, _) = Fs.withMemory(Map.make(), read)
+opened->Result.isOk == false
+```
+*/
+pub type mode = Read | Write | Append | ReadWrite
+
+// An open file in the runtime (`crates/hex-runtime/src/file.rs`), closed
+// with the last value that holds it, and why a call on it failed: a
+// `status` code and, for `Other`, its `problem`.
+type native = {handle: int}
+type nativeFailure = {code: int, message: string}
+
+let fileOpen: (string, int) => result<native, nativeFailure>
+let fileRead: (native, int) => result<bytes, nativeFailure>
+let fileWrite: (native, bytes) => result<int, nativeFailure>
+let fileWriteText: (native, string) => result<int, nativeFailure>
+let fileSeek: (native, int, int) => result<int, nativeFailure>
+let fileSync: native => result<int, nativeFailure>
+
+/**
+An open file, from `Fs.openFile`. Its functions are in `File`, where it
+is `File.t`. A copy uses the same open file, and tasks may share it. The
+file is closed when the last value that holds it is dropped.
+
+## Examples
+
+```hex
+let (shown, _) = Fs.withMemory(Map.make(), () => {
+  Fs.openFile("a.txt", ~mode=Fs.Write)->Result.map(f => `${f}`)
+})
+shown == Ok("File(\"a.txt\")")
+```
+*/
+pub opaque type file = {path: string, native: native}
+
+impl Show for file = {
+  let show = f => `File(${Json.print(Json.string(f.path))})`
+}
+
+// The result of a call on the file at `path`, after which a cancelled
+// task unwinds.
+let finish = (
+  path: string,
+  r: result<'a, nativeFailure>,
+): result<'a, fsError> => {
+  if cancelled() { stop() }
+  switch r {
+  | Ok(v) => Ok(v)
+  | Error(f) => Error(failure(path, f.code, f.message))
+  }
+}
+
+/**
+`openFile(path, ~mode=?)` opens the file at `path` for `read`, `write`,
+`seek` and `sync` in `File`, in `mode` (`Read` by default), and returns
+it or an `fsError`. There is no `close`: the file is closed when the last
+value that holds it is dropped.
+
+## Examples
+
+```hex
+let (log, files) = Fs.withMemory(Map.make(), () => {
+  let log = Fs.openFile("app.log", ~mode=Fs.Append)?
+  log->File.write("started\n")
+})
+log == Ok()
+Map.get(files, "app.log") == Some("started\n")
+let (missing, _) = Fs.withMemory(Map.make(), () => Fs.openFile("none"))
+missing->Result.isOk == false
+```
+*/
+pub let openFile = (path: string, ~mode: mode=Read): result<file, fsError> => {
+  let code = switch mode {
+  | Read => 0
+  | Write => 1
+  | Append => 2
+  | ReadWrite => 3
+  }
+  finish(path, fileOpen(path, code))->Result.map(native => {path, native})
+}
+
+// What `File` calls; see there.
+pub(package) let readFrom = (f: file, n: int): result<bytes, fsError> =>
+  finish(f.path, fileRead(f.native, n))
+
+pub(package) let writeTo = (f: file, text: string): result<unit, fsError> =>
+  finish(f.path, fileWriteText(f.native, text))->Result.map(_ => ())
+
+pub(package) let writeBytesTo = (f: file, b: bytes): result<unit, fsError> =>
+  finish(f.path, fileWrite(f.native, b))->Result.map(_ => ())
+
+pub(package) let seekIn = (
+  f: file,
+  offset: int,
+  from: int,
+): result<int, fsError> =>
+  finish(f.path, fileSeek(f.native, offset, from))
+
+pub(package) let syncOf = (f: file): result<unit, fsError> =>
+  finish(f.path, fileSync(f.native))->Result.map(_ => ())

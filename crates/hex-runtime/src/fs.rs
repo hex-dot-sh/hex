@@ -47,8 +47,14 @@ fn record(path: &str, outcome: Result<(), std::io::Error>) {
     set_last(last);
 }
 
+/// The problem of reading the file at `path` as text when it is not
+/// UTF-8 (D13).
+fn not_utf8(path: &str) -> String {
+    format!("{path}: the file is not UTF-8 text")
+}
+
 /// The system's description of `e`, without Rust's `(os error 21)`.
-fn describe(e: &std::io::Error) -> String {
+pub(crate) fn describe(e: &std::io::Error) -> String {
     let text = e.to_string();
     match text.find(" (os error") {
         Some(end) => text[..end].to_string(),
@@ -77,11 +83,13 @@ pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
     let path = text(&path).to_string();
     if let Some(memory) = crate::scope::context::<Memory>() {
         let found = memory.lock().get(&path).cloned();
-        set_last(match &found {
-            Some(_) => (OK, String::new()),
-            None => (NOT_FOUND, String::new()),
-        });
-        return string(&found.unwrap_or_default());
+        let (last, content) = match found.map(String::from_utf8) {
+            Some(Ok(content)) => ((OK, String::new()), content),
+            Some(Err(_)) => ((OTHER, not_utf8(&path)), String::new()),
+            None => ((NOT_FOUND, String::new()), String::new()),
+        };
+        set_last(last);
+        return string(&content);
     }
     let read = {
         let path = path.clone();
@@ -96,8 +104,7 @@ pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
                 string(&content)
             }
             Err(_) => {
-                let problem = format!("{path}: the file is not UTF-8 text");
-                set_last((OTHER, problem));
+                set_last((OTHER, not_utf8(&path)));
                 string("")
             }
         },
@@ -118,7 +125,7 @@ pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
 pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Header) {
     let path = text(&path).to_string();
     if let Some(memory) = crate::scope::context::<Memory>() {
-        memory.lock().insert(path, text(&content).to_string());
+        memory.lock().insert(path, bytes(&content).to_vec());
         set_last((OK, String::new()));
         return;
     }
@@ -144,14 +151,22 @@ pub extern "C" fn hex_fs_problem() -> *mut Header {
     LAST.with(|l| string(&l.borrow().1))
 }
 
-/// The files of `Fs.withMemory` (stdlib §7, D49, T77): text by path. The
-/// scope that runs its function carries it, so `readText` and `writeText`
-/// on that task, and on tasks it starts, use it instead of the disk; other
+/// The files of `Fs.withMemory` (stdlib §7, D49, T77): bytes by path,
+/// since a `File` may write any (T160, D161). The scope that runs its
+/// function carries it, so `readText`, `writeText` and `Fs.openFile` on
+/// that task, and on tasks it starts, use it instead of the disk; other
 /// tasks never see it.
-pub struct Memory(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+pub struct Memory(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
 
 impl Memory {
-    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, String>> {
+    /// Memory files with these paths and bytes.
+    pub(crate) fn from_files(files: impl IntoIterator<Item = (String, Vec<u8>)>) -> Memory {
+        Memory(std::sync::Mutex::new(files.into_iter().collect()))
+    }
+
+    pub(crate) fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Vec<u8>>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -200,10 +215,10 @@ pub unsafe extern "C" fn hex_fs_memory_new(
     unsafe {
         for i in 0..len(paths).min(len(texts)) {
             let path = text(&object_at(paths, i)).to_string();
-            files.insert(path, text(&object_at(texts, i)).to_string());
+            files.insert(path, bytes(&object_at(texts, i)).to_vec());
         }
     }
-    let memory = std::sync::Arc::new(Memory(std::sync::Mutex::new(files)));
+    let memory = std::sync::Arc::new(Memory::from_files(files));
     // SAFETY: the size of a `MemoryObject`, whose drop function is
     // `drop_memory`.
     unsafe {
@@ -258,7 +273,8 @@ pub unsafe extern "C" fn hex_fs_memory_paths(memory: *mut Header) -> *mut Header
     crate::array::of_objects(&paths)
 }
 
-/// The texts of `memory`, in the order of its paths.
+/// The texts of `memory`, in the order of its paths; bytes that are not
+/// UTF-8 become U+FFFD.
 ///
 /// # Safety
 ///
@@ -266,7 +282,11 @@ pub unsafe extern "C" fn hex_fs_memory_paths(memory: *mut Header) -> *mut Header
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_memory_texts(memory: *mut Header) -> *mut Header {
     let memory = unsafe { memory_of(memory) };
-    let texts: Vec<*mut Header> = memory.lock().values().map(|t| string(t)).collect();
+    let texts: Vec<*mut Header> = memory
+        .lock()
+        .values()
+        .map(|t| string(&String::from_utf8_lossy(t)))
+        .collect();
     crate::array::of_objects(&texts)
 }
 

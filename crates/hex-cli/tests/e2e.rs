@@ -2638,6 +2638,246 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn files_through_handles() {
+    // T160 (stdlib §4, D25, D161): `Fs.openFile` in each mode, with
+    // `File.read`, `write`, `writeBytes`, `seek` and `sync`; the lines of
+    // stdlib §4 as written; errors with their paths; and the same calls
+    // on the files of `Fs.withMemory`.
+    let files = workdir("fs_handles");
+    std::fs::write(files.join("in.txt"), "hello world").unwrap();
+    let dir = files.to_str().unwrap();
+    let run = run(
+        "handles",
+        r#"let spec = (dir: string): result<unit, Fs.fsError> => {
+  let log = Fs.openFile(`${dir}/app.log`, ~mode=Fs.Append)?
+  log->File.write("started\n")?        // closed when log is dropped
+  Ok()
+}
+
+let text = (r: result<bytes, Fs.fsError>) =>
+  r->Result.map(b => Bytes.toString(b)->Result.getOr("?"))
+
+let modes = (dir: string): result<unit, Fs.fsError> => {
+  let r = Fs.openFile(`${dir}/in.txt`)?
+  Console.log(r)
+  Console.log(text(r->File.read(5)))
+  Console.log(r->File.seek(-5, ~from=File.End))
+  Console.log(text(r->File.read(100)))
+  Console.log(text(r->File.read(100)))
+  Console.log(r->File.seek(-1))
+  Console.log(r->File.write("x"))
+
+  let w = Fs.openFile(`${dir}/out.bin`, ~mode=Fs.Write)?
+  w->File.writeBytes(Bytes.fromString("abc"))?
+  Console.log(w->File.seek(5))
+  w->File.write("z")?
+  Console.log(w->File.sync)
+  Console.log(w->File.read(1))
+
+  let rw = Fs.openFile(`${dir}/in.txt`, ~mode=Fs.ReadWrite)?
+  rw->File.write("J")?
+  Console.log(rw->File.seek(0, ~from=File.Current))
+  Console.log(text(rw->File.read(4)))
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  spec(dir)?
+  spec(dir)?
+  modes(dir)?
+  Console.log(Fs.openFile(`${dir}/missing.txt`))
+  Console.log(Fs.openFile(`${dir}/missing.txt`, ~mode=Fs.ReadWrite))
+  Console.log(Fs.openFile(`${dir}/no/such/dir.txt`, ~mode=Fs.Write))
+  switch Fs.openFile(dir, ~mode=Fs.Write) {
+  | Error(Fs.Other(problem)) => Console.log(`other: ${problem->String.startsWith(dir)}`)
+  | other => Console.log(other->Result.isOk)
+  }
+  let files = Map.fromEntries([("a.txt", "hello")])
+  let (got, after) = Fs.withMemory(files, () => {
+    let log = Fs.openFile("app.log", ~mode=Fs.Append)?
+    log->File.write("one\n")?
+    let again = Fs.openFile("app.log", ~mode=Fs.Append)?
+    again->File.write("two\n")?
+    let a = Fs.openFile("a.txt", ~mode=Fs.ReadWrite)?
+    let _ = a->File.seek(1)?
+    a->File.write("a")?
+    let _ = Fs.writeText("b.txt", "made")
+    let b = Fs.openFile("b.txt")?
+    let read = text(b->File.read(10))
+    Console.log(Fs.openFile("missing.txt"))
+    Ok(read)
+  })
+  Console.log(got)
+  Console.log(after->Map.entries)
+  Ok()
+}
+"#,
+        &[dir],
+    );
+    let log = std::fs::read_to_string(files.join("app.log"));
+    let out = std::fs::read(files.join("out.bin"));
+    let input = std::fs::read_to_string(files.join("in.txt"));
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        format!(
+            "File(\"{dir}/in.txt\")\nOk(\"hello\")\nOk(6)\nOk(\"world\")\nOk(\"\")\n\
+             Error(Other(\"{dir}/in.txt: Invalid argument\"))\n\
+             Error(Other(\"{dir}/in.txt: Bad file descriptor\"))\n\
+             Ok(5)\nOk()\nError(Other(\"{dir}/out.bin: Bad file descriptor\"))\n\
+             Ok(1)\nOk(\"ello\")\n\
+             Error(NotFound(\"{dir}/missing.txt\"))\nError(NotFound(\"{dir}/missing.txt\"))\n\
+             Error(NotFound(\"{dir}/no/such/dir.txt\"))\nother: true\n\
+             Error(NotFound(\"missing.txt\"))\nOk(Ok(\"made\"))\n\
+             [(\"a.txt\", \"hallo\"), (\"app.log\", \"one\\ntwo\\n\"), (\"b.txt\", \"made\")]\n"
+        )
+    );
+    assert_eq!(run.status, 0);
+    assert_eq!(log.unwrap(), "started\nstarted\n");
+    assert_eq!(out.unwrap(), b"abc\0\0z");
+    assert_eq!(input.unwrap(), "Jello world");
+}
+
+#[test]
+fn appends_from_many_tasks() {
+    // T160 (stdlib §4, D161): eight tasks append 400 lines each to one
+    // shared `File`, and eight more each through a handle of their own.
+    // No line is lost, cut or mixed with another, and each task's lines
+    // stay in its order.
+    let files = workdir("fs_appends");
+    let dir = files.to_str().unwrap();
+    let run = run(
+        "appends",
+        r#"let lines = (log: File.t, task: int): result<unit, Fs.fsError> => {
+  for i in 1 to 400 {
+    log->File.write(`${task} ${i} ${String.repeat("x", 200)}\n`)?
+  }
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  let tasks = [1, 2, 3, 4, 5, 6, 7, 8]
+  let shared = Fs.openFile(`${dir}/shared.log`, ~mode=Fs.Append)?
+  let one = Task.map(tasks, t => lines(shared, t))
+  let own = Task.map(tasks, t => {
+    let log = Fs.openFile(`${dir}/own.log`, ~mode=Fs.Append)?
+    lines(log, t)
+  })
+  Console.log(Result.all(one))
+  Console.log(Result.all(own))
+  Ok()
+}
+"#,
+        &[dir],
+    );
+    let shared = std::fs::read_to_string(files.join("shared.log")).unwrap();
+    let own = std::fs::read_to_string(files.join("own.log")).unwrap();
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Ok([(), (), (), (), (), (), (), ()])\n".repeat(2)
+    );
+    let tail = "x".repeat(200);
+    for content in [shared, own] {
+        let mut next = [1; 9];
+        let mut count = 0;
+        for line in content.lines() {
+            let mut parts = line.splitn(3, ' ');
+            let task: usize = parts.next().unwrap().parse().unwrap();
+            let i: usize = parts.next().unwrap().parse().unwrap();
+            assert_eq!(parts.next(), Some(tail.as_str()), "{line}");
+            assert_eq!(i, next[task], "task {task} out of order");
+            next[task] += 1;
+            count += 1;
+        }
+        assert_eq!(count, 8 * 400);
+        assert!(content.ends_with('\n'));
+    }
+}
+
+#[test]
+fn file_handles_close_when_dropped() {
+    // T160 (stdlib §1, principle 3): a `File` is closed when its last
+    // reference drops, with no `close`. The program runs with 64 file
+    // descriptors, and opens files thousands of times: in a loop, kept in
+    // a record, in tasks, in tasks that panic, and failing. Holding 100
+    // at once fails, which shows the limit holds, and once they are
+    // dropped, opening works again.
+    let files = workdir("fs_fds");
+    std::fs::write(files.join("a.txt"), "hello").unwrap();
+    let dir = files.to_str().unwrap();
+    let work = workdir("fds");
+    let source = work.join("fds.hex");
+    std::fs::write(
+        &source,
+        r#"type held = {file: File.t, name: string}
+
+let openA = (dir: string) => Fs.openFile(`${dir}/a.txt`)
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  for _ in 1 to 3000 {
+    let f = openA(dir)?
+    let _ = f->File.read(1)?
+  }
+  for _ in 1 to 1000 {
+    let h = {file: openA(dir)?, name: "a"}
+    let _ = h.file->File.seek(1)?
+  }
+  for _ in 1 to 1000 {
+    let _ = Fs.openFile(`${dir}/missing.txt`)
+  }
+  let mut tasks = []
+  for i in 1 to 500 { tasks->Array.push(i) }
+  let read = Task.map(tasks, _ => openA(dir)?->File.read(5))
+  Console.log(read->Array.every(r => r == Ok(Bytes.fromString("hello"))))
+  let panicked = Task.map(tasks, i => Task.isolate(() => {
+    let f = openA(dir)
+    if i > 0 { panic("dropped while unwinding") }
+    f
+  }))
+  Console.log(panicked->Array.every(r => r->Result.isOk == false))
+  let mut held = []
+  let mut refused = 0
+  for _ in 1 to 100 {
+    switch openA(dir) {
+    | Ok(f) => held->Array.push(f)
+    | Error(_) => refused = refused + 1
+    }
+  }
+  Console.log(refused > 0)
+  held = []
+  Console.log(Array.length(held))
+  for _ in 1 to 1000 { let _ = openA(dir)? }
+  Console.log("done")
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build(&work, &source);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -n 64 && exec \"$0\" \"$@\"")
+        .arg(work.join("fds"))
+        .arg(dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    let _ = std::fs::remove_dir_all(&files);
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "true\ntrue\ntrue\n0\ndone\n");
+    assert!(output.status.success());
+}
+
+#[test]
 fn top_level_values_across_files() {
     // Values are computed before `main`, a module after the modules it
     // uses, and each file in order (D15); two modules may use one name.

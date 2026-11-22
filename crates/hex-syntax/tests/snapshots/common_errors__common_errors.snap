@@ -203,3 +203,21 @@ error: only labeled parameters can have a default
   |            ^ default value
   |
   = help: make it labeled: `~x=...`
+
+=== open as a name
+error: expected a field name after `.`, found `open`
+ --> main.hex:1:18
+  |
+1 | let f = () => Fs.open("app.log")
+  |                  ^^^^ expected a field name after `.`
+  |
+  = help: `open` is a keyword, so nothing can be named `open`; to open a file, write `Fs.openFile(path)`
+
+=== keyword after a dot
+error: expected a field name after `.`, found `type`
+ --> main.hex:1:16
+  |
+1 | let f = p => p.type
+  |                ^^^^ expected a field name after `.`
+  |
+  = help: `type` is a keyword, so nothing can be named `type`

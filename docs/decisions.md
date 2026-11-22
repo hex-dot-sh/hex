@@ -29,7 +29,6 @@ Masih di sini (2026-11-14):
 
 | Keputusan | Status | Yang belum |
 | --- | --- | --- |
-| D25 | terbuka | nama `Fs.open` |
 | D86 | diputuskan | T134–T135 |
 | D87 | diputuskan | T133 |
 | D88 | diputuskan | T141 (Windows ditunda, D113) |
@@ -74,25 +73,9 @@ Masih di sini (2026-11-14):
 | D158 | diputuskan | bentuk API `Regex` (T157) |
 | D159 | lingkup diputuskan; bentuk API diusulkan | bentuk API `Toml`, dan `hex.toml` tetap dibaca parser compiler sampai T187 (T158) |
 | D160 | diusulkan | bentuk API `Compress` dan aturan `Http.serve(~compress)` (T159) |
+| D161 | diusulkan | bentuk API `File` dan `Fs.openFile` (T160) |
 
 ---
-
-## [2026-10-28] D25. `Fs.open` memakai keyword `open`
-- **Konteks:** `open` ada di daftar keyword reference §1, tetapi stdlib §4
-  memakai `Fs.open("app.log", ~mode=Fs.Append)`. Parser menolak keyword
-  sebagai nama setelah `.`, dan stdlib tidak bisa mendeklarasikan
-  `let open = ...`. `Fs.open` tidak termasuk API M1 (D12). Muncul di T18.
-- **Opsi:** A. Ganti nama di spec menjadi `Fs.openFile`. B. `open` menjadi
-  keyword kontekstual, yang hanya berarti `open` di awal item atau
-  pernyataan; di tempat lain ia nama biasa. Daftar keyword §1 berubah.
-  C. Tambah sintaks untuk memakai keyword sebagai nama (seperti `\"open"` di
-  ReScript). Ini fitur baru di luar spec.
-- **Usulan:** A. Tidak mengubah tata bahasa, dan nama lebih jelas di sisi
-  pemanggil.
-- **Keputusan (Damaera, 2026-11-20):** A, `Fs.openFile`. Tata bahasa
-  tidak berubah; `open` tetap kata kunci.
-- **Status:** diputuskan (Damaera, 2026-11-20). Spec stdlib §4 diganti di
-  T154, dan blok §4 masuk lagi ke test korpus T18 sesudahnya.
 
 ## [2026-11-13] D86. Driver database `hex/postgres` dan `hex/sqlite` (M5)
 - **Konteks:** stdlib §8: driver adalah paket resmi yang di-install dengan
@@ -4329,4 +4312,61 @@ Masih di sini (2026-11-14):
   server di test.
 - **Yang diubah:** stdlib §5 (baris middleware) dan §6 (baris
   `Compress`); dikerjakan di T159.
+- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+
+## [2026-11-22] D161. Bentuk API `File`: di mana modulnya, mode, `read`, `write` dan `seek`
+- **Konteks:** stdlib §4 (sesudah D25) hanya menulis
+  `Fs.openFile("app.log", ~mode=Fs.Append)`, `log->File.write("started\n")?`
+  dan "A `File` has `read`, `write`, `seek` and `sync`, and closes when
+  its last reference drops". Tidak tertulis: di modul mana `File` tinggal
+  (tabel §4 tidak punya baris `File`), mode apa saja selain `Append`,
+  bentuk `read` dan `seek` (JS tidak punya `seek`: Node memberi posisi ke
+  setiap `read` dan `write`), apakah `write` menerima `Bytes`, dan apakah
+  `Fs.withMemory` (prinsip 2) ikut.
+- **Usulan** (dikerjakan di T160, menunggu persetujuan):
+  - **Modul:** `File` adalah modul bawaan `hex/file`, seperti contoh §4
+    menulisnya. Tipe handle-nya `Fs.file` (opaque), dan `File.t` adalah
+    nama lainnya: file tidak boleh saling memakai (`Fs.openFile` memberi
+    handle, dan `File` memberi `Fs.fsError`), jadi handle dan pemanggilan
+    runtime ada di `Fs`, dan `File` membungkusnya dengan dokumentasi.
+    Alternatif: submodul `Fs.File`, dengan contoh §4 menjadi
+    `log->Fs.File.write(...)`.
+  - **Mode:** `Fs.mode = Read | Write | Append | ReadWrite`, yaitu flag
+    `'r'`, `'w'`, `'a'` dan `'r+'` di Node; bawaannya `Read`, seperti
+    Node. `Write` membuat atau mengosongkan file, `Append` membuat file
+    dan setiap tulisan pergi ke akhirnya (`O_APPEND`), `Read` dan
+    `ReadWrite` meminta file yang sudah ada. Izin file baru `0o666`
+    dikurangi umask, seperti Node. Yang tidak ikut: `'w+'`, `'a+'`,
+    `'x'` (buat hanya kalau belum ada) dan `mode` izin; bisa ditambah
+    nanti tanpa merusak kode.
+  - **`File.read(f, n)`** memberi `result<bytes, fsError>`: sampai `n`
+    byte dari posisi sekarang, lebih sedikit hanya di akhir file, dan
+    `Bytes` kosong di akhir. `Bytes`, karena potongan `n` byte bisa
+    membelah karakter UTF-8. `n` negatif membuat panic, seperti
+    `RangeError` di Node.
+  - **`File.write(f, text)`** (seperti contoh §4) dan
+    **`File.writeBytes(f, b)`** menulis semuanya dan memberi
+    `result<unit, fsError>`. Satu tulisan dijalankan utuh di bawah kunci
+    handle, jadi task yang memakai handle yang sama tidak pernah
+    mencampur tulisannya.
+  - **`File.seek(f, offset, ~from=File.Start)`** dengan
+    `File.seekFrom = Start | Current | End`, seperti `Seek` di Go dan
+    `SeekFrom` di Rust; memberi posisi baru dari awal file,
+    `result<int, fsError>`. Posisi negatif adalah `Other` dari sistem.
+  - **`File.sync(f)`**: `fsync`, seperti `filehandle.sync()` di Node,
+    `result<unit, fsError>`.
+  - **Error:** `Fs.fsError`. `Other` memuat path dan uraian sistem,
+    misalnya menulis ke file yang dibuka `Read` ("Bad file descriptor").
+  - **Handle:** salinan memakai file terbuka yang sama (seperti
+    `Compress.Compressor.t`), dan bisa dipakai beberapa task. File
+    ditutup saat referensi terakhir lepas; error saat menutup tidak
+    terlihat, jadi yang perlu tahu memanggil `sync` dulu. Tidak ada
+    `close`. `Show` memberi `File("app.log")`.
+  - **`Fs.withMemory`:** `openFile` di dalamnya memakai file memori,
+    dengan mode yang sama; `sync` tidak melakukan apa-apa. File memori
+    kini disimpan sebagai byte: `readText` pada byte yang bukan UTF-8
+    memberi `Other`, seperti di disk, dan peta yang dikembalikan
+    `withMemory` menulisnya dengan U+FFFD.
+- **Yang diubah:** stdlib §4: baris tabel `Fs` menyebut `File`, dan satu
+  baris untuk mode dan `seek`; dikerjakan di T160.
 - **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.

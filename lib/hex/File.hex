@@ -1,0 +1,151 @@
+// File (stdlib §4, T160, D25, D161): an open file, from `Fs.openFile`.
+// The handle and the calls to the runtime are in `Fs`, since `Fs` and
+// `File` cannot use each other: here they are named and documented.
+
+/**
+An open file, from `Fs.openFile`: the same type as `Fs.file`. A copy uses
+the same open file, and tasks may share it. The file is closed when the
+last value that holds it is dropped; there is no `close`.
+
+## Examples
+
+```hex
+let (opened, _) = Fs.withMemory(Map.make(), () => {
+  let f: File.t = Fs.openFile("a.txt", ~mode=Fs.Write)?
+  Ok(`${f}`)
+})
+opened == Ok("File(\"a.txt\")")
+```
+*/
+pub type t = Fs.file
+
+/**
+Where `seek` counts its offset from: the start of the file, the position,
+or the end, as Go's `whence` and Rust's `SeekFrom`.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("a.txt", "hello")])
+let (at, _) = Fs.withMemory(files, () => {
+  let f = Fs.openFile("a.txt")?
+  f->File.seek(-2, ~from=File.End)
+})
+at == Ok(3)
+```
+*/
+pub type seekFrom = Start | Current | End
+
+/**
+`read(f, n)` reads up to `n` bytes from the position of `f`, and moves
+the position past them. It returns fewer only at the end of the file, and
+none there. Panics when `n` is negative.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("a.txt", "hello")])
+let (parts, _) = Fs.withMemory(files, () => {
+  let f = Fs.openFile("a.txt")?
+  let first = f->File.read(3)?
+  let rest = f->File.read(10)?
+  let after = f->File.read(10)?
+  Ok((first, rest, after))
+})
+let hel = Bytes.fromString("hel")
+let lo = Bytes.fromString("lo")
+parts == Ok((hel, lo, Bytes.alloc(0)))
+```
+*/
+pub let read = (f: t, n: int): result<bytes, Fs.fsError> => {
+  if n < 0 { panic(`File.read: ${n} bytes; the count must be at least 0`) }
+  Fs.readFrom(f, n)
+}
+
+/**
+`write(f, text)` writes all of `text` at the position of `f`, or at the
+end of the file in `Fs.Append` mode, and moves the position past it. A
+write from one task is never mixed with another's on the same file.
+
+## Examples
+
+```hex
+let (_, files) = Fs.withMemory(Map.make(), () => {
+  let log = Fs.openFile("app.log", ~mode=Fs.Append)?
+  log->File.write("one\n")?
+  log->File.write("two\n")
+})
+Map.get(files, "app.log") == Some("one\ntwo\n")
+```
+*/
+pub let write = (f: t, text: string): result<unit, Fs.fsError> =>
+  Fs.writeTo(f, text)
+
+/**
+`writeBytes(f, b)` writes all of `b`, as `write` writes text.
+
+## Examples
+
+```hex
+let (_, files) = Fs.withMemory(Map.make(), () => {
+  let f = Fs.openFile("a.txt", ~mode=Fs.Write)?
+  f->File.writeBytes(Bytes.fromString("hi"))
+})
+Map.get(files, "a.txt") == Some("hi")
+```
+*/
+pub let writeBytes = (f: t, b: bytes): result<unit, Fs.fsError> =>
+  Fs.writeBytesTo(f, b)
+
+/**
+`seek(f, offset, ~from=?)` moves the position of `f` to `offset` bytes
+from `~from` (`Start` by default), and returns the new position from the
+start. A position past the end is allowed: a write there fills the gap
+with zero bytes. One before the start is an `Fs.Other` error.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("a.txt", "hello")])
+let (got, after) = Fs.withMemory(files, () => {
+  let f = Fs.openFile("a.txt", ~mode=Fs.ReadWrite)?
+  let _ = f->File.seek(1)?
+  f->File.write("a")?
+  f->File.seek(-1, ~from=File.Current)
+})
+got == Ok(1)
+Map.get(after, "a.txt") == Some("hallo")
+```
+*/
+pub let seek = (
+  f: t,
+  offset: int,
+  ~from: seekFrom=Start,
+): result<int, Fs.fsError> =>
+  Fs.seekIn(
+    f,
+    offset,
+    switch from {
+    | Start => 0
+    | Current => 1
+    | End => 2
+    },
+  )
+
+/**
+`sync(f)` returns once what was written to `f` is on the disk
+(`fsync`). It is also how to see an error the system reports late, which
+the close when `f` is dropped cannot show.
+
+## Examples
+
+```hex
+let (synced, _) = Fs.withMemory(Map.make(), () => {
+  let f = Fs.openFile("a.txt", ~mode=Fs.Write)?
+  f->File.write("saved")?
+  f->File.sync
+})
+synced == Ok()
+```
+*/
+pub let sync = (f: t): result<unit, Fs.fsError> => Fs.syncOf(f)

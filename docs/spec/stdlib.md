@@ -108,7 +108,7 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 
 | Module | Path | Contents | Error type |
 | --- | --- | --- | --- |
-| `Fs` | `hex/fs` | Read and write files as text or `Bytes`, directories (`mkdir`, `readDir`, `copy`, `remove`), metadata, temp files, watching; `Fs.openFile` gives a `File` handle | `Fs.fsError` |
+| `Fs` | `hex/fs` | Read and write files as text or `Bytes`, directories (`mkdir`, `readDir`, `copy`, `remove`), metadata, temp files, watching; `Fs.openFile` gives a `File` handle (`hex/file`) | `Fs.fsError` |
 | `Path` | `hex/path` | Like Node `path`, with POSIX rules: `join`, `resolve`, `dirname`, `basename`, `extname`, `normalize`, `relative`, `isAbsolute`, `parse`, `sep`; pure, except that `resolve` and `relative` start from `Env.cwd` (D155) | Nothing |
 | `Env` | `hex/env` | Environment variables, working directory | Nothing; lookups return `option` |
 | `Process` | `hex/process` | `Process.run(cmd, args)`, and `Process.spawn` with pipes; exit codes and signals; options as Node's `child_process.spawn` (`~cwd`, `~env`, `~stdin`); never through a shell | `Process.processError` |
@@ -138,7 +138,7 @@ due->Date.setDate(Date.getDate(due) + 30)   // rolls into the next month, as in 
 Log.info(`invoice due ${due->Date.toISOString}`)
 ```
 
-- **`Fs.openFile`**, not `open`: `open` is a keyword (D25). A `File` has `read`, `write`, `seek` and `sync`, and closes when its last reference drops.
+- **`Fs.openFile`**, not `open`: `open` is a keyword (D25). The mode is `Read` (the default), `Write`, `Append` or `ReadWrite`, as Node's `'r'`, `'w'`, `'a'` and `'r+'`. A `File` has `read` (up to `n` bytes), `write` and `writeBytes`, `seek` (from `Start`, `Current` or `End`, as Go's `Seek`) and `sync`, and closes when its last reference drops; tasks may share one, and their writes never mix (D161). Inside `Fs.withMemory` it opens a memory file.
 - **Named time zones** (D107): `Date.toLocaleString(~timeZone="Asia/Jakarta")` and the getters that take a zone read the system's zone database. `[build] tzdata = true` in `hex.toml` puts a copy of the database in the binary, used where the system has none, such as a `scratch` container. Without that line the binary does not grow, and a named zone on a machine with no database is an `Error` that suggests it.
 - **`Path` and `Process`** follow POSIX and Unix for now; Windows comes with the Windows port (D113).
 

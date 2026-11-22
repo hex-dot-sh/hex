@@ -57,6 +57,8 @@ const CASES: &[(&str, &str)] = &[
         "default on a positional parameter",
         "let f = (x = 1) => x\n",
     ),
+    ("open as a name", "let f = () => Fs.open(\"app.log\")\n"),
+    ("keyword after a dot", "let f = p => p.type\n"),
 ];
 
 #[test]

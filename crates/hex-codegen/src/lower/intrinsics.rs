@@ -82,6 +82,18 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "decompressWrite",
         "hex_export_hex_runtime_decompressWrite",
     ),
+    // `Fs.openFile` and `File` (T160): `file.rs` of the runtime, also
+    // with `hex-ffi`.
+    ("Fs", "fileOpen", "hex_export_hex_runtime_fileOpen"),
+    ("Fs", "fileRead", "hex_export_hex_runtime_fileRead"),
+    ("Fs", "fileWrite", "hex_export_hex_runtime_fileWrite"),
+    (
+        "Fs",
+        "fileWriteText",
+        "hex_export_hex_runtime_fileWriteText",
+    ),
+    ("Fs", "fileSeek", "hex_export_hex_runtime_fileSeek"),
+    ("Fs", "fileSync", "hex_export_hex_runtime_fileSync"),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),

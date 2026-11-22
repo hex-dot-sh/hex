@@ -26,6 +26,7 @@ pub mod crypto;
 pub mod date;
 pub mod entry;
 pub mod env;
+pub mod file;
 pub mod flag;
 pub mod fs;
 pub mod fuzz;
