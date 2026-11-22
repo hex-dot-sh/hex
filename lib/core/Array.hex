@@ -5,41 +5,121 @@
 // (D9); every other function returns a new array, such as `toSorted`.
 // Callbacks take no index: the `...WithIndex` forms and `entries` give it.
 
-/** The number of elements. */
+/**
+`length(xs)` returns the number of elements.
+
+## Examples
+
+```hex
+Array.length([1, 2, 3]) == 3
+Array.length(["a"]) == 1
+```
+*/
 pub let length: array<'a> => int
-/** Adds `value` at the end. */
+/**
+`push(xs, value)` adds `value` at the end.
+
+## Examples
+
+```hex
+let mut xs = [1, 2]
+xs->Array.push(3)
+xs == [1, 2, 3]
+```
+*/
 @inout(0)
 pub let push: (array<'a>, 'a) => unit
 /**
-Takes the last element away and gives it; `None` when the array is
-empty.
+`pop(xs)` takes the last element away and returns it; `None` when the array is empty.
+
+## Examples
+
+```hex
+let mut xs = [1, 2]
+xs->Array.pop == Some(2)
+xs == [1]
+```
 */
 @inout(0)
 pub let pop: array<'a> => option<'a>
 /**
-Takes the first element away and gives it; `None` when the array is
-empty.
+`shift(xs)` takes the first element away and returns it; `None` when the array is empty.
+
+## Examples
+
+```hex
+let mut xs = [1, 2]
+xs->Array.shift == Some(1)
+xs == [2]
+```
 */
 @inout(0)
 pub let shift: array<'a> => option<'a>
-/** Adds `value` at the start. */
+/**
+`unshift(xs, value)` adds `value` at the start.
+
+## Examples
+
+```hex
+let mut xs = [2, 3]
+xs->Array.unshift(1)
+xs == [1, 2, 3]
+```
+*/
 @inout(0)
 pub let unshift: (array<'a>, 'a) => unit
 /**
-Sorts the array by `cmp`, with `compare`'s convention: negative when
-the first goes first. The sort is stable; `xs->Array.sort(compare)`
-sorts by Ord, with NaN after every other float (§8).
+`sort(xs, cmp)` sorts the array by `cmp`, with `compare`'s convention: negative when the first goes first. The sort is stable; `xs->Array.sort(compare)` sorts by Ord, with NaN after every other float.
+
+## Examples
+
+```hex
+let mut xs = [3, 1, 2]
+xs->Array.sort(compare)
+xs == [1, 2, 3]
+xs->Array.sort((a, b) => compare(b, a))
+xs == [3, 2, 1]
+```
 */
 @inout(0)
 pub let sort: (array<'a>, ('a, 'a) => int) => unit
-/** Reverses the order of the elements. */
+/**
+`reverse(xs)` reverses the order of the elements.
+
+## Examples
+
+```hex
+let mut xs = [1, 2, 3]
+xs->Array.reverse
+xs == [3, 2, 1]
+```
+*/
 @inout(0)
 pub let reverse: array<'a> => unit
-/** Sets every element to `value`. */
+/**
+`fill(xs, value)` sets every element to `value`.
+
+## Examples
+
+```hex
+let mut xs = [1, 2, 3]
+xs->Array.fill(0)
+xs == [0, 0, 0]
+```
+*/
 @inout(0)
 pub let fill: (array<'a>, 'a) => unit
 
-/** The texts joined with `sep` between them. */
+/**
+`join(xs, sep)` returns the texts joined with `sep` between them.
+
+## Examples
+
+```hex
+["a", "b", "c"]->Array.join("-") == "a-b-c"
+["a"]->Array.join("-") == "a"
+```
+*/
 pub let join: (array<string>, string) => string
 // An empty array with room for `n` elements, for the functions below.
 let withCapacity: int => array<'a>
@@ -47,20 +127,43 @@ let withCapacity: int => array<'a>
 let smaller = (a: int, b: int): int => if a < b { a } else { b }
 
 /**
-The element at `i`, or `None` when `i` is not an index of `xs`, where
-`xs[i]` would panic.
+`get(xs, i)` returns the element at `i`, or `None` when `i` is not an index of `xs`, where `xs[i]` would panic.
+
+## Examples
+
+```hex
+[10, 20]->Array.get(1) == Some(20)
+[10, 20]->Array.get(2) == None
+[10, 20]->Array.get(-1) == None
+```
 */
 pub let get = (xs: array<'a>, i: int): option<'a> =>
   if i >= 0 && i < length(xs) { Some(xs[i]) } else { None }
 
 /**
-The element at `i`, counting from the end when `i` is negative:
-`xs->Array.at(-1)` is the last one. `None` outside the array.
+`at(xs, i)` returns the element at `i`, counting from the end when `i` is negative: `xs->Array.at(-1)` is the last one. `None` outside the array.
+
+## Examples
+
+```hex
+[10, 20, 30]->Array.at(0) == Some(10)
+[10, 20, 30]->Array.at(-1) == Some(30)
+[10, 20, 30]->Array.at(3) == None
+```
 */
 pub let at = (xs: array<'a>, i: int): option<'a> =>
   if i < 0 { get(xs, length(xs) + i) } else { get(xs, i) }
 
-/** `n` copies of `value`; empty when `n` is not positive. */
+/**
+`make(n, value)` returns `n` copies of `value`; empty when `n` is not positive.
+
+## Examples
+
+```hex
+Array.make(3, 0) == [0, 0, 0]
+Array.make(0, 0) == []
+```
+*/
 pub let make = (n: int, value: 'a): array<'a> => {
   let mut out = withCapacity(n)
   for _ in 1 to n { out->push(value) }
@@ -68,8 +171,13 @@ pub let make = (n: int, value: 'a): array<'a> => {
 }
 
 /**
-`[f(0), f(1), ..., f(n - 1)]`; empty when `n` is not positive
-(`Array.from({length: n}, (_, i) => f(i))` in JS).
+`fromInitializer(n, f)` returns `[f(0), f(1), ..., f(n - 1)]`; empty when `n` is not positive (`Array.from({length: n}, (_, i) => f(i))` in JS).
+
+## Examples
+
+```hex
+Array.fromInitializer(3, i => i * i) == [0, 1, 4]
+```
 */
 pub let fromInitializer = (n: int, f: int => 'a): array<'a> => {
   let mut out = withCapacity(n)
@@ -77,13 +185,30 @@ pub let fromInitializer = (n: int, f: int => 'a): array<'a> => {
   out
 }
 
+/**
+`map(xs, f)` returns `f(x)` for each `x` of `xs`, in order.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.map(x => x * 2) == [2, 4, 6]
+```
+*/
 pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> => {
   let mut out = withCapacity(length(xs))
   for x in xs { out->push(f(x)) }
   out
 }
 
-/** `map` with the index of each element. */
+/**
+`mapWithIndex(xs, f)` is `map` with the index of each element: `f(x, i)`.
+
+## Examples
+
+```hex
+["a", "b"]->Array.mapWithIndex((x, i) => `${x}${i}`) == ["a0", "b1"]
+```
+*/
 pub let mapWithIndex = (xs: array<'a>, f: ('a, int) => 'b): array<'b> => {
   let mut out = withCapacity(length(xs))
   let mut i = 0
@@ -94,6 +219,15 @@ pub let mapWithIndex = (xs: array<'a>, f: ('a, int) => 'b): array<'b> => {
   out
 }
 
+/**
+`filter(xs, keep)` returns the elements for which `keep` holds, in order.
+
+## Examples
+
+```hex
+[1, 2, 3, 4]->Array.filter(x => x % 2 == 0) == [2, 4]
+```
+*/
 pub let filter = (xs: array<'a>, keep: 'a => bool): array<'a> => {
   let mut out = []
   for x in xs {
@@ -102,7 +236,15 @@ pub let filter = (xs: array<'a>, keep: 'a => bool): array<'a> => {
   out
 }
 
-/** The values `f` gives as `Some`, in order. */
+/**
+`filterMap(xs, f)` returns the values `f` gives as `Some`, in order.
+
+## Examples
+
+```hex
+[1, 2, 3, 4]->Array.filterMap(x => if x % 2 == 0 { Some(x * 10) } else { None }) == [20, 40]
+```
+*/
 pub let filterMap = (xs: array<'a>, f: 'a => option<'b>): array<'b> => {
   let mut out = []
   for x in xs {
@@ -114,13 +256,32 @@ pub let filterMap = (xs: array<'a>, f: 'a => option<'b>): array<'b> => {
   out
 }
 
+/**
+`reduce(xs, init, f)` combines the elements from the first to the last: `f(f(init, x0), x1)` and so on; `init` for an empty array.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.reduce(0, (sum, x) => sum + x) == 6
+[1, 2, 3]->Array.reduce(10, (acc, x) => acc - x) == 4
+```
+*/
 pub let reduce = (xs: array<'a>, init: 'b, f: ('b, 'a) => 'b): 'b => {
   let mut acc = init
   for x in xs { acc = f(acc, x) }
   acc
 }
 
-/** `reduce` from the last element to the first. */
+/**
+`reduceRight(xs, init, f)` is `reduce` from the last element to the first.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.reduceRight(10, (acc, x) => acc - x) == 4
+["a", "b"]->Array.reduceRight([], (acc, x) => acc->Array.concat([x])) == ["b", "a"]
+```
+*/
 pub let reduceRight = (xs: array<'a>, init: 'b, f: ('b, 'a) => 'b): 'b => {
   let mut acc = init
   let mut i = length(xs) - 1
@@ -131,11 +292,32 @@ pub let reduceRight = (xs: array<'a>, init: 'b, f: ('b, 'a) => 'b): 'b => {
   acc
 }
 
+/**
+`forEach(xs, f)` calls `f(x)` for each element in order; `f` may change `let mut` variables.
+
+## Examples
+
+```hex
+let mut total = 0
+[1, 2, 3]->Array.forEach(x => total = total + x)
+total == 6
+```
+*/
 pub let forEach = (xs: array<'a>, f: 'a => unit): unit => {
   for x in xs { f(x) }
 }
 
-/** `forEach` with the index of each element. */
+/**
+`forEachWithIndex(xs, f)` is `forEach` with the index of each element: `f(x, i)`.
+
+## Examples
+
+```hex
+let mut total = 0
+[10, 20]->Array.forEachWithIndex((x, i) => total = total + x * i)
+total == 20
+```
+*/
 pub let forEachWithIndex = (xs: array<'a>, f: ('a, int) => unit): unit => {
   let mut i = 0
   for x in xs {
@@ -144,9 +326,26 @@ pub let forEachWithIndex = (xs: array<'a>, f: ('a, int) => unit): unit => {
   }
 }
 
-/** Each element with its index, as `(index, element)` pairs. */
+/**
+`entries(xs)` returns each element with its index, as `(index, element)` pairs.
+
+## Examples
+
+```hex
+["a", "b"]->Array.entries == [(0, "a"), (1, "b")]
+```
+*/
 pub let entries = (xs: array<'a>): array<(int, 'a)> => mapWithIndex(xs, (x, i) => (i, x))
 
+/**
+`concat(xs, ys)` returns the elements of `xs`, then those of `ys`.
+
+## Examples
+
+```hex
+[1, 2]->Array.concat([3]) == [1, 2, 3]
+```
+*/
 pub let concat = (xs: array<'a>, ys: array<'a>): array<'a> => {
   let mut out = withCapacity(length(xs) + length(ys))
   for x in xs { out->push(x) }
@@ -154,7 +353,15 @@ pub let concat = (xs: array<'a>, ys: array<'a>): array<'a> => {
   out
 }
 
-/** The arrays one after the other (`flat()` in JS, one level deep). */
+/**
+`flat(xss)` returns the arrays one after the other (`flat()` in JS, one level deep).
+
+## Examples
+
+```hex
+Array.flat([[1], [2, 3], []]) == [1, 2, 3]
+```
+*/
 pub let flat = (xss: array<array<'a>>): array<'a> => {
   let mut out = []
   for xs in xss {
@@ -163,7 +370,15 @@ pub let flat = (xss: array<array<'a>>): array<'a> => {
   out
 }
 
-/** `map`, then `flat`. */
+/**
+`flatMap(xs, f)` is `map`, then `flat`.
+
+## Examples
+
+```hex
+[1, 2]->Array.flatMap(x => [x, x * 10]) == [1, 10, 2, 20]
+```
+*/
 pub let flatMap = (xs: array<'a>, f: 'a => array<'b>): array<'b> => {
   let mut out = []
   for x in xs {
@@ -172,7 +387,16 @@ pub let flatMap = (xs: array<'a>, f: 'a => array<'b>): array<'b> => {
   out
 }
 
-/** The first element for which `test` holds. */
+/**
+`find(xs, test)` returns the first element for which `test` holds, or `None`.
+
+## Examples
+
+```hex
+[1, 2, 3, 4]->Array.find(x => x > 2) == Some(3)
+[1, 2]->Array.find(x => x > 5) == None
+```
+*/
 pub let find = (xs: array<'a>, test: 'a => bool): option<'a> => {
   for x in xs {
     if test(x) { return Some(x) }
@@ -180,7 +404,16 @@ pub let find = (xs: array<'a>, test: 'a => bool): option<'a> => {
   None
 }
 
-/** The index of the first element for which `test` holds (`-1` in JS). */
+/**
+`findIndex(xs, test)` returns the index of the first element for which `test` holds, or `None` (`-1` in JS).
+
+## Examples
+
+```hex
+[1, 2, 3, 4]->Array.findIndex(x => x > 2) == Some(2)
+[1, 2]->Array.findIndex(x => x > 5) == None
+```
+*/
 pub let findIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
   let mut i = 0
   for x in xs {
@@ -190,7 +423,16 @@ pub let findIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
   None
 }
 
-/** The index of the last element for which `test` holds. */
+/**
+`findLastIndex(xs, test)` returns the index of the last element for which `test` holds, or `None`.
+
+## Examples
+
+```hex
+[1, 2, 3, 4]->Array.findLastIndex(x => x < 3) == Some(1)
+[1, 2]->Array.findLastIndex(x => x > 5) == None
+```
+*/
 pub let findLastIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
   let mut i = length(xs) - 1
   while i >= 0 {
@@ -200,22 +442,56 @@ pub let findLastIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
   None
 }
 
-/** The last element for which `test` holds. */
+/**
+`findLast(xs, test)` returns the last element for which `test` holds, or `None`.
+
+## Examples
+
+```hex
+[1, 2, 3, 4]->Array.findLast(x => x < 3) == Some(2)
+[1, 2]->Array.findLast(x => x > 5) == None
+```
+*/
 pub let findLast = (xs: array<'a>, test: 'a => bool): option<'a> =>
   switch findLastIndex(xs, test) {
   | Some(i) => Some(xs[i])
   | None => None
   }
 
-/** The index of the first element equal to `value`. */
+/**
+`indexOf(xs, value)` returns the index of the first element equal to `value`, or `None`.
+
+## Examples
+
+```hex
+[5, 6, 5]->Array.indexOf(5) == Some(0)
+[5, 6, 5]->Array.indexOf(7) == None
+```
+*/
 pub let indexOf = (xs: array<'a>, value: 'a): option<int> where 'a: Eq =>
   findIndex(xs, x => x == value)
-/** The index of the last element equal to `value`. */
+/**
+`lastIndexOf(xs, value)` returns the index of the last element equal to `value`, or `None`.
+
+## Examples
+
+```hex
+[5, 6, 5]->Array.lastIndexOf(5) == Some(2)
+[5, 6, 5]->Array.lastIndexOf(7) == None
+```
+*/
 pub let lastIndexOf = (xs: array<'a>, value: 'a): option<int> where 'a: Eq =>
   findLastIndex(xs, x => x == value)
 /**
-Whether an element equals `value`. Unlike JS, NaN is found, since
-`==` finds it equal to itself (§2).
+`includes(xs, value)` returns whether an element equals `value`. Unlike JS, NaN is found, since `==` finds it equal to itself.
+
+## Examples
+
+```hex
+[1, 2]->Array.includes(2) == true
+[1, 2]->Array.includes(3) == false
+[Float.nan]->Array.includes(Float.nan) == true
+```
 */
 pub let includes = (xs: array<'a>, value: 'a): bool where 'a: Eq =>
   switch indexOf(xs, value) {
@@ -223,19 +499,47 @@ pub let includes = (xs: array<'a>, value: 'a): bool where 'a: Eq =>
   | None => false
   }
 
-/** Whether `test` holds for some element; `false` for an empty array. */
+/**
+`some(xs, test)` returns whether `test` holds for some element; `false` for an empty array.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.some(x => x > 2) == true
+[1, 2, 3]->Array.some(x => x > 3) == false
+```
+*/
 pub let some = (xs: array<'a>, test: 'a => bool): bool =>
   switch findIndex(xs, test) {
   | Some(_) => true
   | None => false
   }
 
-/** Whether `test` holds for every element; `true` for an empty array. */
+/**
+`every(xs, test)` returns whether `test` holds for every element; `true` for an empty array.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.every(x => x > 0) == true
+[1, 2, 3]->Array.every(x => x > 1) == false
+```
+*/
 pub let every = (xs: array<'a>, test: 'a => bool): bool => !some(xs, x => !test(x))
 
 /**
-A new array sorted by `cmp`, with `compare`'s convention; the sort is a
-merge sort and stable: equal elements keep their order.
+`toSorted(xs, cmp)` returns a new array sorted by `cmp`, with `compare`'s convention; the sort is a merge sort and stable: equal elements keep their order.
+
+## Examples
+
+```hex
+[3, 1, 2]->Array.toSorted(compare) == [1, 2, 3]
+[(1, "b"), (0, "z"), (1, "a")]->Array.toSorted((p, q) => {
+  let (a, _) = p
+  let (b, _) = q
+  compare(a, b)
+}) == [(0, "z"), (1, "b"), (1, "a")]
+```
 */
 pub let toSorted = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
   let n = length(xs)
@@ -276,7 +580,15 @@ pub let toSorted = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
   from
 }
 
-/** A new array with the elements in reverse order. */
+/**
+`toReversed(xs)` returns a new array with the elements in reverse order.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.toReversed == [3, 2, 1]
+```
+*/
 pub let toReversed = (xs: array<'a>): array<'a> => {
   let mut out = withCapacity(length(xs))
   let mut i = length(xs) - 1
@@ -288,8 +600,14 @@ pub let toReversed = (xs: array<'a>): array<'a> => {
 }
 
 /**
-A new array with `value` at `i`, counting from the end when negative;
-panics outside the array, where JS throws a RangeError.
+`with(xs, i, value)` returns a new array with `value` at `i`, counting from the end when negative; panics outside the array, where JS throws a RangeError.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.with(1, 20) == [1, 20, 3]
+[1, 2, 3]->Array.with(-1, 30) == [1, 2, 30]
+```
 */
 pub let with = (xs: array<'a>, i: int, value: 'a): array<'a> => {
   let n = length(xs)
@@ -314,9 +632,15 @@ let indexIn = (index: int, n: int): int =>
   }
 
 /**
-The elements from `start` to `end` (not included), as JS's `slice`: a
-negative index counts from the end, and an index past either end is
-clamped.
+`slice(xs, start, end)` returns the elements from `start` to `end` (not included), as JS's `slice`: a negative index counts from the end, and an index past either end is clamped.
+
+## Examples
+
+```hex
+[1, 2, 3, 4]->Array.slice(1, 3) == [2, 3]
+[1, 2, 3, 4]->Array.slice(-2, 4) == [3, 4]
+[1, 2, 3, 4]->Array.slice(2, 99) == [3, 4]
+```
 */
 pub let slice = (xs: array<'a>, start: int, end: int): array<'a> => {
   let from = indexIn(start, length(xs))
@@ -326,7 +650,15 @@ pub let slice = (xs: array<'a>, start: int, end: int): array<'a> => {
   out
 }
 
-/** The elements in pairs, as long as the shorter array. */
+/**
+`zip(xs, ys)` returns the elements in pairs, as long as the shorter array.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.zip(["a", "b"]) == [(1, "a"), (2, "b")]
+```
+*/
 pub let zip = (xs: array<'a>, ys: array<'b>): array<('a, 'b)> => {
   let n = smaller(length(xs), length(ys))
   let mut out = withCapacity(n)
@@ -335,8 +667,13 @@ pub let zip = (xs: array<'a>, ys: array<'b>): array<('a, 'b)> => {
 }
 
 /**
-The elements in arrays of `size`, the last one shorter when they do not
-divide evenly; panics when `size` is not positive.
+`chunk(xs, size)` returns the elements in arrays of `size`, the last one shorter when they do not divide evenly; panics when `size` is not positive.
+
+## Examples
+
+```hex
+[1, 2, 3, 4, 5]->Array.chunk(2) == [[1, 2], [3, 4], [5]]
+```
 */
 pub let chunk = (xs: array<'a>, size: int): array<array<'a>> => {
   if size <= 0 {

@@ -344,14 +344,19 @@ fn a_stdlib_value_hover_shows_its_doc_comment() {
     let file = SourceFile::new("test.hex", source);
     let analysis = analyze(file, &mut NoFiles);
     for (name, doc) in [
-        ("length", "The number of elements."),
-        ("join", "The texts joined with `sep` between them."),
+        ("length", "`length(xs)` returns the number of elements."),
+        (
+            "join",
+            "`join(xs, sep)` returns the texts joined with `sep`",
+        ),
     ] {
         let at = source.find(name).unwrap() as u32;
         let hover = hover(&analysis, at).unwrap_or_else(|| panic!("{name} has no hover"));
-        assert_eq!(
-            hover.doc.as_deref(),
-            Some(doc),
+        assert!(
+            hover
+                .doc
+                .as_deref()
+                .is_some_and(|text| text.starts_with(doc)),
             "{name} text={} doc={:?}",
             hover.text,
             hover.doc
@@ -365,9 +370,9 @@ fn a_stdlib_value_hover_shows_its_doc_comment() {
     let analysis = analyze(file, &mut loader);
     let at = text.find("pub let length").unwrap() + "pub let ".len();
     let on_length = hover(&analysis, at as u32).expect("length in its file");
-    assert_eq!(
-        on_length.doc.as_deref(),
-        Some("The number of elements."),
+    assert!(
+        (on_length.doc.as_deref())
+            .is_some_and(|doc| doc.starts_with("`length(xs)` returns the number of elements.")),
         "in file text={} doc={:?} errors={}",
         on_length.text,
         on_length.doc,
@@ -380,9 +385,9 @@ fn a_stdlib_value_hover_shows_its_doc_comment() {
     );
     let at = text.find("pub let push").unwrap() + "pub let ".len();
     let on_push = hover(&analysis, at as u32).expect("push in its file");
-    assert_eq!(
-        on_push.doc.as_deref(),
-        Some("Adds `value` at the end."),
+    assert!(
+        (on_push.doc.as_deref())
+            .is_some_and(|doc| doc.starts_with("`push(xs, value)` adds `value` at the end.")),
         "push text={} doc={:?}",
         on_push.text,
         on_push.doc
