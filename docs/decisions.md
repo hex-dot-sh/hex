@@ -67,6 +67,9 @@ Masih di sini (2026-11-14):
 | D151 | terbuka | ejaan derive: `@deriving(Json)`; sebelum T172 dan T179 |
 | D152 | terbuka | aturan beberapa derive pada satu tipe |
 | D153 | diputuskan | T179 (`@deriving(table)` berdiri sendiri) |
+| D154 | terbuka | validasi lewat `@deriving(Validate)` (M7, sesudah D150) |
+| D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
+| D156 | terbuka | `Env.all` dan `Env.load<'a>` bertipe lewat `@deriving(Json, Validate)` (M7, sesudah D154) |
 
 ---
 
@@ -3862,3 +3865,191 @@ Masih di sini (2026-11-14):
 - **Yang diubah:** reference §8 (satu kalimat di bagian `table`);
   `docs/plan-m6.md` T179 dan tabel keputusannya.
 - **Status:** diputuskan (Damaera, 2026-11-21); dikerjakan di T179
+
+## [2026-11-21] D154. Validasi lewat `@deriving(Validate)`, dengan aturan sebagai atribut
+- **Konteks:** spec, rencana dan keputusan tidak memuat validasi isi
+  nilai. Yang ada sekarang:
+  - validasi ditulis tangan sebagai fungsi biasa
+    (`examples/todo-api/src/todo.hex`: `validTitle` dengan tipe
+    `invalid`), dan tipe `opaque` untuk nilai yang sudah lolos;
+  - `@deriving(json)` memeriksa bentuk (field ada, tipenya benar), bukan
+    isi;
+  - `@table.maxLength` dan `@table.unique` adalah batasan kolom, bukan
+    validasi input;
+  - rencana M6 hanya menyebut `Regex` "untuk validasi" di T186, sebagai
+    alat.
+
+  Bayangan Damaera (2026-11-21): seperti zod, lewat `@deriving`, mirip
+  class-validator di TypeScript. Dua pustaka itu berbeda bentuk: zod
+  membuat skema sebagai nilai dan menurunkan tipenya dari skema;
+  class-validator menaruh aturan sebagai dekorator pada field sebuah
+  kelas, dan `validate(obj)` mengembalikan daftar error per properti.
+- **Opsi:**
+  - (a) **Cara class-validator:** tipe adalah skemanya, aturan adalah
+    atribut field, dan `@deriving(Validate)` menulis pemeriksaannya.
+  - (b) Cara zod: skema sebagai nilai (`Schema.object({title:
+    Schema.string->Schema.max(200)})`). Hex tidak bisa menurunkan tipe
+    record dari sebuah nilai, jadi tipe dan skema ditulis dua kali dan
+    bisa berselisih.
+  - (c) Tanpa fitur: tetap fungsi biasa dan tipe `opaque`.
+  - (d) Tipe dengan syarat di bahasanya (refinement types). Di luar
+    spec, dan jauh lebih besar dari yang dibutuhkan.
+- **Usulan:** (a), sebagai pustaka `hex/validate` yang ditulis dalam Hex
+  di atas deriving buatan pengguna (D150 tingkat 1), jadi di M7 dan
+  tanpa pengetahuan validasi di compiler. Sketsa, ejaannya mengikuti
+  D151:
+  ```rescript
+  @deriving(Json, Validate)
+  pub type create = {
+    @validate.minLength(1) @validate.maxLength(200) title: string,
+    @validate.min(0) @validate.max(5) priority: int,
+    @validate.email contact?: string,
+    @validate.with(Slug.check) slug: string,
+    tags: array<tag>,              // diperiksa ke dalam kalau `tag` punya Validate
+  }
+
+  // Slug.check: string => result<unit, string>
+
+  let input = req->Http.Request.json?->Todo.createFromJson?->Validate.check?
+  ```
+  1. **Hasilnya `impl` trait `Validate`,** dan satu fungsi generik
+     `Validate.check: 'a => result<'a, Validate.errors> where 'a:
+     Validate`. Nilainya tidak berubah; hanya diperiksa.
+  2. **Semua error dikumpulkan,** bukan berhenti di yang pertama, supaya
+     form bisa menandai setiap field. `Validate.errors` adalah daftar
+     `{path, rule, message}`, dengan `path` berbentuk seperti di
+     `Json.decodeError` (`$.tags[2].name`), dan punya `@deriving(json)`
+     supaya bisa langsung menjadi jawaban 422.
+  3. **Aturan bawaan pustaka:** `min`, `max`, `minLength`, `maxLength`,
+     `nonEmpty`, `pattern` (lewat `Regex`), `email`, `url`, `oneOf`.
+     Pesannya punya bawaan dan bisa diganti (`~message=`).
+  4. **Aturan buatan sendiri** (`.refine` di zod, dekorator buatan di
+     class-validator): `@validate.with(f)` pada field, dengan `f: 'f =>
+     result<unit, string>`, dan pada tipenya untuk aturan antar-field
+     (`password` sama dengan `confirm`), dengan `f` menerima seluruh
+     record.
+  5. **Bersarang:** field yang tipenya punya `Validate` diperiksa ke
+     dalam, juga di dalam `array` dan `option`. Field tanpa atribut dan
+     tanpa `Validate` dilewati.
+  6. **Mengubah nilai (trim, koersi) bukan bagian ini.** Bagian "parse,
+     don't validate" dari zod dipenuhi tipe `opaque`: field bertipe
+     `Email.t` yang hanya lahir dari `Email.parse`. `Validate` hanya
+     memeriksa.
+  7. **Tidak berbagi atribut dengan `table`:** `@validate.maxLength` dan
+     `@table.maxLength` ditulis masing-masing (D152 poin 5: tiap derive
+     hanya membaca namespace-nya). Ditinjau lagi kalau terasa berulang.
+- **Yang dituntut dari D150** (validasi adalah kasus uji yang berbeda
+  dari `json`):
+  - **Syarat trait per atribut, bukan per field.** `@validate.maxLength`
+    hanya sah pada tipe yang punya panjang (`string`, `array`), dan
+    `@validate.min` pada tipe yang terurut. `fields<'a>: Encode` di D150
+    memberi satu syarat untuk semua field; di sini syaratnya bergantung
+    pada atribut yang ada di field itu, dan salah pasang
+    (`@validate.min(1)` pada `string`) harus error saat compile yang
+    menunjuk atributnya.
+  - **Argumen atribut yang menyebut fungsi** (`@validate.with(f)`),
+    dicek tipenya terhadap tipe field. Sekarang sudah ada atribut yang
+    menyebut tipe (`@table.references(type)`) dan nilai
+    (`@table.default(value)`).
+  - **Field yang boleh tidak memenuhi trait-nya** (poin 5: dilewati,
+    bukan error), jadi derive perlu bertanya "apakah tipe field ini
+    punya `Validate`" saat compile.
+  - **Jalur field** (nama, indeks array) tersedia untuk kode derive.
+- **Pertanyaan yang tersisa:**
+  - apakah `Form` perlu dibaca langsung ke record (sekarang
+    `Form.get("title")`), supaya validasi form sama jalurnya dengan
+    JSON;
+  - apakah `Http` memberi jawaban 422 bawaan untuk `Validate.errors`,
+    atau itu tetap di `toResponse` aplikasi;
+  - apakah poin 5 sebaiknya terang (`@validate.nested`) daripada
+    otomatis.
+- **Yang harus diubah kalau diputuskan:** stdlib (modul `Validate`,
+  `hex/validate`), `docs/roadmap.md` (M7), dan D150 (tiga tuntutan di
+  atas masuk ke rancangan tingkat 1).
+- **Status:** terbuka (usulan, 2026-11-21)
+
+## [2026-11-22] D155. `Path.resolve` dan `Path.relative`: dari mana direktori kerjanya
+- **Konteks:** stdlib §4 menyebut `Path` "pure" dan memuat `resolve` dan
+  `relative`. Di Node keduanya memanggil `process.cwd()` kalau hasilnya
+  belum mutlak. Spec juga menyebut `Env` memuat "working directory",
+  tapi `lib/hex/Env.hex` baru punya `Env.get`; tidak ada `Env.cwd`, dan
+  tidak ada tugas M6 yang menambahkannya.
+- **Opsi:**
+  - (a) **`~cwd` opsional, bawaannya string kosong dilarang:** `resolve`
+    dan `relative` menerima `~cwd: string` yang wajib mutlak; tanpa
+    `~cwd`, hasil yang tidak mutlak adalah `Error`. Tetap murni, tapi
+    beda dari Node.
+  - (b) **Tambah `Env.cwd: () => string`** (sesuai kalimat spec) dan
+    `Path.resolve` memanggilnya. Sama persis dengan Node, tapi `Path`
+    tidak lagi murni, dan `Env.cwd` perlu primitif runtime baru.
+  - (c) `resolve` dan `relative` ada dua bentuk: murni dengan `~cwd`
+    wajib (`Path.resolveFrom(cwd, parts)`), dan yang memakai `Env.cwd`
+    sebagai pembungkus tipis.
+- **Usulan:** (b) untuk `resolve` dan `relative` (nama dan perilaku
+  Node, D92), dengan `Env.cwd` ditambah di tugas ini; fungsi lain
+  (`join`, `normalize`, `dirname`, ...) tetap murni, ditulis dalam Hex.
+  Baris "pure" di stdlib §4 diubah jadi "pure, except `resolve` and
+  `relative`, which read the working directory".
+- **Yang harus diubah kalau diputuskan:** stdlib §4 (baris `Path`),
+  `lib/hex/Env.hex` (dan runtime) untuk (b) atau (c); `docs/plan-m6.md`
+  T155.
+- **Status:** diputuskan (Damaera, 2026-11-22): opsi (b); dikerjakan di T155
+
+## [2026-11-22] D156. Konfigurasi dari environment: `Env.all` dan `Env.load` di atas `Json` dan `Validate`
+- **Konteks:** `Env.get` hanya memberi `option<string>`. Damaera
+  (2026-11-22): tanpa `@deriving(Env)`; pakai `@validate` (D154), dengan
+  nilai yang otomatis diubah dari teks, dan program gagal jalan kalau
+  variabelnya tidak ada atau tidak cocok. `Env.all` ikut M7.
+- **Usulan:**
+  ```rescript
+  @deriving(Json, Validate)
+  type config = {
+    @validate.min(1) @validate.max(65535) port: int,
+    @validate.url databaseUrl: string,
+    debug?: bool,
+  }
+
+  let config = Env.load<config>()?   // result<config, Env.errors>
+  ```
+  1. **`Env.all(): Map.t<string, string>`** berisi semua variabel (nilai
+     bukan UTF-8 dibaca dengan U+FFFD, seperti `Env.get`).
+  2. **`Env.load<'a>()`** (`'a: Json, Validate`): ambil `Env.all`, ubah
+     nama `DATABASE_URL` menjadi kunci `databaseUrl`, decode dengan
+     decoder `@deriving(Json)` dalam mode sumber-teks (`~fromText`),
+     lalu `Validate.check`. Semua error dikumpulkan, dengan `path` nama
+     variabelnya, jadi pesannya `PORT: not an int, DATABASE_URL:
+     missing`.
+  3. **Konversi ada di decoder Json, bukan di `Validate`** (D154 poin 6
+     tetap: `Validate` hanya memeriksa). Mode teks ketat:
+     - `int`: hanya desimal polos (`"8080"`, `"-1"`). `"08080"`,
+       `"1e3"`, `"8080 "` ditolak. **Di luar jangkauan tipenya
+       ditolak** (`"99999999999999999999"` untuk `int`, `"300"` untuk
+       `u8`), tidak dipotong dan tidak jadi float; tipe lebar (`i128`,
+       `u64`) memakai jangkauannya sendiri.
+     - `float`: sintaks angka JSON. **`NaN`, `Infinity`, `-Infinity`
+       ditolak**, begitu juga angka yang meluap jadi tak hingga
+       (`"1e999"`): konfigurasi dengan NaN hampir pasti salah ketik,
+       walau `NaN == NaN` di Hex (D-float). `"-0"` sah.
+     - `bool`: hanya `"true"` atau `"false"`.
+     - `string`: apa adanya.
+     - field `?` yang tidak ada menjadi `None`; field wajib yang tidak
+       ada adalah error `Missing`.
+     - array, record bersarang dan varian: error "tidak didukung dari
+       env" (pemisah koma atau prefix `DB_` kalau nanti perlu, keputusan
+       lain).
+  4. **Gagal jalan:** `Env.load` mengembalikan `result`; dengan `?` di
+     `main` program keluar dengan status bukan nol sebelum melayani apa
+     pun. `panic` (101) tetap untuk bug, bukan konfigurasi yang salah.
+- **Pertanyaan yang tersisa:**
+  - variabel kosong (`PORT=`): dianggap tidak ada (usulan, seperti
+    kebanyakan pustaka konfigurasi) atau nilai kosong;
+  - mode `~fromText` sebagai argumen decoder yang ditulis `@deriving(
+    Json)`: itu mengubah kode turunan, jadi masuk rancangan D150 dan
+    D154;
+  - `Env.load` membaca `Env.withVars` (T162) supaya test bisa
+    mengatur variabelnya (usulan: ya, lewat `Env.all`).
+- **Yang harus diubah kalau diputuskan:** stdlib §4 (baris `Env`),
+  `lib/hex/Env.hex` (`all`, `load`), decoder Json (mode teks),
+  `docs/roadmap.md` (M7).
+- **Status:** terbuka (usulan, 2026-11-22); `Env.all` dan `Env.load`
+  di M7, bersama D154
