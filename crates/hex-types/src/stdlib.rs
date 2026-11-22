@@ -330,6 +330,9 @@ fn integer_module_from(template: &str, ty: &IntegerType) -> String {
             ("{min}", format!("{min}{}", ty.suffix)),
             ("{max}", format!("{max}{}", ty.suffix)),
             ("{bits}", ty.bits.to_string()),
+            ("{2}", format!("2{}", ty.suffix)),
+            ("{3}", format!("3{}", ty.suffix)),
+            ("{7}", format!("7{}", ty.suffix)),
         ],
     )
 }
@@ -360,7 +363,15 @@ fn float_module_from(template: &str, module: &str, ty: &str) -> String {
     fill(
         template,
         keep,
-        &[("{t}", ty.to_string()), ("{z}", zero.to_string())],
+        &[
+            ("{M}", module.to_string()),
+            ("{t}", ty.to_string()),
+            ("{z}", zero.to_string()),
+            (
+                "{s}",
+                if module == "Float" { "" } else { "f32" }.to_string(),
+            ),
+        ],
     )
 }
 
@@ -410,6 +421,14 @@ fn fill(template: &str, keep: impl Fn(&str) -> bool, placeholders: &[(&str, Stri
         let mut kept = true;
         while let Some(marked) = rest.strip_prefix('#') {
             let (marker, after) = marked.split_once(' ').unwrap_or((marked, ""));
+            // `## Examples` in a doc comment is a heading, not a marker.
+            if marker.is_empty()
+                || !marker
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'-' || b.is_ascii_digit())
+            {
+                break;
+            }
             kept &= keep(marker);
             rest = after;
         }

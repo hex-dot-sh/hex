@@ -13,9 +13,26 @@
 // as `NaN` or throws is an `option` here, or a panic for a broken
 // contract (a radix outside 2..36, a shift outside the width).
 
-/** The smallest `{t}`. */
+/**
+`minValue` is the smallest `{t}`.
+
+## Examples
+
+```hex
+{M}.minValue <= {z}
+{M}.minValue < {M}.maxValue
+```
+*/
 pub let minValue: {t} = {min}
-/** The largest `{t}`. */
+/**
+`maxValue` is the largest `{t}`.
+
+## Examples
+
+```hex
+{M}.maxValue > {z}
+```
+*/
 pub let maxValue: {t} = {max}
 
 // A radix of 2 to 36, as `parseInt` and `toString` take in JS.
@@ -32,9 +49,16 @@ let parsesAs: (string, int) => bool
 let parsedAs: (string, int) => {t}
 
 /**
-The `{t}` the text writes in base `radix` (10 by default): digits with
-an optional sign, and nothing else. Stricter than JS's `parseInt`:
-`"42px"` gives `None`, as does a number out of range.
+`parse(text, ~radix=?)` returns the `{t}` the text writes in base `radix` (10 by default): digits with an optional sign, and nothing else. Stricter than JS's `parseInt`: `"42px"` gives `None`, as does a number out of range.
+
+## Examples
+
+```hex
+{M}.parse("7") == Some({7})
+{M}.parse("7px") == None
+{M}.parse("11", ~radix=2) == Some({3})
+{M}.parse("") == None
+```
 */
 pub let parse = (text: string, ~radix: option<int>=?): option<{t}> => {
   let radix = radixOf(radix)
@@ -44,19 +68,47 @@ pub let parse = (text: string, ~radix: option<int>=?): option<{t}> => {
 let formatted: ({t}, int) => string
 
 /**
-The text of `n` in base `radix` (10 by default), with lowercase digits,
-as JS writes it; base 10 is the same text as `${n}`.
+`toString(n, ~radix=?)` returns the text of `n` in base `radix` (10 by default), with lowercase digits, as JS writes it; base 10 is the same text as `${n}`.
+
+## Examples
+
+```hex
+{M}.toString({7}) == "7"
+{M}.toString({7} + {3}, ~radix=2) == "1010"
+```
 */
 pub let toString = (n: {t}, ~radix: option<int>=?): string => formatted(n, radixOf(radix))
 
-#signed /// `n` without its sign; panics for `minValue`, which has no positive.
+#signed /**
+#signed `abs(n)` returns `n` without its sign; panics for `minValue`, which has no positive.
+#signed 
+#signed ## Examples
+#signed 
+#signed ```hex
+#signed {M}.abs(-{3}) == {3}
+#signed {M}.abs({3}) == {3}
+#signed ```
+#signed */
 #signed pub let abs = (n: {t}): {t} => if n < {z} { -n } else { n }
-#unsigned /// `n` itself: an unsigned number has no sign.
+#unsigned /**
+#unsigned `abs(n)` returns `n` itself: an unsigned number has no sign.
+#unsigned 
+#unsigned ## Examples
+#unsigned 
+#unsigned ```hex
+#unsigned {M}.abs({3}) == {3}
+#unsigned ```
+#unsigned */
 #unsigned pub let abs = (n: {t}): {t} => n
 
 /**
-`n` to the power `exp` (`n ** exp` in JS); panics when the result does
-not fit, or for a negative `exp`.
+`pow(n, exp)` returns `n` to the power `exp` (`n ** exp` in JS); panics when the result does not fit, or for a negative `exp`.
+
+## Examples
+
+```hex
+{M}.pow({2}, 3) == {7} + {3} - {2}
+```
 */
 pub let pow = (n: {t}, exp: int): {t} => {
   if exp < 0 {
@@ -77,31 +129,85 @@ pub let pow = (n: {t}, exp: int): {t} => {
   result
 }
 
-/** The sum of the numbers; panics when it does not fit. */
+/**
+`sum(xs)` returns the sum of the numbers; panics when it does not fit.
+
+## Examples
+
+```hex
+{M}.sum([{2}, {3}]) == {3} + {2}
+{M}.sum([]) == {3} - {3}
+```
+*/
 pub let sum = (xs: array<{t}>): {t} => xs->Array.reduce({z}, (total, x) => total + x)
 
-#signed /// `a + b`, or `None` when it does not fit.
+#signed /**
+#signed `checkedAdd(a, b)` returns `a + b`, or `None` when it does not fit.
+#signed 
+#signed ## Examples
+#signed 
+#signed ```hex
+#signed {M}.checkedAdd({2}, {3}) == Some({3} + {2})
+#signed {M}.checkedAdd({M}.maxValue, {3}) == None
+#signed ```
+#signed */
 #signed pub let checkedAdd = (a: {t}, b: {t}): option<{t}> => {
 #signed   let sum = a +% b
 #signed   // Only two numbers of one sign overflow, and then the sum has the other.
 #signed   if (a < {z}) == (b < {z}) && (sum < {z}) != (a < {z}) { None } else { Some(sum) }
 #signed }
-#unsigned /// `a + b`, or `None` when it does not fit.
+#unsigned /**
+#unsigned `checkedAdd(a, b)` returns `a + b`, or `None` when it does not fit.
+#unsigned 
+#unsigned ## Examples
+#unsigned 
+#unsigned ```hex
+#unsigned {M}.checkedAdd({2}, {3}) == Some({3} + {2})
+#unsigned {M}.checkedAdd({M}.maxValue, {3}) == None
+#unsigned ```
+#unsigned */
 #unsigned pub let checkedAdd = (a: {t}, b: {t}): option<{t}> => {
 #unsigned   let sum = a +% b
 #unsigned   if sum < a { None } else { Some(sum) }
 #unsigned }
 
-#signed /// `a - b`, or `None` when it does not fit.
+#signed /**
+#signed `checkedSub(a, b)` returns `a - b`, or `None` when it does not fit.
+#signed 
+#signed ## Examples
+#signed 
+#signed ```hex
+#signed {M}.checkedSub({3}, {2}) == Some({3} - {2})
+#signed {M}.checkedSub({M}.minValue, {3}) == None
+#signed ```
+#signed */
 #signed pub let checkedSub = (a: {t}, b: {t}): option<{t}> => {
 #signed   let difference = a -% b
 #signed   if (a < {z}) != (b < {z}) && (difference < {z}) != (a < {z}) { None } else { Some(difference) }
 #signed }
-#unsigned /// `a - b`, or `None` when it does not fit.
+#unsigned /**
+#unsigned `checkedSub(a, b)` returns `a - b`, or `None` when it does not fit.
+#unsigned 
+#unsigned ## Examples
+#unsigned 
+#unsigned ```hex
+#unsigned {M}.checkedSub({3}, {2}) == Some({3} - {2})
+#unsigned {M}.checkedSub({2}, {3}) == None
+#unsigned ```
+#unsigned */
 #unsigned pub let checkedSub = (a: {t}, b: {t}): option<{t}> =>
 #unsigned   if b > a { None } else { Some(a -% b) }
 
-/** `a * b`, or `None` when it does not fit. */
+/**
+`checkedMul(a, b)` returns `a * b`, or `None` when it does not fit.
+
+## Examples
+
+```hex
+{M}.checkedMul({2}, {3}) == Some({3} + {3})
+{M}.checkedMul({M}.maxValue, {2}) == None
+```
+*/
 pub let checkedMul = (a: {t}, b: {t}): option<{t}> =>
   if a == {z} || b == {z} {
     Some({z})
@@ -113,8 +219,14 @@ pub let checkedMul = (a: {t}, b: {t}): option<{t}> =>
   }
 
 /**
-`a / b` rounded toward zero, or `None` when `b` is zero or the result
-does not fit.
+`checkedDiv(a, b)` returns `a / b` rounded toward zero, or `None` when `b` is zero or the result does not fit.
+
+## Examples
+
+```hex
+{M}.checkedDiv({7}, {2}) == Some({3})
+{M}.checkedDiv({7}, {z}) == None
+```
 */
 pub let checkedDiv = (a: {t}, b: {t}): option<{t}> =>
   if b == {z} {
@@ -125,13 +237,47 @@ pub let checkedDiv = (a: {t}, b: {t}): option<{t}> =>
     Some(a / b)
   }
 
-/** The bits set in both (`a & b` in JS). */
+/**
+`bitAnd(a, b)` returns the bits set in both (`a & b` in JS).
+
+## Examples
+
+```hex
+{M}.bitAnd({7}, {3}) == {3}
+```
+*/
 pub let bitAnd: ({t}, {t}) => {t}
-/** The bits set in either (`a | b`). */
+/**
+`bitOr(a, b)` returns the bits set in either (`a | b`).
+
+## Examples
+
+```hex
+{M}.bitOr({2}, {3}) == {3}
+```
+*/
 pub let bitOr: ({t}, {t}) => {t}
-/** The bits set in one only (`a ^ b`). */
+/**
+`bitXor(a, b)` returns the bits set in one only (`a ^ b`).
+
+## Examples
+
+```hex
+{M}.bitXor({7}, {3}) == {7} - {3}
+```
+*/
 pub let bitXor: ({t}, {t}) => {t}
-/** Every bit flipped (`~a`). */
+/**
+`bitNot(a)` returns `a` with every bit flipped (`~a`).
+
+## Examples
+
+```hex
+{M}.bitNot({M}.bitNot({7})) == {7}
+#signed {M}.bitNot({z}) == ({z} - {3} + {2})
+#unsigned {M}.bitNot({z}) == {M}.maxValue
+```
+*/
 pub let bitNot: {t} => {t}
 
 let shiftedLeft: ({t}, int) => {t}
@@ -145,31 +291,87 @@ let placesOf = (places: int): int =>
     places
   }
 
-/** `n << places`; the bits shifted out are lost. */
+/**
+`shiftLeft(n, places)` returns `n << places`; the bits shifted out are lost. Panics for `places` outside 0 to the width minus 1.
+
+## Examples
+
+```hex
+{M}.shiftLeft({3}, 1) == {3} + {3}
+```
+*/
 pub let shiftLeft = (n: {t}, places: int): {t} => shiftedLeft(n, placesOf(places))
 /**
-`n >> places`: arithmetic for a signed type, keeping the sign, and
-logical for an unsigned one (`>>>` in JS).
+`shiftRight(n, places)` returns `n >> places`: arithmetic for a signed type, keeping the sign, and logical for an unsigned one (`>>>` in JS).
+
+## Examples
+
+```hex
+{M}.shiftRight({7}, 1) == {3}
+```
 */
 pub let shiftRight = (n: {t}, places: int): {t} => shiftedRight(n, placesOf(places))
 
+#int /**
+#int `toFloat(n)` returns the `float` nearest to `n`.
+#int 
+#int ## Examples
+#int 
+#int ```hex
+#int {M}.toFloat({3}) == 3.0
+#int ```
+#int */
 #int pub let toFloat: int => float
 
 #fixed // The value with its bits kept, cut down or extended by its sign.
 #fixed let wrapFromInt: int => {t}
 #fixed let wrapToInt: {t} => int
 
-#to-total /// The `int` with this value.
+#to-total /**
+#to-total `toInt(n)` returns the `int` with this value.
+#to-total 
+#to-total ## Examples
+#to-total 
+#to-total ```hex
+#to-total {M}.toInt({7}) == 7
+#to-total ```
+#to-total */
 #to-total pub let toInt = (n: {t}): int => wrapToInt(n)
-#to-option /// The `int` with this value, or `None` when it does not fit.
+#to-option /**
+#to-option `toInt(n)` returns the `int` with this value, or `None` when it does not fit.
+#to-option 
+#to-option ## Examples
+#to-option 
+#to-option ```hex
+#to-option {M}.toInt({7}) == Some(7)
+#to-option ```
+#to-option */
 #to-option pub let toInt = (n: {t}): option<int> => {
 #to-option   let wide = wrapToInt(n)
 #unsigned #to-option   if wide < 0 { return None }
 #to-option   if wrapFromInt(wide) == n { Some(wide) } else { None }
 #to-option }
-#from-total /// The `{t}` with this value.
+#from-total /**
+#from-total `fromInt(n)` returns the `{t}` with this value.
+#from-total 
+#from-total ## Examples
+#from-total 
+#from-total ```hex
+#from-total {M}.fromInt(7) == {7}
+#from-total ```
+#from-total */
 #from-total pub let fromInt = (n: int): {t} => wrapFromInt(n)
-#from-option /// The `{t}` with this value, or `None` when it does not fit.
+#from-option /**
+#from-option `fromInt(n)` returns the `{t}` with this value, or `None` when it does not fit.
+#from-option 
+#from-option ## Examples
+#from-option 
+#from-option ```hex
+#from-option {M}.fromInt(7) == Some({7})
+#from-option #unsigned {M}.fromInt(-1) == None
+#from-option #signed {M}.fromInt(9223372036854775807) == None
+#from-option ```
+#from-option */
 #from-option pub let fromInt = (n: int): option<{t}> => {
 #unsigned #from-option   if n < 0 { return None }
 #from-option   let narrow = wrapFromInt(n)
