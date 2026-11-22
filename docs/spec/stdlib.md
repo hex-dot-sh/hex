@@ -289,7 +289,7 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | Module | Path | Contents |
 | --- | --- | --- |
 | `Json` | core | Parse and print, a `Json.t` value type, typed conversion via `@deriving(json)` |
-| `Toml` | `hex/toml` | `Toml.parse`, `Toml.stringify` and a `Toml.t` value, as `Json`; also reads `hex.toml` |
+| `Toml` | `hex/toml` | TOML 1.1: `Toml.parse` and `Toml.stringify` over an opaque `Toml.t` value, as `Json`, built with `string`, `int`, `float`, `bool`, `datetime`, `array` and `table` and read with `get` and `asString`, `asInt`, `asFloat`, `asBool`, `asDatetime`, `asArray` and `asTable`; a date or time keeps its text; keys keep their order (D159) |
 | `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`, then `test` and `exec` (with named groups) on the regex, and `match`, `matchAll`, `replace`, `replaceAll` and `split` on the text. One match or all is chosen by the function, not a `g` flag, and matching is always by character, as JS's `u` (D158) |
 | `Compress` | `hex/compress` | Like Node `zlib`: gzip, deflate, raw deflate and brotli, for `Bytes` and for streaming bodies |
 | `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |

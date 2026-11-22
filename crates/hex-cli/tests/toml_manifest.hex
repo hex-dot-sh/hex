@@ -1,0 +1,22 @@
+// T158: reads each `hex.toml` named in the arguments with `Toml`, and
+// writes one line per file: its path, the package name and version, the
+// keys of `[dependencies]` and the names of `[modules]`, in file order,
+// all separated by tabs and commas.
+
+let keysOf = (doc: Toml.t, section: string): string =>
+  switch doc->Toml.get(section)->Option.flatMap(Toml.asTable) {
+  | Some(pairs) => pairs->Array.map(((k, _)) => k)->Array.join(",")
+  | None => ""
+  }
+
+let field = (doc: Toml.t, name: string): string =>
+  doc->Toml.get("package")->Option.flatMap(p => p->Toml.get(name))->Option.flatMap(Toml.asString)->Option.getOr("")
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  for path in args {
+    let text = Fs.readText(path)?
+    let doc = Toml.parse(text)?
+    Console.log(`${path}\t${field(doc, "name")}\t${field(doc, "version")}\t${keysOf(doc, "dependencies")}\t${keysOf(doc, "modules")}`)
+  }
+  Ok(())
+}

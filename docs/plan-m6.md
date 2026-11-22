@@ -956,10 +956,33 @@ cek Linux hanya diperlukan di T226.
     `multiline`) di unit test `differences_from_js` dan D158. Input
     200.000 karakter dengan pola yang eksponensial di Node selesai
     seketika (`regex_stays_linear_on_big_input`).
-- [ ] **T158: `Toml`** (stdlib §6, D107): `Toml.parse` dan `stringify`
+- [x] **T158: `Toml`** (stdlib §6, D107, D159): `Toml.parse` dan `stringify`
   dengan nilai `Toml.t`, seperti `Json.t`, dan pembacaan `hex.toml`
   lewat modul yang sama. Test: suite resmi `toml-test` untuk kasus valid
   dan tidak valid, dan semua `hex.toml` contoh tetap terbaca sama.
+
+  Catatan hasil (2026-11-22):
+  - **Lingkup (D159):** modul `Toml` saja. Parser `manifest.rs` tetap
+    sampai T187, yang menulis ulang manifest (pesan error dengan span
+    tidak bisa datang dari crate `toml`); T187 membaca `hex.toml` lewat
+    `Toml`.
+  - **Runtime** (`hex-runtime/src/toml.rs`, ditulis dengan `hex-ffi`,
+    crate `toml` 1.2 untuk TOML 1.1 dengan urutan kunci): nilai lewat
+    batas sebagai array datar `Item` (`Table(n)` lalu `n` pasang `Key`
+    dan nilai, `Array(n)` lalu `n` nilai); `lib/hex/Toml.hex` menyusun
+    dan menuliskannya. `bool` tidak lewat `hex-ffi`, jadi `Bool(int)`.
+  - **API (D159, usulan):** `parse`, `stringify`, `message`, pembuat
+    (`string`, `int`, `float`, `bool`, `datetime`, `array`, `table`) dan
+    pembaca (`get`, `asString`, `asInt`, `asFloat`, `asBool`,
+    `asDatetime`, `asArray`, `asTable`). Tanggal dan jam menyimpan
+    teksnya; detik yang hilang ditulis `:00`.
+  - **Test:** suite `toml-test` 1.1 lewat crate `toml-test-data` (dev):
+    218 valid dibandingkan dengan JSON-nya dan 494 invalid ditolak, dalam
+    satu program (`toml_passes_the_official_suite`); semua 8 `hex.toml`
+    di `examples/` dan `bench/` sama dengan hasil compiler
+    (`toml_reads_every_example_manifest_as_the_compiler_does`); tulis
+    dan baca kembali, `NotATable`, `DuplicateKey` dan pesan error
+    (`toml_writes_and_reads_back`); 5 unit test runtime.
 - [ ] **T159: `Compress`** (stdlib §6, D107): seperti `zlib` di Node,
   yaitu gzip, deflate, deflate mentah dan brotli, untuk `Bytes` dan untuk
   body streaming `Http`. `Http.serve` memakai brotli atau gzip kalau

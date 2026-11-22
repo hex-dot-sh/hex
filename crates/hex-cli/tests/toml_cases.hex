@@ -1,0 +1,57 @@
+// T158: reads each file named in the arguments with `Toml.parse`, and
+// writes one line per file: its path, a tab, and the value as toml-test's
+// tagged JSON (`{"type":"integer","value":"3"}` for a scalar), or `ERR`
+// when the file is not read as TOML.
+
+let tagged = (kind: string, value: string): Json.t =>
+  Json.object([("type", Json.string(kind)), ("value", Json.string(value))])
+
+let scalar = (toml: Toml.t): Json.t =>
+  switch toml->Toml.asString {
+  | Some(s) => tagged("string", s)
+  | None =>
+    switch toml->Toml.asInt {
+    | Some(n) => tagged("integer", `${n}`)
+    | None =>
+      switch toml->Toml.asFloat {
+      | Some(f) => tagged("float", `${f}`)
+      | None =>
+        switch toml->Toml.asBool {
+        | Some(b) => tagged("bool", `${b}`)
+        | None =>
+          switch toml->Toml.asDatetime {
+          | Some(Toml.OffsetDateTime(s)) => tagged("datetime", s)
+          | Some(Toml.LocalDateTime(s)) => tagged("datetime-local", s)
+          | Some(Toml.LocalDate(s)) => tagged("date-local", s)
+          | Some(Toml.LocalTime(s)) => tagged("time-local", s)
+          | None => tagged("unknown", "")
+          }
+        }
+      }
+    }
+  }
+
+let rec convert = (toml: Toml.t): Json.t =>
+  switch toml->Toml.asTable {
+  | Some(pairs) => Json.object(pairs->Array.map(((k, v)) => (k, convert(v))))
+  | None =>
+    switch toml->Toml.asArray {
+    | Some(xs) => Json.array(xs, convert)
+    | None => scalar(toml)
+    }
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  for path in args {
+    let line = switch Fs.readText(path) {
+    | Error(_) => "ERR"
+    | Ok(text) =>
+      switch Toml.parse(text) {
+      | Ok(doc) => Json.print(convert(doc))
+      | Error(_) => "ERR"
+      }
+    }
+    Console.log(`${path}\t${line}`)
+  }
+  Ok(())
+}

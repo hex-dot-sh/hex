@@ -6,5 +6,6 @@ Task (module): core module
 Time (module): built-in module `hex/time`
 Timeout (constructor): taskError
 Tls (module): built-in module `hex/tls`
+Toml (module): built-in module `hex/toml`
 tally (variable): int
 total (variable): int

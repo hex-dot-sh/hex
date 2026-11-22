@@ -27,3 +27,7 @@ llvm = ["hex-codegen/llvm"]
 
 [dev-dependencies]
 insta.workspace = true
+# The cases of the official `toml-test` suite, for `Toml` (T158). Test
+# data only: none of it goes into `hex`.
+toml-test-data = "2.14"
+serde_json = "1"

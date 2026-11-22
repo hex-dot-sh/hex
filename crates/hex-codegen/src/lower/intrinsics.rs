@@ -53,6 +53,14 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Regex", "execAllRaw", "hex_export_hex_runtime_regexExecAll"),
     ("Regex", "replaceRaw", "hex_export_hex_runtime_regexReplace"),
     ("Regex", "splitRaw", "hex_export_hex_runtime_regexSplit"),
+    // `Toml` (T158): `toml.rs` of the runtime, also with `hex-ffi`.
+    ("Toml", "parseRaw", "hex_export_hex_runtime_tomlParse"),
+    (
+        "Toml",
+        "stringifyRaw",
+        "hex_export_hex_runtime_tomlStringify",
+    ),
+    ("Toml", "datetimeRaw", "hex_export_hex_runtime_tomlDatetime"),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),

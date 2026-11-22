@@ -1,0 +1,457 @@
+// Toml (stdlib §6, T158, D107, D159): TOML 1.1, read and written by the
+// runtime (`crates/hex-runtime/src/toml.rs`, over the `toml` crate). `t` is
+// opaque, as `Json.t`; inside this file it is `node`. A value crosses the
+// boundary as a flat array of `item`s in the order of the text (a table
+// is `Table(n)` and then `n` pairs of a `Key` and a value, an array is
+// `Array(n)` and then `n` values), and this file builds and writes it.
+// Keys keep the order of the document.
+
+/**
+A date, a time, or both, as TOML writes them, each with the text it was
+written with: `1979-05-27T07:32:00Z`, `1979-05-27T07:32:00`, `1979-05-27`
+and `07:32:00`. Seconds that TOML 1.1 lets a text leave out are written
+out: `07:32` is `07:32:00`.
+*/
+pub type datetime =
+  | OffsetDateTime(string)
+  | LocalDateTime(string)
+  | LocalDate(string)
+  | LocalTime(string)
+
+type rec node =
+  | Text(string)
+  | Integer(int)
+  | Number(float)
+  | Boolean(bool)
+  | Moment(datetime)
+  | List(array<node>)
+  | Fields(array<(string, node)>)
+
+/** A TOML value. Make one with `string`, `int`, `float`, `bool`, `datetime`, `array` and `table`, read one with `parse`, and look inside with `get` and the `as...` functions. */
+pub opaque type t = node
+
+/**
+Why a text is not TOML: the `line` and the `column` (both counted from 1,
+the column in characters) where it went wrong, and what is wrong.
+*/
+pub type parseError = {line: int, column: int, message: string}
+
+/** Why `stringify` could not write a value: the root is not a table, or a table has the same key twice. */
+pub type stringifyError = NotATable | DuplicateKey(string)
+
+// What crosses the boundary (see the top of this file).
+type item =
+  | Str(string)
+  | Int(int)
+  | Float(float)
+  | Bool(int)
+  | Offset(string)
+  | Local(string)
+  | Day(string)
+  | Clock(string)
+  | Key(string)
+  | Array(int)
+  | Table(int)
+
+let parseRaw: string => result<array<item>, parseError>
+let stringifyRaw: array<item> => result<string, string>
+let datetimeRaw: string => result<item, string>
+
+/**
+`message(e)` returns the message for the error, with where it is.
+
+## Examples
+
+```hex
+let e: Toml.parseError = {line: 2, column: 5, message: "expected a value"}
+Toml.message(e) == "invalid TOML at line 2, column 5: expected a value"
+```
+*/
+pub let message = (e: parseError): string =>
+  `invalid TOML at line ${e.line}, column ${e.column}: ${e.message}`
+
+impl Show for parseError = {
+  let show = e => message(e)
+}
+
+impl Show for stringifyError = {
+  let show = e =>
+    switch e {
+    | NotATable => "a TOML document is a table, and this value is not"
+    | DuplicateKey(key) => `the key "${key}" is in a table twice`
+    }
+}
+
+// The value that starts at `items[at]`, and where the next one starts.
+let rec build = (items: array<item>, at: int): (node, int) =>
+  switch items[at] {
+  | Str(s) => (Text(s), at + 1)
+  | Int(n) => (Integer(n), at + 1)
+  | Float(f) => (Number(f), at + 1)
+  | Bool(b) => (Boolean(b == 1), at + 1)
+  | Offset(s) => (Moment(OffsetDateTime(s)), at + 1)
+  | Local(s) => (Moment(LocalDateTime(s)), at + 1)
+  | Day(s) => (Moment(LocalDate(s)), at + 1)
+  | Clock(s) => (Moment(LocalTime(s)), at + 1)
+  | Key(_) => (Fields([]), at + 1)
+  | Array(n) => {
+      let mut xs = []
+      let mut next = at + 1
+      let mut left = n
+      while left > 0 {
+        let (x, after) = build(items, next)
+        xs->Array.push(x)
+        next = after
+        left = left - 1
+      }
+      (List(xs), next)
+    }
+  | Table(n) => {
+      let mut pairs = []
+      let mut next = at + 1
+      let mut left = n
+      while left > 0 {
+        let key = switch items[next] {
+        | Key(k) => k
+        | _ => ""
+        }
+        let (x, after) = build(items, next + 1)
+        pairs->Array.push((key, x))
+        next = after
+        left = left - 1
+      }
+      (Fields(pairs), next)
+    }
+  }
+
+/**
+`parse(text)` reads `text` as a TOML document, which is always a table. A
+date or time keeps the text it was written with. A text that is not TOML is
+an error with its line and column.
+
+## Examples
+
+```hex
+switch Toml.parse("name = \"hex\"\n[owner]\nage = 3\n") {
+| Ok(doc) =>
+  doc->Toml.get("name")->Option.flatMap(Toml.asString) == Some("hex") &&
+  doc->Toml.get("owner")->Option.flatMap(o => o->Toml.get("age"))->Option.flatMap(Toml.asInt) == Some(3)
+| Error(_) => false
+}
+Toml.parse("name = ")->Result.isError == true
+```
+*/
+pub let parse = (text: string): result<t, parseError> => {
+  let items = parseRaw(text)?
+  let (node, _) = build(items, 0)
+  Ok(node)
+}
+
+// `out` with `x` at the end.
+let add = (mut out: array<item>, x: item): array<item> => {
+  out->Array.push(x)
+  out
+}
+
+// A value as the items that cross the boundary, after those in `out`.
+let rec flatten = (out: array<item>, node: node): array<item> =>
+  switch node {
+  | Text(s) => add(out, Str(s))
+  | Integer(n) => add(out, Int(n))
+  | Number(f) => add(out, Float(f))
+  | Boolean(b) => add(out, Bool(if b { 1 } else { 0 }))
+  | Moment(OffsetDateTime(s)) => add(out, Offset(s))
+  | Moment(LocalDateTime(s)) => add(out, Local(s))
+  | Moment(LocalDate(s)) => add(out, Day(s))
+  | Moment(LocalTime(s)) => add(out, Clock(s))
+  | List(xs) => {
+      let mut all = add(out, Array(Array.length(xs)))
+      for x in xs { all = flatten(all, x) }
+      all
+    }
+  | Fields(pairs) => {
+      let mut all = add(out, Table(Array.length(pairs)))
+      for (key, x) in pairs {
+        all = flatten(add(all, Key(key)), x)
+      }
+      all
+    }
+  }
+
+/**
+`stringify(toml)` writes a table as a TOML document, keys in the order of
+the table. The root must be a table (`NotATable` otherwise), and a table
+may not have one key twice (`DuplicateKey`). `parse` reads back what
+`stringify` writes.
+
+## Examples
+
+```hex
+let doc = Toml.table([("name", Toml.string("hex")), ("tags", Toml.array(["a", "b"], Toml.string))])
+Toml.stringify(doc) == Ok("name = \"hex\"\ntags = [\"a\", \"b\"]\n")
+Toml.stringify(Toml.int(1)) == Error(Toml.NotATable)
+```
+*/
+pub let stringify = (toml: t): result<string, stringifyError> =>
+  switch toml {
+  | Fields(_) =>
+    switch stringifyRaw(flatten([], toml)) {
+    | Ok(text) => Ok(text)
+    | Error(key) => Error(DuplicateKey(key))
+    }
+  | _ => Error(NotATable)
+  }
+
+// Show of `t`: the document for a table, and the value as it is written
+// after `=` for the others.
+impl Show for t = {
+  let show = toml =>
+    switch toml {
+    | Fields(_) =>
+      switch stringify(toml) {
+      | Ok(text) => text
+      | Error(_) => ""
+      }
+    | _ =>
+      switch stringifyRaw(flatten([], Fields([("v", toml)]))) {
+      | Ok(text) => text->String.slice(4, String.length(text) - 1)
+      | Error(_) => ""
+      }
+    }
+}
+
+/**
+`string(value)` returns `value` as a TOML string.
+
+## Examples
+
+```hex
+Toml.string("hi")->Toml.asString == Some("hi")
+```
+*/
+pub let string = (value: string): t => Text(value)
+
+/**
+`int(value)` returns `value` as a TOML integer.
+
+## Examples
+
+```hex
+Toml.int(42)->Toml.asInt == Some(42)
+```
+*/
+pub let int = (value: int): t => Integer(value)
+
+/**
+`float(value)` returns `value` as a TOML float. NaN and the infinities are TOML floats too: `nan`, `inf` and `-inf`.
+
+## Examples
+
+```hex
+Toml.float(1.5)->Toml.asFloat == Some(1.5)
+```
+*/
+pub let float = (value: float): t => Number(value)
+
+/**
+`bool(value)` returns `value` as a TOML boolean.
+
+## Examples
+
+```hex
+Toml.bool(true)->Toml.asBool == Some(true)
+```
+*/
+pub let bool = (value: bool): t => Boolean(value)
+
+/**
+`datetime(text)` returns the date, the time, or the date and time that
+`text` writes, as TOML does: `1979-05-27T07:32:00Z`, `1979-05-27 07:32:00`,
+`1979-05-27` or `07:32:00`. Text that is none of them is an `Error` that
+says why.
+
+## Examples
+
+```hex
+switch Toml.datetime("1979-05-27") {
+| Ok(d) => d->Toml.asDatetime == Some(Toml.LocalDate("1979-05-27"))
+| Error(_) => false
+}
+Toml.datetime("1979-13-27")->Result.isError == true
+```
+*/
+pub let datetime = (text: string): result<t, string> =>
+  switch datetimeRaw(text)? {
+  | Offset(s) => Ok(Moment(OffsetDateTime(s)))
+  | Local(s) => Ok(Moment(LocalDateTime(s)))
+  | Day(s) => Ok(Moment(LocalDate(s)))
+  | Clock(s) => Ok(Moment(LocalTime(s)))
+  | _ => Error("not a date or a time")
+  }
+
+/**
+`array(xs, f)` returns a TOML array of `f(x)` for each `x` of `xs`.
+
+## Examples
+
+```hex
+Toml.array([1, 2], Toml.int)->Toml.asArray->Option.map(Array.length) == Some(2)
+```
+*/
+pub let array = (xs: array<'a>, f: 'a => t): t => List(xs->Array.map(f))
+
+/**
+`table(pairs)` returns a TOML table of the `(key, value)` pairs, in this
+order.
+
+## Examples
+
+```hex
+Toml.table([("a", Toml.int(1))])->Toml.get("a")->Option.flatMap(Toml.asInt) == Some(1)
+```
+*/
+pub let table = (pairs: array<(string, t)>): t => Fields(pairs)
+
+/**
+`get(toml, key)` returns the value of `key` when `toml` is a table that
+has it.
+
+## Examples
+
+```hex
+let doc = Toml.table([("a", Toml.int(1))])
+doc->Toml.get("a")->Option.flatMap(Toml.asInt) == Some(1)
+doc->Toml.get("b")->Option.isNone == true
+Toml.int(1)->Toml.get("a")->Option.isNone == true
+```
+*/
+pub let get = (toml: t, key: string): option<t> =>
+  switch toml {
+  | Fields(pairs) => {
+      let mut found = None
+      for (k, x) in pairs {
+        if found == None && k == key { found = Some(x) }
+      }
+      found
+    }
+  | _ => None
+  }
+
+/**
+`asString(toml)` returns the text when `toml` is a string.
+
+## Examples
+
+```hex
+Toml.string("a")->Toml.asString == Some("a")
+Toml.int(1)->Toml.asString == None
+```
+*/
+pub let asString = (toml: t): option<string> =>
+  switch toml {
+  | Text(s) => Some(s)
+  | _ => None
+  }
+
+/**
+`asInt(toml)` returns the number when `toml` is an integer. A float is
+not an integer, even when it has no fraction.
+
+## Examples
+
+```hex
+Toml.int(1)->Toml.asInt == Some(1)
+Toml.float(1.0)->Toml.asInt == None
+```
+*/
+pub let asInt = (toml: t): option<int> =>
+  switch toml {
+  | Integer(n) => Some(n)
+  | _ => None
+  }
+
+/**
+`asFloat(toml)` returns the number when `toml` is a float. An integer is
+not a float.
+
+## Examples
+
+```hex
+Toml.float(1.5)->Toml.asFloat == Some(1.5)
+Toml.int(1)->Toml.asFloat == None
+```
+*/
+pub let asFloat = (toml: t): option<float> =>
+  switch toml {
+  | Number(f) => Some(f)
+  | _ => None
+  }
+
+/**
+`asBool(toml)` returns the boolean when `toml` is one.
+
+## Examples
+
+```hex
+Toml.bool(false)->Toml.asBool == Some(false)
+Toml.string("false")->Toml.asBool == None
+```
+*/
+pub let asBool = (toml: t): option<bool> =>
+  switch toml {
+  | Boolean(b) => Some(b)
+  | _ => None
+  }
+
+/**
+`asDatetime(toml)` returns the date or time when `toml` is one.
+
+## Examples
+
+```hex
+switch Toml.datetime("07:32:00") {
+| Ok(d) => d->Toml.asDatetime == Some(Toml.LocalTime("07:32:00"))
+| Error(_) => false
+}
+Toml.string("07:32:00")->Toml.asDatetime == None
+```
+*/
+pub let asDatetime = (toml: t): option<datetime> =>
+  switch toml {
+  | Moment(d) => Some(d)
+  | _ => None
+  }
+
+/**
+`asArray(toml)` returns the values when `toml` is an array.
+
+## Examples
+
+```hex
+Toml.array([1, 2], Toml.int)->Toml.asArray->Option.map(Array.length) == Some(2)
+Toml.int(1)->Toml.asArray == None
+```
+*/
+pub let asArray = (toml: t): option<array<t>> =>
+  switch toml {
+  | List(xs) => Some(xs)
+  | _ => None
+  }
+
+/**
+`asTable(toml)` returns the `(key, value)` pairs, in the order of the
+document, when `toml` is a table.
+
+## Examples
+
+```hex
+let doc = Toml.table([("a", Toml.int(1)), ("b", Toml.int(2))])
+doc->Toml.asTable->Option.map(pairs => pairs->Array.map(((k, _)) => k)) == Some(["a", "b"])
+Toml.int(1)->Toml.asTable->Option.isNone == true
+```
+*/
+pub let asTable = (toml: t): option<array<(string, t)>> =>
+  switch toml {
+  | Fields(pairs) => Some(pairs)
+  | _ => None
+  }

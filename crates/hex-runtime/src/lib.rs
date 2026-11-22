@@ -51,4 +51,5 @@ pub mod string;
 pub mod task;
 pub mod test;
 pub mod tls;
+pub mod toml;
 pub mod unwind;

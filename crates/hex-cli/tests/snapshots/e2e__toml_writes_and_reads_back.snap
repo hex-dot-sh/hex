@@ -1,0 +1,31 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+zebra = """
+a "quoted"
+line"""
+count = -7
+ratio = 0.5
+on = true
+born = 1979-05-27T07:32:00Z
+tags = ["x", "y"]
+
+[owner]
+name = "Tom"
+
+[owner.deep]
+k = 1
+
+[[apple]]
+n = 1
+
+[[apple]]
+n = 2
+
+true
+Some(["zebra", "count", "ratio", "on", "born", "tags", "owner", "apple"])
+error: a TOML document is a table, and this value is not
+error: the key "a" is in a table twice
+nan 5 "s"
+invalid TOML at line 2, column 5: string values must be quoted, expected literal string

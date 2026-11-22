@@ -72,6 +72,7 @@ Masih di sini (2026-11-14):
 | D156 | terbuka | `Env.all` dan `Env.load<'a>` bertipe lewat `@deriving(Json, Validate)` (M7, sesudah D154) |
 | D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
 | D158 | diputuskan | bentuk API `Regex` (T157) |
+| D159 | lingkup diputuskan; bentuk API diusulkan | bentuk API `Toml`, dan `hex.toml` tetap dibaca parser compiler sampai T187 (T158) |
 
 ---
 
@@ -4193,3 +4194,47 @@ Masih di sini (2026-11-14):
   modul; dikerjakan di T157.
 - **Status:** diputuskan (Damaera, 2026-11-22): opsi (a), tanpa `g` dan
   `u`, dan letak di `Regex` dengan urutan penerima JS.
+
+## [2026-11-22] D159. Bentuk API `Toml`, dan parser `hex.toml` sampai T187
+- **Konteks:** stdlib §6 menulis "`Toml.parse`, `Toml.stringify` and a
+  `Toml.t` value, as `Json`; also reads `hex.toml`", dan D107 menulis
+  bahwa crate `toml` "menggantikan parser `hex.toml` sendiri (D45)".
+  Saat T158 mulai, dua hal tidak jelas:
+  - **Bentuk `Toml.t`.** `Json.t` opaque tanpa pembaca; isinya dibaca
+    lewat `@deriving(json)`. `@deriving(toml)` tidak ada di spec, jadi
+    `Toml.t` yang sama persis tidak bisa dibaca sama sekali di Hex.
+  - **`hex.toml`.** `manifest.rs` (2.000 baris) bukan hanya mengurai TOML:
+    ia memberi pesan error dengan span untuk setiap kesalahan manifest
+    (snapshot test), dan `hex-types` tidak punya dependency. Crate `toml`
+    memberi span error sintaks saja.
+- **Keputusan lingkup (Damaera, 2026-11-22):** T158 hanya menambah modul
+  `Toml`; parser `manifest.rs` tetap dan diganti di T187, saat manifest
+  ditulis ulang untuk workspace (D110). Yang diuji di T158: setiap
+  `hex.toml` di `examples/` dan `bench/` dibaca `Toml` sama dengan yang
+  dibaca compiler (nama, versi, dependency, modul). `toml-test-data`
+  masuk sebagai dev-dependency (data uji saja), `toml` di `hex-runtime`.
+- **Usulan bentuk API** (belum disetujui):
+  - `Toml.t` opaque seperti `Json.t`, dengan pembuat `string`, `int`,
+    `float`, `bool`, `datetime`, `array(xs, f)` dan `table(pairs)`, dan
+    pembaca `get(t, key)`, `asString`, `asInt`, `asFloat`, `asBool`,
+    `asDatetime`, `asArray` dan `asTable`, semuanya `option`. Integer
+    bukan float, seperti di TOML.
+  - **Tanggal dan jam** adalah `datetime = OffsetDateTime(string) |
+    LocalDateTime(string) | LocalDate(string) | LocalTime(string)`, berisi
+    teksnya, karena `Date` (D94) tidak punya tanggal tanpa zona. Detik
+    yang boleh hilang di TOML 1.1 (`07:32`) ditulis `07:32:00`.
+    `Toml.datetime(text)` memberi `result<t, string>`.
+  - **`parse`** memberi `result<t, parseError>` dengan `{line, column,
+    message}` (kolom dalam karakter, dari 1), `message` dan `Show`.
+  - **`stringify`** memberi `result<string, stringifyError>`; akarnya
+    harus tabel (`NotATable`) dan kunci ganda dalam satu tabel adalah
+    `DuplicateKey(key)`. Urutan kunci dipertahankan (`preserve_order`).
+    `Show` dari `t` adalah dokumennya untuk tabel, dan nilai seperti
+    yang ditulis setelah `=` untuk yang lain.
+  - **Versi TOML:** 1.1, yang dibaca crate `toml` 1.2; suite resmi
+    `toml-test` untuk 1.1 (218 valid, 494 invalid) lolos semuanya.
+  - Tanpa `@deriving(toml)`: di luar spec; bisa jadi tugas sendiri
+    kalau dibutuhkan (`hex.toml` di T187 dibaca lewat `get`).
+- **Yang diubah:** stdlib §6 (baris `Toml`); dikerjakan di T158.
+- **Status:** lingkup diputuskan (Damaera, 2026-11-22); bentuk API
+  menunggu persetujuan.

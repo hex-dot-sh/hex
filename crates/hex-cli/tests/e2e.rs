@@ -11222,3 +11222,240 @@ fn regex_stays_linear_on_big_input() {
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(run.stdout, "false None\n0\n200002\n200001\n");
 }
+
+/// `a` and `b`, two values of toml-test's tagged JSON, as toml-test
+/// compares them: floats by value (NaN with NaN, zeros by sign) and dates
+/// and times with `T` or a space, and without trailing zeros of the
+/// fraction.
+fn same_toml_value(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    fn normal(kind: &str, text: &str) -> String {
+        let text = text.replace([' ', 't'], "T").replace('z', "Z");
+        if !kind.contains("time") && kind != "datetime" {
+            return text;
+        }
+        match text.split_once('.') {
+            Some((head, rest)) => {
+                let digits = rest.chars().take_while(char::is_ascii_digit).count();
+                let (fraction, tail) = rest.split_at(digits);
+                let fraction = fraction.trim_end_matches('0');
+                let dot = if fraction.is_empty() { "" } else { "." };
+                format!("{head}{dot}{fraction}{tail}")
+            }
+            None => text,
+        }
+    }
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            let leaf = |m: &serde_json::Map<String, Value>| {
+                m.len() == 2
+                    && m.get("type").is_some_and(Value::is_string)
+                    && m.contains_key("value")
+            };
+            if leaf(x) && leaf(y) {
+                let kind = x["type"].as_str().unwrap_or("");
+                if kind != y["type"].as_str().unwrap_or("") {
+                    return false;
+                }
+                let (u, v) = (
+                    x["value"].as_str().unwrap_or(""),
+                    y["value"].as_str().unwrap_or(""),
+                );
+                if kind == "float" {
+                    return match (u.parse::<f64>(), v.parse::<f64>()) {
+                        (Ok(p), Ok(q)) => (p.is_nan() && q.is_nan()) || p.to_bits() == q.to_bits(),
+                        _ => false,
+                    };
+                }
+                return normal(kind, u) == normal(kind, v);
+            }
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| same_toml_value(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_toml_value(v, w))
+        }
+        _ => a == b,
+    }
+}
+
+#[test]
+fn toml_passes_the_official_suite() {
+    // T158 (stdlib §6, D107): the cases of `toml-test` for TOML 1.1, in
+    // one program: every valid file is read into the value its JSON says
+    // (`Toml.parse`), and every invalid file is an error.
+    let dir = workdir("tomlsuite");
+    let cases = dir.join("cases");
+    let _ = std::fs::remove_dir_all(&cases);
+    std::fs::create_dir_all(&cases).unwrap();
+    let wanted: std::collections::HashSet<String> = toml_test_data::version("1.1.0")
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let mut expected: std::collections::BTreeMap<String, Option<serde_json::Value>> =
+        Default::default();
+    let mut write = |name: &str, bytes: &[u8], want: Option<serde_json::Value>| {
+        let file = cases.join(name.replace('/', "__"));
+        std::fs::write(&file, bytes).unwrap();
+        expected.insert(file.to_string_lossy().into_owned(), want);
+    };
+    for case in toml_test_data::valid() {
+        let name = case.name().to_string_lossy().into_owned();
+        if wanted.contains(&name) {
+            let json = serde_json::from_slice(case.expected()).unwrap();
+            write(&name, case.fixture(), Some(json));
+        }
+    }
+    for case in toml_test_data::invalid() {
+        let name = case.name().to_string_lossy().into_owned();
+        if wanted.contains(&name) {
+            write(&name, case.fixture(), None);
+        }
+    }
+    let (valid, invalid) = (
+        expected.values().filter(|w| w.is_some()).count(),
+        expected.values().filter(|w| w.is_none()).count(),
+    );
+    assert!(
+        valid > 200 && invalid > 400,
+        "{valid} valid, {invalid} invalid"
+    );
+    let paths: Vec<String> = expected.keys().cloned().collect();
+    let args: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let file = dir.join("tomlsuite.hex");
+    std::fs::write(&file, include_str!("toml_cases.hex")).unwrap();
+    let run = run_file(&dir, &file, &args);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    let mut got = std::collections::BTreeMap::new();
+    for line in run.stdout.lines() {
+        let (path, value) = line.split_once('\t').expect("a path, a tab, a value");
+        got.insert(path.to_string(), value.to_string());
+    }
+    assert_eq!(got.len(), expected.len());
+    let mut wrong = Vec::new();
+    for (path, want) in &expected {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let result = &got[path];
+        match want {
+            None if result != "ERR" => wrong.push(format!("{name}: read, but invalid")),
+            Some(_) if result == "ERR" => wrong.push(format!("{name}: refused, but valid")),
+            Some(json) => {
+                let value: serde_json::Value = serde_json::from_str(result).unwrap();
+                if !same_toml_value(json, &value) {
+                    wrong.push(format!("{name}: read as {result}, want {json}"));
+                }
+            }
+            None => {}
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} wrong:\n{}",
+        wrong.len(),
+        expected.len(),
+        wrong.join("\n")
+    );
+    let _ = std::fs::remove_dir_all(&cases);
+}
+
+#[test]
+fn toml_reads_every_example_manifest_as_the_compiler_does() {
+    // T158 (D107): `Toml` and the compiler's own reader of `hex.toml`
+    // agree on the name, the version, the dependencies and the modules of
+    // each `hex.toml` of the examples and benchmarks.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut manifests = Vec::new();
+    for top in ["examples", "bench"] {
+        let mut stack = vec![root.join(top)];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path
+                        .file_name()
+                        .is_some_and(|n| n != "target" && n != "node_modules")
+                    {
+                        stack.push(path);
+                    }
+                } else if path.file_name().is_some_and(|n| n == "hex.toml") {
+                    manifests.push(path.canonicalize().unwrap());
+                }
+            }
+        }
+    }
+    manifests.sort();
+    assert!(manifests.len() >= 8, "{manifests:?}");
+    let dir = workdir("tomlmanifest");
+    let file = dir.join("tomlmanifest.hex");
+    std::fs::write(&file, include_str!("toml_manifest.hex")).unwrap();
+    let args: Vec<String> = manifests
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let run = run_file(&dir, &file, &args);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    let mut want = String::new();
+    for path in &manifests {
+        let text = std::fs::read_to_string(path).unwrap();
+        let parsed = hex_types::manifest::parse(&text)
+            .unwrap_or_else(|_| panic!("{} is not read by the compiler", path.display()));
+        let keys: Vec<&str> = parsed.dependencies.iter().map(|d| d.key.as_str()).collect();
+        let names: Vec<&str> = parsed.modules.iter().map(|m| m.name.as_str()).collect();
+        want.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            path.display(),
+            parsed.name,
+            parsed.version,
+            keys.join(","),
+            names.join(",")
+        ));
+    }
+    assert_eq!(run.stdout, want);
+}
+
+#[test]
+fn toml_writes_and_reads_back() {
+    // T158 (D107, D159): `stringify` keeps the order of keys, writes every
+    // kind of value, and `parse` gives the value back; what is not a table
+    // and a key twice are errors.
+    let run = run(
+        "tomlround",
+        r#"let show = (r: result<string, Toml.stringifyError>): string =>
+  switch r {
+  | Ok(text) => text
+  | Error(e) => `error: ${e}`
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let moment = Toml.datetime("1979-05-27T07:32:00Z")?
+  let doc = Toml.table([
+    ("zebra", Toml.string("a \"quoted\"\nline")),
+    ("count", Toml.int(-7)),
+    ("ratio", Toml.float(0.5)),
+    ("on", Toml.bool(true)),
+    ("born", moment),
+    ("tags", Toml.array(["x", "y"], Toml.string)),
+    ("owner", Toml.table([("name", Toml.string("Tom")), ("deep", Toml.table([("k", Toml.int(1))]))])),
+    ("apple", Toml.array([1, 2], x => Toml.table([("n", Toml.int(x))]))),
+  ])
+  let text = Toml.stringify(doc)?
+  Console.log(text)
+  let back = Toml.parse(text)?
+  Console.log(`${Toml.stringify(back)? == text}`)
+  Console.log(`${back->Toml.asTable->Option.map(pairs => pairs->Array.map(((k, _)) => k))}`)
+  Console.log(show(Toml.stringify(Toml.int(1))))
+  Console.log(show(Toml.stringify(Toml.table([("a", Toml.int(1)), ("a", Toml.int(2))]))))
+  Console.log(`${Toml.float(0.0 / 0.0)} ${Toml.int(5)} ${Toml.string("s")}`)
+  switch Toml.parse("a = 1\nb = \n") {
+  | Error(e) => Console.log(Toml.message(e))
+  | Ok(_) => Console.log("read")
+  }
+  Ok(())
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}

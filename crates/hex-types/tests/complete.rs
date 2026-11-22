@@ -135,13 +135,14 @@ fn module_names_say_what_they_are() {
         "Int (module): core module",
         "Postgres (module): built-in module `hex/postgres`",
         "Date (module): built-in module `hex/date`",
+        "Toml (module): built-in module `hex/toml`",
     ] {
         assert!(all.lines().any(|l| l == line), "{line} in\n{all}");
     }
     // Each name once, and none that is no module of this compiler.
     let https = all.lines().filter(|l| l.starts_with("Http ")).count();
     assert_eq!(https, 1, "{all}");
-    assert!(!all.lines().any(|l| l.starts_with("Toml ")), "{all}");
+    assert!(!all.lines().any(|l| l.starts_with("Zstd ")), "{all}");
 }
 
 #[test]
