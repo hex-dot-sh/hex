@@ -12,8 +12,14 @@ let stop: () => unit
 let lookupRaw: string => array<string>
 
 /**
-Every address of `host`, in the order the resolver gives them, as
-Node's `dns.lookup(host, {all: true})`.
+`lookupAll(host)` returns every address of `host`, in the order the
+resolver gives them, as Node's `dns.lookup(host, {all: true})`.
+
+## Examples
+
+```hex ignore
+Dns.lookupAll("localhost")->Result.isOk == true
+```
 */
 pub let lookupAll = (host: string): result<array<lookupAddress>, Net.netError> => {
   let found = lookupRaw(host)
@@ -25,7 +31,16 @@ pub let lookupAll = (host: string): result<array<lookupAddress>, Net.netError> =
   Ok(found->Array.map(a => {address: a, family: Net.addressOf(a, 0).family}))
 }
 
-/** The first address of `host`, as Node's `dns.lookup(host)`. */
+/**
+`lookup(host)` returns the first address of `host`, as Node's
+`dns.lookup(host)`.
+
+## Examples
+
+```hex ignore
+Dns.lookup("localhost")->Result.isOk == true
+```
+*/
 pub let lookup = (host: string): result<lookupAddress, Net.netError> => {
   let all = lookupAll(host)?
   switch all->Array.at(0) {

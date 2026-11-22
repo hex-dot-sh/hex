@@ -30,16 +30,43 @@ let entry = (
   write(parts->Array.join(" "))
 }
 
+/**
+`info(msg, ~fields=?)` writes one line to standard error at level `INFO`, in the text format of Go's `slog`: `time=2026-10-29T10:15:02.123Z level=INFO msg=request method=GET`. A key or value is quoted, with JSON escapes, when it is empty or holds a space, `"`, `=` or a control character, so an entry is always one line.
+
+## Examples
+
+```hex ignore
+Log.info("request", ~fields=[("method", "GET")])
+```
+*/
 pub let info = (
   msg: string,
   ~fields: option<array<(string, string)>>=?,
 ): unit => entry("INFO", msg, fields)
 
+/**
+`warn(msg, ~fields=?)` is `info` at level `WARN`.
+
+## Examples
+
+```hex ignore
+Log.warn("slow request", ~fields=[("ms", "1200")])
+```
+*/
 pub let warn = (
   msg: string,
   ~fields: option<array<(string, string)>>=?,
 ): unit => entry("WARN", msg, fields)
 
+/**
+`error(msg, ~fields=?)` is `info` at level `ERROR`.
+
+## Examples
+
+```hex ignore
+Log.error("could not connect")
+```
+*/
 pub let error = (
   msg: string,
   ~fields: option<array<(string, string)>>=?,

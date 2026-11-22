@@ -15,10 +15,16 @@ let enter: () => guard
 // copied out of it, into the arena around it or the heap.
 let leave: (guard, kept<'a>) => kept<'a>
 
-// Runs `f` in an arena: everything it allocates is freed in one step as it
-// returns, and what it gives is copied out first. A value it sends on a
-// channel, puts in a `Shared` value or gives to a new task is copied out
-// there. For request-shaped work, such as a queue consumer's.
+/**
+`scope(f)` runs `f` in an arena: everything it allocates is freed in one step as it returns, and what it gives is copied out first. A value it sends on a channel, puts in a `Shared` value or gives to a new task is copied out there. For request-shaped work, such as a queue consumer's.
+
+## Examples
+
+```hex
+Arena.scope(() => [1, 2, 3]->Array.length) == 3
+Arena.scope(() => "ab"->String.toUpperCase) == "AB"
+```
+*/
 pub let scope = (f: () => 'a): 'a => {
   let held = enter()
   let Kept(value) = held->leave(Kept(f()))
