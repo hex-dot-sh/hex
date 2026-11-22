@@ -334,8 +334,8 @@ kerja").
   - **Aturan (dipertegas Damaera, 2026-11-21, dicatat di D103):** contoh
     wajib untuk `pub let`; tipe, modul dan trait cukup deskripsi.
     Aturannya ada di satu fungsi, `missing()`.
-  - **Selesai:** `Option`, `Result`, `Console`, `Error`, `Char`, `Map`, `Set`, `Arena`, `Env`, `Duration`, `Log`, `Flag` dan `Dns`
-    (67 contoh dijalankan `hex test -std`). Sisanya ada di daftar test
+  - **Selesai:** `Option`, `Result`, `Console`, `Error`, `Char`, `Map`, `Set`, `Arena`, `Env`, `Duration`, `Log`, `Flag`, `Dns`, `Channel`, `Shared`, `Time`, `Fs`, `Test` dan `Bench`
+    (76 contoh dijalankan `hex test -std`). Sisanya ada di daftar test
     penjaga.
   - **Batasan:** contoh tidak bisa memakai `?`; `Test`, `Bench` dan
     `Fuzz` tidak bisa disebut di contoh, jadi contoh `Test.hex` nanti

@@ -9,8 +9,10 @@
 // functions.
 type end<'a> = End(() => 'a)
 
+/** The end of a channel that sends. When the last reference to it is released, a receiver's `for x in rx` gets what is left and ends. */
 pub opaque type sender<'a> = end<'a>
 
+/** The end of a channel that receives. Each value goes to one receiver, in the order sent. A value sent once the receiver is released is dropped. */
 pub opaque type receiver<'a> = end<'a>
 
 // A new channel with room for the values: its sender.
@@ -29,7 +31,16 @@ let status: () => int
 // The unwinding a cancelled task does (T69).
 let stop: () => 'b
 
-// A sender and a receiver with room for `n` values.
+/**
+`bounded(n)` returns a sender and a receiver of a new queue between tasks, with room for `n` values. It panics when `n` is less than 1.
+
+## Examples
+
+```hex ignore
+let (tx, rx) = Channel.bounded(2)
+tx->Channel.send(1)
+```
+*/
 pub let bounded = (n: int): (sender<'a>, receiver<'a>) => {
   if n < 1 {
     panic(
@@ -40,8 +51,17 @@ pub let bounded = (n: int): (sender<'a>, receiver<'a>) => {
   (tx, receiverOf(tx))
 }
 
-// Sends `value`, waiting while the channel is full. The value is shared,
-// never copied.
+/**
+`send(tx, value)` sends `value`, waiting while the channel is full. The value is shared, never copied. The receiver gets it with `for x in rx`, which ends once the channel has ended.
+
+## Examples
+
+```hex ignore
+let (tx, rx) = Channel.bounded(2)
+tx->Channel.send("a")
+tx->Channel.send("b")
+```
+*/
 pub let send = (tx: sender<'a>, value: 'a): unit => if put(tx, value) { stop() }
 
 // The next value, or `None` once the channel has ended: what

@@ -1,12 +1,35 @@
 // Test (stdlib §7, D42, D48, D49, T76): the checks of `hex test`. See
 // `hex-runtime/src/test.rs` for the runner and its report.
 
-// Checks that `got` equals `want`. If not, prints both with the place of
-// the call, and stops the test (D49).
+/**
+`equal(got, want)` checks that `got` equals `want`. If not, it prints both with the place of the call, and stops the test.
+
+## Examples
+
+```hex ignore
+Test.equal(1 + 1, 2)
+```
+*/
 pub let equal: ('a, 'a) => unit where 'a: Eq, 'a: Show
-// Records a failure with `message`; the test goes on.
+/**
+`error(message)` records a failure with `message`; the test goes on.
+
+## Examples
+
+```hex ignore
+if 1 > 2 { Test.error("one is not more than two") }
+```
+*/
 pub let error: string => unit
-// Records a failure with `message`, and stops the test.
+/**
+`fatal(message)` records a failure with `message`, and stops the test.
+
+## Examples
+
+```hex ignore
+if 1 > 2 { Test.fatal("one is not more than two") }
+```
+*/
 pub let fatal: string => unit
 
 // Records a failed `equal` of the texts, at the place: `false` outside a
@@ -25,7 +48,15 @@ let returned: string => unit
 let outside = (what: string): unit =>
   panic(`${what} runs only in a test, under "hex test"`)
 
-// Runs `f` as the subtest `name` of the running test, on this task.
+/**
+`run(name, f)` runs `f` as the subtest `name` of the running test, on this task. It panics outside a test.
+
+## Examples
+
+```hex ignore
+Test.run("adds", () => Test.equal(1 + 1, 2))
+```
+*/
 pub let run = (name: string, f: () => unit): unit =>
   if !runRaw(name, f) { outside("Test.run") }
 

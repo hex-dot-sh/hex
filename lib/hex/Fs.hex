@@ -1,8 +1,6 @@
 // Fs (D12): files as text.
 
-// Why a file could not be read or written: `NotFound` and
-// `PermissionDenied` hold the path, `Other` the path and what went wrong
-// (D35).
+/** Why a file could not be read or written. `NotFound` and `PermissionDenied` hold the path, `Other` the path and what went wrong. */
 pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
 
 // The text of a file, or "" when it cannot be read.
@@ -44,7 +42,15 @@ let failure = (path: string, status: int, problem: string): fsError =>
   | _ => Other(problem)
   }
 
-// The text of a UTF-8 file (D13).
+/**
+`readText(path)` returns the text of the UTF-8 file at `path`, or an `fsError`.
+
+## Examples
+
+```hex
+Fs.readText("/hex-no-such-file") == Error(Fs.NotFound("/hex-no-such-file"))
+```
+*/
 pub let readText = (path: string): result<string, fsError> => {
   let text = read(path)
   let code = status()
@@ -52,7 +58,17 @@ pub let readText = (path: string): result<string, fsError> => {
   if code == 0 { Ok(text) } else { Error(failure(path, code, problem())) }
 }
 
-// Writes `text` to the file at `path`, created or replaced.
+/**
+`writeText(path, text)` writes `text` to the file at `path`, created or replaced, and returns `Ok()` or an `fsError`.
+
+## Examples
+
+```hex
+let (written, files) = Fs.withMemory(Map.make(), () => Fs.writeText("a.txt", "hi"))
+written == Ok()
+Map.get(files, "a.txt") == Some("hi")
+```
+*/
 pub let writeText = (path: string, text: string): result<unit, fsError> => {
   write(path, text)
   let code = status()
@@ -60,10 +76,18 @@ pub let writeText = (path: string, text: string): result<unit, fsError> => {
   if code == 0 { Ok() } else { Error(failure(path, code, problem())) }
 }
 
-// Runs `f` with `files`, path to text, as the file system of this task and
-// the tasks it starts: `readText` and `writeText` use them instead of the
-// disk, and no other task sees them (stdlib §7). Gives what `f` gives and
-// the files as `f` left them.
+/**
+`withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: `readText` and `writeText` use them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("a.txt", "hi")])
+let (text, after) = Fs.withMemory(files, () => Fs.readText("a.txt"))
+text == Ok("hi")
+Map.size(after) == 1
+```
+*/
 pub let withMemory = (
   files: Map.t<string, string>,
   f: () => 'a,

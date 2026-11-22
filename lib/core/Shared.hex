@@ -7,15 +7,34 @@
 // so that Eq, Ord and Hash reject it, as they reject functions (D56).
 type cell<'a> = Cell(() => 'a)
 
+/** One value that many tasks read and change. Reads never wait; updates run one at a time. */
 pub opaque type t<'a> = cell<'a>
 
 // What an update holds while `f` runs. Releasing it releases the cell's
 // lock, also when `f` panics and the guard is released as it unwinds.
 type guard = Guard(() => unit)
 
-// Wraps a value for sharing between tasks.
+/**
+`make(value)` wraps `value` for sharing between tasks.
+
+## Examples
+
+```hex
+let s = Shared.make(1)
+Shared.get(s) == 1
+```
+*/
 pub let make: 'a => t<'a>
-// The current value, a snapshot that never changes.
+/**
+`get(s)` returns the current value of `s`, a snapshot that never changes.
+
+## Examples
+
+```hex
+let s = Shared.make([1, 2])
+Shared.get(s) == [1, 2]
+```
+*/
 pub let get: t<'a> => 'a
 // Takes the cell's lock, waiting while another update holds it. A
 // cancelled task stops waiting, and its guard holds nothing.
@@ -30,8 +49,17 @@ let stop: () => unit
 // parameter's last value with its result (D56).
 let givesBack: ('a => 'b) => 'a => ('b, 'a)
 
-// Replaces the value with `f(value)` and gives the new value. On an `int`,
-// `n => n + e` and `n => n - e` are one atomic addition (D56).
+/**
+`update(s, f)` replaces the value with `f(value)` and returns the new value. `f` runs exactly once on the latest value, and a panic in `f` leaves the old value. On an `int`, `n => n + e` and `n => n - e` are one atomic addition.
+
+## Examples
+
+```hex
+let s = Shared.make(1)
+Shared.update(s, n => n + 1) == 2
+Shared.get(s) == 2
+```
+*/
 pub let update = (s: t<'a>, f: 'a => 'a): 'a => {
   let held = lock(s)
   if cancelled() { stop() }
@@ -40,9 +68,20 @@ pub let update = (s: t<'a>, f: 'a => 'a): 'a => {
   value
 }
 
-// Gives `f` the value as a `mut` parameter to change, keeps what it
-// changed, and gives what `f` gives. `f` is written at the call, as in
-// `s->Shared.modify((mut v) => ...)` (D56).
+/**
+`modify(s, f)` gives `f` the value as a `mut` parameter to change, keeps what it changed, and returns what `f` returns. `f` is written at the call.
+
+## Examples
+
+```hex
+let s = Shared.make([1])
+s->Shared.modify((mut v) => {
+  v->Array.push(2)
+  Array.length(v)
+}) == 2
+Shared.get(s) == [1, 2]
+```
+*/
 @givesBack(1)
 pub let modify = (s: t<'a>, f: 'a => 'b): 'b => {
   let change = givesBack(f)

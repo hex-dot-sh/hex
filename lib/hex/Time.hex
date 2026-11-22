@@ -4,6 +4,7 @@
 // back, gives `since` and orders times: `mono` comes first, so the derived
 // Eq, Ord and Hash go by it. See `hex-runtime/src/clock.rs`.
 
+/** A moment, with both clocks, as in Go. The wall clock gives its text, RFC 3339 in UTC with milliseconds (`2026-11-05T10:15:02.123Z`). The monotonic clock never goes back, and orders times. */
 pub opaque type t = {mono: int, wall: int}
 
 // Nanoseconds on the monotonic clock, and since 1970 on the wall clock.
@@ -12,13 +13,40 @@ let wallClock: () => int
 // The text of a wall time.
 let wallText: int => string
 
-// The current time.
+/**
+`now()` returns the current time.
+
+## Examples
+
+```hex
+let a = Time.now()
+let b = Time.now()
+a <= b
+```
+*/
 pub let now = (): t => {mono: monotonic(), wall: wallClock()}
 
-// How long ago `start` was, by the monotonic clock.
+/**
+`since(start)` returns how long ago `start` was, by the monotonic clock.
+
+## Examples
+
+```hex
+let start = Time.now()
+Time.since(start) < Duration.seconds(5)
+```
+*/
 pub let since: t => Duration.t
 
-/** The calendar date of the wall clock's time (D92, T153). */
+/**
+`toDate(time)` returns the calendar date of the wall clock's time.
+
+## Examples
+
+```hex ignore
+Time.toDate(Time.now())
+```
+*/
 pub let toDate = (time: t): Date.t => Date.fromTime(time.wall / 1000000)
 
 // Show (D48).
