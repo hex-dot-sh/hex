@@ -1,14 +1,38 @@
 // Error: application errors, a message with a chain of causes (stdlib §3).
 // Any error with Show converts into `t` through `?` (D16).
 
+/** An application error: a message and the chain of causes behind it. */
 pub opaque type t = {message: string, causes: array<string>}
 
 // Any error as a `t`: itself, or a `t` whose message is its Show (D16).
 let from: 'e => t where 'e: Show
 
+/**
+`make(message)` returns an error with this message and no causes.
+
+## Examples
+
+```hex
+Error.make("disk full")->Error.message == "disk full"
+Error.make("disk full")->Error.causes == []
+```
+*/
 pub let make = (message: string): t => {message, causes: []}
 
 // `Error(Error.make(message))`, usually followed by `?`.
+/**
+`fail(message)` returns `Error(Error.make(message))`, usually followed by `?`.
+
+## Examples
+
+```hex
+let r: result<int, Error.t> = Error.fail("no")
+switch r {
+| Error(e) => Error.message(e) == "no"
+| Ok(_) => false
+}
+```
+*/
 pub let fail = (message: string): result<'a, t> => Error(make(message))
 
 // `error` as the first cause of a new error with `message`.
@@ -18,12 +42,47 @@ let wrap = (error: t, message: string): t => {
   {message, causes}
 }
 
+/**
+`context(r, message)` returns `r` unchanged when it is `Ok`; when it is
+`Error(e)` it returns an error with this `message` whose first cause is the
+text of `e`.
+
+## Examples
+
+```hex
+let r: result<int, string> = Error("disk full")
+let wrapped = r->Error.context("could not save")
+switch wrapped {
+| Error(e) => Error.message(e) == "could not save" && Error.causes(e) == ["disk full"]
+| Ok(_) => false
+}
+let ok: result<int, string> = Ok(1)
+switch ok->Error.context("could not save") {
+| Ok(n) => n == 1
+| Error(_) => false
+}
+```
+*/
 pub let context = (r: result<'a, 'e>, message: string): result<'a, t> where 'e: Show =>
   switch r {
   | Ok(x) => Ok(x)
   | Error(e) => Error(wrap(from(e), message))
   }
 
+/**
+`contextWith(r, describe)` is `context`, but the message is made by calling
+`describe()`, and only when `r` is an `Error`.
+
+## Examples
+
+```hex
+let r: result<int, string> = Error("disk full")
+switch r->Error.contextWith(() => "could not save") {
+| Error(e) => Error.message(e) == "could not save"
+| Ok(_) => false
+}
+```
+*/
 pub let contextWith = (r: result<'a, 'e>, describe: () => string): result<'a, t> where 'e: Show =>
   switch r {
   | Ok(x) => Ok(x)
@@ -31,9 +90,27 @@ pub let contextWith = (r: result<'a, 'e>, describe: () => string): result<'a, t>
   }
 
 // The outermost description.
+/**
+`message(error)` returns the outermost description of `error`.
+
+## Examples
+
+```hex
+Error.make("disk full")->Error.message == "disk full"
+```
+*/
 pub let message = (error: t): string => error.message
 
 // The chain of causes, outermost first.
+/**
+`causes(error)` returns the chain of causes of `error`, outermost first.
+
+## Examples
+
+```hex
+Error.make("disk full")->Error.causes == []
+```
+*/
 pub let causes = (error: t): array<string> => error.causes
 
 // Show for `t`: the message, then one `  caused by: ...` line per cause, as

@@ -1,5 +1,26 @@
 // Console (D12): any value with Show, on its own line.
 
+/**
+`log(x)` prints `x` on its own line to standard output, as its `Show` text
+(`console.log` in JS).
+
+## Examples
+
+```hex ignore
+Console.log("hello")
+Console.log([1, 2])
+```
+*/
 pub let log: 'a => unit where 'a: Show
 // To stderr.
+/**
+`error(x)` prints `x` on its own line to standard error, as its `Show` text
+(`console.error` in JS).
+
+## Examples
+
+```hex ignore
+Console.error("could not open the file")
+```
+*/
 pub let error: 'a => unit where 'a: Show

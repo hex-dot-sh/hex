@@ -2,48 +2,166 @@
 // the names follow its `String` methods on a one-character string, and the
 // categories are Unicode's, as Rust's `char` reads them.
 
-/** The code point of `c` (`codePointAt(0)` in JS). */
+/**
+`codePoint(c)` returns the code point of `c` (`codePointAt(0)` in JS).
+
+## Examples
+
+```hex
+Char.codePoint('A') == 65
+Char.codePoint('é') == 233
+```
+*/
 pub let codePoint: char => int
 
 let unchecked: int => char
 
 /**
-The char with this code point, or `None` for a surrogate (0xD800 to
+`fromCodePoint(n)` returns the char with this code point, or `None` for a surrogate (0xD800 to
 0xDFFF) or a number outside 0 to 0x10FFFF, where JS's
 `String.fromCodePoint` throws.
+
+## Examples
+
+```hex
+Char.fromCodePoint(97) == Some('a')
+Char.fromCodePoint(0xD800) == None
+Char.fromCodePoint(-1) == None
+```
 */
 pub let fromCodePoint = (n: int): option<char> =>
   if n < 0 || n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF) { None } else { Some(unchecked(n)) }
 
 /**
-The upper case of `c`, when that is one char; otherwise `c` itself:
-`'ß'` stays `'ß'`, where `String.toUpperCase` gives `"SS"`.
+`toUpperCase(c)` returns the upper case of `c`, when that is one char;
+otherwise `c` itself: `'ß'` stays `'ß'`, where `String.toUpperCase` gives
+`"SS"`.
+
+## Examples
+
+```hex
+Char.toUpperCase('a') == 'A'
+Char.toUpperCase('ß') == 'ß'
+Char.toUpperCase('1') == '1'
+```
 */
 pub let toUpperCase: char => char
-/** The lower case of `c`, when that is one char; otherwise `c` itself. */
+/**
+`toLowerCase(c)` returns the lower case of `c`, when that is one char;
+otherwise `c` itself.
+
+## Examples
+
+```hex
+Char.toLowerCase('A') == 'a'
+Char.toLowerCase('1') == '1'
+```
+*/
 pub let toLowerCase: char => char
 
-/** Whether `c` is a letter of any script (Unicode Alphabetic). */
+/**
+`isLetter(c)` returns whether `c` is a letter of any script (Unicode Alphabetic).
+
+## Examples
+
+```hex
+Char.isLetter('a') == true
+Char.isLetter('é') == true
+Char.isLetter('1') == false
+```
+*/
 pub let isLetter: char => bool
-/** Whether `c` is an ASCII digit, `'0'` to `'9'`. */
+/**
+`isDigit(c)` returns whether `c` is an ASCII digit, `'0'` to `'9'`.
+
+## Examples
+
+```hex
+Char.isDigit('7') == true
+Char.isDigit('a') == false
+Char.isDigit('٣') == false
+```
+*/
 pub let isDigit = (c: char): bool => c >= '0' && c <= '9'
 /**
-Whether `c` is a number of any script (Unicode Nd, Nl and No: `'٣'`,
-`'½'`).
+`isNumeric(c)` returns whether `c` is a number of any script (Unicode Nd,
+Nl and No: `'٣'`, `'½'`).
+
+## Examples
+
+```hex
+Char.isNumeric('٣') == true
+Char.isNumeric('½') == true
+Char.isNumeric('a') == false
+```
 */
 pub let isNumeric: char => bool
-/** Whether `c` is a letter or a number. */
+/**
+`isAlphanumeric(c)` returns whether `c` is a letter or a number.
+
+## Examples
+
+```hex
+Char.isAlphanumeric('a') == true
+Char.isAlphanumeric('5') == true
+Char.isAlphanumeric('-') == false
+```
+*/
 pub let isAlphanumeric: char => bool
 /**
-Whether `c` is white space (Unicode White_Space), as `String.trim`
-removes.
+`isWhitespace(c)` returns whether `c` is white space (Unicode
+White_Space), as `String.trim` removes.
+
+## Examples
+
+```hex
+Char.isWhitespace(' ') == true
+Char.isWhitespace('\n') == true
+Char.isWhitespace('a') == false
+```
 */
 pub let isWhitespace: char => bool
-/** Whether `c` is an upper-case letter (Unicode Uppercase). */
+/**
+`isUpperCase(c)` returns whether `c` is an upper-case letter (Unicode Uppercase).
+
+## Examples
+
+```hex
+Char.isUpperCase('A') == true
+Char.isUpperCase('a') == false
+```
+*/
 pub let isUpperCase: char => bool
-/** Whether `c` is a lower-case letter (Unicode Lowercase). */
+/**
+`isLowerCase(c)` returns whether `c` is a lower-case letter (Unicode Lowercase).
+
+## Examples
+
+```hex
+Char.isLowerCase('a') == true
+Char.isLowerCase('A') == false
+```
+*/
 pub let isLowerCase: char => bool
-/** Whether `c` is a control character (Unicode Cc). */
+/**
+`isControl(c)` returns whether `c` is a control character (Unicode Cc).
+
+## Examples
+
+```hex
+Char.isControl('\n') == true
+Char.isControl('a') == false
+```
+*/
 pub let isControl: char => bool
-/** Whether `c` is ASCII, below 128. */
+/**
+`isAscii(c)` returns whether `c` is ASCII, below 128.
+
+## Examples
+
+```hex
+Char.isAscii('a') == true
+Char.isAscii('é') == false
+```
+*/
 pub let isAscii = (c: char): bool => codePoint(c) < 128

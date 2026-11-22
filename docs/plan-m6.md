@@ -334,8 +334,9 @@ kerja").
   - **Aturan (dipertegas Damaera, 2026-11-21, dicatat di D103):** contoh
     wajib untuk `pub let`; tipe, modul dan trait cukup deskripsi.
     Aturannya ada di satu fungsi, `missing()`.
-  - **Selesai:** `Option` dan `Result` (19 contoh). Sisanya ada di
-    daftar test penjaga.
+  - **Selesai:** `Option`, `Result`, `Console`, `Error` dan `Char`
+    (38 contoh dijalankan `hex test -std`). Sisanya ada di daftar test
+    penjaga.
   - **Batasan:** contoh tidak bisa memakai `?`; `Test`, `Bench` dan
     `Fuzz` tidak bisa disebut di contoh, jadi contoh `Test.hex` nanti
     harus `hex ignore` kecuali aturan itu dilonggarkan; hanya baris di
