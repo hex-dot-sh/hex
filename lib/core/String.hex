@@ -3,66 +3,189 @@
 // except the target length of `padStart` and `padEnd` (D93).
 
 /**
-The length in bytes (D13); `s->String.chars->Array.length` counts
-characters.
+`length(text)` returns the length of `text` in bytes; `text->String.chars->Array.length` counts characters.
+
+## Examples
+
+```hex
+String.length("abc") == 3
+String.length("é") == 2
+"é"->String.chars->Array.length == 1
+```
 */
 pub let length: string => int
-/** The text without the white space at either end. */
+/**
+`trim(text)` returns `text` without the white space at either end.
+
+## Examples
+
+```hex
+"  hi \n"->String.trim == "hi"
+```
+*/
 pub let trim: string => string
-/** The text without the white space at its start. */
+/**
+`trimStart(text)` returns `text` without the white space at its start.
+
+## Examples
+
+```hex
+"  hi "->String.trimStart == "hi "
+```
+*/
 pub let trimStart: string => string
-/** The text without the white space at its end. */
+/**
+`trimEnd(text)` returns `text` without the white space at its end.
+
+## Examples
+
+```hex
+"  hi "->String.trimEnd == "  hi"
+```
+*/
 pub let trimEnd: string => string
 /**
-The parts between the separators, empty ones included, so joining them
-with the separator gives the text back; an empty separator splits into
-characters.
+`split(text, separator)` returns the parts of `text` between the separators, empty ones included, so joining them with the separator gives the text back; an empty separator splits into characters.
+
+## Examples
+
+```hex
+"a,b,,c"->String.split(",") == ["a", "b", "", "c"]
+"abc"->String.split("") == ["a", "b", "c"]
+```
 */
 pub let split: (string, string) => array<string>
-/** Whether the text starts with `prefix`. */
+/**
+`startsWith(text, prefix)` returns whether `text` starts with `prefix`.
+
+## Examples
+
+```hex
+"hello"->String.startsWith("he") == true
+"hello"->String.startsWith("lo") == false
+```
+*/
 pub let startsWith: (string, string) => bool
-/** Whether the text ends with `suffix`. */
+/**
+`endsWith(text, suffix)` returns whether `text` ends with `suffix`.
+
+## Examples
+
+```hex
+"hello"->String.endsWith("lo") == true
+"hello"->String.endsWith("he") == false
+```
+*/
 pub let endsWith: (string, string) => bool
-/** The characters, one `char` each. */
+/**
+`chars(text)` returns the characters of `text`, one `char` each.
+
+## Examples
+
+```hex
+"héj"->String.chars == ['h', 'é', 'j']
+```
+*/
 pub let chars: string => array<char>
 
 let found: (string, string) => int
 let foundLast: (string, string) => int
 
-/** Whether `part` occurs in the text; an empty `part` always does. */
+/**
+`includes(text, part)` returns whether `part` occurs in `text`; an empty `part` always does.
+
+## Examples
+
+```hex
+"hello"->String.includes("ell") == true
+"hello"->String.includes("") == true
+"hello"->String.includes("x") == false
+```
+*/
 pub let includes = (text: string, part: string): bool => found(text, part) >= 0
-/** The byte offset of the first `part` in the text, or `None` (`-1` in JS). */
+/**
+`indexOf(text, part)` returns the byte offset of the first `part` in `text`, or `None` where JS gives `-1`.
+
+## Examples
+
+```hex
+"hello"->String.indexOf("l") == Some(2)
+"hello"->String.indexOf("x") == None
+```
+*/
 pub let indexOf = (text: string, part: string): option<int> => {
   let at = found(text, part)
   if at < 0 { None } else { Some(at) }
 }
-/** The byte offset of the last `part` in the text, or `None`. */
+/**
+`lastIndexOf(text, part)` returns the byte offset of the last `part` in `text`, or `None`.
+
+## Examples
+
+```hex
+"hello"->String.lastIndexOf("l") == Some(3)
+"hello"->String.lastIndexOf("x") == None
+```
+*/
 pub let lastIndexOf = (text: string, part: string): option<int> => {
   let at = foundLast(text, part)
   if at < 0 { None } else { Some(at) }
 }
 
 /**
-The text with the first `pattern` replaced by `replacement`, which is
-used as it is: JS's `$&` patterns are not read (D93).
+`replace(text, pattern, replacement)` returns `text` with the first `pattern` replaced by `replacement`, which is used as it is: JS's `$&` patterns are not read.
+
+## Examples
+
+```hex
+"a-b-c"->String.replace("-", "+") == "a+b-c"
+```
 */
 pub let replace: (string, string, string) => string
-/** The text with every `pattern` replaced by `replacement`. */
+/**
+`replaceAll(text, pattern, replacement)` returns `text` with every `pattern` replaced by `replacement`.
+
+## Examples
+
+```hex
+"a-b-c"->String.replaceAll("-", "+") == "a+b+c"
+```
+*/
 pub let replaceAll: (string, string, string) => string
 
 /**
-The text in upper case, by Unicode's full mapping: `"straße"` gives
-`"STRASSE"`.
+`toUpperCase(text)` returns `text` in upper case, by Unicode's full mapping: `"straße"` gives `"STRASSE"`.
+
+## Examples
+
+```hex
+"abc"->String.toUpperCase == "ABC"
+"straße"->String.toUpperCase == "STRASSE"
+```
 */
 pub let toUpperCase: string => string
-/** The text in lower case, by Unicode's full mapping. */
+/**
+`toLowerCase(text)` returns `text` in lower case, by Unicode's full mapping.
+
+## Examples
+
+```hex
+"ABC"->String.toLowerCase == "abc"
+```
+*/
 pub let toLowerCase: string => string
 
 let repeated: (string, int) => string
 
 /**
-The text `count` times; panics for a negative `count`, where JS throws,
-and for a result too long to be a string (R7).
+`repeat(text, count)` returns `text` `count` times; panics for a negative `count`, where JS throws, and for a result too long to be a string.
+
+## Examples
+
+```hex
+"ab"->String.repeat(3) == "ababab"
+"ab"->String.repeat(0) == ""
+```
 */
 pub let repeat = (text: string, count: int): string => {
   if count < 0 {
@@ -79,27 +202,48 @@ pub let repeat = (text: string, count: int): string => {
 let padded: (string, int, string, bool) => string
 
 /**
-The text with `pad` repeated before it, cut to fit, until it is
-`length` characters long (D93): `"7"->String.padStart(3, "0")` is
-`"007"`. Unchanged when it is that long already, or `pad` is empty.
+`padStart(text, length, pad)` returns `text` with `pad` repeated before it, cut to fit, until it is `length` characters long. It is unchanged when it is that long already, or `pad` is empty.
+
+## Examples
+
+```hex
+"7"->String.padStart(3, "0") == "007"
+"1234"->String.padStart(3, "0") == "1234"
+```
 */
 pub let padStart = (text: string, length: int, pad: string): string => padded(text, length, pad, true)
 /**
-The same with the pad after the text: `"ab"->String.padEnd(4, ".")` is
-`"ab.."`.
+`padEnd(text, length, pad)` is `padStart` with the pad after the text.
+
+## Examples
+
+```hex
+"ab"->String.padEnd(4, ".") == "ab.."
+```
 */
 pub let padEnd = (text: string, length: int, pad: string): string => padded(text, length, pad, false)
 
 /**
-The one-character text with this code point, or `None` for a
-surrogate or a number outside 0 to 0x10FFFF, where JS throws.
+`fromCodePoint(n)` returns the one-character text with this code point, or `None` for a surrogate or a number outside 0 to 0x10FFFF, where JS throws.
+
+## Examples
+
+```hex
+String.fromCodePoint(97) == Some("a")
+String.fromCodePoint(0xD800) == None
+```
 */
 pub let fromCodePoint = (n: int): option<string> => Char.fromCodePoint(n)->Option.map(c => `${c}`)
 
 /**
-The bytes from `start` to `end` (not included), as JS's `slice`: a
-negative index counts from the end, an index past either end is
-clamped, and an empty text comes back when `start` is not before `end`.
-Panics when a bound falls inside a character (D13).
+`slice(text, start, end)` returns the bytes of `text` from `start` to `end` (not included), as JS's `slice`: a negative index counts from the end, an index past either end is clamped, and an empty text comes back when `start` is not before `end`. Panics when a bound falls inside a character.
+
+## Examples
+
+```hex
+"hello"->String.slice(1, 3) == "el"
+"hello"->String.slice(-3, 5) == "llo"
+"hello"->String.slice(3, 1) == ""
+```
 */
 pub let slice: (string, int, int) => string

@@ -21,8 +21,6 @@ const NOT_DONE: &[&str] = &[
     "core/Bytes.hex",
     "core/Json.hex",
     "core/Math.hex",
-    "core/String.hex",
-    "core/Task.hex",
     "core/float.hex",
     "core/integer.hex",
     "core/prelude.hex",
