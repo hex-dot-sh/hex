@@ -24,6 +24,7 @@ pub mod compress;
 pub mod conns;
 pub mod crypto;
 pub mod date;
+pub mod dir;
 pub mod entry;
 pub mod env;
 pub mod file;

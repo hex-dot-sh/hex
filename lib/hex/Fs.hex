@@ -126,7 +126,7 @@ pub type mode = Read | Write | Append | ReadWrite
 // with the last value that holds it, and why a call on it failed: a
 // `status` code and, for `Other`, its `problem`.
 type native = {handle: int}
-type nativeFailure = {code: int, message: string}
+type nativeFailure = {code: int, path: string, message: string}
 
 let fileOpen: (string, int) => result<native, nativeFailure>
 let fileRead: (native, int) => result<bytes, nativeFailure>
@@ -136,6 +136,16 @@ let fileSeek: (native, int, int) => result<int, nativeFailure>
 let fileSync: native => result<int, nativeFailure>
 let readBytesRaw: string => result<bytes, nativeFailure>
 let writeBytesRaw: (string, bytes) => result<int, nativeFailure>
+
+// A name in a folder as the runtime gives it, `dir` 1 for a folder.
+module Native = {
+  pub type entry = {name: string, dir: int}
+}
+
+let mkdirRaw: (string, int) => result<int, nativeFailure>
+let readDirRaw: string => result<array<Native.entry>, nativeFailure>
+let removeRaw: (string, int) => result<int, nativeFailure>
+let copyRaw: (string, string) => result<int, nativeFailure>
 
 /**
 An open file, from `Fs.openFile`. Its functions are in `File`, where it
@@ -157,16 +167,13 @@ impl Show for file = {
   let show = f => `File(${Json.print(Json.string(f.path))})`
 }
 
-// The result of a call on the file at `path`, after which a cancelled
-// task unwinds.
-let finish = (
-  path: string,
-  r: result<'a, nativeFailure>,
-): result<'a, fsError> => {
+// The result of a runtime call, after which a cancelled task unwinds. The
+// failure names the path it failed on (D162).
+let finish = (r: result<'a, nativeFailure>): result<'a, fsError> => {
   if cancelled() { stop() }
   switch r {
   | Ok(v) => Ok(v)
-  | Error(f) => Error(failure(path, f.code, f.message))
+  | Error(f) => Error(failure(f.path, f.code, f.message))
   }
 }
 
@@ -186,7 +193,7 @@ missing == Error(Fs.NotFound("b.png"))
 ```
 */
 pub let readBytes = (path: string): result<bytes, fsError> =>
-  finish(path, readBytesRaw(path))
+  finish(readBytesRaw(path))
 
 /**
 `writeBytes(path, b)` writes `b` to the file at `path`, created or
@@ -205,7 +212,111 @@ wrote == Ok(png)
 ```
 */
 pub let writeBytes = (path: string, b: bytes): result<unit, fsError> =>
-  finish(path, writeBytesRaw(path, b))->Result.map(_ => ())
+  finish(writeBytesRaw(path, b))->Result.map(_ => ())
+
+let flag = (b: bool): int => if b { 1 } else { 0 }
+
+/**
+`mkdir(path, ~recursive=?)` makes the folder `path`, as Node's `fs.mkdir`.
+Its parent must be there, and a folder already there is an error. With
+`~recursive=true` the parents are made too, and a folder already there
+is no error.
+
+## Examples
+
+```hex
+let (made, _) = Fs.withMemory(Map.make(), () => {
+  Fs.mkdir("site/posts", ~recursive=true)?
+  Fs.readDir("site")
+})
+made->Result.map(es => Array.length(es)) == Ok(1)
+let (alone, _) = Fs.withMemory(Map.make(), () => Fs.mkdir("a/b"))
+alone == Error(Fs.NotFound("a/b"))
+```
+*/
+pub let mkdir = (path: string, ~recursive: bool=false): result<unit, fsError> =>
+  finish(mkdirRaw(path, flag(recursive)))->Result.map(_ => ())
+
+/**
+A name in a folder, from `readDir`: the `name`, its `path` (the folder
+and the name, as `Path.join` puts them together) and whether it is a
+folder. A symlink is not a folder, as with Node's `Dirent.isDirectory()`.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("logs/a.gz", "")])
+let (got, _) = Fs.withMemory(files, () => Fs.readDir("logs"))
+let first = got->Result.map(es => es[0])
+first == Ok({name: "a.gz", path: "logs/a.gz", isDir: false})
+```
+*/
+pub type entry = {name: string, path: string, isDir: bool}
+
+/**
+`readDir(path)` returns what is in the folder `path`, ordered by name, as
+Node's `fs.readdir` with `withFileTypes`: each `entry` has its `name`, its
+`path`, and whether it is a folder.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("logs/b.txt", ""), ("logs/old/a.gz", "")])
+let (got, _) = Fs.withMemory(files, () => Fs.readDir("logs"))
+let names = got->Result.map(es => es->Array.map(e => (e.name, e.isDir)))
+names == Ok([("b.txt", false), ("old", true)])
+```
+*/
+pub let readDir = (path: string): result<array<entry>, fsError> => {
+  let named = (e: Native.entry): entry => {
+    name: e.name,
+    path: Path.join([path, e.name]),
+    isDir: e.dir == 1,
+  }
+  finish(readDirRaw(path))->Result.map(es => es->Array.map(named))
+}
+
+/**
+`remove(path, ~recursive=?)` removes the file at `path`, as Node's
+`fs.rm`. A folder needs `~recursive=true`, which removes what is in it
+too. A symlink is removed, not what it points to. A path that is not
+there is `NotFound`.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("logs/a.gz", ""), ("logs/b.txt", "")])
+let (_, after) = Fs.withMemory(files, () => Fs.remove("logs/a.gz"))
+Map.keys(after) == ["logs/b.txt"]
+let (folder, _) = Fs.withMemory(files, () => Fs.remove("logs"))
+folder->Result.isOk == false
+let (_, none) = Fs.withMemory(files, () => Fs.remove("logs", ~recursive=true))
+Map.size(none) == 0
+```
+*/
+pub let remove = (
+  path: string,
+  ~recursive: bool=false,
+): result<unit, fsError> =>
+  finish(removeRaw(path, flag(recursive)))->Result.map(_ => ())
+
+/**
+`copy(source, destination)` copies the file or folder at `source` to
+`destination`, as Node's `fs.cp` with `recursive`: a folder is copied with
+all that is in it, files already there are replaced, folders are merged,
+and the parents of `destination` are made. Symlinks are copied as
+symlinks. Copying a folder into itself is an error.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("public/css/site.css", "body {}")])
+let (_, after) = Fs.withMemory(files, () => Fs.copy("public", "dist"))
+Map.get(after, "dist/css/site.css") == Some("body {}")
+```
+*/
+pub let copy = (source: string, destination: string): result<unit, fsError> =>
+  finish(copyRaw(source, destination))->Result.map(_ => ())
 
 /**
 `openFile(path, ~mode=?)` opens the file at `path` for `read`, `write`,
@@ -233,25 +344,25 @@ pub let openFile = (path: string, ~mode: mode=Read): result<file, fsError> => {
   | Append => 2
   | ReadWrite => 3
   }
-  finish(path, fileOpen(path, code))->Result.map(native => {path, native})
+  finish(fileOpen(path, code))->Result.map(native => {path, native})
 }
 
 // What `File` calls; see there.
 pub(package) let readFrom = (f: file, n: int): result<bytes, fsError> =>
-  finish(f.path, fileRead(f.native, n))
+  finish(fileRead(f.native, n))
 
 pub(package) let writeTo = (f: file, text: string): result<unit, fsError> =>
-  finish(f.path, fileWriteText(f.native, text))->Result.map(_ => ())
+  finish(fileWriteText(f.native, text))->Result.map(_ => ())
 
 pub(package) let writeBytesTo = (f: file, b: bytes): result<unit, fsError> =>
-  finish(f.path, fileWrite(f.native, b))->Result.map(_ => ())
+  finish(fileWrite(f.native, b))->Result.map(_ => ())
 
 pub(package) let seekIn = (
   f: file,
   offset: int,
   from: int,
 ): result<int, fsError> =>
-  finish(f.path, fileSeek(f.native, offset, from))
+  finish(fileSeek(f.native, offset, from))
 
 pub(package) let syncOf = (f: file): result<unit, fsError> =>
-  finish(f.path, fileSync(f.native))->Result.map(_ => ())
+  finish(fileSync(f.native))->Result.map(_ => ())

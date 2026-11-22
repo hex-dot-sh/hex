@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use hex_ffi::{export, opaque, record, Bytes};
 
 use crate::blocking::blocking;
-use crate::fs::{describe, Memory};
+use crate::fs::{describe, key, Memory};
 
 /// The modes, as `lib/hex/Fs.hex` numbers `Fs.mode`: Node's `'r'`, `'w'`,
 /// `'a'` and `'r+'`.
@@ -37,12 +37,15 @@ const NOT_FOUND: i64 = 1;
 const PERMISSION_DENIED: i64 = 2;
 const OTHER: i64 = 3;
 
-/// Why a call failed: the `code` of `Fs.fsError`, and for `Other` the path
-/// and the system's description.
+/// Why a call failed: the `code` of `Fs.fsError`, the path it failed on
+/// (which, inside a folder that `Fs.copy` or `Fs.remove` walks, is not the
+/// one given; D162), and the path with the system's description, for
+/// `Other`.
 #[record]
 #[derive(Debug, PartialEq)]
 pub struct Failure {
     pub code: i64,
+    pub path: String,
     pub message: String,
 }
 
@@ -81,6 +84,7 @@ pub(crate) fn failure(path: &str, e: &std::io::Error) -> Failure {
     };
     Failure {
         code,
+        path: path.to_string(),
         message: format!("{path}: {}", describe(e)),
     }
 }
@@ -125,15 +129,17 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
 
 fn open_in_memory(path: String, mode: i64, memory: Arc<Memory>) -> Result<OpenFile, Failure> {
     {
-        let mut files = memory.lock();
+        let mut tree = memory.lock();
+        let files = &mut tree.files;
+        let name = key(&path);
         match mode {
             WRITE => {
-                files.insert(path.clone(), Vec::new());
+                files.insert(name, Vec::new());
             }
             APPEND => {
-                files.entry(path.clone()).or_default();
+                files.entry(name).or_default();
             }
-            _ if !files.contains_key(&path) => {
+            _ if !files.contains_key(&name) => {
                 return Err(failure(&path, &ErrorKind::NotFound.into()));
             }
             _ => {}
@@ -166,10 +172,10 @@ fn with<R: Send + 'static>(
         Place::Memory(m) => {
             let mut m = lock(m);
             let shared = m.memory.clone();
-            let mut files = shared.lock();
+            let mut tree = shared.lock();
             // A file another call removed is made again, as a file written
             // after its name was unlinked would still take the bytes.
-            let bytes = files.entry(file.path.clone()).or_default();
+            let bytes = tree.files.entry(key(&file.path)).or_default();
             memory(&mut m, bytes)
         }
     };
@@ -356,7 +362,7 @@ mod tests {
         assert_eq!(file_seek(&w, -1, FROM_CURRENT).unwrap(), 2);
         assert_eq!(file_seek(&w, -4, FROM_CURRENT).err().unwrap().code, OTHER);
         assert_eq!(file_sync(&w).unwrap(), 0);
-        let files = memory.lock();
+        let files = &memory.lock().files;
         assert_eq!(files["a"], b"abcde");
         assert_eq!(files["b"], b"\0\0z");
     }

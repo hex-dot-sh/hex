@@ -83,7 +83,7 @@ fn string(text: &str) -> *mut Header {
 pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
     let path = text(&path).to_string();
     if let Some(memory) = crate::scope::context::<Memory>() {
-        let found = memory.lock().get(&path).cloned();
+        let found = memory.lock().files.get(&key(&path)).cloned();
         let (last, content) = match found.map(String::from_utf8) {
             Some(Ok(content)) => ((OK, String::new()), content),
             Some(Err(_)) => ((OTHER, not_utf8(&path)), String::new()),
@@ -126,7 +126,10 @@ pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
 pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Header) {
     let path = text(&path).to_string();
     if let Some(memory) = crate::scope::context::<Memory>() {
-        memory.lock().insert(path, bytes(&content).to_vec());
+        memory
+            .lock()
+            .files
+            .insert(key(&path), bytes(&content).to_vec());
         set_last((OK, String::new()));
         return;
     }
@@ -143,7 +146,7 @@ pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Heade
 #[hex_ffi::export]
 pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
     if let Some(memory) = crate::scope::context::<Memory>() {
-        return match memory.lock().get(path) {
+        return match memory.lock().files.get(&key(path)) {
             Some(content) => Ok(content.clone().into()),
             None => Err(failure(path, &ErrorKind::NotFound.into())),
         };
@@ -161,7 +164,7 @@ pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
 pub fn fs_write_bytes(path: &str, content: &[u8]) -> Result<i64, Failure> {
     let len = content.len() as i64;
     if let Some(memory) = crate::scope::context::<Memory>() {
-        memory.lock().insert(path.to_string(), content.to_vec());
+        memory.lock().files.insert(key(path), content.to_vec());
         return Ok(len);
     }
     let written = {
@@ -186,22 +189,113 @@ pub extern "C" fn hex_fs_problem() -> *mut Header {
 }
 
 /// The files of `Fs.withMemory` (stdlib §7, D49, T77): bytes by path,
-/// since a `File` may write any (T160, D161). The scope that runs its
-/// function carries it, so `readText`, `writeText` and `Fs.openFile` on
-/// that task, and on tasks it starts, use it instead of the disk; other
-/// tasks never see it.
-pub struct Memory(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+/// since a `File` may write any (T160, D161), and the folders made with
+/// `Fs.mkdir` (T204, D162). The scope that runs its function carries it,
+/// so the `Fs` and `File` calls on that task, and on tasks it starts, use
+/// it instead of the disk; other tasks never see it.
+pub struct Memory(std::sync::Mutex<Tree>);
+
+/// The memory files and folders, by [`key`].
+#[derive(Default)]
+pub struct Tree {
+    pub files: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Folders made with `mkdir`. A folder also exists while a file or
+    /// folder is below it (see [`Tree::is_dir`]).
+    pub dirs: std::collections::BTreeSet<String>,
+}
 
 impl Memory {
     /// Memory files with these paths and bytes.
     pub(crate) fn from_files(files: impl IntoIterator<Item = (String, Vec<u8>)>) -> Memory {
-        Memory(std::sync::Mutex::new(files.into_iter().collect()))
+        let files = files.into_iter().map(|(p, b)| (key(&p), b)).collect();
+        Memory(std::sync::Mutex::new(Tree {
+            files,
+            dirs: Default::default(),
+        }))
     }
 
-    pub(crate) fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Vec<u8>>> {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Tree> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// `path` as the memory file system names it, tidied without the disk
+/// (D162): no `.` parts, doubled `/` or `/` at the end. The root is `""`,
+/// or `"/"` for absolute paths. `..` is kept as it is.
+pub(crate) fn key(path: &str) -> String {
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    let joined = parts.join("/");
+    if path.starts_with('/') {
+        format!("/{joined}")
+    } else {
+        joined
+    }
+}
+
+/// The key of what is in the folder `dir` called `name`.
+pub(crate) fn child(dir: &str, name: &str) -> String {
+    match dir {
+        "" => name.to_string(),
+        "/" => format!("/{name}"),
+        _ => format!("{dir}/{name}"),
+    }
+}
+
+/// The folder that holds `key`, or `None` for a root.
+pub(crate) fn parent(key: &str) -> Option<String> {
+    match key.rsplit_once('/') {
+        _ if key.is_empty() || key == "/" => None,
+        Some(("", _)) => Some("/".to_string()),
+        Some((dir, _)) => Some(dir.to_string()),
+        None => Some(String::new()),
+    }
+}
+
+impl Tree {
+    /// What starts the keys of what is inside `dir`.
+    fn prefix(dir: &str) -> String {
+        match dir {
+            "" | "/" => dir.to_string(),
+            _ => format!("{dir}/"),
+        }
+    }
+
+    /// The keys of the files and folders below `dir`, at any depth.
+    pub(crate) fn below<'a>(&'a self, dir: &str) -> impl Iterator<Item = (&'a String, bool)> {
+        let prefix = Self::prefix(dir);
+        let relative = dir.is_empty();
+        let inside = move |k: &&String| {
+            k.starts_with(&prefix) && k.len() > prefix.len() && !(relative && k.starts_with('/'))
+        };
+        let files = self.files.keys().filter(inside.clone()).map(|k| (k, false));
+        let dirs = self.dirs.iter().filter(inside).map(|k| (k, true));
+        files.chain(dirs)
+    }
+
+    /// Whether `key` is a folder: a root, one made with `mkdir`, or one
+    /// with something below it.
+    pub(crate) fn is_dir(&self, key: &str) -> bool {
+        key.is_empty() || key == "/" || self.dirs.contains(key) || self.below(key).next().is_some()
+    }
+
+    /// The names in the folder `dir`, with whether each is a folder, in
+    /// order.
+    pub(crate) fn children(&self, dir: &str) -> std::collections::BTreeMap<String, bool> {
+        let skip = Self::prefix(dir).len();
+        let mut names = std::collections::BTreeMap::new();
+        for (k, is_dir) in self.below(dir) {
+            let rest = &k[skip..];
+            let (name, deeper) = match rest.split_once('/') {
+                Some((name, _)) => (name, true),
+                None => (rest, is_dir),
+            };
+            let entry = names.entry(name.to_string()).or_insert(false);
+            *entry |= deeper;
+        }
+        names
     }
 }
 
@@ -303,7 +397,7 @@ pub unsafe extern "C" fn hex_fs_memory_run(
 #[no_mangle]
 pub unsafe extern "C" fn hex_fs_memory_paths(memory: *mut Header) -> *mut Header {
     let memory = unsafe { memory_of(memory) };
-    let paths: Vec<*mut Header> = memory.lock().keys().map(|p| string(p)).collect();
+    let paths: Vec<*mut Header> = memory.lock().files.keys().map(|p| string(p)).collect();
     crate::array::of_objects(&paths)
 }
 
@@ -318,6 +412,7 @@ pub unsafe extern "C" fn hex_fs_memory_texts(memory: *mut Header) -> *mut Header
     let memory = unsafe { memory_of(memory) };
     let texts: Vec<*mut Header> = memory
         .lock()
+        .files
         .values()
         .map(|t| string(&String::from_utf8_lossy(t)))
         .collect();

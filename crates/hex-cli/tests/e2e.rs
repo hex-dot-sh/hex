@@ -2793,6 +2793,137 @@ fn files_as_bytes() {
 }
 
 #[test]
+fn folders_on_disk_and_in_memory() {
+    // T204 (stdlib §4, D123, D162): `Fs.mkdir`, `readDir`, `copy` and
+    // `remove` through nested folders, with every error naming its path.
+    // The same steps run on the disk and inside `Fs.withMemory`, and print
+    // the same lines. On the disk, a folder that cannot be read fails a
+    // copy on that folder, not on the one given.
+    let files = workdir("fs_folders");
+    let locked = files.join("locked/inner");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("x.txt"), "x").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // Root reads it anyway.
+    let denied = std::fs::read_dir(&locked).is_err();
+    let dir = files.join("work");
+    let dir = dir.to_str().unwrap();
+    let run = run(
+        "folders",
+        r#"let steps = (root: string): array<string> => {
+  let p = (s: string) => Path.join([root, s])
+  let mut out = []
+  out->Array.push(`${Fs.mkdir(p("a/b/c"))}`)
+  out->Array.push(`${Fs.mkdir(p("a/b/c"), ~recursive=true)}`)
+  out->Array.push(`${Fs.mkdir(p("a/b/c"), ~recursive=true)}`)
+  out->Array.push(`${Fs.mkdir(p("a/b"))}`)
+  let _ = Fs.writeText(p("a/b/c/deep.txt"), "deep")
+  let _ = Fs.writeText(p("a/top.txt"), "top")
+  let _ = Fs.writeBytes(p("a/b/img.bin"), Bytes.alloc(3))
+  out->Array.push(`${Fs.readDir(p("a"))}`)
+  out->Array.push(`${Fs.readDir(p("a/b"))}`)
+  out->Array.push(`${Fs.readDir(p("a/top.txt"))}`)
+  out->Array.push(`${Fs.readDir(p("none"))}`)
+  out->Array.push(`${Fs.copy(p("a"), p("out/copy"))}`)
+  out->Array.push(`${Fs.readText(p("out/copy/b/c/deep.txt"))}`)
+  out->Array.push(`${Fs.copy(p("a"), p("a/b/self"))}`)
+  out->Array.push(`${Fs.copy(p("a/top.txt"), p("out/copy/b"))}`)
+  out->Array.push(`${Fs.copy(p("none"), p("out/none"))}`)
+  let _ = Fs.writeText(p("blocker"), "x")
+  out->Array.push(`${Fs.mkdir(p("blocker/sub"), ~recursive=true)}`)
+  out->Array.push(`${Fs.mkdir(p("blocker"), ~recursive=true)}`)
+  out->Array.push(`${Fs.copy(p("a"), p("blocker"))}`)
+  let _ = Fs.writeText(p("out/copy/top.txt"), "changed")
+  let _ = Fs.writeText(p("out/copy/extra.txt"), "kept")
+  out->Array.push(`${Fs.copy(p("a"), p("out/copy"))}`)
+  out->Array.push(`${Fs.readText(p("out/copy/top.txt"))}`)
+  out->Array.push(`${Fs.readText(p("out/copy/extra.txt"))}`)
+  out->Array.push(`${Fs.copy(p("a/top.txt"), p("one/two/top.txt"))}`)
+  out->Array.push(`${Fs.remove(p("a"))}`)
+  out->Array.push(`${Fs.remove(p("a/b/c/deep.txt"))}`)
+  out->Array.push(`${Fs.readDir(p("a/b/c"))}`)
+  out->Array.push(`${Fs.remove(p("a"), ~recursive=true)}`)
+  out->Array.push(`${Fs.readDir(p("a"))}`)
+  out->Array.push(`${Fs.remove(p("a"))}`)
+  let names = Fs.readDir(root)->Result.map(es => es->Array.map(e => e.name))
+  out->Array.push(`${names}`)
+  out->Array.map(line => line->String.replaceAll(root, "<root>"))
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  let disk = steps(dir)
+  let (memory, _) = Fs.withMemory(Map.make(), () => steps("work"))
+  for line in disk { Console.log(line) }
+  Console.log(disk == memory)
+  for i in 0 to Array.length(disk) - 1 {
+    if disk[i] != memory[i] { Console.log(`memory: ${memory[i]}`) }
+  }
+  Console.log(Fs.copy(`${dir}/../locked`, `${dir}/../copied`))
+  Ok()
+}
+"#,
+        &[dir],
+    );
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0);
+    let (lines, last) = run.stdout.trim_end().rsplit_once('\n').unwrap();
+    let locked = format!("{dir}/../locked/inner");
+    if denied {
+        assert_eq!(last, format!("Error(PermissionDenied(\"{locked}\"))"));
+    } else {
+        assert_eq!(last, "Ok()");
+    }
+    insta::assert_snapshot!(lines);
+}
+
+#[test]
+fn spec_cleanup_runs_in_memory() {
+    // T204 (stdlib §4 and §7): the loop of stdlib §4 that removes `.gz`
+    // files from `Fs.readDir`, and the test of stdlib §7 that runs it in
+    // `Fs.withMemory`, as written.
+    let cleanup = r#"pub let run = (dir: string): result<unit, Fs.fsError> => {
+  for entry in Fs.readDir(dir)? {
+    if entry.name->String.endsWith(".gz") { Fs.remove(entry.path)? }
+  }
+  Ok()
+}
+"#;
+    let tests = r#"// Cleanup.test.hex
+let testRemovesCompressedLogs = () => {
+  let files = Map.fromEntries([("logs/a.gz", ""), ("logs/b.txt", "")])
+  let (_, after) = Fs.withMemory(files, () => Cleanup.run("logs"))
+  Test.equal(after->Map.keys, ["logs/b.txt"])
+}
+"#;
+    let run = hex_test(
+        "cleanup",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/Cleanup.hex", cleanup),
+            ("src/Cleanup.test.hex", tests),
+        ],
+        &["-v"],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "--- PASS: testRemovesCompressedLogs\nok    cleanup  1 test  <t>\n"
+    );
+}
+
+#[test]
 fn appends_from_many_tasks() {
     // T160 (stdlib §4, D161): eight tasks append 400 lines each to one
     // shared `File`, and eight more each through a handle of their own.

@@ -74,6 +74,7 @@ Masih di sini (2026-11-14):
 | D159 | lingkup diputuskan; bentuk API diusulkan | bentuk API `Toml`, dan `hex.toml` tetap dibaca parser compiler sampai T187 (T158) |
 | D160 | diusulkan | bentuk API `Compress` dan aturan `Http.serve(~compress)` (T159) |
 | D161 | diusulkan | bentuk API `File` dan `Fs.openFile` (T160) |
+| D162 | diusulkan | rincian `Fs` direktori: urutan, folder memori, `remove`, `copy` (T204) |
 
 ---
 
@@ -4369,4 +4370,42 @@ Masih di sini (2026-11-14):
     `withMemory` menulisnya dengan U+FFFD.
 - **Yang diubah:** stdlib §4: baris tabel `Fs` menyebut `File`, dan satu
   baris untuk mode dan `seek`; dikerjakan di T160.
+- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+
+## [2026-11-22] D162. Rincian `Fs` direktori: urutan, folder memori, `remove` dan `copy`
+- **Konteks:** D123 memutuskan `Fs.mkdir(path, ~recursive=?)`,
+  `Fs.readDir` (entry dengan `name`, `path`, `isDir`), `Fs.copy`
+  (rekursif untuk folder, seperti `fs.cp`) dan `Fs.remove(path,
+  ~recursive=?)`, semuanya ikut `Fs.withMemory`. Tidak tertulis: urutan
+  `readDir`, bagaimana file memori (peta path ke teks) punya folder, apa
+  yang dilakukan `remove` dan `copy` di kasus pinggir, dan path mana yang
+  dibawa error dari dalam pohon folder.
+- **Usulan** (dikerjakan di T204, menunggu persetujuan):
+  - **`readDir`** diurutkan menurut nama (byte), seperti `os.ReadDir` di
+    Go: urutan Node mengikuti sistem file, dan test butuh urutan tetap.
+    `path` adalah `Path.join([dir, name])`. `isDir` seperti
+    `Dirent.isDirectory()` di Node: symlink ke folder bukan folder.
+    Nama yang bukan UTF-8 ditulis dengan U+FFFD.
+  - **`mkdir`** seperti Node: tanpa `~recursive`, folder induk harus ada
+    dan folder yang sudah ada adalah error (`Other`, "File exists"); dengan
+    `~recursive=true` folder induk dibuat dan folder yang sudah ada
+    bukan error.
+  - **`remove`** seperti `fs.rm` tanpa `force`: path yang tidak ada adalah
+    `NotFound`; folder tanpa `~recursive` adalah error (`Other`, "Is a
+    directory"), juga folder kosong; symlink dihapus, bukan isinya.
+  - **`copy(source, destination)`** seperti `fs.cp` dengan `recursive`
+    dan `force` bawaannya: file yang sudah ada ditimpa, folder digabung,
+    folder induk tujuan dibuat, symlink disalin sebagai symlink. Menyalin
+    folder ke dalam dirinya sendiri adalah error ("Invalid argument"),
+    seperti Node.
+  - **Error dari dalam pohon** membawa path entry yang gagal, bukan path
+    yang diberikan: `NotFound` dan `PermissionDenied` memegang path itu,
+    `Other` menyebutnya di depan uraian.
+  - **Folder di `Fs.withMemory`:** sebuah folder ada kalau dibuat dengan
+    `mkdir` atau ada file atau folder di bawahnya; akar (`"."`, `""` dan
+    `"/"`) selalu ada. Folder kosong tidak muncul di peta yang
+    dikembalikan `withMemory`, karena peta itu hanya memuat file.
+    `writeText` dan `writeBytes` di memori tetap tidak meminta folder
+    induk, seperti sebelumnya. Path di memori dirapikan tanpa melihat
+    disk: `./` dan `/` berganda dibuang, juga `/` di akhir.
 - **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.

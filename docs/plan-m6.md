@@ -1082,13 +1082,39 @@ cek Linux hanya diperlukan di T226.
     U+FFFD), 1 unit test runtime, dan 2 contoh doc.
     `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
     --quick` lolos di Linux arm64.
-- [ ] **T204: `Fs` direktori** (stdlib §4, D123): `Fs.mkdir(path,
+- [x] **T204: `Fs` direktori** (stdlib §4, D123): `Fs.mkdir(path,
   ~recursive=?)`, `Fs.readDir` (entry dengan `name`, `path`, `isDir`),
   `Fs.copy` (rekursif untuk folder, seperti `fs.cp`) dan `Fs.remove(path,
   ~recursive=?)`; `Fs.readBytes` dan `Fs.writeBytes` sudah di T204a.
   Semuanya ikut `Fs.withMemory`. Contoh `Fs.readDir` dan `Fs.remove` di
   stdlib §4 masuk ke test korpus T18. Test: folder bersarang, copy
   rekursif, error per path, dan memori yang sama dengan disk.
+
+  Catatan hasil (2026-11-22):
+  - **Runtime** (`hex-runtime/src/dir.rs`, dengan `hex-ffi`): setiap
+    panggilan satu blocking call. `remove` dan `copy` berjalan sendiri di
+    pohon folder, bukan lewat `remove_dir_all`, supaya error membawa
+    path entry yang gagal; `Failure` kini punya `path` untuk itu, juga di
+    `File` (D162).
+  - **Rincian (D162, usulan):** `readDir` diurutkan menurut nama seperti
+    `os.ReadDir` di Go, `path` lewat `Path.join`, symlink bukan folder;
+    `mkdir`, `remove` dan `copy` seperti `fs.mkdir`, `fs.rm` tanpa
+    `force` dan `fs.cp` dengan `recursive` dan `force`; menyalin folder
+    ke dalam dirinya sendiri adalah error. Nama tetap seperti D123
+    (Damaera, 2026-11-22: `mkdir`, `readDir`, `copy`, `remove`, sama
+    dengan Deno).
+  - **`Fs.withMemory`** kini punya folder: yang dibuat `mkdir`, dan yang
+    punya file atau folder di bawahnya. Path di memori dirapikan (`./`,
+    `/` berganda dan di akhir), juga untuk `readText`, `writeText` dan
+    `openFile`.
+  - **Test:** `folders_on_disk_and_in_memory` (27 langkah lewat folder
+    bersarang, dijalankan di disk dan di memori dengan hasil yang sama
+    persis, snapshot; folder yang tidak bisa dibaca menggagalkan `copy`
+    dengan `PermissionDenied` pada folder itu), `spec_cleanup_runs_in_memory`
+    (loop stdlib §4 dan test `Cleanup` stdlib §7 apa adanya), 2 unit test
+    runtime dan 5 contoh doc. Blok §4 sudah di-parse test korpus T18.
+    `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
+    --quick` lolos di Linux arm64.
 - [ ] **T205: `Http.prerender`** (D123, sesudah T155 dan T204): router
   yang sama dengan `Http.serve` dirender ke folder. Setiap path dipanggil
   seperti `Http.test`: `/` menjadi `index.html`, `/about` menjadi

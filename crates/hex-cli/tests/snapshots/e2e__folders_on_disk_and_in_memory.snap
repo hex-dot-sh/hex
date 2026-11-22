@@ -1,0 +1,32 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: lines
+---
+Error(NotFound("<root>/a/b/c"))
+Ok()
+Ok()
+Error(Other("<root>/a/b: File exists"))
+Ok([{name: "b", path: "<root>/a/b", isDir: true}, {name: "top.txt", path: "<root>/a/top.txt", isDir: false}])
+Ok([{name: "c", path: "<root>/a/b/c", isDir: true}, {name: "img.bin", path: "<root>/a/b/img.bin", isDir: false}])
+Error(Other("<root>/a/top.txt: Not a directory"))
+Error(NotFound("<root>/none"))
+Ok()
+Ok("deep")
+Error(Other("<root>/a/b/self: Invalid argument"))
+Error(Other("<root>/out/copy/b: Is a directory"))
+Error(NotFound("<root>/none"))
+Error(Other("<root>/blocker/sub: Not a directory"))
+Error(Other("<root>/blocker: File exists"))
+Error(Other("<root>/blocker: Not a directory"))
+Ok()
+Ok("top")
+Ok("kept")
+Ok()
+Error(Other("<root>/a: Is a directory"))
+Ok()
+Ok([])
+Ok()
+Error(NotFound("<root>/a"))
+Error(NotFound("<root>/a"))
+Ok(["blocker", "one", "out"])
+true

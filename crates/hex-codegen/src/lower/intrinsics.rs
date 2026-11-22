@@ -97,6 +97,11 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     // `Fs.readBytes` and `Fs.writeBytes` (T204a): `fs.rs`, with `hex-ffi`.
     ("Fs", "readBytesRaw", "hex_export_hex_runtime_fsReadBytes"),
     ("Fs", "writeBytesRaw", "hex_export_hex_runtime_fsWriteBytes"),
+    // `Fs` folders (T204): `dir.rs`, with `hex-ffi`.
+    ("Fs", "mkdirRaw", "hex_export_hex_runtime_fsMkdir"),
+    ("Fs", "readDirRaw", "hex_export_hex_runtime_fsReadDir"),
+    ("Fs", "removeRaw", "hex_export_hex_runtime_fsRemove"),
+    ("Fs", "copyRaw", "hex_export_hex_runtime_fsCopy"),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),
