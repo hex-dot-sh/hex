@@ -11045,3 +11045,37 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         assert_eq!(run.status, 0, "{case}");
     }
 }
+
+#[test]
+fn path_like_node_posix() {
+    // T155 (stdlib §4, D108): `Path` as Node's `path.posix`, over 580
+    // cases of every function (`tests/path_cases.gen.js` wrote them and
+    // `tests/path_cases.expected` is what Node 24 prints). Resolved paths
+    // are shown relative to the working directory, so any folder will do.
+    let run = run("pathnode", include_str!("path_cases.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    let expected = include_str!("path_cases.expected");
+    for (i, (got, want)) in run.stdout.lines().zip(expected.lines()).enumerate() {
+        assert_eq!(got, want, "case {}", i + 1);
+    }
+    assert_eq!(run.stdout.lines().count(), expected.lines().count());
+}
+
+#[test]
+fn path_resolves_from_the_working_directory() {
+    // D155: `Env.cwd` is the directory the program runs in, and
+    // `Path.resolve` and `Path.relative` start from it.
+    let run = run(
+        "pathcwd",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let cwd = Env.cwd()
+  Console.log(`${cwd == Path.resolve(["."])} ${Path.resolve(["a", "b"]) == `${cwd}/a/b`}`)
+  Console.log(Path.relative(cwd, `${cwd}/x/y`))
+  Ok(())
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "true true\nx/y\n");
+}

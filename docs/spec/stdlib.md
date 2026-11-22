@@ -109,7 +109,7 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 | Module | Path | Contents | Error type |
 | --- | --- | --- | --- |
 | `Fs` | `hex/fs` | Read and write files as text or `Bytes`, directories (`mkdir`, `readDir`, `copy`, `remove`), metadata, temp files, watching; `Fs.openFile` gives a `File` handle | `Fs.fsError` |
-| `Path` | `hex/path` | Like Node `path`, with POSIX rules: `join`, `resolve`, `dirname`, `basename`, `extname`, `normalize`, `relative`, `isAbsolute`, `parse`, `sep`; pure | Nothing |
+| `Path` | `hex/path` | Like Node `path`, with POSIX rules: `join`, `resolve`, `dirname`, `basename`, `extname`, `normalize`, `relative`, `isAbsolute`, `parse`, `sep`; pure, except that `resolve` and `relative` start from `Env.cwd` (D155) | Nothing |
 | `Env` | `hex/env` | Environment variables, working directory | Nothing; lookups return `option` |
 | `Process` | `hex/process` | `Process.run(cmd, args)`, and `Process.spawn` with pipes; exit codes and signals; options as Node's `child_process.spawn` (`~cwd`, `~env`, `~stdin`); never through a shell | `Process.processError` |
 | `Time`, `Duration` | `hex/time`, `hex/duration` | Wall clock and monotonic clock for measuring, `Duration`, formatting | Nothing |

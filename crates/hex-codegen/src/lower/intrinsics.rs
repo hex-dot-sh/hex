@@ -171,6 +171,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Log", "write", "hex_log_write"),
     ("Env", "has", "hex_env_has"),
     ("Env", "read", "hex_env_get"),
+    ("Env", "cwd", "hex_env_cwd"),
     ("Http", "rawMethod", "hex_http_method"),
     ("Http", "rawPath", "hex_http_path"),
     ("Http", "rawBody", "hex_http_body"),

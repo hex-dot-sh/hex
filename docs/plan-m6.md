@@ -855,9 +855,25 @@ cek Linux hanya diperlukan di T226.
 
 ### F1. Stdlib murni
 
-- [ ] **T155: `Path`** (stdlib §4, D108): fungsi murni seperti Node
+- [x] **T155: `Path`** (stdlib §4, D108): fungsi murni seperti Node
   `path`, dengan aturan POSIX (Windows ditunda, D113). Test: tabel
   kasus dibandingkan dengan Node (`path.posix` dan `path.win32`).
+  Catatan hasil (2026-11-22):
+  - **`lib/hex/Path.hex`**, ditulis dalam Hex: `sep`, `isAbsolute`,
+    `normalize`, `join`, `resolve`, `relative`, `dirname`, `basename`
+    (`~suffix`), `extname` dan `parse` (tipe `Path.parsed`), semuanya
+    dengan deskripsi dan contoh. `join` dan `resolve` menerima array,
+    karena Hex tanpa argumen variadik. `format` dan `delimiter` tidak
+    ada: spec tidak menyebutnya.
+  - **D155:** `resolve` dan `relative` membaca `Env.cwd()`, fungsi baru
+    (`hex_env_cwd`; `/` kalau direktorinya sudah dihapus). Fungsi lain
+    murni.
+  - **Test:** 582 kasus dibandingkan dengan `path.posix` Node 24
+    (`tests/path_cases.gen.js` menulisnya, hasilnya persis sama), dan
+    satu test untuk `Env.cwd`. Hanya `path.posix`: `path.win32` ikut
+    Windows (D113). Yang dilewati karena Node sendiri aneh:
+    `basename` dengan `~suffix` untuk path yang hanya `/` atau suffix
+    sepanjang path, dan `parse("/..")` (Node memberi ekstensi `.`).
 - [ ] **T156: `Iter`** (stdlib §3, reference §8):
   - Iterator malas atas array, `Map`, `Set`, range dan `Channel`:
     `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`, `zip`,

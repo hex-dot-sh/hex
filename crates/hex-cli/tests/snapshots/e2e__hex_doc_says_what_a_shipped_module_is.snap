@@ -20,6 +20,14 @@ a { color: #0645ad; }
 <p><a href="../index.html">shop</a> / std</p>
 <h1>Env</h1>
 <p class="origin">Built-in module <code>hex/env</code></p>
+<h2 id="cwd">let cwd: () =&gt; string</h2>
+<div class="doc">`cwd()` returns the working directory of the process, as Node's `process.cwd()` does: an absolute path with no trailing `/` (except the root itself). When the directory was removed and cannot be read, it returns `/`.
+
+## Examples
+
+```hex
+Env.cwd()-&gt;String.startsWith(&quot;/&quot;) == true
+```</div>
 <h2 id="get">let get: string =&gt; option&lt;string&gt;</h2>
 <div class="doc">`get(name)` returns the value of the environment variable `name`, or `None` when it is not set, where Node's `process.env[name]` gives `undefined`. A value that is not UTF-8 is read with U+FFFD in its place.
 

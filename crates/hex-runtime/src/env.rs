@@ -38,3 +38,13 @@ pub unsafe extern "C" fn hex_env_get(name: *const Header) -> *mut Header {
     // SAFETY: valid UTF-8 of that length.
     unsafe { hex_string_new(value.as_ptr(), value.len() as u64) }
 }
+
+/// The working directory, or "/" when it cannot be read (it was removed).
+#[no_mangle]
+pub extern "C" fn hex_env_cwd() -> *mut Header {
+    let dir = std::env::current_dir()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "/".to_string());
+    // SAFETY: valid UTF-8 of that length.
+    unsafe { hex_string_new(dir.as_ptr(), dir.len() as u64) }
+}

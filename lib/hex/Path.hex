@@ -1,0 +1,357 @@
+// Path: file paths as Node's `path.posix` (stdlib §4, D108), written in
+// Hex. Only POSIX rules: the separator is `/` (Windows waits for its port,
+// D113). Every function is pure except `resolve` and `relative`, which
+// read the working directory (`Env.cwd`, D155) when a path is not
+// absolute, as Node does.
+//
+// `/` is ASCII, so cutting a text at one never cuts a character.
+
+/**
+The parts of a path, as `Path.parse` returns them: `/a/b.txt` is
+`{root: "/", dir: "/a", base: "b.txt", ext: ".txt", name: "b"}`.
+*/
+pub type parsed = {root: string, dir: string, base: string, ext: string, name: string}
+
+/**
+`sep` is the separator between the parts of a path, `"/"`.
+
+## Examples
+
+```hex
+Path.sep == "/"
+```
+*/
+pub let sep = "/"
+
+// The index of the last `/` in the text, or -1.
+let lastSlash = (p: string): int => p->String.lastIndexOf("/")->Option.getOr(-1)
+
+// The text without the `/` at its end.
+let stripEnd = (p: string): string => {
+  let mut end = String.length(p)
+  while end > 0 && p->String.slice(end - 1, end) == "/" {
+    end = end - 1
+  }
+  p->String.slice(0, end)
+}
+
+// The last part of the path, without a suffix.
+let baseOf = (p: string): string => {
+  let s = stripEnd(p)
+  s->String.slice(lastSlash(s) + 1, String.length(s))
+}
+
+// The extension of a last part: from its last `.`, but not for `.`, `..`
+// or a name that only starts with a dot.
+let extOf = (base: string): string =>
+  if base == "." || base == ".." {
+    ""
+  } else {
+    let at = base->String.lastIndexOf(".")->Option.getOr(-1)
+    if at <= 0 {
+      ""
+    } else {
+      base->String.slice(at, String.length(base))
+    }
+  }
+
+// The parts of a path with `.` and empty parts dropped and `..` taking its
+// predecessor away; a `..` with nothing to take away is kept only when it
+// may go above the start (a relative path).
+let normalizedParts = (p: string, aboveRoot: bool): array<string> => {
+  let mut out: array<string> = []
+  for part in p->String.split("/") {
+    if part != "" && part != "." {
+      if part == ".." {
+        let last = out->Array.at(-1)
+        if last->Option.isSome && last != Some("..") {
+          let _ = out->Array.pop
+        } else if aboveRoot {
+          out->Array.push("..")
+        }
+      } else {
+        out->Array.push(part)
+      }
+    }
+  }
+  out
+}
+
+/**
+`isAbsolute(p)` tells whether `p` starts at the root, as Node's
+`path.isAbsolute`.
+
+## Examples
+
+```hex
+Path.isAbsolute("/usr/bin") == true
+Path.isAbsolute("usr/bin") == false
+Path.isAbsolute("") == false
+```
+*/
+pub let isAbsolute = (p: string): bool => p->String.startsWith("/")
+
+/**
+`normalize(p)` resolves the `.` and `..` parts of `p` and collapses
+repeated `/`, as Node's `path.normalize`. A `/` at the end stays, an empty
+path gives `"."`, and a `..` that goes above the start of a relative path
+is kept.
+
+## Examples
+
+```hex
+Path.normalize("/foo/bar//baz/asdf/quux/..") == "/foo/bar/baz/asdf"
+Path.normalize("a/./b/../c/") == "a/c/"
+Path.normalize("../../a") == "../../a"
+Path.normalize("") == "."
+```
+*/
+pub let normalize = (p: string): string => {
+  if String.length(p) == 0 {
+    "."
+  } else {
+    let absolute = isAbsolute(p)
+    let trailing = p->String.endsWith("/")
+    let body = normalizedParts(p, !absolute)->Array.join("/")
+    if String.length(body) == 0 {
+      if absolute {
+        "/"
+      } else if trailing {
+        "./"
+      } else {
+        "."
+      }
+    } else {
+      let closed = if trailing {
+        `${body}/`
+      } else {
+        body
+      }
+      if absolute {
+        `/${closed}`
+      } else {
+        closed
+      }
+    }
+  }
+}
+
+/**
+`join(parts)` joins the non-empty `parts` with `/` and normalizes the
+result, as Node's `path.join`; no parts give `"."`.
+
+## Examples
+
+```hex
+Path.join(["/foo", "bar", "baz/asdf", "quux", ".."]) == "/foo/bar/baz/asdf"
+Path.join(["a", "", "b"]) == "a/b"
+Path.join([]) == "."
+```
+*/
+pub let join = (parts: array<string>): string => {
+  let used = parts->Array.filter(part => String.length(part) > 0)
+  if Array.length(used) == 0 {
+    "."
+  } else {
+    normalize(used->Array.join("/"))
+  }
+}
+
+/**
+`resolve(parts)` turns `parts` into one absolute path, as Node's
+`path.resolve`: from the right, each part is put in front until one is
+absolute, and the working directory (`Env.cwd`) stands in front when none
+is. Empty parts are ignored, and the result has no `/` at its end.
+
+## Examples
+
+```hex
+Path.resolve(["/foo/bar", "./baz"]) == "/foo/bar/baz"
+Path.resolve(["/foo/bar", "/tmp/file/"]) == "/tmp/file"
+Path.resolve(["wwwroot", "static_files/png/", "../gif/image.gif"])
+  == `${Path.resolve(["wwwroot"])}/static_files/gif/image.gif`
+Path.resolve([])->Path.isAbsolute == true
+```
+*/
+pub let resolve = (parts: array<string>): string => {
+  let mut acc = ""
+  let mut absolute = false
+  let mut i = Array.length(parts) - 1
+  while i >= 0 && !absolute {
+    let part = parts->Array.get(i)->Option.getOr("")
+    if String.length(part) > 0 {
+      acc = if String.length(acc) == 0 {
+        part
+      } else {
+        `${part}/${acc}`
+      }
+      absolute = isAbsolute(part)
+    }
+    i = i - 1
+  }
+  if !absolute {
+    acc = `${Env.cwd()}/${acc}`
+  }
+  `/${normalizedParts(acc, false)->Array.join("/")}`
+}
+
+/**
+`relative(source, target)` is the path that leads from `source` to
+`target`, as Node's `path.relative`. Both are resolved first, so a
+relative one is taken from the working directory. The same place gives
+`""`.
+
+## Examples
+
+```hex
+Path.relative("/data/orandea/test/aaa", "/data/orandea/impl/bbb")
+  == "../../impl/bbb"
+Path.relative("/a/b", "/a/b/c/d") == "c/d"
+Path.relative("/a/b", "/a/b") == ""
+```
+*/
+pub let relative = (source: string, target: string): string => {
+  let a = normalizedParts(resolve([source]), false)
+  let b = normalizedParts(resolve([target]), false)
+  let mut common = 0
+  while common < Array.length(a) && common < Array.length(b) && a->Array.get(common) == b->Array.get(common) {
+    common = common + 1
+  }
+  let mut out: array<string> = []
+  let mut up = Array.length(a) - common
+  while up > 0 {
+    out->Array.push("..")
+    up = up - 1
+  }
+  let mut i = common
+  while i < Array.length(b) {
+    out->Array.push(b->Array.get(i)->Option.getOr(""))
+    i = i + 1
+  }
+  out->Array.join("/")
+}
+
+/**
+`dirname(p)` is `p` without its last part, as Node's `path.dirname`. A path
+with no directory gives `"."`, and the root gives `"/"`.
+
+## Examples
+
+```hex
+Path.dirname("/foo/bar/baz/asdf/quux") == "/foo/bar/baz/asdf"
+Path.dirname("file.txt") == "."
+Path.dirname("/file.txt") == "/"
+Path.dirname("a/b/") == "a"
+```
+*/
+pub let dirname = (p: string): string => {
+  if String.length(p) == 0 {
+    "."
+  } else {
+    let absolute = isAbsolute(p)
+    let at = lastSlash(stripEnd(p))
+    if at < 1 {
+      if absolute {
+        "/"
+      } else {
+        "."
+      }
+    } else if absolute && at == 1 {
+      "//"
+    } else {
+      p->String.slice(0, at)
+    }
+  }
+}
+
+/**
+`basename(p)` is the last part of `p`, as Node's `path.basename`; a `/` at
+the end does not count. With `~suffix`, that text is taken off the end of
+the result when it is there and is not the whole result.
+
+## Examples
+
+```hex
+Path.basename("/foo/bar/baz/asdf/quux.html") == "quux.html"
+Path.basename("/foo/bar/quux.html", ~suffix=".html") == "quux"
+Path.basename("a/b/") == "b"
+Path.basename("/") == ""
+```
+*/
+pub let basename = (p: string, ~suffix: option<string>=?): string => {
+  let base = baseOf(p)
+  switch suffix {
+  | None => base
+  | Some(ending) =>
+    if p == ending {
+      ""
+    } else if String.length(ending) > 0 && base != ending && base->String.endsWith(ending) {
+      base->String.slice(0, String.length(base) - String.length(ending))
+    } else {
+      base
+    }
+  }
+}
+
+/**
+`extname(p)` is the extension of the last part of `p`, from its last `.`,
+as Node's `path.extname`. A name that only starts with a dot (`.bashrc`)
+has none, and neither have `.` and `..`.
+
+## Examples
+
+```hex
+Path.extname("index.html") == ".html"
+Path.extname("index.coffee.md") == ".md"
+Path.extname("index.") == "."
+Path.extname("index") == ""
+Path.extname(".index") == ""
+```
+*/
+pub let extname = (p: string): string => extOf(baseOf(p))
+
+/**
+`parse(p)` cuts `p` into its `root`, `dir`, `base`, `ext` and `name`, as
+Node's `path.parse`.
+
+## Examples
+
+```hex
+let p = Path.parse("/home/user/dir/file.txt")
+p.root == "/"
+p.dir == "/home/user/dir"
+p.base == "file.txt"
+p.ext == ".txt"
+p.name == "file"
+```
+*/
+pub let parse = (p: string): parsed => {
+  let absolute = isAbsolute(p)
+  let stripped = stripEnd(p)
+  let at = lastSlash(stripped)
+  let start = if absolute {
+    1
+  } else {
+    0
+  }
+  let base = stripped->String.slice(at + 1, String.length(stripped))
+  let ext = extOf(base)
+  let dir = if at >= start && at >= 0 {
+    p->String.slice(0, at)
+  } else if absolute {
+    "/"
+  } else {
+    ""
+  }
+  {
+    root: if absolute {
+      "/"
+    } else {
+      ""
+    },
+    dir,
+    base,
+    ext,
+    name: base->String.slice(0, String.length(base) - String.length(ext)),
+  }
+}
