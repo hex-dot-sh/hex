@@ -23,13 +23,38 @@ pub opaque type rec t =
   | Raw(string)
   | Fragment(array<t>)
 
-/** Text, escaped when rendered. */
+/**
+`text(s)` returns text, escaped when rendered.
+
+## Examples
+
+```hex
+Html.text("a < b")->Html.toString == "a &lt; b"
+```
+*/
 pub let text = (s: string): t => Text(s)
 
-/** HTML written as it is, unescaped: only for HTML you trust. */
+/**
+`raw(html)` returns HTML written as it is, unescaped: only for HTML you trust.
+
+## Examples
+
+```hex
+Html.raw("<b>x</b>")->Html.toString == "<b>x</b>"
+```
+*/
 pub let raw = (html: string): t => Raw(html)
 
-/** Several nodes with no element around them; `fragment([])` is nothing. */
+/**
+`fragment(children)` returns several nodes with no element around them; `fragment([])` is nothing.
+
+## Examples
+
+```hex
+Html.fragment([Html.text("a"), Html.text("b")])->Html.toString == "ab"
+Html.fragment([])->Html.toString == ""
+```
+*/
 pub let fragment = (children: array<t>): t => Fragment(children)
 
 // The elements with no content and no end tag.
@@ -70,9 +95,14 @@ let validTag = (name: string): bool => {
 }
 
 /**
-An element `Html` has no function for, such as a custom element. Panics
-when `name` cannot be an element's name, or when an element with no
-content gets children.
+`node(name, attributes, children)` returns an element `Html` has no function for, such as a custom element. Panics when `name` cannot be an element's name, or when an element with no content gets children.
+
+## Examples
+
+```hex
+Html.node("my-card", [], [Html.text("x")])->Html.toString == "<my-card>x</my-card>"
+Html.node("br", [], [])->Html.toString == "<br>"
+```
 */
 pub let node = (
   name: string,
@@ -96,116 +126,1012 @@ type attrs = array<Attr.t>
 type nodes = array<t>
 
 // The document.
+
+/**
+`html(attributes, children)` returns a `<html>` element; a page whose root is `html` starts with `<!DOCTYPE html>`.
+
+## Examples
+
+```hex
+Html.html([Attr.id("k")], [Html.text("x")])->Html.toString == "<!DOCTYPE html><html id=\"k\">x</html>"
+```
+*/
 pub let html = (a: attrs, c: nodes): t => Element("html", a, c)
+/**
+`head(attributes, children)` returns a `<head>` element.
+
+## Examples
+
+```hex
+Html.head([Attr.id("k")], [Html.text("x")])->Html.toString == "<head id=\"k\">x</head>"
+```
+*/
 pub let head = (a: attrs, c: nodes): t => Element("head", a, c)
+/**
+`body(attributes, children)` returns a `<body>` element.
+
+## Examples
+
+```hex
+Html.body([Attr.id("k")], [Html.text("x")])->Html.toString == "<body id=\"k\">x</body>"
+```
+*/
 pub let body = (a: attrs, c: nodes): t => Element("body", a, c)
+/**
+`title(attributes, children)` returns a `<title>` element.
+
+## Examples
+
+```hex
+Html.title([Attr.id("k")], [Html.text("x")])->Html.toString == "<title id=\"k\">x</title>"
+```
+*/
 pub let title = (a: attrs, c: nodes): t => Element("title", a, c)
+/**
+`meta(attributes)` returns a `<meta>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.meta([Attr.id("k")])->Html.toString == "<meta id=\"k\">"
+```
+*/
 pub let meta = (a: attrs): t => Void("meta", a)
+/**
+`link(attributes)` returns a `<link>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.link([Attr.id("k")])->Html.toString == "<link id=\"k\">"
+```
+*/
 pub let link = (a: attrs): t => Void("link", a)
+/**
+`base(attributes)` returns a `<base>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.base([Attr.id("k")])->Html.toString == "<base id=\"k\">"
+```
+*/
 pub let base = (a: attrs): t => Void("base", a)
+/**
+`script(attributes, children)` returns a `<script>` element.
+
+## Examples
+
+```hex
+Html.script([Attr.id("k")], [Html.text("x")])->Html.toString == "<script id=\"k\">x</script>"
+```
+*/
 pub let script = (a: attrs, c: nodes): t => Element("script", a, c)
+/**
+`style(attributes, children)` returns a `<style>` element.
+
+## Examples
+
+```hex
+Html.style([Attr.id("k")], [Html.text("x")])->Html.toString == "<style id=\"k\">x</style>"
+```
+*/
 pub let style = (a: attrs, c: nodes): t => Element("style", a, c)
+/**
+`noscript(attributes, children)` returns a `<noscript>` element.
+
+## Examples
+
+```hex
+Html.noscript([Attr.id("k")], [Html.text("x")])->Html.toString == "<noscript id=\"k\">x</noscript>"
+```
+*/
 pub let noscript = (a: attrs, c: nodes): t => Element("noscript", a, c)
+/**
+`template(attributes, children)` returns a `<template>` element.
+
+## Examples
+
+```hex
+Html.template([Attr.id("k")], [Html.text("x")])->Html.toString == "<template id=\"k\">x</template>"
+```
+*/
 pub let template = (a: attrs, c: nodes): t => Element("template", a, c)
 
 // Sections.
+
+/**
+`main(attributes, children)` returns a `<main>` element.
+
+## Examples
+
+```hex
+Html.main([Attr.id("k")], [Html.text("x")])->Html.toString == "<main id=\"k\">x</main>"
+```
+*/
 pub let main = (a: attrs, c: nodes): t => Element("main", a, c)
+/**
+`header(attributes, children)` returns a `<header>` element.
+
+## Examples
+
+```hex
+Html.header([Attr.id("k")], [Html.text("x")])->Html.toString == "<header id=\"k\">x</header>"
+```
+*/
 pub let header = (a: attrs, c: nodes): t => Element("header", a, c)
+/**
+`footer(attributes, children)` returns a `<footer>` element.
+
+## Examples
+
+```hex
+Html.footer([Attr.id("k")], [Html.text("x")])->Html.toString == "<footer id=\"k\">x</footer>"
+```
+*/
 pub let footer = (a: attrs, c: nodes): t => Element("footer", a, c)
+/**
+`nav(attributes, children)` returns a `<nav>` element.
+
+## Examples
+
+```hex
+Html.nav([Attr.id("k")], [Html.text("x")])->Html.toString == "<nav id=\"k\">x</nav>"
+```
+*/
 pub let nav = (a: attrs, c: nodes): t => Element("nav", a, c)
+/**
+`section(attributes, children)` returns a `<section>` element.
+
+## Examples
+
+```hex
+Html.section([Attr.id("k")], [Html.text("x")])->Html.toString == "<section id=\"k\">x</section>"
+```
+*/
 pub let section = (a: attrs, c: nodes): t => Element("section", a, c)
+/**
+`article(attributes, children)` returns a `<article>` element.
+
+## Examples
+
+```hex
+Html.article([Attr.id("k")], [Html.text("x")])->Html.toString == "<article id=\"k\">x</article>"
+```
+*/
 pub let article = (a: attrs, c: nodes): t => Element("article", a, c)
+/**
+`aside(attributes, children)` returns a `<aside>` element.
+
+## Examples
+
+```hex
+Html.aside([Attr.id("k")], [Html.text("x")])->Html.toString == "<aside id=\"k\">x</aside>"
+```
+*/
 pub let aside = (a: attrs, c: nodes): t => Element("aside", a, c)
+/**
+`address(attributes, children)` returns a `<address>` element.
+
+## Examples
+
+```hex
+Html.address([Attr.id("k")], [Html.text("x")])->Html.toString == "<address id=\"k\">x</address>"
+```
+*/
 pub let address = (a: attrs, c: nodes): t => Element("address", a, c)
+/**
+`search(attributes, children)` returns a `<search>` element.
+
+## Examples
+
+```hex
+Html.search([Attr.id("k")], [Html.text("x")])->Html.toString == "<search id=\"k\">x</search>"
+```
+*/
 pub let search = (a: attrs, c: nodes): t => Element("search", a, c)
+/**
+`hgroup(attributes, children)` returns a `<hgroup>` element.
+
+## Examples
+
+```hex
+Html.hgroup([Attr.id("k")], [Html.text("x")])->Html.toString == "<hgroup id=\"k\">x</hgroup>"
+```
+*/
 pub let hgroup = (a: attrs, c: nodes): t => Element("hgroup", a, c)
+/**
+`h1(attributes, children)` returns a `<h1>` element.
+
+## Examples
+
+```hex
+Html.h1([Attr.id("k")], [Html.text("x")])->Html.toString == "<h1 id=\"k\">x</h1>"
+```
+*/
 pub let h1 = (a: attrs, c: nodes): t => Element("h1", a, c)
+/**
+`h2(attributes, children)` returns a `<h2>` element.
+
+## Examples
+
+```hex
+Html.h2([Attr.id("k")], [Html.text("x")])->Html.toString == "<h2 id=\"k\">x</h2>"
+```
+*/
 pub let h2 = (a: attrs, c: nodes): t => Element("h2", a, c)
+/**
+`h3(attributes, children)` returns a `<h3>` element.
+
+## Examples
+
+```hex
+Html.h3([Attr.id("k")], [Html.text("x")])->Html.toString == "<h3 id=\"k\">x</h3>"
+```
+*/
 pub let h3 = (a: attrs, c: nodes): t => Element("h3", a, c)
+/**
+`h4(attributes, children)` returns a `<h4>` element.
+
+## Examples
+
+```hex
+Html.h4([Attr.id("k")], [Html.text("x")])->Html.toString == "<h4 id=\"k\">x</h4>"
+```
+*/
 pub let h4 = (a: attrs, c: nodes): t => Element("h4", a, c)
+/**
+`h5(attributes, children)` returns a `<h5>` element.
+
+## Examples
+
+```hex
+Html.h5([Attr.id("k")], [Html.text("x")])->Html.toString == "<h5 id=\"k\">x</h5>"
+```
+*/
 pub let h5 = (a: attrs, c: nodes): t => Element("h5", a, c)
+/**
+`h6(attributes, children)` returns a `<h6>` element.
+
+## Examples
+
+```hex
+Html.h6([Attr.id("k")], [Html.text("x")])->Html.toString == "<h6 id=\"k\">x</h6>"
+```
+*/
 pub let h6 = (a: attrs, c: nodes): t => Element("h6", a, c)
 
 // Blocks.
+
+/**
+`div(attributes, children)` returns a `<div>` element.
+
+## Examples
+
+```hex
+Html.div([Attr.id("k")], [Html.text("x")])->Html.toString == "<div id=\"k\">x</div>"
+```
+*/
 pub let div = (a: attrs, c: nodes): t => Element("div", a, c)
+/**
+`p(attributes, children)` returns a `<p>` element.
+
+## Examples
+
+```hex
+Html.p([Attr.id("k")], [Html.text("x")])->Html.toString == "<p id=\"k\">x</p>"
+```
+*/
 pub let p = (a: attrs, c: nodes): t => Element("p", a, c)
+/**
+`hr(attributes)` returns a `<hr>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.hr([Attr.id("k")])->Html.toString == "<hr id=\"k\">"
+```
+*/
 pub let hr = (a: attrs): t => Void("hr", a)
+/**
+`pre(attributes, children)` returns a `<pre>` element.
+
+## Examples
+
+```hex
+Html.pre([Attr.id("k")], [Html.text("x")])->Html.toString == "<pre id=\"k\">x</pre>"
+```
+*/
 pub let pre = (a: attrs, c: nodes): t => Element("pre", a, c)
+/**
+`blockquote(attributes, children)` returns a `<blockquote>` element.
+
+## Examples
+
+```hex
+Html.blockquote([Attr.id("k")], [Html.text("x")])->Html.toString == "<blockquote id=\"k\">x</blockquote>"
+```
+*/
 pub let blockquote = (a: attrs, c: nodes): t => Element("blockquote", a, c)
+/**
+`ul(attributes, children)` returns a `<ul>` element.
+
+## Examples
+
+```hex
+Html.ul([Attr.id("k")], [Html.text("x")])->Html.toString == "<ul id=\"k\">x</ul>"
+```
+*/
 pub let ul = (a: attrs, c: nodes): t => Element("ul", a, c)
+/**
+`ol(attributes, children)` returns a `<ol>` element.
+
+## Examples
+
+```hex
+Html.ol([Attr.id("k")], [Html.text("x")])->Html.toString == "<ol id=\"k\">x</ol>"
+```
+*/
 pub let ol = (a: attrs, c: nodes): t => Element("ol", a, c)
+/**
+`li(attributes, children)` returns a `<li>` element.
+
+## Examples
+
+```hex
+Html.li([Attr.id("k")], [Html.text("x")])->Html.toString == "<li id=\"k\">x</li>"
+```
+*/
 pub let li = (a: attrs, c: nodes): t => Element("li", a, c)
+/**
+`dl(attributes, children)` returns a `<dl>` element.
+
+## Examples
+
+```hex
+Html.dl([Attr.id("k")], [Html.text("x")])->Html.toString == "<dl id=\"k\">x</dl>"
+```
+*/
 pub let dl = (a: attrs, c: nodes): t => Element("dl", a, c)
+/**
+`dt(attributes, children)` returns a `<dt>` element.
+
+## Examples
+
+```hex
+Html.dt([Attr.id("k")], [Html.text("x")])->Html.toString == "<dt id=\"k\">x</dt>"
+```
+*/
 pub let dt = (a: attrs, c: nodes): t => Element("dt", a, c)
+/**
+`dd(attributes, children)` returns a `<dd>` element.
+
+## Examples
+
+```hex
+Html.dd([Attr.id("k")], [Html.text("x")])->Html.toString == "<dd id=\"k\">x</dd>"
+```
+*/
 pub let dd = (a: attrs, c: nodes): t => Element("dd", a, c)
+/**
+`figure(attributes, children)` returns a `<figure>` element.
+
+## Examples
+
+```hex
+Html.figure([Attr.id("k")], [Html.text("x")])->Html.toString == "<figure id=\"k\">x</figure>"
+```
+*/
 pub let figure = (a: attrs, c: nodes): t => Element("figure", a, c)
+/**
+`figcaption(attributes, children)` returns a `<figcaption>` element.
+
+## Examples
+
+```hex
+Html.figcaption([Attr.id("k")], [Html.text("x")])->Html.toString == "<figcaption id=\"k\">x</figcaption>"
+```
+*/
 pub let figcaption = (a: attrs, c: nodes): t => Element("figcaption", a, c)
+/**
+`details(attributes, children)` returns a `<details>` element.
+
+## Examples
+
+```hex
+Html.details([Attr.id("k")], [Html.text("x")])->Html.toString == "<details id=\"k\">x</details>"
+```
+*/
 pub let details = (a: attrs, c: nodes): t => Element("details", a, c)
+/**
+`summary(attributes, children)` returns a `<summary>` element.
+
+## Examples
+
+```hex
+Html.summary([Attr.id("k")], [Html.text("x")])->Html.toString == "<summary id=\"k\">x</summary>"
+```
+*/
 pub let summary = (a: attrs, c: nodes): t => Element("summary", a, c)
+/**
+`dialog(attributes, children)` returns a `<dialog>` element.
+
+## Examples
+
+```hex
+Html.dialog([Attr.id("k")], [Html.text("x")])->Html.toString == "<dialog id=\"k\">x</dialog>"
+```
+*/
 pub let dialog = (a: attrs, c: nodes): t => Element("dialog", a, c)
 
-// Text.
+/**
+`a(attributes, children)` returns a `<a>` element.
+
+## Examples
+
+```hex
+Html.a([Attr.id("k")], [Html.text("x")])->Html.toString == "<a id=\"k\">x</a>"
+```
+*/
 pub let a = (a: attrs, c: nodes): t => Element("a", a, c)
+/**
+`span(attributes, children)` returns a `<span>` element.
+
+## Examples
+
+```hex
+Html.span([Attr.id("k")], [Html.text("x")])->Html.toString == "<span id=\"k\">x</span>"
+```
+*/
 pub let span = (a: attrs, c: nodes): t => Element("span", a, c)
+/**
+`br(attributes)` returns a `<br>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.br([Attr.id("k")])->Html.toString == "<br id=\"k\">"
+```
+*/
 pub let br = (a: attrs): t => Void("br", a)
+/**
+`wbr(attributes)` returns a `<wbr>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.wbr([Attr.id("k")])->Html.toString == "<wbr id=\"k\">"
+```
+*/
 pub let wbr = (a: attrs): t => Void("wbr", a)
+/**
+`em(attributes, children)` returns a `<em>` element.
+
+## Examples
+
+```hex
+Html.em([Attr.id("k")], [Html.text("x")])->Html.toString == "<em id=\"k\">x</em>"
+```
+*/
 pub let em = (a: attrs, c: nodes): t => Element("em", a, c)
+/**
+`strong(attributes, children)` returns a `<strong>` element.
+
+## Examples
+
+```hex
+Html.strong([Attr.id("k")], [Html.text("x")])->Html.toString == "<strong id=\"k\">x</strong>"
+```
+*/
 pub let strong = (a: attrs, c: nodes): t => Element("strong", a, c)
+/**
+`small(attributes, children)` returns a `<small>` element.
+
+## Examples
+
+```hex
+Html.small([Attr.id("k")], [Html.text("x")])->Html.toString == "<small id=\"k\">x</small>"
+```
+*/
 pub let small = (a: attrs, c: nodes): t => Element("small", a, c)
+/**
+`b(attributes, children)` returns a `<b>` element.
+
+## Examples
+
+```hex
+Html.b([Attr.id("k")], [Html.text("x")])->Html.toString == "<b id=\"k\">x</b>"
+```
+*/
 pub let b = (a: attrs, c: nodes): t => Element("b", a, c)
+/**
+`i(attributes, children)` returns a `<i>` element.
+
+## Examples
+
+```hex
+Html.i([Attr.id("k")], [Html.text("x")])->Html.toString == "<i id=\"k\">x</i>"
+```
+*/
 pub let i = (a: attrs, c: nodes): t => Element("i", a, c)
+/**
+`u(attributes, children)` returns a `<u>` element.
+
+## Examples
+
+```hex
+Html.u([Attr.id("k")], [Html.text("x")])->Html.toString == "<u id=\"k\">x</u>"
+```
+*/
 pub let u = (a: attrs, c: nodes): t => Element("u", a, c)
+/**
+`s(attributes, children)` returns a `<s>` element.
+
+## Examples
+
+```hex
+Html.s([Attr.id("k")], [Html.text("x")])->Html.toString == "<s id=\"k\">x</s>"
+```
+*/
 pub let s = (a: attrs, c: nodes): t => Element("s", a, c)
+/**
+`mark(attributes, children)` returns a `<mark>` element.
+
+## Examples
+
+```hex
+Html.mark([Attr.id("k")], [Html.text("x")])->Html.toString == "<mark id=\"k\">x</mark>"
+```
+*/
 pub let mark = (a: attrs, c: nodes): t => Element("mark", a, c)
+/**
+`sub(attributes, children)` returns a `<sub>` element.
+
+## Examples
+
+```hex
+Html.sub([Attr.id("k")], [Html.text("x")])->Html.toString == "<sub id=\"k\">x</sub>"
+```
+*/
 pub let sub = (a: attrs, c: nodes): t => Element("sub", a, c)
+/**
+`sup(attributes, children)` returns a `<sup>` element.
+
+## Examples
+
+```hex
+Html.sup([Attr.id("k")], [Html.text("x")])->Html.toString == "<sup id=\"k\">x</sup>"
+```
+*/
 pub let sup = (a: attrs, c: nodes): t => Element("sup", a, c)
+/**
+`code(attributes, children)` returns a `<code>` element.
+
+## Examples
+
+```hex
+Html.code([Attr.id("k")], [Html.text("x")])->Html.toString == "<code id=\"k\">x</code>"
+```
+*/
 pub let code = (a: attrs, c: nodes): t => Element("code", a, c)
+/**
+`kbd(attributes, children)` returns a `<kbd>` element.
+
+## Examples
+
+```hex
+Html.kbd([Attr.id("k")], [Html.text("x")])->Html.toString == "<kbd id=\"k\">x</kbd>"
+```
+*/
 pub let kbd = (a: attrs, c: nodes): t => Element("kbd", a, c)
+/**
+`samp(attributes, children)` returns a `<samp>` element.
+
+## Examples
+
+```hex
+Html.samp([Attr.id("k")], [Html.text("x")])->Html.toString == "<samp id=\"k\">x</samp>"
+```
+*/
 pub let samp = (a: attrs, c: nodes): t => Element("samp", a, c)
+/**
+`abbr(attributes, children)` returns a `<abbr>` element.
+
+## Examples
+
+```hex
+Html.abbr([Attr.id("k")], [Html.text("x")])->Html.toString == "<abbr id=\"k\">x</abbr>"
+```
+*/
 pub let abbr = (a: attrs, c: nodes): t => Element("abbr", a, c)
+/**
+`q(attributes, children)` returns a `<q>` element.
+
+## Examples
+
+```hex
+Html.q([Attr.id("k")], [Html.text("x")])->Html.toString == "<q id=\"k\">x</q>"
+```
+*/
 pub let q = (a: attrs, c: nodes): t => Element("q", a, c)
+/**
+`cite(attributes, children)` returns a `<cite>` element.
+
+## Examples
+
+```hex
+Html.cite([Attr.id("k")], [Html.text("x")])->Html.toString == "<cite id=\"k\">x</cite>"
+```
+*/
 pub let cite = (a: attrs, c: nodes): t => Element("cite", a, c)
+/**
+`time(attributes, children)` returns a `<time>` element.
+
+## Examples
+
+```hex
+Html.time([Attr.id("k")], [Html.text("x")])->Html.toString == "<time id=\"k\">x</time>"
+```
+*/
 pub let time = (a: attrs, c: nodes): t => Element("time", a, c)
+/**
+`del(attributes, children)` returns a `<del>` element.
+
+## Examples
+
+```hex
+Html.del([Attr.id("k")], [Html.text("x")])->Html.toString == "<del id=\"k\">x</del>"
+```
+*/
 pub let del = (a: attrs, c: nodes): t => Element("del", a, c)
+/**
+`ins(attributes, children)` returns a `<ins>` element.
+
+## Examples
+
+```hex
+Html.ins([Attr.id("k")], [Html.text("x")])->Html.toString == "<ins id=\"k\">x</ins>"
+```
+*/
 pub let ins = (a: attrs, c: nodes): t => Element("ins", a, c)
 
 // Media.
+
+/**
+`img(attributes)` returns a `<img>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.img([Attr.id("k")])->Html.toString == "<img id=\"k\">"
+```
+*/
 pub let img = (a: attrs): t => Void("img", a)
+/**
+`picture(attributes, children)` returns a `<picture>` element.
+
+## Examples
+
+```hex
+Html.picture([Attr.id("k")], [Html.text("x")])->Html.toString == "<picture id=\"k\">x</picture>"
+```
+*/
 pub let picture = (a: attrs, c: nodes): t => Element("picture", a, c)
+/**
+`source(attributes)` returns a `<source>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.source([Attr.id("k")])->Html.toString == "<source id=\"k\">"
+```
+*/
 pub let source = (a: attrs): t => Void("source", a)
+/**
+`video(attributes, children)` returns a `<video>` element.
+
+## Examples
+
+```hex
+Html.video([Attr.id("k")], [Html.text("x")])->Html.toString == "<video id=\"k\">x</video>"
+```
+*/
 pub let video = (a: attrs, c: nodes): t => Element("video", a, c)
+/**
+`audio(attributes, children)` returns a `<audio>` element.
+
+## Examples
+
+```hex
+Html.audio([Attr.id("k")], [Html.text("x")])->Html.toString == "<audio id=\"k\">x</audio>"
+```
+*/
 pub let audio = (a: attrs, c: nodes): t => Element("audio", a, c)
+/**
+`track(attributes)` returns a `<track>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.track([Attr.id("k")])->Html.toString == "<track id=\"k\">"
+```
+*/
 pub let track = (a: attrs): t => Void("track", a)
+/**
+`iframe(attributes, children)` returns a `<iframe>` element.
+
+## Examples
+
+```hex
+Html.iframe([Attr.id("k")], [Html.text("x")])->Html.toString == "<iframe id=\"k\">x</iframe>"
+```
+*/
 pub let iframe = (a: attrs, c: nodes): t => Element("iframe", a, c)
+/**
+`embed(attributes)` returns a `<embed>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.embed([Attr.id("k")])->Html.toString == "<embed id=\"k\">"
+```
+*/
 pub let embed = (a: attrs): t => Void("embed", a)
+/**
+`canvas(attributes, children)` returns a `<canvas>` element.
+
+## Examples
+
+```hex
+Html.canvas([Attr.id("k")], [Html.text("x")])->Html.toString == "<canvas id=\"k\">x</canvas>"
+```
+*/
 pub let canvas = (a: attrs, c: nodes): t => Element("canvas", a, c)
 
 // Tables.
+
+/**
+`table(attributes, children)` returns a `<table>` element.
+
+## Examples
+
+```hex
+Html.table([Attr.id("k")], [Html.text("x")])->Html.toString == "<table id=\"k\">x</table>"
+```
+*/
 pub let table = (a: attrs, c: nodes): t => Element("table", a, c)
+/**
+`caption(attributes, children)` returns a `<caption>` element.
+
+## Examples
+
+```hex
+Html.caption([Attr.id("k")], [Html.text("x")])->Html.toString == "<caption id=\"k\">x</caption>"
+```
+*/
 pub let caption = (a: attrs, c: nodes): t => Element("caption", a, c)
+/**
+`colgroup(attributes, children)` returns a `<colgroup>` element.
+
+## Examples
+
+```hex
+Html.colgroup([Attr.id("k")], [Html.text("x")])->Html.toString == "<colgroup id=\"k\">x</colgroup>"
+```
+*/
 pub let colgroup = (a: attrs, c: nodes): t => Element("colgroup", a, c)
+/**
+`col(attributes)` returns a `<col>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.col([Attr.id("k")])->Html.toString == "<col id=\"k\">"
+```
+*/
 pub let col = (a: attrs): t => Void("col", a)
+/**
+`thead(attributes, children)` returns a `<thead>` element.
+
+## Examples
+
+```hex
+Html.thead([Attr.id("k")], [Html.text("x")])->Html.toString == "<thead id=\"k\">x</thead>"
+```
+*/
 pub let thead = (a: attrs, c: nodes): t => Element("thead", a, c)
+/**
+`tbody(attributes, children)` returns a `<tbody>` element.
+
+## Examples
+
+```hex
+Html.tbody([Attr.id("k")], [Html.text("x")])->Html.toString == "<tbody id=\"k\">x</tbody>"
+```
+*/
 pub let tbody = (a: attrs, c: nodes): t => Element("tbody", a, c)
+/**
+`tfoot(attributes, children)` returns a `<tfoot>` element.
+
+## Examples
+
+```hex
+Html.tfoot([Attr.id("k")], [Html.text("x")])->Html.toString == "<tfoot id=\"k\">x</tfoot>"
+```
+*/
 pub let tfoot = (a: attrs, c: nodes): t => Element("tfoot", a, c)
+/**
+`tr(attributes, children)` returns a `<tr>` element.
+
+## Examples
+
+```hex
+Html.tr([Attr.id("k")], [Html.text("x")])->Html.toString == "<tr id=\"k\">x</tr>"
+```
+*/
 pub let tr = (a: attrs, c: nodes): t => Element("tr", a, c)
+/**
+`th(attributes, children)` returns a `<th>` element.
+
+## Examples
+
+```hex
+Html.th([Attr.id("k")], [Html.text("x")])->Html.toString == "<th id=\"k\">x</th>"
+```
+*/
 pub let th = (a: attrs, c: nodes): t => Element("th", a, c)
+/**
+`td(attributes, children)` returns a `<td>` element.
+
+## Examples
+
+```hex
+Html.td([Attr.id("k")], [Html.text("x")])->Html.toString == "<td id=\"k\">x</td>"
+```
+*/
 pub let td = (a: attrs, c: nodes): t => Element("td", a, c)
 
 // Forms.
+
+/**
+`form(attributes, children)` returns a `<form>` element.
+
+## Examples
+
+```hex
+Html.form([Attr.id("k")], [Html.text("x")])->Html.toString == "<form id=\"k\">x</form>"
+```
+*/
 pub let form = (a: attrs, c: nodes): t => Element("form", a, c)
+/**
+`label(attributes, children)` returns a `<label>` element.
+
+## Examples
+
+```hex
+Html.label([Attr.id("k")], [Html.text("x")])->Html.toString == "<label id=\"k\">x</label>"
+```
+*/
 pub let label = (a: attrs, c: nodes): t => Element("label", a, c)
+/**
+`input(attributes)` returns a `<input>` element, which has no content and no end tag.
+
+## Examples
+
+```hex
+Html.input([Attr.id("k")])->Html.toString == "<input id=\"k\">"
+```
+*/
 pub let input = (a: attrs): t => Void("input", a)
+/**
+`button(attributes, children)` returns a `<button>` element.
+
+## Examples
+
+```hex
+Html.button([Attr.id("k")], [Html.text("x")])->Html.toString == "<button id=\"k\">x</button>"
+```
+*/
 pub let button = (a: attrs, c: nodes): t => Element("button", a, c)
+/**
+`select(attributes, children)` returns a `<select>` element.
+
+## Examples
+
+```hex
+Html.select([Attr.id("k")], [Html.text("x")])->Html.toString == "<select id=\"k\">x</select>"
+```
+*/
 pub let select = (a: attrs, c: nodes): t => Element("select", a, c)
+/**
+`option(attributes, children)` returns a `<option>` element.
+
+## Examples
+
+```hex
+Html.option([Attr.id("k")], [Html.text("x")])->Html.toString == "<option id=\"k\">x</option>"
+```
+*/
 pub let option = (a: attrs, c: nodes): t => Element("option", a, c)
+/**
+`optgroup(attributes, children)` returns a `<optgroup>` element.
+
+## Examples
+
+```hex
+Html.optgroup([Attr.id("k")], [Html.text("x")])->Html.toString == "<optgroup id=\"k\">x</optgroup>"
+```
+*/
 pub let optgroup = (a: attrs, c: nodes): t => Element("optgroup", a, c)
+/**
+`textarea(attributes, children)` returns a `<textarea>` element.
+
+## Examples
+
+```hex
+Html.textarea([Attr.id("k")], [Html.text("x")])->Html.toString == "<textarea id=\"k\">x</textarea>"
+```
+*/
 pub let textarea = (a: attrs, c: nodes): t => Element("textarea", a, c)
+/**
+`fieldset(attributes, children)` returns a `<fieldset>` element.
+
+## Examples
+
+```hex
+Html.fieldset([Attr.id("k")], [Html.text("x")])->Html.toString == "<fieldset id=\"k\">x</fieldset>"
+```
+*/
 pub let fieldset = (a: attrs, c: nodes): t => Element("fieldset", a, c)
+/**
+`legend(attributes, children)` returns a `<legend>` element.
+
+## Examples
+
+```hex
+Html.legend([Attr.id("k")], [Html.text("x")])->Html.toString == "<legend id=\"k\">x</legend>"
+```
+*/
 pub let legend = (a: attrs, c: nodes): t => Element("legend", a, c)
+/**
+`datalist(attributes, children)` returns a `<datalist>` element.
+
+## Examples
+
+```hex
+Html.datalist([Attr.id("k")], [Html.text("x")])->Html.toString == "<datalist id=\"k\">x</datalist>"
+```
+*/
 pub let datalist = (a: attrs, c: nodes): t => Element("datalist", a, c)
+/**
+`output(attributes, children)` returns a `<output>` element.
+
+## Examples
+
+```hex
+Html.output([Attr.id("k")], [Html.text("x")])->Html.toString == "<output id=\"k\">x</output>"
+```
+*/
 pub let output = (a: attrs, c: nodes): t => Element("output", a, c)
+/**
+`progress(attributes, children)` returns a `<progress>` element.
+
+## Examples
+
+```hex
+Html.progress([Attr.id("k")], [Html.text("x")])->Html.toString == "<progress id=\"k\">x</progress>"
+```
+*/
 pub let progress = (a: attrs, c: nodes): t => Element("progress", a, c)
+/**
+`meter(attributes, children)` returns a `<meter>` element.
+
+## Examples
+
+```hex
+Html.meter([Attr.id("k")], [Html.text("x")])->Html.toString == "<meter id=\"k\">x</meter>"
+```
+*/
 pub let meter = (a: attrs, c: nodes): t => Element("meter", a, c)
 
 // Escaping, with `&` first.
@@ -321,8 +1247,14 @@ let doctype = (node: t): string =>
   }
 
 /**
-The HTML of `node`, as a browser reads it. A page whose root is `html`
-starts with `<!DOCTYPE html>`.
+`toString(node)` returns the HTML of `node`, as a browser reads it. A page whose root is `html` starts with `<!DOCTYPE html>`.
+
+## Examples
+
+```hex
+Html.div([], [Html.text("x")])->Html.toString == "<div>x</div>"
+Html.html([], [])->Html.toString->String.startsWith("<!DOCTYPE html>") == true
+```
 */
 pub let toString = (node: t): string => {
   let out = {flush: _ => (), limit: Int.maxValue}

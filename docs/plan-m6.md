@@ -295,7 +295,7 @@ kerja").
     karena teksnya berisi `*/*` (`Http.fetch`).
   - **Tidak dikerjakan di sini:** hover pada nama modul, yang belum ada
     untuk modul dari file lain; dokumen modulnya ikut di T224.
-- [ ] **T192: Deskripsi dan contoh untuk setiap item `pub` di `lib/std`**
+- [x] **T192: Deskripsi dan contoh untuk setiap item `pub` di `lib/std`**
   (D103):
   - bentuknya seperti stdlib ReScript: baris pertama menyebut
     pemanggilan dalam backtick, lalu apa yang dilakukannya, tautan ke JS
@@ -334,16 +334,31 @@ kerja").
   - **Aturan (dipertegas Damaera, 2026-11-21, dicatat di D103):** contoh
     wajib untuk `pub let`; tipe, modul dan trait cukup deskripsi.
     Aturannya ada di satu fungsi, `missing()`.
-  - **Selesai:** `Option`, `Result`, `Console`, `Error`, `Char`, `Map`, `Set`, `Arena`, `Env`, `Duration`, `Log`, `Flag`, `Dns`, `Channel`, `Shared`, `Time`, `Fs`, `Test`, `Bench`, `String`, `Task`, `prelude`, `Json`, `Math`, `float`, `integer`, `Array`, `Form`, `Dgram`, `Alpine`, `Htmx`, `Crypto`, `Date`, `Net`, `Tls`, `Bytes`, `Url`, `Sqlite`, `Sql`, `Postgres` dan `Http`
-    (656 contoh dijalankan, `Date` juga di TZ Jakarta dan New York, templat angka sekali per modul `hex test -std`). Sisanya ada di daftar test
-    penjaga.
+  - **Selesai (2026-11-22):** semua modul di `lib/core` dan `lib/hex`
+    punya deskripsi untuk setiap item `pub`, dan contoh untuk setiap
+    `pub let`: 846 contoh dijalankan `hex test -std` (templat angka sekali
+    per modul angka; `Date` juga dicoba di TZ Jakarta dan New York). Daftar
+    modul yang belum selesai di test penjaga dihapus, jadi item `pub` baru
+    di stdlib langsung harus punya doc dan contoh.
+  - **Contoh `hex ignore`:** yang butuh jaringan, server, sertifikat atau
+    soket (`Net`, `Tls`, `Dgram`, `Dns`, `Postgres`, `Http.serve`), yang
+    hanya mencetak (`Console`, `Log`), atau yang menyebut `Test`, `Bench`
+    dan `Flag.parse`. `Sqlite` dan `Http.fetch` dijalankan sungguhan
+    (basis data di memori, dan `Http.withMock`).
+  - **Perubahan penunjang:** `fill` templat angka hanya membaca kata huruf
+    kecil sesudah `#` sebagai penanda (`## Examples` adalah judul), dan
+    tiap templat punya `{M}` (nama modul) serta `{2}`, `{3}`, `{7}` (angka
+    kecil dengan akhiran tipe) untuk contoh; snapshot dan nomor baris di
+    test mengikuti doc baru.
   - **Batasan:** contoh tidak bisa memakai `?`; `Test`, `Bench` dan
-    `Fuzz` tidak bisa disebut di contoh, jadi contoh `Test.hex` nanti
-    harus `hex ignore` kecuali aturan itu dilonggarkan; hanya baris di
+    `Fuzz` tidak bisa disebut di contoh, jadi contoh `Test.hex` memakai
+    `hex ignore`; hanya baris di
     tingkat atas pagar yang dicek; contoh di templat angka akan jalan
     sekali per modul angka.
-  - `cargo test` penuh: 823 lolos. `bench/check.sh --stats-only` tanpa
-    regresi.
+  - `cargo test` penuh hijau (2026-11-22), `clippy` dan `fmt` bersih.
+    Tugas ini tidak menyentuh codegen atau runtime, jadi `bench/check.sh`
+    dan cek Linux per tugas tidak dijalankan; cek Linux penuh ikut di
+    akhir fase.
 
 ### F0b. Std inti dan modul bawaan (D136, D138)
 

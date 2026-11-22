@@ -58,8 +58,14 @@ let safeUrl = (url: string): string => {
 }
 
 /**
-`name="value"`, for an attribute `Attr` has no function for. Panics when
-`name` cannot be an attribute's name.
+`custom(name, value)` returns `name="value"`, for an attribute `Attr` has no function for. Panics when `name` cannot be an attribute's name.
+
+## Examples
+
+```hex
+let hx = Attr.custom("hx-get", "/x")
+Html.div([hx], [])->Html.toString == "<div hx-get=\"/x\"></div>"
+```
 */
 pub let custom = (name: string, value: string): t => {
   if !validName(name) {
@@ -68,13 +74,30 @@ pub let custom = (name: string, value: string): t => {
   Value(name, value)
 }
 
-/** A boolean attribute, such as `disabled`: there when `on`. */
+/**
+`flag(name, on)` returns a boolean attribute, such as `disabled`: there when `on`.
+
+## Examples
+
+```hex
+Attr.flag("disabled", true) == Attr.disabled(true)
+Attr.flag("disabled", false) == Attr.none
+```
+*/
 pub let flag = (name: string, on: bool): t => {
   if !validName(name) { panic(`Attr.flag: "${name}" is not an attribute name`) }
   if on { Flag(name) } else { Absent }
 }
 
-/** No attribute: for a list that has one only sometimes. */
+/**
+`none` is no attribute: for a list that has one only sometimes.
+
+## Examples
+
+```hex
+Attr.none == Attr.flag("x", false)
+```
+*/
 pub let none = Absent
 
 /** The name and value of `a`, `None` for a boolean one, or nothing. */
@@ -85,38 +108,182 @@ pub(package) let parts = (a: t): option<(string, option<string>)> =>
   | Absent => None
   }
 
-/**
-The attributes with a function of their own, which `Attr` and `Html`
-include.
-*/
+/** The attributes with a function of their own, which `Attr` and `Html` include. */
 pub module Standard = {
   // Global attributes.
+
+  /**
+  `id(v)` returns `id="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.id("x") == Attr.custom("id", "x")
+  ```
+  */
   pub let id = (v: string): t => Value("id", v)
+  /**
+  `class(v)` returns `class="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.class("x") == Attr.custom("class", "x")
+  ```
+  */
   pub let class = (v: string): t => Value("class", v)
+  /**
+  `style(v)` returns `style="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.style("x") == Attr.custom("style", "x")
+  ```
+  */
   pub let style = (v: string): t => Value("style", v)
+  /**
+  `title(v)` returns `title="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.title("x") == Attr.custom("title", "x")
+  ```
+  */
   pub let title = (v: string): t => Value("title", v)
+  /**
+  `lang(v)` returns `lang="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.lang("x") == Attr.custom("lang", "x")
+  ```
+  */
   pub let lang = (v: string): t => Value("lang", v)
+  /**
+  `dir(v)` returns `dir="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.dir("x") == Attr.custom("dir", "x")
+  ```
+  */
   pub let dir = (v: string): t => Value("dir", v)
+  /**
+  `hidden(on)` returns the boolean attribute `hidden`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.hidden(true) == Attr.flag("hidden", true)
+  Attr.hidden(false) == Attr.none
+  ```
+  */
   pub let hidden = (on: bool): t => flag("hidden", on)
+  /**
+  `tabindex(n)` returns `tabindex="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.tabindex(3) == Attr.custom("tabindex", "3")
+  ```
+  */
   pub let tabindex = (n: int): t => Value("tabindex", `${n}`)
+  /**
+  `role(v)` returns `role="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.role("x") == Attr.custom("role", "x")
+  ```
+  */
   pub let role = (v: string): t => Value("role", v)
+  /**
+  `slot(v)` returns `slot="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.slot("x") == Attr.custom("slot", "x")
+  ```
+  */
   pub let slot = (v: string): t => Value("slot", v)
+  /**
+  `draggable(on)` returns `draggable="true"` or `draggable="false"`.
+
+  ## Examples
+
+  ```hex
+  Attr.draggable(true) == Attr.custom("draggable", "true")
+  Attr.draggable(false) == Attr.custom("draggable", "false")
+  ```
+  */
   pub let draggable = (on: bool): t =>
     Value("draggable", if on { "true" } else { "false" })
+  /**
+  `contenteditable(on)` returns `contenteditable="true"` or `contenteditable="false"`.
+
+  ## Examples
+
+  ```hex
+  Attr.contenteditable(true) == Attr.custom("contenteditable", "true")
+  Attr.contenteditable(false) == Attr.custom("contenteditable", "false")
+  ```
+  */
   pub let contenteditable = (on: bool): t =>
     Value("contenteditable", if on { "true" } else { "false" })
+  /**
+  `spellcheck(on)` returns `spellcheck="true"` or `spellcheck="false"`.
+
+  ## Examples
+
+  ```hex
+  Attr.spellcheck(true) == Attr.custom("spellcheck", "true")
+  Attr.spellcheck(false) == Attr.custom("spellcheck", "false")
+  ```
+  */
   pub let spellcheck = (on: bool): t =>
     Value("spellcheck", if on { "true" } else { "false" })
 
-  /** `data-name="value"`. */
+  /**
+  `data(name, value)` returns `data-name="value"`.
+
+  ## Examples
+
+  ```hex
+  Attr.data("id", "7") == Attr.custom("data-id", "7")
+  ```
+  */
   pub let data = (name: string, value: string): t =>
     custom(`data-${name}`, value)
 
-  /** `aria-name="value"`. */
+  /**
+  `aria(name, value)` returns `aria-name="value"`.
+
+  ## Examples
+
+  ```hex
+  Attr.aria("label", "Close") == Attr.custom("aria-label", "Close")
+  ```
+  */
   pub let aria = (name: string, value: string): t =>
     custom(`aria-${name}`, value)
 
-  /** The classes whose condition holds, as Elm's `classList`. */
+  /**
+  `classList(classes)` returns the classes whose condition holds, as Elm's `classList`.
+
+  ## Examples
+
+  ```hex
+  let on = Attr.classList([("a", true), ("b", false), ("c", true)])
+  on == Attr.custom("class", "a c")
+  ```
+  */
   pub let classList = (classes: array<(string, bool)>): t =>
     Value(
       "class",
@@ -127,78 +294,706 @@ pub module Standard = {
     )
 
   // Links and media.
+
+  /**
+  `href(url)` returns `href="url"`. A URL that would run a script (`javascript:`, `vbscript:`) becomes `about:invalid`.
+
+  ## Examples
+
+  ```hex
+  Attr.href("/a") == Attr.custom("href", "/a")
+  Attr.href("javascript:alert(1)") == Attr.custom("href", "about:invalid")
+  ```
+  */
   pub let href = (url: string): t => Value("href", safeUrl(url))
+  /**
+  `src(url)` returns `src="url"`. A URL that would run a script (`javascript:`, `vbscript:`) becomes `about:invalid`.
+
+  ## Examples
+
+  ```hex
+  Attr.src("/a") == Attr.custom("src", "/a")
+  Attr.src("javascript:alert(1)") == Attr.custom("src", "about:invalid")
+  ```
+  */
   pub let src = (url: string): t => Value("src", safeUrl(url))
+  /**
+  `alt(v)` returns `alt="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.alt("x") == Attr.custom("alt", "x")
+  ```
+  */
   pub let alt = (v: string): t => Value("alt", v)
+  /**
+  `rel(v)` returns `rel="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.rel("x") == Attr.custom("rel", "x")
+  ```
+  */
   pub let rel = (v: string): t => Value("rel", v)
+  /**
+  `target(v)` returns `target="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.target("x") == Attr.custom("target", "x")
+  ```
+  */
   pub let target = (v: string): t => Value("target", v)
+  /**
+  `download(v)` returns `download="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.download("x") == Attr.custom("download", "x")
+  ```
+  */
   pub let download = (v: string): t => Value("download", v)
+  /**
+  `hreflang(v)` returns `hreflang="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.hreflang("x") == Attr.custom("hreflang", "x")
+  ```
+  */
   pub let hreflang = (v: string): t => Value("hreflang", v)
+  /**
+  `width(n)` returns `width="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.width(3) == Attr.custom("width", "3")
+  ```
+  */
   pub let width = (n: int): t => Value("width", `${n}`)
+  /**
+  `height(n)` returns `height="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.height(3) == Attr.custom("height", "3")
+  ```
+  */
   pub let height = (n: int): t => Value("height", `${n}`)
+  /**
+  `loading(v)` returns `loading="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.loading("x") == Attr.custom("loading", "x")
+  ```
+  */
   pub let loading = (v: string): t => Value("loading", v)
+  /**
+  `poster(url)` returns `poster="url"`. A URL that would run a script (`javascript:`, `vbscript:`) becomes `about:invalid`.
+
+  ## Examples
+
+  ```hex
+  Attr.poster("/a") == Attr.custom("poster", "/a")
+  Attr.poster("javascript:alert(1)") == Attr.custom("poster", "about:invalid")
+  ```
+  */
   pub let poster = (url: string): t => Value("poster", safeUrl(url))
+  /**
+  `controls(on)` returns the boolean attribute `controls`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.controls(true) == Attr.flag("controls", true)
+  Attr.controls(false) == Attr.none
+  ```
+  */
   pub let controls = (on: bool): t => flag("controls", on)
+  /**
+  `autoplay(on)` returns the boolean attribute `autoplay`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.autoplay(true) == Attr.flag("autoplay", true)
+  Attr.autoplay(false) == Attr.none
+  ```
+  */
   pub let autoplay = (on: bool): t => flag("autoplay", on)
+  /**
+  `loop(on)` returns the boolean attribute `loop`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.loop(true) == Attr.flag("loop", true)
+  Attr.loop(false) == Attr.none
+  ```
+  */
   pub let loop = (on: bool): t => flag("loop", on)
+  /**
+  `muted(on)` returns the boolean attribute `muted`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.muted(true) == Attr.flag("muted", true)
+  Attr.muted(false) == Attr.none
+  ```
+  */
   pub let muted = (on: bool): t => flag("muted", on)
+  /**
+  `srcset(v)` returns `srcset="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.srcset("x") == Attr.custom("srcset", "x")
+  ```
+  */
   pub let srcset = (v: string): t => Value("srcset", v)
+  /**
+  `sizes(v)` returns `sizes="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.sizes("x") == Attr.custom("sizes", "x")
+  ```
+  */
   pub let sizes = (v: string): t => Value("sizes", v)
+  /**
+  `as_(v)` returns `as="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.as_("x") == Attr.custom("as", "x")
+  ```
+  */
   pub let as_ = (v: string): t => Value("as", v)
+  /**
+  `crossorigin(v)` returns `crossorigin="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.crossorigin("x") == Attr.custom("crossorigin", "x")
+  ```
+  */
   pub let crossorigin = (v: string): t => Value("crossorigin", v)
+  /**
+  `integrity(v)` returns `integrity="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.integrity("x") == Attr.custom("integrity", "x")
+  ```
+  */
   pub let integrity = (v: string): t => Value("integrity", v)
+  /**
+  `defer(on)` returns the boolean attribute `defer`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.defer(true) == Attr.flag("defer", true)
+  Attr.defer(false) == Attr.none
+  ```
+  */
   pub let defer = (on: bool): t => flag("defer", on)
+  /**
+  `async_(on)` returns the boolean attribute `async`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.async_(true) == Attr.flag("async", true)
+  Attr.async_(false) == Attr.none
+  ```
+  */
   pub let async_ = (on: bool): t => flag("async", on)
 
   // The document's head.
+
+  /**
+  `charset(v)` returns `charset="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.charset("x") == Attr.custom("charset", "x")
+  ```
+  */
   pub let charset = (v: string): t => Value("charset", v)
+  /**
+  `content(v)` returns `content="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.content("x") == Attr.custom("content", "x")
+  ```
+  */
   pub let content = (v: string): t => Value("content", v)
+  /**
+  `httpEquiv(v)` returns `http-equiv="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.httpEquiv("x") == Attr.custom("http-equiv", "x")
+  ```
+  */
   pub let httpEquiv = (v: string): t => Value("http-equiv", v)
+  /**
+  `name(v)` returns `name="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.name("x") == Attr.custom("name", "x")
+  ```
+  */
   pub let name = (v: string): t => Value("name", v)
 
   // Forms.
+
+  /**
+  `action(url)` returns `action="url"`. A URL that would run a script (`javascript:`, `vbscript:`) becomes `about:invalid`.
+
+  ## Examples
+
+  ```hex
+  Attr.action("/a") == Attr.custom("action", "/a")
+  Attr.action("javascript:alert(1)") == Attr.custom("action", "about:invalid")
+  ```
+  */
   pub let action = (url: string): t => Value("action", safeUrl(url))
+  /**
+  `method(v)` returns `method="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.method("x") == Attr.custom("method", "x")
+  ```
+  */
   pub let method = (v: string): t => Value("method", v)
+  /**
+  `enctype(v)` returns `enctype="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.enctype("x") == Attr.custom("enctype", "x")
+  ```
+  */
   pub let enctype = (v: string): t => Value("enctype", v)
+  /**
+  `type_(v)` returns `type="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.type_("x") == Attr.custom("type", "x")
+  ```
+  */
   pub let type_ = (v: string): t => Value("type", v)
+  /**
+  `value(v)` returns `value="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.value("x") == Attr.custom("value", "x")
+  ```
+  */
   pub let value = (v: string): t => Value("value", v)
+  /**
+  `placeholder(v)` returns `placeholder="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.placeholder("x") == Attr.custom("placeholder", "x")
+  ```
+  */
   pub let placeholder = (v: string): t => Value("placeholder", v)
+  /**
+  `for_(id)` returns `for="id"`.
+
+  ## Examples
+
+  ```hex
+  Attr.for_("x") == Attr.custom("for", "x")
+  ```
+  */
   pub let for_ = (id: string): t => Value("for", id)
+  /**
+  `form(id)` returns `form="id"`.
+
+  ## Examples
+
+  ```hex
+  Attr.form("x") == Attr.custom("form", "x")
+  ```
+  */
   pub let form = (id: string): t => Value("form", id)
+  /**
+  `label(v)` returns `label="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.label("x") == Attr.custom("label", "x")
+  ```
+  */
   pub let label = (v: string): t => Value("label", v)
+  /**
+  `disabled(on)` returns the boolean attribute `disabled`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.disabled(true) == Attr.flag("disabled", true)
+  Attr.disabled(false) == Attr.none
+  ```
+  */
   pub let disabled = (on: bool): t => flag("disabled", on)
+  /**
+  `checked(on)` returns the boolean attribute `checked`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.checked(true) == Attr.flag("checked", true)
+  Attr.checked(false) == Attr.none
+  ```
+  */
   pub let checked = (on: bool): t => flag("checked", on)
+  /**
+  `selected(on)` returns the boolean attribute `selected`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.selected(true) == Attr.flag("selected", true)
+  Attr.selected(false) == Attr.none
+  ```
+  */
   pub let selected = (on: bool): t => flag("selected", on)
+  /**
+  `readonly(on)` returns the boolean attribute `readonly`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.readonly(true) == Attr.flag("readonly", true)
+  Attr.readonly(false) == Attr.none
+  ```
+  */
   pub let readonly = (on: bool): t => flag("readonly", on)
+  /**
+  `required(on)` returns the boolean attribute `required`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.required(true) == Attr.flag("required", true)
+  Attr.required(false) == Attr.none
+  ```
+  */
   pub let required = (on: bool): t => flag("required", on)
+  /**
+  `multiple(on)` returns the boolean attribute `multiple`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.multiple(true) == Attr.flag("multiple", true)
+  Attr.multiple(false) == Attr.none
+  ```
+  */
   pub let multiple = (on: bool): t => flag("multiple", on)
+  /**
+  `autofocus(on)` returns the boolean attribute `autofocus`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.autofocus(true) == Attr.flag("autofocus", true)
+  Attr.autofocus(false) == Attr.none
+  ```
+  */
   pub let autofocus = (on: bool): t => flag("autofocus", on)
+  /**
+  `novalidate(on)` returns the boolean attribute `novalidate`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.novalidate(true) == Attr.flag("novalidate", true)
+  Attr.novalidate(false) == Attr.none
+  ```
+  */
   pub let novalidate = (on: bool): t => flag("novalidate", on)
+  /**
+  `autocomplete(v)` returns `autocomplete="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.autocomplete("x") == Attr.custom("autocomplete", "x")
+  ```
+  */
   pub let autocomplete = (v: string): t => Value("autocomplete", v)
+  /**
+  `min(v)` returns `min="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.min("x") == Attr.custom("min", "x")
+  ```
+  */
   pub let min = (v: string): t => Value("min", v)
+  /**
+  `max(v)` returns `max="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.max("x") == Attr.custom("max", "x")
+  ```
+  */
   pub let max = (v: string): t => Value("max", v)
+  /**
+  `step(v)` returns `step="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.step("x") == Attr.custom("step", "x")
+  ```
+  */
   pub let step = (v: string): t => Value("step", v)
+  /**
+  `pattern(v)` returns `pattern="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.pattern("x") == Attr.custom("pattern", "x")
+  ```
+  */
   pub let pattern = (v: string): t => Value("pattern", v)
+  /**
+  `minlength(n)` returns `minlength="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.minlength(3) == Attr.custom("minlength", "3")
+  ```
+  */
   pub let minlength = (n: int): t => Value("minlength", `${n}`)
+  /**
+  `maxlength(n)` returns `maxlength="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.maxlength(3) == Attr.custom("maxlength", "3")
+  ```
+  */
   pub let maxlength = (n: int): t => Value("maxlength", `${n}`)
+  /**
+  `size(n)` returns `size="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.size(3) == Attr.custom("size", "3")
+  ```
+  */
   pub let size = (n: int): t => Value("size", `${n}`)
+  /**
+  `rows(n)` returns `rows="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.rows(3) == Attr.custom("rows", "3")
+  ```
+  */
   pub let rows = (n: int): t => Value("rows", `${n}`)
+  /**
+  `cols(n)` returns `cols="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.cols(3) == Attr.custom("cols", "3")
+  ```
+  */
   pub let cols = (n: int): t => Value("cols", `${n}`)
+  /**
+  `wrap(v)` returns `wrap="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.wrap("x") == Attr.custom("wrap", "x")
+  ```
+  */
   pub let wrap = (v: string): t => Value("wrap", v)
+  /**
+  `accept(v)` returns `accept="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.accept("x") == Attr.custom("accept", "x")
+  ```
+  */
   pub let accept = (v: string): t => Value("accept", v)
+  /**
+  `formaction(url)` returns `formaction="url"`. A URL that would run a script (`javascript:`, `vbscript:`) becomes `about:invalid`.
+
+  ## Examples
+
+  ```hex
+  Attr.formaction("/a") == Attr.custom("formaction", "/a")
+  Attr.formaction("javascript:alert(1)") == Attr.custom("formaction", "about:invalid")
+  ```
+  */
   pub let formaction = (url: string): t => Value("formaction", safeUrl(url))
+  /**
+  `list(id)` returns `list="id"`.
+
+  ## Examples
+
+  ```hex
+  Attr.list("x") == Attr.custom("list", "x")
+  ```
+  */
   pub let list = (id: string): t => Value("list", id)
+  /**
+  `inputmode(v)` returns `inputmode="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.inputmode("x") == Attr.custom("inputmode", "x")
+  ```
+  */
   pub let inputmode = (v: string): t => Value("inputmode", v)
 
   // Tables and the rest.
+
+  /**
+  `colspan(n)` returns `colspan="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.colspan(3) == Attr.custom("colspan", "3")
+  ```
+  */
   pub let colspan = (n: int): t => Value("colspan", `${n}`)
+  /**
+  `rowspan(n)` returns `rowspan="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.rowspan(3) == Attr.custom("rowspan", "3")
+  ```
+  */
   pub let rowspan = (n: int): t => Value("rowspan", `${n}`)
+  /**
+  `headers(v)` returns `headers="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.headers("x") == Attr.custom("headers", "x")
+  ```
+  */
   pub let headers = (v: string): t => Value("headers", v)
+  /**
+  `scope(v)` returns `scope="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.scope("x") == Attr.custom("scope", "x")
+  ```
+  */
   pub let scope = (v: string): t => Value("scope", v)
+  /**
+  `open_(on)` returns the boolean attribute `open`, there when `on` is true.
+
+  ## Examples
+
+  ```hex
+  Attr.open_(true) == Attr.flag("open", true)
+  Attr.open_(false) == Attr.none
+  ```
+  */
   pub let open_ = (on: bool): t => flag("open", on)
+  /**
+  `datetime(v)` returns `datetime="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.datetime("x") == Attr.custom("datetime", "x")
+  ```
+  */
   pub let datetime = (v: string): t => Value("datetime", v)
+  /**
+  `cite(url)` returns `cite="url"`. A URL that would run a script (`javascript:`, `vbscript:`) becomes `about:invalid`.
+
+  ## Examples
+
+  ```hex
+  Attr.cite("/a") == Attr.custom("cite", "/a")
+  Attr.cite("javascript:alert(1)") == Attr.custom("cite", "about:invalid")
+  ```
+  */
   pub let cite = (url: string): t => Value("cite", safeUrl(url))
+  /**
+  `summary(v)` returns `summary="v"`.
+
+  ## Examples
+
+  ```hex
+  Attr.summary("x") == Attr.custom("summary", "x")
+  ```
+  */
   pub let summary = (v: string): t => Value("summary", v)
+  /**
+  `span(n)` returns `span="n"` for the number `n`.
+
+  ## Examples
+
+  ```hex
+  Attr.span(3) == Attr.custom("span", "3")
+  ```
+  */
   pub let span = (n: int): t => Value("span", `${n}`)
 }
 

@@ -1,6 +1,6 @@
 //! Guards the documentation of the standard library (D103): every `pub`
 //! item of `lib/core` and `lib/hex` has a doc comment in the form that
-//! [`missing`] says, in every file that is not in [`NOT_DONE`].
+//! [`missing`] says.
 //!
 //! That the examples are true is not checked here: `hex test -std` runs
 //! them (`the_examples_of_the_standard_library_run` in `hex-cli`).
@@ -12,11 +12,6 @@ use hex_syntax::ast::{Item, ItemKind, PatternKind, Visibility};
 use hex_syntax::{doc_text, parse, SourceFile};
 use hex_types::examples::{fences, HEADING};
 use hex_types::stdlib;
-
-/// The files whose items are not all documented yet, as they are named
-/// under `lib/`. A file here is not checked. The modules are documented a
-/// few at a time: when one is done, its line goes, and the test says so.
-const NOT_DONE: &[&str] = &["hex/Attr.hex", "hex/Html.hex"];
 
 /// What a `pub` item is, for what its documentation must have.
 #[derive(Clone, Copy, PartialEq)]
@@ -166,23 +161,8 @@ fn library() -> Vec<(String, PathBuf)> {
 fn every_pub_item_of_the_library_is_documented() {
     let files = library();
     let mut failures: Vec<String> = Vec::new();
-    for listed in NOT_DONE {
-        if !files.iter().any(|(name, _)| name == listed) {
-            failures.push(format!(
-                "`{listed}` is in NOT_DONE and is no file of `lib/`: take it off the list"
-            ));
-        }
-    }
     for (name, path) in &files {
-        let found = problems_of(path, name);
-        match (NOT_DONE.contains(&name.as_str()), found.is_empty()) {
-            (false, true) | (true, false) => {}
-            (false, false) => failures.extend(found),
-            (true, true) => failures.push(format!(
-                "every `pub` item of `lib/{name}` is documented: take `{name}` off NOT_DONE \
-                 in `crates/hex-types/tests/library_docs.rs`, so that it stays so"
-            )),
-        }
+        failures.extend(problems_of(path, name));
     }
     assert!(
         failures.is_empty(),
