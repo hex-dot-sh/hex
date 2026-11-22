@@ -50,8 +50,14 @@ pub(package) let failure = (code: int, message: string): netError =>
   }
 
 /**
-Node's message for the error, such as
-`connect ECONNREFUSED 127.0.0.1:8080`.
+`message(e)` returns Node's message for the error, such as `connect ECONNREFUSED 127.0.0.1:8080`.
+
+## Examples
+
+```hex
+let e = Net.ConnectionRefused("connect ECONNREFUSED 127.0.0.1:8080")
+Net.message(e) == "connect ECONNREFUSED 127.0.0.1:8080"
+```
 */
 pub let message = (e: netError): string =>
   switch e {
@@ -70,7 +76,16 @@ impl Show for netError = {
   let show = e => message(e)
 }
 
-/** Node's code for the error, such as `"ECONNREFUSED"` or `"ENOTFOUND"`. */
+/**
+`code(e)` returns Node's code for the error, such as `"ECONNREFUSED"` or `"ENOTFOUND"`.
+
+## Examples
+
+```hex
+let e = Net.ConnectionRefused("connect ECONNREFUSED 127.0.0.1:8080")
+Net.code(e) == "ECONNREFUSED"
+```
+*/
 pub let code = (e: netError): string =>
   message(e)->String.split(" ")->Array.at(1)->Option.getOr("")
 
@@ -98,9 +113,13 @@ let setNoDelayRaw: (socket, bool) => unit
 let setKeepAliveRaw: (socket, bool, Duration.t) => unit
 
 /**
-Listens for TCP connections on `port`, on `host` or on every address
-(IPv6 and IPv4) without it; port 0 picks a free one, which
-`Net.Server.address` tells.
+`listen(~port, ~host=?)` listens for TCP connections on `port`, on `host` or on every address (IPv6 and IPv4) without it; port 0 picks a free one, which `Net.Server.address` tells.
+
+## Examples
+
+```hex ignore
+let server = Net.listen(~port=0)
+```
 */
 pub let listen = (~port: int, ~host: option<string>=?): result<server, netError> => {
   let s = listenRaw(host->Option.getOr(""), port)
@@ -110,10 +129,17 @@ pub let listen = (~port: int, ~host: option<string>=?): result<server, netError>
 }
 
 /**
-Listens on `port` and runs `handler` with each connection, each on a
-task of its own, as `net.createServer(handler).listen(port)`. Runs
-until SIGTERM or SIGINT, then waits up to 10 seconds for open
-connections. An `Error` from the handler is logged.
+`serve(handler, ~port, ~host=?)` listens on `port` and runs `handler` with each connection, each on a task of its own, as `net.createServer(handler).listen(port)`. Runs until SIGTERM or SIGINT, then waits up to 10 seconds for open connections. An `Error` from the handler is logged.
+
+## Examples
+
+```hex ignore
+let echo = socket => {
+  let Some(data) = Net.Socket.read(socket)? else { return Ok() }
+  Net.Socket.write(socket, data)
+}
+let served = Net.serve(echo, ~port=7000)
+```
 */
 pub let serve = (
   handler: socket => result<unit, 'e>,
@@ -136,9 +162,13 @@ pub let serve = (
 }
 
 /**
-A connection to `host` (`localhost` without it) and `port`, trying
-each of the host's addresses in turn; each try gives up after
-`~timeout`.
+`connect(~host=?, ~port, ~timeout=?)` returns a connection to `host` (`localhost` without it) and `port`, trying each of the host's addresses in turn; each try gives up after `timeout`.
+
+## Examples
+
+```hex ignore
+let socket = Net.connect(~port=7000)
+```
 */
 pub let connect = (
   ~host: option<string>=?,
@@ -155,14 +185,33 @@ pub let connect = (
   if code == 0 { Ok(s) } else { Error(failure(code, problem())) }
 }
 
+/** The functions on a listening server: `address` and `accept`. */
 pub module Server = {
   /** A listening TCP server. */
   pub type t = server
 
-  /** Where the server listens, as Node's `server.address()`. */
+  /**
+  `address(s)` returns where the server listens, as Node's `server.address()`.
+
+  ## Examples
+
+  ```hex ignore
+  let Ok(server) = Net.listen(~port=0) else { return }
+  let where = Net.Server.address(server)
+  ```
+  */
   pub let address = (s: server): address => addressOf(serverHost(s), serverPort(s))
 
-  /** The next connection, waiting for one. */
+  /**
+  `accept(s)` returns the next connection, waiting for one.
+
+  ## Examples
+
+  ```hex ignore
+  let Ok(server) = Net.listen(~port=0) else { return }
+  let connection = Net.Server.accept(server)
+  ```
+  */
   pub let accept = (s: server): result<socket, netError> => {
     let c = acceptRaw(s)
     let code = status()
@@ -171,13 +220,19 @@ pub module Server = {
   }
 }
 
+/** The functions on a TCP connection: reading, writing and settings. */
 pub module Socket = {
   /** A TCP connection. */
   pub type t = socket
 
   /**
-  What arrived next, waiting for it: up to 64 KiB, or `None` once the
-  other side has ended (Node's `end` event).
+  `read(s)` returns what arrived next, waiting for it: up to 64 KiB, or `None` once the other side has ended.
+
+  ## Examples
+
+  ```hex ignore
+  let data = Net.Socket.read(socket)
+  ```
   */
   pub let read = (s: socket): result<option<bytes>, netError> => {
     let b = readRaw(s)
@@ -190,7 +245,15 @@ pub module Socket = {
     }
   }
 
-  /** Sends all of `data`, waiting while the connection is full. */
+  /**
+  `write(s, data)` sends all of `data`, waiting while the connection is full.
+
+  ## Examples
+
+  ```hex ignore
+  let sent = Net.Socket.write(socket, Bytes.fromString("hello"))
+  ```
+  */
   pub let write = (s: socket, data: bytes): result<unit, netError> => {
     writeRaw(s, data)
     let code = status()
@@ -199,27 +262,69 @@ pub module Socket = {
   }
 
   /**
-  Stops sending: the other side reads the end, and can still send, as
-  Node's `socket.end()`.
+  `end(s)` stops sending: the other side reads the end, and can still send, as Node's `socket.end()`.
+
+  ## Examples
+
+  ```hex ignore
+  Net.Socket.end(socket)
+  ```
   */
   pub let end = (s: socket): unit => endRaw(s)
 
-  /** The other side's address and port. */
+  /**
+  `remoteAddress(s)` returns the other side's address and port.
+
+  ## Examples
+
+  ```hex ignore
+  let peer = Net.Socket.remoteAddress(socket)
+  ```
+  */
   pub let remoteAddress = (s: socket): address => addressOf(socketHost(s, true), socketPort(s, true))
 
-  /** This side's address and port. */
+  /**
+  `localAddress(s)` returns this side's address and port.
+
+  ## Examples
+
+  ```hex ignore
+  let mine = Net.Socket.localAddress(socket)
+  ```
+  */
   pub let localAddress = (s: socket): address => addressOf(socketHost(s, false), socketPort(s, false))
 
   /**
-  A `read` or `write` that waits longer than `d` fails with
-  `TimedOut`; `Duration.seconds(0)` waits for ever, as at first.
+  `setTimeout(s, d)` makes a `read` or `write` that waits longer than `d` fail with `TimedOut`; `Duration.seconds(0)` waits for ever, as at first.
+
+  ## Examples
+
+  ```hex ignore
+  Net.Socket.setTimeout(socket, Duration.seconds(5))
+  ```
   */
   pub let setTimeout = (s: socket, d: Duration.t): unit => setTimeoutRaw(s, d)
 
-  /** Whether small writes go out at once, without Nagle's algorithm. */
+  /**
+  `setNoDelay(s, on)` sets whether small writes go out at once, without Nagle's algorithm.
+
+  ## Examples
+
+  ```hex ignore
+  Net.Socket.setNoDelay(socket, true)
+  ```
+  */
   pub let setNoDelay = (s: socket, on: bool): unit => setNoDelayRaw(s, on)
 
-  /** TCP keep-alive probes, the first after `~initialDelay` idle. */
+  /**
+  `setKeepAlive(s, on, ~initialDelay=?)` turns TCP keep-alive probes on or off, the first after `initialDelay` idle.
+
+  ## Examples
+
+  ```hex ignore
+  Net.Socket.setKeepAlive(socket, true, ~initialDelay=Duration.seconds(30))
+  ```
+  */
   pub let setKeepAlive = (s: socket, on: bool, ~initialDelay: option<Duration.t>=?): unit =>
     setKeepAliveRaw(
       s,

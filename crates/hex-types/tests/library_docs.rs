@@ -21,11 +21,9 @@ const NOT_DONE: &[&str] = &[
     "hex/Attr.hex",
     "hex/Html.hex",
     "hex/Http.hex",
-    "hex/Net.hex",
     "hex/Postgres.hex",
     "hex/Sql.hex",
     "hex/Sqlite.hex",
-    "hex/Tls.hex",
     "hex/Url.hex",
 ];
 

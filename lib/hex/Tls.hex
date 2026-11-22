@@ -56,7 +56,16 @@ pub(package) let failure = (code: int, message: string): tlsError =>
   | _ => Network(Net.failure(code, message))
   }
 
-/** The message for the error, Node's where Node has one. */
+/**
+`message(e)` returns the message for the error, Node's where Node has one.
+
+## Examples
+
+```hex
+let e = Tls.CertificateExpired("certificate has expired")
+Tls.message(e) == "certificate has expired"
+```
+*/
 pub let message = (e: tlsError): string =>
   switch e {
   | CertificateExpired(m) => m
@@ -85,15 +94,13 @@ let contextRaw: (string, string, string) => context
 let serveRaw: (Net.server, context, socket => unit) => int
 
 /**
-A TLS connection to `host` and `port`, as Node's `tls.connect`:
-- the server's certificate must be for `~servername` (`host` without
-  it) and come from one of the system's authorities, or of the PEM
-  certificates in `~ca`;
-- `~alpnProtocols` are offered in order (`Socket.alpnProtocol`);
-- `~socket` upgrades an open `Net` connection instead of opening one,
-  as `tls.connect({socket})`; `host` still names the server;
-- `~rejectUnauthorized=false` accepts any certificate, and says so once
-  on standard error.
+`connect(~host, ~port, ...)` returns a TLS connection to `host` and `port`, as Node's `tls.connect`: the server's certificate must be for `servername` (`host` without it) and come from one of the system's authorities, or of the PEM certificates in `ca`; `alpnProtocols` are offered in order (`Socket.alpnProtocol`); `socket` upgrades an open `Net` connection instead of opening one, as `tls.connect({socket})`; `rejectUnauthorized=false` accepts any certificate, and says so once on standard error.
+
+## Examples
+
+```hex ignore
+let socket = Tls.connect(~host="example.com", ~port=443)
+```
 */
 pub let connect = (
   ~host: string,
@@ -118,9 +125,13 @@ pub let connect = (
 }
 
 /**
-A server's settings from PEM texts, as Node's
-`tls.createSecureContext`: its private key, its certificate, and in
-`~ca` the authorities that complete the chain it sends.
+`createSecureContext(~key, ~cert, ~ca=?)` returns a server's settings from PEM texts, as Node's `tls.createSecureContext`: its private key, its certificate, and in `ca` the authorities that complete the chain it sends.
+
+## Examples
+
+```hex ignore
+let context = Tls.createSecureContext(~key=keyPem, ~cert=certPem)
+```
 */
 pub let createSecureContext = (
   ~key: string,
@@ -132,7 +143,15 @@ pub let createSecureContext = (
   if code == 0 { Ok(c) } else { Error(failure(code, problem())) }
 }
 
-/** A context from a certificate file and a key file, both PEM. */
+/**
+`fromFiles(cert, key)` returns a context from a certificate file and a key file, both PEM.
+
+## Examples
+
+```hex ignore
+let context = Tls.fromFiles("cert.pem", "key.pem")
+```
+*/
 pub let fromFiles = (cert: string, key: string): result<context, tlsError> => {
   let read = (path: string): result<string, tlsError> =>
     switch Fs.readText(path) {
@@ -148,12 +167,13 @@ pub let fromFiles = (cert: string, key: string): result<context, tlsError> => {
 }
 
 /**
-Listens on `port` and runs `handler` with each connection once its
-handshake is done, each on a task of its own, as
-`tls.createServer(options, handler).listen(port)`. A connection whose
-handshake fails is closed. Runs until SIGTERM or SIGINT, then waits up
-to 10 seconds for open connections. An `Error` from the handler is
-logged.
+`serve(handler, ~port, ~context, ~host=?)` listens on `port` and runs `handler` with each connection once its handshake is done, each on a task of its own, as `tls.createServer(options, handler).listen(port)`. A connection whose handshake fails is closed. Runs until SIGTERM or SIGINT, then waits up to 10 seconds for open connections. An `Error` from the handler is logged.
+
+## Examples
+
+```hex ignore
+let served = Tls.serve(handler, ~port=8443, ~context=context)
+```
 */
 pub let serve = (
   handler: socket => result<unit, 'e>,
@@ -197,13 +217,19 @@ let nameOf = (lines: string): Map.t<string, string> => {
   Map.fromEntries(pairs)
 }
 
+/** The functions on a TLS connection: reading, writing and settings. */
 pub module Socket = {
   /** A TLS connection. */
   pub type t = socket
 
   /**
-  The plain bytes that arrived next, waiting for them: up to 64 KiB, or
-  `None` once the other side has ended.
+  `read(s)` returns the plain bytes that arrived next, waiting for them: up to 64 KiB, or `None` once the other side has ended.
+
+  ## Examples
+
+  ```hex ignore
+  let data = Tls.Socket.read(socket)
+  ```
   */
   pub let read = (s: socket): result<option<bytes>, tlsError> => {
     let b = readRaw(s)
@@ -216,7 +242,15 @@ pub module Socket = {
     }
   }
 
-  /** Sends all of `data`, encrypted. */
+  /**
+  `write(s, data)` sends all of `data`, encrypted.
+
+  ## Examples
+
+  ```hex ignore
+  let sent = Tls.Socket.write(socket, Bytes.fromString("hello"))
+  ```
+  */
   pub let write = (s: socket, data: bytes): result<unit, tlsError> => {
     writeRaw(s, data)
     let code = status()
@@ -225,18 +259,39 @@ pub module Socket = {
   }
 
   /**
-  Ends the connection: TLS's `close_notify`, then the end of the
-  stream, as Node's `socket.end()`.
+  `end(s)` ends the connection: TLS's `close_notify`, then the end of the stream, as Node's `socket.end()`.
+
+  ## Examples
+
+  ```hex ignore
+  Tls.Socket.end(socket)
+  ```
   */
   pub let end = (s: socket): unit => endRaw(s)
 
-  /** The protocol ALPN chose, or `None`. */
+  /**
+  `alpnProtocol(s)` returns the protocol ALPN chose, or `None`.
+
+  ## Examples
+
+  ```hex ignore
+  let chosen = Tls.Socket.alpnProtocol(socket)
+  ```
+  */
   pub let alpnProtocol = (s: socket): option<string> => {
     let chosen = alpnRaw(s)
     if chosen == "" { None } else { Some(chosen) }
   }
 
-  /** The other side's certificate, or `None` when it sent none. */
+  /**
+  `getPeerCertificate(s)` returns the other side's certificate, or `None` when it sent none.
+
+  ## Examples
+
+  ```hex ignore
+  let certificate = Tls.Socket.getPeerCertificate(socket)
+  ```
+  */
   pub let getPeerCertificate = (s: socket): option<peerCertificate> => {
     let der = certificateRaw(s)
     if Bytes.length(der) == 0 {
@@ -257,17 +312,38 @@ pub module Socket = {
     }
   }
 
-  /** The other side's address and port. */
+  /**
+  `remoteAddress(s)` returns the other side's address and port.
+
+  ## Examples
+
+  ```hex ignore
+  let peer = Tls.Socket.remoteAddress(socket)
+  ```
+  */
   pub let remoteAddress = (s: socket): Net.address =>
     Net.Socket.remoteAddress(netOf(s))
 
-  /** This side's address and port. */
+  /**
+  `localAddress(s)` returns this side's address and port.
+
+  ## Examples
+
+  ```hex ignore
+  let mine = Tls.Socket.localAddress(socket)
+  ```
+  */
   pub let localAddress = (s: socket): Net.address =>
     Net.Socket.localAddress(netOf(s))
 
   /**
-  A `read` or `write` that waits longer than `d` fails with
-  `TimedOut`; `Duration.seconds(0)` waits for ever.
+  `setTimeout(s, d)` makes a `read` or `write` that waits longer than `d` fail with `TimedOut`; `Duration.seconds(0)` waits for ever.
+
+  ## Examples
+
+  ```hex ignore
+  Tls.Socket.setTimeout(socket, Duration.seconds(5))
+  ```
   */
   pub let setTimeout = (s: socket, d: Duration.t): unit =>
     Net.Socket.setTimeout(netOf(s), d)
