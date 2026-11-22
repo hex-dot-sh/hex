@@ -787,6 +787,16 @@ fn changed_in_closure(
          such as `Array.forEach`, may change `{name}`"
     );
     let (message, secondary, help) = match reason {
+        // A stage of a lazy iterator (T156): its closure runs when the
+        // iterator does.
+        Reason::Stores(callee, at) if callee.starts_with("Iter.") => (
+            format!("`{callee}` keeps this closure and runs it later, when the iterator runs"),
+            Some((*at, "the closure is passed here".to_string())),
+            format!(
+                "change `{name}` in the closure of `Iter.forEach`, which runs on the spot, or \
+                 compute it with `Iter.reduce`"
+            ),
+        ),
         Reason::Stores(callee, at) => (
             format!("`{callee}` stores this closure and may call it after this function returns"),
             Some((*at, "the closure is passed here".to_string())),

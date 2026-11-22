@@ -62,7 +62,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v14 = v32
   v15: i64 = 0
   v16 = v15
-  v17: obj = construct #0(v16) on stack
+  v81 = v16
   v59 = v14
   v60: i64 = length v59
   v62: i64 = 0
@@ -71,12 +71,12 @@ fn Main.main(v0: borrowed obj) -> obj {
   if v63 {
     v64: i64 = 1
     v65: i64 = wrappingsub v60, v64
-    loop in chunks, on cancel dec v17, v59 {
+    loop in chunks, on cancel dec v59 {
       v66: i64 = element v59[v61]
-      v77: i64 = field v17.0
-      on panic dec v17, v59
+      v77 = v81
+      on panic dec v59
       v78: i64 = add v77, v66 at 7:19
-      store v17.0 = v78
+      v81 = v78
       v79: unit = ()
       v67 = v79
     } step {
@@ -94,8 +94,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   }
   v72: unit = ()
   v20 = v72
-  v21: i64 = field v17.0
-  dec v17
+  v21 = v81
   v22: obj = runtime hex_show_i64(v21)
   v23: unit = runtime hex_console_log_string(v22)
   dec v22

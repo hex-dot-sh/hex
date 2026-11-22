@@ -70,6 +70,7 @@ Masih di sini (2026-11-14):
 | D154 | terbuka | validasi lewat `@deriving(Validate)` (M7, sesudah D150) |
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
 | D156 | terbuka | `Env.all` dan `Env.load<'a>` bertipe lewat `@deriving(Json, Validate)` (M7, sesudah D154) |
+| D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
 
 ---
 
@@ -4053,3 +4054,76 @@ Masih di sini (2026-11-14):
   `docs/roadmap.md` (M7).
 - **Status:** terbuka (usulan, 2026-11-22); `Env.all` dan `Env.load`
   di M7, bersama D154
+
+## [2026-11-22] D157. Bentuk `Iter`: state di closure, dan `zip`
+- **Konteks:** T156 meminta `Iter` malas dan difusi menjadi satu loop,
+  ditulis sebagai Hex biasa tanpa pass fusi khusus (review T156). Bentuk
+  yang cocok dengan itu adalah *push*: `Iter.t<'a>` adalah fungsi yang
+  menerima `body: 'a => bool` (false berarti berhenti) dan mengembalikan
+  apakah ia selesai. `map` dan `filter` hanya membungkus `body`; sumber
+  adalah loop. Dicoba 2026-11-22 (`type iter<'a> = ('a => bool) => bool`,
+  `fromArray`, `map`, `take`, `toArray`): `map` jalan, tapi `take`
+  (penghitung) dan `toArray` (penampung) ditolak:
+  ```
+  error: cannot tell whether `it` runs this closure on the spot
+     = help: only a closure passed straight to a function that runs it on
+       the spot, such as `Array.forEach`, may change `seen`; Hex knows this
+       only for a function declared as `let name = (...) => ...`
+  ```
+  Penyebabnya reference §5: closure boleh mengubah `let mut` hanya kalau
+  fungsi yang menerimanya diketahui menjalankannya saat itu juga, dan itu
+  diketahui hanya untuk fungsi yang dideklarasikan dengan `let name =`,
+  bukan untuk nilai fungsi seperti `it`. Jadi `take`, `skip`, `enumerate`,
+  `takeWhile` dan semua konsumen yang mengumpulkan (`toArray`, `reduce`)
+  tidak bisa ditulis dalam bentuk ini tanpa perubahan.
+- **Opsi** (ditinjau ulang 2026-11-22: Damaera menilai tanda "on the
+  spot" yang ditulis pengguna terasa asing):
+  - (a) **Tanda internal stdlib, tanpa sintaks baru.** `Iter.t` adalah
+    tipe `opaque`, jadi hanya `lib/core/Iter.hex` yang bisa membuat dan
+    memanggil nilainya. Analisis closure (`escape.rs`) sudah menandai
+    stdlib dengan tangan (`@stores`, `@onTask`, tabel `LATER_MODULES`);
+    ditambah satu tanda internal bahwa nilai `Iter.t` menjalankan
+    argumennya saat itu juga. Pengguna tidak melihat apa pun yang baru:
+    closure untuk `Iter.forEach`, `reduce`, `find` boleh mengubah
+    `let mut` seperti di `Array.forEach`; closure untuk `map` dan
+    `filter` tidak boleh, karena baru jalan nanti (malas). Reference §5
+    tidak berubah. Batasannya: pengguna tidak bisa menulis iterator
+    *push* berstate sendiri, sama seperti sekarang.
+  - (b) **Mesin state, bentuk *pull* murni:** `Iter.t<'a, 's> = {state:
+    's, next: 's => step<'a, 's>}` dengan `step = Done | Skip('s) |
+    Yield('a, 's)` (stream fusion). Tanpa mutasi dan tanpa perubahan
+    compiler; `zip` dua iterator jalan wajar. Harganya: tipe state
+    terlihat (`Iter.t<int, (int, array<int>)>` kalau ditulis sebagai
+    tipe hasil fungsi), dan alokasi nol bergantung pada optimizer
+    menghapus `Yield(a, s)` dan tuple state di setiap langkah, yang
+    menurut catatan review T156 belum terjamin.
+  - (c) **Tanda yang ditulis pengguna pada tipe fungsi** (`@onSpot`;
+    usulan pertama). Aturan baru di reference §5 untuk satu modul;
+    ditarik sebagai usulan.
+  - (d) **Iterator berindeks** `{len, at}`: murni dan sederhana, tapi
+    `filter`, `takeWhile`, `flatMap` dan `Channel` tidak bisa.
+  - (e) **Sel yang bisa diubah** per tahap: satu objek heap per tahap,
+    jadi alokasi nol tidak tercapai.
+- **Usulan:** (a). Memenuhi semua isi T156 tanpa konsep baru bagi
+  pengguna; perubahannya kecil dan di tempat yang memang sudah menandai
+  stdlib. (b) pilihan kedua kalau tidak mau ada hak khusus stdlib.
+- **Pertanyaan yang tersisa (bisa diputuskan bersama):**
+  - `zip` pada bentuk *push* tidak bisa menarik dari dua iterator
+    sekaligus. Usulan: `Iter.zip(it, xs: array<'b>)`, seperti
+    `Array.zip`; sisi kanan sebuah array.
+  - Nama sumber: `Iter.fromArray`, `Iter.fromMap` (pasangan kunci dan
+    nilai, urutan penyisipan), `Iter.fromSet`, `Iter.range(a, b)`
+    (inklusif, seperti `a to b`), `Iter.fromChannel`.
+  - Apakah `Iter.t` juga `Iterable`, supaya `for x in it` jalan. Usulan:
+    ya, dengan `toArray` (mengalokasikan array); loop tanpa alokasi
+    memakai `Iter.forEach`, yang ikut ditambahkan.
+- **Yang harus diubah kalau diputuskan:** reference §5 (aturan baru) dan
+  checker (`hex-types`) untuk (a); stdlib §3 (daftar fungsi `Iter`);
+  `docs/plan-m6.md` T156.
+- **Status:** diputuskan (Damaera, 2026-11-22): opsi (a), dan ketiga
+  usulan di "Pertanyaan yang tersisa"; dikerjakan di T156. Saat
+  dikerjakan ternyata tanda baru tidak perlu: analisis closure sudah
+  menganggap panggilan ke nilai yang didefinisikan di file stdlib
+  berjalan saat itu juga, jadi `escape.rs` hanya mendapat pesan error
+  untuk tahap `Iter`. Yang diubah di checker: nilai bertipe alias
+  `opaque` atas fungsi bisa dipanggil di file tipenya sendiri.

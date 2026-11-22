@@ -1,0 +1,42 @@
+// T156: a chain of `Iter` against the loop one would write by hand, over
+// the same numbers. `chain iter 2000000 50` or `chain loop 2000000 50`
+// prints the same sum.
+
+let byIter = (n: int): int =>
+  Iter.range(1, n)
+  ->Iter.map(x => x * 3 + 1)
+  ->Iter.filter(x => x % 2 == 0)
+  ->Iter.enumerate
+  ->Iter.skip(10)
+  ->Iter.reduce(0, (acc, (i, x)) => acc + x % 1000 + i)
+
+let byLoop = (n: int): int => {
+  let mut acc = 0
+  let mut i = 0
+  for k in 1 to n {
+    let x = k * 3 + 1
+    if x % 2 == 0 {
+      if i >= 10 {
+        acc = acc + x % 1000 + i
+      }
+      i = i + 1
+    }
+  }
+  acc
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let number = (at: int, otherwise: int): int =>
+    args->Array.get(at)->Option.flatMap(text => Int.parse(text))->Option.getOr(otherwise)
+  let (n, rounds) = (number(1, 1000), number(2, 1))
+  let mut total = 0
+  for round in 1 to rounds {
+    total = total + if args->Array.get(0) == Some("loop") {
+      byLoop(n + round)
+    } else {
+      byIter(n + round)
+    }
+  }
+  Console.log(total)
+  Ok(())
+}

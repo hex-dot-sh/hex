@@ -6,6 +6,8 @@
 #                         guard still compares Hex with the system allocator
 #   JSON parse and print  Hex against Rust (serde_json): data layout, strings.
 #                         Rust with mimalloc is an extra row (T194)
+#   Iter chain            a chain of `Iter` against the loop written by
+#                         hand, both in Hex (bench/iter, T156)
 #   debug build           a generated 100,000-line project, Hex against Go
 #   HTTP plaintext, JSON  Hex against Go net/http (bench/http/run.sh, T78)
 #   record update         a handler reads JSON, updates a record, and
@@ -32,10 +34,10 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 results=${RESULTS:-$root/bench/results.tsv}
 if [[ -n ${QUICK:-} ]]; then
-    depth=16 records=2000 rounds=5 lines=20000 runs=3
+    depth=16 records=2000 rounds=5 lines=20000 runs=3 numbers=200000
     export DURATION=${DURATION:-3s} CONNS=${CONNS:-64}
 else
-    depth=18 records=5000 rounds=20 lines=100000 runs=5
+    depth=18 records=5000 rounds=20 lines=100000 runs=5 numbers=2000000
     # HTTP: three rounds of 5 s each, Hex and Go taking turns (T81).
     export DURATION=${DURATION:-5s} ROUNDS=${ROUNDS:-3}
 fi
@@ -101,6 +103,17 @@ record json.rust.ms "$("$timeit" -n "$runs" "$tools/json" "$work/data.json" "$ro
 record json.rust.mimalloc.ms "$("$timeit" -n "$runs" "$tools/json-mimalloc" "$work/data.json" "$rounds")" ms
 stats json.hex "$work/parse_print" "$work/data.json" "$rounds"
 
+# A chain of `Iter` against the loop written by hand (T156): the same
+# numbers, so the same sum.
+cp "$root/bench/iter/hex/chain.hex" "$work/chain.hex"
+build_hex "$work/chain.hex"
+if [[ $("$work/chain" iter 1000 3) != $("$work/chain" loop 1000 3) ]]; then
+    echo "the Iter chain and the loop print different sums" >&2
+    exit 1
+fi
+record iter.chain.ms "$("$timeit" -n "$runs" "$work/chain" iter "$numbers" 200)" ms
+record iter.loop.ms "$("$timeit" -n "$runs" "$work/chain" loop "$numbers" 200)" ms
+
 # A debug build of a generated project, from scratch each time: Hex
 # without its cache (T95), which each run deletes. Go's standard library is
 # built once first, as on any machine that uses Go; each timed run changes
@@ -155,6 +168,7 @@ echo "| Binary trees, depth $depth (ms) | $(value trees.hex.ms) | $(value trees.
 echo "| Binary trees, depth $depth, Rust mimalloc (ms) | $(value trees.hex.ms) | $(value trees.rust.mimalloc.ms) (Rust) | $(ratio "$(value trees.hex.ms)" "$(value trees.rust.mimalloc.ms)") |"
 echo "| JSON parse and print, $records records x $rounds (ms) | $(value json.hex.ms) | $(value json.rust.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.ms)") |"
 echo "| JSON parse and print, Rust mimalloc (ms) | $(value json.hex.ms) | $(value json.rust.mimalloc.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.mimalloc.ms)") |"
+echo "| Iter chain against a loop, $numbers numbers x 200 (ms) | $(value iter.chain.ms) | $(value iter.loop.ms) (Hex loop) | $(ratio "$(value iter.chain.ms)" "$(value iter.loop.ms)") |"
 echo "| Debug build, $(cat "$work/project.txt") (ms) | $(value compile.hex.ms) | $(value compile.go.ms) (Go) | $(ratio "$(value compile.hex.ms)" "$(value compile.go.ms)") |"
 echo "| Rebuild after one module changed (ms) | $(value rebuild.hex.ms) | $(value rebuild.go.ms) (Go) | $(ratio "$(value rebuild.hex.ms)" "$(value rebuild.go.ms)") |"
 for test in plaintext json; do

@@ -407,10 +407,10 @@ fn a_release_build_puts_closures_where_they_are_called() {
 }
 
 #[test]
-fn a_release_build_keeps_the_objects_of_small_functions_in_the_frame() {
-    // T200: `add` and `dot` are in the loop of `main`, so the three
-    // points never leave it: each is built on the stack, and none in the
-    // memory of another.
+fn a_release_build_builds_no_object_only_read_field_by_field() {
+    // T200, T156: `add` and `dot` are in the loop of `main`, so the three
+    // points never leave it, and nothing but a read of a field uses
+    // them: none is built, and their fields are variables.
     let main = release_function(
         "type point = {x: int, y: int}\n\
          let add = (a: point, b: point): point => {x: a.x + b.x, y: a.y + b.y}\n\
@@ -421,9 +421,9 @@ fn a_release_build_keeps_the_objects_of_small_functions_in_the_frame() {
          Console.log(total)\n  Ok()\n}\n",
         "Main.main",
     );
-    assert_eq!(main.matches("on stack").count(), 3, "{main}");
+    assert_eq!(main.matches("construct").count(), 1, "{main}");
     assert!(
-        !main.contains("reset") && !main.contains("call Main."),
+        !main.contains("field") && !main.contains("reset") && !main.contains("call Main."),
         "{main}"
     );
     insta::assert_snapshot!(main);

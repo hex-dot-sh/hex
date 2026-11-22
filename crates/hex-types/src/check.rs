@@ -5187,7 +5187,7 @@ impl Checker<'_> {
             .filter(|a| matches!(a.kind, ArgKind::Placeholder))
             .map(|a| a.span)
             .collect();
-        let fun = self.subst.shallow(&callee_ty);
+        let fun = self.subst.represent(&callee_ty);
         let params = match &fun {
             Type::Fun(params, _) => Some(params.clone()),
             _ => None,

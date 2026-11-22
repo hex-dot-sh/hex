@@ -1,0 +1,42 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"let chain = (xs: array<int>) => Iter.fromArray(xs)->Iter.map(x => `${x}`)->Iter.enumerate\\n\\\n         let first = (m: Map.t<string, int>) => Iter.fromMap(m)->Iter.find(((_, v)) => v > 1)\\n\\\n         let total = (it: Iter.t<int>) => {\\n  let mut sum = 0\\n  \\\n         it->Iter.forEach(x => sum = sum + x)\\n  \\\n         for x in it { sum = sum + x }\\n  sum\\n}\\n\\\n         let counted = (it: Iter.t<int>) => {\\n  let mut seen = 0\\n  \\\n         let more = it->Iter.map(x => {\\n    seen = seen + 1\\n    x\\n  })\\n  \\\n         let kept = more->Iter.filter(x => {\\n    seen = seen + 1\\n    x > 0\\n  })\\n  \\\n         (kept->Iter.toArray, seen)\\n}\\n\\\n         let called = (it: Iter.t<int>) => it(x => x > 0)\\n\")"
+---
+chain(xs: here)
+first(m: here)
+total(it: kept)
+counted(it: here)
+called(it: here)
+
+error: this is not a function
+  --> test.hex:21:35
+   |
+21 | let called = (it: Iter.t<int>) => it(x => x > 0)
+   |                                   ^^ it has type `Iter.t<int>`
+   |
+   = help: only functions and constructors with a payload can be called
+
+error: `Iter.map` keeps this closure and runs it later, when the iterator runs
+  --> test.hex:12:5
+   |
+10 |   let mut seen = 0
+   |           ---- declared outside the closure
+11 |   let more = it->Iter.map(x => {
+   |                  -------- the closure is passed here
+12 |     seen = seen + 1
+   |     ^^^^ so it cannot change `seen` here
+   |
+   = help: change `seen` in the closure of `Iter.forEach`, which runs on the spot, or compute it with `Iter.reduce`
+
+error: `Iter.filter` keeps this closure and runs it later, when the iterator runs
+  --> test.hex:16:5
+   |
+10 |   let mut seen = 0
+   |           ---- declared outside the closure
+...
+15 |   let kept = more->Iter.filter(x => {
+   |                    ----------- the closure is passed here
+16 |     seen = seen + 1
+   |     ^^^^ so it cannot change `seen` here
+   |
+   = help: change `seen` in the closure of `Iter.forEach`, which runs on the spot, or compute it with `Iter.reduce`

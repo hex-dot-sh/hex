@@ -29,7 +29,9 @@
 //! was set before the closure was built, so wherever the closure is used
 //! it still holds what the closure holds. Nothing stores into a closure. Once its code is in
 //! place of a call, a closure nothing reads any more is not built at all
-//! ([`sweep`]).
+//! ([`sweep`]). And an object that then only this function reads and writes,
+//! field by field, is not built either: its fields are variables
+//! ([`unbox`]).
 //!
 //! # What stays as it was
 //!
@@ -80,7 +82,10 @@ pub const CODE: usize = 64;
 pub const GROWTH: usize = 256;
 
 /// How deep one call is replaced: a function in a function in a function.
-const DEPTH: usize = 8;
+/// A chain of `Iter` goes two deep for each stage, its function and the
+/// closure it gives the stage before, so sixteen is a source, five
+/// stages and what runs the chain (T156).
+const DEPTH: usize = 16;
 
 /// The runtime functions whose callers stay functions (see the module).
 const OWN_FRAME: &[&str] = &["hex_arena_enter"];
@@ -147,8 +152,9 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
         if !cx.changed {
             continue;
         }
-        let (vars, gone) = (cx.vars, cx.gone);
+        let (mut vars, gone) = (cx.vars, cx.gone);
         sweep(&mut body, &function.params, vars.len(), &gone);
+        unbox(&mut body, &mut vars);
         let function = &mut program.functions[id.0 as usize];
         function.vars = vars;
         function.body = body;
@@ -867,6 +873,141 @@ fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
         | Stmt::Unwind
         | Stmt::Shape(..) => {}
     }
+}
+
+/// Turns into plain variables each object that, once the closures are in
+/// place, only this function reads and writes field by field (T156): the
+/// box of a `let mut` a closure changed, and a tuple or record built by one
+/// closure and taken apart by the next, as the pairs of `Iter.enumerate`
+/// are. Such an object is set by one constructor, holds no object (so it
+/// has no drop function and nothing counts through it), and every other
+/// use of its variable, and of the variables set once to a copy of it, is
+/// a read or a store of one field. Each field becomes a variable: the
+/// constructor sets them, a read copies one and a store sets one. Nothing
+/// else saw the object, so nothing else changes.
+fn unbox(body: &mut Vec<Stmt>, vars: &mut Vec<Ty>) {
+    let scalar = |ty: Ty| !matches!(ty, Ty::Obj | Ty::Int { bits: 128, .. });
+    // The fields of each constructor that may go, by its variable.
+    let mut boxes: HashMap<VarId, Option<Vec<VarId>>> = HashMap::new();
+    let mut sets = vec![0u32; vars.len()];
+    each_stmt(body, &mut |stmt| {
+        if let Stmt::Let(v, _) | Stmt::Assign(v, _) = stmt {
+            sets[v.0 as usize] += 1;
+        }
+        if let Stmt::Let(
+            v,
+            Value::Construct {
+                tag: 0,
+                fields,
+                drop: None,
+                alloc: Alloc::Heap,
+            },
+        ) = stmt
+        {
+            let plain = !fields.is_empty() && fields.iter().all(|f| scalar(vars[f.0 as usize]));
+            boxes.insert(*v, plain.then(|| fields.clone()));
+        }
+    });
+    boxes.retain(|v, fields| fields.is_some() && sets[v.0 as usize] == 1);
+    if boxes.is_empty() {
+        return;
+    }
+    // The variables set once to a copy of such an object, as a parameter
+    // of a closure put in place is: each stands for the object.
+    let mut same: HashMap<VarId, VarId> = HashMap::new();
+    each_stmt(body, &mut |stmt| {
+        if let Stmt::Assign(y, x) = stmt {
+            let object = same.get(x).copied().unwrap_or(*x);
+            if sets[y.0 as usize] == 1 && boxes.contains_key(&object) {
+                same.insert(*y, object);
+            }
+        }
+    });
+    let object_of = |v: &VarId| {
+        let object = same.get(v).copied().unwrap_or(*v);
+        boxes.contains_key(&object).then_some(object)
+    };
+    // Any use but a copy, or a read or a store of a field of the right
+    // type, keeps the object.
+    let mut kept: HashSet<VarId> = HashSet::new();
+    each_stmt(body, &mut |stmt| {
+        let field = |object: &VarId, slot: u32, value: VarId| {
+            (object_of(object).and_then(|object| boxes[&object].as_ref()))
+                .and_then(|fields| fields.get(slot as usize))
+                .is_some_and(|f| vars[f.0 as usize] == vars[value.0 as usize])
+        };
+        match stmt {
+            Stmt::Assign(y, _) if same.contains_key(y) => {}
+            Stmt::Let(x, Value::Field(object, slot)) if field(object, *slot, *x) => {}
+            Stmt::Store(object, slot, value)
+                if field(object, *slot, *value) && object_of(value).is_none() => {}
+            stmt => reads(stmt, &mut |v| kept.extend(object_of(&v))),
+        }
+    });
+    boxes.retain(|v, _| !kept.contains(v));
+    same.retain(|_, object| boxes.contains_key(object));
+    if boxes.is_empty() {
+        return;
+    }
+    // A variable for each field, in the order of the objects' variables,
+    // so that a build gives the same code each time.
+    let mut objects: Vec<VarId> = boxes.keys().copied().collect();
+    objects.sort_by_key(|v| v.0);
+    let cells: HashMap<VarId, Vec<VarId>> = objects
+        .iter()
+        .map(|object| {
+            let fields = boxes[object].as_ref().expect("kept only those with fields");
+            let cells = (fields.iter())
+                .map(|f| {
+                    vars.push(vars[f.0 as usize]);
+                    VarId(vars.len() as u32 - 1)
+                })
+                .collect();
+            (*object, cells)
+        })
+        .collect();
+    // The copies have the fields of what they are copies of.
+    let mut cells = cells;
+    for (copy, object) in &same {
+        cells.insert(*copy, cells[object].clone());
+    }
+    fn rewrite(
+        stmts: &mut Vec<Stmt>,
+        cells: &HashMap<VarId, Vec<VarId>>,
+        same: &HashMap<VarId, VarId>,
+    ) {
+        let mut out = Vec::with_capacity(stmts.len());
+        for mut stmt in stmts.drain(..) {
+            match &mut stmt {
+                Stmt::Let(v, Value::Construct { fields, .. }) if cells.contains_key(v) => {
+                    let set = cells[v].iter().zip(fields.iter());
+                    out.extend(set.map(|(cell, field)| Stmt::Assign(*cell, *field)));
+                    continue;
+                }
+                Stmt::Assign(y, _) if same.contains_key(y) => continue,
+                Stmt::Let(x, Value::Field(object, slot)) if cells.contains_key(object) => {
+                    stmt = Stmt::Assign(*x, cells[object][*slot as usize]);
+                }
+                Stmt::Store(object, slot, value) if cells.contains_key(object) => {
+                    stmt = Stmt::Assign(cells[object][*slot as usize], *value);
+                }
+                Stmt::Shape(v, _) if cells.contains_key(v) => continue,
+                Stmt::If { then, else_, .. } => {
+                    rewrite(then, cells, same);
+                    rewrite(else_, cells, same);
+                }
+                Stmt::Loop { body, step, .. } => {
+                    rewrite(body, cells, same);
+                    rewrite(step, cells, same);
+                }
+                Stmt::Block { body, .. } => rewrite(body, cells, same),
+                _ => {}
+            }
+            out.push(stmt);
+        }
+        *stmts = out;
+    }
+    rewrite(body, &cells, &same);
 }
 
 /// Removes what nothing reads any more of the closures in `gone`, whose

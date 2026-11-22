@@ -1,0 +1,38 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+map: [10, 6, 16, 2, 18, 4, 16, 8]
+filter: [5, 8, 9, 8, 4]
+take: [5, 3, 8]
+take 0: []
+take 99: [5, 3, 8, 1, 9, 2, 8, 4]
+skip: [2, 8, 4]
+skip 99: []
+takeWhile: [5, 3, 8]
+flatMap: [5, 6, 3, 4, 8, 9]
+zip: [(5, "a"), (3, "b"), (8, "c")]
+zip none: []
+enumerate: [(0, 8), (1, 4)]
+reduce: 40
+find: Some(8)
+find none: None
+some: (true, false)
+every: (true, false)
+empty: (true, false)
+chain: [(1, 3), (2, 9)]
+again: [(1, 3), (2, 9)]
+nothing made yet
+made 1
+made 2
+made 3
+lazy: [20, 30]
+made 1
+made 2
+stops: true
+range: [-2, -1, 0, 1, 2]
+map of: ["ann", "cy"]
+set of: [9, 1, 4]
+channel: [1, 2, 3]
+channel left: [4]
+for: (["0:8", "1:2", "2:8", "3:4"], 22)

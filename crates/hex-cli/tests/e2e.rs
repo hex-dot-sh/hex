@@ -11079,3 +11079,104 @@ fn path_resolves_from_the_working_directory() {
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(run.stdout, "true true\nx/y\n");
 }
+
+#[test]
+fn iter_gives_what_array_gives() {
+    // T156 (stdlib §3, D157): every `Iter` function next to the `Array`
+    // one, chains kept in a variable and run twice, laziness (`made` is
+    // printed only for the elements the end asked for), the sources, and
+    // `for` and `Iter.forEach`. A wrong result prints `WRONG`.
+    let run = run("itercases", include_str!("iter_cases.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert!(!run.stdout.contains("WRONG"), "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// Chains of `Iter` over `n` elements, one for each count of arguments.
+const FUSED: &str = r#"let c0 = (n: int): int =>
+  Iter.range(1, n)->Iter.map(x => x * 3)->Iter.filter(x => x % 2 == 0)->Iter.reduce(0, (acc, x) => acc + x)
+let c1 = (n: int): int =>
+  Iter.range(1, n)->Iter.filter(x => x % 2 == 0)->Iter.skip(5)->Iter.take(1000)->Iter.reduce(0, (acc, x) => acc + x)
+let c2 = (n: int): int =>
+  Iter.range(1, n)->Iter.map(x => x * 3)->Iter.filter(x => x % 2 == 0)->Iter.skip(3)->Iter.enumerate->Iter.take(40000)->Iter.reduce(0, (acc, (i, x)) => acc + x + i)
+let c3 = (n: int): int => {
+  let mut t = 0
+  Iter.range(1, n)->Iter.takeWhile(x => x < 50000)->Iter.forEach(x => t = t + x)
+  t
+}
+let c4 = (n: int): int =>
+  switch Iter.range(1, n)->Iter.map(x => x * 2)->Iter.find(x => x > 70000) { | Some(x) => x | None => 0 }
+let c5 = (n: int): int => {
+  let xs = Array.make(1000, n)
+  Iter.fromArray(xs)->Iter.map(x => x + 1)->Iter.zip(xs)->Iter.reduce(0, (acc, (a, b)) => acc + a * b)
+}
+let c6 = (n: int): int => {
+  let evens = Iter.range(1, n)->Iter.filter(x => x % 2 == 0)
+  let a = evens->Iter.map(x => x + 1)->Iter.reduce(0, (acc, x) => acc + x)
+  if evens->Iter.some(x => x == 77) || evens->Iter.every(x => x > 0) { a } else { 0 }
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let n = args->Array.get(0)->Option.flatMap(text => Int.parse(text))->Option.getOr(10)
+  let fs = [c0, c1, c2, c3, c4, c5, c6]
+  Console.log(fs[Array.length(args) - 1](n))
+  Ok(())
+}
+"#;
+
+#[test]
+#[cfg(feature = "llvm")]
+fn release_fuses_an_iter_chain_into_one_loop() {
+    // T156: a chain of `Iter` written in one place is one loop in a
+    // `--release` build (T200 puts each closure where it is called), so a
+    // hundred thousand elements allocate what ten do, and count no more
+    // references: no iterator, no closure, no pair for `enumerate` or
+    // `zip`, no box for a count.
+    runtime();
+    let dir = workdir("iterfused");
+    let file = dir.join("iterfused.hex");
+    std::fs::write(&file, FUSED).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build", "--release"])
+        .arg(&file)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    // What a run allocates, and how often it counts a reference.
+    let counts = |n: &str, case: usize| {
+        let mut args = vec![n];
+        args.resize(case + 1, "x");
+        let output = Command::new(dir.join("iterfused"))
+            .args(&args)
+            .env("HEX_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&output);
+        assert!(output.status.success(), "{stderr}");
+        let line = (stderr.lines())
+            .find(|line| line.starts_with("hex stats: allocated="))
+            .unwrap_or_else(|| panic!("no stats in {stderr}"));
+        let count = |key: &str| {
+            (line.split(' ').filter_map(|pair| pair.split_once('=')))
+                .find(|(k, _)| *k == key)
+                .and_then(|(_, n)| n.parse::<u64>().ok())
+                .expect("a count")
+        };
+        (count("allocated"), count("inc") + count("dec"))
+    };
+    for case in 0..7 {
+        let (few, many) = (counts("10", case), counts("100000", case));
+        // The text of a longer number is an object (D131); nothing else.
+        assert!(
+            many.0 <= few.0 + 1,
+            "case {case}: allocated {few:?}, then {many:?}"
+        );
+        assert!(
+            many.1 <= few.1 + 16,
+            "case {case}: counted {few:?}, then {many:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

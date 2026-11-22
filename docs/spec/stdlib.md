@@ -46,7 +46,7 @@ Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared` and 
 | `Option`, `Result` | `map`, `flatMap`, `getOr`, `okOr`, `mapError`, `all`, `isSome`, `isOk` |
 | `Array` | Like JS `Array`: `map`, `filter`, `reduce`, `find`, `findLast`, `includes`, `at`, `slice`, `toSorted`, `join`; `push`, `pop`, `sort` change a `let mut` array in place; plus `zip`, `chunk` |
 | `Map`, `Set` | Like JS `Map` and `Set`: hash tables in insertion order, changed in place through `let mut`; keys use the built-in `Hash` and `Eq` |
-| `Iter` | Lazy iterators over collections, ranges and channels, fused into plain loops at compile time |
+| `Iter` | Lazy iterators, fused into plain loops in a release build. Sources: `fromArray`, `fromMap`, `fromSet`, `range`, `fromChannel`; stages: `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`, `zip` (with an array), `enumerate`; ends, which run the iterator: `forEach`, `reduce`, `find`, `some`, `every`, `toArray`, and `for x in` (D157) |
 | Standard traits | `Eq`, `Ord`, `Hash`, `Show`, `Num`, `Iterable`, `From` (Language reference, section 8) |
 | `Error` | Application errors: a message with a chain of causes, built with context and fail (see Errors below) |
 

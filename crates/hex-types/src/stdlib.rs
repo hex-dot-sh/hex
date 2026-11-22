@@ -96,6 +96,11 @@ const CORE: &[(&str, &str, &str)] = &[
         "core/Channel.hex",
         include_str!("../../../lib/core/Channel.hex"),
     ),
+    (
+        "Iter",
+        "core/Iter.hex",
+        include_str!("../../../lib/core/Iter.hex"),
+    ),
 ];
 
 /// The built-in modules, each with a path of its own: `Http` is

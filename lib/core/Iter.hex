@@ -1,0 +1,412 @@
+// Iter (stdlib §3, T156, D157): lazy iterators, written in Hex.
+//
+// An iterator is a function that pushes its elements into a `body` until
+// `body` answers `false`, and tells whether it reached its end. A stage
+// such as `map` wraps `body`; a source is a loop. With the closures put in
+// place where they are called (T200), a chain written in one place is one
+// loop, with no iterator object on the heap.
+//
+// The type is opaque, so only this file calls an iterator. Every call
+// here runs the closure it is given before it returns, which is what lets
+// `take` count and `toArray` collect in a `let mut` variable (reference
+// §5); the stdlib is trusted for that, as it is for `Array.forEach`. The
+// functions that keep their closure for later (`map`, `filter`, ...) are
+// marked `@stores`.
+
+/**
+A lazy iterator over elements of type `'a`: nothing runs until a function
+such as `Iter.toArray`, `Iter.reduce` or `Iter.forEach` asks for the
+elements, and each element goes through the whole chain before the next
+one is made. An iterator can be run more than once.
+*/
+pub opaque type t<'a> = ('a => bool) => bool
+
+// Sources.
+
+/**
+`fromArray(xs)` iterates over the elements of `xs`, in order.
+
+## Examples
+
+```hex
+Iter.fromArray([1, 2, 3])->Iter.map(x => x * 2)->Iter.toArray == [2, 4, 6]
+```
+*/
+pub let fromArray = (xs: array<'a>): t<'a> =>
+  body => {
+    for x in xs {
+      if !body(x) {
+        return false
+      }
+    }
+    true
+  }
+
+/**
+`range(start, end)` iterates over the integers from `start` to `end`,
+both included, as `for i in start to end` does; nothing when `end` is
+before `start`.
+
+## Examples
+
+```hex
+Iter.range(1, 4)->Iter.toArray == [1, 2, 3, 4]
+Iter.range(3, 1)->Iter.toArray == []
+```
+*/
+pub let range = (start: int, end: int): t<int> =>
+  body => {
+    for i in start to end {
+      if !body(i) {
+        return false
+      }
+    }
+    true
+  }
+
+/**
+`fromMap(map)` iterates over the `(key, value)` pairs of `map`, in the
+order they were inserted. The pairs are read when the iterator runs.
+
+## Examples
+
+```hex
+let m = Map.fromEntries([("a", 1), ("b", 2)])
+Iter.fromMap(m)->Iter.map(((k, v)) => `${k}${v}`)->Iter.toArray == ["a1", "b2"]
+```
+*/
+pub let fromMap = (map: Map.t<'k, 'v>): t<('k, 'v)> =>
+  body => {
+    for pair in map->Map.entries {
+      if !body(pair) {
+        return false
+      }
+    }
+    true
+  }
+
+/**
+`fromSet(set)` iterates over the values of `set`, in the order they were
+inserted.
+
+## Examples
+
+```hex
+Iter.fromSet(Set.fromArray([3, 1, 3]))->Iter.toArray == [3, 1]
+```
+*/
+pub let fromSet = (set: Set.t<'a>): t<'a> =>
+  body => {
+    for x in set->Set.values {
+      if !body(x) {
+        return false
+      }
+    }
+    true
+  }
+
+/**
+`fromChannel(rx)` iterates over the values received from `rx` until the
+channel ends, waiting for each one as `for x in rx` does. Values are
+taken off the channel, so running the iterator again gives only what
+arrives later.
+
+## Examples
+
+```hex
+let (tx, rx) = Channel.bounded(2)
+tx->Channel.send(1)
+tx->Channel.send(2)
+Iter.fromChannel(rx)->Iter.map(x => x + 1)->Iter.take(2)->Iter.toArray == [2, 3]
+```
+*/
+pub let fromChannel = (rx: Channel.receiver<'a>): t<'a> =>
+  body => {
+    for x in rx {
+      if !body(x) {
+        return false
+      }
+    }
+    true
+  }
+
+// Stages.
+
+/**
+`map(it, f)` gives `f(x)` for each element `x` of `it`. `f` runs later,
+when the iterator does, so it cannot change a `let mut` variable.
+
+## Examples
+
+```hex
+Iter.range(1, 3)->Iter.map(x => x * x)->Iter.toArray == [1, 4, 9]
+```
+*/
+@stores(1)
+pub let map = (it: t<'a>, f: 'a => 'b): t<'b> => body => it(x => body(f(x)))
+
+/**
+`filter(it, keep)` gives the elements of `it` for which `keep` is `true`.
+
+## Examples
+
+```hex
+Iter.range(1, 6)->Iter.filter(x => x % 2 == 0)->Iter.toArray == [2, 4, 6]
+```
+*/
+@stores(1)
+pub let filter = (it: t<'a>, keep: 'a => bool): t<'a> =>
+  body => it(x => !keep(x) || body(x))
+
+/**
+`take(it, count)` gives the first `count` elements of `it` and stops
+there: the rest is never made. A `count` of zero or less gives nothing.
+
+## Examples
+
+```hex
+Iter.range(1, 1000000)->Iter.take(3)->Iter.toArray == [1, 2, 3]
+Iter.range(1, 2)->Iter.take(5)->Iter.toArray == [1, 2]
+```
+*/
+pub let take = (it: t<'a>, count: int): t<'a> =>
+  body => {
+    if count <= 0 {
+      true
+    } else {
+      let mut left = count
+      let mut going = true
+      let _ = it(x => {
+        left = left - 1
+        going = body(x)
+        going && left > 0
+      })
+      going
+    }
+  }
+
+/**
+`skip(it, count)` gives the elements of `it` after its first `count`.
+
+## Examples
+
+```hex
+Iter.range(1, 5)->Iter.skip(2)->Iter.toArray == [3, 4, 5]
+Iter.range(1, 2)->Iter.skip(5)->Iter.toArray == []
+```
+*/
+pub let skip = (it: t<'a>, count: int): t<'a> =>
+  body => {
+    let mut left = count
+    it(x =>
+      if left > 0 {
+        left = left - 1
+        true
+      } else {
+        body(x)
+      }
+    )
+  }
+
+/**
+`takeWhile(it, test)` gives the elements of `it` up to the first one for
+which `test` is `false`, and stops there.
+
+## Examples
+
+```hex
+Iter.range(1, 9)->Iter.takeWhile(x => x < 4)->Iter.toArray == [1, 2, 3]
+```
+*/
+@stores(1)
+pub let takeWhile = (it: t<'a>, test: 'a => bool): t<'a> =>
+  body => {
+    let mut going = true
+    let _ = it(x =>
+      if test(x) {
+        going = body(x)
+        going
+      } else {
+        false
+      }
+    )
+    going
+  }
+
+/**
+`flatMap(it, f)` gives, for each element `x` of `it`, every element of
+the iterator `f(x)`.
+
+## Examples
+
+```hex
+let pairs = Iter.range(1, 3)->Iter.flatMap(x => Iter.range(1, x))
+pairs->Iter.toArray == [1, 1, 2, 1, 2, 3]
+```
+*/
+@stores(1)
+pub let flatMap = (it: t<'a>, f: 'a => t<'b>): t<'b> =>
+  body => it(x => f(x)(body))
+
+/**
+`zip(it, others)` pairs each element of `it` with the element of the
+array `others` at the same place, and stops at the shorter of the two.
+
+## Examples
+
+```hex
+let zipped = Iter.range(1, 5)->Iter.zip(["a", "b"])->Iter.toArray
+zipped == [(1, "a"), (2, "b")]
+```
+*/
+pub let zip = (it: t<'a>, others: array<'b>): t<('a, 'b)> =>
+  body => {
+    let mut at = 0
+    let mut going = true
+    let _ = it(x =>
+      if at < Array.length(others) {
+        let other = others[at]
+        at = at + 1
+        going = body((x, other))
+        going && at < Array.length(others)
+      } else {
+        false
+      }
+    )
+    going
+  }
+
+/**
+`enumerate(it)` pairs each element of `it` with its place, counted from 0.
+
+## Examples
+
+```hex
+let numbered = Iter.fromArray(["a", "b"])->Iter.enumerate->Iter.toArray
+numbered == [(0, "a"), (1, "b")]
+```
+*/
+pub let enumerate = (it: t<'a>): t<(int, 'a)> =>
+  body => {
+    let mut at = 0
+    it(x => {
+      let place = at
+      at = at + 1
+      body((place, x))
+    })
+  }
+
+// Consumers: these run the iterator.
+
+/**
+`forEach(it, f)` runs the iterator and calls `f` with each element. `f`
+runs on the spot, so it may change a `let mut` variable.
+
+## Examples
+
+```hex
+let mut total = 0
+Iter.range(1, 4)->Iter.forEach(x => total = total + x)
+total == 10
+```
+*/
+pub let forEach = (it: t<'a>, f: 'a => unit): unit => {
+  let _ = it(x => {
+    f(x)
+    true
+  })
+}
+
+/**
+`reduce(it, initial, f)` runs the iterator and folds its elements into one
+value: `f(acc, x)` for each element `x`, starting with `initial`.
+
+## Examples
+
+```hex
+Iter.range(1, 4)->Iter.reduce(0, (acc, x) => acc + x) == 10
+Iter.range(1, 0)->Iter.reduce(7, (acc, x) => acc + x) == 7
+```
+*/
+pub let reduce = (it: t<'a>, initial: 'b, f: ('b, 'a) => 'b): 'b => {
+  let mut acc = initial
+  let _ = it(x => {
+    acc = f(acc, x)
+    true
+  })
+  acc
+}
+
+/**
+`find(it, test)` runs the iterator up to the first element for which
+`test` is `true` and returns it; `None` when there is none.
+
+## Examples
+
+```hex
+Iter.range(1, 9)->Iter.find(x => x * x > 10) == Some(4)
+Iter.range(1, 3)->Iter.find(x => x > 5) == None
+```
+*/
+pub let find = (it: t<'a>, test: 'a => bool): option<'a> => {
+  let mut found = None
+  let _ = it(x =>
+    if test(x) {
+      found = Some(x)
+      false
+    } else {
+      true
+    }
+  )
+  found
+}
+
+/**
+`some(it, test)` tells whether `test` is `true` for an element of `it`,
+and stops at the first one.
+
+## Examples
+
+```hex
+Iter.range(1, 9)->Iter.some(x => x == 3) == true
+Iter.range(1, 0)->Iter.some(x => x == 3) == false
+```
+*/
+pub let some = (it: t<'a>, test: 'a => bool): bool => !it(x => !test(x))
+
+/**
+`every(it, test)` tells whether `test` is `true` for every element of
+`it`, and stops at the first one for which it is not. An empty iterator
+gives `true`.
+
+## Examples
+
+```hex
+Iter.range(1, 9)->Iter.every(x => x > 0) == true
+Iter.range(1, 9)->Iter.every(x => x < 5) == false
+```
+*/
+pub let every = (it: t<'a>, test: 'a => bool): bool => it(x => test(x))
+
+/**
+`toArray(it)` runs the iterator and returns its elements as an array.
+
+## Examples
+
+```hex
+Iter.range(1, 3)->Iter.toArray == [1, 2, 3]
+```
+*/
+pub let toArray = (it: t<'a>): array<'a> => {
+  let mut out: array<'a> = []
+  let _ = it(x => {
+    out->Array.push(x)
+    true
+  })
+  out
+}
+
+// `for x in it` walks the array of its elements.
+impl Iterable<'a> for t<'a> = {
+  let toArray = (it: t<'a>): array<'a> => toArray(it)
+}

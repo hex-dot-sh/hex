@@ -2022,3 +2022,23 @@ let wrong = Http.fetch("https://hex.sh", ~body="text")
 "#
     ));
 }
+
+#[test]
+fn iter_is_lazy_and_opaque() {
+    // T156 (D157): the types of a chain; a stage keeps its closure for
+    // later, so it cannot change a `let mut`, while `Iter.forEach` and
+    // `Iter.reduce` run theirs on the spot; and an iterator is opaque, so
+    // a program cannot call one.
+    insta::assert_snapshot!(keeps(
+        "let chain = (xs: array<int>) => Iter.fromArray(xs)->Iter.map(x => `${x}`)->Iter.enumerate\n\
+         let first = (m: Map.t<string, int>) => Iter.fromMap(m)->Iter.find(((_, v)) => v > 1)\n\
+         let total = (it: Iter.t<int>) => {\n  let mut sum = 0\n  \
+         it->Iter.forEach(x => sum = sum + x)\n  \
+         for x in it { sum = sum + x }\n  sum\n}\n\
+         let counted = (it: Iter.t<int>) => {\n  let mut seen = 0\n  \
+         let more = it->Iter.map(x => {\n    seen = seen + 1\n    x\n  })\n  \
+         let kept = more->Iter.filter(x => {\n    seen = seen + 1\n    x > 0\n  })\n  \
+         (kept->Iter.toArray, seen)\n}\n\
+         let called = (it: Iter.t<int>) => it(x => x > 0)\n"
+    ));
+}

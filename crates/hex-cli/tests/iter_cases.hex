@@ -1,0 +1,59 @@
+let check = (name: string, got: 'a, want: 'a) where 'a: Eq, 'a: Show =>
+  Console.log(if got == want { `${name}: ${got}` } else { `${name}: WRONG ${got}, not ${want}` })
+
+let evens = (it: Iter.t<int>): Iter.t<int> => it->Iter.filter(x => x % 2 == 0)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let xs = [5, 3, 8, 1, 9, 2, 8, 4]
+  let it = Iter.fromArray(xs)
+  let none: array<int> = []
+  // Each function next to the `Array` one.
+  check("map", it->Iter.map(x => x * 2)->Iter.toArray, xs->Array.map(x => x * 2))
+  check("filter", it->Iter.filter(x => x > 3)->Iter.toArray, xs->Array.filter(x => x > 3))
+  check("take", it->Iter.take(3)->Iter.toArray, xs->Array.slice(0, 3))
+  check("take 0", it->Iter.take(0)->Iter.toArray, [])
+  check("take 99", it->Iter.take(99)->Iter.toArray, xs)
+  check("skip", it->Iter.skip(5)->Iter.toArray, xs->Array.slice(5, 8))
+  check("skip 99", it->Iter.skip(99)->Iter.toArray, [])
+  check("takeWhile", it->Iter.takeWhile(x => x != 1)->Iter.toArray, [5, 3, 8])
+  check("flatMap", it->Iter.take(3)->Iter.flatMap(x => Iter.fromArray([x, x + 1]))->Iter.toArray, xs->Array.slice(0, 3)->Array.flatMap(x => [x, x + 1]))
+  check("zip", it->Iter.zip(["a", "b", "c"])->Iter.toArray, xs->Array.zip(["a", "b", "c"]))
+  check("zip none", it->Iter.zip(none)->Iter.toArray, [])
+  check("enumerate", it->Iter.skip(6)->Iter.enumerate->Iter.toArray, [(0, 8), (1, 4)])
+  check("reduce", it->Iter.reduce(0, (acc, x) => acc + x), xs->Array.reduce(0, (acc, x) => acc + x))
+  check("find", it->Iter.find(x => x > 7), xs->Array.find(x => x > 7))
+  check("find none", it->Iter.find(x => x > 70), None)
+  check("some", (it->Iter.some(x => x == 9), it->Iter.some(x => x == 7)), (true, false))
+  check("every", (it->Iter.every(x => x > 0), it->Iter.every(x => x > 1)), (true, false))
+  check("empty", (Iter.fromArray(none)->Iter.every(x => x > 0), Iter.range(1, 0)->Iter.some(x => x > 0)), (true, false))
+  // A chain, a chain kept in a function, and one run twice.
+  let chain = it->evens->Iter.map(x => x + 1)->Iter.enumerate->Iter.skip(1)->Iter.take(2)
+  check("chain", chain->Iter.toArray, [(1, 3), (2, 9)])
+  check("again", chain->Iter.toArray, [(1, 3), (2, 9)])
+  // Lazy: nothing runs before the end asks, and nothing after `take` has enough.
+  let noisy = Iter.range(1, 1000000000)->Iter.map(x => {
+    Console.log(`made ${x}`)
+    x * 10
+  })
+  Console.log("nothing made yet")
+  check("lazy", noisy->Iter.filter(x => x > 10)->Iter.take(2)->Iter.toArray, [20, 30])
+  check("stops", noisy->Iter.some(x => x == 20), true)
+  // The other sources.
+  check("range", Iter.range(-2, 2)->Iter.toArray, [-2, -1, 0, 1, 2])
+  let ages = Map.fromEntries([("ann", 31), ("bob", 27), ("cy", 45)])
+  check("map of", Iter.fromMap(ages)->Iter.filter(((_, age)) => age > 30)->Iter.map(((name, _)) => name)->Iter.toArray, ["ann", "cy"])
+  check("set of", Iter.fromSet(Set.fromArray([3, 1, 3, 2]))->Iter.map(x => x * x)->Iter.toArray, [9, 1, 4])
+  let (tx, rx) = Channel.bounded(4)
+  for word in ["a", "bb", "ccc", "dddd"] { tx->Channel.send(word) }
+  let words = Iter.fromChannel(rx)->Iter.map(w => String.length(w))
+  check("channel", words->Iter.take(3)->Iter.toArray, [1, 2, 3])
+  // The sender is released after its last use, which ends the channel.
+  check("channel left", words->Iter.toArray, [4])
+  // `for`, and a closure that runs on the spot and changes a `let mut`.
+  let mut seen = []
+  for (i, x) in it->evens->Iter.enumerate { seen->Array.push(`${i}:${x}`) }
+  let mut total = 0
+  it->evens->Iter.forEach(x => total = total + x)
+  check("for", (seen, total), (["0:8", "1:2", "2:8", "3:4"], 22))
+  Ok(())
+}

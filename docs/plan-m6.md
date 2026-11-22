@@ -874,7 +874,7 @@ cek Linux hanya diperlukan di T226.
     Windows (D113). Yang dilewati karena Node sendiri aneh:
     `basename` dengan `~suffix` untuk path yang hanya `/` atau suffix
     sepanjang path, dan `parse("/..")` (Node memberi ekstensi `.`).
-- [ ] **T156: `Iter`** (stdlib §3, reference §8):
+- [x] **T156: `Iter`** (stdlib §3, reference §8):
   - Iterator malas atas array, `Map`, `Set`, range dan `Channel`:
     `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`, `zip`,
     `enumerate`, `reduce`, `find`, `some`, `every` dan `toArray`.
@@ -891,6 +891,42 @@ cek Linux hanya diperlukan di T226.
   - Test: hasilnya sama dengan versi `Array`, dan statistik alokasi
     (`HEX_STATS`) nol untuk rangkaian yang difusi.
   - Bench di suite: `Iter` dibandingkan dengan loop tangan.
+  Catatan hasil (2026-11-22):
+  - **Bentuk (D157):** `Iter.t<'a>` adalah fungsi `opaque` yang
+    mendorong elemennya ke sebuah `body` sampai `body` menjawab `false`.
+    Sumber: `fromArray`, `fromMap`, `fromSet`, `range`, `fromChannel`;
+    tahap: `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`,
+    `zip` (sisi kanan array), `enumerate`; ujung: `forEach`, `reduce`,
+    `find`, `some`, `every`, `toArray`, dan `for x in it` (lewat
+    `Iterable`, mengalokasikan array). `forEach` di luar daftar tugas,
+    ditambah lewat D157.
+  - **Tanpa tanda baru di compiler:** analisis closure sudah menganggap
+    panggilan ke nilai yang didefinisikan di file stdlib berjalan saat
+    itu juga. Checker: nilai bertipe alias `opaque` atas fungsi bisa
+    dipanggil di file tipenya sendiri. Closure untuk tahap (`map`,
+    `filter`, `takeWhile`, `flatMap`) ditandai `@stores` dan mendapat
+    pesan error sendiri kalau mengubah `let mut`.
+  - **Inliner umum** (`inline.rs`), berlaku untuk semua kode `--release`:
+    kedalaman 8 menjadi 16 (rangkaian tiga tahap sudah melewati 8), dan
+    langkah baru `unbox`: objek tanpa isi objek yang hanya dibaca dan
+    ditulis per field di satu fungsi (kotak `let mut`, tuple
+    `enumerate` dan `zip`, record sementara) menjadi variabel biasa.
+  - **Ukuran:** rangkaian lima tahap atas 2 juta angka x 200 putaran:
+    0,39 s, sama dengan loop tangan (0,39 s); tanpa alokasi dan tanpa
+    hitungan referensi per elemen. Bench `bench/iter/hex/chain.hex`
+    masuk `bench/suite.sh` (baris waktu saja).
+  - **Yang tidak lebur:** `flatMap` dengan sumber dalam yang sama
+    jenisnya dengan sumber luar (`range` di dalam `range`): satu closure
+    per elemen luar, karena inliner tidak menaruh sebuah fungsi di dalam
+    dirinya sendiri (D30, D46). `fromMap` dan `fromSet` membuat satu
+    array saat dijalankan.
+  - **Test:** setiap fungsi di samping versi `Array`, kemalasan, sumber
+    lain dan `for` (`iter_gives_what_array_gives`); alokasi dan hitungan
+    referensi 100.000 elemen sama dengan 10 elemen di `--release`
+    (`release_fuses_an_iter_chain_into_one_loop`); snapshot pesan error.
+  - `cargo test` penuh lolos. `bench/check.sh --stats-only` tanpa
+    perubahan. A/B terhadap HEAD: trees 1427 lawan 1443 ms, JSON 162
+    lawan 165 ms, ukuran binary sama.
 - [ ] **T157: `Regex`** (stdlib §6, D107, D108): seperti `RegExp`, di atas
   crate `regex`. Pola yang tidak bisa dijalankan dengan semantik RE2
   (backreference, lookaround) memberi `Error` yang menyebut alasannya.
