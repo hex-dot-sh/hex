@@ -1,0 +1,34 @@
+// The files of `public/`, for the server. A build copies the folder as it
+// is (`Fs.copy`), so a file is at the same address in both. The folder is
+// flat here; `Http.static` serves a tree.
+
+let contentType = (name: string): string =>
+  switch Path.extname(name) {
+  | ".css" => "text/css; charset=utf-8"
+  | ".svg" => "image/svg+xml"
+  | ".txt" => "text/plain; charset=utf-8"
+  | _ => "application/octet-stream"
+  }
+
+/** The router with a route for each file name in `dir`. */
+pub let serve = (app: Http.router<string>, dir: string): Http.router<string> =>
+  app->Http.get("/:name", req => {
+    let name = Http.param(req, "name")
+    // A name is one file of the folder, never a way out of it.
+    if name == "." || name == ".." || Path.basename(name) != name {
+      return Ok(Http.text("not found", ~status=404))
+    }
+    switch Fs.readBytes(Path.join([dir, name])) {
+    | Ok(data) =>
+      Ok(
+        {
+          ...Http.text(""),
+          headers: Http.Headers.fromArray(
+            [("content-type", contentType(name))],
+          ),
+          body: Http.Body.Full(data),
+        },
+      )
+    | Error(_) => Ok(Http.text("not found", ~status=404))
+    }
+  })

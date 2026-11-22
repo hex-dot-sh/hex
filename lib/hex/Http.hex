@@ -1638,6 +1638,151 @@ pub module Middleware = {
   }
 }
 
+/**
+Why `Http.prerender` stopped, with the `path` of the page it was on:
+`InvalidPath` for a path that cannot be a file name, `BadStatus` for an
+answer other than 200, `SameFile` for two paths that would write the same
+file, and `Write` for a folder or file that could not be written. Show is a
+sentence that says what to change.
+*/
+pub type prerenderError =
+  | InvalidPath({path: string, reason: string})
+  | BadStatus({path: string, status: int})
+  | SameFile({path: string, other: string, file: string})
+  | Write({path: string, file: string, error: Fs.fsError})
+
+impl Show for prerenderError = {
+  let show = e =>
+    switch e {
+    | InvalidPath({path, reason}) => `cannot prerender "${path}": ${reason}`
+    | BadStatus({path, status: 404}) =>
+      `cannot prerender "${path}": no route answers GET ${path} (404); add the route, or take the path out of ~paths`
+    | BadStatus({path, status: 405}) =>
+      `cannot prerender "${path}": the route does not take GET (405); a page is written from what GET answers`
+    | BadStatus({path, status}) if status >= 300 && status <= 399 =>
+      `cannot prerender "${path}": it redirects (${status}); prerender writes only what answers 200, so list the page it redirects to instead`
+    | BadStatus({path, status}) if status >= 500 =>
+      `cannot prerender "${path}": the handler failed (${status}); the log above has the cause`
+    | BadStatus({path, status}) =>
+      `cannot prerender "${path}": it answered ${status}, and prerender writes only what answers 200`
+    | SameFile({path, other, file}) =>
+      `cannot prerender "${path}": it would write ${file}, which "${other}" already wrote; list only one of them`
+    | Write({path, file, error}) =>
+      `cannot prerender "${path}": writing ${file} failed with ${error}; check that ~outDir can be written`
+    }
+}
+
+// The folders of a path and whether it ends with `/`: `/a/b` is
+// `["a", "b"]`, each segment percent-decoded as a static host does before
+// it looks for the file. Or why it cannot be a file name.
+let fileSegments = (path: string): result<(array<string>, bool), string> => {
+  if !path->String.startsWith("/") { return Error(`a path starts with "/"`) }
+  if path->String.includes("?") || path->String.includes("#") {
+    return Error(
+      "give the path alone: a query or a fragment is not part of a file name",
+    )
+  }
+  let raw = split(path)
+  let n = Array.length(raw)
+  let trailing = n > 0 && raw[n - 1] == ""
+  let count = if trailing { n - 1 } else { n }
+  let mut names = []
+  for i in 0 to count - 1 {
+    let name = switch Url.decodeURIComponent(raw[i]) {
+    | Ok(name) => name
+    | Error(_) => return Error(`"${raw[i]}" is not a valid percent-encoding`)
+    }
+    if name == "" {
+      return Error(
+        `it has an empty segment ("//"); write the path with one "/" between names`,
+      )
+    }
+    if name == "." || name == ".." {
+      return Error(
+        `"${name}" would leave ~outDir or repeat a folder; write the path without it`,
+      )
+    }
+    if name->String.includes("/") || name->String.includes("\\") {
+      return Error(`"${raw[i]}" decodes to a name with a slash in it`)
+    }
+    names->Array.push(name)
+  }
+  Ok((names, trailing))
+}
+
+// The file `path` is written to under `outDir`: `/` is `index.html`, a
+// name with an extension stays as it is, and any other is a folder with an
+// `index.html`, so that a static host finds it at the same address.
+let prerenderFile = (
+  outDir: string,
+  path: string,
+): result<string, prerenderError> =>
+  switch fileSegments(path) {
+  | Error(reason) => Error(InvalidPath({path, reason}))
+  | Ok((names, trailing)) => {
+    let n = Array.length(names)
+    let bare = n > 0 && !trailing && Path.extname(names[n - 1]) != ""
+    Ok(
+      Path.join(
+        Array.concat(
+          [outDir],
+          if bare { names } else { Array.concat(names, ["index.html"]) },
+        ),
+      ),
+    )
+  }
+  }
+
+/**
+`prerender(app, ~paths, ~outDir)` writes what `app` answers for each of `paths` into the folder `outDir`, made if it is not there: the router that `Http.serve` runs gives a static site. Each path is asked as `Http.test` asks, with a `GET`, through the middleware. `/` is written to `index.html`, `/about` to `about/index.html` (so is `/about/`), and a path whose last name has an extension, such as `/feed.xml`, as it is. A page with a name that varies, `/posts/:slug`, is listed with one path for each value, as `generateStaticParams` does. An answer other than 200 stops the build with a `BadStatus` that names the path; files already written stay, and nothing in `outDir` is removed, so `Fs.remove` it first for a clean build. Files such as images and fonts are put there with `Fs.copy`. It works inside `Fs.withMemory`.
+
+## Examples
+
+```hex
+let app = Http.router()
+  ->Http.get("/", _ => Ok(Http.text("home")))
+  ->Http.get("/about", _ => Ok(Http.text("about")))
+  ->Http.get("/feed.xml", _ => Ok(Http.text("<feed/>")))
+let paths = ["/", "/about", "/feed.xml"]
+let (built, files) = Fs.withMemory(Map.make(), () => {
+  Http.prerender(app, ~paths, ~outDir="dist")
+})
+built == Ok()
+let names = Map.keys(files)
+names == ["dist/about/index.html", "dist/feed.xml", "dist/index.html"]
+let (lost, _) = Fs.withMemory(Map.make(), () => {
+  Http.prerender(app, ~paths=["/gone"], ~outDir="dist")
+})
+lost == Error(Http.BadStatus({path: "/gone", status: 404}))
+```
+*/
+pub let prerender = (
+  app: router<'e>,
+  ~paths: array<string>,
+  ~outDir: string,
+): result<unit, prerenderError> where 'e: Show => {
+  let mut written = Map.make()
+  for path in paths {
+    let file = prerenderFile(outDir, path)?
+    switch written->Map.get(file) {
+    | Some(other) => return Error(SameFile({path, other, file}))
+    | None => written->Map.set(file, path)
+    }
+    let res = test(app, made("GET", path, "", None))
+    if res.status != 200 { return Error(BadStatus({path, status: res.status})) }
+    let folder = Path.dirname(file)
+    switch Fs.mkdir(folder, ~recursive=true) {
+    | Error(error) => return Error(Write({path, file: folder, error}))
+    | Ok(_) => ()
+    }
+    switch Fs.writeBytes(file, bodyBytes(res.body)) {
+    | Error(error) => return Error(Write({path, file, error}))
+    | Ok(_) => ()
+    }
+  }
+  Ok()
+}
+
 // Show (D48).
 let requestText = (_req: request): string => "<Http.request>"
 let routerText = (_r: router<'e>): string => "<Http.router>"

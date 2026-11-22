@@ -1,0 +1,22 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: tree
+---
+== about/index.html
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>About | Site</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/">Home</a><a href="/posts">Posts</a><a href="/about">About</a></nav><main><h1>About</h1><p>The same program serves this site and builds it.</p></main><footer>Written in Hex.</footer></body></html>
+== feed.xml
+<feed><entry><title>Hello, Hex</title><link href="/posts/hello-hex"/></entry><entry><title>One router, two ways out</title><link href="/posts/one-router"/></entry><entry><title>Plain files</title><link href="/posts/plain-files"/></entry></feed>
+== index.html
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Home | Site</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/">Home</a><a href="/posts">Posts</a><a href="/about">About</a></nav><main><h1>A small site</h1><p>Pages, posts and a stylesheet, from one router.</p></main><footer>Written in Hex.</footer></body></html>
+== posts/hello-hex/index.html
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Hello, Hex | Site</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/">Home</a><a href="/posts">Posts</a><a href="/about">About</a></nav><main><article><h1>Hello, Hex</h1><p>Hex compiles to a native binary and counts references, so there is no collector to wait for.</p><p>This page is a function that gives Html.t, run once at build time.</p></article></main><footer>Written in Hex.</footer></body></html>
+== posts/index.html
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Posts | Site</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/">Home</a><a href="/posts">Posts</a><a href="/about">About</a></nav><main><h1>Posts</h1><ul><li><a href="/posts/hello-hex">Hello, Hex</a></li><li><a href="/posts/one-router">One router, two ways out</a></li><li><a href="/posts/plain-files">Plain files</a></li></ul></main><footer>Written in Hex.</footer></body></html>
+== posts/one-router/index.html
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>One router, two ways out | Site</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/">Home</a><a href="/posts">Posts</a><a href="/about">About</a></nav><main><article><h1>One router, two ways out</h1><p>The router that serves these pages is the one that writes them to a folder.</p><p>A flag chooses between serving and building.</p></article></main><footer>Written in Hex.</footer></body></html>
+== posts/plain-files/index.html
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Plain files | Site</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/">Home</a><a href="/posts">Posts</a><a href="/about">About</a></nav><main><article><h1>Plain files</h1><p>Any static host can serve dist/, because it holds only files.</p></article></main><footer>Written in Hex.</footer></body></html>
+== style.css
+body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 40rem; }
+nav a { margin-right: 1rem; }
+footer { color: #666; margin-top: 3rem; }

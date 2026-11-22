@@ -1,0 +1,22 @@
+// A small site, served or built from one router:
+//
+//   site                        serves it on :8080
+//   site --port 3000
+//   site --build                writes it to dist/
+//   site --build --out-dir www
+
+@deriving(flags)
+type options = {build: bool, port: int, outDir: string}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let defaults = {build: false, port: 8080, outDir: "dist"}
+  let opts =
+    Flag.parse(args, ~defaults)->Error.context("reading the arguments")?
+  if opts.build {
+    Site.build(opts.outDir)?
+    Console.log(`wrote ${opts.outDir}/`)
+    Ok()
+  } else {
+    Site.serve(opts.port)
+  }
+}

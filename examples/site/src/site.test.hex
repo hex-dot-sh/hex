@@ -1,0 +1,70 @@
+// The router with no socket (`Http.test`), and a build in memory
+// (`Fs.withMemory`), so no test touches the disk.
+
+let public = Map.fromEntries([("public/style.css", "body {}")])
+
+let testAPostIsFoundBySlug = () => {
+  let app = App.routes()
+  let found = Http.test(app, Http.Request.get("/posts/hello-hex"))
+  Test.equal(found.status, 200)
+  Test.equal(
+    found->Http.Response.text->String.includes("<h1>Hello, Hex</h1>"),
+    true,
+  )
+  Test.equal(Http.test(app, Http.Request.get("/posts/none")).status, 404)
+  Ok()
+}
+
+let testTheBuildWritesEveryPage = () => {
+  let (built, files) = Fs.withMemory(public, () => Site.build("dist"))
+  Test.equal(built->Result.isOk, true)
+  Test.equal(
+    Map.keys(files),
+    [
+      "dist/about/index.html",
+      "dist/feed.xml",
+      "dist/index.html",
+      "dist/posts/hello-hex/index.html",
+      "dist/posts/index.html",
+      "dist/posts/one-router/index.html",
+      "dist/posts/plain-files/index.html",
+      "dist/style.css",
+      "public/style.css",
+    ],
+  )
+  Test.equal(Map.get(files, "dist/style.css"), Some("body {}"))
+  let page = Map.get(files, "dist/posts/plain-files/index.html")
+  ->Option.getOr("")
+  Test.equal(page->String.includes("<h1>Plain files</h1>"), true)
+  Ok()
+}
+
+let testABuildOfTheServedPagesIsTheSame = () => {
+  let app = App.routes()
+  let (_, files) = Fs.withMemory(public, () => Site.build("dist"))
+  let served = Http.test(app, Http.Request.get("/about"))->Http.Response.text
+  Test.equal(Map.get(files, "dist/about/index.html"), Some(served))
+  Ok()
+}
+
+let testARouteThatFailsNamesItsPath = () => {
+  let app = App.routes()
+  let paths = Array.concat(App.paths(), ["/posts/missing"])
+  let (built, files) = Fs.withMemory(
+    public,
+    () => Http.prerender(app, ~paths, ~outDir="dist"),
+  )
+  Test.equal(
+    built,
+    Error(Http.BadStatus({path: "/posts/missing", status: 404})),
+  )
+  Test.equal(
+    built->Result.mapError(e => `${e}`),
+    Error(
+      `cannot prerender "/posts/missing": no route answers GET /posts/missing (404); add the route, or take the path out of ~paths`,
+    ),
+  )
+  // What came before it is written, and nothing after.
+  Test.equal(Map.has(files, "dist/posts/plain-files/index.html"), true)
+  Ok()
+}

@@ -1,0 +1,23 @@
+// The routes. `Http.serve` runs them, and `Http.prerender` writes what they
+// answer, so a page is written once for both.
+
+let xml = (body: string): Http.response => {
+  ...Http.text(body),
+  headers: Http.Headers.fromArray([("content-type", "application/xml")]),
+}
+
+pub let routes = (): Http.router<string> =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(Pages.home())))
+  ->Http.get("/about", _ => Ok(Http.html(Pages.about())))
+  ->Http.get("/posts", _ => Ok(Http.html(Pages.posts())))
+  ->Http.get("/posts/:slug", req =>
+    switch Posts.find(Http.param(req, "slug")) {
+    | Some(post) => Ok(Http.html(Pages.post(post)))
+    | None => Ok(Http.html(Pages.notFound(), ~status=404))
+    })
+  ->Http.get("/feed.xml", _ => Ok(xml(Pages.feed())))
+
+// What the build writes: the pages, and the post of each slug.
+pub let paths = (): array<string> =>
+  Array.concat(["/", "/about", "/posts", "/feed.xml"], Posts.paths())

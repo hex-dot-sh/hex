@@ -1164,7 +1164,7 @@ cek Linux hanya diperlukan di T226.
     runtime dan 5 contoh doc. Blok §4 sudah di-parse test korpus T18.
     `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
     --quick` lolos di Linux arm64.
-- [ ] **T205: `Http.prerender`** (D123, sesudah T155 dan T204): router
+- [x] **T205: `Http.prerender`** (D123, sesudah T155 dan T204): router
   yang sama dengan `Http.serve` dirender ke folder. Setiap path dipanggil
   seperti `Http.test`: `/` menjadi `index.html`, `/about` menjadi
   `about/index.html`, path berekstensi ditulis apa adanya. Status selain
@@ -1172,6 +1172,36 @@ cek Linux hanya diperlukan di T226.
   halaman, posts dinamis dari daftar path, dan aset dari `public/`, dengan
   `serve` dan `build` dipilih lewat `Flag`. Test: snapshot isi `dist/`,
   route yang gagal, dan path dinamis.
+
+  Catatan hasil (2026-11-22):
+  - **Hex saja** (`lib/hex/Http.hex`): tanpa perubahan runtime atau
+    codegen. `prerender` memanggil `test` (jadi lewat middleware, panic
+    menjadi 500), lalu `Fs.mkdir(~recursive=true)` dan `Fs.writeBytes`,
+    jadi ikut `Fs.withMemory`. Nama file dihitung dengan `Path`.
+  - **API (D164, usulan):** `Http.prerender(app, ~paths, ~outDir)` memberi
+    `result<unit, Http.prerenderError>`: `InvalidPath`, `BadStatus`,
+    `SameFile` dan `Write`, masing-masing dengan path-nya dan kalimat
+    yang menyarankan perbaikan. Segmen didekode persen; `..`, `//`, `?`,
+    `#` dan `%2F` ditolak sebelum router dipanggil; redirect adalah error;
+    dua path untuk satu file adalah error; ditulis satu per satu dan
+    berhenti di error pertama, `outDir` tidak dibersihkan. Stdlib §5 dapat
+    satu baris.
+  - **`examples/site/`:** beranda, `/about`, `/posts`, `/posts/:slug` dari
+    `Posts.all` (daftar path dari `Posts.paths`), `/feed.xml`, dan
+    `public/style.css`. `main` memilih `site` (server, `--port`) atau
+    `site --build [--out-dir dist]` lewat `Flag`; build memanggil
+    `Http.prerender` lalu `Fs.copy("public", outDir)`. Server memberi file
+    `public/` lewat route kecil (`Public.serve`) sampai ada `Http.static`
+    (T216).
+  - **Test:** 1 contoh doc; `prerender_paths_and_errors` (16 build di
+    memori: path dinamis dengan `%20`, `/v1.2` dan `/feed.xml`, trailing
+    slash, dua path satu file, 301, 500, 405, 404, path tanpa `/`, `?`,
+    `//`, `..`, `%2e%2e`, `%2F`, `%zz`, daftar kosong, `outDir` yang
+    bentrok dengan file, dan berhenti di route yang gagal; snapshot) dan
+    `site_example_builds_and_serves` (build dengan kedua backend, snapshot
+    isi folder hasil, build kedua tidak mengubah apa-apa, isi tiap file
+    sama dengan jawaban server untuk path-nya, 404 untuk slug yang tidak
+    ada dan untuk `/..%2f`, dan `hex test` contoh: 4 test).
 - [ ] **T162: Override `Time`, `Env` dan `Log`** (stdlib §7):
   `Time.withFixed` (jam beku dan `sleep` yang dimajukan tangan),
   `Env.withVars` dan `Log.collect`. Override berlaku per task, seperti

@@ -76,6 +76,7 @@ Masih di sini (2026-11-14):
 | D161 | diusulkan | bentuk API `File` dan `Fs.openFile` (T160) |
 | D162 | diusulkan | rincian `Fs` direktori: urutan, folder memori, `remove`, `copy` (T204) |
 | D163 | diusulkan | bentuk API `Process`: `output`, `Failed` untuk kode bukan 0, sinyal bernama, `wait`, `withMock` (T161) |
+| D164 | diusulkan | bentuk `Http.prerender`: error bertipe, nama file untuk setiap path, path yang ditolak, tulis satu per satu (T205) |
 
 ---
 
@@ -4494,4 +4495,57 @@ Masih di sini (2026-11-14):
 - **Yang diubah:** stdlib §4: satu baris tentang `run`, `Failed`, sinyal
   dan `wait`; §7: `withMock` memberi juga daftar proses yang dijalankan.
   Dikerjakan di T161.
+- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+
+## [2026-11-22] D164. Bentuk `Http.prerender`: error, nama file dan urutan tulis
+- **Konteks:** D123 memutuskan `Http.prerender(app, ~paths, ~outDir)`:
+  setiap path dipanggil seperti `Http.test`, `/` menjadi `index.html`,
+  `/about` menjadi `about/index.html`, path berekstensi ditulis apa
+  adanya, dan status selain 200 adalah error yang menunjuk path-nya.
+  Tidak tertulis: tipe hasil dan error, path yang tidak bisa menjadi nama
+  file (`..`, `?`, `%2F`), dua path yang jatuh di file yang sama, apa
+  yang terjadi pada `outDir` yang sudah berisi, apa yang sudah ditulis
+  saat satu route gagal, dan siapa yang menyalin `public/`.
+- **Usulan** (dikerjakan di T205, menunggu persetujuan):
+  - **Hasil:** `result<unit, Http.prerenderError>` dengan `InvalidPath
+    {path, reason}`, `BadStatus {path, status}`, `SameFile {path, other,
+    file}` dan `Write {path, file, error: Fs.fsError}`. Setiap error
+    menyebut path-nya, dan `Show`-nya satu kalimat yang menyarankan
+    perbaikan (untuk 404: tambahkan route atau keluarkan path dari
+    `~paths`). Dipakai dengan `Error.context(...)?` seperti error stdlib
+    lain.
+  - **Nama file:** path dipotong di `/`, setiap segmen didekode persen
+    seperti yang dilakukan host statis sebelum mencari file
+    (`/docs/a%20b` menjadi `docs/a b/index.html`). `/` dan nama tanpa
+    ekstensi menjadi folder dengan `index.html` (`/about/` sama dengan
+    `/about`); nama terakhir yang punya ekstensi menurut `Path.extname`
+    ditulis apa adanya (`/feed.xml`, `/v1.2`). Path yang diakhiri `/`
+    selalu folder.
+  - **Path yang ditolak sebelum router dipanggil** (`InvalidPath`): tidak
+    diawali `/`, memuat `?` atau `#` (query bukan bagian nama file),
+    segmen kosong (`//`), segmen `.` atau `..`, escape persen yang rusak,
+    dan segmen yang setelah didekode memuat `/` (`%2F`). Alasannya
+    keamanan: `~outDir` tidak boleh dilewati.
+  - **Status:** hanya 200 yang ditulis. Redirect (3xx) juga error, tidak
+    diikuti: halaman yang dialihkan tidak punya isi untuk ditulis, dan
+    host statis punya cara sendiri untuk redirect. Alternatif: ikuti
+    redirect dan tulis tujuannya.
+  - **Dua path, satu file** (`/about` dan `/about/`, atau `/about` dan
+    `/about/index.html`) adalah `SameFile`, bukan yang terakhir menang,
+    karena hampir pasti salah ketik atau daftar yang dibuat dua kali.
+  - **Urutan tulis:** satu path demi satu; berhenti di error pertama.
+    File yang sudah ditulis tetap ada, dan isi `outDir` yang lama tidak
+    dihapus: yang ingin build bersih memanggil `Fs.remove(outDir,
+    ~recursive=true)` lebih dulu. Alternatif: menyimpan semua halaman di
+    memori dan menulis hanya kalau semuanya 200 (tidak ada hasil
+    setengah jadi, tetapi seluruh situs ada di memori), atau menghapus
+    `outDir` lebih dulu (berbahaya kalau `outDir` salah).
+  - **Request:** `GET` tanpa header lewat middleware, persis `Http.test`;
+    tidak dikompres. Halaman `Http.html` dirender ke teks.
+  - **`public/`** tidak ditangani `prerender`: program menyalinnya
+    dengan `Fs.copy("public", outDir)` setelahnya, dan server melayaninya
+    dengan route (`Http.static`, T216, belum ada, jadi contoh
+    `examples/site/` menulis route kecil `Public.serve`).
+- **Yang diubah:** stdlib §5: satu baris tentang `Http.prerender`.
+  Dikerjakan di T205.
 - **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.

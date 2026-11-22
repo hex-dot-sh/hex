@@ -12464,3 +12464,174 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let stopped = served.stop();
     assert_eq!(stopped.status, 0, "{}", stopped.stderr);
 }
+
+/// The paths of `Http.prerender`, each in memory (`Fs.withMemory`).
+const PRERENDER_PATHS: &str = r#"let app = Http.router()
+  ->Http.get("/", _ => Ok(Http.text("home")))
+  ->Http.get("/about", _ => Ok(Http.text("about")))
+  ->Http.get("/docs/:name", req => Ok(Http.text(`doc ${Http.param(req, "name")}`)))
+  ->Http.get("/v1.2", _ => Ok(Http.text("ver")))
+  ->Http.get("/feed.xml", _ => Ok(Http.text("<feed/>")))
+  ->Http.get("/old", _ => Ok(Http.text("", ~status=301)))
+  ->Http.get("/boom", _ => Ok(Http.text("x", ~status=500)))
+  ->Http.post("/form", _ => Ok(Http.text("posted")))
+
+let build = (paths: array<string>, files: Map.t<string, string>) => {
+  let (res, after) = Fs.withMemory(files, () => Http.prerender(app, ~paths, ~outDir="dist"))
+  Console.log(res)
+  Console.log(Map.keys(after))
+  switch res {
+  | Error(e) => Console.log(`${e}`)
+  | Ok(_) => ()
+  }
+}
+
+pub let main = (_a: array<string>): result<unit, Error.t> => {
+  build(["/", "/about", "/docs/a%20b", "/feed.xml", "/v1.2"], Map.make())
+  build(["/", "/about", "/about/"], Map.make())
+  build(["/about", "/about/index.html"], Map.make())
+  build(["/old"], Map.make())
+  build(["/boom"], Map.make())
+  build(["/form"], Map.make())
+  build(["about"], Map.make())
+  build(["/a?x=1"], Map.make())
+  build(["/a//b"], Map.make())
+  build(["/a/../b"], Map.make())
+  build(["/docs/%2e%2e"], Map.make())
+  build(["/docs/a%2Fb"], Map.make())
+  build(["/docs/%zz"], Map.make())
+  build([], Map.make())
+  build(["/about"], Map.fromEntries([("dist", "a file")]))
+  build(["/", "/gone", "/about"], Map.make())
+  Ok()
+}"#;
+
+#[test]
+fn prerender_paths_and_errors() {
+    // T205 (stdlib §5, D123, D164): `Http.prerender` writes what the
+    // router answers. `/` is `index.html`, a name is a folder with one,
+    // and a name with an extension stays; a path is cut at its slashes
+    // and each name is decoded, as a static host looks for it. A status
+    // other than 200 names the path and what to change, the paths that
+    // cannot be file names are refused before the router is asked, and
+    // two paths for one file, or a folder that cannot be made, are
+    // errors that name the path.
+    let run = run("prerender_paths", PRERENDER_PATHS, &[]);
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(run.status, 0);
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// Every file under `dir`, with its text, in the order of its path.
+fn tree_text(dir: &Path) -> String {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string();
+                out.push((name, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    files
+        .iter()
+        .map(|(name, text)| format!("== {name}\n{}\n", text.trim_end()))
+        .collect()
+}
+
+#[test]
+fn site_example_builds_and_serves() {
+    // T205: `examples/site` as written. The same router serves and
+    // builds, chosen by `--build`: the files of `dist/` are the ones the
+    // server answers for the same paths (the pages, the feed and
+    // `public/`), a post with a slug nobody listed is a 404 in both, and
+    // `hex test` runs its tests (the build and a failing route in memory).
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/site");
+    let dir = workdir("site_example");
+    copy_tree(&source, &dir);
+    let _ = std::fs::remove_file(dir.join("site"));
+    let built = build_command().current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+
+    let ran = Command::new(dir.join("site"))
+        .args(["--build", "--out-dir", "www"])
+        .env("HEX_LEAK_CHECK", "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "wrote www/\n");
+    assert!(ran.status.success());
+    let tree = tree_text(&dir.join("www"));
+    insta::assert_snapshot!(tree);
+
+    // A second build over the first changes nothing.
+    let again = Command::new(dir.join("site"))
+        .args(["--build", "--out-dir", "www"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(again.status.success());
+    assert_eq!(tree_text(&dir.join("www")), tree);
+
+    // The server answers the same: each file of the build is what the
+    // server sends for its address.
+    let port = free_port();
+    let child = Command::new(dir.join("site"))
+        .args(["--port", &port.to_string()])
+        .env("HEX_LEAK_CHECK", "1")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let served = Served::wait(child, port, workdir("site_served"));
+    let get = |path: &str| {
+        let (head, body, _) = answer_of(
+            port,
+            &format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"),
+        );
+        (head, String::from_utf8(body).unwrap())
+    };
+    for (path, file) in [
+        ("/", "index.html"),
+        ("/about", "about/index.html"),
+        ("/posts", "posts/index.html"),
+        ("/posts/one-router", "posts/one-router/index.html"),
+        ("/feed.xml", "feed.xml"),
+        ("/style.css", "style.css"),
+    ] {
+        let (head, body) = get(path);
+        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+        let written = std::fs::read_to_string(dir.join("www").join(file)).unwrap();
+        assert_eq!(body, written, "{path}");
+    }
+    let (head, _) = get("/posts/none");
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    let (head, _) = get("/..%2fhex.toml");
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert_eq!(stopped.stderr, "");
+
+    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&tested);
+    assert!(tested.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("4 tests"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

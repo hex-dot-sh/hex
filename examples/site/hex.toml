@@ -1,0 +1,4 @@
+[package]
+name = "site"
+version = "0.1.0"
+hex = "0.1"

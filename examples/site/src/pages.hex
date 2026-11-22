@@ -1,0 +1,84 @@
+// The pages, as plain functions that give `Html.t`.
+
+open Html
+
+let layout = (~title: string, children: array<Html.t>) =>
+  html(
+    [lang("en")],
+    [
+      head(
+        [],
+        [
+          meta([charset("utf-8")]),
+          Html.title([], [text(`${title} | Site`)]),
+          link([rel("stylesheet"), href("/style.css")]),
+        ],
+      ),
+      body(
+        [],
+        [
+          nav(
+            [],
+            [
+              a([href("/")], [text("Home")]),
+              a([href("/posts")], [text("Posts")]),
+              a([href("/about")], [text("About")]),
+            ],
+          ),
+          main([], children),
+          footer([], [text("Written in Hex.")]),
+        ],
+      ),
+    ],
+  )
+
+pub let home = () =>
+  layout(
+    ~title="Home",
+    [
+      h1([], [text("A small site")]),
+      p([], [text("Pages, posts and a stylesheet, from one router.")]),
+    ],
+  )
+
+pub let about = () =>
+  layout(
+    ~title="About",
+    [
+      h1([], [text("About")]),
+      p([], [text("The same program serves this site and builds it.")]),
+    ],
+  )
+
+let item = (post: Posts.post) =>
+  li([], [a([href(`/posts/${post.slug}`)], [text(post.title)])])
+
+pub let posts = () =>
+  layout(
+    ~title="Posts",
+    [h1([], [text("Posts")]), ul([], Posts.all->Array.map(item))],
+  )
+
+pub let post = (post: Posts.post) =>
+  layout(
+    ~title=post.title,
+    [
+      article(
+        [],
+        [
+          h1([], [text(post.title)]),
+          fragment(post.paragraphs->Array.map(para => p([], [text(para)]))),
+        ],
+      ),
+    ],
+  )
+
+pub let notFound = () =>
+  layout(~title="Not found", [h1([], [text("Not found")])])
+
+/** The feed: XML, so a path with an extension. */
+pub let feed = (): string => {
+  let entry = (post: Posts.post) =>
+    `<entry><title>${post.title}</title><link href="/posts/${post.slug}"/></entry>`
+  `<feed>${Posts.all->Array.map(entry)->Array.join("")}</feed>\n`
+}

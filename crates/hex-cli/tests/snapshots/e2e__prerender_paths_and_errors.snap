@@ -1,0 +1,50 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+Ok()
+["dist/about/index.html", "dist/docs/a b/index.html", "dist/feed.xml", "dist/index.html", "dist/v1.2"]
+Error(cannot prerender "/about/": it would write dist/about/index.html, which "/about" already wrote; list only one of them)
+["dist/about/index.html", "dist/index.html"]
+cannot prerender "/about/": it would write dist/about/index.html, which "/about" already wrote; list only one of them
+Error(cannot prerender "/about/index.html": it would write dist/about/index.html, which "/about" already wrote; list only one of them)
+["dist/about/index.html"]
+cannot prerender "/about/index.html": it would write dist/about/index.html, which "/about" already wrote; list only one of them
+Error(cannot prerender "/old": it redirects (301); prerender writes only what answers 200, so list the page it redirects to instead)
+[]
+cannot prerender "/old": it redirects (301); prerender writes only what answers 200, so list the page it redirects to instead
+Error(cannot prerender "/boom": the handler failed (500); the log above has the cause)
+[]
+cannot prerender "/boom": the handler failed (500); the log above has the cause
+Error(cannot prerender "/form": the route does not take GET (405); a page is written from what GET answers)
+[]
+cannot prerender "/form": the route does not take GET (405); a page is written from what GET answers
+Error(cannot prerender "about": a path starts with "/")
+[]
+cannot prerender "about": a path starts with "/"
+Error(cannot prerender "/a?x=1": give the path alone: a query or a fragment is not part of a file name)
+[]
+cannot prerender "/a?x=1": give the path alone: a query or a fragment is not part of a file name
+Error(cannot prerender "/a//b": it has an empty segment ("//"); write the path with one "/" between names)
+[]
+cannot prerender "/a//b": it has an empty segment ("//"); write the path with one "/" between names
+Error(cannot prerender "/a/../b": ".." would leave ~outDir or repeat a folder; write the path without it)
+[]
+cannot prerender "/a/../b": ".." would leave ~outDir or repeat a folder; write the path without it
+Error(cannot prerender "/docs/%2e%2e": ".." would leave ~outDir or repeat a folder; write the path without it)
+[]
+cannot prerender "/docs/%2e%2e": ".." would leave ~outDir or repeat a folder; write the path without it
+Error(cannot prerender "/docs/a%2Fb": "a%2Fb" decodes to a name with a slash in it)
+[]
+cannot prerender "/docs/a%2Fb": "a%2Fb" decodes to a name with a slash in it
+Error(cannot prerender "/docs/%zz": "%zz" is not a valid percent-encoding)
+[]
+cannot prerender "/docs/%zz": "%zz" is not a valid percent-encoding
+Ok()
+[]
+Error(cannot prerender "/about": writing dist/about failed with Other("dist/about: Not a directory"); check that ~outDir can be written)
+["dist"]
+cannot prerender "/about": writing dist/about failed with Other("dist/about: Not a directory"); check that ~outDir can be written
+Error(cannot prerender "/gone": no route answers GET /gone (404); add the route, or take the path out of ~paths)
+["dist/index.html"]
+cannot prerender "/gone": no route answers GET /gone (404); add the route, or take the path out of ~paths

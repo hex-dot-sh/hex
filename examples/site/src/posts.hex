@@ -1,0 +1,38 @@
+// The posts of the site. The list is the only place that names them: the
+// router asks it for one by slug, and `paths` gives `Http.prerender` the
+// address of each.
+
+pub type post = {slug: string, title: string, paragraphs: array<string>}
+
+pub let all: array<post> = [
+  {
+    slug: "hello-hex",
+    title: "Hello, Hex",
+    paragraphs: [
+      "Hex compiles to a native binary and counts references, so there is no collector to wait for.",
+      "This page is a function that gives Html.t, run once at build time.",
+    ],
+  },
+  {
+    slug: "one-router",
+    title: "One router, two ways out",
+    paragraphs: [
+      "The router that serves these pages is the one that writes them to a folder.",
+      "A flag chooses between serving and building.",
+    ],
+  },
+  {
+    slug: "plain-files",
+    title: "Plain files",
+    paragraphs: [
+      "Any static host can serve dist/, because it holds only files.",
+    ],
+  },
+]
+
+/** The post with this slug, if there is one. */
+pub let find = (slug: string): option<post> =>
+  all->Array.find(p => p.slug == slug)
+
+/** The address of each post: what `/posts/:slug` is asked for. */
+pub let paths = (): array<string> => all->Array.map(p => `/posts/${p.slug}`)
