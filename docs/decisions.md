@@ -71,6 +71,7 @@ Masih di sini (2026-11-14):
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
 | D156 | terbuka | `Env.all` dan `Env.load<'a>` bertipe lewat `@deriving(Json, Validate)` (M7, sesudah D154) |
 | D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
+| D158 | diputuskan | bentuk API `Regex` (T157) |
 
 ---
 
@@ -4127,3 +4128,68 @@ Masih di sini (2026-11-14):
   berjalan saat itu juga, jadi `escape.rs` hanya mendapat pesan error
   untuk tahap `Iter`. Yang diubah di checker: nilai bertipe alias
   `opaque` atas fungsi bisa dipanggil di file tipenya sendiri.
+
+## [2026-11-22] D158. Bentuk API `Regex`: flag bertipe, tanpa `g` dan `u`, dan letak `match`
+- **Konteks:** stdlib §6 dan D108 menulis `Regex.make(pattern, ~flags)`
+  dengan flag `g`, `i`, `m`, `s`, `u`, lalu `test`, `exec`,
+  `String.match`, `matchAll`, `replaceRegex` dan `split`. Saat T157
+  mulai dikerjakan, tiga hal tidak bisa ditulis apa adanya:
+  - **Letak.** `String` ada di `lib/core`, yang tidak boleh menyebut
+    modul `hex/...` (D136), jadi `String.match` dan kawan-kawannya tidak
+    bisa memakai `Regex.t`. ReScript bisa (`String.replaceRegExp`) karena
+    `RegExp` bawaan JS.
+  - **`g`.** `exec` dengan `g` di JS maju lewat `lastIndex`, state yang
+    berubah; nilai Hex immutable. `String.match` di JS memberi tipe yang
+    berbeda dengan dan tanpa `g`, dan tipe Hex tidak bisa begitu.
+  - **Flag sebagai string** (`~flags="gi"`) tidak bertipe: salah ketik
+    (`"gx"`) dan flag ganda baru ketahuan saat program jalan.
+  Go dan Rust (RE2, linear) memakai fungsi terpisah untuk satu dan semua
+  match (`FindString`/`FindAllString`, `find`/`find_iter`,
+  `replace`/`replace_all`), bukan flag.
+- **Opsi flag:** (a) argumen berlabel per flag; (b) array variant
+  `~flags=[Regex.IgnoreCase]`, yang bisa berisi duplikat dan urutannya
+  tidak berarti; (c) record opsi, yang harus ditulis lengkap karena
+  record tidak punya nilai bawaan.
+- **Keputusan:**
+  - **`Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`**
+    memberi `result<Regex.t, regexError>`. Nama labelnya nama properti
+    `RegExp` di JS. Flag juga bisa ditulis untuk sebagian pola
+    (`(?i:...)`, ES2025).
+  - **Tanpa `g`:** satu atau semua dipilih lewat fungsi. `exec` dan
+    `match` memberi match pertama (`option<match>`), `matchAll` semua
+    (`array<match>`), `replace` mengganti yang pertama dan `replaceAll`
+    semuanya, seperti `String.replace` dan `String.replaceAll`. Tidak ada
+    `lastIndex`.
+  - **Tanpa `u`:** string Hex UTF-8, jadi pencocokan selalu per karakter
+    (code point), seperti JS dengan `u`. Sintaks polanya juga sintaks
+    JS dengan `u`, yang ketat: `{`, `}` dan `]` yang lepas, dan escape
+    yang tidak dikenal (`\a`), adalah error.
+  - **Letak dan urutan argumen** mengikuti penerima di JS: `test` dan
+    `exec` mengambil regex dulu (`re->Regex.test(s)`, seperti
+    `re.test(s)`); `match`, `matchAll`, `replace`, `replaceAll` dan
+    `split` mengambil teks dulu (`s->Regex.replace(re, "x")`, seperti
+    `s.replace(re, "x")`). Semuanya di modul `Regex`.
+  - **`match`** adalah record `{text, index, captures, groups}`: `index`
+    offset byte, seperti `String.indexOf` (D13); `captures` berisi
+    `option<string>` per grup, `None` untuk grup yang tidak ikut;
+    `groups` adalah `Map.t<string, string>` berisi grup bernama yang
+    ikut.
+  - **Teks pengganti** membaca `$&`, `` $` ``, `$'`, `$$`, `$1`–`$99` dan
+    `$<name>` seperti JS (D93 menunda pola ini sampai `Regex`).
+  - **`split`** seperti JS: grup ikut di hasilnya, dan grup yang tidak
+    ikut menjadi `""`.
+  - **Error:** `regexError = InvalidPattern(string) | Unsupported(string)`,
+    dengan `message` dan `Show`. `Unsupported` untuk yang tidak bisa
+    linear (backreference, lookahead, lookbehind) dan pola yang terlalu
+    besar; pesannya menyebut posisi dan alasannya.
+  - **Beda dengan JS yang tersisa:** dengan `multiline`, `^` dan `$`
+    melihat `\n`, `\r` dan `\r\n` sebagai akhir baris; JS juga melihat
+    U+2028 dan U+2029, dan sebuah baris kosong di antara `\r` dan `\n`.
+    Grup di dalam pengulangan menyimpan tangkapan terakhirnya; JS
+    mengosongkannya di setiap putaran dan membuang putaran yang tidak
+    mencocokkan apa pun (`(?:(a)|b)+` pada `"ab"`: Hex `Some("a")`, JS
+    `undefined`). Grup bernama tidak boleh dobel.
+- **Yang diubah:** stdlib §6 (baris `Regex`), D108 tetap untuk nama
+  modul; dikerjakan di T157.
+- **Status:** diputuskan (Damaera, 2026-11-22): opsi (a), tanpa `g` dan
+  `u`, dan letak di `Regex` dengan urutan penerima JS.

@@ -927,11 +927,35 @@ cek Linux hanya diperlukan di T226.
   - `cargo test` penuh lolos. `bench/check.sh --stats-only` tanpa
     perubahan. A/B terhadap HEAD: trees 1427 lawan 1443 ms, JSON 162
     lawan 165 ms, ukuran binary sama.
-- [ ] **T157: `Regex`** (stdlib §6, D107, D108): seperti `RegExp`, di atas
+- [x] **T157: `Regex`** (stdlib §6, D107, D108, D158): seperti `RegExp`, di atas
   crate `regex`. Pola yang tidak bisa dijalankan dengan semantik RE2
   (backreference, lookaround) memberi `Error` yang menyebut alasannya.
   Test: tabel kasus dibandingkan dengan Node, grup bernama, dan input
   besar yang tetap linear.
+
+  Catatan hasil (2026-11-22):
+  - **API (D158):** `Regex.make(pattern, ~ignoreCase=?, ~multiline=?,
+    ~dotAll=?)`, lalu `test` dan `exec` (regex dulu), dan `match`,
+    `matchAll`, `replace`, `replaceAll` dan `split` (teks dulu). Tanpa
+    `g` dan `u`; `match` adalah record `{text, index, captures,
+    groups}` dengan offset byte.
+  - **Runtime** (`hex-runtime/src/regex.rs`, ditulis dengan `hex-ffi`):
+    pola JS (sintaks `u`) diterjemahkan ke sintaks crate `regex`, setiap
+    karakter ditulis ter-escape; `.`, `\d`, `\w`, `\s`, `\b`, kelas,
+    `^`/`$` dengan `multiline` dan modifier `(?ims-ims:` mengikuti JS.
+    Loop `exec`, teks pengganti `$`, dan `split` ditulis seperti di spec
+    JS. Nilai compile adalah `#[opaque]`, dilepas bersama `Regex.t`
+    terakhir.
+  - **`hex-ffi`:** parameter `&str` sekarang dipinjam, tidak disalin
+    (`hex_ffi::str_of`), supaya `Regex.test` pada input besar tidak
+    menyalin teksnya setiap kali.
+  - **Test:** 135 pola dibandingkan dengan Node 24 (`regex_like_node`,
+    ditulis oleh `tests/regex_cases.gen.js`): setiap fungsi, grup
+    bernama, Unicode, flag, match kosong, dan 39 pola yang ditolak.
+    Beda yang disengaja (grup di dalam pengulangan, akhir baris dengan
+    `multiline`) di unit test `differences_from_js` dan D158. Input
+    200.000 karakter dengan pola yang eksponensial di Node selesai
+    seketika (`regex_stays_linear_on_big_input`).
 - [ ] **T158: `Toml`** (stdlib §6, D107): `Toml.parse` dan `stringify`
   dengan nilai `Toml.t`, seperti `Json.t`, dan pembacaan `hex.toml`
   lewat modul yang sama. Test: suite resmi `toml-test` untuk kasus valid

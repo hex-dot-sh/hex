@@ -42,5 +42,7 @@ tz-rs = "0.7"
 # `Sqlite` (T226, D136 point 7, D147): SQLite itself, built with the
 # runtime. A program that does not call it does not hold it.
 rusqlite = { version = "0.42", features = ["bundled"] }
+# `Regex` (T157, D107): JS patterns, translated and run in linear time.
+regex = "1.13"
 # `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
 hex-ffi = { path = "../hex-ffi" }

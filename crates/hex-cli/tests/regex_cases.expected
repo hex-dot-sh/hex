@@ -1,0 +1,615 @@
+1 test true
+1 exec {"text":"abc","index":1,"captures":[],"groups":[]}
+1 matchAll [{"text":"abc","index":1,"captures":[],"groups":[]},{"text":"abc","index":4,"captures":[],"groups":[]}]
+1 replace "x[abc|$1|$2|$<y>|x|abc|$|$0|$9|$<]abc"
+1 replaceAll "x[abc|$1|$2|$<y>|x|abc|$|$0|$9|$<][abc|$1|$2|$<y>|xabc||$|$0|$9|$<]"
+1 split ["x","",""]
+2 test true
+2 exec {"text":"abc","index":0,"captures":[],"groups":[]}
+2 matchAll [{"text":"abc","index":0,"captures":[],"groups":[]},{"text":"aéc","index":18,"captures":[],"groups":[]}]
+2 replace "[abc|$1|$2|$<y>|| a\nc a\rc a c aéc|$|$0|$9|$<] a\nc a\rc a c aéc"
+2 replaceAll "[abc|$1|$2|$<y>|| a\nc a\rc a c aéc|$|$0|$9|$<] a\nc a\rc a c [aéc|$1|$2|$<y>|abc a\nc a\rc a c ||$|$0|$9|$<]"
+2 split [""," a\nc a\rc a c ",""]
+3 test true
+3 exec {"text":"a\nc","index":0,"captures":[],"groups":[]}
+3 matchAll [{"text":"a\nc","index":0,"captures":[],"groups":[]},{"text":"a\rc","index":4,"captures":[],"groups":[]},{"text":"a c","index":8,"captures":[],"groups":[]}]
+3 replace "[a\nc|$1|$2|$<y>|| a\rc a c|$|$0|$9|$<] a\rc a c"
+3 replaceAll "[a\nc|$1|$2|$<y>|| a\rc a c|$|$0|$9|$<] [a\rc|$1|$2|$<y>|a\nc | a c|$|$0|$9|$<] [a c|$1|$2|$<y>|a\nc a\rc ||$|$0|$9|$<]"
+3 split [""," "," ",""]
+4 test true
+4 exec {"text":"12","index":1,"captures":[],"groups":[]}
+4 matchAll [{"text":"12","index":1,"captures":[],"groups":[]},{"text":"345","index":4,"captures":[],"groups":[]}]
+4 replace "a[12|$1|$2|$<y>|a|b345|$|$0|$9|$<]b345"
+4 replaceAll "a[12|$1|$2|$<y>|a|b345|$|$0|$9|$<]b[345|$1|$2|$<y>|a12b||$|$0|$9|$<]"
+4 split ["a","b",""]
+5 test true
+5 exec {"text":"a","index":0,"captures":[],"groups":[]}
+5 matchAll [{"text":"a","index":0,"captures":[],"groups":[]},{"text":"b","index":3,"captures":[],"groups":[]}]
+5 replace "[a|$1|$2|$<y>||12b345|$|$0|$9|$<]12b345"
+5 replaceAll "[a|$1|$2|$<y>||12b345|$|$0|$9|$<]12[b|$1|$2|$<y>|a12|345|$|$0|$9|$<]345"
+5 split ["","12","345"]
+6 test true
+6 exec {"text":"h","index":0,"captures":[],"groups":[]}
+6 matchAll [{"text":"h","index":0,"captures":[],"groups":[]},{"text":"llo","index":3,"captures":[],"groups":[]},{"text":"w","index":7,"captures":[],"groups":[]},{"text":"rld_1","index":10,"captures":[],"groups":[]}]
+6 replace "[h|$1|$2|$<y>||éllo wörld_1|$|$0|$9|$<]éllo wörld_1"
+6 replaceAll "[h|$1|$2|$<y>||éllo wörld_1|$|$0|$9|$<]é[llo|$1|$2|$<y>|hé| wörld_1|$|$0|$9|$<] [w|$1|$2|$<y>|héllo |örld_1|$|$0|$9|$<]ö[rld_1|$1|$2|$<y>|héllo wö||$|$0|$9|$<]"
+6 split ["","é"," ","ö",""]
+7 test true
+7 exec {"text":"é","index":1,"captures":[],"groups":[]}
+7 matchAll [{"text":"é","index":1,"captures":[],"groups":[]},{"text":" ","index":6,"captures":[],"groups":[]},{"text":"ö","index":8,"captures":[],"groups":[]}]
+7 replace "h[é|$1|$2|$<y>|h|llo wörld_1|$|$0|$9|$<]llo wörld_1"
+7 replaceAll "h[é|$1|$2|$<y>|h|llo wörld_1|$|$0|$9|$<]llo[ |$1|$2|$<y>|héllo|wörld_1|$|$0|$9|$<]w[ö|$1|$2|$<y>|héllo w|rld_1|$|$0|$9|$<]rld_1"
+7 split ["h","llo","w","rld_1"]
+8 test true
+8 exec {"text":" \t\n\u000b\f\r  　﻿","index":1,"captures":[],"groups":[]}
+8 matchAll [{"text":" \t\n\u000b\f\r  　﻿","index":1,"captures":[],"groups":[]}]
+8 replace "a[ \t\n\u000b\f\r  　﻿|$1|$2|$<y>|a|bc|$|$0|$9|$<]bc"
+8 replaceAll "a[ \t\n\u000b\f\r  　﻿|$1|$2|$<y>|a|bc|$|$0|$9|$<]bc"
+8 split ["a","bc"]
+9 test true
+9 exec {"text":"a","index":0,"captures":[],"groups":[]}
+9 matchAll [{"text":"a","index":0,"captures":[],"groups":[]},{"text":"bc","index":2,"captures":[],"groups":[]}]
+9 replace "[a|$1|$2|$<y>|| bc|$|$0|$9|$<] bc"
+9 replaceAll "[a|$1|$2|$<y>|| bc|$|$0|$9|$<] [bc|$1|$2|$<y>|a ||$|$0|$9|$<]"
+9 split [""," ",""]
+10 test true
+10 exec {"text":"foo","index":0,"captures":[],"groups":[]}
+10 matchAll [{"text":"foo","index":0,"captures":[],"groups":[]},{"text":"foo","index":14,"captures":[],"groups":[]}]
+10 replace "[foo|$1|$2|$<y>|| food afoo foo|$|$0|$9|$<] food afoo foo"
+10 replaceAll "[foo|$1|$2|$<y>|| food afoo foo|$|$0|$9|$<] food afoo [foo|$1|$2|$<y>|foo food afoo ||$|$0|$9|$<]"
+10 split [""," food afoo ",""]
+11 test true
+11 exec {"text":"oo","index":5,"captures":[],"groups":[]}
+11 matchAll [{"text":"oo","index":5,"captures":[],"groups":[]},{"text":"oo","index":10,"captures":[],"groups":[]}]
+11 replace "foo f[oo|$1|$2|$<y>|foo f|d boot|$|$0|$9|$<]d boot"
+11 replaceAll "foo f[oo|$1|$2|$<y>|foo f|d boot|$|$0|$9|$<]d b[oo|$1|$2|$<y>|foo food b|t|$|$0|$9|$<]t"
+11 split ["foo f","d b","t"]
+12 test true
+12 exec {"text":"é","index":4,"captures":[],"groups":[]}
+12 matchAll [{"text":"é","index":4,"captures":[],"groups":[]}]
+12 replace "é x[é|$1|$2|$<y>|é x||$|$0|$9|$<]"
+12 replaceAll "é x[é|$1|$2|$<y>|é x||$|$0|$9|$<]"
+12 split ["é x",""]
+13 test true
+13 exec {"text":"bca","index":2,"captures":[],"groups":[]}
+13 matchAll [{"text":"bca","index":2,"captures":[],"groups":[]}]
+13 replace "xx[bca|$1|$2|$<y>|xx|xx|$|$0|$9|$<]xx"
+13 replaceAll "xx[bca|$1|$2|$<y>|xx|xx|$|$0|$9|$<]xx"
+13 split ["xx","xx"]
+14 test true
+14 exec {"text":"xyz","index":2,"captures":[],"groups":[]}
+14 matchAll [{"text":"xyz","index":2,"captures":[],"groups":[]}]
+14 replace "ab[xyz|$1|$2|$<y>|ab|c|$|$0|$9|$<]c"
+14 replaceAll "ab[xyz|$1|$2|$<y>|ab|c|$|$0|$9|$<]c"
+14 split ["ab","c"]
+15 test true
+15 exec {"text":"a-e-","index":0,"captures":[],"groups":[]}
+15 matchAll [{"text":"a-e-","index":0,"captures":[],"groups":[]}]
+15 replace "[a-e-|$1|$2|$<y>||d|$|$0|$9|$<]d"
+15 replaceAll "[a-e-|$1|$2|$<y>||d|$|$0|$9|$<]d"
+15 split ["","d"]
+16 test true
+16 exec {"text":"-a-","index":1,"captures":[],"groups":[]}
+16 matchAll [{"text":"-a-","index":1,"captures":[],"groups":[]}]
+16 replace "x[-a-|$1|$2|$<y>|x||$|$0|$9|$<]"
+16 replaceAll "x[-a-|$1|$2|$<y>|x||$|$0|$9|$<]"
+16 split ["x",""]
+17 test true
+17 exec {"text":"[]]","index":1,"captures":[],"groups":[]}
+17 matchAll [{"text":"[]]","index":1,"captures":[],"groups":[]}]
+17 replace "a[[]]|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+17 replaceAll "a[[]]|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+17 split ["a","b"]
+18 test true
+18 exec {"text":"1.25","index":1,"captures":[],"groups":[]}
+18 matchAll [{"text":"1.25","index":1,"captures":[],"groups":[]}]
+18 replace "v[1.25|$1|$2|$<y>|v|x|$|$0|$9|$<]x"
+18 replaceAll "v[1.25|$1|$2|$<y>|v|x|$|$0|$9|$<]x"
+18 split ["v","x"]
+19 test true
+19 exec {"text":"my-slug_1","index":0,"captures":[],"groups":[]}
+19 matchAll [{"text":"my-slug_1","index":0,"captures":[],"groups":[]}]
+19 replace "[my-slug_1|$1|$2|$<y>||!|$|$0|$9|$<]!"
+19 replaceAll "[my-slug_1|$1|$2|$<y>||!|$|$0|$9|$<]!"
+19 split ["","!"]
+20 test true
+20 exec {"text":"\n","index":0,"captures":[],"groups":[]}
+20 matchAll [{"text":"\n","index":0,"captures":[],"groups":[]}]
+20 replace "[\n|$1|$2|$<y>|||$|$0|$9|$<]"
+20 replaceAll "[\n|$1|$2|$<y>|||$|$0|$9|$<]"
+20 split ["",""]
+21 test true
+21 exec {"text":"\n","index":0,"captures":[],"groups":[]}
+21 matchAll [{"text":"\n","index":0,"captures":[],"groups":[]},{"text":"x","index":1,"captures":[],"groups":[]}]
+21 replace "[\n|$1|$2|$<y>||x|$|$0|$9|$<]x"
+21 replaceAll "[\n|$1|$2|$<y>||x|$|$0|$9|$<][x|$1|$2|$<y>|\n||$|$0|$9|$<]"
+21 split ["","",""]
+22 test false
+22 exec null
+22 matchAll []
+22 replace "a"
+22 replaceAll "a"
+22 split ["a"]
+23 test true
+23 exec {"text":"\b","index":1,"captures":[],"groups":[]}
+23 matchAll [{"text":"\b","index":1,"captures":[],"groups":[]}]
+23 replace "a[\b|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+23 replaceAll "a[\b|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+23 split ["a","b"]
+24 test true
+24 exec {"text":"\n","index":1,"captures":[],"groups":[]}
+24 matchAll [{"text":"\n","index":1,"captures":[],"groups":[]}]
+24 replace "a[\n|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+24 replaceAll "a[\n|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+24 split ["a","b"]
+25 test true
+25 exec {"text":"ABC","index":0,"captures":[],"groups":[]}
+25 matchAll [{"text":"ABC","index":0,"captures":[],"groups":[]}]
+25 replace "[ABC|$1|$2|$<y>|||$|$0|$9|$<]"
+25 replaceAll "[ABC|$1|$2|$<y>|||$|$0|$9|$<]"
+25 split ["",""]
+26 test true
+26 exec {"text":"😀😀","index":1,"captures":[],"groups":[]}
+26 matchAll [{"text":"😀😀","index":1,"captures":[],"groups":[]}]
+26 replace "a[😀😀|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+26 replaceAll "a[😀😀|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+26 split ["a","b"]
+27 test true
+27 exec {"text":"😀","index":1,"captures":[],"groups":[]}
+27 matchAll [{"text":"😀","index":1,"captures":[],"groups":[]}]
+27 replace "a[😀|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+27 replaceAll "a[😀|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+27 split ["a","b"]
+28 test true
+28 exec {"text":"\u0000","index":1,"captures":[],"groups":[]}
+28 matchAll [{"text":"\u0000","index":1,"captures":[],"groups":[]}]
+28 replace "a[\u0000|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+28 replaceAll "a[\u0000|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+28 split ["a","b"]
+29 test true
+29 exec {"text":"\t\n\u000b\f\r","index":0,"captures":[],"groups":[]}
+29 matchAll [{"text":"\t\n\u000b\f\r","index":0,"captures":[],"groups":[]}]
+29 replace "[\t\n\u000b\f\r|$1|$2|$<y>|||$|$0|$9|$<]"
+29 replaceAll "[\t\n\u000b\f\r|$1|$2|$<y>|||$|$0|$9|$<]"
+29 split ["",""]
+30 test true
+30 exec {"text":"^$\\.*+?()[]{}|/","index":0,"captures":[],"groups":[]}
+30 matchAll [{"text":"^$\\.*+?()[]{}|/","index":0,"captures":[],"groups":[]}]
+30 replace "[^$\\.*+?()[]{}|/|$1|$2|$<y>|||$|$0|$9|$<]"
+30 replaceAll "[^$\\.*+?()[]{}|/|$1|$2|$<y>|||$|$0|$9|$<]"
+30 split ["",""]
+31 test true
+31 exec {"text":"a/b","index":0,"captures":[],"groups":[]}
+31 matchAll [{"text":"a/b","index":0,"captures":[],"groups":[]}]
+31 replace "[a/b|$1|$2|$<y>|||$|$0|$9|$<]"
+31 replaceAll "[a/b|$1|$2|$<y>|||$|$0|$9|$<]"
+31 split ["",""]
+32 test true
+32 exec {"text":"&&","index":1,"captures":[],"groups":[]}
+32 matchAll [{"text":"&&","index":1,"captures":[],"groups":[]},{"text":"~~","index":4,"captures":[],"groups":[]},{"text":"--","index":7,"captures":[],"groups":[]}]
+32 replace "a[&&|$1|$2|$<y>|a|b~~c--|$|$0|$9|$<]b~~c--"
+32 replaceAll "a[&&|$1|$2|$<y>|a|b~~c--|$|$0|$9|$<]b[~~|$1|$2|$<y>|a&&b|c--|$|$0|$9|$<]c[--|$1|$2|$<y>|a&&b~~c||$|$0|$9|$<]"
+32 split ["a","b","c",""]
+33 test true
+33 exec {"text":"ab","index":0,"captures":[],"groups":[]}
+33 matchAll [{"text":"ab","index":0,"captures":[],"groups":[]},{"text":"éñ中","index":3,"captures":[],"groups":[]}]
+33 replace "[ab|$1|$2|$<y>||1éñ中😀|$|$0|$9|$<]1éñ中😀"
+33 replaceAll "[ab|$1|$2|$<y>||1éñ中😀|$|$0|$9|$<]1[éñ中|$1|$2|$<y>|ab1|😀|$|$0|$9|$<]😀"
+33 split ["","1","😀"]
+34 test true
+34 exec {"text":"1","index":2,"captures":[],"groups":[]}
+34 matchAll [{"text":"1","index":2,"captures":[],"groups":[]},{"text":"😀","index":10,"captures":[],"groups":[]}]
+34 replace "ab[1|$1|$2|$<y>|ab|éñ中😀|$|$0|$9|$<]éñ中😀"
+34 replaceAll "ab[1|$1|$2|$<y>|ab|éñ中😀|$|$0|$9|$<]éñ中[😀|$1|$2|$<y>|ab1éñ中||$|$0|$9|$<]"
+34 split ["ab","éñ中",""]
+35 test true
+35 exec {"text":"B","index":1,"captures":[],"groups":[]}
+35 matchAll [{"text":"B","index":1,"captures":[],"groups":[]},{"text":"É","index":3,"captures":[],"groups":[]}]
+35 replace "a[B|$1|$2|$<y>|a|cÉ|$|$0|$9|$<]cÉ"
+35 replaceAll "a[B|$1|$2|$<y>|a|cÉ|$|$0|$9|$<]c[É|$1|$2|$<y>|aBc||$|$0|$9|$<]"
+35 split ["a","c",""]
+36 test true
+36 exec {"text":"αβγ","index":4,"captures":[],"groups":[]}
+36 matchAll [{"text":"αβγ","index":4,"captures":[],"groups":[]}]
+36 replace "abc [αβγ|$1|$2|$<y>|abc ||$|$0|$9|$<]"
+36 replaceAll "abc [αβγ|$1|$2|$<y>|abc ||$|$0|$9|$<]"
+36 split ["abc ",""]
+37 test true
+37 exec {"text":"中","index":0,"captures":[],"groups":[]}
+37 matchAll [{"text":"中","index":0,"captures":[],"groups":[]},{"text":"文","index":3,"captures":[],"groups":[]}]
+37 replace "[中|$1|$2|$<y>||文|$|$0|$9|$<]文"
+37 replaceAll "[中|$1|$2|$<y>||文|$|$0|$9|$<][文|$1|$2|$<y>|中||$|$0|$9|$<]"
+37 split ["","",""]
+38 test true
+38 exec {"text":"1.2!","index":1,"captures":[],"groups":[]}
+38 matchAll [{"text":"1.2!","index":1,"captures":[],"groups":[]}]
+38 replace "a[1.2!|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+38 replaceAll "a[1.2!|$1|$2|$<y>|a|b|$|$0|$9|$<]b"
+38 split ["a","b"]
+39 test true
+39 exec {"text":"😀","index":0,"captures":[],"groups":[]}
+39 matchAll [{"text":"😀","index":0,"captures":[],"groups":[]}]
+39 replace "[😀|$1|$2|$<y>|||$|$0|$9|$<]"
+39 replaceAll "[😀|$1|$2|$<y>|||$|$0|$9|$<]"
+39 split ["",""]
+40 test true
+40 exec {"text":"é😀","index":0,"captures":[],"groups":[]}
+40 matchAll [{"text":"é😀","index":0,"captures":[],"groups":[]}]
+40 replace "[é😀|$1|$2|$<y>|||$|$0|$9|$<]"
+40 replaceAll "[é😀|$1|$2|$<y>|||$|$0|$9|$<]"
+40 split ["",""]
+41 test true
+41 exec {"text":"É","index":0,"captures":[],"groups":[]}
+41 matchAll [{"text":"É","index":0,"captures":[],"groups":[]}]
+41 replace "[É|$1|$2|$<y>|||$|$0|$9|$<]"
+41 replaceAll "[É|$1|$2|$<y>|||$|$0|$9|$<]"
+41 split ["",""]
+42 test true
+42 exec {"text":"ABC","index":0,"captures":[],"groups":[]}
+42 matchAll [{"text":"ABC","index":0,"captures":[],"groups":[]}]
+42 replace "[ABC|$1|$2|$<y>|||$|$0|$9|$<]"
+42 replaceAll "[ABC|$1|$2|$<y>|||$|$0|$9|$<]"
+42 split ["",""]
+43 test true
+43 exec {"text":"ß","index":3,"captures":[],"groups":[]}
+43 matchAll [{"text":"ß","index":3,"captures":[],"groups":[]},{"text":"ẞ","index":6,"captures":[],"groups":[]}]
+43 replace "SS [ß|$1|$2|$<y>|SS | ẞ|$|$0|$9|$<] ẞ"
+43 replaceAll "SS [ß|$1|$2|$<y>|SS | ẞ|$|$0|$9|$<] [ẞ|$1|$2|$<y>|SS ß ||$|$0|$9|$<]"
+43 split ["SS "," ",""]
+44 test true
+44 exec {"text":"K","index":0,"captures":[],"groups":[]}
+44 matchAll [{"text":"K","index":0,"captures":[],"groups":[]},{"text":"k","index":2,"captures":[],"groups":[]},{"text":"K","index":4,"captures":[],"groups":[]}]
+44 replace "[K|$1|$2|$<y>|| k K|$|$0|$9|$<] k K"
+44 replaceAll "[K|$1|$2|$<y>|| k K|$|$0|$9|$<] [k|$1|$2|$<y>|K | K|$|$0|$9|$<] [K|$1|$2|$<y>|K k ||$|$0|$9|$<]"
+44 split [""," "," ",""]
+45 test true
+45 exec {"text":"ſ","index":0,"captures":[],"groups":[]}
+45 matchAll [{"text":"ſ","index":0,"captures":[],"groups":[]}]
+45 replace "[ſ|$1|$2|$<y>|||$|$0|$9|$<]"
+45 replaceAll "[ſ|$1|$2|$<y>|||$|$0|$9|$<]"
+45 split ["",""]
+46 test true
+46 exec {"text":"Σ","index":0,"captures":[],"groups":[]}
+46 matchAll [{"text":"Σ","index":0,"captures":[],"groups":[]},{"text":"ς","index":3,"captures":[],"groups":[]}]
+46 replace "[Σ|$1|$2|$<y>|| ς|$|$0|$9|$<] ς"
+46 replaceAll "[Σ|$1|$2|$<y>|| ς|$|$0|$9|$<] [ς|$1|$2|$<y>|Σ ||$|$0|$9|$<]"
+46 split [""," ",""]
+47 test true
+47 exec {"text":"","index":0,"captures":[],"groups":[]}
+47 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"","index":2,"captures":[],"groups":[]},{"text":"","index":6,"captures":[],"groups":[]}]
+47 replace "[|$1|$2|$<y>||é😀|$|$0|$9|$<]é😀"
+47 replaceAll "[|$1|$2|$<y>||é😀|$|$0|$9|$<]é[|$1|$2|$<y>|é|😀|$|$0|$9|$<]😀[|$1|$2|$<y>|é😀||$|$0|$9|$<]"
+47 split ["é","😀"]
+48 test true
+48 exec {"text":"a","index":0,"captures":[],"groups":[]}
+48 matchAll [{"text":"a","index":0,"captures":[],"groups":[]}]
+48 replace "[a|$1|$2|$<y>||b\nab|$|$0|$9|$<]b\nab"
+48 replaceAll "[a|$1|$2|$<y>||b\nab|$|$0|$9|$<]b\nab"
+48 split ["","b\nab"]
+49 test true
+49 exec {"text":"a","index":0,"captures":[],"groups":[]}
+49 matchAll [{"text":"a","index":0,"captures":[],"groups":[]},{"text":"a","index":3,"captures":[],"groups":[]}]
+49 replace "[a|$1|$2|$<y>||b\nab|$|$0|$9|$<]b\nab"
+49 replaceAll "[a|$1|$2|$<y>||b\nab|$|$0|$9|$<]b\n[a|$1|$2|$<y>|ab\n|b|$|$0|$9|$<]b"
+49 split ["","b\n","b"]
+50 test true
+50 exec {"text":"b","index":4,"captures":[],"groups":[]}
+50 matchAll [{"text":"b","index":4,"captures":[],"groups":[]}]
+50 replace "ab\na[b|$1|$2|$<y>|ab\na||$|$0|$9|$<]"
+50 replaceAll "ab\na[b|$1|$2|$<y>|ab\na||$|$0|$9|$<]"
+50 split ["ab\na",""]
+51 test true
+51 exec {"text":"b","index":1,"captures":[],"groups":[]}
+51 matchAll [{"text":"b","index":1,"captures":[],"groups":[]},{"text":"b","index":4,"captures":[],"groups":[]}]
+51 replace "a[b|$1|$2|$<y>|a|\nab|$|$0|$9|$<]\nab"
+51 replaceAll "a[b|$1|$2|$<y>|a|\nab|$|$0|$9|$<]\na[b|$1|$2|$<y>|ab\na||$|$0|$9|$<]"
+51 split ["a","\na",""]
+52 test true
+52 exec {"text":"","index":2,"captures":[],"groups":[]}
+52 matchAll [{"text":"","index":2,"captures":[],"groups":[]}]
+52 replace "a\n[|$1|$2|$<y>|a\n|\nb|$|$0|$9|$<]\nb"
+52 replaceAll "a\n[|$1|$2|$<y>|a\n|\nb|$|$0|$9|$<]\nb"
+52 split ["a\n","\nb"]
+53 test true
+53 exec {"text":"one","index":0,"captures":[],"groups":[]}
+53 matchAll [{"text":"one","index":0,"captures":[],"groups":[]},{"text":"two","index":4,"captures":[],"groups":[]},{"text":"three","index":8,"captures":[],"groups":[]}]
+53 replace "[one|$1|$2|$<y>||\ntwo\nthree|$|$0|$9|$<]\ntwo\nthree"
+53 replaceAll "[one|$1|$2|$<y>||\ntwo\nthree|$|$0|$9|$<]\n[two|$1|$2|$<y>|one\n|\nthree|$|$0|$9|$<]\n[three|$1|$2|$<y>|one\ntwo\n||$|$0|$9|$<]"
+53 split ["","\n","\n",""]
+54 test true
+54 exec {"text":"a","index":2,"captures":[],"groups":[]}
+54 matchAll [{"text":"a","index":2,"captures":[],"groups":[]}]
+54 replace "x\r[a|$1|$2|$<y>|x\r||$|$0|$9|$<]"
+54 replaceAll "x\r[a|$1|$2|$<y>|x\r||$|$0|$9|$<]"
+54 split ["x\r",""]
+55 test true
+55 exec {"text":"x","index":0,"captures":[],"groups":[]}
+55 matchAll [{"text":"x","index":0,"captures":[],"groups":[]}]
+55 replace "[x|$1|$2|$<y>||\ry|$|$0|$9|$<]\ry"
+55 replaceAll "[x|$1|$2|$<y>||\ry|$|$0|$9|$<]\ry"
+55 split ["","\ry"]
+56 test true
+56 exec {"text":"Ab","index":3,"captures":[],"groups":[]}
+56 matchAll [{"text":"Ab","index":3,"captures":[],"groups":[]},{"text":"ab","index":6,"captures":[],"groups":[]}]
+56 replace "AB [Ab|$1|$2|$<y>|AB | ab|$|$0|$9|$<] ab"
+56 replaceAll "AB [Ab|$1|$2|$<y>|AB | ab|$|$0|$9|$<] [ab|$1|$2|$<y>|AB Ab ||$|$0|$9|$<]"
+56 split ["AB "," ",""]
+57 test true
+57 exec {"text":"ab","index":6,"captures":[],"groups":[]}
+57 matchAll [{"text":"ab","index":6,"captures":[],"groups":[]}]
+57 replace "AB Ab [ab|$1|$2|$<y>|AB Ab ||$|$0|$9|$<]"
+57 replaceAll "AB Ab [ab|$1|$2|$<y>|AB Ab ||$|$0|$9|$<]"
+57 split ["AB Ab ",""]
+58 test true
+58 exec {"text":"\na","index":0,"captures":[],"groups":[]}
+58 matchAll [{"text":"\na","index":0,"captures":[],"groups":[]}]
+58 replace "[\na|$1|$2|$<y>|||$|$0|$9|$<]"
+58 replaceAll "[\na|$1|$2|$<y>|||$|$0|$9|$<]"
+58 split ["",""]
+59 test true
+59 exec {"text":"b","index":2,"captures":[],"groups":[]}
+59 matchAll [{"text":"b","index":2,"captures":[],"groups":[]}]
+59 replace "a\n[b|$1|$2|$<y>|a\n||$|$0|$9|$<]"
+59 replaceAll "a\n[b|$1|$2|$<y>|a\n||$|$0|$9|$<]"
+59 split ["a\n",""]
+60 error "invalid"
+61 test true
+61 exec {"text":"","index":0,"captures":[],"groups":[]}
+61 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"aaa","index":1,"captures":[],"groups":[]},{"text":"","index":4,"captures":[],"groups":[]},{"text":"","index":5,"captures":[],"groups":[]}]
+61 replace "[|$1|$2|$<y>||baaab|$|$0|$9|$<]baaab"
+61 replaceAll "[|$1|$2|$<y>||baaab|$|$0|$9|$<]b[aaa|$1|$2|$<y>|b|b|$|$0|$9|$<][|$1|$2|$<y>|baaa|b|$|$0|$9|$<]b[|$1|$2|$<y>|baaab||$|$0|$9|$<]"
+61 split ["b","b"]
+62 test true
+62 exec {"text":"a","index":0,"captures":[],"groups":[]}
+62 matchAll [{"text":"a","index":0,"captures":[],"groups":[]},{"text":"a","index":1,"captures":[],"groups":[]},{"text":"a","index":2,"captures":[],"groups":[]}]
+62 replace "[a|$1|$2|$<y>||aa|$|$0|$9|$<]aa"
+62 replaceAll "[a|$1|$2|$<y>||aa|$|$0|$9|$<][a|$1|$2|$<y>|a|a|$|$0|$9|$<][a|$1|$2|$<y>|aa||$|$0|$9|$<]"
+62 split ["","","",""]
+63 test true
+63 exec {"text":"","index":0,"captures":[],"groups":[]}
+63 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"","index":1,"captures":[],"groups":[]},{"text":"","index":2,"captures":[],"groups":[]}]
+63 replace "[|$1|$2|$<y>||aa|$|$0|$9|$<]aa"
+63 replaceAll "[|$1|$2|$<y>||aa|$|$0|$9|$<]a[|$1|$2|$<y>|a|a|$|$0|$9|$<]a[|$1|$2|$<y>|aa||$|$0|$9|$<]"
+63 split ["a","a"]
+64 test true
+64 exec {"text":"ab","index":0,"captures":[],"groups":[]}
+64 matchAll [{"text":"ab","index":0,"captures":[],"groups":[]}]
+64 replace "[ab|$1|$2|$<y>|||$|$0|$9|$<]"
+64 replaceAll "[ab|$1|$2|$<y>|||$|$0|$9|$<]"
+64 split ["",""]
+65 test true
+65 exec {"text":"aa","index":0,"captures":[],"groups":[]}
+65 matchAll [{"text":"aa","index":0,"captures":[],"groups":[]},{"text":"aa","index":2,"captures":[],"groups":[]}]
+65 replace "[aa|$1|$2|$<y>||aaa|$|$0|$9|$<]aaa"
+65 replaceAll "[aa|$1|$2|$<y>||aaa|$|$0|$9|$<][aa|$1|$2|$<y>|aa|a|$|$0|$9|$<]a"
+65 split ["","","a"]
+66 test true
+66 exec {"text":"aa","index":2,"captures":[],"groups":[]}
+66 matchAll [{"text":"aa","index":2,"captures":[],"groups":[]},{"text":"aaaaa","index":5,"captures":[],"groups":[]}]
+66 replace "a [aa|$1|$2|$<y>|a | aaaaa|$|$0|$9|$<] aaaaa"
+66 replaceAll "a [aa|$1|$2|$<y>|a | aaaaa|$|$0|$9|$<] [aaaaa|$1|$2|$<y>|a aa ||$|$0|$9|$<]"
+66 split ["a "," ",""]
+67 test true
+67 exec {"text":"aaa","index":0,"captures":[],"groups":[]}
+67 matchAll [{"text":"aaa","index":0,"captures":[],"groups":[]},{"text":"aaa","index":3,"captures":[],"groups":[]}]
+67 replace "[aaa|$1|$2|$<y>||aaaa|$|$0|$9|$<]aaaa"
+67 replaceAll "[aaa|$1|$2|$<y>||aaaa|$|$0|$9|$<][aaa|$1|$2|$<y>|aaa|a|$|$0|$9|$<]a"
+67 split ["","","a"]
+68 test true
+68 exec {"text":"aa","index":0,"captures":[],"groups":[]}
+68 matchAll [{"text":"aa","index":0,"captures":[],"groups":[]},{"text":"aa","index":2,"captures":[],"groups":[]},{"text":"aa","index":4,"captures":[],"groups":[]}]
+68 replace "[aa|$1|$2|$<y>||aaaaa|$|$0|$9|$<]aaaaa"
+68 replaceAll "[aa|$1|$2|$<y>||aaaaa|$|$0|$9|$<][aa|$1|$2|$<y>|aa|aaa|$|$0|$9|$<][aa|$1|$2|$<y>|aaaa|a|$|$0|$9|$<]a"
+68 split ["","","","a"]
+69 test true
+69 exec {"text":"b","index":1,"captures":[],"groups":[]}
+69 matchAll [{"text":"b","index":1,"captures":[],"groups":[]}]
+69 replace "a[b|$1|$2|$<y>|a||$|$0|$9|$<]"
+69 replaceAll "a[b|$1|$2|$<y>|a||$|$0|$9|$<]"
+69 split ["a",""]
+70 error "invalid"
+71 test true
+71 exec {"text":"x","index":0,"captures":[],"groups":[]}
+71 matchAll [{"text":"x","index":0,"captures":[],"groups":[]}]
+71 replace "[x|$1|$2|$<y>|||$|$0|$9|$<]"
+71 replaceAll "[x|$1|$2|$<y>|||$|$0|$9|$<]"
+71 split ["",""]
+72 test true
+72 exec {"text":"ababab","index":0,"captures":["ab"],"groups":[]}
+72 matchAll [{"text":"ababab","index":0,"captures":["ab"],"groups":[]}]
+72 replace "[ababab|ab|$2|$<y>|||$|$0|$9|$<]"
+72 replaceAll "[ababab|ab|$2|$<y>|||$|$0|$9|$<]"
+72 split ["","ab",""]
+73 test true
+73 exec {"text":"abab","index":0,"captures":["b"],"groups":[]}
+73 matchAll [{"text":"abab","index":0,"captures":["b"],"groups":[]}]
+73 replace "[abab|b|$2|$<y>|||$|$0|$9|$<]"
+73 replaceAll "[abab|b|$2|$<y>|||$|$0|$9|$<]"
+73 split ["","b",""]
+74 test true
+74 exec {"text":"abcd","index":0,"captures":["bcd"],"groups":[]}
+74 matchAll [{"text":"abcd","index":0,"captures":["bcd"],"groups":[]}]
+74 replace "[abcd|bcd|$2|$<y>|||$|$0|$9|$<]"
+74 replaceAll "[abcd|bcd|$2|$<y>|||$|$0|$9|$<]"
+74 split ["","bcd",""]
+75 test true
+75 exec {"text":"a","index":0,"captures":[],"groups":[]}
+75 matchAll [{"text":"a","index":0,"captures":[],"groups":[]}]
+75 replace "[a|$1|$2|$<y>||b|$|$0|$9|$<]b"
+75 replaceAll "[a|$1|$2|$<y>||b|$|$0|$9|$<]b"
+75 split ["","b"]
+76 test true
+76 exec {"text":"ab","index":0,"captures":[],"groups":[]}
+76 matchAll [{"text":"ab","index":0,"captures":[],"groups":[]}]
+76 replace "[ab|$1|$2|$<y>|||$|$0|$9|$<]"
+76 replaceAll "[ab|$1|$2|$<y>|||$|$0|$9|$<]"
+76 split ["",""]
+77 test true
+77 exec {"text":"b","index":0,"captures":[null,"b"],"groups":[]}
+77 matchAll [{"text":"b","index":0,"captures":[null,"b"],"groups":[]}]
+77 replace "[b||b|$<y>|||$|$0|$9|$<]"
+77 replaceAll "[b||b|$<y>|||$|$0|$9|$<]"
+77 split ["","","b",""]
+78 test true
+78 exec {"text":"2026-11","index":3,"captures":["2026","11"],"groups":[]}
+78 matchAll [{"text":"2026-11","index":3,"captures":["2026","11"],"groups":[]},{"text":"2027-01","index":15,"captures":["2027","01"],"groups":[]}]
+78 replace "on [2026-11|2026|11|$<y>|on | and 2027-01|$|$0|$9|$<] and 2027-01"
+78 replaceAll "on [2026-11|2026|11|$<y>|on | and 2027-01|$|$0|$9|$<] and [2027-01|2027|01|$<y>|on 2026-11 and ||$|$0|$9|$<]"
+78 split ["on ","2026","11"," and ","2027","01",""]
+79 test true
+79 exec {"text":"2026-11","index":3,"captures":["2026","11"],"groups":[["y","2026"],["m","11"]]}
+79 matchAll [{"text":"2026-11","index":3,"captures":["2026","11"],"groups":[["y","2026"],["m","11"]]},{"text":"2027-01","index":15,"captures":["2027","01"],"groups":[["y","2027"],["m","01"]]}]
+79 replace "on 11/2026 and 2027-01"
+79 replaceAll "on 11/2026 and 01/2027"
+79 split ["on ","2026","11"," and ","2027","01",""]
+80 test true
+80 exec {"text":"abc","index":0,"captures":[null,"abc"],"groups":[["n","abc"]]}
+80 matchAll [{"text":"abc","index":0,"captures":[null,"abc"],"groups":[["n","abc"]]},{"text":"2026","index":4,"captures":["2026",null],"groups":[["y","2026"]]}]
+80 replace "<,abc,> 2026"
+80 replaceAll "<,abc,> <2026,,>"
+80 split ["","","abc"," ","2026","",""]
+81 test true
+81 exec {"text":"abc","index":0,"captures":["a","b","c"],"groups":[["$x","a"],["_y1","b"],["é","c"]]}
+81 matchAll [{"text":"abc","index":0,"captures":["a","b","c"],"groups":[["$x","a"],["_y1","b"],["é","c"]]}]
+81 replace "abc"
+81 replaceAll "abc"
+81 split ["","a","b","c",""]
+82 test true
+82 exec {"text":"xy","index":0,"captures":["y"],"groups":[]}
+82 matchAll [{"text":"xy","index":0,"captures":["y"],"groups":[]}]
+82 replace "[xy|y|$2|$<y>|||$|$0|$9|$<]"
+82 replaceAll "[xy|y|$2|$<y>|||$|$0|$9|$<]"
+82 split ["","y",""]
+83 test true
+83 exec {"text":"ab","index":0,"captures":["ab","a","b"],"groups":[]}
+83 matchAll [{"text":"ab","index":0,"captures":["ab","a","b"],"groups":[]}]
+83 replace "[ab|ab|a|$<y>|||$|$0|$9|$<]"
+83 replaceAll "[ab|ab|a|$<y>|||$|$0|$9|$<]"
+83 split ["","ab","a","b",""]
+84 test true
+84 exec {"text":"b","index":0,"captures":[null],"groups":[]}
+84 matchAll [{"text":"b","index":0,"captures":[null],"groups":[]},{"text":"ab","index":2,"captures":["a"],"groups":[]}]
+84 replace "[b||$2|$<y>|| ab|$|$0|$9|$<] ab"
+84 replaceAll "[b||$2|$<y>|| ab|$|$0|$9|$<] [ab|a|$2|$<y>|b ||$|$0|$9|$<]"
+84 split ["",""," ","a",""]
+85 test true
+85 exec {"text":"abcdefghijk","index":0,"captures":["a","b","c","d","e","f","g","h","i","j","k"],"groups":[]}
+85 matchAll [{"text":"abcdefghijk","index":0,"captures":["a","b","c","d","e","f","g","h","i","j","k"],"groups":[]}]
+85 replace "k j a a j0 a1"
+85 replaceAll "k j a a j0 a1"
+85 split ["","a","b","c","d","e","f","g","h","i","j","k",""]
+86 test true
+86 exec {"text":",","index":1,"captures":[],"groups":[]}
+86 matchAll [{"text":",","index":1,"captures":[],"groups":[]},{"text":",","index":3,"captures":[],"groups":[]},{"text":",","index":4,"captures":[],"groups":[]},{"text":",","index":6,"captures":[],"groups":[]}]
+86 replace "a[,|$1|$2|$<y>|a|b,,c,|$|$0|$9|$<]b,,c,"
+86 replaceAll "a[,|$1|$2|$<y>|a|b,,c,|$|$0|$9|$<]b[,|$1|$2|$<y>|a,b|,c,|$|$0|$9|$<][,|$1|$2|$<y>|a,b,|c,|$|$0|$9|$<]c[,|$1|$2|$<y>|a,b,,c||$|$0|$9|$<]"
+86 split ["a","b","","c",""]
+87 test true
+87 exec {"text":" , ","index":1,"captures":[],"groups":[]}
+87 matchAll [{"text":" , ","index":1,"captures":[],"groups":[]},{"text":",","index":5,"captures":[],"groups":[]},{"text":" ,","index":7,"captures":[],"groups":[]}]
+87 replace "a[ , |$1|$2|$<y>|a|b,c ,d|$|$0|$9|$<]b,c ,d"
+87 replaceAll "a[ , |$1|$2|$<y>|a|b,c ,d|$|$0|$9|$<]b[,|$1|$2|$<y>|a , b|c ,d|$|$0|$9|$<]c[ ,|$1|$2|$<y>|a , b,c|d|$|$0|$9|$<]d"
+87 split ["a","b","c","d"]
+88 test true
+88 exec {"text":",","index":1,"captures":[","],"groups":[]}
+88 matchAll [{"text":",","index":1,"captures":[","],"groups":[]}]
+88 replace "a[,|,|$2|$<y>|a|b|$|$0|$9|$<]b"
+88 replaceAll "a[,|,|$2|$<y>|a|b|$|$0|$9|$<]b"
+88 split ["a",",","b"]
+89 test true
+89 exec {"text":"-","index":1,"captures":["-",null],"groups":[]}
+89 matchAll [{"text":"-","index":1,"captures":["-",null],"groups":[]},{"text":"+","index":3,"captures":[null,"+"],"groups":[]}]
+89 replace "a[-|-||$<y>|a|b+c|$|$0|$9|$<]b+c"
+89 replaceAll "a[-|-||$<y>|a|b+c|$|$0|$9|$<]b[+||+|$<y>|a-b|c|$|$0|$9|$<]c"
+89 split ["a","-","","b","","+","c"]
+90 test true
+90 exec {"text":"","index":0,"captures":[],"groups":[]}
+90 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"","index":1,"captures":[],"groups":[]},{"text":"","index":2,"captures":[],"groups":[]},{"text":"","index":3,"captures":[],"groups":[]}]
+90 replace "[|$1|$2|$<y>||abc|$|$0|$9|$<]abc"
+90 replaceAll "[|$1|$2|$<y>||abc|$|$0|$9|$<]a[|$1|$2|$<y>|a|bc|$|$0|$9|$<]b[|$1|$2|$<y>|ab|c|$|$0|$9|$<]c[|$1|$2|$<y>|abc||$|$0|$9|$<]"
+90 split ["a","b","c"]
+91 test true
+91 exec {"text":"","index":0,"captures":[],"groups":[]}
+91 matchAll [{"text":"","index":0,"captures":[],"groups":[]}]
+91 replace "[|$1|$2|$<y>|||$|$0|$9|$<]"
+91 replaceAll "[|$1|$2|$<y>|||$|$0|$9|$<]"
+91 split []
+92 test true
+92 exec {"text":"","index":0,"captures":[],"groups":[]}
+92 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"x","index":1,"captures":[],"groups":[]},{"text":"","index":2,"captures":[],"groups":[]},{"text":"xx","index":3,"captures":[],"groups":[]},{"text":"","index":5,"captures":[],"groups":[]},{"text":"","index":6,"captures":[],"groups":[]}]
+92 replace "[|$1|$2|$<y>||axbxxc|$|$0|$9|$<]axbxxc"
+92 replaceAll "[|$1|$2|$<y>||axbxxc|$|$0|$9|$<]a[x|$1|$2|$<y>|a|bxxc|$|$0|$9|$<][|$1|$2|$<y>|ax|bxxc|$|$0|$9|$<]b[xx|$1|$2|$<y>|axb|c|$|$0|$9|$<][|$1|$2|$<y>|axbxx|c|$|$0|$9|$<]c[|$1|$2|$<y>|axbxxc||$|$0|$9|$<]"
+92 split ["a","b","c"]
+93 test true
+93 exec {"text":"","index":0,"captures":[],"groups":[]}
+93 matchAll [{"text":"","index":0,"captures":[],"groups":[]}]
+93 replace "[|$1|$2|$<y>|||$|$0|$9|$<]"
+93 replaceAll "[|$1|$2|$<y>|||$|$0|$9|$<]"
+93 split []
+94 test false
+94 exec null
+94 matchAll []
+94 replace ""
+94 replaceAll ""
+94 split [""]
+95 test true
+95 exec {"text":"","index":2,"captures":[],"groups":[]}
+95 matchAll [{"text":"","index":2,"captures":[],"groups":[]}]
+95 replace "ab[|$1|$2|$<y>|ab||$|$0|$9|$<]"
+95 replaceAll "ab[|$1|$2|$<y>|ab||$|$0|$9|$<]"
+95 split ["ab"]
+96 test true
+96 exec {"text":"","index":0,"captures":[],"groups":[]}
+96 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"","index":2,"captures":[],"groups":[]}]
+96 replace "[|$1|$2|$<y>||a\nb|$|$0|$9|$<]a\nb"
+96 replaceAll "[|$1|$2|$<y>||a\nb|$|$0|$9|$<]a\n[|$1|$2|$<y>|a\n|b|$|$0|$9|$<]b"
+96 split ["a\n","b"]
+97 test true
+97 exec {"text":"","index":0,"captures":[],"groups":[]}
+97 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"","index":2,"captures":[],"groups":[]},{"text":"","index":3,"captures":[],"groups":[]},{"text":"","index":5,"captures":[],"groups":[]}]
+97 replace "[|$1|$2|$<y>||ab cd|$|$0|$9|$<]ab cd"
+97 replaceAll "[|$1|$2|$<y>||ab cd|$|$0|$9|$<]ab[|$1|$2|$<y>|ab| cd|$|$0|$9|$<] [|$1|$2|$<y>|ab |cd|$|$0|$9|$<]cd[|$1|$2|$<y>|ab cd||$|$0|$9|$<]"
+97 split ["ab"," ","cd"]
+98 test true
+98 exec {"text":"","index":0,"captures":[],"groups":[]}
+98 matchAll [{"text":"","index":0,"captures":[],"groups":[]},{"text":"","index":2,"captures":[],"groups":[]},{"text":"","index":6,"captures":[],"groups":[]},{"text":"","index":7,"captures":[],"groups":[]}]
+98 replace "[|$1|$2|$<y>||é😀a|$|$0|$9|$<]é😀a"
+98 replaceAll "[|$1|$2|$<y>||é😀a|$|$0|$9|$<]é[|$1|$2|$<y>|é|😀a|$|$0|$9|$<]😀[|$1|$2|$<y>|é😀|a|$|$0|$9|$<]a[|$1|$2|$<y>|é😀a||$|$0|$9|$<]"
+98 split ["é","😀","a"]
+99 error "unsupported"
+100 error "unsupported"
+101 error "unsupported"
+102 error "unsupported"
+103 error "unsupported"
+104 error "unsupported"
+105 error "unsupported"
+106 error "invalid"
+107 error "invalid"
+108 error "invalid"
+109 error "invalid"
+110 error "invalid"
+111 error "invalid"
+112 error "invalid"
+113 error "invalid"
+114 error "invalid"
+115 error "invalid"
+116 error "invalid"
+117 error "invalid"
+118 error "invalid"
+119 error "invalid"
+120 error "invalid"
+121 error "invalid"
+122 error "invalid"
+123 error "invalid"
+124 error "invalid"
+125 error "invalid"
+126 error "invalid"
+127 error "invalid"
+128 error "invalid"
+129 error "invalid"
+130 error "invalid"
+131 error "invalid"
+132 error "invalid"
+133 error "invalid"
+134 error "invalid"
+135 error "invalid"

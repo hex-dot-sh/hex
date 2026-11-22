@@ -47,8 +47,9 @@ fn finish(
 /// The Hex name is lower camel case: `resize_image` becomes `resizeImage`.
 /// The symbol is `hex_export_<crate>_resizeImage`, where `<crate>` is the
 /// Cargo package name with every character that is not a letter or digit
-/// replaced by `_`. Strings and arrays are copied. The caller keeps the
-/// argument objects and owns the returned object.
+/// replaced by `_`. A `String` and arrays are copied, and a `&str` is
+/// lent. The caller keeps the argument objects and owns the returned
+/// object.
 #[proc_macro_attribute]
 pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
     let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
@@ -120,15 +121,17 @@ fn expand_in(
         c_args.push(quote!(#name: #c_ty));
         match abi {
             Abi::Str => {
+                // Borrowed, not copied: the caller keeps the string, and
+                // a short one lives in `#name` itself (D131).
                 binds.push(quote! {
-                    let #binding = unsafe { <String as ::hex_ffi::HexValue>::from_abi(#name) };
+                    let #binding: &str = unsafe { ::hex_ffi::str_of(&#name) };
                 });
                 raw_lets.push(quote! { let #raw = #name as usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding = unsafe { <String as ::hex_ffi::HexValue>::from_abi(#name) };
+                    let #binding: &str = unsafe { ::hex_ffi::str_of(&#name) };
                 });
-                call.push(quote!(#binding.as_str()));
+                call.push(quote!(#binding));
             }
             Abi::Bytes => {
                 binds.push(quote! {
@@ -394,7 +397,10 @@ fn classify_ref(refer: &syn::TypeReference, place: Place) -> syn::Result<Abi> {
     }
     if refer.mutability.is_some() || !is_str(&refer.elem) {
         return Err(if is_str(&refer.elem) {
-            syn::Error::new_spanned(refer, "take `&str` or `String`. The bridge copies the text")
+            syn::Error::new_spanned(
+                refer,
+                "take `&str` or `String`. The bridge lends a `&str` and copies a `String`",
+            )
         } else {
             unsupported(refer)
         });
@@ -431,7 +437,7 @@ fn classify_path(path: &syn::TypePath) -> syn::Result<Abi> {
         }
         "str" => Err(syn::Error::new_spanned(
             seg,
-            "use `String`, or `&str` as a parameter. The bridge copies the text",
+            "use `String`, or `&str` as a parameter. The bridge lends a `&str` and copies a `String`",
         )),
         "Vec" => {
             let [inner] = one(seg, "`Vec` takes one type, such as `Vec<u8>`")?;

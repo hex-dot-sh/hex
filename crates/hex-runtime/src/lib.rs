@@ -39,6 +39,7 @@ pub mod object;
 pub mod panic;
 pub mod prof;
 pub mod reactor;
+pub mod regex;
 pub mod sched;
 pub mod scope;
 pub mod shared;

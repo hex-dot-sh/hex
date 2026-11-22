@@ -66,8 +66,8 @@ pub fn len_of(title: &str) -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn hex_export_native_lenOf(title: *mut ::hex_ffi::Header) -> i64 {
     match ::hex_ffi::guard(|| {
-        let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(title) };
-        let __hex_result = len_of(__hex_arg0.as_str());
+        let __hex_arg0: &str = unsafe { ::hex_ffi::str_of(&title) };
+        let __hex_result = len_of(__hex_arg0);
         <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
         Some(value) => value,

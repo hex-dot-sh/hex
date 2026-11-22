@@ -11180,3 +11180,45 @@ fn release_fuses_an_iter_chain_into_one_loop() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn regex_like_node() {
+    // T157 (stdlib §6, D158): `Regex` next to Node's `RegExp` with `u`,
+    // over 135 patterns: every function on each, byte offsets for
+    // indices, and the patterns Hex refuses (`tests/regex_cases.gen.js`
+    // wrote the cases and `tests/regex_cases.expected` is what Node 24
+    // gives).
+    let run = run("regexnode", include_str!("regex_cases.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    let expected = include_str!("regex_cases.expected");
+    for (i, (got, want)) in run.stdout.lines().zip(expected.lines()).enumerate() {
+        assert_eq!(got, want, "line {}", i + 1);
+    }
+    assert_eq!(run.stdout.lines().count(), expected.lines().count());
+}
+
+#[test]
+fn regex_stays_linear_on_big_input() {
+    // T157 (D107): patterns that take a backtracking engine such as
+    // Node's exponential time finish at once on 200,000 characters,
+    // through every function that searches.
+    let run = run(
+        "regexbig",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let text = `${"a"->String.repeat(200_000)}!`
+  let nested = Regex.make("^(a+)+$")?
+  let either = Regex.make("(a|aa)*b")?
+  let spaces = Regex.make("\\s*,\\s*$")?
+  Console.log(`${nested->Regex.test(text)} ${either->Regex.exec(text)}`)
+  Console.log(`${text->Regex.matchAll(either)->Array.length}`)
+  let blank = `x${" "->String.repeat(200_000)}y`
+  Console.log(`${blank->Regex.replaceAll(spaces, "")->String.length}`)
+  Console.log(`${text->Regex.split(Regex.make("a")?)->Array.length}`)
+  Ok(())
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "false None\n0\n200002\n200001\n");
+}

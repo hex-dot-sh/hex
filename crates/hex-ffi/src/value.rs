@@ -206,6 +206,21 @@ unsafe fn array_data(object: *const Header) -> *mut u8 {
     ptr::read((object as *const u8).add(ARRAY_DATA) as *const *mut u8)
 }
 
+/// The text of the string `value`, borrowed for as long as `value`: a
+/// string of up to 7 bytes is inside the word itself (D131).
+///
+/// # Safety
+///
+/// `value` holds a live Hex string, which is always UTF-8.
+pub unsafe fn str_of(value: &*mut Header) -> &str {
+    let bytes = string_bytes(value);
+    debug_assert!(
+        std::str::from_utf8(bytes).is_ok(),
+        "a Hex string must be UTF-8"
+    );
+    std::str::from_utf8_unchecked(bytes)
+}
+
 /// The bytes of `object`, borrowed. The caller keeps the object alive for
 /// `'a` (D90). An empty buffer is an empty slice.
 ///

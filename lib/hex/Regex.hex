@@ -1,0 +1,285 @@
+// Regex (stdlib §6, T157, D107, D108, D158): JS `RegExp` patterns, run in
+// linear time by the runtime (`crates/hex-runtime/src/regex.rs`, over the
+// `regex` crate), which translates the JS syntax and refuses what needs
+// backtracking. One match or all is chosen by the function, not by a `g`
+// flag, and matching is always by character, as JS's `u`. Offsets are
+// bytes, as in `String` (D13). Where Hex knowingly differs from JS (a
+// group in a repeat, line ends with `~multiline`) is in D158.
+
+/** Why `make` refused a pattern. */
+pub type regexError = InvalidPattern(string) | Unsupported(string)
+
+/**
+`message(e)` returns the message for the error: what is wrong, where in
+the pattern, and what to write instead.
+
+## Examples
+
+```hex
+let e = Regex.InvalidPattern("a lone `}`")
+Regex.message(e) == "a lone `}`"
+```
+*/
+pub let message = (e: regexError): string =>
+  switch e {
+  | InvalidPattern(m) => m
+  | Unsupported(m) => m
+  }
+
+impl Show for regexError = {
+  let show = e => message(e)
+}
+
+// What the runtime compiled, freed with the last `t` that holds it.
+type native = {handle: int}
+
+/** A compiled pattern, from `make`. */
+pub opaque type t = {
+  source: string,
+  flags: string,
+  native: native,
+  names: array<string>,
+}
+
+/**
+A match: its `text`, the byte `index` where it starts, the text of each
+group in `captures` (`None` for a group that did not take part), and the
+named groups that took part in `groups`.
+*/
+pub type match = {
+  text: string,
+  index: int,
+  captures: array<option<string>>,
+  groups: Map.t<string, string>,
+}
+
+let compileRaw: (string, int) => result<native, regexError>
+let namesRaw: native => array<string>
+let testRaw: (native, string) => int
+let execRaw: (native, string) => array<int>
+let execAllRaw: (native, string) => array<int>
+let replaceRaw: (native, string, string, int) => string
+let splitRaw: (native, string) => array<string>
+
+/**
+`make(pattern)` compiles a JS pattern, written as for `new RegExp(pattern,
+"u")`. `~ignoreCase`, `~multiline` and `~dotAll` are JS's `i`, `m` and
+`s` flags; they can also be set for a part of the pattern, as `(?i:a)`.
+A pattern that needs backtracking (a backreference such as `\1`, a
+lookahead or a lookbehind) is `Unsupported`, and one JS would not accept
+is `InvalidPattern`; the message says why.
+
+## Examples
+
+```hex
+let year = Regex.make("\\d{4}")
+year->Result.isOk == true
+let hello = Regex.make("^hello", ~ignoreCase=true)
+switch hello {
+| Ok(re) => re->Regex.test("Hello, world")
+| Error(_) => false
+}
+Regex.make("(a)\\1")->Result.isError == true
+Regex.make("a{")->Result.isError == true
+```
+*/
+pub let make = (
+  pattern: string,
+  ~ignoreCase: bool=false,
+  ~multiline: bool=false,
+  ~dotAll: bool=false,
+): result<t, regexError> => {
+  let bits =
+    if ignoreCase { 1 } else { 0 }
+      + if multiline { 2 } else { 0 }
+      + if dotAll { 4 } else { 0 }
+  let i = if ignoreCase { "i" } else { "" }
+  let m = if multiline { "m" } else { "" }
+  let s = if dotAll { "s" } else { "" }
+  let native = compileRaw(pattern, bits)?
+  Ok({source: pattern, flags: `${i}${m}${s}`, native, names: namesRaw(native)})
+}
+
+/**
+`source(re)` returns the pattern `re` was made from.
+
+## Examples
+
+```hex
+switch Regex.make("a+b") {
+| Ok(re) => Regex.source(re) == "a+b"
+| Error(_) => false
+}
+```
+*/
+pub let source = (re: t): string => re.source
+
+impl Eq for t = {
+  let equal = (a, b) => a.source == b.source && a.flags == b.flags
+}
+
+// As JS's `toString`: `/a+b/i`, with `(?:)` for an empty pattern.
+impl Show for t = {
+  let show = re => {
+    let shown = if re.source == "" { "(?:)" } else { re.source }
+    `/${shown}/${re.flags}`
+  }
+}
+
+/**
+`test(re, text)` returns whether `text` holds a match.
+
+## Examples
+
+```hex
+switch Regex.make("\\d+") {
+| Ok(re) => re->Regex.test("room 101") && !(re->Regex.test("none"))
+| Error(_) => false
+}
+```
+*/
+pub let test = (re: t, text: string): bool => testRaw(re.native, text) == 1
+
+// The match whose offsets start at `at[first]`, as `execRaw` gives them.
+let found = (re: t, text: string, at: array<int>, first: int): match => {
+  let mut captures = []
+  let mut groups = Map.make()
+  let count = Array.length(re.names)
+  for i in 1 to count {
+    let start = at[first + 2 * i]
+    let captured = if start < 0 {
+      None
+    } else {
+      Some(text->String.slice(start, at[first + 2 * i + 1]))
+    }
+    captures->Array.push(captured)
+    let name = re.names[i - 1]
+    switch captured {
+    | Some(s) if name != "" => groups->Map.set(name, s)
+    | _ => ()
+    }
+  }
+  let index = at[first]
+  {text: text->String.slice(index, at[first + 1]), index, captures, groups}
+}
+
+/**
+`exec(re, text)` returns the first match in `text`, with its groups, or
+`None`. Unlike JS, it keeps no `lastIndex`: `matchAll` gives every match.
+
+## Examples
+
+```hex
+let date = Regex.make("(?<year>\\d{4})-(?<month>\\d{2})")
+switch date {
+| Ok(re) =>
+  switch re->Regex.exec("due 2026-11") {
+  | Some(m) =>
+    m.text == "2026-11" && m.index == 4 &&
+    m.captures == [Some("2026"), Some("11")] &&
+    m.groups->Map.get("year") == Some("2026")
+  | None => false
+  }
+| Error(_) => false
+}
+```
+*/
+pub let exec = (re: t, text: string): option<match> => {
+  let at = execRaw(re.native, text)
+  if Array.length(at) == 0 { None } else { Some(found(re, text, at, 0)) }
+}
+
+/**
+`match(text, re)` returns the first match in `text`, as `exec`, with
+the text first, as JS's `text.match(re)` without `g`.
+
+## Examples
+
+```hex
+switch Regex.make("[aeiou]") {
+| Ok(re) => "rhythm and blues"->Regex.match(re)->Option.map(m => m.index) == Some(7)
+| Error(_) => false
+}
+```
+*/
+pub let match = (text: string, re: t): option<match> => exec(re, text)
+
+/**
+`matchAll(text, re)` returns every match in `text`, in order. After an
+empty match the search goes on one character later, as in JS.
+
+## Examples
+
+```hex
+switch Regex.make("\\w+") {
+| Ok(re) => "a bb ccc"->Regex.matchAll(re)->Array.map(m => m.text) == ["a", "bb", "ccc"]
+| Error(_) => false
+}
+```
+*/
+pub let matchAll = (text: string, re: t): array<match> => {
+  let at = execAllRaw(re.native, text)
+  let stride = 2 * (Array.length(re.names) + 1)
+  let mut all = []
+  let mut first = 0
+  while first < Array.length(at) {
+    all->Array.push(found(re, text, at, first))
+    first = first + stride
+  }
+  all
+}
+
+/**
+`replace(text, re, replacement)` returns `text` with the first match
+replaced. As in JS, `replacement` reads `$&` (the match), `$1` to `$99`
+(a group), `$<name>` (a named group), `` $` `` and `$'` (the text before
+and after the match), and `$$` (a `$`).
+
+## Examples
+
+```hex
+switch Regex.make("(\\w+) (\\w+)") {
+| Ok(re) => "hello world"->Regex.replace(re, "$2 $1") == "world hello"
+| Error(_) => false
+}
+```
+*/
+pub let replace = (text: string, re: t, replacement: string): string =>
+  replaceRaw(re.native, text, replacement, 0)
+
+/**
+`replaceAll(text, re, replacement)` returns `text` with every match
+replaced, reading `replacement` as `replace` does.
+
+## Examples
+
+```hex
+switch Regex.make("\\d") {
+| Ok(re) => "a1b22"->Regex.replaceAll(re, "<$&>") == "a<1>b<2><2>"
+| Error(_) => false
+}
+```
+*/
+pub let replaceAll = (text: string, re: t, replacement: string): string =>
+  replaceRaw(re.native, text, replacement, 1)
+
+/**
+`split(text, re)` returns the pieces of `text` between the matches. As in
+JS, the groups of each match come between the pieces, `""` for a group
+that did not take part.
+
+## Examples
+
+```hex
+switch Regex.make("\\s*,\\s*") {
+| Ok(re) => "a, b ,c"->Regex.split(re) == ["a", "b", "c"]
+| Error(_) => false
+}
+switch Regex.make("(-)") {
+| Ok(re) => "a-b"->Regex.split(re) == ["a", "-", "b"]
+| Error(_) => false
+}
+```
+*/
+pub let split = (text: string, re: t): array<string> =>
+  splitRaw(re.native, text)

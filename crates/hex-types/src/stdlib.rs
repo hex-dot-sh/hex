@@ -198,6 +198,11 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/hex/Path.hex"),
     ),
     (
+        "Regex",
+        "hex/Regex.hex",
+        include_str!("../../../lib/hex/Regex.hex"),
+    ),
+    (
         "Attr",
         "hex/Attr.hex",
         include_str!("../../../lib/hex/Attr.hex"),
