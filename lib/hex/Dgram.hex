@@ -28,7 +28,15 @@ let senderPort: () => int
 let boundHost: socket => string
 let boundPort: socket => int
 
-/** A UDP socket for IPv4 or IPv6, not bound yet. */
+/**
+`createSocket(kind)` returns a UDP socket for IPv4 or IPv6, not bound yet.
+
+## Examples
+
+```hex ignore
+let s = Dgram.createSocket(Udp4)
+```
+*/
 pub let createSocket = (kind: kind): socket =>
   createRaw(
     switch kind {
@@ -38,8 +46,14 @@ pub let createSocket = (kind: kind): socket =>
   )
 
 /**
-Binds the socket to `port` (0 for a free one) on `~address`, or on
-every address without it.
+`bind(s, ~port, ~address=?)` binds the socket to `port` (0 for a free one) on `address`, or on every address without it.
+
+## Examples
+
+```hex ignore
+let s = Dgram.createSocket(Udp4)
+let bound = s->Dgram.bind(~port=0)
+```
 */
 pub let bind = (s: socket, ~port: int, ~address: option<string>=?): result<unit, Net.netError> => {
   bindRaw(s, address->Option.getOr(""), port)
@@ -49,8 +63,14 @@ pub let bind = (s: socket, ~port: int, ~address: option<string>=?): result<unit,
 }
 
 /**
-Sends `msg` as one datagram to `~address` (the loopback address
-without it) and `~port`.
+`send(s, msg, ~port, ~address=?)` sends `msg` as one datagram to `address` (the loopback address without it) and `port`.
+
+## Examples
+
+```hex ignore
+let s = Dgram.createSocket(Udp4)
+let sent = s->Dgram.send(Bytes.fromString("hi"), ~port=9000)
+```
 */
 pub let send = (
   s: socket,
@@ -64,7 +84,16 @@ pub let send = (
   if code == 0 { Ok() } else { Error(Net.failure(code, problem())) }
 }
 
-/** The next datagram, waiting for it, and who sent it. */
+/**
+`receive(s)` returns the next datagram, waiting for it, and who sent it.
+
+## Examples
+
+```hex ignore
+let s = Dgram.createSocket(Udp4)
+let got = Dgram.receive(s)
+```
+*/
 pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
   let msg = receiveRaw(s)
   let code = status()
@@ -79,7 +108,13 @@ pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
 }
 
 /**
-Where the socket is bound, as Node's `socket.address()`; port 0 before
-it is.
+`address(s)` returns where the socket is bound, as Node's `socket.address()`; port 0 before it is.
+
+## Examples
+
+```hex ignore
+let s = Dgram.createSocket(Udp4)
+let where = Dgram.address(s)
+```
 */
 pub let address = (s: socket): Net.address => Net.addressOf(boundHost(s), boundPort(s))

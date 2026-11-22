@@ -4,7 +4,7 @@
 // could drift from the page or the router. Each function gives an
 // `Attr.t`.
 
-/** Where the answer goes (`hx-swap`). */
+/** Where the answer goes (`hx-swap`): `InnerHTML`, `OuterHTML`, `BeforeBegin`, `AfterBegin`, `BeforeEnd`, `AfterEnd`, `Delete` or `NoSwap`. */
 pub type swap =
   | InnerHTML
   | OuterHTML
@@ -79,9 +79,15 @@ let targetText = (t: target, caller: string): string =>
   }
 
 /**
-A request to `route` when the element's event comes: `hx-get`,
-`hx-post`, `hx-patch` or `hx-delete` with its path, `:name` filled from
-`~params` as `Http.Route.path` fills it.
+`request(route, ~params=?)` returns the request to `route` when the element's event comes: `hx-get`, `hx-post`, `hx-patch` or `hx-delete` with its path, `:name` filled from `params` as `Http.Route.path` fills it.
+
+## Examples
+
+```hex
+let route = Http.Route.get("/todos/:id")
+Htmx.request(route, ~params=[("id", "7")]) == Attr.custom("hx-get", "/todos/7")
+Htmx.request(Http.Route.post("/todos")) == Attr.custom("hx-post", "/todos")
+```
 */
 pub let request = (
   route: Http.Route.t,
@@ -94,11 +100,30 @@ pub let request = (
   Attr.custom(`hx-${Http.Route.method(route)->String.toLowerCase}`, path)
 }
 
-/** Where the answer goes. Panics on an `Id` a selector cannot name. */
+/**
+`target(t)` returns where the answer goes. Panics on an `Id` a selector cannot name.
+
+## Examples
+
+```hex
+Htmx.target(Htmx.Id("list")) == Attr.custom("hx-target", "#list")
+Htmx.target(Htmx.Closest("li")) == Attr.custom("hx-target", "closest li")
+Htmx.target(Htmx.This) == Attr.custom("hx-target", "this")
+```
+*/
 pub let target = (t: target): Attr.t =>
   Attr.custom("hx-target", targetText(t, "Htmx.target"))
 
-/** How the answer goes in. */
+/**
+`swap(s)` returns how the answer goes in.
+
+## Examples
+
+```hex
+Htmx.swap(Htmx.OuterHTML) == Attr.custom("hx-swap", "outerHTML")
+Htmx.swap(Htmx.NoSwap) == Attr.custom("hx-swap", "none")
+```
+*/
 pub let swap = (s: swap): Attr.t => Attr.custom("hx-swap", switch s {
 | InnerHTML => "innerHTML"
 | OuterHTML => "outerHTML"
@@ -110,7 +135,17 @@ pub let swap = (s: swap): Attr.t => Attr.custom("hx-swap", switch s {
 | NoSwap => "none"
 })
 
-/** What starts the request, after `~delay` when given. */
+/**
+`trigger(t, ~delay=?)` returns what starts the request, after `delay` when given.
+
+## Examples
+
+```hex
+Htmx.trigger(Htmx.Click) == Attr.custom("hx-trigger", "click")
+Htmx.trigger(Htmx.Input, ~delay=Duration.milliseconds(300)) == Attr.custom("hx-trigger", "input delay:300ms")
+Htmx.trigger(Htmx.Every(Duration.seconds(2))) == Attr.custom("hx-trigger", "every 2000ms")
+```
+*/
 pub let trigger = (t: trigger, ~delay: option<Duration.t>=?): Attr.t => {
   let event = switch t {
   | Click => "click"
@@ -130,40 +165,101 @@ pub let trigger = (t: trigger, ~delay: option<Duration.t>=?): Attr.t => {
   Attr.custom("hx-trigger", text)
 }
 
-/** The element that shows while the request is in flight. */
+/**
+`indicator(t)` returns the element that shows while the request is in flight.
+
+## Examples
+
+```hex
+Htmx.indicator(Htmx.Id("spinner")) == Attr.custom("hx-indicator", "#spinner")
+```
+*/
 pub let indicator = (t: target): Attr.t =>
   Attr.custom("hx-indicator", targetText(t, "Htmx.indicator"))
 
-/** The part of the answer to swap in, by CSS selector. */
+/**
+`select(selector)` returns the part of the answer to swap in, by CSS selector.
+
+## Examples
+
+```hex
+Htmx.select(".row") == Attr.custom("hx-select", ".row")
+```
+*/
 pub let select = (selector: string): Attr.t =>
   Attr.custom("hx-select", selector)
 
-/** Whether the request's URL goes in the browser's history. */
+/**
+`pushUrl(on)` returns whether the request's URL goes in the browser's history.
+
+## Examples
+
+```hex
+Htmx.pushUrl(true) == Attr.custom("hx-push-url", "true")
+```
+*/
 pub let pushUrl = (on: bool): Attr.t =>
   Attr.custom("hx-push-url", if on { "true" } else { "false" })
 
-/** A question the user confirms before the request is sent. */
+/**
+`confirm(question)` returns a question the user confirms before the request is sent.
+
+## Examples
+
+```hex
+Htmx.confirm("Delete it?") == Attr.custom("hx-confirm", "Delete it?")
+```
+*/
 pub let confirm = (question: string): Attr.t =>
   Attr.custom("hx-confirm", question)
 
-/** Values sent with the request, as JSON. */
+/**
+`vals(values)` returns values sent with the request, as JSON.
+
+## Examples
+
+```hex
+Htmx.vals(Json.object([("id", Json.int(7))])) == Attr.custom("hx-vals", "{\"id\":7}")
+```
+*/
 pub let vals = (values: Json.t): Attr.t =>
   Attr.custom("hx-vals", Json.print(values))
 
-/** Headers sent with the request. */
+/**
+`headers(pairs)` returns headers sent with the request.
+
+## Examples
+
+```hex
+Htmx.headers([("X-Token", "abc")]) == Attr.custom("hx-headers", "{\"X-Token\":\"abc\"}")
+```
+*/
 pub let headers = (pairs: array<(string, string)>): Attr.t =>
   Attr.custom(
     "hx-headers",
     Json.print(Json.object(pairs->Array.map(((n, v)) => (n, Json.string(v))))),
   )
 
-/** Whether links and forms inside load through htmx. */
+/**
+`boost(on)` returns whether links and forms inside load through htmx.
+
+## Examples
+
+```hex
+Htmx.boost(true) == Attr.custom("hx-boost", "true")
+```
+*/
 pub let boost = (on: bool): Attr.t =>
   Attr.custom("hx-boost", if on { "true" } else { "false" })
 
 /**
-Marks an element of an answer that replaces the one with its id,
-wherever it is on the page.
+`swapOob(on)` marks an element of an answer that replaces the one with its id, wherever it is on the page.
+
+## Examples
+
+```hex
+Htmx.swapOob(true) == Attr.custom("hx-swap-oob", "true")
+```
 */
 pub let swapOob = (on: bool): Attr.t =>
   Attr.custom("hx-swap-oob", if on { "true" } else { "false" })

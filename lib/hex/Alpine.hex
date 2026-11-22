@@ -7,7 +7,7 @@
 // other directive, with its name in the code for review. Each function
 // gives an `Attr.t`.
 
-/** A value Alpine's state can hold, as a JavaScript literal. */
+/** A value Alpine's state can hold, as a JavaScript literal: `bool`, `int`, `float` and `string`. */
 pub trait Literal = {
   let literal: self => string
 }
@@ -118,8 +118,14 @@ let nameOf = (v: var<'a>): string =>
   }
 
 /**
-A variable `name` that starts as `initial`. Panics when `name` is not a
-JavaScript name.
+`state(name, initial)` returns the variable `name` that starts as `initial`. Panics when `name` is not a JavaScript name.
+
+## Examples
+
+```hex
+let shown = Alpine.state("open", false)
+Alpine.show(shown) == Attr.custom("x-show", "open")
+```
 */
 pub let state = (name: string, initial: 'a): var<'a> where 'a: Literal => {
   if !validName(name) {
@@ -128,13 +134,32 @@ pub let state = (name: string, initial: 'a): var<'a> where 'a: Literal => {
   Var(name, Literal.literal(initial))
 }
 
-/** The variable for `Alpine.data`. */
+/**
+`declare(v)` returns the variable for `Alpine.data`.
+
+## Examples
+
+```hex
+let shown = Alpine.state("open", false)
+let count = Alpine.state("count", 0)
+Alpine.data([Alpine.declare(shown), Alpine.declare(count)]) == Attr.custom("x-data", "{ open: false, count: 0 }")
+```
+*/
 pub let declare = (v: var<'a>): declaration =>
   switch v {
   | Var(name, initial) => Declaration(name, initial)
   }
 
-/** `x-data`: the state of the element and what is inside it. */
+/**
+`data(variables)` returns `x-data`: the state of the element and what is inside it.
+
+## Examples
+
+```hex
+let shown = Alpine.state("open", false)
+Alpine.data([Alpine.declare(shown)]) == Attr.custom("x-data", "{ open: false }")
+```
+*/
 pub let data = (variables: array<declaration>): Attr.t => {
   let fields = variables->Array.map(d =>
     switch d {
@@ -149,13 +174,32 @@ let handler = (on: option<string>, caller: string): string => {
   `x-on:${event}`
 }
 
-/** Flips `v` when the event comes (`click` without `~on`). */
+/**
+`toggle(v, ~on=?)` flips `v` when the event comes (`click` without `on`).
+
+## Examples
+
+```hex
+let shown = Alpine.state("open", false)
+Alpine.toggle(shown) == Attr.custom("x-on:click", "open = !open")
+Alpine.toggle(shown, ~on="keydown.enter") == Attr.custom("x-on:keydown.enter", "open = !open")
+```
+*/
 pub let toggle = (v: var<bool>, ~on: option<string>=?): Attr.t => {
   let name = nameOf(v)
   Attr.custom(handler(on, "Alpine.toggle"), `${name} = !${name}`)
 }
 
-/** Sets `v` to `value` when the event comes (`click` without `~on`). */
+/**
+`set(v, value, ~on=?)` sets `v` to `value` when the event comes (`click` without `on`).
+
+## Examples
+
+```hex
+let name = Alpine.state("name", "")
+Alpine.set(name, "Ada") == Attr.custom("x-on:click", "name = \"Ada\"")
+```
+*/
 pub let set = (
   v: var<'a>,
   value: 'a,
@@ -166,28 +210,77 @@ pub let set = (
     `${nameOf(v)} = ${Literal.literal(value)}`,
   )
 
-/** `x-show`: the element shows while `v` is true. */
+/**
+`show(v)` returns `x-show`: the element shows while `v` is true.
+
+## Examples
+
+```hex
+let shown = Alpine.state("open", false)
+Alpine.show(shown) == Attr.custom("x-show", "open")
+```
+*/
 pub let show = (v: var<bool>): Attr.t => Attr.custom("x-show", nameOf(v))
 
-/** `x-model`: an input that edits `v`. */
+/**
+`model(v)` returns `x-model`: an input that edits `v`.
+
+## Examples
+
+```hex
+let name = Alpine.state("name", "")
+Alpine.model(name) == Attr.custom("x-model", "name")
+```
+*/
 pub let model = (v: var<string>): Attr.t => Attr.custom("x-model", nameOf(v))
 
-/** `x-text`: the element's text is `v`. */
+/**
+`text(v)` returns `x-text`: the element's text is `v`.
+
+## Examples
+
+```hex
+let count = Alpine.state("count", 0)
+Alpine.text(count) == Attr.custom("x-text", "count")
+```
+*/
 pub let text = (v: var<'a>): Attr.t => Attr.custom("x-text", nameOf(v))
 
-/** The class `name` while `v` is true. */
+/**
+`class(name, v)` returns the class `name` while `v` is true.
+
+## Examples
+
+```hex
+let shown = Alpine.state("open", false)
+Alpine.class("on", shown) == Attr.custom("x-bind:class", "{ \"on\": open }")
+```
+*/
 pub let class = (name: string, v: var<bool>): Attr.t =>
   Attr.custom(
     "x-bind:class",
     `{ ${Json.print(Json.string(name))}: ${nameOf(v)} }`,
   )
 
-/** `x-cloak`: hidden until Alpine starts. */
+/**
+`cloak` is `x-cloak`: hidden until Alpine starts.
+
+## Examples
+
+```hex
+Alpine.cloak == Attr.flag("x-cloak", true)
+```
+*/
 pub let cloak = Attr.flag("x-cloak", true)
 
 /**
-Any other directive, with its JavaScript as it is: `x-…`, `x-on:…`
-(`@…`) or `x-bind:…` (`:…`). Panics on another name.
+`unchecked(directive, expression)` returns any other directive, with its JavaScript as it is: `x-…`, `x-on:…` (`@…`) or `x-bind:…` (`:…`). Panics on another name.
+
+## Examples
+
+```hex
+Alpine.unchecked("x-init", "start()") == Attr.custom("x-init", "start()")
+```
 */
 pub let unchecked = (directive: string, expression: string): Attr.t => {
   let fits =

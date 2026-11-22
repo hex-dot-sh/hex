@@ -18,14 +18,10 @@ use hex_types::stdlib;
 /// few at a time: when one is done, its line goes, and the test says so.
 const NOT_DONE: &[&str] = &[
     "core/Bytes.hex",
-    "hex/Alpine.hex",
     "hex/Attr.hex",
     "hex/Crypto.hex",
     "hex/Date.hex",
-    "hex/Dgram.hex",
-    "hex/Form.hex",
     "hex/Html.hex",
-    "hex/Htmx.hex",
     "hex/Http.hex",
     "hex/Net.hex",
     "hex/Postgres.hex",

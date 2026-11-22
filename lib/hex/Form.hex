@@ -7,7 +7,16 @@ once.
 */
 pub opaque type t = Fields(array<(string, string)>)
 
-/** A form with these fields, as `new FormData()` and `append`. */
+/**
+`fromEntries(pairs)` returns a form with these fields, as `new FormData()` and `append`.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.entries(f) == [("a", "1"), ("b", "2"), ("a", "3")]
+```
+*/
 pub let fromEntries = (pairs: array<(string, string)>): t => Fields(pairs)
 
 let fields = (f: t): array<(string, string)> =>
@@ -15,23 +24,80 @@ let fields = (f: t): array<(string, string)> =>
   | Fields(pairs) => pairs
   }
 
-/** The first value of `name`, or `None`. */
+/**
+`get(f, name)` returns the first value of `name`, or `None`.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.get(f, "a") == Some("1")
+Form.get(f, "c") == None
+```
+*/
 pub let get = (f: t, name: string): option<string> =>
   fields(f)->Array.find(((n, _)) => n == name)->Option.map(((_, v)) => v)
 
-/** Every value of `name`, in order. */
+/**
+`getAll(f, name)` returns every value of `name`, in order.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.getAll(f, "a") == ["1", "3"]
+Form.getAll(f, "c") == []
+```
+*/
 pub let getAll = (f: t, name: string): array<string> =>
   fields(f)->Array.filter(((n, _)) => n == name)->Array.map(((_, v)) => v)
 
-/** Whether `name` has a value. */
+/**
+`has(f, name)` returns whether `name` has a value.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.has(f, "b") == true
+Form.has(f, "c") == false
+```
+*/
 pub let has = (f: t, name: string): bool =>
   fields(f)->Array.some(((n, _)) => n == name)
 
-/** The fields, in order. */
+/**
+`entries(f)` returns the fields, in order.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.entries(f)->Array.length == 3
+```
+*/
 pub let entries = (f: t): array<(string, string)> => fields(f)
 
-/** The names of the fields, in order. */
+/**
+`keys(f)` returns the names of the fields, in order.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.keys(f) == ["a", "b", "a"]
+```
+*/
 pub let keys = (f: t): array<string> => fields(f)->Array.map(((n, _)) => n)
 
-/** The values of the fields, in order. */
+/**
+`values(f)` returns the values of the fields, in order.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.values(f) == ["1", "2", "3"]
+```
+*/
 pub let values = (f: t): array<string> => fields(f)->Array.map(((_, v)) => v)
