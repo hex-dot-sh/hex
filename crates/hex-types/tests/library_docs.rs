@@ -19,7 +19,6 @@ use hex_types::stdlib;
 const NOT_DONE: &[&str] = &[
     "core/Array.hex",
     "core/Bytes.hex",
-    "core/Math.hex",
     "core/float.hex",
     "core/integer.hex",
     "hex/Alpine.hex",

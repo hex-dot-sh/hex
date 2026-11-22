@@ -2,70 +2,285 @@
 // take any type with Ord, so they serve integers too. There is no
 // `Math.random`: random numbers come from `Crypto`.
 
-/** The ratio of a circle's circumference to its diameter. */
+/**
+`pi` is the ratio of a circle's circumference to its diameter (`Math.PI` in JS).
+
+## Examples
+
+```hex
+Math.pi > 3.14159 && Math.pi < 3.1416
+```
+*/
 pub let pi: float
-/** The base of natural logarithms. */
+/**
+`e` is the base of natural logarithms (`Math.E` in JS).
+
+## Examples
+
+```hex
+Math.e > 2.718 && Math.e < 2.719
+```
+*/
 pub let e: float
 
-/** The largest integer not above `x`. */
+/**
+`floor(x)` returns the largest integer not above `x`, as a float.
+
+## Examples
+
+```hex
+Math.floor(2.7) == 2.0
+Math.floor(-2.1) == -3.0
+```
+*/
 pub let floor: float => float
-/** The smallest integer not below `x`. */
+/**
+`ceil(x)` returns the smallest integer not below `x`, as a float.
+
+## Examples
+
+```hex
+Math.ceil(2.1) == 3.0
+Math.ceil(-2.7) == -2.0
+```
+*/
 pub let ceil: float => float
 /**
-`x` rounded to the nearest integer, a tie toward +∞ as in JS:
-`Math.round(2.5)` is `3.0` and `Math.round(-2.5)` is `-2.0`.
+`round(x)` returns `x` rounded to the nearest integer, a tie toward +∞ as in JS: `Math.round(2.5)` is `3.0` and `Math.round(-2.5)` is `-2.0`.
+
+## Examples
+
+```hex
+Math.round(2.4) == 2.0
+Math.round(2.5) == 3.0
+Math.round(-2.5) == -2.0
+```
 */
 pub let round: float => float
-/** The integer part of `x`, rounded toward zero. */
+/**
+`trunc(x)` returns the integer part of `x`, rounded toward zero.
+
+## Examples
+
+```hex
+Math.trunc(2.7) == 2.0
+Math.trunc(-2.7) == -2.0
+```
+*/
 pub let trunc: float => float
-/** `x` without its sign; `Int.abs` for an `int`. */
+/**
+`abs(x)` returns `x` without its sign; `Int.abs` for an `int`.
+
+## Examples
+
+```hex
+Math.abs(-3.5) == 3.5
+```
+*/
 pub let abs: float => float
-/** `-1.0`, `1.0`, or `x` itself for a zero or NaN. */
+/**
+`sign(x)` returns `-1.0` or `1.0`, or `x` itself for a zero or NaN.
+
+## Examples
+
+```hex
+Math.sign(-8.0) == -1.0
+Math.sign(8.0) == 1.0
+Math.sign(0.0) == 0.0
+```
+*/
 pub let sign: float => float
 
-/** The square root; NaN below zero. */
+/**
+`sqrt(x)` returns the square root of `x`; NaN below zero.
+
+## Examples
+
+```hex
+Math.sqrt(9.0) == 3.0
+Math.sqrt(-1.0) == Float.nan
+```
+*/
 pub let sqrt: float => float
-/** The cube root. */
+/**
+`cbrt(x)` returns the cube root of `x`.
+
+## Examples
+
+```hex
+Math.cbrt(27.0) == 3.0
+Math.cbrt(-8.0) == -2.0
+```
+*/
 pub let cbrt: float => float
-/** `x` to the power `y` (`x ** y` in JS); `Int.pow` for an `int`. */
+/**
+`pow(x, y)` returns `x` to the power `y` (`x ** y` in JS); `Int.pow` for an `int`.
+
+## Examples
+
+```hex
+Math.pow(2.0, 10.0) == 1024.0
+Math.pow(9.0, 0.5) == 3.0
+```
+*/
 pub let pow: (float, float) => float
-/** e to the power `x`. */
+/**
+`exp(x)` returns e to the power `x`.
+
+## Examples
+
+```hex
+Math.exp(0.0) == 1.0
+```
+*/
 pub let exp: float => float
-/** The natural logarithm; NaN below zero, -∞ at zero. */
+/**
+`log(x)` returns the natural logarithm of `x`; NaN below zero, -∞ at zero.
+
+## Examples
+
+```hex
+Math.log(1.0) == 0.0
+```
+*/
 pub let log: float => float
-/** The base-2 logarithm. */
+/**
+`log2(x)` returns the base-2 logarithm of `x`.
+
+## Examples
+
+```hex
+Math.log2(8.0) == 3.0
+```
+*/
 pub let log2: float => float
-/** The base-10 logarithm. */
+/**
+`log10(x)` returns the base-10 logarithm of `x`.
+
+## Examples
+
+```hex
+Math.log10(1000.0) == 3.0
+```
+*/
 pub let log10: float => float
 
-/** The sine of `x` radians. */
+/**
+`sin(x)` returns the sine of `x` radians.
+
+## Examples
+
+```hex
+Math.sin(0.0) == 0.0
+```
+*/
 pub let sin: float => float
-/** The cosine of `x` radians. */
+/**
+`cos(x)` returns the cosine of `x` radians.
+
+## Examples
+
+```hex
+Math.cos(0.0) == 1.0
+```
+*/
 pub let cos: float => float
-/** The tangent of `x` radians. */
+/**
+`tan(x)` returns the tangent of `x` radians.
+
+## Examples
+
+```hex
+Math.tan(0.0) == 0.0
+```
+*/
 pub let tan: float => float
-/** The arcsine, in radians. */
+/**
+`asin(x)` returns the arcsine of `x`, in radians.
+
+## Examples
+
+```hex
+Math.asin(0.0) == 0.0
+```
+*/
 pub let asin: float => float
-/** The arccosine, in radians. */
+/**
+`acos(x)` returns the arccosine of `x`, in radians.
+
+## Examples
+
+```hex
+Math.acos(1.0) == 0.0
+```
+*/
 pub let acos: float => float
-/** The arctangent, in radians. */
+/**
+`atan(x)` returns the arctangent of `x`, in radians.
+
+## Examples
+
+```hex
+Math.atan(0.0) == 0.0
+```
+*/
 pub let atan: float => float
 /**
-The angle of the point (`x`, `y`) from the x axis, in radians; note
-that `y` comes first, as in JS.
+`atan2(y, x)` returns the angle of the point (`x`, `y`) from the x axis, in radians; note that `y` comes first, as in JS.
+
+## Examples
+
+```hex
+Math.atan2(0.0, 1.0) == 0.0
+Math.atan2(1.0, 0.0) == Math.pi / 2.0
+```
 */
 pub let atan2: (float, float) => float
-/** `sqrt(x * x + y * y)`, without overflow in between. */
+/**
+`hypot(x, y)` returns `sqrt(x * x + y * y)`, without overflow in between.
+
+## Examples
+
+```hex
+Math.hypot(3.0, 4.0) == 5.0
+```
+*/
 pub let hypot: (float, float) => float
 
 /**
-The smaller of the two, by Ord; `a` when they are equal. Unlike JS,
-NaN is the largest float (§8), so `Math.min(Float.nan, 1.0)` is `1.0`.
+`min(a, b)` returns the smaller of the two, by Ord; `a` when they are equal. Unlike JS, NaN is the largest float, so `Math.min(Float.nan, 1.0)` is `1.0`.
+
+## Examples
+
+```hex
+Math.min(3, 2) == 2
+Math.min(1.5, 2.5) == 1.5
+Math.min("b", "a") == "a"
+```
 */
 pub let min = (a: 'a, b: 'a): 'a where 'a: Ord => if compare(b, a) < 0 { b } else { a }
-/** The larger of the two, by Ord; `a` when they are equal. */
+/**
+`max(a, b)` returns the larger of the two, by Ord; `a` when they are equal.
+
+## Examples
+
+```hex
+Math.max(3, 2) == 3
+Math.max(1.5, 2.5) == 2.5
+```
+*/
 pub let max = (a: 'a, b: 'a): 'a where 'a: Ord => if compare(b, a) > 0 { b } else { a }
-/** `x` within `low` to `high`; panics when `low` is above `high`. */
+/**
+`clamp(x, low, high)` returns `x` within `low` to `high`; panics when `low` is above `high`.
+
+## Examples
+
+```hex
+Math.clamp(15, 0, 10) == 10
+Math.clamp(-5, 0, 10) == 0
+Math.clamp(5, 0, 10) == 5
+```
+*/
 pub let clamp = (x: 'a, low: 'a, high: 'a): 'a where 'a: Ord => {
   if compare(low, high) > 0 {
     panic("Math.clamp: the low bound is above the high one")
