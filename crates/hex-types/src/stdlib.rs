@@ -414,6 +414,24 @@ fn file_name(path: &str) -> &str {
 /// A template with the placeholders filled, and each line whose `#marker`s
 /// do not all hold left empty, so lines keep their numbers. An unknown
 /// marker never holds (a test checks the embedded templates have none).
+/// Whether the word after a `#` is a marker: lowercase letters, digits and
+/// `-`, as `#to-total` and `#f32`. `## Examples` is a heading in a doc comment.
+fn is_marker(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Whether a line of a template (or of its output) starts with a marker.
+#[cfg(test)]
+fn is_marker_line(line: &str) -> bool {
+    let word = line
+        .strip_prefix('#')
+        .map(|rest| rest.split(' ').next().unwrap_or(""));
+    word.is_some_and(is_marker)
+}
+
 fn fill(template: &str, keep: impl Fn(&str) -> bool, placeholders: &[(&str, String)]) -> String {
     let mut out = String::new();
     for line in template.lines() {
@@ -422,11 +440,7 @@ fn fill(template: &str, keep: impl Fn(&str) -> bool, placeholders: &[(&str, Stri
         while let Some(marked) = rest.strip_prefix('#') {
             let (marker, after) = marked.split_once(' ').unwrap_or((marked, ""));
             // `## Examples` in a doc comment is a heading, not a marker.
-            if marker.is_empty()
-                || !marker
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'-' || b.is_ascii_digit())
-            {
+            if !is_marker(marker) {
                 break;
             }
             kept &= keep(marker);
@@ -624,7 +638,9 @@ mod integer_tests {
         for ty in INTEGER_TYPES {
             let text = integer_module(ty);
             assert_eq!(text.lines().count(), lines, "{}", ty.module);
-            for placeholder in ["{M}", "{t}", "{z}", "{o}", "{min}", "{max}", "{bits}"] {
+            for placeholder in [
+                "{M}", "{t}", "{z}", "{o}", "{min}", "{max}", "{bits}", "{2}", "{3}", "{7}",
+            ] {
                 assert!(
                     !text.contains(placeholder),
                     "{} keeps {placeholder}",
@@ -632,7 +648,7 @@ mod integer_tests {
                 );
             }
             assert!(
-                !text.lines().any(|line| line.starts_with('#')),
+                !text.lines().any(is_marker_line),
                 "{} keeps a marker",
                 ty.module
             );
@@ -663,7 +679,8 @@ mod integer_tests {
             let text = float_module(module, ty);
             assert_eq!(text.lines().count(), lines, "{module}");
             assert!(!text.contains("{t}") && !text.contains("{z}"), "{module}");
-            assert!(!text.lines().any(|line| line.starts_with('#')), "{module}");
+            assert!(!text.lines().any(is_marker_line), "{module}");
+            assert!(!text.contains("{s}") && !text.contains("{M}"), "{module}");
             assert_eq!(module_file(module), Some("core/float.hex"));
         }
         let f32 = float_module("F32", "f32");
@@ -680,6 +697,9 @@ mod integer_tests {
                 let mut rest = line;
                 while let Some(marked) = rest.strip_prefix('#') {
                     let (marker, after) = marked.split_once(' ').unwrap_or((marked, ""));
+                    if !is_marker(marker) {
+                        break;
+                    }
                     assert!(MARKERS.contains(&marker), "unknown marker in {line}");
                     rest = after;
                 }

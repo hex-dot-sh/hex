@@ -21,5 +21,13 @@ a { color: #0645ad; }
 <h1>Env</h1>
 <p class="origin">Built-in module <code>hex/env</code></p>
 <h2 id="get">let get: string =&gt; option&lt;string&gt;</h2>
+<div class="doc">`get(name)` returns the value of the environment variable `name`, or `None` when it is not set, where Node's `process.env[name]` gives `undefined`. A value that is not UTF-8 is read with U+FFFD in its place.
+
+## Examples
+
+```hex
+Env.get(&quot;HEX_THIS_VARIABLE_IS_NOT_SET&quot;) == None
+Env.get(&quot;PATH&quot;)-&gt;Option.isSome == true
+```</div>
 </body>
 </html>

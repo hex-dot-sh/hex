@@ -39,16 +39,16 @@ error: constructor `Integer` is private to `core/Json.hex`
    = help: to use it from other files, mark it `pub type`
 
 error: value `printNode` is private to `core/Json.hex`
-  --> test.hex:11:20
-   |
-11 | let private = Json.printNode
-   |                    ^^^^^^^^^ private
-  ::: core/Json.hex:39:5
-   |
-39 | let printNode: node => string
-   |     --------- defined here without `pub`
-   |
-   = help: to use it from other files, mark it `pub let`
+   --> test.hex:11:20
+    |
+ 11 | let private = Json.printNode
+    |                    ^^^^^^^^^ private
+   ::: core/Json.hex:105:5
+    |
+105 | let printNode: node => string
+    |     --------- defined here without `pub`
+    |
+    = help: to use it from other files, mark it `pub let`
 
 error: mismatched types
  --> test.hex:8:29

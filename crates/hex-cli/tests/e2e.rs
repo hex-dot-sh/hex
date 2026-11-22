@@ -4306,7 +4306,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             assert_eq!(
                 run.stderr,
                 "panic: Channel.bounded: room for 0 values; there must be room for at least 1\n  \
-                 at core/Channel.hex:35:5\n",
+                 at core/Channel.hex:46:5\n",
                 "{case}"
             );
             assert_eq!(run.status, 101, "{case}");
