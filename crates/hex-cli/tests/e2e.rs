@@ -3378,6 +3378,132 @@ let testOutside = () => {
 }
 
 #[test]
+fn time_env_and_log_overrides_stay_in_their_task() {
+    // T162 (stdlib §7, D165): `Time.withFixed`, `Env.withVars` and
+    // `Log.collect` hold for the test's task and the tasks it starts. Two
+    // tests run at the same time with different clocks, variables and
+    // collectors, each kept inside its overrides for real time by a
+    // `sleep` process, and never see each other's; a third, outside them,
+    // sees the real clock and environment all along. A sleep on the frozen
+    // clock passes at once, `Task.timeout` keeps to that clock, and every
+    // override is let go when its function panics.
+    let report = r#"pub let line = (): string => {
+  let who = Env.get("HEX_WHO")->Option.getOr("nobody")
+  Log.info("report", ~fields=[("who", who)])
+  `${who} at ${Date.make()->Date.toISOString}`
+}
+
+pub let app = (): Http.router<string> =>
+  Http.router()->Http.get("/boom", _ => {
+    let xs = [1]
+    Ok(Http.text(`${xs[5]}`))
+  })
+"#;
+    let tests = r#"let at = (ms: int): Time.t => Time.fromDate(Date.fromTime(ms))
+
+let check = (who: string, ms: int, want: string) => {
+  for _ in [1, 2, 3, 4, 5] {
+    let start = at(ms)
+    let ((took, lines), entries) = Time.withFixed(start, () => {
+      Env.withVars([("HEX_WHO", who)], () => Log.collect(() => {
+        Task.sleep(~ms=1000)
+        let _ = Process.run("sleep", ["0.02"])
+        let lines = Task.both(Report.line, Report.line)
+        (Time.since(start), lines)
+      }))
+    })
+    Test.equal(took, Duration.seconds(1))
+    Test.equal(lines, (`${who} at ${want}`, `${who} at ${want}`))
+    Test.equal(entries->Array.map(e => e.fields), [[("who", who)], [("who", who)]])
+  }
+}
+
+let testA = () => check("a", 0, "1970-01-01T00:00:01.000Z")
+
+let testB = () => check("b", 1767225600000, "2026-01-01T00:00:01.000Z")
+
+let testOutside = () => {
+  for _ in [1, 2, 3, 4, 5] {
+    let start = Time.now()
+    Task.sleep(~ms=20)
+    Test.equal(Time.since(start) >= Duration.milliseconds(20), true)
+    Test.equal(Date.getTime(Date.make()) > 1700000000000, true)
+    Test.equal(Env.get("HEX_WHO"), None)
+    Test.equal(Env.get("PATH")->Option.isSome, true)
+  }
+}
+
+let testTimeout = () => {
+  let start = Time.now()
+  let (got, took) = Time.withFixed(start, () => {
+    let got = Task.timeout(~ms=10, () => Task.sleep(~ms=60000))
+    (got, Time.since(start))
+  })
+  Test.equal(got, Error(Timeout))
+  Test.equal(took, Duration.milliseconds(10))
+  let seen = Time.withFixed(start, () => Task.scope(s => {
+    let seen = Shared.make(Duration.seconds(0))
+    Time.advance(Duration.seconds(5))
+    Task.spawn(s, () => { let _ = Shared.update(seen, _ => Time.since(start)) })
+    seen
+  }))
+  Test.equal(Shared.get(seen), Duration.seconds(5))
+  Test.equal(Time.since(start) < Duration.seconds(5), true)
+}
+
+let testRuntimeEntries = () => {
+  let (status, entries) = Log.collect(() => {
+    Http.test(Report.app(), Http.Request.get("/boom")).status
+  })
+  Test.equal(status, 500)
+  Test.equal(entries->Array.map(e => (e.level, e.msg)), [("ERROR", "request panicked")])
+}
+
+let testLetGo = () => {
+  let start = Time.now()
+  let fixed = Task.isolate(() => Time.withFixed(at(0), () => panic("clock")))
+  Test.equal(Result.isError(fixed), true)
+  Test.equal(Time.since(start) < Duration.seconds(60), true)
+  let vars = Task.isolate(() => Env.withVars([], () => panic("vars")))
+  Test.equal(Result.isError(vars), true)
+  Test.equal(Env.get("PATH")->Option.isSome, true)
+  let logs = Task.isolate(() => Log.collect(() => panic("logs")))
+  Test.equal(Result.isError(logs), true)
+  let advanced = Task.isolate(() => Time.advance(Duration.seconds(1)))
+  Test.equal(advanced, Error({message: "Time.advance moves the clock of Time.withFixed, outside it"}))
+}
+"#;
+    let run = hex_test(
+        "overrides",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/report.hex", report),
+            ("src/report.test.hex", tests),
+        ],
+        &["-v"],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    for name in [
+        "testA",
+        "testB",
+        "testOutside",
+        "testTimeout",
+        "testRuntimeEntries",
+        "testLetGo",
+    ] {
+        assert!(
+            run.stdout.contains(&format!("--- PASS: {name}")),
+            "{name}:\n{}",
+            run.stdout
+        );
+    }
+}
+
+#[test]
 fn top_level_values_across_files() {
     // Values are computed before `main`, a module after the modules it
     // uses, and each file in order (D15); two modules may use one name.

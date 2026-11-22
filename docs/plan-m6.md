@@ -1211,10 +1211,44 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
     isi folder hasil, build kedua tidak mengubah apa-apa, isi tiap file
     sama dengan jawaban server untuk path-nya, 404 untuk slug yang tidak
     ada dan untuk `/..%2f`, dan `hex test` contoh: 4 test).
-- [ ] **T162: Override `Time`, `Env` dan `Log`** (stdlib §7):
+- [x] **T162: Override `Time`, `Env` dan `Log`** (stdlib §7):
   `Time.withFixed` (jam beku dan `sleep` yang dimajukan tangan),
   `Env.withVars` dan `Log.collect`. Override berlaku per task, seperti
   `Fs.withMemory`. Test: test paralel tidak saling melihat override.
+
+  Catatan hasil (2026-11-22):
+  - **Runtime:** ketiganya konteks scope seperti `Process.withMock`, lewat
+    satu pembantu baru `scope::Overrides`: menjalankan closure dengan
+    konteks, dan menghitung override yang sedang berjalan supaya kode di
+    luar test tidak berjalan naik scope setiap kali membaca jam, env atau
+    log. Jam beku (`clock.rs`) dipakai `hex_time_wall` dan
+    `hex_time_mono`, jadi `Time.now`, `Time.since`, `Date.make`,
+    `Date.now` dan cap waktu `Log` ikut beku. `Task.sleep` di dalamnya
+    memajukan jam beku lalu memberi giliran (tidak memblok worker, tidak
+    menunggu waktu nyata); `Task.timeout` menaruh alarmnya di jam beku,
+    dan sleep yang melewati alarm itu berhenti di sana. `Env.get` hanya
+    melihat variabel `withVars`. `Log` dan entri yang ditulis runtime
+    sendiri (panic handler HTTP) disimpan, tidak ditulis ke stderr.
+    Override dilepas juga saat `f` panic atau dibatalkan.
+  - **API (D165, usulan):** `Time.withFixed(t, f)`, `Time.advance(d)`
+    (panic di luar `withFixed` dan untuk durasi negatif),
+    `Time.fromDate(d)`; `Env.withVars(vars, f)` mengganti, bukan
+    menambah; `Log.collect(f)` memberi `('a, array<Log.entry>)` dengan
+    `Log.entry = {level, msg, fields}`. Task yang dimulai di dalam `f`
+    mewarisi override. Pertanyaan terbesar untuk Damaera: sleep di jam
+    beku memajukan jam sendiri (usulan B) atau menunggu `Time.advance`
+    (A). Tabel override stdlib §7 diperjelas.
+  - **Test:** `time_env_and_log_overrides_stay_in_their_task` (dua test
+    paralel dengan jam, variabel dan collector berbeda, masing-masing
+    ditahan di dalam override dengan proses `sleep` sungguhan dan
+    `Task.both` di dalamnya, ditambah test di luar override yang melihat
+    jam dan env asli; `Task.timeout` di jam beku; `Time.advance` terlihat
+    task anak; entri runtime dari `Http.test` tertangkap; override
+    dilepas setelah panic; `advance` di luar `withFixed`), 1 unit test
+    runtime (alarm jam beku berurutan, alarm yang dihentikan, sleep yang
+    berhenti di alarm, saturasi) dan 6 contoh doc. `bench/check.sh
+    --stats-only` tanpa perubahan; `scripts/linux.sh --quick` lolos di
+    Linux arm64 (dengan `CARGO_BUILD_JOBS=2`).
 - [ ] **T163: `Test.golden`, `Test.serial`, `./sub/...`** (stdlib §7):
   - file golden di `testdata/`, ditulis ulang dengan `hex test
     -update`;

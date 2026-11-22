@@ -125,6 +125,19 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "mockCalls",
         "hex_export_hex_runtime_processMockCalls",
     ),
+    // `Time.withFixed`, `Env.withVars` and `Log.collect` (T162): `clock.rs`,
+    // `env.rs` and `log.rs`, with `hex-ffi`.
+    ("Time", "fixedNew", "hex_export_hex_runtime_timeFixedNew"),
+    ("Time", "advanceRaw", "hex_time_advance"),
+    ("Env", "varsNew", "hex_export_hex_runtime_envVarsNew"),
+    (
+        "Log",
+        "collectorNew",
+        "hex_export_hex_runtime_logCollectorNew",
+    ),
+    ("Log", "collected", "hex_export_hex_runtime_logCollected"),
+    ("Log", "collecting", "hex_log_collecting"),
+    ("Log", "keep", "hex_export_hex_runtime_logKeep"),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),
@@ -616,6 +629,21 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_process_mock_run", vec![*mock, *closure, call]),
                 )
             }
+            // `Time.withFixed`, `Env.withVars` and `Log.collect` (T162): the
+            // same, with a frozen clock, fixed variables or a collector.
+            (
+                ("Time", "fixedRun") | ("Env", "varsRun") | ("Log", "collectRun"),
+                [with, closure],
+            ) => {
+                let symbol = match module {
+                    "Time" => "hex_time_fixed_run",
+                    "Env" => "hex_env_vars_run",
+                    _ => "hex_log_collect_run",
+                };
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(Ty::Obj, Value::Runtime(symbol, vec![*with, *closure, call]))
+            }
             // `Sql.rows` (T132): `Sql.rowsWith` with the row type's reader.
             (("Sql", "rows"), [rs]) => self.sql_rows(*rs, ret, span)?,
             // `Http.withMock` (T125): the same, with a mock answering.
@@ -829,7 +857,11 @@ impl Builder<'_, '_> {
             ) => self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new())),
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
-            (("Task", "rethrow") | ("Fs" | "Crypto" | "Http" | "Process", "unwind"), [])
+            (
+                ("Task", "rethrow")
+                | ("Fs" | "Crypto" | "Http" | "Process" | "Time" | "Env" | "Log", "unwind"),
+                [],
+            )
             | (
                 (
                     "Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram" | "Tls" | "Http"

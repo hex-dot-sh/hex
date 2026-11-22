@@ -1,20 +1,77 @@
 //! `Env` (D49, T72): environment variables.
+//!
+//! **`Env.withVars`** (stdlib §7, T162, D165) gives the code it runs, and
+//! the tasks that code starts, a fixed set of variables in place of the
+//! process's: only those are set there. Other tasks keep the real ones.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use hex_ffi::{export, opaque, HexOpaque};
 
 use crate::object::Header;
+use crate::scope::Overrides;
 use crate::string::{bytes, hex_string_new};
+
+/// The `Env.withVars` calls running.
+static VARS: Overrides = Overrides::new();
+
+/// The variables of an `Env.withVars`.
+pub struct Vars(HashMap<String, String>);
+
+/// The variables as Hex holds them.
+#[opaque]
+pub struct EnvVars {
+    vars: Arc<Vars>,
+}
+
+/// The variables `names` with `values`, for `Env.withVars`; the last
+/// value for a name wins.
+#[export]
+pub fn env_vars_new(names: Vec<String>, values: Vec<String>) -> EnvVars {
+    EnvVars {
+        vars: Arc::new(Vars(names.into_iter().zip(values).collect())),
+    }
+}
+
+/// Runs `closure`, through `call`, with `vars` as the only variables of
+/// the code it runs and the tasks it starts.
+///
+/// # Safety
+///
+/// `vars` must be live variables, and `closure` a live closure that `call`
+/// runs with no arguments and that gives an object.
+#[no_mangle]
+pub unsafe extern "C" fn hex_env_vars_run(
+    vars: *mut Header,
+    closure: *mut Header,
+    call: u64,
+) -> *mut Header {
+    // SAFETY: live variables, held by the caller during the call.
+    let vars = unsafe { EnvVars::borrow(vars.cast()) }.vars.clone();
+    // SAFETY: as the caller promised.
+    unsafe { VARS.run(vars, closure, call) }
+}
+
+/// The value of the variable `name`, from `Env.withVars` inside one.
+fn value(name: &str) -> Option<String> {
+    // A name with `=` or NUL cannot be set; `var_os` would panic on it.
+    if name.is_empty() || name.contains(['=', '\0']) {
+        return None;
+    }
+    if let Some(vars) = VARS.find::<Vars>() {
+        return vars.0.get(name).cloned();
+    }
+    // A value that is not UTF-8 is read with U+FFFD in its place.
+    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+}
 
 /// # Safety
 ///
 /// `name` must be a live string.
 unsafe fn lookup(name: *const Header) -> Option<String> {
     // SAFETY: a string's bytes are UTF-8.
-    let name = unsafe { std::str::from_utf8_unchecked(bytes(&name)) };
-    // A name with `=` or NUL cannot be set; `var_os` would panic on it.
-    if name.is_empty() || name.contains(['=', '\0']) {
-        return None;
-    }
-    // A value that is not UTF-8 is read with U+FFFD in its place.
-    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    value(unsafe { std::str::from_utf8_unchecked(bytes(&name)) })
 }
 
 /// Whether the variable `name` is set.

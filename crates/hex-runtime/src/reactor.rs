@@ -266,6 +266,10 @@ pub fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
 /// cancelled while it slept, as it then unwinds.
 #[no_mangle]
 pub extern "C" fn hex_task_sleep(ms: i64) -> bool {
+    // Under `Time.withFixed` the time passes on the frozen clock (D165).
+    if let Some(cancelled) = crate::clock::sleep_fixed(ms) {
+        return cancelled;
+    }
     sleep_unless_cancelled(Duration::from_millis(ms.max(0) as u64), true)
 }
 

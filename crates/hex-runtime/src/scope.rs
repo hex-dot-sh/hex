@@ -31,7 +31,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
@@ -307,6 +307,66 @@ pub fn context<T: Any + Send + Sync>() -> Option<Arc<T>> {
     None
 }
 
+/// Counts the overrides of one kind that are running somewhere (T162), so
+/// code that asks for one skips the walk up the scopes while there are
+/// none, as in every program outside its tests.
+#[derive(Default)]
+pub struct Overrides(AtomicUsize);
+
+impl Overrides {
+    pub const fn new() -> Overrides {
+        Overrides(AtomicUsize::new(0))
+    }
+
+    /// The innermost context of type `T`, as [`context`], when an override
+    /// of this kind runs anywhere.
+    pub fn find<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        if self.0.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        context::<T>()
+    }
+
+    /// Runs `closure` through `call` with `context` for it and the tasks
+    /// it starts, as the test overrides of stdlib §7 do
+    /// (`Time.withFixed`, `Env.withVars`, `Log.collect`). Gives the
+    /// closure's object, or `Failed` when it panicked or was cancelled;
+    /// the context is let go either way.
+    ///
+    /// # Safety
+    ///
+    /// `closure` must be a live closure that `call` runs with no arguments
+    /// and that gives an object.
+    pub unsafe fn run(
+        &self,
+        context: Arc<dyn Any + Send + Sync>,
+        closure: *mut Header,
+        call: u64,
+    ) -> *mut Header {
+        struct Running<'a>(&'a AtomicUsize);
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        // SAFETY: the compiler gives the address of a function of
+        // `Entry`'s convention.
+        let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
+        self.0.fetch_add(1, Ordering::AcqRel);
+        let _running = Running(&self.0);
+        let scope = Cancel::with_context(context);
+        // SAFETY: the call takes over a reference to the closure.
+        let result = scope.run(|| unsafe {
+            crate::object::hex_inc(closure);
+            enter(call, closure as usize, 0)
+        });
+        match result {
+            Some(object) => object as *mut Header,
+            None => failed(),
+        }
+    }
+}
+
 /// Whether the running code's scope, or one it is inside, is cancelled.
 pub fn cancelled() -> bool {
     current().is_some_and(|scope| scope.is_cancelled())
@@ -523,6 +583,13 @@ pub unsafe extern "C" fn hex_task_await(id: i64, index: i64) -> *mut Header {
     }
 }
 
+/// The alarm of a `Task.timeout`: on the real clock, or on the frozen
+/// one of `Time.withFixed`.
+enum Alarm {
+    Real(crate::reactor::Alarm),
+    Fixed(crate::clock::FixedAlarm),
+}
+
 /// `Task.timeout`: runs `closure` through `call` on this task, in a scope
 /// of its own that is cancelled after `ms` milliseconds. Gives the
 /// closure's `outcome`; `TimedOut` when it was cancelled for the time;
@@ -537,19 +604,29 @@ pub unsafe extern "C" fn hex_task_await(id: i64, index: i64) -> *mut Header {
 pub unsafe extern "C" fn hex_task_timeout(closure: *mut Header, call: u64, ms: i64) -> *mut Header {
     let scope = Scope::new(current());
     let late = Arc::new(AtomicBool::new(false));
-    let alarm = {
+    let fire = {
         let (scope, late) = (scope.clone(), late.clone());
-        crate::reactor::after(Duration::from_millis(ms.max(0) as u64), move || {
+        move || {
             late.store(true, Ordering::Release);
             scope.cancel();
-        })
+        }
+    };
+    // Under `Time.withFixed` the time is up when the frozen clock gets
+    // there, never by the real one (D165).
+    let ms = ms.max(0) as u64;
+    let alarm = match crate::clock::fixed() {
+        Some(clock) => Alarm::Fixed(clock.after(ms.saturating_mul(1_000_000), Box::new(fire))),
+        None => Alarm::Real(crate::reactor::after(Duration::from_millis(ms), fire)),
     };
     // SAFETY: `call` is the compiler's function for this closure.
     let outcome = within(&scope, || unsafe {
         let call: Entry = std::mem::transmute(call as usize);
         enter(call, closure as usize, 0)
     });
-    alarm.stop();
+    match alarm {
+        Alarm::Real(alarm) => alarm.stop(),
+        Alarm::Fixed(alarm) => alarm.stop(),
+    }
     if let Some(object) = outcome {
         return object as *mut Header;
     }

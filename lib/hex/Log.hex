@@ -14,7 +14,44 @@ let quote: string => string
 // Writes the line and a line break in one piece.
 let write: string => unit
 
-let entry = (
+/**
+An entry that `collect` kept: its level as the line shows it (`"INFO"`,
+`"WARN"` or `"ERROR"`), its message and its fields, without the time.
+
+## Examples
+
+```hex
+let (_, entries) = Log.collect(() => Log.warn("slow", ~fields=[("ms", "9")]))
+entries == [{level: "WARN", msg: "slow", fields: [("ms", "9")]}]
+```
+*/
+pub type entry = {
+  level: string,
+  msg: string,
+  fields: array<(string, string)>,
+}
+
+// `collect` (T162, D165): the runtime's collector, an entry as it keeps
+// it, and how `collectRun` went, as in `Fs.withMemory`.
+type collector = {handle: int}
+type kept = {
+  level: string,
+  msg: string,
+  keys: array<string>,
+  values: array<string>,
+}
+type ran<'a> = Stopped | Ran('a)
+let collectorNew: () => collector
+let collected: collector => array<kept>
+let collectRun: (collector, () => ran<'a>) => ran<'a>
+// Whether a `collect` keeps the entries of the running code.
+let collecting: () => bool
+// Keeps an entry for that `collect`; 1, or 0 when there is none.
+let keep: (string, string, array<string>, array<string>) => int
+// Unwinds on, with the panic or the cancellation `collectRun` stopped for.
+let unwind: () => 'a
+
+let line = (
   level: string,
   msg: string,
   fields: option<array<(string, string)>>,
@@ -30,6 +67,20 @@ let entry = (
   write(parts->Array.join(" "))
 }
 
+let emit = (
+  level: string,
+  msg: string,
+  fields: option<array<(string, string)>>,
+): unit => {
+  if collecting() {
+    let all = fields->Option.getOr([])
+    let keys = all->Array.map(((key, _)) => key)
+    let _ = keep(level, msg, keys, all->Array.map(((_, value)) => value))
+  } else {
+    line(level, msg, fields)
+  }
+}
+
 /**
 `info(msg, ~fields=?)` writes one line to standard error at level `INFO`, in the text format of Go's `slog`: `time=2026-10-29T10:15:02.123Z level=INFO msg=request method=GET`. A key or value is quoted, with JSON escapes, when it is empty or holds a space, `"`, `=` or a control character, so an entry is always one line.
 
@@ -42,7 +93,7 @@ Log.info("request", ~fields=[("method", "GET")])
 pub let info = (
   msg: string,
   ~fields: option<array<(string, string)>>=?,
-): unit => entry("INFO", msg, fields)
+): unit => emit("INFO", msg, fields)
 
 /**
 `warn(msg, ~fields=?)` is `info` at level `WARN`.
@@ -56,7 +107,7 @@ Log.warn("slow request", ~fields=[("ms", "1200")])
 pub let warn = (
   msg: string,
   ~fields: option<array<(string, string)>>=?,
-): unit => entry("WARN", msg, fields)
+): unit => emit("WARN", msg, fields)
 
 /**
 `error(msg, ~fields=?)` is `info` at level `ERROR`.
@@ -70,4 +121,35 @@ Log.error("could not connect")
 pub let error = (
   msg: string,
   ~fields: option<array<(string, string)>>=?,
-): unit => entry("ERROR", msg, fields)
+): unit => emit("ERROR", msg, fields)
+
+/**
+`collect(f)` runs `f` and keeps the log entries of `f` and the tasks it
+starts, those the runtime writes for them too, instead of writing them
+to standard error, for tests. No other task's entries are kept. It
+returns what `f` returns and the entries, in the order they were made.
+
+## Examples
+
+```hex
+let (n, entries) = Log.collect(() => {
+  Log.info("start")
+  Log.error("failed", ~fields=[("code", "7")])
+  42
+})
+n == 42
+entries->Array.map(e => e.level) == ["INFO", "ERROR"]
+entries[1].fields == [("code", "7")]
+```
+*/
+pub let collect = (f: () => 'a): ('a, array<entry>) => {
+  let collector = collectorNew()
+  let value = switch collectRun(collector, () => Ran(f())) {
+  | Ran(v) => v
+  | Stopped => unwind()
+  }
+  let entries = collected(collector)->Array.map(k => {
+    {level: k.level, msg: k.msg, fields: Array.zip(k.keys, k.values)}
+  })
+  (value, entries)
+}

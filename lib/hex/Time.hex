@@ -49,5 +49,91 @@ Time.toDate(Time.now())
 */
 pub let toDate = (time: t): Date.t => Date.fromTime(time.wall / 1000000)
 
+/**
+`fromDate(d)` returns the time of the date `d`, the other way from
+`toDate`: to pick the moment for `withFixed`. Its monotonic clock is
+placed from `now()`, so it compares with other times by the calendar.
+Panics for a date before 1678 or after 2261, as Go's `UnixNano`.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1767225600000)
+Time.toDate(Time.fromDate(d)) == d
+Time.fromDate(d) < Time.now()
+```
+*/
+pub let fromDate = (d: Date.t): t => {
+  let wall = Date.getTime(d) * 1000000
+  let at = now()
+  let shift = at.wall - at.mono
+  let mono = Int.checkedSub(wall, shift)->Option.getOr(Int.minValue)
+  {mono, wall}
+}
+
+// `withFixed` (T162, D165): the runtime's frozen clock, and how
+// `fixedRun` went, as in `Fs.withMemory`.
+type fixed = {handle: int}
+type ran<'a> = Stopped | Ran('a)
+let fixedNew: (int, int) => fixed
+let fixedRun: (fixed, () => ran<'a>) => ran<'a>
+// Unwinds on, with the panic or the cancellation `fixedRun` stopped for.
+let unwind: () => 'a
+// 0, or 1 outside `withFixed`, and 2 for a negative duration.
+let advanceRaw: Duration.t => int
+
+/**
+`withFixed(t, f)` runs `f` with the clock frozen at `t`, for tests: in
+`f` and the tasks it starts, `now`, `since`, `Date.make` and the times
+of `Log` stand still until `advance` moves them. `Task.sleep` lets its
+time pass on that clock at once, and the time of `Task.timeout` is up
+when the clock gets there. No other task sees it. It returns what `f`
+returns.
+
+## Examples
+
+```hex
+let start = Time.now()
+let took = Time.withFixed(start, () => {
+  Task.sleep(~ms=60000)
+  Time.since(start)
+})
+took == Duration.seconds(60)
+let d = Date.fromTime(1767225600000)
+let today = Time.withFixed(Time.fromDate(d), Date.make)
+today == d
+```
+*/
+pub let withFixed = (t: t, f: () => 'a): 'a => {
+  let clock = fixedNew(t.mono, t.wall)
+  switch fixedRun(clock, () => Ran(f())) {
+  | Ran(v) => v
+  | Stopped => unwind()
+  }
+}
+
+/**
+`advance(d)` moves the frozen clock of `withFixed` forward by `d`, for
+the code inside it and the tasks it started. Panics outside `withFixed`,
+and for a duration below zero: the clock never goes back.
+
+## Examples
+
+```hex
+let start = Time.now()
+let late = Time.withFixed(start, () => {
+  Time.advance(Duration.milliseconds(1500))
+  Time.since(start)
+})
+`${late}` == "1.5s"
+```
+*/
+pub let advance = (d: Duration.t): unit =>
+  switch advanceRaw(d) {
+  | 0 => ()
+  | 1 => panic(`Time.advance moves the clock of Time.withFixed, outside it`)
+  | _ => panic(`Time.advance cannot move the clock back: ${d}`)
+  }
+
 // Show (D48).
 let text = (time: t): string => wallText(time.wall)

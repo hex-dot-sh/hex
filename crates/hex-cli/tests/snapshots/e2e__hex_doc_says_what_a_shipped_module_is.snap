@@ -37,5 +37,20 @@ Env.cwd()-&gt;String.startsWith(&quot;/&quot;) == true
 Env.get(&quot;HEX_THIS_VARIABLE_IS_NOT_SET&quot;) == None
 Env.get(&quot;PATH&quot;)-&gt;Option.isSome == true
 ```</div>
+<h2 id="withVars">let withVars: (array&lt;(string, string)&gt;, () =&gt; 'a) =&gt; 'a</h2>
+<div class="doc">`withVars(vars, f)` runs `f` with `vars`, each a name and its value, as
+the only environment variables, for tests: in `f` and the tasks it
+starts, `get` sees those and no others; the last value for a name wins.
+No other task sees them, and `cwd` and the programs `Process` runs keep
+the real ones. It returns what `f` returns.
+
+## Examples
+
+```hex
+let vars = [(&quot;HEX_MODE&quot;, &quot;test&quot;)]
+Env.withVars(vars, () =&gt; Env.get(&quot;HEX_MODE&quot;)) == Some(&quot;test&quot;)
+Env.withVars(vars, () =&gt; Env.get(&quot;PATH&quot;)) == None
+Env.get(&quot;HEX_MODE&quot;) == None
+```</div>
 </body>
 </html>

@@ -77,6 +77,7 @@ Masih di sini (2026-11-14):
 | D162 | diusulkan | rincian `Fs` direktori: urutan, folder memori, `remove`, `copy` (T204) |
 | D163 | diusulkan | bentuk API `Process`: `output`, `Failed` untuk kode bukan 0, sinyal bernama, `wait`, `withMock` (T161) |
 | D164 | diusulkan | bentuk `Http.prerender`: error bertipe, nama file untuk setiap path, path yang ditolak, tulis satu per satu (T205) |
+| D165 | diusulkan | override `Time`, `Env`, `Log`: sleep di jam beku memajukan jam, `Time.advance`, `Time.fromDate`, `withVars` mengganti, `Log.entry` (T162) |
 
 ---
 
@@ -4558,3 +4559,76 @@ Masih di sini (2026-11-14):
 - **Yang diubah:** stdlib §5: satu baris tentang `Http.prerender`.
   Dikerjakan di T205.
 - **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+
+## [2026-11-22] D165. Override `Time`, `Env` dan `Log`: jam beku, `sleep`, warisan dan isi
+- **Konteks:** stdlib §7 menyebut `Time.withFixed(t, f)` ("frozen time
+  that tests advance by hand", menggantikan jam dan sleep),
+  `Env.withVars(vars, f)` ("a fixed set of variables") dan
+  `Log.collect(f)` ("the result plus every log line"); plan T162 menulis
+  "`sleep` yang dimajukan tangan". Tidak tertulis: dengan apa tes
+  memajukan jam, apa yang terjadi pada `Task.sleep` dan `Task.timeout`
+  saat jam beku, apakah task anak mewarisi override, apakah
+  `Env.withVars` mengganti atau menambah, apa yang ditangkap
+  `Log.collect`, dan bagaimana tes memilih saat tertentu.
+- **Opsi untuk `sleep` di bawah jam beku** (pertanyaan terbesar):
+  - **A. Menunggu jam:** `Task.sleep(~ms)` memarkir task sampai
+    `Time.advance` membawa jam beku melewati tenggatnya. Paling dekat
+    dengan kalimat plan, tetapi `Time.withFixed(t, () => retry(op))`
+    yang tidur di task-nya sendiri menggantung selamanya (tidak ada yang
+    memajukan jam), dan task anak yang belum sampai di `sleep` saat tes
+    memanggil `advance` mendapat tenggat dari jam yang sudah maju (balapan
+    yang di Go diatasi `clockwork.BlockUntil` atau `synctest.Wait`, yaitu
+    API tambahan atau pelacakan task yang terblok di scheduler).
+  - **B. Sleep memajukan jam:** `Task.sleep(~ms)` tidak menunggu; jam
+    beku maju ke `saat sleep dipanggil + ms` (kalau belum di sana), lalu
+    task memberi giliran ke task lain seperti sleep sungguhan. Tidak
+    pernah menggantung dan hasilnya sama setiap kali; dua task yang tidur
+    bersamaan memajukan jam ke tenggat yang paling jauh, bukan jumlahnya.
+    Ini "auto-advance" seperti `tokio::time::pause` dan `synctest`, dalam
+    bentuk yang paling sederhana.
+  - **C. Campuran:** task yang memanggil `withFixed` memakai B, task
+    anak memakai A.
+- **Usulan** (dikerjakan di T162, menunggu persetujuan):
+  - **Sleep: B.** Jam tetap beku terhadap waktu nyata; tes memajukannya
+    dengan `Time.advance(d)`, dan sleep di dalam override membiarkan
+    waktunya lewat seketika. Sleep tidak memblok worker dan tidak
+    menunggu waktu nyata.
+  - **`Task.timeout` di dalam override** memakai jam beku: tenggatnya
+    tercapai saat jam beku melewatinya (lewat `advance` atau sleep),
+    tidak pernah oleh waktu nyata. Sleep yang melewati tenggat timeout
+    yang membungkusnya berhenti di tenggat itu, jadi
+    `Task.timeout(~ms=10, () => Task.sleep(~ms=2000))` tetap
+    `Error(Timeout)`, seketika, dan jam berhenti di +10 ms. Tunggu jaringan
+    (`Http.fetch`, `Net`) tetap memakai waktu nyata.
+  - **API `Time`:** `Time.withFixed(t: Time.t, f: () => 'a): 'a`;
+    `Time.advance(d: Duration.t)` memajukan jam beku task ini (panic di
+    luar `withFixed`, dan untuk durasi negatif: jam monoton tidak mundur);
+    dan `Time.fromDate(d: Date.t): Time.t`, kebalikan `Time.toDate`, supaya
+    tes bisa membekukan saat tertentu (`2026-01-01T00:00:00Z`). Jam monoton
+    `fromDate` ditaruh relatif ke `Time.now()`, jadi perbandingan dengan
+    waktu lain tetap urut kronologis. Di dalam override, `Time.now`,
+    `Time.since`, `Date.make`, `Date.now` dan cap waktu `Log` membaca jam
+    beku.
+  - **`Env.withVars(vars: array<(string, string)>, f: () => 'a): 'a`
+    mengganti:** di dalamnya hanya `vars` yang terlihat oleh `Env.get`
+    (yang terakhir menang untuk nama yang sama). `Env.cwd` tidak berubah.
+    Proses yang dijalankan `Process` tetap mendapat environment asli
+    kecuali `~env` diberikan (pertanyaan terbuka: apakah anak proses
+    juga harus mendapat `vars`; kalau ya, `PATH` ikut hilang).
+  - **`Log.collect(f: () => 'a): ('a, array<Log.entry>)`** dengan
+    `Log.entry = {level: string, msg: string, fields: array<(string,
+    string)>}`: level seperti di teksnya (`"INFO"`, `"WARN"`, `"ERROR"`),
+    tanpa waktu, supaya tes bisa membandingkannya langsung. Entri yang
+    ditangkap tidak ditulis ke stderr. Entri yang ditulis runtime sendiri
+    (misalnya panic handler HTTP, T74) ikut ditangkap. Alternatif: memberi
+    baris teks seperti yang ditulis ke stderr.
+  - **Warisan:** seperti `Fs.withMemory`, override berlaku untuk `f` dan
+    task yang dimulai di dalamnya (`Task.scope`, `Task.both`,
+    `Task.map`, `Task.timeout`); task lain tidak melihatnya. Override yang
+    bersarang: yang paling dalam berlaku. Override dilepas juga saat `f`
+    panic atau task-nya dibatalkan.
+- **Yang diubah:** stdlib §7: tiga baris tabel override diperjelas
+  (`Time.advance`, `Log.entry`, dan bahwa sleep membiarkan waktunya
+  lewat). Dikerjakan di T162.
+- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera,
+  terutama pilihan B untuk sleep.
