@@ -160,7 +160,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D139 | Paket dari git: `dir` untuk sub-folder repo; kunci di `[dependencies]` adalah nama paket; `git` boleh folder di mesin ini; salah satu dari `tag`, `rev`, `branch` wajib, dan `branch` hanya pindah lewat `hex update`; `hex add --git` dan bentuk pendek `host/path@ref`; `[workspace.dependencies]` | T187, T190 |
 | D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
-| D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204, T205 |
+| D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204a, T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
 Tidak ada keputusan yang masih terbuka (2026-11-20). D141 gugur oleh
@@ -1064,10 +1064,28 @@ cek Linux hanya diperlukan di T226.
   pipe, kode keluar, sinyal, `processError`, dan pengganti
   `Process.withMock` untuk test (prinsip 2). Hanya Unix (D113).
   Test: pipe dua arah, proses yang dibunuh, dan program yang tidak ada.
-- [ ] **T204: `Fs` direktori dan byte** (stdlib §4, D123): `Fs.mkdir(path,
+- [x] **T204a: `Fs.readBytes` dan `Fs.writeBytes`** (stdlib §4, D123),
+  dipisah dari T204 dan dikerjakan lebih dulu atas permintaan Damaera
+  (2026-11-22), supaya gambar dan data biner lain bisa ditulis dalam satu
+  panggilan.
+
+  Catatan hasil (2026-11-22):
+  - **Runtime** (`hex-runtime/src/fs.rs`, dengan `hex-ffi`): blocking
+    call seperti `readText`, error lewat `Failure` yang sama dengan
+    `File` (T160). Di `Fs.withMemory` dibaca dan ditulis ke file memori,
+    yang sejak T160 menyimpan byte.
+  - **API:** `Fs.readBytes(path): result<bytes, fsError>` dan
+    `Fs.writeBytes(path, b): result<unit, fsError>`, seperti
+    `fs.readFile` tanpa encoding dan `fs.writeFile` dengan `Buffer`.
+  - **Test:** `files_as_bytes` (byte bukan UTF-8 yang ditolak
+    `readText`, error dengan path, file memori yang dikembalikan dengan
+    U+FFFD), 1 unit test runtime, dan 2 contoh doc.
+    `bench/check.sh --stats-only` tanpa perubahan; `scripts/linux.sh
+    --quick` lolos di Linux arm64.
+- [ ] **T204: `Fs` direktori** (stdlib §4, D123): `Fs.mkdir(path,
   ~recursive=?)`, `Fs.readDir` (entry dengan `name`, `path`, `isDir`),
-  `Fs.copy` (rekursif untuk folder, seperti `fs.cp`), `Fs.remove(path,
-  ~recursive=?)`, `Fs.readBytes` dan `Fs.writeBytes` dengan `Bytes`.
+  `Fs.copy` (rekursif untuk folder, seperti `fs.cp`) dan `Fs.remove(path,
+  ~recursive=?)`; `Fs.readBytes` dan `Fs.writeBytes` sudah di T204a.
   Semuanya ikut `Fs.withMemory`. Contoh `Fs.readDir` dan `Fs.remove` di
   stdlib §4 masuk ke test korpus T18. Test: folder bersarang, copy
   rekursif, error per path, dan memori yang sama dengan disk.

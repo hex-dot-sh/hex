@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use crate::blocking::blocking;
 use std::io::ErrorKind;
 
+use crate::file::{failure, Failure};
 use crate::object::Header;
 use crate::string::{bytes, hex_string_new};
 
@@ -135,6 +136,39 @@ pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Heade
         blocking(move || std::fs::write(path, content))
     };
     record(&path, written);
+}
+
+/// The bytes of the file at `path` (`Fs.readBytes`, T204a, D123), read as
+/// a blocking call.
+#[hex_ffi::export]
+pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
+    if let Some(memory) = crate::scope::context::<Memory>() {
+        return match memory.lock().get(path) {
+            Some(content) => Ok(content.clone().into()),
+            None => Err(failure(path, &ErrorKind::NotFound.into())),
+        };
+    }
+    let read = {
+        let path = path.to_string();
+        blocking(move || std::fs::read(path))
+    };
+    read.map(Into::into).map_err(|e| failure(path, &e))
+}
+
+/// Writes `content` to the file at `path`, created or replaced
+/// (`Fs.writeBytes`), as a blocking call; gives the number of bytes.
+#[hex_ffi::export]
+pub fn fs_write_bytes(path: &str, content: &[u8]) -> Result<i64, Failure> {
+    let len = content.len() as i64;
+    if let Some(memory) = crate::scope::context::<Memory>() {
+        memory.lock().insert(path.to_string(), content.to_vec());
+        return Ok(len);
+    }
+    let written = {
+        let (path, content) = (path.to_string(), content.to_vec());
+        blocking(move || std::fs::write(path, content))
+    };
+    written.map(|()| len).map_err(|e| failure(path, &e))
 }
 
 /// How the last call went: 0 when it worked, then 1 for `NotFound`, 2 for
@@ -339,5 +373,28 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn reads_and_writes_bytes() {
+        let dir = std::env::temp_dir().join(format!("hex-fs-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.bin");
+        let path = file.to_str().unwrap();
+        assert_eq!(fs_write_bytes(path, &[0, 0xff, 0x89]), Ok(3));
+        assert_eq!(fs_read_bytes(path).unwrap().as_slice(), [0, 0xff, 0x89]);
+        let missing = dir.join("none.bin");
+        let missing = fs_read_bytes(missing.to_str().unwrap()).err().unwrap();
+        assert_eq!(missing.code, NOT_FOUND);
+        let folder = fs_read_bytes(dir.to_str().unwrap()).err().unwrap();
+        assert_eq!(folder.code, OTHER);
+        assert!(folder.message.starts_with(dir.to_str().unwrap()));
+        let nested = dir.join("no/such.bin");
+        let nested = fs_write_bytes(nested.to_str().unwrap(), b"x")
+            .err()
+            .unwrap();
+        assert_eq!(nested.code, NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

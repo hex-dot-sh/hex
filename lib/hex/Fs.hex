@@ -77,7 +77,7 @@ pub let writeText = (path: string, text: string): result<unit, fsError> => {
 }
 
 /**
-`withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: `readText`, `writeText` and `openFile` use them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
+`withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: `readText`, `writeText`, `readBytes`, `writeBytes` and `openFile` use them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
 
 ## Examples
 
@@ -134,6 +134,8 @@ let fileWrite: (native, bytes) => result<int, nativeFailure>
 let fileWriteText: (native, string) => result<int, nativeFailure>
 let fileSeek: (native, int, int) => result<int, nativeFailure>
 let fileSync: native => result<int, nativeFailure>
+let readBytesRaw: string => result<bytes, nativeFailure>
+let writeBytesRaw: (string, bytes) => result<int, nativeFailure>
 
 /**
 An open file, from `Fs.openFile`. Its functions are in `File`, where it
@@ -167,6 +169,43 @@ let finish = (
   | Error(f) => Error(failure(path, f.code, f.message))
   }
 }
+
+/**
+`readBytes(path)` returns the bytes of the file at `path`, whatever they
+hold, or an `fsError`: an image, an archive, or text in any encoding. As
+Node's `fs.readFile` with no encoding.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("a.txt", "hi")])
+let (got, _) = Fs.withMemory(files, () => Fs.readBytes("a.txt"))
+got == Ok(Bytes.fromString("hi"))
+let (missing, _) = Fs.withMemory(files, () => Fs.readBytes("b.png"))
+missing == Error(Fs.NotFound("b.png"))
+```
+*/
+pub let readBytes = (path: string): result<bytes, fsError> =>
+  finish(path, readBytesRaw(path))
+
+/**
+`writeBytes(path, b)` writes `b` to the file at `path`, created or
+replaced, and returns `Ok()` or an `fsError`. As Node's `fs.writeFile`
+with a `Buffer`.
+
+## Examples
+
+```hex
+let png = Bytes.fromHex("89504e47")->Result.getOr(Bytes.alloc(0))
+let (wrote, _) = Fs.withMemory(Map.make(), () => {
+  Fs.writeBytes("logo.png", png)?
+  Fs.readBytes("logo.png")
+})
+wrote == Ok(png)
+```
+*/
+pub let writeBytes = (path: string, b: bytes): result<unit, fsError> =>
+  finish(path, writeBytesRaw(path, b))->Result.map(_ => ())
 
 /**
 `openFile(path, ~mode=?)` opens the file at `path` for `read`, `write`,

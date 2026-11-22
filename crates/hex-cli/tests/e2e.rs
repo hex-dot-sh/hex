@@ -2741,6 +2741,58 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn files_as_bytes() {
+    // T204a (stdlib §4, D123): `Fs.readBytes` and `Fs.writeBytes` take any
+    // bytes, which `readText` refuses when they are not UTF-8; errors carry
+    // the path; and memory files hold bytes too, given back with U+FFFD.
+    let files = workdir("fs_bytes");
+    let dir = files.to_str().unwrap();
+    let run = run(
+        "binary",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = Array.get(args, 0)->Option.getOr(".")
+  let png = Bytes.fromHex("89504e470d0a1a0a00ff")?
+  Fs.writeBytes(`${dir}/logo.png`, png)?
+  Console.log(Fs.readBytes(`${dir}/logo.png`) == Ok(png))
+  switch Fs.readText(`${dir}/logo.png`) {
+  | Error(Fs.Other(problem)) => Console.log(problem->String.endsWith("not UTF-8 text"))
+  | other => Console.log(other)
+  }
+  Fs.writeText(`${dir}/a.txt`, "hé")?
+  Console.log(Fs.readBytes(`${dir}/a.txt`)->Result.map(b => Bytes.length(b)))
+  Console.log(Fs.readBytes(`${dir}/missing.png`))
+  Console.log(Fs.writeBytes(`${dir}/no/such/dir.png`, png))
+  let (got, after) = Fs.withMemory(Map.fromEntries([("a.txt", "hi")]), () => {
+    Fs.writeBytes("logo.png", png)?
+    let back = Fs.readBytes("logo.png")?
+    let text = Fs.readText("logo.png")
+    Ok((back == png, text->Result.isOk, Fs.readBytes("a.txt")?))
+  })
+  Console.log(got)
+  Console.log(after->Map.get("logo.png")->Option.map(t => String.length(t)))
+  Ok()
+}
+"#,
+        &[dir],
+    );
+    let written = std::fs::read(files.join("logo.png"));
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        format!(
+            "true\ntrue\nOk(3)\nError(NotFound(\"{dir}/missing.png\"))\n\
+             Error(NotFound(\"{dir}/no/such/dir.png\"))\nOk((true, false, 6869))\nSome(14)\n"
+        )
+    );
+    assert_eq!(run.status, 0);
+    assert_eq!(
+        written.unwrap(),
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0xff]
+    );
+}
+
+#[test]
 fn appends_from_many_tasks() {
     // T160 (stdlib §4, D161): eight tasks append 400 lines each to one
     // shared `File`, and eight more each through a handle of their own.

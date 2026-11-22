@@ -73,7 +73,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn failure(path: &str, e: &std::io::Error) -> Failure {
+pub(crate) fn failure(path: &str, e: &std::io::Error) -> Failure {
     let code = match e.kind() {
         ErrorKind::NotFound => NOT_FOUND,
         ErrorKind::PermissionDenied => PERMISSION_DENIED,

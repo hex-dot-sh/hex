@@ -94,6 +94,9 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ),
     ("Fs", "fileSeek", "hex_export_hex_runtime_fileSeek"),
     ("Fs", "fileSync", "hex_export_hex_runtime_fileSync"),
+    // `Fs.readBytes` and `Fs.writeBytes` (T204a): `fs.rs`, with `hex-ffi`.
+    ("Fs", "readBytesRaw", "hex_export_hex_runtime_fsReadBytes"),
+    ("Fs", "writeBytesRaw", "hex_export_hex_runtime_fsWriteBytes"),
     ("Array", "join", "hex_array_join"),
     ("Float", "ieeeEqual", "hex_float_ieee_equal"),
     ("Float", "isDecimal", "hex_float_is_decimal"),
