@@ -19,17 +19,44 @@ that stops in the middle of a byte.
 */
 pub type encodingError = InvalidCharacter(int) | InvalidLength(int)
 
-/** The number of bytes. */
+/**
+`length(b)` returns the number of bytes.
+
+## Examples
+
+```hex
+Bytes.length(Bytes.fromString("abc")) == 3
+Bytes.length(Bytes.fromString("é")) == 2
+```
+*/
 pub let length: bytes => int
 let byteAt: (bytes, int) => int
 
-/** The byte at `i`, from 0 to 255, or `None` when `i` is outside. */
+/**
+`get(b, i)` returns the byte at `i`, from 0 to 255, or `None` when `i` is outside.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hello")
+Bytes.get(b, 0) == Some(104)
+Bytes.get(b, 5) == None
+Bytes.get(b, -1) == None
+```
+*/
 pub let get = (b: bytes, i: int): option<int> =>
   if i >= 0 && i < length(b) { Some(byteAt(b, i)) } else { None }
 
 /**
-The byte at `i`, counting from the end when `i` is negative, as JS's
-`at`; `None` outside.
+`at(b, i)` returns the byte at `i`, counting from the end when `i` is negative, as JS's `at`; `None` outside.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hello")
+Bytes.at(b, -1) == Some(111)
+Bytes.at(b, 9) == None
+```
 */
 pub let at = (b: bytes, i: int): option<int> => get(b, if i < 0 { length(b) + i } else { i })
 
@@ -47,10 +74,16 @@ let indexIn = (index: int, n: int): int =>
   }
 
 /**
-The bytes from `start` to `end` (not included), as JS's `slice`: a
-negative index counts from the end, and an index past either end is
-clamped. The result shares the buffer, like Node's `subarray`, so it
-also keeps all of it in memory.
+`slice(b, start, end)` returns the bytes from `start` to `end` (not included), as JS's `slice`: a negative index counts from the end, and an index past either end is clamped. The result shares the buffer, like Node's `subarray`, so it also keeps all of it in memory.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hello")
+Bytes.slice(b, 1, 3) == Bytes.fromString("el")
+Bytes.slice(b, -2, 99) == Bytes.fromString("lo")
+Bytes.slice(b, 3, 1) == Bytes.alloc(0)
+```
 */
 pub let slice = (b: bytes, start: int, end: int): bytes => {
   let n = length(b)
@@ -61,23 +94,57 @@ pub let slice = (b: bytes, start: int, end: int): bytes => {
 
 let found: (bytes, bytes) => int
 
-/** Where `needle` first starts in `b`, or `None`. */
+/**
+`indexOf(b, needle)` returns where `needle` first starts in `b`, or `None`.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hello")
+Bytes.indexOf(b, Bytes.fromString("ll")) == Some(2)
+Bytes.indexOf(b, Bytes.fromString("z")) == None
+```
+*/
 pub let indexOf = (b: bytes, needle: bytes): option<int> => {
   let i = found(b, needle)
   if i < 0 { None } else { Some(i) }
 }
 
-/** Whether `needle` is somewhere in `b`. */
+/**
+`includes(b, needle)` returns whether `needle` is somewhere in `b`.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hello")
+Bytes.includes(b, Bytes.fromString("ell")) == true
+Bytes.includes(b, Bytes.fromString("z")) == false
+```
+*/
 pub let includes = (b: bytes, needle: bytes): bool => found(b, needle) >= 0
 
-/** An empty buffer with room for `n` bytes. A negative `n` leaves no room. */
+/**
+`withCapacity(n)` returns an empty buffer with room for `n` bytes. A negative `n` leaves no room.
+
+## Examples
+
+```hex
+Bytes.length(Bytes.withCapacity(100)) == 0
+```
+*/
 pub let withCapacity: int => bytes
 
 let zeros: int => bytes
 
 /**
-`n` zero bytes, as Node's `Buffer.alloc`. Panics when `n` is negative,
-where Node throws a RangeError.
+`alloc(n)` returns `n` zero bytes, as Node's `Buffer.alloc`. Panics when `n` is negative, where Node throws a RangeError.
+
+## Examples
+
+```hex
+Bytes.length(Bytes.alloc(4)) == 4
+Bytes.get(Bytes.alloc(4), 2) == Some(0)
+```
 */
 pub let alloc = (n: int): bytes => {
   if n < 0 {
@@ -87,20 +154,44 @@ pub let alloc = (n: int): bytes => {
 }
 
 /**
-Adds `byte` at the end, changing the caller's buffer in place (D9).
-Panics when `byte` is not in 0 to 255.
+`push(b, byte)` adds `byte` at the end, changing the caller's buffer in place. Panics when `byte` is not in 0 to 255.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(0)
+b->Bytes.push(65)
+b->Bytes.push(66)
+b == Bytes.fromString("AB")
+```
 */
 @inout(0)
 pub let push: (bytes, int) => unit
 
 /**
-Adds the bytes of `more` at the end, changing the caller's buffer in
-place (D9).
+`append(b, more)` adds the bytes of `more` at the end, changing the caller's buffer in place.
+
+## Examples
+
+```hex
+let mut b = Bytes.fromString("ab")
+b->Bytes.append(Bytes.fromString("cd"))
+b == Bytes.fromString("abcd")
+```
 */
 @inout(0)
 pub let append: (bytes, bytes) => unit
 
-/** All the parts one after another, as Node's `Buffer.concat`. */
+/**
+`concat(parts)` returns all the parts one after another, as Node's `Buffer.concat`.
+
+## Examples
+
+```hex
+let parts = [Bytes.fromString("a"), Bytes.fromString("bc")]
+Bytes.concat(parts) == Bytes.fromString("abc")
+```
+*/
 pub let concat = (parts: array<bytes>): bytes => {
   let mut out = withCapacity(parts->Array.reduce(0, (n, p) => n + length(p)))
   for p in parts {
@@ -113,8 +204,15 @@ let utf8Bytes: string => bytes
 let encoded: (string, int) => bytes
 
 /**
-The text as bytes: UTF-8 unless `~encoding` says otherwise. `Latin1`
-keeps the low byte of each UTF-16 unit, as Node does.
+`fromString(text, ~encoding=?)` returns the text as bytes: UTF-8 unless `encoding` says otherwise. `Latin1` keeps the low byte of each UTF-16 unit, as Node does.
+
+## Examples
+
+```hex
+Bytes.length(Bytes.fromString("é")) == 2
+Bytes.length(Bytes.fromString("é", ~encoding=Bytes.Latin1)) == 1
+Bytes.length(Bytes.fromString("é", ~encoding=Bytes.Utf16le)) == 2
+```
 */
 pub let fromString = (text: string, ~encoding: option<encoding>=?): bytes =>
   switch encoding {
@@ -131,8 +229,14 @@ let decodeProblem: (bytes, int) => int
 let decoded: (bytes, int) => string
 
 /**
-The bytes as text, UTF-8 unless `~encoding` says otherwise, or an error
-that names the first byte that does not decode.
+`toString(b, ~encoding=?)` returns the bytes as text, UTF-8 unless `encoding` says otherwise, or an error that names the first byte that does not decode.
+
+## Examples
+
+```hex
+Bytes.toString(Bytes.fromString("hi")) == Ok("hi")
+Bytes.toString(Bytes.fromHex("ff")->Result.getOr(Bytes.alloc(0)))->Result.isError == true
+```
 */
 pub let toString = (b: bytes, ~encoding: option<encoding>=?): result<string, string> =>
   switch encoding {
@@ -144,7 +248,25 @@ pub let toString = (b: bytes, ~encoding: option<encoding>=?): result<string, str
   | _ => if utf8(b) { Ok(text(b)) } else { Error(utf8Message(b)) }
   }
 
+/**
+`fromArray(xs)` returns the bytes of an array of `u8`.
+
+## Examples
+
+```hex
+Bytes.fromArray([1u8, 2u8, 3u8])->Bytes.length == 3
+```
+*/
 pub let fromArray: array<u8> => bytes
+/**
+`toArray(b)` returns the bytes as an array of `u8`.
+
+## Examples
+
+```hex
+Bytes.toArray(Bytes.fromString("A")) == [65u8]
+```
+*/
 pub let toArray: bytes => array<u8>
 
 // Binary numbers. The flags are 1 for signed and 2 for little-endian.
@@ -157,88 +279,373 @@ let read = (b: bytes, offset: int, width: int, flags: int): option<int> =>
 let readUnsigned64 = (b: bytes, offset: int, flags: int): option<u64> =>
   if offset >= 0 && offset <= length(b) - 8 { Some(readBits(b, offset, flags)) } else { None }
 
-/** The byte at `offset`, as Node's `readUInt8`; `None` outside. */
+/**
+`readUInt8(b, offset)` returns the 1-byte unsigned number at `offset`, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt8(0, 200)
+Bytes.readUInt8(b, 0) == Some(200)
+Bytes.readUInt8(b, 8) == None
+```
+*/
 pub let readUInt8 = (b: bytes, offset: int): option<int> => read(b, offset, 1, 0)
-/** The byte at `offset` as a signed number; `None` outside. */
+/**
+`readInt8(b, offset)` returns the 1-byte signed number at `offset`, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt8(0, -5)
+Bytes.readInt8(b, 0) == Some(-5)
+Bytes.readInt8(b, 8) == None
+```
+*/
 pub let readInt8 = (b: bytes, offset: int): option<int> => read(b, offset, 1, 1)
-/** Two bytes at `offset`, big-endian; `None` when they are not all there. */
+/**
+`readUInt16BE(b, offset)` returns the 2-byte unsigned number at `offset`, big-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt16BE(0, 40000)
+Bytes.readUInt16BE(b, 0) == Some(40000)
+Bytes.readUInt16BE(b, 8) == None
+```
+*/
 pub let readUInt16BE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 0)
 /**
-Two bytes at `offset`, little-endian; `None` when they are not all
-there.
+`readUInt16LE(b, offset)` returns the 2-byte unsigned number at `offset`, little-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt16LE(0, 40000)
+Bytes.readUInt16LE(b, 0) == Some(40000)
+Bytes.readUInt16LE(b, 8) == None
+```
 */
 pub let readUInt16LE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 2)
-/** Two bytes at `offset`, big-endian and signed. */
+/**
+`readInt16BE(b, offset)` returns the 2-byte signed number at `offset`, big-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt16BE(0, -300)
+Bytes.readInt16BE(b, 0) == Some(-300)
+Bytes.readInt16BE(b, 8) == None
+```
+*/
 pub let readInt16BE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 1)
-/** Two bytes at `offset`, little-endian and signed. */
+/**
+`readInt16LE(b, offset)` returns the 2-byte signed number at `offset`, little-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt16LE(0, -300)
+Bytes.readInt16LE(b, 0) == Some(-300)
+Bytes.readInt16LE(b, 8) == None
+```
+*/
 pub let readInt16LE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 3)
-/** Four bytes at `offset`, big-endian; `None` when they are not all there. */
+/**
+`readUInt32BE(b, offset)` returns the 4-byte unsigned number at `offset`, big-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt32BE(0, 3000000000)
+Bytes.readUInt32BE(b, 0) == Some(3000000000)
+Bytes.readUInt32BE(b, 8) == None
+```
+*/
 pub let readUInt32BE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 0)
-/** Four bytes at `offset`, little-endian. */
+/**
+`readUInt32LE(b, offset)` returns the 4-byte unsigned number at `offset`, little-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt32LE(0, 3000000000)
+Bytes.readUInt32LE(b, 0) == Some(3000000000)
+Bytes.readUInt32LE(b, 8) == None
+```
+*/
 pub let readUInt32LE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 2)
-/** Four bytes at `offset`, big-endian and signed. */
+/**
+`readInt32BE(b, offset)` returns the 4-byte signed number at `offset`, big-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt32BE(0, -70000)
+Bytes.readInt32BE(b, 0) == Some(-70000)
+Bytes.readInt32BE(b, 8) == None
+```
+*/
 pub let readInt32BE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 1)
-/** Four bytes at `offset`, little-endian and signed. */
+/**
+`readInt32LE(b, offset)` returns the 4-byte signed number at `offset`, little-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt32LE(0, -70000)
+Bytes.readInt32LE(b, 0) == Some(-70000)
+Bytes.readInt32LE(b, 8) == None
+```
+*/
 pub let readInt32LE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 3)
 /**
-Eight bytes at `offset`, big-endian, as a `u64` (Node's
-`readBigUInt64BE`).
+`readUInt64BE(b, offset)` returns the 8-byte unsigned number at `offset`, big-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt64BE(0, 258u64)
+Bytes.readUInt64BE(b, 0) == Some(258u64)
+Bytes.readUInt64BE(b, 8) == None
+```
 */
 pub let readUInt64BE = (b: bytes, offset: int): option<u64> => readUnsigned64(b, offset, 0)
-/** Eight bytes at `offset`, little-endian, as a `u64`. */
+/**
+`readUInt64LE(b, offset)` returns the 8-byte unsigned number at `offset`, little-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt64LE(0, 258u64)
+Bytes.readUInt64LE(b, 0) == Some(258u64)
+Bytes.readUInt64LE(b, 8) == None
+```
+*/
 pub let readUInt64LE = (b: bytes, offset: int): option<u64> => readUnsigned64(b, offset, 2)
 /**
-Eight bytes at `offset`, big-endian, as an `int` (Node's
-`readBigInt64BE`).
+`readInt64BE(b, offset)` returns the 8-byte signed number at `offset`, big-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt64BE(0, -1234567890123)
+Bytes.readInt64BE(b, 0) == Some(-1234567890123)
+Bytes.readInt64BE(b, 8) == None
+```
 */
 pub let readInt64BE = (b: bytes, offset: int): option<int> => read(b, offset, 8, 1)
-/** Eight bytes at `offset`, little-endian, as an `int`. */
+/**
+`readInt64LE(b, offset)` returns the 8-byte signed number at `offset`, little-endian, or `None` when the bytes are not all there.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt64LE(0, -1234567890123)
+Bytes.readInt64LE(b, 0) == Some(-1234567890123)
+Bytes.readInt64LE(b, 8) == None
+```
+*/
 pub let readInt64LE = (b: bytes, offset: int): option<int> => read(b, offset, 8, 3)
 
 // Each `write...` changes the caller's buffer in place (D9), and panics
 // when the bytes would not all fit in it or the value does not fit in the
 // width, where Node throws a RangeError.
 
-/** Writes `value`, from 0 to 255, at `offset`. */
+/**
+`writeUInt8(b, offset, value)` writes `value` as 1-byte unsigned number at `offset`, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt8(0, 200)
+Bytes.readUInt8(b, 0) == Some(200)
+```
+*/
 @inout(0)
 pub let writeUInt8: (bytes, int, int) => unit
-/** Writes `value`, from -128 to 127, at `offset`. */
+/**
+`writeInt8(b, offset, value)` writes `value` as 1-byte signed number at `offset`, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt8(0, -5)
+Bytes.readInt8(b, 0) == Some(-5)
+```
+*/
 @inout(0)
 pub let writeInt8: (bytes, int, int) => unit
-/** Writes `value`, from 0 to 65535, at `offset`, big-endian. */
+/**
+`writeUInt16BE(b, offset, value)` writes `value` as 2-byte unsigned number at `offset`, big-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt16BE(0, 40000)
+Bytes.readUInt16BE(b, 0) == Some(40000)
+```
+*/
 @inout(0)
 pub let writeUInt16BE: (bytes, int, int) => unit
-/** Writes `value`, from 0 to 65535, at `offset`, little-endian. */
+/**
+`writeUInt16LE(b, offset, value)` writes `value` as 2-byte unsigned number at `offset`, little-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt16LE(0, 40000)
+Bytes.readUInt16LE(b, 0) == Some(40000)
+```
+*/
 @inout(0)
 pub let writeUInt16LE: (bytes, int, int) => unit
-/** Writes a signed 16-bit `value` at `offset`, big-endian. */
+/**
+`writeInt16BE(b, offset, value)` writes `value` as 2-byte signed number at `offset`, big-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt16BE(0, -300)
+Bytes.readInt16BE(b, 0) == Some(-300)
+```
+*/
 @inout(0)
 pub let writeInt16BE: (bytes, int, int) => unit
-/** Writes a signed 16-bit `value` at `offset`, little-endian. */
+/**
+`writeInt16LE(b, offset, value)` writes `value` as 2-byte signed number at `offset`, little-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt16LE(0, -300)
+Bytes.readInt16LE(b, 0) == Some(-300)
+```
+*/
 @inout(0)
 pub let writeInt16LE: (bytes, int, int) => unit
-/** Writes `value`, from 0 to 4294967295, at `offset`, big-endian. */
+/**
+`writeUInt32BE(b, offset, value)` writes `value` as 4-byte unsigned number at `offset`, big-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt32BE(0, 3000000000)
+Bytes.readUInt32BE(b, 0) == Some(3000000000)
+```
+*/
 @inout(0)
 pub let writeUInt32BE: (bytes, int, int) => unit
-/** Writes `value`, from 0 to 4294967295, at `offset`, little-endian. */
+/**
+`writeUInt32LE(b, offset, value)` writes `value` as 4-byte unsigned number at `offset`, little-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt32LE(0, 3000000000)
+Bytes.readUInt32LE(b, 0) == Some(3000000000)
+```
+*/
 @inout(0)
 pub let writeUInt32LE: (bytes, int, int) => unit
-/** Writes a signed 32-bit `value` at `offset`, big-endian. */
+/**
+`writeInt32BE(b, offset, value)` writes `value` as 4-byte signed number at `offset`, big-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt32BE(0, -70000)
+Bytes.readInt32BE(b, 0) == Some(-70000)
+```
+*/
 @inout(0)
 pub let writeInt32BE: (bytes, int, int) => unit
-/** Writes a signed 32-bit `value` at `offset`, little-endian. */
+/**
+`writeInt32LE(b, offset, value)` writes `value` as 4-byte signed number at `offset`, little-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt32LE(0, -70000)
+Bytes.readInt32LE(b, 0) == Some(-70000)
+```
+*/
 @inout(0)
 pub let writeInt32LE: (bytes, int, int) => unit
-/** Writes a `u64` at `offset`, big-endian. */
+/**
+`writeUInt64BE(b, offset, value)` writes `value` as 8-byte unsigned number at `offset`, big-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt64BE(0, 258u64)
+Bytes.readUInt64BE(b, 0) == Some(258u64)
+```
+*/
 @inout(0)
 pub let writeUInt64BE: (bytes, int, u64) => unit
-/** Writes a `u64` at `offset`, little-endian. */
+/**
+`writeUInt64LE(b, offset, value)` writes `value` as 8-byte unsigned number at `offset`, little-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeUInt64LE(0, 258u64)
+Bytes.readUInt64LE(b, 0) == Some(258u64)
+```
+*/
 @inout(0)
 pub let writeUInt64LE: (bytes, int, u64) => unit
-/** Writes an `int` at `offset`, big-endian. */
+/**
+`writeInt64BE(b, offset, value)` writes `value` as 8-byte signed number at `offset`, big-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt64BE(0, -1234567890123)
+Bytes.readInt64BE(b, 0) == Some(-1234567890123)
+```
+*/
 @inout(0)
 pub let writeInt64BE: (bytes, int, int) => unit
-/** Writes an `int` at `offset`, little-endian. */
+/**
+`writeInt64LE(b, offset, value)` writes `value` as 8-byte signed number at `offset`, little-endian, changing the caller's buffer in place. Panics when the bytes would not all fit in it or the value does not fit in the width, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let mut b = Bytes.alloc(8)
+b->Bytes.writeInt64LE(0, -1234567890123)
+Bytes.readInt64LE(b, 0) == Some(-1234567890123)
+```
+*/
 @inout(0)
 pub let writeInt64LE: (bytes, int, int) => unit
 
@@ -261,7 +668,18 @@ let urlSafe = (a: option<alphabet>): bool =>
 let refused = (problem: int, text: string): encodingError =>
   if problem == -2 { InvalidLength(String.length(text)) } else { InvalidCharacter(problem) }
 
-/** The bytes in base64, with `=` padding unless `~omitPadding=true`. */
+/**
+`toBase64(b, ~alphabet=?, ~omitPadding=?)` returns the bytes in base64, with `=` padding unless `omitPadding=true`.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hi?")
+Bytes.toBase64(b) == "aGk/"
+Bytes.toBase64(Bytes.fromString("a")) == "YQ=="
+Bytes.toBase64(Bytes.fromString("a"), ~omitPadding=true) == "YQ"
+```
+*/
 pub let toBase64 = (
   b: bytes,
   ~alphabet: option<alphabet>=?,
@@ -269,8 +687,15 @@ pub let toBase64 = (
 ): string => base64Text(b, urlSafe(alphabet), omitPadding == Some(true))
 
 /**
-The bytes a base64 text holds. Padding may be left out, and ASCII
-whitespace is skipped, as in JS's `Uint8Array.fromBase64`.
+`fromBase64(text, ~alphabet=?)` returns the bytes a base64 text holds. Padding may be left out, and ASCII whitespace is skipped, as in JS's `Uint8Array.fromBase64`.
+
+## Examples
+
+```hex
+Bytes.fromBase64("aGk=") == Ok(Bytes.fromString("hi"))
+Bytes.fromBase64("aGk") == Ok(Bytes.fromString("hi"))
+Bytes.fromBase64("a$") == Error(Bytes.InvalidCharacter(1))
+```
 */
 pub let fromBase64 = (text: string, ~alphabet: option<alphabet>=?): result<bytes, encodingError> => {
   let url = urlSafe(alphabet)
@@ -278,10 +703,28 @@ pub let fromBase64 = (text: string, ~alphabet: option<alphabet>=?): result<bytes
   if problem == -1 { Ok(base64Bytes(text, url)) } else { Error(refused(problem, text)) }
 }
 
-/** The bytes as lowercase hex, two digits each. */
+/**
+`toHex(b)` returns the bytes as lowercase hex, two digits each.
+
+## Examples
+
+```hex
+Bytes.toHex(Bytes.fromString("hi")) == "6869"
+```
+*/
 pub let toHex: bytes => string
 
-/** The bytes a hex text holds, in either case. */
+/**
+`fromHex(text)` returns the bytes a hex text holds, in either case.
+
+## Examples
+
+```hex
+Bytes.fromHex("6869") == Ok(Bytes.fromString("hi"))
+Bytes.fromHex("6A") == Ok(Bytes.fromString("j"))
+Bytes.fromHex("abc") == Error(Bytes.InvalidLength(3))
+```
+*/
 pub let fromHex = (text: string): result<bytes, encodingError> => {
   let problem = hexProblem(text)
   if problem == -1 { Ok(hexBytes(text)) } else { Error(refused(problem, text)) }
