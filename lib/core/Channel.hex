@@ -12,7 +12,10 @@ type end<'a> = End(() => 'a)
 /** The end of a channel that sends. When the last reference to it is released, a receiver's `for x in rx` gets what is left and ends. */
 pub opaque type sender<'a> = end<'a>
 
-/** The end of a channel that receives. Each value goes to one receiver, in the order sent. A value sent once the receiver is released is dropped. */
+/**
+The end of a channel that receives. Each value goes to one receiver, in the
+order sent. A value sent once the receiver is released is dropped.
+*/
 pub opaque type receiver<'a> = end<'a>
 
 // A new channel with room for the values: its sender.

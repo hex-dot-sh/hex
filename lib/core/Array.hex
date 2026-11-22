@@ -242,7 +242,8 @@ pub let filter = (xs: array<'a>, keep: 'a => bool): array<'a> => {
 ## Examples
 
 ```hex
-[1, 2, 3, 4]->Array.filterMap(x => if x % 2 == 0 { Some(x * 10) } else { None }) == [20, 40]
+let tenIfEven = x => if x % 2 == 0 { Some(x * 10) } else { None }
+[1, 2, 3, 4]->Array.filterMap(tenIfEven) == [20, 40]
 ```
 */
 pub let filterMap = (xs: array<'a>, f: 'a => option<'b>): array<'b> => {

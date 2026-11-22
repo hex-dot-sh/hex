@@ -7,7 +7,10 @@
 // so that Eq, Ord and Hash reject it, as they reject functions (D56).
 type cell<'a> = Cell(() => 'a)
 
-/** One value that many tasks read and change. Reads never wait; updates run one at a time. */
+/**
+One value that many tasks read and change. Reads never wait; updates run one
+at a time.
+*/
 pub opaque type t<'a> = cell<'a>
 
 // What an update holds while `f` runs. Releasing it releases the cell's
