@@ -6,7 +6,16 @@
 /** Why a key was refused, or why `unseal` could not open the data. */
 pub type cryptoError = InvalidKey(string) | DecryptionFailed
 
-/** The message for the error. */
+/**
+`message(e)` returns the message for the error.
+
+## Examples
+
+```hex
+Crypto.message(Crypto.InvalidKey("short")) == "short"
+Crypto.message(Crypto.DecryptionFailed)->String.includes("unable to authenticate") == true
+```
+*/
 pub let message = (e: cryptoError): string =>
   switch e {
   | InvalidKey(m) => m
@@ -55,23 +64,68 @@ let ed25519Public: bytes => bytes
 let signRaw: (bytes, bytes) => bytes
 let verifyRaw: (bytes, bytes, bytes) => bool
 
-/** The SHA-256 digest of `data`: 32 bytes. */
+/**
+`sha256(data)` returns the SHA-256 digest of `data`: 32 bytes.
+
+## Examples
+
+```hex
+let abc = Bytes.fromString("abc")
+Crypto.sha256(abc)->Bytes.toHex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+```
+*/
 pub let sha256 = (data: bytes): bytes => digest(data, 0)
 
-/** The SHA-512 digest of `data`: 64 bytes. */
+/**
+`sha512(data)` returns the SHA-512 digest of `data`: 64 bytes.
+
+## Examples
+
+```hex
+let abc = Bytes.fromString("abc")
+Crypto.sha512(abc)->Bytes.length == 64
+Crypto.sha512(abc)->Bytes.toHex->String.startsWith("ddaf35a193617aba") == true
+```
+*/
 pub let sha512 = (data: bytes): bytes => digest(data, 1)
 
-/** The HMAC-SHA-256 of `data` under `key`: 32 bytes. */
+/**
+`hmacSha256(key, data)` returns the HMAC-SHA-256 of `data` under `key`: 32 bytes.
+
+## Examples
+
+```hex
+let key = Bytes.fromString("key")
+let fox = Bytes.fromString("The quick brown fox jumps over the lazy dog")
+Crypto.hmacSha256(key, fox)->Bytes.toHex == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+```
+*/
 pub let hmacSha256 = (key: bytes, data: bytes): bytes => hmac(key, data, 0)
 
-/** The HMAC-SHA-512 of `data` under `key`: 64 bytes. */
+/**
+`hmacSha512(key, data)` returns the HMAC-SHA-512 of `data` under `key`: 64 bytes.
+
+## Examples
+
+```hex
+let key = Bytes.fromString("key")
+let fox = Bytes.fromString("The quick brown fox jumps over the lazy dog")
+Crypto.hmacSha512(key, fox)->Bytes.length == 64
+Crypto.hmacSha512(key, fox)->Bytes.toHex->String.startsWith("b42af09057bac1e2") == true
+```
+*/
 pub let hmacSha512 = (key: bytes, data: bytes): bytes => hmac(key, data, 1)
 
 /**
-`~length` bytes derived from `password` and `salt` with
-PBKDF2-HMAC-SHA-256 and `~iterations` rounds. Panics when
-`~iterations` is not from 1 to 4294967295 or `~length` is negative,
-where Node throws a RangeError.
+`pbkdf2Sha256(password, salt, ~iterations, ~length)` returns `length` bytes derived from `password` and `salt` with PBKDF2-HMAC-SHA-256 and `iterations` rounds. Panics when `iterations` is not from 1 to 4294967295 or `length` is negative, where Node throws a RangeError.
+
+## Examples
+
+```hex
+let password = Bytes.fromString("password")
+let salt = Bytes.fromString("salt")
+Crypto.pbkdf2Sha256(password, salt, ~iterations=1, ~length=20)->Bytes.toHex == "120fb6cffcf8b32c43e7225256c4f837a86548c9"
+```
 */
 pub let pbkdf2Sha256 = (
   password: bytes,
@@ -86,36 +140,83 @@ pub let pbkdf2Sha256 = (
   pbkdf2(password, salt, iterations, length)
 }
 
-/** `n` secure random bytes. Panics when `n` is negative. */
+/**
+`randomBytes(n)` returns `n` secure random bytes. Panics when `n` is negative.
+
+## Examples
+
+```hex
+Crypto.randomBytes(16)->Bytes.length == 16
+Crypto.randomBytes(0)->Bytes.length == 0
+```
+*/
 pub let randomBytes = (n: int): bytes => {
   if n < 0 { panic(`size ${n} must not be negative`) }
   randomRaw(n)
 }
 
 /**
-A secure random integer from `min` up to `max`, not included, each
-equally likely, as Node's `crypto.randomInt`. Panics when `max` is not
-above `min`.
+`randomInt(min, max)` returns a secure random integer from `min` up to `max`, not included, each equally likely, as Node's `crypto.randomInt`. Panics when `max` is not above `min`.
+
+## Examples
+
+```hex
+let n = Crypto.randomInt(5, 10)
+n >= 5 && n < 10
+```
 */
 pub let randomInt = (min: int, max: int): int => {
   if max <= min { panic(`max ${max} must be greater than min ${min}`) }
   randomIntRaw(min, max)
 }
 
-/** A random version 4 UUID in lowercase, as `crypto.randomUUID()`. */
+/**
+`uuid()` returns a random version 4 UUID in lowercase, as `crypto.randomUUID()`.
+
+## Examples
+
+```hex
+Crypto.uuid()->String.length == 36
+Crypto.uuid() != Crypto.uuid()
+```
+*/
 pub let uuid: () => string
 
 /**
-Whether `a` and `b` hold the same bytes, taking the same time wherever
-they differ, for comparing secrets such as tokens and MACs. Bytes of
-different lengths are not equal.
+`equal(a, b)` returns whether `a` and `b` hold the same bytes, taking the same time wherever they differ, for comparing secrets such as tokens and MACs. Bytes of different lengths are not equal.
+
+## Examples
+
+```hex
+let a = Bytes.fromString("token")
+Crypto.equal(a, Bytes.fromString("token")) == true
+Crypto.equal(a, Bytes.fromString("tokex")) == false
+Crypto.equal(a, Bytes.fromString("tok")) == false
+```
 */
 pub let equal: (bytes, bytes) => bool
 
-/** A new random AES-256-GCM key. */
+/**
+`generateKey()` returns a new random AES-256-GCM key.
+
+## Examples
+
+```hex
+Crypto.keyBytes(Crypto.generateKey())->Bytes.length == 32
+```
+*/
 pub let generateKey = (): key => Key(randomRaw(32))
 
-/** The AES-256-GCM key in `raw`, which must be 32 bytes. */
+/**
+`key(raw)` returns the AES-256-GCM key in `raw`, which must be 32 bytes, or `InvalidKey`.
+
+## Examples
+
+```hex
+Crypto.key(Bytes.alloc(32))->Result.isOk == true
+Crypto.key(Bytes.alloc(5))->Result.isError == true
+```
+*/
 pub let key = (raw: bytes): result<key, cryptoError> =>
   if Bytes.length(raw) == 32 {
     Ok(Key(raw))
@@ -123,7 +224,17 @@ pub let key = (raw: bytes): result<key, cryptoError> =>
     Error(InvalidKey(`an AES-256 key is 32 bytes, not ${Bytes.length(raw)}`))
   }
 
-/** The 32 bytes of `k`, to store it and get it back with `key`. */
+/**
+`keyBytes(k)` returns the 32 bytes of `k`, to store it and get it back with `key`.
+
+## Examples
+
+```hex
+let k = Crypto.generateKey()
+let again = Crypto.key(Crypto.keyBytes(k))
+again->Result.map(Crypto.keyBytes) == Ok(Crypto.keyBytes(k))
+```
+*/
 pub let keyBytes = (k: key): bytes =>
   switch k {
   | Key(raw) => raw
@@ -132,16 +243,32 @@ pub let keyBytes = (k: key): bytes =>
 let noData = (data: option<bytes>): bytes => data->Option.getOr(Bytes.alloc(0))
 
 /**
-`data` encrypted and authenticated with AES-256-GCM under `k`: a random
-12-byte IV, the ciphertext, then the 16-byte tag. `~additionalData` is
-authenticated but not stored, and `unseal` needs the same.
+`seal(k, data, ~additionalData=?)` returns `data` encrypted and authenticated with AES-256-GCM under `k`: a random 12-byte IV, the ciphertext, then the 16-byte tag. The additional data is authenticated but not stored, and `unseal` needs the same.
+
+## Examples
+
+```hex
+let k = Crypto.generateKey()
+let data = Bytes.fromString("secret")
+Crypto.seal(k, data) != data
+Crypto.unseal(k, Crypto.seal(k, data)) == Ok(data)
+```
 */
 pub let seal = (k: key, data: bytes, ~additionalData: option<bytes>=?): bytes =>
   sealRaw(keyBytes(k), data, noData(additionalData))
 
 /**
-The data `seal` sealed under `k`, or `DecryptionFailed` when the key or
-`~additionalData` differ or a byte of `sealed` changed.
+`unseal(k, sealed, ~additionalData=?)` returns the data `seal` sealed under `k`, or `DecryptionFailed` when the key or `additionalData` differ or a byte of `sealed` changed.
+
+## Examples
+
+```hex
+let k = Crypto.generateKey()
+let data = Bytes.fromString("secret")
+let sealed = Crypto.seal(k, data, ~additionalData=Bytes.fromString("id:1"))
+Crypto.unseal(k, sealed, ~additionalData=Bytes.fromString("id:1")) == Ok(data)
+Crypto.unseal(k, sealed) == Error(Crypto.DecryptionFailed)
+```
 */
 pub let unseal = (
   k: key,
@@ -152,15 +279,31 @@ pub let unseal = (
   if status() == 0 { Ok(data) } else { Error(DecryptionFailed) }
 }
 
-/** A new random Ed25519 key pair. */
+/**
+`ed25519KeyPair()` returns a new random Ed25519 key pair.
+
+## Examples
+
+```hex
+let pair = Crypto.ed25519KeyPair()
+Crypto.publicKeyBytes(pair.publicKey)->Bytes.length == 32
+```
+*/
 pub let ed25519KeyPair = (): keyPair => {
   let seed = randomRaw(32)
   {publicKey: PublicKey(ed25519Public(seed)), privateKey: PrivateKey(seed)}
 }
 
 /**
-The Ed25519 private key in `raw`: its 32-byte seed, as
-`privateKeyBytes` gives it.
+`ed25519PrivateKey(raw)` returns the Ed25519 private key in `raw`: its 32-byte seed, as `privateKeyBytes` gives it.
+
+## Examples
+
+```hex
+let pair = Crypto.ed25519KeyPair()
+Crypto.ed25519PrivateKey(Crypto.privateKeyBytes(pair.privateKey))->Result.isOk == true
+Crypto.ed25519PrivateKey(Bytes.alloc(3))->Result.isError == true
+```
 */
 pub let ed25519PrivateKey = (raw: bytes): result<privateKey, cryptoError> =>
   if Bytes.length(raw) == 32 {
@@ -173,7 +316,17 @@ pub let ed25519PrivateKey = (raw: bytes): result<privateKey, cryptoError> =>
     )
   }
 
-/** The Ed25519 public key in `raw`, 32 bytes. */
+/**
+`ed25519PublicKey(raw)` returns the Ed25519 public key in `raw`, 32 bytes.
+
+## Examples
+
+```hex
+let pair = Crypto.ed25519KeyPair()
+Crypto.ed25519PublicKey(Crypto.publicKeyBytes(pair.publicKey))->Result.isOk == true
+Crypto.ed25519PublicKey(Bytes.alloc(3))->Result.isError == true
+```
+*/
 pub let ed25519PublicKey = (raw: bytes): result<publicKey, cryptoError> =>
   if Bytes.length(raw) == 32 {
     Ok(PublicKey(raw))
@@ -183,23 +336,60 @@ pub let ed25519PublicKey = (raw: bytes): result<publicKey, cryptoError> =>
     )
   }
 
-/** The 32 bytes of a public key, to send it to whoever verifies. */
+/**
+`publicKeyBytes(k)` returns the 32 bytes of a public key, to send it to whoever verifies.
+
+## Examples
+
+```hex
+Crypto.publicKeyBytes(Crypto.ed25519KeyPair().publicKey)->Bytes.length == 32
+```
+*/
 pub let publicKeyBytes = (k: publicKey): bytes =>
   switch k {
   | PublicKey(raw) => raw
   }
 
-/** The 32-byte seed of a private key, to store it. */
+/**
+`privateKeyBytes(k)` returns the 32-byte seed of a private key, to store it.
+
+## Examples
+
+```hex
+Crypto.privateKeyBytes(Crypto.ed25519KeyPair().privateKey)->Bytes.length == 32
+```
+*/
 pub let privateKeyBytes = (k: privateKey): bytes =>
   switch k {
   | PrivateKey(raw) => raw
   }
 
-/** The 64-byte Ed25519 signature of `data`. */
+/**
+`sign(k, data)` returns the 64-byte Ed25519 signature of `data`.
+
+## Examples
+
+```hex
+let pair = Crypto.ed25519KeyPair()
+Crypto.sign(pair.privateKey, Bytes.fromString("hi"))->Bytes.length == 64
+```
+*/
 pub let sign = (k: privateKey, data: bytes): bytes =>
   signRaw(privateKeyBytes(k), data)
 
-/** Whether `signature` is the Ed25519 signature of `data` under `k`. */
+/**
+`verify(k, data, signature)` returns whether `signature` is the Ed25519 signature of `data` under `k`.
+
+## Examples
+
+```hex
+let pair = Crypto.ed25519KeyPair()
+let msg = Bytes.fromString("hi")
+let signature = Crypto.sign(pair.privateKey, msg)
+Crypto.verify(pair.publicKey, msg, signature) == true
+Crypto.verify(pair.publicKey, Bytes.fromString("ho"), signature) == false
+```
+*/
 pub let verify = (k: publicKey, data: bytes, signature: bytes): bool =>
   verifyRaw(publicKeyBytes(k), data, signature)
 
@@ -216,10 +406,14 @@ let seededRun: (seeded, () => ran<'a>) => ran<'a>
 let unwind: () => 'a
 
 /**
-Runs `f` with random values that repeat for the same `seed`: in `f`
-and the tasks it starts, `randomBytes`, `randomInt`, `uuid`,
-`generateKey`, `ed25519KeyPair` and the IVs of `seal` come from it
-(stdlib §7). For tests only: these values are not secret.
+`withSeed(seed, f)` runs `f` with random values that repeat for the same `seed`: in `f` and the tasks it starts, `randomBytes`, `randomInt`, `uuid`, `generateKey`, `ed25519KeyPair` and the IVs of `seal` come from it. For tests only: these values are not secret.
+
+## Examples
+
+```hex
+Crypto.withSeed(7, () => Crypto.uuid()) == Crypto.withSeed(7, () => Crypto.uuid())
+Crypto.withSeed(7, () => Crypto.uuid()) != Crypto.withSeed(8, () => Crypto.uuid())
+```
 */
 pub let withSeed = (seed: int, f: () => 'a): 'a =>
   switch seededRun(seededNew(seed), () => Ran(f())) {
