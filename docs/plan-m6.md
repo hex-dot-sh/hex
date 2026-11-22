@@ -334,8 +334,8 @@ kerja").
   - **Aturan (dipertegas Damaera, 2026-11-21, dicatat di D103):** contoh
     wajib untuk `pub let`; tipe, modul dan trait cukup deskripsi.
     Aturannya ada di satu fungsi, `missing()`.
-  - **Selesai:** `Option`, `Result`, `Console`, `Error`, `Char`, `Map`, `Set`, `Arena`, `Env`, `Duration`, `Log`, `Flag`, `Dns`, `Channel`, `Shared`, `Time`, `Fs`, `Test`, `Bench`, `String`, `Task`, `prelude`, `Json`, `Math`, `float`, `integer`, `Array`, `Form`, `Dgram`, `Alpine`, `Htmx`, `Crypto`, `Date`, `Net`, `Tls` dan `Bytes`
-    (558 contoh dijalankan, `Date` juga di TZ Jakarta dan New York, templat angka sekali per modul `hex test -std`). Sisanya ada di daftar test
+  - **Selesai:** `Option`, `Result`, `Console`, `Error`, `Char`, `Map`, `Set`, `Arena`, `Env`, `Duration`, `Log`, `Flag`, `Dns`, `Channel`, `Shared`, `Time`, `Fs`, `Test`, `Bench`, `String`, `Task`, `prelude`, `Json`, `Math`, `float`, `integer`, `Array`, `Form`, `Dgram`, `Alpine`, `Htmx`, `Crypto`, `Date`, `Net`, `Tls`, `Bytes` dan `Url`
+    (602 contoh dijalankan, `Date` juga di TZ Jakarta dan New York, templat angka sekali per modul `hex test -std`). Sisanya ada di daftar test
     penjaga.
   - **Batasan:** contoh tidak bisa memakai `?`; `Test`, `Bench` dan
     `Fuzz` tidak bisa disebut di contoh, jadi contoh `Test.hex` nanti
@@ -412,7 +412,7 @@ cek Linux hanya diperlukan di T226.
     (dulu `std/...`). Snapshot yang memuatnya berubah hanya di situ.
     `hex doc` tetap mengelompokkan semuanya di bawah `std`.
   - **Test penjaga** (D136 n): `the_core_names_no_built_in_module` di
-    `stdlib.rs`. Pengecualiannya prelude, yang menyebut `Net`, `Tls` dan `Bytes`
+    `stdlib.rs`. Pengecualiannya prelude, yang menyebut `Net`, `Tls`, `Bytes` dan `Url`
     lewat `httpError`; test itu gagal juga kalau pengecualian itu sudah
     tidak diperlukan.
   - **Tidak dikerjakan di sini: pemindahan `fsError`, `flagError` dan

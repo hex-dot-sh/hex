@@ -9,11 +9,9 @@
 // The text is read as UTF-8 bytes: every delimiter is ASCII, so slicing
 // at one never cuts a character.
 
-/**
-Why a text is not a URL (`InvalidUrl`, Node's `ERR_INVALID_URL`), or
+/** Why a text is not a URL (`InvalidUrl`, Node's `ERR_INVALID_URL`), or
 why `decodeURIComponent` could not decode one (`MalformedUri`, JS's
-`URIError`). Each holds the text.
-*/
+`URIError`). Each holds the text. */
 pub type urlError = InvalidUrl(string) | MalformedUri(string)
 
 // A path is a list of segments, or opaque for a URL such as
@@ -754,8 +752,14 @@ let parsed = (b: bytes, base: option<t>): option<t> => {
 }
 
 /**
-The URL `input` writes, read against `~base` when it is relative, as
-`new URL(input, base)`; `InvalidUrl` where JS throws.
+`parse(input, ~base=?)` returns the URL `input` writes, read against `base` when it is relative, as `new URL(input, base)`; `InvalidUrl` where JS throws.
+
+## Examples
+
+```hex
+Url.parse("../c", ~base="https://example.com/a/b/")->Result.map(Url.href) == Ok("https://example.com/a/c")
+Url.parse("not a url") == Error(Url.InvalidUrl("not a url"))
+```
 */
 pub let parse = (input: string, ~base: option<string>=?): result<t, urlError> => {
   let against = switch base {
@@ -772,7 +776,17 @@ pub let parse = (input: string, ~base: option<string>=?): result<t, urlError> =>
   }
 }
 
-/** Whether `Url.parse` would accept `input`, as `URL.canParse`. */
+/**
+`canParse(input, ~base=?)` returns whether `Url.parse` would accept `input`, as `URL.canParse`.
+
+## Examples
+
+```hex
+Url.canParse("https://example.com") == true
+Url.canParse("/a") == false
+Url.canParse("/a", ~base="https://example.com") == true
+```
+*/
 pub let canParse = (input: string, ~base: option<string>=?): bool =>
   switch base {
   | Some(b) => parse(input, ~base=b)->Result.isOk
@@ -781,49 +795,116 @@ pub let canParse = (input: string, ~base: option<string>=?): bool =>
 
 // Getters, named as JS's properties.
 
-/** The scheme with its colon: `"https:"`. */
+/**
+`protocol(u)` returns the scheme with its colon: `"https:"`.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.protocol) == Ok("https:")
+```
+*/
 pub let protocol = (u: t): string => `${u.scheme}:`
 
-/** The user name, percent-encoded; `""` without one. */
+/**
+`username(u)` returns the user name, percent-encoded; `""` without one.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.username) == Ok("user")
+```
+*/
 pub let username = (u: t): string => u.username
 
-/** The password, percent-encoded; `""` without one. */
+/**
+`password(u)` returns the password, percent-encoded; `""` without one.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.password) == Ok("pw")
+```
+*/
 pub let password = (u: t): string => u.password
 
 /**
-The host without its port: `"example.com"`, `"[::1]"`; `""` without
-one.
+`hostname(u)` returns the host without its port: `"example.com"`, `"[::1]"`; `""` without one.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.hostname) == Ok("example.com")
+```
 */
 pub let hostname = (u: t): string => u.host->Option.getOr("")
 
 /**
-The port, or `None` without one or when it is the scheme's default.
-(JS gives a string, empty without one.)
+`port(u)` returns the port, or `None` without one or when it is the scheme's default.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.port) == Ok(Some(8080))
+Url.parse("https://example.com:443/")->Result.map(Url.port) == Ok(None)
+```
 */
 pub let port = (u: t): option<int> => u.port
 
-/** The host with its port: `"example.com:8080"`. */
+/**
+`host(u)` returns the host with its port: `"example.com:8080"`.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.host) == Ok("example.com:8080")
+```
+*/
 pub let host = (u: t): string =>
   switch u.port {
   | Some(p) => `${hostname(u)}:${p}`
   | None => hostname(u)
   }
 
-/** The path: `"/a/b"`. */
+/**
+`pathname(u)` returns the path: `"/a/b"`.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.pathname) == Ok("/a/b")
+```
+*/
 pub let pathname = (u: t): string =>
   switch u.path {
   | Opaque(p) => p
   | Segments(s) => s->Array.map(x => `/${x}`)->Array.join("")
   }
 
-/** The query with its `?`, or `""` without one or when it is empty. */
+/**
+`search(u)` returns the query with its `?`, or `""` without one or when it is empty.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.search) == Ok("?x=1&y=2")
+```
+*/
 pub let search = (u: t): string =>
   switch u.query {
   | Some(q) if q != "" => `?${q}`
   | _ => ""
   }
 
-/** The fragment with its `#`, or `""` without one or when it is empty. */
+/**
+`hash(u)` returns the fragment with its `#`, or `""` without one or when it is empty.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.hash) == Ok("#top")
+```
+*/
 pub let hash = (u: t): string =>
   switch u.fragment {
   | Some(f) if f != "" => `#${f}`
@@ -831,13 +912,27 @@ pub let hash = (u: t): string =>
   }
 
 /**
-The scheme, host and port for `http`, `https`, `ws`, `wss` and `ftp`;
-`"null"` for any other scheme.
+`origin(u)` returns the scheme, host and port of a special scheme such as `https`, and `"null"` for any other scheme.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.origin) == Ok("https://example.com:8080")
+Url.parse("mailto:a@b.c")->Result.map(Url.origin) == Ok("null")
+```
 */
 pub let origin = (u: t): string =>
   if isSpecial(u.scheme) && u.scheme != "file" { `${u.scheme}://${host(u)}` } else { "null" }
 
-/** The whole URL, as JS's `href`. */
+/**
+`href(u)` returns the whole URL, as JS's `href`.
+
+## Examples
+
+```hex
+Url.parse("HTTPS://Example.com/a/../b")->Result.map(Url.href) == Ok("https://example.com/b")
+```
+*/
 pub let href = (u: t): string => {
   let mut out = [protocol(u)]
   switch u.host {
@@ -877,7 +972,15 @@ pub let href = (u: t): string => {
   out->Array.join("")
 }
 
-/** The whole URL, as `href`. */
+/**
+`toString(u)` returns the whole URL, as `href`.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(Url.toString) == Ok("https://user:pw@example.com:8080/a/b?x=1&y=2#top")
+```
+*/
 pub let toString = (u: t): string => href(u)
 
 // A URL shows as its `href`, as in JS's template strings.
@@ -984,37 +1087,165 @@ let withHash = (u: t, value: string): t => {
 }
 
 /**
-Changes the scheme, as JS's `url.protocol = value`; a special scheme
-(`http`, `https`, `ws`, `wss`, `ftp`, `file`) cannot become another
-kind.
+`setProtocol(u, value)` changes the scheme, as JS's `url.protocol = value`; a special scheme cannot become a non-special one, nor the other way round.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setProtocol("http")
+  Url.protocol(v) == "http:"
+}
+| Error(_) => false
+}
+```
 */
 @inout(0)
 pub let setProtocol: (t, string) => unit
-/** Changes the user name, percent-encoded. */
+/**
+`setUsername(u, value)` changes the user name, percent-encoded.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setUsername("bob")
+  Url.username(v) == "bob"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setUsername: (t, string) => unit
-/** Changes the password, percent-encoded. */
+/**
+`setPassword(u, value)` changes the password, percent-encoded.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setPassword("s3")
+  Url.password(v) == "s3"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setPassword: (t, string) => unit
-/** Changes the host and, when the value has one, the port. */
+/**
+`setHost(u, value)` changes the host and, when the value has one, the port.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setHost("other.org:9000")
+  Url.host(v) == "other.org:9000"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setHost: (t, string) => unit
-/** Changes the host, keeping the port. */
+/**
+`setHostname(u, value)` changes the host, keeping the port.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setHostname("other.org")
+  Url.host(v) == "other.org:8080"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setHostname: (t, string) => unit
 /**
-Changes the port; `None` removes it, and the scheme's default port is
-removed too.
+`setPort(u, value)` changes the port; `None` removes it, and the scheme's default port is removed too.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setPort(Some(9))
+  Url.port(v) == Some(9)
+}
+| Error(_) => false
+}
+```
 */
 @inout(0)
 pub let setPort: (t, option<int>) => unit
-/** Changes the path, resolving `.` and `..`. */
+/**
+`setPathname(u, value)` changes the path, resolving `.` and `..`.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setPathname("/x/../y")
+  Url.pathname(v) == "/y"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setPathname: (t, string) => unit
-/** Changes the query; `""` removes it. */
+/**
+`setSearch(u, value)` changes the query; `""` removes it.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setSearch("q=1")
+  Url.search(v) == "?q=1"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setSearch: (t, string) => unit
-/** Changes the fragment; `""` removes it. */
+/**
+`setHash(u, value)` changes the fragment; `""` removes it.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  v->Url.setHash("frag")
+  Url.hash(v) == "#frag"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setHash: (t, string) => unit
 
@@ -1027,14 +1258,24 @@ let hexOf = (c: int): string => {
 }
 
 /**
-The text with every byte except letters, digits and `-_.!~*'()`
-written as `%XX`, as JS's `encodeURIComponent`.
+`encodeURIComponent(text)` returns the text with every byte except letters, digits and `-_.!~*'()` written as `%XX`, as JS's `encodeURIComponent`.
+
+## Examples
+
+```hex
+Url.encodeURIComponent("a b&c/é") == "a%20b%26c%2F%C3%A9"
+```
 */
 pub let encodeURIComponent = (text: string): string => encode(text, inComponentSet)
 
 /**
-As `encodeURIComponent`, but also keeping `;,/?:@&=+$#`, as JS's
-`encodeURI`.
+`encodeURI(text)` is `encodeURIComponent`, but also keeping `;,/?:@&=+$#`, as JS's `encodeURI`.
+
+## Examples
+
+```hex
+Url.encodeURI("a b&c/é") == "a%20b&c/%C3%A9"
+```
 */
 pub let encodeURI = (text: string): string => encode(text, inUriSet)
 
@@ -1068,14 +1309,25 @@ let decodeWith = (text: string, keep: int => bool): result<string, urlError> => 
 }
 
 /**
-The text with each `%XX` decoded, as JS's `decodeURIComponent`;
-`MalformedUri` where JS throws a `URIError`.
+`decodeURIComponent(text)` returns the text with every `%XX` decoded, or `MalformedUri` where JS throws a `URIError`.
+
+## Examples
+
+```hex
+Url.decodeURIComponent("a%20b%26c") == Ok("a b&c")
+Url.decodeURIComponent("%E0%A4%A")->Result.isError == true
+```
 */
 pub let decodeURIComponent = (text: string): result<string, urlError> => decodeWith(text, _ => false)
 
 /**
-As `decodeURIComponent`, but leaving escapes of `;,/?:@&=+$#` as they
-are, as JS's `decodeURI`.
+`decodeURI(text)` is `decodeURIComponent`, but leaving escapes of `;,/?:@&=+$#` as they are, as JS's `decodeURI`.
+
+## Examples
+
+```hex
+Url.decodeURI("a%20b%26c") == Ok("a b%26c")
+```
 */
 pub let decodeURI = (text: string): result<string, urlError> =>
   decodeWith(text, c => c == 59 || c == 44 || c == 47 || c == 63 || c == 58 || c == 64 || c == 38 || c == 61 || c == 43 || c == 36 || c == 35)
@@ -1175,12 +1427,36 @@ let withSearchParams = (u: t, p: searchParams): t => {
 }
 
 /**
-The query of the URL as search parameters, as JS's `url.searchParams`;
-a copy, which `setSearchParams` writes back.
+`searchParams(u)` returns the query of `u` as a copy, which `setSearchParams` writes back.
+
+## Examples
+
+```hex
+Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(u => {
+  Url.SearchParams.get(Url.searchParams(u), "y")
+}) == Ok(Some("2"))
+```
 */
 pub let searchParams = (u: t): searchParams => paramsOf(u.query->Option.getOr(""))
 
-/** Replaces the query with `p`. */
+/**
+`setSearchParams(u, p)` replaces the query of `u` with `p`.
+
+## Examples
+
+```hex
+switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
+| Ok(u) => {
+  let mut v = u
+  let mut p = Url.searchParams(v)
+  p->Url.SearchParams.append("z", "3")
+  v->Url.setSearchParams(p)
+  Url.search(v) == "?x=1&y=2&z=3"
+}
+| Error(_) => false
+}
+```
+*/
 @inout(0)
 pub let setSearchParams: (t, searchParams) => unit
 
@@ -1189,64 +1465,200 @@ impl Show for searchParams = {
   let show = p => paramsText(p)
 }
 
+/** The functions on name and value pairs: reading, adding and sorting. */
 pub module SearchParams = {
   /** Name and value pairs in order, as JS's `URLSearchParams`. */
   pub type t = searchParams
 
-  /** No pairs. */
+  /**
+  `make()` returns no pairs.
+
+  ## Examples
+
+  ```hex
+  Url.SearchParams.size(Url.SearchParams.make()) == 0
+  ```
+  */
   pub let make = (): searchParams => {pairs: []}
 
   /**
-  The pairs of a query string, with or without its `?`; `+` is a
-  space, and `%XX` is decoded.
+  `fromString(text)` returns the pairs of a query text, with or without its `?`, decoded as `application/x-www-form-urlencoded`.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("?a=1&b=x+y%21")
+  Url.SearchParams.entries(p) == [("a", "1"), ("b", "x y!")]
+  ```
   */
   pub let fromString = (text: string): searchParams => paramsOf(text)
 
-  /** The pairs, in order. */
+  /**
+  `fromEntries(pairs)` returns these pairs, in this order.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromEntries([("a", "1")])
+  Url.SearchParams.get(p, "a") == Some("1")
+  ```
+  */
   pub let fromEntries = (pairs: array<(string, string)>): searchParams => {pairs: pairs}
 
-  /** The first value of `name`, or `None`. */
+  /**
+  `get(p, name)` returns the first value of `name`, or `None`.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  Url.SearchParams.get(p, "a") == Some("1")
+  Url.SearchParams.get(p, "z") == None
+  ```
+  */
   pub let get = (p: searchParams, name: string): option<string> =>
     p.pairs->Array.find(((k, _)) => k == name)->Option.map(((_, v)) => v)
 
-  /** Every value of `name`, in order. */
+  /**
+  `getAll(p, name)` returns every value of `name`, in order.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  Url.SearchParams.getAll(p, "a") == ["1", "3"]
+  ```
+  */
   pub let getAll = (p: searchParams, name: string): array<string> =>
     p.pairs->Array.filterMap(((k, v)) => if k == name { Some(v) } else { None })
 
-  /** Whether `name` has a value. */
+  /**
+  `has(p, name)` returns whether `name` has a value.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  Url.SearchParams.has(p, "b") == true
+  Url.SearchParams.has(p, "z") == false
+  ```
+  */
   pub let has = (p: searchParams, name: string): bool => p.pairs->Array.some(((k, _)) => k == name)
 
-  /** The number of pairs. */
+  /**
+  `size(p)` returns how many pairs there are.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  Url.SearchParams.size(p) == 3
+  ```
+  */
   pub let size = (p: searchParams): int => Array.length(p.pairs)
 
-  /** The pairs, in order. */
+  /**
+  `entries(p)` returns the pairs, in order.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  Url.SearchParams.entries(p)->Array.length == 3
+  ```
+  */
   pub let entries = (p: searchParams): array<(string, string)> => p.pairs
 
-  /** The names, in order, repeats included. */
+  /**
+  `keys(p)` returns the names, in order.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  Url.SearchParams.keys(p) == ["a", "b", "a"]
+  ```
+  */
   pub let keys = (p: searchParams): array<string> => p.pairs->Array.map(((k, _)) => k)
 
-  /** The values, in order. */
+  /**
+  `values(p)` returns the values, in order.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  Url.SearchParams.values(p) == ["1", "2", "3"]
+  ```
+  */
   pub let values = (p: searchParams): array<string> => p.pairs->Array.map(((_, v)) => v)
 
-  /** The pairs as a query string, without `?`: a space is `+`. */
+  /**
+  `toString(p)` returns the query text, without `?`, encoded as `application/x-www-form-urlencoded`.
+
+  ## Examples
+
+  ```hex
+  let p = Url.SearchParams.fromEntries([("a", "1"), ("b", "x y&z")])
+  Url.SearchParams.toString(p) == "a=1&b=x+y%26z"
+  ```
+  */
   pub let toString = (p: searchParams): string => paramsText(p)
 
-  /** Adds a pair at the end. */
+  /**
+  `append(p, name, value)` adds a pair at the end, changing the caller's pairs in place.
+
+  ## Examples
+
+  ```hex
+  let mut p = Url.SearchParams.make()
+  p->Url.SearchParams.append("a", "1")
+  p->Url.SearchParams.append("a", "2")
+  Url.SearchParams.getAll(p, "a") == ["1", "2"]
+  ```
+  */
   @inout(0)
   pub let append: (searchParams, string, string) => unit
 
   /**
-  Sets the first value of `name` and removes the others, or adds the
-  pair at the end.
+  `set(p, name, value)` gives `name` this one value: the first pair of `name` takes it, and the others go; without one, a pair is added.
+
+  ## Examples
+
+  ```hex
+  let mut p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  p->Url.SearchParams.set("a", "9")
+  Url.SearchParams.entries(p) == [("a", "9"), ("b", "2")]
+  ```
   */
   @inout(0)
   pub let set: (searchParams, string, string) => unit
 
-  /** Removes every pair of `name`. */
+  /**
+  `delete(p, name)` removes every pair of `name`.
+
+  ## Examples
+
+  ```hex
+  let mut p = Url.SearchParams.fromString("a=1&b=2&a=3")
+  p->Url.SearchParams.delete("a")
+  Url.SearchParams.entries(p) == [("b", "2")]
+  ```
+  */
   @inout(0)
   pub let delete: (searchParams, string) => unit
 
-  /** Sorts the pairs by name, keeping the order of equal names. */
+  /**
+  `sort(p)` sorts the pairs by name, keeping the order of those with the same name.
+
+  ## Examples
+
+  ```hex
+  let mut p = Url.SearchParams.fromString("b=1&a=2&b=0")
+  p->Url.SearchParams.sort
+  Url.SearchParams.entries(p) == [("a", "2"), ("b", "1"), ("b", "0")]
+  ```
+  */
   @inout(0)
   pub let sort: searchParams => unit
 }
