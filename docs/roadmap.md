@@ -69,5 +69,8 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   kontrak, tetapi tetap aman
 
 ## Setelahnya
+- Coverage stdlib Hex dan Rust (`docs/plan-coverage.md`, draf): Rust 84%
+  baris, stdlib Hex 57% statement (2026-11-24). Belum milestone.
+
 WebSocket, select, dyn dan associated types, stack yang disalin, mode
 embedded.
