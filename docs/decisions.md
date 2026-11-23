@@ -71,13 +71,13 @@ Masih di sini (2026-11-14):
 | D156 | terbuka | `Env.all` dan `Env.load<'a>` bertipe lewat `@deriving(Json, Validate)` (M7, sesudah D154) |
 | D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
 | D158 | diputuskan | bentuk API `Regex` (T157) |
-| D159 | lingkup diputuskan; bentuk API diusulkan | bentuk API `Toml`, dan `hex.toml` tetap dibaca parser compiler sampai T187 (T158) |
-| D160 | diusulkan | bentuk API `Compress` dan aturan `Http.serve(~compress)` (T159) |
-| D161 | diusulkan | bentuk API `File` dan `Fs.openFile` (T160) |
-| D162 | diusulkan | rincian `Fs` direktori: urutan, folder memori, `remove`, `copy` (T204) |
-| D163 | diusulkan | bentuk API `Process`: `output`, `Failed` untuk kode bukan 0, sinyal bernama, `wait`, `withMock` (T161) |
-| D164 | diusulkan | bentuk `Http.prerender`: error bertipe, nama file untuk setiap path, path yang ditolak, tulis satu per satu (T205) |
-| D165 | diusulkan | override `Time`, `Env`, `Log`: sleep di jam beku memajukan jam, `Time.advance`, `Time.fromDate`, `withVars` mengganti, `Log.entry` (T162) |
+| D159 | diputuskan | `hex.toml` tetap dibaca parser compiler sampai T187 (T158 selesai) |
+| D160 | diputuskan | T233 (compiler membuang jalur kompresi tanpa `~compress`), T234 (`Http.fetch` membuka gzip dan brotli) |
+| D161 | diputuskan | bentuk API `File` dan `Fs.openFile` (T160 selesai) |
+| D162 | diputuskan | rincian `Fs` direktori (T204 selesai) |
+| D163 | diputuskan | bentuk API `Process` (T161 selesai) |
+| D164 | diputuskan | bentuk `Http.prerender` (T205 selesai) |
+| D165 | diputuskan | override `Time`, `Env`, `Log` (T162 selesai) |
 
 ---
 
@@ -4225,7 +4225,8 @@ Masih di sini (2026-11-14):
     kalau dibutuhkan (`hex.toml` di T187 dibaca lewat `get`).
 - **Yang diubah:** stdlib §6 (baris `Toml`); dikerjakan di T158.
 - **Status:** lingkup diputuskan (Damaera, 2026-11-22); bentuk API
-  menunggu persetujuan.
+  diputuskan (Damaera, 2026-11-23): usulan disetujui apa adanya. Parser
+  `hex.toml` diganti di T187.
 
 ## [2026-11-22] D160. Bentuk API `Compress`, dan apa yang dikompres `Http.serve(~compress)`
 - **Konteks:** stdlib §6 dan D107 menulis "seperti `zlib` di Node":
@@ -4316,7 +4317,9 @@ Masih di sini (2026-11-14):
   server di test.
 - **Yang diubah:** stdlib §5 (baris middleware) dan §6 (baris
   `Compress`); dikerjakan di T159.
-- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+- **Status:** diputuskan (Damaera, 2026-11-23): usulan disetujui. Ukuran
+  binary: (a) sekarang, (b) sebagai tugas compiler T233. `Http.fetch` yang
+  membuka gzip, deflate dan brotli sendiri menjadi tugas T234.
 
 ## [2026-11-22] D161. Bentuk API `File`: di mana modulnya, mode, `read`, `write` dan `seek`
 - **Konteks:** stdlib §4 (sesudah D25) hanya menulis
@@ -4373,7 +4376,8 @@ Masih di sini (2026-11-14):
     `withMemory` menulisnya dengan U+FFFD.
 - **Yang diubah:** stdlib §4: baris tabel `Fs` menyebut `File`, dan satu
   baris untuk mode dan `seek`; dikerjakan di T160.
-- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+- **Status:** diputuskan (Damaera, 2026-11-23): usulan disetujui; `File`
+  modul bawaan sendiri, bukan `Fs.File`.
 
 ## [2026-11-22] D162. Rincian `Fs` direktori: urutan, folder memori, `remove` dan `copy`
 - **Konteks:** D123 memutuskan `Fs.mkdir(path, ~recursive=?)`,
@@ -4411,7 +4415,8 @@ Masih di sini (2026-11-14):
     `writeText` dan `writeBytes` di memori tetap tidak meminta folder
     induk, seperti sebelumnya. Path di memori dirapikan tanpa melihat
     disk: `./` dan `/` berganda dibuang, juga `/` di akhir.
-- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+- **Status:** diputuskan (Damaera, 2026-11-23): usulan disetujui apa
+  adanya.
 
 ## [2026-11-22] D163. Bentuk API `Process`: hasil, error, sinyal, pipe dan `withMock`
 - **Konteks:** stdlib §4 dan D108 hanya menyebut `Process.run(cmd, args)`,
@@ -4505,7 +4510,9 @@ Masih di sini (2026-11-14):
 - **Yang diubah:** stdlib §4: satu baris tentang `run`, `Failed`, sinyal
   dan `wait`; §7: `withMock` memberi juga daftar proses yang dijalankan.
   Dikerjakan di T161.
-- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+- **Status:** diputuskan (Damaera, 2026-11-23): usulan disetujui; kode
+  keluar selain 0 adalah `Failed`, sinyal varian bertipe, `~env`
+  mengganti, child dimulai dengan `fork` dan `exec`.
 
 ## [2026-11-22] D164. Bentuk `Http.prerender`: error, nama file dan urutan tulis
 - **Konteks:** D123 memutuskan `Http.prerender(app, ~paths, ~outDir)`:
@@ -4558,7 +4565,8 @@ Masih di sini (2026-11-14):
     `examples/site/` menulis route kecil `Public.serve`).
 - **Yang diubah:** stdlib §5: satu baris tentang `Http.prerender`.
   Dikerjakan di T205.
-- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera.
+- **Status:** diputuskan (Damaera, 2026-11-23): usulan disetujui; redirect
+  adalah error, dan halaman ditulis satu per satu sampai error pertama.
 
 ## [2026-11-22] D165. Override `Time`, `Env` dan `Log`: jam beku, `sleep`, warisan dan isi
 - **Konteks:** stdlib §7 menyebut `Time.withFixed(t, f)` ("frozen time
@@ -4613,8 +4621,8 @@ Masih di sini (2026-11-14):
     mengganti:** di dalamnya hanya `vars` yang terlihat oleh `Env.get`
     (yang terakhir menang untuk nama yang sama). `Env.cwd` tidak berubah.
     Proses yang dijalankan `Process` tetap mendapat environment asli
-    kecuali `~env` diberikan (pertanyaan terbuka: apakah anak proses
-    juga harus mendapat `vars`; kalau ya, `PATH` ikut hilang).
+    kecuali `~env` diberikan. (Pertanyaan apakah anak proses juga
+    mendapat `vars` dijawab "tidak" saat D165 diputuskan.)
   - **`Log.collect(f: () => 'a): ('a, array<Log.entry>)`** dengan
     `Log.entry = {level: string, msg: string, fields: array<(string,
     string)>}`: level seperti di teksnya (`"INFO"`, `"WARN"`, `"ERROR"`),
@@ -4630,5 +4638,7 @@ Masih di sini (2026-11-14):
 - **Yang diubah:** stdlib §7: tiga baris tabel override diperjelas
   (`Time.advance`, `Log.entry`, dan bahwa sleep membiarkan waktunya
   lewat). Dikerjakan di T162.
-- **Status:** diusulkan (2026-11-22); menunggu persetujuan Damaera,
-  terutama pilihan B untuk sleep.
+- **Status:** diputuskan (Damaera, 2026-11-23): usulan disetujui; sleep
+  memakai B, `Log.collect` memberi entri terstruktur, dan proses yang
+  dijalankan `Process` di dalam `Env.withVars` tetap mendapat environment
+  asli (kecuali `~env` diberikan), jadi `PATH` tidak hilang.

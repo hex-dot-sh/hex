@@ -1433,6 +1433,20 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   `POST`, `PUT`, `PATCH` dan `DELETE`, dan `Origin` harus cocok), dan `rateLimit` (per kunci, di memori).
   Test: `Http.test` per middleware, urutan beberapa middleware, dan
   CSRF yang menolak form tanpa token.
+- [ ] **T233: Server tanpa encoder kalau `~compress` bawaan** (D160
+  opsi b): compiler mengkhususkan `Http.serve` saat `~compress`
+  dibiarkan pada nilai bawaannya (argumen bawaan yang konstan), jadi
+  jalur kompresi tidak tercapai dan linker membuang encoder brotli dan
+  deflate. Sintaks spec tidak berubah. Test: ukuran binary server kecil
+  `--release` kembali ke sekitar angka sebelum T159 (2,58 MB di macOS
+  arm64), dan server dengan `~compress=true` tetap mengompres.
+- [ ] **T234: `Http.fetch` membuka gzip, deflate dan brotli** (D160):
+  seperti fetch di JS (undici), `Http.fetch` mengirim `accept-encoding:
+  gzip, deflate, br` kalau pemanggil tidak menulisnya, dan membuka body
+  sesuai `content-encoding` (juga saat distream), memakai `Compress`.
+  Body yang rusak adalah error `fetch`. Test: server lokal yang menjawab
+  dengan setiap pengodean, `accept-encoding` milik pemanggil yang
+  dihormati, dan body rusak.
 - [ ] **T218: Contoh `examples/m6/htmx`** (D133–D135): halaman dengan
   pencarian (`hx-preload`), aliran SSE untuk progres, obrolan lewat
   WebSocket (`hx-ws`), upload dengan form multipart, login dengan cookie
