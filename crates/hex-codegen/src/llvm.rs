@@ -52,7 +52,9 @@ use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue,
     PointerValue, ValueKind,
 };
-use inkwell::{AddressSpace, FloatPredicate, IntPredicate, OptimizationLevel};
+use inkwell::{
+    AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, IntPredicate, OptimizationLevel,
+};
 
 use crate::backend::element_size;
 use crate::ir::{
@@ -180,6 +182,7 @@ fn module<'ctx>(
         no_reuse: None,
         personality: None,
         stats: None,
+        cover: None,
         section: section(goal.os),
     };
     gen.declare(program);
@@ -220,6 +223,8 @@ struct Gen<'ctx> {
     personality: Option<FunctionValue<'ctx>>,
     /// The runtime's flag for `HEX_STATS` (T196), once used.
     stats: Option<GlobalValue<'ctx>>,
+    /// The coverage counters of `hex test -cover` (T164), if any.
+    cover: Option<GlobalValue<'ctx>>,
     /// The section of the Hex code and its ends, for the target's OS.
     section: (&'static str, &'static str, &'static str),
 }
@@ -367,6 +372,14 @@ impl<'ctx> Gen<'ctx> {
             global.set_linkage(Linkage::Internal);
             global.set_alignment(16);
             self.globals.push(Some(global));
+        }
+        if let Some(cover) = program.cover {
+            let storage = self.context.i32_type().array_type(cover.counters.max(1));
+            let global = self.module.add_global(storage, None, "hx_cover");
+            global.set_initializer(&storage.const_zero());
+            global.set_linkage(Linkage::Internal);
+            global.set_alignment(8);
+            self.cover = Some(global);
         }
     }
 
@@ -701,6 +714,52 @@ impl<'ctx> Emit<'_, 'ctx> {
                 .build_gep(i8, base, &[self.i64(offset)], "")
                 .map_err(err)
         }
+    }
+
+    /// The address of the coverage counters (T164).
+    fn cover_counters(&self) -> PointerValue<'ctx> {
+        let cover = self.gen.cover.expect("a program with `cover` counters");
+        cover.as_pointer_value()
+    }
+
+    /// Marks coverage counter `index` (T164): an atomic add of 1, or a
+    /// store of 1 when it is 0, so that tasks on other threads running the
+    /// same code do not write its cache line again and again. Both are
+    /// `monotonic`: the runtime reads the counters once every task is done.
+    fn cover(&mut self, index: u32) -> Result<()> {
+        let counting = self.program.cover.is_some_and(|c| c.counting);
+        let i32 = self.gen.context.i32_type();
+        let at = self.at(self.cover_counters(), 4 * u64::from(index))?;
+        let one = i32.const_int(1, false);
+        if counting {
+            self.builder
+                .build_atomicrmw(AtomicRMWBinOp::Add, at, one, AtomicOrdering::Monotonic)
+                .map_err(err)?;
+            return Ok(());
+        }
+        let now = self.builder.build_load(i32, at, "").map_err(err)?;
+        if let Some(load) = now.as_instruction_value() {
+            load.set_alignment(4).map_err(|e| e.to_string())?;
+            load.set_atomic_ordering(AtomicOrdering::Monotonic)
+                .map_err(|e| e.to_string())?;
+        }
+        let unset = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, now.into_int_value(), i32.const_zero(), "")
+            .map_err(err)?;
+        let (set, next) = (self.block_named("cover"), self.block_named("covered"));
+        self.builder
+            .build_conditional_branch(unset, set, next)
+            .map_err(err)?;
+        self.builder.position_at_end(set);
+        let store = self.builder.build_store(at, one).map_err(err)?;
+        store.set_alignment(4).map_err(|e| e.to_string())?;
+        store
+            .set_atomic_ordering(AtomicOrdering::Monotonic)
+            .map_err(|e| e.to_string())?;
+        self.builder.build_unconditional_branch(next).map_err(err)?;
+        self.builder.position_at_end(next);
+        Ok(())
     }
 
     fn load(
@@ -1281,6 +1340,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 self.dec(object)?;
             }
             Stmt::Shape(..) => {}
+            Stmt::Cover(index) => self.cover(*index)?,
             Stmt::Free(var) => {
                 let object = self.get_ptr(*var)?;
                 self.call_runtime("hex_free", &[(object.into(), Ty::Obj)], Ty::Unit)?;
@@ -1712,6 +1772,12 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let call = self.closure_call(*closure, args, ty)?;
                 basic(call.try_as_basic_value())
             }
+            Value::CoverCounters => Some(
+                self.builder
+                    .build_ptr_to_int(self.cover_counters(), self.gen.i64(), "")
+                    .map_err(err)?
+                    .into(),
+            ),
             Value::Global(g) => {
                 let (Some(at), Some(t)) = (self.global(*g), self.gen.ty(ty)) else {
                     return Ok(None);

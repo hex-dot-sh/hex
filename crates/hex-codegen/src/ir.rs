@@ -69,6 +69,20 @@ pub struct Program {
     /// The top-level values (T51, D15): their names and how they are
     /// stored. Each starts as zero; the program's start sets it.
     pub globals: Vec<(String, Ty)>,
+    /// The coverage counters of `hex test -cover` (T164, D167); `None` in
+    /// every other build, which then has no [`Stmt::Cover`].
+    pub cover: Option<Cover>,
+}
+
+/// The coverage counters of a program (T164): an array of `counters`
+/// 32-bit integers, zero at the start, that [`Stmt::Cover`] marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cover {
+    pub counters: u32,
+    /// Whether each counter counts the times it is reached, with an atomic
+    /// add (`-covermode count` and `atomic`), or is set to 1 the first
+    /// time (`set`).
+    pub counting: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -231,6 +245,10 @@ pub enum Stmt {
     Free(VarId),
     /// Sets a top-level value, which takes over the variable.
     SetGlobal(GlobalId, VarId),
+    /// Marks coverage counter `index` ([`Program::cover`]): adds 1 to it
+    /// atomically, or sets it to 1 if it is 0. Safe from any thread; uses
+    /// no variable and never panics.
+    Cover(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -313,6 +331,9 @@ pub enum Value {
     Element(VarId, VarId),
     /// The same element without a new reference, as [`Value::Peek`].
     PeekElement(VarId, VarId),
+    /// The address of the coverage counters ([`Program::cover`]), as a
+    /// `u64`, for the runtime to read them at the end (T164).
+    CoverCounters,
 }
 
 /// Where a constructor builds its object.
@@ -516,7 +537,11 @@ impl Value {
                     .map(|(i, v)| (*v, i == last))
                     .collect()
             }
-            Value::Const(_) | Value::FuncAddr(_) | Value::Global(_) | Value::NoReuse => Vec::new(),
+            Value::Const(_)
+            | Value::FuncAddr(_)
+            | Value::Global(_)
+            | Value::NoReuse
+            | Value::CoverCounters => Vec::new(),
             Value::CallClosure(f, args) => {
                 std::iter::once(f).chain(args).map(|v| (*v, true)).collect()
             }
@@ -665,6 +690,7 @@ fn block(
                     Value::Length(v) => write!(line, "length {}", var(v)),
                     Value::Element(a, i) => write!(line, "element {}[{}]", var(a), var(i)),
                     Value::PeekElement(a, i) => write!(line, "peek {}[{}]", var(a), var(i)),
+                    Value::CoverCounters => write!(line, "cover counters"),
                 };
             }
             Stmt::Assign(v, value) => line = format!("{} = {}", var(v), var(value)),
@@ -683,6 +709,7 @@ fn block(
                 line = format!("shape {}: {}", var(v), fields.join(", "))
             }
             Stmt::Free(v) => line = format!("free {}", var(v)),
+            Stmt::Cover(index) => line = format!("cover {index}"),
             Stmt::OnPanic(vars) => line = format!("on panic dec {}", list(vars)),
             Stmt::Break => line = "break".to_string(),
             Stmt::Exit(label) => line = format!("exit b{label}"),

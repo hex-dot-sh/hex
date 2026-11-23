@@ -1,0 +1,23 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: covered.stdout
+---
+--- FAIL: testFails
+    src/shapes.test.hex:3:23: Test.equal
+      got:  "big"
+      want: "small 19"
+--- FAIL: testPanics
+    panic: index 1 out of bounds for array of length 0
+      at src/shapes.test.hex:7:14
+src/shapes.hex:3:   area            0.0%
+src/shapes.hex:8:   describe      100.0%
+src/shapes.hex:18:  first           0.0%
+src/shapes.hex:25:  sum            83.3%
+src/shapes.hex:37:  Inner.sign      0.0%
+src/shapes.hex:40:  handlers        0.0%
+src/shapes.hex      (file)         41.7%
+src/util.hex:10:    twice         100.0%
+src/util.hex:12:    never           0.0%
+src/util.hex        (file)         33.3%
+total:              (statements)   40.7%
+FAIL  coversame  2 of 5 tests failed  <t>  coverage: 40.7% of statements

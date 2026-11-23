@@ -31,8 +31,8 @@ use std::collections::HashMap;
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    types, AbiParam, BlockArg, ExceptionTableData, ExceptionTableItem, InstBuilder, MemFlagsData,
-    SigRef, Signature, TrapCode, Type as ClifType, UserFuncName, Value as ClifValue,
+    types, AbiParam, AtomicRmwOp, BlockArg, ExceptionTableData, ExceptionTableItem, InstBuilder,
+    MemFlagsData, SigRef, Signature, TrapCode, Type as ClifType, UserFuncName, Value as ClifValue,
 };
 use cranelift_codegen::ir::{Block, FuncRef, StackSlotData, StackSlotKind};
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
@@ -113,6 +113,7 @@ fn build(
         bytes: HashMap::new(),
         no_reuse: None,
         code: Vec::new(),
+        cover: None,
         cache,
     };
     backend.declare(program)?;
@@ -173,6 +174,8 @@ struct Backend<'c> {
     strings: Vec<DataId>,
     /// The storage of each top-level value; `None` for a `unit`.
     globals: Vec<Option<DataId>>,
+    /// The coverage counters of `hex test -cover` (T164), if any.
+    cover: Option<DataId>,
     /// The runtime functions declared so far, by symbol.
     runtime: HashMap<&'static str, ClifFunc>,
     /// Read-only bytes for panic messages and file names.
@@ -359,6 +362,19 @@ impl Backend<'_> {
                 .define_data(id, &data)
                 .map_err(|e| e.to_string())?;
             self.globals.push(Some(id));
+        }
+        if let Some(cover) = program.cover {
+            let id = self
+                .module
+                .declare_data("hx_cover", Linkage::Local, true, false)
+                .map_err(|e| e.to_string())?;
+            let mut data = DataDescription::new();
+            data.define_zeroinit(4 * cover.counters.max(1) as usize);
+            data.set_align(8);
+            self.module
+                .define_data(id, &data)
+                .map_err(|e| e.to_string())?;
+            self.cover = Some(id);
         }
         Ok(())
     }
@@ -1060,6 +1076,39 @@ impl Emit<'_, '_> {
         }
     }
 
+    /// The address of the coverage counters (T164).
+    fn cover_counters(&mut self, b: &mut FunctionBuilder) -> ClifValue {
+        let data = self.backend.cover.expect("a program with `cover` counters");
+        let gv = self.backend.module.declare_data_in_func(data, b.func);
+        b.ins().symbol_value(self.backend.pointer(), gv)
+    }
+
+    /// Marks coverage counter `index` (T164): an atomic add of 1, or a
+    /// store of 1 when it is 0, so that tasks on other threads running the
+    /// same code do not write its cache line again and again.
+    fn cover(&mut self, b: &mut FunctionBuilder, index: u32) {
+        let counting = self.program.cover.is_some_and(|c| c.counting);
+        let base = self.cover_counters(b);
+        let flags = MemFlagsData::trusted();
+        let offset = 4 * index as i32;
+        let one = b.ins().iconst(types::I32, 1);
+        if counting {
+            let at = b.ins().iadd_imm_s(base, i64::from(offset));
+            b.ins()
+                .atomic_rmw(types::I32, flags, AtomicRmwOp::Add, at, one);
+            return;
+        }
+        let now = b.ins().load(types::I32, flags, base, offset);
+        let (set, next) = (b.create_block(), b.create_block());
+        b.ins().brif(now, next, &[], set, &[]);
+        b.switch_to_block(set);
+        b.seal_block(set);
+        b.ins().store(flags, one, base, offset);
+        b.ins().jump(next, &[]);
+        b.switch_to_block(next);
+        b.seal_block(next);
+    }
+
     /// The address of the top-level value `g`, or `None` for a `unit`.
     fn global(&mut self, b: &mut FunctionBuilder, g: GlobalId) -> Option<ClifValue> {
         let data = self.backend.globals[g.0 as usize]?;
@@ -1189,6 +1238,7 @@ impl Emit<'_, '_> {
                 self.call_runtime(b, symbol, &[object]);
             }
             Stmt::Shape(..) => {}
+            Stmt::Cover(index) => self.cover(b, *index),
             Stmt::Free(var) => {
                 let object = self.get(b, *var).expect("an object");
                 self.call_runtime(b, "hex_free", &[object]);
@@ -1371,6 +1421,7 @@ impl Emit<'_, '_> {
                 let (code, signature, values) = self.closure_call(b, *closure, args, ty);
                 self.call(b, Callee::Indirect(signature, code), &values)
             }
+            Value::CoverCounters => Some(self.cover_counters(b)),
             Value::Global(g) => {
                 let at = self.global(b, *g)?;
                 let t = clif_type(ty, pointer)?;

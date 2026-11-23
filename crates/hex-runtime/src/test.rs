@@ -384,6 +384,9 @@ struct Options {
     fuzztime: Option<BenchTime>,
     /// `-update`: `Test.golden` writes its files (D166).
     update: bool,
+    /// `-coverprofile`: where a program built with `-cover` writes its
+    /// counters (T164).
+    coverprofile: Option<String>,
 }
 
 fn options() -> Options {
@@ -405,6 +408,7 @@ fn options() -> Options {
                 }
             }
             "-package" => options.package = args.next().unwrap_or_default(),
+            "-coverprofile" => options.coverprofile = args.next(),
             _ => {}
         }
     }
@@ -512,14 +516,28 @@ pub extern "C" fn hex_test_main() -> i32 {
     crate::io::write_stdout(failures.as_bytes());
     crate::io::write_stdout(updated_report().as_bytes());
     let (benches, benches_failed) = run_benches(&options);
-    let line = summary(
+    let mut line = summary(
         &options.package,
         (cases.len(), failed, subtests),
         (benches, benches_failed),
         started.elapsed().as_secs_f64(),
     );
+    // With `-cover` (T164): a line for each function, and the share of
+    // statements run at the end of the package line, as in Go.
+    let mut unwritten = false;
+    if let Some(coverage) = crate::cover::measured() {
+        crate::io::write_stdout(coverage.report().as_bytes());
+        if let Some(path) = &options.coverprofile {
+            if let Err(e) = std::fs::write(path, coverage.profile()) {
+                eprintln!("hex test: cannot write the coverage profile `{path}`: {e}");
+                unwritten = true;
+            }
+        }
+        line.pop();
+        line.push_str(&format!("  {}\n", coverage.summary()));
+    }
     crate::io::write_stdout(line.as_bytes());
-    i32::from(failed + benches_failed > 0)
+    i32::from(failed + benches_failed > 0 || unwritten)
 }
 
 /// Lets go of the registered closures of the fuzz targets.

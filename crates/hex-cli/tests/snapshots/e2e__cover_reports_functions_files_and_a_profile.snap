@@ -1,0 +1,16 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+src/shapes.hex:3:   area           66.7%
+src/shapes.hex:8:   describe       80.0%
+src/shapes.hex:18:  first          66.7%
+src/shapes.hex:25:  sum           100.0%
+src/shapes.hex:37:  Inner.sign     60.0%
+src/shapes.hex:40:  handlers        0.0%
+src/shapes.hex      (file)         70.8%
+src/util.hex:10:    twice         100.0%
+src/util.hex:12:    never           0.0%
+src/util.hex        (file)         33.3%
+total:              (statements)   66.7%
+ok    cover  6 tests  <t>  coverage: 66.7% of statements

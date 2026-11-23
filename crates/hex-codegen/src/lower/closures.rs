@@ -484,6 +484,7 @@ impl Builder<'_, '_> {
                 ),
             }
         }
+        inner.cover_body(&function.body);
         inner.tail(&function.body);
         let (vars, body) = (inner.vars, inner.body);
         let target = &mut self.cx.program.functions[code.0 as usize];

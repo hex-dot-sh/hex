@@ -79,6 +79,7 @@ Masih di sini (2026-11-14):
 | D164 | diputuskan | bentuk `Http.prerender` (T205 selesai) |
 | D165 | diputuskan | override `Time`, `Env`, `Log` (T162 selesai) |
 | D166 | diusulkan | `Test.golden`, `Test.serial`, `./sub/...` (T163 selesai, menunggu persetujuan) |
+| D167 | diusulkan | `hex test -cover`: blok, berkas yang diukur, laporan, flag, `--release` (T164 selesai, menunggu persetujuan) |
 
 ---
 
@@ -4697,4 +4698,82 @@ Masih di sini (2026-11-14):
     `go`); jalur tanpa `...` yang bukan folder adalah kesalahan pemakaian.
 - **Yang diubah:** stdlib §7 (baris Fixtures dan Serial diperjelas, dan
   `-update` masuk daftar perintah). Dikerjakan di T163.
+- **Status:** diusulkan.
+
+## [2026-11-23] D167. `hex test -cover`: apa yang dihitung, berkas yang diukur, laporan, flag dan `--release`
+- **Konteks:** stdlib §7 hanya menulis `hex test -cover  # coverage
+  report`; plan T164 meminta instrumentasi per blok di kedua backend,
+  laporan per file dan per fungsi, dan profil format Go
+  (`-coverprofile`). Tidak dikatakan: apa itu blok, berkas mana yang
+  diukur, bentuk laporan, flag dan mode, keamanan counter di banyak
+  task, dan apakah `--release` ikut. T164 mengikuti `go test -cover`
+  sedekat mungkin.
+- **Usulan** (dikerjakan di T164, menunggu persetujuan):
+  - **Blok:** seperti `cmd/cover` Go. Yang diukur hanya badan fungsi
+    dan closure. Badan `{ ... }` dipotong menjadi blok setelah tiap
+    pernyataan yang bercabang (`if`, `switch`, loop, `let ... else`,
+    closure, blok bersarang) atau yang bisa keluar lebih awal (`?`,
+    `return`, `break`, `continue`, panggilan `panic`), karena yang
+    sesudahnya belum tentu jalan. Tiap cabang adalah badan sendiri:
+    `if`/`else`, kasus `switch`, badan loop, `else` dari `let ... else`;
+    badan yang bukan blok (`| None => 0`, `x => x + 1`, `if` sesudah
+    `else`) adalah satu pernyataan. Jumlah pernyataan blok = jumlah
+    pernyataannya (`open` tidak dihitung). Span blok dari awal pernyataan
+    pertama sampai akhir yang terakhir, atau sampai awal cabang pertama di
+    dalamnya (`{` dari `if`, loop dan `switch`, badan closure), seperti
+    Go menggambarnya. Persentase = pernyataan di blok yang jalan / semua
+    pernyataan. `&&`/`||` tidak dipotong (Go juga tidak). Alternatif:
+    satu counter per cabang IR (lebih halus, tapi angkanya tidak bisa
+    dibandingkan dengan Go dan berubah kalau lowering berubah).
+  - **Berkas yang diukur:** modul paket sendiri di `src/` yang dimuat
+    program test, kecuali file `.test.hex`. Tidak diukur: stdlib (`hex/`
+    dan inti), dependensi dari `hex.toml`, kode hasil generate
+    (`@deriving`, fungsi drop, pembungkus), dan contoh di doc comment
+    (D114, itu test). Nilai top-level hanya diukur closure di dalamnya
+    (Go juga tidak menghitung inisialisasi variabel paket). Fungsi generik
+    yang tidak pernah diinstansiasi tetap terhitung (0%), karena blok
+    dicari dari pohon sintaks sebelum lowering, bukan dari yang
+    di-lower. Modul paket yang tidak dimuat test sama sekali tidak
+    muncul. Alternatif: semua `.hex` di `src/` (yang tidak dimuat jadi
+    0%), seperti paket Go yang tanpa test; ditunda karena perlu mem-parse
+    file yang tidak ikut build, dan dengan `./sub/...` (D166) harus
+    diputuskan subtree mana yang dihitung.
+  - **Laporan:** sebelum baris paket, satu baris per fungsi yang punya
+    pernyataan, seperti `go tool cover -func` (`src/shapes.hex:8:
+    describe  80.0%`, nama di dalam modul bersarang `Inner.sign`, impl
+    `Show[t].show`), satu baris `(file)` per file, lalu `total:
+    (statements)`; kolom dirapikan dengan spasi. Baris paket diberi
+    akhiran `coverage: 66.7% of statements` sesudah waktu, seperti Go
+    (`coverage: [no statements]` kalau tidak ada). Fungsi tanpa
+    pernyataan tidak dicantumkan (Go mencetak 0.0%).
+  - **Flag:** `-cover`; `-covermode set|count|atomic` (bawaan `set`);
+    `-coverprofile <file>`; keduanya juga dengan `=` (`-coverprofile=c.out`)
+    seperti Go, dan keduanya menyalakan `-cover`. Profil ditulis relatif
+    ke direktori paket; gagal menulis memberi pesan dan status 1.
+  - **Profil:** format Go: `mode: set`, lalu `file:l1.c1,l2.c2 n count`
+    per blok, `file` path relatif ke paket (`src/shapes.hex`, bukan
+    import path Go), kolom dalam byte dan akhir eksklusif seperti Go,
+    supaya `go tool cover -func` dan alat lain bisa membacanya.
+  - **Banyak task:** counter `u32` per blok, satu array untuk program.
+    `set`: dibaca dulu dan ditulis 1 hanya kalau masih 0, sehingga task
+    di thread lain tidak menulis cache line yang sama terus-menerus.
+    `count` dan `atomic` sama-sama tambah atomik (test Hex selalu jalan
+    paralel, jadi `count` Go yang tidak atomik akan kehilangan hitungan);
+    profil mencatat nama mode yang diminta.
+  - **Instrumentasi:** sekali, di IR Hex: `Stmt::Cover(i)` di awal tiap
+    blok, `Value::CoverCounters` untuk alamat array, dan `hex_main`
+    program test memberi alamat dan deskripsi blok ke runtime
+    (`hex_test_cover`) sebelum nilai top-level dihitung. Cranelift dan
+    LLVM hanya menerjemahkan dua bentuk itu. Inlining `--release` (T200)
+    menyalin counter bersama badan fungsi, jadi hitungan tetap per
+    eksekusi; penghapusan cek batas (T203) tidak terpengaruh. Tanpa
+    `-cover` IR tidak berubah, dan binary tidak berubah byte demi byte.
+  - **`--release`:** spec tidak memberi `hex test` flag `--release`, jadi
+    `hex test -cover` membangun dengan Cranelift seperti `hex test`
+    biasa. Jalur LLVM tetap ada dan diuji lewat flag tersembunyi
+    `-release` (seperti `-std`, hanya untuk test compiler sendiri), yang
+    menghasilkan laporan dan profil yang sama. Kalau `hex test --release`
+    nanti masuk spec, cover ikut tanpa kerja tambahan.
+- **Yang diubah:** stdlib §7 (butir Coverage, dan `-coverprofile` di
+  daftar perintah). Dikerjakan di T164.
 - **Status:** diusulkan.

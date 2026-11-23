@@ -5753,13 +5753,20 @@ fn without_times(mut run: Run) -> Run {
     run.stdout = run
         .stdout
         .lines()
-        .map(|line| match line.rsplit_once("  ") {
-            Some((before, time))
-                if time.ends_with('s') && time[..time.len() - 1].parse::<f64>().is_ok() =>
-            {
-                format!("{before}  <t>\n")
+        .map(|line| {
+            // The share of `-cover` comes after the time (T164).
+            let (line, coverage) = match line.split_once("  coverage: ") {
+                Some((line, share)) => (line, format!("  coverage: {share}")),
+                None => (line, String::new()),
+            };
+            match line.rsplit_once("  ") {
+                Some((before, time))
+                    if time.ends_with('s') && time[..time.len() - 1].parse::<f64>().is_ok() =>
+                {
+                    format!("{before}  <t>{coverage}\n")
+                }
+                _ => format!("{line}{coverage}\n"),
             }
-            _ => format!("{line}\n"),
         })
         .collect();
     run
@@ -6836,6 +6843,290 @@ fn hex_test_runs_one_subtree() {
     assert_eq!(not_a_folder.status, 2, "{}", not_a_folder.stderr);
     insta::assert_snapshot!(not_a_folder.stderr);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A package whose tests leave some branches of `src/shapes.hex` and a
+/// function of `src/util.hex` unrun, for `-cover` (T164). `src/other.hex`
+/// is used by no test, and the doc example of `twice` is a test, not a
+/// function of the package.
+const COVER_SHAPES: &str = r#"pub type shape = Circle(float) | Square(float)
+
+pub let area = (s: shape): float => switch s {
+| Circle(r) => r * r * 3.0
+| Square(w) => w * w
+}
+
+pub let describe = (n: int): string => {
+  let doubled = Util.twice(n)
+  if doubled > 10 {
+    "big"
+  } else {
+    let x = doubled + 1
+    `small ${x->Int.toString}`
+  }
+}
+
+pub let first = (items: array<int>): result<int, string> => {
+  let Some(x) = items->Array.at(0) else {
+    return Error("empty")
+  }
+  Ok(x)
+}
+
+pub let sum = (items: array<int>): int => {
+  let mut total = 0
+  for x in items {
+    if x < 0 {
+      continue
+    }
+    total = total + x
+  }
+  total
+}
+
+module Inner = {
+  pub let sign = (n: int): int => if n < 0 { -1 } else if n == 0 { 0 } else { 1 }
+}
+
+pub let handlers = [(n: int) => n + 1, (n: int) => n - 1]
+"#;
+
+const COVER_UTIL: &str = r#"/**
+ * Doubles.
+ *
+ * ## Examples
+ *
+ * ```hex
+ * Util.twice(2) == 4
+ * ```
+ */
+pub let twice = (n: int): int => n * 2
+
+pub let never = (n: int): int => {
+  let m = n + 1
+  m * m
+}
+"#;
+
+const COVER_TESTS: &str = r#"let testArea = () => Test.equal(area(Square(2.0)), 4.0)
+
+let testDescribe = () => Test.equal(describe(1), "small 3")
+
+let testFirst = () => Test.equal(first([]), Error("empty"))
+
+let testSum = () => Test.equal(sum([1, -2, 3]), 4)
+
+let testSign = () => Test.equal(Inner.sign(5), 1)
+"#;
+
+fn cover_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        ),
+        ("src/shapes.hex", COVER_SHAPES),
+        ("src/util.hex", COVER_UTIL),
+        ("src/other.hex", "pub let alone = (n: int): int => n\n"),
+        ("src/shapes.test.hex", COVER_TESTS),
+    ]
+}
+
+#[test]
+fn test_cover_reports_functions_files_and_a_profile() {
+    // T164 (stdlib §7, D167): `-cover` prints a line for each function of
+    // the package the tests load, one for each file and the total, and
+    // the share on the package line; `-coverprofile` writes Go's profile,
+    // whose blocks point at the lines and byte columns of the source.
+    let dir = test_package("cover", &cover_files());
+    let run = without_times(hex_test_dir(&dir, &["-cover", "-coverprofile=c.out"]));
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout);
+    let profile = std::fs::read_to_string(dir.join("c.out")).unwrap();
+    insta::assert_snapshot!(profile);
+    // Each block's place is where its text is.
+    let line = |n: usize| COVER_SHAPES.lines().nth(n - 1).unwrap();
+    let at = |place: &str| {
+        let (start, end) = place.split_once(',').unwrap();
+        let pos = |p: &str| {
+            let (l, c) = p.split_once('.').unwrap();
+            (l.parse::<usize>().unwrap(), c.parse::<usize>().unwrap())
+        };
+        let ((l1, c1), (l2, c2)) = (pos(start), pos(end));
+        assert_eq!(l1, l2, "{place}");
+        line(l1)[c1 - 1..c2 - 1].to_string()
+    };
+    assert_eq!(at("4.16,4.27"), "r * r * 3.0");
+    assert_eq!(at("10.3,10.19"), "if doubled > 10 ");
+    assert_eq!(at("19.3,19.41"), "let Some(x) = items->Array.at(0) else ");
+    assert_eq!(at("37.46,37.48"), "-1");
+    // The same with LLVM, and in `count` mode the counts.
+    #[cfg(feature = "llvm")]
+    {
+        let release = without_times(hex_test_dir(
+            &dir,
+            &["-release", "-cover", "-coverprofile", "r.out"],
+        ));
+        assert_eq!(release.stdout, run.stdout, "{}", release.stderr);
+        let released = std::fs::read_to_string(dir.join("r.out")).unwrap();
+        assert_eq!(released, profile);
+    }
+    let counted = hex_test_dir(&dir, &["-covermode", "count", "-coverprofile", "n.out"]);
+    assert_eq!(counted.status, 0, "{}", counted.stderr);
+    let counts = std::fs::read_to_string(dir.join("n.out")).unwrap();
+    assert!(counts.starts_with("mode: count\n"), "{counts}");
+    // `sum([1, -2, 3])`: three rounds, one `continue`.
+    assert!(
+        counts.contains("src/shapes.hex:28.5,28.14 1 3\n"),
+        "{counts}"
+    );
+    assert!(
+        counts.contains("src/shapes.hex:29.7,29.15 1 1\n"),
+        "{counts}"
+    );
+    assert!(
+        counts.contains("src/shapes.hex:31.5,31.22 1 2\n"),
+        "{counts}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_cover_counts_tasks_on_every_thread() {
+    // T164: tests run at the same time, and their tasks on several
+    // threads; in `atomic` mode no count is lost, also once LLVM puts
+    // `step` in place of its calls.
+    let files = [
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        ),
+        (
+            "src/hot.hex",
+            "pub let step = (n: int): int => n + 1\n\n\
+             pub let spin = (rounds: int): int => {\n  \
+             let mut total = 0\n  \
+             for i in 1 to rounds {\n    \
+             total = step(total)\n  \
+             }\n  \
+             total\n}\n",
+        ),
+        (
+            "src/hot.test.hex",
+            "let testOne = () => {\n  \
+             let totals = Array.make(16, 50000)->Task.map(n => spin(n))\n  \
+             Test.equal(totals, Array.make(16, 50000))\n}\n\n\
+             let testTwo = () => {\n  \
+             let totals = Array.make(16, 50000)->Task.map(n => spin(n))\n  \
+             Test.equal(totals, Array.make(16, 50000))\n}\n",
+        ),
+    ];
+    let dir = test_package("coverhot", &files);
+    let mut builds = vec![vec!["-covermode=atomic", "-coverprofile", "c.out"]];
+    if cfg!(feature = "llvm") {
+        builds.push(vec![
+            "-release",
+            "-covermode=atomic",
+            "-coverprofile",
+            "c.out",
+        ]);
+    }
+    for args in builds {
+        let run = hex_test_dir(&dir, &args);
+        assert_eq!(run.status, 0, "{args:?}: {}", run.stderr);
+        let profile = std::fs::read_to_string(dir.join("c.out")).unwrap();
+        assert_eq!(
+            profile,
+            "mode: atomic\n\
+             src/hot.hex:1.33,1.38 1 1600000\n\
+             src/hot.hex:4.3,5.24 2 32\n\
+             src/hot.hex:6.5,6.24 1 1600000\n\
+             src/hot.hex:8.3,8.8 1 32\n",
+            "{args:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_cover_keeps_what_the_tests_do() {
+    // T164: measuring changes no result: failures, a panic, the output of
+    // an example and the status are the same as without `-cover`, which
+    // only adds its lines.
+    let tests = r#"let testPasses = () => Test.equal(describe(1), "small 3")
+
+let testFails = () => Test.equal(describe(9), "small 19")
+
+let testPanics = () => {
+  let items: array<int> = []
+  Test.equal(items[sum([1])], 1)
+}
+
+let exampleSum = () => {
+  Console.log(sum([1, 2]))
+  // Output: 3
+}
+"#;
+    let mut files = cover_files();
+    files.retain(|(path, _)| *path != "src/shapes.test.hex");
+    files.push(("src/shapes.test.hex", tests));
+    let dir = test_package("coversame", &files);
+    let plain = without_times(hex_test_dir(&dir, &[]));
+    let covered = without_times(hex_test_dir(&dir, &["-cover"]));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(plain.status, 1, "{}", plain.stderr);
+    assert_eq!(covered.status, plain.status);
+    assert_eq!(covered.stderr, plain.stderr);
+    let package = |stdout: &str| stdout.lines().last().unwrap().to_string();
+    assert_eq!(
+        package(&covered.stdout),
+        format!("{}  coverage: 40.7% of statements", package(&plain.stdout))
+    );
+    let report_start = covered.stdout.find("src/shapes.hex:3:").unwrap();
+    assert_eq!(
+        &covered.stdout[..report_start],
+        &plain.stdout[..plain.stdout.len() - package(&plain.stdout).len() - 1]
+    );
+    insta::assert_snapshot!(covered.stdout);
+}
+
+#[test]
+fn test_cover_flags() {
+    // T164: `-covermode` takes `set`, `count` or `atomic`; `-coverprofile`
+    // needs a file, and one it cannot write fails the run.
+    let files = cover_files();
+    let bad = hex_test("covermode", &files, &["-covermode", "often"]);
+    assert_eq!(bad.status, 2);
+    assert!(
+        bad.stderr
+            .contains("`-covermode often` is not a mode; write `set`, `count` or `atomic`"),
+        "{}",
+        bad.stderr
+    );
+    let missing = hex_test("coverfile", &files, &["-coverprofile"]);
+    assert_eq!(missing.status, 2);
+    assert!(
+        missing.stderr.contains("`-coverprofile` needs a file"),
+        "{}",
+        missing.stderr
+    );
+    let unwritable = hex_test("coverdir", &files, &["-coverprofile", "no/such/dir/c.out"]);
+    assert_eq!(unwritable.status, 1);
+    assert!(
+        unwritable
+            .stderr
+            .starts_with("hex test: cannot write the coverage profile `no/such/dir/c.out`: "),
+        "{}",
+        unwritable.stderr
+    );
+    assert!(
+        unwritable
+            .stdout
+            .ends_with("coverage: 66.7% of statements\n"),
+        "{}",
+        unwritable.stdout
+    );
 }
 
 #[test]

@@ -439,6 +439,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 - **Serial tests:** a test that touches shared real resources calls `Test.serial()`. It waits until no other serial test is running and holds the others back until its test, subtests included, ends; tests that do not call it go on at the same time (D166).
 - **Fuzz corpus:** failing inputs are saved under `testdata/fuzz/` and rerun as ordinary tests. A failing input is first shrunk to the simplest one that still fails; each file holds `hex fuzz v1`, then one JSON value per parameter, as `@deriving(json)` writes it.
 - **Benchmarks:** as in Go, each prints its iterations, nanoseconds, bytes and allocations per iteration; `Bench.loop` runs once per benchmark, in rounds that grow until one lasts `-benchtime` (1 s).
+- **Coverage:** `-cover` measures, as `go test -cover` does, which statements of the package the tests run: the bodies of its functions and closures, cut into blocks at each branch, not test files, generated code, the standard library or dependencies. It prints a line for each function and file and the total, and the share on the package line; `-covermode` is `set` (the default), or `count` or `atomic` for how many times; `-coverprofile <file>` writes the blocks in Go's profile format (D167).
 
 ```rescript
 // Strings.test.hex
@@ -474,6 +475,7 @@ hex test -fuzz fuzzSplitJoin  # fuzz until stopped
 hex test -fuzz fuzzSplitJoin -fuzztime 30s  # or for 30 s (or 10000x)
 hex test -update              # write the golden files of Test.golden
 hex test -cover               # coverage report
+hex test -coverprofile c.out  # and Go's profile, for go tool cover
 ```
 
 Every io module also ships test overrides that replace the real implementation for the duration of one function call, in the current task only, so tests need no mocking library and parallel tests never see each other's fakes.

@@ -49,7 +49,7 @@ pub fn lower(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, false, false)
+    lower_as(root, module, res, checked, None, false)
 }
 
 /// [`lower`] for a `--release` build: small functions and closures are
@@ -60,7 +60,7 @@ pub fn lower_release(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, false, true)
+    lower_as(root, module, res, checked, None, true)
 }
 
 /// The test program of `hex test` (T76): its `hex_main` registers the
@@ -71,17 +71,44 @@ pub fn lower_tests(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, true, false)
+    lower_as(root, module, res, checked, Some(None), false)
 }
 
+/// [`lower_tests`] for `hex test -cover` (T164): the files of `cover`
+/// mark their blocks ([`crate::cover`]), and `hex_main` hands the counters
+/// to the runtime. With `release`, as [`lower_release`] does.
+pub fn lower_tests_with(
+    root: &SourceFile,
+    module: &SourceModule,
+    res: &Resolution,
+    checked: &Checked,
+    cover: Option<&crate::cover::Options>,
+    release: bool,
+) -> Result<Program, Vec<Diagnostic>> {
+    lower_as(root, module, res, checked, Some(cover), release)
+}
+
+/// `tests` is `None` for a program, else the test program, measured with
+/// the options it holds, if any.
 fn lower_as(
     root: &SourceFile,
     module: &SourceModule,
     res: &Resolution,
     checked: &Checked,
-    tests: bool,
+    tests: Option<Option<&crate::cover::Options>>,
     inline: bool,
 ) -> Result<Program, Vec<Diagnostic>> {
+    let cover = tests.flatten().map(|options| {
+        let mut files: Vec<_> = (res.files.iter())
+            .filter(|f| options.files.contains(&f.id))
+            .map(|f| (&f.file, &f.module))
+            .collect();
+        files.sort_by(|a, b| a.0.name().cmp(b.0.name()));
+        let examples: HashSet<Span> = (res.doc_examples.iter())
+            .filter_map(|(id, _)| res.def(*id).span)
+            .collect();
+        crate::cover::Plan::new(&files, &examples, options.mode)
+    });
     let files = std::iter::once(root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();
@@ -106,6 +133,7 @@ fn lower_as(
         top_lazy: HashMap::new(),
         uncounted: HashSet::new(),
         inline,
+        cover,
         diagnostics: Vec::new(),
     };
     for loaded in &res.files {
@@ -116,7 +144,7 @@ fn lower_as(
     lowerer.find_boxed();
     lowerer.prepare_values();
 
-    if tests {
+    if tests.is_some() {
         lowerer.test_entry();
         lowerer.drain();
         return lowerer.finish();
@@ -171,6 +199,10 @@ impl Lowerer<'_> {
             return Err(self.diagnostics);
         }
         let mut program = self.program;
+        program.cover = self.cover.as_ref().map(|plan| crate::ir::Cover {
+            counters: plan.counters(),
+            counting: plan.counting(),
+        });
         if self.inline {
             crate::inline::inline(&mut program, &self.uncounted);
             crate::checks::remove(&mut program, &self.uncounted);
@@ -181,6 +213,8 @@ impl Lowerer<'_> {
 }
 
 struct Lowerer<'a> {
+    /// The blocks `hex test -cover` measures (T164), if it does.
+    cover: Option<crate::cover::Plan>,
     res: &'a Resolution,
     checked: &'a Checked,
     /// The program's files, to find where a panic happens.
@@ -363,6 +397,7 @@ impl<'a> Lowerer<'a> {
             builder.file = Some(file);
             builder.ret = ret;
             let params = builder.params(function, &param_types);
+            builder.cover_body(&function.body);
             builder.tail(&function.body);
             let (vars, body) = (builder.vars, builder.body);
             let target = &mut self.program.functions[func.0 as usize];
@@ -967,6 +1002,22 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
 
+    /// Marks the coverage block that starts with `stmt`, if one does
+    /// (T164).
+    fn cover_stmt(&mut self, stmt: &hex_syntax::ast::Stmt) {
+        if let Some(index) = self.cx.cover.as_ref().and_then(|plan| plan.at_stmt(stmt)) {
+            self.push(Stmt::Cover(index));
+        }
+    }
+
+    /// Marks the coverage block of the body `expr`, if it is one that is
+    /// not a block (T164).
+    fn cover_body(&mut self, expr: &Expr) {
+        if let Some(index) = self.cx.cover.as_ref().and_then(|plan| plan.at_body(expr)) {
+            self.push(Stmt::Cover(index));
+        }
+    }
+
     /// Pushes a statement that leaves the block: `return`, `break`,
     /// `continue`, `panic`. Gives a variable for the expression's value,
     /// which no code reads.
@@ -1001,7 +1052,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let cond = self.expr(cond);
                 let (then, _) = self.nested(|s| s.tail(then_block));
                 let (else_, _) = self.nested(|s| match else_branch {
-                    Some(e) => s.tail(e),
+                    Some(e) => {
+                        s.cover_body(e);
+                        s.tail(e)
+                    }
                     None => {
                         let unit = s.unit();
                         s.return_(unit);
@@ -1017,6 +1071,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             {
                 let (last, init) = stmts.split_last().expect("not empty");
                 self.stmts(init);
+                self.cover_stmt(last);
                 if let StmtKind::Expr(e) = &last.kind {
                     self.tail(e);
                 }
@@ -1192,7 +1247,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                 });
                 let (else_, else_leaves) = self.nested(|s| {
                     let value = match else_branch {
-                        Some(e) => s.expr(e),
+                        Some(e) => {
+                            s.cover_body(e);
+                            s.expr(e)
+                        }
                         None => s.unit(),
                     };
                     s.push(Stmt::Assign(result, value));
@@ -1986,6 +2044,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn stmts(&mut self, stmts: &[hex_syntax::ast::Stmt]) -> Option<VarId> {
         let mut result = None;
         for stmt in stmts {
+            self.cover_stmt(stmt);
             result = match &stmt.kind {
                 StmtKind::Let(binding) => {
                     self.let_binding(binding);
@@ -2127,6 +2186,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             &ty,
             &cases,
             &mut |s, i| {
+                s.cover_body(&arms[i].body);
                 if tail {
                     s.tail(&arms[i].body);
                 } else {
@@ -2477,6 +2537,11 @@ impl Builder<'_, '_> {
         let result = self.var(int);
         let fast = self.let_(Ty::Bool, Value::Runtime("hex_shared_adding", vec![cell]));
         let (then, _) = self.nested(|s| {
+            // The closure's body runs here in its place.
+            match &function.body.kind {
+                ExprKind::Block(stmts) => stmts.iter().for_each(|stmt| s.cover_stmt(stmt)),
+                _ => s.cover_body(&function.body),
+            }
             let old = s.let_(int, Value::Runtime(runtime, vec![cell, delta]));
             let new = s.let_(int, Value::Arith(op, old, delta, at));
             s.push(Stmt::Assign(result, new));

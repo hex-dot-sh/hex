@@ -266,6 +266,17 @@ impl Lowerer<'_> {
             .collect();
         let mut b = Builder::new(self, "hex_main".to_string(), HashMap::new());
         let args = b.var(Ty::Obj);
+        // The coverage counters first (T164): a top-level value may run
+        // a closure that marks them.
+        if let Some(described) = b.cx.cover.as_ref().map(|plan| plan.describe()) {
+            let counters = b.let_(U64, Value::CoverCounters);
+            let text = b.cx.string(&described);
+            let text = b.let_(Ty::Obj, Value::Const(Const::Str(text)));
+            b.let_(
+                Ty::Unit,
+                Value::Runtime("hex_test_cover", vec![counters, text]),
+            );
+        }
         if let Some(init) = init {
             b.let_(Ty::Unit, Value::Call(init, Vec::new()));
         }

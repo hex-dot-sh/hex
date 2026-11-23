@@ -1296,10 +1296,64 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
     `serial`. `cargo test` penuh lolos; `bench/check.sh --stats-only`
     tanpa perubahan; `scripts/linux.sh --quick` lolos di Linux arm64
     (dengan `CARGO_BUILD_JOBS=2`).
-- [ ] **T164: `hex test -cover`** (stdlib §7): instrumentasi per blok di
+- [x] **T164: `hex test -cover`** (stdlib §7): instrumentasi per blok di
   kedua backend, laporan per file dan per fungsi, dan profil dalam format
   Go (`-coverprofile`). Test: snapshot laporan untuk paket kecil dengan
   cabang yang tidak dijalankan. Cover tidak boleh mengubah hasil test.
+
+  Catatan hasil (2026-11-23):
+  - **Blok:** `hex_codegen::cover` mencari blok dari pohon sintaks file
+    yang diukur sebelum lowering, seperti `cmd/cover` Go: badan fungsi
+    dan closure dipotong setelah tiap pernyataan yang bercabang atau bisa
+    keluar lebih awal (`?`, `return`, `panic`, ...), tiap cabang (`if`,
+    `else`, kasus `switch`, badan loop, `else` dari `let ... else`)
+    adalah badan sendiri, dan span berhenti di awal cabang pertama (`{`).
+    Yang diukur: modul paket di `src/` yang dimuat test, bukan file
+    `.test.hex`, stdlib, dependensi, kode hasil generate, atau contoh doc
+    comment; nilai top-level hanya closure-nya. Fungsi yang tak pernah
+    dipanggil (juga generik yang tak diinstansiasi) tetap terhitung 0%.
+  - **Instrumentasi:** sekali di IR Hex, jadi kedua backend sama:
+    `Stmt::Cover(i)` di awal tiap blok (lowering menandai pernyataan
+    atau badan dengan span blok itu; span, bukan pointer, karena AST
+    closure generik disalin), `Value::CoverCounters`, dan
+    `Program::cover`. Cranelift dan LLVM membuat array `u32` lokal
+    `hx_cover`; `set` membaca lalu menulis 1 hanya kalau masih 0,
+    `count`/`atomic` menambah atomik (`monotonic` di LLVM). `hex_main`
+    program test memberi alamat array dan deskripsi blok (string) ke
+    runtime (`hex_test_cover`) sebelum nilai top-level dihitung.
+    Inlining `--release` (T200) menyalin counter bersama badan, jadi
+    hitungan tetap per eksekusi; T203 tidak terpengaruh.
+  - **Laporan:** runtime (`hex_runtime::cover`) mencetak, sebelum baris
+    paket, satu baris per fungsi (`src/shapes.hex:8:  describe  80.0%`,
+    seperti `go tool cover -func`), satu baris `(file)` per file, dan
+    `total: (statements)`, lalu baris paket diberi akhiran
+    `coverage: 66.7% of statements`. `-coverprofile` menulis profil Go
+    (`mode: set`, `src/shapes.hex:9.3,10.19 2 1`, kolom byte).
+  - **Flag (D167, usulan):** `-cover`, `-covermode set|count|atomic`,
+    `-coverprofile <file>` (juga dengan `=`); keduanya menyalakan
+    `-cover`. Build ber-cover memakai cache sendiri
+    (`target/cache/<paket>-test-cover`). `hex test` tetap Cranelift; flag
+    tersembunyi `-release` (seperti `-std`) membangun program test dengan
+    LLVM untuk test compiler. Yang ditanyakan ke Damaera: definisi blok
+    ala Go, modul yang tidak dimuat test tidak dilaporkan, `count` sama
+    dengan `atomic`, dan `--release` untuk `hex test` di luar spec.
+  - **Test:** snapshot `test_cover_reports_functions_files_and_a_profile`
+    (laporan dan profil untuk paket dengan cabang `switch`, `else`,
+    `let ... else`, `continue`, `else if`, closure top-level dan fungsi
+    tak terpanggil; span dicek terhadap teks sumber; hasil `-release`
+    sama persis; `count` menghitung putaran),
+    `test_cover_counts_tasks_on_every_thread` (32 task × 50.000 panggilan
+    dengan `atomic` tepat 1.600.000 di kedua backend),
+    `test_cover_keeps_what_the_tests_do` (gagal, panic, contoh dan status
+    sama dengan tanpa `-cover`), `test_cover_flags`, unit test pembagian
+    blok (`cover::tests`) dan laporan runtime. `cargo test` penuh
+    lolos (juga putaran `--release`-nya); `bench/check.sh --stats-only`
+    tanpa perubahan; build tanpa `-cover` tidak berubah: 28 binary (14
+    contoh dan program bench, debug dan `--release`) sama byte demi byte
+    dengan `hex` sebelum T164 pada runtime yang sama, dan build debug
+    100.000 baris sama cepat (median 5141 ms lama, 5116 ms baru);
+    `scripts/linux.sh --quick` lolos di Linux arm64 (dengan
+    `CARGO_BUILD_JOBS=2`).
 - [ ] **T165: Zona waktu bernama di `Date`** (stdlib §9, D107):
   `Date.toLocaleString(~timeZone)` dan getter dengan zona, seperti
   `Intl`. Datanya dari database zona sistem; dengan `[build] tzdata =

@@ -22,6 +22,7 @@ pub mod clock;
 pub mod codec;
 pub mod compress;
 pub mod conns;
+pub mod cover;
 pub mod crypto;
 pub mod date;
 pub mod dir;

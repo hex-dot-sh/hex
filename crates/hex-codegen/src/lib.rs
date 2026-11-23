@@ -12,6 +12,7 @@ pub mod backend;
 pub mod cache;
 pub mod checks;
 pub mod chunks;
+pub mod cover;
 pub mod escape;
 pub mod inline;
 pub mod ir;
@@ -21,4 +22,4 @@ pub mod lower;
 pub mod rc;
 pub mod target;
 
-pub use lower::{lower, lower_release, lower_tests};
+pub use lower::{lower, lower_release, lower_tests, lower_tests_with};

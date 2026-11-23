@@ -1164,7 +1164,8 @@ pub(crate) fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::SetGlobal(..)
         | Stmt::Shape(..)
         | Stmt::Free(_)
-        | Stmt::OnPanic(_) => {}
+        | Stmt::OnPanic(_)
+        | Stmt::Cover(_) => {}
     }
     live.extend(uses(stmt, &Modes::default()).into_iter().map(|(v, _)| v));
     live

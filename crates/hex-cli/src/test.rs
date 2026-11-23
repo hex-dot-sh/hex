@@ -23,12 +23,13 @@ use crate::build;
 use crate::cli::{self, FAILED};
 use crate::package;
 
-const USAGE: &str = "hex test [-v] [-update] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]";
+const USAGE: &str = "hex test [-v] [-update] [-cover] [-covermode <mode>] [-coverprofile <file>] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]";
 
 pub const HELP: &str = "\
 hex test - run the package's tests
 
-Usage: hex test [-v] [-update] [-run <pattern>] [-bench <pattern>]
+Usage: hex test [-v] [-update] [-cover] [-covermode <mode>]
+                [-coverprofile <file>] [-run <pattern>] [-bench <pattern>]
                 [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>]
                 [./folder/...]
 
@@ -60,11 +61,21 @@ made of numbers, strings, bytes, arrays, options, results, tuples,
 records and variants. Each input kept in `testdata/fuzz/<name>/` beside
 its test file runs as a subtest. With `-fuzz`, the one target named runs
 on generated inputs until one fails; that input is shrunk and kept there.
+With `-cover`, the tests measure which statements of the package they run
+(not those of the test files, the standard library or dependencies): a
+line for each function and file gives its share, and the package line
+the share in all, as `go test -cover` does.
 
 Options:
   -v               Print every test, passed or not
   -update          Write the golden files of `Test.golden`, new and
                    changed, and print each one written
+  -cover           Report the share of statements the tests run
+  -covermode <m>   `set` (the default): whether each statement ran;
+                   `count` or `atomic`: how many times. Sets `-cover`
+  -coverprofile <file>
+                   Write what ran to the file, in Go's profile format,
+                   which `go tool cover` reads. Sets `-cover`
   -run <pattern>   Run only the tests whose name contains the pattern;
                    `testSplit/empty` also picks subtests by name
   -bench <pattern> Run the benchmarks whose name contains the pattern;
@@ -88,12 +99,45 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut fuzztime = None;
     let mut library = false;
     let mut update = false;
+    let mut cover = false;
+    let mut covermode = None;
+    let mut coverprofile = None;
+    let mut release = false;
     let mut folders: Vec<String> = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        // `-coverprofile=c.out` as well as `-coverprofile c.out`, as Go
+        // takes them.
+        let (arg, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag == "-coverprofile" || flag == "-covermode" => {
+                (flag, Some(value.to_string()))
+            }
+            _ => (arg.as_str(), None),
+        };
+        let value =
+            |args: &mut std::slice::Iter<String>| inline.clone().or_else(|| args.next().cloned());
+        match arg {
             "-v" => verbose = true,
             "-update" => update = true,
+            "-cover" => cover = true,
+            "-covermode" => match value(&mut args) {
+                Some(mode) => match hex_codegen::cover::Mode::parse(&mode) {
+                    Some(mode) => covermode = Some(mode),
+                    None => {
+                        return usage(&format!(
+                            "`-covermode {mode}` is not a mode; write `set`, `count` or `atomic`"
+                        ))
+                    }
+                },
+                None => return usage("`-covermode` needs a mode: `set`, `count` or `atomic`"),
+            },
+            "-coverprofile" => match value(&mut args) {
+                Some(file) if !file.is_empty() => coverprofile = Some(file),
+                _ => return usage("`-coverprofile` needs a file, as in `-coverprofile cover.out`"),
+            },
+            // Not in the help: the compiler's own tests build the test
+            // program with LLVM with it, to check `-cover` there (T164).
+            "-release" => release = true,
             // Not in the help: the compiler's own tests ask with it for
             // the examples in the standard library's doc comments, in
             // place of the package's tests. No package runs them (D114).
@@ -234,7 +278,10 @@ pub fn run(args: &[String]) -> ExitCode {
         modules: &modules,
         library: &library,
     };
-    if let Err(status) = build_tests(&sources, name, &binary, &pkg.mounts, &natives) {
+    let cover = (cover || covermode.is_some() || coverprofile.is_some())
+        .then(|| covermode.unwrap_or(hex_codegen::cover::Mode::Set));
+    let build = Build { cover, release };
+    if let Err(status) = build_tests(&sources, name, &binary, &pkg.mounts, &natives, build) {
         return ExitCode::from(status);
     }
     let mut command = Command::new(&binary);
@@ -244,6 +291,9 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     if update {
         command.arg("-update");
+    }
+    if let Some(file) = &coverprofile {
+        command.arg("-coverprofile").arg(file);
     }
     if let Some(pattern) = &pattern {
         command.arg("-run").arg(pattern);
@@ -404,6 +454,14 @@ struct Sources<'a> {
     library: &'a [String],
 }
 
+/// How the test program is built: measured with `-cover` in a mode, and
+/// with LLVM (`-release`, for the compiler's own tests).
+#[derive(Clone, Copy)]
+struct Build {
+    cover: Option<hex_codegen::cover::Mode>,
+    release: bool,
+}
+
 /// Builds the test program of `sources` into `binary`.
 fn build_tests(
     sources: &Sources,
@@ -411,6 +469,7 @@ fn build_tests(
     binary: &Path,
     mounts: &Mounts,
     natives: &[PathBuf],
+    build: Build,
 ) -> Result<(), u8> {
     let Sources {
         src,
@@ -437,14 +496,52 @@ fn build_tests(
     if errors > 0 {
         return Err(build::failed(label, errors));
     }
-    let program = hex_codegen::lower_tests(&root, &parsed.module, &res, &checked).map_err(|d| {
+    // What `-cover` measures: the package's own files that the tests
+    // load, not the test files, nor the standard library or dependencies
+    // (D167).
+    let cover = build.cover.map(|mode| hex_codegen::cover::Options {
+        files: (res.files.iter())
+            .filter(|f| measured(f, src, &res))
+            .map(|f| f.id)
+            .collect(),
+        mode,
+    });
+    let program = hex_codegen::lower_tests_with(
+        &root,
+        &parsed.module,
+        &res,
+        &checked,
+        cover.as_ref(),
+        build.release,
+    )
+    .map_err(|d| {
         let errors = build::report(&d.iter().collect::<Vec<_>>(), &files);
         build::failed(label, errors)
     })?;
-    // The package is the working directory.
-    let stem = format!("{name}-test");
-    build::emit(&program, &stem, Opt::None, binary, Path::new(""), natives).map_err(|message| {
+    // The package is the working directory. A measured build keeps a
+    // cache of its own, so that one does not push the other out.
+    let stem = match cover {
+        Some(_) => format!("{name}-test-cover"),
+        None => format!("{name}-test"),
+    };
+    let opt = if build.release { Opt::Speed } else { Opt::None };
+    build::emit(&program, &stem, opt, binary, Path::new(""), natives).map_err(|message| {
         eprintln!("hex: {message}");
         FAILED
     })
+}
+
+/// Whether `-cover` measures the file `file`: a module of the package in
+/// `src`, not a test file.
+fn measured(
+    file: &hex_types::resolve::LoadedFile,
+    src: &Path,
+    res: &hex_types::Resolution,
+) -> bool {
+    let name = file.file.name();
+    !res.stdlib_files.contains(&file.id)
+        && file.path.len() == 1
+        && name.ends_with(".hex")
+        && !name.ends_with(".test.hex")
+        && Path::new(name).starts_with(src)
 }

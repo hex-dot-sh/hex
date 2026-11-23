@@ -788,14 +788,18 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
         }
         Stmt::Block { label, .. } | Stmt::Exit(label) => *label += labels,
         Stmt::OnPanic(held) => held.iter_mut().for_each(set),
-        Stmt::Unreachable | Stmt::Break | Stmt::Continue | Stmt::Unwind => {}
+        Stmt::Unreachable | Stmt::Break | Stmt::Continue | Stmt::Unwind | Stmt::Cover(_) => {}
     }
 }
 
 fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
     let set = |v: &mut VarId| *v = var(*v);
     match value {
-        Value::Const(_) | Value::FuncAddr(_) | Value::Global(_) | Value::NoReuse => {}
+        Value::Const(_)
+        | Value::FuncAddr(_)
+        | Value::Global(_)
+        | Value::NoReuse
+        | Value::CoverCounters => {}
         Value::Call(_, args) | Value::Borrow(_, args) | Value::Runtime(_, args) => {
             args.iter_mut().for_each(set);
         }
@@ -871,7 +875,8 @@ fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
         | Stmt::Break
         | Stmt::Continue
         | Stmt::Unwind
-        | Stmt::Shape(..) => {}
+        | Stmt::Shape(..)
+        | Stmt::Cover(_) => {}
     }
 }
 
