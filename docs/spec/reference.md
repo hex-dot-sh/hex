@@ -552,6 +552,8 @@ Task.scope(s => {
 | `Shared.modify(s, f)` | Gives `f` the value as a `mut` parameter to change in place, and returns what `f` returns |
 | `Channel.bounded(n)` | Returns a sender and a receiver with room for `n` values |
 | `Channel.send(tx, v)` | Sends, waiting while the channel is full; the value is shared, never copied |
+| `Channel.trySend(tx, v)` | Sends without waiting: `Error(Full)` when the channel is full, `Error(Closed)` when its receiver is dropped |
+| `Channel.receive(rx)` | Waits for the next value: `None` once the last sender is dropped and the channel is empty |
 | `for x in rx` | Receives until the last sender is dropped |
 
 - **Reads never wait.** `get` returns an immutable snapshot, so readers and writers never block each other; updates to one `Shared` value run one at a time.
@@ -559,6 +561,26 @@ Task.scope(s => {
 - **Hex picks the method.** A number updates with a single atomic instruction and larger values with a short internal lock; code never sees a lock.
 - **Crossing tasks:** a task may capture immutable values, `Shared` values and channels; `let mut` variables cannot cross.
 - **Cancellation** takes effect at io calls and other suspension points.
+- **Asking a task** and **publishing to many**: `receive` waits for one answer, with `Task.timeout` as its limit, and `trySend` lets a publisher drop a message for a subscriber that is behind and forget one that is gone. `Closed` wins when a channel is both full and closed.
+
+```rescript
+type msg = Add(int) | Get(Channel.sender<int>)
+
+let get = (counter: Channel.sender<msg>) => {
+  let (reply, answer) = Channel.bounded(1)
+  counter->Channel.send(Get(reply))
+  Task.timeout(~ms=100, () => answer->Channel.receive) // result<option<int>, taskError>
+}
+
+let publish = (subs: Shared.t<Map.t<string, Channel.sender<string>>>, text) =>
+  for (id, tx) in subs->Shared.get->Map.entries {
+    switch tx->Channel.trySend(text) {
+    | Ok() => ()
+    | Error(Channel.Full) => Log.warn(`${id} is behind; dropped a message`)
+    | Error(Channel.Closed) => { let _ = subs->Shared.modify((mut m) => m->Map.delete(id)) }
+    }
+  }
+```
 - **Later versions** may add Go-style `select` over several channels; `Task.timeout` covers its most common use.
 
 **Task stacks.** Each task reserves 1 MB of virtual memory for its stack, with a guard page at the end; the operating system backs only the pages a task actually touches, so an idle task costs one page (4 KB on Linux, 16 KB on Apple silicon). A stack overflow panics that task alone, and tail calls never grow the stack. A later runtime may switch to small stacks that are copied as they grow, as Go does, without any change to Hex code.

@@ -1,8 +1,9 @@
 // Channel (reference §12, D31, D49, T71): a bounded queue between tasks.
 // Each value goes to one receiver, in the order sent. When the last
-// reference to the sender is released, `for x in rx` gets what is left
-// and ends; a value sent once the receiver is released is dropped (D49).
-// See `hex-runtime/src/channel.rs`.
+// reference to the sender is released, `receive` and `for x in rx` get
+// what is left and end; a value sent once the receiver is released is
+// dropped (D49), and `trySend` tells so (T193, D98, D99). See
+// `hex-runtime/src/channel.rs`.
 
 // The runtime's end of a channel, never built or read in Hex. It holds a
 // function only so that Eq, Ord and Hash reject it, as they reject
@@ -31,8 +32,14 @@ let put: (sender<'a>, 'a) => bool
 // is the value one to read.
 let take: receiver<'a> => 'a
 let status: () => int
+// Sends the value if there is room, never waiting: 0 when it went in, 1
+// when the channel was full, 2 when the receiver is released.
+let offer: (sender<'a>, 'a) => int
 // The unwinding a cancelled task does (T69).
 let stop: () => 'b
+
+/** Why `trySend` did not send: `Full` when the channel has no room, `Closed` when its receiver is released, even if it is also full. */
+pub type channelError = Full | Closed
 
 /**
 `bounded(n)` returns a sender and a receiver of a new queue between tasks, with room for `n` values. It panics when `n` is less than 1.
@@ -67,9 +74,23 @@ tx->Channel.send("b")
 */
 pub let send = (tx: sender<'a>, value: 'a): unit => if put(tx, value) { stop() }
 
-// The next value, or `None` once the channel has ended: what
-// `for x in rx` receives.
-let receive = (rx: receiver<'a>): option<'a> => {
+/**
+`receive(rx)` returns the next value, waiting while the channel is empty, or `None` once the channel has ended: its sender is released and every value sent has been received. `for x in rx` receives the same way. `Task.timeout` gives the wait a limit; a `receive` stopped that way takes no value. A sender is released after its last use, so `None` in the example comes once `tx` is not used again.
+
+## Examples
+
+```hex
+let (tx, rx) = Channel.bounded(2)
+tx->Channel.send("ping")
+rx->Channel.receive == Some("ping")
+let late = Task.timeout(~ms=10, () => rx->Channel.receive)
+late == Error(Timeout)
+tx->Channel.send("pong")
+rx->Channel.receive == Some("pong")
+rx->Channel.receive == None
+```
+*/
+pub let receive = (rx: receiver<'a>): option<'a> => {
   let value = take(rx)
   switch status() {
   | 0 => Some(value)
@@ -77,6 +98,25 @@ let receive = (rx: receiver<'a>): option<'a> => {
   | _ => stop()
   }
 }
+
+/**
+`trySend(tx, value)` sends `value` if the channel has room and never waits. It returns `Error(Full)` when the channel is full and `Error(Closed)` when its receiver is released, so the value went nowhere; the caller still holds it. A pubsub can drop a message for a subscriber that is behind and forget one that is gone.
+
+## Examples
+
+```hex
+let (tx, rx) = Channel.bounded(1)
+tx->Channel.trySend(1) == Ok()
+tx->Channel.trySend(2) == Error(Channel.Full)
+rx->Channel.receive == Some(1)
+```
+*/
+pub let trySend = (tx: sender<'a>, value: 'a): result<unit, channelError> =>
+  switch offer(tx, value) {
+  | 0 => Ok()
+  | 1 => Error(Full)
+  | _ => Error(Closed)
+  }
 
 // Show (D48).
 let senderText = (_tx: sender<'a>): string => "<Channel.sender>"

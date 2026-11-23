@@ -12,7 +12,9 @@
 //! a `bool` or a `char`, or an object, which is shared (D41) as it is sent,
 //! never copied. A full channel parks its senders and an empty one its
 //! receivers, in queues that a cancellation wakes (T69); each value goes
-//! to one receiver. What is left when both ends are gone is released.
+//! to one receiver. `Channel.trySend` (T193, D99) never parks: it tells
+//! whether the value went in, found no room, or found no receiver. What
+//! is left when both ends are gone is released.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -211,6 +213,63 @@ pub unsafe extern "C" fn hex_channel_send_float(sender: *mut Header, value: f64)
     unsafe { send(channel(sender), value.to_bits()) }
 }
 
+/// What [`hex_channel_try_send_object`] and the others give: the value
+/// went in, there was no room, or no receiver is left. With no receiver
+/// left the answer is [`TRY_CLOSED`] even when the channel is also full,
+/// in the order `send` checks (D99).
+const TRY_SENT: i64 = 0;
+const TRY_FULL: i64 = 1;
+const TRY_CLOSED: i64 = 2;
+
+/// Sends an object if there is room, never waiting (T193, D99): 0 when
+/// it went in, 1 when the channel was full, 2 when no receiver is left.
+///
+/// Takes over the caller's reference to `value`, as
+/// [`hex_channel_send_object`] does, and releases it when it does not go
+/// in.
+///
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of objects, and `value` a
+/// live object whose reference the caller hands over.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_try_send_object(
+    sender: *mut Header,
+    value: *mut Header,
+) -> i64 {
+    unsafe {
+        let channel = channel(sender);
+        // A look first, so that a value that cannot go in is neither
+        // moved out of the arenas nor shared. It is released with the
+        // state unlocked: its drop may release an end of this channel.
+        let refused = refusal(&channel.lock());
+        if let Some(outcome) = refused {
+            hex_dec(value);
+            return outcome;
+        }
+        let kept = crate::arena::out_of_arenas(value);
+        hex_dec(value);
+        hex_share(kept);
+        try_send(channel, kept as u64)
+    }
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of words.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_try_send_word(sender: *mut Header, value: i64) -> i64 {
+    unsafe { try_send(channel(sender), value as u64) }
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of `float`s.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_try_send_float(sender: *mut Header, value: f64) -> i64 {
+    unsafe { try_send(channel(sender), value.to_bits()) }
+}
+
 /// The next value of the channel of `receiver`, waiting while it is empty
 /// and a sender is left. [`hex_channel_status`] then tells whether it got
 /// one; otherwise it gives nothing to read.
@@ -280,6 +339,42 @@ fn send(channel: &Channel, word: u64) -> bool {
             return true;
         }
     }
+}
+
+/// Why a value cannot go in now: no receiver is left, checked first as
+/// `send` does, or there is no room.
+fn refusal(state: &State) -> Option<i64> {
+    if state.receivers == 0 {
+        Some(TRY_CLOSED)
+    } else if state.items.len() >= state.room {
+        Some(TRY_FULL)
+    } else {
+        None
+    }
+}
+
+/// Puts `word`, which the caller hands over, in the channel if there is
+/// room, never waiting: [`TRY_SENT`], [`TRY_FULL`] or [`TRY_CLOSED`]. A
+/// value that does not go in is released. A sender parked for room is not
+/// ahead of it, as a `send` that finds room is not (Rust's `try_send`).
+fn try_send(channel: &Channel, word: u64) -> i64 {
+    let outcome = {
+        let mut state = channel.lock();
+        match refusal(&state) {
+            Some(outcome) => outcome,
+            None => {
+                state.items.push_back(word);
+                wake_one(&mut state.takers);
+                return TRY_SENT;
+            }
+        }
+    };
+    if channel.objects {
+        // SAFETY: the reference the caller handed over, released with the
+        // state unlocked.
+        unsafe { hex_dec(word as *mut Header) };
+    }
+    outcome
 }
 
 /// The next value, or `None` when the channel is closed and empty or the
@@ -413,6 +508,69 @@ mod tests {
             hex_dec(rx);
             let other = hex_alloc(HEADER_SIZE as u64, None);
             assert!(!hex_channel_send_object(tx, other));
+            hex_dec(tx);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn try_send_full_then_room_then_closed() {
+        // T193 (D99): a full channel refuses with 1 and keeps what it
+        // has; a taken value makes room; with the receiver released the
+        // answer is 2, also when the channel is full at the same time.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let tx = hex_channel_open(2, false);
+            let rx = hex_channel_receiver(tx);
+            assert_eq!(hex_channel_try_send_word(tx, 1), TRY_SENT);
+            assert_eq!(hex_channel_try_send_float(tx, 2.0), TRY_SENT);
+            assert_eq!(hex_channel_try_send_word(tx, 3), TRY_FULL);
+            assert_eq!(hex_channel_take_word(rx), 1);
+            assert_eq!(hex_channel_try_send_word(tx, 4), TRY_SENT);
+            assert_eq!(hex_channel_try_send_word(tx, 5), TRY_FULL);
+            // Full and closed at once: closed.
+            hex_dec(rx);
+            assert_eq!(hex_channel_try_send_word(tx, 6), TRY_CLOSED);
+            hex_dec(tx);
+
+            // Closed and empty.
+            let tx = hex_channel_open(1, false);
+            hex_dec(hex_channel_receiver(tx));
+            assert_eq!(hex_channel_try_send_word(tx, 1), TRY_CLOSED);
+            hex_dec(tx);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn try_send_releases_what_does_not_go_in() {
+        // The reference handed over is the channel's when the value goes
+        // in, and released when it does not: full, closed, or both.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let tx = hex_channel_open(1, true);
+            let rx = hex_channel_receiver(tx);
+            let value = hex_alloc(HEADER_SIZE as u64, None);
+            hex_inc(value);
+            hex_inc(value);
+            assert_eq!(hex_channel_try_send_object(tx, value), TRY_SENT);
+            assert_eq!(hex_channel_try_send_object(tx, value), TRY_FULL);
+            // The caller's own reference and the channel's are left.
+            assert!(!hex_is_unique(value));
+            let got = hex_channel_take_object(rx);
+            assert_eq!(got, value);
+            hex_dec(got);
+            assert!(hex_is_unique(value), "the refused one was released");
+            let other = hex_alloc(HEADER_SIZE as u64, None);
+            assert_eq!(hex_channel_try_send_object(tx, other), TRY_SENT);
+            hex_dec(rx);
+            hex_inc(value);
+            assert_eq!(hex_channel_try_send_object(tx, value), TRY_CLOSED);
+            assert!(hex_is_unique(value));
+            hex_dec(value);
+            // `other` is still in the channel, released with it.
             hex_dec(tx);
         }
         assert_eq!(live_objects(), live);

@@ -5112,6 +5112,115 @@ fn channel_reference_example() {
 }
 
 #[test]
+fn channel_receive_and_try_send() {
+    // T193 (reference §12, D98, D99): request-reply with `receive` and
+    // `Task.timeout`, where a reply that comes too late goes to a receiver
+    // already released and is dropped; a pubsub whose `publish` never
+    // waits, dropping messages for a slow subscriber and forgetting one
+    // that is gone; and a channel full and closed at once gives `Closed`.
+    // `HEX_LEAK_CHECK` checks that what `trySend` refused was released.
+    let source = r#"type msg = Add(int) | Get(Channel.sender<int>) | Slow(Channel.sender<int>)
+
+let counter = (inbox: Channel.receiver<msg>) => {
+  let mut n = 0
+  for m in inbox {
+    switch m {
+    | Add(k) => n = n + k
+    | Get(reply) => reply->Channel.send(n)
+    | Slow(reply) => {
+        Task.sleep(~ms=100)
+        reply->Channel.send(n)
+      }
+    }
+  }
+}
+
+let ask = (tx: Channel.sender<msg>, make: Channel.sender<int> => msg) => {
+  let (reply, answer) = Channel.bounded(1)
+  tx->Channel.send(make(reply))
+  Task.timeout(~ms=30, () => answer->Channel.receive)
+}
+
+type sub = {name: string, tx: Channel.sender<string>}
+
+let publish = (subs: Shared.t<array<sub>>, text: string) => {
+  for s in subs->Shared.get {
+    switch s.tx->Channel.trySend(text) {
+    | Ok() => ()
+    | Error(Channel.Full) => Console.log(`${s.name} is behind: dropped ${text}`)
+    | Error(Channel.Closed) => {
+        Console.log(`${s.name} is gone`)
+        let _ = subs->Shared.update(all => all->Array.filter(x => x.name != s.name))
+      }
+    }
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Request-reply.
+  let (tx, inbox) = Channel.bounded(4)
+  Task.scope(s => {
+    s->Task.spawn(() => counter(inbox))
+    tx->Channel.send(Add(2))
+    tx->Channel.send(Add(3))
+    Console.log(ask(tx, r => Get(r)))
+    Console.log(ask(tx, r => Slow(r)))
+    // The late reply goes to a receiver already released, and is dropped.
+    Task.sleep(~ms=150)
+    tx->Channel.send(Add(1))
+    Console.log(ask(tx, r => Get(r)))
+  })
+  // Pubsub.
+  let (fastTx, fastRx) = Channel.bounded(8)
+  let (slowTx, slowRx) = Channel.bounded(1)
+  let (goneTx, _goneRx) = Channel.bounded(8)
+  let subs = Shared.make([
+    {name: "fast", tx: fastTx},
+    {name: "slow", tx: slowTx},
+    {name: "gone", tx: goneTx},
+  ])
+  publish(subs, "a")
+  publish(subs, "b")
+  publish(subs, "c")
+  Console.log((subs->Shared.get)->Array.map(s => s.name))
+  Console.log((fastRx->Channel.receive, fastRx->Channel.receive, fastRx->Channel.receive))
+  Console.log(slowRx->Channel.receive)
+  // Closed and full at once.
+  let (ctx, crx) = Channel.bounded(1)
+  Console.log(ctx->Channel.trySend([1]))
+  Console.log(ctx->Channel.trySend([2]))
+  // The receiver's last use: it is released right after (D31).
+  Console.log(crx)
+  Console.log(ctx->Channel.trySend([3]))
+  Ok()
+}
+"#;
+    for (case, run, took) in run_each("channeltry", source, &[&[]]) {
+        assert_eq!(run.stderr, "", "{case}");
+        assert_eq!(
+            run.stdout,
+            r#"Ok(Some(5))
+Error(Timeout)
+Ok(Some(6))
+gone is gone
+slow is behind: dropped b
+slow is behind: dropped c
+["fast", "slow"]
+(Some("a"), Some("b"), Some("c"))
+Some("a")
+Ok()
+Error(Full)
+<Channel.receiver>
+Error(Closed)
+"#,
+            "{case}"
+        );
+        assert_eq!(run.status, 0, "{case}");
+        assert!(took < Duration::from_secs(30), "{case} took {took:?}");
+    }
+}
+
+#[test]
 fn channel_ends_values_and_cancellation() {
     // T71 (reference §12, D31, D49): many senders and receivers, each value
     // received once; tuples and floats; a value sent with no receiver left
@@ -5172,7 +5281,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             assert_eq!(
                 run.stderr,
                 "panic: Channel.bounded: room for 0 values; there must be room for at least 1\n  \
-                 at core/Channel.hex:49:5\n",
+                 at core/Channel.hex:56:5\n",
                 "{case}"
             );
             assert_eq!(run.status, 101, "{case}");

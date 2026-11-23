@@ -92,7 +92,7 @@ fn Channel.bounded<float>(v0: i64) -> obj {
     v9: obj = runtime hex_string_append(v8, v5)
     dec v5
     on panic dec v9
-    panic v9 at 49:5
+    panic v9 at 56:5
   } else {
     v11: unit = ()
     v3 = v11

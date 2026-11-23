@@ -836,6 +836,16 @@ impl Builder<'_, '_> {
                 };
                 self.let_(Ty::Bool, Value::Runtime(symbol, vec![*sender, word]))
             }
+            // `trySend` (T193, D99): the same, never waiting.
+            (("Channel", "offer"), [sender, value]) => {
+                let ty = self.cx.ty(&types[1], span);
+                let (symbol, word) = match self.shared_kind(ty, span)? {
+                    SharedKind::Object => ("hex_channel_try_send_object", *value),
+                    SharedKind::Float => ("hex_channel_try_send_float", *value),
+                    SharedKind::Word => ("hex_channel_try_send_word", self.as_word(*value, ty)),
+                };
+                self.let_(I64, Value::Runtime(symbol, vec![*sender, word]))
+            }
             (("Channel", "take"), [receiver]) => match self.shared_kind(stored, span)? {
                 SharedKind::Object => self.let_(
                     Ty::Obj,

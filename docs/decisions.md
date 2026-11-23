@@ -36,8 +36,8 @@ Masih di sini (2026-11-14):
 | D91 | diputuskan | T138 |
 | D92 | diputuskan | T153 (`Date`) |
 | D95 | diputuskan | T131–T135 (`Sql`) |
-| D98 | diputuskan | M6: T193 (`Channel.receive`) |
-| D99 | diputuskan | M6: T193 (`Channel.trySend`) |
+| D98 | diputuskan | T193 selesai (`Channel.receive`); diarsip bersama D169 |
+| D99 | diputuskan | T193 selesai (`Channel.trySend`); diarsip bersama D169 |
 | D101 | diputuskan | M5: T146; M6: island (F3–F5) |
 | D102 | diputuskan | M5: T131–T132 (dialek, aturan kolom); M6: F6 |
 | D103 | diputuskan | M6: T191 (sintaks), T192 (isi stdlib) |
@@ -80,6 +80,7 @@ Masih di sini (2026-11-14):
 | D165 | diputuskan | override `Time`, `Env`, `Log` (T162 selesai) |
 | D166 | diusulkan | `Test.golden`, `Test.serial`, `./sub/...` (T163 selesai, menunggu persetujuan) |
 | D167 | diusulkan | `hex test -cover`: blok, berkas yang diukur, laporan, flag, `--release` (T164 selesai, menunggu persetujuan) |
+| D169 | diusulkan | rincian `Channel.receive` dan `Channel.trySend`: tanpa cek pembatalan, tanpa antrean untuk sender yang menunggu, konstruktor `Channel.Full` (T193 selesai, menunggu persetujuan) |
 
 ---
 
@@ -4776,4 +4777,44 @@ Masih di sini (2026-11-14):
     nanti masuk spec, cover ikut tanpa kerja tambahan.
 - **Yang diubah:** stdlib §7 (butir Coverage, dan `-coverprofile` di
   daftar perintah). Dikerjakan di T164.
+- **Status:** diusulkan.
+
+## [2026-11-24] D169. Rincian `Channel.receive` dan `Channel.trySend`
+- **Konteks:** D98 dan D99 sudah memutuskan bentuk keduanya (`receive`
+  dibuka apa adanya; `trySend` memberi `result<unit, channelError>`,
+  `Closed` menang atas `Full`). Waktu T193 dikerjakan, tiga rincian
+  tidak disebut di sana. Yang sudah jelas dari kode: `receive` pada
+  channel yang tertutup tetapi masih berisi memberi sisa nilainya dulu,
+  lalu `None` (seperti `v, ok := <-ch` di Go dan `recv` di Rust); dan
+  pertanyaan `trySend` ke channel tanpa buffer tidak muncul, karena
+  `Channel.bounded(0)` panic (channel tanpa buffer ditunda, D57).
+- **Pertanyaan 1:** apakah `trySend` memeriksa pembatalan task?
+  - (a) **Tidak.** `trySend` tidak pernah menunggu, jadi bukan titik
+    suspensi (reference §12: pembatalan berlaku di io dan titik
+    suspensi). Seperti `select` dengan `default` di Go dan `try_send` di
+    Rust.
+  - (b) Ya: task yang sudah dibatalkan berhenti di `trySend`.
+- **Pertanyaan 2:** sender yang sedang menunggu tempat (`send` yang
+  diparkir) didahulukan atas `trySend`?
+  - (a) **Tidak.** `trySend` yang menemukan tempat langsung memakainya,
+    sama dengan jalur cepat `send` sekarang dan dengan `try_send` di
+    crossbeam (Rust std). Sender yang dibangunkan mencoba lagi. Hanya
+    terlihat di jendela kecil antara penerima mengambil nilai dan sender
+    yang dibangunkan berjalan.
+  - (b) Ya, seperti Go: penerima memindahkan nilai sender yang menunggu
+    ke antrean saat mengambil, jadi `trySend` melihat `Full` selama ada
+    sender yang menunggu. Mengubah jalur `send` dan `take` yang sudah
+    ada, dan perlu benchmark.
+- **Pertanyaan 3:** konstruktor `channelError` ditulis bagaimana?
+  Contoh D99 menulis `Error(Full)` dan `Error(Closed)` tanpa nama modul,
+  tetapi itu tidak bisa dikompilasi: konstruktor tipe di modul lain
+  ditulis dengan nama modulnya, seperti `Fs.Other`.
+  - (a) **`Error(Channel.Full)` dan `Error(Channel.Closed)`**, seperti
+    tipe error modul lain (`fsError`, `processError`). `Show` tetap
+    mencetak `Error(Full)`.
+  - (b) `channelError` pindah ke prelude seperti `taskError`, sehingga
+    `Full` dan `Closed` terlihat di setiap file. Dua nama umum jadi
+    global.
+- **Usulan:** 1a, 2a, 3a, seperti yang dikerjakan di T193. Reference
+  §12 dan doc comment memakai `Channel.Full` dan `Channel.Closed`.
 - **Status:** diusulkan.

@@ -1362,7 +1362,7 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
   di mesin tanpa database memberi `Error` yang menyarankannya. Crate
   atau data hasil generate dari IANA ditanyakan sebelum mulai. Test: dibandingkan dengan Node
   untuk beberapa zona dan peralihan DST.
-- [ ] **T193: `Channel.receive` dan `Channel.trySend`** (reference §12,
+- [x] **T193: `Channel.receive` dan `Channel.trySend`** (reference §12,
   D98, D99):
   - `receive` yang sudah dipakai `for x in rx` dibuka menjadi `pub`;
   - `trySend` memberi `result<unit, channelError>` dengan
@@ -1374,6 +1374,52 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
   yang lambat dan yang sudah lepas, dan channel yang tertutup sekaligus
   penuh (hasilnya `Closed`). Karena menyentuh runtime, `bench/check.sh`
   dijalankan.
+
+  Catatan hasil (2026-11-24):
+  - **API:** `pub let receive: receiver<'a> => option<'a>` adalah fungsi
+    yang sama yang dipanggil `for x in rx` (lowering memanggil
+    `Channel.receive`), jadi perilakunya sama persis: sisa nilai dulu,
+    lalu `None`; task yang dibatalkan berhenti di sana tanpa mengambil
+    nilai. `pub type channelError = Full | Closed` dan
+    `pub let trySend: (sender<'a>, 'a) => result<unit, channelError>`
+    di atas fungsi bawaan `offer`. Konstruktornya ditulis
+    `Channel.Full` dan `Channel.Closed`, seperti `Fs.Other` (D169).
+  - **Runtime:** `hex_channel_try_send_object`, `_word` dan `_float`
+    memberi 0 (masuk), 1 (penuh) atau 2 (tertutup), memeriksa
+    `receivers == 0` sebelum tempat, seperti `send` (D99). Tidak pernah
+    memarkir task; hanya mengunci state channel sebentar, seperti jalur
+    cepat `send`. Versi objek mengambil alih referensinya
+    (`TAKES_OVER_LAST`, seperti `send`, T96) dan melepasnya kalau
+    ditolak, dengan state tidak terkunci (drop nilainya bisa melepas
+    ujung channel yang sama). Sebelum memindahkan nilai keluar dari
+    arena dan menandainya shared, ia melihat dulu: nilai yang ditolak
+    tidak disalin dan tidak menjadi shared. Jalur `send` dan `take` tidak
+    berubah.
+  - **Test:** unit test runtime (penuh, ada tempat lagi, tertutup,
+    tertutup sekaligus penuh; referensi yang ditolak dilepas), test
+    `tests/channel.rs` dengan penerima yang menunggu dan dibangunkan
+    `trySend`, dan stress 8 task × 20.000 `trySend` objek ke channel 8
+    tempat sementara 2 penerima mengambil 30.000 lalu lepas (setiap
+    nilai sampai sekali, sesudah `Closed` tidak ada `Ok` lagi, semua
+    objek dilepas). E2e `channel_receive_and_try_send` (kedua backend,
+    1 worker dan semua, `HEX_LEAK_CHECK`): request-reply dengan
+    `Task.timeout` dan balasan terlambat yang dibuang, pubsub dengan
+    subscriber lambat (`Full`) dan yang lepas (`Closed`, dihapus), dan
+    channel tertutup sekaligus penuh (`Closed`). Contoh doc `receive`
+    dan `trySend` jalan di `hex test -std`; contoh reference §12
+    dikompilasi dan dijalankan.
+  - **Keputusan (D169, usulan):** `trySend` tidak memeriksa pembatalan;
+    sender yang diparkir tidak didahulukan atas `trySend` (seperti
+    `try_send` Rust, bukan Go); konstruktor ditulis dengan nama modul.
+    Channel tanpa buffer tidak ada (`bounded(0)` panic, D57), jadi
+    pertanyaan `trySend` ke channel tanpa buffer tidak muncul.
+  - **Cek:** `cargo fmt`, `cargo clippy` bersih; `cargo test` penuh
+    hijau (896 test); `bench/check.sh --stats-only` tanpa regresi
+    (`json` dan `trees` sama persis). Tidak ada benchmark yang memakai
+    `Channel`, dan jalur `send`/`take` tidak berubah, jadi A/B tidak
+    dijalankan. `HEX_STATS` pada program e2e: `allocated=85 freed=85`
+    dengan 1 worker dan semua. `scripts/linux.sh --quick` lolos di Linux
+    arm64 (`CARGO_BUILD_JOBS=2`).
 
 ### F3. Web: htmx 4 tanpa Alpine (D133, D134)
 
