@@ -1249,13 +1249,53 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
     berhenti di alarm, saturasi) dan 6 contoh doc. `bench/check.sh
     --stats-only` tanpa perubahan; `scripts/linux.sh --quick` lolos di
     Linux arm64 (dengan `CARGO_BUILD_JOBS=2`).
-- [ ] **T163: `Test.golden`, `Test.serial`, `./sub/...`** (stdlib §7):
+- [x] **T163: `Test.golden`, `Test.serial`, `./sub/...`** (stdlib §7):
   - file golden di `testdata/`, ditulis ulang dengan `hex test
     -update`;
   - `Test.serial()` menahan test lain yang juga serial;
   - `hex test ./net/...` menjalankan satu subtree.
 
   Test: snapshot keluaran untuk golden yang cocok, berbeda, dan hilang.
+
+  Catatan hasil (2026-11-23):
+  - **Golden:** `Test.golden(name, output)` membaca
+    `testdata/<name>.golden` di folder file test yang memanggilnya
+    (diturunkan dari tempat panggilan, seperti folder korpus fuzz) dan
+    membandingkan byte demi byte. Yang berbeda atau hilang menggagalkan
+    test tapi test jalan terus; pesannya menyebut tempat panggilan, file
+    golden, nomor baris pertama yang berbeda dengan baris `got` dan
+    `want`, dan menyarankan `hex test -update`. Nama kosong, absolut,
+    dengan `..` atau `\` ditolak dengan pesan. `-update` menulis golden
+    yang berbeda atau hilang (folder juga), tidak menyentuh yang sama,
+    dan mencetak `updated <path>` sebelum baris paket.
+  - **Serial:** `Test.serial()` mengambil kunci global dengan antrean
+    FIFO dan serah-terima langsung, menunggu tanpa memblok worker, dan
+    melepasnya saat test (bukan subtest) selesai; memanggilnya dua kali
+    atau di subtest aman. Test yang tidak serial jalan terus. Lepas juga
+    saat panic atau dibatalkan, dan untuk benchmark dan input fuzz.
+  - **Subtree:** `hex test ./net/...`, `./src/net/...` atau `net/...`
+    menjalankan modul yang file test (atau file sumber, untuk contoh doc)
+    ada di `src/net` dan di bawahnya; `./net` hanya yang di folder itu;
+    `./...` semuanya; beberapa pola boleh. `...` tanpa kecocokan memberi
+    peringatan dan status 0; jalur tanpa `...` yang bukan folder adalah
+    kesalahan pemakaian (status 2).
+  - **API (D166, usulan):** `Test.golden: (string, string) => unit`,
+    `Test.serial: () => unit`, flag `-update`, dan argumen folder. Yang
+    ditanyakan ke Damaera: letak `testdata/<name>.golden` dengan akhiran
+    `.golden`; serial hanya menahan test serial lain (bukan semua);
+    pola relatif ke akar paket dengan `src/` boleh dihilangkan.
+  - **Test:** snapshot `test_golden_matches_differs_and_is_missing`
+    (cocok, berbeda di tengah, lebih panjang, akhir baris, hilang, nama
+    di luar `testdata/`), `test_update_writes_the_golden_files` (menulis,
+    folder baru, yang sama tak disentuh, `-run`),
+    `test_serial_tests_do_not_overlap` (empat test serial dengan file
+    penanda dan tidur sungguhan, satu dua kali, satu di subtest, plus
+    test bebas), `hex_test_runs_one_subtree` (dengan dua snapshot
+    pesan), dan 2 unit test runtime (`golden_path`,
+    `first_difference`). Contoh doc `hex ignore` untuk `golden` dan
+    `serial`. `cargo test` penuh lolos; `bench/check.sh --stats-only`
+    tanpa perubahan; `scripts/linux.sh --quick` lolos di Linux arm64
+    (dengan `CARGO_BUILD_JOBS=2`).
 - [ ] **T164: `hex test -cover`** (stdlib §7): instrumentasi per blok di
   kedua backend, laporan per file dan per fungsi, dan profil dalam format
   Go (`-coverprofile`). Test: snapshot laporan untuk paket kecil dengan

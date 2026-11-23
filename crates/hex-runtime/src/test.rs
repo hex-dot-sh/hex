@@ -22,12 +22,20 @@
 //! pattern` (`.` for all), the benchmarks whose name has it run after the
 //! tests, one at a time, each `-benchtime` long (see [`crate::bench`]).
 //!
+//! `Test.golden(name, output)` (T163, D166) compares `output` with the file
+//! `testdata/<name>.golden` beside the test's file, byte for byte, and
+//! fails the test, which goes on, when it differs or is missing. With
+//! `-update` it writes the file instead and the test passes. `Test.serial()`
+//! holds a lock until the test ends, so tests that call it run one at a
+//! time while the others go on (see [`hex_test_serial`]).
+//!
 //! A fuzz target (T138) is a test too: each input kept in
 //! `testdata/fuzz/<name>/` beside its file runs as a subtest named after
 //! the file. With `-fuzz pattern`, the one target whose name has it then
 //! runs on generated inputs until one fails, or for `-fuzztime`; the
 //! failing input is shrunk and kept there (see [`crate::fuzz`]).
 
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -51,17 +59,38 @@ pub struct Case {
     /// `Some` while an example is running: `Console.log` appends here
     /// instead of standard output (T112).
     capture: Mutex<Option<Vec<u8>>>,
+    /// Whether the test holds the serial lock (`Test.serial`, D166). A
+    /// subtest shares the flag of the test it is in, which releases it.
+    serial: Arc<AtomicBool>,
 }
 
 impl Case {
     fn new(name: String) -> Arc<Case> {
+        Case::with_serial(name, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// A subtest `name` of `parent`.
+    fn child(name: String, parent: &Case) -> Arc<Case> {
+        Case::with_serial(name, parent.serial.clone())
+    }
+
+    fn with_serial(name: String, serial: Arc<AtomicBool>) -> Arc<Case> {
         Arc::new(Case {
             name,
             lines: Mutex::new(Vec::new()),
             failed: AtomicBool::new(false),
             subtests: Mutex::new(Vec::new()),
             capture: Mutex::new(None),
+            serial,
         })
+    }
+
+    /// Lets go of the serial lock, if the test took it: called when the
+    /// test, not a subtest, ends.
+    fn release_serial(&self) {
+        if self.serial.swap(false, Ordering::AcqRel) {
+            serial_release();
+        }
     }
 
     /// Records a failure, written as `lines`.
@@ -192,6 +221,7 @@ fn run_input(case: &Arc<Case>, target: &FuzzTarget, input: &str, quiet: bool) {
             None => case.fail(["the run was cancelled".to_string()]),
         }
     });
+    case.release_serial();
 }
 
 /// Runs the inputs kept for `target`, each as a subtest of `case`.
@@ -352,6 +382,8 @@ struct Options {
     fuzz: Option<String>,
     /// How long fuzzing runs; until stopped without it.
     fuzztime: Option<BenchTime>,
+    /// `-update`: `Test.golden` writes its files (D166).
+    update: bool,
 }
 
 fn options() -> Options {
@@ -360,6 +392,7 @@ fn options() -> Options {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-v" => options.verbose = true,
+            "-update" => options.update = true,
             "-run" => options.run = args.next(),
             "-bench" => options.bench = args.next(),
             "-fuzz" => options.fuzz = args.next(),
@@ -396,6 +429,7 @@ fn wanted(pattern: Option<&str>, name: &str) -> bool {
 #[no_mangle]
 pub extern "C" fn hex_test_main() -> i32 {
     let options = Arc::new(options());
+    UPDATE.store(options.update, Ordering::Release);
     let registered: Vec<Registered> =
         std::mem::take(&mut *TESTS.lock().unwrap_or_else(|e| e.into_inner()));
     let started = Instant::now();
@@ -417,6 +451,7 @@ pub extern "C" fn hex_test_main() -> i32 {
             let test = test;
             let scope = Cancel::with_context(case.clone());
             scope.run(|| run_case(&case, &test));
+            case.release_serial();
             // The last one wakes the runner, with the lock held so it is
             // still waiting.
             let waiter = waiter.lock().unwrap_or_else(|e| e.into_inner());
@@ -475,6 +510,7 @@ pub extern "C" fn hex_test_main() -> i32 {
     release_fuzzes(fuzzes);
     let (failures, failed, subtests) = failures(&cases, options.verbose);
     crate::io::write_stdout(failures.as_bytes());
+    crate::io::write_stdout(updated_report().as_bytes());
     let (benches, benches_failed) = run_benches(&options);
     let line = summary(
         &options.package,
@@ -675,6 +711,7 @@ fn run_benches(options: &Options) -> (usize, usize) {
             let bench = bench;
             let scope = Cancel::with_context(ran.clone());
             scope.run(|| run_case(&ran, &bench));
+            ran.release_serial();
             let waiter = wake.lock().unwrap_or_else(|e| e.into_inner());
             done.store(true, Ordering::Release);
             if let Some(waker) = *waiter {
@@ -982,7 +1019,7 @@ pub unsafe extern "C" fn hex_test_run(
         unsafe { hex_dec(closure) };
         return true;
     }
-    let child = Case::new(full);
+    let child = Case::child(full, &parent);
     parent
         .subtests
         .lock()
@@ -999,9 +1036,251 @@ pub unsafe extern "C" fn hex_test_run(
     true
 }
 
+/// `-update` was given (D166).
+static UPDATE: AtomicBool = AtomicBool::new(false);
+
+/// The golden files `-update` wrote, to tell the user at the end.
+static UPDATED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// One `updated <path>` line for each golden file `-update` wrote.
+fn updated_report() -> String {
+    let updated = UPDATED.lock().unwrap_or_else(|e| e.into_inner());
+    updated.iter().map(|p| format!("updated {p}\n")).collect()
+}
+
+/// The file of the golden `name` for a test whose call is at `at`
+/// (`src/Report.test.hex:12:3`): `testdata/<name>.golden` in the folder of
+/// that file. The name must stay inside `testdata/`.
+fn golden_path(name: &str, at: &str) -> Result<std::path::PathBuf, String> {
+    let bad = name.is_empty()
+        || name.starts_with('/')
+        || name.contains('\\')
+        || name.split('/').any(|part| part.is_empty() || part == "..");
+    if bad {
+        return Err(format!(
+            "`{name}` is not a name for a golden file: use a name such as \"report\" or \"api/list\", \
+             which is kept as testdata/<name>.golden"
+        ));
+    }
+    // `file:line:col`: the file is what is left of the last two colons.
+    let file = at.rsplitn(3, ':').last().unwrap_or("");
+    let dir = std::path::Path::new(file)
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    Ok(dir.join("testdata").join(format!("{name}.golden")))
+}
+
+/// Where `got` and `want` first differ, as the lines the report shows:
+/// the line number, then the line each has (`None` past its end).
+fn first_difference<'a>(
+    got: &'a str,
+    want: &'a str,
+) -> Option<(usize, Option<&'a str>, Option<&'a str>)> {
+    let (mut got_lines, mut want_lines) = (got.split('\n'), want.split('\n'));
+    let mut line = 1;
+    loop {
+        match (got_lines.next(), want_lines.next()) {
+            (None, None) => return None,
+            (g, w) if g == w => line += 1,
+            (g, w) => return Some((line, g, w)),
+        }
+    }
+}
+
+/// The lines of a failed golden: where, what the files say, and what to do.
+fn golden_lines(
+    at: &str,
+    name: &str,
+    path: &std::path::Path,
+    got: &str,
+    want: Option<&str>,
+) -> Vec<String> {
+    let file = path.display();
+    let Some(want) = want else {
+        return vec![
+            format!("{at}: Test.golden(\"{name}\"): there is no golden file {file}"),
+            format!(
+                "  run `hex test -update` to write it from the output, which has {} line(s)",
+                got.lines().count()
+            ),
+        ];
+    };
+    let quoted = |line: Option<&str>, end: &str| match line {
+        Some(line) => format!("{line:?}"),
+        None => format!("<{end}>"),
+    };
+    let mut lines = vec![format!("{at}: Test.golden(\"{name}\") differs from {file}")];
+    match first_difference(got, want) {
+        Some((number, g, w)) => {
+            lines.push(format!("  first difference at line {number}:"));
+            lines.push(format!("  got:  {}", quoted(g, "end of output")));
+            lines.push(format!("  want: {}", quoted(w, "end of file")));
+            match (g, w) {
+                (Some(""), None) => {
+                    lines.push("  the output ends with a newline the file lacks".to_string())
+                }
+                (None, Some("")) => {
+                    lines.push("  the file ends with a newline the output lacks".to_string())
+                }
+                _ => {}
+            }
+        }
+        None => lines.push("  the bytes differ where the text does not".to_string()),
+    }
+    lines.push("  run `hex test -update` to write the output as the new golden file".to_string());
+    lines
+}
+
+/// `Test.golden(name, output)` at `at`: compares `output` with the golden
+/// file and records a failure when it differs or is missing; with
+/// `-update`, writes it instead. `false` outside a test (D166).
+///
+/// # Safety
+///
+/// The arguments must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_golden(
+    name: *const Header,
+    output: *const Header,
+    at: *const Header,
+) -> bool {
+    let (name, at) = unsafe { (text(name), text(at)) };
+    let output = unsafe { bytes(&output).to_vec() };
+    let Some(case) = current() else {
+        return false;
+    };
+    let path = match golden_path(&name, &at) {
+        Ok(path) => path,
+        Err(problem) => {
+            case.fail(message_lines(&at, &problem));
+            return true;
+        }
+    };
+    let got = String::from_utf8_lossy(&output).into_owned();
+    let want = match std::fs::read(&path) {
+        Ok(want) if want == output => return true,
+        Ok(want) => Some(want),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            let at_path = path.display();
+            case.fail(message_lines(&at, &format!("cannot read {at_path}: {e}")));
+            return true;
+        }
+    };
+    if UPDATE.load(Ordering::Acquire) {
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, &output));
+        match written {
+            Ok(()) => {
+                UPDATED
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(path.display().to_string());
+            }
+            Err(e) => {
+                let at_path = path.display();
+                case.fail(message_lines(&at, &format!("cannot write {at_path}: {e}")));
+            }
+        }
+        return true;
+    }
+    let want = want.map(|w| String::from_utf8_lossy(&w).into_owned());
+    case.fail(golden_lines(&at, &name, &path, &got, want.as_deref()));
+    true
+}
+
+/// A task waiting for the serial lock.
+struct SerialWaiting {
+    /// Set, with the lock's state locked, when the lock is handed over.
+    woken: AtomicBool,
+    waker: Option<Waker>,
+}
+
+/// The lock of `Test.serial`: whether a test holds it, and the tests
+/// waiting, in the order they came.
+struct SerialState {
+    held: bool,
+    queue: VecDeque<Arc<SerialWaiting>>,
+}
+
+static SERIAL: Mutex<SerialState> = Mutex::new(SerialState {
+    held: false,
+    queue: VecDeque::new(),
+});
+
+fn serial_state() -> std::sync::MutexGuard<'static, SerialState> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Lets the next serial test in, or frees the lock when none waits. The
+/// lock passes straight to the one woken, so no other can take it first.
+fn serial_release() {
+    let mut state = serial_state();
+    match state.queue.pop_front() {
+        Some(next) => {
+            next.woken.store(true, Ordering::Release);
+            if let Some(waker) = next.waker {
+                waker.wake();
+            }
+        }
+        None => state.held = false,
+    }
+}
+
+/// `Test.serial()`: waits for the serial lock, without holding up a
+/// worker, and keeps it until the test ends. A test that holds it already
+/// goes on. `false` outside a test (D166).
+#[no_mangle]
+pub extern "C" fn hex_test_serial() -> bool {
+    let Some(case) = current() else {
+        return false;
+    };
+    if case.serial.load(Ordering::Acquire) {
+        return true;
+    }
+    let waiting = {
+        let mut state = serial_state();
+        if !state.held {
+            state.held = true;
+            case.serial.store(true, Ordering::Release);
+            return true;
+        }
+        let waiting = Arc::new(SerialWaiting {
+            woken: AtomicBool::new(false),
+            waker: Waker::current(),
+        });
+        state.queue.push_back(waiting.clone());
+        waiting
+    };
+    let woken = if waiting.waker.is_some() {
+        crate::scope::park_until(|| waiting.woken.load(Ordering::Acquire))
+    } else {
+        while !waiting.woken.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        true
+    };
+    // The waker wakes this task with the state locked: taking the lock
+    // waits for that, so the task cannot end while it is being woken.
+    let mut state = serial_state();
+    if woken {
+        case.serial.store(true, Ordering::Release);
+    } else if waiting.woken.load(Ordering::Acquire) {
+        // Cancelled just as the lock came: hand it on.
+        drop(state);
+        serial_release();
+    } else {
+        state.queue.retain(|w| !Arc::ptr_eq(w, &waiting));
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use super::wanted;
+    use super::{first_difference, golden_path, wanted};
 
     #[test]
     fn run_patterns() {
@@ -1012,5 +1291,37 @@ mod tests {
         assert!(wanted(Some("Split/one"), "testSplit/case one"));
         assert!(!wanted(Some("Split/one"), "testSplit/two"));
         assert!(wanted(Some("Split"), "testSplit/two"));
+    }
+
+    #[test]
+    fn golden_files_are_beside_the_test_file() {
+        let path = |name, at| golden_path(name, at).map(|p| p.display().to_string());
+        assert_eq!(
+            path("report", "src/Report.test.hex:12:3"),
+            Ok("src/testdata/report.golden".to_string())
+        );
+        assert_eq!(
+            path("api/list", "src/net/Http.test.hex:1:1"),
+            Ok("src/net/testdata/api/list.golden".to_string())
+        );
+        assert_eq!(
+            path("x", "Top.test.hex:1:1"),
+            Ok("testdata/x.golden".to_string())
+        );
+        for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "a\\b"] {
+            assert!(path(bad, "src/A.test.hex:1:1").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_first_line_that_differs() {
+        assert_eq!(first_difference("a\nb", "a\nb"), None);
+        assert_eq!(
+            first_difference("a\nB\nc", "a\nb\nc"),
+            Some((2, Some("B"), Some("b")))
+        );
+        assert_eq!(first_difference("a\n", "a"), Some((2, Some(""), None)));
+        assert_eq!(first_difference("a", "a\n"), Some((2, None, Some(""))));
+        assert_eq!(first_difference("a", "a\nb"), Some((2, None, Some("b"))));
     }
 }

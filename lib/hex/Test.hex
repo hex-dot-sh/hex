@@ -32,6 +32,25 @@ if 1 > 2 { Test.fatal("one is not more than two") }
 */
 pub let fatal: string => unit
 
+/**
+`golden(name, output)` checks that `output` is what the file `testdata/<name>.golden`, in the folder of the test file, holds, byte for byte. If it differs or the file is missing, the test fails, with the first line that differs and the file, and goes on. `hex test -update` writes the file from `output`, new or changed, instead. A `name` may have `/` to keep the file in a folder of `testdata/`.
+
+## Examples
+
+```hex ignore
+// Report.test.hex: src/testdata/summary.golden holds the expected text
+let testSummary = () => Test.golden("summary", Report.summary(items))
+```
+*/
+pub let golden: (string, string) => unit
+
+// Records a golden that differs or is missing, or writes it: `false`
+// outside a test.
+let goldenRaw: (string, string, string) => bool
+// Waits for the serial lock and keeps it until the test ends: `false`
+// outside a test.
+let serialRaw: () => bool
+
 // Records a failed `equal` of the texts, at the place: `false` outside a
 // test.
 let unequal: (string, string, string) => bool
@@ -47,6 +66,21 @@ let returned: string => unit
 
 let outside = (what: string): unit =>
   panic(`${what} runs only in a test, under "hex test"`)
+
+/**
+`serial()` makes the running test wait until no other test that called `serial` is running, and keep others that call it out until it ends, subtests included. Tests that do not call it go on at the same time. Use it in a test that touches a real resource others share, such as a port or a file. Calling it again does nothing.
+
+## Examples
+
+```hex ignore
+let testWritesTheLog = () => {
+  Test.serial()
+  let _ = Fs.writeText("app.log", "started")
+  Test.equal(Fs.readText("app.log"), Ok("started"))
+}
+```
+*/
+pub let serial = (): unit => if !serialRaw() { outside("Test.serial") }
 
 /**
 `run(name, f)` runs `f` as the subtest `name` of the running test, on this task. It panics outside a test.
@@ -66,6 +100,10 @@ let check = (got: 'a, want: 'a, at: string): unit where 'a: Eq, 'a: Show =>
     if !unequal(shown(got), shown(want), at) { outside("Test.equal") }
     stop()
   }
+
+// What the compiler turns `golden` into, with the place of the call.
+let goldenAt = (name: string, output: string, at: string): unit =>
+  if !goldenRaw(name, output, at) { outside("Test.golden") }
 
 // What it turns `error` and `fatal` into.
 let failAt = (message: string, at: string, fatal: bool): unit => {

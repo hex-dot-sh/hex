@@ -5745,7 +5745,11 @@ fn todo_api_main_reports_a_port_in_use() {
 /// `hex test` with `args` in it, and gives how it went, with the time of
 /// the package line as `<t>`.
 fn hex_test(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
-    let mut run = hex_test_raw(name, files, args);
+    without_times(hex_test_raw(name, files, args))
+}
+
+/// `run`, with the time of each package line written `<t>`.
+fn without_times(mut run: Run) -> Run {
     run.stdout = run
         .stdout
         .lines()
@@ -5763,6 +5767,14 @@ fn hex_test(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
 
 /// [`hex_test`], with the time of the package line as it was printed.
 fn hex_test_raw(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
+    let dir = test_package(name, files);
+    let run = hex_test_dir(&dir, args);
+    let _ = std::fs::remove_dir_all(&dir);
+    run
+}
+
+/// A new package `name` in a fresh directory, with `files`.
+fn test_package(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = workdir(name);
     std::fs::write(
         dir.join("hex.toml"),
@@ -5774,15 +5786,19 @@ fn hex_test_raw(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    dir
+}
+
+/// `hex test args` in the package `dir`, which stays.
+fn hex_test_dir(dir: &Path, args: &[&str]) -> Run {
     runtime();
     let output = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("test")
         .args(args)
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("HEX_LEAK_CHECK", "1")
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     let (stdout, stderr) = text(&output);
     Run {
         status: output.status.code().unwrap_or(-1),
@@ -6614,6 +6630,211 @@ fn hex_doc_writes_pages_for_the_package_deps_and_std() {
     let note = std::fs::read_to_string(dir.join("target/doc/Side/Side.Note.html")).unwrap();
     insta::assert_snapshot!(greet);
     insta::assert_snapshot!(note);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_golden_matches_differs_and_is_missing() {
+    // T163 (stdlib §7, D166): `Test.golden(name, output)` compares the
+    // output with `testdata/<name>.golden` beside the test file. A match
+    // passes, a difference names the file and the first line that
+    // differs, a missing file and a name that leaves `testdata/` say what
+    // to do; a failed golden does not stop its test.
+    let tests = r#"let testMatch = () => Test.golden("match", "a\nb\n")
+
+let testNested = () => Test.golden("api/list", "[]")
+
+let testDiffers = () => {
+  Test.golden("differs", "a\nB\nc\n")
+  Test.error("goes on")
+}
+
+let testLonger = () => Test.golden("longer", "a\nb\nc")
+
+let testTail = () => Test.golden("tail", "a\n")
+
+let testMissing = () => Test.golden("missing", "one\ntwo\n")
+
+let testOutside = () => Test.golden("../secret", "x")
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc.test.hex", tests),
+        ("src/testdata/match.golden", "a\nb\n"),
+        ("src/testdata/api/list.golden", "[]"),
+        ("src/testdata/differs.golden", "a\nb\nc\n"),
+        ("src/testdata/longer.golden", "a\nb"),
+        ("src/testdata/tail.golden", "a"),
+    ];
+    let run = hex_test("golden", &files, &[]);
+    assert_eq!(run.status, 1, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn test_update_writes_the_golden_files() {
+    // T163: `-update` writes the golden files that differ or are missing,
+    // folders too, says which, and leaves one that matches alone; the
+    // next run without it passes. `-run` limits what is written.
+    let tests = r#"let testSame = () => Test.golden("same", "kept\n")
+
+let testChanged = () => Test.golden("changed", "new\n")
+
+let testNew = () => Test.golden("deep/new", "fresh")
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc.test.hex", tests),
+        ("src/testdata/same.golden", "kept\n"),
+        ("src/testdata/changed.golden", "old\n"),
+    ];
+    let dir = test_package("goldenupdate", &files);
+    let read = |name: &str| std::fs::read_to_string(dir.join("src/testdata").join(name)).ok();
+    let before = std::fs::metadata(dir.join("src/testdata/same.golden"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let limited = hex_test_in(&dir, &["-update", "-run", "testNew"]);
+    assert_eq!(limited.status, 0, "{}", limited.stderr);
+    assert_eq!(
+        limited.stdout,
+        "updated src/testdata/deep/new.golden\nok    goldenupdate  1 test  <t>\n"
+    );
+    assert_eq!(read("changed.golden").as_deref(), Some("old\n"));
+    let all = hex_test_in(&dir, &["-update"]);
+    assert_eq!(all.status, 0, "{}", all.stderr);
+    assert_eq!(
+        all.stdout,
+        "updated src/testdata/changed.golden\n\
+         ok    goldenupdate  3 tests  <t>\n"
+    );
+    assert_eq!(read("changed.golden").as_deref(), Some("new\n"));
+    assert_eq!(read("deep/new.golden").as_deref(), Some("fresh"));
+    let same = std::fs::metadata(dir.join("src/testdata/same.golden"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(before, same, "a golden that matches is not written");
+    let again = hex_test_in(&dir, &[]);
+    assert_eq!(again.stdout, "ok    goldenupdate  3 tests  <t>\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_serial_tests_do_not_overlap() {
+    // T163 (D166): tests that call `Test.serial()` wait for each other,
+    // however long they take, while the other tests go on at the same
+    // time. Each serial test makes sure the marker file is not there,
+    // makes it, sleeps, and removes it, so an overlap shows. One calls it
+    // twice and one in a subtest; neither stops the others from running.
+    let tests = r#"let hold = (what: string) => {
+  if Fs.readText("busy.txt")->Result.isOk {
+    Test.error(`${what} started while another serial test ran`)
+  }
+  let _ = Fs.writeText("busy.txt", what)
+  Task.sleep(~ms=200)
+  switch Fs.readText("busy.txt") {
+  | Ok(text) => Test.equal(text, what)
+  | Error(_) => Test.error(`${what} lost the marker`)
+  }
+  let _ = Fs.remove("busy.txt")
+}
+
+let testA = () => {
+  Test.serial()
+  Test.serial()
+  hold("a")
+}
+
+let testB = () => {
+  Test.serial()
+  hold("b")
+}
+
+let testC = () => Test.run("sub", () => {
+  Test.serial()
+  hold("c")
+})
+
+let testD = () => {
+  Test.serial()
+  hold("d")
+}
+
+let testFree = () => Task.sleep(~ms=10)
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc.test.hex", tests),
+    ];
+    let start = Instant::now();
+    let run = hex_test("serial", &files, &[]);
+    assert_eq!(run.stdout, "ok    serial  5 tests (1 subtest)  <t>\n");
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert!(start.elapsed() < Duration::from_secs(60));
+}
+
+#[test]
+fn hex_test_runs_one_subtree() {
+    // T163 (D166): `./net/...` runs the tests under `src/net`, `./net`
+    // only those in it, `src/` may be written, several folders add up,
+    // and a subtree with no tests is a warning, not a failure.
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        (
+            "src/calc.test.hex",
+            "let testRoot = () => Test.equal(add(1, 1), 2)\n",
+        ),
+        ("src/net/wire.hex", "pub let size = 4\n"),
+        (
+            "src/net/wire.test.hex",
+            "let testWire = () => Test.equal(size, 4)\n",
+        ),
+        ("src/net/http/Url.hex", "pub let scheme = \"http\"\n"),
+        (
+            "src/net/http/Url.test.hex",
+            "let testUrl = () => Test.equal(scheme, \"http\")\n",
+        ),
+        ("src/web/Page.hex", "pub let title = \"hex\"\n"),
+        (
+            "src/web/Page.test.hex",
+            "let testPage = () => Test.equal(title, \"hex\")\n",
+        ),
+    ];
+    let dir = test_package("subtree", &files);
+    let ran = |args: &[&str]| {
+        let mut all = vec!["-v"];
+        all.extend_from_slice(args);
+        let run = hex_test_in(&dir, &all);
+        let names: Vec<&str> = run
+            .stdout
+            .lines()
+            .filter_map(|l| l.strip_prefix("--- PASS: "))
+            .collect();
+        (names.join(" "), run)
+    };
+    assert_eq!(ran(&["./net/..."]).0, "testUrl testWire");
+    assert_eq!(ran(&["./src/net/..."]).0, "testUrl testWire");
+    assert_eq!(ran(&["net/..."]).0, "testUrl testWire");
+    assert_eq!(ran(&["./net"]).0, "testWire");
+    assert_eq!(ran(&["./net/http"]).0, "testUrl");
+    assert_eq!(ran(&["./web/..."]).0, "testPage");
+    assert_eq!(ran(&["./net/http/...", "./web/..."]).0, "testPage testUrl");
+    assert_eq!(ran(&["./src"]).0, "testRoot");
+    assert_eq!(ran(&["./..."]).0, "testRoot testPage testUrl testWire");
+    let all = ran(&[]);
+    assert_eq!(all.0, "testRoot testPage testUrl testWire");
+    let (_, none) = ran(&["./nope/..."]);
+    assert_eq!(none.status, 0);
+    assert_eq!(none.stdout, "?     subtree  no test files\n");
+    insta::assert_snapshot!(none.stderr);
+    let (_, not_a_folder) = ran(&["./net/wire.hex"]);
+    assert_eq!(not_a_folder.status, 2, "{}", not_a_folder.stderr);
+    insta::assert_snapshot!(not_a_folder.stderr);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

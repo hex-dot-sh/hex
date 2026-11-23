@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: none.stderr
+---
+hex test: warning: `./nope/...` matched no test files

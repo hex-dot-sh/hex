@@ -1,0 +1,30 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testDiffers
+    src/calc.test.hex:6:3: Test.golden("differs") differs from src/testdata/differs.golden
+      first difference at line 2:
+      got:  "B"
+      want: "b"
+      run `hex test -update` to write the output as the new golden file
+    src/calc.test.hex:7:3: goes on
+--- FAIL: testLonger
+    src/calc.test.hex:10:24: Test.golden("longer") differs from src/testdata/longer.golden
+      first difference at line 3:
+      got:  "c"
+      want: <end of file>
+      run `hex test -update` to write the output as the new golden file
+--- FAIL: testTail
+    src/calc.test.hex:12:22: Test.golden("tail") differs from src/testdata/tail.golden
+      first difference at line 2:
+      got:  ""
+      want: <end of file>
+      the output ends with a newline the file lacks
+      run `hex test -update` to write the output as the new golden file
+--- FAIL: testMissing
+    src/calc.test.hex:14:25: Test.golden("missing"): there is no golden file src/testdata/missing.golden
+      run `hex test -update` to write it from the output, which has 2 line(s)
+--- FAIL: testOutside
+    src/calc.test.hex:16:25: `../secret` is not a name for a golden file: use a name such as "report" or "api/list", which is kept as testdata/<name>.golden
+FAIL  golden  5 of 7 tests failed  <t>

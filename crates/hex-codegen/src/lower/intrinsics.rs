@@ -332,6 +332,8 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Test", "unequal", "hex_test_unequal"),
     ("Test", "failed", "hex_test_error"),
     ("Test", "returned", "hex_test_returned"),
+    ("Test", "goldenRaw", "hex_test_golden"),
+    ("Test", "serialRaw", "hex_test_serial"),
     ("Bench", "next", "hex_bench_next"),
     ("Flag", "program", "hex_flag_program"),
     ("Flag", "asked", "hex_flag_asked"),
@@ -692,6 +694,19 @@ impl Builder<'_, '_> {
                 );
                 let func = self.cx.stdlib_instance("Test", "failAt", &fail, span)?;
                 self.let_(Ty::Unit, Value::Call(func, vec![*message, at, fatal]))
+            }
+            (("Test", "golden"), [name, output]) => {
+                let at = self.call_place(span);
+                let check = Type::Fun(
+                    vec![
+                        Param::positional(Type::con(TyCon::String)),
+                        Param::positional(Type::con(TyCon::String)),
+                        Param::positional(Type::con(TyCon::String)),
+                    ],
+                    Box::new(Type::unit()),
+                );
+                let func = self.cx.stdlib_instance("Test", "goldenAt", &check, span)?;
+                self.let_(Ty::Unit, Value::Call(func, vec![*name, *output, at]))
             }
             (("Test", "shown"), [value]) => match self.cx.unfold(&types[0]) {
                 Type::Con(TyCon::String | TyCon::Char, _) => {

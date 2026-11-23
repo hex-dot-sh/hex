@@ -1,0 +1,7 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: not_a_folder.stderr
+---
+hex test: `./net/wire.hex` is not a folder of `src`; write `./net/wire.hex/...` for a folder and all below it
+usage: hex test [-v] [-update] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]
+run `hex test --help` for more

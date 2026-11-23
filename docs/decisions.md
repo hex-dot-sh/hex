@@ -78,6 +78,7 @@ Masih di sini (2026-11-14):
 | D163 | diputuskan | bentuk API `Process` (T161 selesai) |
 | D164 | diputuskan | bentuk `Http.prerender` (T205 selesai) |
 | D165 | diputuskan | override `Time`, `Env`, `Log` (T162 selesai) |
+| D166 | diusulkan | `Test.golden`, `Test.serial`, `./sub/...` (T163 selesai, menunggu persetujuan) |
 
 ---
 
@@ -4642,3 +4643,58 @@ Masih di sini (2026-11-14):
   memakai B, `Log.collect` memberi entri terstruktur, dan proses yang
   dijalankan `Process` di dalam `Env.withVars` tetap mendapat environment
   asli (kecuali `~env` diberikan), jadi `PATH` tidak hilang.
+
+## [2026-11-23] D166. `Test.golden`, `Test.serial` dan `hex test ./sub/...`: letak file, yang hilang, diff, `-update`, serial dan subtree
+- **Konteks:** stdlib §7 hanya berkata: folder `testdata/` di samping
+  test berisi masukan dan file golden, `Test.golden(name, output)`
+  membandingkan dan `hex test -update` menulis ulangnya; test yang
+  menyentuh sumber daya nyata bersama memanggil `Test.serial()`; dan
+  `hex test ./net/...` menjalankan satu subtree. Tidak dikatakan: letak
+  dan nama file golden, nasib golden yang hilang, bentuk diff, apakah
+  `-update` membuat file baru, serial ditahan terhadap siapa, dan arti
+  pola path. T163 mengikuti `go test` sedekat mungkin.
+- **Usulan** (dikerjakan di T163, menunggu persetujuan):
+  - **Letak:** `testdata/<name>.golden` di folder file test yang
+    memanggil `Test.golden` (`src/testdata/report.golden` untuk
+    `src/Report.test.hex`), relatif ke direktori paket tempat `hex test`
+    jalan. Akhiran `.golden` menjaga namanya terpisah dari masukan dan
+    dari `testdata/fuzz/`. `name` boleh memuat `/` untuk subfolder; nama
+    kosong, absolut, atau dengan `..` menggagalkan test dengan pesan yang
+    jelas.
+  - **Perbandingan:** byte demi byte, tanpa normalisasi (golden yang
+    dibaca editor yang menambah baris akhir ketahuan, dan `-update`
+    memperbaikinya). `Test.golden(name, output: string)`: `output`
+    string, jadi pemanggil memilih bentuknya (`Json.stringify`, `Show`).
+  - **Berbeda:** test gagal tapi jalan terus (seperti `Test.error`).
+    Pesannya menunjuk tempat panggilan, file golden, nomor baris
+    pertama yang berbeda, baris yang didapat dan yang diharapkan, dan
+    menyarankan `hex test -update`.
+  - **Hilang:** gagal, pesan menyebut path file yang dicari dan
+    menyarankan `hex test -update` (di `go`, golden yang hilang juga
+    gagal tanpa `-update`).
+  - **`-update`:** menulis (dan membuat folder dan file baru) tiap
+    golden yang berbeda atau hilang dan test-nya lulus; yang sama tidak
+    disentuh. Satu baris `updated <path>` dicetak untuk tiap file yang
+    ditulis, sebelum baris paket. Dengan `-run`, hanya test yang jalan
+    yang menulis. Dua `Test.golden` dengan nama yang sama dan keluaran
+    berbeda di satu jalan: yang terakhir menang (sama seperti `go`).
+  - **Serial:** `Test.serial()` mengambil kunci global dan menahannya
+    sampai test (termasuk subtest-nya) selesai; test serial lain
+    menunggu di kunci itu tanpa memblok worker, dan memanggilnya dua kali
+    tidak berbuat apa-apa. Test yang tidak serial tetap jalan bersamaan
+    dengan test serial. Alternatif: menunggu semua test lain dulu (ala
+    `t.Parallel` di Go, yang membalik defaultnya); ditolak karena
+    menghilangkan paralelisme untuk satu test saja. Di luar test, panic
+    seperti pemeriksaan lain.
+  - **Subtree:** pola relatif ke akar paket (direktori `hex.toml`, seperti
+    `go test` ke direktori modul), dan `src/` boleh dihilangkan karena
+    semua test ada di sana: `./net/...` dan `./src/net/...` sama.
+    `./...` berarti semuanya (bawaan); `./net` tanpa `...` hanya file
+    langsung di folder itu; boleh beberapa pola. Satu modul jalan kalau
+    salah satu file-nya (file test, atau file sumber untuk contoh di doc
+    comment) ada di subtree. `...` yang tidak cocok dengan apa pun
+    memberi peringatan `matched no test files` dan status 0 (seperti
+    `go`); jalur tanpa `...` yang bukan folder adalah kesalahan pemakaian.
+- **Yang diubah:** stdlib §7 (baris Fixtures dan Serial diperjelas, dan
+  `-update` masuk daftar perintah). Dikerjakan di T163.
+- **Status:** diusulkan.

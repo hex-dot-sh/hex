@@ -23,13 +23,14 @@ use crate::build;
 use crate::cli::{self, FAILED};
 use crate::package;
 
-const USAGE: &str = "hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>]";
+const USAGE: &str = "hex test [-v] [-update] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]";
 
 pub const HELP: &str = "\
 hex test - run the package's tests
 
-Usage: hex test [-v] [-run <pattern>] [-bench <pattern>] [-benchtime <time>]
-                [-fuzz <pattern>] [-fuzztime <time>]
+Usage: hex test [-v] [-update] [-run <pattern>] [-bench <pattern>]
+                [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>]
+                [./folder/...]
 
 In a directory that has `hex.toml`, builds the tests in every `.test.hex`
 file under `src/` with the modules they test, and runs them. A test is a
@@ -41,8 +42,15 @@ Each block fenced with ```hex under `## Examples` in the doc comment of a
 `pub` item or of a module is a test too, named as its item (`Store.add`):
 it is written as code in another file would be, and every line that is a
 `bool` must be `true`. A block fenced with ```hex ignore is not run.
-Tests run at the same time. Only failures are printed, then one line for
-the package; the exit status is 1 when a test failed.
+Tests run at the same time, but for those that call `Test.serial()`, which
+wait for each other. Only failures are printed, then one line for the
+package; the exit status is 1 when a test failed.
+`Test.golden(name, output)` compares `output` with the file
+`testdata/<name>.golden` in the folder of the test file; it fails when the
+file differs or is missing. `-update` writes those files instead.
+A folder after the options picks what runs: `./net/...` is the tests under
+`net/` (below `src/`, which may be written: `./src/net/...`), `./net` only
+those in it, and `./...` all of them. Several may be given.
 A function named `bench...` is a benchmark: it calls `Bench.loop` with
 the code to measure. With `-bench`, the benchmarks run after the tests,
 one at a time, and each prints its iterations, time, bytes and
@@ -55,6 +63,8 @@ on generated inputs until one fails; that input is shrunk and kept there.
 
 Options:
   -v               Print every test, passed or not
+  -update          Write the golden files of `Test.golden`, new and
+                   changed, and print each one written
   -run <pattern>   Run only the tests whose name contains the pattern;
                    `testSplit/empty` also picks subtests by name
   -bench <pattern> Run the benchmarks whose name contains the pattern;
@@ -77,10 +87,13 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut fuzz = None;
     let mut fuzztime = None;
     let mut library = false;
+    let mut update = false;
+    let mut folders: Vec<String> = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-v" => verbose = true,
+            "-update" => update = true,
             // Not in the help: the compiler's own tests ask with it for
             // the examples in the standard library's doc comments, in
             // place of the package's tests. No package runs them (D114).
@@ -117,6 +130,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 }
                 None => return usage("`-benchtime` needs a time, as in `-benchtime 2s`"),
             },
+            other if !other.starts_with('-') => folders.push(other.to_string()),
             _ => return usage(&format!("unknown argument `{arg}`")),
         }
     }
@@ -168,6 +182,26 @@ pub fn run(args: &[String]) -> ExitCode {
             .collect();
         (&pkg.name, modules, Vec::new())
     };
+    let modules = if folders.is_empty() {
+        modules
+    } else {
+        let patterns = match folders
+            .iter()
+            .map(|folder| Subtree::parse(folder, &src))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(patterns) => patterns,
+            Err(message) => return usage(&message),
+        };
+        let (kept, unmatched) = select(&listed, modules, &patterns);
+        for pattern in unmatched {
+            eprintln!(
+                "hex test: warning: `{}` matched no test files",
+                pattern.text
+            );
+        }
+        kept
+    };
     if modules.is_empty() && library.is_empty() {
         println!("?     {name}  no test files");
         return ExitCode::SUCCESS;
@@ -208,6 +242,9 @@ pub fn run(args: &[String]) -> ExitCode {
     if verbose {
         command.arg("-v");
     }
+    if update {
+        command.arg("-update");
+    }
     if let Some(pattern) = &pattern {
         command.arg("-run").arg(pattern);
     }
@@ -236,6 +273,104 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::from(FAILED)
         }
     }
+}
+
+/// A folder given to `hex test` (D166): `./net/...` for the folder and
+/// all below it, `./net` for the files in it alone. It is relative to the
+/// package, and `src/` may be left out of it.
+struct Subtree {
+    /// As it was written, for what is said about it.
+    text: String,
+    /// The folder below `src/`, with `/` and none at the end; empty for
+    /// `src/` itself.
+    folder: String,
+    /// Whether the folders below it count too.
+    deep: bool,
+}
+
+impl Subtree {
+    fn parse(text: &str, src: &Path) -> Result<Subtree, String> {
+        let mut rest = text.replace('\\', "/");
+        let deep = rest.ends_with("...");
+        if deep {
+            rest.truncate(rest.len() - 3);
+        }
+        let mut parts: Vec<&str> = rest
+            .split('/')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        if parts.contains(&"..") {
+            return Err(format!("`{text}` leaves the package; write a folder of it"));
+        }
+        if parts.first() == Some(&"src") {
+            parts.remove(0);
+        }
+        let folder = parts.join("/");
+        if !deep && !src.join(&folder).is_dir() {
+            let shown = text.trim_end_matches('/');
+            return Err(format!(
+                "`{text}` is not a folder of `{}`; write `{shown}/...` for a folder and \
+                 all below it",
+                src.display()
+            ));
+        }
+        Ok(Subtree {
+            text: text.to_string(),
+            folder,
+            deep,
+        })
+    }
+
+    /// Whether a file in `folder` (below `src/`) is in it.
+    fn contains(&self, folder: &str) -> bool {
+        if self.deep {
+            self.folder.is_empty()
+                || folder == self.folder
+                || folder
+                    .strip_prefix(&self.folder)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        } else {
+            folder == self.folder
+        }
+    }
+}
+
+/// The modules of `modules` with a file in one of `patterns`: their test
+/// file, or the file whose doc comments have examples. Also the patterns
+/// that name no module.
+fn select<'a>(
+    listed: &Modules,
+    modules: Vec<Vec<String>>,
+    patterns: &'a [Subtree],
+) -> (Vec<Vec<String>>, Vec<&'a Subtree>) {
+    let folder_of = |file: &str| file.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
+    let mut used = vec![false; patterns.len()];
+    let kept = modules
+        .into_iter()
+        .filter(|module| {
+            let files = module.iter().flat_map(|name| {
+                [listed.file(name), listed.test_file(name)]
+                    .into_iter()
+                    .flatten()
+                    .map(folder_of)
+                    .collect::<Vec<_>>()
+            });
+            let mut any = false;
+            for folder in files {
+                for (i, pattern) in patterns.iter().enumerate() {
+                    if pattern.contains(&folder) {
+                        used[i] = true;
+                        any = true;
+                    }
+                }
+            }
+            any
+        })
+        .collect();
+    let unmatched = (patterns.iter().zip(used))
+        .filter_map(|(pattern, used)| (!used).then_some(pattern))
+        .collect();
+    (kept, unmatched)
 }
 
 /// Whether `text` is a `-benchtime`: a count such as `100x`, or a positive
