@@ -1584,8 +1584,32 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   di atas streaming `Http.html` (T129) untuk SSE dan multipart. `hx-ws`
   menunggu T214. Test: snapshot render,
   contoh SSE dan multipart dengan `Http.test`, dan `examples/m6`.
-- [ ] **T172: Route bertipe** (D109, D143):
-  - **`@deriving(route)`:**
+- [ ] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
+  sebelum T172 dan T179:
+  - `@deriving` menerima nama yang di-resolve seperti nama lain (paket
+    sendiri, `hex.toml`, bawaan; D144): trait, atau modul yang
+    mendeklarasikan derive-nya. Daftar `"from" | "flags" | "json" |
+    "sql"` di `check.rs` dan pemuatan diam-diam `Json`/`Sql` di
+    `resolve.rs` dihapus; modulnya dimuat karena namanya disebut (D138).
+  - Empat derive lama: `from` → `From`, `json` → `Json`, `sql` → `Sql`,
+    `flags` → `Flag`. Atributnya ikut nama derive dan di-resolve:
+    `@json.*` → `@Json.*`, `@sql.*` → `@Sql.*`, `@flag.*` → `@Flag.*`.
+  - Ejaan lama adalah error yang menyarankan ejaan baru (snapshot).
+  - Aturan D152: daftar tanpa urutan, derive dicek sendiri-sendiri,
+    nama ganda error, derive bersama `impl` tangan error, atribut tanpa
+    derive pemiliknya error, dan derive tidak menyalakan derive lain.
+  - Diganti di spec (reference §8: tabel Deriving, contohnya, dan
+    sketsa derive buatan pengguna menurut D150; stdlib §4 `Flag`, §5,
+    §6), `lib/`, `examples/m1`–`m5`, `bench/`, README dan snapshot.
+    Contoh tetap jalan persis seperti ditulis dengan kedua backend.
+
+  Test: snapshot error untuk ejaan lama, nama yang tidak ada, atribut
+  tanpa derive, derive ganda dan derive bersama `impl` tangan;
+  `cargo test` penuh; `examples/m1`, `todo-api`, `m4` dan `m5` dengan
+  kedua backend.
+- [ ] **T172: Route bertipe** (D109, D143; ejaan D151):
+  - **`@deriving(Http.Route)`**, dengan atribut `@Http.Route.get`,
+    `@Http.Route.post` dan seterusnya (D151; sesudah T236):
     - atribut method dan path pada konstruktor (parser belum mengenal
       atribut di sana);
     - payload: satu record parameter, dari path dan query, atau tidak
@@ -1605,7 +1629,10 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     route string (`Http.get("/users/:id", ...)`) tetap untuk yang
     sederhana. `examples/m5/links` dimigrasi.
   - Derive ini ditulis di atas lapisan refleksi internal (D112), yang
-    dibuat di tugas ini atau di T179, mana yang lebih dulu.
+    dibuat di tugas ini atau di T179, mana yang lebih dulu, dengan lima
+    syarat D150 poin 5: bentuk tipe sebagai data polos, skema atribut
+    per derive, error lewat lapisan itu, hasil berupa `impl` trait, dan
+    kemampuan tingkat 2–4 terpisah.
   - Dari review: hanya lewat lapisan refleksi itu, tanpa aturan route di
     checker atau codegen di luarnya, supaya di M7 bisa pindah ke
     `lib/hex` tanpa ditulis ulang.
@@ -1793,9 +1820,11 @@ percobaannya. Tabel dikelompokkan dalam skema yang ditulis di kode
 (T183), dan program bisa menjalankan migration sendiri (T228). F6
 dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
 
-- [ ] **T179: `@deriving(table)`** (D102): nilai `Query.table<'a>`,
-  atribut `@table.*`, tipe kolom per dialek, tipe insert, dan
-  `@table.references`. Varian dengan data dan record bersarang adalah
+- [ ] **T179: `@deriving(Table)`** (D102; ejaan D151, sesudah T236):
+  nilai `Query.table<'a>`, atribut `@Table.*` (atau mengikuti nama derive
+  yang dipilih di sini, misalnya `Query.Table`), tipe kolom per dialek,
+  tipe insert, dan `@Table.references`. Lapisan refleksi memenuhi lima
+  syarat D150 poin 5. Varian dengan data dan record bersarang adalah
   error. Ditulis di atas lapisan refleksi internal (D112): field,
   atribut, varian dan tipe payload, untuk dibuka ke pengguna di M7.
   Berdiri sendiri (D153): `Query` membaca dan menulis baris lewat

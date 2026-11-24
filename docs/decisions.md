@@ -62,9 +62,9 @@ Masih di sini (2026-11-14):
 | D136 | diputuskan; poin 2 dan sebagian rinciannya digantikan D138 | M6: F0b (T219–T227) |
 | D137 | diputuskan | M6: T179–T183 (`Query` di compiler, terpisah) |
 | D138 | diputuskan | M6: F0b (modul dengan nama, tanpa `import`) |
-| D150 | terbuka | bentuk deriving buatan pengguna (M7); syarat lapisan refleksi di T172 dan T179 |
-| D151 | terbuka | ejaan derive: `@deriving(Json)`; sebelum T172 dan T179 |
-| D152 | terbuka | aturan beberapa derive pada satu tipe |
+| D150 | diputuskan | lima syarat lapisan refleksi di T172 dan T179; derive buatan pengguna di M7 |
+| D151 | diputuskan | T236 (ejaan `@deriving(Json)` dan atribut `@Json.key` untuk derive lama), T172 dan T179 lahir dengan ejaan baru |
+| D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, T172 dan T179 |
 | D153 | diputuskan | T179 (`@deriving(table)` berdiri sendiri) |
 | D154 | terbuka | validasi lewat `@deriving(Validate)` (M7, sesudah D150) |
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
@@ -78,11 +78,11 @@ Masih di sini (2026-11-14):
 | D163 | diputuskan | bentuk API `Process` (T161 selesai) |
 | D164 | diputuskan | bentuk `Http.prerender` (T205 selesai) |
 | D165 | diputuskan | override `Time`, `Env`, `Log` (T162 selesai) |
-| D166 | diusulkan | `Test.golden`, `Test.serial`, `./sub/...` (T163 selesai, menunggu persetujuan) |
-| D167 | diusulkan | `hex test -cover`: blok, berkas yang diukur, laporan, flag, `--release` (T164 selesai, menunggu persetujuan) |
-| D168 | diusulkan | `hex test -std -cover`: mengukur stdlib lewat contoh doc comment (T235 selesai, menunggu persetujuan) |
-| D169 | diusulkan | rincian `Channel.receive` dan `Channel.trySend`: tanpa cek pembatalan, tanpa antrean untuk sender yang menunggu, konstruktor `Channel.Full` (T193 selesai, menunggu persetujuan) |
-| D170 | diusulkan | rincian zona waktu bernama: `Date.zone` untuk getter, `toLocaleString(~timeZone)` dengan string, `zoneError`, nama seperti `Intl`, `TZDIR` lalu folder sistem lalu salinan tanam (T165 selesai, menunggu persetujuan) |
+| D166 | diputuskan | `Test.golden`, `Test.serial`, `./sub/...` (T163 selesai) |
+| D167 | diputuskan | `hex test -cover` (T164 selesai) |
+| D168 | diputuskan | `hex test -std -cover` (T235 selesai) |
+| D169 | diputuskan | rincian `Channel.receive` dan `Channel.trySend` (T193 selesai) |
+| D170 | diputuskan | zona waktu bernama di `Date` (T165 selesai) |
 
 ---
 
@@ -3740,7 +3740,10 @@ Masih di sini (2026-11-14):
     dideklarasikan. T172 tetap memeriksa trait di dalam modul.
 - **Yang harus diubah kalau diputuskan:** `docs/plan-m6.md` T172 dan
   T179 (lima syarat di poin 5); sketsa di reference §8; rencana M7.
-- **Status:** terbuka (usulan, 2026-11-21)
+- **Status:** diputuskan (Damaera, 2026-11-24): arah (a). Hasil derive
+  adalah `impl` trait, dan lapisan refleksi T172 dan T179 menjaga lima
+  syarat di poin 5. Sintaks `derive ... for` dan pembukaannya ke pengguna
+  tetap di M7. Sketsa reference §8 diganti di T236.
 
 ## [2026-11-21] D151. Derive dinamai dengan nama yang di-resolve: `@deriving(Json)`
 - **Konteks:** dengan D150, derive buatan pengguna ditulis
@@ -3790,7 +3793,15 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** reference §8 (tabel Deriving
   dan contohnya), stdlib (§4 `Flag`, §5, §6), `docs/plan-m6.md` T172 dan
   T179, dan satu tugas baru untuk mengganti empat derive lama.
-- **Status:** terbuka (usulan, 2026-11-21)
+- **Status:** diputuskan (Damaera, 2026-11-24): (a), nama yang di-resolve
+  untuk semua derive. Rincian 1: nama menunjuk trait, atau modul yang
+  mendeklarasikan derive-nya (`@deriving(Json)` memberi dua arah). Rincian
+  2, berbeda dari usulan: **namespace atribut ikut nama derive**, jadi
+  `@Json.key`, `@Sql.column`, `@Flag.name`, `@Http.Route.get` dan
+  `@Table.*` (atau nama yang dipilih T179), di-resolve seperti nama lain.
+  Rincian 3: `Http.Route` dan `Table` lahir dengan ejaan baru di T172 dan
+  T179; empat derive lama dan atributnya diganti di T236, dan ejaan lama
+  menjadi error yang menyarankan ejaan baru.
 
 ## [2026-11-21] D152. Beberapa derive pada satu tipe
 - **Konteks:** `@deriving(from, json)` sudah ada (reference §8), dan
@@ -3829,7 +3840,9 @@ Masih di sini (2026-11-14):
   pada tipe tidak lagi terbaca dari anotasinya. Kasus nyatanya: D153.
 - **Yang harus diubah kalau diputuskan:** reference §8 (bagian
   Deriving); test snapshot untuk tiap error di atas.
-- **Status:** terbuka (usulan, 2026-11-21)
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui, termasuk
+  poin 7: derive tidak menyalakan derive lain; yang kurang menjadi error
+  dengan saran.
 
 ## [2026-11-21] D153. Apakah `@deriving(table)` menyertakan `@deriving(sql)` (T179)
 - **Konteks:** reference §8 bilang field sebuah tabel memuat "what a
@@ -4701,7 +4714,8 @@ Masih di sini (2026-11-14):
     `go`); jalur tanpa `...` yang bukan folder adalah kesalahan pemakaian.
 - **Yang diubah:** stdlib §7 (baris Fixtures dan Serial diperjelas, dan
   `-update` masuk daftar perintah). Dikerjakan di T163.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
+  adanya.
 
 ## [2026-11-23] D167. `hex test -cover`: apa yang dihitung, berkas yang diukur, laporan, flag dan `--release`
 - **Konteks:** stdlib §7 hanya menulis `hex test -cover  # coverage
@@ -4779,7 +4793,8 @@ Masih di sini (2026-11-14):
     nanti masuk spec, cover ikut tanpa kerja tambahan.
 - **Yang diubah:** stdlib §7 (butir Coverage, dan `-coverprofile` di
   daftar perintah). Dikerjakan di T164.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
+  adanya.
 
 ## [2026-11-24] D168. Coverage stdlib: `hex test -std -cover`
 - **Konteks:** D167 mengecualikan stdlib (`lib/core`, `lib/hex`) dari
@@ -4807,7 +4822,8 @@ Masih di sini (2026-11-14):
 - **Yang diubah:** `hex_codegen::cover` (pemilihan berkas), `hex test
   -std`, dan satu kalimat di stdlib §7. Belum dikerjakan; tugasnya
   T235 sudah ditulis di `docs/plan-m6.md`, dikerjakan nanti.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
+  adanya.
 
 ## [2026-11-24] D169. Rincian `Channel.receive` dan `Channel.trySend`
 - **Konteks:** D98 dan D99 sudah memutuskan bentuk keduanya (`receive`
@@ -4847,7 +4863,8 @@ Masih di sini (2026-11-14):
     global.
 - **Usulan:** 1a, 2a, 3a, seperti yang dikerjakan di T193. Reference
   §12 dan doc comment memakai `Channel.Full` dan `Channel.Closed`.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
+  adanya.
 
 ## [2026-11-24] D170. Rincian zona waktu bernama di `Date` (T165)
 - **Konteks:** stdlib §4 dan D107 meminta `toLocaleString(~timeZone)` dan
@@ -4930,4 +4947,5 @@ Masih di sini (2026-11-14):
   dipakai.
 - **Usulan:** 1a, bentuk error di 2, nama di 3, urutan di 4, format di 5,
   6a, dan 7 seperti di atas, seperti yang dikerjakan di T165.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
+  adanya.
