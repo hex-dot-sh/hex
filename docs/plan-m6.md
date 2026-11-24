@@ -1354,7 +1354,7 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
     100.000 baris sama cepat (median 5141 ms lama, 5116 ms baru);
     `scripts/linux.sh --quick` lolos di Linux arm64 (dengan
     `CARGO_BUILD_JOBS=2`).
-- [ ] **T165: Zona waktu bernama di `Date`** (stdlib §9, D107):
+- [x] **T165: Zona waktu bernama di `Date`** (stdlib §9, D107):
   `Date.toLocaleString(~timeZone)` dan getter dengan zona, seperti
   `Intl`. Datanya dari database zona sistem; dengan `[build] tzdata =
   true` di `hex.toml`, data tanam ikut di binary sebagai cadangan
@@ -1362,6 +1362,61 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
   di mesin tanpa database memberi `Error` yang menyarankannya. Crate
   atau data hasil generate dari IANA ditanyakan sebelum mulai. Test: dibandingkan dengan Node
   untuk beberapa zona dan peralihan DST.
+
+  Catatan hasil (2026-11-24):
+  - **API (D170, usulan):** `Date.zone(name)` memberi
+    `result<Date.zone, Date.zoneError>`; getter waktu lokal
+    (`getFullYear` sampai `getMilliseconds`, `getDay`,
+    `getTimezoneOffset`) menerima `~timeZone: Date.zone` yang opsional;
+    `Date.toLocaleString(d, ~timeZone=?)` menerima nama dan memberi
+    `result<string, zoneError>` dalam format `en-US` Node 24
+    (`3/7/2024, 5:20:30 PM`). `zoneError = UnknownZone(string) |
+    NoDatabase(string)`, dengan `Date.message` dan `Show`; pesan
+    `NoDatabase` menyarankan `tzdata = true` di bawah `[build]`. Nama
+    seperti `Intl`: IANA dalam huruf apa pun, `UTC`/`GMT`, offset
+    `±HH:MM`.
+  - **Runtime:** `date.rs` mencari `TZDIR` (atau `/usr/share/zoneinfo`,
+    `/share/zoneinfo`, `/etc/zoneinfo`), lalu salinan tanam, dan
+    menyimpan zona yang ditemukan per proses; `TZ` untuk waktu lokal
+    lewat jalur yang sama. Fungsi `hex-ffi` `zoneLoad`, `zoneName`,
+    `zoneOffset`. Data dari `jiff-tzdb` 1.0.0 (tzdata 2026f, 207 KB
+    TZif, dependency tanpa dependency lain).
+  - **Linking:** runtime tetap satu staticlib. Hanya
+    `hex_tzdata_install` yang menyebut `jiff_tzdb::get`; dengan kunci,
+    `Program::embed_tzdata` (IR, sesudah lowering, sama untuk Cranelift
+    dan LLVM) membuat `hex_main` memanggilnya lebih dulu. Tanpa kunci,
+    `-dead_strip`/`--gc-sections` membuang datanya. Kunci dibaca parser
+    `hex.toml` (`[build]`, `Parsed::tzdata`, dibawa `Mounts::tzdata` ke
+    `hex build`, `dev`, `prof` dan `test`).
+  - **Ukuran (macOS arm64):** program dengan zona tanpa kunci 954.960
+    byte (`--release`) dan 955.776 (Cranelift), sama byte demi byte
+    dengan `tzdata = false`; dengan kunci 1.203.648 dan 1.204.480
+    (+248.688 dan +248.704). Hello world sama dengan runtime HEAD
+    (867.544 lawan 868.728; selisihnya path di pesan panic build HEAD
+    di folder lain). Program yang memakai `Date` lokal saja bertambah
+    23.616 byte (931.288 menjadi 954.904): kode pencarian zona, karena
+    `TZ` kini dicari lewat jalur yang sama; tanpa data zona.
+  - **Test:** fixture `tests/zone_cases.gen.js` (Node 24.14, tz 2025c)
+    menulis 220 kasus di 22 zona: setiap peralihan offset 2024 (menit
+    sebelum, milidetik terakhir, saat peralihan, +30 dan +60 menit, jadi
+    jam yang hilang dan yang terulang), Lord Howe, Chatham, Kathmandu,
+    Apia 2011, offset dan nama huruf kecil; e2e `named_zones_match_node`
+    cocok semua dengan database sistem dan dengan salinan tanam (`TZDIR`
+    ke folder kosong). E2e tanpa database: tanpa kunci `UTC` dan offset
+    tetap jalan dan nama memberi `Error` (snapshot pesan), juga di
+    `hex test`; dengan kunci program dan test-nya lolos. E2e ukuran
+    binary (sama persis tanpa kunci, tanpa tabel nama zona; +150–600 KB
+    dengan kunci). Unit test runtime (offset, nama yang ditolak, tanpa
+    database, `TZDIR`, huruf), snapshot error `[build]` di
+    `tests/package.rs`, contoh doc `Date` di `hex test -std`.
+  - **Verifikasi:** `cargo fmt`, `clippy` bersih; `cargo test` penuh
+    1101 lolos, 2 gagal: `net_dns_and_dgram_like_node` di putaran
+    `--release` (`connect EINVAL`, jaringan; lolos saat diulang sendiri,
+    bersama test zona dengan `--release`) dan test pembungkus putaran itu.
+    `bench/check.sh --stats-only` tanpa regresi.
+    `CARGO_BUILD_JOBS=2 scripts/linux.sh --quick` di Linux arm64 lolos
+    (904 test, termasuk ketiga e2e zona: `--gc-sections` juga membuang
+    datanya).
 - [x] **T193: `Channel.receive` dan `Channel.trySend`** (reference §12,
   D98, D99):
   - `receive` yang sudah dipakai `for x in rx` dibuka menjadi `pub`;

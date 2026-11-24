@@ -1,0 +1,91 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: errors
+---
+# e-build-string
+error: `tzdata` is `true` or `false`, not a string
+ --> hex.toml:7:10
+  |
+7 | tzdata = "true"
+  |          ^^^^^^
+  |
+  = help: write `tzdata = true`, without quotes
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-word
+error: `tzdata` is `true` or `false`, not `yes`
+ --> hex.toml:7:10
+  |
+7 | tzdata = yes
+  |          ^^^
+  |
+  = help: write `tzdata = true`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-empty
+error: expected `true` or `false`
+ --> hex.toml:7:9
+  |
+7 | tzdata =
+  |         ^
+  |
+  = help: write `tzdata = true`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-field
+error: unknown build field `strip`
+ --> hex.toml:7:1
+  |
+7 | strip = true
+  | ^^^^^
+  |
+  = help: `[build]` has `tzdata`, as in `tzdata = true`, which puts the time zone database in the binary
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-twice
+error: `tzdata` is set twice
+ --> hex.toml:8:1
+  |
+8 | tzdata = false
+  | ^^^^^^
+  |
+  = help: keep a single `tzdata` line
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-dup
+error: duplicate section `[build]`
+ --> hex.toml:9:1
+  |
+9 | [build]
+  | ^^^^^^^
+  |
+  = help: keep a single `[build]` section
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-table
+error: `[build.release]` is not how a build setting is written
+ --> hex.toml:6:1
+  |
+6 | [build.release]
+  | ^^^^^^^^^^^^^^^
+  |
+  = help: write `[build]` and the setting under it, as in `tzdata = true`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-package
+error: `tzdata` is a build setting, not a package field
+ --> hex.toml:5:1
+  |
+5 | tzdata = true
+  | ^^^^^^
+  |
+  = help: write it under its own section: `[build]`, then `tzdata = true` on the next line
+
+hex: could not read `hex.toml` (1 error)

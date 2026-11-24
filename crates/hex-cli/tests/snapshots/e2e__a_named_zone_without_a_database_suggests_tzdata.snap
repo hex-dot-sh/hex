@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stderr
+---
+error: cannot read the time zone "Asia/Jakarta": this machine has no time zone database (TZDIR, /usr/share/zoneinfo); install one, or add "tzdata = true" under "[build]" in hex.toml to put a copy in the binary

@@ -11623,6 +11623,160 @@ fn dates_match_javascript() {
     insta::assert_snapshot!(transcript);
 }
 
+/// A package named `name` in a fresh directory, with `main` as its
+/// `src/main.hex` and `build` after its `[package]` (T165).
+fn zone_package(name: &str, main: &str, build: &str) -> PathBuf {
+    let dir = workdir(name);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/main.hex"), main).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n{build}"),
+    )
+    .unwrap();
+    let built = build_command().current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    dir
+}
+
+/// Runs the package `name` built in `dir`, with `TZDIR` set to `tzdir` if
+/// given.
+fn run_zones(dir: &Path, name: &str, args: &[&str], tzdir: Option<&Path>) -> Run {
+    let mut command = Command::new(dir.join(name));
+    command.args(args).env("HEX_LEAK_CHECK", "1");
+    if let Some(tzdir) = tzdir {
+        command.env("TZDIR", tzdir);
+    }
+    let output = command.output().unwrap();
+    let (stdout, stderr) = text(&output);
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+    }
+}
+
+#[test]
+fn named_zones_match_node() {
+    // T165 (stdlib §4, D107, D170): `Date.toLocaleString(~timeZone)` and
+    // the getters with `~timeZone` give what Node's `Intl` gives, around
+    // every change of offset in 2024 in 22 zones (the hour that is
+    // skipped and the one that is repeated, half-hour and 45-minute
+    // offsets, a zone that left daylight saving time, offsets and a name
+    // in lower case): from the system's database, and from the copy in
+    // the binary on a machine without one (`TZDIR` at an empty folder).
+    // `tests/zone_cases.gen.js` wrote `tests/zone_cases.node` with Node 24.
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zone_cases.node");
+    let dir = zone_package(
+        "zonecases",
+        include_str!("zone_cases.hex"),
+        "\n[build]\ntzdata = true\n",
+    );
+    let empty = dir.join("no-zoneinfo");
+    std::fs::create_dir_all(&empty).unwrap();
+    let system = ["/usr/share/zoneinfo", "/share/zoneinfo", "/etc/zoneinfo"]
+        .iter()
+        .any(|d| Path::new(d).join("UTC").is_file());
+    let mut databases = vec![("the copy in the binary", Some(empty.as_path()))];
+    if system {
+        databases.push(("the system's database", None));
+    } else {
+        eprintln!("named_zones_match_node: no zone database on this machine");
+    }
+    for (database, tzdir) in databases {
+        let run = run_zones(&dir, "zonecases", &[cases.to_str().unwrap()], tzdir);
+        assert_eq!(run.status, 0, "{database}: {}", run.stderr);
+        for line in run.stdout.lines() {
+            assert!(
+                line.starts_with("ok ") || line.starts_with("checked "),
+                "{database}: {line}"
+            );
+        }
+        assert!(run.stdout.ends_with("checked 220\n"), "{}", run.stdout);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const JAKARTA: &str = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let d = Date.fromTime(1709806830123)
+  Console.log(Date.toLocaleString(d, ~timeZone="UTC")?)
+  Console.log(Date.toLocaleString(d, ~timeZone="+07:00")?)
+  Console.log(Date.toLocaleString(d, ~timeZone="Asia/Jakarta")?)
+  Ok(())
+}
+"#;
+
+#[test]
+fn a_named_zone_without_a_database_suggests_tzdata() {
+    // T165 (D107, D170): on a machine without a zone database (`TZDIR` at
+    // an empty folder), `UTC` and offsets still work, and a name is an
+    // `Error` that says to add `tzdata = true` under `[build]`; with it,
+    // the program and its tests read the copy in the binary.
+    let test = r#"let d = Date.fromTime(1709806830123)
+
+let testJakarta = () => Test.equal(Date.toLocaleString(d, ~timeZone="Asia/Jakarta"), Ok("3/7/2024, 5:20:30 PM"))
+"#;
+    for (build, ok) in [("", false), ("\n[build]\ntzdata = true\n", true)] {
+        let dir = zone_package("nozones", JAKARTA, build);
+        std::fs::write(dir.join("src/zones.test.hex"), test).unwrap();
+        let empty = dir.join("no-zoneinfo");
+        std::fs::create_dir_all(&empty).unwrap();
+        let run = run_zones(&dir, "nozones", &[], Some(&empty));
+        let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("test")
+            .current_dir(&dir)
+            .env("TZDIR", &empty)
+            .output()
+            .unwrap();
+        let (tested_out, tested_err) = text(&tested);
+        if ok {
+            assert_eq!(run.status, 0, "{}", run.stderr);
+            assert_eq!(
+                run.stdout,
+                "3/7/2024, 10:20:30 AM\n3/7/2024, 5:20:30 PM\n3/7/2024, 5:20:30 PM\n"
+            );
+            assert!(tested.status.success(), "{tested_out}{tested_err}");
+            assert!(tested_out.contains(" 1 test "), "{tested_out}");
+        } else {
+            assert_eq!(run.status, 1, "{}", run.stderr);
+            assert_eq!(run.stdout, "3/7/2024, 10:20:30 AM\n3/7/2024, 5:20:30 PM\n");
+            insta::assert_snapshot!(run.stderr);
+            assert!(!tested.status.success(), "{tested_out}");
+            assert!(tested_out.contains("tzdata = true"), "{tested_out}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn tzdata_puts_the_database_in_the_binary_only_with_the_key() {
+    // T165 (D107): without `tzdata = true` the binary is byte for byte
+    // the one `tzdata = false` gives, and holds none of the database; with
+    // it, the binary carries `jiff-tzdb`'s copy, some 250 KB.
+    let binary = |name: &str, build: &str| {
+        let dir = zone_package(name, JAKARTA, build);
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        bytes
+    };
+    let without = binary("tzsize", "");
+    let off = binary("tzsize", "\n[build]\ntzdata = false\n");
+    let with = binary("tzsize", "\n[build]\ntzdata = true\n");
+    assert!(without == off, "{} and {} bytes", without.len(), off.len());
+    // A zone only the database names, in its table of names.
+    let marker = b"America/Argentina/ComodRivadavia";
+    let holds = |bytes: &[u8]| bytes.windows(marker.len()).any(|w| w == marker);
+    assert!(!holds(&without));
+    assert!(holds(&with));
+    let grown = with.len() as i64 - without.len() as i64;
+    assert!(
+        (150_000..600_000).contains(&grown),
+        "{} bytes without the key, {} with it",
+        without.len(),
+        with.len()
+    );
+}
+
 #[test]
 fn a_panic_while_a_place_changes_stops_only_its_task() {
     // R6: an index out of bounds in `x.items[n] = ...`, `x.grid[1][n]`, a

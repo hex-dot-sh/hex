@@ -81,6 +81,7 @@ Masih di sini (2026-11-14):
 | D166 | diusulkan | `Test.golden`, `Test.serial`, `./sub/...` (T163 selesai, menunggu persetujuan) |
 | D167 | diusulkan | `hex test -cover`: blok, berkas yang diukur, laporan, flag, `--release` (T164 selesai, menunggu persetujuan) |
 | D169 | diusulkan | rincian `Channel.receive` dan `Channel.trySend`: tanpa cek pembatalan, tanpa antrean untuk sender yang menunggu, konstruktor `Channel.Full` (T193 selesai, menunggu persetujuan) |
+| D170 | diusulkan | rincian zona waktu bernama: `Date.zone` untuk getter, `toLocaleString(~timeZone)` dengan string, `zoneError`, nama seperti `Intl`, `TZDIR` lalu folder sistem lalu salinan tanam (T165 selesai, menunggu persetujuan) |
 
 ---
 
@@ -4817,4 +4818,87 @@ Masih di sini (2026-11-14):
     global.
 - **Usulan:** 1a, 2a, 3a, seperti yang dikerjakan di T193. Reference
   §12 dan doc comment memakai `Channel.Full` dan `Channel.Closed`.
+- **Status:** diusulkan.
+
+## [2026-11-24] D170. Rincian zona waktu bernama di `Date` (T165)
+- **Konteks:** stdlib §4 dan D107 meminta `toLocaleString(~timeZone)` dan
+  "getter dengan zona" seperti `Intl`, dengan data dari database zona
+  sistem dan `[build] tzdata = true` sebagai cadangan. Yang tidak
+  disebut: bagaimana getter menerima zona, bentuk error, nama yang
+  diterima, urutan pencarian, format `toLocaleString`, versi data, dan
+  kunci di dependency. Data tanam dari `jiff-tzdb` sudah diputuskan
+  Damaera (2026-11-24).
+- **Pertanyaan 1:** bagaimana getter menerima zona?
+  - (a) **Nilai zona yang dimuat sekali:** `Date.zone(name)` memberi
+    `result<Date.zone, Date.zoneError>`, seperti `new
+    Intl.DateTimeFormat(..., {timeZone})` yang melempar sekali di awal
+    dan `time.LoadLocation` di Go. Getter waktu lokal (`getFullYear`,
+    `getMonth`, `getDate`, `getDay`, `getHours`, `getMinutes`,
+    `getSeconds`, `getMilliseconds`, `getTimezoneOffset`) mendapat
+    `~timeZone: Date.zone` yang opsional dan tetap memberi `int`.
+    `toLocaleString(~timeZone="Asia/Jakarta")` tetap menerima string,
+    seperti contoh spec, dan memberi `result<string, zoneError>`, juga
+    tanpa `~timeZone` (waktu lokal, selalu `Ok`). Setter dan
+    `Date.local` tidak menerima zona (tidak diminta). Akibatnya getter
+    tidak lagi bisa dipakai langsung sebagai fungsi satu argumen:
+    `Array.map(Date.getHours)` menjadi `Array.map(Date.getHours(_))`,
+    dan pesan compiler sudah menyarankannya.
+  - (b) Semua dengan string: getter dengan `~timeZone: string` harus
+    memberi `result<int, zoneError>`, jadi tidak bisa menjadi getter yang
+    sama tanpa merusak `Date.getHours(d) == 10`; perlu nama baru.
+  - (c) `Date.zone` di semua tempat, juga `toLocaleString(~timeZone=z)`:
+    seragam, tetapi contoh di stdlib §4 berubah.
+- **Pertanyaan 2:** bentuk error? `Date.zoneError = UnknownZone(string)
+  | NoDatabase(string)`, dengan `Date.message` dan `Show` (JS melempar
+  `RangeError: Invalid time zone specified`). `NoDatabase` hanya kalau
+  tidak satu pun folder yang dicari berisi database (tandanya file `UTC`
+  atau `Etc/UTC`) dan binary tidak membawa salinan; pesannya menyarankan
+  memasang database atau menulis `tzdata = true` di bawah `[build]`.
+  Selain itu `UnknownZone`, dengan contoh nama dan offset yang benar.
+- **Pertanyaan 3:** nama apa yang diterima? Seperti `Intl` di Node 24:
+  - nama IANA dalam huruf apa pun (`asia/jakarta` menjadi
+    `Asia/Jakarta`), termasuk alias lama yang ada di database
+    (`US/Eastern`, `EST5EDT`, `Etc/GMT+5`);
+  - `UTC`, `GMT`, `Etc/UTC` dan `Etc/GMT` tanpa database, dan offset
+    `±HH:MM`, `±HHMM` atau `±HH` sampai 23:59 (`+0700` menjadi
+    `+07:00`, `-00:00` menjadi `+00:00`);
+  - ditolak: `Factory`, `posixrules`, `localtime`, `posix/...`,
+    `right/...`, dan nama dengan bagian kosong, `.` atau `..`, jadi
+    tidak ada nama yang keluar dari folder database.
+
+  Bedanya dengan Node: nama zona ditulis seperti di database yang
+  dibaca (`US/Eastern` tetap `US/Eastern`, Node menulis
+  `America/New_York`). Ini hanya terlihat lewat `Show` dari `Date.zone`.
+- **Pertanyaan 4:** urutan pencarian? `TZDIR` saja kalau di-set, seperti
+  glibc (Go memakai `ZONEINFO` lalu folder sistem); kalau tidak,
+  `/usr/share/zoneinfo`, `/share/zoneinfo` dan `/etc/zoneinfo`, seperti
+  `tz-rs`; lalu salinan di binary. Zona yang ditemukan disimpan selama
+  proses berjalan. Waktu lokal dari `TZ=Asia/Jakarta` dicari dengan urutan
+  yang sama, jadi berlaku juga di container `scratch` dengan `tzdata =
+  true`, seperti Go; aturan POSIX (`EST5EDT,M3.2.0,M11.1.0`) tetap
+  dibaca `tz-rs`.
+- **Pertanyaan 5:** format `toLocaleString`? Seperti Node 24 dengan
+  locale bawaan `en-US`: `3/7/2024, 5:20:30 PM`, dengan spasi biasa
+  sebelum `AM`/`PM` (Node 24 tidak memakai U+202F dari ICU). Tahun 0 dan
+  sebelumnya ditulis sebagai tahun sebelum Masehi tanpa era (tahun -5
+  menjadi `6`), seperti Node. Tanpa parameter locale dan opsi `Intl`
+  lainnya, yang tidak ada di spec.
+- **Pertanyaan 6:** apakah versi data dilaporkan? `jiff-tzdb` 1.0.0
+  membawa tzdata 2026f; Node 24.14 membawa 2025c, dan database sistem
+  punya versinya sendiri. Opsinya: (a) **tidak dilaporkan di T165**; (b)
+  `Date.tzVersion()` seperti `process.versions.tz`; (c) di `hex
+  version`.
+- **Pertanyaan 7:** `[build] tzdata` milik siapa? Hanya `hex.toml` paket
+  program yang dibaca, seperti profil Cargo; kunci di dependency
+  diabaikan. Kunci itu berlaku untuk setiap build paketnya: `hex build`,
+  `hex dev`, `hex prof` dan `hex test`.
+- **Cara data tanam di-link:** runtime tetap satu staticlib, berisi
+  `jiff-tzdb`. Hanya `hex_tzdata_install` yang menyebut datanya, dan
+  hanya `hex_main` program yang dibangun dengan kunci itu yang memanggilnya,
+  sebelum yang lain (`Program::embed_tzdata` di IR sesudah lowering, sama
+  untuk Cranelift dan LLVM). Tanpa kunci, `-dead_strip` dan
+  `--gc-sections` membuang datanya, seperti modul runtime lain yang tidak
+  dipakai.
+- **Usulan:** 1a, bentuk error di 2, nama di 3, urutan di 4, format di 5,
+  6a, dan 7 seperti di atas, seperti yang dikerjakan di T165.
 - **Status:** diusulkan.

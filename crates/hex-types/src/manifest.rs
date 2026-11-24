@@ -6,8 +6,10 @@
 //! a version (`"acme/greet" = "2.3"`, which needs a registry) or as a
 //! directory (`left = { path = "../left" }`). `as` chooses the module name
 //! when the default one collides (D73). `[modules]` gives a built-in
-//! module another name (`HexHttp = "hex/http"`, D138). The scope `hex/`
-//! belongs to the compiler, so no dependency is in it (D136).
+//! module another name (`HexHttp = "hex/http"`, D138). `[build]` says what
+//! goes into the binary: `tzdata = true` adds the time zone database
+//! (T165, D107). The scope `hex/` belongs to the compiler, so no
+//! dependency is in it (D136).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -63,6 +65,9 @@ pub struct Parsed {
     /// `[native] crate`, the Cargo package directory relative to this
     /// file, if the section is present (T108).
     pub native: Option<String>,
+    /// `[build] tzdata = true`: the binary carries a copy of the time zone
+    /// database (T165, D107).
+    pub tzdata: bool,
 }
 
 /// `path` is a directory; `url` is `https://` or `file://`.
@@ -270,6 +275,7 @@ pub fn mounts(
         Ok(Mounts {
             deps: out.into_iter().map(|placed| placed.root).collect(),
             built_in,
+            tzdata: parsed.tzdata,
         })
     } else {
         Err(errors)
@@ -910,6 +916,7 @@ enum Section {
     Registry,
     Modules,
     Native,
+    Build,
     /// A section this compiler does not read. Its fields are skipped.
     Skip,
 }
@@ -931,6 +938,8 @@ struct Parser<'a> {
     registry_url: Option<(String, Span)>,
     native_header: Option<Span>,
     native_crate: Option<(String, Span)>,
+    opened_build: bool,
+    tzdata: Option<bool>,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -959,6 +968,8 @@ impl<'a> Parser<'a> {
             registry_url: None,
             native_header: None,
             native_crate: None,
+            opened_build: false,
+            tzdata: None,
             dep_keys: Vec::new(),
             deps: Vec::new(),
             opened_modules: false,
@@ -983,6 +994,7 @@ impl<'a> Parser<'a> {
                 modules: self.modules,
                 registry,
                 native,
+                tzdata: self.tzdata.unwrap_or(false),
             })
         } else {
             Err(self.diagnostics)
@@ -1137,6 +1149,29 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if name == "build" {
+            if self.opened_build {
+                self.error(
+                    "duplicate section `[build]`",
+                    span,
+                    "keep a single `[build]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_build = true;
+                self.section = Section::Build;
+            }
+            return;
+        }
+        if name.starts_with("build.") {
+            self.error(
+                format!("`[{name}]` is not how a build setting is written"),
+                span,
+                "write `[build]` and the setting under it, as in `tzdata = true`",
+            );
+            self.section = Section::Skip;
+            return;
+        }
         // The database is chosen in code (D140): neither section is read.
         let top = name.split('.').next().unwrap_or(name);
         if top == "sql" || top == "db" {
@@ -1165,7 +1200,7 @@ impl<'a> Parser<'a> {
                 format!("unknown section `[{name}]`"),
                 span,
                 "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
-                 `[registry]` and `[native]`",
+                 `[registry]`, `[native]` and `[build]`",
             );
         }
         self.section = Section::Skip;
@@ -1210,6 +1245,20 @@ impl<'a> Parser<'a> {
             let value = self.string_value();
             self.finish_line();
             self.set_native(&key, key_span, value);
+            return;
+        }
+        if self.section == Section::Build {
+            self.set_build(&key, key_span);
+            return;
+        }
+        if key == "tzdata" && matches!(self.section, Section::None | Section::Package) {
+            self.skip_line();
+            self.error(
+                "`tzdata` is a build setting, not a package field",
+                key_span,
+                "write it under its own section: `[build]`, then `tzdata = true` on the next \
+                 line",
+            );
             return;
         }
         let value = self.string_value();
@@ -1606,6 +1655,67 @@ impl<'a> Parser<'a> {
             return;
         }
         self.native_crate = Some((text, span));
+    }
+
+    /// A line of `[build]`, from its value on: `tzdata`, `true` or
+    /// `false` (T165).
+    fn set_build(&mut self, key: &str, key_span: Span) {
+        if key != "tzdata" {
+            self.skip_line();
+            self.error(
+                format!("unknown build field `{key}`"),
+                key_span,
+                "`[build]` has `tzdata`, as in `tzdata = true`, which puts the time zone \
+                 database in the binary",
+            );
+            return;
+        }
+        let start = self.i;
+        while self.peek().is_some_and(|c| !c.is_whitespace() && c != '#') {
+            self.bump();
+        }
+        let word = &self.text[start..self.i];
+        let span = if self.i == start {
+            Span::empty(start as u32)
+        } else {
+            self.span_at(start)
+        };
+        let value = match word {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        };
+        let Some(value) = value else {
+            let (message, help) = if word.starts_with('"') {
+                (
+                    "`tzdata` is `true` or `false`, not a string".to_string(),
+                    "write `tzdata = true`, without quotes",
+                )
+            } else if word.is_empty() {
+                (
+                    "expected `true` or `false`".to_string(),
+                    "write `tzdata = true`",
+                )
+            } else {
+                (
+                    format!("`tzdata` is `true` or `false`, not `{word}`"),
+                    "write `tzdata = true`",
+                )
+            };
+            self.skip_line();
+            self.error(message, span, help);
+            return;
+        };
+        self.finish_line();
+        if self.tzdata.is_some() {
+            self.error(
+                "`tzdata` is set twice",
+                key_span,
+                "keep a single `tzdata` line",
+            );
+            return;
+        }
+        self.tzdata = Some(value);
     }
 
     fn native_decl(&mut self) -> Option<String> {

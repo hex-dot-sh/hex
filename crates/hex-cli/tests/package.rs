@@ -114,6 +114,50 @@ fn valid_manifests_name_the_package() {
 }
 
 #[test]
+fn build_section_sets_tzdata() {
+    // T165 (D107): `[build] tzdata` is `true` or `false`; a wrong value, a
+    // field `[build]` does not have, or the key in `[package]` is an
+    // error that says what to write.
+    let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";
+    for build in [
+        "[build]\ntzdata = true # copy\n",
+        "[build]\r\ntzdata = false\r\n",
+        "[build]\n",
+    ] {
+        assert_eq!(
+            manifest_error("build-ok", &format!("{head}\n{build}")),
+            "hex: package `demo` has no `src/main.hex`; add it, with `pub let main`\n"
+        );
+    }
+    let mut errors = String::new();
+    for (name, toml) in [
+        (
+            "e-build-string",
+            format!("{head}\n[build]\ntzdata = \"true\"\n"),
+        ),
+        ("e-build-word", format!("{head}\n[build]\ntzdata = yes\n")),
+        ("e-build-empty", format!("{head}\n[build]\ntzdata =\n")),
+        ("e-build-field", format!("{head}\n[build]\nstrip = true\n")),
+        (
+            "e-build-twice",
+            format!("{head}\n[build]\ntzdata = true\ntzdata = false\n"),
+        ),
+        (
+            "e-build-dup",
+            format!("{head}\n[build]\ntzdata = true\n\n[build]\n"),
+        ),
+        (
+            "e-build-table",
+            format!("{head}\n[build.release]\ntzdata = true\n"),
+        ),
+        ("e-build-package", format!("{head}tzdata = true\n")),
+    ] {
+        errors.push_str(&format!("# {name}\n{}\n", manifest_error(name, &toml)));
+    }
+    insta::assert_snapshot!(errors);
+}
+
+#[test]
 fn unknown_language_version() {
     insta::assert_snapshot!(manifest_error(
         "e-version",

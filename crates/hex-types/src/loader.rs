@@ -647,6 +647,10 @@ pub struct BuiltInName {
 pub struct Mounts {
     pub deps: Vec<DepRoot>,
     pub built_in: Vec<BuiltInName>,
+    /// The program's own `[build] tzdata` (T165, D170): no name, but what
+    /// every build of the package puts in its binary, so it goes where
+    /// the package's mounts go. A dependency's is not read.
+    pub tzdata: bool,
 }
 
 impl Mounts {

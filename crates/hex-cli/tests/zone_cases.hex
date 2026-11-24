@@ -1,0 +1,42 @@
+// T165: named time zones next to Node's `Intl`. Reads `zone_cases.node`
+// (written by `zone_cases.gen.js`): for each zone and moment, what
+// `Date.toLocaleString(~timeZone)` gives and what the getters read in
+// `Date.zone`, compared with what Node gave. Prints `ok <zone> <ms>` or
+// what differs, then the line `checked <n>`.
+
+let shown = (d: Date.t, z: Date.zone): string => {
+  let date = `${Date.getFullYear(d, ~timeZone=z)}-${Date.getMonth(d, ~timeZone=z)}-${Date.getDate(d, ~timeZone=z)}`
+  let time = `${Date.getHours(d, ~timeZone=z)}:${Date.getMinutes(d, ~timeZone=z)}:${Date.getSeconds(d, ~timeZone=z)}.${Date.getMilliseconds(d, ~timeZone=z)}`
+  `${date} ${time} day=${Date.getDay(d, ~timeZone=z)} off=${Date.getTimezoneOffset(d, ~timeZone=z)}`
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let text = Fs.readText(args[0])->Result.mapError(e => Error.make(`${e}`))?
+  let mut checked = 0
+  for line in text->String.split("\n") {
+    if line != "" && !(line->String.startsWith("#")) {
+      let fields = line->String.split("\t")
+      let name = fields[0]
+      let ms = fields[1]->Int.parse->Option.getOr(0)
+      let d = Date.fromTime(ms)
+      let text = switch Date.toLocaleString(d, ~timeZone=name) {
+      | Ok(s) => s
+      | Error(e) => `${e}`
+      }
+      let parts = switch Date.zone(name) {
+      | Ok(z) => shown(d, z)
+      | Error(e) => `${e}`
+      }
+      if text == fields[2] && parts == fields[3] {
+        Console.log(`ok ${name} ${ms}`)
+      } else {
+        Console.log(
+          `differs ${name} ${ms}: node ${fields[2]} | ${fields[3]}, hex ${text} | ${parts}`,
+        )
+      }
+      checked = checked + 1
+    }
+  }
+  Console.log(`checked ${checked}`)
+  Ok(())
+}

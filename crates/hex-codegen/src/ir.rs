@@ -74,6 +74,22 @@ pub struct Program {
     pub cover: Option<Cover>,
 }
 
+impl Program {
+    /// Makes the program carry the copy of the zone database in the
+    /// runtime (`[build] tzdata = true`, T165, D107): `hex_main` calls
+    /// `hex_tzdata_install` before anything else. A program that does not
+    /// call it does not hold the data, which the linker leaves out.
+    pub fn embed_tzdata(&mut self) {
+        let Some(main) = (self.functions.iter_mut()).find(|f| f.export == Some("hex_main")) else {
+            return;
+        };
+        let var = VarId(main.vars.len() as u32);
+        main.vars.push(Ty::Unit);
+        let install = Stmt::Let(var, Value::Runtime("hex_tzdata_install", Vec::new()));
+        main.body.insert(0, install);
+    }
+}
+
 /// The coverage counters of a program (T164): an array of `counters`
 /// 32-bit integers, zero at the start, that [`Stmt::Cover`] marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

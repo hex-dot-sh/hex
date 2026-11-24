@@ -506,7 +506,7 @@ fn build_tests(
             .collect(),
         mode,
     });
-    let program = hex_codegen::lower_tests_with(
+    let mut program = hex_codegen::lower_tests_with(
         &root,
         &parsed.module,
         &res,
@@ -518,6 +518,9 @@ fn build_tests(
         let errors = build::report(&d.iter().collect::<Vec<_>>(), &files);
         build::failed(label, errors)
     })?;
+    if mounts.tzdata {
+        program.embed_tzdata();
+    }
     // The package is the working directory. A measured build keeps a
     // cache of its own, so that one does not push the other out.
     let stem = match cover {

@@ -9,6 +9,11 @@
 // gives the offset of local time at a moment, and the moment of a local
 // time. Setters change a `let mut` date in place (D9), and normalize as
 // JavaScript does: `setDate(32)` in January is the 1st of February.
+//
+// A named zone (T165, D107, D170) is the runtime's too: `zone` reads it
+// from the system's zone database, or from the copy a program built with
+// `[build] tzdata = true` carries, and the getters and `toLocaleString`
+// read the date in it, as `Intl` does with `timeZone`.
 
 /**
 A moment as JavaScript's `Date` shows it, in local time or in UTC, as the
@@ -130,6 +135,85 @@ let fromUtc = (p: parts): t =>
 let fullYear = (year: int): int => if year >= 0 && year <= 99 { 1900 + year } else { year }
 
 /**
+Why `zone` refused a name: no zone has it (`UnknownZone`), or this machine
+has no time zone database to read it from, and the binary no copy of one
+(`NoDatabase`), which `tzdata = true` under `[build]` in `hex.toml` adds.
+*/
+pub type zoneError = UnknownZone(string) | NoDatabase(string)
+
+/**
+`message(e)` returns the message for the error, with what to do about it.
+
+## Examples
+
+```hex
+let e = Date.UnknownZone("Mars/Olympus")
+Date.message(e)->String.startsWith("unknown time zone \"Mars/Olympus\"")
+```
+*/
+pub let message = (e: zoneError): string =>
+  switch e {
+  | UnknownZone(name) =>
+    `unknown time zone "${name}"; write a name of the IANA database, such as "Asia/Jakarta" or "UTC", or an offset such as "+07:00"`
+  | NoDatabase(name) =>
+    `cannot read the time zone "${name}": this machine has no time zone database (TZDIR, /usr/share/zoneinfo); install one, or add "tzdata = true" under "[build]" in hex.toml to put a copy in the binary`
+  }
+
+impl Show for zoneError = {
+  let show = e => message(e)
+}
+
+// A zone of the runtime (`hex-runtime/src/date.rs`), freed with the last
+// `zone` that holds it.
+type native = {handle: int}
+
+let zoneLoad: string => result<native, zoneError>
+let zoneNameOf: native => string
+let zoneOffset: (native, int) => int
+
+/**
+A named time zone, from `zone`, for the getters that take one and read
+the date in it.
+*/
+pub opaque type zone = {name: string, native: native}
+
+/**
+`zone(name)` returns the time zone `name` names, as `Intl` reads a
+`timeZone`: a name of the IANA database in any case, such as
+`"Asia/Jakarta"`, read from the system's zone database (`TZDIR`, or
+`/usr/share/zoneinfo`) and then from the copy in the binary, if it was built
+with `tzdata = true` under `[build]` in `hex.toml`; `"UTC"`; or an offset,
+`"+07:00"`, `"+0700"` or `"+07"`. `UnknownZone` for any other name, and
+`NoDatabase` for a name on a machine with no database and a binary with no
+copy.
+
+## Examples
+
+```hex
+let jakarta = Date.zone("asia/jakarta")
+jakarta->Result.map(z => `${z}`) == Ok("Asia/Jakarta")
+Date.zone("+0700")->Result.map(z => `${z}`) == Ok("+07:00")
+Date.zone("Mars/Olympus") == Error(Date.UnknownZone("Mars/Olympus"))
+```
+*/
+pub let zone = (name: string): result<zone, zoneError> => {
+  let native = zoneLoad(name)?
+  Ok({name: zoneNameOf(native), native})
+}
+
+// As `Intl` shows a zone: by its name.
+impl Show for zone = {
+  let show = z => z.name
+}
+
+// The parts of `d` in local time, or in the zone `timeZone`.
+let partsIn = (d: t, timeZone: option<zone>): parts =>
+  switch timeZone {
+  | None => localParts(d)
+  | Some(z) => partsOf(d.ms + zoneOffset(z.native, d.ms))
+  }
+
+/**
 `now()` returns the milliseconds since 1970 now, as JavaScript's `Date.now()`.
 
 ## Examples
@@ -216,7 +300,7 @@ Date.getTime(Date.fromTime(42)) == 42
 pub let getTime = (d: t): int => d.ms
 
 /**
-`getFullYear(d)` returns the year of `d` in local time.
+`getFullYear(d, ~timeZone=?)` returns the year of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
@@ -225,9 +309,9 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getFullYear(d) == 2024
 ```
 */
-pub let getFullYear = (d: t): int => localParts(d).year
+pub let getFullYear = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).year
 /**
-`getMonth(d)` returns the month, from 0 of `d` in local time.
+`getMonth(d, ~timeZone=?)` returns the month, from 0 of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
@@ -236,20 +320,25 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getMonth(d) == 2
 ```
 */
-pub let getMonth = (d: t): int => localParts(d).month
+pub let getMonth = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).month
 /**
-`getDate(d)` returns the day of the month of `d` in local time.
+`getDate(d, ~timeZone=?)` returns the day of the month of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
 ```hex
 let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getDate(d) == 7
+let late = Date.fromTime(1709848800000)
+switch Date.zone("Asia/Tokyo") {
+| Ok(z) => Date.getDate(late, ~timeZone=z) == 8
+| Error(_) => false
+}
 ```
 */
-pub let getDate = (d: t): int => localParts(d).date
+pub let getDate = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).date
 /**
-`getDay(d)` returns the day of the week, from 0 for Sunday of `d` in local time.
+`getDay(d, ~timeZone=?)` returns the day of the week, from 0 for Sunday of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
@@ -258,31 +347,41 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getDay(d) == 4
 ```
 */
-pub let getDay = (d: t): int => localParts(d).day
+pub let getDay = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).day
 /**
-`getHours(d)` returns the hours of `d` in local time.
+`getHours(d, ~timeZone=?)` returns the hours of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
 ```hex
 let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getHours(d) == 10
+let noon = Date.fromTime(1709812800000)
+switch Date.zone("Asia/Kolkata") {
+| Ok(z) => Date.getHours(noon, ~timeZone=z) == 17
+| Error(_) => false
+}
 ```
 */
-pub let getHours = (d: t): int => localParts(d).hours
+pub let getHours = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).hours
 /**
-`getMinutes(d)` returns the minutes of `d` in local time.
+`getMinutes(d, ~timeZone=?)` returns the minutes of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
 ```hex
 let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getMinutes(d) == 0
+let noon = Date.fromTime(1709812800000)
+switch Date.zone("Asia/Kolkata") {
+| Ok(z) => Date.getMinutes(noon, ~timeZone=z) == 30
+| Error(_) => false
+}
 ```
 */
-pub let getMinutes = (d: t): int => localParts(d).minutes
+pub let getMinutes = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).minutes
 /**
-`getSeconds(d)` returns the seconds of `d` in local time.
+`getSeconds(d, ~timeZone=?)` returns the seconds of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
@@ -291,9 +390,9 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getSeconds(d) == 0
 ```
 */
-pub let getSeconds = (d: t): int => localParts(d).seconds
+pub let getSeconds = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).seconds
 /**
-`getMilliseconds(d)` returns the milliseconds of `d` in local time.
+`getMilliseconds(d, ~timeZone=?)` returns the milliseconds of `d` in local time, or in the zone `timeZone`.
 
 ## Examples
 
@@ -302,7 +401,7 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getMilliseconds(d) == 0
 ```
 */
-pub let getMilliseconds = (d: t): int => localParts(d).ms
+pub let getMilliseconds = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).ms
 
 /**
 `getUTCFullYear(d)` returns the year of `d` in UTC.
@@ -394,15 +493,25 @@ Date.getUTCMilliseconds(d) == 123
 pub let getUTCMilliseconds = (d: t): int => partsOf(d.ms).ms
 
 /**
-`getTimezoneOffset(d)` returns the minutes from local time to UTC, positive west of Greenwich, as in JavaScript: -420 in Jakarta, 300 in New York in winter. An offset with seconds, from before standard time, is rounded toward zero.
+`getTimezoneOffset(d, ~timeZone=?)` returns the minutes from local time, or from the time in the zone `timeZone`, to UTC, positive west of Greenwich, as in JavaScript: -420 in Jakarta, 300 in New York in winter. An offset with seconds, from before standard time, is rounded toward zero.
 
 ## Examples
 
-```hex ignore
-Date.getTimezoneOffset(Date.fromTime(0))
+```hex
+let d = Date.fromTime(1709806830123)
+switch Date.zone("-05:00") {
+| Ok(z) => Date.getTimezoneOffset(d, ~timeZone=z) == 300
+| Error(_) => false
+}
 ```
 */
-pub let getTimezoneOffset = (d: t): int => 0 - utcOffset(d.ms) / msPerMinute
+pub let getTimezoneOffset = (d: t, ~timeZone: option<zone>=?): int => {
+  let offset = switch timeZone {
+  | None => utcOffset(d.ms)
+  | Some(z) => zoneOffset(z.native, d.ms)
+  }
+  0 - offset / msPerMinute
+}
 
 // The setters: each changes the caller's `let mut` date (D9), through the
 // `with...` function of the same name, which gives the changed date.
@@ -649,6 +758,30 @@ pub let toISOString = (d: t): string => {
 
 impl Show for t = {
   let show = d => toISOString(d)
+}
+
+/**
+`toLocaleString(d, ~timeZone=?)` returns the date in local time, or in the zone `timeZone` names (read as `zone` reads it), as JavaScript's `toLocaleString` writes it in English (`en-US`): `3/7/2024, 5:20:30 PM`. A year before 1 is written as its year before Christ, without the era, as JavaScript does.
+
+## Examples
+
+```hex
+let d = Date.fromTime(1709806830123)
+Date.toLocaleString(d, ~timeZone="Asia/Jakarta") == Ok("3/7/2024, 5:20:30 PM")
+Date.toLocaleString(d, ~timeZone="UTC") == Ok("3/7/2024, 10:20:30 AM")
+Date.toLocaleString(d, ~timeZone="Mars/Olympus")->Result.isError == true
+```
+*/
+pub let toLocaleString = (d: t, ~timeZone: option<string>=?): result<string, zoneError> => {
+  let p = switch timeZone {
+  | None => localParts(d)
+  | Some(name) => partsIn(d, Some(zone(name)?))
+  }
+  let year = if p.year > 0 { p.year } else { 1 - p.year }
+  let hours = if p.hours % 12 == 0 { 12 } else { p.hours % 12 }
+  let half = if p.hours < 12 { "AM" } else { "PM" }
+  let time = `${hours}:${pad(p.minutes, 2)}:${pad(p.seconds, 2)} ${half}`
+  Ok(`${p.month + 1}/${p.date}/${year}, ${time}`)
 }
 
 // Reading ISO 8601 (`fromString`): a cursor over the characters.

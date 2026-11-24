@@ -257,6 +257,10 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Date", "wallClock", "hex_time_wall"),
     ("Date", "utcOffset", "hex_date_offset"),
     ("Date", "localToUtc", "hex_date_local_to_utc"),
+    // Named zones (T165): `date.rs` of the runtime, with `hex-ffi`.
+    ("Date", "zoneLoad", "hex_export_hex_runtime_zoneLoad"),
+    ("Date", "zoneNameOf", "hex_export_hex_runtime_zoneName"),
+    ("Date", "zoneOffset", "hex_export_hex_runtime_zoneOffset"),
     ("Time", "wallText", "hex_time_text"),
     ("Duration", "nanoText", "hex_duration_text"),
     ("Log", "stamp", "hex_log_stamp"),
