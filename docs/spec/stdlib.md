@@ -208,7 +208,7 @@ type t =
 
 ```rescript
 // The server: one switch answers every route
-let handle = (req: Http.Request.t, route: Routes.t) =>
+let handle = (req: Http.request, route: Routes.t) =>
   switch route {
   | Home => Ok(Http.html(todoPage(store->Store.all)))
   | User({id}) => Ok(Http.html(userPage(store->Store.find(id)->Option.okOr(NotFound)?)))

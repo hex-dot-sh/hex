@@ -83,9 +83,9 @@ Masih di sini (2026-11-14):
 | D168 | diputuskan | `hex test -std -cover` (T235 selesai) |
 | D169 | diputuskan | rincian `Channel.receive` dan `Channel.trySend` (T193 selesai) |
 | D170 | diputuskan | zona waktu bernama di `Date` (T165 selesai) |
-| D171 | diusulkan | rincian T236 (derive yang di-resolve): dikerjakan seperti usulan, menunggu persetujuan |
-| D176 | diusulkan | rincian T172 (route bertipe dan lapisan refleksi): dikerjakan seperti usulan, menunggu persetujuan; tiga pertanyaan terbuka |
-| D177 | diusulkan | atribut derive tanpa namespace (`@get`) pada tipe yang punya derive-nya (usulan Damaera saat T172) |
+| D171 | diputuskan | rincian T236 (derive yang di-resolve; T236 selesai) |
+| D176 | diputuskan | rincian T172 (T172 selesai); T237 menambah `Http.Request.put` dan `head` |
+| D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b): T238, sebelum T179 |
 
 ---
 
@@ -5011,7 +5011,8 @@ Masih di sini (2026-11-14):
   atribut bekerja lewat resolusi biasa (`module_uses`, `uses`). Completion
   di dalam `@deriving(` belum ada.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T236.
-- **Status:** diusulkan (2026-11-24).
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
+  adanya.
 
 ## [2026-11-24] D176. Rincian route bertipe dan lapisan refleksi (T172)
 - **Konteks:** T172 membuat `@deriving(Http.Route)` (D109, D143, ejaan
@@ -5101,7 +5102,11 @@ Masih di sini (2026-11-14):
     tetapi ada alokasi per request. Usulan: konstanta statis di codegen,
     kalau benchmark menunjukkan perlu.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T172.
-- **Status:** diusulkan (2026-11-24).
+- **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui. Spec
+  stdlib §5 diperbaiki menjadi `req: Http.request` (tipe di kode tidak
+  berubah). `Http.Request.put` dan `Http.Request.head` ditambah di T237.
+  Tabel route menjadi konstanta statis hanya kalau benchmark menunjukkan
+  perlu.
 
 ## [2026-11-24] D177. Atribut tanpa namespace pada tipe yang punya derive-nya (usulan Damaera)
 - **Konteks:** muncul saat T172. D151 menetapkan atribut ikut nama derive:
@@ -5132,5 +5137,8 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** reference §8 (paragraf
   atribut), `check.rs` (`derive_attribute`), `resolve.rs` (resolusi
   namespace), dan test snapshot T236.
-- **Status:** diusulkan (2026-11-24). T172 memakai bentuk lengkap, yang
-  sah di kedua aturan.
+- **Status:** diputuskan (Damaera, 2026-11-24): opsi (b). Atribut tanpa
+  titik dicari di skema derive yang ditulis tipe itu; lebih dari satu yang
+  cocok adalah error yang menyebut nama lengkapnya; derive tidak boleh
+  memberi atribut bernama seperti dekorator bahasa; bentuk lengkap tetap
+  sah. Dikerjakan di T238, sebelum T179.

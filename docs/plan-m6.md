@@ -1767,6 +1767,20 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     - `bench/check.sh --stats-only` tanpa regresi;
     - cek Linux arm64 `--quick` (Docker, `CARGO_BUILD_JOBS=2`) lolos,
       karena runtime tersentuh.
+- [ ] **T238: Atribut derive tanpa namespace** (D177 opsi b), sebelum
+  T179: di tipe, konstruktor dan field sebuah tipe dengan `@deriving(X)`,
+  atribut tanpa titik (`@get("/")`, `@key("id")`) dicari di skema derive
+  yang ditulis tipe itu. Satu yang cocok menjadi atribut derive itu;
+  lebih dari satu (`case` milik `Json` dan `Sql`) adalah error yang
+  menyebut kedua nama lengkap. Derive tidak boleh memberi atribut bernama
+  seperti dekorator bahasa (`@deriving`, `@noShow`, `@noEq`, `@stores`,
+  `@onTask`, dan seterusnya). Bentuk lengkap (`@Http.Route.get`) tetap
+  sah. Mengubah reference §8 (paragraf atribut), `check.rs`
+  (`derive_attribute`), `resolve.rs` (resolusi namespace) dan skema
+  atribut di `reflect.rs`. Test: snapshot untuk atribut pendek yang
+  cocok, yang ambigu, yang tidak dimiliki derive mana pun, dan dekorator
+  bahasa yang tetap menang; contoh spec boleh memakai bentuk pendek di
+  tempat yang jelas.
 - [ ] **T178: `hex dev` me-reload browser** (overview):
   - endpoint SSE di build debug, disuntikkan ke halaman `Http.html`;
   - setelah rebuild, browser reload;
@@ -1835,6 +1849,11 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   atau gzip yang sudah dikompres lebih dulu (T159), dan penolakan
   `..` serta symlink keluar. Melayani `htmx.js` dari D134 lewat jalur
   yang sama. Test: snapshot header, rentang, 304, dan path berbahaya.
+- [ ] **T237: `Http.Request.put` dan `head`** (D176): pembuat request
+  untuk `Http.test` seperti `Http.Request.get`, `post`, `patch` dan
+  `delete`, supaya route `PUT` dan jawaban `HEAD` bisa dicoba. Test:
+  `Http.test` untuk route bertipe `@Http.Route.put`, route string `PUT`,
+  dan `HEAD` yang menjawab dengan route `GET` tanpa body; contoh doc.
 - [ ] **T217: Middleware dasar** (D135): `Middleware.recover` (panic di
   handler menjadi 500 tanpa mematikan server, dan tercatat di `Log`),
   `requestId`, `cors`, `csrf` (token dalam cookie dari T212, dicek di
