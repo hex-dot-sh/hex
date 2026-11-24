@@ -1,6 +1,6 @@
 ---
 source: crates/hex-syntax/tests/parser.rs
-expression: "dump(\"@deriving(json)\\nConsole.log(1)\\n@noShow pub\\nlet a = 1\\n\")"
+expression: "dump(\"@deriving(Json)\\nConsole.log(1)\\n@noShow pub\\nlet a = 1\\n\")"
 ---
 @noShow
 (let pub a 1)

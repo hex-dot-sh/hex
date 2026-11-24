@@ -1,0 +1,86 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\\n         @deriving(Jsn)\\ntype a = {x: int}\\n\\\n         @deriving(Describe, Http, Eq, \\\"Json\\\")\\ntype b = {x: int}\\n\\\n         @deriving(Json)\\nlet c = 1\\n\\\n         @deriving\\ntype d = {x: int}\\n\\\n         type e = {@Jsn.key(\\\"y\\\") x: int, @Http.get w: int}\\n\\\n         @Json.key(\\\"y\\\")\\nlet f = 1\\n\")"
+---
+c: int
+f: int
+
+error: cannot find derive `Jsn`
+ --> test.hex:4:11
+  |
+4 | @deriving(Jsn)
+  |           ^^^ not found
+  |
+  = help: did you mean `Json`?
+
+error: cannot find derive `Jsn`
+  --> test.hex:12:12
+   |
+12 | type e = {@Jsn.key("y") x: int, @Http.get w: int}
+   |            ^^^ not found
+   |
+   = help: did you mean `Json`?
+
+error: `Describe` is not a derive
+ --> test.hex:6:11
+  |
+6 | @deriving(Describe, Http, Eq, "Json")
+  |           ^^^^^^^^ a trait without a derive
+  |
+  = help: implement it by hand with `impl Describe for ... = { ... }`; deriving a trait of your own comes later (§8)
+
+error: `Http` is not a derive
+ --> test.hex:6:21
+  |
+6 | @deriving(Describe, Http, Eq, "Json")
+  |                     ^^^^ a module that declares no derive
+  |
+  = help: Hex derives `From`, `Json`, `Sql` and `Flag` (§8)
+
+error: `Eq` needs no deriving
+ --> test.hex:6:27
+  |
+6 | @deriving(Describe, Http, Eq, "Json")
+  |                           ^^ automatic
+  |
+  = help: Eq, Ord, Hash and Show come with every type (§8); remove it
+
+error: expected the name of a derive
+ --> test.hex:6:31
+  |
+6 | @deriving(Describe, Http, Eq, "Json")
+  |                               ^^^^^^ not a name
+  |
+  = help: write `@deriving(Json)`
+
+error: `@deriving` belongs on a type
+ --> test.hex:8:1
+  |
+8 | @deriving(Json)
+  | ^^^^^^^^^^^^^^^ not a type
+  |
+  = help: write `@deriving(Json)` on the line above a type
+
+error: `@deriving` needs a derive
+  --> test.hex:10:1
+   |
+10 | @deriving
+   | ^^^^^^^^^ nothing to derive
+   |
+   = help: name one, as in `@deriving(Json)`
+
+error: unknown attribute `@Http.get`
+  --> test.hex:12:33
+   |
+12 | type e = {@Jsn.key("y") x: int, @Http.get w: int}
+   |                                 ^^^^^^^^^ `Http` is not a derive
+   |
+   = help: Hex derives `From`, `Json`, `Sql` and `Flag` (§8)
+
+error: unknown attribute `@Json.key`
+  --> test.hex:13:1
+   |
+13 | @Json.key("y")
+   | ^^^^^^^^^^^^^^ not an attribute Hex knows
+   |
+   = help: an attribute of a derive goes on a type that has the derive, or on its fields, as `@Json.key` with `@deriving(Json)`

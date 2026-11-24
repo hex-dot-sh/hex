@@ -1584,7 +1584,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   di atas streaming `Http.html` (T129) untuk SSE dan multipart. `hx-ws`
   menunggu T214. Test: snapshot render,
   contoh SSE dan multipart dengan `Http.test`, dan `examples/m6`.
-- [ ] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
+- [x] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
   sebelum T172 dan T179:
   - `@deriving` menerima nama yang di-resolve seperti nama lain (paket
     sendiri, `hex.toml`, bawaan; D144): trait, atau modul yang
@@ -1607,6 +1607,59 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   tanpa derive, derive ganda dan derive bersama `impl` tangan;
   `cargo test` penuh; `examples/m1`, `todo-api`, `m4` dan `m5` dengan
   kedua backend.
+
+  Catatan hasil (2026-11-24):
+  - **Resolusi:** resolver me-resolve tiap nama di `@deriving(...)` dan
+    namespace tiap atribut bertitik yang diawali huruf besar (`@Json.key`
+    menjadi `Json`) di Ns modul, seperti nama modul lain: scope dulu
+    (trait `From` di prelude), lalu paket sendiri, `hex.toml` dan bawaan.
+    Hasilnya di `Resolution::derive_uses` dan `attribute_uses`; modul
+    dimuat karena namanya disebut. Compiler mengenali derive dari
+    definisi hasil resolve (`Resolution::derive_of`: trait `From` dan
+    modul `Json`, `Sql`, `Flag` milik stdlib), jadi `[modules]` berlaku
+    (`@deriving(HexSql)`, `@HexSql.column`). Daftar string di
+    `check.rs`, `derives_json`/`derives_sql`/`derives_flags`/
+    `derives_from` dan pemuatan diam-diam `Json`/`Sql` di `resolve.rs`
+    hilang. Skema atribut per derive (nama dan tempat) ada di
+    `Derive::attributes`; derive membaca atributnya lewat
+    `Resolution::attribute`, bukan teks.
+  - **Parser:** segmen dekorator boleh huruf besar (`@Json.key`, nanti
+    `@Http.Route.get`).
+  - **Aturan D152:** derive dicek sendiri-sendiri tanpa urutan; nama
+    ganda (juga di dua baris `@deriving`), `@deriving(From)` bersama
+    `impl From<...>` tangan, atribut tanpa derive pemiliknya, atribut di
+    tempat yang salah (`@Json.key` di tipe), dan nilai yang bentrok
+    dengan `toJson`/`userToSql` turunan adalah error. Tidak ada derive
+    yang menyalakan derive lain.
+  - **Error baru** (snapshot `check__derive_spellings_before_d151`,
+    `check__derive_names_are_resolved`, `check__derives_on_one_type`,
+    `check__derived_function_names_clash`,
+    `modules__a_file_of_the_package_hides_a_derive`): ejaan lama ("unknown
+    derive `json`", "now written `Json`"; "`@json.key` belongs to no
+    derive here", "write `@Json.key`, with `@deriving(Json)`"), "cannot
+    find derive `Jsn`" dengan saran, "`Describe` is not a derive",
+    "`Json` is derived twice", "`From` is both derived and implemented by
+    hand", "`@Json.key` goes on a field", dan nama bukan derive di
+    `@deriving` atau `@deriving` di luar tipe.
+  - **LSP:** go-to-definition dan hover pada nama derive dan namespace
+    atribut lewat resolusi biasa (test `ide`); completion di
+    `@deriving(` belum.
+  - **Diganti** (di luar `crates/`): spec 23 nama derive dan 18 atribut,
+    `lib/` 11 dan 5, `examples/`, `bench/`, README dan CLAUDE.md 16.
+    Reference §8 mendapat paragraf resolusi dan aturan D152, dan sketsa
+    D150. `@deriving(route)`, `@deriving(table)`, `@route.*` dan
+    `@table.*` tetap untuk T172 dan T179. Test paket
+    `deriving_uses_the_built_in_modules_whatever_their_names` sekarang
+    menulis `@deriving(HexSql)` dan memeriksa bahwa `@deriving(Sql)`
+    di paket dengan `src/sql.hex` sendiri adalah error.
+  - **Rincian diusulkan:** D171 (`Flag`, bentuk error, umur ejaan lama,
+    `From` bersama `impl` mana pun, bentrok nama, pesan dengan nama
+    bawaan).
+  - **Cek:** `cargo fmt`, `cargo clippy` dan `cargo test` penuh lolos
+    (2026-11-24, macOS), termasuk e2e `examples/m1`, `todo-api`, `m4` dan
+    `m5` dengan Cranelift dan `--release` (LLVM); `examples/site` ter-build.
+    Codegen hanya berubah di komentar dan runtime tidak tersentuh, jadi
+    `bench/check.sh --stats-only` dan cek Linux tidak dijalankan.
 - [ ] **T172: Route bertipe** (D109, D143; ejaan D151):
   - **`@deriving(Http.Route)`**, dengan atribut `@Http.Route.get`,
     `@Http.Route.post` dan seterusnya (D151; sesudah T236):

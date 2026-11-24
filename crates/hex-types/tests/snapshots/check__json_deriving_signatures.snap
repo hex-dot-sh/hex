@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"@deriving(json)\\ntype t = {id: int, title: string}\\n\\\n         @deriving(json)\\ntype patch = {title?: string}\\n\\\n         @deriving(json)\\ntype rec tree = Leaf | Node(tree, int, tree)\\n\\\n         let write = toJson\\n\\\n         let read = fromJson\\n\\\n         let patched = patchFromJson(Json.null)\\n\\\n         let all = (xs: array<t>) => Json.array(xs, toJson)\\n\\\n         let leaf = treeToJson(Leaf)\\n\")"
+expression: "dump(\"@deriving(Json)\\ntype t = {id: int, title: string}\\n\\\n         @deriving(Json)\\ntype patch = {title?: string}\\n\\\n         @deriving(Json)\\ntype rec tree = Leaf | Node(tree, int, tree)\\n\\\n         let write = toJson\\n\\\n         let read = fromJson\\n\\\n         let patched = patchFromJson(Json.null)\\n\\\n         let all = (xs: array<t>) => Json.array(xs, toJson)\\n\\\n         let leaf = treeToJson(Leaf)\\n\")"
 ---
 write: t => Json.t
 read: Json.t => result<t, Json.decodeError>

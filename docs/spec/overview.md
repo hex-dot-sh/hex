@@ -42,7 +42,7 @@ Syntax follows ReScript, and the type system is OCaml's core. Everything is an e
 
 - `let` bindings, `switch` with guards, braces for blocks, no semicolons.
 - Pipe-first `->`, labeled arguments `~port=8080`, generics written as `option<'a>`.
-- Decorators such as `@deriving(json)` and `@json.key("id")` for compile-time metadata.
+- Decorators such as `@deriving(Json)` and `@Json.key("id")` for compile-time metadata.
 
 Source files use the `.hex` extension, and each file is a module.
 
@@ -95,11 +95,11 @@ Mutable state shared between tasks lives in `Shared` values. Cycles can form onl
 Hex has no exceptions and no effect annotations: failure is a value of type `result`, and io needs no marking, because the runtime suspends a task whenever it waits.
 
 - There is no null and no exception: absence is `option<'a>` and failure is `result<'a, 'e>`.
-- `?` returns early with a `result`'s error, converting it through the `From` trait; `@deriving(from)` writes those conversions for wrapper error types.
+- `?` returns early with a `result`'s error, converting it through the `From` trait; `@deriving(From)` writes those conversions for wrapper error types.
 - `panic` is for bugs only: it stops the current task and is not tracked in types. In a server, that one request fails with a 500 and the rest keep running; in `main`, the program exits with status 101.
 
 ```rescript
-@deriving(from)
+@deriving(From)
 type loadError = ReadFailed(Fs.fsError) | ParseFailed(configError)
 
 let loadConfig = (path: string): result<config, loadError> => {
@@ -156,7 +156,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex doc` | Documentation generated from pub items and doc comments |
 | `hex lsp` | Language server for editors |
 
-The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[hex::export]`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
+The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[hex::export]`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
 
 ## Performance plan
 

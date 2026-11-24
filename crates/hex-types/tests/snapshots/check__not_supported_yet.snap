@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\\n         impl Show for int = {\\n  let show = (n: int) => \\\"n\\\"\\n}\\n\\\n         @deriving(json)\\ntype a = {x: int}\\n\\\n         @deriving(from, sql, eq, nope)\\ntype b = Wrap(string)\\n\\\n         type c = {@json.key(\\\"id\\\") x: int}\\n\\\n         @memo\\nlet e = 1\\n\")"
+expression: "dump(\"trait Describe = {\\n  let describe: self => string\\n}\\n\\\n         impl Show for int = {\\n  let show = (n: int) => \\\"n\\\"\\n}\\n\\\n         @deriving(Json)\\ntype a = {x: int}\\n\\\n         @deriving(From, Sql, eq, nope)\\ntype b = Wrap(string)\\n\\\n         type c = {@Json.key(\\\"id\\\") x: int}\\n\\\n         @memo\\nlet e = 1\\n\")"
 ---
 e: int
 
@@ -15,20 +15,20 @@ error: a program cannot implement `Show` for `int`
 error: `eq` needs no deriving
  --> test.hex:9:22
   |
-9 | @deriving(from, sql, eq, nope)
+9 | @deriving(From, Sql, eq, nope)
   |                      ^^ automatic
   |
   = help: Eq, Ord, Hash and Show come with every type (§8); remove it
 
-error: cannot derive `nope`
+error: unknown derive `nope`
  --> test.hex:9:26
   |
-9 | @deriving(from, sql, eq, nope)
-  |                          ^^^^ unknown deriving
+9 | @deriving(From, Sql, eq, nope)
+  |                          ^^^^ not a derive
   |
-  = help: Hex derives `from`, `json`, `flags` and `sql` (§8)
+  = help: a derive is named by its trait or module, as in `@deriving(Json)`; Hex derives `From`, `Json`, `Sql` and `Flag` (§8)
 
-error: `@deriving(sql)` is for records
+error: `@deriving(Sql)` is for records
   --> test.hex:10:6
    |
 10 | type b = Wrap(string)
@@ -36,13 +36,13 @@ error: `@deriving(sql)` is for records
    |
    = help: a row is a record, as in `type user = {id: int, name: string}`; a variant without payloads can be a field of one
 
-error: `@json.key` needs `@deriving(json)`
+error: `@Json.key` belongs to no derive here
   --> test.hex:11:11
    |
-11 | type c = {@json.key("id") x: int}
-   |           ^^^^^^^^^^^^^^^ this type does not derive JSON
+11 | type c = {@Json.key("id") x: int}
+   |           ^^^^^^^^^^^^^^^ this type does not derive `Json`
    |
-   = help: add `@deriving(json)` above the type, or remove the attribute
+   = help: add `@deriving(Json)` above the type, or remove the attribute
 
 error: unknown attribute `@memo`
   --> test.hex:12:1
@@ -50,4 +50,4 @@ error: unknown attribute `@memo`
 12 | @memo
    | ^^^^^ not an attribute Hex knows
    |
-   = help: Hex has `@deriving(from)`, `@deriving(flags)`, `@deriving(json)`, `@noShow` and `@noEq`
+   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`

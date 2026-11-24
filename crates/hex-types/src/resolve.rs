@@ -327,16 +327,23 @@ pub struct Resolution {
     pub gives_back: HashMap<DefId, usize>,
     /// `Error.t`, once the program uses the `Error` module (D16).
     pub error_type: Option<DefId>,
-    /// The functions `@deriving(json)` writes, with the span of their
+    /// What each name in `@deriving(...)` stands for, by the span of its
+    /// path (D151): a trait, or a module that may declare a derive. A name
+    /// that is not found is absent, and was reported.
+    pub derive_uses: HashMap<Span, DefId>,
+    /// The derive that each attribute named after one, such as
+    /// `@Json.key`, belongs to, by the span of the attribute (D151).
+    pub attribute_uses: HashMap<Span, DefId>,
+    /// The functions `@deriving(Json)` writes, with the span of their
     /// type's name and whether they write JSON (`toJson`) or read it
     /// (`fromJson`).
     pub json_values: HashMap<DefId, (Span, bool)>,
-    /// The `Json` module, once a type derives `json` (T61).
+    /// The `Json` module, once a type derives `Json` (T61).
     pub json_module: Option<DefId>,
-    /// The functions `@deriving(sql)` writes (T132): `toSql` and `fromSql`,
+    /// The functions `@deriving(Sql)` writes (T132): `toSql` and `fromSql`,
     /// as `json_values` has them.
     pub sql_values: HashMap<DefId, (Span, bool)>,
-    /// The `Sql` module, once a type derives `sql`.
+    /// The `Sql` module, once a type derives `Sql`.
     pub sql_module: Option<DefId>,
     /// The test functions of `.test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
@@ -367,7 +374,120 @@ pub struct Resolution {
     pub module_at: Option<DefId>,
 }
 
+/// A derive the compiler writes (reference §8, D151). Each is named by
+/// what declares it, resolved like any other name: the trait `From` of the
+/// prelude, or the module `Json`, `Sql` or `Flag` of the stdlib.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Derive {
+    From,
+    Json,
+    Sql,
+    Flag,
+}
+
+/// Where an attribute of a derive goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Type,
+    Field,
+}
+
+impl Derive {
+    pub const ALL: [Derive; 4] = [Derive::From, Derive::Json, Derive::Sql, Derive::Flag];
+
+    /// The name it is declared with, and written with in `@deriving(...)`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Derive::From => "From",
+            Derive::Json => "Json",
+            Derive::Sql => "Sql",
+            Derive::Flag => "Flag",
+        }
+    }
+
+    /// Its spelling before D151: `@deriving(Json)`, `@Json.key`.
+    pub fn old_name(self) -> &'static str {
+        match self {
+            Derive::From => "from",
+            Derive::Json => "json",
+            Derive::Sql => "sql",
+            Derive::Flag => "flags",
+        }
+    }
+
+    /// The namespace its attributes had before D151: `@Flag.name`.
+    pub fn old_namespace(self) -> &'static str {
+        match self {
+            Derive::Flag => "flag",
+            other => other.old_name(),
+        }
+    }
+
+    /// Its attributes, each with where it goes (D150 point 5: a schema per
+    /// derive). Each derive checks their arguments.
+    pub fn attributes(self) -> &'static [(&'static str, Place)] {
+        match self {
+            Derive::From => &[],
+            Derive::Json => &[
+                ("case", Place::Type),
+                ("key", Place::Field),
+                ("skip", Place::Field),
+                ("default", Place::Field),
+                ("string", Place::Field),
+            ],
+            Derive::Sql => &[("case", Place::Type), ("column", Place::Field)],
+            Derive::Flag => &[
+                ("name", Place::Field),
+                ("short", Place::Field),
+                ("help", Place::Field),
+                ("rest", Place::Field),
+            ],
+        }
+    }
+}
+
 impl Resolution {
+    /// The derive that `id` declares: the stdlib's own trait `From` and
+    /// modules `Json`, `Sql` and `Flag`, whatever name a program gives them
+    /// (`[modules]` in `hex.toml`). A module of the program with one of
+    /// those names declares none.
+    pub fn derive_of(&self, id: DefId) -> Option<Derive> {
+        let def = self.def(id);
+        let stdlib = def.file == PRELUDE_FILE || self.stdlib_files.contains(&def.file);
+        if !stdlib {
+            return None;
+        }
+        match (def.kind, def.name.as_str()) {
+            (DefKind::Trait, "From") => Some(Derive::From),
+            (DefKind::Module, "Json") if def.span.is_none() => Some(Derive::Json),
+            (DefKind::Module, "Sql") if def.span.is_none() => Some(Derive::Sql),
+            (DefKind::Module, "Flag") if def.span.is_none() => Some(Derive::Flag),
+            _ => None,
+        }
+    }
+
+    /// The derives `@deriving(...)` lists in `decorators`, with the span of
+    /// each name, in order; names that are not derives are left out.
+    pub fn derives(&self, decorators: &[Decorator]) -> Vec<(DefId, Derive, Span)> {
+        let mut out = Vec::new();
+        for path in deriving_paths(decorators) {
+            let Some(&id) = self.derive_uses.get(&path.span) else {
+                continue;
+            };
+            if let Some(derive) = self.derive_of(id) {
+                out.push((id, derive, path.span));
+            }
+        }
+        out
+    }
+
+    /// The derive and the name of the attribute `decorator`, as in
+    /// `(Json, "key")` for `@Json.key`, when it is one of a derive.
+    pub fn attribute<'d>(&self, decorator: &'d Decorator) -> Option<(Derive, &'d str)> {
+        let id = self.attribute_uses.get(&decorator.span)?;
+        Some((self.derive_of(*id)?, decorator.name.last().text.as_str()))
+    }
+
     /// How a type is named from code in `file`: `t` in its own module,
     /// `Store.t` from another file, and `Http.Route.t` for one in a nested
     /// module.
@@ -1735,7 +1855,7 @@ impl<'a> Resolver<'a> {
 
     /// The stdlib module `name` itself: what the stdlib means by the name,
     /// what `[modules]` renames, and what the compiler's own code uses
-    /// (`@deriving(sql)`, the test runner). It is loaded under its name
+    /// (`@deriving(Sql)`, the test runner). It is loaded under its name
     /// when nothing else in the program has it, and apart from the
     /// program's module otherwise: a file or directory of the program, or
     /// a dependency mounted under that name.
@@ -2416,6 +2536,7 @@ impl<'a> Resolver<'a> {
             }
             ItemKind::Type(type_item) => {
                 self.type_item(type_item);
+                self.derive_names(item, type_item);
                 self.derived_values(item, type_item);
                 for def in &type_item.defs {
                     if let Some(&id) = self.res.bindings.get(&def.name.span) {
@@ -2474,43 +2595,126 @@ impl<'a> Resolver<'a> {
         self.visibility = outer;
     }
 
-    /// The functions `@deriving(json)` writes (§8): `toJson` and `fromJson`
-    /// for a type `t`, `createToJson` and `createFromJson` for `create`.
-    /// The checker gives them their types (T61). Deriving loads `Json`, so
-    /// their types can name `Json.t`.
-    fn derived_values(&mut self, item: &Item, type_item: &TypeItem) {
-        // `@deriving(json)`: `toJson` and `fromJson`; `@deriving(sql)`:
-        // `toSql` and `fromSql` (T132).
-        for (derive, module, to, from) in [
-            ("json", "Json", "ToJson", "FromJson"),
-            ("sql", "Sql", "ToSql", "FromSql"),
-        ] {
-            let found = item.decorators.iter().find_map(|d| {
-                let derives = matches!(d.name.segments.as_slice(), [n] if n.text == "deriving");
-                d.args.iter().flatten().find(|arg| {
-                    derives
-                        && matches!(&arg.kind, ExprKind::Var(path)
-                            if matches!(path.segments.as_slice(), [n] if n.text == derive))
+    /// Resolves the names in `@deriving(...)` of a type and the derives its
+    /// attributes are named after, as in `@Json.key` (D151): like any
+    /// other name (D144), so a module is loaded because a derive names it
+    /// (D138). The checker tells which are derives.
+    fn derive_names(&mut self, item: &Item, type_item: &TypeItem) {
+        for path in deriving_paths(&item.decorators) {
+            if let Some(id) = self.derive_name(&path.segments) {
+                self.res.derive_uses.insert(path.span, id);
+            }
+        }
+        let fields = type_item.defs.iter().flat_map(|def| match &def.body {
+            TypeBody::Record(entries) => entries.iter().collect::<Vec<_>>(),
+            TypeBody::Variant(constructors) => constructors
+                .iter()
+                .filter_map(|c| match &c.payload {
+                    Some(Payload::Record(entries)) => Some(entries),
+                    _ => None,
                 })
-            });
-            let Some(found) = found else {
-                continue;
-            };
-            let loaded = if derive == "json" {
-                &mut self.res.json_module
-            } else {
-                &mut self.res.sql_module
-            };
-            if loaded.is_none() {
-                // The compiler's own `Json` and `Sql`, not a module of the
-                // program with that name.
-                if let FileState::Done(def) = self.stdlib_module(module, found.span) {
-                    if derive == "json" {
-                        self.res.json_module = Some(def);
-                    } else {
-                        self.res.sql_module = Some(def);
-                    }
+                .flatten()
+                .collect(),
+            TypeBody::Alias(_) => Vec::new(),
+        });
+        let field_decorators = fields.filter_map(|entry| match entry {
+            RecordEntry::Field(field) => Some(&field.decorators),
+            _ => None,
+        });
+        let decorators: Vec<&Decorator> = item
+            .decorators
+            .iter()
+            .chain(field_decorators.flatten())
+            .filter(|d| is_namespaced(d))
+            .collect();
+        for decorator in decorators {
+            let segments = &decorator.name.segments;
+            let namespace = &segments[..segments.len() - 1];
+            if let Some(id) = self.derive_name(namespace) {
+                self.res.attribute_uses.insert(decorator.span, id);
+            }
+        }
+    }
+
+    /// What the derive name `segments` stands for: a trait or a module,
+    /// looked for as a module name is.
+    fn derive_name(&mut self, segments: &[Name]) -> Option<DefId> {
+        let [name] = segments else {
+            let id = self.module(segments)?;
+            let last = segments.last()?;
+            self.note_module(last, id);
+            if self.res.defs[id.0 as usize].kind == DefKind::Trait {
+                self.res.uses.insert(last.span, id);
+            }
+            return Some(id);
+        };
+        let id = match self.find(Ns::Module, &name.text) {
+            Some(id) => id,
+            None => match self.rooted(std::slice::from_ref(&name.text), name.span) {
+                FileState::Done(id) | FileState::Loading(id) => id,
+                FileState::Dir => {
+                    let text = &name.text;
+                    self.report(
+                        Diagnostic::error(format!("`{text}` is a package of modules"), name.span)
+                            .with_label("not a derive")
+                            .with_help(
+                                "a derive is a trait, or a module that declares one, \
+                                 as in `@deriving(Json)`",
+                            ),
+                    );
+                    return None;
                 }
+                FileState::Missing => {
+                    let text = &name.text;
+                    let mut candidates: Vec<&str> = Derive::ALL.iter().map(|d| d.name()).collect();
+                    candidates.extend(
+                        self.scopes
+                            .iter()
+                            .flat_map(|scope| scope.modules.iter())
+                            .filter(|(_, id)| self.res.defs[id.0 as usize].kind == DefKind::Trait)
+                            .map(|(n, _)| n.as_str()),
+                    );
+                    let help = match closest(text, candidates) {
+                        Some(c) => format!("did you mean `{c}`?"),
+                        None => "the derives are `From`, `Json`, `Sql` and `Flag` (§8)".to_string(),
+                    };
+                    self.report(
+                        Diagnostic::error(format!("cannot find derive `{text}`"), name.span)
+                            .with_label("not found")
+                            .with_help(help),
+                    );
+                    return None;
+                }
+            },
+        };
+        self.note_module(name, id);
+        if self.res.defs[id.0 as usize].kind == DefKind::Trait {
+            self.res.uses.insert(name.span, id);
+        }
+        Some(id)
+    }
+
+    /// The functions `@deriving(Json)` writes (§8): `toJson` and `fromJson`
+    /// for a type `t`, `createToJson` and `createFromJson` for `create`;
+    /// those of `@deriving(Sql)`: `toSql` and `fromSql` (T132). The
+    /// checker gives them their types (T61). Their module is the one the
+    /// derive names, loaded by [`Resolver::derive_names`].
+    fn derived_values(&mut self, item: &Item, type_item: &TypeItem) {
+        let mut done = Vec::new();
+        for (id, derive, at) in self.res.derives(&item.decorators) {
+            let (to, from) = match derive {
+                Derive::Json => ("ToJson", "FromJson"),
+                Derive::Sql => ("ToSql", "FromSql"),
+                Derive::From | Derive::Flag => continue,
+            };
+            // Named twice is an error (D152), and declares them once.
+            if done.contains(&derive) {
+                continue;
+            }
+            done.push(derive);
+            match derive {
+                Derive::Json => self.res.json_module = Some(id),
+                _ => self.res.sql_module = Some(id),
             }
             for def in &type_item.defs {
                 let prefix = if def.name.text == "t" {
@@ -2530,8 +2734,9 @@ impl<'a> Resolver<'a> {
                         mutable: false,
                         top_level: true,
                     };
+                    self.derived_clash(&name, def.name.span, Some((derive, at)));
                     let id = self.new_def(&name, kind, None);
-                    let values = if derive == "json" {
+                    let values = if derive == Derive::Json {
                         &mut self.res.json_values
                     } else {
                         &mut self.res.sql_values
@@ -3193,11 +3398,68 @@ impl<'a> Resolver<'a> {
     }
 
     fn bind_from(&mut self, binder: &Binder, start: usize) {
+        for (name, _, span) in &binder.names[start..] {
+            self.derived_clash(name, *span, None);
+        }
         let names: Vec<(String, DefId)> = binder.names[start..]
             .iter()
             .map(|(name, id, _)| (name.clone(), *id))
             .collect();
         self.scope().values.extend(names);
+    }
+
+    /// Reports a value of this scope named as a function a derive writes,
+    /// as `toJson` (D152): `name` is bound at `span`, after the derive or,
+    /// with `derive`, before it.
+    fn derived_clash(&mut self, name: &str, span: Span, derive: Option<(Derive, Span)>) {
+        let found = self.scope().values.iter().rev().find(|(n, _)| n == name);
+        let Some(&(_, earlier)) = found else {
+            return;
+        };
+        let derived = |id: &DefId| {
+            if self.res.json_values.contains_key(id) {
+                Some(Derive::Json)
+            } else if self.res.sql_values.contains_key(id) {
+                Some(Derive::Sql)
+            } else {
+                None
+            }
+        };
+        let diagnostic = match derive {
+            None => {
+                let Some(derive) = derived(&earlier) else {
+                    return;
+                };
+                let by = derive.name();
+                Diagnostic::error(
+                    format!("`{name}` is already written by `@deriving({by})`"),
+                    span,
+                )
+                .with_label("defined again here")
+                .with_help(format!(
+                    "rename this one; `@deriving({by})` writes `{name}` for its type"
+                ))
+            }
+            Some((derive, at)) => {
+                if derived(&earlier).is_some() {
+                    return;
+                }
+                let Some(first) = self.res.defs[earlier.0 as usize].span else {
+                    return;
+                };
+                let by = derive.name();
+                Diagnostic::error(
+                    format!("`@deriving({by})` writes `{name}`, defined above"),
+                    at,
+                )
+                .with_label(format!("writes `{name}`"))
+                .with_secondary(first, "defined here")
+                .with_help(format!(
+                    "rename that `{name}`: the derive writes it for its type"
+                ))
+            }
+        };
+        self.report(diagnostic);
     }
 
     fn bind_name(&mut self, name: &Name, mutable: bool, top_level: bool, binder: &mut Binder) {
@@ -3494,4 +3756,34 @@ pub(crate) fn suggested_name(help: &str) -> Option<String> {
     let name = help.strip_prefix("did you mean `")?.strip_suffix("`?")?;
     let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     plain.then(|| name.to_string())
+}
+
+/// Whether `decorator` is `@deriving(...)`.
+pub fn is_deriving(decorator: &Decorator) -> bool {
+    matches!(decorator.name.segments.as_slice(), [n] if n.text == "deriving")
+}
+
+/// The names in the `@deriving(...)` of `decorators` that start with a
+/// capital, as in `Json` or `Http.Route`: those resolved as derives.
+pub fn deriving_paths(decorators: &[Decorator]) -> impl Iterator<Item = &Path> {
+    decorators
+        .iter()
+        .filter(|d| is_deriving(d))
+        .flat_map(|d| d.args.iter().flatten())
+        .filter_map(|arg| match &arg.kind {
+            ExprKind::Constructor(path) => Some(path),
+            _ => None,
+        })
+}
+
+/// Whether `decorator` is named after a derive, as in `@Json.key`: two
+/// segments or more, the first with a capital (D151).
+pub fn is_namespaced(decorator: &Decorator) -> bool {
+    let segments = &decorator.name.segments;
+    segments.len() >= 2
+        && segments[0]
+            .text
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
 }

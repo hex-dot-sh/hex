@@ -1,47 +1,47 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"type level = Debug | Info\\n\\\n         type shape = Circle(int) | Dot\\n\\\n         @deriving(flags)\\ntype good = {@flag.short(\\\"p\\\") port: int, level: level, tag: array<string>, @flag.rest files: array<string>}\\n\\\n         @deriving(flags)\\ntype bad = {\\n\\\n           @flag.short(\\\"port\\\") a: int,\\n\\\n           @flag.name(\\\"--b\\\") b: int,\\n\\\n           @flag.help(1) c: int,\\n\\\n           @flag.rest d: array<int>,\\n\\\n           @flag.loud e: int,\\n\\\n           f: array<bool>,\\n\\\n           g: shape,\\n\\\n           help: bool,\\n\\\n           @flag.short(\\\"x\\\") h: int,\\n\\\n           @flag.short(\\\"x\\\") i: int,\\n\\\n           @flag.name(\\\"h\\\") j: int,\\n\\\n         }\\n\\\n         type plain = {@flag.short(\\\"q\\\") quiet: bool}\\n\")"
+expression: "dump(\"type level = Debug | Info\\n\\\n         type shape = Circle(int) | Dot\\n\\\n         @deriving(Flag)\\ntype good = {@Flag.short(\\\"p\\\") port: int, level: level, tag: array<string>, @Flag.rest files: array<string>}\\n\\\n         @deriving(Flag)\\ntype bad = {\\n\\\n           @Flag.short(\\\"port\\\") a: int,\\n\\\n           @Flag.name(\\\"--b\\\") b: int,\\n\\\n           @Flag.help(1) c: int,\\n\\\n           @Flag.rest d: array<int>,\\n\\\n           @Flag.loud e: int,\\n\\\n           f: array<bool>,\\n\\\n           g: shape,\\n\\\n           help: bool,\\n\\\n           @Flag.short(\\\"x\\\") h: int,\\n\\\n           @Flag.short(\\\"x\\\") i: int,\\n\\\n           @Flag.name(\\\"h\\\") j: int,\\n\\\n         }\\n\\\n         type plain = {@Flag.short(\\\"q\\\") quiet: bool}\\n\")"
 ---
 
-error: `@flag.short` needs one letter
- --> test.hex:7:1
-  |
-7 | @flag.short("port") a: int,
-  | ^^^^^^^^^^^^^^^^^^^ expected one letter, as a string
-  |
-  = help: write `@flag.short("p")` for `-p`
-
-error: `@flag.name` needs a name of letters, digits and `-`
- --> test.hex:8:1
-  |
-8 | @flag.name("--b") b: int,
-  | ^^^^^^^^^^^^^^^^^ not a flag name
-  |
-  = help: write it without the dashes, as in `@flag.name("max-conn")`
-
-error: `@flag.help` needs one line of text
- --> test.hex:9:1
-  |
-9 | @flag.help(1) c: int,
-  | ^^^^^^^^^^^^^ expected one string without line breaks
-  |
-  = help: write `@flag.help("the port to listen on")`
-
-error: `@flag.rest` needs an `array<string>`
-  --> test.hex:10:12
-   |
-10 | @flag.rest d: array<int>,
-   |            ^ `d` is not an `array<string>`
-   |
-   = help: write `@flag.rest d: array<string>`
-
-error: unknown attribute `@flag.loud`
+error: unknown attribute `@Flag.loud`
   --> test.hex:11:1
    |
-11 | @flag.loud e: int,
-   | ^^^^^^^^^^ not a flag attribute
+11 | @Flag.loud e: int,
+   | ^^^^^^^^^^ not an attribute of `Flag`
    |
-   = help: the field attributes are `@flag.name`, `@flag.short`, `@flag.help` and `@flag.rest`
+   = help: its attributes are `@Flag.name`, `@Flag.short`, `@Flag.help` and `@Flag.rest`
+
+error: `@Flag.short` needs one letter
+ --> test.hex:7:1
+  |
+7 | @Flag.short("port") a: int,
+  | ^^^^^^^^^^^^^^^^^^^ expected one letter, as a string
+  |
+  = help: write `@Flag.short("p")` for `-p`
+
+error: `@Flag.name` needs a name of letters, digits and `-`
+ --> test.hex:8:1
+  |
+8 | @Flag.name("--b") b: int,
+  | ^^^^^^^^^^^^^^^^^ not a flag name
+  |
+  = help: write it without the dashes, as in `@Flag.name("max-conn")`
+
+error: `@Flag.help` needs one line of text
+ --> test.hex:9:1
+  |
+9 | @Flag.help(1) c: int,
+  | ^^^^^^^^^^^^^ expected one string without line breaks
+  |
+  = help: write `@Flag.help("the port to listen on")`
+
+error: `@Flag.rest` needs an `array<string>`
+  --> test.hex:10:12
+   |
+10 | @Flag.rest d: array<int>,
+   |            ^ `d` is not an `array<string>`
+   |
+   = help: write `@Flag.rest d: array<string>`
 
 error: field `f` cannot be a flag
   --> test.hex:12:1
@@ -65,33 +65,33 @@ error: `help` cannot use `--help`
 14 | help: bool,
    | ^^^^ `--help` shows the help
    |
-   = help: rename the field, or give it another flag with `@flag.name("...")` or `@flag.short("...")`
+   = help: rename the field, or give it another flag with `@Flag.name("...")` or `@Flag.short("...")`
 
 error: `h` and `i` both use the flag `-x`
   --> test.hex:16:18
    |
-15 | @flag.short("x") h: int,
+15 | @Flag.short("x") h: int,
    |                  - `h` uses it too
-16 | @flag.short("x") i: int,
+16 | @Flag.short("x") i: int,
    |                  ^ this is already used
    |
-   = help: rename one of the fields, or give it `@flag.name`
+   = help: rename one of the fields, or give it `@Flag.name`
 
 error: `h` and `j` both use the flag `--h`
   --> test.hex:17:17
    |
-15 | @flag.short("x") h: int,
+15 | @Flag.short("x") h: int,
    |                  - `h` uses it too
 ...
-17 | @flag.name("h") j: int,
+17 | @Flag.name("h") j: int,
    |                 ^ this is already used
    |
-   = help: rename one of the fields, or give it `@flag.name`
+   = help: rename one of the fields, or give it `@Flag.name`
 
-error: `@flag.short` needs `@deriving(flags)`
+error: `@Flag.short` belongs to no derive here
   --> test.hex:19:15
    |
-19 | type plain = {@flag.short("q") quiet: bool}
-   |               ^^^^^^^^^^^^^^^^ this type does not derive `flags`
+19 | type plain = {@Flag.short("q") quiet: bool}
+   |               ^^^^^^^^^^^^^^^^ this type does not derive `Flag`
    |
-   = help: add `@deriving(flags)` above the type, or remove the attribute
+   = help: add `@deriving(Flag)` above the type, or remove the attribute

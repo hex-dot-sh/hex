@@ -4,7 +4,7 @@
 //! `x?` reads the tag of `x`: `Ok` gives its value, `Error` returns from
 //! the function with the error converted to the function's error type.
 //! The conversion is the first that fits, as type checking chose it: none
-//! for the same type, the constructor `@deriving(from)` made for a type
+//! for the same type, the constructor `@deriving(From)` made for a type
 //! that wraps it, or `Error.t`. An error that is already an `Error.t` stays
 //! as it is; any other becomes `Error.make` of its Show.
 //!
@@ -174,7 +174,7 @@ impl Builder<'_, '_> {
         if let Some(func) = self.cx.conversion_impl(from, to, at) {
             return self.let_(Ty::Obj, Value::Call(func, vec![error]));
         }
-        // The constructor `@deriving(from)` made: the one whose only
+        // The constructor `@deriving(From)` made: the one whose only
         // payload is the error's type.
         for ctor in self.cx.constructors(to) {
             let payload = self.payload_types(ctor, to);

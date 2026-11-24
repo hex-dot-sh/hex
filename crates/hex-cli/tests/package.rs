@@ -2421,7 +2421,7 @@ fn a_third_party_driver_has_its_own_dialect() {
     );
 }
 
-const SQLITE_APP: &str = r##"@deriving(sql)
+const SQLITE_APP: &str = r##"@deriving(Sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>}
 
 let everyone = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> => {
@@ -2754,7 +2754,7 @@ fn only_a_program_that_names_sqlite_holds_it() {
     ));
 }
 
-const POSTGRES_APP: &str = r##"@deriving(sql)
+const POSTGRES_APP: &str = r##"@deriving(Sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>, score: option<float>}
 
 let everyone = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> => {
@@ -4264,12 +4264,13 @@ fn a_dependency_takes_the_name_of_a_built_in_module() {
 
 #[test]
 fn deriving_uses_the_built_in_modules_whatever_their_names() {
-    // D138: `@deriving(sql)`, `Sql.rows`, `@deriving(flags)` and
-    // `Flag.parse` mean the built-in `Sql` and `Flag` in a package whose
-    // own `src/sql.hex` and `src/flag.hex` have those names, and which
-    // names the built-in ones `HexSql` and `HexFlag`. The package's own
-    // `rows`, `parse` and the functions the compiler looks for by name
-    // (`rowsWith`, `specs`, `run`) are ordinary functions.
+    // D138, D151: a derive is named like any module, so in a package whose
+    // own `src/sql.hex` and `src/flag.hex` are `Sql` and `Flag`, and which
+    // names the built-in ones `HexSql` and `HexFlag`, the derives are
+    // `@deriving(HexSql)` and `@deriving(HexFlag)`, with `@HexSql.column`.
+    // `HexSql.rows` and `HexFlag.parse` are the built-in functions; the
+    // package's own `rows`, `parse` and the functions the compiler looks
+    // for by name (`rowsWith`, `specs`, `run`) are ordinary functions.
     runtime();
     let root = TempDir::new("mod-derive");
     write_pkg(
@@ -4294,15 +4295,15 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
             ),
             (
                 "src/main.hex",
-                "@deriving(sql)\ntype user = {id: int, name: string}\n\n\
-                 @deriving(flags)\ntype options = {port: int, verbose: bool}\n\n\
+                "@deriving(HexSql)\ntype user = {id: int, @HexSql.column(\"name\") login: string}\n\n\
+                 @deriving(HexFlag)\ntype options = {port: int, @HexFlag.short(\"v\") verbose: bool}\n\n\
                  let rs = (columns: array<string>, rows: array<array<HexSql.value>>): HexSql.resultSet => {\n  \
                  columns,\n  rows,\n  rowsAffected: 0,\n  lastInsertRowid: None,\n}\n\n\
                  pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
                  Console.log(Sql.rows(2))\n  \
                  Console.log(Sql.Mine(\"v\"))\n  \
                  Console.log(Flag.parse(3))\n  \
-                 Console.log(userToSql({id: 1, name: \"Ann\"}))\n  \
+                 Console.log(userToSql({id: 1, login: \"Ann\"}))\n  \
                  let users: array<user> = rs([\"id\", \"name\"], [[HexSql.Int(1), HexSql.Text(\"Ann\")]])->HexSql.rows?\n  \
                  Console.log(users)\n  \
                  let o = HexFlag.parse(args, ~defaults={port: 80, verbose: false})?\n  \
@@ -4310,12 +4311,12 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
             ),
         ],
     );
-    let (status, stdout, stderr) = build_and_run(root.path(), "app", &["--port", "9", "--verbose"]);
+    let (status, stdout, stderr) = build_and_run(root.path(), "app", &["--port", "9", "-v"]);
     assert_eq!(status, Some(0), "{stderr}");
     assert_eq!(
         stdout,
         "own rows 2\nMine(\"v\")\nown parse 3\n[(\"id\", Int(1)), (\"name\", Text(\"Ann\"))]\n\
-         [{id: 1, name: \"Ann\"}]\n{port: 9, verbose: true}\n"
+         [{id: 1, login: \"Ann\"}]\n{port: 9, verbose: true}\n"
     );
     // The error of the built-in `Flag.parse` reaches `main`'s caller as
     // any other.
@@ -4326,6 +4327,25 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
     assert_eq!(ran.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&ran.stderr);
     assert!(stderr.contains("unknown flag --bogus"), "{stderr}");
+
+    // `Sql` and `Flag` are the package's own modules here, which declare
+    // no derive.
+    let main = std::fs::read_to_string(root.path().join("src/main.hex")).unwrap();
+    std::fs::write(
+        root.path().join("src/main.hex"),
+        main.replace("@deriving(HexSql)", "@deriving(Sql)")
+            .replace("@deriving(HexFlag)", "@deriving(Flag)"),
+    )
+    .unwrap();
+    let (status, stderr) = build_in(root.path());
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("`Sql` is not a derive")
+            && stderr.contains("`Flag` is not a derive")
+            && stderr.contains("this package's `Sql` hides the built-in one")
+            && stderr.contains("`@HexSql.column` belongs to no derive here"),
+        "{stderr}"
+    );
 
     // A wrong use of the built-in functions is still caught under their
     // new names.
@@ -4340,7 +4360,7 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
     let (status, stderr) = build_in(root.path());
     assert_eq!(status, Some(1), "{stderr}");
     assert!(
-        stderr.contains("`plain` has no `@deriving(flags)`"),
+        stderr.contains("`plain` has no `@deriving(Flag)`"),
         "{stderr}"
     );
 }
@@ -4350,9 +4370,10 @@ fn error_types_of_built_in_modules_under_other_names() {
     // `fsError` and `flagError` are in `Fs` and `Flag`, not in every file.
     // A package whose own `src/Fs.hex` and `src/Flag.hex` have those names
     // reaches the built-in types and their constructors through the names
-    // `[modules]` gives; its own `NotFound` and `Help` are other things.
-    // What `main` does with the errors does not depend on the names: the
-    // help of `--help` is printed with status 0, and an `Fs` error with 1.
+    // `[modules]` gives, and derives `HexFlag` (D151); its own `NotFound`
+    // and `Help` are other things. What `main` does with the errors does
+    // not depend on the names: the help of `--help` is printed with status
+    // 0, and an `Fs` error with 1.
     runtime();
     let root = TempDir::new("mod-errors");
     write_pkg(
@@ -4368,7 +4389,7 @@ fn error_types_of_built_in_modules_under_other_names() {
             ("src/Flag.hex", "pub type flagError = Help(int)\n"),
             (
                 "src/main.hex",
-                "@deriving(flags)\ntype options = {file: string}\n\n\
+                "@deriving(HexFlag)\ntype options = {file: string}\n\n\
                  let kind = (r: result<string, HexFs.fsError>): string =>\n  \
                  switch r {\n  \
                  | Ok(_) => \"read\"\n  \

@@ -1,27 +1,28 @@
-//! `@deriving(sql)` (stdlib §6, D115, T132).
+//! `@deriving(Sql)` (stdlib §6, D115, T132).
 //!
-//! A record that derives `sql` gets `toSql: t => Sql.named`, its fields as
+//! A record that derives `Sql` gets `toSql: t => Sql.named`, its fields as
 //! named arguments for `:name` placeholders, and `fromSql: (array<string>,
 //! array<Sql.value>) => result<t, Sql.sqlError>`, which `Sql.rows` uses for
 //! each row (`userToSql` and `userFromSql` for a type `user`). The resolver
 //! declared them; this checks that each field can be a column, reads
-//! `@sql.case` and `@sql.column` into an [`SqlField`] per field, and gives
+//! `@Sql.case` and `@Sql.column` into an [`SqlField`] per field, and gives
 //! the functions their types. The compiler writes their bodies.
 
 use hex_syntax::ast::*;
 use hex_syntax::Diagnostic;
 
-use super::json::{decorator_name, rename, string_arg};
+use super::json::{rename, string_arg};
 use super::Checker;
+use crate::resolve::Derive;
 use crate::resolve::{DefId, Ns};
 use crate::types::{CtorPayload, DeclBody, FieldType, Param, Scheme, SqlField};
 use crate::{TyCon, Type};
 
-/// The names `@sql.case` accepts.
+/// The names `@Sql.case` accepts.
 const CASES: [&str; 3] = ["snake_case", "camelCase", "kebab-case"];
 
 impl Checker<'_> {
-    /// Checks the type item `type_item`, which has `@deriving(sql)`.
+    /// Checks the type item `type_item`, which has `@deriving(Sql)`.
     pub(super) fn derive_sql(&mut self, item: &Item, type_item: &TypeItem) {
         let Some((value, error)) = self.sql_types() else {
             return;
@@ -74,19 +75,19 @@ impl Checker<'_> {
         ))
     }
 
-    /// The `@sql.case` of a type, checked.
+    /// The `@Sql.case` of a type, checked.
     fn sql_case(&mut self, decorators: &[Decorator]) -> Option<String> {
         let decorator = decorators
             .iter()
-            .find(|d| decorator_name(d) == "sql.case")?;
+            .find(|d| self.res.attribute(d) == Some((Derive::Sql, "case")))?;
         match string_arg(decorator) {
             Some(case) if CASES.contains(&case.as_str()) => Some(case),
             _ => {
                 self.report(
-                    Diagnostic::error("`@sql.case` needs a case name", decorator.span)
+                    Diagnostic::error("`@Sql.case` needs a case name", decorator.span)
                         .with_label("expected one string")
                         .with_help(
-                            "write `@sql.case(\"snake_case\")`, `\"camelCase\"` or \
+                            "write `@Sql.case(\"snake_case\")`, `\"camelCase\"` or \
                              `\"kebab-case\"`",
                         ),
                 );
@@ -95,7 +96,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks one type of the group; `false` when it cannot derive `sql`.
+    /// Checks one type of the group; `false` when it cannot derive `Sql`.
     fn sql_def(&mut self, id: DefId, def: &TypeDef, case: Option<&str>) -> bool {
         let Some(decl) = self.out.types.get(&id).cloned() else {
             return false;
@@ -103,17 +104,17 @@ impl Checker<'_> {
         if !decl.params.is_empty() {
             self.report(
                 Diagnostic::error(
-                    "`@deriving(sql)` does not allow type parameters",
+                    "`@deriving(Sql)` does not allow type parameters",
                     def.name.span,
                 )
                 .with_label(format!("`{}` has type parameters", decl.name))
-                .with_help("derive `sql` for a concrete record, as in `type user = {id: int}`"),
+                .with_help("derive `Sql` for a concrete record, as in `type user = {id: int}`"),
             );
             return false;
         }
         let DeclBody::Record(fields) = &decl.body else {
             self.report(
-                Diagnostic::error("`@deriving(sql)` is for records", def.name.span)
+                Diagnostic::error("`@deriving(Sql)` is for records", def.name.span)
                     .with_label(format!("`{}` is not a record", decl.name))
                     .with_help(
                         "a row is a record, as in `type user = {id: int, name: string}`; \
@@ -141,37 +142,25 @@ impl Checker<'_> {
         ok
     }
 
-    /// The column of `field`: its `@sql.column`, or its name after
-    /// `@sql.case`; `None` after an error in its attributes.
+    /// The column of `field`: its `@Sql.column`, or its name after
+    /// `@Sql.case`; `None` after an error in its attributes.
     fn sql_column(&mut self, field: &FieldType, case: Option<&str>) -> Option<String> {
         let mut column = rename(&field.name, case);
         let mut ok = true;
         for decorator in &field.attributes {
-            let name = decorator_name(decorator);
-            if !name.starts_with("sql.") {
-                continue;
-            }
-            if name == "sql.column" {
+            // Others are checked with the type's decorators.
+            if self.res.attribute(decorator) == Some((Derive::Sql, "column")) {
                 match string_arg(decorator) {
                     Some(text) if !text.is_empty() => column = text,
                     _ => {
                         self.report(
-                            Diagnostic::error("`@sql.column` needs a column name", decorator.span)
+                            Diagnostic::error("`@Sql.column` needs a column name", decorator.span)
                                 .with_label("expected one string")
-                                .with_help("write `@sql.column(\"user_id\")`"),
+                                .with_help("write `@Sql.column(\"user_id\")`"),
                         );
                         ok = false;
                     }
                 }
-            } else {
-                self.report(
-                    Diagnostic::error(format!("unknown attribute `@{name}`"), decorator.span)
-                        .with_label("not an SQL attribute")
-                        .with_help(
-                            "the field attribute is `@sql.column`; `@sql.case` goes on the type",
-                        ),
-                );
-                ok = false;
             }
         }
         ok.then_some(column)
@@ -224,15 +213,4 @@ impl Checker<'_> {
             _ => false,
         }
     }
-}
-
-/// Whether `decorators` include `@deriving(sql)`.
-pub(super) fn derives_sql(decorators: &[Decorator]) -> bool {
-    decorators.iter().any(|d| {
-        matches!(d.name.segments.as_slice(), [n] if n.text == "deriving")
-            && d.args.iter().flatten().any(|arg| {
-                matches!(&arg.kind, ExprKind::Var(path)
-                    if matches!(path.segments.as_slice(), [n] if n.text == "sql"))
-            })
-    })
 }

@@ -1,13 +1,13 @@
-// @deriving(json) membuat Todo.toJson / Todo.fromJson untuk `t`,
+// @deriving(Json) membuat Todo.toJson / Todo.fromJson untuk `t`,
 // dan Todo.createFromJson / Todo.patchFromJson untuk tipe lainnya.
 
-@deriving(json)
+@deriving(Json)
 pub type t = {id: int, title: string, done: bool}
 
-@deriving(json)
+@deriving(Json)
 pub type create = {title: string}
 
-@deriving(json)
+@deriving(Json)
 pub type patch = {title?: string, done?: bool}
 
 pub type invalid = EmptyTitle | TitleTooLong(int)

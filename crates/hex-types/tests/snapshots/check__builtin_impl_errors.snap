@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"type user = {id: int}\n\nimpl Eq for user = {\n  let equal = (a, b) => a.id == b.id\n}\n\nimpl Eq for user = {\n  let equal = (_, _) => true\n}\n\nimpl Show for user = {\n  let show = u => u.id\n}\n\ntype money = {cents: int}\n\nimpl Ord for money = {\n}\n\ntype bag = {items: array<int>}\n\ntype dbError = Timeout\ntype appError = Db(string)\n\nimpl From<dbError> for appError = {\n  let from = _ => Db(\"a\")\n}\n\nimpl From<dbError> for appError = {\n  let from = _ => Db(\"b\")\n}\n\n@deriving(from)\ntype wrapped = Wrapped(dbError)\n\nimpl From<dbError> for wrapped = {\n  let from = e => Wrapped(e)\n}\n\ntype box<'a> = {value: 'a}\n\nimpl Iterable<'a> for box<'a> where 'a: Eq = {\n  let toArray = b => [b.value]\n}\n\nlet sorted = (xs: array<user>) => xs->Array.toSorted(compare)\nlet lookup = (m: Map.t<user, int>, u: user) => m->Map.get(u)\nlet sum = (a: bag, b: bag) => a + b\nlet walk = (b: bag) => {\n  for x in b {\n    Console.log(x)\n  }\n}\nlet generic = (x: 'a): unit where 'a: Iterable => ()\nlet functions = () => {\n  for f in ({value: (x: int) => x}) {\n    Console.log(f(1))\n  }\n}\n\"#)"
+expression: "dump(r#\"type user = {id: int}\n\nimpl Eq for user = {\n  let equal = (a, b) => a.id == b.id\n}\n\nimpl Eq for user = {\n  let equal = (_, _) => true\n}\n\nimpl Show for user = {\n  let show = u => u.id\n}\n\ntype money = {cents: int}\n\nimpl Ord for money = {\n}\n\ntype bag = {items: array<int>}\n\ntype dbError = Timeout\ntype appError = Db(string)\n\nimpl From<dbError> for appError = {\n  let from = _ => Db(\"a\")\n}\n\nimpl From<dbError> for appError = {\n  let from = _ => Db(\"b\")\n}\n\n@deriving(From)\ntype wrapped = Wrapped(dbError)\n\nimpl From<dbError> for wrapped = {\n  let from = e => Wrapped(e)\n}\n\ntype box<'a> = {value: 'a}\n\nimpl Iterable<'a> for box<'a> where 'a: Eq = {\n  let toArray = b => [b.value]\n}\n\nlet sorted = (xs: array<user>) => xs->Array.toSorted(compare)\nlet lookup = (m: Map.t<user, int>, u: user) => m->Map.get(u)\nlet sum = (a: bag, b: bag) => a + b\nlet walk = (b: bag) => {\n  for x in b {\n    Console.log(x)\n  }\n}\nlet generic = (x: 'a): unit where 'a: Iterable => ()\nlet functions = () => {\n  for f in ({value: (x: int) => x}) {\n    Console.log(f(1))\n  }\n}\n\"#)"
 ---
 sorted: array<user> => array<user>
 lookup: (Map.t<user, int>, user) => option<'a>
@@ -45,16 +45,16 @@ error: `impl Ord for money` does not define `compare`
    |
    = help: add `let compare = ...`, of type `(money, money) => int`
 
-error: `From<dbError>` is implemented twice for `wrapped`
-  --> test.hex:34:16
+error: `From` is both derived and implemented by hand for `wrapped`
+  --> test.hex:36:6
    |
-34 | type wrapped = Wrapped(dbError)
-   |                ^^^^^^^ `@deriving(from)` implements it through `Wrapped`
+33 | @deriving(From)
+   |           ---- and derived here
 ...
 36 | impl From<dbError> for wrapped = {
-   |      ------------- and this `impl` implements it too
+   |      ^^^^^^^^^^^^^ implemented by hand here
    |
-   = help: a program has one conversion for a pair of types: remove the `impl`, or wrap another type in the constructor
+   = help: remove `From` from `@deriving(...)` and write each conversion with an `impl`, or remove this `impl`
 
 error: `user` does not implement `Ord`
   --> test.hex:46:54

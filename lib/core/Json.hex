@@ -412,7 +412,7 @@ let errorText = (error: decodeError): string =>
   | UnknownVariant({path, tag}) => `unknown variant "${tag}" at ${path}`
   }
 
-// `@deriving(json)` (T61). The compiler writes `toJson` and `fromJson`
+// `@deriving(Json)` (T61). The compiler writes `toJson` and `fromJson`
 // for each type; they call the functions below. A reader gets the JSON and
 // the path to it (`$.items[2]`), for the error.
 
@@ -449,7 +449,7 @@ let optional = (value: option<'a>, f: 'a => t): t =>
   | None => Null
   }
 
-// `@json.string` (reference §8).
+// `@Json.string` (reference §8).
 let intText = (value: int): t => Text(`${value}`)
 let floatText = (value: float): t => Text(`${value}`)
 
@@ -523,7 +523,7 @@ let maybeAt = (
     }
   }
 
-// `@json.default(value)`: `fallback` when the key is missing.
+// `@Json.default(value)`: `fallback` when the key is missing.
 let defaultAt = (
   fields: array<(string, node)>,
   key: string,
@@ -639,7 +639,7 @@ let payloadAt = (
   | None => Error(MissingField({path, field: "value"}))
   }
 
-// The forms a fuzz target's values take besides those of `@deriving(json)`
+// The forms a fuzz target's values take besides those of `@deriving(Json)`
 // (T138, D124): `bytes` in base64, a `char` as a one-char string, a
 // tuple as an array, and a `result` as the variant `Ok` or `Error`.
 let bytesAt = (json: t, path: string): result<bytes, decodeError> =>

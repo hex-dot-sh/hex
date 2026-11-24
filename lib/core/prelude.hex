@@ -38,7 +38,7 @@ pub trait Iterable<'a> = {
   let toArray: self => array<'a>
 }
 
-/** What `?` converts errors with: `from` makes a `self` out of an `'a`. `@deriving(from)` writes these. */
+/** What `?` converts errors with: `from` makes a `self` out of an `'a`. `@deriving(From)` writes these. */
 pub trait From<'a> = {
   let from: 'a => self
 }

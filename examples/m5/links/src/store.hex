@@ -1,7 +1,7 @@
 // Saved links, in any database: SQLite for the app, PostgreSQL in a
 // test. Each function takes a `Sql.t<'d>`, the database of any driver.
 
-@deriving(sql)
+@deriving(Sql)
 pub type link = {
   id: int,
   url: string,

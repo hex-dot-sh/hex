@@ -8,7 +8,7 @@
 //
 // Statements are SQL text with the driver's placeholders (`?` in SQLite,
 // `$1` in Postgres), and arguments as `Sql.value`s; `~named` gives `:name`
-// placeholders their values, which `toSql` of `@deriving(sql)` writes
+// placeholders their values, which `toSql` of `@deriving(Sql)` writes
 // (T132). Rows come back as values, which `Sql.rows` turns into records.
 
 /** A value of a column, or of an argument, as Turso's `Value`. */
@@ -370,19 +370,19 @@ pub module Pool = {
 }
 
 /**
-`rows(rs)` returns the rows of `rs` as records of a type with `@deriving(sql)`: each column by the field's name, after `@sql.case` and `@sql.column`. A column that is missing, or holds a value of another type, is `Decode`, naming the column; `NULL` fits only an `option`.
+`rows(rs)` returns the rows of `rs` as records of a type with `@deriving(Sql)`: each column by the field's name, after `@Sql.case` and `@Sql.column`. A column that is missing, or holds a value of another type, is `Decode`, naming the column; `NULL` fits only an `option`.
 
 ## Examples
 
 ```hex ignore
-@deriving(sql)
+@deriving(Sql)
 type todo = {id: int, title: string}
 let todos: result<array<todo>, Sql.sqlError> = Sql.rows(resultSet)
 ```
 */
 pub let rows: resultSet => result<array<'a>, sqlError>
 
-// What `@deriving(sql)` compiles to (T132): `Sql.rows` hands each row to
+// What `@deriving(Sql)` compiles to (T132): `Sql.rows` hands each row to
 // the type's reader.
 pub(package) let rowsWith = (
   rs: resultSet,

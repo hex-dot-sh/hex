@@ -276,7 +276,7 @@ let largest = (xs: array<'a>): option<'a> where 'a: Ord =>
     | _ => Some(x)
     })
 
-@deriving(from, json)
+@deriving(From, Json)
 type appError = Database(dbError) | Network(Http.httpError)
 ```
 
@@ -288,7 +288,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Show` | `${}` interpolation, `Console.log` | Automatically; functions print as `<function>` |
 | `Num` | `+`, `-`, `*`, `/`, `%`, unary `-` | Built-in numeric types; other types by `impl` |
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
-| `From<'a>` | Error conversion used by `?` | `@deriving(from)` or `impl` |
+| `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(route)` |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only.
@@ -313,14 +313,20 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 
 | Annotation | Compiler writes |
 | --- | --- |
-| `@deriving(json)` | `toJson` and `fromJson` (`createFromJson` and so on for types other than `t`) |
-| `@deriving(from)` | `From` implementations for each wrapped error, so `?` converts errors |
-| `@deriving(flags)` | A command-line parser for a record (`--port 8080`) |
-| `@deriving(sql)` | Conversion between database rows and a record |
+| `@deriving(Json)` | `toJson` and `fromJson` (`createFromJson` and so on for types other than `t`) |
+| `@deriving(From)` | `From` implementations for each wrapped error, so `?` converts errors |
+| `@deriving(Flag)` | A command-line parser for a record (`--port 8080`) |
+| `@deriving(Sql)` | Conversion between database rows and a record |
 | `@deriving(table)` | A table for typed queries, and the type of a row to insert |
 | `@deriving(route)` | Routing and links for a variant of HTTP routes |
 
-`@deriving(json)` maps a type field by field with fixed rules. Every field's type must also support JSON, or compilation fails.
+A derive is named by what declares it, and the name is looked for like any other (section 9): a trait, such as `From`, or a module that declares a derive, such as `Json`, which gives both directions. A name that `[modules]` gives a built-in module works too (`@deriving(HexSql)`), and a module of the package named `Json` hides the core one. The attributes of a derive are named after it: `@Json.key` belongs to `@deriving(Json)` (D151).
+
+- **No order:** `@deriving(Json, Sql)` is the same as `@deriving(Sql, Json)` and as two `@deriving` lines. Each derive reads the type alone and is checked on its own, so one that fails leaves the others (D152).
+- **Errors:** a derive named twice on one type; a derive together with an `impl` of the same trait written by hand for the type; and an attribute whose derive the type does not have, such as `@Json.key` without `@deriving(Json)`.
+- **Nothing implied:** a derive never turns on another one. What the annotations of a type say is all that happens to it.
+
+`@deriving(Json)` maps a type field by field with fixed rules. Every field's type must also support JSON, or compilation fails.
 
 | Hex type | JSON |
 | --- | --- |
@@ -337,29 +343,29 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 Attributes adjust the format without a new derive:
 
 ```rescript
-@deriving(json)
-@json.case("snake_case")
+@deriving(Json)
+@Json.case("snake_case")
 type user = {
   userId: int,                          // "user_id"
-  @json.key("full_name") name: string,  // "full_name"
-  @json.skip password?: string,         // never sent; decodes as None
-  @json.default(false) admin: bool,     // false when the key is missing
+  @Json.key("full_name") name: string,  // "full_name"
+  @Json.skip password?: string,         // never sent; decodes as None
+  @Json.default(false) admin: bool,     // false when the key is missing
 }
 ```
 
-- `@json.case` renames every key of a type: `"snake_case"`, `"camelCase"` or `"kebab-case"`.
-- `@json.key(name)` renames one field; `@json.skip` leaves an optional field out; `@json.default(value)` fills a missing key.
-- `@json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53.
+- `@Json.case` renames every key of a type: `"snake_case"`, `"camelCase"` or `"kebab-case"`.
+- `@Json.key(name)` renames one field; `@Json.skip` leaves an optional field out; `@Json.default(value)` fills a missing key.
+- `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53.
 
-`@deriving(sql)` (D115) works on a record: `userToSql(user)` gives its fields as named arguments for `:name` placeholders (`array<(string, Sql.value)>`), and `Sql.rows` reads each row of a result into the record. A column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them (NULL is `None`), or a variant without payloads (the constructor's name as text); any other field is a compile error. Columns are named like the fields; `@sql.case("snake_case")` renames all of a type's columns and `@sql.column(name)` one. A missing column, or a value of another type, is `Sql.Decode`, naming the column.
+`@deriving(Sql)` (D115) works on a record: `userToSql(user)` gives its fields as named arguments for `:name` placeholders (`array<(string, Sql.value)>`), and `Sql.rows` reads each row of a result into the record. A column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them (NULL is `None`), or a variant without payloads (the constructor's name as text); any other field is a compile error. Columns are named like the fields; `@Sql.case("snake_case")` renames all of a type's columns and `@Sql.column(name)` one. A missing column, or a value of another type, is `Sql.Decode`, naming the column.
 
 ```rescript
-@deriving(sql)
-@sql.case("snake_case")
+@deriving(Sql)
+@Sql.case("snake_case")
 type user = {
   id: int,
   fullName: string,                      // column full_name
-  @sql.column("seen") lastSeen?: float,  // NULL reads as None
+  @Sql.column("seen") lastSeen?: float,  // NULL reads as None
 }
 
 let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
@@ -368,7 +374,7 @@ let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
 }
 ```
 
-`@deriving(table)` (D102) works on a record, and makes it a table that `Query` reads and writes: a value of type `Query.table<user>` named by `@table.name`, or like the type without it, and a second type, `userInsert`, without the fields a database fills in. The attributes are `@table.primary`, `@table.uuid`, `@table.default(value)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(type)`. A field holds what a column of `@deriving(sql)` holds, or a `Date.t`; a variant with a payload or a nested record is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
+`@deriving(table)` (D102) works on a record, and makes it a table that `Query` reads and writes: a value of type `Query.table<user>` named by `@table.name`, or like the type without it, and a second type, `userInsert`, without the fields a database fills in. The attributes are `@table.primary`, `@table.uuid`, `@table.default(value)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(type)`. A field holds what a column of `@deriving(Sql)` holds, or a `Date.t`; a variant with a payload or a nested record is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(Sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
 
 ```rescript
 @deriving(table)
@@ -395,14 +401,19 @@ type t =
 - **Checked when compiling:** every `:name` of a path is a field of the record, and two routes that the same request could match are an error. Errors point at the path.
 - **The derive implements `Http.Route` for the type,** a trait with a route's method and path and the reading of a request into a route. `Http.routes`, `Http.href` and `Htmx.request` use it (Standard library tab, section 5). What a route is answered with is not part of the type.
 
-**Custom deriving** comes after v0.1, through compile-time reflection: a derive is ordinary Hex code that reads a type's fields while compiling, and monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
+**Custom deriving** comes after v0.1, through compile-time reflection (D150): a derive is ordinary Hex code that implements a trait from the shape of a type, and `@deriving(Encode)` names that trait. The type of each field stays abstract in the derive and is used only through the traits its `where` names, so the derive is checked once where it is written, and an error for a type that uses it points at the field. Monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
 
 ```rescript
-// Sketch for a later version
-pub let toJson = (value: 'a): Json.t where 'a: Record =>
-  Json.object(
-    Type.fields<'a>()->Array.map(field => (field.name, toJson(field.get(value))))
-  )
+// Sketch for a later version; the syntax is not decided
+pub trait Encode = { let encode: self => Json.t }
+
+derive Encode for 'a where 'a: Record, fields<'a>: Encode = {
+  let encode = value =>
+    Json.object(Type.fields(value)->Fields.map(f => (f.name, encode(f.value))))
+}
+
+@deriving(Encode)
+type user = {id: int, name: string}
 ```
 
 ## 9. Modules and visibility
@@ -482,7 +493,7 @@ Errors are typed and visible in signatures:
 ```rescript
 type dbError = NotFound(int) | Timeout
 
-@deriving(from)
+@deriving(From)
 type appError = Database(dbError) | Config(configError)
 
 let loadUser = (id: int): result<user, dbError> => {

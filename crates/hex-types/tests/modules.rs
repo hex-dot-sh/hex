@@ -89,8 +89,8 @@ fn modules_across_files() {
             ("geometry.hex", GEOMETRY),
             (
                 "user.hex",
-                "@deriving(json)\npub type t = {name: string}\n\
-                 @deriving(json)\npub type create = {name: string}\n",
+                "@deriving(Json)\npub type t = {name: string}\n\
+                 @deriving(Json)\npub type create = {name: string}\n",
             ),
             // The folder is no part of the name.
             ("net/Http.hex", "pub let port = 8080\n"),
@@ -399,6 +399,16 @@ fn a_file_of_the_package_hides_the_stdlib() {
 }
 
 #[test]
+fn a_file_of_the_package_hides_a_derive() {
+    // A derive is named like a module (D151): the package's own `Json`
+    // declares none, and the attributes named after it belong to it.
+    insta::assert_snapshot!(program(
+        "@deriving(Json)\ntype user = {@Json.key(\"n\") name: string}\n",
+        &[("json.hex", "pub let parse = (s: string) => s\n")],
+    ));
+}
+
+#[test]
 fn a_moved_error_type_behind_a_module_of_the_package() {
     // `fsError` and its constructors are in the built-in `Fs`, which this
     // package's own `fs.hex` hides: the hint says how to reach it, and
@@ -443,7 +453,7 @@ fn spreading_types_from_other_files() {
          let ada: admin = {id: 1, name: \"Ada\", perms: []}\n",
         &[(
             "users.hex",
-            "pub type user = {id: int, @json.key(\"full_name\") name: string}\n\
+            "pub type user = {id: int, @Json.key(\"full_name\") name: string}\n\
              pub opaque type token = {value: string}\n",
         )],
     ));

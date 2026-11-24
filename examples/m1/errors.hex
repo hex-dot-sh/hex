@@ -1,4 +1,4 @@
-// result, ?, return, let ... else, @deriving(from).
+// result, ?, return, let ... else, @deriving(From).
 type parseError = Empty | NotANumber(string) | Negative(int)
 
 let parseAge = (s: string): result<int, parseError> => {
@@ -9,7 +9,7 @@ let parseAge = (s: string): result<int, parseError> => {
   Ok(n)
 }
 
-@deriving(from)
+@deriving(From)
 type appError = BadAge(parseError)
 
 let run = (): result<unit, appError> => {

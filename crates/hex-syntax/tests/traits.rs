@@ -36,12 +36,12 @@ fn trait_parameters_and_impl_arguments() {
 #[test]
 fn decorators_on_items_and_fields() {
     insta::assert_snapshot!(dump(
-        "@deriving(json)\n\
-         @json.case(\"snake_case\")\n\
-         type user = {\n  userId: int,\n  @json.key(\"full_name\") name: string,\n  \
-         @json.skip password?: string,\n  @json.default(false) admin: bool,\n  \
-         @json.string @json.key(\"big\") mut id: i64,\n}\n\
-         @deriving(from, json)\ntype appError = Database(dbError) | Network(Http.httpError)\n\
+        "@deriving(Json)\n\
+         @Json.case(\"snake_case\")\n\
+         type user = {\n  userId: int,\n  @Json.key(\"full_name\") name: string,\n  \
+         @Json.skip password?: string,\n  @Json.default(false) admin: bool,\n  \
+         @Json.string @Json.key(\"big\") mut id: i64,\n}\n\
+         @deriving(From, Json)\ntype appError = Database(dbError) | Network(Http.httpError)\n\
          @noShow\ntype secret = string\n"
     ));
 }

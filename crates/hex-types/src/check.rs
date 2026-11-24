@@ -39,7 +39,7 @@
 //!
 //! `x?` gives the `Ok` value of a `result`, or returns its error converted
 //! into the function's error type: the same type, or through a constructor
-//! of a `@deriving(from)` variant (§11, D16). A `result` thrown away in
+//! of a `@deriving(From)` variant (§11, D16). A `result` thrown away in
 //! statement position is an error (D11).
 //!
 //! A closure may change a `let mut` variable declared outside it only when
@@ -77,7 +77,9 @@ mod sql;
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
 use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
-use crate::resolve::{DefId, DefKind, Resolution};
+use crate::resolve::{
+    is_deriving, is_namespaced, DefId, DefKind, Derive, Place, Resolution, PRELUDE_FILE,
+};
 use crate::suggest::closest;
 use crate::types::{
     collect_vars, holds_function, holds_no_eq, overlaps, positional, substitute, CtorPayload,
@@ -131,20 +133,20 @@ pub struct Checked {
     /// The variables of generic definitions, the only ones left in
     /// `expr_types` and `def_types`; monomorphization replaces them.
     pub generic: HashSet<TyVar>,
-    /// Records with `@deriving(flags)` (D39, T59).
+    /// Records with `@deriving(Flag)` (D39, T59).
     pub flags: HashSet<DefId>,
     /// Their fields as flags, after their attributes (D126, T140).
     pub flag_fields: HashMap<DefId, Vec<crate::types::FlagField>>,
-    /// Types with `@deriving(json)`, and the inline records of their
+    /// Types with `@deriving(Json)`, and the inline records of their
     /// constructors, with the JSON form of each field of a record; a
     /// variant has none (T61).
     pub json: HashMap<DefId, Vec<crate::types::JsonField>>,
-    /// The functions `@deriving(json)` writes, with their type and whether
+    /// The functions `@deriving(Json)` writes, with their type and whether
     /// they write JSON (`toJson`) or read it (`fromJson`).
     pub json_values: HashMap<DefId, (DefId, bool)>,
-    /// Records with `@deriving(sql)` and their columns (T132).
+    /// Records with `@deriving(Sql)` and their columns (T132).
     pub sql: HashMap<DefId, Vec<crate::types::SqlField>>,
-    /// The functions `@deriving(sql)` writes, with their type and whether
+    /// The functions `@deriving(Sql)` writes, with their type and whether
     /// they write (`toSql`) or read (`fromSql`).
     pub sql_values: HashMap<DefId, (DefId, bool)>,
     /// The closures given to `Shared.modify`, by span: each gives back the
@@ -386,7 +388,7 @@ struct Checker<'a> {
     /// While checking the array of `Array.sort` or `Array.reverse`, the
     /// function that returns a new array instead (D92), for the help.
     new_form: Option<&'static str>,
-    /// Variants with `@deriving(from)`, which `?` converts errors into
+    /// Variants with `@deriving(From)`, which `?` converts errors into
     /// (D16).
     from_types: HashSet<DefId>,
     /// Calls of `Flag.parse`, checked once their record type is known.
@@ -1023,12 +1025,7 @@ impl Checker<'_> {
             self.type_vars.clear();
             if !stdlib {
                 let on_type = matches!(item.kind, ItemKind::Type(_));
-                self.decorators(
-                    &item.decorators,
-                    derives_json(&item.decorators),
-                    sql::derives_sql(&item.decorators),
-                    on_type,
-                );
+                self.decorators(&item.decorators, on_type);
             }
             match &item.kind {
                 ItemKind::Let(binding) => self.let_binding(binding),
@@ -1075,24 +1072,24 @@ impl Checker<'_> {
                 }
                 ItemKind::Module { items, .. } => self.items(items),
                 ItemKind::Type(type_item) => {
-                    let json = derives_json(&item.decorators);
-                    let sql = sql::derives_sql(&item.decorators);
                     if !stdlib {
-                        let flags = derives_flags(&item.decorators);
-                        self.field_decorators(type_item, json, sql, flags);
+                        self.field_decorators(type_item, &item.decorators);
                     }
                     self.type_item(type_item, &item.decorators);
-                    if json {
-                        self.derive_json(item, type_item);
-                    }
-                    if sql {
-                        self.derive_sql(item, type_item);
-                    }
-                    if derives_from(&item.decorators) {
-                        self.derive_from(type_item);
-                    }
-                    if derives_flags(&item.decorators) {
-                        self.check_flags(type_item);
+                    // Each derive on its own, in no order, and only those
+                    // written (D152): one that fails leaves the others.
+                    let mut done = Vec::new();
+                    for (_, derive, span) in self.res.derives(&item.decorators) {
+                        if done.contains(&derive) {
+                            continue;
+                        }
+                        done.push(derive);
+                        match derive {
+                            Derive::Json => self.derive_json(item, type_item),
+                            Derive::Sql => self.derive_sql(item, type_item),
+                            Derive::From => self.derive_from(type_item, span),
+                            Derive::Flag => self.check_flags(type_item),
+                        }
                     }
                 }
                 ItemKind::Trait { .. } => {}
@@ -1614,10 +1611,11 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks the decorators of an item. `@deriving(from)`, `flags`, `json`
-    /// and `sql` work, with `@json.case` or `@sql.case` on a type that
-    /// derives it. `@noShow` and `@noEq` belong on a type (T102).
-    fn decorators(&mut self, decorators: &[Decorator], json: bool, sql: bool, on_type: bool) {
+    /// Checks the decorators of an item: `@deriving(...)` with the derives
+    /// it names (D151, D152), the attributes of those derives on the type,
+    /// as `@Json.case`, and `@noShow` and `@noEq` on a type (T102).
+    fn decorators(&mut self, decorators: &[Decorator], on_type: bool) {
+        let mut seen: Vec<(DefId, Span)> = Vec::new();
         for decorator in decorators {
             let name: Vec<&str> = decorator
                 .name
@@ -1626,9 +1624,6 @@ impl Checker<'_> {
                 .map(|n| n.text.as_str())
                 .collect();
             let name = name.join(".");
-            if (json && name == "json.case") || (sql && name == "sql.case") {
-                continue;
-            }
             if name == "noShow" || name == "noEq" {
                 if !on_type {
                     self.unsupported_decorator(&name, decorator.span);
@@ -1641,41 +1636,240 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            if name != "deriving" {
+            if decorator.name.segments.len() >= 2 && on_type {
+                self.derive_attribute(decorator, decorators, Place::Type);
+                continue;
+            }
+            if !is_deriving(decorator) {
                 self.unsupported_decorator(&name, decorator.span);
                 continue;
             }
-            for arg in decorator.args.iter().flatten() {
-                let ExprKind::Var(path) = &arg.kind else {
-                    continue;
-                };
-                let derive = path.last().text.as_str();
-                match derive {
-                    "from" | "flags" | "json" | "sql" => {}
-                    "eq" | "ord" | "hash" | "show" | "Eq" | "Ord" | "Hash" | "Show" => {
-                        self.report(
-                            Diagnostic::error(format!("`{derive}` needs no deriving"), arg.span)
-                                .with_label("automatic")
-                                .with_help(
-                                    "Eq, Ord, Hash and Show come with every type (§8); remove it",
-                                ),
-                        );
-                    }
-                    _ => {
-                        self.report(
-                            Diagnostic::error(format!("cannot derive `{derive}`"), arg.span)
-                                .with_label("unknown deriving")
-                                .with_help("Hex derives `from`, `json`, `flags` and `sql` (§8)"),
-                        );
+            if !on_type {
+                self.report(
+                    Diagnostic::error("`@deriving` belongs on a type", decorator.span)
+                        .with_label("not a type")
+                        .with_help("write `@deriving(Json)` on the line above a type"),
+                );
+                continue;
+            }
+            match decorator.args.as_deref() {
+                None | Some([]) => self.report(
+                    Diagnostic::error("`@deriving` needs a derive", decorator.span)
+                        .with_label("nothing to derive")
+                        .with_help("name one, as in `@deriving(Json)`"),
+                ),
+                Some(args) => {
+                    for arg in args {
+                        self.deriving_arg(arg, &mut seen);
                     }
                 }
             }
         }
     }
 
-    /// The attributes of record fields, such as `@json.key("id")`: those of
-    /// a derive the type has are checked by it, the others reported.
-    fn field_decorators(&mut self, type_item: &TypeItem, json: bool, sql: bool, flags: bool) {
+    /// One name in `@deriving(...)` (D151): a trait or a module that
+    /// declares a derive, each once (D152).
+    fn deriving_arg(&mut self, arg: &Expr, seen: &mut Vec<(DefId, Span)>) {
+        let path = match &arg.kind {
+            ExprKind::Constructor(path) => path,
+            ExprKind::Var(path) => {
+                let text = path.last().text.as_str();
+                let old = Derive::ALL.into_iter().find(|d| d.old_name() == text);
+                let diagnostic = if let Some(derive) = old {
+                    let new = derive.name();
+                    Diagnostic::error(format!("unknown derive `{text}`"), arg.span)
+                        .with_label(format!("now written `{new}`"))
+                        .with_help(format!(
+                            "write `@deriving({new})`: a derive is named by its trait or \
+                             module (§8)"
+                        ))
+                } else if matches!(text, "eq" | "ord" | "hash" | "show") {
+                    Diagnostic::error(format!("`{text}` needs no deriving"), arg.span)
+                        .with_label("automatic")
+                        .with_help("Eq, Ord, Hash and Show come with every type (§8); remove it")
+                } else {
+                    Diagnostic::error(format!("unknown derive `{text}`"), arg.span)
+                        .with_label("not a derive")
+                        .with_help(
+                            "a derive is named by its trait or module, as in \
+                             `@deriving(Json)`; Hex derives `From`, `Json`, `Sql` and `Flag` (§8)",
+                        )
+                };
+                self.report(diagnostic);
+                return;
+            }
+            _ => {
+                self.report(
+                    Diagnostic::error("expected the name of a derive", arg.span)
+                        .with_label("not a name")
+                        .with_help("write `@deriving(Json)`"),
+                );
+                return;
+            }
+        };
+        // Not found: already reported.
+        let Some(&id) = self.res.derive_uses.get(&path.span) else {
+            return;
+        };
+        let text = path
+            .segments
+            .iter()
+            .map(|n| n.text.as_str())
+            .collect::<Vec<_>>()
+            .join(".");
+        if self.res.derive_of(id).is_none() {
+            let def = self.res.def(id);
+            let stdlib = def.file == PRELUDE_FILE || self.res.stdlib_files.contains(&def.file);
+            let diagnostic = if def.kind == DefKind::Trait
+                && stdlib
+                && matches!(def.name.as_str(), "Eq" | "Ord" | "Hash" | "Show")
+            {
+                Diagnostic::error(format!("`{text}` needs no deriving"), arg.span)
+                    .with_label("automatic")
+                    .with_help("Eq, Ord, Hash and Show come with every type (§8); remove it")
+            } else if def.kind == DefKind::Trait {
+                Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
+                    .with_label("a trait without a derive")
+                    .with_help(format!(
+                        "implement it by hand with `impl {text} for ... = {{ ... }}`; deriving \
+                         a trait of your own comes later (§8)"
+                    ))
+            } else if !stdlib && Derive::ALL.iter().any(|d| d.name() == def.name) {
+                Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
+                    .with_label("a module of this package, which declares no derive")
+                    .with_help(if def.name == "Json" {
+                        "this package's `Json` hides the core one; rename its file".to_string()
+                    } else {
+                        let lower = def.name.to_lowercase();
+                        format!(
+                            "this package's `{text}` hides the built-in one; name the built-in \
+                             in `hex.toml`, as `[modules]` `Hex{text} = \"hex/{lower}\"`, and \
+                             derive `Hex{text}`"
+                        )
+                    })
+            } else {
+                Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
+                    .with_label("a module that declares no derive")
+                    .with_help("Hex derives `From`, `Json`, `Sql` and `Flag` (§8)")
+            };
+            self.report(diagnostic);
+            return;
+        }
+        if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
+            self.report(
+                Diagnostic::error(format!("`{text}` is derived twice"), arg.span)
+                    .with_label("derived again here")
+                    .with_secondary(*first, "first derived here")
+                    .with_help("remove one of them: a type has each derive once"),
+            );
+            return;
+        }
+        seen.push((id, arg.span));
+    }
+
+    /// An attribute named after a derive, as `@Json.key` (D151), on a type
+    /// or a field whose type has `decorators`: it needs that derive on the
+    /// type (D152), a name the derive has, and the right place.
+    fn derive_attribute(&mut self, decorator: &Decorator, decorators: &[Decorator], place: Place) {
+        let segments = &decorator.name.segments;
+        let written = segments
+            .iter()
+            .map(|n| n.text.as_str())
+            .collect::<Vec<_>>()
+            .join(".");
+        let span = decorator.span;
+        let attribute = segments.last().map(|n| n.text.as_str()).unwrap_or("");
+        let derives = self.res.derives(decorators);
+        if !is_namespaced(decorator) {
+            let first = segments[0].text.as_str();
+            let old = Derive::ALL.into_iter().find(|d| d.old_namespace() == first);
+            let diagnostic = match old {
+                Some(derive) if segments.len() == 2 => {
+                    let new = format!("@{}.{attribute}", derive.name());
+                    let help = if derives.iter().any(|(_, d, _)| *d == derive) {
+                        format!("write `{new}`: an attribute is named after its derive (§8)")
+                    } else {
+                        format!(
+                            "write `{new}`, with `@deriving({})` above the type",
+                            derive.name()
+                        )
+                    };
+                    Diagnostic::error(format!("`@{written}` belongs to no derive here"), span)
+                        .with_label(format!("now written `{new}`"))
+                        .with_help(help)
+                }
+                _ => Diagnostic::error(format!("unknown attribute `@{written}`"), span)
+                    .with_label("not an attribute of a derive")
+                    .with_help(
+                        "an attribute is named after its derive, as `@Json.key` with \
+                         `@deriving(Json)`",
+                    ),
+            };
+            self.report(diagnostic);
+            return;
+        }
+        // Not found: already reported.
+        let Some(&owner) = self.res.attribute_uses.get(&span) else {
+            return;
+        };
+        let namespace = &written[..written.len() - attribute.len() - 1];
+        let Some(derive) = self.res.derive_of(owner) else {
+            self.report(
+                Diagnostic::error(format!("unknown attribute `@{written}`"), span)
+                    .with_label(format!("`{namespace}` is not a derive"))
+                    .with_help("Hex derives `From`, `Json`, `Sql` and `Flag` (§8)"),
+            );
+            return;
+        };
+        if !derives.iter().any(|(id, _, _)| *id == owner) {
+            self.report(
+                Diagnostic::error(format!("`@{written}` belongs to no derive here"), span)
+                    .with_label(format!("this type does not derive `{namespace}`"))
+                    .with_help(format!(
+                        "add `@deriving({namespace})` above the type, or remove the attribute"
+                    )),
+            );
+            return;
+        }
+        let known = derive.attributes();
+        match known.iter().find(|(name, _)| *name == attribute) {
+            Some((_, at)) if *at == place => {}
+            Some((_, Place::Type)) => self.report(
+                Diagnostic::error(format!("`@{written}` goes on the type"), span)
+                    .with_label("not on a field")
+                    .with_help(format!("write `@{written}` on the line above the type")),
+            ),
+            Some((_, Place::Field)) => self.report(
+                Diagnostic::error(format!("`@{written}` goes on a field"), span)
+                    .with_label("not on the type")
+                    .with_help(format!(
+                        "write it before a field, as in `@{written}(...) name: t`"
+                    )),
+            ),
+            None => {
+                let names: Vec<String> = known
+                    .iter()
+                    .map(|(name, _)| format!("`@{namespace}.{name}`"))
+                    .collect();
+                let help = match names.as_slice() {
+                    [] => format!("`{namespace}` has no attributes"),
+                    [one] => format!("its attribute is {one}"),
+                    [init @ .., last] => {
+                        format!("its attributes are {} and {last}", init.join(", "))
+                    }
+                };
+                self.report(
+                    Diagnostic::error(format!("unknown attribute `@{written}`"), span)
+                        .with_label(format!("not an attribute of `{namespace}`"))
+                        .with_help(help),
+                );
+            }
+        }
+    }
+
+    /// The attributes of record fields, such as `@Json.key("id")`: each
+    /// belongs to a derive the type has (D152), which reads it.
+    fn field_decorators(&mut self, type_item: &TypeItem, decorators: &[Decorator]) {
         let mut entries = Vec::new();
         for def in &type_item.defs {
             match &def.body {
@@ -1693,50 +1887,18 @@ impl Checker<'_> {
         for entry in entries {
             if let RecordEntry::Field(field) = entry {
                 for decorator in &field.decorators {
-                    let name: Vec<&str> = decorator
-                        .name
-                        .segments
-                        .iter()
-                        .map(|n| n.text.as_str())
-                        .collect();
-                    let name = name.join(".");
-                    if (json && name.starts_with("json."))
-                        || (sql && name.starts_with("sql."))
-                        || (flags && name.starts_with("flag."))
-                    {
-                        continue;
+                    if decorator.name.segments.len() >= 2 {
+                        self.derive_attribute(decorator, decorators, Place::Field);
+                    } else {
+                        let name = decorator.name.last().text.clone();
+                        self.unsupported_decorator(&name, decorator.span);
                     }
-                    self.unsupported_decorator(&name, decorator.span);
                 }
             }
         }
     }
 
     fn unsupported_decorator(&mut self, name: &str, span: Span) {
-        if name.starts_with("sql.") {
-            self.report(
-                Diagnostic::error(format!("`@{name}` needs `@deriving(sql)`"), span)
-                    .with_label("this type does not derive `sql`")
-                    .with_help("add `@deriving(sql)` above the type, or remove the attribute"),
-            );
-            return;
-        }
-        if name.starts_with("flag.") {
-            self.report(
-                Diagnostic::error(format!("`@{name}` needs `@deriving(flags)`"), span)
-                    .with_label("this type does not derive `flags`")
-                    .with_help("add `@deriving(flags)` above the type, or remove the attribute"),
-            );
-            return;
-        }
-        if name.starts_with("json.") {
-            self.report(
-                Diagnostic::error(format!("`@{name}` needs `@deriving(json)`"), span)
-                    .with_label("this type does not derive JSON")
-                    .with_help("add `@deriving(json)` above the type, or remove the attribute"),
-            );
-            return;
-        }
         if name == "noShow" || name == "noEq" {
             self.report(
                 Diagnostic::error(format!("`@{name}` belongs on a type"), span)
@@ -1748,13 +1910,17 @@ impl Checker<'_> {
             );
             return;
         }
+        let help = if name.contains('.') {
+            "an attribute of a derive goes on a type that has the derive, or on its fields, \
+             as `@Json.key` with `@deriving(Json)`"
+        } else {
+            "Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each \
+             derive, as `@Json.key`"
+        };
         self.report(
             Diagnostic::error(format!("unknown attribute `@{name}`"), span)
                 .with_label("not an attribute Hex knows")
-                .with_help(
-                    "Hex has `@deriving(from)`, `@deriving(flags)`, `@deriving(json)`, \
-                     `@noShow` and `@noEq`",
-                ),
+                .with_help(help),
         );
     }
 
@@ -3322,10 +3488,10 @@ impl Checker<'_> {
 
     // Errors.
 
-    /// Registers a variant with `@deriving(from)`. Each constructor with
+    /// Registers a variant with `@deriving(From)`. Each constructor with
     /// exactly one payload converts that payload's type; two of them with
     /// one payload type would make `?` ambiguous (D16).
-    fn derive_from(&mut self, type_item: &TypeItem) {
+    fn derive_from(&mut self, type_item: &TypeItem, derived: Span) {
         for def in &type_item.defs {
             let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
                 continue;
@@ -3334,6 +3500,25 @@ impl Checker<'_> {
                 continue;
             };
             self.from_types.insert(id);
+            // The derive writes the whole `impl` (D152).
+            if let Some(span) = self.hand_impl(id) {
+                let [to] = self
+                    .show(&[&self.declared_type(id)])
+                    .try_into()
+                    .expect("one");
+                self.report(
+                    Diagnostic::error(
+                        format!("`From` is both derived and implemented by hand for `{to}`"),
+                        span,
+                    )
+                    .with_label("implemented by hand here")
+                    .with_secondary(derived, "and derived here")
+                    .with_help(
+                        "remove `From` from `@deriving(...)` and write each conversion with \
+                         an `impl`, or remove this `impl`",
+                    ),
+                );
+            }
             let mut seen: Vec<(Type, &ConstructorDecl)> = Vec::new();
             for constructor in constructors {
                 let Some(payload) = self.wrapped_payload(id, &constructor.name.text) else {
@@ -3344,27 +3529,7 @@ impl Checker<'_> {
                 if payload == Type::Error {
                     continue;
                 }
-                if let Some(span) = self.conversion_impl(id, &payload) {
-                    let [shown, to] = self
-                        .show(&[&payload, &self.declared_type(id)])
-                        .try_into()
-                        .expect("two");
-                    self.report(
-                        Diagnostic::error(
-                            format!("`From<{shown}>` is implemented twice for `{to}`"),
-                            constructor.name.span,
-                        )
-                        .with_label(format!(
-                            "`@deriving(from)` implements it through `{}`",
-                            constructor.name.text
-                        ))
-                        .with_secondary(span, "and this `impl` implements it too")
-                        .with_help(
-                            "a program has one conversion for a pair of types: remove the \
-                             `impl`, or wrap another type in the constructor",
-                        ),
-                    );
-                } else if let Some((_, first)) = seen.iter().find(|(ty, _)| *ty == payload) {
+                if let Some((_, first)) = seen.iter().find(|(ty, _)| *ty == payload) {
                     let [shown] = self.show(&[&payload]).try_into().expect("one");
                     self.report(
                         Diagnostic::error(
@@ -3374,7 +3539,7 @@ impl Checker<'_> {
                         .with_label(format!("`{}` also wraps `{shown}`", constructor.name.text))
                         .with_secondary(first.name.span, "first wrapped here")
                         .with_help(
-                            "`@deriving(from)` needs one constructor per error type, so `?` \
+                            "`@deriving(From)` needs one constructor per error type, so `?` \
                              knows which to use; remove one, or wrap a different type",
                         ),
                     );
@@ -3385,17 +3550,13 @@ impl Checker<'_> {
         }
     }
 
-    /// The `impl From<payload>` for the declared type `id`, which
-    /// `@deriving(from)` would implement again (T101).
-    fn conversion_impl(&mut self, id: DefId, payload: &Type) -> Option<Span> {
+    /// An `impl From<...>` written by hand for the declared type `id`,
+    /// which has `@deriving(From)` (D152).
+    fn hand_impl(&mut self, id: DefId) -> Option<Span> {
         let from_trait = self.prelude_trait("From")?;
         let own = self.declared_type(id);
         (self.out.impls.iter())
-            .find(|i| {
-                i.trait_def == from_trait
-                    && overlaps(&i.for_type, &own)
-                    && i.args.first().is_some_and(|a| overlaps(a, payload))
-            })
+            .find(|i| i.trait_def == from_trait && overlaps(&i.for_type, &own))
             .map(|i| i.span)
     }
 
@@ -3513,7 +3674,7 @@ impl Checker<'_> {
     }
 
     /// Whether `?` can turn an error of type `from` into `to` (D16): the
-    /// same type, or a constructor of `to` derived with `@deriving(from)`.
+    /// same type, or a constructor of `to` derived with `@deriving(From)`.
     /// Conversion into `Error.t` comes with the stdlib (T33).
     fn convert_error(
         &mut self,
@@ -3563,7 +3724,7 @@ impl Checker<'_> {
                 "add a constructor that wraps it to `{to_shown}`, as in `| Wrapped({from_shown})`"
             ),
             Type::Con(TyCon::Named(_), _) => format!(
-                "add `@deriving(from)` to `{to_shown}` with a constructor that wraps \
+                "add `@deriving(From)` to `{to_shown}` with a constructor that wraps \
                  `{from_shown}`, or convert the error with `switch`"
             ),
             _ => "convert the error with `switch` before returning it".to_string(),
@@ -5475,7 +5636,7 @@ impl Checker<'_> {
 
     /// Whether `callee` is `Flag.parse`.
     /// `Sql.rows` reads each row with the `fromSql` of a record with
-    /// `@deriving(sql)`, which the compiler writes, so the record must be
+    /// `@deriving(Sql)`, which the compiler writes, so the record must be
     /// known where it is called (T132).
     fn check_rows_calls(&mut self) {
         for span in std::mem::take(&mut self.rows_refs) {
@@ -5517,7 +5678,7 @@ impl Checker<'_> {
                     "Sql.rows needs a concrete record type",
                     "the row type could be any type here",
                     "call `Sql.rows` where the record is known; only records with \
-                     `@deriving(sql)` can be read",
+                     `@deriving(Sql)` can be read",
                 )
             } else {
                 (
@@ -5539,9 +5700,9 @@ impl Checker<'_> {
             }
             let name = self.res.def(id).name.clone();
             self.report(
-                Diagnostic::error(format!("`{name}` has no `@deriving(sql)`"), span)
-                    .with_label("Sql.rows reads rows into a record with `@deriving(sql)`")
-                    .with_help(format!("add `@deriving(sql)` above `type {name}`")),
+                Diagnostic::error(format!("`{name}` has no `@deriving(Sql)`"), span)
+                    .with_label("Sql.rows reads rows into a record with `@deriving(Sql)`")
+                    .with_help(format!("add `@deriving(Sql)` above `type {name}`")),
             );
             return;
         }
@@ -5550,7 +5711,7 @@ impl Checker<'_> {
             Diagnostic::error(format!("Sql.rows cannot read rows as `{shown}`"), span)
                 .with_label("not a record")
                 .with_help(
-                    "read rows into a record with `@deriving(sql)`, as in `type user = {id: int}`",
+                    "read rows into a record with `@deriving(Sql)`, as in `type user = {id: int}`",
                 ),
         );
     }
@@ -5562,7 +5723,7 @@ impl Checker<'_> {
         self.is_stdlib(callee, "Flag", "parse")
     }
 
-    /// `Flag.parse` only accepts a record with `@deriving(flags)` (D39).
+    /// `Flag.parse` only accepts a record with `@deriving(Flag)` (D39).
     /// The compiler writes a parser for each such record, so the record must
     /// be known where `Flag.parse` is called (T59a).
     fn check_flag_calls(&mut self) {
@@ -5601,7 +5762,7 @@ impl Checker<'_> {
                         .with_help(
                             "call `Flag.parse` where the record is known; a generic \
                              function cannot pass its type on, because only records \
-                             with `@deriving(flags)` can be read",
+                             with `@deriving(Flag)` can be read",
                         ),
                 );
                 return;
@@ -5633,19 +5794,19 @@ impl Checker<'_> {
         }
         let name = self.res.def(id).name.clone();
         let kind = match self.out.types.get(&id).map(|d| &d.body) {
-            Some(DeclBody::Record(_)) => "has no `@deriving(flags)`",
-            _ => "is not a record with `@deriving(flags)`",
+            Some(DeclBody::Record(_)) => "has no `@deriving(Flag)`",
+            _ => "is not a record with `@deriving(Flag)`",
         };
         self.report(
             Diagnostic::error(format!("`{name}` {kind}"), span)
-                .with_label("Flag.parse only reads a record derived with `@deriving(flags)`")
+                .with_label("Flag.parse only reads a record derived with `@deriving(Flag)`")
                 .with_help(format!(
-                    "add `@deriving(flags)` above `type {name}`, or parse a record that has it"
+                    "add `@deriving(Flag)` above `type {name}`, or parse a record that has it"
                 )),
         );
     }
 
-    /// Checks `@deriving(flags)`: a concrete record whose fields are `int`,
+    /// Checks `@deriving(Flag)`: a concrete record whose fields are `int`,
     /// `float`, `bool`, `string`, or `option` of those (D39).
     /// `hint`, the type of the parameter after `slots`, with the types the
     /// arguments in `slots` give its variables when they match their
@@ -6044,42 +6205,6 @@ fn type_opt_outs(decorators: &[Decorator]) -> (bool, bool) {
         })
     };
     (has("noShow"), has("noEq"))
-}
-
-/// Whether `@deriving(...)` lists `flags`.
-fn derives_flags(decorators: &[Decorator]) -> bool {
-    decorators.iter().any(|d| {
-        d.name.segments.len() == 1
-            && d.name.segments[0].text == "deriving"
-            && d.args.iter().flatten().any(|arg| {
-                matches!(&arg.kind, ExprKind::Var(path) if path.segments.len() == 1
-                    && path.segments[0].text == "flags")
-            })
-    })
-}
-
-/// Whether `@deriving(...)` lists `json`.
-fn derives_json(decorators: &[Decorator]) -> bool {
-    decorators.iter().any(|d| {
-        d.name.segments.len() == 1
-            && d.name.segments[0].text == "deriving"
-            && d.args.iter().flatten().any(|arg| {
-                matches!(&arg.kind, ExprKind::Var(path) if path.segments.len() == 1
-                    && path.segments[0].text == "json")
-            })
-    })
-}
-
-/// Whether `@deriving(...)` lists `from`.
-fn derives_from(decorators: &[Decorator]) -> bool {
-    decorators.iter().any(|d| {
-        d.name.segments.len() == 1
-            && d.name.segments[0].text == "deriving"
-            && d.args.iter().flatten().any(|arg| {
-                matches!(&arg.kind, ExprKind::Var(path) if path.segments.len() == 1
-                    && path.segments[0].text == "from")
-            })
-    })
 }
 
 /// A literal for the exhaustiveness check.

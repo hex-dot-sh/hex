@@ -1,12 +1,12 @@
 ---
 source: crates/hex-syntax/tests/parser.rs
-expression: "docs(\"\\\n// A header comment.\n/*** What this file is for. */\n\n/** The port. */\nlet port = 8080\n@deriving(json)\n/** After the decorator. */\npub type user = { name: string }\n/**\n * Before the decorator,\n * on two lines.\n */\n@noShow\ntype hidden = int\n/** The module. */\nmodule Box = {\n  /**\n  The value.\n  */\n  let value = 1\n}\n/// Three slashes are a comment, not a doc.\nlet plain = 1\n/* A block comment is not one either. */\nlet block = 2\n/** The program. */\nlet main = () => {\n  /** inside */\n  let x = 1\n  x\n}\n/** first */\n/** second wins */\nlet twice = 3\n\n/*** not at the top */\n/** detached */\n\")"
+expression: "docs(\"\\\n// A header comment.\n/*** What this file is for. */\n\n/** The port. */\nlet port = 8080\n@deriving(Json)\n/** After the decorator. */\npub type user = { name: string }\n/**\n * Before the decorator,\n * on two lines.\n */\n@noShow\ntype hidden = int\n/** The module. */\nmodule Box = {\n  /**\n  The value.\n  */\n  let value = 1\n}\n/// Three slashes are a comment, not a doc.\nlet plain = 1\n/* A block comment is not one either. */\nlet block = 2\n/** The program. */\nlet main = () => {\n  /** inside */\n  let x = 1\n  x\n}\n/** first */\n/** second wins */\nlet twice = 3\n\n/*** not at the top */\n/** detached */\n\")"
 ---
 MODULE DOC
 /*** What this file is for. */
 DOC let port = 8080
 /** The port. */
-DOC @deriving(json)
+DOC @deriving(Json)
 /** After the decorator. */
 DOC @noShow
 /**

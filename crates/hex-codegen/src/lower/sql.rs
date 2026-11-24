@@ -1,4 +1,4 @@
-//! `toSql` and `fromSql` of a record with `@deriving(sql)` (stdlib §6,
+//! `toSql` and `fromSql` of a record with `@deriving(Sql)` (stdlib §6,
 //! D115, T132), and `Sql.rows`.
 //!
 //! As for JSON (`json.rs`), the compiler writes a writer and a reader for
@@ -324,7 +324,7 @@ impl Builder<'_, '_> {
         self.leave(Stmt::Return(ok));
     }
 
-    /// The columns of a record with `@deriving(sql)`.
+    /// The columns of a record with `@deriving(Sql)`.
     fn sql_columns(&self, ty: &Type) -> Option<Vec<hex_types::SqlField>> {
         let Type::Con(TyCon::Named(id), _) = ty else {
             return None;

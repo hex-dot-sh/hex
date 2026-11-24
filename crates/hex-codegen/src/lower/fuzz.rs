@@ -138,7 +138,7 @@ impl Lowerer<'_> {
     }
 
     /// The fields of the record type `id`, by their JSON keys (after
-    /// `@json.key` when it derives `json`), without `@json.skip` ones.
+    /// `@Json.key` when it derives `Json`), without `@Json.skip` ones.
     fn schema_fields(&self, id: DefId, schema: &mut Schema) -> String {
         let Some(DeclBody::Record(fields)) = self.checked.types.get(&id).map(|d| &d.body) else {
             return "[]".to_string();

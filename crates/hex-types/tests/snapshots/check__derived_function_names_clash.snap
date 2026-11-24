@@ -1,0 +1,25 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let userToJson = 1\\n\\\n         @deriving(Json, Sql)\\ntype user = {id: int}\\n\\\n         let userToSql = 2\\n\\\n         let inner = () => {\\n  let userFromJson = 3\\n  userFromJson\\n}\\n\")"
+---
+userToJson: int
+userToSql: int
+inner: () => int
+
+error: `@deriving(Json)` writes `userToJson`, defined above
+ --> test.hex:2:11
+  |
+1 | let userToJson = 1
+  |     ---------- defined here
+2 | @deriving(Json, Sql)
+  |           ^^^^ writes `userToJson`
+  |
+  = help: rename that `userToJson`: the derive writes it for its type
+
+error: `userToSql` is already written by `@deriving(Sql)`
+ --> test.hex:4:5
+  |
+4 | let userToSql = 2
+  |     ^^^^^^^^^ defined again here
+  |
+  = help: rename this one; `@deriving(Sql)` writes `userToSql` for its type

@@ -1,11 +1,11 @@
 ---
 source: crates/hex-syntax/tests/traits.rs
-expression: "dump(\"@deriving(json)\\n\\\n         @json.case(\\\"snake_case\\\")\\n\\\n         type user = {\\n  userId: int,\\n  @json.key(\\\"full_name\\\") name: string,\\n  \\\n         @json.skip password?: string,\\n  @json.default(false) admin: bool,\\n  \\\n         @json.string @json.key(\\\"big\\\") mut id: i64,\\n}\\n\\\n         @deriving(from, json)\\ntype appError = Database(dbError) | Network(Http.httpError)\\n\\\n         @noShow\\ntype secret = string\\n\")"
+expression: "dump(\"@deriving(Json)\\n\\\n         @Json.case(\\\"snake_case\\\")\\n\\\n         type user = {\\n  userId: int,\\n  @Json.key(\\\"full_name\\\") name: string,\\n  \\\n         @Json.skip password?: string,\\n  @Json.default(false) admin: bool,\\n  \\\n         @Json.string @Json.key(\\\"big\\\") mut id: i64,\\n}\\n\\\n         @deriving(From, Json)\\ntype appError = Database(dbError) | Network(Http.httpError)\\n\\\n         @noShow\\ntype secret = string\\n\")"
 ---
-@deriving(json)
-@json.case("snake_case")
-(type user = {userId: int, @json.key("full_name") name: string, @json.skip password?: string, @json.default(false) admin: bool, @json.string @json.key("big") mut id: i64})
-@deriving(from, json)
+@deriving(Json)
+@Json.case("snake_case")
+(type user = {userId: int, @Json.key("full_name") name: string, @Json.skip password?: string, @Json.default(false) admin: bool, @Json.string @Json.key("big") mut id: i64})
+@deriving(From, Json)
 (type appError = (| Database(dbError) Network(Http.httpError)))
 @noShow
 (type secret = string)

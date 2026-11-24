@@ -100,7 +100,7 @@ let loadConfig = (path: string): result<config, Error.t> => {
 
 - **Handle specific cases first.** Once an error is an `Error.t`, only its text remains, so `switch` on the typed error before converting it.
 - **In HTTP handlers,** an `Error.t` is logged with its full chain by default, and the client gets a plain 500, so internal details never leak.
-- **Prior art:** `Error.t` plays the role of Rust's `anyhow` and Go's `%w` wrapping; typed variants with `@deriving(from)` cover what Rust's `thiserror` does.
+- **Prior art:** `Error.t` plays the role of Rust's `anyhow` and Go's `%w` wrapping; typed variants with `@deriving(From)` cover what Rust's `thiserror` does.
 
 ## 4. System modules
 
@@ -186,7 +186,7 @@ let version = res->Http.Response.json?->Version.fromJson?
 - **Cookies:** `Http.Cookie` reads a request's cookies and sets them on a response (`Http.Cookie.set(res, name, value, ~maxAge, ~path, ~sameSite, ...)`, `Http.Cookie.delete`), `HttpOnly` and `SameSite=Lax` unless told otherwise. A signed cookie carries an HMAC made with a key from the environment, and a value that was changed is refused.
 - **Streaming and server-sent events:** `Http.stream(~status, ~headers, ch)` answers with what a `Channel<bytes>` gives, and `Http.sse(ch)` with events (`event`, `data`, `id`, `retry`), sending a comment now and then to keep the connection open. A request carries its `Last-Event-ID`, so a client that reconnects goes on where it was. When the client goes away the channel closes, and the task that feeds it stops.
 - **WebSockets:** `Http.WebSocket.upgrade(req, handler)` in a route turns the connection into a WebSocket (HTTP/1.1). The handler gets a connection with `receive`, `send` for text and bytes, and `close(code)`; pings are answered for it. Each connection is a task, and a `Channel` carries what one connection says to the others.
-- **Forms and JSON:** `Http.Request.formData` gives the text fields and, from `multipart/form-data`, the files (name, `filename`, `contentType`, contents) up to `~maxBytes`. `Http.Request.jsonAs` reads a body into a type with `@deriving(json)`, and its error names the field that is wrong. A body of the wrong content type is answered with 415, one too large with 413.
+- **Forms and JSON:** `Http.Request.formData` gives the text fields and, from `multipart/form-data`, the files (name, `filename`, `contentType`, contents) up to `~maxBytes`. `Http.Request.jsonAs` reads a body into a type with `@deriving(Json)`, and its error names the field that is wrong. A body of the wrong content type is answered with 415, one too large with 413.
 - **Static files:** `Http.static(dir, ~prefix, ~cacheControl)` serves a folder, with `ETag`, `Last-Modified`, one `Range`, and a file compressed beforehand when the client takes it. A path that leaves the folder is refused. Nothing is served that a router does not name: a `public/` folder is served because a line says so.
 - **Middleware:** `Http.Middleware.logger`, `recover` (a handler's panic becomes a 500 and a log line), `requestId`, `cors`, `csrf` and `rateLimit`. `Http.serve(app, ~compress=true)` answers with brotli or gzip when the client takes it: text, JSON, JavaScript, XML, SVG and wasm, of 1 KB at least or a page, which is flushed part by part, with `vary: Accept-Encoding` (D160).
 - **Static sites:** `Http.prerender(app, ~paths, ~outDir)` writes what the same router answers into a folder (D123). Each path is asked as `Http.test` asks: `/` is written to `index.html`, `/about` to `about/index.html`, and a path whose last name has an extension (`/feed.xml`) as it is. A page with a name that varies (`/posts/:slug`) is listed once for each value. An answer other than 200, a path that cannot be a file name, or two paths for one file is an `Error` that names the path (D164); `public/` is put in the folder with `Fs.copy`.
@@ -289,24 +289,24 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 
 | Module | Path | Contents |
 | --- | --- | --- |
-| `Json` | core | Parse and print, a `Json.t` value type, typed conversion via `@deriving(json)` |
+| `Json` | core | Parse and print, a `Json.t` value type, typed conversion via `@deriving(Json)` |
 | `Toml` | `hex/toml` | TOML 1.1: `Toml.parse` and `Toml.stringify` over an opaque `Toml.t` value, as `Json`, built with `string`, `int`, `float`, `bool`, `datetime`, `array` and `table` and read with `get` and `asString`, `asInt`, `asFloat`, `asBool`, `asDatetime`, `asArray` and `asTable`; a date or time keeps its text; keys keep their order (D159) |
 | `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`, then `test` and `exec` (with named groups) on the regex, and `match`, `matchAll`, `replace`, `replaceAll` and `split` on the text. One match or all is chosen by the function, not a `g` flag, and matching is always by character, as JS's `u` (D158) |
 | `Compress` | `hex/compress` | Like Node `zlib`: `gzip`, `gunzip`, `deflate`, `inflate`, `deflateRaw`, `inflateRaw`, `brotliCompress` and `brotliDecompress` on `bytes`, with `~level`, `~quality` and `~maxOutputLength`; `createGzip` and the others give a stream for a body sent as it is made (`Compressor.write`, `flush` and `end`; `Decompressor.write` and `end`). Errors are `InvalidData`, `UnexpectedEnd` and `TooLarge` (D160) |
 | `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
-| `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(flags)` |
+| `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(Flag)` |
 | `Test`, `Bench`, `Fuzz` | test files only | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
-| `Sql` | `hex/sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(sql)` (D95). A database is a `Sql.t<'d>`, where `'d` says which driver opened it |
+| `Sql` | `hex/sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(Sql)` (D95). A database is a `Sql.t<'d>`, where `'d` says which driver opened it |
 | `Postgres`, `Sqlite` | `hex/postgres`, `hex/sqlite` | The drivers: `Postgres.connect(url)` and `Sqlite.connect(url)` open a database; SQLite itself is bundled |
 | `Query` | `hex/query` | Typed queries over records with `@deriving(table)`, turned into SQL when the program is built; schemas and migrations (see Databases below) |
 | `Task`, `Shared`, `Channel` | core | Concurrency (Language reference, section 12) |
 | `Arena` | `hex/arena` | Request-shaped memory regions: Arena.scope(f) frees everything allocated inside f in one step (Overview, Performance plan) |
 
 ```rescript
-@deriving(flags)
+@deriving(Flag)
 type options = {port: int, verbose: bool, config: option<string>}
 
-@deriving(sql)
+@deriving(Sql)
 type user = {id: int, name: string}
 
 pub let main = args => {
@@ -320,11 +320,11 @@ pub let main = args => {
 
 ### Command-line flags
 
-`Flag.parse(args, ~defaults=...)` reads a record with `@deriving(flags)` (D126). Each field is a flag named in kebab case (`maxConn` is `--max-conn`), given as `--name value` or `--name=value`; arguments after `--` are never flags.
+`Flag.parse(args, ~defaults=...)` reads a record with `@deriving(Flag)` (D126). Each field is a flag named in kebab case (`maxConn` is `--max-conn`), given as `--name value` or `--name=value`; arguments after `--` are never flags.
 
 - **Types:** `int`, `float`, `bool`, `string` or a choice (a variant whose constructors carry nothing, written in kebab case: `--level very-loud`), an `option` of one, or an `array` of one but `bool`, which each use adds to. A `bool` is set by `--verbose` and cleared by `--no-verbose`.
 - **Defaults:** a field missing from the command line takes its value from `~defaults`; without one, an `option` is `None`, an `array` is `[]`, a `bool` is `false`, and any other is an error.
-- **Attributes:** `@flag.short("p")` adds `-p`, `@flag.name("listen")` renames the flag, `@flag.help("...")` describes it, and `@flag.rest` collects the arguments that are not flags into an `array<string>`; without it they are an error.
+- **Attributes:** `@Flag.short("p")` adds `-p`, `@Flag.name("listen")` renames the flag, `@Flag.help("...")` describes it, and `@Flag.rest` collects the arguments that are not flags into an `array<string>`; without it they are an error.
 - **Errors:** `Flag.flagError` shows as a sentence, such as `unknown flag --prot; did you mean --port?`.
 - **Help:** `-h` and `--help` give `Error(Flag.Help(text))`, with a usage line and one line per flag with its type, help and default. A `main` that returns it, directly or as a cause, prints the text to standard output and exits with 0.
 
@@ -398,7 +398,7 @@ where o.user_id = $1 order by o.created_at desc limit 20
 - **Queries.** `Query.filter`, `sortBy`, `take`, `skip`, `map`, `find`, `first`, `count`, `exists`, `insert`, `update` and `delete` build a `query<'a>` and run nothing; `Query.all`, `Query.first` and `Query.run` run one on a database.
 - **What translates.** Field access, comparisons, `&&`, `||`, `!`, arithmetic, literals, and the functions SQL has a form for (`String.startsWith`, `endsWith`, `includes`, `toLowerCase`, `Option.isNone`, `isSome`). A variable from outside the lambda becomes a parameter, never text in the SQL. Anything else is a compile error that points at the expression and says to call it after `Query.all`.
 - **The dialect comes from the database's type.** The SQL is written for the dialect of the database each query is run on, when the program is built. A query run on both a `Postgres.t` and a `Sqlite.t` is written for both; one that a dialect cannot express is a compile error that names the dialect; and `Query` on a database from a driver the compiler knows no dialect for is a compile error where it is called.
-- **Outside `Query`:** `Sql.execute` with `@deriving(sql)` stays, for what `Query` does not cover.
+- **Outside `Query`:** `Sql.execute` with `@deriving(Sql)` stays, for what `Query` does not cover.
 
 **Schemas and migrations (D140).** A schema is the list of the tables of one database, written in code:
 
@@ -437,7 +437,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 - **Checks:** `Test.equal` prints a diff on mismatch; `Test.error` records a failure and continues, while `Test.fatal` stops the test.
 - **Fixtures:** a `testdata/` folder beside the tests holds inputs and golden files. `Test.golden(name, output)` compares `output` with `testdata/<name>.golden` in the folder of the test file, byte for byte; a file that differs or is missing fails the test, which goes on, naming the file and the first line that differs. `hex test -update` writes the files that differ or are missing instead, folders too, and says which (D166).
 - **Serial tests:** a test that touches shared real resources calls `Test.serial()`. It waits until no other serial test is running and holds the others back until its test, subtests included, ends; tests that do not call it go on at the same time (D166).
-- **Fuzz corpus:** failing inputs are saved under `testdata/fuzz/` and rerun as ordinary tests. A failing input is first shrunk to the simplest one that still fails; each file holds `hex fuzz v1`, then one JSON value per parameter, as `@deriving(json)` writes it.
+- **Fuzz corpus:** failing inputs are saved under `testdata/fuzz/` and rerun as ordinary tests. A failing input is first shrunk to the simplest one that still fails; each file holds `hex fuzz v1`, then one JSON value per parameter, as `@deriving(Json)` writes it.
 - **Benchmarks:** as in Go, each prints its iterations, nanoseconds, bytes and allocations per iteration; `Bench.loop` runs once per benchmark, in rounds that grow until one lasts `-benchtime` (1 s).
 - **Coverage:** `-cover` measures, as `go test -cover` does, which statements of the package the tests run: the bodies of its functions and closures, cut into blocks at each branch, not test files, generated code, the standard library or dependencies (`hex test -std -cover` measures the standard library by the examples in its doc comments instead, D168). It prints a line for each function and file and the total, and the share on the package line; `-covermode` is `set` (the default), or `count` or `atomic` for how many times; `-coverprofile <file>` writes the blocks in Go's profile format (D167).
 

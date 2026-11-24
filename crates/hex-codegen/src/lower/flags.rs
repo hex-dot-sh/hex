@@ -1,4 +1,4 @@
-//! `Flag.parse` for a record with `@deriving(flags)` (D39, D126, T59,
+//! `Flag.parse` for a record with `@deriving(Flag)` (D39, D126, T59,
 //! T140).
 //!
 //! The parsing itself is Hex, `Flag.run` in `hex/Flag.hex`. This writes
@@ -115,7 +115,7 @@ impl Builder<'_, '_> {
     }
 
     /// The spec of each field of the record `ty`; `None` when it does not
-    /// derive `flags`.
+    /// derive `Flag`.
     fn flag_specs(&self, ty: &Type) -> Option<Vec<Spec>> {
         let Type::Con(TyCon::Named(id), _) = ty else {
             return None;

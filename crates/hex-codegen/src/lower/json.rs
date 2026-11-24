@@ -1,4 +1,4 @@
-//! `toJson` and `fromJson` for a type with `@deriving(json)` (reference §8,
+//! `toJson` and `fromJson` for a type with `@deriving(Json)` (reference §8,
 //! D48, D49, T61).
 //!
 //! The compiler writes a writer and a reader for each type the JSON form
@@ -109,7 +109,7 @@ impl Lowerer<'_> {
                 Form::Result(args.first()?.clone(), args.get(1)?.clone())
             }
             Type::Tuple(items) => Form::Tuple(items.clone()),
-            // A type without `@deriving(json)` has its fields' own names:
+            // A type without `@deriving(Json)` has its fields' own names:
             // the checker allows that only for the values of a fuzz target.
             Type::Con(TyCon::Named(id), _) => {
                 let fields = self.checked.json.get(id).cloned().unwrap_or_default();
@@ -124,7 +124,7 @@ impl Lowerer<'_> {
     }
 
     /// The writer, reader or entry of `ty`, written the first time.
-    /// `text` is `@json.string`: a number as a string.
+    /// `text` is `@Json.string`: a number as a string.
     fn json_codec(&mut self, role: Role, ty: &Type, text: bool, at: Span) -> FuncId {
         let key = (
             role == Role::Write,
@@ -226,7 +226,7 @@ impl Builder<'_, '_> {
         let places = slots(&stored);
         let mut members = self.json_call("members", &[], at);
         for (i, field) in fields.iter().enumerate() {
-            // A record without `@deriving(json)`, written for `Flag.parse`
+            // A record without `@deriving(Json)`, written for `Flag.parse`
             // (T140), has its fields' own names.
             let plain = JsonField {
                 name: field.name.clone(),

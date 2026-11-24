@@ -1,13 +1,13 @@
 ---
 source: crates/hex-syntax/tests/parser.rs
-expression: "dump(\"pub let a = 1\\n\\\n         pub(package) let b = 2\\n\\\n         @deriving(from, json)\\n\\\n         pub type appError = Error.t\\n\\\n         @noShow\\n\\\n         @json.case(\\\"snake_case\\\")\\n\\\n         type secret = string\\n\\\n         @inline() let c = 3\\n\")"
+expression: "dump(\"pub let a = 1\\n\\\n         pub(package) let b = 2\\n\\\n         @deriving(From, Json)\\n\\\n         pub type appError = Error.t\\n\\\n         @noShow\\n\\\n         @Json.case(\\\"snake_case\\\")\\n\\\n         type secret = string\\n\\\n         @inline() let c = 3\\n\")"
 ---
 (let pub a 1)
 (let pub(package) b 2)
-@deriving(from, json)
+@deriving(From, Json)
 (type pub appError = Error.t)
 @noShow
-@json.case("snake_case")
+@Json.case("snake_case")
 (type secret = string)
 @inline()
 (let c 3)

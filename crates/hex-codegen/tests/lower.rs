@@ -159,10 +159,10 @@ fn only_the_stdlib_used() {
 
 #[test]
 fn try_and_conversions() {
-    // `?` with no conversion, through `@deriving(from)`, and into
+    // `?` with no conversion, through `@deriving(From)`, and into
     // `Error.t`; `main` reports an error.
     insta::assert_snapshot!(ir("type inner = Bad(int)\n\
-         @deriving(from)\n\
+         @deriving(From)\n\
          type outer = Wrapped(inner)\n\
          let a = (): result<int, inner> => Error(Bad(1))\n\
          let b = (): result<int, outer> => {\n  let n = a()?\n  Ok(n)\n}\n\

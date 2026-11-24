@@ -22,7 +22,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
   dengan namanya: paket sendiri, `hex.toml`, lalu bawaan `hex/...`; D138).
 - Ada: `let` (immutable), `let mut` dan field `mut` (copy-on-write),
   `return`, `?` (singkatan return + From), `let ... else`, trait kecil
-  (Eq/Ord/Hash/Show otomatis), `@deriving(json, from)`, `pub`, `opaque`.
+  (Eq/Ord/Hash/Show otomatis), `@deriving(Json, From)`, `pub`, `opaque`.
 - `panic` hanya menghentikan task-nya; di `main` keluar dengan status 101.
 - Float: NaN == NaN dan diurutkan paling akhir; 0.0 == -0.0 (SameValueZero).
 - Generik: monomorphization. Debug lewat Cranelift, release lewat LLVM.

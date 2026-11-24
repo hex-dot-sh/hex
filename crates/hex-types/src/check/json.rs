@@ -1,4 +1,4 @@
-//! `@deriving(json)` (reference §8, D48, D49, T61).
+//! `@deriving(Json)` (reference §8, D48, D49, T61).
 //!
 //! A type that derives JSON gets `toJson: t => Json.t` and
 //! `fromJson: Json.t => result<t, Json.decodeError>` (`createToJson` and
@@ -11,15 +11,15 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
 use super::Checker;
-use crate::resolve::{DefId, Ns};
+use crate::resolve::{DefId, Derive, Ns};
 use crate::types::{CtorPayload, DeclBody, FieldType, JsonDefault, JsonField, Param, Scheme};
 use crate::{TyCon, Type};
 
-/// The names `@json.case` accepts.
+/// The names `@Json.case` accepts.
 const CASES: [&str; 3] = ["snake_case", "camelCase", "kebab-case"];
 
 impl Checker<'_> {
-    /// Checks the type item `type_item`, which has `@deriving(json)`.
+    /// Checks the type item `type_item`, which has `@deriving(Json)`.
     pub(super) fn derive_json(&mut self, item: &Item, type_item: &TypeItem) {
         let Some((json, error)) = self.json_types() else {
             return;
@@ -75,19 +75,19 @@ impl Checker<'_> {
         ))
     }
 
-    /// The `@json.case` of a type, checked.
+    /// The `@Json.case` of a type, checked.
     fn json_case(&mut self, decorators: &[Decorator]) -> Option<String> {
         let decorator = decorators
             .iter()
-            .find(|d| decorator_name(d) == "json.case")?;
+            .find(|d| self.res.attribute(d) == Some((Derive::Json, "case")))?;
         match string_arg(decorator) {
             Some(case) if CASES.contains(&case.as_str()) => Some(case),
             _ => {
                 self.report(
-                    Diagnostic::error("`@json.case` needs a case name", decorator.span)
+                    Diagnostic::error("`@Json.case` needs a case name", decorator.span)
                         .with_label("expected one string")
                         .with_help(
-                            "write `@json.case(\"snake_case\")`, `\"camelCase\"` or \
+                            "write `@Json.case(\"snake_case\")`, `\"camelCase\"` or \
                              `\"kebab-case\"`",
                         ),
                 );
@@ -104,11 +104,11 @@ impl Checker<'_> {
         if !decl.params.is_empty() {
             self.report(
                 Diagnostic::error(
-                    "`@deriving(json)` does not allow type parameters",
+                    "`@deriving(Json)` does not allow type parameters",
                     def.name.span,
                 )
                 .with_label(format!("`{}` has type parameters", decl.name))
-                .with_help("derive JSON for a concrete type, as in `type todo = {id: int}`"),
+                .with_help("derive `Json` for a concrete type, as in `type todo = {id: int}`"),
             );
             return false;
         }
@@ -156,11 +156,11 @@ impl Checker<'_> {
             _ => {
                 self.report(
                     Diagnostic::error(
-                        "`@deriving(json)` needs a record or a variant",
+                        "`@deriving(Json)` needs a record or a variant",
                         def.name.span,
                     )
                     .with_label(format!("`{}` is another name for a type", decl.name))
-                    .with_help("derive JSON for the type it names instead"),
+                    .with_help("derive `Json` for the type it names instead"),
                 );
                 false
             }
@@ -201,7 +201,7 @@ impl Checker<'_> {
                     )
                     .with_label("this key is already used")
                     .with_secondary(first, format!("`{previous}` uses `{}` too", json.key))
-                    .with_help("give one of them another key with `@json.key(\"...\")`"),
+                    .with_help("give one of them another key with `@Json.key(\"...\")`"),
                 );
             }
             keys.push((json.key.clone(), field.span, field.name.clone()));
@@ -217,42 +217,46 @@ impl Checker<'_> {
         field: &FieldType,
         json: &mut JsonField,
     ) -> bool {
-        let name = decorator_name(decorator);
+        // Another derive's attribute is its own; the place and name of
+        // each are checked with the type's decorators (`derive_attribute`).
+        let Some((Derive::Json, name)) = self.res.attribute(decorator) else {
+            return true;
+        };
         let fail = |message: &str, label: &str, help: &str| {
             Diagnostic::error(message, decorator.span)
                 .with_label(label)
                 .with_help(help)
         };
-        let problem = match name.as_str() {
-            "json.key" => match string_arg(decorator) {
+        let problem = match name {
+            "key" => match string_arg(decorator) {
                 Some(key) => {
                     json.key = key;
                     None
                 }
                 None => Some(fail(
-                    "`@json.key` needs the key",
+                    "`@Json.key` needs the key",
                     "expected one string",
-                    "write `@json.key(\"full_name\")`",
+                    "write `@Json.key(\"full_name\")`",
                 )),
             },
-            "json.skip" if !field.optional => Some(fail(
-                "`@json.skip` needs an optional field",
+            "skip" if !field.optional => Some(fail(
+                "`@Json.skip` needs an optional field",
                 &format!("`{}` must always have a value", field.name),
                 &format!(
                     "write `{}?: ...`, so a skipped field reads as `None`",
                     field.name
                 ),
             )),
-            "json.skip" => {
+            "skip" => {
                 json.skip = true;
                 None
             }
-            "json.default" if field.optional => Some(fail(
-                "`@json.default` is for a field that is not optional",
+            "default" if field.optional => Some(fail(
+                "`@Json.default` is for a field that is not optional",
                 "an optional field is already `None` when its key is missing",
-                "remove `@json.default`, or make the field required",
+                "remove `@Json.default`, or make the field required",
             )),
-            "json.default" => match default_arg(decorator, &field.ty) {
+            "default" => match default_arg(decorator, &field.ty) {
                 Some(value) => {
                     json.default = Some(value);
                     None
@@ -260,29 +264,21 @@ impl Checker<'_> {
                 None => {
                     let [shown] = self.show(&[&field.ty]).try_into().expect("one");
                     Some(fail(
-                        "`@json.default` needs a literal of the field's type",
+                        "`@Json.default` needs a literal of the field's type",
                         &format!("expected one `{shown}` literal"),
-                        "write a literal such as `@json.default(false)` or `@json.default(0)`",
+                        "write a literal such as `@Json.default(false)` or `@Json.default(0)`",
                     ))
                 }
             },
-            "json.string" if !is_number(&field.ty) => Some(fail(
-                "`@json.string` is for a number field",
+            "string" if !is_number(&field.ty) => Some(fail(
+                "`@Json.string` is for a number field",
                 &format!("`{}` is not an `int` or a `float`", field.name),
                 "remove it; only numbers are sent as strings",
             )),
-            "json.string" => {
+            "string" => {
                 json.as_string = true;
                 None
             }
-            _ if name.starts_with("json.") => Some(fail(
-                &format!("unknown attribute `@{name}`"),
-                "not a JSON attribute",
-                "the field attributes are `@json.key`, `@json.skip`, `@json.default` and \
-                 `@json.string`",
-            )),
-            // Another derive's attribute, or none: the type's field
-            // attributes are checked as a whole (`field_decorators`).
             _ => return true,
         };
         match problem {
@@ -309,14 +305,14 @@ impl Checker<'_> {
         let help = match &problem {
             Type::Con(TyCon::Named(id), _) if self.out.types.contains_key(id) => {
                 let name = self.res.def(*id).name.clone();
-                format!("add `@deriving(json)` above `type {name}`")
+                format!("add `@deriving(Json)` above `type {name}`")
             }
             Type::Con(con, _) if is_other_number(*con) => {
-                "`@deriving(json)` reads `int` and `float` numbers in M2 (D55); use one of those"
+                "`@deriving(Json)` reads `int` and `float` numbers in M2 (D55); use one of those"
                     .to_string()
             }
             _ => "use `int`, `float`, `bool`, `string`, `option`, `array`, `Json.t`, or a type \
-                  with `@deriving(json)`"
+                  with `@deriving(Json)`"
                 .to_string(),
         };
         self.report(
@@ -344,16 +340,6 @@ impl Checker<'_> {
     }
 }
 
-pub(super) fn decorator_name(decorator: &Decorator) -> String {
-    let parts: Vec<&str> = decorator
-        .name
-        .segments
-        .iter()
-        .map(|n| n.text.as_str())
-        .collect();
-    parts.join(".")
-}
-
 /// The only argument of `decorator`, a string literal.
 pub(super) fn string_arg(decorator: &Decorator) -> Option<String> {
     match decorator.args.as_deref() {
@@ -367,7 +353,7 @@ pub(super) fn string_arg(decorator: &Decorator) -> Option<String> {
     }
 }
 
-/// The only argument of `@json.default`, a literal of type `ty`.
+/// The only argument of `@Json.default`, a literal of type `ty`.
 fn default_arg(decorator: &Decorator, ty: &Type) -> Option<JsonDefault> {
     let [arg] = decorator.args.as_deref()? else {
         return None;
@@ -415,7 +401,7 @@ fn default_arg(decorator: &Decorator, ty: &Type) -> Option<JsonDefault> {
     }
 }
 
-/// Whether `ty` is `int` or `float`, the types `@json.string` sends as text.
+/// Whether `ty` is `int` or `float`, the types `@Json.string` sends as text.
 fn is_number(ty: &Type) -> bool {
     matches!(ty, Type::Con(TyCon::Int | TyCon::Float, _))
 }
@@ -428,7 +414,7 @@ fn is_other_number(con: TyCon) -> bool {
     )
 }
 
-/// `name` in the case of `@json.case`. Field names are camelCase.
+/// `name` in the case of `@Json.case`. Field names are camelCase.
 pub(super) fn rename(name: &str, case: Option<&str>) -> String {
     let separator = match case {
         Some("snake_case") => '_',

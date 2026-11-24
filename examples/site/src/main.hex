@@ -5,7 +5,7 @@
 //   site --build                writes it to dist/
 //   site --build --out-dir www
 
-@deriving(flags)
+@deriving(Flag)
 type options = {build: bool, port: int, outDir: string}
 
 pub let main = (args: array<string>): result<unit, Error.t> => {

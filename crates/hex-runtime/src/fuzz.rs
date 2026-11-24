@@ -6,7 +6,7 @@
 //! value, so an input that fails is shrunk by shortening and lowering its
 //! choices ([`shrink`]), whatever its types.
 //!
-//! The values are written as JSON, as `@deriving(json)` reads them, from
+//! The values are written as JSON, as `@deriving(Json)` reads them, from
 //! the description of the target's parameters the compiler gives (see
 //! `hex-codegen/src/lower/fuzz.rs`): one text per parameter. That text is
 //! what the target runs on, and what `testdata/fuzz/` keeps (D124):

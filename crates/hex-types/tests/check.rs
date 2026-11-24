@@ -174,7 +174,7 @@ fn no_cascade_after_unknown_name() {
 #[test]
 fn m1_examples_check() {
     // `examples/todo-api` is the target of M2: it needs Http, Json and
-    // `@deriving(json)`, so it is checked from M2 on.
+    // `@deriving(Json)`, so it is checked from M2 on.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for dir in ["examples/m1"] {
         for entry in std::fs::read_dir(root.join(dir)).unwrap() {
@@ -624,7 +624,7 @@ fn question_mark() {
     insta::assert_snapshot!(dump(
         "type dbError = NotFound(int) | Timeout\n\
          type configError = Missing(string)\n\
-         @deriving(from)\ntype appError = Database(dbError) | Config(configError) | Other\n\
+         @deriving(From)\ntype appError = Database(dbError) | Config(configError) | Other\n\
          let load = (id: int): result<string, dbError> =>\n  if id > 0 { Ok(\"ada\") } else { Error(NotFound(id)) }\n\
          let config = (): result<int, configError> => Ok(1)\n\
          let start = (): result<unit, appError> => {\n  let id = config()?\n  let name = load(id)?\n  Ok()\n}\n\
@@ -641,9 +641,9 @@ fn question_mark_errors() {
     insta::assert_snapshot!(dump(
         "type dbError = NotFound(int)\n\
          type netError = Down\n\
-         @deriving(from)\ntype appError = Database(dbError)\n\
+         @deriving(From)\ntype appError = Database(dbError)\n\
          type plain = Plain(dbError)\n\
-         @deriving(from)\ntype dup = A(dbError) | B(dbError)\n\
+         @deriving(From)\ntype dup = A(dbError) | B(dbError)\n\
          let load = (): result<int, dbError> => Ok(1)\n\
          let net = (): result<int, netError> => Ok(1)\n\
          let a = (o: option<int>): result<int, string> => {\n  let v = o?\n  Ok(v)\n}\n\
@@ -834,18 +834,18 @@ fn type_spread_errors() {
 fn type_spread_copies_field_details() {
     let file = SourceFile::new(
         "test.hex",
-        "type user = {mut id: int, @json.key(\"full_name\") name?: string}\n\
+        "type user = {mut id: int, @Json.key(\"full_name\") name?: string}\n\
          type admin = {...user, perms: array<string>}\n",
     );
     let parsed = parse(&file);
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
-    // Without `@deriving(json)` the attribute is an error, but it is still
+    // Without `@deriving(Json)` the attribute is an error, but it is still
     // copied.
     assert!(checked
         .diagnostics
         .iter()
-        .all(|d| d.message == "`@json.key` needs `@deriving(json)`"));
+        .all(|d| d.message == "`@Json.key` belongs to no derive here"));
     let admin = checked
         .types
         .values()
@@ -1010,9 +1010,9 @@ fn json_signatures_and_errors() {
 #[test]
 fn json_deriving_signatures() {
     insta::assert_snapshot!(dump(
-        "@deriving(json)\ntype t = {id: int, title: string}\n\
-         @deriving(json)\ntype patch = {title?: string}\n\
-         @deriving(json)\ntype rec tree = Leaf | Node(tree, int, tree)\n\
+        "@deriving(Json)\ntype t = {id: int, title: string}\n\
+         @deriving(Json)\ntype patch = {title?: string}\n\
+         @deriving(Json)\ntype rec tree = Leaf | Node(tree, int, tree)\n\
          let write = toJson\n\
          let read = fromJson\n\
          let patched = patchFromJson(Json.null)\n\
@@ -1025,15 +1025,15 @@ fn json_deriving_signatures() {
 fn json_deriving_errors() {
     insta::assert_snapshot!(dump(
         "type plain = {x: int}\n\
-         @deriving(json)\n@json.case(\"shout\")\n\
-         type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @json.skip s: int, \
-         @json.default(\"x\") d: int, @json.default(1) o?: int, @json.string w: string, \
-         @json.nope q: int, @json.key(1) k: int}\n\
-         @deriving(json)\ntype same = {a: int, @json.key(\"a\") b: int}\n\
-         @deriving(json)\ntype box<'a> = {value: 'a}\n\
-         @deriving(json)\ntype id = int\n\
-         @deriving(json)\ntype shape = Circle(plain) | Square({side: plain})\n\
-         type loose = {@json.key(\"x\") y: int}\n\
+         @deriving(Json)\n@Json.case(\"shout\")\n\
+         type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, \
+         @Json.default(\"x\") d: int, @Json.default(1) o?: int, @Json.string w: string, \
+         @Json.nope q: int, @Json.key(1) k: int}\n\
+         @deriving(Json)\ntype same = {a: int, @Json.key(\"a\") b: int}\n\
+         @deriving(Json)\ntype box<'a> = {value: 'a}\n\
+         @deriving(Json)\ntype id = int\n\
+         @deriving(Json)\ntype shape = Circle(plain) | Square({side: plain})\n\
+         type loose = {@Json.key(\"x\") y: int}\n\
          let missing = plainToJson\n"
     ));
 }
@@ -1103,10 +1103,10 @@ fn question_mark_into_error_t() {
 #[test]
 fn flag_errors() {
     insta::assert_snapshot!(dump(
-        "@deriving(flags)\ntype nope = Port(int)\n\
-         @deriving(flags)\ntype box<'a> = {port: int}\n\
+        "@deriving(Flag)\ntype nope = Port(int)\n\
+         @deriving(Flag)\ntype box<'a> = {port: int}\n\
          type point = {x: int, y: int}\n\
-         @deriving(flags)\ntype host = {name: point}\n\
+         @deriving(Flag)\ntype host = {name: point}\n\
          let plain = Flag.parse([], ~defaults={x: 1, y: 2})\n\
          let unknown = Flag.parse([])\n\
          let first = Flag.parse\n\
@@ -1117,26 +1117,26 @@ fn flag_errors() {
 
 #[test]
 fn flag_attributes_and_types() {
-    // T140 (D126): choices, arrays and `@flag.rest` are flags; the
+    // T140 (D126): choices, arrays and `@Flag.rest` are flags; the
     // attributes are checked, and no two fields share a flag.
     insta::assert_snapshot!(dump(
         "type level = Debug | Info\n\
          type shape = Circle(int) | Dot\n\
-         @deriving(flags)\ntype good = {@flag.short(\"p\") port: int, level: level, tag: array<string>, @flag.rest files: array<string>}\n\
-         @deriving(flags)\ntype bad = {\n\
-           @flag.short(\"port\") a: int,\n\
-           @flag.name(\"--b\") b: int,\n\
-           @flag.help(1) c: int,\n\
-           @flag.rest d: array<int>,\n\
-           @flag.loud e: int,\n\
+         @deriving(Flag)\ntype good = {@Flag.short(\"p\") port: int, level: level, tag: array<string>, @Flag.rest files: array<string>}\n\
+         @deriving(Flag)\ntype bad = {\n\
+           @Flag.short(\"port\") a: int,\n\
+           @Flag.name(\"--b\") b: int,\n\
+           @Flag.help(1) c: int,\n\
+           @Flag.rest d: array<int>,\n\
+           @Flag.loud e: int,\n\
            f: array<bool>,\n\
            g: shape,\n\
            help: bool,\n\
-           @flag.short(\"x\") h: int,\n\
-           @flag.short(\"x\") i: int,\n\
-           @flag.name(\"h\") j: int,\n\
+           @Flag.short(\"x\") h: int,\n\
+           @Flag.short(\"x\") i: int,\n\
+           @Flag.name(\"h\") j: int,\n\
          }\n\
-         type plain = {@flag.short(\"q\") quiet: bool}\n"
+         type plain = {@Flag.short(\"q\") quiet: bool}\n"
     ));
 }
 
@@ -1454,7 +1454,7 @@ fn builtin_impl_errors() {
     // T101 (D78): a type with its own Eq has no structural Ord or Hash;
     // Num and `for` suggest the `impl`; an `impl` twice, a wrong type,
     // a missing operation; `From` twice for one pair, also with
-    // `@deriving(from)`; `Iterable` in `where`; a generic `impl`'s bound
+    // `@deriving(From)`; `Iterable` in `where`; a generic `impl`'s bound
     // that fails in `for`.
     insta::assert_snapshot!(dump(
         r#"type user = {id: int}
@@ -1489,7 +1489,7 @@ impl From<dbError> for appError = {
   let from = _ => Db("b")
 }
 
-@deriving(from)
+@deriving(From)
 type wrapped = Wrapped(dbError)
 
 impl From<dbError> for wrapped = {
@@ -1622,10 +1622,70 @@ fn not_supported_yet() {
     insta::assert_snapshot!(dump(
         "trait Describe = {\n  let describe: self => string\n}\n\
          impl Show for int = {\n  let show = (n: int) => \"n\"\n}\n\
-         @deriving(json)\ntype a = {x: int}\n\
-         @deriving(from, sql, eq, nope)\ntype b = Wrap(string)\n\
-         type c = {@json.key(\"id\") x: int}\n\
+         @deriving(Json)\ntype a = {x: int}\n\
+         @deriving(From, Sql, eq, nope)\ntype b = Wrap(string)\n\
+         type c = {@Json.key(\"id\") x: int}\n\
          @memo\nlet e = 1\n"
+    ));
+}
+
+#[test]
+fn derive_spellings_before_d151() {
+    // The old spellings of the four derives and of their attributes are
+    // errors that give the new one (D151).
+    insta::assert_snapshot!(dump(
+        "@deriving(json, from, sql, flags)\ntype a = Wrap(int)\n\
+         @deriving(Json)\n@json.case(\"snake_case\")\ntype b = {@json.key(\"y\") x: int}\n\
+         type c = {@sql.column(\"y\") x: int, @flag.short(\"x\") z: int, @route.get w: int}\n"
+    ));
+}
+
+#[test]
+fn derive_names_are_resolved() {
+    // A derive is a name looked for as any other (D151): a typo is not
+    // found, with the near name; a trait or a module that declares no
+    // derive is not one; and `@deriving` goes on a type, with names.
+    insta::assert_snapshot!(dump(
+        "trait Describe = {\n  let describe: self => string\n}\n\
+         @deriving(Jsn)\ntype a = {x: int}\n\
+         @deriving(Describe, Http, Eq, \"Json\")\ntype b = {x: int}\n\
+         @deriving(Json)\nlet c = 1\n\
+         @deriving\ntype d = {x: int}\n\
+         type e = {@Jsn.key(\"y\") x: int, @Http.get w: int}\n\
+         @Json.key(\"y\")\nlet f = 1\n"
+    ));
+}
+
+#[test]
+fn derives_on_one_type() {
+    // D152: the derives of a type are in no order, on one line or more,
+    // and each is checked on its own; a derive named twice, an attribute
+    // without its derive or in the wrong place, and a derive with an
+    // `impl` of the same trait by hand are errors.
+    insta::assert_snapshot!(dump(
+        "@deriving(Sql)\n@deriving(Json)\ntype a = {id: int}\n\
+         let both = (v: a) => (aToJson(v), aToSql(v))\n\
+         @deriving(Json, Sql)\ntype b = {id: int, tags: array<string>}\n\
+         let one = (v: b) => bToJson(v)\n\
+         @deriving(Json, Sql)\n@deriving(Json)\ntype c = {id: int}\n\
+         @Sql.case(\"snake_case\")\n@deriving(Json)\ntype d = {@Json.key(\"y\") x: int, @Sql.column(\"z\") w: int}\n\
+         @deriving(Json)\n@Json.key(\"t\")\ntype e = {@Json.case(\"snake_case\") x: int}\n\
+         type dbError = Timeout\n\
+         @deriving(From)\ntype appError = Db(dbError)\n\
+         impl From<string> for appError = {\n  let from = _ => Db(Timeout)\n}\n"
+    ));
+}
+
+#[test]
+fn derived_function_names_clash() {
+    // D152 point 6: while `Json` and `Sql` write functions by name, a
+    // value of the same scope with one of those names is an error, before
+    // the type or after it; one inside a function hides it as usual.
+    insta::assert_snapshot!(dump(
+        "let userToJson = 1\n\
+         @deriving(Json, Sql)\ntype user = {id: int}\n\
+         let userToSql = 2\n\
+         let inner = () => {\n  let userFromJson = 3\n  userFromJson\n}\n"
     ));
 }
 
@@ -1777,7 +1837,7 @@ fn closure_hints_take_the_arguments_before_them() {
     // is the router's, so its first `?` converts an `httpError` with From
     // rather than fixing the type to `httpError`.
     insta::assert_snapshot!(dump(
-        "@deriving(from)\ntype error = BadJson(Http.httpError) | Missing(string)\n\
+        "@deriving(From)\ntype error = BadJson(Http.httpError) | Missing(string)\n\
          let toResponse = (e: error): Http.response => Http.text(\"bad\", ~status=400)\n\
          let need = (s: string): result<string, error> => if s == \"\" { Error(Missing(s)) } else { Ok(s) }\n\
          let app = () =>\n  Http.router(~onError=toResponse)\n  \
@@ -1911,7 +1971,7 @@ let wrongChild = div([], [class("x")])
 
 #[test]
 fn sql_deriving_checks_its_columns() {
-    // T132 (D115): `@deriving(sql)` gives a record `toSql` and `fromSql`;
+    // T132 (D115): `@deriving(Sql)` gives a record `toSql` and `fromSql`;
     // a field that cannot be a column, a variant, an unknown attribute, an
     // attribute without the derive, and `Sql.rows` on a type without it or
     // a type not known yet are errors.
@@ -1919,21 +1979,21 @@ fn sql_deriving_checks_its_columns() {
         r#"type status = Active | Deleted
 type shape = Circle(float) | Square(float)
 
-@deriving(sql)
-@sql.case("snake_case")
-type user = {id: int, fullName: string, status: status, @sql.column("seen") lastSeen?: float}
+@deriving(Sql)
+@Sql.case("snake_case")
+type user = {id: int, fullName: string, status: status, @Sql.column("seen") lastSeen?: float}
 
 let write = userToSql
 let read = userFromSql
 let all = (rs: Sql.resultSet): result<array<user>, Sql.sqlError> => rs->Sql.rows
 
-@deriving(sql)
-type bad = {tags: array<string>, shape: shape, @sql.colum("x") n: int, @sql.column(3) m: int}
+@deriving(Sql)
+type bad = {tags: array<string>, shape: shape, @Sql.colum("x") n: int, @Sql.column(3) m: int}
 
-@deriving(sql)
+@deriving(Sql)
 type kind = A | B
 
-type plain = {id: int, @sql.column("x") y: int}
+type plain = {id: int, @Sql.column("x") y: int}
 
 let noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows
 let unknown = (rs: Sql.resultSet) => rs->Sql.rows

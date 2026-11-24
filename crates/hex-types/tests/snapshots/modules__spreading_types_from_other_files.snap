@@ -1,17 +1,17 @@
 ---
 source: crates/hex-types/tests/modules.rs
-expression: "program(\"type admin = {...Users.user, perms: array<string>}\\n\\\n         type secret = {...Users.token, note: string}\\n\\\n         let ada: admin = {id: 1, name: \\\"Ada\\\", perms: []}\\n\",\n&[(\"users.hex\",\n\"pub type user = {id: int, @json.key(\\\"full_name\\\") name: string}\\n\\\n             pub opaque type token = {value: string}\\n\",)],)"
+expression: "program(\"type admin = {...Users.user, perms: array<string>}\\n\\\n         type secret = {...Users.token, note: string}\\n\\\n         let ada: admin = {id: 1, name: \\\"Ada\\\", perms: []}\\n\",\n&[(\"users.hex\",\n\"pub type user = {id: int, @Json.key(\\\"full_name\\\") name: string}\\n\\\n             pub opaque type token = {value: string}\\n\",)],)"
 ---
-loaded: [core/prelude.hex, users.hex]
+loaded: [core/prelude.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, users.hex]
 ada: admin
 
-error: `@json.key` needs `@deriving(json)`
+error: `@Json.key` belongs to no derive here
  --> users.hex:1:27
   |
-1 | pub type user = {id: int, @json.key("full_name") name: string}
-  |                           ^^^^^^^^^^^^^^^^^^^^^^ this type does not derive JSON
+1 | pub type user = {id: int, @Json.key("full_name") name: string}
+  |                           ^^^^^^^^^^^^^^^^^^^^^^ this type does not derive `Json`
   |
-  = help: add `@deriving(json)` above the type, or remove the attribute
+  = help: add `@deriving(Json)` above the type, or remove the attribute
 
 error: cannot spread the opaque type `Users.token`
  --> main.hex:2:16

@@ -407,6 +407,34 @@ fn definition_of_a_stdlib_value_points_at_its_file() {
 }
 
 #[test]
+fn definition_of_a_derive_and_of_its_attributes() {
+    // A derive is a name like any other (D151): its module or trait, and
+    // the derive an attribute is named after.
+    let source = "@deriving(Json, From)\ntype t = Wrap({@Json.key(\"x\") a: int})\n";
+    let file = SourceFile::new("test.hex", source);
+    let analysis = analyze(file, &mut NoFiles);
+    let place = |offset: usize| {
+        let def = definition(&analysis, offset as u32).expect("defined in the stdlib");
+        let name = analysis.file_name(def.file).unwrap().to_string();
+        let text = analysis
+            .source(def.file)
+            .unwrap()
+            .slice(def.span)
+            .to_string();
+        (name, text)
+    };
+    let (json, _) = place(source.find("Json").unwrap());
+    assert!(json.ends_with("core/Json.hex"), "{json}");
+    let (from, text) = place(source.find("From").unwrap());
+    assert!(from.ends_with("core/prelude.hex"), "{from}");
+    assert_eq!(text, "From");
+    let (key, _) = place(source.find("Json.key").unwrap() + 1);
+    assert!(key.ends_with("core/Json.hex"), "{key}");
+    let hover = hover(&analysis, source.find("Json").unwrap() as u32).expect("a module");
+    assert_eq!(hover.text, "module Json");
+}
+
+#[test]
 fn cursor_just_after_a_name_still_sees_it() {
     let source = "let n = 1\n";
     let file = SourceFile::new("test.hex", source);

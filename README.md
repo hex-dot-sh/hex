@@ -32,7 +32,7 @@ Yang ada sekarang:
   `let mut` dengan copy-on-write, closure, argumen berlabel dan opsional,
   partial application, modul (dipakai dengan namanya, tanpa `import`)
   dan `pub`, serta trait bawaan Eq, Ord, Hash, Show dan Num.
-  `@deriving(json, from, flags)`.
+  `@deriving(Json, From, Flag)`.
 - **Trait (M4):** `trait` dan `impl` buatan pengguna, juga untuk tipe
   generik dengan `where`; panggilan lewat nama trait (`p->Describe.describe`)
   yang menjadi panggilan langsung. `impl` untuk trait bawaan menggantikan

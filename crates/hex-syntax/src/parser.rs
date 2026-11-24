@@ -561,13 +561,14 @@ impl Parser<'_> {
         Ok(Visibility::Package)
     }
 
-    /// `@name`, `@name.sub`, `@name(arg, ...)`.
+    /// `@name`, `@Json.key`, `@name(arg, ...)`. An attribute of a derive is
+    /// named after it, so its segments may start with a capital (D151).
     fn decorator(&mut self) -> PResult<Decorator> {
         let at = self.bump();
-        let mut segments = vec![self.lower_name("a decorator name after `@`")?];
+        let mut segments = vec![self.decorator_segment("a decorator name after `@`")?];
         while self.at(TokenKind::Dot) {
             self.bump();
-            segments.push(self.lower_name("a name after `.`")?);
+            segments.push(self.decorator_segment("a name after `.`")?);
         }
         let name = Path {
             span: segments[0]
@@ -586,6 +587,14 @@ impl Parser<'_> {
             args,
             span: self.since(at.span),
         })
+    }
+
+    fn decorator_segment(&mut self, expected: &str) -> PResult<Name> {
+        if self.at(TokenKind::UpperIdent) {
+            let token = self.bump();
+            return Ok(self.name(token));
+        }
+        self.lower_name(expected)
     }
 
     fn lower_name(&mut self, expected: &str) -> PResult<Name> {
@@ -1073,7 +1082,7 @@ impl Parser<'_> {
         Ok(fields)
     }
 
-    /// `@json.key("id") mut name?: t`, or `...user` (D28).
+    /// `@Json.key("id") mut name?: t`, or `...user` (D28).
     fn record_entry(&mut self) -> PResult<RecordEntry> {
         let start = self.peek().span;
         if self.eat(TokenKind::DotDotDot).is_some() {

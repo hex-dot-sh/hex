@@ -104,5 +104,5 @@ fn type_spread() {
 #[test]
 fn type_spread_errors() {
     insta::assert_snapshot!(dump("type a = {mut ...user}\n"));
-    insta::assert_snapshot!(dump("type b = {@json.skip ...user}\n"));
+    insta::assert_snapshot!(dump("type b = {@Json.skip ...user}\n"));
 }

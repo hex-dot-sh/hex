@@ -63,10 +63,10 @@ fn visibility_and_decorators() {
     insta::assert_snapshot!(dump(
         "pub let a = 1\n\
          pub(package) let b = 2\n\
-         @deriving(from, json)\n\
+         @deriving(From, Json)\n\
          pub type appError = Error.t\n\
          @noShow\n\
-         @json.case(\"snake_case\")\n\
+         @Json.case(\"snake_case\")\n\
          type secret = string\n\
          @inline() let c = 3\n"
     ));
@@ -122,7 +122,7 @@ fn unclosed_module() {
 #[test]
 fn decorator_without_item() {
     insta::assert_snapshot!(dump(
-        "@deriving(json)\nConsole.log(1)\n@noShow pub\nlet a = 1\n"
+        "@deriving(Json)\nConsole.log(1)\n@noShow pub\nlet a = 1\n"
     ));
 }
 
@@ -167,7 +167,7 @@ fn doc_comments_attach_to_the_next_item() {
 
 /** The port. */
 let port = 8080
-@deriving(json)
+@deriving(Json)
 /** After the decorator. */
 pub type user = { name: string }
 /**

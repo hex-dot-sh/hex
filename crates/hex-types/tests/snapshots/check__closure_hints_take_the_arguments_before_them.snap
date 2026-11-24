@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"@deriving(from)\\ntype error = BadJson(Http.httpError) | Missing(string)\\n\\\n         let toResponse = (e: error): Http.response => Http.text(\\\"bad\\\", ~status=400)\\n\\\n         let need = (s: string): result<string, error> => if s == \\\"\\\" { Error(Missing(s)) } else { Ok(s) }\\n\\\n         let app = () =>\\n  Http.router(~onError=toResponse)\\n  \\\n         ->Http.post(\\\"/\\\", req => {\\n    let body = req->Http.Request.json?\\n    \\\n         let _ = need(\\\"x\\\")?\\n    Ok(Http.json(body))\\n  })\\n\")"
+expression: "dump(\"@deriving(From)\\ntype error = BadJson(Http.httpError) | Missing(string)\\n\\\n         let toResponse = (e: error): Http.response => Http.text(\\\"bad\\\", ~status=400)\\n\\\n         let need = (s: string): result<string, error> => if s == \\\"\\\" { Error(Missing(s)) } else { Ok(s) }\\n\\\n         let app = () =>\\n  Http.router(~onError=toResponse)\\n  \\\n         ->Http.post(\\\"/\\\", req => {\\n    let body = req->Http.Request.json?\\n    \\\n         let _ = need(\\\"x\\\")?\\n    Ok(Http.json(body))\\n  })\\n\")"
 ---
 toResponse: error => Http.response
 need: string => result<string, error>

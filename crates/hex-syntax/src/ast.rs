@@ -58,7 +58,7 @@ pub enum Visibility {
     Public,
 }
 
-/// `@deriving(from, json)`, `@json.key("full_name")`, `@noShow`.
+/// `@deriving(From, Json)`, `@Json.key("full_name")`, `@noShow`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decorator {
     pub name: Path,
@@ -175,7 +175,7 @@ pub struct TypeSpread {
     pub span: Span,
 }
 
-/// A record field in a type: `@json.key("id") mut name?: t`.
+/// A record field in a type: `@Json.key("id") mut name?: t`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldDecl {
     pub decorators: Vec<Decorator>,

@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"@deriving(Json)\\ntype user = {@Json.key(\\\"n\\\") name: string}\\n\",\n&[(\"json.hex\", \"pub let parse = (s: string) => s\\n\")],)"
+---
+loaded: [core/prelude.hex, json.hex]
+
+error: `Json` is not a derive
+ --> main.hex:1:11
+  |
+1 | @deriving(Json)
+  |           ^^^^ a module of this package, which declares no derive
+  |
+  = help: this package's `Json` hides the core one; rename its file
+
+error: unknown attribute `@Json.key`
+ --> main.hex:2:14
+  |
+2 | type user = {@Json.key("n") name: string}
+  |              ^^^^^^^^^^^^^^ `Json` is not a derive
+  |
+  = help: Hex derives `From`, `Json`, `Sql` and `Flag` (§8)

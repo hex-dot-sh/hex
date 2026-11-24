@@ -338,31 +338,31 @@ fn con_traits(con: TyCon) -> Traits {
     }
 }
 
-/// How `@deriving(json)` writes and reads one field of a record (T61).
+/// How `@deriving(Json)` writes and reads one field of a record (T61).
 #[derive(Clone, Debug, PartialEq)]
 pub struct JsonField {
     /// The field's name in Hex.
     pub name: String,
-    /// Its key in JSON, after `@json.case` and `@json.key`.
+    /// Its key in JSON, after `@Json.case` and `@Json.key`.
     pub key: String,
-    /// `@json.skip`: never written, and read as `None`.
+    /// `@Json.skip`: never written, and read as `None`.
     pub skip: bool,
-    /// `@json.default(value)`: the value when the key is missing.
+    /// `@Json.default(value)`: the value when the key is missing.
     pub default: Option<JsonDefault>,
-    /// `@json.string`: a number sent as a string.
+    /// `@Json.string`: a number sent as a string.
     pub as_string: bool,
 }
 
-/// A field of a record with `@deriving(sql)` (T132).
+/// A field of a record with `@deriving(Sql)` (T132).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SqlField {
     /// The field's name in Hex.
     pub name: String,
-    /// Its column, after `@sql.case` and `@sql.column`.
+    /// Its column, after `@Sql.case` and `@Sql.column`.
     pub column: String,
 }
 
-/// The literal of a `@json.default`.
+/// The literal of a `@Json.default`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum JsonDefault {
     Int(i128),
@@ -458,7 +458,7 @@ pub struct FieldType {
     /// `age?: int`: can be left out, and is read as `option<int>`.
     pub optional: bool,
     pub ty: Type,
-    /// Field attributes such as `@json.key("id")`, which a type spread
+    /// Field attributes such as `@Json.key("id")`, which a type spread
     /// copies too.
     pub attributes: Vec<Decorator>,
 }
@@ -480,19 +480,19 @@ pub enum CtorPayload {
 }
 
 /// The flag name of a record field: `maxConn` becomes `max-conn` (D48).
-/// One field of a record with `@deriving(flags)`, after its attributes
+/// One field of a record with `@deriving(Flag)`, after its attributes
 /// (D126, T140).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlagField {
     /// The field's name in Hex.
     pub name: String,
-    /// The flag after `--`: the name in kebab case, or `@flag.name`.
+    /// The flag after `--`: the name in kebab case, or `@Flag.name`.
     pub flag: String,
-    /// `@flag.short("p")`: the flag after `-`.
+    /// `@Flag.short("p")`: the flag after `-`.
     pub short: Option<String>,
-    /// `@flag.help("...")`.
+    /// `@Flag.help("...")`.
     pub help: String,
-    /// `@flag.rest`: the arguments that are not flags.
+    /// `@Flag.rest`: the arguments that are not flags.
     pub rest: bool,
 }
 

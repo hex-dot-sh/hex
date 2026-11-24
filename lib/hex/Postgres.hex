@@ -324,7 +324,7 @@ module Wire = {
 
 module Named = {
   // `:name` placeholders, as `Sql.execute(~named)` and `toSql` of
-  // `@deriving(sql)` give them, rewritten to PostgreSQL's `$n` (T135, D115).
+  // `@deriving(Sql)` give them, rewritten to PostgreSQL's `$n` (T135, D115).
   // Text in quotes, comments and dollar quotes is left alone, as is a
   // `::type` cast.
 

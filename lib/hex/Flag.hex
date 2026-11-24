@@ -1,5 +1,5 @@
 // Flag (stdlib §6; D39, D126, T59, T140): `parse` reads the command line
-// into a record derived with `@deriving(flags)`.
+// into a record derived with `@deriving(Flag)`.
 //
 // The compiler describes each field with a `spec`, and gives `run` the
 // record's JSON writer and reader. `run` reads the arguments into the JSON
@@ -51,7 +51,7 @@ type spec = {
   many: bool,
   // An option: `None` when not given.
   optional: bool,
-  // `@flag.rest`: the arguments that are not flags.
+  // `@Flag.rest`: the arguments that are not flags.
   rest: bool,
 }
 
@@ -439,12 +439,12 @@ let run = (
 let read: (array<string>, option<'a>) => result<'a, flagError>
 
 /**
-`parse(args, ~defaults=?)` reads the command line `args` into a record whose type is derived with `@deriving(flags)`, over the fields of `~defaults`. `-h` and `--help` give `Error(Help(text))`; an unknown flag, a missing or invalid value and an unexpected argument are the other errors.
+`parse(args, ~defaults=?)` reads the command line `args` into a record whose type is derived with `@deriving(Flag)`, over the fields of `~defaults`. `-h` and `--help` give `Error(Help(text))`; an unknown flag, a missing or invalid value and an unexpected argument are the other errors.
 
 ## Examples
 
 ```hex ignore
-@deriving(flags)
+@deriving(Flag)
 type options = {port: int, verbose: bool}
 Flag.parse(["--port", "8080", "--verbose"]) == Ok({port: 8080, verbose: true})
 ```

@@ -1,0 +1,67 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"@deriving(Sql)\\n@deriving(Json)\\ntype a = {id: int}\\n\\\n         let both = (v: a) => (aToJson(v), aToSql(v))\\n\\\n         @deriving(Json, Sql)\\ntype b = {id: int, tags: array<string>}\\n\\\n         let one = (v: b) => bToJson(v)\\n\\\n         @deriving(Json, Sql)\\n@deriving(Json)\\ntype c = {id: int}\\n\\\n         @Sql.case(\\\"snake_case\\\")\\n@deriving(Json)\\ntype d = {@Json.key(\\\"y\\\") x: int, @Sql.column(\\\"z\\\") w: int}\\n\\\n         @deriving(Json)\\n@Json.key(\\\"t\\\")\\ntype e = {@Json.case(\\\"snake_case\\\") x: int}\\n\\\n         type dbError = Timeout\\n\\\n         @deriving(From)\\ntype appError = Db(dbError)\\n\\\n         impl From<string> for appError = {\\n  let from = _ => Db(Timeout)\\n}\\n\")"
+---
+both: a => (Json.t, array<(string, Sql.value)>)
+one: b => Json.t
+
+error: the field `tags` cannot be a column
+ --> test.hex:6:20
+  |
+6 | type b = {id: int, tags: array<string>}
+  |                    ^^^^ `array<string>` has no SQL form
+  |
+  = help: a column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them, or a variant without payloads; store anything else as JSON text, with `Json.print`
+
+error: `Json` is derived twice
+ --> test.hex:9:11
+  |
+8 | @deriving(Json, Sql)
+  |           ---- first derived here
+9 | @deriving(Json)
+  |           ^^^^ derived again here
+  |
+  = help: remove one of them: a type has each derive once
+
+error: `@Sql.case` belongs to no derive here
+  --> test.hex:11:1
+   |
+11 | @Sql.case("snake_case")
+   | ^^^^^^^^^^^^^^^^^^^^^^^ this type does not derive `Sql`
+   |
+   = help: add `@deriving(Sql)` above the type, or remove the attribute
+
+error: `@Sql.column` belongs to no derive here
+  --> test.hex:13:34
+   |
+13 | type d = {@Json.key("y") x: int, @Sql.column("z") w: int}
+   |                                  ^^^^^^^^^^^^^^^^ this type does not derive `Sql`
+   |
+   = help: add `@deriving(Sql)` above the type, or remove the attribute
+
+error: `@Json.key` goes on a field
+  --> test.hex:15:1
+   |
+15 | @Json.key("t")
+   | ^^^^^^^^^^^^^^ not on the type
+   |
+   = help: write it before a field, as in `@Json.key(...) name: t`
+
+error: `@Json.case` goes on the type
+  --> test.hex:16:11
+   |
+16 | type e = {@Json.case("snake_case") x: int}
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^ not on a field
+   |
+   = help: write `@Json.case` on the line above the type
+
+error: `From` is both derived and implemented by hand for `appError`
+  --> test.hex:20:6
+   |
+18 | @deriving(From)
+   |           ---- and derived here
+...
+20 | impl From<string> for appError = {
+   |      ^^^^^^^^^^^^ implemented by hand here
+   |
+   = help: remove `From` from `@deriving(...)` and write each conversion with an `impl`, or remove this `impl`

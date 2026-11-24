@@ -3764,7 +3764,7 @@ fn flags_parse_without_a_server() {
     // `--` ends the flags (D52).
     let run = run(
         "flags",
-        r#"@deriving(flags)
+        r#"@deriving(Flag)
 type options = {
   port: int,
   verbose: bool,
@@ -3774,10 +3774,10 @@ type options = {
   maxConn: int,
 }
 
-@deriving(flags)
+@deriving(Flag)
 type server = {port: int}
 
-@deriving(flags)
+@deriving(Flag)
 type toggle = {verbose: bool}
 
 let defaults = {
@@ -4218,25 +4218,25 @@ fn json_parse_in_the_runtime_reads_as_the_stdlib_parser() {
 
 #[test]
 fn json_deriving_round_trip() {
-    // T61: `@deriving(json)` for records, optional fields, variants with and
+    // T61: `@deriving(Json)` for records, optional fields, variants with and
     // without payloads, recursive types, `@json.*` attributes, type spread
     // (D28), and errors that name the path.
     let run = run(
         "jsonderive",
-        r#"@deriving(json)
+        r#"@deriving(Json)
 type status = Loading | Failed(string) | Moved(int, string) | Done({at: int, note?: string})
 
-@deriving(json)
+@deriving(Json)
 type rec tree = Leaf | Node(tree, int, tree)
 
-@deriving(json)
-@json.case("snake_case")
+@deriving(Json)
+@Json.case("snake_case")
 type user = {
   userId: int,
-  @json.key("full_name") name: string,
-  @json.skip password?: string,
-  @json.default(false) admin: bool,
-  @json.string bigId: int,
+  @Json.key("full_name") name: string,
+  @Json.skip password?: string,
+  @Json.default(false) admin: bool,
+  @Json.string bigId: int,
   tags: array<string>,
   scores: array<option<float>>,
   status: status,
@@ -4244,10 +4244,10 @@ type user = {
   nick: option<string>,
 }
 
-@deriving(json)
-type base = {@json.key("ID") id: int}
+@deriving(Json)
+type base = {@Json.key("ID") id: int}
 
-@deriving(json)
+@deriving(Json)
 type item = {...base, label: string}
 
 let show = (r: result<user, Json.decodeError>) =>
@@ -11131,8 +11131,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 #[test]
 fn sql_rows_read_into_derived_records() {
-    // T132 (stdlib §6, D115): `@deriving(sql)` with `@sql.case` and
-    // `@sql.column`: `toSql` gives named arguments, with `None` as NULL;
+    // T132 (stdlib §6, D115): `@deriving(Sql)` with `@Sql.case` and
+    // `@Sql.column`: `toSql` gives named arguments, with `None` as NULL;
     // `Sql.rows` reads rows back into records, SQLite's 0 and 1 as bools
     // and variants by name; a missing column, NULL where no `option` is,
     // and an unknown name are `Decode`, naming the column.
@@ -11140,8 +11140,8 @@ fn sql_rows_read_into_derived_records() {
         "sqlrows",
         r##"type status = Active | Deleted
 
-@deriving(sql)
-@sql.case("snake_case")
+@deriving(Sql)
+@Sql.case("snake_case")
 type user = {
   id: int,
   fullName: string,
@@ -11150,7 +11150,7 @@ type user = {
   admin: bool,
   avatar: bytes,
   status: status,
-  @sql.column("created") createdAt: int,
+  @Sql.column("created") createdAt: int,
 }
 
 let rs = (columns: array<string>, rows: array<array<Sql.value>>): Sql.resultSet => {
@@ -11193,17 +11193,17 @@ fn flags_from_the_command_line() {
     // output, with status 0) and the errors, as a program prints them.
     let source = r#"type level = Debug | Info | VeryLoud
 
-@deriving(flags)
+@deriving(Flag)
 type options = {
-  @flag.short("p") @flag.help("the port to listen on") port: int,
-  @flag.short("v") verbose: bool,
+  @Flag.short("p") @Flag.help("the port to listen on") port: int,
+  @Flag.short("v") verbose: bool,
   color: bool,
   name: string,
-  @flag.name("rate-limit") rate: float,
+  @Flag.name("rate-limit") rate: float,
   config?: string,
   tag: array<string>,
   level: level,
-  @flag.rest files: array<string>,
+  @Flag.rest files: array<string>,
 }
 
 let defaults = {
@@ -12531,7 +12531,7 @@ fn an_option_of_an_object_is_what_it_holds() {
     // parameters, `Some` as a function, JSON, a channel, a `Shared` cell.
     let source = r#"type rec tree = Leaf | Node(tree, tree)
 
-@deriving(json)
+@deriving(Json)
 type user = {name: string, nick?: string, age?: int}
 
 let pick = (xs: array<string>, i: int): option<string> => xs->Array.get(i)

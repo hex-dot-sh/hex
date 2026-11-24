@@ -233,10 +233,10 @@ struct Lowerer<'a> {
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
     derived: HashMap<(derive::Derive, String), FuncId>,
-    /// The writers and readers of `@deriving(json)` (T61), by role,
-    /// `@json.string` and type.
+    /// The writers and readers of `@deriving(Json)` (T61), by role,
+    /// `@Json.string` and type.
     json_codecs: HashMap<(bool, bool, bool, String), FuncId>,
-    /// The writers and readers of `@deriving(sql)` (T132), by role and type.
+    /// The writers and readers of `@deriving(Sql)` (T132), by role and type.
     sql_codecs: HashMap<(sql::Role, String), FuncId>,
     /// The code of the closures for named functions and constructors used
     /// as values.
@@ -2350,13 +2350,13 @@ impl<'a, 'b> Builder<'a, 'b> {
             return value;
         }
         if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
-            // `toJson` or `fromJson` of a type with `@deriving(json)`.
+            // `toJson` or `fromJson` of a type with `@deriving(Json)`.
             let func = self.cx.json_function(ty, writes, callee.span);
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             return self.let_(ret, Value::Call(func, args));
         }
         if let Some(&(ty, writes)) = self.cx.checked.sql_values.get(&id) {
-            // `toSql` or `fromSql` of a record with `@deriving(sql)`.
+            // `toSql` or `fromSql` of a record with `@deriving(Sql)`.
             let func = self.cx.sql_function(ty, writes, callee.span);
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             return self.let_(ret, Value::Call(func, args));

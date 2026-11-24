@@ -1,6 +1,6 @@
 // Jalankan dengan: hex dev -- --port 8080
 
-@deriving(flags)
+@deriving(Flag)
 type options = {port: int}
 
 pub let main = (args: array<string>): result<unit, Error.t> => {

@@ -1,18 +1,19 @@
-//! `@deriving(flags)` (stdlib §6; D39, D126, T59, T140): a record whose
+//! `@deriving(Flag)` (stdlib §6; D39, D126, T59, T140): a record whose
 //! fields are read from the command line by `Flag.parse`.
 //!
 //! A field is an `int`, `float`, `bool`, `string` or a choice (a variant
 //! whose constructors carry nothing), an `option` of one of those, or an
 //! `array` of one but `bool`, which a flag given again adds to. Attributes:
-//! `@flag.name("listen")` and `@flag.short("p")` rename its flags,
-//! `@flag.help("...")` describes it in `--help`, and `@flag.rest` takes the
+//! `@Flag.name("listen")` and `@Flag.short("p")` rename its flags,
+//! `@Flag.help("...")` describes it in `--help`, and `@Flag.rest` takes the
 //! arguments that are not flags, into an `array<string>`.
 
 use hex_syntax::ast::{Decorator, TypeItem};
 use hex_syntax::{Diagnostic, Span};
 
-use super::json::{decorator_name, string_arg};
+use super::json::string_arg;
 use super::Checker;
+use crate::resolve::Derive;
 use crate::types::{flag_name, CtorPayload, DeclBody, FieldType, FlagField, TyCon, Type};
 
 /// What a field holds, as a flag.
@@ -35,7 +36,7 @@ impl Checker<'_> {
             if !decl.params.is_empty() {
                 self.report(
                     Diagnostic::error(
-                        "`@deriving(flags)` does not allow type parameters",
+                        "`@deriving(Flag)` does not allow type parameters",
                         def.name.span,
                     )
                     .with_label(format!("`{}` has type parameters", decl.name))
@@ -45,7 +46,7 @@ impl Checker<'_> {
             }
             let DeclBody::Record(fields) = &decl.body else {
                 self.report(
-                    Diagnostic::error("`@deriving(flags)` needs a record", def.name.span)
+                    Diagnostic::error("`@deriving(Flag)` needs a record", def.name.span)
                         .with_label(format!("`{}` is not a record", decl.name))
                         .with_help("declare a record, as in `type options = {port: int}`"),
                 );
@@ -71,9 +72,9 @@ impl Checker<'_> {
                 if flag.rest && shape.is_some() && !self.is_strings(field) {
                     ok = false;
                     self.report(
-                        Diagnostic::error("`@flag.rest` needs an `array<string>`", field.span)
+                        Diagnostic::error("`@Flag.rest` needs an `array<string>`", field.span)
                             .with_label(format!("`{}` is not an `array<string>`", field.name))
-                            .with_help(format!("write `@flag.rest {}: array<string>`", field.name)),
+                            .with_help(format!("write `@Flag.rest {}: array<string>`", field.name)),
                     );
                 }
                 let mut spellings = Vec::new();
@@ -96,7 +97,7 @@ impl Checker<'_> {
                             .with_label(format!("`{spelling}` shows the help"))
                             .with_help(
                                 "rename the field, or give it another flag with \
-                                 `@flag.name(\"...\")` or `@flag.short(\"...\")`",
+                                 `@Flag.name(\"...\")` or `@Flag.short(\"...\")`",
                             ),
                         );
                         continue;
@@ -119,7 +120,7 @@ impl Checker<'_> {
                             Diagnostic::error(both, field.span)
                                 .with_label("this is already used")
                                 .with_secondary(first, format!("`{previous}` uses it too"))
-                                .with_help("rename one of the fields, or give it `@flag.name`"),
+                                .with_help("rename one of the fields, or give it `@Flag.name`"),
                         );
                     }
                     used.push((spelling, field.span, field.name.clone()));
@@ -208,30 +209,32 @@ impl Checker<'_> {
 
     /// Reads one attribute of a field into `flag`.
     fn flag_attribute(&mut self, decorator: &Decorator, flag: &mut FlagField) -> bool {
-        let name = decorator_name(decorator);
+        let Some((Derive::Flag, name)) = self.res.attribute(decorator) else {
+            return true;
+        };
         let fail = |message: &str, label: &str, help: &str| {
             Diagnostic::error(message, decorator.span)
                 .with_label(label)
                 .with_help(help)
         };
-        let problem = match name.as_str() {
-            "flag.name" => match string_arg(decorator) {
+        let problem = match name {
+            "name" => match string_arg(decorator) {
                 Some(text) if valid_name(&text) => {
                     flag.flag = text;
                     None
                 }
                 Some(_) => Some(fail(
-                    "`@flag.name` needs a name of letters, digits and `-`",
+                    "`@Flag.name` needs a name of letters, digits and `-`",
                     "not a flag name",
-                    "write it without the dashes, as in `@flag.name(\"max-conn\")`",
+                    "write it without the dashes, as in `@Flag.name(\"max-conn\")`",
                 )),
                 None => Some(fail(
-                    "`@flag.name` needs the name",
+                    "`@Flag.name` needs the name",
                     "expected one string",
-                    "write `@flag.name(\"listen\")`",
+                    "write `@Flag.name(\"listen\")`",
                 )),
             },
-            "flag.short" => match string_arg(decorator) {
+            "short" => match string_arg(decorator) {
                 Some(text)
                     if text.chars().count() == 1
                         && text.chars().all(|c| c.is_ascii_alphabetic()) =>
@@ -240,38 +243,31 @@ impl Checker<'_> {
                     None
                 }
                 _ => Some(fail(
-                    "`@flag.short` needs one letter",
+                    "`@Flag.short` needs one letter",
                     "expected one letter, as a string",
-                    "write `@flag.short(\"p\")` for `-p`",
+                    "write `@Flag.short(\"p\")` for `-p`",
                 )),
             },
-            "flag.help" => match string_arg(decorator) {
+            "help" => match string_arg(decorator) {
                 Some(text) if !text.contains('\n') => {
                     flag.help = text;
                     None
                 }
                 _ => Some(fail(
-                    "`@flag.help` needs one line of text",
+                    "`@Flag.help` needs one line of text",
                     "expected one string without line breaks",
-                    "write `@flag.help(\"the port to listen on\")`",
+                    "write `@Flag.help(\"the port to listen on\")`",
                 )),
             },
-            "flag.rest" if decorator.args.is_some() => Some(fail(
-                "`@flag.rest` takes no arguments",
+            "rest" if decorator.args.is_some() => Some(fail(
+                "`@Flag.rest` takes no arguments",
                 "remove the parentheses",
-                "write `@flag.rest files: array<string>`",
+                "write `@Flag.rest files: array<string>`",
             )),
-            "flag.rest" => {
+            "rest" => {
                 flag.rest = true;
                 None
             }
-            _ if name.starts_with("flag.") => Some(fail(
-                &format!("unknown attribute `@{name}`"),
-                "not a flag attribute",
-                "the field attributes are `@flag.name`, `@flag.short`, `@flag.help` and \
-                 `@flag.rest`",
-            )),
-            // Another derive's attribute: checked by it.
             _ => return true,
         };
         match problem {

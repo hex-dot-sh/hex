@@ -63,8 +63,8 @@ Masih di sini (2026-11-14):
 | D137 | diputuskan | M6: T179–T183 (`Query` di compiler, terpisah) |
 | D138 | diputuskan | M6: F0b (modul dengan nama, tanpa `import`) |
 | D150 | diputuskan | lima syarat lapisan refleksi di T172 dan T179; derive buatan pengguna di M7 |
-| D151 | diputuskan | T236 (ejaan `@deriving(Json)` dan atribut `@Json.key` untuk derive lama), T172 dan T179 lahir dengan ejaan baru |
-| D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, T172 dan T179 |
+| D151 | diputuskan | T236 selesai (ejaan `@deriving(Json)` dan `@Json.key` untuk derive lama); T172 dan T179 lahir dengan ejaan baru |
+| D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, lalu T172 dan T179 |
 | D153 | diputuskan | T179 (`@deriving(table)` berdiri sendiri) |
 | D154 | terbuka | validasi lewat `@deriving(Validate)` (M7, sesudah D150) |
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
@@ -83,6 +83,7 @@ Masih di sini (2026-11-14):
 | D168 | diputuskan | `hex test -std -cover` (T235 selesai) |
 | D169 | diputuskan | rincian `Channel.receive` dan `Channel.trySend` (T193 selesai) |
 | D170 | diputuskan | zona waktu bernama di `Date` (T165 selesai) |
+| D171 | diusulkan | rincian T236 (derive yang di-resolve): dikerjakan seperti usulan, menunggu persetujuan |
 
 ---
 
@@ -4949,3 +4950,63 @@ Masih di sini (2026-11-14):
   6a, dan 7 seperti di atas, seperti yang dikerjakan di T165.
 - **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
   adanya.
+
+## [2026-11-24] D171. Rincian derive yang di-resolve (T236)
+- **Konteks:** D151 dan D152 menetapkan arah: nama di `@deriving(...)` dan
+  namespace atribut di-resolve seperti nama lain, empat derive lama
+  diganti ejaannya, dan aturan beberapa derive pada satu tipe. Beberapa
+  rincian tidak disebut, dan T236 mengerjakannya seperti di bawah.
+- **1. `Flag` atau `Flags`.** `Flag`, seperti tabel D151: derive dinamai
+  dengan modul yang mendeklarasikannya (`hex/flag`), dan atributnya
+  `@Flag.name`, `@Flag.short`, `@Flag.help`, `@Flag.rest`. `Flags` butuh
+  modul atau trait baru yang tidak ada di spec.
+- **2. Bagaimana modul "mendeklarasikan" derive.** Sampai M7 belum ada
+  sintaksnya (D150). Compiler mengenali derive dari definisi hasil
+  resolve, bukan dari teks yang ditulis: trait `From` di prelude, dan
+  modul file `Json`, `Sql` dan `Flag` milik stdlib (`Derive` di
+  `resolve.rs`). Akibatnya `[modules]` berlaku (`HexSql = "hex/sql"`
+  lalu `@deriving(HexSql)` dan `@HexSql.column`), dan modul paket
+  bernama `Sql` tidak mendeklarasikan derive. Skema atribut per derive
+  (nama dan tempat: tipe atau field) juga ada di sana (D150 poin 5);
+  argumen tiap atribut tetap dicek oleh derive-nya.
+- **3. Bentuk error nama yang bukan derive:**
+  - tidak ditemukan: "cannot find derive `Jsn`", saran nama terdekat
+    di antara `From`, `Json`, `Sql`, `Flag` dan trait yang terlihat;
+  - trait tanpa derive: "`Describe` is not a derive", saran menulis
+    `impl`; derive buatan pengguna datang di M7;
+  - modul tanpa derive: "`Http` is not a derive"; kalau itu modul paket
+    yang menutupi modul bawaan dengan nama yang sama, sarannya mengganti
+    nama file (`Json`, modul inti) atau memberi nama lewat `[modules]`;
+  - `Eq`, `Ord`, `Hash`, `Show` (juga huruf kecil): "needs no deriving",
+    seperti sebelumnya;
+  - bukan nama (`@deriving("Json")`), `@deriving` tanpa nama, dan
+    `@deriving` di luar tipe: error. Sebelumnya diabaikan diam-diam.
+- **4. Ejaan lama.** `json`, `from`, `sql`, `flags` di `@deriving` dan
+  `@json.*`, `@sql.*`, `@flag.*` menjadi error yang menyebut ejaan baru
+  ("now written `Json`"). Usulan: dipertahankan sampai v0.1 dirilis, lalu
+  menjadi error "unknown derive" biasa. `@route.*` dan `@table.*` belum
+  punya derive, jadi "unknown attribute"; spec tetap menulis
+  `@deriving(route)` dan `@deriving(table)` sampai T172 dan T179.
+- **5. `@deriving(From)` bersama `impl From<...>` tangan.** D152 poin 4
+  diterapkan apa adanya: `impl From<x> for t` mana pun untuk tipe dengan
+  `@deriving(From)` adalah error, juga kalau `x` tidak dibungkus
+  konstruktor mana pun (sebelumnya hanya konversi yang sama yang error).
+  Tipe yang butuh satu konversi tambahan menulis semuanya dengan `impl`.
+  Opsi lain: hanya error kalau pasangan tipenya sama, seperti sebelumnya.
+  Usulan: apa adanya, karena "yang tertulis di tipe adalah semua yang
+  terjadi" (D152 poin 7).
+- **6. Bentrok nama fungsi derive (D152 poin 6).** Nilai di scope yang
+  sama (top level file atau `module`) dengan nama `toJson`, `userToSql`
+  dan seterusnya adalah error, baik ditulis sebelum tipe (error di nama
+  derive) maupun sesudahnya (error di nama nilai). Nilai di dalam fungsi
+  boleh menutupinya seperti biasa. Sebelumnya `let toJson` sesudah tipe
+  menutupi fungsi turunan diam-diam.
+- **7. Pesan yang menyebut derive** ("add `@deriving(Flag)` above `type
+  plain`") memakai nama bawaan, juga di paket yang menamainya `HexFlag`.
+  Usulan: dibiarkan; lapisan refleksi T172/T179 bisa memakai nama yang
+  ditulis.
+- **8. LSP.** Go-to-definition dan hover pada nama derive dan namespace
+  atribut bekerja lewat resolusi biasa (`module_uses`, `uses`). Completion
+  di dalam `@deriving(` belum ada.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T236.
+- **Status:** diusulkan (2026-11-24).

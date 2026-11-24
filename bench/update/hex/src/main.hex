@@ -6,7 +6,7 @@
 //   {"id":7,"name":"widget","count":1,"note":"kept as it arrived","tags":["red","round"]}
 //   {"id":7,"name":"widget!","count":2,"note":"kept as it arrived","tags":["red","round"]}
 
-@deriving(json)
+@deriving(Json)
 type item = {
   id: int,
   name: string,

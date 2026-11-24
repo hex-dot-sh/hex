@@ -1,6 +1,6 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"type inner = Bad(int)\\n\\\n         @deriving(from)\\n\\\n         type outer = Wrapped(inner)\\n\\\n         let a = (): result<int, inner> => Error(Bad(1))\\n\\\n         let b = (): result<int, outer> => {\\n  let n = a()?\\n  Ok(n)\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let _ = b()\\n  let _ = Error(\\\"no\\\")?\\n  Ok()\\n}\\n\")"
+expression: "ir(\"type inner = Bad(int)\\n\\\n         @deriving(From)\\n\\\n         type outer = Wrapped(inner)\\n\\\n         let a = (): result<int, inner> => Error(Bad(1))\\n\\\n         let b = (): result<int, outer> => {\\n  let n = a()?\\n  Ok(n)\\n}\\n\\\n         pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let _ = b()\\n  let _ = Error(\\\"no\\\")?\\n  Ok()\\n}\\n\")"
 ---
 str0 = "error: "
 str1 = "no"

@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"type dbError = NotFound(int)\\n\\\n         type netError = Down\\n\\\n         @deriving(from)\\ntype appError = Database(dbError)\\n\\\n         type plain = Plain(dbError)\\n\\\n         @deriving(from)\\ntype dup = A(dbError) | B(dbError)\\n\\\n         let load = (): result<int, dbError> => Ok(1)\\n\\\n         let net = (): result<int, netError> => Ok(1)\\n\\\n         let a = (o: option<int>): result<int, string> => {\\n  let v = o?\\n  Ok(v)\\n}\\n\\\n         let b = (): int => {\\n  let v = load()?\\n  v\\n}\\n\\\n         let c = (): result<int, appError> => {\\n  let v = net()?\\n  Ok(v)\\n}\\n\\\n         let d = (): result<int, plain> => {\\n  let v = load()?\\n  Ok(v)\\n}\\n\\\n         let e = (): result<int, string> => {\\n  let v = load()?\\n  Ok(v)\\n}\\n\\\n         let f = (n: int): result<int, string> => {\\n  let v = n?\\n  Ok(v)\\n}\\n\\\n         let g = () => {\\n  load()\\n  ()\\n}\\n\\\n         let h = (xs: array<int>) => {\\n  for x in xs { load() }\\n}\\n\")"
+expression: "dump(\"type dbError = NotFound(int)\\n\\\n         type netError = Down\\n\\\n         @deriving(From)\\ntype appError = Database(dbError)\\n\\\n         type plain = Plain(dbError)\\n\\\n         @deriving(From)\\ntype dup = A(dbError) | B(dbError)\\n\\\n         let load = (): result<int, dbError> => Ok(1)\\n\\\n         let net = (): result<int, netError> => Ok(1)\\n\\\n         let a = (o: option<int>): result<int, string> => {\\n  let v = o?\\n  Ok(v)\\n}\\n\\\n         let b = (): int => {\\n  let v = load()?\\n  v\\n}\\n\\\n         let c = (): result<int, appError> => {\\n  let v = net()?\\n  Ok(v)\\n}\\n\\\n         let d = (): result<int, plain> => {\\n  let v = load()?\\n  Ok(v)\\n}\\n\\\n         let e = (): result<int, string> => {\\n  let v = load()?\\n  Ok(v)\\n}\\n\\\n         let f = (n: int): result<int, string> => {\\n  let v = n?\\n  Ok(v)\\n}\\n\\\n         let g = () => {\\n  load()\\n  ()\\n}\\n\\\n         let h = (xs: array<int>) => {\\n  for x in xs { load() }\\n}\\n\")"
 ---
 load: () => result<int, dbError>
 net: () => result<int, netError>
@@ -20,7 +20,7 @@ error: two constructors wrap `dbError`
   |            - first wrapped here
   |                         ^ `B` also wraps `dbError`
   |
-  = help: `@deriving(from)` needs one constructor per error type, so `?` knows which to use; remove one, or wrap a different type
+  = help: `@deriving(From)` needs one constructor per error type, so `?` knows which to use; remove one, or wrap a different type
 
 error: `?` works on `result`, not `option`
   --> test.hex:11:11
@@ -58,7 +58,7 @@ error: `?` cannot turn `dbError` into `plain`
 23 |   let v = load()?
    |           ^^^^^^^ the error here is `dbError`
    |
-   = help: add `@deriving(from)` to `plain` with a constructor that wraps `dbError`, or convert the error with `switch`
+   = help: add `@deriving(From)` to `plain` with a constructor that wraps `dbError`, or convert the error with `switch`
 
 error: `?` cannot turn `dbError` into `string`
   --> test.hex:27:11

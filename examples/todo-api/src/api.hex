@@ -1,7 +1,7 @@
 // Setiap handler mengembalikan result<Http.response, error>.
 // `?` mengubah Http.httpError, Json.decodeError dan Todo.invalid menjadi `error` lewat From.
 
-@deriving(from)
+@deriving(From)
 pub type error =
   | BadJson(Http.httpError)
   | BadShape(Json.decodeError)
