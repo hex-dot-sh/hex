@@ -4,8 +4,9 @@ Aplikasi penerimaan M5 (T146): satu halaman berisi tautan yang disimpan,
 dengan form untuk menambah tautan. Ia memakai:
 
 - halaman `Html` dengan `Htmx` bertipe (route dan target ditulis sekali,
-  untuk halaman dan router) dan state `Alpine` bertipe, dirender lewat
-  `Http.html`, dengan form yang dibaca `Http.Request.formData`
+  untuk halaman dan router), dengan form yang terlipat lewat `details`
+  HTML tanpa skrip, dirender lewat `Http.html`, dengan form yang dibaca
+  `Http.Request.formData`
   (`src/pages.hex`, `src/app.hex`);
 - `Http.serve` lewat TLS dengan HTTP/2 (`src/main.hex`);
 - driver bawaan `Sqlite` dan `Postgres` (sejak T226, tanpa baris di

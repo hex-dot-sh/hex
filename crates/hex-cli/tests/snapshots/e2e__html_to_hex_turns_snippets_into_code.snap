@@ -5,22 +5,23 @@ expression: "format!(\"{warnings}\\n{code}\")"
 warning: <li> on line 8 was not closed; it ends before </ul>
 warning: </span> on line 20 closes nothing; it is left out
 
-let open_ = Alpine.state("open", false)
-let query = Alpine.state("query", "")
 let view = div(
   [
-    Alpine.data([Alpine.declare(open_), Alpine.declare(query)]),
+    Attr.custom("x-data", "{ open: false, query: '' }"),
     class("todos"),
     data("count", "2"),
   ],
   [
     h1([Attr.title("Todos")], [text("Todos & more")]),
     button(
-      [Alpine.toggle(open_), Alpine.class("active", open_)],
+      [
+        Attr.custom("@click", "open = !open"),
+        Attr.custom(":class", "{ 'active': open }"),
+      ],
       [text("Menu")],
     ),
     ul(
-      [Alpine.show(open_), Alpine.cloak, id("list")],
+      [Attr.custom("x-show", "open"), Attr.flag("x-cloak", true), id("list")],
       [
         li([], [text("One "), b([], [text("bold")])]),
         li([], [text("Two\n  ")]),
@@ -41,7 +42,7 @@ let view = div(
             name("title"),
             required(true),
             maxlength(80),
-            Alpine.model(query),
+            Attr.custom("x-model", "query"),
           ],
         ),
         select(
@@ -60,7 +61,7 @@ let view = div(
       ],
       [text("Edit")],
     ),
-    span([Alpine.text(query)], []),
+    span([Attr.custom("x-text", "query")], []),
     Html.node(
       "my-widget",
       [Attr.custom("size", "big"), hidden(true)],
@@ -69,7 +70,7 @@ let view = div(
     script([], [text("if (a < b) { go() }")]),
     p(
       [
-        Alpine.set(open_, false, ~on="keydown.escape"),
+        Attr.custom("x-on:keydown.escape", "open = false"),
         Attr.custom("onclick", "alert(1)"),
       ],
       [text("Bye")],

@@ -1516,7 +1516,7 @@ dicatat di F1, dan `bench/check.sh` penuh di macOS tanpa regresi (lihat
 T166–T177 (backend wasm, island, build wasm, ukuran dan test browser)
 dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
 
-- [ ] **T209: Hapus `Alpine`** (D133): modul `Alpine` (`state`, `declare`,
+- [x] **T209: Hapus `Alpine`** (D133): modul `Alpine` (`state`, `declare`,
   `data`, `toggle`, `set`, `show`, `model`, `text`, `class`, `cloak`,
   `unchecked`) dan tipe `Alpine.var` di `hex-types`, konversi `x-*` di
   `hex html-to-hex` (atribut `x-*` menjadi atribut biasa), stdlib §5,
@@ -1524,6 +1524,36 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   memakainya (e2e, `check.rs`, `html_to_hex`). Mengubah perilaku `hex
   html-to-hex`, jadi snapshot-nya diperbarui di tugas yang sama. Test:
   `cargo test` penuh, dan `examples/m5` jalan dengan kedua backend.
+
+  Catatan hasil (2026-11-24):
+  - **Dihapus:** `lib/hex/Alpine.hex` (dan `Alpine.var`, yang hanya ada di
+    sana), barisnya di `stdlib.rs` dan `STDLIB_MODULES`. Stdlib §5 dan
+    spec tidak menyebut `Alpine` lagi sejak T154. `Attr` tidak berubah
+    selain komentar: nama atribut dengan `:` dan `@` tetap sah, karena
+    htmx (`hx-on:click`) dan pustaka lain memakainya.
+  - **`hex html-to-hex`:** `x-*`, `@event` dan `:nama` bukan kasus
+    khusus lagi; tiap atribut menjadi `Attr.custom(nama, nilai)`, atau
+    `Attr.flag(nama, true)` tanpa nilai. Variabel `let ... = Alpine.state`
+    di awal keluaran hilang, dan `ident`, `js_name` dan `literal` ikut.
+  - **`examples/m5/links`:** form yang terlipat memakai
+    `<details><summary>Add a link</summary>` HTML, tanpa skrip dan tanpa
+    `alpinejs`; perilakunya sama (terlipat sampai diminta). Keluaran yang
+    diuji (`<h1>0 links</h1>`, `hx-post="/links"`, laporan `report`)
+    tidak berubah; README contoh dan README utama disesuaikan.
+  - **Test:** `html_htmx_and_alpine_are_typed` menjadi
+    `html_and_htmx_are_typed` (snapshot baru: `Htmx.target("list")`
+    ditolak). `html_pages_render_and_escape` memakai `Attr.custom` untuk
+    atribut `x-*` dan `@`, dua `panics` untuk `Alpine` dihapus.
+    `html-to-hex.html` tetap berisi `x-*`, sekarang sebagai bukti bahwa
+    atribut itu lewat apa adanya. Snapshot berubah: `check__html_and_htmx_are_typed`
+    (baru), `e2e__html_pages_render_and_escape`,
+    `e2e__html_to_hex_turns_snippets_into_code` dan
+    `e2e__html_to_hex_rendered`.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` hijau (905 test); `m5_acceptance_links`
+    lolos dengan Cranelift dan dengan `HEX_E2E_RELEASE=1` (LLVM).
+    Runtime dan codegen tidak tersentuh, jadi bench dan cek Linux tidak
+    dijalankan.
 - [ ] **T210: `Htmx` untuk htmx 4** (D133, D134):
   - periksa dulu apa yang `Htmx` M5 (T128) sudah punya, dibandingkan
     dengan `four.htmx.org`;

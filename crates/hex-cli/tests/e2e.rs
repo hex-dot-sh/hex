@@ -10605,7 +10605,8 @@ parallel: true
 fn html_pages_render_and_escape() {
     // T128 (stdlib §5, D101, D104): pages built from `Html`, with the
     // attributes of `Attr` brought by `open Html`, typed `Htmx` (routes and
-    // targets as values) and `Alpine` (state without JavaScript strings).
+    // targets as values). Attributes of other libraries (`x-*`, `@click`)
+    // are `Attr.custom` (D133).
     // Text and attribute values are escaped, `javascript:` URLs refused,
     // `</` in a script cannot end it; `Html.t` compares with `==`; names
     // that are not names panic.
@@ -10628,19 +10629,13 @@ let layout = (~title: string, children: array<Html.t>) =>
 let todoItem = (todo: todo) =>
   li([classList([("todo", true), ("done", todo.done)])], [text(todo.title)])
 
-let menu = () => {
-  let open_ = Alpine.state("open", false)
-  let query = Alpine.state("query", "it's \"quoted\"")
-  let count = Alpine.state("count", 3)
-  div([Alpine.data([Alpine.declare(open_), Alpine.declare(query), Alpine.declare(count)])], [
-    button([Alpine.toggle(open_), Alpine.class("active", open_)], [text("Menu")]),
-    ul([Alpine.show(open_), Alpine.cloak], [li([], [a([href(" JavaScript:alert(1)")], [text("bad")]), a([href("/ok?a=1&b=2")], [text("ok")])])]),
-    input([Alpine.model(query), type_("search"), disabled(false), required(true)]),
-    span([Alpine.text(count)], []),
-    button([Alpine.set(count, 0, ~on="keydown.escape")], [text("Reset")]),
-    div([Alpine.unchecked("@click.outside", "open = false")], []),
+let menu = () =>
+  div([Attr.custom("x-data", "{ open: false }"), Attr.flag("x-cloak", true)], [
+    button([Attr.custom("@click", "open = !open"), Attr.custom(":class", "{ 'active': open }")], [text("Menu")]),
+    ul([Attr.custom("x-show", "open")], [li([], [a([href(" JavaScript:alert(1)")], [text("bad")]), a([href("/ok?a=1&b=2")], [text("ok")])])]),
+    input([Attr.custom("x-model", "it's \"quoted\""), type_("search"), disabled(false), required(true)]),
+    div([Attr.custom("@click.outside", "open = false")], []),
   ])
-}
 
 let todoPage = (todos: array<todo>) =>
   layout(~title="Todos <&>", [
@@ -10676,8 +10671,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   panics(() => Html.node("img", [], [text("x")]))
   panics(() => div([Attr.custom("on click", "x")], []))
   panics(() => div([Htmx.target(Htmx.Id("#list"))], []))
-  panics(() => div([Alpine.toggle(Alpine.state("class", true))], []))
-  panics(() => div([Alpine.unchecked("onclick", "x()")], []))
   panics(() => a([Htmx.request(showTodo)], []))
   panics(() => a([Htmx.request(showTodo, ~params=[("id", "1"), ("extra", "2")])], []))
   Ok()
@@ -10937,8 +10930,8 @@ let testPages = () => {
 fn html_to_hex_turns_snippets_into_code() {
     // T130 (stdlib §5, overview, D101): `hex html-to-hex` on a messy
     // snippet: elements and attributes as functions, htmx with routes and
-    // targets as values, Alpine with its variables declared, an element
-    // left open and a stray end tag reported. The code it prints builds,
+    // targets as values, `x-*` and `@event` as plain attributes (D133), an
+    // element left open and a stray end tag reported. The code it prints builds,
     // and renders the same page.
     use std::io::Write;
     runtime();

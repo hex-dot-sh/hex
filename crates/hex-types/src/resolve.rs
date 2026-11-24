@@ -32,9 +32,8 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Int", "Float", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32",
     "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "Map", "Set", "Iter", "Error",
     "Fs", "File", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns",
-    "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Alpine", "Form", "Json", "Toml",
-    "Regex", "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel",
-    "Arena",
+    "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Form", "Json", "Toml", "Regex",
+    "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
 ];
 
 /// The modules of the standard library that only a test file may name:

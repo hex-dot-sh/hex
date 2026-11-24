@@ -22,18 +22,15 @@ expression: "run.stdout.replace(\"><\", \">\\n<\")"
 <button>Add</button>
 </form>
 <a hx-get="/todos/7%20%2F%208" hx-target="closest li" title="O&#39;Brien">Seven</a>
-<div x-data="{ open: false, query: &quot;it&#39;s \&quot;quoted\&quot;&quot;, count: 3 }">
-<button x-on:click="open = !open" x-bind:class="{ &quot;active&quot;: open }">Menu</button>
-<ul x-show="open" x-cloak>
+<div x-data="{ open: false }" x-cloak>
+<button @click="open = !open" :class="{ &#39;active&#39;: open }">Menu</button>
+<ul x-show="open">
 <li>
 <a href="about:invalid">bad</a>
 <a href="/ok?a=1&amp;b=2">ok</a>
 </li>
 </ul>
-<input x-model="query" type="search" required>
-<span x-text="count">
-</span>
-<button x-on:keydown.escape="count = 0">Reset</button>
+<input x-model="it&#39;s &quot;quoted&quot;" type="search" required>
 <div @click.outside="open = false">
 </div>
 </div>
@@ -52,7 +49,5 @@ Html.node: "bad name" is not an element name
 Html.node: <img> has no content, but was given children
 Attr.custom: "on click" is not an attribute name
 Htmx.target: "#list" is not an id a selector can name
-Alpine.state: "class" is not a JavaScript name
-Alpine.unchecked: "onclick" is not an Alpine directive
 Http.Route.path: the route /todos/:id needs ":id"
 Http.Route.path: the route /todos/:id has no ":extra"

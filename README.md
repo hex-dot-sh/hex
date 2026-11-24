@@ -7,7 +7,7 @@ Status: **M5 (web lengkap) selesai di macOS dan Linux** (aarch64 dan
 x86-64). `examples/m1/`, `examples/todo-api/`, `examples/m4/` dan
 `examples/m5/` jalan persis seperti ditulis dengan kedua backend:
 Cranelift untuk build biasa, LLVM 19 untuk `--release`.
-`examples/m5/links` adalah halaman `Html` dengan `Htmx` dan `Alpine`
+`examples/m5/links` adalah halaman `Html` dengan `Htmx`
 bertipe, dilayani lewat TLS dengan HTTP/2, yang menyimpan tautan di
 SQLite (dan PostgreSQL di test), mengambil judul halaman dengan
 `Http.fetch`, dan menandatangani sesi dengan `Crypto`; binary silangnya
@@ -79,8 +79,9 @@ Yang ada sekarang:
   menempel ke item di bawahnya, tetap ada setelah `hex fmt`, dan tampil
   di hover.
 
-- **Web (M5):** halaman `Html` dengan `Attr`, `Htmx` dan `Alpine`
-  bertipe, `Http.html` yang streaming, form; klien `Http.fetch` seperti
+- **Web (M5):** halaman `Html` dengan `Attr` dan `Htmx` bertipe (`Alpine`
+  dihapus di M6, D133), `Http.html` yang streaming, form; klien
+  `Http.fetch` seperti
   `fetch` web, dengan `Http.withMock`; TLS (`Tls`) dan HTTP/2 untuk
   server dan klien; `Net`, `Dns`, `Dgram`, `Url`, `Bytes` seperti Node
   dan web.

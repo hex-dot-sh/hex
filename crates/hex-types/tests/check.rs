@@ -1889,11 +1889,10 @@ let wrong = Tls.connect(~host="localhost", ~port=443, ~socket="x")
 }
 
 #[test]
-fn html_htmx_and_alpine_are_typed() {
+fn html_and_htmx_are_typed() {
     // T128 (stdlib §5, D101, D104): elements take attributes and children,
     // or only attributes; `open Html` brings the attributes; routes and
-    // targets are values for `Htmx`; `Alpine` checks the type of each
-    // variable, so a string cannot be toggled or set to a number.
+    // targets are values for `Htmx`, so a string is not a target.
     insta::assert_snapshot!(dump(
         r#"open Html
 let page = div([class("x"), id("y")], [text("hi"), br([]), raw("<b>")])
@@ -1901,13 +1900,10 @@ let field = input([name("q"), type_("search"), required(true)])
 let heading = Html.title([Attr.title("t")], [])
 let route = Http.Route.get("/todos/:id")
 let link = a([Htmx.request(route, ~params=[("id", "1")]), Htmx.target(Htmx.Id("list"))], [])
-let open_ = Alpine.state("open", false)
-let query = Alpine.state("query", "")
-let menu = div([Alpine.data([Alpine.declare(open_), Alpine.declare(query)]), Alpine.toggle(open_)], [])
+let menu = div([Attr.custom("x-data", "{ open: false }"), Attr.flag("x-cloak", true)], [])
 let rendered = Html.toString(page)
 let same = page == div([], [])
-let wrongToggle = Alpine.toggle(query)
-let wrongSet = Alpine.set(open_, "yes")
+let wrongTarget = Htmx.target("list")
 let wrongChild = div([], [class("x")])
 "#
     ));

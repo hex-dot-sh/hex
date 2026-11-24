@@ -1,6 +1,6 @@
 //! `hex html-to-hex` (stdlib §5, overview, T130, D101): an HTML snippet,
 //! from a file or standard input, as Hex code that builds it with `Html`,
-//! `Attr`, `Htmx` and `Alpine`, formatted as `hex fmt` writes it.
+//! `Attr` and `Htmx`, formatted as `hex fmt` writes it.
 //!
 //! The parser is small and forgiving, as a pasted snippet often is not a
 //! whole document: an element left open is closed at the end of its
@@ -16,10 +16,9 @@
 //! - **htmx:** `hx-get`, `hx-post`, `hx-patch` and `hx-delete` become
 //!   `Htmx.request` with a route; `hx-target`, `hx-swap`, `hx-trigger` and
 //!   the others their typed form when their value has one.
-//! - **Alpine (D101):** `x-data` with plain values becomes `Alpine.state`
-//!   variables declared before the page; `x-show`, `x-model`, `x-text`,
-//!   a toggle or a set on an event, `:class` with one class, and `x-cloak`
-//!   their `Alpine` function; anything else `Alpine.unchecked`.
+//! - **Other libraries (D133):** `x-*`, `@event` and `:name` are not
+//!   special: like any attribute `Attr` has no function for, each is
+//!   `Attr.custom` with its value, or `Attr.flag` without one.
 
 use std::fmt::Write as _;
 use std::io::Read as _;
@@ -36,8 +35,7 @@ hex html-to-hex - turn HTML into Hex code
 Usage: hex html-to-hex [file.html]
 
 Reads HTML from the file, or from standard input, and prints Hex code that
-builds it with `Html`, `Attr`, `Htmx` and `Alpine`, to use after `open
-Html`. Elements left open are closed and stray end tags dropped, each
+builds it with `Html`, `Attr` and `Htmx`, to use after `open Html`. Elements left open are closed and stray end tags dropped, each
 with a warning on standard error.
 ";
 
@@ -83,22 +81,12 @@ pub struct Converted {
     pub warnings: Vec<String>,
 }
 
-/// `html` as Hex code: `let view = ...`, after the `Alpine` variables its
-/// `x-data` declares.
+/// `html` as Hex code: `let view = ...`.
 pub fn convert(html: &str) -> Converted {
     let (nodes, warnings) = parse(html);
-    let mut writer = Writer::default();
+    let writer = Writer;
     let view = writer.nodes_value(&nodes);
-    let mut code = String::new();
-    for (name, value) in &writer.states {
-        let _ = writeln!(
-            code,
-            "let {} = Alpine.state({}, {value})",
-            ident(name),
-            string(name)
-        );
-    }
-    let _ = writeln!(code, "let view = {view}");
+    let code = format!("let view = {view}\n");
     let formatted = format(&SourceFile::new("view.hex", code.clone())).unwrap_or(code);
     Converted {
         code: formatted,
@@ -430,69 +418,6 @@ fn string(text: &str) -> String {
     out
 }
 
-const KEYWORDS: &[&str] = &[
-    "and", "as", "break", "continue", "downto", "else", "false", "for", "if", "impl", "in",
-    "include", "let", "module", "mut", "opaque", "open", "pub", "rec", "return", "self", "switch",
-    "to", "trait", "true", "type", "where", "while",
-];
-
-/// A Hex name for the JavaScript name `name`: as it is, or with `_` after
-/// a keyword.
-fn ident(name: &str) -> String {
-    let mut out: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if out.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit()) {
-        out.insert(0, 'v');
-    }
-    if KEYWORDS.contains(&out.as_str()) {
-        out.push('_');
-    }
-    out
-}
-
-/// Whether `text` is a plain JavaScript name.
-fn js_name(text: &str) -> bool {
-    let text = text.trim();
-    !text.is_empty()
-        && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '$')
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-}
-
-/// The Hex value of a plain JavaScript literal: `true`, `3`, `1.5`, `'a'`.
-fn literal(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text == "true" || text == "false" {
-        return Some(text.to_string());
-    }
-    if let Some(inner) = text
-        .strip_prefix('\'')
-        .and_then(|t| t.strip_suffix('\''))
-        .or_else(|| text.strip_prefix('"').and_then(|t| t.strip_suffix('"')))
-    {
-        if !inner.contains(['\'', '"', '\\']) {
-            return Some(string(inner));
-        }
-        return None;
-    }
-    if text.parse::<i64>().is_ok() {
-        return Some(text.to_string());
-    }
-    if text.parse::<f64>().is_ok() && text.contains('.') {
-        return Some(text.to_string());
-    }
-    None
-}
-
 /// The elements `Html` has a function for: name, and whether it takes no
 /// children.
 const ELEMENTS: &[&str] = &[
@@ -677,22 +602,18 @@ const RENAMED_ATTRS: &[(&str, &str)] = &[
 const RENAMED_FLAGS: &[(&str, &str)] =
     &[("open", "open_"), ("async", "async_"), ("defer", "defer")];
 
-#[derive(Default)]
-struct Writer {
-    /// The `Alpine` variables `x-data` declared: name and Hex value.
-    states: Vec<(String, String)>,
-}
+struct Writer;
 
 impl Writer {
     /// One value for several nodes: the node, or a fragment.
-    fn nodes_value(&mut self, nodes: &[Node]) -> String {
+    fn nodes_value(&self, nodes: &[Node]) -> String {
         match nodes {
             [one] => self.node(one),
             _ => format!("fragment([{}])", self.list(nodes)),
         }
     }
 
-    fn list(&mut self, nodes: &[Node]) -> String {
+    fn list(&self, nodes: &[Node]) -> String {
         nodes
             .iter()
             .map(|n| self.node(n))
@@ -700,7 +621,7 @@ impl Writer {
             .join(", ")
     }
 
-    fn node(&mut self, node: &Node) -> String {
+    fn node(&self, node: &Node) -> String {
         match node {
             Node::Text(text) => format!("text({})", string(text)),
             Node::Element {
@@ -725,22 +646,13 @@ impl Writer {
         }
     }
 
-    fn attribute(&mut self, name: &str, value: Option<&str>) -> String {
+    fn attribute(&self, name: &str, value: Option<&str>) -> String {
         let custom = || match value {
             Some(v) => format!("Attr.custom({}, {})", string(name), string(v)),
             None => format!("Attr.flag({}, true)", string(name)),
         };
         if let Some(rest) = name.strip_prefix("hx-") {
             return htmx(rest, value).unwrap_or_else(custom);
-        }
-        if name.starts_with("x-") || name.starts_with('@') || name.starts_with(':') {
-            return self.alpine(name, value).unwrap_or_else(|| {
-                format!(
-                    "Alpine.unchecked({}, {})",
-                    string(name),
-                    string(value.unwrap_or(""))
-                )
-            });
         }
         if let Some(rest) = name.strip_prefix("data-") {
             return format!("data({}, {})", string(rest), string(value.unwrap_or("")));
@@ -769,81 +681,6 @@ impl Writer {
             }
         }
         custom()
-    }
-
-    /// The `Alpine` function for a directive, when there is one.
-    fn alpine(&mut self, name: &str, value: Option<&str>) -> Option<String> {
-        let value = value.unwrap_or("").trim();
-        let event = name
-            .strip_prefix("x-on:")
-            .or_else(|| name.strip_prefix('@'));
-        let class = name == ":class" || name == "x-bind:class";
-        match name {
-            "x-cloak" => return Some("Alpine.cloak".to_string()),
-            "x-show" if js_name(value) => return Some(format!("Alpine.show({})", ident(value))),
-            "x-model" if js_name(value) => return Some(format!("Alpine.model({})", ident(value))),
-            "x-text" if js_name(value) => return Some(format!("Alpine.text({})", ident(value))),
-            "x-data" => return self.state(value),
-            _ => {}
-        }
-        if let Some(event) = event {
-            let on = if event == "click" {
-                String::new()
-            } else {
-                format!(", ~on={}", string(event))
-            };
-            let (left, right) = value.split_once('=')?;
-            let (left, right) = (left.trim(), right.trim());
-            if !js_name(left) || right.starts_with('=') {
-                return None;
-            }
-            if right.strip_prefix('!').is_some_and(|r| r.trim() == left) {
-                return Some(format!("Alpine.toggle({}{on})", ident(left)));
-            }
-            return Some(format!(
-                "Alpine.set({}, {}{on})",
-                ident(left),
-                literal(right)?
-            ));
-        }
-        if class {
-            // `{ 'active': open }`, one class.
-            let inner = value.strip_prefix('{')?.strip_suffix('}')?.trim();
-            let (key, var) = inner.split_once(':')?;
-            let key = key.trim().trim_matches(|c| c == '\'' || c == '"');
-            if key.is_empty() || !js_name(var) || inner.contains(',') {
-                return None;
-            }
-            return Some(format!(
-                "Alpine.class({}, {})",
-                string(key),
-                ident(var.trim())
-            ));
-        }
-        None
-    }
-
-    /// `x-data="{ open: false, query: '' }"`: each variable declared for
-    /// the page, and `Alpine.data` with them; `None` for anything else.
-    fn state(&mut self, value: &str) -> Option<String> {
-        let inner = value.strip_prefix('{')?.strip_suffix('}')?.trim();
-        let mut declared = Vec::new();
-        if !inner.is_empty() {
-            for field in inner.split(',') {
-                let (name, initial) = field.split_once(':')?;
-                let name = name.trim();
-                if !js_name(name) {
-                    return None;
-                }
-                declared.push((name.to_string(), literal(initial)?));
-            }
-        }
-        let names: Vec<String> = declared
-            .iter()
-            .map(|(n, _)| format!("Alpine.declare({})", ident(n)))
-            .collect();
-        self.states.extend(declared);
-        Some(format!("Alpine.data([{}])", names.join(", ")))
     }
 }
 
@@ -966,7 +803,5 @@ mod tests {
             "a & b <c> AB &bogus; &"
         );
         assert_eq!(string("say \"hi\"\n\\"), "\"say \\\"hi\\\"\\n\\\\\"");
-        assert_eq!(ident("open"), "open_");
-        assert_eq!(ident("isOpen"), "isOpen");
     }
 }

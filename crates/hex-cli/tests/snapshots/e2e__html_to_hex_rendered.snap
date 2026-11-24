@@ -2,9 +2,9 @@
 source: crates/hex-cli/tests/e2e.rs
 expression: "run.stdout.replace(\"><\", \">\\n<\")"
 ---
-<div x-data="{ open: false, query: &quot;&quot; }" class="todos" data-count="2">
+<div x-data="{ open: false, query: &#39;&#39; }" class="todos" data-count="2">
 <h1 title="Todos">Todos &amp; more</h1>
-<button x-on:click="open = !open" x-bind:class="{ &quot;active&quot;: open }">Menu</button>
+<button @click="open = !open" :class="{ &#39;active&#39;: open }">Menu</button>
 <ul x-show="open" x-cloak id="list">
 <li>One <b>bold</b>
 </li>

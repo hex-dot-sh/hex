@@ -19,7 +19,6 @@ let layout = (~title: string, children: array<Html.t>) =>
           meta([charset("utf-8")]),
           Html.title([], [text(title)]),
           script([src("https://unpkg.com/htmx.org@2"), defer(true)], []),
-          script([src("https://unpkg.com/alpinejs@3"), defer(true)], []),
         ],
       ),
       body([], children),
@@ -39,22 +38,15 @@ pub let item = (link: Store.link) =>
 let group = ((host, links): (string, array<Store.link>)) =>
   section([], [h2([], [text(host)]), ul([], links->Array.map(item))])
 
-// The form stays folded until asked for: Alpine state, with no JavaScript
-// written here.
-let addForm = () => {
-  let shown = Alpine.state("shown", false)
-  div(
-    [Alpine.data([Alpine.declare(shown)])],
+// The form stays folded until asked for: a `details` element, which the
+// browser opens and closes by itself, with no script.
+let addForm = () =>
+  details(
+    [],
     [
-      button([Alpine.toggle(shown)], [text("Add a link")]),
+      summary([], [text("Add a link")]),
       form(
-        [
-          Alpine.show(shown),
-          Alpine.cloak,
-          Htmx.request(addLink),
-          Htmx.target(list),
-          Htmx.swap(Htmx.AfterBegin),
-        ],
+        [Htmx.request(addLink), Htmx.target(list), Htmx.swap(Htmx.AfterBegin)],
         [
           label([for_("url")], [text("URL")]),
           input([id("url"), name("url"), type_("url"), required(true)]),
@@ -63,7 +55,6 @@ let addForm = () => {
       ),
     ],
   )
-}
 
 pub let home = (links: array<Store.link>) =>
   layout(
