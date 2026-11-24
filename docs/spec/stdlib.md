@@ -194,16 +194,16 @@ let version = res->Http.Response.json?->Version.fromJson?
 
 ### Typed routes
 
-`Http.get("/users/:id", handler)` is enough for a few routes. When a route is also linked to or called by htmx, it is written once, as a constructor of a variant with `@deriving(route)` (Language reference, section 8; D109, D143):
+`Http.get("/users/:id", handler)` is enough for a few routes. When a route is also linked to or called by htmx, it is written once, as a constructor of a variant with `@deriving(Http.Route)` (Language reference, section 8; D109, D143):
 
 ```rescript
 // routes.hex
-@deriving(route)
+@deriving(Http.Route)
 type t =
-  | @route.get("/") Home
-  | @route.get("/users/:id") User({id: int})
-  | @route.get("/search") Search({q?: string})
-  | @route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.get("/search") Search({q?: string})
+  | @Http.Route.post("/todos") AddTodo
 ```
 
 ```rescript
@@ -228,7 +228,8 @@ let add = Html.form([Htmx.request(Routes.AddTodo)], [])
 
 - **Written once.** The router, the links and the htmx attributes use the constructor, so a path is never a string in two places, and a link cannot name a route that does not exist.
 - **A route that has no branch does not compile,** because the dispatch is a `switch`.
-- **Parameters are typed.** A field named in the path (`:id`) is read from the path and the others from the query string; a request whose `:id` is not a number matches no route.
+- **Parameters are typed.** A field named in the path (`:id`) is read from the path and the others from the query string; a request whose `:id` is not a number, or that leaves out a query field that is not optional, matches no route. `Http.href(Routes.Search({q: "a b"}))` is `/search?q=a+b`.
+- **Beside routes written as strings:** a request goes to a typed route when no route written as a string takes it. It is a 404 when nothing takes it, and a 405 with `allow` when a route takes it with another method. A `HEAD` request is answered by the `GET` route.
 - **A handler answers as any handler does,** with `Http.html`, `Http.json` or another response, and reads a body with `Http.Request.formData` or `Http.Request.jsonAs`.
 - **How it works:** the derive makes the type an `Http.Route`, a trait: `Http.routes` reads a request into a route, `Http.href(route)` gives its path, and `Htmx.request(route)` its method and path.
 - **What a route answers with is not part of it.** A typed call from another program, and the check that a branch answers with a type its route promises, come later (D143).

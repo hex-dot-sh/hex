@@ -1,0 +1,96 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type point = {x: int}\n@deriving(Http.Route)\ntype route =\n  | @Http.Route.get(\"/users/:id\") User({name: string})\n  | @Http.Route.get(\"/points\") Points({at: point, tags: array<string>})\n  | @Http.Route.get(\"/a/:x/b\") A({x: int})\n  | @Http.Route.get(\"/a/:y/b\") B({y: string})\n  | @Http.Route.post(\"/a/:x/b\") C({x: int})\n  | @Http.Route.get(\"/a/me/b\") Me\n  | @Http.Route.get(\"nowhere\") Bad\n  | @Http.Route.get(\"/x//y\") Empty\n  | @Http.Route.patch(\"/n/:n\") Optional({n?: int})\n  | Missing\n  | @Http.Route.get(\"/t\") @Http.Route.post(\"/t\") Twice\n  | @Http.Route.get(\"/p\") Pair(int, int)\n  | @Http.Route.get(path) Variable\nlet path = \"/v\"\n\"#)"
+---
+path: string
+
+error: `@Http.Route.get` takes a string, written as it is
+  --> test.hex:16:21
+   |
+16 |   | @Http.Route.get(path) Variable
+   |                     ^^^^ not a string
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@Http.Route.get("/users/:id")`
+
+error: `:id` in "/users/:id" names no field of `User`
+ --> test.hex:4:21
+  |
+4 |   | @Http.Route.get("/users/:id") User({name: string})
+  |                     ^^^^^^^^^^^^ no field `id`
+  |
+  = help: add `id` to the record of `User`, whose fields are `name`
+
+error: `at` cannot be read from the query string
+ --> test.hex:5:40
+  |
+5 |   | @Http.Route.get("/points") Points({at: point, tags: array<string>})
+  |                                        ^^ its type is `point`
+  |
+  = help: a parameter is an `int`, a `string`, another number, or a variant without payloads
+
+error: `tags` cannot be read from the query string
+ --> test.hex:5:51
+  |
+5 |   | @Http.Route.get("/points") Points({at: point, tags: array<string>})
+  |                                                   ^^^^ its type is `array<string>`
+  |
+  = help: a parameter is an `int`, a `string`, another number, or a variant without payloads
+
+error: the path "nowhere" does not start with `/`
+  --> test.hex:10:21
+   |
+10 |   | @Http.Route.get("nowhere") Bad
+   |                     ^^^^^^^^^ not a path
+   |
+   = help: write "/nowhere"
+
+error: the path "/x//y" has an empty segment
+  --> test.hex:11:21
+   |
+11 |   | @Http.Route.get("/x//y") Empty
+   |                     ^^^^^^^ `//`, or `/` at the end
+   |
+   = help: a segment is never empty: remove the extra `/`
+
+error: `n` is in the path of `Optional`, so it cannot be optional
+  --> test.hex:12:42
+   |
+12 |   | @Http.Route.patch("/n/:n") Optional({n?: int})
+   |                                          ^ optional
+   |
+   = help: write `n: int`, or take `:n` out of the path to read it from the query string
+
+error: `Missing` has no route
+  --> test.hex:13:5
+   |
+13 |   | Missing
+   |     ^^^^^^^ no method and path
+   |
+   = help: write the route before it, as `@Http.Route.get("/...") Missing`
+
+error: `Twice` has two routes
+  --> test.hex:14:27
+   |
+14 |   | @Http.Route.get("/t") @Http.Route.post("/t") Twice
+   |     --------------------- the first
+   |                           ^^^^^^^^^^^^^^^^^^^^^^ a second route
+   |
+   = help: keep one; for another method, add a constructor with `@Http.Route.post`
+
+error: the route `Pair` carries values without names
+  --> test.hex:15:27
+   |
+15 |   | @Http.Route.get("/p") Pair(int, int)
+   |                           ^^^^ not a record of parameters
+   |
+   = help: a route carries one record of parameters, or nothing: `Pair({id: int})`
+
+error: `B` and `A` match the same requests
+ --> test.hex:7:21
+  |
+6 |   | @Http.Route.get("/a/:x/b") A({x: int})
+  |                     --------- the route of `A`
+7 |   | @Http.Route.get("/a/:y/b") B({y: string})
+  |                     ^^^^^^^^^ the same route as `A`
+  |
+  = help: change one of the paths; a static segment such as `/users/me` can stand beside `/users/:id`, and is taken first

@@ -271,6 +271,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Env", "cwd", "hex_env_cwd"),
     ("Http", "rawMethod", "hex_http_method"),
     ("Http", "rawPath", "hex_http_path"),
+    ("Http", "rawQuery", "hex_http_query"),
     ("Http", "rawBody", "hex_http_body"),
     ("Http", "setStatus", "hex_http_set_status"),
     ("Http", "addHeader", "hex_http_add_header"),
@@ -377,7 +378,7 @@ impl Builder<'_, '_> {
     /// same for every width: bit operations, shifts, conversions with
     /// their bits kept, and parsing and formatting in a radix through the
     /// runtime, which carries every width as the bits of an `i128`.
-    fn integer_intrinsic(
+    pub(super) fn integer_intrinsic(
         &mut self,
         int: &hex_types::stdlib::IntegerType,
         name: &str,
@@ -462,6 +463,25 @@ impl Builder<'_, '_> {
             }
         }
         Some(match ((module, name), args) {
+            // The reflection layer (T172): what a derive computed for a
+            // type, and its values read and written by field as text.
+            (("Http", "routeTable"), _) => self.computed_value("routeTable", ret, span),
+            (("Http", "fromTexts"), [table, k, texts]) => {
+                let built = match self.cx.unfold(ret) {
+                    Type::Con(TyCon::Option, args) => args[0].clone(),
+                    other => other,
+                };
+                let form = hex_types::reflect::TextForm::Build;
+                self.text_form_call(form, &built, &[*table, *k, *texts], span)
+            }
+            (("Http", "toTexts"), [table, value]) => {
+                let form = hex_types::reflect::TextForm::Texts;
+                self.text_form_call(form, &types[1], &[*table, *value], span)
+            }
+            (("Http", "constructorOf"), [table, value]) => {
+                let form = hex_types::reflect::TextForm::Constructor;
+                self.text_form_call(form, &types[1], &[*table, *value], span)
+            }
             // `compare(a, b)` from Ord (D12).
             (("", "compare"), [a, b]) => self.ordering(*a, *b, &types[0], span),
             // `hash(value)` from Hash (D40, T58), also as `Hash.hash`

@@ -38,6 +38,7 @@ mod fuzz;
 mod intrinsics;
 mod json;
 mod patterns;
+mod reflect;
 mod sql;
 mod values;
 

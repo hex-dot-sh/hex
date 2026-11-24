@@ -10604,8 +10604,8 @@ parallel: true
 #[test]
 fn html_pages_render_and_escape() {
     // T128 (stdlib §5, D101, D104): pages built from `Html`, with the
-    // attributes of `Attr` brought by `open Html`, typed `Htmx` (routes and
-    // targets as values). Attributes of other libraries (`x-*`, `@click`)
+    // attributes of `Attr` brought by `open Html`, typed `Htmx` (routes of
+    // `@deriving(Http.Route)`, T172, and targets as values). Attributes of other libraries (`x-*`, `@click`)
     // are `Attr.custom` (D133).
     // Text and attribute values are escaped, `javascript:` URLs refused,
     // `</` in a script cannot end it; `Html.t` compares with `==`; names
@@ -10617,8 +10617,11 @@ fn html_pages_render_and_escape() {
 type todo = {title: string, done: bool}
 
 let list = Htmx.Id("list")
-let addTodo = Http.Route.post("/todos")
-let showTodo = Http.Route.get("/todos/:id")
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/todos/:id") ShowTodo({id: string})
 
 let layout = (~title: string, children: array<Html.t>) =>
   html([lang("en")], [
@@ -10641,12 +10644,12 @@ let todoPage = (todos: array<todo>) =>
   layout(~title="Todos <&>", [
     h1([], [text(`${todos->Array.length} todos`)]),
     ul([id("list")], todos->Array.map(todoItem)),
-    form([Htmx.request(addTodo), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd), Htmx.trigger(Htmx.Submit, ~delay=Duration.milliseconds(300))], [
+    form([Htmx.request(AddTodo), Htmx.target(list), Htmx.swap(Htmx.BeforeEnd), Htmx.trigger(Htmx.Submit, ~delay=Duration.milliseconds(300))], [
       label([for_("title")], [text("Title")]),
       input([id("title"), name("title"), Attr.custom("data-x", "a\"b")]),
       button([], [text("Add")]),
     ]),
-    a([Htmx.request(showTodo, ~params=[("id", "7 / 8")]), Htmx.target(Htmx.Closest("li")), Attr.title("O'Brien")], [text("Seven")]),
+    a([Htmx.request(ShowTodo({id: "7 / 8"})), Htmx.target(Htmx.Closest("li")), Attr.title("O'Brien")], [text("Seven")]),
     menu(),
     script([], [text("if (a < b) { x = '</script><b>' }")]),
     p([], [raw("<b>trusted</b>"), text("<b>untrusted</b>"), fragment([br([]), text("after")])]),
@@ -10666,13 +10669,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(page == todoPage(todos))
   Console.log(page == todoPage([]))
   Console.log(div([], [text("a")]))
-  Console.log(Http.Route.path(showTodo, ~params=[("id", "a b")]))
+  Console.log(Http.href(ShowTodo({id: "a b"})))
   panics(() => Html.node("bad name", [], []))
   panics(() => Html.node("img", [], [text("x")]))
   panics(() => div([Attr.custom("on click", "x")], []))
   panics(() => div([Htmx.target(Htmx.Id("#list"))], []))
-  panics(() => a([Htmx.request(showTodo)], []))
-  panics(() => a([Htmx.request(showTodo, ~params=[("id", "1"), ("extra", "2")])], []))
   Ok()
 }
 "##,
@@ -10681,6 +10682,109 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(run.status, 0, "{}", run.stderr);
     // One element per line, to read.
     insta::assert_snapshot!(run.stdout.replace("><", ">\n<"));
+}
+
+#[test]
+fn typed_routes_answer_link_and_refuse() {
+    // T172 (D109, D143): the routes of `@deriving(Http.Route)` are written
+    // once: `Http.routes` answers each through one `switch`, and
+    // `Http.href` and `Htmx.request` give the path the router reads back.
+    // A parameter that does not read (`/users/x`, an unknown state, a
+    // number in the query that is not one) matches no route; a static
+    // segment wins over a parameter; a route written as a string is tried
+    // first; another method is a 405 with `allow`.
+    let run = run(
+        "typedroutes",
+        r##"type state = Open | Done
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.get("/users/me") Me
+  | @Http.Route.get("/search") Search({q?: string, page?: i32})
+  | @Http.Route.post("/todos/:state") AddTodo({state: state, title: string})
+  | @Http.Route.patch("/files/:name") File({name: string, size: float})
+  | @Http.Route.delete("/todos") Clear
+
+let handle = (req: Http.request, route: route) =>
+  switch route {
+  | Home => Ok(Http.text("home"))
+  | User({id}) => Ok(Http.text(`user ${id}`))
+  | Me => Ok(Http.text("me"))
+  | Search({q, page}) => Ok(Http.text(`search ${q} ${page}`))
+  | AddTodo({state, title}) =>
+    if title == "" {
+      Error("no title")
+    } else {
+      Ok(Http.text(`add ${state} ${title} ${Http.Request.text(req)}`, ~status=201))
+    }
+  | File({name, size}) => Ok(Http.text(`file ${name} ${size}`))
+  | Clear => Ok(Http.noContent())
+  }
+
+let app =
+  Http.router(~onError=(e: string) => Http.text(e, ~status=422))
+  ->Http.get("/users/admin", _ => Ok(Http.text("string route")))
+  ->Http.routes(handle)
+
+let show = (label: string, req: Http.request) => {
+  let res = Http.test(app, req)
+  let allow = res.headers->Http.Headers.get("allow")->Option.getOr("-")
+  Console.log(`${label}: ${res.status} ${Http.Response.text(res)} allow=${allow}`)
+}
+
+let routes = [
+  Home,
+  User({id: 42}),
+  Me,
+  Search({page: 1i32}),
+  Search({q: "a b&c", page: 2i32}),
+  AddTodo({state: Done, title: "milk"}),
+  File({name: "a b/c.txt", size: 1.5}),
+  Clear,
+]
+
+let request = (method: string, path: string) =>
+  switch method {
+  | "GET" => Http.Request.get(path)
+  | "POST" => Http.Request.post(path)
+  | "PATCH" => Http.Request.patch(path)
+  | _ => Http.Request.delete(path)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for route in routes {
+    let path = Http.href(route)
+    let method = Http.Route.method(route)
+    let parsed = Http.Route.parse(request(method, path))
+    Console.log(`${method} ${path} ${Htmx.request(route)} reads back: ${parsed == Some(route)}`)
+  }
+  show("home", Http.Request.get("/"))
+  show("user", Http.Request.get("/users/42"))
+  show("me", Http.Request.get("/users/me"))
+  show("admin", Http.Request.get("/users/admin"))
+  show("not a number", Http.Request.get("/users/x"))
+  show("negative", Http.Request.get("/users/-3"))
+  show("search", Http.Request.get("/search?q=a+b%26c&page=2&other=1"))
+  show("search empty", Http.Request.get("/search"))
+  show("bad page", Http.Request.get("/search?page=two"))
+  show("add", Http.Request.post("/todos/Open?title=milk", ~body="b"))
+  show("unknown state", Http.Request.post("/todos/Lost?title=milk"))
+  show("no title", Http.Request.post("/todos/Open"))
+  show("handler error", Http.Request.post("/todos/Open?title="))
+  show("file", Http.Request.patch("/files/a%20b?size=2"))
+  show("clear", Http.Request.delete("/todos"))
+  show("wrong method", Http.Request.delete("/users/42"))
+  show("missing", Http.Request.get("/nowhere"))
+  show("trailing slash", Http.Request.get("/users/"))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
 }
 
 #[test]

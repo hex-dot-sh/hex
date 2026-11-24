@@ -121,18 +121,6 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
         Mode::Statements,
         "§4 calls at the top level",
     ),
-    (
-        "reference.md",
-        "@deriving(route)",
-        Mode::Skip,
-        "§8 attributes on constructors come with `@deriving(route)` (D109)",
-    ),
-    (
-        "stdlib.md",
-        "// routes.hex",
-        Mode::Skip,
-        "§5 attributes on constructors come with `@deriving(route)` (D109)",
-    ),
 ];
 
 /// The `rescript` code blocks of a Markdown file.

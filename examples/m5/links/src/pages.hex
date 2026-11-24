@@ -2,12 +2,8 @@
 
 open Html
 
-/**
-Where a new link lands, and the route that saves one: written once,
-for the page and for the router.
-*/
+/** Where a new link lands. */
 pub let list = Htmx.Id("new")
-pub let addLink = Http.Route.post("/links")
 
 let layout = (~title: string, children: array<Html.t>) =>
   html(
@@ -46,7 +42,11 @@ let addForm = () =>
     [
       summary([], [text("Add a link")]),
       form(
-        [Htmx.request(addLink), Htmx.target(list), Htmx.swap(Htmx.AfterBegin)],
+        [
+          Htmx.request(Routes.AddLink),
+          Htmx.target(list),
+          Htmx.swap(Htmx.AfterBegin),
+        ],
         [
           label([for_("url")], [text("URL")]),
           input([id("url"), name("url"), type_("url"), required(true)]),

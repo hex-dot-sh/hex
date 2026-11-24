@@ -72,6 +72,7 @@ use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 mod flags;
 mod fuzz;
 mod json;
+mod reflect;
 mod sql;
 
 use crate::escape;
@@ -154,8 +155,13 @@ pub struct Checked {
     pub gives_back: HashSet<Span>,
     /// Each trait declared in the program (T98, T99).
     pub traits: HashMap<DefId, TraitSig>,
-    /// Each `impl` of a declared trait, in the order checked (T99).
+    /// Each `impl` of a declared trait, in the order checked (T99), with
+    /// those a derive of the reflection layer gives.
     pub impls: Vec<ImplRecord>,
+    /// What a derive of the reflection layer computed for a type (D150
+    /// tier 2), by the type and the function of the trait's module that
+    /// gives it to the program, as `routeTable` (T172).
+    pub computed: HashMap<(DefId, String), crate::reflect::Const>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -639,7 +645,13 @@ impl Checker<'_> {
             }
             Err(Mismatch::Declared { ty, missing }) => {
                 let [name, found] = self.show(&[&ty, found]).try_into().expect("two");
-                let trait_name = self.res.def(missing).name.clone();
+                // A trait a derive implements is named as `@deriving` names
+                // it: `Http.Route` (D151).
+                let derive = self.res.derive_of(missing);
+                let trait_name = match derive {
+                    Some(derive) => derive.name().to_string(),
+                    None => self.res.def(missing).name.clone(),
+                };
                 let rigid = self.is_rigid(&ty);
                 let message = if rigid {
                     format!("`{name}` might not implement `{trait_name}`")
@@ -662,6 +674,11 @@ impl Checker<'_> {
                         "to the function's signature"
                     };
                     format!("add `where {name}: {trait_name}` {place}")
+                } else if derive.is_some()
+                    && matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _))
+                {
+                    // Nothing derives it for the type unasked (D152).
+                    format!("add `@deriving({trait_name})` above `type {name}`")
                 } else if matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _)) {
                     format!(
                         "write `impl {trait_name} for {name} = {{ ... }}` next to `{trait_name}` \
@@ -1015,6 +1032,8 @@ impl Checker<'_> {
                 self.impl_head(trait_ref, for_type, bounds);
             }
         }
+        self.type_vars.clear();
+        self.derived_impl_heads(items);
         if items
             .iter()
             .any(|item| matches!(item.kind, ItemKind::Impl { .. }))
@@ -1089,6 +1108,7 @@ impl Checker<'_> {
                             Derive::Sql => self.derive_sql(item, type_item),
                             Derive::From => self.derive_from(type_item, span),
                             Derive::Flag => self.check_flags(type_item),
+                            Derive::Route => self.derive_reflected(item, type_item, derive, span),
                         }
                     }
                 }
@@ -1692,7 +1712,8 @@ impl Checker<'_> {
                         .with_label("not a derive")
                         .with_help(
                             "a derive is named by its trait or module, as in \
-                             `@deriving(Json)`; Hex derives `From`, `Json`, `Sql` and `Flag` (§8)",
+                             `@deriving(Json)`; Hex derives `From`, `Json`, `Sql`, `Flag` \
+                             and `Http.Route` (§8)",
                         )
                 };
                 self.report(diagnostic);
@@ -1750,7 +1771,7 @@ impl Checker<'_> {
             } else {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
                     .with_label("a module that declares no derive")
-                    .with_help("Hex derives `From`, `Json`, `Sql` and `Flag` (§8)")
+                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag` and `Http.Route` (§8)")
             };
             self.report(diagnostic);
             return;
@@ -1817,7 +1838,7 @@ impl Checker<'_> {
             self.report(
                 Diagnostic::error(format!("unknown attribute `@{written}`"), span)
                     .with_label(format!("`{namespace}` is not a derive"))
-                    .with_help("Hex derives `From`, `Json`, `Sql` and `Flag` (§8)"),
+                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag` and `Http.Route` (§8)"),
             );
             return;
         };
@@ -1832,16 +1853,28 @@ impl Checker<'_> {
             return;
         }
         let known = derive.attributes();
-        match known.iter().find(|(name, _)| *name == attribute) {
-            Some((_, at)) if *at == place => {}
-            Some((_, Place::Type)) => self.report(
+        let here = match place {
+            Place::Type => "not on the type",
+            Place::Constructor => "not on a constructor",
+            Place::Field => "not on a field",
+        };
+        match known.iter().find(|schema| schema.name == attribute) {
+            Some(schema) if schema.place == place => {}
+            Some(schema) if schema.place == Place::Type => self.report(
                 Diagnostic::error(format!("`@{written}` goes on the type"), span)
-                    .with_label("not on a field")
+                    .with_label(here)
                     .with_help(format!("write `@{written}` on the line above the type")),
             ),
-            Some((_, Place::Field)) => self.report(
+            Some(schema) if schema.place == Place::Constructor => self.report(
+                Diagnostic::error(format!("`@{written}` goes on a constructor"), span)
+                    .with_label(here)
+                    .with_help(format!(
+                        "write it before a constructor, as in `| @{written}(...) Home`"
+                    )),
+            ),
+            Some(_) => self.report(
                 Diagnostic::error(format!("`@{written}` goes on a field"), span)
-                    .with_label("not on the type")
+                    .with_label(here)
                     .with_help(format!(
                         "write it before a field, as in `@{written}(...) name: t`"
                     )),
@@ -1849,7 +1882,7 @@ impl Checker<'_> {
             None => {
                 let names: Vec<String> = known
                     .iter()
-                    .map(|(name, _)| format!("`@{namespace}.{name}`"))
+                    .map(|schema| format!("`@{namespace}.{}`", schema.name))
                     .collect();
                 let help = match names.as_slice() {
                     [] => format!("`{namespace}` has no attributes"),
@@ -1876,6 +1909,14 @@ impl Checker<'_> {
                 TypeBody::Record(fields) => entries.extend(fields),
                 TypeBody::Variant(constructors) => {
                     for constructor in constructors {
+                        for decorator in &constructor.decorators {
+                            if decorator.name.segments.len() >= 2 {
+                                self.derive_attribute(decorator, decorators, Place::Constructor);
+                            } else {
+                                let name = decorator.name.last().text.clone();
+                                self.unsupported_decorator(&name, decorator.span);
+                            }
+                        }
                         if let Some(Payload::Record(fields)) = &constructor.payload {
                             entries.extend(fields);
                         }

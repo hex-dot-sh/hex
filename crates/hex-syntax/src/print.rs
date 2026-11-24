@@ -171,15 +171,23 @@ fn type_def(def: &TypeDef) -> String {
         TypeBody::Alias(ty) => type_expr(ty),
         TypeBody::Record(fields) => record_type(fields),
         TypeBody::Variant(constructors) => {
-            let constructors = constructors.iter().map(|c| match &c.payload {
-                None => c.name.text.clone(),
-                Some(Payload::Record(fields)) => {
-                    format!("{}({})", c.name.text, record_type(fields))
-                }
-                Some(Payload::Tuple(types)) => {
-                    let types: Vec<String> = types.iter().map(type_expr).collect();
-                    format!("{}({})", c.name.text, types.join(", "))
-                }
+            let constructors = constructors.iter().map(|c| {
+                let decorators: String = c
+                    .decorators
+                    .iter()
+                    .map(|d| format!("{} ", decorator(d)))
+                    .collect();
+                let ctor = match &c.payload {
+                    None => c.name.text.clone(),
+                    Some(Payload::Record(fields)) => {
+                        format!("{}({})", c.name.text, record_type(fields))
+                    }
+                    Some(Payload::Tuple(types)) => {
+                        let types: Vec<String> = types.iter().map(type_expr).collect();
+                        format!("{}({})", c.name.text, types.join(", "))
+                    }
+                };
+                format!("{decorators}{ctor}")
             });
             list("|", constructors)
         }

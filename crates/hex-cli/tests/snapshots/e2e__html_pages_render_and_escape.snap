@@ -49,5 +49,3 @@ Html.node: "bad name" is not an element name
 Html.node: <img> has no content, but was given children
 Attr.custom: "on click" is not an attribute name
 Htmx.target: "#list" is not an id a selector can name
-Http.Route.path: the route /todos/:id needs ":id"
-Http.Route.path: the route /todos/:id has no ":extra"

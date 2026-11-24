@@ -13,9 +13,11 @@
 //!   `type_` for `type`, `disabled(true)` for a boolean one, `tabindex(2)`
 //!   for a number. One named like an element is written `Attr.title`, and
 //!   any other is `Attr.custom`, or `Attr.flag` without a value.
-//! - **htmx:** `hx-get`, `hx-post`, `hx-patch` and `hx-delete` become
-//!   `Htmx.request` with a route; `hx-target`, `hx-swap`, `hx-trigger` and
-//!   the others their typed form when their value has one.
+//! - **htmx:** `hx-target`, `hx-swap`, `hx-trigger` and the others become
+//!   their typed form when their value has one. `hx-get`, `hx-post` and
+//!   the other requests stay `Attr.custom`: their route is a constructor
+//!   of the program's `@deriving(Http.Route)` type, which a snippet does
+//!   not name (T172).
 //! - **Other libraries (D133):** `x-*`, `@event` and `:name` are not
 //!   special: like any attribute `Attr` has no function for, each is
 //!   `Attr.custom` with its value, or `Attr.flag` without one.
@@ -718,9 +720,6 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
         _ => None,
     };
     match name {
-        "get" | "post" | "patch" | "delete" => (trimmed.starts_with('/')
-            && !trimmed.contains(['?', '#']))
-        .then(|| format!("Htmx.request(Http.Route.{name}({}))", string(trimmed))),
         "target" => Some(format!("Htmx.target({})", target(trimmed)?)),
         "indicator" => Some(format!("Htmx.indicator({})", target(trimmed)?)),
         "swap" => {

@@ -1,0 +1,30 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+GET / Value("hx-get", "/") reads back: true
+GET /users/42 Value("hx-get", "/users/42") reads back: true
+GET /users/me Value("hx-get", "/users/me") reads back: true
+GET /search?page=1 Value("hx-get", "/search?page=1") reads back: true
+GET /search?q=a+b%26c&page=2 Value("hx-get", "/search?q=a+b%26c&page=2") reads back: true
+POST /todos/Done?title=milk Value("hx-post", "/todos/Done?title=milk") reads back: true
+PATCH /files/a%20b%2Fc.txt?size=1.5 Value("hx-patch", "/files/a%20b%2Fc.txt?size=1.5") reads back: true
+DELETE /todos Value("hx-delete", "/todos") reads back: true
+home: 200 home allow=-
+user: 200 user 42 allow=-
+me: 200 me allow=-
+admin: 200 string route allow=-
+not a number: 404 not found allow=-
+negative: 200 user -3 allow=-
+search: 200 search Some("a b&c") Some(2) allow=-
+search empty: 200 search None None allow=-
+bad page: 404 not found allow=-
+add: 201 add Open milk b allow=-
+unknown state: 404 not found allow=-
+no title: 404 not found allow=-
+handler error: 422 no title allow=-
+file: 200 file a b 2.0 allow=-
+clear: 204  allow=-
+wrong method: 405 method not allowed allow=GET
+missing: 404 not found allow=-
+trailing slash: 404 not found allow=-

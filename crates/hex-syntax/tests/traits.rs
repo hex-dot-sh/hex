@@ -47,6 +47,19 @@ fn decorators_on_items_and_fields() {
 }
 
 #[test]
+fn decorators_on_constructors() {
+    // T172: the attributes of a derive go before a constructor, also the
+    // first one without its `|`.
+    insta::assert_snapshot!(dump(
+        "@deriving(Http.Route)\n\
+         type t =\n  | @Http.Route.get(\"/\") Home\n  \
+         | @Http.Route.get(\"/users/:id\") @Other.mark User({id: int})\n\
+         type u = @Http.Route.post(\"/a\") A | B\n\
+         type v = | @Http.Route.get(\"/\")\n"
+    ));
+}
+
+#[test]
 fn trait_and_impl_errors() {
     insta::assert_snapshot!(dump(
         "trait show = {}\n\

@@ -1,0 +1,8 @@
+// The routes, written once for the router and the pages (D109, D143):
+// the page of links, and the form that saves one.
+
+/** The routes of the app; `App.routes` answers each one. */
+@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/") Home
+  | @Http.Route.post("/links") AddLink

@@ -4,7 +4,9 @@
 // `:param`, then the route registered first; the same route twice panics
 // as it is added. A path no route matches is a 404, and one that only
 // other methods match a 405 with `allow` (D48). `HEAD` runs the `GET`
-// route. Middleware runs in the order it was added, around everything.
+// route. Typed routes (`Http.routes`, T172) are tried when no route
+// written as a string takes the request. Middleware runs in the order it
+// was added, around everything.
 //
 // A handler gives `result<response, 'e>`: `Error` values go to
 // `~onError`, or, without it, are logged and become a plain 500, so no
@@ -148,15 +150,24 @@ type route<'e> = {
   handler: request => result<response, 'e>,
 }
 
+// The routes `Http.routes` adds (T172): the answer of its handler when
+// its type reads the request, and whether it reads the request.
+type typed<'e> = {
+  answer: request => option<result<response, 'e>>,
+  reads: request => bool,
+}
+
 /** The routes of a server, and its middleware, built with `Http.router` and `Http.get` and the others. */
 pub opaque type router<'e> = {
   routes: array<route<'e>>,
+  typed: array<typed<'e>>,
   middleware: array<middleware>,
   onError: option<'e => response>,
 }
 
 let rawMethod: raw => string
 let rawPath: raw => string
+let rawQuery: raw => string
 let rawBody: raw => string
 let rawBodyBytes: raw => bytes
 let rawHeaders: (raw, bool) => array<string>
@@ -282,6 +293,7 @@ Http.test(app, Http.Request.get("/none")).status == 404
 @stores(onError)
 pub let router = (~onError: option<'e => response>=?): router<'e> => {
   routes: [],
+  typed: [],
   middleware: [],
   onError,
 }
@@ -437,148 +449,185 @@ pub let delete = (
   handler: request => result<response, 'e>,
 ): router<'e> => add(r, "DELETE", pattern, handler)
 
-/** Routes as values: `get`, `post`, `patch` and `delete` make one, `path` fills its parameters. */
-pub module Route = {
-  /**
-  A route as a value (D101): a method and a pattern such as
-  `/todos/:id`, written once for the router (`Http.on`) and the pages
-  that link to it (`Route.path`, `Htmx.request`).
-  */
-  pub opaque type t = {
-    method: string,
-    pattern: string,
-    segments: array<segment>,
+/**
+A type whose values are the routes of a server (D109, D143). `@deriving(Http.Route)` implements it for a variant whose constructors each have a method and a path, as `@Http.Route.get("/users/:id") User({id: int})`; `Http.routes`, `Http.href` and `Htmx.request` use it.
+
+## Examples
+
+```hex ignore
+@deriving(Http.Route)
+type t =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.get("/search") Search({q?: string})
+
+Http.Route.parse(Http.Request.get("/users/7")) == Some(User({id: 7}))
+Http.Route.method(User({id: 7})) == "GET"
+Http.Route.href(Search({q: Some("a b")})) == "/search?q=a+b"
+```
+*/
+pub trait Route = {
+  /** `parse(req)` returns the route `req` asks for, or `None`: a `HEAD` request asks for a `GET` route. */
+  let parse: request => option<self>
+  /** `method(route)` returns the route's method: `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. */
+  let method: self => string
+  /** `href(route)` returns the route's path with its parameters, and its query string when it has one. */
+  let href: self => string
+}
+
+// What `@deriving(Http.Route)` computed for a route type when compiling
+// (T172; see `hex-types/src/reflect/route.rs`): an entry per constructor,
+// ordered so that the first one that matches a request is the one to
+// take, and the place of each constructor's entry.
+type routeEntry = {
+  constructor: int,
+  method: string,
+  // The text of each segment, or "" for a parameter.
+  segments: array<string>,
+  // The field each segment fills, or -1 for a static one.
+  params: array<int>,
+  // The fields read from the query string, by name.
+  query: array<(string, int)>,
+  fields: int,
+}
+
+type routeTable<'r> = {entries: array<routeEntry>, byConstructor: array<int>}
+
+// The reflection layer (D150, T172), written by the compiler for a route
+// type: its table; constructor `k` built from the texts of its fields, or
+// `None` when one does not read; the texts of a route's fields; and the
+// index of its constructor.
+let routeTable: () => routeTable<'r>
+let fromTexts: (routeTable<'r>, int, array<option<string>>) => option<'r>
+let toTexts: (routeTable<'r>, 'r) => array<option<string>>
+let constructorOf: (routeTable<'r>, 'r) => int
+
+// The route of `entry` for a request's segments and query, if they fit it.
+let routeTry = (
+  table: routeTable<'r>,
+  entry: routeEntry,
+  parts: array<string>,
+  query: Url.searchParams,
+): option<'r> => {
+  let mut texts = Array.make(entry.fields, None)
+  for i in 0 to Array.length(parts) - 1 {
+    let field = entry.params[i]
+    if field < 0 {
+      if entry.segments[i] != parts[i] { return None }
+    } else if parts[i] == "" {
+      return None
+    } else {
+      texts[field] = Some(parts[i])
+    }
   }
-
-  let make = (method: string, pattern: string): t => {
-    method,
-    pattern,
-    segments: parse(pattern, `Http.Route.${method->String.toLowerCase}`),
+  for (name, field) in entry.query {
+    texts[field] = query->Url.SearchParams.get(name)
   }
+  fromTexts(table, entry.constructor, texts)
+}
 
-  /**
-  `get(pattern)` returns a `GET` route. Panics, as `Http.get` does, on a pattern that is not a route.
-
-  ## Examples
-
-  ```hex
-  Http.Route.get("/todos/:id")->Http.Route.method == "GET"
-  ```
-  */
-  pub let get = (pattern: string): t => make("GET", pattern)
-  /**
-  `post(pattern)` returns a `POST` route.
-
-  ## Examples
-
-  ```hex
-  Http.Route.post("/todos")->Http.Route.method == "POST"
-  ```
-  */
-  pub let post = (pattern: string): t => make("POST", pattern)
-  /**
-  `patch(pattern)` returns a `PATCH` route.
-
-  ## Examples
-
-  ```hex
-  Http.Route.patch("/todos/:id")->Http.Route.method == "PATCH"
-  ```
-  */
-  pub let patch = (pattern: string): t => make("PATCH", pattern)
-  /**
-  `delete(pattern)` returns a `DELETE` route.
-
-  ## Examples
-
-  ```hex
-  Http.Route.delete("/todos/:id")->Http.Route.method == "DELETE"
-  ```
-  */
-  pub let delete = (pattern: string): t => make("DELETE", pattern)
-
-  /**
-  `method(route)` returns the route's method, such as `GET`.
-
-  ## Examples
-
-  ```hex
-  Http.Route.method(Http.Route.get("/a")) == "GET"
-  ```
-  */
-  pub let method = (route: t): string => route.method
-
-  /**
-  `pattern(route)` returns the route's pattern, such as `/todos/:id`.
-
-  ## Examples
-
-  ```hex
-  Http.Route.pattern(Http.Route.get("/todos/:id")) == "/todos/:id"
-  ```
-  */
-  pub let pattern = (route: t): string => route.pattern
-
-  /**
-  `path(route, ~params=?)` returns the path of `route` with each `:name` replaced by its value in `params`, percent-encoded: `/todos/7`. Panics when a parameter is missing, or `params` has one the route does not.
-
-  ## Examples
-
-  ```hex
-  let route = Http.Route.get("/todos/:id")
-  Http.Route.path(route, ~params=[("id", "7")]) == "/todos/7"
-  Http.Route.path(route, ~params=[("id", "a b")]) == "/todos/a%20b"
-  ```
-  */
-  pub let path = (
-    route: t,
-    ~params: option<array<(string, string)>>=?,
-  ): string => {
-    let given = params->Option.getOr([])
-    let mut used = []
-    let mut parts = []
-    for segment in route.segments {
-      switch segment {
-      | Static(text) => parts->Array.push(text)
-      | Param(name) =>
-        switch given->Array.find(((n, _)) => n == name) {
-        | Some((_, value)) => {
-          parts->Array.push(Url.encodeURIComponent(value))
-          used->Array.push(name)
-        }
-        | None =>
-          panic(`Http.Route.path: the route ${route.pattern} needs ":${name}"`)
-        }
+// `Http.Route.parse`, as `@deriving(Http.Route)` implements it.
+let routeParse = (req: request): option<'r> => {
+  let table = routeTable()
+  let method = if req.method == "HEAD" { "GET" } else { req.method }
+  let parts = split(req.path)->Array.map(decode)
+  let query = Url.SearchParams.fromString(rawQuery(req.raw))
+  let count = Array.length(parts)
+  for entry in table.entries {
+    if entry.method == method && Array.length(entry.segments) == count {
+      switch routeTry(table, entry, parts, query) {
+      | Some(route) => return Some(route)
+      | None => ()
       }
     }
-    for (name, _) in given {
-      if !used->Array.includes(name) {
-        panic(`Http.Route.path: the route ${route.pattern} has no ":${name}"`)
-      }
+  }
+  None
+}
+
+// `Http.Route.method`, as `@deriving(Http.Route)` implements it.
+let routeMethod = (route: 'r): string => {
+  let table = routeTable()
+  table.entries[table.byConstructor[constructorOf(table, route)]].method
+}
+
+// `Http.Route.href`, as `@deriving(Http.Route)` implements it.
+let routeHref = (route: 'r): string => {
+  let table = routeTable()
+  let entry = table.entries[table.byConstructor[constructorOf(table, route)]]
+  let texts = toTexts(table, route)
+  let mut parts = []
+  for i in 0 to Array.length(entry.segments) - 1 {
+    let field = entry.params[i]
+    if field < 0 {
+      parts->Array.push(entry.segments[i])
+    } else {
+      parts->Array.push(Url.encodeURIComponent(texts[field]->Option.getOr("")))
     }
-    `/${parts->Array.join("/")}`
+  }
+  let mut pairs = []
+  for (name, field) in entry.query {
+    switch texts[field] {
+    | Some(text) => pairs->Array.push((name, text))
+    | None => ()
+    }
+  }
+  let path = `/${parts->Array.join("/")}`
+  if Array.length(pairs) == 0 {
+    path
+  } else {
+    `${path}?${Url.SearchParams.toString(Url.SearchParams.fromEntries(pairs))}`
   }
 }
 
 /**
-`on(r, route, handler)` adds `route` with its handler, as `Http.get` and the others do for a pattern.
+`routes(r, handle)` adds the routes of a type with `@deriving(Http.Route)`: a request one of them reads goes to `handle` with that route, so one `switch` answers them all, and a route without a branch does not compile. They are tried when no route written as a string takes the request.
 
 ## Examples
 
-```hex
-let route = Http.Route.get("/todos/:id")
-let app = Http.router()->Http.on(route, req => {
-  Ok(Http.text(Http.param(req, "id")))
-})
-Http.test(app, Http.Request.get("/todos/7"))->Http.Response.text == "7"
+```hex ignore
+// routes.hex, with the type `t` of `Http.Route` above
+let handle = (_req: Http.request, route: t) =>
+  switch route {
+  | Home => Ok(Http.text("home"))
+  | User({id}) => Ok(Http.text(`user ${id}`))
+  | Search({q}) => Ok(Http.text(q->Option.getOr("all")))
+  }
+let app = Http.router()->Http.routes(handle)
+Http.test(app, Http.Request.get("/users/7"))->Http.Response.text == "user 7"
+Http.test(app, Http.Request.get("/users/x")).status == 404
+Http.test(app, Http.Request.post("/users/7")).status == 405
 ```
 */
-@stores(2)
-pub let on = (
+@stores(1)
+pub let routes = (
   r: router<'e>,
-  route: Route.t,
-  handler: request => result<response, 'e>,
-): router<'e> => addAs(r, route.method, route.pattern, handler, "Http.on")
+  handle: (request, 'r) => result<response, 'e>,
+): router<'e> where 'r: Route => {
+  let answer = (req: request) =>
+    switch Route.parse(req) {
+    | Some(route) => Some(handle(req, route))
+    | None => None
+    }
+  let reads = (req: request) => {
+    let parsed: option<'r> = Route.parse(req)
+    parsed->Option.isSome
+  }
+  {...r, typed: Array.concat(r.typed, [{answer, reads}])}
+}
+
+/**
+`href(route)` returns the path of a route of a type with `@deriving(Http.Route)`, with its parameters percent-encoded and its query string, for a link.
+
+## Examples
+
+```hex ignore
+// with the type `t` of `Http.Route` above
+Http.href(User({id: 7})) == "/users/7"
+Http.href(Search({q: None})) == "/search"
+Html.a([Attr.href(Http.href(User({id: 7})))], [Html.text("Ana")])
+```
+*/
+pub let href = (route: 'r): string where 'r: Route => Route.href(route)
 
 /**
 `use(r, m)` adds a middleware, which runs after those added before it.
@@ -700,7 +749,21 @@ let route = (r: router<'e>, req: request): response where 'e: Show => {
     | Ok(res) => res
     | Error(e) => unmapped(r, req, e)
     }
-  | None =>
+  | None => {
+    for t in r.typed {
+      switch t.answer(req) {
+      | Some(Ok(res)) => return res
+      | Some(Error(e)) => return unmapped(r, req, e)
+      | None => ()
+      }
+    }
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+      if method != wanted && allowed->Array.find(m => m == method) == None {
+        if r.typed->Array.some(t => t.reads({...req, method})) {
+          allowed->Array.push(method)
+        }
+      }
+    }
     if Array.length(allowed) == 0 {
       text("not found", ~status=404)
     } else {
@@ -714,6 +777,7 @@ let route = (r: router<'e>, req: request): response where 'e: Show => {
         ),
       }
     }
+  }
   }
 }
 

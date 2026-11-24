@@ -26,7 +26,7 @@ error: unknown derive `nope`
 9 | @deriving(From, Sql, eq, nope)
   |                          ^^^^ not a derive
   |
-  = help: a derive is named by its trait or module, as in `@deriving(Json)`; Hex derives `From`, `Json`, `Sql` and `Flag` (§8)
+  = help: a derive is named by its trait or module, as in `@deriving(Json)`; Hex derives `From`, `Json`, `Sql`, `Flag` and `Http.Route` (§8)
 
 error: `@deriving(Sql)` is for records
   --> test.hex:10:6

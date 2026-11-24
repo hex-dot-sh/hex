@@ -127,6 +127,21 @@ let main=(_args:array<string>):result<unit,Error.t> =>{
 }
 
 #[test]
+fn routes_keep_a_line_each() {
+    // T172: a constructor with attributes is on a line of its own, and a
+    // comment above one stays there.
+    let messy = "@deriving(Http.Route)\ntype t = @Http.Route.get(\"/\") Home\n\
+                 // the users\n| @Http.Route.get(\"/users/:id\")   User({id: int}) | Plain\n";
+    let once = fmt(messy);
+    assert_eq!(
+        once,
+        "@deriving(Http.Route)\ntype t =\n  | @Http.Route.get(\"/\") Home\n  \
+         // the users\n  | @Http.Route.get(\"/users/:id\") User({id: int})\n  | Plain\n"
+    );
+    assert_eq!(fmt(&once), once);
+}
+
+#[test]
 fn doc_comments_stay_above_their_item() {
     let once = fmt(
         "/**\nAdds two numbers.\nThe second line.\n*/\nlet add = (a: int, b: int): int => a + b\n",

@@ -1,0 +1,67 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Http.Route)\ntype page = {path: string}\n@deriving(Http.Route)\ntype box<'a> = | @Http.Route.get(\"/\") Box({id: int})\n@deriving(Http.Route)\n@Http.Route.get(\"/\")\ntype home = | @Http.Route.get(\"/\") Home\n@deriving(Http.Route)\ntype hand = | @Http.Route.get(\"/\") Hand\nimpl Http.Route for hand = {\n  let parse = _ => None\n  let method = _ => \"GET\"\n  let href = _ => \"/\"\n}\n@deriving(Http.Route)\ntype route = | @Http.Route.get(\"/\") Index | @Http.Route.get(\"/about\") About\ntype plain = | @Http.Route.get(\"/\") Plain\nlet handle = (_req: Http.request, route: route) =>\n  switch route {\n  | Index => Ok(Http.text(\"index\"))\n  }\nlet app: Http.router<string> = Http.router()->Http.routes(handle)\nlet link = Http.href(Plain)\n\"#)"
+---
+handle: (Http.request, route) => result<Http.response, 'a>
+app: Http.router<string>
+link: string
+
+error: `Http.Route` is both derived and implemented by hand for `hand`
+  --> test.hex:10:6
+   |
+ 8 | @deriving(Http.Route)
+   |           ---------- and derived here
+...
+10 | impl Http.Route for hand = {
+   |      ^^^^^^^^^^ implemented by hand here
+   |
+   = help: remove `Http.Route` from `@deriving(...)`, or remove this `impl`
+
+error: `@deriving(Http.Route)` needs a variant, and `page` is not one
+ --> test.hex:2:6
+  |
+2 | type page = {path: string}
+  |      ^^^^ not a variant
+  |
+  = help: write each route as a constructor: `type t = | @Http.Route.get("/") Home`
+
+error: the routes `box` have type parameters
+ --> test.hex:4:6
+  |
+4 | type box<'a> = | @Http.Route.get("/") Box({id: int})
+  |      ^^^ a route type takes none
+  |
+  = help: give each parameter its type in the constructor's record
+
+error: `@Http.Route.get` goes on a constructor
+ --> test.hex:6:1
+  |
+6 | @Http.Route.get("/")
+  | ^^^^^^^^^^^^^^^^^^^^ not on the type
+  |
+  = help: write it before a constructor, as in `| @Http.Route.get(...) Home`
+
+error: `@Http.Route.get` belongs to no derive here
+  --> test.hex:17:16
+   |
+17 | type plain = | @Http.Route.get("/") Plain
+   |                ^^^^^^^^^^^^^^^^^^^^ this type does not derive `Http.Route`
+   |
+   = help: add `@deriving(Http.Route)` above the type, or remove the attribute
+
+error: `switch` does not handle every case
+  --> test.hex:19:10
+   |
+19 |   switch route {
+   |          ^^^^^ missing case: `About`
+   |
+   = help: add a case for each, or `| _ => ...` for everything else
+
+error: `plain` does not implement `Http.Route`
+  --> test.hex:23:22
+   |
+23 | let link = Http.href(Plain)
+   |            --------- the parameter's type comes from here
+   |                      ^^^^^ expected a type that implements `Http.Route`, found `plain`
+   |
+   = help: add `@deriving(Http.Route)` above `type plain`

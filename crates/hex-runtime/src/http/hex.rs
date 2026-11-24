@@ -238,6 +238,17 @@ pub unsafe extern "C" fn hex_http_path(raw: *mut Header) -> *mut Header {
     unsafe { with(raw, |inner| text(path(&inner.request.target))) }
 }
 
+/// The query of the request, after `?` and before any `#`, or `""`
+/// (T172: the query fields of a typed route).
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_query(raw: *mut Header) -> *mut Header {
+    unsafe { with(raw, |inner| text(query(&inner.request.target))) }
+}
+
 /// The body, as text; bytes that are not UTF-8 read as U+FFFD.
 ///
 /// # Safety
@@ -303,6 +314,11 @@ pub fn path(target: &str) -> &str {
         _ => target,
     };
     target.split(['?', '#']).next().unwrap_or("")
+}
+
+pub fn query(target: &str) -> &str {
+    let target = target.split('#').next().unwrap_or("");
+    target.split_once('?').map_or("", |(_, query)| query)
 }
 
 pub fn decode(s: &str) -> String {
@@ -498,6 +514,9 @@ mod tests {
         assert_eq!(path("http://example.com/x/y?z"), "/x/y");
         assert_eq!(path("http://example.com"), "/");
         assert_eq!(path("/a/b://c"), "/a/b://c");
+        assert_eq!(query("/todos?done=true&q=a#frag"), "done=true&q=a");
+        assert_eq!(query("/todos"), "");
+        assert_eq!(query("/todos#a?b"), "");
         assert_eq!(decode("a%20b%2Fc"), "a b/c");
         assert_eq!(decode("%E2%9C%93"), "✓");
         assert_eq!(decode("100%"), "100%");

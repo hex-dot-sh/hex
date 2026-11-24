@@ -29,7 +29,7 @@ let view = div(
     ),
     form(
       [
-        Htmx.request(Http.Route.post("/todos")),
+        Attr.custom("hx-post", "/todos"),
         Htmx.target(Htmx.Id("list")),
         Htmx.swap(Htmx.BeforeEnd),
         Htmx.trigger(Htmx.Submit, ~delay=Duration.milliseconds(300)),
@@ -55,7 +55,7 @@ let view = div(
     a(
       [
         href("/todos/1"),
-        Htmx.request(Http.Route.get("/todos/1")),
+        Attr.custom("hx-get", "/todos/1"),
         Htmx.target(Htmx.Closest("li")),
         Htmx.swap(Htmx.OuterHTML),
       ],

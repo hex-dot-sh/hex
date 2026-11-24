@@ -84,6 +84,8 @@ Masih di sini (2026-11-14):
 | D169 | diputuskan | rincian `Channel.receive` dan `Channel.trySend` (T193 selesai) |
 | D170 | diputuskan | zona waktu bernama di `Date` (T165 selesai) |
 | D171 | diusulkan | rincian T236 (derive yang di-resolve): dikerjakan seperti usulan, menunggu persetujuan |
+| D176 | diusulkan | rincian T172 (route bertipe dan lapisan refleksi): dikerjakan seperti usulan, menunggu persetujuan; tiga pertanyaan terbuka |
+| D177 | diusulkan | atribut derive tanpa namespace (`@get`) pada tipe yang punya derive-nya (usulan Damaera saat T172) |
 
 ---
 
@@ -5010,3 +5012,125 @@ Masih di sini (2026-11-14):
   di dalam `@deriving(` belum ada.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T236.
 - **Status:** diusulkan (2026-11-24).
+
+## [2026-11-24] D176. Rincian route bertipe dan lapisan refleksi (T172)
+- **Konteks:** T172 membuat `@deriving(Http.Route)` (D109, D143, ejaan
+  D151) di atas lapisan refleksi internal (D112, D150). Spec menulis
+  arahnya; rincian di bawah tidak disebut, dan T172 mengerjakannya
+  seperti ini.
+- **1. Trait, bukan fungsi di modul.** Diperiksa sebelum mulai: trait di
+  modul file (`Http.Route` di `lib/hex/Http.hex`) dengan operasi yang
+  hanya memberi `self` (`let parse: request => option<self>`) bisa
+  dipanggil dari fungsi generik `where 'r: Http.Route`. Jalan cadangan
+  (`parse`, `href`, `request` di modul tipe) tidak dipakai. Operasinya
+  `parse`, `method` dan `href`. Hasil derive adalah `impl` itu sungguhan:
+  operasinya fungsi generik di `Http.hex` (`routeParse`, `routeMethod`,
+  `routeHref`) yang monomorphization tulis untuk tipe route, dan yang
+  membaca tabel yang derive hitung saat compile.
+- **2. Lapisan refleksi** (`hex-types/src/reflect.rs`, checker
+  `check/reflect.rs`, codegen `lower/reflect.rs`), lima syarat D150
+  poin 5:
+  - bentuk tipe sebagai data polos (`Shape`, `Constructor`, `Field`,
+    `TypeShape`, `Attr` dengan `Value`), tanpa `DefId`, span atau AST;
+  - skema atribut per derive (`AttrSchema`: nama, tempat, tipe
+    argumen). Lapisan memeriksa argumen literalnya; derive membaca
+    nilai. Derive lama tetap memeriksa argumennya sendiri (`args: None`);
+  - derive melapor di tempat bentuk (`At`: tipe, konstruktor, field,
+    atribut, argumen) dengan label dan saran (`Report`); lapisan mencari
+    span-nya;
+  - hasilnya `Derived`: operasi trait dan fungsi modul trait yang
+    mengisinya, dicatat sebagai `impl` biasa (`Checked::impls`);
+  - kemampuan tingkat 2–4 (`Capability::Compute`, `NewTypes`,
+    `ReadLambdas`) diminta derive. `Http.Route` meminta `Compute`: nilai
+    yang dihitung (`Const`) diberikan ke program lewat fungsi modul trait
+    (`Http.routeTable`), dan tanpa kemampuan itu nilai tersebut ditolak.
+  Aturan route hanya ada di `reflect/route.rs` dan `Http.hex`. Checker dan
+  codegen hanya tahu operasi umum: membangun bentuk, mencatat `impl`,
+  menurunkan nilai yang dihitung, dan membaca serta menulis nilai per
+  konstruktor dan field sebagai teks (`TextForm`, tingkat 1 yang
+  dikhususkan ke teks). Derive lama belum dipindah (D112). `Table`
+  (T179) bisa memakai lapisan yang sama, dengan `NewTypes` dan
+  `ReadLambdas` yang masih kosong.
+- **3. Bentrok:** method sama dan segmen sama, apa pun nama dan tipe
+  parameternya. Segmen statis di samping parameter (`/users/me` dan
+  `/users/:id`) bukan bentrok: yang statis diambil dulu, seperti route
+  string. Urutan itu dihitung saat compile: segmen lebih sedikit dulu,
+  lalu per segmen statis sebelum parameter, lalu urutan tulis.
+- **4. Parameter:**
+  - tipenya semua angka (`int`, `i8`–`u128`, `float`, `f32`), `string`,
+    atau varian tanpa payload (nama konstruktornya persis); `bool` tidak
+    disebut spec, jadi tidak;
+  - field path tidak boleh opsional;
+  - field query yang opsional (`q?: string`, atau bertipe `option`)
+    menjadi `None` kalau tidak ada, dan field wajib yang tidak ada membuat
+    request tidak cocok;
+  - nilai yang tidak terbaca membuat request tidak cocok, juga untuk
+    field opsional;
+  - parameter query lain diabaikan;
+  - payload hanya record inline; record bernama (`User(params)`) dan
+    tuple adalah error.
+- **5. Path:** diawali `/`; tanpa segmen kosong (`//`, atau `/` di
+  akhir); tanpa `?`, `#`, `%` atau spasi. Segmen statis dibandingkan
+  dengan segmen request yang sudah di-decode. Tipe route generik adalah
+  error.
+- **6. `Http.href`:** parameter path di-encode `encodeURIComponent`, query
+  `application/x-www-form-urlencoded` (spasi menjadi `+`) menurut urutan
+  field, dan field opsional `None` dilewati. Angka ditulis seperti
+  `${n}`.
+- **7. Router:** route string dicoba dulu, lalu route bertipe menurut
+  urutan `Http.routes`. 404 kalau tidak ada yang cocok; 405 dengan
+  `allow` gabungan kalau cocok dengan method lain (route bertipe diperiksa
+  dengan `parse` untuk lima method). `HEAD` menjawab dengan route `GET`.
+- **8. Yang ikut berubah:**
+  - `Htmx.request(route)` sekarang menerima route bertipe (tanpa
+    `~params`), karena `Http.Route.t` hilang; sisa htmx 4 di T210;
+  - `hex html-to-hex` menulis `hx-get` dan lainnya sebagai
+    `Attr.custom`, karena konstruktor route tidak diketahui dari
+    potongan HTML;
+  - pesan "does not implement `Http.Route`" menyarankan
+    `@deriving(Http.Route)` (D152 poin 7);
+  - atribut derive yang salah tidak menghentikan derive, dan laporan
+    derive di tempat yang sama tidak diulang.
+- **Yang perlu jawaban Damaera:**
+  - spec stdlib §5 menulis `req: Http.Request.t`, padahal tipenya
+    `Http.request` (tidak diubah di T172);
+  - `@Http.Route.put` ada, tetapi `Http.put` dan `Http.Request.put` tidak
+    (begitu juga `Http.Request.head`), jadi route `PUT` tidak bisa dicoba
+    dengan `Http.test`. Usulan: tambahkan `Http.Request.put` dan `head`.
+  - Tabel route dibangun ulang di tiap panggilan (`parse`, `href`). Benar,
+    tetapi ada alokasi per request. Usulan: konstanta statis di codegen,
+    kalau benchmark menunjukkan perlu.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T172.
+- **Status:** diusulkan (2026-11-24).
+
+## [2026-11-24] D177. Atribut tanpa namespace pada tipe yang punya derive-nya (usulan Damaera)
+- **Konteks:** muncul saat T172. D151 menetapkan atribut ikut nama derive:
+  `@Http.Route.get("/users/:id")`, `@Json.key("id")`. Damaera bertanya
+  apakah di dalam tipe dengan `@deriving(X)` atribut X bisa terbuka
+  otomatis (`@get`, `@key`), dengan nama lengkap (`@ModuleA.get`) untuk
+  memilih kalau dua derive punya atribut bernama sama.
+- **Bentuknya:** pada tipe, konstruktor dan field-nya, atribut tanpa titik
+  dicari di skema derive yang tipe itu tulis. Satu yang cocok menjadi
+  atribut derive itu, dan lebih dari satu adalah error yang menyarankan
+  nama lengkap. Nama lengkap tetap sah.
+- **Yang perlu diputuskan:**
+  - **Bentrok yang sudah ada:** `case` dimiliki `Json` dan `Sql`, jadi
+    tipe dengan `@deriving(Json, Sql)` tetap menulis `@Json.case` dan
+    `@Sql.case`.
+  - **Dekorator bahasa** (`@deriving`, `@noShow`, `@noEq`, `@stores`,
+    `@onTask`, dan seterusnya) bernama tanpa titik juga. Opsi:
+    - (a) dekorator bahasa didahulukan;
+    - (b) derive tidak boleh memberi atribut bernama seperti dekorator
+      bahasa.
+  - **Ketahanan:** derive yang kelak menambah atribut bisa membuat `@x` di
+    kode lama menjadi ambigu, seperti glob import.
+  - **Keterbacaan:** `@get("/")` di atas konstruktor jelas, tetapi `@key`
+    di field tidak lagi menyebut derive pemiliknya.
+- **Usulan:** (b), dengan bentuk lengkap tetap sah. Error ambigu menyebut
+  kedua nama lengkap. Dikerjakan sebagai tugas sendiri sesudah T172 dan
+  sebelum T179, supaya `Table` lahir dengan aturan ini.
+- **Yang harus diubah kalau diputuskan:** reference §8 (paragraf
+  atribut), `check.rs` (`derive_attribute`), `resolve.rs` (resolusi
+  namespace), dan test snapshot T236.
+- **Status:** diusulkan (2026-11-24). T172 memakai bentuk lengkap, yang
+  sah di kedua aturan.

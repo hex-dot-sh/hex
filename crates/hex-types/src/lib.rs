@@ -12,6 +12,7 @@ mod literal;
 pub mod loader;
 pub mod manifest;
 pub mod native;
+pub mod reflect;
 pub mod registry;
 pub mod resolve;
 pub mod stdlib;

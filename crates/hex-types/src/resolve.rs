@@ -23,6 +23,7 @@ use hex_syntax::ast::*;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
 use crate::loader::{module_name, Loader, NoFiles};
+use crate::reflect::AttrSchema;
 use crate::stdlib;
 use crate::suggest::closest;
 
@@ -383,17 +384,28 @@ pub enum Derive {
     Json,
     Sql,
     Flag,
+    /// `@deriving(Http.Route)` (T172), written on the reflection layer
+    /// (`crate::reflect`, D150).
+    Route,
 }
 
 /// Where an attribute of a derive goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Type,
+    /// A constructor of a variant, as `@Http.Route.get("/") Home` (T172).
+    Constructor,
     Field,
 }
 
 impl Derive {
-    pub const ALL: [Derive; 4] = [Derive::From, Derive::Json, Derive::Sql, Derive::Flag];
+    pub const ALL: [Derive; 5] = [
+        Derive::From,
+        Derive::Json,
+        Derive::Sql,
+        Derive::Flag,
+        Derive::Route,
+    ];
 
     /// The name it is declared with, and written with in `@deriving(...)`.
     pub fn name(self) -> &'static str {
@@ -402,6 +414,7 @@ impl Derive {
             Derive::Json => "Json",
             Derive::Sql => "Sql",
             Derive::Flag => "Flag",
+            Derive::Route => "Http.Route",
         }
     }
 
@@ -412,6 +425,7 @@ impl Derive {
             Derive::Json => "json",
             Derive::Sql => "sql",
             Derive::Flag => "flags",
+            Derive::Route => "route",
         }
     }
 
@@ -423,32 +437,41 @@ impl Derive {
         }
     }
 
-    /// Its attributes, each with where it goes (D150 point 5: a schema per
-    /// derive). Each derive checks their arguments.
-    pub fn attributes(self) -> &'static [(&'static str, Place)] {
+    /// Its attributes, each with where it goes and, for a derive on the
+    /// reflection layer, its arguments (D150 point 5: a schema per
+    /// derive). The older derives check their arguments themselves.
+    pub fn attributes(self) -> &'static [AttrSchema] {
+        const fn on(name: &'static str, place: Place) -> AttrSchema {
+            AttrSchema::unchecked(name, place)
+        }
+        const JSON: &[AttrSchema] = &[
+            on("case", Place::Type),
+            on("key", Place::Field),
+            on("skip", Place::Field),
+            on("default", Place::Field),
+            on("string", Place::Field),
+        ];
+        const SQL: &[AttrSchema] = &[on("case", Place::Type), on("column", Place::Field)];
+        const FLAG: &[AttrSchema] = &[
+            on("name", Place::Field),
+            on("short", Place::Field),
+            on("help", Place::Field),
+            on("rest", Place::Field),
+        ];
         match self {
             Derive::From => &[],
-            Derive::Json => &[
-                ("case", Place::Type),
-                ("key", Place::Field),
-                ("skip", Place::Field),
-                ("default", Place::Field),
-                ("string", Place::Field),
-            ],
-            Derive::Sql => &[("case", Place::Type), ("column", Place::Field)],
-            Derive::Flag => &[
-                ("name", Place::Field),
-                ("short", Place::Field),
-                ("help", Place::Field),
-                ("rest", Place::Field),
-            ],
+            Derive::Json => JSON,
+            Derive::Sql => SQL,
+            Derive::Flag => FLAG,
+            Derive::Route => crate::reflect::route::ATTRIBUTES,
         }
     }
 }
 
 impl Resolution {
     /// The derive that `id` declares: the stdlib's own trait `From` and
-    /// modules `Json`, `Sql` and `Flag`, whatever name a program gives them
+    /// modules `Json`, `Sql` and `Flag`, and the trait `Http.Route` (T172),
+    /// whatever name a program gives them
     /// (`[modules]` in `hex.toml`). A module of the program with one of
     /// those names declares none.
     pub fn derive_of(&self, id: DefId) -> Option<Derive> {
@@ -462,6 +485,11 @@ impl Resolution {
             (DefKind::Module, "Json") if def.span.is_none() => Some(Derive::Json),
             (DefKind::Module, "Sql") if def.span.is_none() => Some(Derive::Sql),
             (DefKind::Module, "Flag") if def.span.is_none() => Some(Derive::Flag),
+            (DefKind::Trait, "Route")
+                if self.file_modules.get(def.file as usize).map(String::as_str) == Some("Http") =>
+            {
+                Some(Derive::Route)
+            }
             _ => None,
         }
     }
@@ -2621,9 +2649,16 @@ impl<'a> Resolver<'a> {
             RecordEntry::Field(field) => Some(&field.decorators),
             _ => None,
         });
+        let constructor_decorators = type_item.defs.iter().flat_map(|def| match &def.body {
+            TypeBody::Variant(constructors) => {
+                constructors.iter().flat_map(|c| &c.decorators).collect()
+            }
+            _ => Vec::new(),
+        });
         let decorators: Vec<&Decorator> = item
             .decorators
             .iter()
+            .chain(constructor_decorators)
             .chain(field_decorators.flatten())
             .filter(|d| is_namespaced(d))
             .collect();
@@ -2676,7 +2711,10 @@ impl<'a> Resolver<'a> {
                     );
                     let help = match closest(text, candidates) {
                         Some(c) => format!("did you mean `{c}`?"),
-                        None => "the derives are `From`, `Json`, `Sql` and `Flag` (§8)".to_string(),
+                        None => {
+                            "the derives are `From`, `Json`, `Sql`, `Flag` and `Http.Route` (§8)"
+                                .to_string()
+                        }
                     };
                     self.report(
                         Diagnostic::error(format!("cannot find derive `{text}`"), name.span)
@@ -2705,7 +2743,7 @@ impl<'a> Resolver<'a> {
             let (to, from) = match derive {
                 Derive::Json => ("ToJson", "FromJson"),
                 Derive::Sql => ("ToSql", "FromSql"),
-                Derive::From | Derive::Flag => continue,
+                Derive::From | Derive::Flag | Derive::Route => continue,
             };
             // Named twice is an error (D152), and declares them once.
             if done.contains(&derive) {

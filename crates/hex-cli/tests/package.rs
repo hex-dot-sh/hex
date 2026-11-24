@@ -4071,7 +4071,7 @@ fn a_module_of_the_package_takes_the_name_of_a_built_in_module() {
     // and `[modules]` gives the built-in `Http` another name: for a value,
     // a type, a nested module and `open`. The built-in modules that are
     // not hidden keep their names, and their own `Http` is the built-in
-    // one: `Htmx.request` takes the route `HexHttp.Route.get` gives. So
+    // one: `Htmx.request` takes a route of `@deriving(HexHttp.Route)`. So
     // is the `Http` of a dependency, which never sees the program's files.
     runtime();
     let root = TempDir::new("mod-http");
@@ -4100,7 +4100,9 @@ fn a_module_of_the_package_takes_the_name_of_a_built_in_module() {
             ),
             (
                 "src/main.hex",
-                "let status = (res: HexHttp.Response.t): int => res.status\n\n\
+                "@deriving(HexHttp.Route)\n\
+                 type route = | @HexHttp.Route.get(\"/todos\") Todos\n\n\
+                 let status = (res: HexHttp.Response.t): int => res.status\n\n\
                  let opened = (): string => {\n  open HexHttp\n  \
                  Response.text(text(\"opened\"))\n}\n\n\
                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
@@ -4111,7 +4113,7 @@ fn a_module_of_the_package_takes_the_name_of_a_built_in_module() {
                  let headers = HexHttp.Headers.fromArray([(\"x-a\", \"1\")])\n  \
                  Console.log(HexHttp.Headers.get(headers, \"X-A\"))\n  \
                  Console.log(opened())\n  \
-                 let get = Htmx.request(HexHttp.Route.get(\"/todos\"))\n  \
+                 let get = Htmx.request(Todos)\n  \
                  Console.log(Html.toString(Html.button([get], [Html.text(\"load\")])))\n  \
                  Console.log(Tools.Probe.status())\n  \
                  Ok()\n}\n",
@@ -4171,12 +4173,14 @@ fn a_dependency_takes_the_name_of_a_built_in_module() {
     );
     let main = |last: &str| {
         format!(
-            "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+            "@deriving(HexHttp.Route)\n\
+             type route = | @HexHttp.Route.get(\"/todos\") Todos\n\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
              Console.log(Http.Client.name())\n  \
              Console.log(Http.Client.status())\n  \
              Console.log(Http.Client.body())\n  \
              Console.log(HexHttp.Response.text(HexHttp.text(\"built in\")))\n  \
-             let get = Htmx.request(HexHttp.Route.get(\"/todos\"))\n  \
+             let get = Htmx.request(Todos)\n  \
              Console.log(Html.toString(Html.button([get], [])))\n  \
              {last}\n  Ok()\n}}\n"
         )

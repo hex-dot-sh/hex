@@ -995,7 +995,7 @@ impl Parser<'_> {
         let params = self.type_params()?;
         self.expect(TokenKind::Eq, "`=`")?;
         let body = match self.peek().kind {
-            TokenKind::Pipe => TypeBody::Variant(self.constructors()?),
+            TokenKind::Pipe | TokenKind::At => TypeBody::Variant(self.constructors()?),
             TokenKind::UpperIdent if self.nth(1).kind != TokenKind::Dot => {
                 TypeBody::Variant(self.constructors()?)
             }
@@ -1020,8 +1020,14 @@ impl Parser<'_> {
         Ok(constructors)
     }
 
-    /// `Leaf`, `Node(tree<'a>, 'a, tree<'a>)` or `Circle({radius: float})`.
+    /// `Leaf`, `Node(tree<'a>, 'a, tree<'a>)` or `Circle({radius: float})`,
+    /// after the attributes of a derive, as in `@Http.Route.get("/")`.
     fn constructor_decl(&mut self) -> PResult<ConstructorDecl> {
+        let start = self.peek().span;
+        let mut decorators = Vec::new();
+        while self.at(TokenKind::At) {
+            decorators.push(self.decorator()?);
+        }
         let token = self.peek();
         if token.kind != TokenKind::UpperIdent {
             let mut diagnostic = self.expected_error("a constructor name");
@@ -1039,7 +1045,8 @@ impl Parser<'_> {
             None
         };
         Ok(ConstructorDecl {
-            span: self.since(name.span),
+            span: self.since(start),
+            decorators,
             name,
             payload,
         })

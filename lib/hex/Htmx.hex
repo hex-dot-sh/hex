@@ -1,6 +1,7 @@
 // Htmx (stdlib §5, T128, D101): htmx's attributes, typed. A request names
-// an `Http.Route.t`, the same value the router serves (`Http.on`), and a
-// target is a value of `Htmx.target`, so neither is a free string that
+// a route of a type with `@deriving(Http.Route)`, the same value the
+// router serves (`Http.routes`, T172), and a target is a value of
+// `Htmx.target`, so neither is a free string that
 // could drift from the page or the router. Each function gives an
 // `Attr.t`.
 
@@ -79,25 +80,20 @@ let targetText = (t: target, caller: string): string =>
   }
 
 /**
-`request(route, ~params=?)` returns the request to `route` when the element's event comes: `hx-get`, `hx-post`, `hx-patch` or `hx-delete` with its path, `:name` filled from `params` as `Http.Route.path` fills it.
+`request(route)` returns the request to `route` when the element's event comes: `hx-get`, `hx-post`, `hx-put`, `hx-patch` or `hx-delete` with its path, as `Http.href` gives it. `route` is a value of a type with `@deriving(Http.Route)`.
 
 ## Examples
 
-```hex
-let route = Http.Route.get("/todos/:id")
-Htmx.request(route, ~params=[("id", "7")]) == Attr.custom("hx-get", "/todos/7")
-Htmx.request(Http.Route.post("/todos")) == Attr.custom("hx-post", "/todos")
+```hex ignore
+// with `@Http.Route.post("/todos") AddTodo` and
+// `@Http.Route.get("/todos/:id") Todo({id: int})`
+Htmx.request(AddTodo) == Attr.custom("hx-post", "/todos")
+Htmx.request(Todo({id: 7})) == Attr.custom("hx-get", "/todos/7")
 ```
 */
-pub let request = (
-  route: Http.Route.t,
-  ~params: option<array<(string, string)>>=?,
-): Attr.t => {
-  let path = switch params {
-  | Some(given) => Http.Route.path(route, ~params=given)
-  | None => Http.Route.path(route)
-  }
-  Attr.custom(`hx-${Http.Route.method(route)->String.toLowerCase}`, path)
+pub let request = (route: 'r): Attr.t where 'r: Http.Route => {
+  let method = Http.Route.method(route)->String.toLowerCase
+  Attr.custom(`hx-${method}`, Http.Route.href(route))
 }
 
 /**

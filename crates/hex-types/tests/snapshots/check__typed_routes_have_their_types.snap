@@ -1,0 +1,10 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type state = Open | Done\n@deriving(Http.Route)\ntype route =\n  | @Http.Route.get(\"/\") Home\n  | @Http.Route.get(\"/users/:id\") User({id: int})\n  | @Http.Route.get(\"/users/me\") Me\n  | @Http.Route.get(\"/search\") Search({q?: string, page?: i32})\n  | @Http.Route.put(\"/todos/:state/:title\") Todo({state: state, title: string})\n  | @Http.Route.delete(\"/todos\") Clear\nlet handle = (_req: Http.request, route: route) =>\n  switch route {\n  | Home | Me | Clear => Ok(Http.text(\"page\"))\n  | User({id}) => Ok(Http.text(`${id}`))\n  | Search({q, page}) => Ok(Http.text(`${q} ${page}`))\n  | Todo({state, title}) => Ok(Http.text(`${state} ${title}`))\n  }\nlet app: Http.router<string> = Http.router()->Http.routes(handle)\nlet link = Http.href(User({id: 3}))\nlet parsed: option<route> = Http.Route.parse(Http.Request.get(\"/\"))\nlet method = Http.Route.method(Clear)\nlet attr = Htmx.request(Search({q: \"a\"}))\n\"#)"
+---
+handle: (Http.request, route) => result<Http.response, 'a>
+app: Http.router<string>
+link: string
+parsed: option<route>
+method: string
+attr: Attr.t

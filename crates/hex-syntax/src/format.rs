@@ -661,6 +661,12 @@ impl Formatter<'_> {
             } else {
                 text("| ")
             });
+            // A constructor with attributes is on a line of its own.
+            for d in &ctor.decorators {
+                inner.push(text(self.decorator_text(d)));
+                inner.push(text(" "));
+                inner.push(break_parent());
+            }
             inner.push(text(&ctor.name.text));
             match &ctor.payload {
                 None => {}

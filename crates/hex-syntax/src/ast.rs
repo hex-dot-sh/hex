@@ -188,9 +188,11 @@ pub struct FieldDecl {
 }
 
 /// A variant case: `Leaf`, `Node(tree<'a>, 'a, tree<'a>)`,
-/// `Circle({radius: float})`.
+/// `Circle({radius: float})`, with the attributes of a derive before it:
+/// `@Http.Route.get("/") Home` (T172).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstructorDecl {
+    pub decorators: Vec<Decorator>,
     pub name: Name,
     pub payload: Option<Payload>,
     pub span: Span,

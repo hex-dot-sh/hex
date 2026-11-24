@@ -1,11 +1,10 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"open Html\nlet page = div([class(\"x\"), id(\"y\")], [text(\"hi\"), br([]), raw(\"<b>\")])\nlet field = input([name(\"q\"), type_(\"search\"), required(true)])\nlet heading = Html.title([Attr.title(\"t\")], [])\nlet route = Http.Route.get(\"/todos/:id\")\nlet link = a([Htmx.request(route, ~params=[(\"id\", \"1\")]), Htmx.target(Htmx.Id(\"list\"))], [])\nlet menu = div([Attr.custom(\"x-data\", \"{ open: false }\"), Attr.flag(\"x-cloak\", true)], [])\nlet rendered = Html.toString(page)\nlet same = page == div([], [])\nlet wrongTarget = Htmx.target(\"list\")\nlet wrongChild = div([], [class(\"x\")])\n\"#)"
+expression: "dump(r#\"open Html\nlet page = div([class(\"x\"), id(\"y\")], [text(\"hi\"), br([]), raw(\"<b>\")])\nlet field = input([name(\"q\"), type_(\"search\"), required(true)])\nlet heading = Html.title([Attr.title(\"t\")], [])\n@deriving(Http.Route)\ntype route = | @Http.Route.get(\"/todos/:id\") Todo({id: int})\nlet link = a([Htmx.request(Todo({id: 1})), Htmx.target(Htmx.Id(\"list\"))], [])\nlet menu = div([Attr.custom(\"x-data\", \"{ open: false }\"), Attr.flag(\"x-cloak\", true)], [])\nlet rendered = Html.toString(page)\nlet same = page == div([], [])\nlet wrongTarget = Htmx.target(\"list\")\nlet wrongChild = div([], [class(\"x\")])\n\"#)"
 ---
 page: Html.t
 field: Html.t
 heading: Html.t
-route: Http.Route.t
 link: Html.t
 menu: Html.t
 rendered: string
@@ -14,15 +13,15 @@ wrongTarget: Attr.t
 wrongChild: Html.t
 
 error: mismatched types
-  --> test.hex:10:31
+  --> test.hex:11:31
    |
-10 | let wrongTarget = Htmx.target("list")
+11 | let wrongTarget = Htmx.target("list")
    |                   ----------- the parameter's type comes from here
    |                               ^^^^^^ expected `Htmx.target`, found `string`
 
 error: mismatched types
-  --> test.hex:11:26
+  --> test.hex:12:26
    |
-11 | let wrongChild = div([], [class("x")])
+12 | let wrongChild = div([], [class("x")])
    |                  --- the parameter's type comes from here
    |                          ^^^^^^^^^^^^ expected `array<Html.t>`, found `array<Attr.t>`

@@ -155,11 +155,11 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D133 | `Alpine` dihapus; island WASM dibatalkan (menggantikan D101, D105, D106; `Http.live` tetap dihapus); `Htmx` bertipe menargetkan htmx 4 dengan ekstensi resminya | T209–T211 |
 | D107 | `Compress` seperti `zlib` Node termasuk brotli (`flate2`, `brotli`); `Regex` di atas crate `regex`; `Toml` di `std` lewat crate `toml`, menggantikan parser `hex.toml` (D45); zona waktu seperti Go (database sistem, atau data tanam lewat `hex.toml`) | T157–T159, T165 |
 | D108 | `Path` seperti `node:path`; `Process.run` dan `spawn` seperti `child_process.spawn`, tanpa shell; `Regex` seperti `RegExp` | T155, T157, T161 |
-| D109, D143 | Route bertipe dengan pattern matching: route sebagai variant dengan `@deriving(route)`, parameter dari path dan query, path dicek saat compile, `switch` yang lengkap; dipakai `Http.routes`, `Http.href` dan `Htmx.request` lewat trait `Http.Route`. Tanpa kontrak jawaban: `Reply`, `Http.Call`, `Http.client` dan `Api.Client` tidak dibuat, dan kontrak dibahas di M7 (D143). `Http.Route` M5 (route sebagai nilai) dihapus, route string `Http.get` tetap. Atribut memakai `@route.*` (D102) | T172, T210 |
+| D109, D143 | Route bertipe dengan pattern matching: route sebagai variant dengan `@deriving(Http.Route)`, parameter dari path dan query, path dicek saat compile, `switch` yang lengkap; dipakai `Http.routes`, `Http.href` dan `Htmx.request` lewat trait `Http.Route`. Tanpa kontrak jawaban: `Reply`, `Http.Call`, `Http.client` dan `Api.Client` tidak dibuat, dan kontrak dibahas di M7 (D143). `Http.Route` M5 (route sebagai nilai) dihapus, route string `Http.get` tetap. Atribut memakai `@Http.Route.*` (D151) | T172, T210 |
 | D110 | Workspace: `[workspace] members`, `{ workspace = true }`, satu `hex.lock` di root, perintah dari root dengan `-p`, `target/` bersama, LSP lintas member; siklus tetap error | T187–T189 |
 | D111 | Dependency git seperti Cargo: `{ git, tag \| rev \| branch }`, sha commit dan sha256 di lock, arsip lewat `curl` atau perintah `git`; tidak bisa di-publish ke registry | T190 |
 | D139 | Paket dari git: `dir` untuk sub-folder repo; kunci di `[dependencies]` adalah nama paket; `git` boleh folder di mesin ini; salah satu dari `tag`, `rev`, `branch` wajib, dan `branch` hanya pindah lewat `hex update`; `hex add --git` dan bentuk pendek `host/path@ref`; `[workspace.dependencies]` | T187, T190 |
-| D112 | Deriving buatan pengguna di M7; di M6, `@deriving(route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
+| D112 | Deriving buatan pengguna di M7; di M6, `@deriving(Http.Route)` dan `@deriving(table)` ditulis di atas lapisan refleksi internal, tanpa API baru untuk pengguna | T172, T179 |
 | D123 | SSG lewat `Http.prerender(app, ~paths, ~outDir)` dengan router yang sama untuk serve dan build; `Fs.mkdir`, `readDir`, `copy`, `remove`, `readBytes`, `writeBytes` seperti Node | T204a, T204, T205 |
 | D98, D99 | `Channel.receive` dibuka; `Channel.trySend` memberi `result<unit, channelError>` dengan `Full \| Closed`, tanpa menunggu; `send` tidak berubah | T193 |
 
@@ -1660,7 +1660,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     `m5` dengan Cranelift dan `--release` (LLVM); `examples/site` ter-build.
     Codegen hanya berubah di komentar dan runtime tidak tersentuh, jadi
     `bench/check.sh --stats-only` dan cek Linux tidak dijalankan.
-- [ ] **T172: Route bertipe** (D109, D143; ejaan D151):
+- [x] **T172: Route bertipe** (D109, D143; ejaan D151):
   - **`@deriving(Http.Route)`**, dengan atribut `@Http.Route.get`,
     `@Http.Route.post` dan seterusnya (D151; sesudah T236):
     - atribut method dan path pada konstruktor (parser belum mengenal
@@ -1699,6 +1699,74 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   - route yang sama dipakai router, `Http.href` dan `Htmx.request`;
   - request dengan parameter yang tidak terbaca tidak cocok dengan route
     itu, dan `Http.test` untuk tiap route.
+
+  Catatan hasil (2026-11-24):
+  - **Trait:** trait di modul file dengan operasi tanpa `self` di
+    argumen ternyata bisa dipakai, jadi jalan cadangan tidak dipakai.
+    `Http.Route` punya `parse: request => option<self>`, `method` dan
+    `href`. `@deriving(Http.Route)` memberi `impl` sungguhan: operasinya
+    `routeParse`, `routeMethod` dan `routeHref` di `lib/hex/Http.hex`,
+    generik di tipe route, yang membaca tabel yang derive hitung saat
+    compile (`routeTable`). `Http.routes(handle)`, `Http.href(route)` dan
+    `Htmx.request(route)` memakai trait itu.
+  - **Lapisan refleksi** (`hex-types/src/reflect.rs`, `reflect/route.rs`,
+    `check/reflect.rs`, `hex-codegen/src/lower/reflect.rs`), dengan lima
+    syarat D150 poin 5:
+    - bentuk tipe data polos (`Shape`);
+    - skema atribut dengan tipe argumen (`AttrSchema`, juga untuk empat
+      derive lama, tanpa argumen);
+    - laporan di tempat bentuk (`At`, `Report`);
+    - hasil `Derived` yang dicatat sebagai `impl`;
+    - `Capability::Compute` terpisah dari `NewTypes` dan `ReadLambdas`.
+    Aturan route hanya ada di `reflect/route.rs` dan `Http.hex`. Codegen
+    hanya menurunkan nilai yang dihitung (`Const`) dan membaca serta
+    menulis nilai per konstruktor dan field sebagai teks (`TextForm`).
+  - **Parser:** atribut sebelum konstruktor, juga yang pertama tanpa `|`.
+    `hex fmt` menaruh konstruktor beratribut di baris sendiri. Resolver
+    dan checker memperlakukannya seperti atribut field (`Place::Constructor`).
+  - **Runtime:** `hex_http_query` (query string request), untuk field
+    query.
+  - **Dihapus:** `Http.Route` M5 (`Route.get`/`post`/`patch`/`delete`,
+    `Route.method`, `Route.pattern`, `Route.path`) dan `Http.on`.
+    `Htmx.request` tidak lagi punya `~params`, dan `hex html-to-hex`
+    menulis `hx-get` dan lainnya sebagai `Attr.custom`.
+    `examples/m5/links` mendapat `src/routes.hex` (`Home`, `AddLink`) dan
+    satu `switch` di `App.routes`.
+  - **Spec:** reference §8 dan stdlib §5 memakai `@deriving(Http.Route)`
+    dan `@Http.Route.*`, dengan rincian parameter, bentrok dan router.
+    Dua blok korpus yang dilewati sekarang di-parse. Pesan "Hex derives
+    ..." menyebut `Http.Route`, dan "does not implement `Http.Route`"
+    menyarankan `@deriving(Http.Route)`.
+  - **Test:**
+    - snapshot `check__typed_routes_have_their_types`,
+      `check__typed_routes_check_their_paths` (`:param` tanpa field, tipe
+      yang tidak terbaca, bentrok, path, opsional di path, tanpa route,
+      dua route, tuple, argumen bukan literal) dan
+      `check__typed_routes_are_a_variant_with_routes` (bukan varian,
+      generik, tempat atribut, `impl` tangan, cabang `switch` yang
+      kurang, tipe tanpa derive);
+    - parser `traits__decorators_on_constructors` dan formatter
+      `routes_keep_a_line_each`;
+    - e2e `typed_routes_answer_link_and_refuse`: `Http.test` untuk tiap
+      route, `href`/`Htmx.request`/`parse` bolak-balik, parameter yang
+      tidak terbaca, statis sebelum parameter, route string lebih dulu,
+      404, 405 dan error handler;
+    - test paket `[modules]` memakai `@deriving(HexHttp.Route)`;
+    - unit test urutan tabel dan laporan di `reflect/route.rs`;
+    - contoh doc ditulis `hex ignore`, karena contoh tidak bisa
+      mendeklarasikan tipe.
+  - **Rincian diusulkan:** D176 (trait, lapisan, bentrok, parameter,
+    path, `href`, router, dan yang perlu jawaban: `Http.Request.t`,
+    `put`/`head` untuk `Http.test`, tabel per panggilan). D177 adalah
+    usulan Damaera saat T172: atribut tanpa namespace di tipe yang punya
+    derive-nya.
+  - **Cek** (2026-11-24, macOS):
+    - `cargo fmt`, `cargo clippy` dan `cargo test` penuh lolos;
+    - e2e `examples/m1`, `todo-api`, `m4` dan `m5` serta route bertipe
+      lolos dengan `--release` (LLVM);
+    - `bench/check.sh --stats-only` tanpa regresi;
+    - cek Linux arm64 `--quick` (Docker, `CARGO_BUILD_JOBS=2`) lolos,
+      karena runtime tersentuh.
 - [ ] **T178: `hex dev` me-reload browser** (overview):
   - endpoint SSE di build debug, disuntikkan ke halaman `Http.html`;
   - setelah rebuild, browser reload;

@@ -1641,6 +1641,102 @@ fn derive_spellings_before_d151() {
 }
 
 #[test]
+fn typed_routes_have_their_types() {
+    // T172 (D109, D143): `@deriving(Http.Route)` implements the trait for
+    // a variant whose constructors carry a method and a path, so the
+    // router, `Http.href` and `Htmx.request` take its constructors, and
+    // one `switch` answers them.
+    insta::assert_snapshot!(dump(
+        r#"type state = Open | Done
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.get("/users/me") Me
+  | @Http.Route.get("/search") Search({q?: string, page?: i32})
+  | @Http.Route.put("/todos/:state/:title") Todo({state: state, title: string})
+  | @Http.Route.delete("/todos") Clear
+let handle = (_req: Http.request, route: route) =>
+  switch route {
+  | Home | Me | Clear => Ok(Http.text("page"))
+  | User({id}) => Ok(Http.text(`${id}`))
+  | Search({q, page}) => Ok(Http.text(`${q} ${page}`))
+  | Todo({state, title}) => Ok(Http.text(`${state} ${title}`))
+  }
+let app: Http.router<string> = Http.router()->Http.routes(handle)
+let link = Http.href(User({id: 3}))
+let parsed: option<route> = Http.Route.parse(Http.Request.get("/"))
+let method = Http.Route.method(Clear)
+let attr = Htmx.request(Search({q: "a"}))
+"#
+    ));
+}
+
+#[test]
+fn typed_routes_check_their_paths() {
+    // T172: a `:param` that names no field, a parameter of a type text
+    // cannot be read into, and two routes that the same request matches
+    // are errors at the path or the field (D109); so are a path without
+    // `/`, an empty segment, a parameter both in the path and optional, a
+    // constructor without a route or with two, values without names, and
+    // an argument that is not a string literal.
+    insta::assert_snapshot!(dump(
+        r#"type point = {x: int}
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({name: string})
+  | @Http.Route.get("/points") Points({at: point, tags: array<string>})
+  | @Http.Route.get("/a/:x/b") A({x: int})
+  | @Http.Route.get("/a/:y/b") B({y: string})
+  | @Http.Route.post("/a/:x/b") C({x: int})
+  | @Http.Route.get("/a/me/b") Me
+  | @Http.Route.get("nowhere") Bad
+  | @Http.Route.get("/x//y") Empty
+  | @Http.Route.patch("/n/:n") Optional({n?: int})
+  | Missing
+  | @Http.Route.get("/t") @Http.Route.post("/t") Twice
+  | @Http.Route.get("/p") Pair(int, int)
+  | @Http.Route.get(path) Variable
+let path = "/v"
+"#
+    ));
+}
+
+#[test]
+fn typed_routes_are_a_variant_with_routes() {
+    // T172: the derive needs a variant, without type parameters; its
+    // attributes go on constructors, and it is not also implemented by
+    // hand (D152). A route type without `Http.Route` gives no route, and a
+    // switch over the routes misses none.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Route)
+type page = {path: string}
+@deriving(Http.Route)
+type box<'a> = | @Http.Route.get("/") Box({id: int})
+@deriving(Http.Route)
+@Http.Route.get("/")
+type home = | @Http.Route.get("/") Home
+@deriving(Http.Route)
+type hand = | @Http.Route.get("/") Hand
+impl Http.Route for hand = {
+  let parse = _ => None
+  let method = _ => "GET"
+  let href = _ => "/"
+}
+@deriving(Http.Route)
+type route = | @Http.Route.get("/") Index | @Http.Route.get("/about") About
+type plain = | @Http.Route.get("/") Plain
+let handle = (_req: Http.request, route: route) =>
+  switch route {
+  | Index => Ok(Http.text("index"))
+  }
+let app: Http.router<string> = Http.router()->Http.routes(handle)
+let link = Http.href(Plain)
+"#
+    ));
+}
+
+#[test]
 fn derive_names_are_resolved() {
     // A derive is a name looked for as any other (D151): a typo is not
     // found, with the near name; a trait or a module that declares no
@@ -1958,8 +2054,9 @@ fn html_and_htmx_are_typed() {
 let page = div([class("x"), id("y")], [text("hi"), br([]), raw("<b>")])
 let field = input([name("q"), type_("search"), required(true)])
 let heading = Html.title([Attr.title("t")], [])
-let route = Http.Route.get("/todos/:id")
-let link = a([Htmx.request(route, ~params=[("id", "1")]), Htmx.target(Htmx.Id("list"))], [])
+@deriving(Http.Route)
+type route = | @Http.Route.get("/todos/:id") Todo({id: int})
+let link = a([Htmx.request(Todo({id: 1})), Htmx.target(Htmx.Id("list"))], [])
 let menu = div([Attr.custom("x-data", "{ open: false }"), Attr.flag("x-cloak", true)], [])
 let rendered = Html.toString(page)
 let same = page == div([], [])

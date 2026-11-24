@@ -67,10 +67,10 @@ error: `@flag.short` belongs to no derive here
   |
   = help: write `@Flag.short`, with `@deriving(Flag)` above the type
 
-error: unknown attribute `@route.get`
+error: `@route.get` belongs to no derive here
  --> test.hex:6:61
   |
 6 | type c = {@sql.column("y") x: int, @flag.short("x") z: int, @route.get w: int}
-  |                                                             ^^^^^^^^^^ not an attribute of a derive
+  |                                                             ^^^^^^^^^^ now written `@Http.Route.get`
   |
-  = help: an attribute is named after its derive, as `@Json.key` with `@deriving(Json)`
+  = help: write `@Http.Route.get`, with `@deriving(Http.Route)` above the type
