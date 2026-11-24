@@ -1025,6 +1025,11 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
 
 ### F2. Sistem dan test
 
+**Selesai; cek penuh akhir fase lolos (2026-11-24):** Linux penuh di
+arm64, Linux x86-64 (diemulasi) dengan satu sifat emulator yang sudah
+dicatat di F1, dan `bench/check.sh` penuh di macOS tanpa regresi (lihat
+"Cek akhir fase F2" di `docs/bench/m6.md`).
+
 - [x] **T160: `Fs.openFile` dan `File`** (stdlib §4, D25): handle file
   dengan mode, `read`, `write`, `seek` dan `sync`. Handle ditutup saat
   referensi terakhirnya lepas (stdlib §1, prinsip 3). Blok stdlib §4 masuk lagi ke test korpus T18. Test: append dari
