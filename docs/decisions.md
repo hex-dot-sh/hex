@@ -80,6 +80,7 @@ Masih di sini (2026-11-14):
 | D165 | diputuskan | override `Time`, `Env`, `Log` (T162 selesai) |
 | D166 | diusulkan | `Test.golden`, `Test.serial`, `./sub/...` (T163 selesai, menunggu persetujuan) |
 | D167 | diusulkan | `hex test -cover`: blok, berkas yang diukur, laporan, flag, `--release` (T164 selesai, menunggu persetujuan) |
+| D168 | diusulkan | `hex test -std -cover`: mengukur stdlib lewat contoh doc comment (T235 selesai, menunggu persetujuan) |
 | D169 | diusulkan | rincian `Channel.receive` dan `Channel.trySend`: tanpa cek pembatalan, tanpa antrean untuk sender yang menunggu, konstruktor `Channel.Full` (T193 selesai, menunggu persetujuan) |
 | D170 | diusulkan | rincian zona waktu bernama: `Date.zone` untuk getter, `toLocaleString(~timeZone)` dengan string, `zoneError`, nama seperti `Intl`, `TZDIR` lalu folder sistem lalu salinan tanam (T165 selesai, menunggu persetujuan) |
 
@@ -4778,6 +4779,34 @@ Masih di sini (2026-11-14):
     nanti masuk spec, cover ikut tanpa kerja tambahan.
 - **Yang diubah:** stdlib §7 (butir Coverage, dan `-coverprofile` di
   daftar perintah). Dikerjakan di T164.
+- **Status:** diusulkan.
+
+## [2026-11-24] D168. Coverage stdlib: `hex test -std -cover`
+- **Konteks:** D167 mengecualikan stdlib (`lib/core`, `lib/hex`) dari
+  `-cover`. Stdlib tidak punya file `.test.hex`; ujinya hanya contoh di
+  doc comment (D114, 967 contoh lewat `hex test -std`) dan test Rust di
+  `crates/`. Akibatnya `hex test -std -cover` lolos tetapi melaporkan
+  `coverage: [no statements]`, jadi tidak ada angka coverage untuk
+  stdlib. Spec stdlib §7 tidak membahasnya.
+- **Opsi:**
+  1. `-std -cover` mengukur modul stdlib: yang diukur modul `lib/` yang
+     dimuat program contoh, laporan per modul seperti paket biasa
+     (`lib/core/Json.hex:12:  parse  80.0%`), tanpa menghitung contoh
+     doc comment itu sendiri. Hanya berlaku dengan `-std` (flag
+     tersembunyi untuk test compiler); `hex test -cover` pada paket
+     pengguna tetap tidak mengukur stdlib. Kerjanya: pilihan berkas yang
+     diukur di `hex_codegen::cover` menerima modul stdlib saat `-std`.
+  2. Tulis file `.test.hex` untuk modul stdlib penting di paket
+     terpisah dan ukur dengan `-cover` biasa. Tidak mengubah compiler,
+     tetapi sumber stdlib harus disalin atau dimuat sebagai modul paket,
+     jadi angkanya tidak mengikuti stdlib yang sebenarnya.
+- **Usulan:** opsi 1. Mode `set` bawaan; `-covermode` dan
+  `-coverprofile` ikut berlaku. Fungsi yang tidak dijalankan contoh
+  terhitung 0%, jadi laporan menunjukkan modul mana yang contohnya
+  kurang. Tidak ada perubahan pada build tanpa `-cover`.
+- **Yang diubah:** `hex_codegen::cover` (pemilihan berkas), `hex test
+  -std`, dan satu kalimat di stdlib §7. Belum dikerjakan; tugasnya
+  T235 sudah ditulis di `docs/plan-m6.md`, dikerjakan nanti.
 - **Status:** diusulkan.
 
 ## [2026-11-24] D169. Rincian `Channel.receive` dan `Channel.trySend`

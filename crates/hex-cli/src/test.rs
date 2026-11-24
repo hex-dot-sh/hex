@@ -501,7 +501,7 @@ fn build_tests(
     // (D167).
     let cover = build.cover.map(|mode| hex_codegen::cover::Options {
         files: (res.files.iter())
-            .filter(|f| measured(f, src, &res))
+            .filter(|f| measured(f, src, &res, !library.is_empty()))
             .map(|f| f.id)
             .collect(),
         mode,
@@ -535,12 +535,18 @@ fn build_tests(
 }
 
 /// Whether `-cover` measures the file `file`: a module of the package in
-/// `src`, not a test file.
+/// `src`, not a test file. With `-std` (`std_run`) it is the standard
+/// library that is measured instead, by the examples in its doc
+/// comments (D168).
 fn measured(
     file: &hex_types::resolve::LoadedFile,
     src: &Path,
     res: &hex_types::Resolution,
+    std_run: bool,
 ) -> bool {
+    if std_run {
+        return res.stdlib_files.contains(&file.id);
+    }
     let name = file.file.name();
     !res.stdlib_files.contains(&file.id)
         && file.path.len() == 1

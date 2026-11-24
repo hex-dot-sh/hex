@@ -7159,6 +7159,42 @@ fn test_cover_counts_tasks_on_every_thread() {
 }
 
 #[test]
+fn test_std_cover_measures_the_standard_library() {
+    // T235, D168: `-std -cover` measures the modules of `lib/` that the
+    // examples in the doc comments run, which `-cover` alone leaves out,
+    // and changes no result.
+    let files = [("src/main.hex", SHELF_MAIN), ("src/Shelf.hex", SHELF)];
+    let dir = test_package("stdcover", &files);
+    let plain = without_times(hex_test_dir(&dir, &["-std"]));
+    let covered = without_times(hex_test_dir(
+        &dir,
+        &["-std", "-covermode", "count", "-coverprofile", "std.out"],
+    ));
+    let profile = std::fs::read_to_string(dir.join("std.out")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(covered.stderr, plain.stderr);
+    assert_eq!(covered.status, plain.status);
+    let package = |stdout: &str| stdout.lines().last().unwrap().to_string();
+    let (head, share) = package(&covered.stdout)
+        .split_once("  coverage: ")
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .unwrap();
+    assert_eq!(head, package(&plain.stdout));
+    assert!(share.ends_with("% of statements"), "{share}");
+    // The report has the functions of the library, and not the package.
+    assert!(covered.stdout.contains("Option.hex:"), "{}", covered.stdout);
+    assert!(covered.stdout.contains("(file)"), "{}", covered.stdout);
+    assert!(!covered.stdout.contains("Shelf"), "{}", covered.stdout);
+    assert!(profile.starts_with("mode: count\n"), "{profile}");
+    assert!(profile.contains("Option.hex:"), "{profile}");
+    // Without `-std` the library stays out of `-cover` (D167).
+    let dir = test_package("stdcoverno", &files);
+    let own = hex_test_dir(&dir, &["-cover"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!own.stdout.contains("Option.hex:"), "{}", own.stdout);
+}
+
+#[test]
 fn test_cover_keeps_what_the_tests_do() {
     // T164: measuring changes no result: failures, a panic, the output of
     // an example and the status are the same as without `-cover`, which

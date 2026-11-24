@@ -1354,6 +1354,36 @@ yang dicatat (lihat "Cek akhir fase F1" di `docs/bench/m6.md`).
     100.000 baris sama cepat (median 5141 ms lama, 5116 ms baru);
     `scripts/linux.sh --quick` lolos di Linux arm64 (dengan
     `CARGO_BUILD_JOBS=2`).
+- [x] **T235: `hex test -std -cover` mengukur stdlib** (D168, usulan): dengan `-std`, modul `lib/core`
+  dan `lib/hex` yang dimuat program contoh ikut diukur, dengan laporan
+  per fungsi dan per modul seperti paket biasa. Contoh doc comment
+  tetap tidak diukur, hanya pemicunya; `hex test -cover` untuk paket
+  pengguna tidak berubah. Test: snapshot laporan `-std -cover` untuk
+  satu modul kecil (fungsi yang tidak dijalankan contoh tampil 0%),
+  `-covermode` dan `-coverprofile` ikut berlaku, hasil test sama dengan
+  tanpa `-cover`, dan build tanpa `-cover` sama byte demi byte. Angka
+  pertama per modul dicatat di catatan hasil. Mengubah pemilihan berkas
+  di `hex_codegen::cover`, `hex test -std` dan satu kalimat di stdlib §7.
+
+  Catatan hasil (2026-11-24):
+  - **Perubahan:** hanya `measured` di `crates/hex-cli/src/test.rs`:
+    dengan `-std` yang diukur adalah file stdlib (`stdlib_files`), bukan
+    paket; selebihnya (blok, counter, laporan, profil, mode) dari T164.
+    Baris laporan memakai nama modul (`hex/Url.hex:1280:`,
+    `core/Json.hex:...`), bukan path `lib/`.
+  - **Test:** `test_std_cover_measures_the_standard_library` (hasil sama
+    dengan tanpa `-cover`, baris `coverage:`, profil `mode: count`,
+    paket tidak ikut, dan `-cover` tanpa `-std` tetap tanpa stdlib).
+  - **Angka pertama** (967 contoh, 48 modul): total 57.2%. Terendah:
+    `Bench`, `Dgram`, `Dns`, `Flag`, `Postgres` 0%; `Tls` 2.3%; `Net`
+    3.6%; `Test` 18.8%; `Json` 22.4%; `Sql` 35.4%; `Sqlite` 53.1%;
+    `Http` 55.8%. Yang 0% umumnya modul yang contohnya tidak bisa jalan
+    tanpa jaringan atau database, jadi cakupannya datang dari test Rust.
+  - **Cek:** `cargo fmt`, clippy dan `cargo test` penuh lolos (905, 2
+    dilewati) sesudah T193 dan T165 di-commit; contoh `Channel.receive`
+    yang tadinya gagal (perubahan T193 yang belum di-commit) kini lolos.
+    `bench/check.sh --stats-only` tidak perlu: codegen dan runtime tidak
+    tersentuh, hanya pemilihan berkas di CLI.
 - [x] **T165: Zona waktu bernama di `Date`** (stdlib §9, D107):
   `Date.toLocaleString(~timeZone)` dan getter dengan zona, seperti
   `Intl`. Datanya dari database zona sistem; dengan `[build] tzdata =
