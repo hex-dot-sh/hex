@@ -6,13 +6,24 @@
 // program runs queries on when it builds (T180; `hex-types/src/query`).
 // `insert`, `update` and `delete` write rows and give them back
 // (`returning`), and `all`, `first` and `run` run a query on a database
-// in its dialect (T182). Joins and queries built while the program runs
-// come with T181, schemas and migrations with T183 and T228.
+// in its dialect (T182). `find` in the lambda of `map` is a join, and a
+// query built on a query value is put together when it runs from texts
+// written when building (T181). Schemas and migrations come with T183
+// and T228.
+
+// A query a query value was built on (T181), from the one just inside to
+// the innermost: its number and its parameters. Its text goes where the
+// text of the query around it has `\u{1}`.
+type frame = {frameNumber: int, frameArgs: array<Sql.value>}
 
 /**
 A query whose rows are values of `'a`. Building one runs nothing: `Query.all`, `Query.first` and `Query.run` run it on a database.
 */
-pub opaque type query<'a> = {queryNumber: int, queryArgs: array<Sql.value>}
+pub opaque type query<'a> = {
+  queryNumber: int,
+  queryArgs: array<Sql.value>,
+  queryInner: array<frame>,
+}
 
 /**
 The table of a record with `@deriving(Query.Table)`, whose rows are values of `'a`: the derive names one after the table, as `users` for `@name("users") type user`. A table is the query of all its rows.
@@ -49,10 +60,69 @@ pub trait Table = {
 // see `hex-types/src/query/table.rs`): the query of all its rows.
 let tableOf: () => table<'a>
 
-// The SQL of the query `id` in the dialect of `db`, written when building
-// (D140 point 5): as `all` runs it (0), with `limit 1` for `first` (1,
-// T180), or without `returning` for `run` (2, T182).
+// The SQL of the query `id` in the dialect of `db`, written when
+// building (D140 point 5): as `all` runs it (0), with `limit 1` for `first`
+// (1, T180), without `returning` for `run` (2, T182), or as a select
+// inside a query built on it (3, T181), whose parameters are numbered
+// between `\u{2}` and `\u{3}`; empty for a query that writes rows.
 let sqlOf: (Sql.t<'d>, int, int) => string
+
+// The frames of a query built on the query `number` with `args`, which
+// was built on `inner` (T181).
+let framesOn = (
+  number: int,
+  args: array<Sql.value>,
+  inner: array<frame>,
+): array<frame> => Array.concat([{frameNumber: number, frameArgs: args}], inner)
+
+// `text` with each parameter's number, between `\u{2}` and `\u{3}`,
+// counted after `offset` others.
+let numbered = (text: string, offset: int): string => {
+  let parts = text->String.split("\u{2}")
+  let mut out = parts[0]
+  let mut i = 1
+  while i < Array.length(parts) {
+    let piece = parts[i]->String.split("\u{3}")
+    let n = Int.parse(piece[0])->Option.getOr(0) + offset
+    out = `${out}${Int.toString(n)}${piece[1]}`
+    i = i + 1
+  }
+  out
+}
+
+// The text of `q` in the dialect of `db` for `mode`, with its parameters.
+// A query built on a query value is put together from the texts of its
+// frames (T181), each written when building: the text of each goes into
+// the one around it, and its parameters are numbered after theirs.
+let textOf = (
+  db: Sql.t<'d>,
+  q: query<'a>,
+  mode: int,
+): result<(string, array<Sql.value>), Sql.sqlError> => {
+  let text = sqlOf(db, q.queryNumber, mode)
+  if Array.length(q.queryInner) == 0 {
+    return Ok((text, q.queryArgs))
+  }
+  let mut args = q.queryArgs
+  let mut texts = []
+  for f in q.queryInner {
+    let inner = sqlOf(db, f.frameNumber, 3)
+    if inner == "" {
+      let hint = "run it first, and work on the rows it gives back"
+      return Error(Sql.Decode(`a query that writes rows cannot start another; ${hint}`))
+    }
+    texts->Array.push(numbered(inner, Array.length(args)))
+    args = Array.concat(args, f.frameArgs)
+  }
+  let mut inner = ""
+  let mut i = Array.length(texts) - 1
+  while i >= 0 {
+    inner = texts[i]->String.replace("\u{1}", inner)
+    i = i - 1
+  }
+  Ok((text->String.replace("\u{1}", inner), args))
+}
+
 
 // The rows of a result, each read by position into a `'a` (T180): the
 // columns of a query are its leaves in order.
@@ -112,6 +182,20 @@ let names = users->Query.map(u => {id: u.id, name: u.name})
 ```
 */
 pub let map: (query<'a>, 'a => 'b) => query<'b>
+
+/**
+`find(table, f)` looks up, for each row of a `Query.map`, the row of `table` for which `f` is `true`, or `None`. It is used only in the lambda of `map`, which joins `table` to the query: `f` compares the primary key or a `@unique` column of `table` with `==`, so at most one row matches, and every row is looked up in the same query.
+
+## Examples
+
+```hex ignore
+let withUsers = orders->Query.map(o => {
+  total: o.total,
+  user: users->Query.find(u => u.id == o.userId),
+})
+```
+*/
+pub let find: (table<'a>, 'a => bool) => option<'a>
 
 /**
 `count(q)` returns a query of one row: how many rows `q` has.
@@ -183,7 +267,8 @@ let list = db->Query.all(users->Query.filter(u => u.age >= 18))?
 ```
 */
 pub let all = (db: Sql.t<'d>, q: query<'a>): result<array<'a>, Sql.sqlError> => {
-  let found = Sql.execute(db, sqlOf(db, q.queryNumber, 0), q.queryArgs)?
+  let (text, args) = textOf(db, q, 0)?
+  let found = Sql.execute(db, text, args)?
   rowsOf(found)
 }
 
@@ -197,7 +282,8 @@ let user = db->Query.first(users->Query.filter(u => u.id == id))?
 ```
 */
 pub let first = (db: Sql.t<'d>, q: query<'a>): result<option<'a>, Sql.sqlError> => {
-  let found = Sql.execute(db, sqlOf(db, q.queryNumber, 1), q.queryArgs)?
+  let (text, args) = textOf(db, q, 1)?
+  let found = Sql.execute(db, text, args)?
   let rows: array<'a> = rowsOf(found)?
   Ok(rows->Array.at(0))
 }
@@ -214,7 +300,8 @@ let removed = db->Query.run(
 ```
 */
 pub let run = (db: Sql.t<'d>, q: query<'a>): result<int, Sql.sqlError> => {
-  let done = Sql.execute(db, sqlOf(db, q.queryNumber, 2), q.queryArgs)?
+  let (text, args) = textOf(db, q, 2)?
+  let done = Sql.execute(db, text, args)?
   Ok(done.rowsAffected)
 }
 
@@ -238,6 +325,14 @@ let dateAt = (v: Sql.value, column: string): result<Date.t, Sql.sqlError> =>
     Error(Sql.Decode(`column ${column} holds NULL, not a date; ${hint}`))
   }
   | _ => Error(Sql.Decode(`column ${column} does not hold a date`))
+  }
+
+// Whether column `i` of a row is NULL: the first column of a row
+// `Query.find` looked up is when it found none (T181).
+let isNullAt = (row: array<Sql.value>, i: int): bool =>
+  switch row->Array.at(i) {
+  | Some(Sql.Null) => true
+  | _ => false
   }
 
 // The value of column `i` of a row, for the readers `rowsOf` writes.

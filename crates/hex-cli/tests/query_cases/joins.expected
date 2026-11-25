@@ -1,0 +1,24 @@
+all: 9 rows in 1 statement
+1 10 bo@example.com -
+2 20 cy@example.com -
+3 30 ana@example.com -
+4 40 bo@example.com TEN 2025-01-01T00:00:00.000Z
+5 50 cy@example.com -
+6 60 ana@example.com -
+7 70 bo@example.com -
+8 80 cy@example.com TEN 2025-01-01T00:00:00.000Z
+9 90 ana@example.com -
+managers: ["ana@example.com -> -", "bo@example.com -> ana@example.com Some(\"Ana\")", "cy@example.com -> bo@example.com None"]
+by code: [(90, Some(50)), (80, Some(50))]
+statements: 3
+page: [(1, 10, Some("bo@example.com")), (2, 20, Some("cy@example.com")), (3, 30, Some("ana@example.com"))]
+page: [(7, 70, Some("bo@example.com")), (8, 80, Some("cy@example.com")), (9, 90, Some("ana@example.com"))]
+page: [(7, 70, Some("bo@example.com")), (4, 40, Some("bo@example.com")), (1, 10, Some("bo@example.com"))]
+page: [(5, 50, Some("cy@example.com")), (8, 80, Some("cy@example.com"))]
+page: [(6, 60, Some("ana@example.com")), (5, 50, Some("cy@example.com"))]
+built: Some(2) Some(false) Some("8 80 cy@example.com TEN 2025-01-01T00:00:00.000Z")
+statements: 8 for 8 queries
+inline: [20, 10]
+left: [(2, Some("cy@example.com")), (3, Some("ana@example.com")), (5, Some("cy@example.com")), (6, Some("ana@example.com")), (8, Some("cy@example.com")), (9, Some("ana@example.com"))]
+without manager: ["ana@example.com", "cy@example.com"]
+refused: a query that writes rows cannot start another; run it first, and work on the rows it gives back

@@ -2188,7 +2188,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     - codegen tersentuh, jadi `bench/check.sh --stats-only` dijalankan
       dengan `target/release/hex` baru: tidak ada regresi;
     - runtime tidak tersentuh, jadi cek Linux tidak perlu.
-- [ ] **T181: Join dan query dinamis** (D102):
+- [x] **T181: Join dan query dinamis** (D102):
   - `Query.find` di dalam `map` menjadi `left join` (atau `inner join`
     untuk referensi yang wajib);
   - kondisi selain primary/unique adalah error;
@@ -2196,6 +2196,57 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     sudah dikompilasi.
 
   Test: snapshot SQL, dan jumlah query yang dijalankan (tanpa N+1).
+
+  Catatan hasil (2026-11-25; rinciannya diusulkan di D183):
+  - **Join.** `Query.find(table, f)` hanya di lambda `map`, dengan `f`
+    satu `==` antara primary key atau kolom `@unique` yang tidak opsional
+    dan nilai dari baris `map`, dari luar, atau literal. Tipenya
+    `option<'a>`, seperti contoh stdlib §6. SQL-nya `inner join` kalau
+    kolom wajib yang `@references` ke key itu dibandingkan, selain itu
+    `left join` (juga ke tabel yang sama). Dengan join, setiap kolom
+    ditulis dengan nama tabelnya; select tanpa join tidak berubah.
+  - Baris yang ditemukan dibaca menurut posisi: key-nya dulu (NULL berarti
+    `None`), lalu kolomnya. Ia dipakai utuh: field-nya, `==` dan
+    `sortBy` atasnya adalah error yang menyuruh membacanya sesudah
+    `Query.all`.
+  - **Query dari nilai.** Rangkaian boleh dimulai dari query yang dihitung
+    program (`let mut q` yang diubah `if` atau `switch`, parameter, atau
+    `(if c { users } else { ... })->Query.take(3)`). Lapisan
+    refleksi memberi node `Built` dengan layout baris dari tipenya. Query
+    itu menjadi subquery yang kolomnya dinamai path daun barisnya, dengan
+    `"#order"` (`row_number()` menurut urutannya), jadi urutannya tetap.
+  - `query<'a>` mendapat `queryInner`: nomor dan parameter query
+    dasarnya. Setiap query punya teks keempat (`sqlOf` mode 3) dengan
+    lubang untuk nomor parameter dan untuk query di dalamnya, hanya kalau
+    program punya query dari nilai. `Query.textOf` merakitnya saat jalan;
+    query yang ditulis dari tabelnya tetap satu konstanta. Query tulis
+    sebagai dasar memberi `Error(Sql.Decode(...))` saat jalan.
+  - **Untuk T240:** subquery (`From::Select`, `From::Value`), select di
+    dalam dengan kolom bernama path (`Writer::inner`) dan join siap
+    dipakai; T240 cukup menambah ekspresi `in (select ...)`.
+  - **Pertanyaan di D183:** tipe `find` untuk referensi wajib (`option`
+    seperti spec, atau `'a` seperti D102), dan key `@unique` opsional
+    (error, atau `=` yang tidak cocok dengan `None`).
+  - **Test:**
+    - `query__joins_per_dialect`, `query__the_stdlib_example_checks` (contoh
+      stdlib §6, sekarang `inner join`), `query__queries_built_on_values`
+      (dengan teks di dalam query lain) dan `query__join_errors`;
+      `query__query_errors` menunjukkan query sebagai nilai di lambda;
+    - e2e `queries_join_and_are_built_while_running`
+      (`query_cases/joins.hex` di SQLite): join wajib, opsional, ke tabel
+      yang sama dan lewat kolom unik, `Date.t` di baris yang ditemukan,
+      halaman dari `if` dan `switch`, `count`, `exists` dan `first` atas
+      query dari nilai, `if` di dalam rangkaian, `Cascade` dan `SetNull`,
+      dan query tulis sebagai
+      dasar. Database yang menghitung statement-nya menunjukkan satu
+      statement per query (tanpa N+1);
+    - `postgres_and_sqlite_join_the_same_rows`: program yang sama di
+      PostgreSQL 17 dan SQLite dengan baris yang sama, lewat
+      `scripts/postgres.sh`.
+  - **Cek:** `cargo fmt`, `cargo clippy` bersih; `cargo test` penuh 1163
+    lolos (e2e juga dengan `--release`); `scripts/postgres.sh` dengan
+    PostgreSQL 17 lolos; `bench/check.sh --stats-only` tanpa regresi;
+    Linux arm64 `--quick` lolos.
 - [x] **T239: Atribut `Query.Table` dari D179**, sebelum T182:
   - `type t` dengan `@deriving(Query.Table)` tanpa `@name` adalah error
     yang menyarankan `@name("...")` dengan nama dari modulnya; tipe lain

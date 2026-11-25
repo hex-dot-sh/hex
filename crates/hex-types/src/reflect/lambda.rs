@@ -18,6 +18,10 @@
 //!   as the program writes it, and whether it is the standard library's
 //!   (`String.startsWith`), so the reader knows which functions it has a
 //!   form for.
+//! - A part the program computes whose type is the module's own
+//!   (`Query.query<'a>`) is [`NodeKind::Built`] instead, with the layout
+//!   of its type's argument: the reader may build on that value
+//!   ([`Read::source`], T181).
 //! - What the layer has no node for (a block, an `if`, a `switch`) is
 //!   [`NodeKind::Other`], for the reader to report.
 //!
@@ -66,6 +70,10 @@ pub enum NodeKind {
     },
     /// Computed by the program before the call (see the module's doc).
     Outer,
+    /// Computed by the program before the call, as [`NodeKind::Outer`]
+    /// is, and a value of the reader module's own type (`Query.query<'a>`;
+    /// T181), with what its type's argument holds.
+    Built(Layout),
     Literal(Literal),
     /// `value.name`.
     Field(Box<Node>, String),
@@ -91,6 +99,21 @@ pub enum NodeKind {
     },
     /// Anything else, with what it is: `"an if"`.
     Other(&'static str),
+}
+
+/// What a value of a type holds, records and tuples opened up to their
+/// leaves (T181).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Layout {
+    /// A value that is not a record or a tuple, `option`s of them
+    /// included.
+    Leaf(TypeShape),
+    /// A record, with its fields in the order its type declares them; an
+    /// optional field is an `option`.
+    Record(Vec<(String, Layout)>),
+    Tuple(Vec<Layout>),
+    /// An `option` of a record or a tuple.
+    Option(Box<Layout>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,6 +191,9 @@ impl Report {
 pub struct Read<T> {
     pub value: T,
     pub params: Vec<Taken>,
+    /// The [`NodeKind::Built`] value it builds on, if any (T181): the
+    /// program computes it where the call is and hands it over too.
+    pub source: Option<NodeId>,
 }
 
 /// A value a reader takes: that of an [`NodeKind::Outer`] node, or of a
@@ -210,6 +236,7 @@ impl Node {
             NodeKind::Param { .. }
             | NodeKind::Derived { .. }
             | NodeKind::Outer
+            | NodeKind::Built(_)
             | NodeKind::Literal(_)
             | NodeKind::Other(_) => {}
         }

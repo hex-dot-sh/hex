@@ -120,12 +120,26 @@ fn the_reference_example_checks() {
 // The queries of `Query` (T180): each chain of calls, as the dialects
 // write it.
 
-use hex_types::query::sql::write;
+use hex_types::query::sql::{write, write_inner};
 use hex_types::query::tree::Func;
 
 /// The SQL of each chain of `Query.*` calls in `text`, in the order
 /// written, for both dialects, with its parameters; panics on an error.
 fn queries(text: &str) -> String {
+    queries_with(text, false)
+}
+
+/// The holes of a text put together when the query runs (T181), shown.
+fn shown_holes(text: &str) -> String {
+    use hex_types::query::sql::{INNER, PARAM_END, PARAM_START};
+    text.replace(INNER, "<inner>")
+        .replace(PARAM_START, "<")
+        .replace(PARAM_END, ">")
+}
+
+/// [`queries`], with the query value each is built on and, when `inner`,
+/// the text of each as a select inside another (T181).
+fn queries_with(text: &str, inner: bool) -> String {
     let file = SourceFile::new("test.hex", text);
     let parsed = parse(&file);
     let res = resolve(&parsed.module);
@@ -153,16 +167,25 @@ fn queries(text: &str) -> String {
             })
             .collect();
         out.push_str(&format!("{source}\n"));
+        if let Some(on) = used.source {
+            let on = &text[on.start as usize..on.end as usize];
+            out.push_str(&format!("  on:       {on}\n"));
+        }
         if !params.is_empty() {
             out.push_str(&format!("  params:   {}\n", params.join(", ")));
         }
         for dialect in [&Postgres as &dyn Dialect, &Sqlite] {
             let rows = write(dialect, &info.compiled.rows).expect("written");
+            let rows = shown_holes(&rows);
             out.push_str(&format!("  {:9} {rows}\n", format!("{}:", dialect.name())));
             // `Query.run` writes without giving the rows back (T182).
-            let run = write(dialect, &info.compiled.run).expect("written");
+            let run = shown_holes(&write(dialect, &info.compiled.run).expect("written"));
             if run != rows {
                 out.push_str(&format!("  {:9} {run}\n", "run:"));
+            }
+            if inner {
+                let inside = write_inner(dialect, &info.compiled.rows).expect("written");
+                out.push_str(&format!("  {:9} {}\n", "inside:", shown_holes(&inside)));
             }
         }
         out.push('\n');
@@ -275,7 +298,7 @@ let c = people->Query.filter(p => String.trim(p.name) == "x")
 let d = people->Query.filter(p => p.score % 2.0 > 1.0)
 let e = people->Query.filter(pick)
 let f = (dir: Query.direction) => people->Query.sortBy(p => p.age, dir)
-let g = (q: Query.query<person>) => q->Query.filter(p => p.age > 1)
+let g = (q: Query.query<person>) => people->Query.filter(p => p.age > 1)->Query.map(p => q)
 let h = people->Query.count->Query.take(1)
 let i = (p: person) => people->Query.filter(x => x.id == p.id)->Query.map(x => p)
 let j = Query.filter
@@ -306,7 +329,7 @@ impl Dialect for Plain {
         None
     }
 
-    fn param(&self, n: usize, base: &hex_types::query::tree::Base) -> String {
+    fn param(&self, n: &str, base: &hex_types::query::tree::Base) -> String {
         Postgres.param(n, base)
     }
 
@@ -414,6 +437,143 @@ let h = posts->Query.delete->Query.count
 let i = posts->Query.update(p => {...p, title: String.trim(p.title)})
 let j = (row: postInsert) => Query.insert(posts, row)->Query.filter(p => p.likes > 1)
 let k = (fresh: post) => posts->Query.update(_ => fresh)
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}
+
+/// The tables of T181's joins: a required reference, an optional one, a
+/// reference to the same table, and a unique column.
+const SHOP: &str = r#"type status = Active | Deleted
+
+@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary @uuid id: string,
+  @unique email: string,
+  @maxLength(12) name?: string,
+  status?: status,
+  @references(user) managerId?: string,
+}
+
+@deriving(Query.Table)
+@name("coupons")
+type coupon = {
+  @primary @autoIncrement id: int,
+  @unique code: string,
+  nick?: string,
+  percent: int,
+}
+
+@deriving(Query.Table)
+@name("orders")
+type order = {
+  @primary @uuid id: string,
+  @references(user) userId: string,
+  @references(coupon) couponId?: int,
+  total: int,
+  createdAt: Date.t,
+}
+
+type orderRow = {id: string, total: int, user: option<user>}
+type managed = {u: user, manager: option<user>}
+type paid = {user: option<user>, coupon: option<coupon>}
+"#;
+
+#[test]
+fn joins_per_dialect() {
+    // T181 (D102): `Query.find` in the lambda of `map` joins its table by
+    // a key: `inner join` when a required column references that key, so
+    // the row is always there, and `left join` otherwise. The row it
+    // finds is read as `None` when its first column is NULL. With a
+    // join, every column is written with the name of its table.
+    let program = format!(
+        "{SHOP}{}",
+        r#"
+let recentOrders = (~userId: string) =>
+  orders
+  ->Query.filter(o => o.userId == userId)
+  ->Query.sortBy(o => o.createdAt, Query.Desc)
+  ->Query.take(20)
+  ->Query.map(o => {
+    id: o.id,
+    total: o.total,
+    user: users->Query.find(u => u.id == o.userId),
+  })
+let withCoupons = orders->Query.map(o => (o.id, coupons->Query.find(c => Some(c.id) == o.couponId)))
+let managers = users->Query.map(u => {u, manager: users->Query.find(m => Some(m.id) == u.managerId)})
+let both = orders->Query.filter(o => o.total > 1)->Query.map(o => {user: users->Query.find(u => o.userId == u.id), coupon: coupons->Query.find(c => Some(c.id) == o.couponId)})
+let byCode = (code: string) => orders->Query.map(o => (o.total, coupons->Query.find(c => c.code == code)))
+let afterTake = orders->Query.sortBy(o => o.total, Query.Asc)->Query.take(5)->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})->Query.filter(r => r.total > 3)
+let whole = orders->Query.map(o => users->Query.find(u => u.id == o.userId))
+let counted = orders->Query.map(o => (o.total, users->Query.find(u => u.id == o.userId)))->Query.count
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+#[test]
+fn the_stdlib_example_checks() {
+    // Stdlib §6: the example of tables and queries checks as written, and
+    // its join is an `inner join`, as `userId` is required.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/stdlib.md");
+    let markdown = std::fs::read_to_string(path).unwrap();
+    let block = table_block(&markdown);
+    insta::assert_snapshot!(queries(&block));
+}
+
+#[test]
+fn queries_built_on_values() {
+    // T181 (D102): a chain may start from a query the program built: that
+    // query is a select inside, whose text (`inside:`) is put in at
+    // `<inner>` when it runs, its columns named by the paths of its row
+    // and numbered in its order (`#order`), and its parameters numbered
+    // after those around it (`<1>`).
+    let program = format!(
+        "{SHOP}{}",
+        r#"
+let search = (name: option<string>, min: int, newest: bool, page: int) => {
+  let mut q = orders->Query.filter(o => o.total >= min)
+  if newest {
+    q = q->Query.sortBy(o => o.createdAt, Query.Desc)
+  }
+  switch name {
+  | Some(n) => q = q->Query.filter(o => o.userId == n)
+  | None => ()
+  }
+  q->Query.skip(page * 10)->Query.take(10)
+}
+let mapped = (q: Query.query<order>) =>
+  q->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})
+let onMapped = (q: Query.query<orderRow>) => q->Query.filter(r => r.total > 2)->Query.count
+let found = (q: Query.query<(int, option<coupon>)>) => q->Query.exists
+let plain = users->Query.filter(u => u.email == "\u{1}\u{2}")
+let either = (all: bool) =>
+  (if all { users } else { users->Query.filter(u => u.name == None) })->Query.take(3)
+"#
+    );
+    insta::assert_snapshot!(queries_with(&program, true));
+}
+
+#[test]
+fn join_errors() {
+    // T181: `Query.find` only in the lambda of `map`, by `==` on a key
+    // that is not optional; the row it gives is whole, not its fields;
+    // and rows are written only from a table.
+    let program = format!(
+        "{SHOP}{}",
+        r#"
+let a = users->Query.find(u => u.email == "a")
+let b = orders->Query.filter(o => users->Query.find(u => u.id == o.userId) != None)
+let c = orders->Query.map(o => users->Query.find(u => u.name == Some("a")))
+let d = orders->Query.map(o => users->Query.find(u => u.id == o.userId && u.status == None))
+let e = orders->Query.map(o => coupons->Query.find(c => c.nick == Some("x")))
+let f = orders->Query.map(o => users->Query.filter(u => u.id == o.userId)->Query.find(u => u.id == o.userId))
+let g = orders->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})->Query.filter(r => r.user != None)
+let h = orders->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})->Query.sortBy(r => r.user, Query.Asc)
+let i = orders->Query.map(o => users->Query.filter(u => u.id == o.userId))
+let j = (q: Query.query<order>) => q->Query.delete
+let k = orders->Query.map(o => users->Query.find(u => u.id == u.id))
 "#
     );
     insta::assert_snapshot!(errors(&program));

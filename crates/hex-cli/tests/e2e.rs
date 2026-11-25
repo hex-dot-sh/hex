@@ -13782,7 +13782,8 @@ pub let main = (_args: array<string>): result<unit, string> => {
     assert_eq!(run.status, 0);
     assert_eq!(
         run.stdout,
-        "{queryNumber: 0, queryArgs: []}\ntrue\n{queryNumber: 1, queryArgs: []}\n\
+        "{queryNumber: 0, queryArgs: [], queryInner: []}\ntrue\n\
+         {queryNumber: 1, queryArgs: [], queryInner: []}\n\
          ana@example.com None None\nNone\n"
     );
 }
@@ -13917,6 +13918,31 @@ fn queries_write_rows() {
     assert_eq!(
         build_and_run(&dir, "app.hex"),
         include_str!("query_cases/crud.expected")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queries_join_and_are_built_while_running() {
+    // T181 (D102): the rows of `query_cases/joins.hex` on SQLite:
+    // `Query.find` in `Query.map` as `inner join` and `left join`, also on
+    // the same table and by a unique column, and queries built from query
+    // values by `if` and `switch`, put together when they run. A database
+    // that counts its statements shows one for each query, whatever its
+    // rows (no N+1). `scripts/postgres.sh` runs the same on PostgreSQL and
+    // SQLite in one program (`postgres_and_sqlite_join_the_same_rows`).
+    let dir = workdir("queryjoins");
+    std::fs::write(dir.join("joins.hex"), include_str!("query_cases/joins.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
+           for line in Joins.joins(db)? { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        include_str!("query_cases/joins.expected")
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,0 +1,74 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "queries_with(&program, true)"
+---
+orders->Query.filter(o => o.total >= min)
+  params:   min
+  Postgres: select "id", "user_id", "coupon_id", "total", floor(extract(epoch from "created_at") * 1000)::bigint from "orders" where "total" >= $1::bigint
+  inside:   select "id"::text as "id", "user_id"::text as "userId", "coupon_id" as "couponId", "total", "created_at" as "createdAt", 0 as "#order" from "orders" where "total" >= $<1>::bigint
+  SQLite:   select "id", "user_id", "coupon_id", "total", "created_at" from "orders" where "total" >= ?1
+  inside:   select "id", "user_id" as "userId", "coupon_id" as "couponId", "total", "created_at" as "createdAt", 0 as "#order" from "orders" where "total" >= ?<1>
+
+q->Query.sortBy(o => o.createdAt, Query.Desc)
+  on:       q
+  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" order by "createdAt" desc, "#order"
+  inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "createdAt" desc, "#order") as "#order" from (<inner>) as "q1" order by "createdAt" desc, "#order"
+  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" order by "createdAt" desc, "#order"
+  inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "createdAt" desc, "#order") as "#order" from (<inner>) as "q1" order by "createdAt" desc, "#order"
+
+q->Query.filter(o => o.userId == n)
+  on:       q
+  params:   n
+  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" where "userId" = $1::text order by "#order"
+  inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" where "userId" = $<1>::text order by "#order"
+  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" where "userId" = ?1 order by "#order"
+  inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" where "userId" = ?<1> order by "#order"
+
+q->Query.skip(page * 10)->Query.take(10)
+  on:       q
+  params:   page * 10
+  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" order by "#order" limit 10 offset greatest($1::bigint, 0)
+  inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" order by "#order" limit 10 offset greatest($<1>::bigint, 0)
+  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" order by "#order" limit 10 offset max(?1, 0)
+  inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" order by "#order" limit 10 offset max(?<1>, 0)
+
+q->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})
+  on:       q
+  Postgres: select "q1"."id", "q1"."total", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from (<inner>) as "q1" left join "users" as "j1" on "j1"."id" = "q1"."userId"::uuid order by "q1"."#order"
+  inside:   select "q1"."id", "q1"."total", "j1"."id"::text as "user?", "j1"."id"::text as "user.id", "j1"."email" as "user.email", "j1"."name" as "user.name", "j1"."status" as "user.status", "j1"."manager_id"::text as "user.managerId", row_number() over (order by "q1"."#order") as "#order" from (<inner>) as "q1" left join "users" as "j1" on "j1"."id" = "q1"."userId"::uuid order by "q1"."#order"
+  SQLite:   select "q1"."id", "q1"."total", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from (<inner>) as "q1" left join "users" as "j1" on "j1"."id" = "q1"."userId" order by "q1"."#order"
+  inside:   select "q1"."id", "q1"."total", "j1"."id" as "user?", "j1"."id" as "user.id", "j1"."email" as "user.email", "j1"."name" as "user.name", "j1"."status" as "user.status", "j1"."manager_id" as "user.managerId", row_number() over (order by "q1"."#order") as "#order" from (<inner>) as "q1" left join "users" as "j1" on "j1"."id" = "q1"."userId" order by "q1"."#order"
+
+q->Query.filter(r => r.total > 2)->Query.count
+  on:       q
+  Postgres: select count(*) from (<inner>) as "q1" where "total" > 2
+  inside:   select (select count(*) from (<inner>) as "q1" where "total" > 2) as "value", 0 as "#order"
+  SQLite:   select count(*) from (<inner>) as "q1" where "total" > 2
+  inside:   select (select count(*) from (<inner>) as "q1" where "total" > 2) as "value", 0 as "#order"
+
+q->Query.exists
+  on:       q
+  Postgres: select exists (select 1 from (<inner>) as "q1" order by "#order")
+  inside:   select (select exists (select 1 from (<inner>) as "q1" order by "#order")) as "value", 0 as "#order"
+  SQLite:   select exists (select 1 from (<inner>) as "q1" order by "#order")
+  inside:   select (select exists (select 1 from (<inner>) as "q1" order by "#order")) as "value", 0 as "#order"
+
+users->Query.filter(u => u.email == "\u{1}\u{2}")
+  params:   "\u{1}\u{2}"
+  Postgres: select "id", "email", "name", "status", "manager_id" from "users" where "email" = $1::text
+  inside:   select "id"::text as "id", "email", "name", "status", "manager_id"::text as "managerId", 0 as "#order" from "users" where "email" = $<1>::text
+  SQLite:   select "id", "email", "name", "status", "manager_id" from "users" where "email" = ?1
+  inside:   select "id", "email", "name", "status", "manager_id" as "managerId", 0 as "#order" from "users" where "email" = ?<1>
+
+(if all { users } else { users->Query.filter(u => u.name == None) })->Query.take(3)
+  on:       (if all { users } else { users->Query.filter(u => u.name == None) })
+  Postgres: select "id", "email", "name", "status", "managerId" from (<inner>) as "q1" order by "#order" limit 3
+  inside:   select "id", "email", "name", "status", "managerId", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" order by "#order" limit 3
+  SQLite:   select "id", "email", "name", "status", "managerId" from (<inner>) as "q1" order by "#order" limit 3
+  inside:   select "id", "email", "name", "status", "managerId", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" order by "#order" limit 3
+
+users->Query.filter(u => u.name == None)
+  Postgres: select "id", "email", "name", "status", "manager_id" from "users" where "name" is null
+  inside:   select "id"::text as "id", "email", "name", "status", "manager_id"::text as "managerId", 0 as "#order" from "users" where "name" is null
+  SQLite:   select "id", "email", "name", "status", "manager_id" from "users" where "name" is null
+  inside:   select "id", "email", "name", "status", "manager_id" as "managerId", 0 as "#order" from "users" where "name" is null

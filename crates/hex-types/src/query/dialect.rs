@@ -70,7 +70,7 @@ pub trait Dialect {
     // The queries of `Query` (T180, `super::sql`).
 
     /// The `n`th parameter, from 1, whose value is a `base`.
-    fn param(&self, n: usize, base: &Base) -> String;
+    fn param(&self, n: &str, base: &Base) -> String;
 
     /// `a == b` (`!=` when `negated`), where NULL equals NULL: `==` on an
     /// `option` in Hex.
@@ -104,6 +104,11 @@ pub trait Dialect {
 
     /// A UUID as text.
     fn uuid_text(&self, value: &str) -> String {
+        value.to_string()
+    }
+
+    /// Text as a UUID (T181).
+    fn as_uuid(&self, value: &str) -> String {
         value.to_string()
     }
 
@@ -181,7 +186,7 @@ impl Dialect for Postgres {
         format!("{expr} collate \"C\"")
     }
 
-    fn param(&self, n: usize, base: &Base) -> String {
+    fn param(&self, n: &str, base: &Base) -> String {
         // Postgres cannot always tell the type of a parameter, as in
         // `$1 is null`, so each says it.
         let ty = match base {
@@ -194,6 +199,10 @@ impl Dialect for Postgres {
             Base::Uuid => "uuid",
         };
         format!("${n}::{ty}")
+    }
+
+    fn as_uuid(&self, value: &str) -> String {
+        format!("{value}::uuid")
     }
 
     fn uuid_text(&self, value: &str) -> String {
@@ -289,7 +298,7 @@ impl Dialect for Sqlite {
         }
     }
 
-    fn param(&self, n: usize, _base: &Base) -> String {
+    fn param(&self, n: &str, _base: &Base) -> String {
         format!("?{n}")
     }
 
@@ -439,7 +448,7 @@ mod tests {
             None
         }
 
-        fn param(&self, n: usize, _base: &Base) -> String {
+        fn param(&self, n: &str, _base: &Base) -> String {
             format!("?{n}")
         }
     }

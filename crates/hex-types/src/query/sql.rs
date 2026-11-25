@@ -36,22 +36,21 @@ impl Unsupported {
 
 type Out = Result<String, Unsupported>;
 
+/// Where the text of the query of a value goes, in a query built on it
+/// (T181, [`From::Value`]).
+pub const INNER: char = '\u{1}';
+/// Around the number of a parameter, from 1, in the text of a query put
+/// inside another when it runs ([`write_inner`]): the number is counted
+/// again after the parameters of the queries around it.
+pub const PARAM_START: char = '\u{2}';
+pub const PARAM_END: char = '\u{3}';
+
 /// The SQL of `query` in `dialect`.
 pub fn write(dialect: &dyn Dialect, query: &Query) -> Out {
-    let w = Writer { d: dialect };
+    let w = Writer::new(dialect, false);
     match query {
         Query::Rows(select) => w.select(select, false),
-        Query::Count(select) => {
-            if select.limit.is_some() || select.offset.is_some() {
-                let inner = w.select_with(select, vec!["1".to_string()])?;
-                Ok(format!(
-                    "select count(*) from ({inner}) as {}",
-                    dialect.quote("q")
-                ))
-            } else {
-                w.body("count(*)", select, false)
-            }
-        }
+        Query::Count(select) => w.count(select),
         Query::Exists(select) => {
             let inner = w.select_with(select, vec!["1".to_string()])?;
             Ok(dialect.exists(&inner))
@@ -60,34 +59,145 @@ pub fn write(dialect: &dyn Dialect, query: &Query) -> Out {
     }
 }
 
-struct Writer<'d> {
-    d: &'d dyn Dialect,
+/// The SQL of `query` in `dialect` as a select inside a query built on it
+/// (T181): its columns named by the paths of its row's leaves, then
+/// [`RANK`], with each parameter's number between [`PARAM_START`] and
+/// [`PARAM_END`]. A query that writes rows cannot be inside another, and
+/// has no such text: it is empty.
+pub fn write_inner(dialect: &dyn Dialect, query: &Query) -> Out {
+    let w = Writer::new(dialect, true);
+    let rank = |value: String| {
+        format!(
+            "select ({value}) as {}, 0 as {}",
+            dialect.quote("value"),
+            dialect.quote(RANK)
+        )
+    };
+    match query {
+        Query::Rows(select) => w.inner(select),
+        Query::Count(select) => Ok(rank(w.count(select)?)),
+        Query::Exists(select) => {
+            let inner = w.select_with(select, vec!["1".to_string()])?;
+            Ok(rank(dialect.exists(&inner)))
+        }
+        Query::Write(_) => Ok(String::new()),
+    }
 }
 
-impl Writer<'_> {
+/// Whether the text of `query` is put together when it runs: it is built
+/// on the query of a value (T181).
+pub fn is_built_on_value(query: &Query) -> bool {
+    fn select(s: &Select) -> bool {
+        match &s.from {
+            From::Value(_) => true,
+            From::Select(inner, _) => select(inner),
+            From::Table(_) => false,
+        }
+    }
+    match query {
+        Query::Rows(s) | Query::Count(s) | Query::Exists(s) => select(s),
+        Query::Write(_) => false,
+    }
+}
+
+struct Writer<'d> {
+    d: &'d dyn Dialect,
+    /// Whether parameters are written as holes ([`write_inner`]).
+    holes: bool,
+    /// The name a column of the select being written is written with:
+    /// its `from`'s, when it has joins (T181).
+    source: std::cell::RefCell<Option<String>>,
+}
+
+impl<'d> Writer<'d> {
+    fn new(d: &'d dyn Dialect, holes: bool) -> Writer<'d> {
+        Writer {
+            d,
+            holes,
+            source: std::cell::RefCell::new(None),
+        }
+    }
+
+    /// `f`, with the columns of `select`'s `from` written with its name
+    /// when it has joins.
+    fn scoped<T>(&self, select: &Select, f: impl FnOnce() -> T) -> T {
+        let name = (!select.joins.is_empty()).then(|| select.from.name().to_string());
+        let before = self.source.replace(name);
+        let out = f();
+        self.source.replace(before);
+        out
+    }
+
     /// `select`, with its columns named by their path when `aliased`: a
     /// select inside another.
     fn select(&self, select: &Select, aliased: bool) -> Out {
-        let mut columns = Vec::new();
-        for (path, expr, kind) in select.row.leaves() {
-            let column = self.column(expr, &path, aliased)?;
-            // The program reads what the outermost select gives.
-            columns.push(if aliased {
-                column
-            } else {
-                self.read(column, kind)
-            });
-        }
-        for (expr, alias) in &select.hidden {
-            columns.push(self.column(expr, alias, true)?);
-        }
+        let columns = self.columns(select, aliased)?;
         self.select_with(select, columns)
+    }
+
+    fn columns(&self, select: &Select, aliased: bool) -> Result<Vec<String>, Unsupported> {
+        self.scoped(select, || {
+            let mut columns = Vec::new();
+            for (path, expr, kind) in select.row.leaves() {
+                let column = self.column(expr, &path, aliased)?;
+                // The program reads what the outermost select gives.
+                columns.push(if aliased {
+                    column
+                } else {
+                    self.read(column, kind)
+                });
+            }
+            for (expr, alias) in &select.hidden {
+                columns.push(self.column(expr, alias, true)?);
+            }
+            Ok(columns)
+        })
+    }
+
+    /// `select` inside a query built on it ([`write_inner`]): aliased,
+    /// with [`RANK`] numbering its rows in its order.
+    fn inner(&self, select: &Select) -> Out {
+        // A UUID is a `string` to the program, so text to the query
+        // around it.
+        let leaves = select.row.leaves();
+        let mut kinds = leaves.iter().map(|(_, _, kind)| &kind.base);
+        let texts = Select {
+            row: select.row.map_leaves(&mut |_, e| match kinds.next() {
+                Some(Base::Uuid) => Expr::UuidText(Box::new(e.clone())),
+                _ => e.clone(),
+            }),
+            ..select.clone()
+        };
+        let select = &texts;
+        let mut columns = self.columns(select, true)?;
+        let rank = if select.order.is_empty() {
+            "0".to_string()
+        } else {
+            let keys = self.scoped(select, || self.order_keys(&select.order))?;
+            format!("row_number() over (order by {keys})")
+        };
+        columns.push(format!("{rank} as {}", self.d.quote(RANK)));
+        self.select_with(select, columns)
+    }
+
+    /// `count(*)` of the rows of `select`.
+    fn count(&self, select: &Select) -> Out {
+        if select.limit.is_some() || select.offset.is_some() {
+            let inner = self.select_with(select, vec!["1".to_string()])?;
+            Ok(format!(
+                "select count(*) from ({inner}) as {}",
+                self.d.quote("q")
+            ))
+        } else {
+            self.body("count(*)", select, false)
+        }
     }
 
     fn column(&self, expr: &Expr, name: &str, aliased: bool) -> Out {
         let written = self.expr(expr)?;
         Ok(match expr {
             Expr::Column(c) if !aliased || c == name => written,
+            _ if aliased && written == self.d.quote(name) => written,
             _ if aliased => format!("{written} as {}", self.d.quote(name)),
             _ => written,
         })
@@ -105,43 +215,63 @@ impl Writer<'_> {
             From::Select(inner, name) => {
                 format!("({}) as {}", self.select(inner, true)?, self.d.quote(name))
             }
+            From::Value(name) => format!("({INNER}) as {}", self.d.quote(name)),
         };
         let mut sql = format!("select {columns} from {from}");
-        sql.push_str(&self.filters(&select.filters)?);
-        if !rows {
-            return Ok(sql);
-        }
-        if !select.order.is_empty() {
-            let mut keys = Vec::new();
-            for o in &select.order {
-                let mut key = self.expr(&o.expr)?;
-                if o.bytes {
-                    key = self.d.bytes_order(&key);
-                }
-                if o.desc {
-                    key.push_str(" desc");
-                }
-                // `None` sorts before any value, as in Hex.
-                if o.nullable {
-                    key.push_str(if o.desc {
-                        " nulls last"
-                    } else {
-                        " nulls first"
-                    });
-                }
-                keys.push(key);
+        let rest = self.scoped(select, || {
+            let mut sql = String::new();
+            for join in &select.joins {
+                sql.push_str(&format!(
+                    " {} join {} as {} on {}",
+                    if join.inner { "inner" } else { "left" },
+                    self.d.quote(&join.table),
+                    self.d.quote(&join.alias),
+                    self.expr(&join.on)?
+                ));
             }
-            sql.push_str(" order by ");
-            sql.push_str(&keys.join(", "));
-        }
-        let limit = select.limit.as_ref().map(|e| self.expr(e)).transpose()?;
-        let offset = select.offset.as_ref().map(|e| self.expr(e)).transpose()?;
-        let tail = self.d.limit_offset(limit.as_deref(), offset.as_deref());
-        if !tail.is_empty() {
-            sql.push(' ');
-            sql.push_str(&tail);
-        }
+            sql.push_str(&self.filters(&select.filters)?);
+            if !rows {
+                return Ok(sql);
+            }
+            if !select.order.is_empty() {
+                sql.push_str(" order by ");
+                sql.push_str(&self.order_keys(&select.order)?);
+            }
+            let limit = select.limit.as_ref().map(|e| self.expr(e)).transpose()?;
+            let offset = select.offset.as_ref().map(|e| self.expr(e)).transpose()?;
+            let tail = self.d.limit_offset(limit.as_deref(), offset.as_deref());
+            if !tail.is_empty() {
+                sql.push(' ');
+                sql.push_str(&tail);
+            }
+            Ok(sql)
+        })?;
+        sql.push_str(&rest);
         Ok(sql)
+    }
+
+    /// The keys of `order by`, in Hex's order.
+    fn order_keys(&self, order: &[Order]) -> Out {
+        let mut keys = Vec::new();
+        for o in order {
+            let mut key = self.expr(&o.expr)?;
+            if o.bytes {
+                key = self.d.bytes_order(&key);
+            }
+            if o.desc {
+                key.push_str(" desc");
+            }
+            // `None` sorts before any value, as in Hex.
+            if o.nullable {
+                key.push_str(if o.desc {
+                    " nulls last"
+                } else {
+                    " nulls first"
+                });
+            }
+            keys.push(key);
+        }
+        Ok(keys.join(", "))
     }
 
     /// ` where` and `filters`, all of which must hold, or nothing.
@@ -223,12 +353,14 @@ impl Writer<'_> {
         let written = self.expr(expr)?;
         Ok(match expr {
             Expr::Column(_)
+            | Expr::Joined { .. }
             | Expr::Param(..)
             | Expr::Null
             | Expr::Rank { .. }
             | Expr::CountAll
             | Expr::AtLeastZero(_)
             | Expr::UuidText(_)
+            | Expr::AsUuid(_)
             | Expr::Func {
                 func: Func::Lower, ..
             } => written,
@@ -241,8 +373,21 @@ impl Writer<'_> {
 
     fn expr(&self, expr: &Expr) -> Out {
         Ok(match expr {
-            Expr::Column(name) => self.d.quote(name),
-            Expr::Param(i, base) => self.d.param(i + 1, base),
+            Expr::Column(name) => match &*self.source.borrow() {
+                Some(source) => format!("{}.{}", self.d.quote(source), self.d.quote(name)),
+                None => self.d.quote(name),
+            },
+            Expr::Joined { alias, column } => {
+                format!("{}.{}", self.d.quote(alias), self.d.quote(column))
+            }
+            Expr::Param(i, base) => {
+                let n = if self.holes {
+                    format!("{PARAM_START}{}{PARAM_END}", i + 1)
+                } else {
+                    (i + 1).to_string()
+                };
+                self.d.param(&n, base)
+            }
             Expr::Literal(literal) => self.d.literal(&literal_of(literal)),
             Expr::Null => "null".to_string(),
             Expr::Unary(UnaryOp::Not, value) => format!("not {}", self.operand(value)?),
@@ -306,6 +451,7 @@ impl Writer<'_> {
             Expr::CountAll => "count(*)".to_string(),
             Expr::AtLeastZero(value) => self.d.at_least_zero(&self.expr(value)?),
             Expr::UuidText(value) => self.d.uuid_text(&self.operand(value)?),
+            Expr::AsUuid(value) => self.d.as_uuid(&self.operand(value)?),
         })
     }
 }

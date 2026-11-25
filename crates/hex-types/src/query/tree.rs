@@ -52,6 +52,9 @@ pub struct Insert {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Select {
     pub from: From,
+    /// The tables `Query.find` looks rows up in (T181), joined to `from`
+    /// in order. With any, a column of `from` is written with its name.
+    pub joins: Vec<Join>,
     /// What each row is: its leaves, in order, are the columns.
     pub row: Row,
     /// Columns the select gives besides the row's, for a select around it
@@ -70,6 +73,37 @@ pub enum From {
     Table(String),
     /// A select inside, with the name it is given.
     Select(Box<Select>, String),
+    /// The query of a value the program built (T181), with the name it is
+    /// given: its text is put in when the query runs ([`super::sql`]).
+    /// Its columns are named by the paths of the row's leaves, and
+    /// [`RANK`] numbers its rows in its order.
+    Value(String),
+}
+
+impl From {
+    /// The name the columns of `from` are written with beside a join.
+    pub fn name(&self) -> &str {
+        match self {
+            From::Table(name) | From::Select(_, name) | From::Value(name) => name,
+        }
+    }
+}
+
+/// The column that numbers the rows of a query inside another in its order
+/// (T181): `row_number()` over its sort, or 0 when it has none.
+pub const RANK: &str = "#order";
+
+/// A table joined to a select by `Query.find` (T181): at most one row of
+/// it for each row of the select, found by its key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Join {
+    /// `inner join` when the row is always there: a required column that
+    /// references the key. Otherwise `left join`.
+    pub inner: bool,
+    pub table: String,
+    /// The name its columns are written with: `j1`.
+    pub alias: String,
+    pub on: Expr,
 }
 
 /// A row: a value of a column type, or a record or a tuple of rows.
@@ -78,6 +112,19 @@ pub enum Row {
     Leaf(Expr, Kind),
     Record(Vec<(String, Row)>),
     Tuple(Vec<Row>),
+    /// A row that may be missing, an `option` of a record (T181): the row
+    /// `Query.find` looked up. Its first column, `present`, is NULL when
+    /// the row is missing, then the columns of `row`.
+    Optional {
+        present: Expr,
+        kind: Kind,
+        row: Box<Row>,
+    },
+}
+
+/// The path of the column that says whether the row at `path` is there.
+fn present_path(path: &str) -> String {
+    format!("{path}?")
 }
 
 impl Row {
@@ -111,6 +158,20 @@ impl Row {
                     row.collect(&join(&i.to_string()), out);
                 }
             }
+            Row::Optional { present, kind, row } => {
+                out.push((present_path(path), present, kind));
+                row.collect(path, out);
+            }
+        }
+    }
+
+    /// Whether a part of it may be missing ([`Row::Optional`]).
+    pub fn has_optional(&self) -> bool {
+        match self {
+            Row::Leaf(..) => false,
+            Row::Record(fields) => fields.iter().any(|(_, row)| row.has_optional()),
+            Row::Tuple(items) => items.iter().any(Row::has_optional),
+            Row::Optional { .. } => true,
         }
     }
 
@@ -145,6 +206,11 @@ impl Row {
                     .map(|(i, row)| row.map_at(&join(&i.to_string()), f))
                     .collect(),
             ),
+            Row::Optional { present, kind, row } => Row::Optional {
+                present: f(&present_path(path), present),
+                kind: kind.clone(),
+                row: Box::new(row.map_at(path, f)),
+            },
         }
     }
 }
@@ -184,7 +250,14 @@ pub struct Order {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
+    /// A column of the select's `from`.
     Column(String),
+    /// A column of a table joined by `Query.find` (T181), by the join's
+    /// alias.
+    Joined {
+        alias: String,
+        column: String,
+    },
     /// A parameter, by its index among the query's, with the type of its
     /// value, which a dialect may write (Postgres cannot always tell it).
     Param(usize, Base),
@@ -224,6 +297,9 @@ pub enum Expr {
     AtLeastZero(Box<Expr>),
     /// A UUID as text, for the functions of strings.
     UuidText(Box<Expr>),
+    /// Text as a UUID: a string of a query value compared with a UUID key
+    /// (T181).
+    AsUuid(Box<Expr>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

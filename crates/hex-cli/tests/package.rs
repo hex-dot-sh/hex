@@ -3067,6 +3067,69 @@ fn postgres_and_sqlite_write_the_same_rows() {
 }
 
 #[test]
+fn postgres_and_sqlite_join_the_same_rows() {
+    // T181 (D102): the rows of `query_cases/joins.hex` on PostgreSQL and on
+    // SQLite in one program: joins by `Query.find` and queries built while
+    // the program runs give the same lines, each query in one statement,
+    // which `queries_join_and_are_built_while_running` in `e2e.rs` checks
+    // on SQLite alone. It runs when `HEX_TEST_POSTGRES` is the URL of a
+    // server, as `scripts/postgres.sh` sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-joins");
+    let app = root.path().join("app");
+    let main = "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let pg = Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))?
+  let lite = Sqlite.connect(\"sqlite::memory:\")?
+  let a = Joins.joins(pg)?
+  let b = Joins.joins(lite)?
+  if a != b {
+    Console.log(`SQLite: ${b}`)
+  }
+  for line in a { Console.log(line) }
+  Sql.close(pg)
+  Ok()
+}
+";
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", main),
+            ("src/joins.hex", include_str!("query_cases/joins.hex")),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        include_str!("query_cases/joins.expected")
+    );
+}
+
+#[test]
 fn a_prebuilt_native_package_needs_no_cargo() {
     // T145 (D89, D128): `hex publish --native-targets` builds the
     // `[native]` crate for each target into `native/prebuilt/` in the

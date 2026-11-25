@@ -1,0 +1,45 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+orders
+  ->Query.filter(o => o.userId == userId)
+  ->Query.sortBy(o => o.createdAt, Query.Desc)
+  ->Query.take(20)
+  ->Query.map(o => {
+    id: o.id,
+    total: o.total,
+    user: users->Query.find(u => u.id == o.userId),
+  })
+  params:   userId
+  Postgres: select "orders"."id", "orders"."total", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" where "orders"."user_id" = $1::uuid order by "orders"."created_at" desc limit 20
+  SQLite:   select "orders"."id", "orders"."total", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" where "orders"."user_id" = ?1 order by "orders"."created_at" desc limit 20
+
+orders->Query.map(o => (o.id, coupons->Query.find(c => Some(c.id) == o.couponId)))
+  Postgres: select "orders"."id", "j1"."id", "j1"."id", "j1"."code", "j1"."nick", "j1"."percent" from "orders" left join "coupons" as "j1" on "j1"."id" = "orders"."coupon_id"
+  SQLite:   select "orders"."id", "j1"."id", "j1"."id", "j1"."code", "j1"."nick", "j1"."percent" from "orders" left join "coupons" as "j1" on "j1"."id" = "orders"."coupon_id"
+
+users->Query.map(u => {u, manager: users->Query.find(m => Some(m.id) == u.managerId)})
+  Postgres: select "users"."id", "users"."email", "users"."name", "users"."status", "users"."manager_id", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "users" left join "users" as "j1" on "j1"."id" = "users"."manager_id"
+  SQLite:   select "users"."id", "users"."email", "users"."name", "users"."status", "users"."manager_id", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "users" left join "users" as "j1" on "j1"."id" = "users"."manager_id"
+
+orders->Query.filter(o => o.total > 1)->Query.map(o => {user: users->Query.find(u => o.userId == u.id), coupon: coupons->Query.find(c => Some(c.id) == o.couponId)})
+  Postgres: select "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id", "j2"."id", "j2"."id", "j2"."code", "j2"."nick", "j2"."percent" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" left join "coupons" as "j2" on "j2"."id" = "orders"."coupon_id" where "orders"."total" > 1
+  SQLite:   select "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id", "j2"."id", "j2"."id", "j2"."code", "j2"."nick", "j2"."percent" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" left join "coupons" as "j2" on "j2"."id" = "orders"."coupon_id" where "orders"."total" > 1
+
+orders->Query.map(o => (o.total, coupons->Query.find(c => c.code == code)))
+  params:   code
+  Postgres: select "orders"."total", "j1"."code", "j1"."id", "j1"."code", "j1"."nick", "j1"."percent" from "orders" left join "coupons" as "j1" on "j1"."code" = $1::text
+  SQLite:   select "orders"."total", "j1"."code", "j1"."id", "j1"."code", "j1"."nick", "j1"."percent" from "orders" left join "coupons" as "j1" on "j1"."code" = ?1
+
+orders->Query.sortBy(o => o.total, Query.Asc)->Query.take(5)->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})->Query.filter(r => r.total > 3)
+  Postgres: select "id", "total", "user?", "user.id", "user.email", "user.name", "user.status", "user.managerId" from (select "orders"."id", "orders"."total", "j1"."id" as "user?", "j1"."id" as "user.id", "j1"."email" as "user.email", "j1"."name" as "user.name", "j1"."status" as "user.status", "j1"."manager_id" as "user.managerId", "orders"."total" as "order.0" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" order by "orders"."total" limit 5) as "q1" where "total" > 3 order by "order.0"
+  SQLite:   select "id", "total", "user?", "user.id", "user.email", "user.name", "user.status", "user.managerId" from (select "orders"."id", "orders"."total", "j1"."id" as "user?", "j1"."id" as "user.id", "j1"."email" as "user.email", "j1"."name" as "user.name", "j1"."status" as "user.status", "j1"."manager_id" as "user.managerId", "orders"."total" as "order.0" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" order by "orders"."total" limit 5) as "q1" where "total" > 3 order by "order.0"
+
+orders->Query.map(o => users->Query.find(u => u.id == o.userId))
+  Postgres: select "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id"
+  SQLite:   select "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id"
+
+orders->Query.map(o => (o.total, users->Query.find(u => u.id == o.userId)))->Query.count
+  Postgres: select count(*) from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id"
+  SQLite:   select count(*) from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id"

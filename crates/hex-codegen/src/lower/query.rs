@@ -16,7 +16,13 @@
 //!   columns of a query are the leaves of its row, in order;
 //! - a parameter may be a field of a value the program computes, as each
 //!   column of a row to insert is (T182), and a `Date.t` is written and
-//!   read by `Query.ofDate` and `Query.dateAt`.
+//!   read by `Query.ofDate` and `Query.dateAt`;
+//! - a chain built on a query value (T181) holds that value's number and
+//!   parameters as frames, whose texts `Query.textOf` puts together when
+//!   it runs; each query then also has a text as a select inside another
+//!   (mode 3);
+//! - an `option` of a record, the row `Query.find` looked up (T181), is
+//!   read as `None` when its first column is NULL.
 
 use std::collections::HashMap;
 
@@ -95,15 +101,29 @@ impl Lowerer<'_> {
     /// `run`, found by a binary search on its number.
     pub(super) fn write_query_sql(&mut self) {
         let checked = self.checked;
+        // A query inside one built on a query value needs its text as a
+        // select inside (T181), when the program builds any.
+        let inside = (checked.queries.iter())
+            .any(|info| hex_types::query::sql::is_built_on_value(&info.compiled.rows));
         for (func, dialect) in self.query_sql.clone() {
             let d = dialect.dialect();
-            let mut texts: Vec<Option<[String; 3]>> = Vec::new();
+            let mut texts: Vec<Option<[String; 4]>> = Vec::new();
             for info in &checked.queries {
                 let c = &info.compiled;
                 let write = |q| hex_types::query::sql::write(d, q);
-                match (write(&c.rows), write(&c.first), write(&c.run)) {
-                    (Ok(rows), Ok(first), Ok(run)) => texts.push(Some([rows, first, run])),
-                    (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                let inner = if inside {
+                    hex_types::query::sql::write_inner(d, &c.rows)
+                } else {
+                    write(&c.rows)
+                };
+                match (write(&c.rows), write(&c.first), write(&c.run), inner) {
+                    (Ok(rows), Ok(first), Ok(run), Ok(inner)) => {
+                        texts.push(Some([rows, first, run, inner]))
+                    }
+                    (Err(e), _, _, _)
+                    | (_, Err(e), _, _)
+                    | (_, _, Err(e), _)
+                    | (_, _, _, Err(e)) => {
                         let span = info
                             .places
                             .get(e.at.0 as usize)
@@ -129,8 +149,8 @@ impl Lowerer<'_> {
 impl Builder<'_, '_> {
     /// Returns the text of the query whose number, `VarId(0)`, is in
     /// `from..to`, for the mode `VarId(1)`: 0 for `all`, 1 for `first`, 2
-    /// for `run`.
-    fn query_texts(&mut self, texts: &[Option<[String; 3]>], from: usize, to: usize) {
+    /// for `run`, 3 inside another (T181).
+    fn query_texts(&mut self, texts: &[Option<[String; 4]>], from: usize, to: usize) {
         if to <= from {
             self.leave(Stmt::Unreachable);
             return;
@@ -140,8 +160,8 @@ impl Builder<'_, '_> {
                 self.leave(Stmt::Unreachable);
                 return;
             };
-            let [rows, first, run] = written.clone();
-            for (mode, text) in [(1, first), (2, run)] {
+            let [rows, first, run, inner] = written.clone();
+            for (mode, text) in [(1, first), (2, run), (3, inner)] {
                 // A select is run as `all` runs it.
                 if text == rows {
                     continue;
@@ -216,8 +236,48 @@ impl Builder<'_, '_> {
         let (value_t, _) = self.cx.sql_types();
         let params = self.array_of(&value_t, values, expr.span);
         let id = self.let_(I64, Value::Const(Const::Int(used.query as i128)));
-        let tag = self.cx.record(&ret).map_or(0, |(tag, _)| tag);
-        self.construct_fields(tag, vec![id, params])
+        let Some((tag, fields)) = self.cx.record(&ret) else {
+            self.cx.unsupported("this query", "T181", expr.span);
+            return self.unit();
+        };
+        let frame_t = fields[2].ty.clone();
+        let frames = match used.source {
+            None => {
+                let frame = match self.cx.unfold(&frame_t) {
+                    Type::Con(TyCon::Array, items) => items[0].clone(),
+                    _ => Type::Error,
+                };
+                self.array_of(&frame, Vec::new(), expr.span)
+            }
+            // Built on a query value (T181): its number and parameters
+            // are the first frame, before its own.
+            Some(span) => {
+                let Some(source) = find(expr, span) else {
+                    self.cx.unsupported("this query", "T181", span);
+                    return self.unit();
+                };
+                let value = self.expr(&source);
+                let ty = self.type_at(span);
+                let Some((_, inner)) = self.cx.record(&ty) else {
+                    self.cx.unsupported("this query", "T181", span);
+                    return self.unit();
+                };
+                let stored: Vec<Ty> = inner.iter().map(|f| self.cx.ty(&f.ty, span)).collect();
+                let places = slots(&stored);
+                let parts: Vec<VarId> = (0..3)
+                    .map(|i| self.field(value, places[i], stored[i]))
+                    .collect();
+                let Some(on) = self
+                    .cx
+                    .stdlib_instance("Query", "framesOn", &Type::Error, span)
+                else {
+                    self.cx.unsupported("`Query.framesOn`", "T181", span);
+                    return self.unit();
+                };
+                self.let_(Ty::Obj, Value::Call(on, parts))
+            }
+        };
+        self.construct_fields(tag, vec![id, params, frames])
     }
 
     /// Whether `Query.name(values)` runs a query on a database the
@@ -300,6 +360,16 @@ impl Builder<'_, '_> {
     /// column `next` on, as its leaves.
     fn read_by_position(&mut self, ty: &Type, next: &mut usize, path: &str, at: Span) -> VarId {
         let ty = self.cx.unfold(ty);
+        // The row `Query.find` looked up (T181): `None` when its first
+        // column is NULL, and the columns of the row after it.
+        if let Type::Con(TyCon::Option, args) = &ty {
+            let inner = self.cx.unfold(&args[0]);
+            if !self.cx.is_date(&inner)
+                && (matches!(inner, Type::Tuple(_)) || self.cx.record(&inner).is_some())
+            {
+                return self.read_optional(&ty, &inner, next, path, at);
+            }
+        }
         // A `Date.t` is one column, read by `Query.dateAt`.
         if !self.cx.is_date(&ty) {
             if let Type::Tuple(items) = &ty {
@@ -336,6 +406,49 @@ impl Builder<'_, '_> {
         let read = self.let_(Ty::Obj, Value::Call(reader, vec![cell, name]));
         let stored = self.cx.ty(&ty, at);
         self.ok_or_return(read, stored)
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Reads `option<inner>`, of type `ty`, from the row `VarId(1)`: its
+    /// column `next` says whether it is there, and the columns of `inner`
+    /// follow.
+    fn read_optional(
+        &mut self,
+        ty: &Type,
+        inner: &Type,
+        next: &mut usize,
+        path: &str,
+        at: Span,
+    ) -> VarId {
+        let index = self.let_(I64, Value::Const(Const::Int(*next as i128)));
+        *next += 1;
+        let Some(is_null) = self
+            .cx
+            .stdlib_instance("Query", "isNullAt", &Type::Error, at)
+        else {
+            self.cx.unsupported("`Query.isNullAt`", "T181", at);
+            return self.unit();
+        };
+        let missing = self.let_(Ty::Bool, Value::Call(is_null, vec![VarId(1), index]));
+        let out = self.var(Ty::Obj);
+        let (then, _) = self.nested(|s| {
+            let none = s.none_of(ty, at);
+            s.push(Stmt::Assign(out, none));
+        });
+        let mut after = *next;
+        let (else_, _) = self.nested(|s| {
+            let value = s.read_by_position(inner, &mut after, path, at);
+            let some = s.some_of(ty, value, at);
+            s.push(Stmt::Assign(out, some));
+        });
+        *next = after;
+        self.push(Stmt::If {
+            cond: missing,
+            then,
+            else_,
+        });
+        out
     }
 }
 

@@ -50,13 +50,13 @@ error: the direction is not written here
    |
    = help: write `Query.Asc` or `Query.Desc` in the call
 
-error: this query is not written out here
-  --> test.hex:26:37
+error: a query cannot be a value in a lambda
+  --> test.hex:26:90
    |
-26 | let g = (q: Query.query<person>) => q->Query.filter(p => p.age > 1)
-   |                                     ^ a query from a value
+26 | let g = (q: Query.query<person>) => people->Query.filter(p => p.age > 1)->Query.map(p => q)
+   |                                                                                          ^ a query here
    |
-   = help: write the chain from its table in one expression, as in `users->Query.filter(...)->Query.take(10)`; queries put together from values come later (T181)
+   = help: look one row up with `Query.find` on a table in `Query.map`, or run the other query on its own
 
 error: `Query.count` gives one row, and nothing can follow it
   --> test.hex:27:9

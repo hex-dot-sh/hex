@@ -1,0 +1,16 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+orders
+  ->Query.filter(o => o.userId == userId)
+  ->Query.sortBy(o => o.createdAt, Query.Desc)
+  ->Query.take(20)
+  ->Query.map(o => {
+    id: o.id,
+    total: o.total,
+    user: users->Query.find(u => u.id == o.userId),
+  })
+  params:   userId
+  Postgres: select "orders"."id", "orders"."total", "j1"."id", "j1"."id", "j1"."name", "j1"."status" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" where "orders"."user_id" = $1::uuid order by "orders"."created_at" desc limit 20
+  SQLite:   select "orders"."id", "orders"."total", "j1"."id", "j1"."id", "j1"."name", "j1"."status" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" where "orders"."user_id" = ?1 order by "orders"."created_at" desc limit 20

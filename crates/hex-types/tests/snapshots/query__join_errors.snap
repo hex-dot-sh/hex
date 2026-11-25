@@ -1,0 +1,91 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: errors(&program)
+---
+error: `Query.find` looks a row up for each row of `Query.map`
+  --> test.hex:36:9
+   |
+36 | let a = users->Query.find(u => u.email == "a")
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the lambda of `Query.map`
+   |
+   = help: give the row it finds a field in `Query.map`, as in `orders->Query.map(o => {total: o.total, user: users->Query.find(u => u.id == o.userId)})`; to find one row on its own, use `Query.filter` with `Query.first`
+
+error: `Query.find` looks a row up for each row of `Query.map`
+  --> test.hex:37:35
+   |
+37 | let b = orders->Query.filter(o => users->Query.find(u => u.id == o.userId) != None)
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the lambda of `Query.map`
+   |
+   = help: give the row it finds a field in `Query.map`, as in `orders->Query.map(o => {total: o.total, user: users->Query.find(u => u.id == o.userId)})`; to find one row on its own, use `Query.filter` with `Query.first`
+
+error: `name` is not a key of `users`, so more than one row may match
+  --> test.hex:38:55
+   |
+38 | let c = orders->Query.map(o => users->Query.find(u => u.name == Some("a")))
+   |                                                       ^^^^^^^^^^^^^^^^^^^ not the primary key or a `@unique` column
+   |
+   = help: look a row up by the primary key or a `@unique` column of `users`; for all the rows that match, run another query with `Query.filter`
+
+error: `Query.find` looks a row up by its key
+  --> test.hex:39:55
+   |
+39 | let d = orders->Query.map(o => users->Query.find(u => u.id == o.userId && u.status == None))
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not `==` between a key and a value
+   |
+   = help: compare a key of `users` with a value of the row of `Query.map`: `u => u.id == ...`
+
+error: `nick` is not a key of `coupons`, so more than one row may match
+  --> test.hex:40:57
+   |
+40 | let e = orders->Query.map(o => coupons->Query.find(c => c.nick == Some("x")))
+   |                                                         ^^^^^^^^^^^^^^^^^^^ not the primary key or a `@unique` column
+   |
+   = help: look a row up by the primary key or a `@unique` column of `coupons`; for all the rows that match, run another query with `Query.filter`
+
+error: `Query.find` looks a row up in a table
+  --> test.hex:41:32
+   |
+41 | let f = orders->Query.map(o => users->Query.filter(u => u.id == o.userId)->Query.find(u => u.id == o.userId))
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a table
+   |
+   = help: write the table's value, as in `users->Query.find(u => u.id == o.userId)`; to choose among rows, filter them in another query
+
+error: the row `Query.find` gives may be missing
+  --> test.hex:42:127
+   |
+42 | let g = orders->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})->Query.filter(r => r.user != None)
+   |                                                                                                                               ^^^^^^^^^^^^^^ an `option` of a row
+   |
+   = help: give the whole row in `Query.map`, and read its fields after `Query.all`; to keep only the rows that have one, filter on the column that references it
+
+error: the row `Query.find` gives may be missing
+  --> test.hex:43:127
+   |
+43 | let h = orders->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})->Query.sortBy(r => r.user, Query.Asc)
+   |                                                                                                                               ^^^^^^ an `option` of a row
+   |
+   = help: give the whole row in `Query.map`, and read its fields after `Query.all`; to keep only the rows that have one, filter on the column that references it
+
+error: `Query.filter` cannot be used inside a lambda
+  --> test.hex:44:32
+   |
+44 | let i = orders->Query.map(o => users->Query.filter(u => u.id == o.userId))
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a query inside a query
+   |
+   = help: look one row up with `Query.find` in `Query.map`, or run the other query on its own
+
+error: `Query.delete` writes the rows of a table that filters choose
+  --> test.hex:45:36
+   |
+45 | let j = (q: Query.query<order>) => q->Query.delete
+   |                                    ^^^^^^^^^^^^^^^ the query before it is a value
+   |
+   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
+
+error: `Query.find` looks a row up by its key
+  --> test.hex:46:55
+   |
+46 | let k = orders->Query.map(o => users->Query.find(u => u.id == u.id))
+   |                                                       ^^^^^^^^^^^^ not `==` between a key and a value
+   |
+   = help: compare a key of `users` with a value of the row of `Query.map`: `u => u.id == ...`

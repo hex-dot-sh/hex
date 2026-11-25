@@ -16,6 +16,13 @@
 //! - What cannot be added to the select so far without changing what it
 //!   means (a `filter` or a `sortBy` after `take`) puts that select inside
 //!   a new one ([`wrap`]), which sorts as the inner one did.
+//! - `Query.find` in the lambda of `map` joins its table to the select
+//!   (T181): by its key, so at most one row is found, with `inner join`
+//!   when a required column references that key, so one always is.
+//! - A chain may start from a query the program built, a value (T181):
+//!   that query is a select inside this one, put in when it runs, whose
+//!   columns are named by the paths of its row and numbered in its order
+//!   ([`RANK`]).
 //! - A value from outside the lambdas is a parameter, never text in the
 //!   SQL; a literal is written in the SQL.
 //! - Hex's meaning is kept: `==` on an `option` holds for two `None`s,
@@ -25,7 +32,7 @@
 use super::table::{ColumnKind, Generated, Table};
 use super::tree::*;
 use crate::reflect::lambda::{
-    self, Binary, Lambda, Node, NodeKind, Read, Reader, Report, Taken, Unary,
+    self, Binary, Lambda, Layout, Node, NodeId, NodeKind, Read, Reader, Report, Taken, Unary,
 };
 use crate::reflect::TypeShape;
 
@@ -82,6 +89,9 @@ impl Reader for QueryReader {
             reports,
             params: Vec::new(),
             names: 0,
+            source: None,
+            joining: None,
+            joins: 0,
         };
         let rows = cx.query(call)?;
         let first = match &rows {
@@ -93,6 +103,7 @@ impl Reader for QueryReader {
         Some(Read {
             value: Compiled::of(rows, first),
             params: cx.params,
+            source: cx.source,
         })
     }
 }
@@ -103,6 +114,20 @@ struct Cx<'r> {
     params: Vec<Taken>,
     /// How many selects were put inside another, for their names.
     names: usize,
+    /// The query value the chain starts from (T181).
+    source: Option<NodeId>,
+    /// While the lambda of a `map` is read: the joins `Query.find` adds.
+    joining: Option<Joining>,
+    /// How many tables were joined, for their names.
+    joins: usize,
+}
+
+/// The joins of the select a `map` builds (T181).
+struct Joining {
+    /// The table the select reads, when its columns are that table's,
+    /// to know which of them reference another.
+    table: Option<Table>,
+    joins: Vec<Join>,
 }
 
 /// Why a translation stopped: it was reported.
@@ -141,23 +166,208 @@ impl Cx<'_> {
                 table: Some(table), ..
             } => Ok(table_select(table)),
             NodeKind::Read { function, args } => self.step(node, function, args),
-            NodeKind::Outer => Err(self.report(
-                Report::new(
-                    node.id,
-                    "this query is not written out here",
-                    "a query from a value",
-                )
-                .help(
-                    "write the chain from its table in one expression, as in \
-                     `users->Query.filter(...)->Query.take(10)`; queries put \
-                     together from values come later (T181)",
-                ),
-            )),
+            NodeKind::Built(layout) => self.built(node, layout),
             _ => Err(self.report(
                 Report::new(node.id, "this is not a query", "not a table or a query")
                     .help("start from the table of a record with `@deriving(Query.Table)`"),
             )),
         }
+    }
+
+    /// The select of the query of a value the program built (T181): a
+    /// select inside, put in when the query runs, whose columns are named
+    /// by the paths of the row's leaves, sorted as it is sorted.
+    fn built(&mut self, node: &Node, layout: &Layout) -> Out<Select> {
+        let row = self.layout_row(node, layout)?;
+        self.source = Some(node.id);
+        self.names += 1;
+        let row = row.map_leaves(&mut |path, _| Expr::Column(path.to_string()));
+        Ok(Select {
+            from: From::Value(format!("q{}", self.names)),
+            joins: Vec::new(),
+            row,
+            hidden: Vec::new(),
+            filters: Vec::new(),
+            order: vec![Order {
+                expr: Expr::Column(RANK.to_string()),
+                desc: false,
+                nullable: false,
+                bytes: false,
+            }],
+            limit: None,
+            offset: None,
+        })
+    }
+
+    /// The row of a value of `layout`, with no expressions yet.
+    fn layout_row(&mut self, node: &Node, layout: &Layout) -> Out<Row> {
+        Ok(match layout {
+            Layout::Leaf(shape) => match kind_of(shape) {
+                Some(kind) => Row::Leaf(Expr::Null, kind),
+                None => {
+                    return Err(self.report(Report::new(
+                        node.id,
+                        format!("a query of `{}` cannot be built on", shape.shown()),
+                        "not a row a query gives",
+                    )))
+                }
+            },
+            Layout::Record(fields) => {
+                let mut out = Vec::new();
+                for (name, field) in fields {
+                    out.push((name.clone(), self.layout_row(node, field)?));
+                }
+                Row::Record(out)
+            }
+            Layout::Tuple(items) => {
+                let mut out = Vec::new();
+                for item in items {
+                    out.push(self.layout_row(node, item)?);
+                }
+                Row::Tuple(out)
+            }
+            Layout::Option(inner) => Row::Optional {
+                present: Expr::Null,
+                kind: Kind {
+                    base: Base::Int,
+                    nullable: true,
+                },
+                row: Box::new(self.layout_row(node, inner)?),
+            },
+        })
+    }
+
+    /// `table->Query.find(f)` in the lambda of a `map` (T181): `table`
+    /// joined to the select by the key `f` compares, the row it finds or
+    /// `None`.
+    fn find(&mut self, scope: &Scope, args: &[Node]) -> Out<Row> {
+        let NodeKind::Derived {
+            table: Some(table), ..
+        } = &args[0].kind
+        else {
+            return Err(self.report(
+                Report::new(
+                    args[0].id,
+                    "`Query.find` looks a row up in a table",
+                    "not a table",
+                )
+                .help(
+                    "write the table's value, as in `users->Query.find(u => u.id == o.userId)`; \
+                     to choose among rows, filter them in another query",
+                ),
+            ));
+        };
+        let table = (**table).clone();
+        let lambda = self.lambda(&args[1])?;
+        self.joins += 1;
+        let alias = format!("j{}", self.joins);
+        let found = table_select(&table).row.map_leaves(&mut |_, e| match e {
+            Expr::Column(column) => Expr::Joined {
+                alias: alias.clone(),
+                column: column.clone(),
+            },
+            other => other.clone(),
+        });
+        let mut rows = scope.rows.clone();
+        rows.push(found.clone());
+        let inner = Scope {
+            rows,
+            body: &lambda.body,
+        };
+        let body = &lambda.body;
+        let NodeKind::Binary(Binary::Eq, a, b) = &body.kind else {
+            return Err(self.report(not_by_key(body.id, &table, &lambda.params)));
+        };
+        let (left, lk) = self.leaf(&inner, a)?;
+        let (right, rk) = self.leaf(&inner, b)?;
+        let own = |e: &Expr| match e {
+            Expr::Joined { alias: a, column } if *a == alias => Some(column.clone()),
+            _ => None,
+        };
+        let (key, other, ok) = match (own(&left), own(&right)) {
+            (Some(key), None) if !mentions(&right, &alias) => (key, right, rk),
+            (None, Some(key)) if !mentions(&left, &alias) => (key, left, lk),
+            _ => return Err(self.report(not_by_key(body.id, &table, &lambda.params))),
+        };
+        let column = (table.columns.iter())
+            .find(|c| c.name == key)
+            .cloned()
+            .ok_or(Failed)?;
+        if !column.primary && !column.unique {
+            return Err(self.report(
+                Report::new(
+                    body.id,
+                    format!(
+                        "`{}` is not a key of `{}`, so more than one row may match",
+                        column.field, table.name
+                    ),
+                    "not the primary key or a `@unique` column",
+                )
+                .help(format!(
+                    "look a row up by the primary key or a `@unique` column of `{}`; \
+                     for all the rows that match, run another query with `Query.filter`",
+                    table.name
+                )),
+            ));
+        }
+        if column.nullable {
+            return Err(self.report(
+                Report::new(
+                    body.id,
+                    format!(
+                        "`{}` is optional, so more than one row of `{}` may hold `None`",
+                        column.field, table.name
+                    ),
+                    "a key that may be NULL",
+                )
+                .help(
+                    "look a row up by the primary key, or by a `@unique` column that is \
+                     not optional",
+                ),
+            ));
+        }
+        // A required column that references the key: the row is always
+        // there, as the database keeps it.
+        let always = match (&other, self.joining.as_ref().and_then(|j| j.table.as_ref())) {
+            (Expr::Column(name), Some(from)) => from.columns.iter().any(|c| {
+                c.name == *name
+                    && !c.nullable
+                    && c.references
+                        .as_ref()
+                        .is_some_and(|r| r.table == table.name && r.column == key)
+            }),
+            _ => false,
+        };
+        let kind = Kind {
+            base: base_of(&column.kind),
+            nullable: false,
+        };
+        let present = Expr::Joined {
+            alias: alias.clone(),
+            column: key,
+        };
+        let (on_key, on_other) = same_type(&present, &kind, &other, &ok);
+        // A string of a query value is text, also when it holds a UUID.
+        let on_other = match (&kind.base, &ok.base, on_other) {
+            (Base::Uuid, Base::String, e @ Expr::Param(..)) => e,
+            (Base::Uuid, Base::String, e) => Expr::AsUuid(Box::new(e)),
+            (_, _, e) => e,
+        };
+        let joining = self.joining.as_mut().ok_or(Failed)?;
+        joining.joins.push(Join {
+            inner: always,
+            table: table.name.clone(),
+            alias,
+            on: Expr::Binary(BinaryOp::Eq, Box::new(on_key), Box::new(on_other)),
+        });
+        Ok(Row::Optional {
+            present,
+            kind: Kind {
+                nullable: true,
+                ..kind
+            },
+            row: Box::new(found),
+        })
     }
 
     fn step(&mut self, node: &Node, function: &str, args: &[Node]) -> Out<Select> {
@@ -187,14 +397,7 @@ impl Cx<'_> {
             ));
         }
         if function == "find" {
-            return Err(self.report(
-                Report::new(
-                    node.id,
-                    "`Query.find` is not translated yet",
-                    "comes with T181",
-                )
-                .help("use `Query.filter` with `Query.first` for now"),
-            ));
+            return Err(self.report(find_outside_map(node.id)));
         }
         let source = self.select(&args[0])?;
         match function {
@@ -210,6 +413,9 @@ impl Cx<'_> {
                 let desc = self.direction(&args[2])?;
                 let lambda = self.lambda(&args[1])?;
                 let key = self.with_row(lambda, &select.row, |cx, body| cx.row(body))?;
+                if key.has_optional() {
+                    return Err(self.report(maybe_missing(lambda.body.id)));
+                }
                 let mut keys = Vec::new();
                 for (_, expr, kind) in key.leaves() {
                     keys.push(order_by(expr.clone(), kind, desc));
@@ -235,7 +441,21 @@ impl Cx<'_> {
             "map" => {
                 let mut select = source;
                 let lambda = self.lambda(&args[1])?;
-                select.row = self.with_row(lambda, &select.row, |cx, body| cx.row(body))?;
+                // The columns of a table, which `Query.find` may join on.
+                let table = match &select.from {
+                    From::Table(_) => table_of(&args[0]).cloned(),
+                    _ => None,
+                };
+                let before = self.joining.replace(Joining {
+                    table,
+                    joins: Vec::new(),
+                });
+                let row = self.with_row(lambda, &select.row, |cx, body| cx.row(body));
+                let joining = std::mem::replace(&mut self.joining, before);
+                select.row = row?;
+                select
+                    .joins
+                    .extend(joining.map(|j| j.joins).unwrap_or_default());
                 Ok(select)
             }
             _ => Err(self.report(Report::new(
@@ -292,6 +512,7 @@ impl Cx<'_> {
         inner.hidden = hidden;
         Select {
             from: From::Select(Box::new(inner), name),
+            joins: Vec::new(),
             row,
             hidden: Vec::new(),
             filters: Vec::new(),
@@ -435,11 +656,16 @@ impl Cx<'_> {
             _ => false,
         };
         let (Some(table), true) = (table, plain) else {
+            let label = if matches!(source.from, From::Value(_)) {
+                "the query before it is a value"
+            } else {
+                "the query before it is sorted, limited or mapped"
+            };
             return Err(self.report(
                 Report::new(
                     node.id,
                     format!("`Query.{function}` writes the rows of a table that filters choose"),
-                    "the query before it is sorted, limited or mapped",
+                    label,
                 )
                 .help(format!(
                     "start from the table and write only `Query.filter` before it, as in \
@@ -588,6 +814,7 @@ impl Cx<'_> {
                 ))
             }
             NodeKind::Field(value, name) => match self.value(scope, value)? {
+                Row::Optional { .. } => Err(self.report(maybe_missing(node.id))),
                 Row::Record(fields) => match fields.into_iter().find(|(n, _)| n == name) {
                     Some((_, row)) => Ok(row),
                     None => {
@@ -600,6 +827,17 @@ impl Cx<'_> {
                 let kind = self.kind(node)?;
                 Ok(Row::Leaf(self.param(node, kind.base.clone()), kind))
             }
+            NodeKind::Built(_) => Err(self.report(
+                Report::new(
+                    node.id,
+                    "a query cannot be a value in a lambda",
+                    "a query here",
+                )
+                .help(
+                    "look one row up with `Query.find` on a table in `Query.map`, \
+                     or run the other query on its own",
+                ),
+            )),
             NodeKind::Literal(literal) => self.literal(node, literal),
             NodeKind::Constructor { name, args } if name == "Some" && args.len() == 1 => {
                 match self.value(scope, &args[0])? {
@@ -648,13 +886,22 @@ impl Cx<'_> {
                 stdlib,
                 args,
             } => self.call(scope, node, function, *stdlib, args),
+            NodeKind::Read { function, args } if *function == "find" => {
+                if self.joining.is_none() {
+                    return Err(self.report(find_outside_map(node.id)));
+                }
+                self.find(scope, args)
+            }
             NodeKind::Read { function, .. } => Err(self.report(
                 Report::new(
                     node.id,
-                    format!("`Query.{function}` inside a lambda is not translated yet"),
-                    "comes with T181",
+                    format!("`Query.{function}` cannot be used inside a lambda"),
+                    "a query inside a query",
                 )
-                .help("run the other query on its own for now"),
+                .help(
+                    "look one row up with `Query.find` in `Query.map`, or run the other \
+                     query on its own",
+                ),
             )),
             NodeKind::Lambda(_) => Err(self.unsupported(node, "a function")),
             NodeKind::Derived { of, .. } => {
@@ -667,6 +914,7 @@ impl Cx<'_> {
     fn leaf(&mut self, scope: &Scope, node: &Node) -> Out<(Expr, Kind)> {
         match self.value(scope, node)? {
             Row::Leaf(expr, kind) => Ok((expr, kind)),
+            Row::Optional { .. } => Err(self.report(maybe_missing(node.id))),
             _ => Err(self.unsupported(node, "a record here")),
         }
     }
@@ -687,6 +935,17 @@ impl Cx<'_> {
         let expr = match literal {
             lambda::Literal::Int(n) => Expr::Literal(Literal::Int(*n)),
             lambda::Literal::Float(x) => Expr::Literal(Literal::Float(*x)),
+            // A string with the characters that mark the holes of a query
+            // put together when it runs (T181) is a parameter instead.
+            lambda::Literal::String(s)
+                if s.contains([
+                    super::sql::INNER,
+                    super::sql::PARAM_START,
+                    super::sql::PARAM_END,
+                ]) =>
+            {
+                self.param(node, Base::String)
+            }
             lambda::Literal::String(s) => Expr::Literal(Literal::String(s.clone())),
             lambda::Literal::Bool(b) => Expr::Literal(Literal::Bool(*b)),
             lambda::Literal::Name(name) if name == "None" && kind.nullable => Expr::Null,
@@ -719,7 +978,11 @@ impl Cx<'_> {
     fn binary(&mut self, scope: &Scope, node: &Node, op: Binary, a: &Node, b: &Node) -> Out<Row> {
         match op {
             Binary::Eq | Binary::Ne => {
-                let (left, right) = (self.value(scope, a)?, self.value(scope, b)?);
+                let left = self.value(scope, a)?;
+                if left.has_optional() {
+                    return Err(self.report(maybe_missing(node.id)));
+                }
+                let right = self.value(scope, b)?;
                 let expr = self.equal(node, &left, &right, op == Binary::Ne)?;
                 Ok(Row::Leaf(expr, bool_kind()))
             }
@@ -782,6 +1045,9 @@ impl Cx<'_> {
 
     /// `left == right` (or `!=`), leaf by leaf for records and tuples.
     fn equal(&mut self, node: &Node, left: &Row, right: &Row, negated: bool) -> Out<Expr> {
+        if left.has_optional() || right.has_optional() {
+            return Err(self.report(maybe_missing(node.id)));
+        }
         let (l, r) = (left.leaves(), right.leaves());
         if l.len() != r.len() {
             return Err(self.unsupported(node, "this comparison"));
@@ -881,6 +1147,68 @@ impl Cx<'_> {
     }
 }
 
+/// `Query.find` outside the lambda of `Query.map`.
+fn find_outside_map(at: NodeId) -> Report {
+    Report::new(
+        at,
+        "`Query.find` looks a row up for each row of `Query.map`",
+        "not in the lambda of `Query.map`",
+    )
+    .help(
+        "give the row it finds a field in `Query.map`, as in `orders->Query.map(o => \
+         {total: o.total, user: users->Query.find(u => u.id == o.userId)})`; to find one \
+         row on its own, use `Query.filter` with `Query.first`",
+    )
+}
+
+/// A row `Query.find` gave, used where its fields are needed.
+fn maybe_missing(at: NodeId) -> Report {
+    Report::new(
+        at,
+        "the row `Query.find` gives may be missing",
+        "an `option` of a row",
+    )
+    .help(
+        "give the whole row in `Query.map`, and read its fields after `Query.all`; to keep \
+         only the rows that have one, filter on the column that references it",
+    )
+}
+
+/// The lambda of `Query.find` that does not compare a key with a value.
+fn not_by_key(at: NodeId, table: &Table, params: &[(String, crate::reflect::TypeShape)]) -> Report {
+    let p = params.first().map_or("x", |(name, _)| name.as_str());
+    let key = (table.columns.iter())
+        .find(|c| c.primary)
+        .or_else(|| table.columns.iter().find(|c| c.unique))
+        .map_or("id", |c| c.field.as_str());
+    Report::new(
+        at,
+        "`Query.find` looks a row up by its key",
+        "not `==` between a key and a value",
+    )
+    .help(format!(
+        "compare a key of `{}` with a value of the row of `Query.map`: \
+         `{p} => {p}.{key} == ...`",
+        table.name
+    ))
+}
+
+/// Whether `expr` reads a column of the join `alias`.
+fn mentions(expr: &Expr, alias: &str) -> bool {
+    match expr {
+        Expr::Joined { alias: a, .. } => a == alias,
+        Expr::Column(_) | Expr::Param(..) | Expr::Literal(_) | Expr::Null | Expr::CountAll => false,
+        Expr::Unary(_, e)
+        | Expr::IsNull { value: e, .. }
+        | Expr::AtLeastZero(e)
+        | Expr::UuidText(e)
+        | Expr::AsUuid(e)
+        | Expr::Rank { value: e, .. } => mentions(e, alias),
+        Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => mentions(a, alias) || mentions(b, alias),
+        Expr::Func { args, .. } => args.iter().any(|a| mentions(a, alias)),
+    }
+}
+
 /// The lambda whose body is translated, with the rows its parameters,
 /// and those of the lambdas around it, stand for.
 struct Scope<'n> {
@@ -947,6 +1275,7 @@ pub fn table_select(table: &Table) -> Select {
         .collect();
     Select {
         from: From::Table(table.name.clone()),
+        joins: Vec::new(),
         row: Row::Record(fields),
         hidden: Vec::new(),
         filters: Vec::new(),

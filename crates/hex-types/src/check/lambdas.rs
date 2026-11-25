@@ -12,7 +12,9 @@ use hex_syntax::{Diagnostic, Span};
 
 use super::Checker;
 use crate::query::lambdas::{Compiled, QueryReader};
-use crate::reflect::lambda::{self, Binary, Lambda, Node, NodeId, NodeKind, Reader, Report, Unary};
+use crate::reflect::lambda::{
+    self, Binary, Lambda, Layout, Node, NodeId, NodeKind, Reader, Report, Unary,
+};
 use crate::reflect::{Const, TypeShape};
 use crate::resolve::DefId;
 use crate::types::DeclBody;
@@ -34,6 +36,9 @@ pub struct QueryInfo {
 pub struct QueryUse {
     pub query: usize,
     pub params: Vec<(Span, Vec<String>)>,
+    /// The query value it is built on (T181), computed there too: its
+    /// text is put inside this one's when it runs.
+    pub source: Option<Span>,
 }
 
 /// The tree of one call being built: the spans of its nodes so far.
@@ -66,7 +71,11 @@ impl Checker<'_> {
             });
             self.out.computed.insert(
                 (id, "tableOf".to_string()),
-                Const::Fields(vec![Const::Int(index as i128), Const::Array(Vec::new())]),
+                Const::Fields(vec![
+                    Const::Int(index as i128),
+                    Const::Array(Vec::new()),
+                    Const::Array(Vec::new()),
+                ]),
             );
         }
         let reader = QueryReader;
@@ -174,7 +183,7 @@ impl Checker<'_> {
         // Calls in the parts the program computes are read on their own.
         let mut outer = Vec::new();
         node.walk(&mut |n| {
-            if n.kind == NodeKind::Outer {
+            if matches!(n.kind, NodeKind::Outer | NodeKind::Built(_)) {
                 outer.push(build.places[n.id.0 as usize]);
             }
         });
@@ -188,11 +197,13 @@ impl Checker<'_> {
                 let params = (read.params.iter())
                     .map(|taken| (build.places[taken.node.0 as usize], taken.path.clone()))
                     .collect();
+                let source = read.source.map(|id| build.places[id.0 as usize]);
                 self.out.query_uses.insert(
                     expr.span,
                     QueryUse {
                         query: index,
                         params,
+                        source,
                     },
                 );
             }
@@ -251,17 +262,20 @@ impl Checker<'_> {
         found
     }
 
-    /// Whether `expr` holds a call of a reader's function.
-    fn has_read(&self, expr: &Expr, reader: &QueryReader) -> bool {
+    /// Whether `expr` is a call of a reader's function.
+    fn is_read_call(&self, expr: &Expr, reader: &QueryReader) -> bool {
         let callee = match &expr.kind {
             ExprKind::Call { callee, .. } => Some(callee.as_ref()),
             ExprKind::Pipe { func, .. } => Some(func.as_ref()),
             _ => None,
         };
-        if callee.is_some_and(|c| self.reader_function(c, reader).is_some()) {
-            return true;
-        }
-        children(expr).into_iter().any(|c| self.has_read(c, reader))
+        callee.is_some_and(|c| self.reader_function(c, reader).is_some())
+    }
+
+    /// Whether `expr` holds a call of a reader's function.
+    fn has_read(&self, expr: &Expr, reader: &QueryReader) -> bool {
+        self.is_read_call(expr, reader)
+            || children(expr).into_iter().any(|c| self.has_read(c, reader))
     }
 
     /// The node of `expr`.
@@ -285,7 +299,15 @@ impl Checker<'_> {
             if !matches!(&expr.kind, ExprKind::Function(_))
                 && !is_some_of_literal(expr, |e| self.literal(e).is_some())
             {
-                return NodeKind::Outer;
+                return self.outer(expr, reader);
+            }
+        }
+        // A query value the program computes from chains of its own, as
+        // `if c { users->Query.filter(...) } else { users }` (T181): those
+        // chains are read on their own.
+        if !self.names_param(expr, build) && !self.is_read_call(expr, reader) {
+            if let built @ NodeKind::Built(_) = self.outer(expr, reader) {
+                return built;
             }
         }
         match &expr.kind {
@@ -298,7 +320,7 @@ impl Checker<'_> {
                         return NodeKind::Param { depth, index };
                     }
                 }
-                NodeKind::Outer
+                self.outer(expr, reader)
             }
             ExprKind::Field { value, name } => {
                 let value = self.node(value, build, reader);
@@ -346,6 +368,92 @@ impl Checker<'_> {
             ExprKind::Try(_) => NodeKind::Other("`?`"),
             _ => NodeKind::Other("this expression"),
         }
+    }
+
+    /// A part the program computes: [`NodeKind::Built`] when it is a value
+    /// of the reader module's own type, `Query.query<'a>` (T181).
+    fn outer(&mut self, expr: &Expr, reader: &QueryReader) -> NodeKind {
+        let Some(ty) = self.out.expr_types.get(&expr.span).cloned() else {
+            return NodeKind::Outer;
+        };
+        match self.subst.resolve(&ty) {
+            Type::Con(TyCon::Named(id), args) if args.len() == 1 => {
+                let def = self.res.def(id);
+                let own = def.name == "query"
+                    && self.res.stdlib_files.contains(&def.file)
+                    && self
+                        .res
+                        .file_modules
+                        .get(def.file as usize)
+                        .map(String::as_str)
+                        == Some(reader.module());
+                if own {
+                    NodeKind::Built(self.layout(&args[0], 0))
+                } else {
+                    NodeKind::Outer
+                }
+            }
+            _ => NodeKind::Outer,
+        }
+    }
+
+    /// What a value of `ty` holds, its records and tuples opened up.
+    fn layout(&mut self, ty: &Type, depth: usize) -> Layout {
+        let ty = self.subst.resolve(ty);
+        // A type that holds itself is not a row of a query.
+        if depth > 16 {
+            return Layout::Leaf(TypeShape::Unknown);
+        }
+        match &ty {
+            Type::Tuple(items) => {
+                Layout::Tuple(items.iter().map(|t| self.layout(t, depth + 1)).collect())
+            }
+            Type::Con(TyCon::Option, args) if args.len() == 1 => {
+                match self.layout(&args[0], depth + 1) {
+                    Layout::Leaf(_) => Layout::Leaf(self.type_shape(&ty)),
+                    inner => Layout::Option(Box::new(inner)),
+                }
+            }
+            Type::Con(TyCon::Named(id), args) => {
+                let fields = match self.out.types.get(id) {
+                    Some(
+                        decl @ crate::types::TypeDecl {
+                            body: DeclBody::Record(fs),
+                            ..
+                        },
+                    ) => {
+                        let map = decl.args_map(args);
+                        let fields: Vec<(String, Type)> = (fs.iter())
+                            .map(|f| {
+                                let t = crate::types::substitute(&f.ty, &map);
+                                let t = if f.optional {
+                                    Type::Con(TyCon::Option, vec![t])
+                                } else {
+                                    t
+                                };
+                                (f.name.clone(), t)
+                            })
+                            .collect();
+                        Some(fields)
+                    }
+                    _ => None,
+                };
+                match fields {
+                    Some(fields) if !self.is_date_type(&ty) => Layout::Record(
+                        fields
+                            .iter()
+                            .map(|(name, t)| (name.clone(), self.layout(t, depth + 1)))
+                            .collect(),
+                    ),
+                    _ => Layout::Leaf(self.type_shape(&ty)),
+                }
+            }
+            _ => Layout::Leaf(self.type_shape(&ty)),
+        }
+    }
+
+    fn is_date_type(&mut self, ty: &Type) -> bool {
+        self.type_shape(ty) == TypeShape::Date
     }
 
     /// The value a derive added that `expr` names, as `users`.

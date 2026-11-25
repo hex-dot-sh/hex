@@ -91,6 +91,7 @@ Masih di sini (2026-11-14):
 | D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` tetap pembuat query (T182, D182) |
 | D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 (selesai) |
 | D182 | diputuskan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); tanpa `Query.one` dulu, `update`/`delete` sesudah `take` di T240 |
+| D183 | diusulkan | rincian T181 (join lewat `Query.find`, query dari nilai); tipe `find` untuk referensi wajib dan key `@unique` opsional |
 
 ---
 
@@ -5688,3 +5689,104 @@ Masih di sini (2026-11-14):
   `Query.first`, dan `Query.one` ditinjau lagi kalau ada program yang
   membutuhkannya; (b) `update` dan `delete` sesudah `sortBy` atau `take`
   menjadi T240, sesudah T181.
+
+## [2026-11-25] D183. Rincian join dan query dinamis `Query` (T181)
+- **Konteks:** T181 membuat `Query.find` di dalam `map` menjadi join, dan
+  query yang disusun bersyarat dirakit saat jalan dari potongan yang sudah
+  dikompilasi (D102, plan). Rincian di bawah tidak disebut spec, D102 atau
+  D180, dan T181 mengerjakannya seperti ini.
+- **1. Tipe `find`:** `(table<'a>, 'a => bool) => option<'a>`, selalu
+  `option`, seperti contoh stdlib §6 (`user: option<user>`).
+  - D102 menulis bahwa referensi yang wajib memberi `inner join` dan
+    bertipe `'a`. Contoh spec memberi `option<user>` untuk `userId` yang
+    wajib, dengan SQL `left join`.
+  - T181 mengikuti spec untuk tipenya, dan plan untuk SQL-nya: `inner
+    join` kalau kolom baris `map` wajib dan `@references` ke key yang
+    dibandingkan, selain itu `left join`. Untuk referensi wajib hasilnya
+    sama, karena database menjamin barisnya ada, jadi selalu `Some`.
+  - SQL contoh di stdlib §6 diubah menjadi `inner join`.
+- **2. Kondisi.** Lambda `find` harus satu `==` antara satu kolom tabel
+  itu dan nilai yang tidak menyebut tabel itu: kolom baris `map`, nilai
+  dari luar, atau literal.
+  - Kolomnya primary key atau `@unique`, jadi paling banyak satu baris
+    cocok. Kolom lain adalah error di lambda, yang menyarankan key, atau
+    query lain dengan `Query.filter`.
+  - Kolom `@unique` yang opsional juga error: banyak baris boleh NULL, dan
+    Hex menganggap `None == None`, jadi `=` biasa akan berbeda dari Hex.
+  - `&&` dengan kondisi lain adalah error. Kondisi tambahan di join tidak
+    ada di v1.
+  - Referensi opsional ditulis `Some(c.id) == o.couponId`, karena
+    tipenya. Di `on` ditulis `=` biasa, jadi `None` tidak cocok dengan baris
+    mana pun, sama dengan Hex (`Some(x) != None`).
+- **3. Di mana `find` boleh.** Hanya di lambda `map`, sebagai nilai
+  sebuah field, isi tuple, atau seluruh baris. Di `filter`, di `sortBy`,
+  sebagai awal rangkaian, atau pada query yang bukan tabel, ia error.
+  - Baris yang ditemukan dipakai utuh. Membaca field-nya, membandingkannya
+    (`r.user != None`) atau mengurut menurutnya di lambda sesudahnya adalah
+    error ("may be missing"): field itu dibaca sesudah `Query.all`. `map`
+    sesudahnya boleh meneruskannya utuh.
+- **4. SQL.**
+  - Setiap `find` menambah join ke select `map` itu, dengan alias `j1`,
+    `j2` dan seterusnya. Dengan join, setiap kolom ditulis dengan nama
+    tabelnya (`"orders"."user_id"`), juga di self-join. Select tanpa join
+    ditulis seperti T180, jadi snapshot T180 dan T182 tidak berubah.
+  - Baris yang ditemukan dibaca menurut posisi. Kolom pertamanya adalah
+    key-nya (NULL berarti `None`), lalu kolom-kolom barisnya. Jadi key
+    ditulis dua kali.
+  - `filter` sesudah `take` membungkus select beserta join-nya sebagai
+    subquery, seperti di T180.
+- **5. Query dari nilai.** Rangkaian boleh dimulai dari query yang
+  dihitung program: variabel, parameter, `let mut q` yang diubah di `if`
+  dan `switch`, atau ekspresi seperti `(if c { users } else {
+  users->Query.filter(...) })->Query.take(3)`, yang rangkaian di dalamnya
+  dibaca sendiri-sendiri.
+  - Lapisan refleksi memberi node `Built` dengan layout tipe barisnya
+    (`Layout`: record dan tuple dibuka sampai daunnya), dan reader
+    menyebutnya di `Read::source`.
+  - Query itu menjadi subquery `(...) as "q1"`. Kolomnya dinamai path daun
+    barisnya: `total`, `user.email`, dan `user?` untuk ada tidaknya baris
+    `find`. Kolom tambahan `"#order"` berisi `row_number() over (order by
+    ...)` menurut urutannya, atau 0 kalau tidak terurut. Select luar
+    mengurut menurut kuncinya sendiri, lalu `"#order"`, jadi urutan dalam
+    tetap berlaku, seperti `Array.toSorted` yang stabil.
+  - Kolom UUID ditulis sebagai teks di subquery itu, karena bagi program
+    tipenya `string`. Join dari kolom itu ke key UUID ditulis dengan
+    `::uuid` di Postgres.
+- **6. Bentuk saat jalan dan perakitan.**
+  - `query<'a>` mendapat field ketiga, `queryInner: array<frame>`: nomor
+    dan parameter query yang menjadi dasarnya, dari yang terdekat. Query
+    yang ditulis dari tabelnya memiliki `queryInner` kosong dan tetap
+    memakai satu teks konstanta, seperti sebelumnya.
+  - Setiap query mendapat teks keempat (`Query.sqlOf` mode 3), sebagai
+    select di dalam query lain. Di teks itu, nomor parameter ditulis
+    sebagai lubang `\u{2}n\u{3}`. Query dari nilai punya lubang `\u{1}`
+    untuk teks query di dalamnya. Teks mode 3 hanya ditulis kalau program
+    punya query dari nilai.
+  - `Query.textOf` (ditulis dalam Hex) merakitnya saat jalan. `\u{1}`
+    diganti dengan teks query di dalamnya, dan nomor setiap lubang dengan
+    nomor sesudah parameter query di luarnya. Parameter disambung menurut
+    urutan yang sama. Tidak ada SQL yang dibuat dari string program:
+    literal string yang memuat `\u{1}` sampai `\u{3}` menjadi parameter.
+  - Query yang menulis baris tidak punya teks mode 3. Query yang dibangun
+    di atasnya memberi `Error(Sql.Decode(...))` saat dijalankan, karena
+    tipenya sama. `update` dan `delete` atas query dari nilai adalah error
+    build.
+- **7. Untuk T240.** T240 menulis `where <primary key> in (select ...
+  order by ... limit ...)`. Ia bisa memakai subquery yang sudah ada
+  (`From::Select`, `From::Value`), select di dalam dengan kolom bernama
+  path (`Writer::inner`), dan join. T240 cukup menambah satu ekspresi `in
+  (select ...)` di pohon query dan menulisnya lewat writer yang sama.
+- **8. Tanpa N+1.** Satu `Query.all` adalah satu statement, berapa pun
+  join dan langkah dinamisnya. Test menghitung statement lewat database
+  yang membungkus `execute`.
+- **Pertanyaan:**
+  - **(a) Tipe `find` untuk referensi wajib:** `option<'a>` seperti contoh
+    spec (dikerjakan), atau `'a` seperti D102? Dengan `'a`, checker
+    memberi tipe hasil menurut isi lambdanya, dan contoh spec menjadi
+    `user: user`.
+  - **(b) `find` dengan kolom `@unique` opsional:** error (dikerjakan), atau
+    `=` biasa yang tidak pernah cocok dengan `None`, yang berbeda dari Hex?
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T181; (a)
+  `option<'a>` sesuai spec, dan bagian D102 tentang tipe `'a` dianggap
+  digantikan; (b) error.
+- **Status:** diusulkan.
