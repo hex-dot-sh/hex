@@ -1,0 +1,82 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+people->Query.filter(p => p.age >= min && p.name != name && p.active)
+  params:   min, name
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where (("age" >= $1::bigint) and ("name" <> $2::text)) and "active"
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where (("age" >= ?1) and ("name" <> ?2)) and "active"
+
+people->Query.filter(p => p.score > 1.5 && p.level == Mid && !p.active && p.nick == Some("x"))
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ((("score" > 1.5) and ("level" = 'Mid')) and (not "active")) and ("nick" is not distinct from 'x')
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ((("score" > 1.5) and ("level" = 'Mid')) and (not "active")) and ("nick" is 'x')
+
+people->Query.filter(p => p.nick == nick || p.bonus == None || p.bonus != Some(n))
+  params:   nick, Some(n)
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where (("nick" is not distinct from $1::text) or ("bonus" is null)) or ("bonus" is distinct from $2::bigint)
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where (("nick" is ?1) or ("bonus" is null)) or ("bonus" is not ?2)
+
+people->Query.filter(p => p.bonus < n && p.level >= Mid && p.age < 3 * 4 + -p.age)
+  params:   n, 3 * 4
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where (((("bonus" is null) and ($1::bigint is not null)) or ((("bonus" is not null) and ($1::bigint is not null)) and ("bonus" < $1::bigint))) and (case "level" when 'Low' then 0 when 'Mid' then 1 when 'High' then 2 end >= 1)) and ("age" < ($2::bigint + (-"age")))
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where (((("bonus" is null) and (?1 is not null)) or ((("bonus" is not null) and (?1 is not null)) and ("bonus" < ?1))) and (case "level" when 'Low' then 0 when 'Mid' then 1 when 'High' then 2 end >= 1)) and ("age" < (?2 + (-"age")))
+
+people->Query.filter(p =>
+    String.startsWith(p.name, "a%_\\b") || String.endsWith(p.name, part) ||
+    String.includes(String.toLowerCase(p.name), part) || String.startsWith(p.id, "0"))
+  params:   part, part
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ((("name" like 'a\%\_\\b%' escape '\') or (right("name", length($1::text)) = $1::text)) or (strpos(lower("name"), $2::text) > 0)) or ("id"::text like '0%' escape '\')
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where (((substr("name", 1, length('a%_\b')) = 'a%_\b') or (length("name") >= length(?1) and substr("name", length("name") - length(?1) + 1) = ?1)) or (instr(lower("name"), ?2) > 0)) or (substr("id", 1, length('0')) = '0')
+
+people->Query.filter(p => Option.isSome(p.nick) && Option.isNone(p.bonus))
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ("nick" is not null) and ("bonus" is null)
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ("nick" is not null) and ("bonus" is null)
+
+people->Query.sortBy(p => p.id, Query.Asc)->Query.sortBy(p => (p.level, p.nick, p.name), Query.Desc)
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" order by case "level" when 'Low' then 0 when 'Mid' then 1 when 'High' then 2 end desc, "nick" collate "C" desc nulls last, "name" collate "C" desc, "id"
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" order by case "level" when 'Low' then 0 when 'Mid' then 1 when 'High' then 2 end desc, "nick" desc nulls last, "name" desc, "id"
+
+people->Query.sortBy(p => p.age, Query.Asc)->Query.skip(n)->Query.take(10)
+  params:   n
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" order by "age" limit 10 offset greatest($1::bigint, 0)
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" order by "age" limit 10 offset max(?1, 0)
+
+people->Query.skip(-3)
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" offset 0
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" limit -1 offset 0
+
+people->Query.sortBy(p => p.name, Query.Asc)->Query.take(n)->Query.filter(p => p.age > 1)->Query.sortBy(p => p.bonus, Query.Desc)->Query.take(2)
+  params:   n
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "name" as "order.0" from "people" order by "name" collate "C" limit greatest($1::bigint, 0)) as "q1" where "age" > 1 order by "bonus" desc nulls last, "order.0" collate "C" limit 2
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "name" as "order.0" from "people" order by "name" limit max(?1, 0)) as "q1" where "age" > 1 order by "bonus" desc nulls last, "order.0" limit 2
+
+people->Query.map(p => {id: p.id, older: p.age + 1})->Query.filter(s => s.older > 30)
+  Postgres: select "id", "age" + 1, null from "people" where ("age" + 1) > 30
+  SQLite:   select "id", "age" + 1, null from "people" where ("age" + 1) > 30
+
+people->Query.map(p => (p.name, p.nick))->Query.sortBy(t => t, Query.Asc)
+  Postgres: select "name", "nick" from "people" order by "name" collate "C", "nick" collate "C" nulls first
+  SQLite:   select "name", "nick" from "people" order by "name", "nick" nulls first
+
+people->Query.filter(p => p.age > min)->Query.count
+  params:   min
+  Postgres: select count(*) from "people" where "age" > $1::bigint
+  SQLite:   select count(*) from "people" where "age" > ?1
+
+people->Query.take(5)->Query.count
+  Postgres: select count(*) from (select 1 from "people" limit 5) as "q"
+  SQLite:   select count(*) from (select 1 from "people" limit 5) as "q"
+
+people->Query.filter(p => p.name == name)->Query.exists
+  params:   name
+  Postgres: select exists (select 1 from "people" where "name" = $1::text)
+  SQLite:   select exists (select 1 from "people" where "name" = ?1)
+
+people->Query.map(p => p)
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people"
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people"
+
+people->Query.filter(p => p.id == who.id && p.nick == who.nick)
+  params:   who.id, who.nick
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ("id" = $1::uuid) and ("nick" is not distinct from $2::text)
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ("id" = ?1) and ("nick" is ?2)

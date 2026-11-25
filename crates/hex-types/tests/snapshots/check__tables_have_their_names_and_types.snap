@@ -1,14 +1,15 @@
 ---
 source: crates/hex-types/tests/check.rs
+assertion_line: 1746
 expression: "dump(r#\"type status = Active | Deleted\n@deriving(Query.Table)\n@name(\"users\")\ntype user = {\n  @primary @uuid id: string,\n  @Query.Table.unique email: string,\n  @maxLength(40) name?: string,\n  @default(Active) status: status,\n  joined: Date.t,\n}\n@deriving(Query.Table)\ntype orderLine = {\n  @primary id: int,\n  @references(user) userId: string,\n  note: option<string>,\n}\nlet table = users\nlet lines = orderLine\nlet row: userInsert = {email: \"ana@example.com\", joined: Date.fromTime(0)}\nlet line: orderLineInsert = {id: 1, userId: \"u\"}\nlet name = row.name\nlet generic = (): Query.table<'a> where 'a: Query.Table => Query.Table.table()\nlet same: Query.table<user> = generic()\nlet missing: userInsert = {name: \"Ana\"}\n\"#)"
 ---
-table: Query.table<user>
-lines: Query.table<orderLine>
+table: Query.query<user>
+lines: Query.query<orderLine>
 row: userInsert
 line: orderLineInsert
 name: option<string>
-generic: () => Query.table<'a> where 'a: Query.Table
-same: Query.table<user>
+generic: () => Query.query<'a> where 'a: Query.Table
+same: Query.query<user>
 missing: userInsert
 
 error: missing fields `email` and `joined` in `userInsert`

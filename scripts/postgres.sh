@@ -6,7 +6,8 @@
 #
 # It starts its own container, `hex-postgres-test`, on port 55432, with
 # TLS on (the image's self-signed certificate), runs
-# `postgres_driver_runs_statements` and the acceptance of M5
+# `postgres_driver_runs_statements`, the queries of `Query` against
+# arrays (`postgres_queries_give_what_arrays_give`, T180) and the acceptance of M5
 # (`m5_acceptance_links`, whose example has a test for PostgreSQL) with
 # HEX_TEST_POSTGRES set to it, and removes that container afterwards. Without HEX_TEST_POSTGRES, `cargo
 # test` skips that test.
@@ -52,5 +53,6 @@ done
 cd "$root"
 export HEX_TEST_POSTGRES="postgres://postgres:secret@localhost:$port/postgres"
 cargo test -p hex-cli --test package postgres_driver -- --nocapture
+cargo test -p hex-cli --test package postgres_queries -- --nocapture
 # The M5 example's `testPostgres` runs its statements there too (T146).
 cargo test -p hex-cli --test e2e -- --exact m5_acceptance_links

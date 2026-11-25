@@ -467,6 +467,10 @@ impl Builder<'_, '_> {
             // type, and its values read and written by field as text.
             (("Http", "routeTable"), _) => self.computed_value("routeTable", ret, span),
             (("Query", "tableOf"), _) => self.computed_value("tableOf", ret, span),
+            // `Query` (T180): the SQL of a query in the dialect of the
+            // database, and its rows read by position.
+            (("Query", "sqlOf"), [_, _, _]) => self.query_sql(&types[0], args, span),
+            (("Query", "rowsOf"), [rs]) => self.query_rows(*rs, ret, span),
             (("Http", "fromTexts"), [table, k, texts]) => {
                 let built = match self.cx.unfold(ret) {
                     Type::Con(TyCon::Option, args) => args[0].clone(),

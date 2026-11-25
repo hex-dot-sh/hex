@@ -38,6 +38,7 @@ mod fuzz;
 mod intrinsics;
 mod json;
 mod patterns;
+mod query;
 mod reflect;
 mod sql;
 mod values;
@@ -127,6 +128,7 @@ fn lower_as(
         derived: HashMap::new(),
         json_codecs: HashMap::new(),
         sql_codecs: HashMap::new(),
+        query_sql: Vec::new(),
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
         values: Vec::new(),
@@ -195,7 +197,8 @@ impl Lowerer<'_> {
     }
 
     /// The program, with its counts inserted, or the errors.
-    fn finish(self) -> Result<Program, Vec<Diagnostic>> {
+    fn finish(mut self) -> Result<Program, Vec<Diagnostic>> {
+        self.write_query_sql();
         if !self.diagnostics.is_empty() {
             return Err(self.diagnostics);
         }
@@ -239,6 +242,9 @@ struct Lowerer<'a> {
     json_codecs: HashMap<(bool, bool, bool, String), FuncId>,
     /// The writers and readers of `@deriving(Sql)` (T132), by role and type.
     sql_codecs: HashMap<(sql::Role, String), FuncId>,
+    /// The functions giving the SQL of a query, one per dialect the
+    /// program runs queries on (T180), written last.
+    query_sql: Vec<(FuncId, query::Dialects)>,
     /// The code of the closures for named functions and constructors used
     /// as values.
     wrappers: HashMap<String, FuncId>,
@@ -2297,6 +2303,10 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// `callee(args)`, or `piped->callee(args)`.
     fn call(&mut self, expr: &Expr, callee: &Expr, piped: Option<&Expr>, args: &[Arg]) -> VarId {
+        if let Some(used) = self.cx.checked.query_uses.get(&expr.span) {
+            // A chain of `Query.*` calls, which the checker read (T180).
+            return self.built_query(expr, used);
+        }
         if let Some(value) = self.call_with_labels(expr, callee, piped, args) {
             return value;
         }
@@ -2324,6 +2334,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             let message = self.expr(values[0]);
             let at = self.cx.loc(expr.span);
             return self.leave(Stmt::Panic(message, at));
+        }
+        if self.cx.in_stdlib_module(id, "Query")
+            && self.query_without_dialect(&def.name.clone(), &values, expr.span)
+        {
+            return self.unit();
         }
         let ret = self.ty_at(expr.span);
         if self.cx.bodies.contains_key(&id) {

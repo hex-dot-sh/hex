@@ -1,13 +1,24 @@
 // Query (stdlib §6, D102, D137, D140): typed queries over the tables of a
 // database, written in Hex and turned into SQL when the program is built.
-// A table is a record with `@deriving(Query.Table)` (T179); the queries
-// over it come with T180–T182, and schemas and migrations with T183 and
-// T228. The compiler's side is `hex-types/src/query`.
+// A table is a record with `@deriving(Query.Table)` (T179). The lambdas
+// given to `filter`, `sortBy` and `map` are never run: the compiler reads
+// them as trees when checking types and writes the SQL for each dialect a
+// program runs queries on when it builds (T180; `hex-types/src/query`).
+// Joins and queries built while the program runs come with T181, writing
+// rows with T182, schemas and migrations with T183 and T228.
 
 /**
-The table of a record with `@deriving(Query.Table)`, whose rows are values of `'a`: the derive names one after the table, as `users` for `@name("users") type user`.
+A query whose rows are values of `'a`. Building one runs nothing: `Query.all` and `Query.first` run it on a database.
 */
-pub opaque type table<'a> = {name: string, columns: array<string>}
+pub opaque type query<'a> = {queryNumber: int, queryArgs: array<Sql.value>}
+
+/**
+The table of a record with `@deriving(Query.Table)`, whose rows are values of `'a`: the derive names one after the table, as `users` for `@name("users") type user`. A table is the query of all its rows.
+*/
+pub type table<'a> = query<'a>
+
+/** The order of `Query.sortBy`: smallest first, or largest first. */
+pub type direction = Asc | Desc
 
 /**
 A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@unique`, `@default`, `@maxLength`, `@column` and `@references`.
@@ -29,9 +40,134 @@ let row: userInsert = {email: "ana@example.com"}
 */
 pub trait Table = {
   /** `table()` returns the table of the type. */
-  let table: () => table<self>
+  let table: () => query<self>
 }
 
 // What `@deriving(Query.Table)` computed for a type when compiling (T179;
-// see `hex-types/src/query/table.rs`): the table's name and its columns.
+// see `hex-types/src/query/table.rs`): the query of all its rows.
 let tableOf: () => table<'a>
+
+// The SQL of the query `id` in the dialect of `db`, written when building
+// (D140 point 5), with `limit 1` when `first` is set (T180).
+let sqlOf: (Sql.t<'d>, int, bool) => string
+
+// The rows of a result, each read by position into a `'a` (T180): the
+// columns of a query are its leaves in order.
+let rowsOf: Sql.resultSet => result<array<'a>, Sql.sqlError>
+
+/**
+`filter(q, f)` returns the rows of `q` for which `f` is `true`. `f` is translated to SQL, never run: it may read the fields of the row, compare, use `&&`, `||`, `!`, arithmetic, literals and the functions SQL has a form for; any other value from outside it becomes a parameter.
+
+## Examples
+
+```hex ignore
+let adults = users->Query.filter(u => u.age >= 18 && u.name != None)
+```
+*/
+pub let filter: (query<'a>, 'a => bool) => query<'a>
+
+/**
+`sortBy(q, f, direction)` returns the rows of `q` sorted by `f` of each, as `Array.toSorted` with `compare` would: `None` before any `Some`, strings by bytes, and a variant by the order of its constructors. A later `sortBy` sorts first, so `q->sortBy(a, Asc)->sortBy(b, Asc)` sorts by `b`, then by `a`.
+
+## Examples
+
+```hex ignore
+let newest = orders->Query.sortBy(o => o.createdAt, Desc)
+```
+*/
+pub let sortBy: (query<'a>, 'a => 'k, direction) => query<'a> where 'k: Ord
+
+/**
+`take(q, n)` returns the first `n` rows of `q`, or all of them when it has fewer.
+
+## Examples
+
+```hex ignore
+let firstTen = users->Query.sortBy(u => u.name, Asc)->Query.take(10)
+```
+*/
+pub let take: (query<'a>, int) => query<'a>
+
+/**
+`skip(q, n)` returns the rows of `q` after the first `n`.
+
+## Examples
+
+```hex ignore
+let secondPage = users->Query.sortBy(u => u.name, Asc)->Query.skip(10)
+```
+*/
+pub let skip: (query<'a>, int) => query<'a>
+
+/**
+`map(q, f)` returns `f` of each row of `q`: a field, a record or a tuple of fields and of the expressions `filter` takes.
+
+## Examples
+
+```hex ignore
+let names = users->Query.map(u => {id: u.id, name: u.name})
+```
+*/
+pub let map: (query<'a>, 'a => 'b) => query<'b>
+
+/**
+`count(q)` returns a query of one row: how many rows `q` has.
+
+## Examples
+
+```hex ignore
+let adults = users->Query.filter(u => u.age >= 18)->Query.count
+```
+*/
+pub let count: query<'a> => query<int>
+
+/**
+`exists(q)` returns a query of one row: whether `q` has any.
+
+## Examples
+
+```hex ignore
+let taken = users->Query.filter(u => u.email == email)->Query.exists
+```
+*/
+pub let exists: query<'a> => query<bool>
+
+/**
+`all(db, q)` runs `q` on `db` and returns its rows.
+
+## Examples
+
+```hex ignore
+let list = db->Query.all(users->Query.filter(u => u.age >= 18))?
+```
+*/
+pub let all = (db: Sql.t<'d>, q: query<'a>): result<array<'a>, Sql.sqlError> => {
+  let found = Sql.execute(db, sqlOf(db, q.queryNumber, false), q.queryArgs)?
+  rowsOf(found)
+}
+
+/**
+`first(db, q)` runs `q` on `db` and returns its first row, or `None` when it has none.
+
+## Examples
+
+```hex ignore
+let user = db->Query.first(users->Query.filter(u => u.id == id))?
+```
+*/
+pub let first = (db: Sql.t<'d>, q: query<'a>): result<option<'a>, Sql.sqlError> => {
+  let found = Sql.execute(db, sqlOf(db, q.queryNumber, true), q.queryArgs)?
+  let rows: array<'a> = rowsOf(found)?
+  Ok(rows->Array.at(0))
+}
+
+// The value of column `i` of a row, for the readers `rowsOf` writes.
+let cellAt = (
+  row: array<Sql.value>,
+  i: int,
+  column: string,
+): result<Sql.value, Sql.sqlError> =>
+  switch row->Array.at(i) {
+  | Some(v) => Ok(v)
+  | None => Error(Sql.Decode(`the row has no value for ${column}`))
+  }

@@ -88,6 +88,7 @@ Masih di sini (2026-11-14):
 | D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b) (T238 selesai) |
 | D178 | diusulkan | rincian T238 (atribut pendek: tempat, pencocokan menurut nama, dekorator bahasa, pesan, LSP) |
 | D179 | diusulkan | rincian T179 (`Query.Table`: nama, tingkat 3, nama tabel dan kolom, tipe kolom per dialek, tipe insert, atribut, `@references`); pertanyaan: auto-increment, `@default` untuk `Date.t`, `~onDelete`, tabel `type t` |
+| D180 | diusulkan | rincian T180 (penerjemahan lambda `Query`: tingkat 4, bentuk saat jalan, dialek yang ditulis, rangkaian, parameter, urutan dan perbandingan); pertanyaan: urutan `None`, `Query.Asc`, `first`/`count`/`exists`, `toLowerCase` |
 
 ---
 
@@ -5347,4 +5348,128 @@ Masih di sini (2026-11-14):
   perlu jawaban Damaera ada di poin 4 (tabel `type t`, snake case untuk
   nama tabel), 6 (auto-increment), 7 (`@default` untuk `Date.t`) dan 8
   (`~onDelete`).
+- **Status:** diusulkan.
+
+## [2026-11-25] D180. Rincian penerjemahan lambda `Query` (T180)
+- **Konteks:** T180 menerjemahkan lambda `Query.*` ke SQL (D102), dalam
+  dua langkah D140 rincian 5, sebagai kemampuan tingkat 4 lapisan
+  refleksi (D150 poin 4) dan di modul `hex-types/src/query` (D137).
+  Percobaan awal plan lolos: satu `Query.filter` lewat `Postgres.t`,
+  `Sqlite.t` dan fungsi generik `Sql.t<'d>` memberi teks per dialek,
+  juga dari cache compile (D69). Rincian di bawah tidak disebut spec,
+  plan atau D102, dan T180 mengerjakannya seperti ini.
+- **1. Tingkat 4** (`reflect/lambda.rs`, `Capability::ReadLambdas`):
+  sebuah `Reader` menyebut modul dan fungsinya (`Query`: `filter`,
+  `sortBy`, `take`, `skip`, `map`, `count`, `exists`, `find`). Sesudah
+  cek tipe, checker memberi setiap panggilan terluar sebagai pohon
+  polos (`Node`: parameter lambda, field, literal, operator, panggilan
+  dengan nama dan tanda stdlib, record menurut urutan deklarasi, nilai
+  turunan seperti `users`, dan `Outer`), tanpa AST, `DefId` atau span.
+  Laporan ditulis di `NodeId`, lalu checker mencari span-nya.
+- **2. Bentuk saat jalan.** `query<'a>` adalah `{queryNumber, queryArgs}`:
+  nomor query di `Checked::queries` dan nilai parameternya
+  (`Sql.value`). `Query.sqlOf(db, nomor, first)` menjadi satu fungsi per
+  dialek, dipilih dari tipe `db` sesudah monomorphization. Isinya
+  (pencarian biner atas nomor, lalu konstanta string) ditulis sesudah
+  semua fungsi diturunkan. Lambda tidak pernah diturunkan.
+  - Tabel juga query: `type table<'a> = query<'a>`, dan nilai tabel
+    adalah query semua barisnya. Karena itu tipenya tampil sebagai
+    `Query.query<user>`, dan operasi trait ditulis `table: () =>
+    query<self>` (D179 poin 2 menulis `table<self>`). Nilai `{name,
+    columns}` dari T179 hilang.
+  - Nama field `queryNumber` dan `queryArgs` dipilih karena record
+    literal mencari tipenya lewat nama field, juga field tipe `opaque`
+    di modul lain. Dengan nama `id`, literal `{id: ..., older: ...}`
+    di program dikira `query`.
+- **3. Dialek yang ditulis.** Setiap query ditulis untuk setiap dialek
+  yang dipakai program untuk menjalankan query, bukan hanya dialek yang
+  benar-benar menjalankan query itu. Melacak query mana yang sampai ke
+  database mana butuh analisis aliran data. Akibatnya, ekspresi yang
+  tidak bisa ditulis untuk SQLite menjadi error di program yang juga
+  menjalankan query lain di SQLite, walaupun query itu sendiri hanya
+  untuk Postgres. Sekarang belum ada ekspresi seperti itu: semua yang
+  diterjemahkan bisa ditulis untuk kedua dialek. Error yang hanya untuk
+  satu dialek dibuktikan dengan dialek tiruan di test.
+- **4. Rangkaian.** Yang dibaca adalah rangkaian yang ditulis dari
+  tabelnya dalam satu ekspresi, termasuk di fungsi yang mengembalikannya.
+  Query dari nilai (variabel, parameter, hasil fungsi) yang diteruskan
+  lagi adalah error yang menyebut T181. `Query.find`, dan `Query.*` di
+  dalam lambda, juga menunggu T181. `count` dan `exists` harus terakhir.
+  - `filter` atau `sortBy` sesudah `take` atau `skip` membungkus select
+    sebelumnya sebagai subquery. Subquery itu mengeluarkan kunci urutnya
+    sebagai kolom, supaya select luar tetap terurut sama.
+  - `map` disubstitusikan ke lambda sesudahnya, jadi `filter` sesudah
+    `map` membaca ekspresi yang ditulis `map`.
+  - Beberapa `sortBy`: yang terakhir mengurut lebih dulu, seperti
+    `Array.toSorted` yang stabil dan dipanggil berurutan.
+  - `take` dan `skip` dengan angka negatif berarti 0. Literal dihitung
+    saat compile; parameter lewat `greatest`/`max`. SQLite menulis
+    `limit -1 offset n`.
+- **5. Parameter.** Setiap bagian lambda yang tidak menyebut parameter
+  lambda dan bukan literal (`userId`, `who.id`, `3 * 4`, `Some(n)`)
+  dihitung program sekali, di tempat query dibuat, lalu dikirim sebagai
+  parameter. Jadi bukan hanya variabel. Literal, termasuk angka negatif
+  dan `Some(literal)`, ditulis di SQL. Postgres menulis tipe setiap
+  parameter (`$1::bigint`), karena tidak bisa menebaknya di `$1 is
+  null`. String yang dibandingkan dengan kolom UUID menjadi `::uuid`.
+- **6. Urutan dan perbandingan `option`.** Di Hex, `compare(None,
+  Some(1)) == -1`, jadi `None` terurut paling awal. D102 dan plan
+  menulis "`None` paling akhir (`nulls last`), seperti urutan Hex", dan
+  ini bertentangan. T180 mengikuti urutan Hex, karena prinsipnya
+  "semantik Hex dijaga" dan test membandingkan dengan `Array.toSorted`:
+  `asc nulls first` dan `desc nulls last`. `<`, `<=`, `>` dan `>=` pada
+  `option` juga menganggap `None` paling kecil, dan hasilnya tidak
+  pernah NULL, supaya `!` memberi hasil yang sama dengan Hex. `==` pada
+  `option` ditulis `is not distinct from` (SQLite `is`).
+- **7. Varian dan string.** Varian tanpa data dibandingkan dan diurut
+  menurut urutan konstruktornya (`case ... when 'Mid' then 1 end`),
+  bukan menurut teks namanya.
+  - String diurut per byte (`collate "C"` di Postgres).
+  - Untuk `startsWith`, `endsWith` dan `includes`, Postgres memakai
+    `like ... escape '\'` kalau polanya literal, supaya index terpakai.
+    Kalau polanya parameter, Postgres memakai `starts_with`, `right` dan
+    `strpos`.
+  - SQLite memakai `substr` dan `instr`, karena `like` di SQLite tidak
+    membedakan huruf besar dan kecil ASCII.
+  - Kolom UUID diubah ke teks dulu di Postgres.
+- **8. Aritmetika:** `+`, `-`, `*`, `/` dan `%` untuk `int`; `+`, `-`, `*`
+  dan `/` untuk `float`. `%` untuk float adalah error di semua dialek.
+  Pembagian dengan nol dan overflow membuat Hex panic. Di Postgres
+  hasilnya error database, dan di SQLite NULL atau `real`. Ini dicatat,
+  tidak dicegah.
+- **9. Eksekusi minimal.** `Query.all` dan `Query.first` dibuat di T180
+  (di atas `Sql.execute`), karena test perlu menjalankan query. Baris
+  dibaca menurut posisi: kolom query adalah daun tipe baris, berurutan.
+  `Query.first` memakai `limit 1`, atau membungkus query yang sudah
+  punya `limit`. `Query` pada database tanpa dialek adalah error build
+  di pemanggilannya. Yang lain (`run`, `insert`, `update`, `delete`,
+  `returning`, transaksi) tetap di T182. Parameter dan kolom `Date.t`
+  menjadi error "comes with T182".
+- **Pertanyaan:**
+  - **(a) Urutan `None`** (poin 6): ikuti Hex (`None` paling awal,
+    dikerjakan), atau `nulls last` seperti D102? Kalau `nulls last`,
+    `Query` berbeda dari `Array.toSorted(compare)`.
+  - **(b) `Asc` dan `Desc`** ada di `type direction = Asc | Desc` di
+    `Query`. Hex tidak mencari konstruktor menurut tipe yang diharapkan,
+    jadi contoh stdlib §6 (`Query.sortBy(o => o.createdAt, Desc)`) tidak
+    lolos cek. Program menulis `Query.Desc`. Opsi:
+    - (i) contoh di spec ditulis `Query.Desc` (usulan);
+    - (ii) konstruktor di argumen dicari menurut tipe parameternya, yang
+      merupakan perubahan bahasa;
+    - (iii) `direction` dipindah ke `lib/core`.
+  - **(c) `first`** disebut dua kali di stdlib §6, sebagai pembuat query
+    dan sebagai yang menjalankan query. T180 membuatnya hanya sebagai
+    yang menjalankan: `(Sql.t<'d>, query<'a>) => result<option<'a>,
+    Sql.sqlError>`. `count` dan `exists` dibuat sebagai pembuat query
+    (`query<int>` dan `query<bool>`, satu baris), seperti tertulis.
+    Akibatnya, menghitung baris ditulis `db->Query.first(q->Query.count)`,
+    yang memberi `option<int>` (selalu `Some`). Opsi: biarkan; atau
+    `count` dan `exists` menjadi yang menjalankan query (`(db, q) =>
+    result<int, _>`), yang mengubah kalimat spec.
+  - **(d) `String.toLowerCase`** menjadi `lower`. Di Postgres dengan
+    `collate "C"` dan di SQLite, `lower` hanya mengubah huruf ASCII,
+    sedangkan Hex mengubah semua huruf Unicode. Opsi: dicatat di spec,
+    atau error.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T180;
+  (a) urutan Hex, (b) (i), (c) biarkan sampai T182, (d) dicatat di spec.
 - **Status:** diusulkan.

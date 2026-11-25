@@ -1,0 +1,733 @@
+//! The checker's side of tier 4 of the reflection layer
+//! (`crate::reflect::lambda`, D150, T180): after the types are checked, it
+//! finds the calls of a reader's functions, builds each one's tree as
+//! plain data, runs the reader, and turns its reports into diagnostics at
+//! their expressions. Nothing here knows what a reader does; `Query`'s is
+//! `crate::query::lambdas`.
+
+use std::collections::HashSet;
+
+use hex_syntax::ast::*;
+use hex_syntax::{Diagnostic, Span};
+
+use super::Checker;
+use crate::query::lambdas::{Compiled, QueryReader};
+use crate::reflect::lambda::{self, Binary, Lambda, Node, NodeId, NodeKind, Reader, Report, Unary};
+use crate::reflect::{Const, TypeShape};
+use crate::resolve::DefId;
+use crate::types::DeclBody;
+use crate::{TyCon, Type};
+
+/// A query read from a chain of `Query.*` calls (T180), with the span of
+/// each of its nodes, for the errors a dialect gives when the program is
+/// built.
+#[derive(Clone, Debug)]
+pub struct QueryInfo {
+    pub compiled: Compiled,
+    pub places: Vec<Span>,
+}
+
+/// Where a query is built: which one, and the expressions the program
+/// computes there for its parameters, in order.
+#[derive(Clone, Debug)]
+pub struct QueryUse {
+    pub query: usize,
+    pub params: Vec<Span>,
+}
+
+/// The tree of one call being built: the spans of its nodes so far.
+struct Build {
+    places: Vec<Span>,
+    /// The parameters of the lambdas around, innermost last.
+    scopes: Vec<Vec<DefId>>,
+}
+
+impl Checker<'_> {
+    /// Reads the chains of `Query.*` calls of the program's files (T180),
+    /// once their types are checked. The tables come first: the query of
+    /// all the rows of each is the value of its table.
+    pub(super) fn read_lambdas(&mut self, module: &SourceModule) {
+        let mut tables: Vec<(DefId, crate::query::Table)> = (self.out.tables.iter())
+            .map(|(id, t)| (*id, t.clone()))
+            .collect();
+        tables.sort_by_key(|(id, _)| *id);
+        for (id, table) in tables {
+            let index = self.out.queries.len();
+            let select = crate::query::lambdas::table_select(&table);
+            let rows = crate::query::Query::Rows(select.clone());
+            let mut first = select;
+            first.limit = Some(crate::query::tree::Expr::Literal(
+                crate::query::tree::Literal::Int(1),
+            ));
+            self.out.queries.push(QueryInfo {
+                compiled: Compiled {
+                    rows,
+                    first: crate::query::Query::Rows(first),
+                },
+                places: Vec::new(),
+            });
+            self.out.computed.insert(
+                (id, "tableOf".to_string()),
+                Const::Fields(vec![Const::Int(index as i128), Const::Array(Vec::new())]),
+            );
+        }
+        let reader = QueryReader;
+        for loaded in &self.res.files {
+            self.file = loaded.id;
+            for item in &loaded.module.items {
+                self.lambdas_in_item(item, &reader);
+            }
+        }
+        self.file = 0;
+        for item in &module.items {
+            self.lambdas_in_item(item, &reader);
+        }
+    }
+
+    fn lambdas_in_item(&mut self, item: &Item, reader: &QueryReader) {
+        match &item.kind {
+            ItemKind::Let(l) => {
+                self.lambdas_in(&l.value, reader);
+                if let Some(e) = &l.else_block {
+                    self.lambdas_in(e, reader);
+                }
+            }
+            ItemKind::LetRec(bindings) => {
+                for b in bindings {
+                    self.lambdas_in(&b.value, reader);
+                }
+            }
+            ItemKind::Module { items, .. } | ItemKind::Impl { items, .. } => {
+                for item in items {
+                    self.lambdas_in_item(item, reader);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The function of `reader` that `callee` names, if it names one.
+    fn reader_function(&self, callee: &Expr, reader: &QueryReader) -> Option<&'static str> {
+        let ExprKind::Var(path) = &callee.kind else {
+            return None;
+        };
+        let id = *self.res.uses.get(&path.last().span)?;
+        let def = self.res.def(id);
+        if !self.res.stdlib_files.contains(&def.file)
+            || self
+                .res
+                .file_modules
+                .get(def.file as usize)
+                .map(String::as_str)
+                != Some(reader.module())
+        {
+            return None;
+        }
+        reader.functions().iter().copied().find(|f| *f == def.name)
+    }
+
+    /// Finds the calls of `reader`'s functions in `expr`.
+    fn lambdas_in(&mut self, expr: &Expr, reader: &QueryReader) {
+        let call = match &expr.kind {
+            ExprKind::Call { callee, .. } => Some(callee.as_ref()),
+            ExprKind::Pipe { func, .. } => Some(func.as_ref()),
+            _ => None,
+        };
+        if let Some(callee) = call {
+            if self.reader_function(callee, reader).is_some() {
+                self.read_call(expr, reader);
+                return;
+            }
+        }
+        if let ExprKind::Var(_) = &expr.kind {
+            if let Some(function) = self.reader_function(expr, reader) {
+                self.report(
+                    Diagnostic::error(
+                        format!("`Query.{function}` must be called directly"),
+                        expr.span,
+                    )
+                    .with_label("used here as a value")
+                    .with_help(format!(
+                        "call it with its lambda written in the call: `Query.{function}(q, ...)`"
+                    )),
+                );
+            }
+            return;
+        }
+        for child in children(expr) {
+            self.lambdas_in(child, reader);
+        }
+    }
+
+    /// Reads the call `expr` and the chain it ends, runs the reader, and
+    /// looks for other calls in what the program computes for it.
+    fn read_call(&mut self, expr: &Expr, reader: &QueryReader) {
+        let mut build = Build {
+            places: Vec::new(),
+            scopes: Vec::new(),
+        };
+        let node = self.node(expr, &mut build, reader);
+        let mut reports = Vec::new();
+        let read = reader.read(&node, &mut reports);
+        for report in &reports {
+            let span = build.places[report.at.0 as usize];
+            self.layer_lambda_report(report, span);
+        }
+        // Calls in the parts the program computes are read on their own.
+        let mut outer = Vec::new();
+        node.walk(&mut |n| {
+            if n.kind == NodeKind::Outer {
+                outer.push(build.places[n.id.0 as usize]);
+            }
+        });
+        if let Some(read) = read {
+            if reports.is_empty() {
+                let index = self.out.queries.len();
+                self.out.queries.push(QueryInfo {
+                    compiled: read.value,
+                    places: build.places.clone(),
+                });
+                let params = (read.params.iter())
+                    .map(|id| build.places[id.0 as usize])
+                    .collect();
+                self.out.query_uses.insert(
+                    expr.span,
+                    QueryUse {
+                        query: index,
+                        params,
+                    },
+                );
+            }
+        }
+        let spans: HashSet<Span> = outer.into_iter().collect();
+        let mut found = Vec::new();
+        find_spans(expr, &spans, &mut found);
+        for e in found {
+            self.lambdas_in(e, reader);
+        }
+    }
+
+    fn layer_lambda_report(&mut self, report: &Report, span: Span) {
+        let mut diagnostic = Diagnostic::error(report.message.clone(), span);
+        if !report.label.is_empty() {
+            diagnostic = diagnostic.with_label(report.label.clone());
+        }
+        if !report.help.is_empty() {
+            diagnostic = diagnostic.with_help(report.help.clone());
+        }
+        self.report(diagnostic);
+    }
+
+    fn new_node(&mut self, expr: &Expr, kind: NodeKind, build: &mut Build) -> Node {
+        let id = NodeId(build.places.len() as u32);
+        build.places.push(expr.span);
+        let known = self.out.expr_types.get(&expr.span).cloned().or_else(|| {
+            // A punned field of a record has the type of its variable.
+            let ExprKind::Var(path) = &expr.kind else {
+                return None;
+            };
+            let id = self.res.uses.get(&path.last().span)?;
+            self.out.def_types.get(id).map(|s| s.ty.clone())
+        });
+        let ty = match known {
+            Some(ty) => self.type_shape(&ty),
+            None => TypeShape::Unknown,
+        };
+        Node { id, ty, kind }
+    }
+
+    /// Whether `expr` names a parameter of the lambdas around.
+    fn names_param(&self, expr: &Expr, build: &Build) -> bool {
+        let params: HashSet<DefId> = build.scopes.iter().flatten().copied().collect();
+        if params.is_empty() {
+            return false;
+        }
+        let mut found = false;
+        uses_in(expr, &mut |span| {
+            if let Some(id) = self.res.uses.get(&span) {
+                if params.contains(id) {
+                    found = true;
+                }
+            }
+        });
+        found
+    }
+
+    /// Whether `expr` holds a call of a reader's function.
+    fn has_read(&self, expr: &Expr, reader: &QueryReader) -> bool {
+        let callee = match &expr.kind {
+            ExprKind::Call { callee, .. } => Some(callee.as_ref()),
+            ExprKind::Pipe { func, .. } => Some(func.as_ref()),
+            _ => None,
+        };
+        if callee.is_some_and(|c| self.reader_function(c, reader).is_some()) {
+            return true;
+        }
+        children(expr).into_iter().any(|c| self.has_read(c, reader))
+    }
+
+    /// The node of `expr`.
+    fn node(&mut self, expr: &Expr, build: &mut Build, reader: &QueryReader) -> Node {
+        let kind = self.node_kind(expr, build, reader);
+        let node = self.new_node(expr, NodeKind::Other(""), build);
+        Node { kind, ..node }
+    }
+
+    fn node_kind(&mut self, expr: &Expr, build: &mut Build, reader: &QueryReader) -> NodeKind {
+        // A part that names no parameter is computed by the program, unless
+        // it is a literal, a table, or holds a call to read.
+        let literal = self.literal(expr);
+        if let Some(literal) = literal {
+            return NodeKind::Literal(literal);
+        }
+        if !self.names_param(expr, build) && !self.has_read(expr, reader) {
+            if let Some(derived) = self.derived(expr) {
+                return derived;
+            }
+            if !matches!(&expr.kind, ExprKind::Function(_))
+                && !is_some_of_literal(expr, |e| self.literal(e).is_some())
+            {
+                return NodeKind::Outer;
+            }
+        }
+        match &expr.kind {
+            ExprKind::Var(path) => {
+                let Some(id) = self.res.uses.get(&path.last().span).copied() else {
+                    return NodeKind::Other("a name");
+                };
+                for (depth, scope) in build.scopes.iter().rev().enumerate() {
+                    if let Some(index) = scope.iter().position(|p| *p == id) {
+                        return NodeKind::Param { depth, index };
+                    }
+                }
+                NodeKind::Outer
+            }
+            ExprKind::Field { value, name } => {
+                let value = self.node(value, build, reader);
+                NodeKind::Field(Box::new(value), name.text.clone())
+            }
+            ExprKind::Function(function) => self.lambda(expr, function, build, reader),
+            ExprKind::Record {
+                spread: Some(_), ..
+            } => NodeKind::Other("a record with `...`"),
+            ExprKind::Record { fields, .. } => self.record_node(expr, fields, build, reader),
+            ExprKind::Tuple(items) => NodeKind::Tuple(
+                items
+                    .iter()
+                    .map(|item| self.node(item, build, reader))
+                    .collect(),
+            ),
+            ExprKind::Unary { op, operand } => {
+                let op = match op {
+                    UnaryOp::Not => Unary::Not,
+                    UnaryOp::Neg => Unary::Neg,
+                };
+                NodeKind::Unary(op, Box::new(self.node(operand, build, reader)))
+            }
+            ExprKind::Binary { op, lhs, rhs, .. } => {
+                let op = binary(*op);
+                let (a, b) = (self.node(lhs, build, reader), self.node(rhs, build, reader));
+                NodeKind::Binary(op, Box::new(a), Box::new(b))
+            }
+            ExprKind::Call { callee, args } => self.call_node(callee, None, args, build, reader),
+            ExprKind::Pipe { value, func, args } => self.call_node(
+                func,
+                Some(value),
+                args.as_deref().unwrap_or_default(),
+                build,
+                reader,
+            ),
+            ExprKind::Constructor(path) => {
+                NodeKind::Literal(lambda::Literal::Name(path.last().text.clone()))
+            }
+            ExprKind::Block(_) => NodeKind::Other("a block"),
+            ExprKind::If { .. } => NodeKind::Other("an `if`"),
+            ExprKind::Switch { .. } => NodeKind::Other("a `switch`"),
+            ExprKind::Template(_) => NodeKind::Other("a template string"),
+            ExprKind::Index { .. } => NodeKind::Other("indexing"),
+            ExprKind::Array(_) => NodeKind::Other("an array"),
+            ExprKind::Try(_) => NodeKind::Other("`?`"),
+            _ => NodeKind::Other("this expression"),
+        }
+    }
+
+    /// The value a derive added that `expr` names, as `users`.
+    fn derived(&mut self, expr: &Expr) -> Option<NodeKind> {
+        let ExprKind::Var(path) = &expr.kind else {
+            return None;
+        };
+        let id = self.res.uses.get(&path.last().span)?;
+        let (ty, _) = self.out.derived_values.get(id)?.clone();
+        Some(NodeKind::Derived {
+            of: self.res.def(ty).name.clone(),
+            table: self.out.tables.get(&ty).cloned().map(Box::new),
+        })
+    }
+
+    fn literal(&self, expr: &Expr) -> Option<lambda::Literal> {
+        Some(match &expr.kind {
+            ExprKind::Int { digits, .. } => {
+                lambda::Literal::Int(crate::literal::int_magnitude(digits)??.try_into().ok()?)
+            }
+            ExprKind::Float { digits, .. } => {
+                lambda::Literal::Float(digits.replace('_', "").parse().ok()?)
+            }
+            // A negative number is one literal.
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => match self.literal(operand)? {
+                lambda::Literal::Int(n) => lambda::Literal::Int(-n),
+                lambda::Literal::Float(x) => lambda::Literal::Float(-x),
+                _ => return None,
+            },
+            ExprKind::String(s) => lambda::Literal::String(s.clone()),
+            ExprKind::Bool(b) => lambda::Literal::Bool(*b),
+            ExprKind::Constructor(path) => lambda::Literal::Name(path.last().text.clone()),
+            _ => return None,
+        })
+    }
+
+    fn lambda(
+        &mut self,
+        expr: &Expr,
+        function: &Function,
+        build: &mut Build,
+        reader: &QueryReader,
+    ) -> NodeKind {
+        let types = match self.out.expr_types.get(&expr.span).cloned() {
+            Some(ty) => match self.subst.resolve(&ty) {
+                Type::Fun(params, _) => params.into_iter().map(|p| p.ty).collect(),
+                _ => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        let mut ids = Vec::new();
+        let mut params = Vec::new();
+        for (i, param) in function.params.iter().enumerate() {
+            let ParamKind::Positional { pattern, .. } = &param.kind else {
+                return NodeKind::Other("a lambda with a labeled parameter");
+            };
+            let name = match &pattern.kind {
+                PatternKind::Var(name) => name,
+                _ => return NodeKind::Other("a lambda whose parameter is a pattern"),
+            };
+            let Some(id) = self.res.bindings.get(&name.span).copied() else {
+                return NodeKind::Other("a lambda");
+            };
+            ids.push(id);
+            let ty = match types.get(i) {
+                Some(ty) => self.type_shape(ty),
+                None => TypeShape::Unknown,
+            };
+            params.push((name.text.clone(), ty));
+        }
+        build.scopes.push(ids);
+        let body = self.node(&function.body, build, reader);
+        build.scopes.pop();
+        NodeKind::Lambda(Box::new(Lambda { params, body }))
+    }
+
+    fn record_node(
+        &mut self,
+        expr: &Expr,
+        fields: &[RecordField],
+        build: &mut Build,
+        reader: &QueryReader,
+    ) -> NodeKind {
+        if fields.iter().any(|f| f.optional) {
+            return NodeKind::Other("a record with `?`");
+        }
+        // The fields in the order the record's type declares them.
+        let declared: Vec<(String, bool, Type)> = match self.out.expr_types.get(&expr.span).cloned()
+        {
+            Some(ty) => match self.subst.resolve(&ty) {
+                Type::Con(TyCon::Named(id), args) => match self.out.types.get(&id) {
+                    Some(
+                        decl @ crate::types::TypeDecl {
+                            body: DeclBody::Record(fs),
+                            ..
+                        },
+                    ) => {
+                        let map = decl.args_map(&args);
+                        (fs.iter())
+                            .map(|f| {
+                                (
+                                    f.name.clone(),
+                                    f.optional,
+                                    crate::types::substitute(&f.ty, &map),
+                                )
+                            })
+                            .collect()
+                    }
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        let mut out = Vec::new();
+        for (name, optional, field_ty) in &declared {
+            match fields.iter().find(|f| &f.name.text == name) {
+                Some(field) => {
+                    let node = match &field.value {
+                        Some(value) => self.node(value, build, reader),
+                        None => {
+                            // Punned: `{name}` is `{name: name}`.
+                            let var = Expr {
+                                kind: ExprKind::Var(Path {
+                                    segments: vec![field.name.clone()],
+                                    span: field.name.span,
+                                }),
+                                span: field.name.span,
+                            };
+                            self.node(&var, build, reader)
+                        }
+                    };
+                    out.push((name.clone(), node));
+                }
+                None => {
+                    // An optional field left out is `None`.
+                    let id = NodeId(build.places.len() as u32);
+                    build.places.push(expr.span);
+                    let (ty, kind) = if *optional {
+                        let ty = Type::Con(TyCon::Option, vec![field_ty.clone()]);
+                        let none = lambda::Literal::Name("None".to_string());
+                        (self.type_shape(&ty), NodeKind::Literal(none))
+                    } else {
+                        (TypeShape::Unknown, NodeKind::Other("a field left out"))
+                    };
+                    out.push((name.clone(), Node { id, ty, kind }));
+                }
+            }
+        }
+        NodeKind::Record(out)
+    }
+
+    fn call_node(
+        &mut self,
+        callee: &Expr,
+        piped: Option<&Expr>,
+        args: &[Arg],
+        build: &mut Build,
+        reader: &QueryReader,
+    ) -> NodeKind {
+        let mut values: Vec<&Expr> = piped.into_iter().collect();
+        for arg in args {
+            match &arg.kind {
+                ArgKind::Positional(value) => values.push(value),
+                _ => return NodeKind::Other("a call with a labeled argument"),
+            }
+        }
+        if let ExprKind::Constructor(path) = &callee.kind {
+            return NodeKind::Constructor {
+                name: path.last().text.clone(),
+                args: values.iter().map(|v| self.node(v, build, reader)).collect(),
+            };
+        }
+        if let Some(function) = self.reader_function(callee, reader) {
+            let args = values.iter().map(|v| self.node(v, build, reader)).collect();
+            return NodeKind::Read { function, args };
+        }
+        let ExprKind::Var(path) = &callee.kind else {
+            return NodeKind::Other("a call of a function value");
+        };
+        let written: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+        let (function, stdlib) = match self.res.uses.get(&path.last().span) {
+            Some(&id) => {
+                let def = self.res.def(id);
+                if self.res.stdlib_files.contains(&def.file) {
+                    let module = self.res.file_modules[def.file as usize].clone();
+                    (format!("{module}.{}", def.name), true)
+                } else {
+                    (written.join("."), false)
+                }
+            }
+            None => (written.join("."), false),
+        };
+        NodeKind::Call {
+            function,
+            stdlib,
+            args: values.iter().map(|v| self.node(v, build, reader)).collect(),
+        }
+    }
+}
+
+/// `Some(literal)`.
+fn is_some_of_literal(expr: &Expr, is_literal: impl Fn(&Expr) -> bool) -> bool {
+    match &expr.kind {
+        ExprKind::Call { callee, args } => {
+            matches!(&callee.kind, ExprKind::Constructor(p) if p.last().text == "Some")
+                && args.len() == 1
+                && matches!(&args[0].kind, ArgKind::Positional(v) if is_literal(v))
+        }
+        _ => false,
+    }
+}
+
+fn binary(op: BinaryOp) -> Binary {
+    match op {
+        BinaryOp::Add => Binary::Add,
+        BinaryOp::Sub => Binary::Sub,
+        BinaryOp::Mul => Binary::Mul,
+        BinaryOp::Div => Binary::Div,
+        BinaryOp::Rem => Binary::Rem,
+        BinaryOp::Eq => Binary::Eq,
+        BinaryOp::NotEq => Binary::Ne,
+        BinaryOp::Lt => Binary::Lt,
+        BinaryOp::LtEq => Binary::Le,
+        BinaryOp::Gt => Binary::Gt,
+        BinaryOp::GtEq => Binary::Ge,
+        BinaryOp::And => Binary::And,
+        BinaryOp::Or => Binary::Or,
+        other => Binary::Other(other.as_str()),
+    }
+}
+
+/// The spans of the names `expr` uses: each variable, and each punned
+/// field of a record.
+fn uses_in(expr: &Expr, f: &mut dyn FnMut(Span)) {
+    match &expr.kind {
+        ExprKind::Var(path) => f(path.last().span),
+        ExprKind::Record { fields, .. } => {
+            for field in fields.iter().filter(|field| field.value.is_none()) {
+                f(field.name.span);
+            }
+        }
+        _ => {}
+    }
+    for child in children(expr) {
+        uses_in(child, f);
+    }
+}
+
+/// The expressions in `expr` whose spans are in `spans`, outermost.
+fn find_spans<'e>(expr: &'e Expr, spans: &HashSet<Span>, out: &mut Vec<&'e Expr>) {
+    if spans.contains(&expr.span) {
+        out.push(expr);
+        return;
+    }
+    for child in children(expr) {
+        find_spans(child, spans, out);
+    }
+}
+
+/// The expressions directly inside `expr`.
+pub fn children(expr: &Expr) -> Vec<&Expr> {
+    let mut out = Vec::new();
+    match &expr.kind {
+        ExprKind::Template(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(e) = part {
+                    out.push(e);
+                }
+            }
+        }
+        ExprKind::Block(body) => stmt_exprs(body, &mut out),
+        ExprKind::Record { spread, fields } => {
+            out.extend(spread.as_deref());
+            out.extend(fields.iter().filter_map(|f| f.value.as_ref()));
+        }
+        ExprKind::Function(function) => {
+            for param in &function.params {
+                if let ParamKind::Labeled {
+                    default: Some(ParamDefault::Value(e)),
+                    ..
+                } = &param.kind
+                {
+                    out.push(e);
+                }
+            }
+            out.push(&function.body);
+        }
+        ExprKind::Tuple(items) | ExprKind::Array(items) => out.extend(items),
+        ExprKind::Call { callee, args: a } => {
+            out.push(callee);
+            arg_exprs(a, &mut out);
+        }
+        ExprKind::Field { value, .. } => out.push(value),
+        ExprKind::Index { value, index } => {
+            out.push(value);
+            out.push(index);
+        }
+        ExprKind::Pipe {
+            value,
+            func,
+            args: a,
+        } => {
+            out.push(value);
+            out.push(func);
+            if let Some(a) = a {
+                arg_exprs(a, &mut out);
+            }
+        }
+        ExprKind::Try(e) | ExprKind::Unary { operand: e, .. } => out.push(e),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            out.push(lhs);
+            out.push(rhs);
+        }
+        ExprKind::Assign { target, value } => {
+            out.push(target);
+            out.push(value);
+        }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_branch,
+        } => {
+            out.push(cond);
+            out.push(then_block);
+            out.extend(else_branch.as_deref());
+        }
+        ExprKind::Switch { value, arms } => {
+            out.push(value);
+            for arm in arms {
+                out.extend(arm.guard.as_ref());
+                out.push(&arm.body);
+            }
+        }
+        ExprKind::For { iter, body, .. } => {
+            match iter {
+                ForIter::Range { start, end, .. } => {
+                    out.push(start);
+                    out.push(end);
+                }
+                ForIter::Each(e) => out.push(e),
+            }
+            out.push(body);
+        }
+        ExprKind::While { cond, body } => {
+            out.push(cond);
+            out.push(body);
+        }
+        ExprKind::Return(e) => out.extend(e.as_deref()),
+        _ => {}
+    }
+    out
+}
+
+fn stmt_exprs<'e>(stmts: &'e [Stmt], out: &mut Vec<&'e Expr>) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Let(l) => {
+                out.push(&l.value);
+                if let Some(e) = &l.else_block {
+                    out.push(e);
+                }
+            }
+            StmtKind::LetRec(bindings) => out.extend(bindings.iter().map(|b| &b.value)),
+            StmtKind::Expr(e) => out.push(e),
+            StmtKind::Open(_) => {}
+        }
+    }
+}
+
+fn arg_exprs<'e>(args: &'e [Arg], out: &mut Vec<&'e Expr>) {
+    for arg in args {
+        match &arg.kind {
+            ArgKind::Positional(e) => out.push(e),
+            ArgKind::Labeled { value: Some(e), .. } => out.push(e),
+            _ => {}
+        }
+    }
+}

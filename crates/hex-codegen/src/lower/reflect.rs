@@ -221,7 +221,7 @@ impl Builder<'_, '_> {
     }
 
     /// A new array of `element`s holding `values`.
-    fn array_of(&mut self, element: &Type, values: Vec<VarId>, at: Span) -> VarId {
+    pub(super) fn array_of(&mut self, element: &Type, values: Vec<VarId>, at: Span) -> VarId {
         let stored = self.cx.ty(element, at);
         let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
         let size = self.let_(U64, Value::Const(Const::Int(element_size(stored).into())));

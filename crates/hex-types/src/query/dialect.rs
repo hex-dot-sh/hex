@@ -1,13 +1,16 @@
 //! The dialects of SQL, behind one interface (D137, D140). What differs
 //! between databases is asked of a [`Dialect`]: how a name is quoted, the
 //! type of a column, what fills a column the database fills in, the checks
-//! a type needs, how a literal is written, and the `returning` clause. The
-//! rest is written once here: the DDL of a table ([`create_table`]) for
-//! `hex db` (T183), and later the queries (T180–T182). A new dialect
+//! a type needs, how a literal is written, the `returning` clause, and for
+//! the queries of `Query` (T180) parameters, `==` on NULL, sorting by
+//! bytes, `limit`, `exists` and the functions of strings. The rest is
+//! written once: the DDL of a table here ([`create_table`]) for `hex db`
+//! (T183), and the queries in [`super::sql`]. A new dialect
 //! implements the trait and touches nothing else, as the test dialect
 //! below shows.
 
 use super::table::{Column, ColumnKind, Literal, Table};
+use super::tree::{Base, Func};
 
 pub trait Dialect {
     /// Its name, for messages: `Postgres`.
@@ -49,6 +52,69 @@ pub trait Dialect {
         let names: Vec<String> = columns.iter().map(|c| self.quote(c)).collect();
         format!("returning {}", names.join(", "))
     }
+
+    // The queries of `Query` (T180, `super::sql`).
+
+    /// The `n`th parameter, from 1, whose value is a `base`.
+    fn param(&self, n: usize, base: &Base) -> String;
+
+    /// `a == b` (`!=` when `negated`), where NULL equals NULL: `==` on an
+    /// `option` in Hex.
+    fn same(&self, a: &str, b: &str, negated: bool) -> String {
+        let not = if negated { "" } else { "not " };
+        format!("{a} is {not}distinct from {b}")
+    }
+
+    /// `expr` sorted by its bytes, as Hex sorts strings.
+    fn bytes_order(&self, expr: &str) -> String {
+        expr.to_string()
+    }
+
+    /// The end of a select that keeps at most `limit` rows after skipping
+    /// `offset`.
+    fn limit_offset(&self, limit: Option<&str>, offset: Option<&str>) -> String {
+        let mut parts = Vec::new();
+        if let Some(limit) = limit {
+            parts.push(format!("limit {limit}"));
+        }
+        if let Some(offset) = offset {
+            parts.push(format!("offset {offset}"));
+        }
+        parts.join(" ")
+    }
+
+    /// `n`, or 0 when it is below zero.
+    fn at_least_zero(&self, n: &str) -> String {
+        format!("greatest({n}, 0)")
+    }
+
+    /// A UUID as text.
+    fn uuid_text(&self, value: &str) -> String {
+        value.to_string()
+    }
+
+    /// Whether the select `inner` has a row, as a select of one `bool`.
+    fn exists(&self, inner: &str) -> String {
+        format!("select exists ({inner})")
+    }
+
+    /// `func` of `args` (operands already written; `literals` has the
+    /// string literals among them), or `None` when the dialect has no form
+    /// for it: the program is then told so, naming the dialect.
+    fn func(&self, func: Func, args: &[String], literals: &[Option<&str>]) -> Option<String>;
+}
+
+/// `text` as a pattern of `like` that matches it alone, with `\` as the
+/// escape.
+pub fn like_escaped(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `text` as an SQL string literal.
@@ -86,6 +152,49 @@ impl Dialect for Postgres {
 
     fn generated(&self, column: &Column) -> Option<String> {
         column.generated.then(|| "gen_random_uuid()".to_string())
+    }
+
+    fn bytes_order(&self, expr: &str) -> String {
+        format!("{expr} collate \"C\"")
+    }
+
+    fn param(&self, n: usize, base: &Base) -> String {
+        // Postgres cannot always tell the type of a parameter, as in
+        // `$1 is null`, so each says it.
+        let ty = match base {
+            Base::Int => "bigint",
+            Base::Float => "double precision",
+            Base::String | Base::Enum(_) => "text",
+            Base::Bool => "boolean",
+            Base::Bytes => "bytea",
+            Base::Date => "timestamptz",
+            Base::Uuid => "uuid",
+        };
+        format!("${n}::{ty}")
+    }
+
+    fn uuid_text(&self, value: &str) -> String {
+        format!("{value}::text")
+    }
+
+    fn func(&self, func: Func, args: &[String], literals: &[Option<&str>]) -> Option<String> {
+        // A literal pattern is a `like`, which an index on the column (in
+        // bytes, `collate "C"`) serves; a parameter is a function of it.
+        let like =
+            |pattern: String| Some(format!("{} like {} escape '\\'", args[0], string(&pattern)));
+        let literal = literals.get(1).copied().flatten();
+        match (func, literal) {
+            (Func::StartsWith, Some(p)) => like(format!("{}%", like_escaped(p))),
+            (Func::EndsWith, Some(p)) => like(format!("%{}", like_escaped(p))),
+            (Func::Includes, Some(p)) => like(format!("%{}%", like_escaped(p))),
+            (Func::StartsWith, None) => Some(format!("starts_with({}, {})", args[0], args[1])),
+            (Func::EndsWith, None) => Some(format!(
+                "right({}, length({})) = {}",
+                args[0], args[1], args[1]
+            )),
+            (Func::Includes, None) => Some(format!("strpos({}, {}) > 0", args[0], args[1])),
+            (Func::Lower, _) => Some(format!("lower({})", args[0])),
+        }
     }
 }
 
@@ -132,6 +241,47 @@ impl Dialect for Sqlite {
             Literal::Float(x) => format!("{x:?}"),
             Literal::String(s) | Literal::Constructor(s) => string(s),
         }
+    }
+
+    fn param(&self, n: usize, _base: &Base) -> String {
+        format!("?{n}")
+    }
+
+    fn same(&self, a: &str, b: &str, negated: bool) -> String {
+        format!("{a} is {}{b}", if negated { "not " } else { "" })
+    }
+
+    fn limit_offset(&self, limit: Option<&str>, offset: Option<&str>) -> String {
+        match (limit, offset) {
+            // SQLite has no offset without a limit; -1 is none.
+            (None, Some(offset)) => format!("limit -1 offset {offset}"),
+            (Some(limit), Some(offset)) => format!("limit {limit} offset {offset}"),
+            (Some(limit), None) => format!("limit {limit}"),
+            (None, None) => String::new(),
+        }
+    }
+
+    fn at_least_zero(&self, n: &str) -> String {
+        format!("max({n}, 0)")
+    }
+
+    fn func(&self, func: Func, args: &[String], _literals: &[Option<&str>]) -> Option<String> {
+        // SQLite's `like` ignores the case of ASCII letters, so strings are
+        // compared by their characters instead, which `length` and
+        // `substr` count alike.
+        let (s, p) = (&args[0], args.get(1));
+        Some(match func {
+            Func::StartsWith => {
+                let p = p?;
+                format!("substr({s}, 1, length({p})) = {p}")
+            }
+            Func::EndsWith => {
+                let p = p?;
+                format!("length({s}) >= length({p}) and substr({s}, length({s}) - length({p}) + 1) = {p}")
+            }
+            Func::Includes => format!("instr({s}, {}) > 0", p?),
+            Func::Lower => format!("lower({s})"),
+        })
     }
 }
 
@@ -215,6 +365,19 @@ mod tests {
 
         fn generated(&self, column: &Column) -> Option<String> {
             column.generated.then(|| "UUID()".to_string())
+        }
+
+        fn func(
+            &self,
+            _func: Func,
+            _args: &[String],
+            _literals: &[Option<&str>],
+        ) -> Option<String> {
+            None
+        }
+
+        fn param(&self, n: usize, _base: &Base) -> String {
+            format!("?{n}")
         }
     }
 

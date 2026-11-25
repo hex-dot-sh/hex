@@ -20,7 +20,11 @@
 //!   program as a value ([`Const`]). `Query.Table` asks for that one too,
 //!   and for [`Capability::NewTypes`]: names it adds to the module of the
 //!   type ([`NewName`]), which the resolver declares before any type is
-//!   checked, and the fields of the new types ([`NewType`]).
+//!   checked, and the fields of the new types ([`NewType`]);
+//! - tier 4 reads lambdas as trees ([`lambda`], [`Capability::ReadLambdas`],
+//!   T180): a [`lambda::Reader`] names the functions of its module whose
+//!   calls it reads, and is given each as plain data. `Query` reads the
+//!   chains of its calls with it (`query/lambdas.rs`).
 //!
 //! The rules of a derive stay in its own module (`reflect/route.rs`, and
 //! `query/table.rs` for `Query.Table`, T179), so the checker and the code
@@ -31,6 +35,7 @@
 //! derives (`Json`, `Sql`, `Flag`, `From`) are not on this layer yet
 //! (D112).
 
+pub mod lambda;
 pub mod route;
 
 use crate::resolve::Place;
@@ -161,7 +166,9 @@ pub enum Capability {
     /// in M7), and values that hold what the derive computed for the type
     /// ([`NewKind::Value`]). For `Query.Table`: `userInsert` and `users`.
     NewTypes,
-    /// Tier 4: read lambdas as trees (for `Query`).
+    /// Tier 4: read lambdas as trees ([`lambda`]), for `Query` (T180).
+    /// A [`lambda::Reader`] has it by being one: it is asked for no
+    /// derive.
     ReadLambdas,
 }
 

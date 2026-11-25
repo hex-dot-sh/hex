@@ -72,6 +72,7 @@ use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 mod flags;
 mod fuzz;
 mod json;
+pub mod lambdas;
 mod reflect;
 mod sql;
 
@@ -175,6 +176,13 @@ pub struct Checked {
     /// ran on and the function of the trait's module whose computed value
     /// they hold: `users` is `(user, "tableOf")`.
     pub derived_values: HashMap<DefId, (DefId, String)>,
+    /// The queries read from chains of `Query.*` calls and from tables
+    /// (T180, D150 tier 4), without a dialect: the code generator writes
+    /// each one's SQL for the dialects the program runs queries on.
+    pub queries: Vec<lambdas::QueryInfo>,
+    /// Where a chain of `Query.*` calls is built, by the span of its last
+    /// call.
+    pub query_uses: HashMap<Span, lambdas::QueryUse>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -259,6 +267,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     checker.file = 0;
     checker.subst.transparent.clear();
     checker.items(&module.items);
+    checker.read_lambdas(module);
     let closures = escape::analyze(module, res);
     let mut checked = checker.finish();
     checked.keeps = closures.keeps;

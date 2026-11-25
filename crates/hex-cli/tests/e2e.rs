@@ -13781,7 +13781,145 @@ pub let main = (_args: array<string>): result<unit, string> => {
     assert_eq!(run.status, 0);
     assert_eq!(
         run.stdout,
-        "{name: \"users\", columns: [\"id\", \"email\", \"status\", \"joined_at\"]}\ntrue\n\
-         {name: \"t\", columns: [\"id\", \"owner\", \"seen\"]}\nana@example.com None None\nNone\n"
+        "{queryNumber: 0, queryArgs: []}\ntrue\n{queryNumber: 1, queryArgs: []}\n\
+         ana@example.com None None\nNone\n"
     );
+}
+
+/// A database that prints each statement it is given and has no rows,
+/// for any dialect: what `Query` sends, without a server.
+const PRINTING_DATABASE: &str = r#"let printing = (dialect: string): Sql.t<'d> => {
+  dialect,
+  execute: (sql, args, _) => {
+    Console.log(`${dialect}: ${sql} ${args}`)
+    Ok({columns: [], rows: [], rowsAffected: 0, lastInsertRowid: None})
+  },
+  executeMultiple: _ => Ok(),
+  begin: () => Error(Sql.Connection("no")),
+  close: () => (),
+}
+"#;
+
+#[test]
+fn queries_are_written_for_the_dialect_of_the_database() {
+    // T180 (D140 point 5): the first experiment of the plan. One query,
+    // run on a `Postgres.t`, a `Sqlite.t` and through a function generic
+    // in the database, is written in the dialect of each when the program
+    // is built; also when it is built again from the cache (D69), where a
+    // changed lambda gives its new SQL.
+    let dir = workdir("querydialects");
+    let program = |filter: &str| {
+        format!(
+            "@deriving(Query.Table)\n@name(\"users\")\ntype user = {{@primary id: int, name: string, age: int}}\n\
+             {PRINTING_DATABASE}\n\
+             let adults = (minAge: int) => users->Query.filter({filter})\n\
+             let run = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {{\n  \
+               let rows = db->Query.all(adults(18))?\n  Console.log(Array.length(rows))\n  Ok()\n}}\n\
+             pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {{\n  \
+               let pg: Postgres.t = printing(\"postgres\")\n  \
+               let lite: Sqlite.t = printing(\"sqlite\")\n  \
+               let _ = pg->Query.first(adults(21))?\n  \
+               let _ = lite->Query.all(adults(21))?\n  \
+               run(pg)?\n  run(lite)\n}}\n"
+        )
+    };
+    std::fs::write(dir.join("app.hex"), program("u => u.age >= minAge")).unwrap();
+    let columns = "select \"id\", \"name\", \"age\" from \"users\"";
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        format!(
+            "postgres: {columns} where \"age\" >= $1::bigint limit 1 [Int(21)]\n\
+             sqlite: {columns} where \"age\" >= ?1 [Int(21)]\n\
+             postgres: {columns} where \"age\" >= $1::bigint [Int(18)]\n0\n\
+             sqlite: {columns} where \"age\" >= ?1 [Int(18)]\n0\n"
+        )
+    );
+    if release() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    assert!(dir.join("target/cache/app").is_file());
+    let first = std::fs::read(dir.join("app")).unwrap();
+    std::fs::write(dir.join("app.hex"), program("u => u.name != \"x\"")).unwrap();
+    let changed = build_and_run(&dir, "app.hex");
+    assert!(
+        changed.starts_with(&format!(
+            "postgres: {columns} where \"name\" <> 'x' limit 1 []\n"
+        )),
+        "{changed}"
+    );
+    // A literal of the same length: the same code, other text.
+    std::fs::write(dir.join("app.hex"), program("u => u.name != \"y\"")).unwrap();
+    let changed = build_and_run(&dir, "app.hex");
+    assert!(
+        changed.contains(
+            "sqlite: select \"id\", \"name\", \"age\" from \"users\" where \"name\" <> 'y' []"
+        ),
+        "{changed}"
+    );
+    std::fs::write(dir.join("app.hex"), program("u => u.age >= minAge")).unwrap();
+    build_and_run(&dir, "app.hex");
+    assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_query_needs_a_database_with_a_dialect() {
+    // T180 (D140 point 5): `Query` on a database whose driver the compiler
+    // knows no dialect for is an error where it runs.
+    let dir = workdir("querynodialect");
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        format!(
+            "@deriving(Query.Table)\ntype item = {{@primary id: int}}\n\
+             type mine = Mine\n{PRINTING_DATABASE}\n\
+             pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {{\n  \
+               let db: Sql.t<mine> = printing(\"mine\")\n  \
+               let _ = db->Query.all(item)?\n  Ok()\n}}\n"
+        ),
+    )
+    .unwrap();
+    let built = hex_build(&dir, &file);
+    let (_, stderr) = text(&built);
+    assert!(!built.status.success());
+    assert!(
+        stderr.contains("error: `Query` cannot run on a `Sql.t<mine>`\n")
+            && stderr.contains("app.hex:17:11"),
+        "{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queries_give_what_arrays_give() {
+    // T180 (D102): the queries of `query_cases/people.hex`, run by SQLite
+    // and by `Array` on random rows (`-fuzz`, T138), give the same: filters
+    // with options, variants and strings (`like` characters among them),
+    // sorts, `take` and `skip` before a filter, `map`, `count`, `exists`
+    // and `Query.first`. `scripts/postgres.sh` runs them on PostgreSQL.
+    let dir = workdir("queryfuzz");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"queries\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    for (name, text) in [
+        ("main.hex", include_str!("query_cases/main.hex")),
+        ("people.hex", include_str!("query_cases/people.hex")),
+        (
+            "people.test.hex",
+            include_str!("query_cases/people.test.hex"),
+        ),
+    ] {
+        std::fs::write(dir.join("src").join(name), text).unwrap();
+    }
+    let fuzzed = hex_test_in(&dir, &["-fuzz", "Queries", "-fuzztime", "1000x"]);
+    assert_eq!(
+        fuzzed.stdout, "fuzzQueries  1000 runs, no failure\nok    queries  1 test  <t>\n",
+        "{}",
+        fuzzed.stderr
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,0 +1,15 @@
+let fuzzQueries = (raw: array<(int, int, bool, option<int>, int, int)>, n: int, k: int, part: int) => {
+  let rows = People.rowsOf(raw)
+  let checked = switch Sqlite.connect("sqlite::memory:") {
+  | Ok(db) =>
+    switch People.fill(db, rows) {
+    | Ok() => People.compareAll(db, rows, n % 120, k % 30, People.word(part))
+    | Error(e) => Error(Sql.message(e))
+    }
+  | Error(e) => Error(Sql.message(e))
+  }
+  switch checked {
+  | Ok() => ()
+  | Error(why) => Test.error(why)
+  }
+}

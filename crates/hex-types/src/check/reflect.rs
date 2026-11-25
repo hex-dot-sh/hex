@@ -240,7 +240,21 @@ impl Checker<'_> {
                 NewKind::Value { ty, function } => {
                     let found = (self.module_members(trait_id)).and_then(|m| m.get(Ns::Type, ty));
                     let ty = match found {
-                        Some(ty) => Type::Con(TyCon::Named(ty), vec![row.clone()]),
+                        // Another name for a type stands for it: `table<'a>`
+                        // is `query<'a>` (T180).
+                        Some(ty) => match self.out.types.get(&ty) {
+                            Some(
+                                decl @ TypeDecl {
+                                    body: DeclBody::Alias(body),
+                                    opaque: false,
+                                    ..
+                                },
+                            ) => crate::types::substitute(
+                                body,
+                                &decl.args_map(std::slice::from_ref(&row)),
+                            ),
+                            _ => Type::Con(TyCon::Named(ty), vec![row.clone()]),
+                        },
                         None => Type::Error,
                     };
                     self.out.def_types.insert(new, Scheme::mono(ty));
@@ -561,7 +575,7 @@ impl Checker<'_> {
     }
 
     /// `ty` as a derive sees it.
-    fn type_shape(&mut self, ty: &Type) -> TypeShape {
+    pub(super) fn type_shape(&mut self, ty: &Type) -> TypeShape {
         let ty = self.subst.resolve(ty);
         match &ty {
             Type::Error => TypeShape::Unknown,

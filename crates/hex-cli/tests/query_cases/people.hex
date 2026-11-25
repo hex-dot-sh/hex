@@ -1,0 +1,173 @@
+// The same queries run by `Query` and by `Array` (T180).
+
+pub type level = Low | Mid | High
+
+@deriving(Query.Table)
+@name("people")
+pub type person = {
+  @primary id: int,
+  name: string,
+  age: int,
+  active: bool,
+  nick?: string,
+  bonus: option<int>,
+  level: level,
+}
+
+pub type older = {key: int, older: int, level: level}
+
+let letters = ["a", "B", "%", "_", "\\", "é"]
+
+/** A short name made of letters that `like` and `lower` treat apart. */
+pub let word = (seed: int): string => {
+  let mut n = if seed < 0 { -(seed + 1) } else { seed }
+  let mut out = ""
+  let mut left = n % 4
+  while left > 0 {
+    out = `${out}${letters->Array.at(n % 6)->Option.getOr("a")}`
+    n = n / 6
+    left = left - 1
+  }
+  out
+}
+
+pub let rowsOf = (raw: array<(int, int, bool, option<int>, int, int)>): array<person> =>
+  raw->Array.mapWithIndex(((name, age, active, nick, bonus, level), i) => {
+    id: i,
+    name: word(name),
+    age: age % 100,
+    active,
+    nick: ?(nick->Option.map(word)),
+    bonus: if bonus % 3 == 0 { None } else { Some(bonus % 50) },
+    level: switch (if level < 0 { -(level + 1) } else { level }) % 3 {
+    | 0 => Low
+    | 1 => Mid
+    | _ => High
+    },
+  })
+
+let levelName = (l: level): string =>
+  switch l {
+  | Low => "Low"
+  | Mid => "Mid"
+  | High => "High"
+  }
+
+/** Makes the table on `db` and fills it with `rows`. */
+pub let fill = (db: Sql.t<'d>, rows: array<person>): result<unit, Sql.sqlError> => {
+  let (int, bool) = if db.dialect == "postgres" { ("bigint", "boolean") } else { ("integer", "integer") }
+  db->Sql.executeMultiple("drop table if exists people")?
+  db->Sql.executeMultiple(
+    `create table people (id ${int} primary key, name text not null, age ${int} not null, active ${bool} not null, nick text, bonus ${int}, level text not null)`,
+  )?
+  let insert = if db.dialect == "postgres" {
+    "insert into people values ($1, $2, $3, $4, $5, $6, $7)"
+  } else {
+    "insert into people values (?, ?, ?, ?, ?, ?, ?)"
+  }
+  for p in rows {
+    let nick = switch p.nick { | Some(s) => Sql.Text(s) | None => Sql.Null }
+    let bonus = switch p.bonus { | Some(b) => Sql.Int(b) | None => Sql.Null }
+    let args = [Sql.Int(p.id), Sql.Text(p.name), Sql.Int(p.age), Sql.Bool(p.active), nick, bonus, Sql.Text(levelName(p.level))]
+    let _ = db->Sql.execute(insert, args)?
+  }
+  Ok()
+}
+
+let byId = (a: person, b: person) => compare(a.id, b.id)
+
+let run = (q: result<'a, Sql.sqlError>): result<'a, string> => q->Result.mapError(Sql.message)
+
+let first = (xs: array<'a>, n: int): array<'a> => xs->Array.slice(0, Math.max(n, 0))
+let after = (xs: array<'a>, n: int): array<'a> => xs->Array.slice(Math.max(n, 0), Array.length(xs))
+
+let differ = (what: string, got: 'a, want: 'a): result<unit, string> where 'a: Eq, 'a: Show =>
+  if got == want { Ok() } else { Error(`${what}: ${got} from the database, ${want} from the array`) }
+
+/**
+Runs each query on `db`, which holds `rows`, and on `rows`, and gives the
+first that differ.
+*/
+pub let compareAll = (
+  db: Sql.t<'d>,
+  rows: array<person>,
+  n: int,
+  k: int,
+  part: string,
+): result<unit, string> => {
+  let sorted = (xs: array<person>) => xs->Array.toSorted(byId)
+
+  let got = db->Query.all(people->Query.filter(p => p.age >= n && p.active))->run?
+  differ("filter", got->sorted, rows->Array.filter(p => p.age >= n && p.active))?
+
+  let got = db->Query.all(
+    people->Query.filter(p => String.includes(p.name, part) || String.startsWith(p.name, part) && !String.endsWith(p.name, "%")),
+  )->run?
+  let want = rows->Array.filter(p =>
+    String.includes(p.name, part) || String.startsWith(p.name, part) && !String.endsWith(p.name, "%"))
+  differ("strings", got->sorted, want)?
+
+  let got = db->Query.all(people->Query.filter(p => String.toLowerCase(p.name) == String.toLowerCase(part)))->run?
+  differ("lower", got->sorted, rows->Array.filter(p => String.toLowerCase(p.name) == String.toLowerCase(part)))?
+
+  let got = db->Query.all(
+    people->Query.sortBy(p => p.id, Query.Asc)->Query.sortBy(p => p.nick, Query.Asc)->Query.take(k),
+  )->run?
+  let want = rows
+    ->Array.toSorted((a, b) => compare((a.nick, a.id), (b.nick, b.id)))
+    ->first(k)
+  differ("sort options", got, want)?
+
+  let got = db->Query.all(
+    people->Query.sortBy(p => (p.level, p.name), Query.Desc)->Query.sortBy(p => p.bonus, Query.Desc),
+  )->run?
+  let want = rows->Array.toSorted((a, b) =>
+    compare((b.bonus, b.level, b.name), (a.bonus, a.level, a.name)))
+  differ("sort variants", got->Array.map(p => (p.bonus, p.level, p.name)), want->Array.map(p => (p.bonus, p.level, p.name)))?
+
+  let some = Some(n % 50)
+  let got = db->Query.all(people->Query.filter(p => p.bonus < some || !(p.bonus >= Some(k)) && p.level > Low))->run?
+  differ("compare options", got->sorted, rows->Array.filter(p => p.bonus < some || !(p.bonus >= Some(k)) && p.level > Low))?
+
+  let got = db->Query.all(people->Query.filter(p => p.nick == None || p.bonus != some))->run?
+  differ("equal options", got->sorted, rows->Array.filter(p => p.nick == None || p.bonus != some))?
+
+  let got = db->Query.all(
+    people
+    ->Query.sortBy(p => p.id, Query.Desc)
+    ->Query.skip(n % 7 - 2)
+    ->Query.take(k)
+    ->Query.filter(p => p.age > n)
+    ->Query.sortBy(p => p.age, Query.Asc)
+    ->Query.take(3),
+  )->run?
+  let want = rows
+    ->Array.toSorted((a, b) => compare(b.id, a.id))
+    ->after(n % 7 - 2)
+    ->first(k)
+    ->Array.filter(p => p.age > n)
+    ->Array.toSorted((a, b) => compare(a.age, b.age))
+    ->first(3)
+  differ("limits", got, want)?
+
+  let got = db->Query.all(
+    people
+    ->Query.map(p => {key: p.id, older: p.age + k, level: p.level})
+    ->Query.filter(o => o.older * 2 > n - o.key),
+  )->run?
+  let want = rows
+    ->Array.map(p => {key: p.id, older: p.age + k, level: p.level})
+    ->Array.filter(o => o.older * 2 > n - o.key)
+  differ("map", got->Array.toSorted((a, b) => compare(a.key, b.key)), want)?
+
+  let got = db->Query.first(people->Query.filter(p => p.age < n)->Query.count)->run?
+  differ("count", got, Some(rows->Array.filter(p => p.age < n)->Array.length))?
+
+  let got = db->Query.first(people->Query.filter(p => p.name == part)->Query.exists)->run?
+  differ("exists", got, Some(rows->Array.some(p => p.name == part)))?
+
+  let got = db->Query.first(people->Query.sortBy(p => (p.age, p.id), Query.Desc))->run?
+  let want = rows->Array.toSorted((a, b) => compare((b.age, b.id), (a.age, a.id)))->Array.at(0)
+  differ("first", got, want)?
+  Ok()
+}

@@ -1,0 +1,825 @@
+//! The reader of the lambdas of `Query` (tier 4 of the reflection layer,
+//! D150; T180): a chain of `Query.*` calls, read as a tree by the layer,
+//! becomes a [`Query`] without a dialect, or reports at the expression it
+//! cannot translate.
+//!
+//! - A chain starts at a table (`users`) and goes on with `filter`,
+//!   `sortBy`, `take`, `skip` and `map`, and may end with `count` or
+//!   `exists`.
+//! - Each lambda is translated with its parameter standing for the row so
+//!   far ([`Row`]): after `map`, the row is what the lambda built, so a
+//!   later `filter` reads the expressions `map` wrote.
+//! - What cannot be added to the select so far without changing what it
+//!   means (a `filter` or a `sortBy` after `take`) puts that select inside
+//!   a new one ([`wrap`]), which sorts as the inner one did.
+//! - A value from outside the lambdas is a parameter, never text in the
+//!   SQL; a literal is written in the SQL.
+//! - Hex's meaning is kept: `==` on an `option` holds for two `None`s,
+//!   `None` sorts and compares before any `Some`, strings by bytes, a
+//!   variant by the order of its constructors.
+
+use super::table::{ColumnKind, Table};
+use super::tree::*;
+use crate::reflect::lambda::{
+    self, Binary, Lambda, Node, NodeId, NodeKind, Read, Reader, Report, Unary,
+};
+use crate::reflect::TypeShape;
+
+/// The functions of `Query` whose calls are read as trees.
+pub const FUNCTIONS: &[&str] = &[
+    "filter", "sortBy", "take", "skip", "map", "count", "exists", "find",
+];
+
+/// A chain of `Query.*` calls, ready for the dialects: its rows, and the
+/// same query for `Query.first` (at most one row).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compiled {
+    pub rows: Query,
+    pub first: Query,
+}
+
+pub struct QueryReader;
+
+impl Reader for QueryReader {
+    type Output = Compiled;
+
+    fn module(&self) -> &'static str {
+        "Query"
+    }
+
+    fn functions(&self) -> &'static [&'static str] {
+        FUNCTIONS
+    }
+
+    fn read(&self, call: &Node, reports: &mut Vec<Report>) -> Option<Read<Compiled>> {
+        let mut cx = Cx {
+            reports,
+            params: Vec::new(),
+            names: 0,
+        };
+        let rows = cx.query(call)?;
+        let first = match &rows {
+            Query::Rows(select) => {
+                Query::Rows(cx.take(select.clone(), Expr::Literal(Literal::Int(1))))
+            }
+            other => other.clone(),
+        };
+        Some(Read {
+            value: Compiled { rows, first },
+            params: cx.params,
+        })
+    }
+}
+
+struct Cx<'r> {
+    reports: &'r mut Vec<Report>,
+    /// The nodes whose values are the parameters, in order.
+    params: Vec<NodeId>,
+    /// How many selects were put inside another, for their names.
+    names: usize,
+}
+
+/// Why a translation stopped: it was reported.
+struct Failed;
+
+type Out<T> = Result<T, Failed>;
+
+/// The help of an expression the database cannot run.
+const AFTER_ALL: &str = "call it on the rows `Query.all` returns, after the query has run";
+
+impl Cx<'_> {
+    fn report(&mut self, report: Report) -> Failed {
+        self.reports.push(report);
+        Failed
+    }
+
+    /// The query of a chain of calls.
+    fn query(&mut self, node: &Node) -> Option<Query> {
+        let NodeKind::Read { function, args } = &node.kind else {
+            return None;
+        };
+        let made = match *function {
+            "count" => self.select(&args[0]).map(Query::Count),
+            "exists" => self.select(&args[0]).map(Query::Exists),
+            _ => self.select(node).map(Query::Rows),
+        };
+        made.ok()
+    }
+
+    /// The select a node of a chain stands for.
+    fn select(&mut self, node: &Node) -> Out<Select> {
+        match &node.kind {
+            NodeKind::Derived {
+                table: Some(table), ..
+            } => Ok(table_select(table)),
+            NodeKind::Read { function, args } => self.step(node, function, args),
+            NodeKind::Outer => Err(self.report(
+                Report::new(
+                    node.id,
+                    "this query is not written out here",
+                    "a query from a value",
+                )
+                .help(
+                    "write the chain from its table in one expression, as in \
+                     `users->Query.filter(...)->Query.take(10)`; queries put \
+                     together from values come later (T181)",
+                ),
+            )),
+            _ => Err(self.report(
+                Report::new(node.id, "this is not a query", "not a table or a query")
+                    .help("start from the table of a record with `@deriving(Query.Table)`"),
+            )),
+        }
+    }
+
+    fn step(&mut self, node: &Node, function: &str, args: &[Node]) -> Out<Select> {
+        if matches!(function, "count" | "exists") {
+            return Err(self.report(
+                Report::new(
+                    node.id,
+                    format!("`Query.{function}` gives one row, and nothing can follow it"),
+                    "used as the start of another query",
+                )
+                .help(format!(
+                    "run it with `Query.first`, or write `Query.{function}` last"
+                )),
+            ));
+        }
+        if function == "find" {
+            return Err(self.report(
+                Report::new(
+                    node.id,
+                    "`Query.find` is not translated yet",
+                    "comes with T181",
+                )
+                .help("use `Query.filter` with `Query.first` for now"),
+            ));
+        }
+        let source = self.select(&args[0])?;
+        match function {
+            "filter" => {
+                let mut select = self.unlimited(source);
+                let lambda = self.lambda(&args[1])?;
+                let cond = self.with_row(lambda, &select.row, |cx, body| cx.condition(body))?;
+                select.filters.push(cond);
+                Ok(select)
+            }
+            "sortBy" => {
+                let mut select = self.unlimited(source);
+                let desc = self.direction(&args[2])?;
+                let lambda = self.lambda(&args[1])?;
+                let key = self.with_row(lambda, &select.row, |cx, body| cx.row(body))?;
+                let mut keys = Vec::new();
+                for (_, expr, kind) in key.leaves() {
+                    keys.push(order_by(expr.clone(), kind, desc));
+                }
+                keys.extend(select.order);
+                select.order = keys;
+                Ok(select)
+            }
+            "take" => {
+                let n = self.count(&args[1])?;
+                Ok(self.take(source, n))
+            }
+            "skip" => {
+                let n = self.count(&args[1])?;
+                let mut select = if source.limit.is_some() || source.offset.is_some() {
+                    self.wrap(source)
+                } else {
+                    source
+                };
+                select.offset = Some(n);
+                Ok(select)
+            }
+            "map" => {
+                let mut select = source;
+                let lambda = self.lambda(&args[1])?;
+                select.row = self.with_row(lambda, &select.row, |cx, body| cx.row(body))?;
+                Ok(select)
+            }
+            _ => Err(self.report(Report::new(
+                node.id,
+                format!("`Query.{function}` is not translated"),
+                "not a function of a query",
+            ))),
+        }
+    }
+
+    /// `source` with at most `n` rows.
+    fn take(&mut self, source: Select, n: Expr) -> Select {
+        let mut select = if source.limit.is_some() {
+            self.wrap(source)
+        } else {
+            source
+        };
+        select.limit = Some(n);
+        select
+    }
+
+    /// `select`, or a select around it when it has a limit or an offset,
+    /// so that a filter or a sort added next applies to its rows.
+    fn unlimited(&mut self, select: Select) -> Select {
+        if select.limit.is_some() || select.offset.is_some() {
+            self.wrap(select)
+        } else {
+            select
+        }
+    }
+
+    /// A select of the rows of `inner`, sorted as `inner` was: its leaves
+    /// and its sort keys become columns of `inner`, named by their path.
+    fn wrap(&mut self, mut inner: Select) -> Select {
+        self.names += 1;
+        let name = format!("q{}", self.names);
+        let row = inner
+            .row
+            .map_leaves(&mut |path, _| Expr::Column(path.to_string()));
+        let mut hidden = Vec::new();
+        let order = inner
+            .order
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let alias = format!("order.{i}");
+                hidden.push((o.expr.clone(), alias.clone()));
+                Order {
+                    expr: Expr::Column(alias),
+                    ..o.clone()
+                }
+            })
+            .collect();
+        inner.hidden = hidden;
+        Select {
+            from: From::Select(Box::new(inner), name),
+            row,
+            hidden: Vec::new(),
+            filters: Vec::new(),
+            order,
+            limit: None,
+            offset: None,
+        }
+    }
+
+    fn lambda<'n>(&mut self, node: &'n Node) -> Out<&'n Lambda> {
+        match &node.kind {
+            NodeKind::Lambda(lambda) => Ok(lambda),
+            _ => Err(self.report(
+                Report::new(
+                    node.id,
+                    "this function is not written here",
+                    "a function value",
+                )
+                .help(
+                    "write the lambda in the call, as in `Query.filter(u => u.age > 18)`: \
+                         only a lambda written there can be translated to SQL",
+                ),
+            )),
+        }
+    }
+
+    /// `f` on the body of `lambda`, whose parameter is `row`.
+    fn with_row<T>(
+        &mut self,
+        lambda: &Lambda,
+        row: &Row,
+        f: impl FnOnce(&mut Cx, &Scope) -> Out<T>,
+    ) -> Out<T> {
+        let scope = Scope {
+            rows: vec![row.clone()],
+            body: &lambda.body,
+        };
+        f(self, &scope)
+    }
+
+    /// `Asc` or `Desc`: whether it is `Desc`.
+    fn direction(&mut self, node: &Node) -> Out<bool> {
+        match &node.kind {
+            NodeKind::Literal(lambda::Literal::Name(name)) if name == "Desc" => Ok(true),
+            NodeKind::Literal(lambda::Literal::Name(name)) if name == "Asc" => Ok(false),
+            _ => Err(self.report(
+                Report::new(
+                    node.id,
+                    "the direction is not written here",
+                    "not `Query.Asc` or `Query.Desc`",
+                )
+                .help("write `Query.Asc` or `Query.Desc` in the call"),
+            )),
+        }
+    }
+
+    /// The number of `take` or `skip`: a literal, never below zero, or a
+    /// parameter, kept from going below zero by the database.
+    fn count(&mut self, node: &Node) -> Out<Expr> {
+        match &node.kind {
+            NodeKind::Literal(lambda::Literal::Int(n)) => {
+                Ok(Expr::Literal(Literal::Int((*n).max(0))))
+            }
+            NodeKind::Outer => Ok(Expr::AtLeastZero(Box::new(self.param(node, Base::Int)))),
+            _ => Err(self.report(Report::new(
+                node.id,
+                "this number cannot be a parameter",
+                "not a number from outside",
+            ))),
+        }
+    }
+
+    fn param(&mut self, node: &Node, base: Base) -> Expr {
+        let index = self.params.len();
+        self.params.push(node.id);
+        Expr::Param(index, base)
+    }
+
+    /// The condition of a filter.
+    fn condition(&mut self, scope: &Scope) -> Out<Expr> {
+        let node = scope.body;
+        match self.value(scope, node)? {
+            Row::Leaf(
+                expr,
+                Kind {
+                    base: Base::Bool,
+                    nullable: false,
+                },
+            ) => Ok(expr),
+            _ => Err(self.report(Report::new(
+                node.id,
+                "a filter must be a `bool`",
+                "not a `bool`",
+            ))),
+        }
+    }
+
+    /// The row the body of a `map` or the key of a `sortBy` builds.
+    fn row(&mut self, scope: &Scope) -> Out<Row> {
+        self.value(scope, scope.body)
+    }
+
+    /// `node` translated, in `scope`.
+    fn value(&mut self, scope: &Scope, node: &Node) -> Out<Row> {
+        match &node.kind {
+            NodeKind::Param { depth, index } => {
+                if *index != 0 || *depth >= scope.rows.len() {
+                    return Err(self.report(Report::new(
+                        node.id,
+                        "this parameter is not a row",
+                        "",
+                    )));
+                }
+                Ok(scope.rows[scope.rows.len() - 1 - depth].clone())
+            }
+            NodeKind::Field(value, name) => match self.value(scope, value)? {
+                Row::Record(fields) => match fields.into_iter().find(|(n, _)| n == name) {
+                    Some((_, row)) => Ok(row),
+                    None => {
+                        Err(self.report(Report::new(node.id, format!("no field `{name}`"), "")))
+                    }
+                },
+                _ => Err(self.report(Report::new(node.id, format!("no field `{name}`"), ""))),
+            },
+            NodeKind::Outer => {
+                let kind = self.kind(node)?;
+                Ok(Row::Leaf(self.param(node, kind.base.clone()), kind))
+            }
+            NodeKind::Literal(literal) => self.literal(node, literal),
+            NodeKind::Constructor { name, args } if name == "Some" && args.len() == 1 => {
+                match self.value(scope, &args[0])? {
+                    Row::Leaf(expr, kind) => Ok(Row::Leaf(
+                        expr,
+                        Kind {
+                            nullable: true,
+                            ..kind
+                        },
+                    )),
+                    _ => Err(self.unsupported(node, "an option of a record")),
+                }
+            }
+            NodeKind::Constructor { name, .. } => {
+                Err(self.unsupported(node, &format!("the constructor `{name}` with a payload")))
+            }
+            NodeKind::Record(fields) => {
+                let mut out = Vec::new();
+                for (name, value) in fields {
+                    out.push((name.clone(), self.value(scope, value)?));
+                }
+                Ok(Row::Record(out))
+            }
+            NodeKind::Tuple(items) => {
+                let mut out = Vec::new();
+                for item in items {
+                    out.push(self.value(scope, item)?);
+                }
+                Ok(Row::Tuple(out))
+            }
+            NodeKind::Unary(op, value) => {
+                let (expr, kind) = self.leaf(scope, value)?;
+                match (op, &kind.base) {
+                    (Unary::Not, Base::Bool) if !kind.nullable => {
+                        Ok(Row::Leaf(Expr::Unary(UnaryOp::Not, Box::new(expr)), kind))
+                    }
+                    (Unary::Neg, Base::Int | Base::Float) if !kind.nullable => {
+                        Ok(Row::Leaf(Expr::Unary(UnaryOp::Neg, Box::new(expr)), kind))
+                    }
+                    _ => Err(self.unsupported(node, "this operator")),
+                }
+            }
+            NodeKind::Binary(op, a, b) => self.binary(scope, node, *op, a, b),
+            NodeKind::Call {
+                function,
+                stdlib,
+                args,
+            } => self.call(scope, node, function, *stdlib, args),
+            NodeKind::Read { function, .. } => Err(self.report(
+                Report::new(
+                    node.id,
+                    format!("`Query.{function}` inside a lambda is not translated yet"),
+                    "comes with T181",
+                )
+                .help("run the other query on its own for now"),
+            )),
+            NodeKind::Lambda(_) => Err(self.unsupported(node, "a function")),
+            NodeKind::Derived { of, .. } => {
+                Err(self.unsupported(node, &format!("the table of `{of}` as a value")))
+            }
+            NodeKind::Other(what) => Err(self.unsupported(node, what)),
+        }
+    }
+
+    fn leaf(&mut self, scope: &Scope, node: &Node) -> Out<(Expr, Kind)> {
+        match self.value(scope, node)? {
+            Row::Leaf(expr, kind) => Ok((expr, kind)),
+            _ => Err(self.unsupported(node, "a record here")),
+        }
+    }
+
+    fn unsupported(&mut self, node: &Node, what: &str) -> Failed {
+        self.report(
+            Report::new(
+                node.id,
+                format!("{what} cannot be translated to SQL"),
+                "the database cannot run this",
+            )
+            .help(AFTER_ALL),
+        )
+    }
+
+    fn literal(&mut self, node: &Node, literal: &lambda::Literal) -> Out<Row> {
+        let kind = self.kind(node)?;
+        let expr = match literal {
+            lambda::Literal::Int(n) => Expr::Literal(Literal::Int(*n)),
+            lambda::Literal::Float(x) => Expr::Literal(Literal::Float(*x)),
+            lambda::Literal::String(s) => Expr::Literal(Literal::String(s.clone())),
+            lambda::Literal::Bool(b) => Expr::Literal(Literal::Bool(*b)),
+            lambda::Literal::Name(name) if name == "None" && kind.nullable => Expr::Null,
+            lambda::Literal::Name(name) => Expr::Literal(Literal::String(name.clone())),
+        };
+        Ok(Row::Leaf(expr, kind))
+    }
+
+    /// The kind of a leaf of the type of `node`, or a report.
+    fn kind(&mut self, node: &Node) -> Out<Kind> {
+        match kind_of(&node.ty) {
+            Some(kind) => Ok(kind),
+            None => Err(self.report(
+                Report::new(
+                    node.id,
+                    format!(
+                        "a value of type `{}` cannot be a parameter",
+                        node.ty.shown()
+                    ),
+                    "not a type a column holds",
+                )
+                .help(
+                    "a parameter holds what a column holds: a number, a string, a `bool`, \
+                     `bytes`, a variant without payloads, or an `option` of one",
+                ),
+            )),
+        }
+    }
+
+    fn binary(&mut self, scope: &Scope, node: &Node, op: Binary, a: &Node, b: &Node) -> Out<Row> {
+        match op {
+            Binary::Eq | Binary::Ne => {
+                let (left, right) = (self.value(scope, a)?, self.value(scope, b)?);
+                let expr = self.equal(node, &left, &right, op == Binary::Ne)?;
+                Ok(Row::Leaf(expr, bool_kind()))
+            }
+            Binary::And | Binary::Or => {
+                let (left, _) = self.leaf(scope, a)?;
+                let (right, _) = self.leaf(scope, b)?;
+                let op = if op == Binary::And {
+                    BinaryOp::And
+                } else {
+                    BinaryOp::Or
+                };
+                Ok(Row::Leaf(
+                    Expr::Binary(op, Box::new(left), Box::new(right)),
+                    bool_kind(),
+                ))
+            }
+            Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
+                let (left, lk) = self.leaf(scope, a)?;
+                let (right, rk) = self.leaf(scope, b)?;
+                let (left, right) = same_type(&left, &lk, &right, &rk);
+                let op = match op {
+                    Binary::Lt => BinaryOp::Lt,
+                    Binary::Le => BinaryOp::Le,
+                    Binary::Gt => BinaryOp::Gt,
+                    _ => BinaryOp::Ge,
+                };
+                Ok(Row::Leaf(compare(op, left, &lk, right, &rk), bool_kind()))
+            }
+            Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem => {
+                let (left, lk) = self.leaf(scope, a)?;
+                let (right, _) = self.leaf(scope, b)?;
+                if lk.nullable || !matches!(lk.base, Base::Int | Base::Float) {
+                    return Err(self.unsupported(node, "this operator"));
+                }
+                if op == Binary::Rem && lk.base == Base::Float {
+                    return Err(self.report(
+                        Report::new(
+                            node.id,
+                            "`%` of floats cannot be translated to SQL",
+                            "SQL has no remainder of floats as Hex has",
+                        )
+                        .help(AFTER_ALL),
+                    ));
+                }
+                let op = match op {
+                    Binary::Add => BinaryOp::Add,
+                    Binary::Sub => BinaryOp::Sub,
+                    Binary::Mul => BinaryOp::Mul,
+                    Binary::Div => BinaryOp::Div,
+                    _ => BinaryOp::Rem,
+                };
+                Ok(Row::Leaf(
+                    Expr::Binary(op, Box::new(left), Box::new(right)),
+                    lk,
+                ))
+            }
+            Binary::Other(written) => Err(self.unsupported(node, &format!("`{written}`"))),
+        }
+    }
+
+    /// `left == right` (or `!=`), leaf by leaf for records and tuples.
+    fn equal(&mut self, node: &Node, left: &Row, right: &Row, negated: bool) -> Out<Expr> {
+        let (l, r) = (left.leaves(), right.leaves());
+        if l.len() != r.len() {
+            return Err(self.unsupported(node, "this comparison"));
+        }
+        let mut parts = l.iter().zip(&r).map(|((_, a, ak), (_, b, bk))| {
+            let (a, b) = same_type(a, ak, b, bk);
+            if matches!(a, Expr::Null) || matches!(b, Expr::Null) {
+                let value = if matches!(a, Expr::Null) { b } else { a };
+                Expr::IsNull {
+                    negated,
+                    value: Box::new(value),
+                }
+            } else if ak.nullable || bk.nullable {
+                Expr::Same {
+                    negated,
+                    a: Box::new(a),
+                    b: Box::new(b),
+                }
+            } else {
+                let op = if negated { BinaryOp::Ne } else { BinaryOp::Eq };
+                Expr::Binary(op, Box::new(a), Box::new(b))
+            }
+        });
+        let first = parts.next().ok_or(Failed)?;
+        let join = if negated { BinaryOp::Or } else { BinaryOp::And };
+        Ok(parts.fold(first, |acc, p| {
+            Expr::Binary(join, Box::new(acc), Box::new(p))
+        }))
+    }
+
+    fn call(
+        &mut self,
+        scope: &Scope,
+        node: &Node,
+        function: &str,
+        stdlib: bool,
+        args: &[Node],
+    ) -> Out<Row> {
+        let known = if stdlib {
+            match function {
+                "String.startsWith" => Some(Func::StartsWith),
+                "String.endsWith" => Some(Func::EndsWith),
+                "String.includes" => Some(Func::Includes),
+                "String.toLowerCase" => Some(Func::Lower),
+                "Option.isNone" | "Option.isSome" => {
+                    let (value, _) = self.leaf(scope, &args[0])?;
+                    return Ok(Row::Leaf(
+                        Expr::IsNull {
+                            negated: function == "Option.isSome",
+                            value: Box::new(value),
+                        },
+                        bool_kind(),
+                    ));
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(func) = known else {
+            return Err(self.report(
+                Report::new(
+                    node.id,
+                    format!("`{function}` cannot run in the database"),
+                    "a function SQL has no form for",
+                )
+                .help(AFTER_ALL),
+            ));
+        };
+        let mut values = Vec::new();
+        for arg in args {
+            let (expr, kind) = self.leaf(scope, arg)?;
+            if kind.nullable {
+                return Err(self.unsupported(arg, "an `option` here"));
+            }
+            values.push(match kind.base {
+                Base::Uuid => Expr::UuidText(Box::new(expr)),
+                _ => expr,
+            });
+        }
+        let kind = if func == Func::Lower {
+            Kind {
+                base: Base::String,
+                nullable: false,
+            }
+        } else {
+            bool_kind()
+        };
+        Ok(Row::Leaf(
+            Expr::Func {
+                func,
+                args: values,
+                at: node.id,
+            },
+            kind,
+        ))
+    }
+}
+
+/// The lambda whose body is translated, with the rows its parameters,
+/// and those of the lambdas around it, stand for.
+struct Scope<'n> {
+    rows: Vec<Row>,
+    body: &'n Node,
+}
+
+/// `a` and `b`, a parameter given the type of the other side where they
+/// differ only as a string and a UUID.
+fn same_type(a: &Expr, ak: &Kind, b: &Expr, bk: &Kind) -> (Expr, Expr) {
+    let retype = |e: &Expr, other: &Kind| match (e, &other.base) {
+        (Expr::Param(i, Base::String), Base::Uuid) => Expr::Param(*i, Base::Uuid),
+        _ => e.clone(),
+    };
+    (retype(a, bk), retype(b, ak))
+}
+
+fn bool_kind() -> Kind {
+    Kind {
+        base: Base::Bool,
+        nullable: false,
+    }
+}
+
+/// The select of all the rows of `table`.
+pub fn table_select(table: &Table) -> Select {
+    let fields = table
+        .columns
+        .iter()
+        .map(|c| {
+            let base = match &c.kind {
+                ColumnKind::Int => Base::Int,
+                ColumnKind::Float => Base::Float,
+                ColumnKind::String => Base::String,
+                ColumnKind::Uuid => Base::Uuid,
+                ColumnKind::Bool => Base::Bool,
+                ColumnKind::Bytes => Base::Bytes,
+                ColumnKind::Date => Base::Date,
+                ColumnKind::Enum(ctors) => Base::Enum(ctors.clone()),
+            };
+            let kind = Kind {
+                base,
+                nullable: c.nullable,
+            };
+            (
+                c.field.clone(),
+                Row::Leaf(Expr::Column(c.name.clone()), kind),
+            )
+        })
+        .collect();
+    Select {
+        from: From::Table(table.name.clone()),
+        row: Row::Record(fields),
+        hidden: Vec::new(),
+        filters: Vec::new(),
+        order: Vec::new(),
+        limit: None,
+        offset: None,
+    }
+}
+
+/// The kind of a leaf of a type, or `None` for a type a column does not
+/// hold.
+fn kind_of(ty: &TypeShape) -> Option<Kind> {
+    let (inner, nullable) = match ty {
+        TypeShape::Option(inner) => (inner.as_ref(), true),
+        other => (other, false),
+    };
+    let base = match inner {
+        TypeShape::Int {
+            bits: 64,
+            signed: true,
+        } => Base::Int,
+        TypeShape::Float { bits: 64 } => Base::Float,
+        TypeShape::String => Base::String,
+        TypeShape::Bool => Base::Bool,
+        TypeShape::Bytes => Base::Bytes,
+        TypeShape::Date => Base::Date,
+        TypeShape::Enum { constructors, .. } => Base::Enum(constructors.clone()),
+        _ => return None,
+    };
+    Some(Kind { base, nullable })
+}
+
+/// The key of a sort on `expr`, in Hex's order.
+fn order_by(expr: Expr, kind: &Kind, desc: bool) -> Order {
+    let expr = match &kind.base {
+        Base::Enum(constructors) => rank(expr, constructors),
+        _ => expr,
+    };
+    Order {
+        expr,
+        desc,
+        nullable: kind.nullable,
+        bytes: kind.base == Base::String,
+    }
+}
+
+/// The index of the constructor `expr` names: a number for a literal.
+fn rank(expr: Expr, constructors: &[String]) -> Expr {
+    match &expr {
+        Expr::Literal(Literal::String(name)) => {
+            let index = constructors.iter().position(|c| c == name).unwrap_or(0);
+            Expr::Literal(Literal::Int(index as i128))
+        }
+        Expr::Null => Expr::Null,
+        _ => Expr::Rank {
+            value: Box::new(expr),
+            constructors: constructors.to_vec(),
+        },
+    }
+}
+
+/// `left op right` in Hex's order: a variant by its constructors' order,
+/// and `None` before any `Some`.
+fn compare(op: BinaryOp, left: Expr, lk: &Kind, right: Expr, rk: &Kind) -> Expr {
+    let (left, right) = match (&lk.base, &rk.base) {
+        (Base::Enum(constructors), _) | (_, Base::Enum(constructors)) => {
+            (rank(left, constructors), rank(right, constructors))
+        }
+        _ => (left, right),
+    };
+    let plain = Expr::Binary(op, Box::new(left.clone()), Box::new(right.clone()));
+    if !lk.nullable && !rk.nullable {
+        return plain;
+    }
+    // `None` is below every `Some`, and the result is never NULL, so that
+    // `!` of it is what Hex gives: each part is `false` or `true`.
+    let is = |e: &Expr, nullable: bool, negated: bool| {
+        nullable.then(|| Expr::IsNull {
+            negated,
+            value: Box::new(e.clone()),
+        })
+    };
+    // `x is null` is `None` when `x` cannot be NULL (false); `x is not
+    // null` is `None` then too (true, so left out of an `and`).
+    let (a_null, a_some) = (is(&left, lk.nullable, false), is(&left, lk.nullable, true));
+    let (b_null, b_some) = (
+        is(&right, rk.nullable, false),
+        is(&right, rk.nullable, true),
+    );
+    let both = all(vec![a_some.clone(), b_some.clone(), Some(plain.clone())]);
+    let (none_part, value_part) = match op {
+        // `None < Some`, and two values compared when both are there.
+        BinaryOp::Lt => (a_null.map(|n| all(vec![Some(n), b_some])), both),
+        BinaryOp::Le => (a_null, all(vec![b_some, Some(plain)])),
+        BinaryOp::Gt => (b_null.map(|n| all(vec![Some(n), a_some])), both),
+        _ => (b_null, all(vec![a_some, Some(plain)])),
+    };
+    match none_part {
+        Some(none) => Expr::Binary(BinaryOp::Or, Box::new(none), Box::new(value_part)),
+        None => value_part,
+    }
+}
+
+/// `parts` that are there, joined by `and` (at least one is).
+fn all(parts: Vec<Option<Expr>>) -> Expr {
+    parts
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| Expr::Binary(BinaryOp::And, Box::new(a), Box::new(b)))
+        .expect("a part")
+}

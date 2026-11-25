@@ -1,0 +1,6 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "format!(\"{}\\n{}\", write(&Postgres, first).unwrap(),\nwrite(&Sqlite, first).unwrap())"
+---
+select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "age" as "order.0" from "people" order by "age" desc limit 5) as "q1" order by "order.0" desc limit 1
+select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "age" as "order.0" from "people" order by "age" desc limit 5) as "q1" order by "order.0" desc limit 1

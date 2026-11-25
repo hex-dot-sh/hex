@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: wrong.diagnostic(span).render(&file)
+---
+error: `String.includes` cannot be translated to SQL for Plain
+  --> test.hex:18:67
+   |
+18 |   people->Query.filter(p => String.toLowerCase(p.name) == part || String.includes(p.name, part))
+   |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Plain has no form for it, and this program runs queries on Plain
+   |
+   = help: call it on the rows `Query.all` returns, after the query has run

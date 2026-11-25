@@ -2955,6 +2955,55 @@ fn postgres_driver_runs_statements() {
 }
 
 #[test]
+fn postgres_queries_give_what_arrays_give() {
+    // T180 (D102, D140 point 5): the queries of `query_cases/people.hex`,
+    // which `queries_give_what_arrays_give` in `e2e.rs` fuzzes on SQLite,
+    // written for PostgreSQL and run there on 200 sets of rows from a
+    // fixed generator. It runs when `HEX_TEST_POSTGRES` is the URL of a
+    // server, as `scripts/postgres.sh` sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-queries");
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", include_str!("query_cases/main.hex")),
+            ("src/people.hex", include_str!("query_cases/people.hex")),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "200 rounds, the same rows\n"
+    );
+}
+
+#[test]
 fn a_prebuilt_native_package_needs_no_cargo() {
     // T145 (D89, D128): `hex publish --native-targets` builds the
     // `[native]` crate for each target into `native/prebuilt/` in the

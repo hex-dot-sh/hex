@@ -2078,7 +2078,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     `Query.tableOf` dan nilai turunan), jadi `bench/check.sh
     --stats-only` dijalankan dengan `target/release/hex` baru: tidak ada
     regresi. Runtime tidak tersentuh, jadi cek Linux tidak perlu.
-- [ ] **T180: `Query` dan penerjemahan lambda** (D102, D140 rincian 5):
+- [x] **T180: `Query` dan penerjemahan lambda** (D102, D140 rincian 5):
   - Lebih dulu, percobaan kecil: satu `Query.filter` yang dijalankan
     lewat `Postgres.t`, `Sqlite.t` dan fungsi generik `Sql.t<'d>`
     memberi teks SQL yang benar per dialek, juga dari cache compile
@@ -2096,6 +2096,98 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
 
   Test: snapshot SQL per dialek, snapshot error, dan hasil yang sama
   dengan versi `Array` untuk data acak (sekalian memakai `-fuzz` T138).
+
+  Catatan hasil (2026-11-25):
+  - **Percobaan awal lolos.** Satu `Query.filter` yang dijalankan lewat
+    `Postgres.t`, `Sqlite.t` dan fungsi generik `(db: Sql.t<'d>)` memberi
+    `where "age" >= $1::bigint` dan `where "age" >= ?1`. Hasilnya tetap
+    benar saat dibangun ulang dari cache: lambda yang diubah, atau
+    literal sepanjang yang lama, memberi SQL baru, dan versi awal memberi
+    binary yang sama persis.
+  - **Dua langkah** (D140 rincian 5):
+    - saat cek tipe, setiap rangkaian `Query.*` dibaca menjadi query
+      tanpa dialek (`query/tree.rs`) dan dicatat di `Checked::queries`;
+    - nilai `query<'a>` saat jalan berisi nomor query dan parameternya;
+    - `Query.sqlOf(db, nomor, first)` menjadi satu fungsi per dialek,
+      dipilih dari tipe `db` sesudah monomorphization. Isinya ditulis
+      sesudah semua fungsi diturunkan, dengan teks setiap query dari
+      `query/sql.rs` lewat trait `Dialect`;
+    - lambda tidak pernah diturunkan.
+  - **Lapisan refleksi** (tingkat 4, `reflect/lambda.rs`,
+    `Capability::ReadLambdas`): sebuah `Reader` menyebut modul dan
+    fungsinya. Checker (`check/lambdas.rs`) memberinya setiap panggilan
+    terluar sebagai pohon polos, dan mengubah laporannya menjadi
+    diagnostik di ekspresinya. Aturan `Query` ada di `query/lambdas.rs`.
+    Codegen (`lower/query.rs`) hanya membangun nilai query, memilih
+    fungsi dialek, dan membaca baris menurut posisi.
+  - **Fungsi:**
+    - `filter`, `sortBy` (dengan `Query.Asc` atau `Query.Desc`), `take`,
+      `skip` dan `map` membangun query;
+    - `count` dan `exists` membangun query satu baris;
+    - `Query.all` dan `Query.first` menjalankannya. Keduanya dibuat
+      minimal untuk test; sisanya di T182.
+    - `table<'a>` adalah `query<'a>`, dan nilai tabel adalah query semua
+      barisnya.
+  - **Contoh:** `people->Query.sortBy(p => p.name, Query.Asc)->Query.take(n)
+    ->Query.filter(p => p.age > 1)` menjadi, untuk Postgres:
+
+    ```sql
+    select "id", ... from (select "id", ..., "name" as "order.0"
+      from "people" order by "name" collate "C"
+      limit greatest($1::bigint, 0)) as "q1"
+    where "age" > 1 order by "order.0" collate "C"
+    ```
+
+    SQLite menulis query yang sama dengan `?1`, `max(...)` dan tanpa
+    `collate`.
+  - **Yang tidak bisa diterjemahkan** menjadi error di ekspresinya, yang
+    menyuruh memanggilnya sesudah `Query.all`. Termasuk di sini:
+    - fungsi selain `String.startsWith`, `endsWith`, `includes`,
+      `toLowerCase`, `Option.isSome` dan `isNone`;
+    - `if`, `switch`, blok, array dan `%` untuk float;
+    - lambda yang tidak ditulis di panggilannya, dan arah urut dari
+      variabel;
+    - nilai luar yang bukan tipe kolom;
+    - query dari nilai, dan `Query.find`, yang menunggu T181;
+    - `Query.f` yang dipakai sebagai nilai.
+
+    Yang tidak bisa ditulis oleh satu dialek menjadi error saat build
+    yang menyebut dialek itu, dibuktikan dengan dialek tiruan. `Query`
+    pada database tanpa dialek adalah error di pemanggilannya.
+  - **Rincian diusulkan:** D180 (bentuk saat jalan, dialek yang ditulis,
+    rangkaian, parameter, urutan `option`, varian dan string,
+    aritmetika, eksekusi minimal). Yang perlu jawaban: urutan `None`
+    (Hex menaruhnya paling awal, padahal plan menulis `nulls last`),
+    `Query.Desc` di contoh spec, `first`/`count`/`exists`, dan
+    `toLowerCase` di luar ASCII.
+  - **Test:**
+    - `query__queries_per_dialect` (snapshot SQL Postgres dan SQLite);
+    - `query__first_has_one_row`, `query__query_errors` dan
+      `query__an_error_of_one_dialect_names_it` (dialek tiruan);
+    - `check__tables_have_their_names_and_types`, yang sekarang
+      menampilkan `Query.query<user>`;
+    - e2e `queries_are_written_for_the_dialect_of_the_database`
+      (percobaan awal, juga dari cache) dan
+      `a_query_needs_a_database_with_a_dialect`;
+    - `queries_give_what_arrays_give`: `hex test -fuzz` 1000 kali di
+      SQLite atas `tests/query_cases/people.hex`, berisi filter dengan
+      option, varian, string dengan karakter `like`, urutan, `take` dan
+      `skip` sebelum filter, `map`, `count`, `exists` dan `first`. Bug
+      yang sengaja disuntik ke versi `Array` ditemukan dalam 3–59
+      input;
+    - `postgres_queries_give_what_arrays_give`: query yang sama di
+      PostgreSQL 17 atas 200 set baris, lewat `scripts/postgres.sh`.
+  - **Cek** (2026-11-25, macOS):
+    - `cargo fmt`, `cargo clippy` dan `cargo test` penuh lolos (941
+      test), termasuk e2e (dengan contoh `m1`, `todo-api`, `m4` dan `m5`)
+      yang diulang dengan `--release` (LLVM);
+    - dua test server e2e gagal sekali karena lingkungan (port sudah
+      dipakai, dan `EINVAL` alih-alih `ECONNREFUSED`), lalu lolos saat
+      diulang dengan kedua backend;
+    - test Postgres lolos di PostgreSQL 17 (Docker);
+    - codegen tersentuh, jadi `bench/check.sh --stats-only` dijalankan
+      dengan `target/release/hex` baru: tidak ada regresi;
+    - runtime tidak tersentuh, jadi cek Linux tidak perlu.
 - [ ] **T181: Join dan query dinamis** (D102):
   - `Query.find` di dalam `map` menjadi `left join` (atau `inner join`
     untuk referensi yang wajib);

@@ -118,7 +118,7 @@ impl Lowerer<'_> {
     }
 
     /// `Sql.value` and `Sql.sqlError`.
-    fn sql_types(&self) -> (Type, Type) {
+    pub(super) fn sql_types(&self) -> (Type, Type) {
         let find = |name: &str| {
             self.checked
                 .types

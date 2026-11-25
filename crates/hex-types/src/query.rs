@@ -5,10 +5,19 @@
 //!
 //! T179 brings the tables: `@deriving(Query.Table)` ([`table`]) checks a
 //! record and describes its table ([`Table`]), which the dialects write as
-//! DDL ([`dialect::create_table`]). The translation of the lambdas of
-//! `Query.*` comes with T180.
+//! DDL ([`dialect::create_table`]).
+//!
+//! T180 brings the queries: the reflection layer reads a chain of
+//! `Query.*` calls as a tree (tier 4), [`lambdas`] translates it to a
+//! [`Query`] without a dialect ([`tree`]) when checking types, and
+//! [`sql::write`] writes its SQL for each dialect when the program is
+//! built.
 
 pub mod dialect;
+pub mod lambdas;
+pub mod sql;
 pub mod table;
+pub mod tree;
 
 pub use table::{Column, ColumnKind, Literal, Reference, Table};
+pub use tree::Query;
