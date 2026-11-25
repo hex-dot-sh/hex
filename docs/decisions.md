@@ -91,7 +91,7 @@ Masih di sini (2026-11-14):
 | D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` tetap pembuat query (T182, D182) |
 | D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 (selesai) |
 | D182 | diputuskan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); tanpa `Query.one` dulu, `update`/`delete` sesudah `take` di T240 |
-| D183 | diusulkan | rincian T181 (join lewat `Query.find`, query dari nilai); tipe `find` untuk referensi wajib dan key `@unique` opsional |
+| D183 | diputuskan | rincian T181 (join lewat `Query.find`, query dari nilai); `find` memberi `option<'a>`, key `@unique` opsional error |
 
 ---
 
@@ -5789,4 +5789,7 @@ Masih di sini (2026-11-14):
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T181; (a)
   `option<'a>` sesuai spec, dan bagian D102 tentang tipe `'a` dianggap
   digantikan; (b) error.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-26): usulan disetujui: (a)
+  `find` memberi `option<'a>` juga untuk referensi wajib, seperti contoh
+  spec, dan bagian D102 tentang tipe `'a` digantikan; (b) `find` dengan
+  kolom `@unique` opsional tetap error.
