@@ -93,6 +93,7 @@ Masih di sini (2026-11-14):
 | D182 | diputuskan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); tanpa `Query.one` dulu, `update`/`delete` sesudah `take` di T240 |
 | D183 | diputuskan | rincian T181 (join lewat `Query.find`, query dari nilai); `find` memberi `option<'a>`, key `@unique` opsional error |
 | D184 | diusulkan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`) |
+| D185 | terbuka | index dan unique gabungan di `Query.Table` (sebelum T183) |
 
 ---
 
@@ -5855,7 +5856,7 @@ Masih di sini (2026-11-14):
       yang tidak opsional, seperti `Query.find` (D183 poin 2);
     - (iii) key atas beberapa kolom menunggu atribut tingkat tabel seperti
       `@unique(["tenantId", "email"])`. Atribut itu tidak ada di spec, jadi
-      butuh keputusannya sendiri, mungkin bersama index di T183. SQL-nya
+      butuh keputusannya sendiri, bersama index (D185). SQL-nya
       nanti `where ("a", "b") in (select "a", "b" ... limit ...)`, yang
       jalan di Postgres dan SQLite 3.15 ke atas. Semua kolomnya harus tidak
       opsional: NULL di dalam tuple tidak pernah cocok dengan `in`,
@@ -5867,6 +5868,38 @@ Masih di sini (2026-11-14):
     bersamaan, dan tabel `WITHOUT ROWID` tidak punya `rowid`.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T240; (a)
   urutan database, dan kalimatnya ditambahkan ke stdlib §6; (b) (i) untuk
-  T240, karena bantuannya cukup menyuruh menulis `@primary`; (iii) menjadi
-  keputusan sendiri kalau atribut unique atas beberapa kolom dibutuhkan.
+  T240, karena bantuannya cukup menyuruh menulis `@primary`; (iii)
+  diputuskan di D185, dan T240 memakainya kalau unique atas beberapa kolom
+  ada.
 - **Status:** diusulkan.
+
+## [2026-11-26] D185. Index dan unique gabungan di `Query.Table` (sebelum T183)
+- **Konteks:** stdlib §6 menyebut atribut `@name`, `@primary`, `@uuid`,
+  `@autoIncrement`, `@default`, `@defaultNow`, `@unique`, `@maxLength`,
+  `@column`, `@references` dan `@onDelete`. Tidak ada atribut index, dan
+  `query/table.rs` juga tidak punya.
+  - Yang ada hanya index otomatis: Postgres dan SQLite membuat index
+    untuk `primary key` dan `unique` sendiri.
+  - Keduanya tidak membuat index untuk kolom foreign key. Jadi kolom
+    `@references` (join `Query.find`, `@onDelete(Cascade)`) dibaca
+    seluruhnya.
+  - Padahal daftar test T183 memuat snapshot migration untuk "index",
+    tanpa cara menulisnya di skema.
+  - D184 pertanyaan (b) (iii): `update` dan `delete` sesudah `take` atau
+    `skip` bisa memakai unique atas beberapa kolom, kalau ada.
+- **Opsi:**
+  - **(a)** `@index` pada satu field, ditulis `create index
+    "<tabel>_<kolom>_idx" on "<tabel>" ("<kolom>")`;
+  - **(b)** di tingkat tipe, `@index(["userId", "createdAt"])` atas
+    beberapa kolom, dengan bentuk yang sama dengan `@unique(["tenantId",
+    "email"])` atas beberapa kolom (pertanyaan unique gabungan dari D184
+    (b) (iii) pindah ke sini);
+  - **(c)** index untuk setiap kolom `@references` dibuat otomatis, atau
+    hanya peringatan di `hex db generate`.
+- **Usulan:** (a) dan (b) dalam satu keputusan sebelum T183, supaya test
+  "index" di T183 punya sesuatu untuk diuji; (c) tanpa index otomatis, jadi
+  program hanya mendapat index yang ditulisnya, paling banyak dengan
+  peringatan.
+- **Pertanyaan untuk Damaera:** (a), (b) dan (c) disetujui seperti usulan?
+  Nama index `<tabel>_<kolom>_idx`, atau ditulis program?
+- **Status:** terbuka.
