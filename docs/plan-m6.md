@@ -2236,7 +2236,11 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   `Query.all`, `first` dan `run` di atas `Sql.execute` (D95), dengan
   `returning`, di dalam `Sql.transaction`. Ketiganya menerima
   `Sql.t<'d>`, dan dialeknya dari tipe itu (D140 rincian 5); database
-  driver pihak ketiga adalah error build di pemanggilannya. Test: CRUD
+  driver pihak ketiga adalah error build di pemanggilannya. Dari D181:
+  field `@autoIncrement` tidak ada di tipe insert (id selalu diberi
+  database, sesuai `generated always`), dan `Sqlite.connect` menyalakan
+  `pragma foreign_keys = on` supaya `@references` dan `@onDelete`
+  berlaku seperti di Postgres. Test: CRUD
   yang sama di `hex/sqlite` dan `hex/postgres` (Docker), satu query yang
   dijalankan di keduanya dalam satu program, dan snapshot error untuk
   database tanpa dialek.

@@ -89,7 +89,7 @@ Masih di sini (2026-11-14):
 | D178 | diputuskan | rincian T238 (atribut pendek; T238 selesai) |
 | D179 | diputuskan | rincian `Query.Table` (T179 selesai); T239: `@name` wajib untuk `type t`, `@autoIncrement`, `@defaultNow`, `@onDelete` |
 | D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` ditinjau di T182 |
-| D181 | diusulkan | rincian T239 (atribut `Query.Table` dari D179); pertanyaan: id yang diberi saat insert, `@defaultNow` di SQLite, `autoincrement` di SQLite, `pragma foreign_keys` |
+| D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 |
 
 ---
 
@@ -5581,4 +5581,9 @@ Masih di sini (2026-11-14):
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T239;
   (a) (iii), dikerjakan di T182 bersama insert; (b) `strftime`; (c)
   biarkan, dan dicatat di stdlib §6; (d) ya, di T182.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-25): usulan disetujui: (a)
+  (iii), field `@autoIncrement` tidak ada di tipe insert, dikerjakan di
+  T182; (b) `strftime` dalam format `Date.toISOString`; (c) tanpa
+  `autoincrement`, dicatat di stdlib §6; (d) `Sqlite.connect`
+  menyalakan `pragma foreign_keys = on` di T182. Stdlib §6 dan reference
+  §8 sudah ditulis begitu.
