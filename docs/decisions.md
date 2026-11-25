@@ -85,7 +85,8 @@ Masih di sini (2026-11-14):
 | D170 | diputuskan | zona waktu bernama di `Date` (T165 selesai) |
 | D171 | diputuskan | rincian T236 (derive yang di-resolve; T236 selesai) |
 | D176 | diputuskan | rincian T172 (T172 selesai); T237 menambah `Http.Request.put` dan `head` |
-| D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b): T238, sebelum T179 |
+| D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b) (T238 selesai) |
+| D178 | diusulkan | rincian T238 (atribut pendek: tempat, pencocokan menurut nama, dekorator bahasa, pesan, LSP) |
 
 ---
 
@@ -5142,3 +5143,60 @@ Masih di sini (2026-11-14):
   cocok adalah error yang menyebut nama lengkapnya; derive tidak boleh
   memberi atribut bernama seperti dekorator bahasa; bentuk lengkap tetap
   sah. Dikerjakan di T238, sebelum T179.
+
+## [2026-11-25] D178. Rincian atribut tanpa namespace (T238)
+- **Konteks:** D177 (opsi b) menetapkan arahnya: atribut tanpa titik pada
+  tipe dengan derive dicari di skema derive yang ditulis tipe itu, yang
+  ambigu adalah error, derive tidak boleh memberi atribut bernama seperti
+  dekorator bahasa, dan bentuk lengkap tetap sah. Rincian di bawah tidak
+  disebut, dan T238 mengerjakannya seperti ini.
+- **1. Tempat berlakunya.** Tipe, konstruktor, dan field, termasuk field
+  record payload konstruktor (`Signed({@key("who") user: string})`),
+  seperti bentuk lengkap sejak T236. Di item lain (`let`, fungsi) atribut
+  pendek tetap "unknown attribute".
+- **2. Dicocokkan menurut nama saja, bukan tempat.** `@x` dicari di semua
+  atribut derive tipe itu, apa pun tempatnya. Kalau `A` punya `x` untuk
+  field dan `B` punya `x` untuk tipe, `@x` di field tetap ambigu. Sesudah
+  pemiliknya ditemukan, tempat dan argumennya dicek seperti bentuk lengkap
+  ("`@key` goes on a field"). Opsi lain: saring dulu menurut tempat, jadi
+  `@x` di field menjadi milik `A`. Usulan: menurut nama saja, karena
+  aturannya bisa dibaca tanpa tahu tempat tiap atribut, dan menambah
+  atribut di tempat lain tidak diam-diam mengubah arti kode lama.
+- **3. Dekorator bahasa** yang dilindungi (`LANGUAGE_DECORATORS` di
+  `reflect.rs`): `deriving`, `noShow`, `noEq` (dekorator program), dan
+  `inout`, `givesBack`, `stores`, `onTask` (penanda deklarasi stdlib,
+  `stdlib.rs`). Keempat yang terakhir tidak sah di kode pengguna, tetapi
+  tetap dilindungi supaya satu nama tidak punya dua arti. Cek dilakukan
+  pada skema tiap derive dengan `const` assert, jadi compiler tidak bisa
+  di-build kalau ada derive yang melanggar. Derive buatan pengguna (M7)
+  mendapat cek yang sama sebagai error di deklarasi derive-nya. Dekorator
+  bahasa di tempat yang salah tetap mendapat error-nya sendiri
+  (`@noEq` di field: "belongs on a type"), bukan dicari di derive.
+- **4. Bentuk error:**
+  - ambigu: "`@case` belongs to more than one derive here", label "`Json`
+    and `Sql` each have it", label kedua di tiap nama derive, saran
+    "write `@Json.case` or `@Sql.case`";
+  - dimiliki derive yang tidak ditulis tipe itu: "`@column` belongs to no
+    derive here", saran menambah `@deriving(Sql)` (dua pemilik: keduanya
+    disebut);
+  - tidak dimiliki derive mana pun: "unknown attribute `@kye`", dengan
+    nama terdekat di antara atribut derive tipe itu ("did you mean
+    `@key`?"), atau daftar atributnya, atau saran umum kalau tipe tanpa
+    derive.
+- **5. Nama derive di pesan.** Pesan ambigu menyebut derive seperti
+  ditulis di `@deriving` (`HexSql` lewat `[modules]`). Saran "add
+  `@deriving(Sql)`" memakai nama bawaan, seperti D171 poin 7. Pesan
+  argumen dari derive lama (`Json`, `Sql`, `Flag`) tetap menyebut bentuk
+  lengkap ("`@Json.key` needs ..."), juga untuk `@key`. Derive di lapisan
+  refleksi (`Http.Route`) memakai nama yang ditulis ("`@get` takes a
+  string"). Usulan: dibiarkan sampai derive lama pindah ke lapisan
+  refleksi (D112).
+- **6. LSP.** Hover pada `@key` menulis "attribute `@Json.key` of
+  `@deriving(Json)`", dengan dokumentasi derive-nya. Go-to-definition
+  menuju modul atau trait derive itu, seperti `Json` di `@Json.key`
+  (`Resolution::short_attributes`). Completion atribut belum ada.
+- **7. Spec.** Reference §8: paragraf atribut menjelaskan bentuk pendek,
+  dan contoh `Http.Route` memakai `@get`. Contoh `Json`, `Sql`, `table`
+  dan stdlib §5 tetap memakai bentuk lengkap, supaya keduanya terlihat.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T238.
+- **Status:** diusulkan.

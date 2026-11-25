@@ -76,6 +76,61 @@ impl AttrSchema {
     }
 }
 
+/// The decorators of the language itself, written without a dot: those
+/// of a program (`@deriving`, `@noShow`, `@noEq`; §8) and those of
+/// stdlib declarations (`@inout`, `@givesBack`, `@stores`, `@onTask`; see
+/// [`crate::stdlib`]). A short attribute such as `@key` is looked for
+/// among a type's derives (D177), so a derive may not have an attribute
+/// named like one of these: they always mean the language's.
+pub const LANGUAGE_DECORATORS: &[&str] = &[
+    "deriving",
+    "noShow",
+    "noEq",
+    "inout",
+    "givesBack",
+    "stores",
+    "onTask",
+];
+
+/// Whether `name` is one of [`LANGUAGE_DECORATORS`].
+pub fn is_language_decorator(name: &str) -> bool {
+    LANGUAGE_DECORATORS.contains(&name)
+}
+
+/// The first attribute of `schema` named like a decorator of the language
+/// (D177), which a derive may not have. A `const fn`, so a derive's schema
+/// is checked when the compiler is built: `const _: () =
+/// assert!(language_name_in(SCHEMA).is_none());`.
+pub const fn language_name_in(schema: &[AttrSchema]) -> Option<&'static str> {
+    let mut i = 0;
+    while i < schema.len() {
+        let mut j = 0;
+        while j < LANGUAGE_DECORATORS.len() {
+            if same(schema[i].name, LANGUAGE_DECORATORS[j]) {
+                return Some(schema[i].name);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    None
+}
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// What a derive may do beyond reading the shape of a type (D150 point 4):
 /// each tier is its own capability, asked for by the derive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,5 +424,27 @@ pub fn deriver(derive: crate::resolve::Derive) -> Option<&'static dyn Deriver> {
     match derive {
         crate::resolve::Derive::Route => Some(&route::Route),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolve::Derive;
+
+    #[test]
+    fn no_derive_has_an_attribute_named_like_a_language_decorator() {
+        // D177 option (b): checked when the compiler is built, for each
+        // derive's schema; here for all of them, and the check itself.
+        for derive in Derive::ALL {
+            assert_eq!(language_name_in(derive.attributes()), None, "{derive:?}");
+        }
+        let clash = [
+            AttrSchema::unchecked("key", Place::Field),
+            AttrSchema::unchecked("noShow", Place::Type),
+        ];
+        assert_eq!(language_name_in(&clash), Some("noShow"));
+        assert_eq!(language_name_in(&clash[..1]), None);
+        assert!(is_language_decorator("stores") && !is_language_decorator("key"));
     }
 }

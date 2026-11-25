@@ -78,8 +78,10 @@ mod sql;
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
 use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
+use crate::reflect::is_language_decorator;
 use crate::resolve::{
-    is_deriving, is_namespaced, DefId, DefKind, Derive, Place, Resolution, PRELUDE_FILE,
+    deriving_paths, is_deriving, is_namespaced, DefId, DefKind, Derive, Place, Resolution,
+    PRELUDE_FILE,
 };
 use crate::suggest::closest;
 use crate::types::{
@@ -1656,7 +1658,7 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            if decorator.name.segments.len() >= 2 && on_type {
+            if on_type && !is_language(decorator) {
                 self.derive_attribute(decorator, decorators, Place::Type);
                 continue;
             }
@@ -1790,7 +1792,9 @@ impl Checker<'_> {
 
     /// An attribute named after a derive, as `@Json.key` (D151), on a type
     /// or a field whose type has `decorators`: it needs that derive on the
-    /// type (D152), a name the derive has, and the right place.
+    /// type (D152), a name the derive has, and the right place. Without a
+    /// dot, as `@key`, it is the attribute of the one derive of the type
+    /// that has it (D177).
     fn derive_attribute(&mut self, decorator: &Decorator, decorators: &[Decorator], place: Place) {
         let segments = &decorator.name.segments;
         let written = segments
@@ -1801,6 +1805,40 @@ impl Checker<'_> {
         let span = decorator.span;
         let attribute = segments.last().map(|n| n.text.as_str()).unwrap_or("");
         let derives = self.res.derives(decorators);
+        if segments.len() == 1 {
+            let owners = Resolution::short_owners(&derives, attribute);
+            match owners.as_slice() {
+                [] => self.short_attribute_unowned(attribute, decorators, &derives, span),
+                [(_, derive, at)] => {
+                    let namespace = derive_written(decorators, *at);
+                    self.attribute_place(&written, &namespace, *derive, place, span);
+                }
+                [..] => {
+                    let names: Vec<String> = owners
+                        .iter()
+                        .map(|(_, _, at)| derive_written(decorators, *at))
+                        .collect();
+                    let full: Vec<String> = names
+                        .iter()
+                        .map(|n| format!("`@{n}.{attribute}`"))
+                        .collect();
+                    let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+                    let mut diagnostic = Diagnostic::error(
+                        format!("`@{attribute}` belongs to more than one derive here"),
+                        span,
+                    )
+                    .with_label(format!("{} each have it", and_list(&names)))
+                    .with_help(format!("write {}", or_list(&full)));
+                    for (_, _, at) in &owners {
+                        let name = derive_written(decorators, *at);
+                        diagnostic =
+                            diagnostic.with_secondary(*at, format!("`{name}` has `@{attribute}`"));
+                    }
+                    self.report(diagnostic);
+                }
+            }
+            return;
+        }
         if !is_namespaced(decorator) {
             let first = segments[0].text.as_str();
             let old = Derive::ALL.into_iter().find(|d| d.old_namespace() == first);
@@ -1852,6 +1890,97 @@ impl Checker<'_> {
             );
             return;
         }
+        self.attribute_place(&written, namespace, derive, place, span);
+    }
+
+    /// A short attribute, as `@key`, that no derive of the type has (D177).
+    /// The help names the derives that have it, if any.
+    fn short_attribute_unowned(
+        &mut self,
+        attribute: &str,
+        decorators: &[Decorator],
+        derives: &[(DefId, Derive, Span)],
+        span: Span,
+    ) {
+        let elsewhere: Vec<Derive> = Derive::ALL
+            .into_iter()
+            .filter(|d| d.has_attribute(attribute))
+            .collect();
+        let diagnostic = if !elsewhere.is_empty() {
+            let names: Vec<String> = elsewhere
+                .iter()
+                .map(|d| format!("`{}`", d.name()))
+                .collect();
+            let adds: Vec<String> = elsewhere
+                .iter()
+                .map(|d| format!("`@deriving({})`", d.name()))
+                .collect();
+            let label = if derives.is_empty() {
+                "this type has no derive".to_string()
+            } else {
+                format!("this type does not derive {}", or_list(&names))
+            };
+            Diagnostic::error(format!("`@{attribute}` belongs to no derive here"), span)
+                .with_label(label)
+                .with_help(format!(
+                    "`@{attribute}` is an attribute of {}: add {} above the type, or remove \
+                     the attribute",
+                    or_list(&names),
+                    or_list(&adds)
+                ))
+        } else {
+            // The attributes of the derives the type has, to choose from.
+            let mut known: Vec<String> = Vec::new();
+            for (_, derive, _) in derives {
+                for schema in derive.attributes() {
+                    let name = format!("`@{}`", schema.name);
+                    if !known.contains(&name) {
+                        known.push(name);
+                    }
+                }
+            }
+            let near = closest(
+                attribute,
+                derives
+                    .iter()
+                    .flat_map(|(_, d, _)| d.attributes().iter().map(|schema| schema.name)),
+            );
+            let help = match (near, known.as_slice()) {
+                (Some(near), _) => format!("did you mean `@{near}`?"),
+                (None, []) => "Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the \
+                               attributes of each derive, as `@key` with `@deriving(Json)`"
+                    .to_string(),
+                (None, known) => {
+                    let names: Vec<String> = derives
+                        .iter()
+                        .map(|(_, _, at)| format!("`{}`", derive_written(decorators, *at)))
+                        .collect();
+                    format!(
+                        "the attributes of {} are {}",
+                        and_list(&names),
+                        and_list(known)
+                    )
+                }
+            };
+            Diagnostic::error(format!("unknown attribute `@{attribute}`"), span)
+                .with_label("not an attribute Hex knows")
+                .with_help(help)
+        };
+        self.report(diagnostic);
+    }
+
+    /// The rest of the check of an attribute of `derive`, written
+    /// `@written`, once the type has that derive: a name the derive has,
+    /// in the right place. `namespace` is the derive as the type names it.
+    fn attribute_place(
+        &mut self,
+        written: &str,
+        namespace: &str,
+        derive: Derive,
+        place: Place,
+        span: Span,
+    ) {
+        let attribute = written.rsplit('.').next().unwrap_or(written);
         let known = derive.attributes();
         let here = match place {
             Place::Type => "not on the type",
@@ -1910,7 +2039,7 @@ impl Checker<'_> {
                 TypeBody::Variant(constructors) => {
                     for constructor in constructors {
                         for decorator in &constructor.decorators {
-                            if decorator.name.segments.len() >= 2 {
+                            if !is_language(decorator) {
                                 self.derive_attribute(decorator, decorators, Place::Constructor);
                             } else {
                                 let name = decorator.name.last().text.clone();
@@ -1928,7 +2057,7 @@ impl Checker<'_> {
         for entry in entries {
             if let RecordEntry::Field(field) = entry {
                 for decorator in &field.decorators {
-                    if decorator.name.segments.len() >= 2 {
+                    if !is_language(decorator) {
                         self.derive_attribute(decorator, decorators, Place::Field);
                     } else {
                         let name = decorator.name.last().text.clone();
@@ -6229,6 +6358,27 @@ fn type_vars_in(ty: &TypeExpr, out: &mut Vec<Span>) {
 
 /// Whether a flag field may have type `ty`. An optional field (`name?: t`)
 /// passes `t` with `optional`; a plain `option<t>` passes the whole type.
+/// Whether `decorator` is one of the language, as `@noShow`, never an
+/// attribute of a derive (D177).
+fn is_language(decorator: &Decorator) -> bool {
+    single_decorator(decorator).is_some_and(is_language_decorator)
+}
+
+/// The derive named at `span` in the `@deriving(...)` of `decorators`, as
+/// written there: `Json`, `Http.Route`, or a name `[modules]` gives.
+fn derive_written(decorators: &[Decorator], span: Span) -> String {
+    deriving_paths(decorators)
+        .find(|path| path.span == span)
+        .map(|path| {
+            path.segments
+                .iter()
+                .map(|n| n.text.as_str())
+                .collect::<Vec<_>>()
+                .join(".")
+        })
+        .unwrap_or_default()
+}
+
 /// The name of a one-segment decorator, such as `noShow`.
 fn single_decorator(decorator: &Decorator) -> Option<&str> {
     if decorator.name.segments.len() == 1 {

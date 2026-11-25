@@ -435,6 +435,33 @@ fn definition_of_a_derive_and_of_its_attributes() {
 }
 
 #[test]
+fn definition_and_hover_of_a_short_attribute() {
+    // D177: `@key` on a type that derives `Json` goes where `@Json.key`
+    // goes, and its hover names it in full; `@get` of `Http.Route` goes to
+    // the trait.
+    let source = "@deriving(Json)\ntype t = {@key(\"x\") a: int}\n\
+                  @deriving(Http.Route)\ntype r = | @get(\"/\") Home\n";
+    let file = SourceFile::new("test.hex", source);
+    let analysis = analyze(file, &mut NoFiles);
+    let key = source.find("key").unwrap() as u32 + 1;
+    let def = definition(&analysis, key).expect("the derive of `@key`");
+    let name = analysis.file_name(def.file).unwrap();
+    assert!(name.ends_with("core/Json.hex"), "{name}");
+    let shown = hover(&analysis, key).expect("an attribute");
+    assert_eq!(shown.text, "attribute `@Json.key` of `@deriving(Json)`");
+    let get = source.find("get").unwrap() as u32;
+    let def = definition(&analysis, get).expect("the derive of `@get`");
+    let name = analysis.file_name(def.file).unwrap();
+    assert!(name.ends_with("hex/Http.hex"), "{name}");
+    assert_eq!(analysis.source(def.file).unwrap().slice(def.span), "Route");
+    let shown = hover(&analysis, get).expect("an attribute");
+    assert_eq!(
+        shown.text,
+        "attribute `@Http.Route.get` of `@deriving(Http.Route)`"
+    );
+}
+
+#[test]
 fn cursor_just_after_a_name_still_sees_it() {
     let source = "let n = 1\n";
     let file = SourceFile::new("test.hex", source);

@@ -156,6 +156,9 @@ impl Analysis {
 /// The type at `offset`: the scheme on a binding, the instantiated type on
 /// a use, and the type of the smallest expression otherwise.
 pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
+    if let Some((span, id)) = short_attribute_at(analysis, offset) {
+        return short_attribute_hover(analysis, span, id);
+    }
     // A module name is the tightest thing at its place: the path it starts
     // is an expression around it.
     if let Some(hover) = module_at(analysis, offset).and_then(|at| module_hover(analysis, at)) {
@@ -182,11 +185,45 @@ pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
 /// is not on a name, or the definition has no source (the prelude, or a
 /// dependency named without one of its modules).
 pub fn definition(analysis: &Analysis, offset: u32) -> Option<SourceLoc> {
+    if let Some((_, id)) = short_attribute_at(analysis, offset) {
+        return module_loc(analysis, id);
+    }
     if let Some((_, used)) = module_at(analysis, offset) {
         return module_loc(analysis, used.def?);
     }
     let (_, id, _) = name_at(analysis, offset)?;
     loc_of_def(analysis, id)
+}
+
+/// The name of a short attribute of a derive at `offset`, as `key` in
+/// `@key("id")` (D177), with the derive it belongs to: its module or trait,
+/// as for the `Json` of `@Json.key`.
+fn short_attribute_at(analysis: &Analysis, offset: u32) -> Option<(Span, DefId)> {
+    let uses = &analysis.resolution.short_attributes;
+    uses.iter()
+        .find(|(span, _)| span.start <= offset && offset <= span.end)
+        .map(|(span, id)| (*span, *id))
+}
+
+/// A short attribute names its derive in full: `attribute `@Json.key``,
+/// with the documentation of the derive's module or trait.
+fn short_attribute_hover(analysis: &Analysis, span: Span, id: DefId) -> Option<Hover> {
+    let derive = analysis.resolution.derive_of(id)?;
+    let written = analysis.file.slice(span);
+    let doc = match analysis.resolution.def(id).kind {
+        DefKind::Module => module_doc(analysis, id),
+        _ => doc_text(analysis, id),
+    };
+    Some(Hover {
+        span,
+        text: format!(
+            "attribute `@{}.{written}` of `@deriving({})`",
+            derive.name(),
+            derive.name()
+        ),
+        origin: None,
+        doc,
+    })
 }
 
 /// The module name at `offset` that starts a path, also when the cursor is

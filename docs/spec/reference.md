@@ -322,8 +322,10 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 
 A derive is named by what declares it, and the name is looked for like any other (section 9): a trait, such as `From`, or a module that declares a derive, such as `Json`, which gives both directions. A name that `[modules]` gives a built-in module works too (`@deriving(HexSql)`), and a module of the package named `Json` hides the core one. The attributes of a derive are named after it: `@Json.key` belongs to `@deriving(Json)` (D151).
 
+On a type with derives, and on its constructors and fields, an attribute may also be written without the derive's name (D177): `@key("id")` is looked for among the attributes of the derives the type names, and is `@Json.key` when `Json` is the one that has it. Both forms are valid and mix on one type. When two of the type's derives have the attribute, as `@case` of `Json` and `Sql`, the short form is an error that names both full forms (`@Json.case` or `@Sql.case`). The decorators of the language (`@deriving`, `@noShow`, `@noEq`) always mean the language's: no derive has an attribute named like one.
+
 - **No order:** `@deriving(Json, Sql)` is the same as `@deriving(Sql, Json)` and as two `@deriving` lines. Each derive reads the type alone and is checked on its own, so one that fails leaves the others (D152).
-- **Errors:** a derive named twice on one type; a derive together with an `impl` of the same trait written by hand for the type; and an attribute whose derive the type does not have, such as `@Json.key` without `@deriving(Json)`.
+- **Errors:** a derive named twice on one type; a derive together with an `impl` of the same trait written by hand for the type; an attribute whose derive the type does not have, such as `@Json.key`, or `@key`, without `@deriving(Json)`; and a short attribute that more than one derive of the type has.
 - **Nothing implied:** a derive never turns on another one. What the annotations of a type say is all that happens to it.
 
 `@deriving(Json)` maps a type field by field with fixed rules. Every field's type must also support JSON, or compilation fails.
@@ -386,15 +388,15 @@ type user = {
 }
 ```
 
-`@deriving(Http.Route)` (D109, D143) works on a variant whose constructors are HTTP routes. Each has `@Http.Route.get`, `@Http.Route.post`, `@Http.Route.put`, `@Http.Route.patch` or `@Http.Route.delete` with a literal path, and carries one record of parameters, or nothing.
+`@deriving(Http.Route)` (D109, D143) works on a variant whose constructors are HTTP routes. Each has `@Http.Route.get`, `@Http.Route.post`, `@Http.Route.put`, `@Http.Route.patch` or `@Http.Route.delete` with a literal path, and carries one record of parameters, or nothing. On the type they are usually written short, as `@get`:
 
 ```rescript
 @deriving(Http.Route)
 type t =
-  | @Http.Route.get("/") Home
-  | @Http.Route.get("/users/:id") User({id: int})
-  | @Http.Route.get("/search") Search({q?: string})
-  | @Http.Route.post("/todos") AddTodo
+  | @get("/") Home
+  | @get("/users/:id") User({id: int})
+  | @get("/search") Search({q?: string})
+  | @post("/todos") AddTodo
 ```
 
 - **Parameters.** A field named in the path (`:id`) is read from the path, and the others from the query string. Its type must be one that text can be read into: `int`, `string`, another number, or a variant without payloads, read by the name of its constructor. A field of the path cannot be optional; one of the query string can, and is `None` when the query leaves it out.

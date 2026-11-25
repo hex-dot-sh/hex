@@ -1773,6 +1773,105 @@ fn derives_on_one_type() {
 }
 
 #[test]
+fn short_derive_attributes() {
+    // D177 (T238): on a type with `@deriving(X)`, an attribute without a
+    // dot is looked for among the attributes of the derives the type
+    // names, and is the one derive's that has it: `@get` of `Http.Route`,
+    // `@key` of `Json`, `@column` of `Sql`, `@short` of `Flag`. The full
+    // form stays, and both mix on one type, also in the record of a
+    // constructor.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Route)
+type route =
+  | @get("/") Home
+  | @get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @delete("/todos/:id") Remove({id: int})
+@deriving(Json)
+@case("snake_case")
+type user = {
+  userId: int,
+  @key("full_name") name: string,
+  @Json.skip password?: string,
+  @default(false) admin: bool,
+}
+@deriving(Json)
+type event = Signed({@key("who") user: string}) | Left
+@deriving(Sql)
+@case("snake_case")
+type row = {id: int, @column("seen") lastSeen?: float, @Sql.column("n") name: string}
+@deriving(Flag)
+type options = {@short("p") @Flag.help("the port") port: int, @name("max-conn") maxConn: int}
+@deriving(Json, Sql)
+@Json.case("camelCase")
+@Sql.case("snake_case")
+type both = {@key("k") @column("c") value: int}
+let link = Http.href(User({id: 3}))
+let json = userToJson({userId: 1, name: "Ada", admin: true})
+let sql = rowToSql({id: 1, name: "a"})
+"#
+    ));
+}
+
+#[test]
+fn short_derive_attributes_errors() {
+    // D177: a short attribute that two derives of the type have is
+    // ambiguous and names both full forms; one that no derive of the type
+    // has is an error naming the derive that has it, if one does; and a
+    // short attribute is checked for its place and arguments as the full
+    // form is. On other items it is no attribute at all.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Sql)
+@case("snake_case")
+type a = {x: int}
+@deriving(Json)
+type b = {@column("c") x: int}
+type c = {@key("k") x: int}
+@case("snake_case")
+type d = {x: int}
+@deriving(Json)
+type e = {@kye("k") x: int}
+@deriving(Sql)
+type f = {@foo x: int}
+type g = {@foo x: int}
+@deriving(Json)
+@key("x")
+type h = {x: int}
+@deriving(Http.Route)
+type route =
+  | @get(path) Variable
+  | @post Bare
+  | @column("x") Wrong
+@key("x")
+let i = 1
+let path = "/v"
+"#
+    ));
+}
+
+#[test]
+fn language_decorators_win() {
+    // D177 option (b): a derive has no attribute named like a decorator of
+    // the language, so `@noShow`, `@noEq`, `@deriving` and the stdlib's
+    // `@stores` and `@onTask` mean what they always do on a type with
+    // derives, and in their wrong places are their own errors.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json)
+@noShow
+type a = {x: int}
+@deriving(Json, Flag)
+type b = {@noEq x: int, @deriving(Json) y: int}
+@deriving(Http.Route)
+type route = | @noShow @get("/") Home
+@deriving(Sql)
+@stores(1)
+@onTask(0)
+type c = {x: int}
+"#
+    ));
+}
+
+#[test]
 fn derived_function_names_clash() {
     // D152 point 6: while `Json` and `Sql` write functions by name, a
     // value of the same scope with one of those names is an error, before

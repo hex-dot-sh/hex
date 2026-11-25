@@ -1,0 +1,113 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Json, Sql)\n@case(\"snake_case\")\ntype a = {x: int}\n@deriving(Json)\ntype b = {@column(\"c\") x: int}\ntype c = {@key(\"k\") x: int}\n@case(\"snake_case\")\ntype d = {x: int}\n@deriving(Json)\ntype e = {@kye(\"k\") x: int}\n@deriving(Sql)\ntype f = {@foo x: int}\ntype g = {@foo x: int}\n@deriving(Json)\n@key(\"x\")\ntype h = {x: int}\n@deriving(Http.Route)\ntype route =\n  | @get(path) Variable\n  | @post Bare\n  | @column(\"x\") Wrong\n@key(\"x\")\nlet i = 1\nlet path = \"/v\"\n\"#)"
+---
+i: int
+path: string
+
+error: `@case` belongs to more than one derive here
+ --> test.hex:2:1
+  |
+1 | @deriving(Json, Sql)
+  |           ---- `Json` has `@case`
+  |                 --- `Sql` has `@case`
+2 | @case("snake_case")
+  | ^^^^^^^^^^^^^^^^^^^ `Json` and `Sql` each have it
+  |
+  = help: write `@Json.case` or `@Sql.case`
+
+error: `@column` belongs to no derive here
+ --> test.hex:5:11
+  |
+5 | type b = {@column("c") x: int}
+  |           ^^^^^^^^^^^^ this type does not derive `Sql`
+  |
+  = help: `@column` is an attribute of `Sql`: add `@deriving(Sql)` above the type, or remove the attribute
+
+error: `@key` belongs to no derive here
+ --> test.hex:6:11
+  |
+6 | type c = {@key("k") x: int}
+  |           ^^^^^^^^^ this type has no derive
+  |
+  = help: `@key` is an attribute of `Json`: add `@deriving(Json)` above the type, or remove the attribute
+
+error: `@case` belongs to no derive here
+ --> test.hex:7:1
+  |
+7 | @case("snake_case")
+  | ^^^^^^^^^^^^^^^^^^^ this type has no derive
+  |
+  = help: `@case` is an attribute of `Json` or `Sql`: add `@deriving(Json)` or `@deriving(Sql)` above the type, or remove the attribute
+
+error: unknown attribute `@kye`
+  --> test.hex:10:11
+   |
+10 | type e = {@kye("k") x: int}
+   |           ^^^^^^^^^ not an attribute Hex knows
+   |
+   = help: did you mean `@key`?
+
+error: unknown attribute `@foo`
+  --> test.hex:12:11
+   |
+12 | type f = {@foo x: int}
+   |           ^^^^ not an attribute Hex knows
+   |
+   = help: the attributes of `Sql` are `@case` and `@column`
+
+error: unknown attribute `@foo`
+  --> test.hex:13:11
+   |
+13 | type g = {@foo x: int}
+   |           ^^^^ not an attribute Hex knows
+   |
+   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@key` with `@deriving(Json)`
+
+error: `@key` goes on a field
+  --> test.hex:15:1
+   |
+15 | @key("x")
+   | ^^^^^^^^^ not on the type
+   |
+   = help: write it before a field, as in `@key(...) name: t`
+
+error: `@column` belongs to no derive here
+  --> test.hex:21:5
+   |
+21 |   | @column("x") Wrong
+   |     ^^^^^^^^^^^^ this type does not derive `Sql`
+   |
+   = help: `@column` is an attribute of `Sql`: add `@deriving(Sql)` above the type, or remove the attribute
+
+error: `@get` takes a string, written as it is
+  --> test.hex:19:10
+   |
+19 |   | @get(path) Variable
+   |          ^^^^ not a string
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@get("/users/:id")`
+
+error: `@post` takes a string, the path
+  --> test.hex:20:5
+   |
+20 |   | @post Bare
+   |     ^^^^^ 0 given
+   |
+   = help: write `@post("/users/:id")`
+
+error: `Wrong` has no route
+  --> test.hex:21:18
+   |
+21 |   | @column("x") Wrong
+   |                  ^^^^^ no method and path
+   |
+   = help: write the route before it, as `@Http.Route.get("/...") Wrong`
+
+error: unknown attribute `@key`
+  --> test.hex:22:1
+   |
+22 | @key("x")
+   | ^^^^^^^^^ not an attribute Hex knows
+   |
+   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`

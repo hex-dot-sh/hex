@@ -23,7 +23,7 @@ use hex_syntax::ast::*;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
 use crate::loader::{module_name, Loader, NoFiles};
-use crate::reflect::AttrSchema;
+use crate::reflect::{is_language_decorator, AttrSchema};
 use crate::stdlib;
 use crate::suggest::closest;
 
@@ -333,8 +333,14 @@ pub struct Resolution {
     /// that is not found is absent, and was reported.
     pub derive_uses: HashMap<Span, DefId>,
     /// The derive that each attribute named after one, such as
-    /// `@Json.key`, belongs to, by the span of the attribute (D151).
+    /// `@Json.key`, belongs to, by the span of the attribute (D151); also
+    /// each short one, such as `@key`, that one derive of its type has
+    /// (D177).
     pub attribute_uses: HashMap<Span, DefId>,
+    /// The derive each short attribute of the file being analyzed belongs
+    /// to, such as `Json` for `@key` (D177), by the span of its name: for
+    /// an editor, as `module_uses` has the `Json` of `@Json.key`.
+    pub short_attributes: HashMap<Span, DefId>,
     /// The functions `@deriving(Json)` writes, with the span of their
     /// type's name and whether they write JSON (`toJson`) or read it
     /// (`fromJson`).
@@ -441,32 +447,49 @@ impl Derive {
     /// reflection layer, its arguments (D150 point 5: a schema per
     /// derive). The older derives check their arguments themselves.
     pub fn attributes(self) -> &'static [AttrSchema] {
-        const fn on(name: &'static str, place: Place) -> AttrSchema {
-            AttrSchema::unchecked(name, place)
-        }
-        const JSON: &[AttrSchema] = &[
-            on("case", Place::Type),
-            on("key", Place::Field),
-            on("skip", Place::Field),
-            on("default", Place::Field),
-            on("string", Place::Field),
-        ];
-        const SQL: &[AttrSchema] = &[on("case", Place::Type), on("column", Place::Field)];
-        const FLAG: &[AttrSchema] = &[
-            on("name", Place::Field),
-            on("short", Place::Field),
-            on("help", Place::Field),
-            on("rest", Place::Field),
-        ];
         match self {
             Derive::From => &[],
-            Derive::Json => JSON,
-            Derive::Sql => SQL,
-            Derive::Flag => FLAG,
+            Derive::Json => JSON_ATTRIBUTES,
+            Derive::Sql => SQL_ATTRIBUTES,
+            Derive::Flag => FLAG_ATTRIBUTES,
             Derive::Route => crate::reflect::route::ATTRIBUTES,
         }
     }
+
+    /// Whether it has an attribute named `name`, wherever it goes.
+    pub fn has_attribute(self, name: &str) -> bool {
+        self.attributes().iter().any(|schema| schema.name == name)
+    }
 }
+
+const fn on(name: &'static str, place: Place) -> AttrSchema {
+    AttrSchema::unchecked(name, place)
+}
+
+const JSON_ATTRIBUTES: &[AttrSchema] = &[
+    on("case", Place::Type),
+    on("key", Place::Field),
+    on("skip", Place::Field),
+    on("default", Place::Field),
+    on("string", Place::Field),
+];
+const SQL_ATTRIBUTES: &[AttrSchema] = &[on("case", Place::Type), on("column", Place::Field)];
+const FLAG_ATTRIBUTES: &[AttrSchema] = &[
+    on("name", Place::Field),
+    on("short", Place::Field),
+    on("help", Place::Field),
+    on("rest", Place::Field),
+];
+
+// No derive has an attribute named like a decorator of the language, so
+// `@noShow` on a type with derives is always the language's (D177).
+const _: () = {
+    use crate::reflect::language_name_in;
+    assert!(language_name_in(JSON_ATTRIBUTES).is_none());
+    assert!(language_name_in(SQL_ATTRIBUTES).is_none());
+    assert!(language_name_in(FLAG_ATTRIBUTES).is_none());
+    assert!(language_name_in(crate::reflect::route::ATTRIBUTES).is_none());
+};
 
 impl Resolution {
     /// The derive that `id` declares: the stdlib's own trait `From` and
@@ -509,8 +532,26 @@ impl Resolution {
         out
     }
 
+    /// The derives among `derives` (as [`Resolution::derives`] gives them)
+    /// that have an attribute named `name`, each once: those a short
+    /// attribute such as `@key` may belong to (D177). One is its owner;
+    /// more is ambiguous, and the checker says so.
+    pub fn short_owners(
+        derives: &[(DefId, Derive, Span)],
+        name: &str,
+    ) -> Vec<(DefId, Derive, Span)> {
+        let mut out: Vec<(DefId, Derive, Span)> = Vec::new();
+        for &(id, derive, span) in derives {
+            if derive.has_attribute(name) && !out.iter().any(|(_, d, _)| *d == derive) {
+                out.push((id, derive, span));
+            }
+        }
+        out
+    }
+
     /// The derive and the name of the attribute `decorator`, as in
-    /// `(Json, "key")` for `@Json.key`, when it is one of a derive.
+    /// `(Json, "key")` for `@Json.key`, or for `@key` on a type that
+    /// derives `Json` (D177), when it is one of a derive.
     pub fn attribute<'d>(&self, decorator: &'d Decorator) -> Option<(Derive, &'d str)> {
         let id = self.attribute_uses.get(&decorator.span)?;
         Some((self.derive_of(*id)?, decorator.name.last().text.as_str()))
@@ -2626,7 +2667,9 @@ impl<'a> Resolver<'a> {
     /// Resolves the names in `@deriving(...)` of a type and the derives its
     /// attributes are named after, as in `@Json.key` (D151): like any
     /// other name (D144), so a module is loaded because a derive names it
-    /// (D138). The checker tells which are derives.
+    /// (D138). The checker tells which are derives. An attribute without a
+    /// dot, as `@key`, belongs to the one derive of the type that has it
+    /// (D177), unless it is a decorator of the language.
     fn derive_names(&mut self, item: &Item, type_item: &TypeItem) {
         for path in deriving_paths(&item.decorators) {
             if let Some(id) = self.derive_name(&path.segments) {
@@ -2660,13 +2703,30 @@ impl<'a> Resolver<'a> {
             .iter()
             .chain(constructor_decorators)
             .chain(field_decorators.flatten())
-            .filter(|d| is_namespaced(d))
             .collect();
+        let derives = self.res.derives(&item.decorators);
         for decorator in decorators {
             let segments = &decorator.name.segments;
-            let namespace = &segments[..segments.len() - 1];
-            if let Some(id) = self.derive_name(namespace) {
+            if is_namespaced(decorator) {
+                let namespace = &segments[..segments.len() - 1];
+                if let Some(id) = self.derive_name(namespace) {
+                    self.res.attribute_uses.insert(decorator.span, id);
+                }
+                continue;
+            }
+            // A short attribute (D177): the one derive of the type that
+            // has it. None, or more than one, the checker reports.
+            let [name] = segments.as_slice() else {
+                continue;
+            };
+            if is_language_decorator(&name.text) {
+                continue;
+            }
+            if let [(id, _, _)] = Resolution::short_owners(&derives, &name.text)[..] {
                 self.res.attribute_uses.insert(decorator.span, id);
+                if self.file == 0 {
+                    self.res.short_attributes.insert(name.span, id);
+                }
             }
         }
     }

@@ -1,0 +1,15 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+home: 200 home
+user: 200 user 7
+add: 201 add milk
+done: 200 done 3
+wrong method: 405 method not allowed
+/todos/3/done
+{"user_id":1,"full_name":"Ada"}
+2 Bo None
+id
+seen
+9090 8

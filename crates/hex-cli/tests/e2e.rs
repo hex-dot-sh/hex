@@ -10788,6 +10788,75 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn short_derive_attributes_run() {
+    // T238 (D177): attributes written without their derive's name do what
+    // the full form does: routes of `@get` and `@post` answer through
+    // `Http.test` and link back, `@case` and `@key` rename JSON keys,
+    // `@column` names a column, and `@short` and `@name` name flags. The
+    // two forms mix on one type.
+    let run = run(
+        "shortattrs",
+        r##"@deriving(Http.Route)
+type route =
+  | @get("/") Home
+  | @get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo({title: string})
+  | @post("/todos/:id/done") Done({id: int})
+
+let handle = (_req: Http.request, route: route) =>
+  switch route {
+  | Home => Ok(Http.text("home"))
+  | User({id}) => Ok(Http.text(`user ${id}`))
+  | AddTodo({title}) => Ok(Http.text(`add ${title}`, ~status=201))
+  | Done({id}) => Ok(Http.text(`done ${id}`))
+  }
+
+let app: Http.router<string> = Http.router()->Http.routes(handle)
+
+@deriving(Json)
+@case("snake_case")
+type user = {
+  userId: int,
+  @key("full_name") name: string,
+  @Json.skip password?: string,
+}
+
+@deriving(Sql)
+type row = {id: int, @column("seen") lastSeen: float}
+
+@deriving(Flag)
+type options = {@short("p") port: int, @name("max-conn") maxConn: int}
+
+let show = (label: string, req: Http.request) => {
+  let res = Http.test(app, req)
+  Console.log(`${label}: ${res.status} ${Http.Response.text(res)}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show("home", Http.Request.get("/"))
+  show("user", Http.Request.get("/users/7"))
+  show("add", Http.Request.post("/todos?title=milk"))
+  show("done", Http.Request.post("/todos/3/done"))
+  show("wrong method", Http.Request.get("/todos/3/done"))
+  Console.log(Http.href(Done({id: 3})))
+  Console.log(Json.print(userToJson({userId: 1, name: "Ada", password: "x"})))
+  let back = userFromJson(Json.parse(`{"user_id": 2, "full_name": "Bo"}`)?)?
+  Console.log(`${back.userId} ${back.name} ${back.password}`)
+  for (name, _) in rowToSql({id: 1, lastSeen: 2.5}) {
+    Console.log(name)
+  }
+  let opts = Flag.parse(["-p", "9090", "--max-conn", "8"], ~defaults={port: 80, maxConn: 1})?
+  Console.log(`${opts.port} ${opts.maxConn}`)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn html_values_in_tests() {
     // T128: `Test.equal` on `Html.t` passes for equal pages and shows both
     // pages rendered when they differ.

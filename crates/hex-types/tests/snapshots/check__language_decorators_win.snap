@@ -1,0 +1,44 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Json)\n@noShow\ntype a = {x: int}\n@deriving(Json, Flag)\ntype b = {@noEq x: int, @deriving(Json) y: int}\n@deriving(Http.Route)\ntype route = | @noShow @get(\"/\") Home\n@deriving(Sql)\n@stores(1)\n@onTask(0)\ntype c = {x: int}\n\"#)"
+---
+
+error: `@noEq` belongs on a type
+ --> test.hex:5:11
+  |
+5 | type b = {@noEq x: int, @deriving(Json) y: int}
+  |           ^^^^^ not a type
+  |
+  = help: write `@noEq` on the line above a type, as in `type secret = {value: string}`
+
+error: unknown attribute `@deriving`
+ --> test.hex:5:25
+  |
+5 | type b = {@noEq x: int, @deriving(Json) y: int}
+  |                         ^^^^^^^^^^^^^^^ not an attribute Hex knows
+  |
+  = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`
+
+error: `@noShow` belongs on a type
+ --> test.hex:7:16
+  |
+7 | type route = | @noShow @get("/") Home
+  |                ^^^^^^^ not a type
+  |
+  = help: write `@noShow` on the line above a type, as in `type secret = {value: string}`
+
+error: unknown attribute `@stores`
+ --> test.hex:9:1
+  |
+9 | @stores(1)
+  | ^^^^^^^^^^ not an attribute Hex knows
+  |
+  = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`
+
+error: unknown attribute `@onTask`
+  --> test.hex:10:1
+   |
+10 | @onTask(0)
+   | ^^^^^^^^^^ not an attribute Hex knows
+   |
+   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`

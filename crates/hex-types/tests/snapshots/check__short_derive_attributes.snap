@@ -1,0 +1,7 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Http.Route)\ntype route =\n  | @get(\"/\") Home\n  | @get(\"/users/:id\") User({id: int})\n  | @Http.Route.post(\"/todos\") AddTodo\n  | @delete(\"/todos/:id\") Remove({id: int})\n@deriving(Json)\n@case(\"snake_case\")\ntype user = {\n  userId: int,\n  @key(\"full_name\") name: string,\n  @Json.skip password?: string,\n  @default(false) admin: bool,\n}\n@deriving(Json)\ntype event = Signed({@key(\"who\") user: string}) | Left\n@deriving(Sql)\n@case(\"snake_case\")\ntype row = {id: int, @column(\"seen\") lastSeen?: float, @Sql.column(\"n\") name: string}\n@deriving(Flag)\ntype options = {@short(\"p\") @Flag.help(\"the port\") port: int, @name(\"max-conn\") maxConn: int}\n@deriving(Json, Sql)\n@Json.case(\"camelCase\")\n@Sql.case(\"snake_case\")\ntype both = {@key(\"k\") @column(\"c\") value: int}\nlet link = Http.href(User({id: 3}))\nlet json = userToJson({userId: 1, name: \"Ada\", admin: true})\nlet sql = rowToSql({id: 1, name: \"a\"})\n\"#)"
+---
+link: string
+json: Json.t
+sql: array<(string, Sql.value)>

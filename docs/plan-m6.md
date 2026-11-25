@@ -1767,7 +1767,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     - `bench/check.sh --stats-only` tanpa regresi;
     - cek Linux arm64 `--quick` (Docker, `CARGO_BUILD_JOBS=2`) lolos,
       karena runtime tersentuh.
-- [ ] **T238: Atribut derive tanpa namespace** (D177 opsi b), sebelum
+- [x] **T238: Atribut derive tanpa namespace** (D177 opsi b), sebelum
   T179: di tipe, konstruktor dan field sebuah tipe dengan `@deriving(X)`,
   atribut tanpa titik (`@get("/")`, `@key("id")`) dicari di skema derive
   yang ditulis tipe itu. Satu yang cocok menjadi atribut derive itu;
@@ -1781,6 +1781,54 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   cocok, yang ambigu, yang tidak dimiliki derive mana pun, dan dekorator
   bahasa yang tetap menang; contoh spec boleh memakai bentuk pendek di
   tempat yang jelas.
+
+  Catatan hasil (2026-11-25):
+  - **Resolver:** `derive_names` mencari atribut tanpa titik di skema
+    derive yang ditulis tipe itu (`Resolution::short_owners`). Kalau
+    tepat satu derive punya nama itu, atributnya dicatat di
+    `attribute_uses` seperti bentuk lengkap. Jadi `Json`, `Sql`, `Flag`
+    dan lapisan refleksi (`Http.Route`) membacanya tanpa perubahan
+    (`Resolution::attribute`). Berlaku di tipe, konstruktor dan field,
+    termasuk field record payload konstruktor. Pencocokan menurut nama
+    saja; tempat dan argumen dicek sesudah pemiliknya ditemukan.
+  - **Dekorator bahasa:** `LANGUAGE_DECORATORS` di `reflect.rs`:
+    `deriving`, `noShow`, `noEq`, `inout`, `givesBack`, `stores`,
+    `onTask`. Dekorator ini tidak pernah dicari di derive. Skema tiap
+    derive dicek dengan `const` assert (`language_name_in`), jadi derive
+    yang memberi atribut bernama seperti dekorator bahasa membuat compiler
+    gagal di-build.
+  - **Checker:** `derive_attribute` menangani bentuk pendek dengan tiga
+    kasus: satu pemilik (cek tempat bersama bentuk lengkap,
+    `attribute_place`), ambigu (menyebut `@Json.case` atau `@Sql.case`,
+    dengan label di tiap nama derive), dan tanpa pemilik (menyebut derive
+    yang punya atribut itu, atau nama terdekat).
+  - **LSP:** hover pada `@key` menulis "attribute `@Json.key` of
+    `@deriving(Json)`", dan go-to-definition menuju modul atau trait
+    derive-nya (`Resolution::short_attributes`). Completion atribut belum
+    ada.
+  - **Spec:** reference §8 punya paragraf bentuk pendek, dan error
+    ambigunya masuk daftar error. Contoh `Http.Route` di §8 memakai
+    `@get`; contoh `Json`, `Sql`, `table` dan stdlib §5 tetap memakai
+    bentuk lengkap.
+  - **Test:**
+    - snapshot `check__short_derive_attributes` (route, `Json`, `Sql`,
+      `Flag`, payload konstruktor, campuran);
+    - snapshot `check__short_derive_attributes_errors` (ambigu, derive
+      yang tidak ditulis, tanpa derive, salah ketik, tempat, argumen
+      `@get`, item bukan tipe);
+    - snapshot `check__language_decorators_win`;
+    - unit test skema di `reflect.rs`;
+    - IDE `definition_and_hover_of_a_short_attribute`;
+    - e2e `short_derive_attributes_run`: `Http.test` pada route `@get`
+      dan `@post`, `href`, kunci JSON, kolom SQL, flag;
+    - test paket `[modules]`: `@short` di bawah `@deriving(HexFlag)`.
+  - **Rincian diusulkan:** D178 (tempat, pencocokan menurut nama,
+    dekorator bahasa, bentuk error, nama derive di pesan, LSP, spec).
+  - **Cek** (2026-11-25, macOS): `cargo fmt`, `cargo clippy` dan
+    `cargo test` penuh lolos, termasuk e2e (dengan contoh `m1`,
+    `todo-api`, `m4` dan `m5`) yang diulang dengan `--release` (LLVM).
+    Codegen dan runtime tidak tersentuh, jadi bench dan cek Linux tidak
+    dijalankan.
 - [ ] **T178: `hex dev` me-reload browser** (overview):
   - endpoint SSE di build debug, disuntikkan ke halaman `Http.html`;
   - setelah rebuild, browser reload;

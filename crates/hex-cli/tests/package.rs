@@ -4271,7 +4271,8 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
     // D138, D151: a derive is named like any module, so in a package whose
     // own `src/sql.hex` and `src/flag.hex` are `Sql` and `Flag`, and which
     // names the built-in ones `HexSql` and `HexFlag`, the derives are
-    // `@deriving(HexSql)` and `@deriving(HexFlag)`, with `@HexSql.column`.
+    // `@deriving(HexSql)` and `@deriving(HexFlag)`, with `@HexSql.column`,
+    // or a short attribute such as `@short` (D177).
     // `HexSql.rows` and `HexFlag.parse` are the built-in functions; the
     // package's own `rows`, `parse` and the functions the compiler looks
     // for by name (`rowsWith`, `specs`, `run`) are ordinary functions.
@@ -4300,7 +4301,7 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
             (
                 "src/main.hex",
                 "@deriving(HexSql)\ntype user = {id: int, @HexSql.column(\"name\") login: string}\n\n\
-                 @deriving(HexFlag)\ntype options = {port: int, @HexFlag.short(\"v\") verbose: bool}\n\n\
+                 @deriving(HexFlag)\ntype options = {@short(\"p\") port: int, @HexFlag.short(\"v\") verbose: bool}\n\n\
                  let rs = (columns: array<string>, rows: array<array<HexSql.value>>): HexSql.resultSet => {\n  \
                  columns,\n  rows,\n  rowsAffected: 0,\n  lastInsertRowid: None,\n}\n\n\
                  pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
@@ -4315,7 +4316,7 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
             ),
         ],
     );
-    let (status, stdout, stderr) = build_and_run(root.path(), "app", &["--port", "9", "-v"]);
+    let (status, stdout, stderr) = build_and_run(root.path(), "app", &["-p", "9", "-v"]);
     assert_eq!(status, Some(0), "{stderr}");
     assert_eq!(
         stdout,
@@ -4347,7 +4348,8 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
         stderr.contains("`Sql` is not a derive")
             && stderr.contains("`Flag` is not a derive")
             && stderr.contains("this package's `Sql` hides the built-in one")
-            && stderr.contains("`@HexSql.column` belongs to no derive here"),
+            && stderr.contains("`@HexSql.column` belongs to no derive here")
+            && stderr.contains("`@short` belongs to no derive here"),
         "{stderr}"
     );
 
