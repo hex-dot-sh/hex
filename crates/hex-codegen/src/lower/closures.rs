@@ -597,6 +597,13 @@ impl Builder<'_, '_> {
             let stored = self.ty_at(expr.span);
             return self.let_(stored, Value::Global(global));
         }
+        if let Some((_, function)) = self.cx.checked.derived_values.get(&id) {
+            // A value a derive of the reflection layer adds, as `users` of
+            // `@deriving(Query.Table)`: what it computed for the type.
+            let function = function.clone();
+            let ty = self.type_at(expr.span);
+            return self.computed_value(&function, &ty, expr.span);
+        }
         if self.cx.bodies.contains_key(&id) {
             let scheme = self.cx.checked.def_types[&id].clone();
             let used = self.type_at(expr.span);

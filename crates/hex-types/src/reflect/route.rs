@@ -16,7 +16,7 @@
 
 use super::{
     ArgKind, At, Attr, AttrSchema, Capability, Const, Constructor, Cx, Derived, Deriver, Field,
-    Owner, Payload, Report, Shape, ShapeBody, Value,
+    Owner, Payload, Report, Shape, ShapeBody, TypeShape, Value,
 };
 use crate::resolve::Place;
 
@@ -37,6 +37,7 @@ const fn method(name: &'static str) -> AttrSchema {
         place: Place::Constructor,
         args: Some(PATH),
         meaning: "the path",
+        example: "(\"/users/:id\")",
     }
 }
 
@@ -131,6 +132,8 @@ impl Deriver for Route {
                 ("href", "routeHref"),
             ],
             computed: Some(("routeTable", table(routes, constructors))),
+            types: Vec::new(),
+            table: None,
         })
     }
 }
@@ -227,7 +230,7 @@ fn check_constructor(index: usize, constructor: &Constructor, cx: &mut Cx) -> Op
                 )),
             );
             ok = false;
-        } else if !field.ty.has_text_form() {
+        } else if !field.ty.has_text_form() && field.ty != TypeShape::Unknown {
             let from = if in_path {
                 "the path"
             } else {

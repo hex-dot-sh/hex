@@ -1737,6 +1737,118 @@ let link = Http.href(Plain)
 }
 
 #[test]
+fn tables_have_their_names_and_types() {
+    // T179 (D102, D153): `@deriving(Query.Table)` gives a record the value
+    // of its table, named by `@name` or like the type, and the type of a
+    // row to insert, in which what the database fills in is optional. It
+    // needs no `@deriving(Sql)`, also with a `Date.t`; attributes are short
+    // or full (D177), and the trait gives the table to generic code.
+    insta::assert_snapshot!(dump(
+        r#"type status = Active | Deleted
+@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary @uuid id: string,
+  @Query.Table.unique email: string,
+  @maxLength(40) name?: string,
+  @default(Active) status: status,
+  joined: Date.t,
+}
+@deriving(Query.Table)
+type orderLine = {
+  @primary id: int,
+  @references(user) userId: string,
+  note: option<string>,
+}
+let table = users
+let lines = orderLine
+let row: userInsert = {email: "ana@example.com", joined: Date.fromTime(0)}
+let line: orderLineInsert = {id: 1, userId: "u"}
+let name = row.name
+let generic = (): Query.table<'a> where 'a: Query.Table => Query.Table.table()
+let same: Query.table<user> = generic()
+let missing: userInsert = {name: "Ana"}
+"#
+    ));
+}
+
+#[test]
+fn table_errors() {
+    // T179: a variant with data, a nested record, an array or a narrow
+    // number is not a column; attributes in the wrong place, of the wrong
+    // type or twice, defaults that do not fit, a reference to a type that
+    // is not a table, or to one without a primary key, two primary keys,
+    // and a name that cannot name the value, are errors at the field or
+    // the attribute. The derive needs a record without type parameters.
+    insta::assert_snapshot!(dump(
+        r#"type shape = Circle(float) | Square(float)
+type point = {x: int, y: int}
+type plain = {id: int}
+type color = Red | Green
+@deriving(Query.Table)
+type keyless = {id: int}
+@deriving(Query.Table)
+@name("Bad Name")
+type thing = {
+  @primary @primary id: int,
+  @primary other: int,
+  shape: shape,
+  at: point,
+  tags: array<string>,
+  small: i32,
+  @uuid count: int,
+  @maxLength(0) title: string,
+  @maxLength(5) flag: bool,
+  @default("x") n: int,
+  @default(Blue) c: color,
+  @default(1) maybe?: int,
+  @default(0) when: Date.t,
+  @column("") empty: string,
+  @references(plain) plainId: int,
+  @references(nowhere) lost: int,
+  @references(keyless) keyId: int,
+  @references("x") text: int,
+  @default(1) @uuid both: string,
+  @primary opt?: int,
+  @name("x") field: int,
+  @unique(true) u: int,
+}
+@deriving(Query.Table)
+type pair = {
+  a: int,
+  @column("a") b: int,
+  @references(pair) c: string,
+  @primary id: int,
+}
+@deriving(Query.Table)
+type v = A | B
+@deriving(Query.Table)
+type g<'a> = {x: 'a}
+"#
+    ));
+}
+
+#[test]
+fn table_names_clash_and_old_spellings() {
+    // T179: the names the derive adds clash like a derive's functions
+    // (D152): a value above, or a type below; a short attribute that two
+    // derives of the type have names both (D177); and the spelling before
+    // D151 names the new one.
+    insta::assert_snapshot!(dump(
+        r#"let users = 1
+@deriving(Query.Table)
+@name("users")
+type user = {@primary id: int}
+type userInsert = {id: int}
+@deriving(Query.Table, Json)
+type note = {@default(0) n: int}
+@deriving(table)
+type old = {@table.primary id: int}
+"#
+    ));
+}
+
+#[test]
 fn derive_names_are_resolved() {
     // A derive is a name looked for as any other (D151): a typo is not
     // found, with the near name; a trait or a module that declares no

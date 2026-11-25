@@ -317,7 +317,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(From)` | `From` implementations for each wrapped error, so `?` converts errors |
 | `@deriving(Flag)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(Sql)` | Conversion between database rows and a record |
-| `@deriving(table)` | A table for typed queries, and the type of a row to insert |
+| `@deriving(Query.Table)` | A table for typed queries, its value, and the type of a row to insert |
 | `@deriving(Http.Route)` | Routing and links for a variant of HTTP routes |
 
 A derive is named by what declares it, and the name is looked for like any other (section 9): a trait, such as `From`, or a module that declares a derive, such as `Json`, which gives both directions. A name that `[modules]` gives a built-in module works too (`@deriving(HexSql)`), and a module of the package named `Json` hides the core one. The attributes of a derive are named after it: `@Json.key` belongs to `@deriving(Json)` (D151).
@@ -376,16 +376,19 @@ let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
 }
 ```
 
-`@deriving(table)` (D102) works on a record, and makes it a table that `Query` reads and writes: a value of type `Query.table<user>` named by `@table.name`, or like the type without it, and a second type, `userInsert`, without the fields a database fills in. The attributes are `@table.primary`, `@table.uuid`, `@table.default(value)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(type)`. A field holds what a column of `@deriving(Sql)` holds, or a `Date.t`; a variant with a payload or a nested record is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(Sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
+`@deriving(Query.Table)` (D102, D179) works on a record, and makes it a table that `Query` reads and writes. It adds two names beside the type: the value of the table, a `Query.table<user>` named by `@Query.Table.name` or like the type, and the type of a row to insert, `userInsert` (`insert` for a type `t`), in which a field the database can fill in is optional. Each field is a column named like it in snake case (`createdAt` is `created_at`), or by `@Query.Table.column(name)`; a table without a name is named after its type in snake case too. The other attributes are `@Query.Table.primary` (one per table), `@Query.Table.uuid`, `@Query.Table.default(value)` (a literal, or a constructor of the field's variant), `@Query.Table.unique`, `@Query.Table.maxLength(n)` and `@Query.Table.references(type)`, which names a table above it with one primary key of the field's type. On the type they are usually written short, as `@primary`. A field holds what a column of `@deriving(Sql)` holds, or a `Date.t`; a variant with a payload, a nested record or an array is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(Sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
 
 ```rescript
-@deriving(table)
-@table.name("users")
+@deriving(Query.Table)
+@name("users")
 type user = {
-  @table.primary @table.uuid id: string,   // filled in by the database
-  @table.unique email: string,
-  @table.maxLength(40) name?: string,      // a nullable column
+  @primary @uuid id: string,     // filled in by the database
+  @unique email: string,
+  @maxLength(40) name?: string,  // a nullable column
 }
+
+let table: Query.table<user> = users
+let row: userInsert = {email: "ana@example.com"}   // without id and name
 ```
 
 `@deriving(Http.Route)` (D109, D143) works on a variant whose constructors are HTTP routes. Each has `@Http.Route.get`, `@Http.Route.post`, `@Http.Route.put`, `@Http.Route.patch` or `@Http.Route.delete` with a literal path, and carries one record of parameters, or nothing. On the type they are usually written short, as `@get`:

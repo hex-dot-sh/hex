@@ -164,6 +164,17 @@ pub struct Checked {
     /// tier 2), by the type and the function of the trait's module that
     /// gives it to the program, as `routeTable` (T172).
     pub computed: HashMap<(DefId, String), crate::reflect::Const>,
+    /// The tables of `@deriving(Query.Table)` (T179), by their type, for
+    /// the `Query` translator and the dialects (D137).
+    pub tables: HashMap<DefId, crate::query::Table>,
+    /// The types a derive of the reflection layer adds (D150 tier 3), by
+    /// the type it ran on and their role: `(user, "insert")` is
+    /// `userInsert`.
+    pub derived_types: HashMap<(DefId, String), DefId>,
+    /// The values a derive of the reflection layer adds, with the type it
+    /// ran on and the function of the trait's module whose computed value
+    /// they hold: `users` is `(user, "tableOf")`.
+    pub derived_values: HashMap<DefId, (DefId, String)>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -235,6 +246,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         impl_states: HashMap::new(),
         lacks_seen: HashSet::new(),
         lacks_impls: 0,
+        type_items: HashMap::new(),
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -433,6 +445,9 @@ struct Checker<'a> {
     /// again, unless an `impl` was added.
     lacks_seen: HashSet<DefId>,
     lacks_impls: usize,
+    /// The type items checked so far, with their decorators, by each of
+    /// their types: what `@Query.Table.references(user)` reads of `user`.
+    type_items: HashMap<DefId, (TypeDef, Vec<Decorator>)>,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -1097,6 +1112,12 @@ impl Checker<'_> {
                         self.field_decorators(type_item, &item.decorators);
                     }
                     self.type_item(type_item, &item.decorators);
+                    for def in &type_item.defs {
+                        if let Some(&id) = self.res.bindings.get(&def.name.span) {
+                            let entry = (def.clone(), item.decorators.clone());
+                            self.type_items.insert(id, entry);
+                        }
+                    }
                     // Each derive on its own, in no order, and only those
                     // written (D152): one that fails leaves the others.
                     let mut done = Vec::new();
@@ -1110,7 +1131,9 @@ impl Checker<'_> {
                             Derive::Sql => self.derive_sql(item, type_item),
                             Derive::From => self.derive_from(type_item, span),
                             Derive::Flag => self.check_flags(type_item),
-                            Derive::Route => self.derive_reflected(item, type_item, derive, span),
+                            Derive::Route | Derive::Table => {
+                                self.derive_reflected(item, type_item, derive, span)
+                            }
                         }
                     }
                 }
@@ -1714,8 +1737,8 @@ impl Checker<'_> {
                         .with_label("not a derive")
                         .with_help(
                             "a derive is named by its trait or module, as in \
-                             `@deriving(Json)`; Hex derives `From`, `Json`, `Sql`, `Flag` \
-                             and `Http.Route` (§8)",
+                             `@deriving(Json)`; Hex derives `From`, `Json`, `Sql`, `Flag`, \
+                             `Http.Route` and `Query.Table` (§8)",
                         )
                 };
                 self.report(diagnostic);
@@ -1773,7 +1796,7 @@ impl Checker<'_> {
             } else {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
                     .with_label("a module that declares no derive")
-                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag` and `Http.Route` (§8)")
+                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)")
             };
             self.report(diagnostic);
             return;
@@ -1876,7 +1899,7 @@ impl Checker<'_> {
             self.report(
                 Diagnostic::error(format!("unknown attribute `@{written}`"), span)
                     .with_label(format!("`{namespace}` is not a derive"))
-                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag` and `Http.Route` (§8)"),
+                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)"),
             );
             return;
         };

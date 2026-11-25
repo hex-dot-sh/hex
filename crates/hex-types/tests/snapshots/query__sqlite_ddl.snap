@@ -1,0 +1,29 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "ddl(TABLES, &Sqlite)"
+---
+-- SQLite
+create table "users" (
+  "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
+  "email" text not null unique,
+  "name" text check (length("name") <= 12),
+  "status" text check ("status" in ('Active', 'Deleted'))
+);
+create table "orders" (
+  "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
+  "user_id" text not null references "users" ("id"),
+  "total" integer not null,
+  "created_at" text not null
+);
+create table "order_line" (
+  "id" integer not null primary key,
+  "order" text not null references "orders" ("id"),
+  "quantity" integer not null default 1,
+  "discount" real not null default 0.5,
+  "gift" integer not null default 0,
+  "note" text not null default 'none' check (length("note") <= 20),
+  "state" text not null default 'Active' check ("state" in ('Active', 'Deleted')),
+  "parent" integer references "order_line" ("id"),
+  "receipt" blob,
+  "shipped_at" text
+);

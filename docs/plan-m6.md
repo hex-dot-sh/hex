@@ -2008,18 +2008,76 @@ percobaannya. Tabel dikelompokkan dalam skema yang ditulis di kode
 (T183), dan program bisa menjalankan migration sendiri (T228). F6
 dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
 
-- [ ] **T179: `@deriving(Table)`** (D102; ejaan D151, sesudah T236):
-  nilai `Query.table<'a>`, atribut `@Table.*` (atau mengikuti nama derive
-  yang dipilih di sini, misalnya `Query.Table`), tipe kolom per dialek,
-  tipe insert, dan `@Table.references`. Lapisan refleksi memenuhi lima
-  syarat D150 poin 5. Varian dengan data dan record bersarang adalah
-  error. Ditulis di atas lapisan refleksi internal (D112): field,
-  atribut, varian dan tipe payload, untuk dibuka ke pengguna di M7.
-  Berdiri sendiri (D153): `Query` membaca dan menulis baris lewat
-  aturan kolom `table`, tanpa `@deriving(sql)`; `userToSql` dan
-  `Sql.rows` hanya ada kalau `@deriving(sql)` juga ditulis.
-  Test: snapshot DDL untuk Postgres dan SQLite, snapshot error, dan
-  satu tabel dengan `Date.t` yang hanya menulis `@deriving(table)`.
+- [x] **T179: `@deriving(Query.Table)`** (D102; ejaan D151, sesudah
+  T236): nilai `Query.table<'a>`, atribut `@Query.Table.*` (biasanya
+  pendek, `@primary`, D177), tipe kolom per dialek, tipe insert, dan
+  `@references`. Lapisan refleksi memenuhi lima syarat D150 poin 5.
+  Varian dengan data dan record bersarang adalah error. Ditulis di atas
+  lapisan refleksi internal (D112): field, atribut, varian dan tipe
+  payload, untuk dibuka ke pengguna di M7. Berdiri sendiri (D153):
+  `Query` membaca dan menulis baris lewat aturan kolom `Query.Table`,
+  tanpa `@deriving(Sql)`; `userToSql` dan `Sql.rows` hanya ada kalau
+  `@deriving(Sql)` juga ditulis. Test: snapshot DDL untuk Postgres dan
+  SQLite, snapshot error, dan satu tabel dengan `Date.t` yang hanya
+  menulis `@deriving(Query.Table)`.
+
+  Catatan hasil (2026-11-25):
+  - **Nama:** `Query.Table`, yaitu trait `Table` di `lib/hex/Query.hex`
+    (`hex/query`), seperti `Http.Route`. Menurut D151 dan D171, derive
+    dinamai dengan trait atau modul yang mendeklarasikannya. `Table`
+    saja butuh modul atau trait prelude yang tidak ada di spec, dan
+    `lib/core` tidak boleh menyebut `hex/query`. Ejaan lama
+    `@deriving(table)` dan `@table.*` menyebut ejaan baru.
+  - **Hasil:** `impl Query.Table` (operasi `table`, yaitu
+    `Query.tableOf`, dengan nilai yang dihitung saat compile: nama dan
+    kolom). Di samping tipe ada dua nama baru: nilai tabel (`users`,
+    `Query.table<user>`) dan tipe insert (`userInsert`, atau `insert`
+    untuk `type t`). Field yang bisa diisi database (nullable, `@uuid`,
+    `@default`) opsional di tipe insert.
+  - **Lapisan refleksi** (tingkat 3, `Capability::NewTypes`):
+    - `Deriver::new_names` dipanggil resolver sebelum cek tipe, dan
+      `Derived::types` memberi field tipe baru;
+    - checker mencatat `Checked::tables`, `derived_types` dan
+      `derived_values`, dan codegen menurunkan nilai baru ke nilai yang
+      dihitung;
+    - argumen atribut baru: `ArgKind::Literal` (`@default(Active)`) dan
+      `ArgKind::Type` (`@references(user)`, di-resolve seperti tipe,
+      dengan bentuk tipe sasarannya);
+    - bentuk tipe baru: `TypeShape::Date`, `Variant`, `Record` dan
+      `Unknown`.
+  - **`hex-types/src/query`** (D137): `table.rs` berisi derive dan
+    deskripsi tabel tanpa dialek. `dialect.rs` berisi trait `Dialect`
+    (kutipan, tipe kolom, isi otomatis, check, literal, `returning`),
+    Postgres dan SQLite, dan `create_table` yang ditulis sekali. Dialek
+    tiruan di test hanya mengisi trait itu.
+  - **Spec:** reference §8 (tabel Deriving, paragraf dan contoh dengan
+    atribut pendek) dan stdlib §6 (tabel modul, contoh, Tables, Columns,
+    Inserting).
+  - **Test:**
+    - unit test di `query/table.rs` dan `query/dialect.rs` (dialek
+      tiruan);
+    - snapshot `query__postgres_ddl` dan `query__sqlite_ddl` (semua
+      atribut, enum, referensi ke diri sendiri, `bytes`, `Date.t`);
+    - snapshot `query__the_reference_example_checks`: contoh reference §8
+      dibaca dari spec, dicek tipenya, dan ditulis DDL-nya;
+    - snapshot `check__tables_have_their_names_and_types`,
+      `check__table_errors` dan
+      `check__table_names_clash_and_old_spellings`;
+    - e2e `a_table_with_a_date_needs_only_its_derive`.
+
+    DDL kedua dialek juga dijalankan di SQLite 3.51 dan Postgres 17
+    (Docker): UUID dibuat, default terisi, dan `maxLength` menolak.
+  - **Rincian diusulkan:** D179 (nama, tingkat 3, nama tabel dan kolom,
+    tipe kolom per dialek, tipe insert, atribut, `@references`). Yang
+    perlu jawaban: auto-increment, `@default` untuk `Date.t`,
+    `~onDelete`, dan tabel `type t`.
+  - **Cek** (2026-11-25, macOS): `cargo fmt`, `cargo clippy` dan
+    `cargo test` penuh lolos (935 test), termasuk e2e (dengan contoh
+    `m1`, `todo-api`, `m4` dan `m5`) yang diulang dengan `--release`
+    (LLVM). Codegen tersentuh (nilai yang dihitung untuk
+    `Query.tableOf` dan nilai turunan), jadi `bench/check.sh
+    --stats-only` dijalankan dengan `target/release/hex` baru: tidak ada
+    regresi. Runtime tidak tersentuh, jadi cek Linux tidak perlu.
 - [ ] **T180: `Query` dan penerjemahan lambda** (D102, D140 rincian 5):
   - Lebih dulu, percobaan kecil: satu `Query.filter` yang dijalankan
     lewat `Postgres.t`, `Sqlite.t` dan fungsi generik `Sql.t<'d>`

@@ -13738,3 +13738,50 @@ fn site_example_builds_and_serves() {
     assert!(stdout.contains("4 tests"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_table_with_a_date_needs_only_its_derive() {
+    // T179 (D102, D153): a record with a `Date.t` that writes only
+    // `@deriving(Query.Table)` gets the value of its table, also through
+    // the trait from generic code and from another module, and the type
+    // of a row to insert, without `@deriving(Sql)`.
+    let run = run(
+        "tablederive",
+        r##"type status = Active | Deleted
+
+@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary @uuid id: string,
+  @Query.Table.unique email: string,
+  @default(Active) status: status,
+  joinedAt: Date.t,
+}
+
+@deriving(Query.Table)
+type t = {@primary id: int, @references(user) owner: string, seen?: Date.t}
+
+let tableOf = (): Query.table<'a> where 'a: Query.Table => Query.Table.table()
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  Console.log(users)
+  let same: Query.table<user> = tableOf()
+  Console.log(same == users)
+  Console.log(t)
+  let row: userInsert = {email: "ana@example.com", joinedAt: Date.fromTime(0)}
+  Console.log(`${row.email} ${row.id} ${row.status}`)
+  let other: insert = {id: 1, owner: "u"}
+  Console.log(other.seen)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0);
+    assert_eq!(
+        run.stdout,
+        "{name: \"users\", columns: [\"id\", \"email\", \"status\", \"joined_at\"]}\ntrue\n\
+         {name: \"t\", columns: [\"id\", \"owner\", \"seen\"]}\nana@example.com None None\nNone\n"
+    );
+}

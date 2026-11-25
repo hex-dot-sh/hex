@@ -299,7 +299,7 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | `Test`, `Bench`, `Fuzz` | test files only | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
 | `Sql` | `hex/sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(Sql)` (D95). A database is a `Sql.t<'d>`, where `'d` says which driver opened it |
 | `Postgres`, `Sqlite` | `hex/postgres`, `hex/sqlite` | The drivers: `Postgres.connect(url)` and `Sqlite.connect(url)` open a database; SQLite itself is bundled |
-| `Query` | `hex/query` | Typed queries over records with `@deriving(table)`, turned into SQL when the program is built; schemas and migrations (see Databases below) |
+| `Query` | `hex/query` | Typed queries over records with `@deriving(Query.Table)`, turned into SQL when the program is built; schemas and migrations (see Databases below) |
 | `Task`, `Shared`, `Channel` | core | Concurrency (Language reference, section 12) |
 | `Arena` | `hex/arena` | Request-shaped memory regions: Arena.scope(f) frees everything allocated inside f in one step (Overview, Performance plan) |
 
@@ -346,24 +346,24 @@ let allUsers = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> =>   // any da
 - **A driver is linked when the program names it.** A program that only names `Postgres` carries no SQLite.
 - **Other drivers** are packages, opened as `Mysql.Driver.connect(url)`: a package has no module of its own name (section 9).
 
-**Tables and queries (D102).** A record with `@deriving(table)` is a table, and a query is written with the functions of `Query` over it. The lambdas are type checked like any other, then translated to SQL, never run.
+**Tables and queries (D102).** A record with `@deriving(Query.Table)` is a table, and a query is written with the functions of `Query` over it. The lambdas are type checked like any other, then translated to SQL, never run.
 
 ```rescript
 type status = Active | Deleted
 
-@deriving(table)
-@table.name("users")
+@deriving(Query.Table)
+@name("users")
 type user = {
-  @table.primary @table.uuid id: string,
-  @table.maxLength(12) name?: string,
+  @primary @uuid id: string,
+  @maxLength(12) name?: string,
   status?: status,
 }
 
-@deriving(table)
-@table.name("orders")
+@deriving(Query.Table)
+@name("orders")
 type order = {
-  @table.primary @table.uuid id: string,
-  @table.references(user) userId: string,
+  @primary @uuid id: string,
+  @references(user) userId: string,
   total: int,
   createdAt: Date.t,
 }
@@ -393,9 +393,9 @@ from orders o left join users u on u.id = o.user_id
 where o.user_id = $1 order by o.created_at desc limit 20
 ```
 
-- **Tables.** The derive makes a value of type `Query.table<user>`, named by `@table.name` (`users`), or like the type without it. The record is the type of a row. Attributes: `@table.primary`, `@table.uuid`, `@table.default(v)`, `@table.unique`, `@table.maxLength(n)`, `@table.column(name)` and `@table.references(t)`. An optional field (`name?`) is a nullable column.
-- **Columns.** `int` is `bigint`, `float` `double precision`, `string` `text`, `bool` `boolean`, `bytes` `bytea`, `Date.t` `timestamptz`, with SQLite's own types in SQLite (a `Date.t` there is ISO 8601 text in UTC). A variant without payloads is stored as its constructor's name. Strings compare and sort by bytes, as in Hex. A variant with a payload or a nested record is a compile error.
-- **Inserting.** A field with `@table.uuid`, `@table.default` or `?` may be left out, so the derive makes a second type for it: `userInsert` for `user`. `Query.insert(users, {name: "Ana"})` returns the whole row.
+- **Tables.** The derive makes a value of type `Query.table<user>`, named by `@name` (`users`), or like the type without it, and implements the trait `Query.Table` (reference §8). The record is the type of a row, and each field a column, named in snake case (`user_id`) or by `@column(name)`. Attributes, short or as `@Query.Table.primary`: `@name`, `@primary` (one per table), `@uuid`, `@default(v)`, `@unique`, `@maxLength(n)`, `@column(name)` and `@references(t)`, which takes the primary key of a table declared above. An optional field (`name?`), or one of type `option`, is a nullable column.
+- **Columns (D179).** `int` is `bigint`, `float` `double precision`, `string` `text` (`varchar(n)` with `@maxLength`), `bool` `boolean`, `bytes` `bytea`, `Date.t` `timestamptz`, and a string with `@uuid` `uuid`, filled in with `gen_random_uuid()`. SQLite has its own: `integer`, `real`, `text`, `blob`, a `Date.t` as ISO 8601 text in UTC, a check for `@maxLength`, and a UUID made from `randomblob`. A variant without payloads is stored as its constructor's name, with a check. Strings compare and sort by bytes, as in Hex. A variant with a payload, a nested record or an array is a compile error.
+- **Inserting.** A field with `@uuid`, `@default` or `?` may be left out, so the derive makes a second type for it, with those fields optional: `userInsert` for `user`. It is used where the type is known, as in `Query.insert(users, {name: "Ana"})`, which returns the whole row; a record literal elsewhere is never taken for one.
 - **Queries.** `Query.filter`, `sortBy`, `take`, `skip`, `map`, `find`, `first`, `count`, `exists`, `insert`, `update` and `delete` build a `query<'a>` and run nothing; `Query.all`, `Query.first` and `Query.run` run one on a database.
 - **What translates.** Field access, comparisons, `&&`, `||`, `!`, arithmetic, literals, and the functions SQL has a form for (`String.startsWith`, `endsWith`, `includes`, `toLowerCase`, `Option.isNone`, `isSome`). A variable from outside the lambda becomes a parameter, never text in the SQL. Anything else is a compile error that points at the expression and says to call it after `Query.all`.
 - **The dialect comes from the database's type.** The SQL is written for the dialect of the database each query is run on, when the program is built. A query run on both a `Postgres.t` and a `Sqlite.t` is written for both; one that a dialect cannot express is a compile error that names the dialect; and `Query` on a database from a driver the compiler knows no dialect for is a compile error where it is called.

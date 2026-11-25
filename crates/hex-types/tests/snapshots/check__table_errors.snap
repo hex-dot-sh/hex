@@ -1,0 +1,224 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type shape = Circle(float) | Square(float)\ntype point = {x: int, y: int}\ntype plain = {id: int}\ntype color = Red | Green\n@deriving(Query.Table)\ntype keyless = {id: int}\n@deriving(Query.Table)\n@name(\"Bad Name\")\ntype thing = {\n  @primary @primary id: int,\n  @primary other: int,\n  shape: shape,\n  at: point,\n  tags: array<string>,\n  small: i32,\n  @uuid count: int,\n  @maxLength(0) title: string,\n  @maxLength(5) flag: bool,\n  @default(\"x\") n: int,\n  @default(Blue) c: color,\n  @default(1) maybe?: int,\n  @default(0) when: Date.t,\n  @column(\"\") empty: string,\n  @references(plain) plainId: int,\n  @references(nowhere) lost: int,\n  @references(keyless) keyId: int,\n  @references(\"x\") text: int,\n  @default(1) @uuid both: string,\n  @primary opt?: int,\n  @name(\"x\") field: int,\n  @unique(true) u: int,\n}\n@deriving(Query.Table)\ntype pair = {\n  a: int,\n  @column(\"a\") b: int,\n  @references(pair) c: string,\n  @primary id: int,\n}\n@deriving(Query.Table)\ntype v = A | B\n@deriving(Query.Table)\ntype g<'a> = {x: 'a}\n\"#)"
+---
+
+error: cannot find type `nowhere`
+  --> test.hex:25:15
+   |
+25 |   @references(nowhere) lost: int,
+   |               ^^^^^^^ not found in this scope
+
+error: `@name` goes on the type
+  --> test.hex:30:3
+   |
+30 |   @name("x") field: int,
+   |   ^^^^^^^^^^ not on a field
+   |
+   = help: write `@name` on the line above the type
+
+error: `@references` takes the name of a type, written as it is
+  --> test.hex:27:15
+   |
+27 |   @references("x") text: int,
+   |               ^^^ not the name of a type
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@references(user)`
+
+error: `@unique` takes no arguments
+  --> test.hex:31:3
+   |
+31 |   @unique(true) u: int,
+   |   ^^^^^^^^^^^^^ 1 given
+   |
+   = help: write `@unique`
+
+error: "Bad Name" cannot name the table's value
+ --> test.hex:8:7
+  |
+8 | @name("Bad Name")
+  |       ^^^^^^^^^^ not a name
+  |
+  = help: the derive names a value after the table, so write a name such as "users": a lowercase letter, then letters, digits and `_`
+
+error: `@primary` is written twice on `id`
+  --> test.hex:10:12
+   |
+10 |   @primary @primary id: int,
+   |   -------- first here
+   |            ^^^^^^^^ again
+   |
+   = help: remove one of them
+
+error: the field `shape` cannot be a column
+  --> test.hex:12:3
+   |
+12 |   shape: shape,
+   |   ^^^^^ `shape` is a variant with data
+   |
+   = help: a column holds a variant without payloads; put the data in a table of its own, or store it as JSON text with `Json.print`
+
+error: the field `at` cannot be a column
+  --> test.hex:13:3
+   |
+13 |   at: point,
+   |   ^^ `point` is a record
+   |
+   = help: a nested record is not a column: write its fields in this record, or make it a table of its own whose rows `@references(...)` this one
+
+error: the field `tags` cannot be a column
+  --> test.hex:14:3
+   |
+14 |   tags: array<string>,
+   |   ^^^^ `array<string>` is an array
+   |
+   = help: an array is not a column: make its elements rows of a table that `@references(...)` this one
+
+error: the field `small` cannot be a column
+  --> test.hex:15:3
+   |
+15 |   small: i32,
+   |   ^^^^^ `i32` has no column
+   |
+   = help: write `int`: a column holds 64-bit numbers
+
+error: `@uuid` needs a `string` field
+  --> test.hex:16:3
+   |
+16 |   @uuid count: int,
+   |   ^^^^^ `count` is an `int`
+   |
+   = help: a UUID is text: write `count: string`
+
+error: `@maxLength(0)` is not a length
+  --> test.hex:17:14
+   |
+17 |   @maxLength(0) title: string,
+   |              ^ not between 1 and 10485760
+   |
+   = help: give the most characters the column holds, as `(40)`
+
+error: `@maxLength` is for a `string` field
+  --> test.hex:18:3
+   |
+18 |   @maxLength(5) flag: bool,
+   |   ^^^^^^^^^^^^^ `flag` is a `bool`
+   |
+   = help: remove it
+
+error: the default of `n` is not an `int`
+  --> test.hex:19:12
+   |
+19 |   @default("x") n: int,
+   |            ^^^ not an `int`
+   |
+   = help: write an `int` literal, as `@default(0)`
+
+error: the default of `c` is not a `color`
+  --> test.hex:20:12
+   |
+20 |   @default(Blue) c: color,
+   |            ^^^^ not a constructor of `color`
+   |
+   = help: write one of Red, Green
+
+error: `maybe` is optional, so it is NULL when it is left out
+  --> test.hex:21:3
+   |
+21 |   @default(1) maybe?: int,
+   |   ^^^^^^^^^^^ on an optional field
+   |
+   = help: remove `@default`, or make the field required: `maybe: int`
+
+error: a `Date.t` column has no default
+  --> test.hex:22:3
+   |
+22 |   @default(0) when: Date.t,
+   |   ^^^^^^^^^^^ no default for this type
+   |
+   = help: remove `@default`, and give `when` its value when inserting a row
+
+error: a column needs a name
+  --> test.hex:23:11
+   |
+23 |   @column("") empty: string,
+   |           ^^ an empty name
+   |
+   = help: write `@column("empty")`
+
+error: `both` is filled in with a UUID already
+  --> test.hex:28:3
+   |
+28 |   @default(1) @uuid both: string,
+   |   ^^^^^^^^^^^ beside `@uuid`
+   |
+   = help: remove one of the two
+
+error: the primary key `opt` cannot be optional
+  --> test.hex:29:3
+   |
+29 |   @primary opt?: int,
+   |   ^^^^^^^^ on an optional field
+   |
+   = help: write `opt: int`: a primary key is never NULL
+
+error: a table has one primary key
+  --> test.hex:11:3
+   |
+10 |   @primary @primary id: int,
+   |   -------- `id` is the first
+11 |   @primary other: int,
+   |   ^^^^^^^^ `other` is a second one
+   |
+   = help: keep one `@primary`; mark the other `@unique`
+
+error: `plain` is not a table
+  --> test.hex:24:15
+   |
+24 |   @references(plain) plainId: int,
+   |               ^^^^^ no `@deriving(Query.Table)`
+   |
+   = help: add `@deriving(Query.Table)` above `type plain`, or remove `@references`
+
+error: `keyless` has no primary key to reference
+  --> test.hex:26:15
+   |
+26 |   @references(keyless) keyId: int,
+   |               ^^^^^^^ no `@primary` field
+   |
+   = help: mark the field of `keyless` that names a row `@primary`
+
+error: `c` is a `string`, and the key `id` of `pair` is an `int`
+  --> test.hex:37:21
+   |
+37 |   @references(pair) c: string,
+   |               ---- references `pair`
+   |                     ^ not the key's type
+   |
+   = help: write `c: int`
+
+error: `a` and `b` are both the column `a`
+  --> test.hex:36:16
+   |
+35 |   a: int,
+   |   - the first
+36 |   @column("a") b: int,
+   |                ^ the same column
+   |
+   = help: name one of them with `@column(...)`
+
+error: `@deriving(Query.Table)` needs a record, and `v` is a variant
+  --> test.hex:41:6
+   |
+41 | type v = A | B
+   |      ^ not a record
+   |
+   = help: a table is a record of its columns, as in `type user = {id: string, name: string}`
+
+error: the table `g` has type parameters
+  --> test.hex:43:6
+   |
+43 | type g<'a> = {x: 'a}
+   |      ^ a table takes none
+   |
+   = help: give each column its type in the record

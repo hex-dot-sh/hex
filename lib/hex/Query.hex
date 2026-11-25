@@ -1,0 +1,37 @@
+// Query (stdlib §6, D102, D137, D140): typed queries over the tables of a
+// database, written in Hex and turned into SQL when the program is built.
+// A table is a record with `@deriving(Query.Table)` (T179); the queries
+// over it come with T180–T182, and schemas and migrations with T183 and
+// T228. The compiler's side is `hex-types/src/query`.
+
+/**
+The table of a record with `@deriving(Query.Table)`, whose rows are values of `'a`: the derive names one after the table, as `users` for `@name("users") type user`.
+*/
+pub opaque type table<'a> = {name: string, columns: array<string>}
+
+/**
+A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@unique`, `@default`, `@maxLength`, `@column` and `@references`.
+
+## Examples
+
+```hex ignore
+@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary @uuid id: string,     // filled in by the database
+  @unique email: string,
+  @maxLength(40) name?: string,  // a nullable column
+}
+
+let table: Query.table<user> = users
+let row: userInsert = {email: "ana@example.com"}
+```
+*/
+pub trait Table = {
+  /** `table()` returns the table of the type. */
+  let table: () => table<self>
+}
+
+// What `@deriving(Query.Table)` computed for a type when compiling (T179;
+// see `hex-types/src/query/table.rs`): the table's name and its columns.
+let tableOf: () => table<'a>

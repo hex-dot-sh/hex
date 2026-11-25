@@ -1,0 +1,50 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let users = 1\n@deriving(Query.Table)\n@name(\"users\")\ntype user = {@primary id: int}\ntype userInsert = {id: int}\n@deriving(Query.Table, Json)\ntype note = {@default(0) n: int}\n@deriving(table)\ntype old = {@table.primary id: int}\n\"#)"
+---
+users: int
+
+error: `@deriving(Query.Table)` writes `users`, defined above
+ --> test.hex:2:11
+  |
+1 | let users = 1
+  |     ----- defined here
+2 | @deriving(Query.Table)
+  |           ^^^^^^^^^^^ writes `users`
+  |
+  = help: rename that `users`: the derive writes it for its type
+
+error: the type `userInsert` is already written by `@deriving(Query.Table)`
+ --> test.hex:5:6
+  |
+5 | type userInsert = {id: int}
+  |      ^^^^^^^^^^ defined again here
+  |
+  = help: rename this one; `@deriving(Query.Table)` writes `userInsert` for its type
+
+error: `@default` belongs to more than one derive here
+ --> test.hex:7:14
+  |
+6 | @deriving(Query.Table, Json)
+  |           ----------- `Query.Table` has `@default`
+  |                        ---- `Json` has `@default`
+7 | type note = {@default(0) n: int}
+  |              ^^^^^^^^^^^ `Query.Table` and `Json` each have it
+  |
+  = help: write `@Query.Table.default` or `@Json.default`
+
+error: unknown derive `table`
+ --> test.hex:8:11
+  |
+8 | @deriving(table)
+  |           ^^^^^ now written `Query.Table`
+  |
+  = help: write `@deriving(Query.Table)`: a derive is named by its trait or module (§8)
+
+error: `@table.primary` belongs to no derive here
+ --> test.hex:9:13
+  |
+9 | type old = {@table.primary id: int}
+  |             ^^^^^^^^^^^^^^ now written `@Query.Table.primary`
+  |
+  = help: write `@Query.Table.primary`, with `@deriving(Query.Table)` above the type

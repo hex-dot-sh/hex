@@ -2,7 +2,9 @@
 //! T172): it builds the plain shape of a type, checks the attributes of a
 //! derive against the derive's schema, runs the derive, turns its reports
 //! into diagnostics at the field, constructor or attribute they name, and
-//! registers the `impl` it gives. Nothing here knows what a derive does.
+//! registers the `impl` it gives. For a derive with new names (tier 3,
+//! T179), it gives the values the resolver declared their types and the
+//! new record types their fields. Nothing here knows what a derive does.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,11 +13,11 @@ use hex_syntax::{Diagnostic, Span};
 
 use super::{Checker, ImplRecord};
 use crate::reflect::{
-    self, ArgKind, At, Attr, AttrSchema, Constructor, Field, Owner, Payload, Report, Shape,
-    ShapeBody, TypeShape, Value,
+    self, ArgKind, At, Attr, AttrSchema, Constructor, Derived, Field, NewKind, Owner, Payload,
+    Report, Shape, ShapeBody, Target, TypeRef, TypeShape, Value,
 };
 use crate::resolve::{DefId, DefKind, Derive, Ns};
-use crate::types::{CtorPayload, DeclBody, FieldType, ImplHead, Scheme};
+use crate::types::{CtorPayload, DeclBody, FieldType, ImplHead, Scheme, TypeDecl};
 use crate::{TyCon, Type};
 
 /// The spans of the places of a shape, which the derive never sees.
@@ -25,6 +27,11 @@ struct Places {
     /// What carries an attribute of the derive that was already reported:
     /// what the derive says about it would only repeat that.
     reported: HashSet<Owner>,
+    /// The type the derive runs on, which an attribute may name.
+    itself: Option<DefId>,
+    /// Building the shape of a type an attribute names: its own derive
+    /// reports, and the types its attributes name are not read.
+    nested: bool,
 }
 
 impl Places {
@@ -150,6 +157,7 @@ impl Checker<'_> {
             let Some(&id) = self.res.bindings.get(&def.name.span) else {
                 continue;
             };
+            let names = self.declare_derived_names(id, def, derive, trait_id);
             let Some(index) = (self.out.impls.iter()).position(|i| {
                 i.trait_def == trait_id
                     && i.span == span
@@ -158,7 +166,10 @@ impl Checker<'_> {
                 // Implemented by hand too: reported with the head.
                 continue;
             };
-            let mut places = Places::default();
+            let mut places = Places {
+                itself: Some(id),
+                ..Places::default()
+            };
             let Some(shape) = self.shape_of(id, def, &item.decorators, derive, &mut places) else {
                 continue;
             };
@@ -197,9 +208,91 @@ impl Checker<'_> {
                 }
             }
             self.out.impls[index].members = members;
+            self.new_type_fields(id, &derived, &names);
             if let Some((function, value)) = derived.computed {
                 self.out.computed.insert((id, function.to_string()), value);
             }
+            if let Some(table) = derived.table {
+                self.out.tables.insert(id, table);
+            }
+        }
+    }
+
+    /// The names the resolver declared for `derive` on the type `id`
+    /// (tier 3), with their role, each given its type: a value the type of
+    /// the trait's module applied to the type, and a new record type with
+    /// no fields until the derive gives them ([`Checker::new_type_fields`]).
+    fn declare_derived_names(
+        &mut self,
+        id: DefId,
+        def: &TypeDef,
+        derive: Derive,
+        trait_id: DefId,
+    ) -> Vec<(DefId, &'static str)> {
+        let mut names: Vec<(DefId, &'static str, NewKind)> = (self.res.derived_names.iter())
+            .filter(|(_, n)| n.type_span == def.name.span && n.derive == derive)
+            .map(|(new, n)| (*new, n.role, n.kind))
+            .collect();
+        names.sort_by_key(|(new, ..)| *new);
+        let row = Type::Con(TyCon::Named(id), Vec::new());
+        for &(new, role, kind) in &names {
+            match kind {
+                NewKind::Value { ty, function } => {
+                    let found = (self.module_members(trait_id)).and_then(|m| m.get(Ns::Type, ty));
+                    let ty = match found {
+                        Some(ty) => Type::Con(TyCon::Named(ty), vec![row.clone()]),
+                        None => Type::Error,
+                    };
+                    self.out.def_types.insert(new, Scheme::mono(ty));
+                    (self.out.derived_values).insert(new, (id, function.to_string()));
+                }
+                NewKind::Type => {
+                    let decl = TypeDecl {
+                        name: self.res.def(new).name.clone(),
+                        params: Vec::new(),
+                        body: DeclBody::Record(Vec::new()),
+                        opaque: false,
+                        no_show: false,
+                        no_eq: false,
+                    };
+                    self.out.types.insert(new, decl);
+                    (self.out.derived_types).insert((id, role.to_string()), new);
+                }
+            }
+        }
+        names
+            .into_iter()
+            .map(|(new, role, _)| (new, role))
+            .collect()
+    }
+
+    /// The fields of the new record types `derived` gives for the type
+    /// `id`: some of the type's own, made optional where it says so. Their
+    /// fields are never looked for by name, so a record literal is one of
+    /// them only where its type is known, as in a call.
+    fn new_type_fields(&mut self, id: DefId, derived: &Derived, names: &[(DefId, &'static str)]) {
+        let Some(DeclBody::Record(fields)) = self.out.types.get(&id).map(|d| d.body.clone()) else {
+            return;
+        };
+        for new_type in &derived.types {
+            let Some(&(new, _)) = names.iter().find(|(_, role)| *role == new_type.role) else {
+                continue;
+            };
+            let body = (new_type.fields.iter())
+                .filter_map(|f| {
+                    let mut field = fields.get(f.field)?.clone();
+                    field.attributes.clear();
+                    field.mutable = false;
+                    if f.optional && !field.optional {
+                        field.optional = true;
+                        if let Type::Con(TyCon::Option, args) = &field.ty {
+                            field.ty = args[0].clone();
+                        }
+                    }
+                    Some(field)
+                })
+                .collect();
+            self.set_body(new, DeclBody::Record(body));
         }
     }
 
@@ -350,7 +443,7 @@ impl Checker<'_> {
             for (a, arg) in decorator.args.iter().flatten().enumerate() {
                 places.spans.insert(At::Arg(owner, index, a), arg.span);
             }
-            match self.attr_args(decorator, schema) {
+            match self.attr_args(decorator, schema, derive, places) {
                 Some(args) => out.push(Attr {
                     name: name.to_string(),
                     written: written(decorator),
@@ -367,7 +460,13 @@ impl Checker<'_> {
 
     /// The arguments of `decorator` as values, when they are the literals
     /// its schema asks for.
-    fn attr_args(&mut self, decorator: &Decorator, schema: &AttrSchema) -> Option<Vec<Value>> {
+    fn attr_args(
+        &mut self,
+        decorator: &Decorator,
+        schema: &AttrSchema,
+        derive: Derive,
+        places: &Places,
+    ) -> Option<Vec<Value>> {
         let kinds = schema.args?;
         let args = decorator.args.as_deref().unwrap_or(&[]);
         let written = written(decorator);
@@ -376,10 +475,7 @@ impl Checker<'_> {
             [one] => format!("{}, {}", one.describe(), schema.meaning),
             _ => format!("{} arguments", kinds.len()),
         };
-        let example = match kinds {
-            [ArgKind::String] => format!("{written}(\"/users/:id\")"),
-            _ => written.clone(),
-        };
+        let example = format!("{written}{}", schema.example);
         if args.len() != kinds.len() {
             self.report(
                 Diagnostic::error(format!("`{written}` takes {wanted}"), decorator.span)
@@ -395,7 +491,18 @@ impl Checker<'_> {
                 (ExprKind::Int { digits, .. }, ArgKind::Int) => {
                     digits.replace('_', "").parse::<i128>().ok().map(Value::Int)
                 }
-                (ExprKind::Bool(b), ArgKind::Bool) => Some(Value::Bool(*b)),
+                (ExprKind::Bool(b), ArgKind::Bool | ArgKind::Literal) => Some(Value::Bool(*b)),
+                (_, ArgKind::Literal) => literal(arg),
+                (ExprKind::Var(path), ArgKind::Type) => {
+                    // Not found: the resolver reported it.
+                    let target = *self.res.uses.get(&path.last().span)?;
+                    let name = (path.segments.iter())
+                        .map(|n| n.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    let target = self.target(target, derive, places);
+                    Some(Value::Type(TypeRef { name, target }))
+                }
                 _ => None,
             };
             match value {
@@ -419,10 +526,45 @@ impl Checker<'_> {
         Some(values)
     }
 
+    /// What an attribute of `derive` that names the type `target` reads of
+    /// it: the shape of its own derive's attributes, if it has `derive`.
+    fn target(&mut self, target: DefId, derive: Derive, places: &Places) -> Target {
+        if places.nested {
+            return Target::Unread;
+        }
+        if places.itself == Some(target) {
+            return Target::Itself;
+        }
+        let Some((def, decorators)) = self.type_items.get(&target).cloned() else {
+            return Target::Other;
+        };
+        if !self
+            .res
+            .derives(&decorators)
+            .iter()
+            .any(|(_, d, _)| *d == derive)
+        {
+            return Target::Other;
+        }
+        // Its own derive reported what is wrong with it.
+        let reported = self.out.diagnostics.len();
+        let mut nested = Places {
+            nested: true,
+            ..Places::default()
+        };
+        let shape = self.shape_of(target, &def, &decorators, derive, &mut nested);
+        self.out.diagnostics.truncate(reported);
+        match shape {
+            Some(shape) => Target::Derives(Box::new(shape)),
+            None => Target::Other,
+        }
+    }
+
     /// `ty` as a derive sees it.
     fn type_shape(&mut self, ty: &Type) -> TypeShape {
         let ty = self.subst.resolve(ty);
         match &ty {
+            Type::Error => TypeShape::Unknown,
             Type::Con(con, args) => match con {
                 TyCon::Int => TypeShape::Int {
                     bits: 64,
@@ -481,6 +623,9 @@ impl Checker<'_> {
                     TypeShape::Array(Box::new(self.type_shape(&args[0])))
                 }
                 TyCon::Named(id) => {
+                    if self.is_date(*id) {
+                        return TypeShape::Date;
+                    }
                     let [shown] = self.show(&[&ty]).try_into().expect("one");
                     match self.out.types.get(id).map(|d| &d.body) {
                         Some(DeclBody::Variant(ctors))
@@ -492,6 +637,8 @@ impl Checker<'_> {
                                 constructors: ctors.iter().map(|c| c.name.clone()).collect(),
                             }
                         }
+                        Some(DeclBody::Variant(_)) => TypeShape::Variant(shown),
+                        Some(DeclBody::Record(_)) => TypeShape::Record(shown),
                         _ => TypeShape::Other(shown),
                     }
                 }
@@ -505,6 +652,52 @@ impl Checker<'_> {
                 TypeShape::Other(shown)
             }
         }
+    }
+}
+
+impl Checker<'_> {
+    /// Whether `id` is `Date.t` of the standard library.
+    fn is_date(&self, id: DefId) -> bool {
+        let def = self.res.def(id);
+        def.name == "t"
+            && self.res.stdlib_files.contains(&def.file)
+            && self
+                .res
+                .file_modules
+                .get(def.file as usize)
+                .map(String::as_str)
+                == Some("Date")
+    }
+}
+
+/// A literal argument (`ArgKind::Literal`): a number, possibly negative, a
+/// string, or a constructor without payload.
+fn literal(arg: &Expr) -> Option<Value> {
+    let number = |expr: &Expr, negative: bool| -> Option<Value> {
+        let sign = if negative { "-" } else { "" };
+        match &expr.kind {
+            ExprKind::Int { digits, .. } => {
+                let text = format!("{sign}{}", digits.replace('_', ""));
+                text.parse::<i128>().ok().map(Value::Int)
+            }
+            ExprKind::Float { digits, .. } => {
+                let text = format!("{sign}{}", digits.replace('_', ""));
+                text.parse::<f64>().ok().map(Value::Float)
+            }
+            _ => None,
+        }
+    };
+    match &arg.kind {
+        ExprKind::String(text) => Some(Value::String(text.clone())),
+        ExprKind::Int { .. } | ExprKind::Float { .. } => number(arg, false),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => number(operand, true),
+        ExprKind::Constructor(path) if path.segments.len() == 1 => {
+            Some(Value::Name(path.last().text.clone()))
+        }
+        _ => None,
     }
 }
 

@@ -48,7 +48,7 @@ Masih di sini (2026-11-14):
 | D109 | diputuskan | M6: T172 (menggantikan U3 di D105); tiga pertanyaan masih terbuka |
 | D110 | diputuskan | M6: T187–T189 |
 | D111 | diputuskan | M6: T190 |
-| D112 | diputuskan | M6: lapisan internal (T172, T179); M7: API pengguna |
+| D112 | diputuskan | M6: lapisan internal (T172 dan T179 selesai); M7: API pengguna |
 | D113 | diputuskan | M5: T142–T144 ditunda; M6: `Path`, `Process`, zona waktu tanpa Windows |
 | D114 | terbuka | M6: sebelum T192 |
 | D115 | diputuskan | T131–T132 (`Sql`, `@deriving(sql)`) |
@@ -60,12 +60,12 @@ Masih di sini (2026-11-14):
 | D131 | diputuskan | T201 selesai; tipe string di IR ditinjau lagi di T202 |
 | D132 | diputuskan | T202 (bagian 1 dan 2); array record datar: M6 |
 | D136 | diputuskan; poin 2 dan sebagian rinciannya digantikan D138 | M6: F0b (T219–T227) |
-| D137 | diputuskan | M6: T179–T183 (`Query` di compiler, terpisah) |
+| D137 | diputuskan | M6: T180–T183 (`Query` di compiler, terpisah; T179 selesai: `hex-types/src/query` dan antarmuka dialek) |
 | D138 | diputuskan | M6: F0b (modul dengan nama, tanpa `import`) |
-| D150 | diputuskan | lima syarat lapisan refleksi di T172 dan T179; derive buatan pengguna di M7 |
-| D151 | diputuskan | T236 selesai (ejaan `@deriving(Json)` dan `@Json.key` untuk derive lama); T172 dan T179 lahir dengan ejaan baru |
-| D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, lalu T172 dan T179 |
-| D153 | diputuskan | T179 (`@deriving(table)` berdiri sendiri) |
+| D150 | diputuskan | lima syarat lapisan refleksi (T172 dan T179 selesai); derive buatan pengguna di M7 |
+| D151 | diputuskan | T236 selesai (ejaan `@deriving(Json)` dan `@Json.key` untuk derive lama); T172 dan T179 (`Query.Table`) lahir dengan ejaan baru |
+| D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, T172 dan T179 |
+| D153 | diputuskan | `@deriving(Query.Table)` berdiri sendiri (T179 selesai) |
 | D154 | terbuka | validasi lewat `@deriving(Validate)` (M7, sesudah D150) |
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
 | D156 | terbuka | `Env.all` dan `Env.load<'a>` bertipe lewat `@deriving(Json, Validate)` (M7, sesudah D154) |
@@ -87,6 +87,7 @@ Masih di sini (2026-11-14):
 | D176 | diputuskan | rincian T172 (T172 selesai); T237 menambah `Http.Request.put` dan `head` |
 | D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b) (T238 selesai) |
 | D178 | diusulkan | rincian T238 (atribut pendek: tempat, pencocokan menurut nama, dekorator bahasa, pesan, LSP) |
+| D179 | diusulkan | rincian T179 (`Query.Table`: nama, tingkat 3, nama tabel dan kolom, tipe kolom per dialek, tipe insert, atribut, `@references`); pertanyaan: auto-increment, `@default` untuk `Date.t`, `~onDelete`, tabel `type t` |
 
 ---
 
@@ -5199,4 +5200,151 @@ Masih di sini (2026-11-14):
   dan contoh `Http.Route` memakai `@get`. Contoh `Json`, `Sql`, `table`
   dan stdlib §5 tetap memakai bentuk lengkap, supaya keduanya terlihat.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T238.
+- **Status:** diusulkan.
+
+## [2026-11-25] D179. Rincian `@deriving(Query.Table)` (T179)
+- **Konteks:** T179 membuat derive tabel (D102, D153) di atas lapisan
+  refleksi T172 (D150), dengan ejaan D151 dan atribut pendek D177. Spec
+  dan D102 menulis arahnya. Rincian di bawah tidak disebut, dan T179
+  mengerjakannya seperti ini.
+- **1. Nama derive: `Query.Table`,** yaitu trait `Table` di modul `Query`
+  (`hex/query`, `lib/hex/Query.hex`), seperti `Http.Route`.
+  - Menurut D151 dan D171, derive dinamai dengan trait-nya, atau dengan
+    modul yang mendeklarasikannya. `Table` saja butuh modul `hex/table`,
+    yang tidak ada di spec, atau trait di prelude. Trait di prelude tidak
+    bisa, karena `lib/core` tidak boleh menyebut `hex/query`, tempat
+    `Query.table<'a>`.
+  - Atributnya `@Query.Table.primary` dan seterusnya, biasanya ditulis
+    pendek (`@primary`, D177).
+  - Ejaan lama `@deriving(table)` dan `@table.*` menjadi error yang
+    menyebut ejaan baru, seperti derive lain (D171 poin 4).
+- **2. Hasil derive:** `impl Query.Table` dengan satu operasi, `table: ()
+  => table<self>`.
+  - Operasi itu adalah fungsi `Query.tableOf`. Nilainya dihitung saat
+    compile (tingkat 2): nama tabel dan nama kolomnya.
+  - `Query.table<'a>` adalah tipe opaque (`{name, columns}`). Fungsi untuk
+    membacanya belum ada, karena tidak ada di spec; T180–T182 menambah
+    yang dibutuhkan.
+- **3. Tingkat 3 (`Capability::NewTypes`): nama baru di modul tipe.**
+  - Resolver bertanya ke derive sebelum cek tipe (`Deriver::new_names`,
+    dengan nama tipe dan argumen literal atributnya), lalu mendeklarasikan
+    nama itu dengan visibilitas tipe. Untuk `Query.Table`: nilai `users`
+    dan tipe `userInsert`.
+  - Sesudah derive jalan, checker memberi nilai itu tipe
+    `Query.table<user>`, dan tipe baru itu field-nya (`Derived::types`:
+    field mana, dan opsional atau tidak). Codegen menurunkan nilai itu ke
+    nilai yang dihitung, seperti `tableOf`.
+  - Nama yang bentrok adalah error, seperti fungsi derive lama (D152 poin
+    6): nilai bernama sama di atas tipe, atau tipe bernama sama di bawah.
+  - Di M7, tipe insert bisa menjadi associated type (overview: masih
+    terbuka); nilai tabel tetap ada.
+- **4. Nama tabel, kolom dan nilai.**
+  - Kolom bernama seperti field-nya dalam snake case: `userId` menjadi
+    `user_id`, sesuai SQL contoh D102. `@column(name)` menggantinya.
+  - Tabel tanpa `@name` bernama seperti tipenya, juga dalam snake case:
+    `type orderItem` menjadi tabel `order_item`, dengan nilai `orderItem`.
+    Spec menulis "like the type"; snake case dipilih supaya sama dengan
+    kolom.
+  - `@name` juga menamai nilainya, jadi harus bisa menjadi nama nilai:
+    huruf kecil atau `_` di depan, lalu huruf, angka dan `_`, dan bukan
+    kata kunci.
+  - `type t` tanpa `@name` menjadi tabel `t` dengan nilai `t`, seperti
+    spec apa adanya. Opsi lain: `@name` wajib untuk `type t`, atau nama
+    modulnya dipakai.
+  - DDL selalu mengutip nama, karena `user` dan `order` adalah kata kunci
+    SQL.
+- **5. Tipe kolom per dialek:**
+
+  | Hex | Postgres | SQLite |
+  | --- | --- | --- |
+  | `int` | `bigint` | `integer` |
+  | `float` | `double precision` | `real` |
+  | `string` | `text collate "C"`, `varchar(n) collate "C"` dengan `@maxLength` | `text`, dan `check (length(..) <= n)` |
+  | `string` dengan `@uuid` | `uuid default gen_random_uuid()` | `text`, dengan default UUID v4 dari `randomblob` |
+  | `bool` | `boolean` | `integer` |
+  | `bytes` | `bytea` | `blob` |
+  | `Date.t` | `timestamptz` | `text` (ISO 8601 UTC) |
+  | varian tanpa data | `text collate "C"` dengan `check (.. in (...))` | `text` dengan check yang sama |
+
+  - Hanya `int` dan `float`. `i32`, `f32` dan angka lain adalah error,
+    seperti di `@deriving(Sql)`.
+  - Kolom yang tidak opsional ditulis `not null`, juga primary key,
+    karena SQLite membolehkan NULL di primary key yang bukan `integer`.
+  - Kolom yang mereferensikan kolom `uuid` juga bertipe `uuid`.
+  - `bool` di SQLite tanpa check, seperti D102.
+  - Tabel `STRICT` di SQLite (butuh 3.37) tidak dipakai. Opsi: memakainya,
+    supaya SQLite menolak nilai bertipe lain.
+  - DDL kedua dialek sudah dicoba di SQLite 3.51 dan Postgres 17.
+- **6. Tipe insert.**
+  - Sebuah field opsional di tipe insert kalau field itu nullable (`?`
+    atau `option`), punya `@uuid`, atau punya `@default`. Field
+    `option<T>` ditulis `x?: T`.
+  - Tipe insert tidak pernah ditebak dari nama field sebuah literal
+    record. Literal hanya menjadi tipe insert kalau tipenya sudah
+    diketahui, misalnya dari anotasi atau parameter `Query.insert`.
+    Tanpa aturan ini, literal `user` yang lengkap menjadi ambigu.
+  - **Pertanyaan:** belum ada auto-increment. `@primary id: int` wajib
+    diisi saat insert, karena spec tidak punya atributnya. Opsi:
+    - atribut baru, misalnya `@Query.Table.identity`;
+    - `int` primary tanpa `@default` diisi database (`generated always
+      as identity`, `integer primary key` di SQLite);
+    - tetap seperti sekarang.
+- **7. Atribut.**
+  - `@primary`: satu per tabel (primary key gabungan belum ada), dan
+    tidak di field opsional.
+  - `@uuid`: hanya di `string`, dan tidak bersama `@default`.
+  - `@maxLength(n)`: hanya di `string`, dengan n dari 1 sampai 10485760
+    (batas `varchar` Postgres). Default yang lebih panjang dari n adalah
+    error.
+  - `@default(v)`: literal bertipe field, atau konstruktor varian field
+    itu. Tidak di field opsional, dan tidak untuk `bytes`, `Date.t` atau
+    UUID.
+  - **Pertanyaan:** `@default` untuk `Date.t` ("sekarang", `now()`)
+    sering dipakai, tetapi spec tidak punya bentuk untuknya.
+  - Atribut yang sama dua kali di satu field adalah error. Begitu juga
+    `@column("")`, dan dua field dengan kolom yang sama.
+  - `@default` milik `Json` dan `Query.Table`, dan `@column` milik `Sql`
+    dan `Query.Table`. Tipe dengan kedua derive menulis bentuk lengkap
+    (D178 poin 2).
+- **8. `@references(t)`.**
+  - Argumennya nama tipe, yang di-resolve seperti tipe (go-to-definition
+    ikut jalan).
+  - Tipe itu harus punya `@deriving(Query.Table)`, tepat satu `@primary`,
+    dan key bertipe sama dengan field-nya.
+  - Tipe itu harus dideklarasikan di atas, atau di file lain yang
+    dipakai, karena resolver belum mengenal tipe sebelum deklarasinya.
+    Referensi ke tabelnya sendiri boleh. Akibatnya tidak ada referensi
+    melingkar antartabel, dan urutan `create table` di T183 sederhana.
+  - Tipe yang tidak ada: "cannot find type". Bukan tabel: "is not a
+    table". Tanpa primary key, atau tipe key berbeda: error di argumen
+    atau di field.
+  - **Pertanyaan:** `~onDelete` disebut di D102, tetapi tidak di spec,
+    dan parser belum bisa membaca argumen berlabel di atribut. Tidak
+    dibuat di T179. Opsi: argumen berlabel di dekorator, atau atribut
+    sendiri (`@onDelete(Cascade)`).
+- **9. Lapisan refleksi** (D150 poin 5) diperluas:
+  - jenis argumen `ArgKind::Literal` dan `ArgKind::Type`, dengan
+    `Value::Float`, `Value::Name` dan `Value::Type(TypeRef)`. `Target`
+    adalah tipe itu sendiri, bentuk tipe lain dengan derive yang sama
+    (satu tingkat), atau tipe tanpa derive itu;
+  - bentuk tipe `TypeShape::Date`, `Variant` (varian dengan data),
+    `Record` dan `Unknown` (tipe yang sudah dilaporkan salah, tanpa
+    laporan baru);
+  - `AttrSchema::example` untuk pesan;
+  - `Derived::types` dan `Derived::table`.
+
+  `hex-types/src/query/` adalah modul sendiri (D137):
+  - `query/table.rs` berisi derive dan deskripsi tabel tanpa dialek;
+  - `query/dialect.rs` berisi trait `Dialect`: kutipan nama, tipe kolom,
+    isi otomatis, check, literal dan `returning`. DDL ditulis sekali di
+    `create_table`. Dialek tiruan di test membuktikan bahwa dialek baru
+    hanya mengisi trait itu.
+
+  Checker dan codegen tidak tahu SQL. Checker mencatat tabel di
+  `Checked::tables`, tipe baru di `derived_types`, dan nilai baru di
+  `derived_values`.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T179. Yang
+  perlu jawaban Damaera ada di poin 4 (tabel `type t`, snake case untuk
+  nama tabel), 6 (auto-increment), 7 (`@default` untuk `Date.t`) dan 8
+  (`~onDelete`).
 - **Status:** diusulkan.

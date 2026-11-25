@@ -1,0 +1,29 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "ddl(TABLES, &Postgres)"
+---
+-- Postgres
+create table "users" (
+  "id" uuid not null primary key default gen_random_uuid(),
+  "email" text collate "C" not null unique,
+  "name" varchar(12) collate "C",
+  "status" text collate "C" check ("status" in ('Active', 'Deleted'))
+);
+create table "orders" (
+  "id" uuid not null primary key default gen_random_uuid(),
+  "user_id" uuid not null references "users" ("id"),
+  "total" bigint not null,
+  "created_at" timestamptz not null
+);
+create table "order_line" (
+  "id" bigint not null primary key,
+  "order" uuid not null references "orders" ("id"),
+  "quantity" bigint not null default 1,
+  "discount" double precision not null default 0.5,
+  "gift" boolean not null default false,
+  "note" varchar(20) collate "C" not null default 'none',
+  "state" text collate "C" not null default 'Active' check ("state" in ('Active', 'Deleted')),
+  "parent" bigint references "order_line" ("id"),
+  "receipt" bytea,
+  "shipped_at" timestamptz
+);

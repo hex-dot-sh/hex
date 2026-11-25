@@ -257,6 +257,11 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         "hex/Sqlite.hex",
         include_str!("../../../lib/hex/Sqlite.hex"),
     ),
+    (
+        "Query",
+        "hex/Query.hex",
+        include_str!("../../../lib/hex/Query.hex"),
+    ),
 ];
 
 /// Every module that ships with the compiler, the core first.

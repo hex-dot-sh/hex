@@ -17,15 +17,19 @@
 //! - what goes beyond reading the shape is a capability it asks for
 //!   ([`Capability`]). `Http.Route` asks for [`Capability::Compute`], to
 //!   check and order its paths when compiling and hand the result to the
-//!   program as a value ([`Const`]).
+//!   program as a value ([`Const`]). `Query.Table` asks for that one too,
+//!   and for [`Capability::NewTypes`]: names it adds to the module of the
+//!   type ([`NewName`]), which the resolver declares before any type is
+//!   checked, and the fields of the new types ([`NewType`]).
 //!
-//! The rules of a derive stay in its own module (`reflect/route.rs`), so
-//! the checker and the code generator know nothing about routes: the
-//! checker builds the shape and registers the `impl`, and the code
+//! The rules of a derive stay in its own module (`reflect/route.rs`, and
+//! `query/table.rs` for `Query.Table`, T179), so the checker and the code
+//! generator know nothing about routes or tables: the checker builds the
+//! shape, registers the `impl` and declares the new names, and the code
 //! generator lowers the value a derive computed and the reading and
 //! building of values by constructor and field ([`TextForm`]). The older
 //! derives (`Json`, `Sql`, `Flag`, `From`) are not on this layer yet
-//! (D112); `@deriving(Table)` (T179) is meant to be.
+//! (D112).
 
 pub mod route;
 
@@ -40,6 +44,14 @@ pub enum ArgKind {
     Int,
     /// `true` or `false`.
     Bool,
+    /// A literal of any of those kinds, a float, or a constructor without
+    /// payload: `@Query.Table.default(0)`, `@Query.Table.default(Active)`.
+    /// The derive checks it against the field.
+    Literal,
+    /// The name of a type: `@Query.Table.references(user)`. The layer
+    /// gives the derive the type's shape when the type has the same
+    /// derive ([`TypeRef`]).
+    Type,
 }
 
 impl ArgKind {
@@ -48,6 +60,8 @@ impl ArgKind {
             ArgKind::String => "a string",
             ArgKind::Int => "an integer",
             ArgKind::Bool => "`true` or `false`",
+            ArgKind::Literal => "a literal",
+            ArgKind::Type => "the name of a type",
         }
     }
 }
@@ -63,6 +77,8 @@ pub struct AttrSchema {
     pub args: Option<&'static [ArgKind]>,
     /// What the arguments are, for messages: `"the path"`.
     pub meaning: &'static str,
+    /// The arguments of an example, for messages: `("/users/:id")`.
+    pub example: &'static str,
 }
 
 impl AttrSchema {
@@ -72,6 +88,7 @@ impl AttrSchema {
             place,
             args: None,
             meaning: "",
+            example: "",
         }
     }
 }
@@ -138,7 +155,11 @@ pub enum Capability {
     /// Tier 2: compute when compiling, and give the program the result as
     /// a value ([`Derived::computed`]).
     Compute,
-    /// Tier 3: make new types (associated types; for `Table`).
+    /// Tier 3: add names to the module of the type, declared before the
+    /// types are checked ([`Deriver::new_names`]): new record types whose
+    /// fields are some of the type's ([`Derived::types`]; associated types
+    /// in M7), and values that hold what the derive computed for the type
+    /// ([`NewKind::Value`]). For `Query.Table`: `userInsert` and `users`.
     NewTypes,
     /// Tier 4: read lambdas as trees (for `Query`).
     ReadLambdas,
@@ -204,15 +225,24 @@ pub enum TypeShape {
     Bool,
     Char,
     Bytes,
+    /// `Date.t` of the standard library.
+    Date,
     /// A variant whose constructors carry nothing, with their names.
     Enum {
         name: String,
         constructors: Vec<String>,
     },
+    /// A variant with a constructor that carries values, by its name.
+    Variant(String),
+    /// A record type, by its name.
+    Record(String),
     Option(Box<TypeShape>),
     Array(Box<TypeShape>),
     /// Anything else, as the program writes it.
     Other(String),
+    /// A type that was already reported as wrong: a derive says nothing
+    /// more about it.
+    Unknown,
 }
 
 impl TypeShape {
@@ -243,7 +273,12 @@ impl TypeShape {
             TypeShape::Bool => "bool".to_string(),
             TypeShape::Char => "char".to_string(),
             TypeShape::Bytes => "bytes".to_string(),
-            TypeShape::Enum { name, .. } | TypeShape::Other(name) => name.clone(),
+            TypeShape::Date => "Date.t".to_string(),
+            TypeShape::Enum { name, .. }
+            | TypeShape::Variant(name)
+            | TypeShape::Record(name)
+            | TypeShape::Other(name) => name.clone(),
+            TypeShape::Unknown => "_".to_string(),
             TypeShape::Option(inner) => format!("option<{}>", inner.shown()),
             TypeShape::Array(inner) => format!("array<{}>", inner.shown()),
         }
@@ -266,6 +301,35 @@ pub enum Value {
     String(String),
     Int(i128),
     Bool(bool),
+    /// For [`ArgKind::Literal`].
+    Float(f64),
+    /// A constructor without payload, for [`ArgKind::Literal`]: `Active`.
+    Name(String),
+    /// For [`ArgKind::Type`].
+    Type(TypeRef),
+}
+
+/// A type an attribute names, as `user` in `@Query.Table.references(user)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeRef {
+    /// As the program writes it.
+    pub name: String,
+    pub target: Target,
+}
+
+/// What a [`TypeRef`] names.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// The type the derive runs on.
+    Itself,
+    /// Another type with the same derive, with its shape. The types its
+    /// own attributes name are only named ([`Target::Unread`]), so shapes
+    /// never nest further.
+    Derives(Box<Shape>),
+    /// A type without the derive.
+    Other,
+    /// Inside a [`Target::Derives`] shape: not read.
+    Unread,
 }
 
 /// A place in the shape of a type, for a report.
@@ -347,6 +411,54 @@ pub struct Derived {
     /// What [`Capability::Compute`] worked out, for the function of the
     /// trait's module named here, which takes no argument and gives it.
     pub computed: Option<(&'static str, Const)>,
+    /// The fields of the new types of [`Capability::NewTypes`], by the
+    /// role their [`NewName`] has.
+    pub types: Vec<NewType>,
+    /// What `Query.Table` tells the `Query` translator about the table
+    /// (D137): its columns, for the dialects.
+    pub table: Option<crate::query::Table>,
+}
+
+/// A name a derive adds to the module of the type it runs on
+/// ([`Capability::NewTypes`]), declared by the resolver with the type's
+/// visibility.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewName {
+    pub kind: NewKind,
+    /// What it is for the derive: `"insert"`, `"table"`.
+    pub role: &'static str,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewKind {
+    /// A record type, whose fields the derive gives ([`NewType`]).
+    Type,
+    /// A value of the type `ty` of the trait's module, applied to the
+    /// type, which holds what the function `function` of the trait's
+    /// module gives for it: `users`, a `Query.table<user>`, from
+    /// `tableOf` (which the derive computed, [`Derived::computed`]).
+    Value {
+        ty: &'static str,
+        function: &'static str,
+    },
+}
+
+/// The fields of a new record type: some of the type's own, each with its
+/// type, and optional when `optional` is set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewType {
+    pub role: &'static str,
+    pub fields: Vec<NewField>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewField {
+    /// The index of the field of the type.
+    pub field: usize,
+    /// Written `name?: ...` in the new type, with the type inside an
+    /// `option` when the field has one.
+    pub optional: bool,
 }
 
 /// The reading and writing of a value by constructor and field as text
@@ -373,6 +485,14 @@ pub trait Deriver {
     fn attributes(&self) -> &'static [AttrSchema];
     /// The `impl` for `shape`, or `None` after reporting why not.
     fn derive(&self, shape: &Shape, cx: &mut Cx) -> Option<Derived>;
+    /// The names it adds to the module of a type named `type_name`, with
+    /// the attributes `attrs` on the type ([`Capability::NewTypes`]). The
+    /// resolver asks before anything is checked, so it gives only the
+    /// attributes whose arguments are string, integer or boolean literals,
+    /// and nothing is reported here: [`Deriver::derive`] reports.
+    fn new_names(&self, _type_name: &str, _attrs: &[Attr]) -> Vec<NewName> {
+        Vec::new()
+    }
 }
 
 /// What a derive is given besides the shape.
@@ -380,6 +500,7 @@ pub trait Deriver {
 pub struct Cx {
     pub(crate) reports: Vec<Report>,
     pub(crate) compute: bool,
+    pub(crate) new_types: bool,
 }
 
 impl Cx {
@@ -387,6 +508,7 @@ impl Cx {
         Cx {
             reports: Vec::new(),
             compute: capabilities.contains(&Capability::Compute),
+            new_types: capabilities.contains(&Capability::NewTypes),
         }
     }
 
@@ -407,22 +529,39 @@ impl Cx {
     pub fn may_compute(&self) -> bool {
         self.compute
     }
+
+    /// Whether the derive asked for [`Capability::NewTypes`].
+    pub fn may_add_names(&self) -> bool {
+        self.new_types
+    }
 }
 
 /// Runs `deriver` on `shape`: the `impl`, and what it reported. A derive
-/// that computed a value without asking for [`Capability::Compute`] gives
-/// no `impl`.
+/// that computed a value without asking for [`Capability::Compute`], or
+/// gave new types without [`Capability::NewTypes`], gives no `impl`.
 pub fn run(deriver: &dyn Deriver, shape: &Shape) -> (Option<Derived>, Vec<Report>) {
     let mut cx = Cx::new(deriver.capabilities());
     let derived = deriver.derive(shape, &mut cx);
-    let derived = derived.filter(|d| d.computed.is_none() || cx.may_compute());
+    let derived = derived
+        .filter(|d| d.computed.is_none() || cx.may_compute())
+        .filter(|d| d.types.is_empty() || cx.may_add_names());
     (derived, cx.reports)
+}
+
+/// The names `deriver` adds for a type named `type_name` with `attrs`, or
+/// none when it did not ask for [`Capability::NewTypes`].
+pub fn new_names(deriver: &dyn Deriver, type_name: &str, attrs: &[Attr]) -> Vec<NewName> {
+    if !deriver.capabilities().contains(&Capability::NewTypes) {
+        return Vec::new();
+    }
+    deriver.new_names(type_name, attrs)
 }
 
 /// The derive on this layer named `derive`.
 pub fn deriver(derive: crate::resolve::Derive) -> Option<&'static dyn Deriver> {
     match derive {
         crate::resolve::Derive::Route => Some(&route::Route),
+        crate::resolve::Derive::Table => Some(&crate::query::table::TableDerive),
         _ => None,
     }
 }

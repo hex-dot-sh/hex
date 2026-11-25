@@ -466,6 +466,7 @@ impl Builder<'_, '_> {
             // The reflection layer (T172): what a derive computed for a
             // type, and its values read and written by field as text.
             (("Http", "routeTable"), _) => self.computed_value("routeTable", ret, span),
+            (("Query", "tableOf"), _) => self.computed_value("tableOf", ret, span),
             (("Http", "fromTexts"), [table, k, texts]) => {
                 let built = match self.cx.unfold(ret) {
                     Type::Con(TyCon::Option, args) => args[0].clone(),

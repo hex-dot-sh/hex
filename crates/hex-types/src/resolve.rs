@@ -23,7 +23,7 @@ use hex_syntax::ast::*;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
 use crate::loader::{module_name, Loader, NoFiles};
-use crate::reflect::{is_language_decorator, AttrSchema};
+use crate::reflect::{is_language_decorator, ArgKind as AttrArg, Attr, AttrSchema, NewKind, Value};
 use crate::stdlib;
 use crate::suggest::closest;
 
@@ -352,6 +352,10 @@ pub struct Resolution {
     pub sql_values: HashMap<DefId, (Span, bool)>,
     /// The `Sql` module, once a type derives `Sql`.
     pub sql_module: Option<DefId>,
+    /// The names a derive of the reflection layer adds to the module of a
+    /// type (D150 tier 3, T179): `users` and `userInsert` of
+    /// `@deriving(Query.Table)`, which the checker gives their types.
+    pub derived_names: HashMap<DefId, DerivedName>,
     /// The test functions of `.test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
@@ -393,6 +397,20 @@ pub enum Derive {
     /// `@deriving(Http.Route)` (T172), written on the reflection layer
     /// (`crate::reflect`, D150).
     Route,
+    /// `@deriving(Query.Table)` (T179), on the reflection layer too: the
+    /// trait `Table` of `hex/query` (D151, D179).
+    Table,
+}
+
+/// A name a derive added to the module of a type ([`Resolution::derived_names`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DerivedName {
+    /// The span of the name of the type it was added for.
+    pub type_span: Span,
+    pub derive: Derive,
+    /// What it is for the derive: `"table"`, `"insert"`.
+    pub role: &'static str,
+    pub kind: NewKind,
 }
 
 /// Where an attribute of a derive goes.
@@ -405,12 +423,13 @@ pub enum Place {
 }
 
 impl Derive {
-    pub const ALL: [Derive; 5] = [
+    pub const ALL: [Derive; 6] = [
         Derive::From,
         Derive::Json,
         Derive::Sql,
         Derive::Flag,
         Derive::Route,
+        Derive::Table,
     ];
 
     /// The name it is declared with, and written with in `@deriving(...)`.
@@ -421,6 +440,7 @@ impl Derive {
             Derive::Sql => "Sql",
             Derive::Flag => "Flag",
             Derive::Route => "Http.Route",
+            Derive::Table => "Query.Table",
         }
     }
 
@@ -432,6 +452,7 @@ impl Derive {
             Derive::Sql => "sql",
             Derive::Flag => "flags",
             Derive::Route => "route",
+            Derive::Table => "table",
         }
     }
 
@@ -453,6 +474,7 @@ impl Derive {
             Derive::Sql => SQL_ATTRIBUTES,
             Derive::Flag => FLAG_ATTRIBUTES,
             Derive::Route => crate::reflect::route::ATTRIBUTES,
+            Derive::Table => crate::query::table::ATTRIBUTES,
         }
     }
 
@@ -489,12 +511,13 @@ const _: () = {
     assert!(language_name_in(SQL_ATTRIBUTES).is_none());
     assert!(language_name_in(FLAG_ATTRIBUTES).is_none());
     assert!(language_name_in(crate::reflect::route::ATTRIBUTES).is_none());
+    assert!(language_name_in(crate::query::table::ATTRIBUTES).is_none());
 };
 
 impl Resolution {
     /// The derive that `id` declares: the stdlib's own trait `From` and
-    /// modules `Json`, `Sql` and `Flag`, and the trait `Http.Route` (T172),
-    /// whatever name a program gives them
+    /// modules `Json`, `Sql` and `Flag`, and the traits `Http.Route` (T172)
+    /// and `Query.Table` (T179), whatever name a program gives them
     /// (`[modules]` in `hex.toml`). A module of the program with one of
     /// those names declares none.
     pub fn derive_of(&self, id: DefId) -> Option<Derive> {
@@ -512,6 +535,12 @@ impl Resolution {
                 if self.file_modules.get(def.file as usize).map(String::as_str) == Some("Http") =>
             {
                 Some(Derive::Route)
+            }
+            (DefKind::Trait, "Table")
+                if self.file_modules.get(def.file as usize).map(String::as_str)
+                    == Some("Query") =>
+            {
+                Some(Derive::Table)
             }
             _ => None,
         }
@@ -1159,6 +1188,20 @@ impl<'a> Resolver<'a> {
             .iter()
             .find(|(n, _)| *n == name.text)
             .map(|(_, id)| *id);
+        if let Some(derived) = earlier.and_then(|id| self.res.derived_names.get(&id)) {
+            let by = derived.derive.name();
+            let text = &name.text;
+            self.report(
+                Diagnostic::error(
+                    format!("the type `{text}` is already written by `@deriving({by})`"),
+                    name.span,
+                )
+                .with_label("defined again here")
+                .with_help(format!(
+                    "rename this one; `@deriving({by})` writes `{text}` for its type"
+                )),
+            );
+        }
         let earlier = earlier.and_then(|id| self.res.defs[id.0 as usize].span);
         if let Some(first) = earlier {
             let text = &name.text;
@@ -2711,6 +2754,7 @@ impl<'a> Resolver<'a> {
                 let namespace = &segments[..segments.len() - 1];
                 if let Some(id) = self.derive_name(namespace) {
                     self.res.attribute_uses.insert(decorator.span, id);
+                    self.type_args(decorator, id);
                 }
                 continue;
             }
@@ -2724,6 +2768,7 @@ impl<'a> Resolver<'a> {
             }
             if let [(id, _, _)] = Resolution::short_owners(&derives, &name.text)[..] {
                 self.res.attribute_uses.insert(decorator.span, id);
+                self.type_args(decorator, id);
                 if self.file == 0 {
                     self.res.short_attributes.insert(name.span, id);
                 }
@@ -2771,10 +2816,9 @@ impl<'a> Resolver<'a> {
                     );
                     let help = match closest(text, candidates) {
                         Some(c) => format!("did you mean `{c}`?"),
-                        None => {
-                            "the derives are `From`, `Json`, `Sql`, `Flag` and `Http.Route` (§8)"
-                                .to_string()
-                        }
+                        None => "the derives are `From`, `Json`, `Sql`, `Flag`, `Http.Route` and \
+                             `Query.Table` (§8)"
+                            .to_string(),
                     };
                     self.report(
                         Diagnostic::error(format!("cannot find derive `{text}`"), name.span)
@@ -2792,6 +2836,124 @@ impl<'a> Resolver<'a> {
         Some(id)
     }
 
+    /// The arguments of `decorator`, an attribute of the derive `derive`,
+    /// that name a type (`ArgKind::Type`), as `user` in
+    /// `@Query.Table.references(user)`: resolved as types are.
+    fn type_args(&mut self, decorator: &Decorator, derive: DefId) {
+        let Some(derive) = self.res.derive_of(derive) else {
+            return;
+        };
+        let name = decorator.name.last().text.as_str();
+        let Some(kinds) = (derive.attributes().iter())
+            .find(|s| s.name == name)
+            .and_then(|s| s.args)
+        else {
+            return;
+        };
+        for (arg, kind) in decorator.args.iter().flatten().zip(kinds) {
+            if let (AttrArg::Type, ExprKind::Var(path)) = (kind, &arg.kind) {
+                self.use_path(Ns::Type, path);
+            }
+        }
+    }
+
+    /// The names a derive of the reflection layer adds to the module of
+    /// each type of `type_item` (D150 tier 3): `users` and `userInsert` of
+    /// `@deriving(Query.Table)` (T179). They are declared with the type's
+    /// visibility, and the checker gives them their types.
+    fn layer_names(
+        &mut self,
+        item: &Item,
+        type_item: &TypeItem,
+        derive: Derive,
+        id: DefId,
+        at: Span,
+    ) {
+        let Some(deriver) = crate::reflect::deriver(derive) else {
+            return;
+        };
+        // The literal arguments of the derive's attributes on the type.
+        let mut attrs = Vec::new();
+        for decorator in &item.decorators {
+            if self.res.attribute_uses.get(&decorator.span) != Some(&id) {
+                continue;
+            }
+            let args: Option<Vec<Value>> = (decorator.args.iter().flatten())
+                .map(|arg| match &arg.kind {
+                    ExprKind::String(text) => Some(Value::String(text.clone())),
+                    ExprKind::Int { digits, .. } => {
+                        digits.replace('_', "").parse().ok().map(Value::Int)
+                    }
+                    ExprKind::Bool(b) => Some(Value::Bool(*b)),
+                    _ => None,
+                })
+                .collect();
+            if let Some(args) = args {
+                attrs.push(Attr {
+                    name: decorator.name.last().text.clone(),
+                    written: String::new(),
+                    args,
+                });
+            }
+        }
+        for def in &type_item.defs {
+            for new in crate::reflect::new_names(deriver, &def.name.text, &attrs) {
+                let name = new.name.clone();
+                let kind = match new.kind {
+                    NewKind::Value { .. } => {
+                        self.derived_clash(&name, def.name.span, Some((derive, at)));
+                        DefKind::Value {
+                            mutable: false,
+                            top_level: true,
+                        }
+                    }
+                    NewKind::Type => {
+                        self.derived_type_clash(&name, derive, at);
+                        DefKind::Type
+                    }
+                };
+                let new_id = self.new_def(&name, kind, None);
+                let ns = if kind == DefKind::Type {
+                    Ns::Type
+                } else {
+                    Ns::Value
+                };
+                self.scope().names(ns).push((name, new_id));
+                self.res.derived_names.insert(
+                    new_id,
+                    DerivedName {
+                        type_span: def.name.span,
+                        derive,
+                        role: new.role,
+                        kind: new.kind,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Reports a type of this scope named as one a derive adds, written
+    /// above it.
+    fn derived_type_clash(&mut self, name: &str, derive: Derive, at: Span) {
+        let found = self.scope().types.iter().rev().find(|(n, _)| n == name);
+        let found = found.map(|&(_, id)| id);
+        let Some(first) = found.and_then(|id| self.res.defs[id.0 as usize].span) else {
+            return;
+        };
+        let by = derive.name();
+        self.report(
+            Diagnostic::error(
+                format!("`@deriving({by})` writes the type `{name}`, defined above"),
+                at,
+            )
+            .with_label(format!("writes `{name}`"))
+            .with_secondary(first, "defined here")
+            .with_help(format!(
+                "rename that `{name}`: the derive writes it for its type"
+            )),
+        );
+    }
+
     /// The functions `@deriving(Json)` writes (§8): `toJson` and `fromJson`
     /// for a type `t`, `createToJson` and `createFromJson` for `create`;
     /// those of `@deriving(Sql)`: `toSql` and `fromSql` (T132). The
@@ -2803,6 +2965,10 @@ impl<'a> Resolver<'a> {
             let (to, from) = match derive {
                 Derive::Json => ("ToJson", "FromJson"),
                 Derive::Sql => ("ToSql", "FromSql"),
+                Derive::Table => {
+                    self.layer_names(item, type_item, derive, id, at);
+                    continue;
+                }
                 Derive::From | Derive::Flag | Derive::Route => continue,
             };
             // Named twice is an error (D152), and declares them once.
@@ -3520,7 +3686,7 @@ impl<'a> Resolver<'a> {
             } else if self.res.sql_values.contains_key(id) {
                 Some(Derive::Sql)
             } else {
-                None
+                self.res.derived_names.get(id).map(|n| n.derive)
             }
         };
         let diagnostic = match derive {

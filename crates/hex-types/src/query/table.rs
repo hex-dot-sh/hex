@@ -1,0 +1,946 @@
+//! `@deriving(Query.Table)` (reference §8, stdlib §6; D102, D153, T179),
+//! on the reflection layer.
+//!
+//! A record with the derive is a table: each field a column, named after
+//! the field in snake case (`createdAt` is `created_at`) or by
+//! `@Query.Table.column`, and the table named by `@Query.Table.name` or
+//! after the type in snake case. This checks the record when compiling and
+//! gives:
+//!
+//! - the `impl` of the trait `Query.Table`, whose operation `table` is
+//!   `tableOf` of `lib/hex/Query.hex`, with the value of the table that the
+//!   derive computed (tier 2: its name and its columns);
+//! - two names in the type's module (tier 3, [`Capability::NewTypes`]):
+//!   the value of the table, named like it (`users`), and the type of a
+//!   row to insert (`userInsert`, or `insert` for a type `t`), whose
+//!   fields that the database can fill in are optional;
+//! - the description of the table ([`Table`]), which the dialects write as
+//!   DDL (`super::dialect`).
+//!
+//! The derive stands alone (D153): it needs no `@deriving(Sql)`.
+
+use crate::reflect::{
+    ArgKind, At, Attr, AttrSchema, Capability, Const, Cx, Derived, Deriver, Field, NewField,
+    NewKind, NewName, NewType, Owner, Report, Shape, ShapeBody, Target, TypeShape, Value,
+};
+use crate::resolve::Place;
+
+const fn attr(
+    name: &'static str,
+    place: Place,
+    args: &'static [ArgKind],
+    meaning: &'static str,
+    example: &'static str,
+) -> AttrSchema {
+    AttrSchema {
+        name,
+        place,
+        args: Some(args),
+        meaning,
+        example,
+    }
+}
+
+/// The attributes of `Query.Table`.
+pub const ATTRIBUTES: &[AttrSchema] = &[
+    attr(
+        "name",
+        Place::Type,
+        &[ArgKind::String],
+        "the table's name",
+        "(\"users\")",
+    ),
+    attr("primary", Place::Field, &[], "", ""),
+    attr("uuid", Place::Field, &[], "", ""),
+    attr("unique", Place::Field, &[], "", ""),
+    attr(
+        "default",
+        Place::Field,
+        &[ArgKind::Literal],
+        "the value",
+        "(0)",
+    ),
+    attr(
+        "maxLength",
+        Place::Field,
+        &[ArgKind::Int],
+        "the most characters",
+        "(40)",
+    ),
+    attr(
+        "column",
+        Place::Field,
+        &[ArgKind::String],
+        "the column's name",
+        "(\"user_id\")",
+    ),
+    attr(
+        "references",
+        Place::Field,
+        &[ArgKind::Type],
+        "the type of the table",
+        "(user)",
+    ),
+];
+
+/// The longest `varchar` Postgres has.
+const MAX_LENGTH: i128 = 10_485_760;
+
+/// A table, as the derive describes it to the dialects: what `hex db`
+/// writes as DDL (T183) and what `Query` reads and writes (T180–T182).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    /// Its name in the database: `users`.
+    pub name: String,
+    /// In the order of the record's fields.
+    pub columns: Vec<Column>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Column {
+    /// Its name in the database: `user_id`.
+    pub name: String,
+    /// The record's field: `userId`.
+    pub field: String,
+    pub kind: ColumnKind,
+    /// An optional field, or one of type `option`: NULL is `None`.
+    pub nullable: bool,
+    pub primary: bool,
+    pub unique: bool,
+    /// Filled in by the database with a new UUID (`@Query.Table.uuid`).
+    pub generated: bool,
+    pub default: Option<Literal>,
+    /// The most characters a string may have (`@Query.Table.maxLength`).
+    pub max_length: Option<u32>,
+    pub references: Option<Reference>,
+}
+
+/// What a column holds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ColumnKind {
+    Int,
+    Float,
+    String,
+    /// A `string` that holds a UUID: one with `@Query.Table.uuid`, or one
+    /// that references one.
+    Uuid,
+    Bool,
+    Bytes,
+    Date,
+    /// A variant without payloads, stored as the name of its constructor.
+    Enum(Vec<String>),
+}
+
+/// The value of `@Query.Table.default`, checked against its column.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Literal {
+    Int(i128),
+    Float(f64),
+    String(String),
+    Bool(bool),
+    /// A constructor of the column's variant.
+    Constructor(String),
+}
+
+/// The column of another table a column references.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    pub table: String,
+    pub column: String,
+}
+
+pub struct TableDerive;
+
+impl Deriver for TableDerive {
+    fn name(&self) -> &'static str {
+        "Query.Table"
+    }
+
+    fn capabilities(&self) -> &'static [Capability] {
+        &[Capability::Compute, Capability::NewTypes]
+    }
+
+    fn attributes(&self) -> &'static [AttrSchema] {
+        ATTRIBUTES
+    }
+
+    fn new_names(&self, type_name: &str, attrs: &[Attr]) -> Vec<NewName> {
+        let value = written_name(attrs)
+            .filter(|name| is_value_name(name))
+            .unwrap_or(type_name);
+        vec![
+            NewName {
+                kind: NewKind::Value {
+                    ty: "table",
+                    function: "tableOf",
+                },
+                role: "table",
+                name: value.to_string(),
+            },
+            NewName {
+                kind: NewKind::Type,
+                role: "insert",
+                name: insert_name(type_name),
+            },
+        ]
+    }
+
+    fn derive(&self, shape: &Shape, cx: &mut Cx) -> Option<Derived> {
+        let fields = match &shape.body {
+            ShapeBody::Record(fields) => fields,
+            ShapeBody::Variant(_) | ShapeBody::Alias => {
+                let what = match shape.body {
+                    ShapeBody::Variant(_) => "a variant",
+                    _ => "another name for a type",
+                };
+                cx.report(
+                    Report::new(
+                        At::Type,
+                        format!(
+                            "`@deriving(Query.Table)` needs a record, and `{}` is {what}",
+                            shape.name
+                        ),
+                        "not a record",
+                    )
+                    .help(
+                        "a table is a record of its columns, as in \
+                         `type user = {id: string, name: string}`",
+                    ),
+                );
+                return None;
+            }
+        };
+        if shape.params > 0 {
+            cx.report(
+                Report::new(
+                    At::Type,
+                    format!("the table `{}` has type parameters", shape.name),
+                    "a table takes none",
+                )
+                .help("give each column its type in the record"),
+            );
+            return None;
+        }
+        let name = table_name(shape, cx);
+        let mut columns: Vec<Option<Column>> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| column(i, field, cx))
+            .collect();
+        primary_keys(fields, cx);
+        for (i, field) in fields.iter().enumerate() {
+            if let Some(column) = &mut columns[i] {
+                reference(shape, &name, i, field, column, cx);
+            }
+        }
+        same_columns(&columns, cx);
+        // A field of a type already reported has no column, and no report.
+        if cx.failed() || columns.iter().any(Option::is_none) {
+            return None;
+        }
+        let columns: Vec<Column> = columns.into_iter().flatten().collect();
+        let insert = NewType {
+            role: "insert",
+            fields: (columns.iter().enumerate())
+                .map(|(i, c)| NewField {
+                    field: i,
+                    optional: c.nullable || c.generated || c.default.is_some(),
+                })
+                .collect(),
+        };
+        let computed = Const::Fields(vec![
+            Const::String(name.clone()),
+            Const::Array(
+                columns
+                    .iter()
+                    .map(|c| Const::String(c.name.clone()))
+                    .collect(),
+            ),
+        ]);
+        Some(Derived {
+            members: vec![("table", "tableOf")],
+            computed: Some(("tableOf", computed)),
+            types: vec![insert],
+            table: Some(Table { name, columns }),
+        })
+    }
+}
+
+/// `user_id` for `userId`, as `@Sql.case("snake_case")` writes it.
+pub fn snake_case(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+/// The type of a row to insert into the table of `type_name`: `userInsert`,
+/// or `insert` for a type `t` (D102).
+pub fn insert_name(type_name: &str) -> String {
+    if type_name == "t" {
+        "insert".to_string()
+    } else {
+        format!("{type_name}Insert")
+    }
+}
+
+/// The argument of `@Query.Table.name` among `attrs`, if written.
+fn written_name(attrs: &[Attr]) -> Option<&str> {
+    attrs
+        .iter()
+        .find(|a| a.name == "name")
+        .and_then(|a| match a.args.as_slice() {
+            [Value::String(name)] => Some(name.as_str()),
+            _ => None,
+        })
+}
+
+/// Whether a value can be named `name`, as the table's value is.
+fn is_value_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && hex_syntax::TokenKind::keyword(name).is_none()
+}
+
+/// The name of the table of `shape`: its `@Query.Table.name`, checked, or
+/// its type's name in snake case.
+fn table_name(shape: &Shape, cx: &mut Cx) -> String {
+    let fallback = snake_case(&shape.name);
+    let Some(index) = shape.attrs.iter().position(|a| a.name == "name") else {
+        return fallback;
+    };
+    let Some(name) = written_name(&shape.attrs[index..]) else {
+        return fallback;
+    };
+    if !is_value_name(name) {
+        cx.report(
+            Report::new(
+                At::Arg(Owner::Type, index, 0),
+                format!("\"{name}\" cannot name the table's value"),
+                "not a name",
+            )
+            .help(
+                "the derive names a value after the table, so write a name such as \
+                 \"users\": a lowercase letter, then letters, digits and `_`",
+            ),
+        );
+        return fallback;
+    }
+    name.to_string()
+}
+
+/// The name of the table of a type the derive does not run on, without
+/// reports: its own derive reports.
+fn quiet_name(shape: &Shape) -> String {
+    written_name(&shape.attrs)
+        .filter(|name| is_value_name(name))
+        .map(str::to_string)
+        .unwrap_or_else(|| snake_case(&shape.name))
+}
+
+/// What a field of type `ty` is as a column, or why it cannot be one: a
+/// label and a help.
+fn kind_of(ty: &TypeShape) -> Result<ColumnKind, (String, String)> {
+    Ok(match ty {
+        TypeShape::Int {
+            bits: 64,
+            signed: true,
+        } => ColumnKind::Int,
+        TypeShape::Float { bits: 64 } => ColumnKind::Float,
+        TypeShape::String => ColumnKind::String,
+        TypeShape::Bool => ColumnKind::Bool,
+        TypeShape::Bytes => ColumnKind::Bytes,
+        TypeShape::Date => ColumnKind::Date,
+        TypeShape::Enum { constructors, .. } => ColumnKind::Enum(constructors.clone()),
+        TypeShape::Int { .. } | TypeShape::Float { .. } => {
+            let wide = if matches!(ty, TypeShape::Int { .. }) {
+                "int"
+            } else {
+                "float"
+            };
+            return Err((
+                format!("`{}` has no column", ty.shown()),
+                format!("write `{wide}`: a column holds 64-bit numbers"),
+            ));
+        }
+        TypeShape::Variant(_) => {
+            return Err((
+                format!("`{}` is a variant with data", ty.shown()),
+                "a column holds a variant without payloads; put the data in a table of \
+                 its own, or store it as JSON text with `Json.print`"
+                    .to_string(),
+            ));
+        }
+        TypeShape::Record(_) => {
+            return Err((
+                format!("`{}` is a record", ty.shown()),
+                "a nested record is not a column: write its fields in this record, or make \
+                 it a table of its own whose rows `@references(...)` this one"
+                    .to_string(),
+            ));
+        }
+        TypeShape::Array(_) => {
+            return Err((
+                format!("`{}` is an array", ty.shown()),
+                "an array is not a column: make its elements rows of a table that \
+                 `@references(...)` this one"
+                    .to_string(),
+            ));
+        }
+        TypeShape::Option(_) | TypeShape::Char | TypeShape::Other(_) | TypeShape::Unknown => {
+            return Err((
+                format!("`{}` has no column", ty.shown()),
+                "a column holds `int`, `float`, `string`, `bool`, `bytes`, a `Date.t`, a \
+                 variant without payloads, or an `option` of one of them"
+                    .to_string(),
+            ));
+        }
+    })
+}
+
+/// The column of field `i`, checked with its attributes, but for
+/// `@Query.Table.references`, which [`reference`] reads.
+fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
+    let at = At::Field(None, i);
+    let owner = Owner::Field(None, i);
+    let fname = &field.name;
+    if field.ty == TypeShape::Unknown {
+        return None;
+    }
+    let kind = match kind_of(&field.ty) {
+        Ok(kind) => kind,
+        Err((label, help)) => {
+            cx.report(
+                Report::new(at, format!("the field `{fname}` cannot be a column"), label)
+                    .help(help),
+            );
+            return None;
+        }
+    };
+    let mut column = Column {
+        name: snake_case(fname),
+        field: fname.clone(),
+        kind,
+        nullable: field.optional,
+        primary: false,
+        unique: false,
+        generated: false,
+        default: None,
+        max_length: None,
+        references: None,
+    };
+    let mut ok = true;
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    let mut default = None;
+    for (k, attr) in field.attrs.iter().enumerate() {
+        let attr_at = At::Attr(owner, k);
+        if let Some(&(_, first)) = seen.iter().find(|(n, _)| *n == attr.name) {
+            cx.report(
+                Report::new(
+                    attr_at,
+                    format!("`{}` is written twice on `{fname}`", attr.written),
+                    "again",
+                )
+                .also(At::Attr(owner, first), "first here")
+                .help("remove one of them"),
+            );
+            ok = false;
+            continue;
+        }
+        seen.push((&attr.name, k));
+        match (attr.name.as_str(), attr.args.as_slice()) {
+            ("primary", _) => {
+                if field.optional {
+                    cx.report(
+                        Report::new(
+                            attr_at,
+                            format!("the primary key `{fname}` cannot be optional"),
+                            "on an optional field",
+                        )
+                        .help(format!(
+                            "write `{fname}: {}`: a primary key is never NULL",
+                            field.ty.shown()
+                        )),
+                    );
+                    ok = false;
+                }
+                column.primary = true;
+            }
+            ("unique", _) => column.unique = true,
+            ("uuid", _) => {
+                if field.ty != TypeShape::String {
+                    cx.report(
+                        Report::new(
+                            attr_at,
+                            format!("`{}` needs a `string` field", attr.written),
+                            format!("`{fname}` is {}", a(&field.ty.shown())),
+                        )
+                        .help(format!("a UUID is text: write `{fname}: string`")),
+                    );
+                    ok = false;
+                } else {
+                    column.kind = ColumnKind::Uuid;
+                    column.generated = true;
+                }
+            }
+            ("column", [Value::String(name)]) => {
+                if name.is_empty() {
+                    cx.report(
+                        Report::new(
+                            At::Arg(owner, k, 0),
+                            "a column needs a name",
+                            "an empty name",
+                        )
+                        .help(format!("write `{}(\"{}\")`", attr.written, column.name)),
+                    );
+                    ok = false;
+                } else {
+                    column.name = name.clone();
+                }
+            }
+            ("maxLength", [Value::Int(n)]) => {
+                if !(1..=MAX_LENGTH).contains(n) {
+                    cx.report(
+                        Report::new(
+                            At::Arg(owner, k, 0),
+                            format!("`{}({n})` is not a length", attr.written),
+                            format!("not between 1 and {MAX_LENGTH}"),
+                        )
+                        .help("give the most characters the column holds, as `(40)`"),
+                    );
+                    ok = false;
+                } else {
+                    column.max_length = Some(*n as u32);
+                }
+            }
+            ("default", [value]) => default = Some((k, attr, value)),
+            _ => {}
+        }
+    }
+    if let Some(k) = seen.iter().find(|(n, _)| *n == "maxLength").map(|s| s.1) {
+        if column.kind != ColumnKind::String {
+            let label = if column.generated {
+                "a UUID has its own length".to_string()
+            } else {
+                format!("`{fname}` is {}", a(&field.ty.shown()))
+            };
+            cx.report(
+                Report::new(
+                    At::Attr(owner, k),
+                    format!("`{}` is for a `string` field", field.attrs[k].written),
+                    label,
+                )
+                .help("remove it"),
+            );
+            ok = false;
+        }
+    }
+    if let Some((k, attr, value)) = default {
+        match default_value(field, &column, attr, value) {
+            Ok(literal) => column.default = Some(literal),
+            Err(Wrong {
+                on_value,
+                message,
+                label,
+                help,
+            }) => {
+                let at = if on_value {
+                    At::Arg(owner, k, 0)
+                } else {
+                    At::Attr(owner, k)
+                };
+                cx.report(Report::new(at, message, label).help(help));
+                ok = false;
+            }
+        }
+    }
+    ok.then_some(column)
+}
+
+/// Why an attribute does not fit, at the attribute or at its value.
+struct Wrong {
+    on_value: bool,
+    message: String,
+    label: String,
+    help: String,
+}
+
+fn wrong(on_value: bool, message: String, label: &str, help: String) -> Wrong {
+    Wrong {
+        on_value,
+        message,
+        label: label.to_string(),
+        help,
+    }
+}
+
+/// `a `int``, `an `int``: the type `shown` after an article.
+fn a(shown: &str) -> String {
+    let vowel = shown.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} `{shown}`", if vowel { "an" } else { "a" })
+}
+
+/// The value of `@Query.Table.default` on `field`, or why it does not fit.
+fn default_value(
+    field: &Field,
+    column: &Column,
+    attr: &Attr,
+    value: &Value,
+) -> Result<Literal, Wrong> {
+    let fname = &field.name;
+    let written = &attr.written;
+    if field.optional {
+        return Err(wrong(
+            false,
+            format!("`{fname}` is optional, so it is NULL when it is left out"),
+            "on an optional field",
+            format!(
+                "remove `{written}`, or make the field required: `{fname}: {}`",
+                field.ty.shown()
+            ),
+        ));
+    }
+    if column.generated {
+        return Err(wrong(
+            false,
+            format!("`{fname}` is filled in with a UUID already"),
+            "beside `@uuid`",
+            "remove one of the two".to_string(),
+        ));
+    }
+    let shown = field.ty.shown();
+    let literal = match (&column.kind, value) {
+        (ColumnKind::Int, Value::Int(n)) => Literal::Int(*n),
+        (ColumnKind::Float, Value::Float(x)) => Literal::Float(*x),
+        (ColumnKind::Float, Value::Int(n)) => Literal::Float(*n as f64),
+        (ColumnKind::String, Value::String(s)) => Literal::String(s.clone()),
+        (ColumnKind::Bool, Value::Bool(b)) => Literal::Bool(*b),
+        (ColumnKind::Enum(constructors), Value::Name(name)) if constructors.contains(name) => {
+            Literal::Constructor(name.clone())
+        }
+        (ColumnKind::Bytes | ColumnKind::Date | ColumnKind::Uuid, _) => {
+            return Err(wrong(
+                false,
+                format!("{} column has no default", a(&shown)),
+                "no default for this type",
+                format!("remove `{written}`, and give `{fname}` its value when inserting a row"),
+            ));
+        }
+        (ColumnKind::Enum(constructors), _) => {
+            return Err(wrong(
+                true,
+                format!("the default of `{fname}` is not {}", a(&shown)),
+                &format!("not a constructor of `{shown}`"),
+                format!("write one of {}", constructors.join(", ")),
+            ));
+        }
+        _ => {
+            return Err(wrong(
+                true,
+                format!("the default of `{fname}` is not {}", a(&shown)),
+                &format!("not {}", a(&shown)),
+                format!(
+                    "write {} literal, as `{written}{}`",
+                    a(&shown),
+                    example(&column.kind)
+                ),
+            ));
+        }
+    };
+    if let (Some(max), Literal::String(s)) = (column.max_length, &literal) {
+        if s.chars().count() > max as usize {
+            return Err(wrong(
+                true,
+                format!("the default of `{fname}` is longer than {max} characters"),
+                "too long",
+                "shorten it, or raise the most characters".to_string(),
+            ));
+        }
+    }
+    Ok(literal)
+}
+
+fn example(kind: &ColumnKind) -> &'static str {
+    match kind {
+        ColumnKind::Int => "(0)",
+        ColumnKind::Float => "(0.0)",
+        ColumnKind::Bool => "(false)",
+        _ => "(\"\")",
+    }
+}
+
+/// The primary keys: one at most (D179).
+fn primary_keys(fields: &[Field], cx: &mut Cx) {
+    let primary = |field: &Field| field.attrs.iter().position(|a| a.name == "primary");
+    let keys: Vec<(usize, usize)> = (fields.iter().enumerate())
+        .filter_map(|(i, f)| primary(f).map(|k| (i, k)))
+        .collect();
+    if let [(first, k1), (second, k2), ..] = keys.as_slice() {
+        cx.report(
+            Report::new(
+                At::Attr(Owner::Field(None, *second), *k2),
+                "a table has one primary key",
+                format!("`{}` is a second one", fields[*second].name),
+            )
+            .also(
+                At::Attr(Owner::Field(None, *first), *k1),
+                format!("`{}` is the first", fields[*first].name),
+            )
+            .help("keep one `@primary`; mark the other `@unique`"),
+        );
+    }
+}
+
+/// The primary key of a table: its column, kind and field type, when it
+/// has exactly one that can be a column.
+fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
+    let mut keys = fields
+        .iter()
+        .filter(|f| f.attrs.iter().any(|a| a.name == "primary"));
+    let field = keys.next()?;
+    if keys.next().is_some() {
+        return None;
+    }
+    let mut kind = kind_of(&field.ty).ok()?;
+    let mut name = snake_case(&field.name);
+    for attr in &field.attrs {
+        match (attr.name.as_str(), attr.args.as_slice()) {
+            ("uuid", _) if kind == ColumnKind::String => kind = ColumnKind::Uuid,
+            ("column", [Value::String(column)]) if !column.is_empty() => name = column.clone(),
+            _ => {}
+        }
+    }
+    Some((name, kind, field.ty.clone(), field.name.clone()))
+}
+
+/// The `@Query.Table.references` of field `i`, if it has one: the table
+/// it names must derive `Query.Table`, with one primary key of the field's
+/// type.
+fn reference(
+    shape: &Shape,
+    table: &str,
+    i: usize,
+    field: &Field,
+    column: &mut Column,
+    cx: &mut Cx,
+) {
+    let owner = Owner::Field(None, i);
+    let Some((k, Value::Type(target))) = field
+        .attrs
+        .iter()
+        .enumerate()
+        .find(|(_, a)| a.name == "references")
+        .and_then(|(k, a)| a.args.first().map(|v| (k, v)))
+    else {
+        return;
+    };
+    let at = At::Arg(owner, k, 0);
+    let tname = &target.name;
+    let (other, fields) = match &target.target {
+        Target::Itself => match &shape.body {
+            ShapeBody::Record(fields) => (table.to_string(), fields),
+            _ => return,
+        },
+        Target::Derives(other) => match &other.body {
+            ShapeBody::Record(fields) => (quiet_name(other), fields),
+            // Its own derive reports it.
+            _ => return,
+        },
+        Target::Other => {
+            cx.report(
+                Report::new(
+                    at,
+                    format!("`{tname}` is not a table"),
+                    "no `@deriving(Query.Table)`",
+                )
+                .help(format!(
+                    "add `@deriving(Query.Table)` above `type {tname}`, or remove `{}`",
+                    field.attrs[k].written
+                )),
+            );
+            return;
+        }
+        Target::Unread => return,
+    };
+    let Some((key, kind, ty, key_field)) = key_of(fields) else {
+        cx.report(
+            Report::new(
+                at,
+                format!("`{tname}` has no primary key to reference"),
+                "no `@primary` field",
+            )
+            .help(format!(
+                "mark the field of `{tname}` that names a row `@primary`"
+            )),
+        );
+        return;
+    };
+    if ty != field.ty {
+        cx.report(
+            Report::new(
+                At::Field(None, i),
+                format!(
+                    "`{}` is {}, and the key `{key_field}` of `{tname}` is {}",
+                    field.name,
+                    a(&field.ty.shown()),
+                    a(&ty.shown())
+                ),
+                "not the key's type",
+            )
+            .also(at, format!("references `{tname}`"))
+            .help(format!("write `{}: {}`", field.name, ty.shown())),
+        );
+        return;
+    }
+    column.kind = kind;
+    column.references = Some(Reference {
+        table: other,
+        column: key,
+    });
+}
+
+/// Two fields with the same column.
+fn same_columns(columns: &[Option<Column>], cx: &mut Cx) {
+    for (i, column) in columns.iter().enumerate() {
+        let Some(column) = column else {
+            continue;
+        };
+        let earlier = columns[..i]
+            .iter()
+            .flatten()
+            .find(|c| c.name == column.name);
+        if let Some(earlier) = earlier {
+            let first = columns
+                .iter()
+                .position(|c| c.as_ref() == Some(earlier))
+                .unwrap_or(0);
+            cx.report(
+                Report::new(
+                    At::Field(None, i),
+                    format!(
+                        "`{}` and `{}` are both the column `{}`",
+                        earlier.field, column.field, column.name
+                    ),
+                    "the same column",
+                )
+                .also(At::Field(None, first), "the first")
+                .help("name one of them with `@column(...)`"),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reflect::{run, TypeRef};
+
+    fn attr(name: &str, args: Vec<Value>) -> Attr {
+        Attr {
+            name: name.into(),
+            written: format!("@{name}"),
+            args,
+        }
+    }
+
+    fn field(name: &str, ty: TypeShape, optional: bool, attrs: Vec<Attr>) -> Field {
+        Field {
+            name: name.into(),
+            ty,
+            optional,
+            attrs,
+        }
+    }
+
+    fn shape(name: &str, attrs: Vec<Attr>, fields: Vec<Field>) -> Shape {
+        Shape {
+            name: name.into(),
+            params: 0,
+            body: ShapeBody::Record(fields),
+            attrs,
+        }
+    }
+
+    const INT: TypeShape = TypeShape::Int {
+        bits: 64,
+        signed: true,
+    };
+
+    #[test]
+    fn names_the_value_and_the_insert_type() {
+        let named = [attr("name", vec![Value::String("users".into())])];
+        let names = TableDerive.new_names("user", &named);
+        assert_eq!(names[0].name, "users");
+        assert_eq!(names[1].name, "userInsert");
+        let names = TableDerive.new_names("t", &[]);
+        assert_eq!(
+            (names[0].name.as_str(), names[1].name.as_str()),
+            ("t", "insert")
+        );
+        // Not a name: the type's, and `derive` reports it.
+        let bad = [attr("name", vec![Value::String("user-list".into())])];
+        assert_eq!(TableDerive.new_names("user", &bad)[0].name, "user");
+    }
+
+    #[test]
+    fn columns_are_snake_case_and_references_take_the_key() {
+        let user = shape(
+            "user",
+            vec![attr("name", vec![Value::String("users".into())])],
+            vec![field(
+                "id",
+                TypeShape::String,
+                false,
+                vec![attr("primary", vec![]), attr("uuid", vec![])],
+            )],
+        );
+        let order = shape(
+            "orderItem",
+            Vec::new(),
+            vec![
+                field("id", INT, false, vec![attr("primary", vec![])]),
+                field(
+                    "userId",
+                    TypeShape::String,
+                    false,
+                    vec![attr(
+                        "references",
+                        vec![Value::Type(TypeRef {
+                            name: "user".into(),
+                            target: Target::Derives(Box::new(user)),
+                        })],
+                    )],
+                ),
+                field(
+                    "total",
+                    INT,
+                    false,
+                    vec![attr("default", vec![Value::Int(0)])],
+                ),
+            ],
+        );
+        let (derived, reports) = run(&TableDerive, &order);
+        assert!(reports.is_empty(), "{reports:?}");
+        let derived = derived.unwrap();
+        let table = derived.table.unwrap();
+        assert_eq!(table.name, "order_item");
+        assert_eq!(table.columns[1].name, "user_id");
+        assert_eq!(table.columns[1].kind, ColumnKind::Uuid);
+        assert_eq!(
+            table.columns[1].references,
+            Some(Reference {
+                table: "users".into(),
+                column: "id".into()
+            })
+        );
+        let optional: Vec<bool> = derived.types[0].fields.iter().map(|f| f.optional).collect();
+        assert_eq!(optional, [false, false, true]);
+    }
+}

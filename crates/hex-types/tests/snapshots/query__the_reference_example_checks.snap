@@ -1,0 +1,16 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "format!(\"{}{}\", ddl(&block, &Postgres), ddl(&block, &Sqlite))"
+---
+-- Postgres
+create table "users" (
+  "id" uuid not null primary key default gen_random_uuid(),
+  "email" text collate "C" not null unique,
+  "name" varchar(40) collate "C"
+);
+-- SQLite
+create table "users" (
+  "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
+  "email" text not null unique,
+  "name" text check (length("name") <= 40)
+);

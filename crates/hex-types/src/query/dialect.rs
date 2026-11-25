@@ -1,0 +1,276 @@
+//! The dialects of SQL, behind one interface (D137, D140). What differs
+//! between databases is asked of a [`Dialect`]: how a name is quoted, the
+//! type of a column, what fills a column the database fills in, the checks
+//! a type needs, how a literal is written, and the `returning` clause. The
+//! rest is written once here: the DDL of a table ([`create_table`]) for
+//! `hex db` (T183), and later the queries (T180–T182). A new dialect
+//! implements the trait and touches nothing else, as the test dialect
+//! below shows.
+
+use super::table::{Column, ColumnKind, Literal, Table};
+
+pub trait Dialect {
+    /// Its name, for messages: `Postgres`.
+    fn name(&self) -> &'static str;
+
+    /// `name` quoted as an identifier, so a name such as `user` or `order`
+    /// is never read as a keyword.
+    fn quote(&self, name: &str) -> String {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+
+    /// The type of `column`, with its collation: `bigint`,
+    /// `varchar(40) collate "C"`.
+    fn column_type(&self, column: &Column) -> String;
+
+    /// The expression that fills `column` when a row leaves it out, when
+    /// the database fills it in (`@Query.Table.uuid`).
+    fn generated(&self, column: &Column) -> Option<String>;
+
+    /// The checks the type of `column` needs beside its type, without
+    /// `check`: `length("name") <= 40`. A variant's is written for every
+    /// dialect by [`create_table`].
+    fn checks(&self, _column: &Column) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// `value` as a literal.
+    fn literal(&self, value: &Literal) -> String {
+        match value {
+            Literal::Int(n) => n.to_string(),
+            Literal::Float(x) => format!("{x:?}"),
+            Literal::String(s) | Literal::Constructor(s) => string(s),
+            Literal::Bool(b) => b.to_string(),
+        }
+    }
+
+    /// The clause that gives back `columns` of the rows a statement wrote.
+    fn returning(&self, columns: &[&str]) -> String {
+        let names: Vec<String> = columns.iter().map(|c| self.quote(c)).collect();
+        format!("returning {}", names.join(", "))
+    }
+}
+
+/// `text` as an SQL string literal.
+pub fn string(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// Postgres (`hex/postgres`).
+pub struct Postgres;
+
+/// SQLite (`hex/sqlite`).
+pub struct Sqlite;
+
+impl Dialect for Postgres {
+    fn name(&self) -> &'static str {
+        "Postgres"
+    }
+
+    fn column_type(&self, column: &Column) -> String {
+        match &column.kind {
+            ColumnKind::Int => "bigint".to_string(),
+            ColumnKind::Float => "double precision".to_string(),
+            // Compared and sorted by bytes, as in Hex (D102).
+            ColumnKind::String => match column.max_length {
+                Some(n) => format!("varchar({n}) collate \"C\""),
+                None => "text collate \"C\"".to_string(),
+            },
+            ColumnKind::Uuid => "uuid".to_string(),
+            ColumnKind::Bool => "boolean".to_string(),
+            ColumnKind::Bytes => "bytea".to_string(),
+            ColumnKind::Date => "timestamptz".to_string(),
+            ColumnKind::Enum(_) => "text collate \"C\"".to_string(),
+        }
+    }
+
+    fn generated(&self, column: &Column) -> Option<String> {
+        column.generated.then(|| "gen_random_uuid()".to_string())
+    }
+}
+
+/// A UUID version 4, as text, from SQLite's own functions.
+const SQLITE_UUID: &str = "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) \
+    || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' \
+    || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) \
+    || '-' || lower(hex(randomblob(6))))";
+
+impl Dialect for Sqlite {
+    fn name(&self) -> &'static str {
+        "SQLite"
+    }
+
+    fn column_type(&self, column: &Column) -> String {
+        match &column.kind {
+            ColumnKind::Int | ColumnKind::Bool => "integer",
+            ColumnKind::Float => "real",
+            // ISO 8601 text in UTC with milliseconds, as `Date.toISOString`
+            // (D102); SQLite compares text by bytes (`BINARY`).
+            ColumnKind::String | ColumnKind::Uuid | ColumnKind::Date | ColumnKind::Enum(_) => {
+                "text"
+            }
+            ColumnKind::Bytes => "blob",
+        }
+        .to_string()
+    }
+
+    fn generated(&self, column: &Column) -> Option<String> {
+        column.generated.then(|| SQLITE_UUID.to_string())
+    }
+
+    fn checks(&self, column: &Column) -> Vec<String> {
+        match column.max_length {
+            Some(n) => vec![format!("length({}) <= {n}", self.quote(&column.name))],
+            None => Vec::new(),
+        }
+    }
+
+    fn literal(&self, value: &Literal) -> String {
+        match value {
+            Literal::Bool(b) => i32::from(*b).to_string(),
+            Literal::Int(n) => n.to_string(),
+            Literal::Float(x) => format!("{x:?}"),
+            Literal::String(s) | Literal::Constructor(s) => string(s),
+        }
+    }
+}
+
+/// The definition of `column` in `create table`.
+pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
+    let mut parts = vec![dialect.quote(&column.name), dialect.column_type(column)];
+    if !column.nullable {
+        parts.push("not null".to_string());
+    }
+    if column.primary {
+        parts.push("primary key".to_string());
+    }
+    if column.unique {
+        parts.push("unique".to_string());
+    }
+    if let Some(fill) = dialect.generated(column) {
+        parts.push(format!("default {fill}"));
+    } else if let Some(value) = &column.default {
+        parts.push(format!("default {}", dialect.literal(value)));
+    }
+    let mut checks = dialect.checks(column);
+    if let ColumnKind::Enum(constructors) = &column.kind {
+        let names: Vec<String> = constructors
+            .iter()
+            .map(|c| dialect.literal(&Literal::Constructor(c.clone())))
+            .collect();
+        checks.push(format!(
+            "{} in ({})",
+            dialect.quote(&column.name),
+            names.join(", ")
+        ));
+    }
+    for check in checks {
+        parts.push(format!("check ({check})"));
+    }
+    if let Some(reference) = &column.references {
+        parts.push(format!(
+            "references {} ({})",
+            dialect.quote(&reference.table),
+            dialect.quote(&reference.column)
+        ));
+    }
+    parts.join(" ")
+}
+
+/// `create table` for `table`, one column a line.
+pub fn create_table(dialect: &dyn Dialect, table: &Table) -> String {
+    let columns: Vec<String> = table
+        .columns
+        .iter()
+        .map(|c| format!("  {}", column_definition(dialect, c)))
+        .collect();
+    format!(
+        "create table {} (\n{}\n);\n",
+        dialect.quote(&table.name),
+        columns.join(",\n")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query::table::Reference;
+
+    /// A dialect of its own, to show that one is the trait and nothing
+    /// else (D137).
+    struct Backtick;
+
+    impl Dialect for Backtick {
+        fn name(&self) -> &'static str {
+            "Backtick"
+        }
+
+        fn quote(&self, name: &str) -> String {
+            format!("`{name}`")
+        }
+
+        fn column_type(&self, column: &Column) -> String {
+            format!("{:?}", column.kind).to_uppercase()
+        }
+
+        fn generated(&self, column: &Column) -> Option<String> {
+            column.generated.then(|| "UUID()".to_string())
+        }
+    }
+
+    fn column(name: &str, kind: ColumnKind) -> Column {
+        Column {
+            name: name.into(),
+            field: name.into(),
+            kind,
+            nullable: false,
+            primary: false,
+            unique: false,
+            generated: false,
+            default: None,
+            max_length: None,
+            references: None,
+        }
+    }
+
+    #[test]
+    fn a_new_dialect_is_the_trait_alone() {
+        let table = Table {
+            name: "orders".into(),
+            columns: vec![
+                Column {
+                    primary: true,
+                    generated: true,
+                    ..column("id", ColumnKind::Uuid)
+                },
+                Column {
+                    references: Some(Reference {
+                        table: "users".into(),
+                        column: "id".into(),
+                    }),
+                    ..column("user_id", ColumnKind::Uuid)
+                },
+                Column {
+                    default: Some(Literal::Constructor("Open".into())),
+                    ..column(
+                        "state",
+                        ColumnKind::Enum(vec!["Open".into(), "Done".into()]),
+                    )
+                },
+            ],
+        };
+        assert_eq!(
+            create_table(&Backtick, &table),
+            "create table `orders` (\n  `id` UUID not null primary key default UUID(),\n  \
+             `user_id` UUID not null references `users` (`id`),\n  `state` ENUM([\"OPEN\", \
+             \"DONE\"]) not null default 'Open' check (`state` in ('Open', 'Done'))\n);\n"
+        );
+        assert_eq!(
+            Backtick.returning(&["id", "name"]),
+            "returning `id`, `name`"
+        );
+        assert_eq!(Postgres.quote("a\"b"), "\"a\"\"b\"");
+        assert_eq!(Sqlite.literal(&Literal::Bool(true)), "1");
+        assert_eq!(Postgres.literal(&Literal::String("it's".into())), "'it''s'");
+    }
+}
