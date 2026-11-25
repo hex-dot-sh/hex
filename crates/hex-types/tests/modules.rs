@@ -409,6 +409,27 @@ fn a_file_of_the_package_hides_a_derive() {
 }
 
 #[test]
+fn a_table_of_type_t_names_itself() {
+    // T239 (D179): the table of a `type t` is not named after its file,
+    // which a rename would change under the database: without `@name` it
+    // is an error whose help names the module, in snake case, or the
+    // nested module.
+    insta::assert_snapshot!(program(
+        "let rows = OrderLines.t\nlet posts = Blog.Post.t\n",
+        &[
+            (
+                "orderLines.hex",
+                "@deriving(Query.Table)\npub type t = {@primary id: int}\n",
+            ),
+            (
+                "blog.hex",
+                "pub module Post = {\n  @deriving(Query.Table)\n  pub type t = {@primary id: int}\n}\n",
+            ),
+        ],
+    ));
+}
+
+#[test]
 fn a_moved_error_type_behind_a_module_of_the_package() {
     // `fsError` and its constructors are in the built-in `Fs`, which this
     // package's own `fs.hex` hides: the hint says how to reach it, and

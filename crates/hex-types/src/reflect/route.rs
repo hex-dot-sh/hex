@@ -527,6 +527,7 @@ mod tests {
     fn shape(constructors: Vec<Constructor>) -> Shape {
         Shape {
             name: "t".into(),
+            module: String::new(),
             params: 0,
             body: ShapeBody::Variant(constructors),
             attrs: Vec::new(),

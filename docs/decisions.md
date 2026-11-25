@@ -89,6 +89,7 @@ Masih di sini (2026-11-14):
 | D178 | diputuskan | rincian T238 (atribut pendek; T238 selesai) |
 | D179 | diputuskan | rincian `Query.Table` (T179 selesai); T239: `@name` wajib untuk `type t`, `@autoIncrement`, `@defaultNow`, `@onDelete` |
 | D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` ditinjau di T182 |
+| D181 | diusulkan | rincian T239 (atribut `Query.Table` dari D179); pertanyaan: id yang diberi saat insert, `@defaultNow` di SQLite, `autoincrement` di SQLite, `pragma foreign_keys` |
 
 ---
 
@@ -5484,3 +5485,100 @@ Masih di sini (2026-11-14):
   urutan Hex, `None` paling awal; (b) contoh spec ditulis `Query.Desc`;
   (c) `count` dan `exists` tetap pembuat query sampai T182; (d) beda
   `lower` untuk huruf bukan ASCII dicatat di stdlib §6.
+
+## [2026-11-25] D181. Rincian atribut `Query.Table` dari D179 (T239)
+- **Konteks:** D179 memutuskan empat hal untuk T239: `@name` wajib untuk
+  `type t`, `@autoIncrement`, `@defaultNow` dan `@onDelete(Cascade |
+  SetNull | Restrict)`. Rincian di bawah tidak disebut D179, dan T239
+  mengerjakannya seperti ini.
+- **1. `type t` tanpa `@name`** adalah error di nama tipe. Bantuannya
+  menyarankan `@name("...")` dengan nama modul terdalam dalam snake
+  case, tanpa bentuk jamak: `orderLines.hex` memberi `order_lines`, dan
+  `module Post` di dalam file memberi `post`. Di file utama tidak ada
+  nama modul, jadi bantuannya menulis `@name("...")`. Tipe lain tetap
+  bernama seperti tipenya dalam snake case.
+  - Nama yang tidak ada atau salah tidak menghentikan derive. Nilai
+    tabel dan tipe insert tetap dibuat dengan nama tipe, jadi
+    pemakaiannya tidak menambah error lain.
+- **2. `@autoIncrement`.**
+  - Hanya di field `int` yang juga `@primary`, dan tidak bersama
+    `@default`. Field itu opsional di tipe insert.
+  - Postgres menulis `bigint not null primary key generated always as
+    identity`.
+  - SQLite menulis `integer not null primary key`. Ini DDL yang sama
+    dengan `@primary id: int` tanpa `@autoIncrement`, karena kolom
+    `integer primary key` adalah id baris, yang selalu diisi SQLite
+    kalau baris tidak memberinya (juga dengan `not null`, dan dengan
+    NULL eksplisit; dicoba di SQLite 3.51). Kata kunci `autoincrement`
+    tidak dipakai. Akibatnya SQLite bisa memakai lagi id terbesar
+    sesudah barisnya dihapus, sedangkan Postgres tidak pernah. Opsi:
+    menulis `autoincrement`, yang butuh tabel `sqlite_sequence` dan
+    sedikit lebih lambat.
+  - Di lapisan dialek, ini method `Dialect::identity` (klausa sesudah
+    `primary key`, `None` kalau key `int` sudah diisi database).
+- **3. `@defaultNow`.**
+  - Hanya di field `Date.t` yang wajib, dan tidak bersama `@default`.
+    Field opsional dengan `@defaultNow` adalah error seperti `@default`
+    (D179 poin 7), karena tidak jelas apakah yang dikosongkan berarti
+    NULL atau sekarang. `@default(...)` di `Date.t` sekarang menyarankan
+    `@defaultNow`.
+  - Postgres menulis `default now()`, yaitu waktu awal transaksi: baris
+    yang dimasukkan dalam satu transaksi mendapat waktu yang sama.
+  - SQLite menulis `default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+    bukan `default CURRENT_TIMESTAMP` seperti di plan. `Date.t` disimpan
+    sebagai teks ISO 8601 UTC dengan milidetik, seperti
+    `Date.toISOString` (D102, stdlib §6): `2026-11-25T10:00:00.000Z`.
+    `CURRENT_TIMESTAMP` memberi `2026-11-25 10:00:00`, tanpa `T`, `Z`
+    dan milidetik. Waktu itu terurut sebelum detik yang sama yang ditulis
+    program (spasi lebih kecil dari `T`), dan `Query` membandingkan teks
+    per byte.
+- **4. `@onDelete`.**
+  - Argumennya nama bergaya konstruktor (`Cascade`), yang dibaca derive
+    dan tidak di-resolve. Tidak ada tipe untuknya di `Query`. Lapisan
+    refleksi mendapat jenis argumen baru, `ArgKind::Constructor`
+    (`Value::Name`). String (`"cascade"`) dan nama bertitik
+    (`Query.Cascade`) adalah error di lapisan. Nama lain (`Delete`)
+    adalah error di argumen yang menyebut ketiga pilihan.
+  - `@onDelete` tanpa `@references` di field yang sama adalah error.
+    `SetNull` di field wajib adalah error di argumennya.
+  - Tanpa `@onDelete`, berlaku aturan database sendiri (`no action`).
+  - Ditulis `on delete cascade`, `on delete set null` atau `on delete
+    restrict` sesudah `references`. Bentuknya sama di kedua dialek, jadi
+    ditulis sekali di `create_table`, bukan lewat trait.
+  - SQLite hanya menjalankan foreign key dengan `pragma foreign_keys =
+    on` di setiap koneksi. Runtime `hex/sqlite` belum menyalakannya,
+    jadi `@references` dan `@onDelete` belum berlaku di SQLite. Opsi:
+    `Sqlite.connect` menyalakannya di T182.
+- **5. Lapisan refleksi dan deskripsi tabel.**
+  - `Shape::module`: nama modul terdalam tipe itu (kosong di file
+    utama), untuk bantuan poin 1.
+  - `Column::generated` menjadi `Option<Generated>` (`Uuid`, `Identity`,
+    `Now`). `Reference::on_delete` berisi `Option<OnDelete>`.
+  - Atribut baru masuk skema `Query.Table` dalam bentuk pendek dan
+    lengkap (`@Query.Table.autoIncrement`, D177 dan D178).
+- **6. Dicoba** di SQLite 3.51 dan Postgres 17.12, dengan DDL dari
+  snapshot: id bernomor, waktu sekarang, `set null`, `cascade`, dan
+  `restrict` yang menolak delete.
+- **Pertanyaan:**
+  - **(a) Id yang diberi saat insert.** `generated always` menolak id
+    yang diberi: Postgres 17 menulis "cannot insert a non-DEFAULT value
+    into column". Tetapi tipe insert membolehkan `id` (opsional, seperti
+    plan), dan SQLite menerimanya. Opsi:
+    - (i) T182 menulis `overriding system value` kalau id diberi. Urutan
+      identity di Postgres tidak maju, jadi insert berikutnya tanpa id
+      bisa bentrok;
+    - (ii) `generated by default as identity`, dengan masalah urutan yang
+      sama;
+    - (iii) field `@autoIncrement` tidak ada di tipe insert, jadi id
+      tidak pernah diberi, sesuai arti `always`.
+  - **(b) `@defaultNow` di SQLite:** `strftime` dengan format
+    `Date.toISOString` (dikerjakan, poin 3), atau `CURRENT_TIMESTAMP`
+    seperti di plan, yang membuat T182 membaca dua format?
+  - **(c) `autoincrement` di SQLite** (poin 2): biarkan, atau tulis
+    supaya id tidak dipakai lagi, seperti Postgres?
+  - **(d) `pragma foreign_keys`** (poin 4): dinyalakan oleh
+    `Sqlite.connect` di T182?
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T239;
+  (a) (iii), dikerjakan di T182 bersama insert; (b) `strftime`; (c)
+  biarkan, dan dicatat di stdlib §6; (d) ya, di T182.
+- **Status:** diusulkan.

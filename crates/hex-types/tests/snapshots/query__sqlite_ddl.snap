@@ -27,3 +27,10 @@ create table "order_line" (
   "receipt" blob,
   "shipped_at" text
 );
+create table "events" (
+  "id" integer not null primary key,
+  "user_id" text not null references "users" ("id") on delete cascade,
+  "order_id" text references "orders" ("id") on delete set null,
+  "line_id" integer not null references "order_line" ("id") on delete restrict,
+  "at" text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

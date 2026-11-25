@@ -1,0 +1,17 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"users\")\ntype user = {\n  @primary @autoIncrement id: int,\n  @defaultNow joined: Date.t,\n  name: string,\n}\nmodule Post = {\n  @deriving(Query.Table)\n  @name(\"posts\")\n  type t = {\n    @primary @Query.Table.autoIncrement id: int,\n    @references(user) @onDelete(Cascade) author: int,\n    @references(user) @Query.Table.onDelete(SetNull) editor?: int,\n    @references(user) @onDelete(Restrict) owner: int,\n    @Query.Table.defaultNow at: Date.t,\n  }\n}\nlet user: userInsert = {name: \"Ana\"}\nlet post: Post.insert = {author: 1, owner: 2}\nlet full: Post.insert = {id: 3, author: 1, owner: 2, editor: 4, at: Date.fromTime(0)}\nlet posts = Post.posts\nlet missing: userInsert = {joined: Date.fromTime(0)}\n\"#)"
+---
+user: userInsert
+post: Post.insert
+full: Post.insert
+posts: Query.query<Post.t>
+missing: userInsert
+
+error: missing field `name` in `userInsert`
+  --> test.hex:23:27
+   |
+23 | let missing: userInsert = {joined: Date.fromTime(0)}
+   |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^ `name` not given
+   |
+   = help: add `name` with a value, as in `name: ...`

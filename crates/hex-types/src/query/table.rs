@@ -4,8 +4,9 @@
 //! A record with the derive is a table: each field a column, named after
 //! the field in snake case (`createdAt` is `created_at`) or by
 //! `@Query.Table.column`, and the table named by `@Query.Table.name` or
-//! after the type in snake case. This checks the record when compiling and
-//! gives:
+//! after the type in snake case; a `type t` must write its name (D179),
+//! which is a contract with the database. This checks the record when
+//! compiling and gives:
 //!
 //! - the `impl` of the trait `Query.Table`, whose operation `table` is
 //!   `tableOf` of `lib/hex/Query.hex`, with the value of the table that the
@@ -81,7 +82,19 @@ pub const ATTRIBUTES: &[AttrSchema] = &[
         "the type of the table",
         "(user)",
     ),
+    // D179 (T239).
+    attr("autoIncrement", Place::Field, &[], "", ""),
+    attr("defaultNow", Place::Field, &[], "", ""),
+    attr(
+        "onDelete",
+        Place::Field,
+        &[ArgKind::Constructor],
+        "what deleting the referenced row does",
+        "(Cascade)",
+    ),
 ];
+
+const _: () = assert!(crate::reflect::language_name_in(ATTRIBUTES).is_none());
 
 /// The longest `varchar` Postgres has.
 const MAX_LENGTH: i128 = 10_485_760;
@@ -107,8 +120,9 @@ pub struct Column {
     pub nullable: bool,
     pub primary: bool,
     pub unique: bool,
-    /// Filled in by the database with a new UUID (`@Query.Table.uuid`).
-    pub generated: bool,
+    /// What the database fills the column with when a row leaves it out:
+    /// `@Query.Table.uuid`, `autoIncrement` or `defaultNow`.
+    pub generated: Option<Generated>,
     pub default: Option<Literal>,
     /// The most characters a string may have (`@Query.Table.maxLength`).
     pub max_length: Option<u32>,
@@ -131,6 +145,30 @@ pub enum ColumnKind {
     Enum(Vec<String>),
 }
 
+/// What the database fills a column with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Generated {
+    /// A new UUID: `@Query.Table.uuid` on a `string`.
+    Uuid,
+    /// The next number: `@Query.Table.autoIncrement` on an `int` primary
+    /// key.
+    Identity,
+    /// The time the row is inserted: `@Query.Table.defaultNow` on a
+    /// `Date.t`.
+    Now,
+}
+
+impl Generated {
+    /// What fills the column, for messages.
+    fn what(self) -> &'static str {
+        match self {
+            Generated::Uuid => "a UUID",
+            Generated::Identity => "the next number",
+            Generated::Now => "the time of the insert",
+        }
+    }
+}
+
 /// The value of `@Query.Table.default`, checked against its column.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Literal {
@@ -147,6 +185,40 @@ pub enum Literal {
 pub struct Reference {
     pub table: String,
     pub column: String,
+    /// `@Query.Table.onDelete`; without it the database's own (`no
+    /// action`).
+    pub on_delete: Option<OnDelete>,
+}
+
+/// What deleting a referenced row does to the rows that reference it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnDelete {
+    /// They are deleted too.
+    Cascade,
+    /// Their column becomes NULL: only on a nullable column.
+    SetNull,
+    /// The delete is refused while they exist.
+    Restrict,
+}
+
+impl OnDelete {
+    fn of(name: &str) -> Option<OnDelete> {
+        Some(match name {
+            "Cascade" => OnDelete::Cascade,
+            "SetNull" => OnDelete::SetNull,
+            "Restrict" => OnDelete::Restrict,
+            _ => return None,
+        })
+    }
+
+    /// As SQL writes it: `cascade`.
+    pub fn sql(self) -> &'static str {
+        match self {
+            OnDelete::Cascade => "cascade",
+            OnDelete::SetNull => "set null",
+            OnDelete::Restrict => "restrict",
+        }
+    }
 }
 
 pub struct TableDerive;
@@ -222,6 +294,10 @@ impl Deriver for TableDerive {
             return None;
         }
         let name = table_name(shape, cx);
+        // A name that is missing or wrong is reported, and the rest goes
+        // on with the type's: the value and `insert` keep their fields, so
+        // their uses add no errors of their own.
+        let named = cx.reports().len();
         let mut columns: Vec<Option<Column>> = fields
             .iter()
             .enumerate()
@@ -235,7 +311,7 @@ impl Deriver for TableDerive {
         }
         same_columns(&columns, cx);
         // A field of a type already reported has no column, and no report.
-        if cx.failed() || columns.iter().any(Option::is_none) {
+        if cx.reports().len() > named || columns.iter().any(Option::is_none) {
             return None;
         }
         let columns: Vec<Column> = columns.into_iter().flatten().collect();
@@ -244,7 +320,7 @@ impl Deriver for TableDerive {
             fields: (columns.iter().enumerate())
                 .map(|(i, c)| NewField {
                     field: i,
-                    optional: c.nullable || c.generated || c.default.is_some(),
+                    optional: c.nullable || c.generated.is_some() || c.default.is_some(),
                 })
                 .collect(),
         };
@@ -314,6 +390,9 @@ fn is_value_name(name: &str) -> bool {
 fn table_name(shape: &Shape, cx: &mut Cx) -> String {
     let fallback = snake_case(&shape.name);
     let Some(index) = shape.attrs.iter().position(|a| a.name == "name") else {
+        if shape.name == "t" {
+            unnamed_t(shape, cx);
+        }
         return fallback;
     };
     let Some(name) = written_name(&shape.attrs[index..]) else {
@@ -334,6 +413,31 @@ fn table_name(shape: &Shape, cx: &mut Cx) -> String {
         return fallback;
     }
     name.to_string()
+}
+
+/// A `type t` without `@Query.Table.name` (D179): its table would be named
+/// after the file, which a rename would change under the database.
+fn unnamed_t(shape: &Shape, cx: &mut Cx) {
+    let suggested = snake_case(&shape.module);
+    let help = if is_value_name(&suggested) {
+        format!(
+            "write `@name(\"{suggested}\")` above the type: a table's name is a contract \
+             with the database, so it is written, not taken from the module `{}`",
+            shape.module
+        )
+    } else {
+        "write `@name(\"...\")` above the type, with the table's name in the database: \
+         a table's name is a contract with it, so it is written, not taken from a file"
+            .to_string()
+    };
+    cx.report(
+        Report::new(
+            At::Type,
+            "the table of a `type t` needs `@name`",
+            "no `@name(...)`",
+        )
+        .help(help),
+    );
 }
 
 /// The name of the table of a type the derive does not run on, without
@@ -431,7 +535,7 @@ fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
         nullable: field.optional,
         primary: false,
         unique: false,
-        generated: false,
+        generated: None,
         default: None,
         max_length: None,
         references: None,
@@ -439,6 +543,7 @@ fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
     let mut ok = true;
     let mut seen: Vec<(&str, usize)> = Vec::new();
     let mut default = None;
+    let mut fills: Vec<(Generated, usize)> = Vec::new();
     for (k, attr) in field.attrs.iter().enumerate() {
         let attr_at = At::Attr(owner, k);
         if let Some(&(_, first)) = seen.iter().find(|(n, _)| *n == attr.name) {
@@ -487,8 +592,73 @@ fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
                     ok = false;
                 } else {
                     column.kind = ColumnKind::Uuid;
-                    column.generated = true;
+                    fills.push((Generated::Uuid, k));
                 }
+            }
+            ("autoIncrement", _) => {
+                if !matches!(column.kind, ColumnKind::Int) {
+                    cx.report(
+                        Report::new(
+                            attr_at,
+                            format!("`{}` needs an `int` field", attr.written),
+                            format!("`{fname}` is {}", a(&field.ty.shown())),
+                        )
+                        .help(format!(
+                            "the database counts with `int`: write `{fname}: int`, or `@uuid` \
+                             for a `string` key"
+                        )),
+                    );
+                    ok = false;
+                } else if !field.attrs.iter().any(|a| a.name == "primary") {
+                    cx.report(
+                        Report::new(
+                            attr_at,
+                            format!("`{}` is for the primary key", attr.written),
+                            format!("`{fname}` is not `@primary`"),
+                        )
+                        .help(format!(
+                            "write `@primary {} {fname}: int`, or remove `{}`",
+                            attr.written, attr.written
+                        )),
+                    );
+                    ok = false;
+                } else {
+                    fills.push((Generated::Identity, k));
+                }
+            }
+            ("defaultNow", _) => {
+                if field.ty != TypeShape::Date {
+                    cx.report(
+                        Report::new(
+                            attr_at,
+                            format!("`{}` needs a `Date.t` field", attr.written),
+                            format!("`{fname}` is {}", a(&field.ty.shown())),
+                        )
+                        .help(format!(
+                            "it fills in the time a row is inserted: write `{fname}: Date.t`, \
+                             or `@default(...)` for a literal"
+                        )),
+                    );
+                    ok = false;
+                } else if field.optional {
+                    cx.report(
+                        Report::new(
+                            attr_at,
+                            format!("`{fname}` is optional, so it is NULL when it is left out"),
+                            "on an optional field",
+                        )
+                        .help(format!(
+                            "remove `{}`, or make the field required: `{fname}: Date.t`",
+                            attr.written
+                        )),
+                    );
+                    ok = false;
+                } else {
+                    fills.push((Generated::Now, k));
+                }
+            }
+            ("onDelete", [Value::Name(name)]) => {
+                ok &= on_delete(field, owner, k, attr, name, cx);
             }
             ("column", [Value::String(name)]) => {
                 if name.is_empty() {
@@ -524,9 +694,12 @@ fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
             _ => {}
         }
     }
+    // At most one: `@uuid`, `@autoIncrement` and `@defaultNow` each need
+    // a type of their own.
+    column.generated = fills.first().map(|&(fill, _)| fill);
     if let Some(k) = seen.iter().find(|(n, _)| *n == "maxLength").map(|s| s.1) {
         if column.kind != ColumnKind::String {
-            let label = if column.generated {
+            let label = if column.generated == Some(Generated::Uuid) {
                 "a UUID has its own length".to_string()
             } else {
                 format!("`{fname}` is {}", a(&field.ty.shown()))
@@ -543,7 +716,10 @@ fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
         }
     }
     if let Some((k, attr, value)) = default {
-        match default_value(field, &column, attr, value) {
+        let fill = fills
+            .first()
+            .map(|&(fill, at)| (fill, &field.attrs[at].written));
+        match default_value(field, &column, fill, attr, value) {
             Ok(literal) => column.default = Some(literal),
             Err(Wrong {
                 on_value,
@@ -591,6 +767,7 @@ fn a(shown: &str) -> String {
 fn default_value(
     field: &Field,
     column: &Column,
+    fill: Option<(Generated, &String)>,
     attr: &Attr,
     value: &Value,
 ) -> Result<Literal, Wrong> {
@@ -607,11 +784,11 @@ fn default_value(
             ),
         ));
     }
-    if column.generated {
+    if let Some((fill, written)) = fill {
         return Err(wrong(
             false,
-            format!("`{fname}` is filled in with a UUID already"),
-            "beside `@uuid`",
+            format!("`{fname}` is filled in with {} already", fill.what()),
+            &format!("beside `{written}`"),
             "remove one of the two".to_string(),
         ));
     }
@@ -625,7 +802,18 @@ fn default_value(
         (ColumnKind::Enum(constructors), Value::Name(name)) if constructors.contains(name) => {
             Literal::Constructor(name.clone())
         }
-        (ColumnKind::Bytes | ColumnKind::Date | ColumnKind::Uuid, _) => {
+        (ColumnKind::Date, _) => {
+            return Err(wrong(
+                false,
+                "a `Date.t` column has no literal default".to_string(),
+                "no default for this type",
+                format!(
+                    "write `@defaultNow` for the time a row is inserted, or remove `{written}` \
+                     and give `{fname}` its value when inserting a row"
+                ),
+            ));
+        }
+        (ColumnKind::Bytes | ColumnKind::Uuid, _) => {
             return Err(wrong(
                 false,
                 format!("{} column has no default", a(&shown)),
@@ -800,10 +988,68 @@ fn reference(
         return;
     }
     column.kind = kind;
+    let on_delete = (field.attrs.iter())
+        .find(|a| a.name == "onDelete")
+        .and_then(|a| match a.args.as_slice() {
+            [Value::Name(name)] => OnDelete::of(name),
+            _ => None,
+        });
     column.references = Some(Reference {
         table: other,
         column: key,
+        on_delete,
     });
+}
+
+/// `@Query.Table.onDelete(name)`, attribute `k` of `field`: one of the
+/// three actions, beside `@references`, and `SetNull` on a nullable
+/// field. Whether it fits.
+fn on_delete(field: &Field, owner: Owner, k: usize, attr: &Attr, name: &str, cx: &mut Cx) -> bool {
+    let fname = &field.name;
+    let written = &attr.written;
+    let Some(action) = OnDelete::of(name) else {
+        cx.report(
+            Report::new(
+                At::Arg(owner, k, 0),
+                format!("`{name}` is not what `{written}` can do"),
+                "not `Cascade`, `SetNull` or `Restrict`",
+            )
+            .help(
+                "write `Cascade` to delete this row with the one it references, `SetNull` to \
+                 clear the field, or `Restrict` to refuse the delete",
+            ),
+        );
+        return false;
+    };
+    if !field.attrs.iter().any(|a| a.name == "references") {
+        cx.report(
+            Report::new(
+                At::Attr(owner, k),
+                format!("`{written}` needs `@references` on `{fname}`"),
+                "references no table",
+            )
+            .help(format!(
+                "write the table it references, as `@references(user) {written}({name})`, \
+                 or remove `{written}`"
+            )),
+        );
+        return false;
+    }
+    if action == OnDelete::SetNull && !field.optional {
+        cx.report(
+            Report::new(
+                At::Arg(owner, k, 0),
+                format!("`SetNull` needs an optional field, and `{fname}` is required"),
+                "cannot be NULL",
+            )
+            .help(format!(
+                "make the field optional, `{fname}?: {}`, or write `Cascade` or `Restrict`",
+                field.ty.shown()
+            )),
+        );
+        return false;
+    }
+    true
 }
 
 /// Two fields with the same column.
@@ -862,6 +1108,7 @@ mod tests {
     fn shape(name: &str, attrs: Vec<Attr>, fields: Vec<Field>) -> Shape {
         Shape {
             name: name.into(),
+            module: "Orders".into(),
             params: 0,
             body: ShapeBody::Record(fields),
             attrs,
@@ -937,7 +1184,8 @@ mod tests {
             table.columns[1].references,
             Some(Reference {
                 table: "users".into(),
-                column: "id".into()
+                column: "id".into(),
+                on_delete: None,
             })
         );
         let optional: Vec<bool> = derived.types[0].fields.iter().map(|f| f.optional).collect();

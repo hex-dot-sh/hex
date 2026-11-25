@@ -1,0 +1,110 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"users\")\ntype user = {@primary @uuid id: string}\n@deriving(Query.Table)\ntype t = {@primary id: int}\nlet row: insert = {id: 1}\nlet rows = t\n@deriving(Query.Table)\n@name(\"things\")\ntype thing = {\n  @primary @autoIncrement @default(1) id: int,\n  @autoIncrement count: int,\n  @autoIncrement code: string,\n  @defaultNow seen: int,\n  @defaultNow left?: Date.t,\n  @defaultNow @default(0) both: Date.t,\n  @default(0) plain: Date.t,\n  @onDelete(Cascade) loose: string,\n  @references(user) @onDelete(SetNull) owner: string,\n  @references(user) @onDelete(Delete) other: string,\n  @references(user) @onDelete(\"cascade\") third: string,\n  @references(user) @onDelete(Query.Cascade) fourth: string,\n}\n\"#)"
+---
+row: insert
+rows: Query.query<t>
+
+error: the table of a `type t` needs `@name`
+ --> test.hex:5:6
+  |
+5 | type t = {@primary id: int}
+  |      ^ no `@name(...)`
+  |
+  = help: write `@name("...")` above the type, with the table's name in the database: a table's name is a contract with it, so it is written, not taken from a file
+
+error: `@onDelete` takes a name such as `Cascade`, written as it is
+  --> test.hex:21:31
+   |
+21 |   @references(user) @onDelete("cascade") third: string,
+   |                               ^^^^^^^^^ not a name such as `Cascade`
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@onDelete(Cascade)`
+
+error: `@onDelete` takes a name such as `Cascade`, written as it is
+  --> test.hex:22:31
+   |
+22 |   @references(user) @onDelete(Query.Cascade) fourth: string,
+   |                               ^^^^^^^^^^^^^ not a name such as `Cascade`
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@onDelete(Cascade)`
+
+error: `id` is filled in with the next number already
+  --> test.hex:11:27
+   |
+11 |   @primary @autoIncrement @default(1) id: int,
+   |                           ^^^^^^^^^^^ beside `@autoIncrement`
+   |
+   = help: remove one of the two
+
+error: `@autoIncrement` is for the primary key
+  --> test.hex:12:3
+   |
+12 |   @autoIncrement count: int,
+   |   ^^^^^^^^^^^^^^ `count` is not `@primary`
+   |
+   = help: write `@primary @autoIncrement count: int`, or remove `@autoIncrement`
+
+error: `@autoIncrement` needs an `int` field
+  --> test.hex:13:3
+   |
+13 |   @autoIncrement code: string,
+   |   ^^^^^^^^^^^^^^ `code` is a `string`
+   |
+   = help: the database counts with `int`: write `code: int`, or `@uuid` for a `string` key
+
+error: `@defaultNow` needs a `Date.t` field
+  --> test.hex:14:3
+   |
+14 |   @defaultNow seen: int,
+   |   ^^^^^^^^^^^ `seen` is an `int`
+   |
+   = help: it fills in the time a row is inserted: write `seen: Date.t`, or `@default(...)` for a literal
+
+error: `left` is optional, so it is NULL when it is left out
+  --> test.hex:15:3
+   |
+15 |   @defaultNow left?: Date.t,
+   |   ^^^^^^^^^^^ on an optional field
+   |
+   = help: remove `@defaultNow`, or make the field required: `left: Date.t`
+
+error: `both` is filled in with the time of the insert already
+  --> test.hex:16:15
+   |
+16 |   @defaultNow @default(0) both: Date.t,
+   |               ^^^^^^^^^^^ beside `@defaultNow`
+   |
+   = help: remove one of the two
+
+error: a `Date.t` column has no literal default
+  --> test.hex:17:3
+   |
+17 |   @default(0) plain: Date.t,
+   |   ^^^^^^^^^^^ no default for this type
+   |
+   = help: write `@defaultNow` for the time a row is inserted, or remove `@default` and give `plain` its value when inserting a row
+
+error: `@onDelete` needs `@references` on `loose`
+  --> test.hex:18:3
+   |
+18 |   @onDelete(Cascade) loose: string,
+   |   ^^^^^^^^^^^^^^^^^^ references no table
+   |
+   = help: write the table it references, as `@references(user) @onDelete(Cascade)`, or remove `@onDelete`
+
+error: `SetNull` needs an optional field, and `owner` is required
+  --> test.hex:19:31
+   |
+19 |   @references(user) @onDelete(SetNull) owner: string,
+   |                               ^^^^^^^ cannot be NULL
+   |
+   = help: make the field optional, `owner?: string`, or write `Cascade` or `Restrict`
+
+error: `Delete` is not what `@onDelete` can do
+  --> test.hex:20:31
+   |
+20 |   @references(user) @onDelete(Delete) other: string,
+   |                               ^^^^^^ not `Cascade`, `SetNull` or `Restrict`
+   |
+   = help: write `Cascade` to delete this row with the one it references, `SetNull` to clear the field, or `Restrict` to refuse the delete

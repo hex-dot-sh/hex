@@ -2196,7 +2196,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     sudah dikompilasi.
 
   Test: snapshot SQL, dan jumlah query yang dijalankan (tanpa N+1).
-- [ ] **T239: Atribut `Query.Table` dari D179**, sebelum T182:
+- [x] **T239: Atribut `Query.Table` dari D179**, sebelum T182:
   - `type t` dengan `@deriving(Query.Table)` tanpa `@name` adalah error
     yang menyarankan `@name("...")` dengan nama dari modulnya; tipe lain
     tetap bernama seperti tipenya dalam snake case;
@@ -2214,6 +2214,24 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   `@autoIncrement` di luar `int` primary, `@defaultNow` di luar
   `Date.t`, `SetNull` di field wajib), dan tipe insert yang memuat field
   opsional baru.
+
+  Catatan hasil (2026-11-25; rinciannya diusulkan di D181):
+  - Bantuan untuk `type t` tanpa `@name` memakai nama modul terdalam
+    dalam snake case (`orderLines.hex` memberi `@name("order_lines")`).
+  - `@autoIncrement` di SQLite adalah `integer not null primary key`,
+    DDL yang sama dengan `int` primary biasa, karena SQLite selalu
+    mengisi id baris.
+  - `@defaultNow` di SQLite ditulis dengan `strftime` dalam format
+    `Date.toISOString`, bukan `CURRENT_TIMESTAMP`, supaya sama dengan
+    `Date.t` yang ditulis program (D102).
+  - `@onDelete` memakai jenis argumen baru di lapisan refleksi
+    (`ArgKind::Constructor`). Ia juga error tanpa `@references`, dan
+    dengan aksi selain ketiganya.
+  - DDL dicoba di SQLite 3.51 dan Postgres 17.12: penomoran, waktu,
+    `set null`, `cascade` dan `restrict`.
+  - Postgres menolak id yang diberi ke kolom `generated always`, padahal
+    tipe insert membolehkannya. Ini diputuskan untuk T182 (D181
+    pertanyaan (a)).
 - [ ] **T182: `insert`, `update`, `delete` dan eksekusi** (D102):
   `Query.all`, `first` dan `run` di atas `Sql.execute` (D95), dengan
   `returning`, di dalam `Sql.transaction`. Ketiganya menerima

@@ -13759,6 +13759,7 @@ type user = {
 }
 
 @deriving(Query.Table)
+@name("visits")
 type t = {@primary id: int, @references(user) owner: string, seen?: Date.t}
 
 let tableOf = (): Query.table<'a> where 'a: Query.Table => Query.Table.table()
@@ -13767,7 +13768,7 @@ pub let main = (_args: array<string>): result<unit, string> => {
   Console.log(users)
   let same: Query.table<user> = tableOf()
   Console.log(same == users)
-  Console.log(t)
+  Console.log(visits)
   let row: userInsert = {email: "ana@example.com", joinedAt: Date.fromTime(0)}
   Console.log(`${row.email} ${row.id} ${row.status}`)
   let other: insert = {id: 1, owner: "u"}

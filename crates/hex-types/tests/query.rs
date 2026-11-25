@@ -33,7 +33,8 @@ fn ddl(text: &str, dialect: &dyn Dialect) -> String {
     out
 }
 
-/// The tables of stdlib §6 and reference §8, and every attribute.
+/// The tables of stdlib §6 and reference §8, and every attribute (T179,
+/// and T239 for `events`).
 const TABLES: &str = r#"type status = Active | Deleted
 
 @deriving(Query.Table)
@@ -66,6 +67,16 @@ type orderLine = {
   @Query.Table.references(orderLine) parent?: int,
   receipt: option<bytes>,
   shippedAt?: Date.t,
+}
+
+@deriving(Query.Table)
+@name("events")
+type t = {
+  @primary @autoIncrement id: int,
+  @references(user) @onDelete(Cascade) userId: string,
+  @references(order) @onDelete(SetNull) orderId?: string,
+  @references(orderLine) @Query.Table.onDelete(Restrict) lineId: int,
+  @defaultNow at: Date.t,
 }
 "#;
 
@@ -273,6 +284,10 @@ impl Dialect for Plain {
     }
 
     fn generated(&self, _column: &hex_types::query::Column) -> Option<String> {
+        None
+    }
+
+    fn identity(&self) -> Option<String> {
         None
     }
 

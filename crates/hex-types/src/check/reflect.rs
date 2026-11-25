@@ -390,8 +390,17 @@ impl Checker<'_> {
                 }
             };
         let _ = ok;
+        // The innermost module: a nested one, or the file's.
+        let module = match self.res.enclosing.get(&id).copied().flatten() {
+            Some(module) => self.res.def(module).name.clone(),
+            None => (self.res.file_modules.get(self.res.def(id).file as usize))
+                .and_then(|m| m.rsplit('.').next())
+                .unwrap_or_default()
+                .to_string(),
+        };
         Some(Shape {
             name: decl.name.clone(),
+            module,
             params: decl.params.len(),
             body,
             attrs,
@@ -507,6 +516,9 @@ impl Checker<'_> {
                 }
                 (ExprKind::Bool(b), ArgKind::Bool | ArgKind::Literal) => Some(Value::Bool(*b)),
                 (_, ArgKind::Literal) => literal(arg),
+                (ExprKind::Constructor(path), ArgKind::Constructor) if path.segments.len() == 1 => {
+                    Some(Value::Name(path.last().text.clone()))
+                }
                 (ExprKind::Var(path), ArgKind::Type) => {
                     // Not found: the resolver reported it.
                     let target = *self.res.uses.get(&path.last().span)?;

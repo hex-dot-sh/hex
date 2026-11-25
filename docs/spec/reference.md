@@ -376,7 +376,7 @@ let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
 }
 ```
 
-`@deriving(Query.Table)` (D102, D179) works on a record, and makes it a table that `Query` reads and writes. It adds two names beside the type: the value of the table, a `Query.table<user>` named by `@Query.Table.name` or like the type, and the type of a row to insert, `userInsert` (`insert` for a type `t`), in which a field the database can fill in is optional. Each field is a column named like it in snake case (`createdAt` is `created_at`), or by `@Query.Table.column(name)`; a table without a name is named after its type in snake case too. The other attributes are `@Query.Table.primary` (one per table), `@Query.Table.uuid`, `@Query.Table.default(value)` (a literal, or a constructor of the field's variant), `@Query.Table.unique`, `@Query.Table.maxLength(n)` and `@Query.Table.references(type)`, which names a table above it with one primary key of the field's type. On the type they are usually written short, as `@primary`. A field holds what a column of `@deriving(Sql)` holds, or a `Date.t`; a variant with a payload, a nested record or an array is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(Sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
+`@deriving(Query.Table)` (D102, D179) works on a record, and makes it a table that `Query` reads and writes. It adds two names beside the type: the value of the table, a `Query.table<user>` named by `@Query.Table.name` or like the type, and the type of a row to insert, `userInsert` (`insert` for a type `t`), in which a field the database can fill in is optional. Each field is a column named like it in snake case (`createdAt` is `created_at`), or by `@Query.Table.column(name)`; a table without a name is named after its type in snake case too, but a `type t` must write `@Query.Table.name`, since a table's name is a contract with the database and the name of a file is not (D179). The other attributes are `@Query.Table.primary` (one per table), `@Query.Table.uuid`, `@Query.Table.autoIncrement` (on an `int` primary key, numbered by the database), `@Query.Table.default(value)` (a literal, or a constructor of the field's variant), `@Query.Table.defaultNow` (on a `Date.t`, the time the row is inserted), `@Query.Table.unique`, `@Query.Table.maxLength(n)`, `@Query.Table.references(type)`, which names a table above it with one primary key of the field's type, and beside it `@Query.Table.onDelete(Cascade)`, `SetNull` (on an optional field) or `Restrict`: what deleting the referenced row does. On the type they are usually written short, as `@primary`. A field holds what a column of `@deriving(Sql)` holds, or a `Date.t`; a variant with a payload, a nested record or an array is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(Sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
 
 ```rescript
 @deriving(Query.Table)
@@ -385,10 +385,20 @@ type user = {
   @primary @uuid id: string,     // filled in by the database
   @unique email: string,
   @maxLength(40) name?: string,  // a nullable column
+  @defaultNow joined: Date.t,    // the time of the insert
+}
+
+@deriving(Query.Table)
+@name("posts")
+type post = {
+  @primary @autoIncrement id: int,
+  @references(user) @onDelete(Cascade) author: string,
+  title: string,
 }
 
 let table: Query.table<user> = users
-let row: userInsert = {email: "ana@example.com"}   // without id and name
+let row: userInsert = {email: "ana@example.com"}   // without id, name and joined
+let first: postInsert = {author: "…", title: "Hello"}
 ```
 
 `@deriving(Http.Route)` (D109, D143) works on a variant whose constructors are HTTP routes. Each has `@Http.Route.get`, `@Http.Route.post`, `@Http.Route.put`, `@Http.Route.patch` or `@Http.Route.delete` with a literal path, and carries one record of parameters, or nothing. On the type they are usually written short, as `@get`:

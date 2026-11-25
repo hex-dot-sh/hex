@@ -57,6 +57,9 @@ pub enum ArgKind {
     /// gives the derive the type's shape when the type has the same
     /// derive ([`TypeRef`]).
     Type,
+    /// A name written like a constructor, which the derive reads and
+    /// nothing declares: `@Query.Table.onDelete(Cascade)`.
+    Constructor,
 }
 
 impl ArgKind {
@@ -67,6 +70,7 @@ impl ArgKind {
             ArgKind::Bool => "`true` or `false`",
             ArgKind::Literal => "a literal",
             ArgKind::Type => "the name of a type",
+            ArgKind::Constructor => "a name such as `Cascade`",
         }
     }
 }
@@ -177,6 +181,10 @@ pub enum Capability {
 pub struct Shape {
     /// The type's name as its module writes it: `t`.
     pub name: String,
+    /// The name of the module that declares it, the innermost one
+    /// (`Orders`, or `Order` for a nested `module Order`); empty for the
+    /// main file.
+    pub module: String,
     /// How many type parameters it has.
     pub params: usize,
     pub body: ShapeBody,
@@ -310,7 +318,8 @@ pub enum Value {
     Bool(bool),
     /// For [`ArgKind::Literal`].
     Float(f64),
-    /// A constructor without payload, for [`ArgKind::Literal`]: `Active`.
+    /// A constructor without payload, for [`ArgKind::Literal`]: `Active`;
+    /// and the name of [`ArgKind::Constructor`].
     Name(String),
     /// For [`ArgKind::Type`].
     Type(TypeRef),

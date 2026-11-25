@@ -9,7 +9,7 @@
 //! implements the trait and touches nothing else, as the test dialect
 //! below shows.
 
-use super::table::{Column, ColumnKind, Literal, Table};
+use super::table::{Column, ColumnKind, Generated, Literal, Table};
 use super::tree::{Base, Func};
 
 pub trait Dialect {
@@ -27,8 +27,14 @@ pub trait Dialect {
     fn column_type(&self, column: &Column) -> String;
 
     /// The expression that fills `column` when a row leaves it out, when
-    /// the database fills it in (`@Query.Table.uuid`).
+    /// the database fills it in with a default (`@Query.Table.uuid` and
+    /// `defaultNow`; [`Generated::Uuid`] and [`Generated::Now`]).
     fn generated(&self, column: &Column) -> Option<String>;
+
+    /// The clause after `primary key` that makes the database fill in an
+    /// `int` key with the next number (`@Query.Table.autoIncrement`), or
+    /// `None` when its primary key of `int` is filled in already.
+    fn identity(&self) -> Option<String>;
 
     /// The checks the type of `column` needs beside its type, without
     /// `check`: `length("name") <= 40`. A variant's is written for every
@@ -151,7 +157,16 @@ impl Dialect for Postgres {
     }
 
     fn generated(&self, column: &Column) -> Option<String> {
-        column.generated.then(|| "gen_random_uuid()".to_string())
+        match column.generated? {
+            Generated::Uuid => Some("gen_random_uuid()".to_string()),
+            Generated::Now => Some("now()".to_string()),
+            Generated::Identity => None,
+        }
+    }
+
+    fn identity(&self) -> Option<String> {
+        // `always`: the database alone numbers the rows (D179).
+        Some("generated always as identity".to_string())
     }
 
     fn bytes_order(&self, expr: &str) -> String {
@@ -204,6 +219,12 @@ const SQLITE_UUID: &str = "(lower(hex(randomblob(4))) || '-' || lower(hex(random
     || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) \
     || '-' || lower(hex(randomblob(6))))";
 
+/// The time now as `Date.toISOString` writes it, in UTC with milliseconds,
+/// as a `Date.t` is stored (D102): `2026-11-25T10:00:00.000Z`. SQLite's
+/// `CURRENT_TIMESTAMP` is `2026-11-25 10:00:00`, which would sort before
+/// the same second written by the program.
+const SQLITE_NOW: &str = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+
 impl Dialect for Sqlite {
     fn name(&self) -> &'static str {
         "SQLite"
@@ -224,7 +245,18 @@ impl Dialect for Sqlite {
     }
 
     fn generated(&self, column: &Column) -> Option<String> {
-        column.generated.then(|| SQLITE_UUID.to_string())
+        match column.generated? {
+            Generated::Uuid => Some(SQLITE_UUID.to_string()),
+            Generated::Now => Some(SQLITE_NOW.to_string()),
+            Generated::Identity => None,
+        }
+    }
+
+    fn identity(&self) -> Option<String> {
+        // A column `integer primary key` is the row's id, which SQLite
+        // fills in with the next number when a row leaves it out (also
+        // with `not null`, and with an explicit NULL).
+        None
     }
 
     fn checks(&self, column: &Column) -> Vec<String> {
@@ -294,6 +326,9 @@ pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
     if column.primary {
         parts.push("primary key".to_string());
     }
+    if column.generated == Some(Generated::Identity) {
+        parts.extend(dialect.identity());
+    }
     if column.unique {
         parts.push("unique".to_string());
     }
@@ -323,6 +358,9 @@ pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
             dialect.quote(&reference.table),
             dialect.quote(&reference.column)
         ));
+        if let Some(action) = reference.on_delete {
+            parts.push(format!("on delete {}", action.sql()));
+        }
     }
     parts.join(" ")
 }
@@ -344,7 +382,7 @@ pub fn create_table(dialect: &dyn Dialect, table: &Table) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::table::Reference;
+    use crate::query::table::{OnDelete, Reference};
 
     /// A dialect of its own, to show that one is the trait and nothing
     /// else (D137).
@@ -364,7 +402,11 @@ mod tests {
         }
 
         fn generated(&self, column: &Column) -> Option<String> {
-            column.generated.then(|| "UUID()".to_string())
+            (column.generated == Some(Generated::Uuid)).then(|| "UUID()".to_string())
+        }
+
+        fn identity(&self) -> Option<String> {
+            Some("AUTO_INCREMENT".to_string())
         }
 
         fn func(
@@ -389,7 +431,7 @@ mod tests {
             nullable: false,
             primary: false,
             unique: false,
-            generated: false,
+            generated: None,
             default: None,
             max_length: None,
             references: None,
@@ -403,15 +445,21 @@ mod tests {
             columns: vec![
                 Column {
                     primary: true,
-                    generated: true,
+                    generated: Some(Generated::Uuid),
                     ..column("id", ColumnKind::Uuid)
                 },
                 Column {
                     references: Some(Reference {
                         table: "users".into(),
                         column: "id".into(),
+                        on_delete: Some(OnDelete::Cascade),
                     }),
                     ..column("user_id", ColumnKind::Uuid)
+                },
+                Column {
+                    primary: true,
+                    generated: Some(Generated::Identity),
+                    ..column("n", ColumnKind::Int)
                 },
                 Column {
                     default: Some(Literal::Constructor("Open".into())),
@@ -425,7 +473,8 @@ mod tests {
         assert_eq!(
             create_table(&Backtick, &table),
             "create table `orders` (\n  `id` UUID not null primary key default UUID(),\n  \
-             `user_id` UUID not null references `users` (`id`),\n  `state` ENUM([\"OPEN\", \
+             `user_id` UUID not null references `users` (`id`) on delete cascade,\n  \
+             `n` INT not null primary key AUTO_INCREMENT,\n  `state` ENUM([\"OPEN\", \
              \"DONE\"]) not null default 'Open' check (`state` in ('Open', 'Done'))\n);\n"
         );
         assert_eq!(

@@ -1,0 +1,23 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let rows = OrderLines.t\\nlet posts = Blog.Post.t\\n\",\n&[(\"orderLines.hex\",\n\"@deriving(Query.Table)\\npub type t = {@primary id: int}\\n\",),\n(\"blog.hex\",\n\"pub module Post = {\\n  @deriving(Query.Table)\\n  pub type t = {@primary id: int}\\n}\\n\",),],)"
+---
+loaded: [core/prelude.hex, core/Option.hex, core/Array.hex, core/Task.hex, core/Channel.hex, core/integer.hex, core/Result.hex, hex/Sql.hex, hex/Query.hex, orderLines.hex, blog.hex]
+rows: Query.query<OrderLines.t>
+posts: Query.query<Blog.t>
+
+error: the table of a `type t` needs `@name`
+ --> orderLines.hex:2:10
+  |
+2 | pub type t = {@primary id: int}
+  |          ^ no `@name(...)`
+  |
+  = help: write `@name("order_lines")` above the type: a table's name is a contract with the database, so it is written, not taken from the module `OrderLines`
+
+error: the table of a `type t` needs `@name`
+ --> blog.hex:3:12
+  |
+3 |   pub type t = {@primary id: int}
+  |            ^ no `@name(...)`
+  |
+  = help: write `@name("post")` above the type: a table's name is a contract with the database, so it is written, not taken from the module `Post`

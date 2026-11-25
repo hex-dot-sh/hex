@@ -27,3 +27,10 @@ create table "order_line" (
   "receipt" bytea,
   "shipped_at" timestamptz
 );
+create table "events" (
+  "id" bigint not null primary key generated always as identity,
+  "user_id" uuid not null references "users" ("id") on delete cascade,
+  "order_id" uuid references "orders" ("id") on delete set null,
+  "line_id" bigint not null references "order_line" ("id") on delete restrict,
+  "at" timestamptz not null default now()
+);

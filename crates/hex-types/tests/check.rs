@@ -1829,6 +1829,77 @@ type g<'a> = {x: 'a}
 }
 
 #[test]
+fn tables_fill_in_numbers_and_times() {
+    // T239 (D179): `@autoIncrement` on an `int` primary key and
+    // `@defaultNow` on a `Date.t` are filled in by the database, so the
+    // type to insert leaves them out; `@onDelete` goes beside
+    // `@references`. A `type t` names its table with `@name`. Short or
+    // full (D177).
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary @autoIncrement id: int,
+  @defaultNow joined: Date.t,
+  name: string,
+}
+module Post = {
+  @deriving(Query.Table)
+  @name("posts")
+  type t = {
+    @primary @Query.Table.autoIncrement id: int,
+    @references(user) @onDelete(Cascade) author: int,
+    @references(user) @Query.Table.onDelete(SetNull) editor?: int,
+    @references(user) @onDelete(Restrict) owner: int,
+    @Query.Table.defaultNow at: Date.t,
+  }
+}
+let user: userInsert = {name: "Ana"}
+let post: Post.insert = {author: 1, owner: 2}
+let full: Post.insert = {id: 3, author: 1, owner: 2, editor: 4, at: Date.fromTime(0)}
+let posts = Post.posts
+let missing: userInsert = {joined: Date.fromTime(0)}
+"#
+    ));
+}
+
+#[test]
+fn table_attribute_errors_of_d179() {
+    // T239 (D179): a `type t` without `@name` (in a file of its own the
+    // help names the module, see `modules.rs`), whose value and `insert`
+    // are still made, so their uses add no errors; `@autoIncrement` off an
+    // `int` primary key; `@defaultNow` off a required `Date.t`; `@onDelete`
+    // without `@references`, with `SetNull` on a required field, or with
+    // an action it does not have; and two ways to fill one column.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+type user = {@primary @uuid id: string}
+@deriving(Query.Table)
+type t = {@primary id: int}
+let row: insert = {id: 1}
+let rows = t
+@deriving(Query.Table)
+@name("things")
+type thing = {
+  @primary @autoIncrement @default(1) id: int,
+  @autoIncrement count: int,
+  @autoIncrement code: string,
+  @defaultNow seen: int,
+  @defaultNow left?: Date.t,
+  @defaultNow @default(0) both: Date.t,
+  @default(0) plain: Date.t,
+  @onDelete(Cascade) loose: string,
+  @references(user) @onDelete(SetNull) owner: string,
+  @references(user) @onDelete(Delete) other: string,
+  @references(user) @onDelete("cascade") third: string,
+  @references(user) @onDelete(Query.Cascade) fourth: string,
+}
+"#
+    ));
+}
+
+#[test]
 fn table_names_clash_and_old_spellings() {
     // T179: the names the derive adds clash like a derive's functions
     // (D152): a value above, or a type below; a short attribute that two

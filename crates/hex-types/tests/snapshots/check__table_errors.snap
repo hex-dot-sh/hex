@@ -130,13 +130,13 @@ error: `maybe` is optional, so it is NULL when it is left out
    |
    = help: remove `@default`, or make the field required: `maybe: int`
 
-error: a `Date.t` column has no default
+error: a `Date.t` column has no literal default
   --> test.hex:22:3
    |
 22 |   @default(0) when: Date.t,
    |   ^^^^^^^^^^^ no default for this type
    |
-   = help: remove `@default`, and give `when` its value when inserting a row
+   = help: write `@defaultNow` for the time a row is inserted, or remove `@default` and give `when` its value when inserting a row
 
 error: a column needs a name
   --> test.hex:23:11
