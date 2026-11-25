@@ -2196,6 +2196,24 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     sudah dikompilasi.
 
   Test: snapshot SQL, dan jumlah query yang dijalankan (tanpa N+1).
+- [ ] **T239: Atribut `Query.Table` dari D179**, sebelum T182:
+  - `type t` dengan `@deriving(Query.Table)` tanpa `@name` adalah error
+    yang menyarankan `@name("...")` dengan nama dari modulnya; tipe lain
+    tetap bernama seperti tipenya dalam snake case;
+  - `@autoIncrement` pada `@primary` bertipe `int`: diisi database
+    (`generated always as identity` di Postgres, `integer primary key`
+    di SQLite) dan opsional di tipe insert;
+  - `@defaultNow` pada field `Date.t`: `default now()` di Postgres dan
+    `default CURRENT_TIMESTAMP` di SQLite, opsional di tipe insert;
+  - `@onDelete(Cascade | SetNull | Restrict)` di samping `@references`,
+    ditulis ke DDL; `SetNull` hanya untuk field nullable.
+  
+  Atribut baru masuk skema `Query.Table` di lapisan refleksi (bentuk
+  pendek dan lengkap, D177 dan D178), dan reference §8 diperbarui. Test:
+  snapshot DDL kedua dialek, snapshot error (`type t` tanpa `@name`,
+  `@autoIncrement` di luar `int` primary, `@defaultNow` di luar
+  `Date.t`, `SetNull` di field wajib), dan tipe insert yang memuat field
+  opsional baru.
 - [ ] **T182: `insert`, `update`, `delete` dan eksekusi** (D102):
   `Query.all`, `first` dan `run` di atas `Sql.execute` (D95), dengan
   `returning`, di dalam `Sql.transaction`. Ketiganya menerima

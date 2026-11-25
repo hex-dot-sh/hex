@@ -86,9 +86,9 @@ Masih di sini (2026-11-14):
 | D171 | diputuskan | rincian T236 (derive yang di-resolve; T236 selesai) |
 | D176 | diputuskan | rincian T172 (T172 selesai); T237 menambah `Http.Request.put` dan `head` |
 | D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b) (T238 selesai) |
-| D178 | diusulkan | rincian T238 (atribut pendek: tempat, pencocokan menurut nama, dekorator bahasa, pesan, LSP) |
-| D179 | diusulkan | rincian T179 (`Query.Table`: nama, tingkat 3, nama tabel dan kolom, tipe kolom per dialek, tipe insert, atribut, `@references`); pertanyaan: auto-increment, `@default` untuk `Date.t`, `~onDelete`, tabel `type t` |
-| D180 | diusulkan | rincian T180 (penerjemahan lambda `Query`: tingkat 4, bentuk saat jalan, dialek yang ditulis, rangkaian, parameter, urutan dan perbandingan); pertanyaan: urutan `None`, `Query.Asc`, `first`/`count`/`exists`, `toLowerCase` |
+| D178 | diputuskan | rincian T238 (atribut pendek; T238 selesai) |
+| D179 | diputuskan | rincian `Query.Table` (T179 selesai); T239: `@name` wajib untuk `type t`, `@autoIncrement`, `@defaultNow`, `@onDelete` |
+| D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` ditinjau di T182 |
 
 ---
 
@@ -5201,7 +5201,8 @@ Masih di sini (2026-11-14):
   dan contoh `Http.Route` memakai `@get`. Contoh `Json`, `Sql`, `table`
   dan stdlib §5 tetap memakai bentuk lengkap, supaya keduanya terlihat.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T238.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-25): usulan disetujui apa
+  adanya.
 
 ## [2026-11-25] D179. Rincian `@deriving(Query.Table)` (T179)
 - **Konteks:** T179 membuat derive tabel (D102, D153) di atas lapisan
@@ -5348,7 +5349,14 @@ Masih di sini (2026-11-14):
   perlu jawaban Damaera ada di poin 4 (tabel `type t`, snake case untuk
   nama tabel), 6 (auto-increment), 7 (`@default` untuk `Date.t`) dan 8
   (`~onDelete`).
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-25): usulan disetujui, dengan
+  jawaban untuk empat pertanyaannya: `type t` tanpa `@name` adalah error
+  yang menyarankan `@name` (nama tabel adalah kontrak dengan database,
+  jadi tidak diturunkan dari nama file); auto-increment ditulis
+  `@autoIncrement` pada `@primary` bertipe `int`; nilai bawaan "sekarang"
+  untuk `Date.t` ditulis `@defaultNow`; dan `@onDelete(Cascade | SetNull |
+  Restrict)` menjadi atribut sendiri di samping `@references`. Keempatnya
+  dikerjakan di T239, sebelum T182.
 
 ## [2026-11-25] D180. Rincian penerjemahan lambda `Query` (T180)
 - **Konteks:** T180 menerjemahkan lambda `Query.*` ke SQL (D102), dalam
@@ -5472,4 +5480,7 @@ Masih di sini (2026-11-14):
     atau error.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T180;
   (a) urutan Hex, (b) (i), (c) biarkan sampai T182, (d) dicatat di spec.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-25): usulan disetujui: (a)
+  urutan Hex, `None` paling awal; (b) contoh spec ditulis `Query.Desc`;
+  (c) `count` dan `exists` tetap pembuat query sampai T182; (d) beda
+  `lower` untuk huruf bukan ASCII dicatat di stdlib §6.
