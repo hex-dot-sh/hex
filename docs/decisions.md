@@ -90,7 +90,7 @@ Masih di sini (2026-11-14):
 | D179 | diputuskan | rincian `Query.Table` (T179 selesai); T239: `@name` wajib untuk `type t`, `@autoIncrement`, `@defaultNow`, `@onDelete` |
 | D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` tetap pembuat query (T182, D182) |
 | D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 (selesai) |
-| D182 | diusulkan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); `Query.one` dan `delete` sesudah `take` terbuka |
+| D182 | diputuskan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); tanpa `Query.one` dulu, `update`/`delete` sesudah `take` di T240 |
 
 ---
 
@@ -5683,4 +5683,8 @@ Masih di sini (2026-11-14):
     ...)`. Opsi: sesudah T181, atau tidak.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T182; (a)
   (i) sampai ada program yang membutuhkan (ii); (b) sesudah T181.
-- **Status:** diusulkan (T182, 2026-11-25).
+- **Status:** diputuskan (Damaera, 2026-11-25): usulan disetujui: (a)
+  (i), `count`, `exists` dan `insert` tetap dijalankan dengan
+  `Query.first`, dan `Query.one` ditinjau lagi kalau ada program yang
+  membutuhkannya; (b) `update` dan `delete` sesudah `sortBy` atau `take`
+  menjadi T240, sesudah T181.

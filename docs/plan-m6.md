@@ -2285,6 +2285,14 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
       jalan sekali per koneksi;
     - runtime tersentuh: `scripts/linux.sh --quick` di Linux arm64 lolos
       (`CARGO_BUILD_JOBS=2`).
+- [ ] **T240: `update` dan `delete` sesudah `sortBy` atau `take`**
+  (D182 (b)), sesudah T181: rangkaian seperti
+  `users->Query.sortBy(u => u.createdAt)->Query.take(100)->Query.delete`
+  ditulis `where <primary key> in (select <primary key> ... order by ...
+  limit ...)` di kedua dialek, memakai subquery dari T181. Tabel tanpa
+  primary key tetap error di `update` atau `delete` itu, dengan bantuan
+  yang menyarankan `@primary`. Test: snapshot SQL kedua dialek, snapshot
+  error, dan baris yang sama terhapus di SQLite dan Postgres.
 - [ ] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
   - `Postgres.schema("nama", [tabel, ...])` dan `Sqlite.schema` memberi
     `Query.schema<'d>`. Skema harus `let` di tingkat modul, dengan nama
