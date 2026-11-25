@@ -428,8 +428,8 @@ fn write_errors() {
         r#"
 let a = (p: post) => Query.insert(posts, p)
 let b = (row: postInsert) => posts->Query.filter(p => p.likes > 1)->Query.insert(row)
-let c = posts->Query.take(3)->Query.delete
-let d = posts->Query.sortBy(p => p.likes, Query.Asc)->Query.update(p => {...p, likes: 0})
+let c = posts->Query.take(3)->Query.map(p => p)->Query.delete
+let d = (q: Query.query<post>) => q->Query.take(3)->Query.update(p => {...p, likes: 0})
 let e = posts->Query.map(p => {...p, likes: 0})->Query.delete
 let f = posts->Query.update(p => p)
 let g = posts->Query.update(p => {...p, id: p.id + 1})
@@ -437,6 +437,52 @@ let h = posts->Query.delete->Query.count
 let i = posts->Query.update(p => {...p, title: String.trim(p.title)})
 let j = (row: postInsert) => Query.insert(posts, row)->Query.filter(p => p.likes > 1)
 let k = (fresh: post) => posts->Query.update(_ => fresh)
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}
+
+#[test]
+fn limited_writes_per_dialect() {
+    // T240 (D182 (b)): `update` and `delete` after `take` or `skip` write
+    // the rows whose primary key is in the select of the chain, sorted as
+    // Hex sorts (`None` first, strings by bytes), with its parameters; a
+    // filter after `take` keeps it inside, and a sort alone chooses no
+    // rows, so it is left out. `run:` gives no rows back.
+    let program = format!(
+        "{WRITES}{}",
+        r#"
+let oldest = users->Query.sortBy(u => u.joined, Query.Asc)->Query.take(100)->Query.delete
+let page = (n: int, by: string) =>
+  posts->Query.filter(p => p.author == by)->Query.sortBy(p => p.title, Query.Desc)->Query.skip(n)->Query.delete
+let firstUnseen = (title: string) =>
+  posts->Query.sortBy(p => p.seenAt, Query.Asc)->Query.take(1)->Query.update(p => {...p, title})
+let both = (n: int) =>
+  users->Query.sortBy(u => u.name, Query.Asc)->Query.skip(2)->Query.take(n)->Query.update(u => {...u, status: Deleted})
+let inside = posts->Query.take(10)->Query.filter(p => p.likes > 3)->Query.delete
+let sorted = posts->Query.filter(p => p.likes == 0)->Query.sortBy(p => p.title, Query.Asc)->Query.delete
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+#[test]
+fn limited_write_errors() {
+    // T240: rows written after `take` or `skip` are found by the primary
+    // key, so a table without one is an error there (not with filters
+    // alone); `map` and a query value before a write stay errors (D183).
+    let program = format!(
+        "{WRITES}{}",
+        r#"
+@deriving(Query.Table)
+@name("logs")
+type log = {line: string, at: Date.t}
+
+let a = logs->Query.sortBy(l => l.at, Query.Asc)->Query.take(10)->Query.delete
+let b = logs->Query.skip(1)->Query.update(l => {...l, line: "x"})
+let c = (q: Query.query<user>) => q->Query.filter(u => u.name == None)->Query.take(1)->Query.delete
+let d = posts->Query.map(p => {...p, likes: 0})->Query.take(1)->Query.delete
+let e = logs->Query.filter(l => l.line == "x")->Query.sortBy(l => l.at, Query.Asc)->Query.delete
 "#
     );
     insta::assert_snapshot!(errors(&program));

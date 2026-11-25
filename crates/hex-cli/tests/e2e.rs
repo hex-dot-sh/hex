@@ -13923,6 +13923,34 @@ fn queries_write_rows() {
 }
 
 #[test]
+fn queries_write_limited_rows() {
+    // T240 (D182 (b)): the rows of `query_cases/limited.hex` on SQLite:
+    // `update` and `delete` after `sortBy`, `take` and `skip`, written by
+    // primary key in a select, in Hex's order (`None` first, strings by
+    // bytes), with a filter before and after `take`, `Query.run` and a
+    // transaction. `scripts/postgres.sh` runs the same on PostgreSQL and
+    // SQLite in one program (`postgres_and_sqlite_write_the_same_limited_rows`).
+    let dir = workdir("querylimited");
+    std::fs::write(
+        dir.join("limited.hex"),
+        include_str!("query_cases/limited.hex"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
+           for line in Limited.limited(db)? { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        include_str!("query_cases/limited.expected")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn queries_join_and_are_built_while_running() {
     // T181 (D102): the rows of `query_cases/joins.hex` on SQLite:
     // `Query.find` in `Query.map` as `inner join` and `left join`, also on

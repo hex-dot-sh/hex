@@ -74,13 +74,13 @@ error: `Query.filter` cannot be used inside a lambda
    |
    = help: look one row up with `Query.find` in `Query.map`, or run the other query on its own
 
-error: `Query.delete` writes the rows of a table that filters choose
+error: `Query.delete` writes the rows of a table that a query chooses
   --> test.hex:45:36
    |
 45 | let j = (q: Query.query<order>) => q->Query.delete
    |                                    ^^^^^^^^^^^^^^^ the query before it is a value
    |
-   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
+   = help: start from the table and write only `Query.filter`, `Query.sortBy`, `Query.take` or `Query.skip` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
 
 error: `Query.find` looks a row up by its key
   --> test.hex:46:55

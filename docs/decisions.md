@@ -92,6 +92,7 @@ Masih di sini (2026-11-14):
 | D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 (selesai) |
 | D182 | diputuskan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); tanpa `Query.one` dulu, `update`/`delete` sesudah `take` di T240 |
 | D183 | diputuskan | rincian T181 (join lewat `Query.find`, query dari nilai); `find` memberi `option<'a>`, key `@unique` opsional error |
+| D184 | diusulkan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`) |
 
 ---
 
@@ -5793,3 +5794,79 @@ Masih di sini (2026-11-14):
   `find` memberi `option<'a>` juga untuk referensi wajib, seperti contoh
   spec, dan bagian D102 tentang tipe `'a` digantikan; (b) `find` dengan
   kolom `@unique` opsional tetap error.
+
+## [2026-11-26] D184. Rincian `update` dan `delete` sesudah `sortBy`, `take` dan `skip` (T240)
+- **Konteks:** D182 (b) membuat T240: `update` dan `delete` sesudah
+  `sortBy` atau `take`, misalnya menghapus 100 baris tertua, ditulis
+  `where <primary key> in (select ...)`. Plan dan D183 poin 7 menyebut
+  bentuk SQL-nya. Rincian di bawah tidak disebut spec, D182 atau D183,
+  dan T240 mengerjakannya seperti ini.
+- **1. Yang boleh sebelum `update` dan `delete`:** `filter`, `sortBy`,
+  `take` dan `skip` pada tabel, dalam urutan apa pun, juga `filter`
+  sesudah `take` (subquery T180).
+  - `map` tetap error (D182 poin 1): lambda `update` dan baris `returning`
+    adalah baris tabel, bukan baris yang dibuat `map`.
+  - Query dari nilai tetap error (D183 poin 6), juga kalau `take` atau
+    `filter` ditulis sesudahnya: tabelnya tidak diketahui saat build.
+  - Pesan error-nya sekarang "writes the rows of a table that a query
+    chooses", dengan label `mapped` atau `a value`, dan bantuannya
+    menyebut keempat fungsi itu.
+- **2. SQL.** Kalau rangkaian punya `take` atau `skip` di mana pun, setiap
+  bagiannya masuk ke subquery: `update "t" set ... where "id" in (select
+  "id" from "t" where ... order by ... limit ... offset ...)`, dan `delete`
+  sama. Subquery ditulis oleh writer yang sama dengan select biasa, jadi
+  urutan Hex tetap: `None` dulu (`nulls first`, atau `nulls last` untuk
+  `Desc`) dan string menurut byte (`collate "C"` di Postgres). Key
+  `@uuid` di Postgres tetap `uuid` di kedua sisi.
+  - Parameter subquery bernomor lebih dulu, lalu parameter `set`, seperti
+    filter di T182.
+  - Tanpa `take` dan `skip`, `sortBy` tidak memilih baris, jadi ia dibuang,
+    dan tulisan sama dengan T182. Snapshot T182 tidak berubah.
+- **3. Tabel tanpa primary key.** `update` atau `delete` sesudah `take` atau
+  `skip` pada tabel tanpa `@primary` adalah error di rangkaian itu, yang
+  menyarankan `@primary`, atau memilih baris dengan `Query.filter` saja.
+  Dengan filter dan `sortBy` saja, tabel itu tetap boleh. Kolom `@unique`
+  tidak dipakai sebagai ganti primary key (pertanyaan (b)).
+- **4. `returning` dan `Query.run`** tidak berubah: tulisan memberi kembali
+  baris tabelnya, dan `run` memberi banyak baris yang ditulis. Urutan
+  baris yang diberi kembali adalah urutan database, bukan urutan
+  `sortBy`: Postgres dan SQLite tidak menjanjikan urutan `returning`.
+  Test e2e mengurutkannya sesudah `Query.all` (pertanyaan (a)).
+- **5. Dua statement bersamaan.** Subquery dan tulisan adalah satu
+  statement, tanpa `for update`, yang tidak ada di SQLite. Di Postgres,
+  dua statement seperti itu yang berjalan bersamaan bisa memilih baris
+  yang sama, dan yang kedua lalu menulis lebih sedikit baris. Ini sama
+  dengan SQL yang ditulis tangan dalam bentuk yang sama.
+- **Pertanyaan:**
+  - **(a) Urutan baris yang diberi kembali** oleh tulisan sesudah
+    `sortBy`: biarkan urutan database (dikerjakan) dan tulis di stdlib §6
+    bahwa urutannya tidak tentu, atau urutkan seperti `sortBy`? Yang kedua
+    butuh `with w as (update ... returning ...) select ... order by` di
+    Postgres, dan SQLite tidak punya tulisan di dalam `with`.
+  - **(b) Key yang dipakai untuk menemukan baris** `update` dan `delete`
+    sesudah `take` atau `skip` (pertanyaan Damaera: bagaimana dengan unique
+    atas beberapa kolom?). Hex sekarang tidak punya unique atau primary key
+    atas beberapa kolom: `@unique` dan `@primary` hanya di satu field
+    (`Place::Field` di `query/table.rs`), dan satu `@primary` per tabel
+    (D179). Jadi T240 tidak punya key seperti itu untuk dipakai. Opsi:
+    - (i) hanya `@primary`, seperti T240 sekarang; tabel tanpa itu error
+      (dikerjakan);
+    - (ii) kalau tidak ada primary key, terima juga satu kolom `@unique`
+      yang tidak opsional, seperti `Query.find` (D183 poin 2);
+    - (iii) key atas beberapa kolom menunggu atribut tingkat tabel seperti
+      `@unique(["tenantId", "email"])`. Atribut itu tidak ada di spec, jadi
+      butuh keputusannya sendiri, mungkin bersama index di T183. SQL-nya
+      nanti `where ("a", "b") in (select "a", "b" ... limit ...)`, yang
+      jalan di Postgres dan SQLite 3.15 ke atas. Semua kolomnya harus tidak
+      opsional: NULL di dalam tuple tidak pernah cocok dengan `in`,
+      sedangkan Hex menganggap `None == None` (alasan yang sama dengan D183
+      (b)).
+    
+    Tidak diusulkan: `rowid` SQLite atau `ctid` Postgres sebagai ganti key.
+    Keduanya berbeda per dialek, `ctid` berubah kalau baris diubah
+    bersamaan, dan tabel `WITHOUT ROWID` tidak punya `rowid`.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T240; (a)
+  urutan database, dan kalimatnya ditambahkan ke stdlib §6; (b) (i) untuk
+  T240, karena bantuannya cukup menyuruh menulis `@primary`; (iii) menjadi
+  keputusan sendiri kalau atribut unique atas beberapa kolom dibutuhkan.
+- **Status:** diusulkan.

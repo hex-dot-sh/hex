@@ -300,6 +300,13 @@ pub enum Expr {
     /// Text as a UUID: a string of a query value compared with a UUID key
     /// (T181).
     AsUuid(Box<Expr>),
+    /// `value in (select ...)`: the rows an `update` or a `delete` after
+    /// `sortBy`, `take` or `skip` writes, by their primary key (T240). The
+    /// select's row is one leaf, that key.
+    In {
+        value: Box<Expr>,
+        select: Box<Select>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -642,47 +642,81 @@ impl Cx<'_> {
     }
 
     /// `update(q, f)` or `delete(q)`: the rows of a table that `q`
-    /// filters, changed by `f` or deleted (T182).
+    /// chooses, changed by `f` or deleted (T182). Before them come only
+    /// `filter`, `sortBy`, `take` and `skip` on a table; with a limit or
+    /// an offset, the rows are those whose primary key is in the select
+    /// of `q` (T240), and a sort alone chooses no rows, so it is left out.
     fn change(&mut self, node: &Node, function: &str, args: &[Node]) -> Out<Query> {
+        // What the chain itself cannot be is reported first.
         let source = self.select(&args[0])?;
-        let table = table_of(&args[0]);
-        let plain = match (&source.from, table) {
-            (From::Table(_), Some(table)) => {
-                source.order.is_empty()
-                    && source.limit.is_none()
-                    && source.offset.is_none()
-                    && source.row == table_select(table).row
-            }
-            _ => false,
-        };
-        let (Some(table), true) = (table, plain) else {
-            let label = if matches!(source.from, From::Value(_)) {
-                "the query before it is a value"
-            } else {
-                "the query before it is sorted, limited or mapped"
-            };
+        if let Some(label) = not_chosen_by_filters(&args[0]) {
             return Err(self.report(
                 Report::new(
                     node.id,
-                    format!("`Query.{function}` writes the rows of a table that filters choose"),
+                    format!("`Query.{function}` writes the rows of a table that a query chooses"),
                     label,
                 )
                 .help(format!(
-                    "start from the table and write only `Query.filter` before it, as in \
+                    "start from the table and write only `Query.filter`, `Query.sortBy`, \
+                     `Query.take` or `Query.skip` before it, as in \
                      `users->Query.filter(u => u.id == id)->Query.{function}`"
                 )),
             ));
+        }
+        let table = table_of(&args[0]).expect("a chain of filters starts at a table");
+        let rows = table_select(table).row;
+        let plain = matches!(source.from, From::Table(_))
+            && source.limit.is_none()
+            && source.offset.is_none();
+        let filters = if plain {
+            source.filters
+        } else {
+            let Some(key) = table.columns.iter().find(|c| c.primary) else {
+                return Err(self.report(
+                    Report::new(
+                        node.id,
+                        format!(
+                            "`Query.{function}` after `Query.take` or `Query.skip` needs a \
+                             primary key"
+                        ),
+                        format!("the table `{}` has no `@primary` field", table.name),
+                    )
+                    .help(
+                        "mark the field that names a row `@primary`, so the rows are written by \
+                         it (`where <key> in (select <key> ... limit ...)`), or choose them with \
+                         `Query.filter` alone",
+                    ),
+                ));
+            };
+            // The key, as the select of `q` names it: its column, or its
+            // path when the select is inside another.
+            let leaf = source
+                .row
+                .leaves()
+                .into_iter()
+                .find(|(path, _, _)| *path == key.field)
+                .map(|(_, expr, kind)| Row::Leaf(expr.clone(), kind.clone()))
+                .expect("the row of a table has its key");
+            let select = Select {
+                row: leaf,
+                hidden: Vec::new(),
+                ..source
+            };
+            vec![Expr::In {
+                value: Box::new(Expr::Column(key.name.clone())),
+                select: Box::new(select),
+            }]
         };
         let action = if function == "delete" {
             Action::Delete
         } else {
-            Action::Update(self.sets(&args[1], table, &source.row)?)
+            Action::Update(self.sets(&args[1], table, &rows)?)
         };
         Ok(Query::Write(Write {
             table: table.name.clone(),
             action,
-            filters: source.filters,
-            returning: Some(source.row),
+            filters,
+            returning: Some(rows),
         }))
     }
 
@@ -1206,6 +1240,8 @@ fn mentions(expr: &Expr, alias: &str) -> bool {
         | Expr::Rank { value: e, .. } => mentions(e, alias),
         Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => mentions(a, alias) || mentions(b, alias),
         Expr::Func { args, .. } => args.iter().any(|a| mentions(a, alias)),
+        // A select of its own: its columns are not the join's.
+        Expr::In { value, .. } => mentions(value, alias),
     }
 }
 
@@ -1230,6 +1266,24 @@ fn bool_kind() -> Kind {
     Kind {
         base: Base::Bool,
         nullable: false,
+    }
+}
+
+/// Why the rows of the chain `node` are not chosen from a table by
+/// `filter`, `sortBy`, `take` and `skip` alone, which `update` and
+/// `delete` need (T182, T240): the label of the error, or `None`.
+fn not_chosen_by_filters(node: &Node) -> Option<&'static str> {
+    match &node.kind {
+        NodeKind::Derived { table: Some(_), .. } => None,
+        NodeKind::Read { function, args } => match *function {
+            "filter" | "sortBy" | "take" | "skip" => args
+                .first()
+                .map_or(Some("not rows of a table"), not_chosen_by_filters),
+            "map" => Some("the query before it is mapped"),
+            _ => Some("not rows of a table"),
+        },
+        NodeKind::Built(_) => Some("the query before it is a value"),
+        _ => Some("not rows of a table"),
     }
 }
 

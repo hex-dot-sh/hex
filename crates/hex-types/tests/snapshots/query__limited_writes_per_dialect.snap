@@ -1,0 +1,42 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+users->Query.sortBy(u => u.joined, Query.Asc)->Query.take(100)->Query.delete
+  Postgres: delete from "users" where "id" in (select "id" from "users" order by "joined" limit 100) returning "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint
+  run:      delete from "users" where "id" in (select "id" from "users" order by "joined" limit 100)
+  SQLite:   delete from "users" where "id" in (select "id" from "users" order by "joined" limit 100) returning "id", "email", "name", "status", "joined"
+  run:      delete from "users" where "id" in (select "id" from "users" order by "joined" limit 100)
+
+posts->Query.filter(p => p.author == by)->Query.sortBy(p => p.title, Query.Desc)->Query.skip(n)->Query.delete
+  params:   by, n
+  Postgres: delete from "posts" where "id" in (select "id" from "posts" where "author" = $1::uuid order by "title" collate "C" desc offset greatest($2::bigint, 0)) returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      delete from "posts" where "id" in (select "id" from "posts" where "author" = $1::uuid order by "title" collate "C" desc offset greatest($2::bigint, 0))
+  SQLite:   delete from "posts" where "id" in (select "id" from "posts" where "author" = ?1 order by "title" desc limit -1 offset max(?2, 0)) returning "id", "author", "title", "likes", "seen_at"
+  run:      delete from "posts" where "id" in (select "id" from "posts" where "author" = ?1 order by "title" desc limit -1 offset max(?2, 0))
+
+posts->Query.sortBy(p => p.seenAt, Query.Asc)->Query.take(1)->Query.update(p => {...p, title})
+  params:   title
+  Postgres: update "posts" set "title" = $1::text where "id" in (select "id" from "posts" order by "seen_at" nulls first limit 1) returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      update "posts" set "title" = $1::text where "id" in (select "id" from "posts" order by "seen_at" nulls first limit 1)
+  SQLite:   update "posts" set "title" = ?1 where "id" in (select "id" from "posts" order by "seen_at" nulls first limit 1) returning "id", "author", "title", "likes", "seen_at"
+  run:      update "posts" set "title" = ?1 where "id" in (select "id" from "posts" order by "seen_at" nulls first limit 1)
+
+users->Query.sortBy(u => u.name, Query.Asc)->Query.skip(2)->Query.take(n)->Query.update(u => {...u, status: Deleted})
+  params:   n
+  Postgres: update "users" set "status" = 'Deleted' where "id" in (select "id" from "users" order by "name" collate "C" nulls first limit greatest($1::bigint, 0) offset 2) returning "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint
+  run:      update "users" set "status" = 'Deleted' where "id" in (select "id" from "users" order by "name" collate "C" nulls first limit greatest($1::bigint, 0) offset 2)
+  SQLite:   update "users" set "status" = 'Deleted' where "id" in (select "id" from "users" order by "name" nulls first limit max(?1, 0) offset 2) returning "id", "email", "name", "status", "joined"
+  run:      update "users" set "status" = 'Deleted' where "id" in (select "id" from "users" order by "name" nulls first limit max(?1, 0) offset 2)
+
+posts->Query.take(10)->Query.filter(p => p.likes > 3)->Query.delete
+  Postgres: delete from "posts" where "id" in (select "id" from (select "id", "author", "title", "likes", "seen_at" as "seenAt" from "posts" limit 10) as "q1" where "likes" > 3) returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      delete from "posts" where "id" in (select "id" from (select "id", "author", "title", "likes", "seen_at" as "seenAt" from "posts" limit 10) as "q1" where "likes" > 3)
+  SQLite:   delete from "posts" where "id" in (select "id" from (select "id", "author", "title", "likes", "seen_at" as "seenAt" from "posts" limit 10) as "q1" where "likes" > 3) returning "id", "author", "title", "likes", "seen_at"
+  run:      delete from "posts" where "id" in (select "id" from (select "id", "author", "title", "likes", "seen_at" as "seenAt" from "posts" limit 10) as "q1" where "likes" > 3)
+
+posts->Query.filter(p => p.likes == 0)->Query.sortBy(p => p.title, Query.Asc)->Query.delete
+  Postgres: delete from "posts" where "likes" = 0 returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      delete from "posts" where "likes" = 0
+  SQLite:   delete from "posts" where "likes" = 0 returning "id", "author", "title", "likes", "seen_at"
+  run:      delete from "posts" where "likes" = 0

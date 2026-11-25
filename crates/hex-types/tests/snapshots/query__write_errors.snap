@@ -16,29 +16,29 @@ error: rows are inserted into a table
    |
    = help: name the table's value, as in `Query.insert(users, row)`
 
-error: `Query.delete` writes the rows of a table that filters choose
+error: `Query.delete` writes the rows of a table that a query chooses
   --> test.hex:25:9
    |
-25 | let c = posts->Query.take(3)->Query.delete
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is sorted, limited or mapped
+25 | let c = posts->Query.take(3)->Query.map(p => p)->Query.delete
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is mapped
    |
-   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
+   = help: start from the table and write only `Query.filter`, `Query.sortBy`, `Query.take` or `Query.skip` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
 
-error: `Query.update` writes the rows of a table that filters choose
-  --> test.hex:26:9
+error: `Query.update` writes the rows of a table that a query chooses
+  --> test.hex:26:35
    |
-26 | let d = posts->Query.sortBy(p => p.likes, Query.Asc)->Query.update(p => {...p, likes: 0})
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is sorted, limited or mapped
+26 | let d = (q: Query.query<post>) => q->Query.take(3)->Query.update(p => {...p, likes: 0})
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is a value
    |
-   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.update`
+   = help: start from the table and write only `Query.filter`, `Query.sortBy`, `Query.take` or `Query.skip` before it, as in `users->Query.filter(u => u.id == id)->Query.update`
 
-error: `Query.delete` writes the rows of a table that filters choose
+error: `Query.delete` writes the rows of a table that a query chooses
   --> test.hex:27:9
    |
 27 | let e = posts->Query.map(p => {...p, likes: 0})->Query.delete
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is sorted, limited or mapped
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is mapped
    |
-   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
+   = help: start from the table and write only `Query.filter`, `Query.sortBy`, `Query.take` or `Query.skip` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
 
 error: this update changes no column
   --> test.hex:28:34

@@ -180,6 +180,19 @@ impl<'d> Writer<'d> {
         self.select_with(select, columns)
     }
 
+    /// `select`, whose row is one leaf, giving that leaf alone, unnamed:
+    /// the keys of `in (select ...)` (T240).
+    fn select_key(&self, select: &Select) -> Out {
+        let mut columns = Vec::new();
+        self.scoped(select, || {
+            for (_, expr, _) in select.row.leaves() {
+                columns.push(self.expr(expr)?);
+            }
+            Ok(())
+        })?;
+        self.select_with(select, columns)
+    }
+
     /// `count(*)` of the rows of `select`.
     fn count(&self, select: &Select) -> Out {
         if select.limit.is_some() || select.offset.is_some() {
@@ -452,6 +465,15 @@ impl<'d> Writer<'d> {
             Expr::AtLeastZero(value) => self.d.at_least_zero(&self.expr(value)?),
             Expr::UuidText(value) => self.d.uuid_text(&self.operand(value)?),
             Expr::AsUuid(value) => self.d.as_uuid(&self.operand(value)?),
+            Expr::In { value, select } => {
+                let value = self.operand(value)?;
+                // The select's own columns, not those of the query around
+                // it: a write has no joins, so they are plain.
+                let before = self.source.replace(None);
+                let inner = self.select_key(select);
+                self.source.replace(before);
+                format!("{value} in ({})", inner?)
+            }
         })
     }
 }

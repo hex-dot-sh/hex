@@ -3067,6 +3067,69 @@ fn postgres_and_sqlite_write_the_same_rows() {
 }
 
 #[test]
+fn postgres_and_sqlite_write_the_same_limited_rows() {
+    // T240 (D182 (b)): the rows of `query_cases/limited.hex`, updated and
+    // deleted after `sortBy`, `take` and `skip` by one program on
+    // PostgreSQL and on SQLite: the same rows, in Hex's order, give the
+    // same lines, which `queries_write_limited_rows` in `e2e.rs` checks on
+    // SQLite alone. It runs when `HEX_TEST_POSTGRES` is the URL of a
+    // server, as `scripts/postgres.sh` sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-limited");
+    let app = root.path().join("app");
+    let main = "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let pg = Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))?
+  let lite = Sqlite.connect(\"sqlite::memory:\")?
+  let a = Limited.limited(pg)?
+  let b = Limited.limited(lite)?
+  if a != b {
+    Console.log(`SQLite: ${b}`)
+  }
+  for line in a { Console.log(line) }
+  Sql.close(pg)
+  Ok()
+}
+";
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", main),
+            ("src/limited.hex", include_str!("query_cases/limited.hex")),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        include_str!("query_cases/limited.expected")
+    );
+}
+
+#[test]
 fn postgres_and_sqlite_join_the_same_rows() {
     // T181 (D102): the rows of `query_cases/joins.hex` on PostgreSQL and on
     // SQLite in one program: joins by `Query.find` and queries built while

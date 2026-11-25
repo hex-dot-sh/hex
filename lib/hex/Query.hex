@@ -231,7 +231,7 @@ let ana = db->Query.first(Query.insert(users, {email: "ana@example.com"}))?
 pub let insert: (table<'a>, 'r) => query<'a>
 
 /**
-`update(q, f)` returns a query that changes each row of `q` to `f` of it, and gives back the rows changed. `q` is a table with filters, and `f` is translated to SQL as `filter`'s lambda is, usually written with `...`.
+`update(q, f)` returns a query that changes each row of `q` to `f` of it, and gives back the rows changed. `q` is a table with `filter`, `sortBy`, `take` and `skip`, whose rows after `take` or `skip` are found by its primary key, and `f` is translated to SQL as `filter`'s lambda is, usually written with `...`.
 
 ## Examples
 
@@ -245,7 +245,7 @@ let renamed =
 pub let update: (query<'a>, 'a => 'a) => query<'a>
 
 /**
-`delete(q)` returns a query that deletes the rows of `q`, and gives them back. `q` is a table with filters.
+`delete(q)` returns a query that deletes the rows of `q`, and gives them back. `q` is a table with `filter`, `sortBy`, `take` and `skip`; after `take` or `skip`, its rows are found by its primary key.
 
 ## Examples
 

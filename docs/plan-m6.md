@@ -2336,7 +2336,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
       jalan sekali per koneksi;
     - runtime tersentuh: `scripts/linux.sh --quick` di Linux arm64 lolos
       (`CARGO_BUILD_JOBS=2`).
-- [ ] **T240: `update` dan `delete` sesudah `sortBy` atau `take`**
+- [x] **T240: `update` dan `delete` sesudah `sortBy` atau `take`**
   (D182 (b)), sesudah T181: rangkaian seperti
   `users->Query.sortBy(u => u.createdAt)->Query.take(100)->Query.delete`
   ditulis `where <primary key> in (select <primary key> ... order by ...
@@ -2344,6 +2344,37 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   primary key tetap error di `update` atau `delete` itu, dengan bantuan
   yang menyarankan `@primary`. Test: snapshot SQL kedua dialek, snapshot
   error, dan baris yang sama terhapus di SQLite dan Postgres.
+
+  Catatan hasil (2026-11-26; rinciannya diusulkan di D184):
+  - Sebelum `update` dan `delete` boleh `filter`, `sortBy`, `take` dan
+    `skip` pada tabel, dalam urutan apa pun. Dengan `take` atau `skip`,
+    seluruh rangkaian menjadi subquery `"id" in (select "id" ...)`, yang
+    ditulis writer select biasa (pohon query mendapat `Expr::In`), jadi
+    `None` dulu dan string menurut byte tetap berlaku. `filter` sesudah
+    `take` memakai subquery T180 di dalamnya.
+  - `sortBy` tanpa `take` dan `skip` tidak memilih baris, jadi dibuang;
+    tulisan itu sama dengan T182.
+  - Tabel tanpa `@primary` adalah error di `update` atau `delete` sesudah
+    `take` atau `skip`. `map` dan query dari nilai tetap error, dengan
+    pesan baru yang menyebut keempat fungsi.
+  - `returning` dan `Query.run` tidak berubah. Baris yang diberi kembali
+    datang dalam urutan database (D184 pertanyaan (a)).
+  - **Test:**
+    - `query__limited_writes_per_dialect` (snapshot SQL kedua dialek,
+      juga `run`) dan `query__limited_write_errors`; `query__write_errors`
+      dan `query__join_errors` mengikuti pesan baru;
+    - e2e `queries_write_limited_rows` (`query_cases/limited.hex` di
+      SQLite): string menurut byte, `None` dulu dan terakhir, `filter`
+      sebelum dan sesudah `take`, `skip` dari luar, `Query.first` dan
+      `run`, transaksi yang dibatalkan, dan key UUID;
+    - `postgres_and_sqlite_write_the_same_limited_rows`: program yang
+      sama di PostgreSQL 17 dan SQLite dengan baris yang sama, lewat
+      `scripts/postgres.sh`.
+  - **Cek** (2026-11-26, macOS): `cargo fmt`, `cargo clippy` bersih;
+    `cargo test` penuh lolos (961 test); `scripts/postgres.sh` dengan
+    PostgreSQL 17 lolos. Codegen dan runtime tidak tersentuh (hanya
+    `hex-types`, test dan dokumentasi `lib/hex/Query.hex`), jadi
+    `bench/check.sh --stats-only` dan cek Linux tidak perlu.
 - [ ] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
   - `Postgres.schema("nama", [tabel, ...])` dan `Sqlite.schema` memberi
     `Query.schema<'d>`. Skema harus `let` di tingkat modul, dengan nama
