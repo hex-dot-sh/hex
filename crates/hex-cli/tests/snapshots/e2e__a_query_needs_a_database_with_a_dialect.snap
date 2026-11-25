@@ -1,0 +1,30 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+assertion_line: 13895
+expression: "stderr.replace(&dir.display().to_string(), \"<dir>\")"
+---
+error: `Query` cannot run on a `Sql.t<mine>`
+  --> <dir>/app.hex:19:11
+   |
+19 |   let _ = db->Query.all(item)?
+   |           ^^^^^^^^^^^^^^^^^^^ the compiler knows no dialect of SQL for this database
+   |
+   = help: run queries on a `Postgres.t` or a `Sqlite.t`, or use `Sql.execute`
+
+error: `Query` cannot run on a `Sql.t<mine>`
+  --> <dir>/app.hex:20:11
+   |
+20 |   let _ = db->Query.first(item->Query.filter(i => i.id > 1)->Query.delete)?
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the compiler knows no dialect of SQL for this database
+   |
+   = help: run queries on a `Postgres.t` or a `Sqlite.t`, or use `Sql.execute`
+
+error: `Query` cannot run on a `Sql.t<mine>`
+  --> <dir>/app.hex:16:3
+   |
+16 |   db->Query.run(Query.insert(item, {id: 1, name}))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the compiler knows no dialect of SQL for this database
+   |
+   = help: run queries on a `Postgres.t` or a `Sqlite.t`, or use `Sql.execute`
+
+hex: could not build `<dir>/app.hex` (3 errors)

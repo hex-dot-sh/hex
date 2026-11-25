@@ -267,6 +267,11 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     connection
         .busy_timeout(Duration::from_secs(5))
         .map_err(failure)?;
+    // SQLite checks foreign keys only on a connection that asks, so that
+    // `references` and `on delete` hold as they do in Postgres (D181).
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(failure)?;
     // Enough for an ordinary program's statements. Past this, the least
     // recently used one is prepared again.
     connection.set_prepared_statement_cache_capacity(256);
@@ -805,6 +810,27 @@ mod tests {
         assert!(matches!(rows(1).as_slice(), [row] if matches!(row.as_slice(), [Value::Int(10)])));
         assert!(matches!(rows(2).as_slice(), [row] if matches!(row.as_slice(), [Value::Int(20)])));
         assert!(rows(3).is_empty());
+    }
+
+    #[test]
+    fn foreign_keys_hold() {
+        // D181: each connection turns them on, so `on delete cascade` and
+        // a missing parent behave as in Postgres.
+        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let ran = |sql: &str| sqlite_execute(&db, sql.into(), vec![], vec![], vec![]);
+        let ok = |sql: &str| {
+            ran(sql).unwrap_or_else(|f| panic!("{sql}: {}", f.message));
+        };
+        ok("create table a (id integer primary key)");
+        ok("create table b (id integer primary key, \
+            a integer references a (id) on delete cascade)");
+        ok("insert into a values (1)");
+        ok("insert into b values (1, 1)");
+        let missing = ran("insert into b values (2, 9)").err().map(|f| f.code);
+        assert_eq!(missing.as_deref(), Some("SQLITE_CONSTRAINT_FOREIGNKEY"));
+        ok("delete from a where id = 1");
+        let left = ran("select count(*) from b").unwrap_or_else(|f| panic!("{}", f.message));
+        assert!(matches!(left.rows[0].as_slice(), [Value::Int(0)]));
     }
 
     #[test]

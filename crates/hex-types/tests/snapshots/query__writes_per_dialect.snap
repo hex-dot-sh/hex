@@ -1,0 +1,80 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+Query.insert(users, row)
+  params:   row.id, row.email, row.name, row.status, row.joined
+  Postgres: insert into "users" ("id", "email", "name", "status", "joined") values (coalesce($1::uuid, gen_random_uuid()), $2::text, $3::text, coalesce($4::text, 'Active'), coalesce($5::timestamptz, now())) returning "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint
+  run:      insert into "users" ("id", "email", "name", "status", "joined") values (coalesce($1::uuid, gen_random_uuid()), $2::text, $3::text, coalesce($4::text, 'Active'), coalesce($5::timestamptz, now()))
+  SQLite:   insert into "users" ("id", "email", "name", "status", "joined") values (coalesce(?1, (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))))), ?2, ?3, coalesce(?4, 'Active'), coalesce(?5, (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))) returning "id", "email", "name", "status", "joined"
+  run:      insert into "users" ("id", "email", "name", "status", "joined") values (coalesce(?1, (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))))), ?2, ?3, coalesce(?4, 'Active'), coalesce(?5, (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))))
+
+users->Query.insert({email: "ana@example.com", name: "Ana"})
+  params:   {email: "ana@example.com", name: "Ana"}.id, {email: "ana@example.com", name: "Ana"}.email, {email: "ana@example.com", name: "Ana"}.name, {email: "ana@example.com", name: "Ana"}.status, {email: "ana@example.com", name: "Ana"}.joined
+  Postgres: insert into "users" ("id", "email", "name", "status", "joined") values (coalesce($1::uuid, gen_random_uuid()), $2::text, $3::text, coalesce($4::text, 'Active'), coalesce($5::timestamptz, now())) returning "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint
+  run:      insert into "users" ("id", "email", "name", "status", "joined") values (coalesce($1::uuid, gen_random_uuid()), $2::text, $3::text, coalesce($4::text, 'Active'), coalesce($5::timestamptz, now()))
+  SQLite:   insert into "users" ("id", "email", "name", "status", "joined") values (coalesce(?1, (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))))), ?2, ?3, coalesce(?4, 'Active'), coalesce(?5, (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))) returning "id", "email", "name", "status", "joined"
+  run:      insert into "users" ("id", "email", "name", "status", "joined") values (coalesce(?1, (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))))), ?2, ?3, coalesce(?4, 'Active'), coalesce(?5, (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))))
+
+Query.insert(posts, {author, title: "Hi"})
+  params:   {author, title: "Hi"}.author, {author, title: "Hi"}.title, {author, title: "Hi"}.likes, {author, title: "Hi"}.seenAt
+  Postgres: insert into "posts" ("author", "title", "likes", "seen_at") values ($1::uuid, $2::text, coalesce($3::bigint, 0), $4::timestamptz) returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      insert into "posts" ("author", "title", "likes", "seen_at") values ($1::uuid, $2::text, coalesce($3::bigint, 0), $4::timestamptz)
+  SQLite:   insert into "posts" ("author", "title", "likes", "seen_at") values (?1, ?2, coalesce(?3, 0), ?4) returning "id", "author", "title", "likes", "seen_at"
+  run:      insert into "posts" ("author", "title", "likes", "seen_at") values (?1, ?2, coalesce(?3, 0), ?4)
+
+users->Query.filter(u => u.id == id)->Query.update(u => {...u, name, status: Deleted})
+  params:   id, name
+  Postgres: update "users" set "name" = $2::text, "status" = 'Deleted' where "id" = $1::uuid returning "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint
+  run:      update "users" set "name" = $2::text, "status" = 'Deleted' where "id" = $1::uuid
+  SQLite:   update "users" set "name" = ?2, "status" = 'Deleted' where "id" = ?1 returning "id", "email", "name", "status", "joined"
+  run:      update "users" set "name" = ?2, "status" = 'Deleted' where "id" = ?1
+
+posts->Query.filter(p => p.likes < 10)->Query.update(p => {...p, likes: p.likes + 1, seenAt: ?None})
+  Postgres: update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10 returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10
+  SQLite:   update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10 returning "id", "author", "title", "likes", "seen_at"
+  run:      update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10
+
+posts->Query.filter(p => p.author == from)->Query.update(p => {...p, author: target, seenAt: at})
+  params:   from, target, at
+  Postgres: update "posts" set "author" = $2::uuid, "seen_at" = $3::timestamptz where "author" = $1::uuid returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      update "posts" set "author" = $2::uuid, "seen_at" = $3::timestamptz where "author" = $1::uuid
+  SQLite:   update "posts" set "author" = ?2, "seen_at" = ?3 where "author" = ?1 returning "id", "author", "title", "likes", "seen_at"
+  run:      update "posts" set "author" = ?2, "seen_at" = ?3 where "author" = ?1
+
+users->Query.filter(u => u.id == fresh.id)->Query.update(_ => fresh)
+  params:   fresh.id, fresh.id, fresh.email, fresh.name, fresh.status, fresh.joined
+  Postgres: update "users" set "id" = $2::uuid, "email" = $3::text, "name" = $4::text, "status" = $5::text, "joined" = $6::timestamptz where "id" = $1::uuid returning "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint
+  run:      update "users" set "id" = $2::uuid, "email" = $3::text, "name" = $4::text, "status" = $5::text, "joined" = $6::timestamptz where "id" = $1::uuid
+  SQLite:   update "users" set "id" = ?2, "email" = ?3, "name" = ?4, "status" = ?5, "joined" = ?6 where "id" = ?1 returning "id", "email", "name", "status", "joined"
+  run:      update "users" set "id" = ?2, "email" = ?3, "name" = ?4, "status" = ?5, "joined" = ?6 where "id" = ?1
+
+posts->Query.update(p => {...fresh, id: p.id})
+  params:   fresh.author, fresh.title, fresh.likes, fresh.seenAt
+  Postgres: update "posts" set "author" = $1::uuid, "title" = $2::text, "likes" = $3::bigint, "seen_at" = $4::timestamptz returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      update "posts" set "author" = $1::uuid, "title" = $2::text, "likes" = $3::bigint, "seen_at" = $4::timestamptz
+  SQLite:   update "posts" set "author" = ?1, "title" = ?2, "likes" = ?3, "seen_at" = ?4 returning "id", "author", "title", "likes", "seen_at"
+  run:      update "posts" set "author" = ?1, "title" = ?2, "likes" = ?3, "seen_at" = ?4
+
+users->Query.filter(u => u.joined < since)->Query.delete
+  params:   since
+  Postgres: delete from "users" where "joined" < $1::timestamptz returning "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint
+  run:      delete from "users" where "joined" < $1::timestamptz
+  SQLite:   delete from "users" where "joined" < ?1 returning "id", "email", "name", "status", "joined"
+  run:      delete from "users" where "joined" < ?1
+
+posts->Query.delete
+  Postgres: delete from "posts" returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      delete from "posts"
+  SQLite:   delete from "posts" returning "id", "author", "title", "likes", "seen_at"
+  run:      delete from "posts"
+
+users->Query.filter(u => u.joined >= since)->Query.sortBy(u => u.joined, Query.Desc)
+  params:   since
+  Postgres: select "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint from "users" where "joined" >= $1::timestamptz order by "joined" desc
+  SQLite:   select "id", "email", "name", "status", "joined" from "users" where "joined" >= ?1 order by "joined" desc
+
+posts->Query.map(p => (p.seenAt, p.title))
+  Postgres: select floor(extract(epoch from "seen_at") * 1000)::bigint, "title" from "posts"
+  SQLite:   select "seen_at", "title" from "posts"

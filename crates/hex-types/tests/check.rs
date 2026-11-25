@@ -1831,10 +1831,11 @@ type g<'a> = {x: 'a}
 #[test]
 fn tables_fill_in_numbers_and_times() {
     // T239 (D179): `@autoIncrement` on an `int` primary key and
-    // `@defaultNow` on a `Date.t` are filled in by the database, so the
-    // type to insert leaves them out; `@onDelete` goes beside
-    // `@references`. A `type t` names its table with `@name`. Short or
-    // full (D177).
+    // `@defaultNow` on a `Date.t` are filled in by the database: the type
+    // to insert makes the time optional, and has no field for the number,
+    // which the database always gives (D181, T182); `@onDelete` goes
+    // beside `@references`. A `type t` names its table with `@name`. Short
+    // or full (D177).
     insta::assert_snapshot!(dump(
         r#"@deriving(Query.Table)
 @name("users")

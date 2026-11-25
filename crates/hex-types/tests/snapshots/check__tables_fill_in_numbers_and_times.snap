@@ -8,6 +8,14 @@ full: Post.insert
 posts: Query.query<Post.t>
 missing: userInsert
 
+error: `insert` has no field `id`
+  --> test.hex:21:26
+   |
+21 | let full: Post.insert = {id: 3, author: 1, owner: 2, editor: 4, at: Date.fromTime(0)}
+   |                          ^^ unknown field
+   |
+   = help: remove it, or use a type that has a field `id`
+
 error: missing field `name` in `userInsert`
   --> test.hex:23:27
    |

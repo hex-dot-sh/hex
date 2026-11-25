@@ -1,0 +1,10 @@
+ana: Some("Ana") Active 36 true
+bo: None Deleted 2023-11-14T22:13:20.123Z
+posts: 1 2 1 0 7
+seen: Some("2024-03-09T16:00:00.456Z") None
+refused: true true
+renamed: [Some("Anna")]
+updated: 3 [(1, None, 3.0)]
+transactions: Ok(Error(deleted 3, then changed my mind)) Ok(Ok(Some("Tx"))) Some(4)
+deleted: ["bo@example.com"] [(1, "Hi", None), (3, "Hm", None)]
+read: ["ana@example.com"] Some(false) 0 0

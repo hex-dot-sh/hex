@@ -14,7 +14,8 @@
 //! - two names in the type's module (tier 3, [`Capability::NewTypes`]):
 //!   the value of the table, named like it (`users`), and the type of a
 //!   row to insert (`userInsert`, or `insert` for a type `t`), whose
-//!   fields that the database can fill in are optional;
+//!   fields that the database can fill in are optional, without the one
+//!   it always numbers (`@Query.Table.autoIncrement`, D181);
 //! - the description of the table ([`Table`]), which the dialects write as
 //!   DDL (`super::dialect`).
 //!
@@ -315,9 +316,12 @@ impl Deriver for TableDerive {
             return None;
         }
         let columns: Vec<Column> = columns.into_iter().flatten().collect();
+        // A column the database always numbers is not in it at all: the
+        // program never gives its value (`generated always`, D181).
         let insert = NewType {
             role: "insert",
             fields: (columns.iter().enumerate())
+                .filter(|(_, c)| c.generated != Some(Generated::Identity))
                 .map(|(i, c)| NewField {
                     field: i,
                     optional: c.nullable || c.generated.is_some() || c.default.is_some(),

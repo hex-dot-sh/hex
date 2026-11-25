@@ -4,11 +4,13 @@
 // given to `filter`, `sortBy` and `map` are never run: the compiler reads
 // them as trees when checking types and writes the SQL for each dialect a
 // program runs queries on when it builds (T180; `hex-types/src/query`).
-// Joins and queries built while the program runs come with T181, writing
-// rows with T182, schemas and migrations with T183 and T228.
+// `insert`, `update` and `delete` write rows and give them back
+// (`returning`), and `all`, `first` and `run` run a query on a database
+// in its dialect (T182). Joins and queries built while the program runs
+// come with T181, schemas and migrations with T183 and T228.
 
 /**
-A query whose rows are values of `'a`. Building one runs nothing: `Query.all` and `Query.first` run it on a database.
+A query whose rows are values of `'a`. Building one runs nothing: `Query.all`, `Query.first` and `Query.run` run it on a database.
 */
 pub opaque type query<'a> = {queryNumber: int, queryArgs: array<Sql.value>}
 
@@ -21,7 +23,7 @@ pub type table<'a> = query<'a>
 pub type direction = Asc | Desc
 
 /**
-A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@unique`, `@default`, `@maxLength`, `@column` and `@references`.
+A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional, and one it always numbers is left out. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@autoIncrement`, `@unique`, `@default`, `@defaultNow`, `@maxLength`, `@column`, `@references` and `@onDelete`.
 
 ## Examples
 
@@ -48,8 +50,9 @@ pub trait Table = {
 let tableOf: () => table<'a>
 
 // The SQL of the query `id` in the dialect of `db`, written when building
-// (D140 point 5), with `limit 1` when `first` is set (T180).
-let sqlOf: (Sql.t<'d>, int, bool) => string
+// (D140 point 5): as `all` runs it (0), with `limit 1` for `first` (1,
+// T180), or without `returning` for `run` (2, T182).
+let sqlOf: (Sql.t<'d>, int, int) => string
 
 // The rows of a result, each read by position into a `'a` (T180): the
 // columns of a query are its leaves in order.
@@ -133,6 +136,44 @@ let taken = users->Query.filter(u => u.email == email)->Query.exists
 pub let exists: query<'a> => query<bool>
 
 /**
+`insert(table, row)` returns a query that inserts `row` into `table`, and gives back the row as the database stored it, with what it filled in. `row` is the table's insert type, `userInsert` for the table of `user`: a field the database fills in may be left out, or `None`, for its default.
+
+## Examples
+
+```hex ignore
+let ana = db->Query.first(Query.insert(users, {email: "ana@example.com"}))?
+```
+*/
+pub let insert: (table<'a>, 'r) => query<'a>
+
+/**
+`update(q, f)` returns a query that changes each row of `q` to `f` of it, and gives back the rows changed. `q` is a table with filters, and `f` is translated to SQL as `filter`'s lambda is, usually written with `...`.
+
+## Examples
+
+```hex ignore
+let renamed =
+  users
+  ->Query.filter(u => u.id == id)
+  ->Query.update(u => {...u, name})
+```
+*/
+pub let update: (query<'a>, 'a => 'a) => query<'a>
+
+/**
+`delete(q)` returns a query that deletes the rows of `q`, and gives them back. `q` is a table with filters.
+
+## Examples
+
+```hex ignore
+let gone = db->Query.all(
+  users->Query.filter(u => u.status == Some(Deleted))->Query.delete,
+)?
+```
+*/
+pub let delete: query<'a> => query<'a>
+
+/**
 `all(db, q)` runs `q` on `db` and returns its rows.
 
 ## Examples
@@ -142,7 +183,7 @@ let list = db->Query.all(users->Query.filter(u => u.age >= 18))?
 ```
 */
 pub let all = (db: Sql.t<'d>, q: query<'a>): result<array<'a>, Sql.sqlError> => {
-  let found = Sql.execute(db, sqlOf(db, q.queryNumber, false), q.queryArgs)?
+  let found = Sql.execute(db, sqlOf(db, q.queryNumber, 0), q.queryArgs)?
   rowsOf(found)
 }
 
@@ -156,10 +197,48 @@ let user = db->Query.first(users->Query.filter(u => u.id == id))?
 ```
 */
 pub let first = (db: Sql.t<'d>, q: query<'a>): result<option<'a>, Sql.sqlError> => {
-  let found = Sql.execute(db, sqlOf(db, q.queryNumber, true), q.queryArgs)?
+  let found = Sql.execute(db, sqlOf(db, q.queryNumber, 1), q.queryArgs)?
   let rows: array<'a> = rowsOf(found)?
   Ok(rows->Array.at(0))
 }
+
+/**
+`run(db, q)` runs `q` on `db` and returns how many rows it wrote: those `insert`, `update` or `delete` wrote, and 0 for a query that only reads. The rows are not given back.
+
+## Examples
+
+```hex ignore
+let removed = db->Query.run(
+  sessions->Query.filter(s => s.expires < now)->Query.delete,
+)?
+```
+*/
+pub let run = (db: Sql.t<'d>, q: query<'a>): result<int, Sql.sqlError> => {
+  let done = Sql.execute(db, sqlOf(db, q.queryNumber, 2), q.queryArgs)?
+  Ok(done.rowsAffected)
+}
+
+// A `Date.t` as a column holds it (T182): ISO 8601 text in UTC with
+// milliseconds, as `Date.toISOString` writes it (D102), which Postgres
+// reads into a `timestamptz`.
+let ofDate = (d: Date.t): Sql.value => Sql.Text(Date.toISOString(d))
+
+// A `Date.t` from a column: the milliseconds since 1970 that Postgres
+// gives (`Dialect::read_date`), or the text SQLite stores.
+let dateAt = (v: Sql.value, column: string): result<Date.t, Sql.sqlError> =>
+  switch v {
+  | Sql.Int(ms) => Ok(Date.fromTime(ms))
+  | Sql.Text(text) =>
+    switch Date.fromString(text) {
+    | Some(d) => Ok(d)
+    | None => Error(Sql.Decode(`column ${column} holds "${text}", which is not a date`))
+    }
+  | Sql.Null => {
+    let hint = "make the field an `option` to read NULL"
+    Error(Sql.Decode(`column ${column} holds NULL, not a date; ${hint}`))
+  }
+  | _ => Error(Sql.Decode(`column ${column} does not hold a date`))
+  }
 
 // The value of column `i` of a row, for the readers `rowsOf` writes.
 let cellAt = (

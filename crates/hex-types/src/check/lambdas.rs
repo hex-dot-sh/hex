@@ -28,11 +28,12 @@ pub struct QueryInfo {
 }
 
 /// Where a query is built: which one, and the expressions the program
-/// computes there for its parameters, in order.
+/// computes there for its parameters, in order, each with the fields to
+/// take from its value (none for the value itself; T182).
 #[derive(Clone, Debug)]
 pub struct QueryUse {
     pub query: usize,
-    pub params: Vec<Span>,
+    pub params: Vec<(Span, Vec<String>)>,
 }
 
 /// The tree of one call being built: the spans of its nodes so far.
@@ -60,10 +61,7 @@ impl Checker<'_> {
                 crate::query::tree::Literal::Int(1),
             ));
             self.out.queries.push(QueryInfo {
-                compiled: Compiled {
-                    rows,
-                    first: crate::query::Query::Rows(first),
-                },
+                compiled: Compiled::of(rows, crate::query::Query::Rows(first)),
                 places: Vec::new(),
             });
             self.out.computed.insert(
@@ -188,7 +186,7 @@ impl Checker<'_> {
                     places: build.places.clone(),
                 });
                 let params = (read.params.iter())
-                    .map(|id| build.places[id.0 as usize])
+                    .map(|taken| (build.places[taken.node.0 as usize], taken.path.clone()))
                     .collect();
                 self.out.query_uses.insert(
                     expr.span,
@@ -307,10 +305,9 @@ impl Checker<'_> {
                 NodeKind::Field(Box::new(value), name.text.clone())
             }
             ExprKind::Function(function) => self.lambda(expr, function, build, reader),
-            ExprKind::Record {
-                spread: Some(_), ..
-            } => NodeKind::Other("a record with `...`"),
-            ExprKind::Record { fields, .. } => self.record_node(expr, fields, build, reader),
+            ExprKind::Record { spread, fields } => {
+                self.record_node(expr, spread.as_deref(), fields, build, reader)
+            }
             ExprKind::Tuple(items) => NodeKind::Tuple(
                 items
                     .iter()
@@ -408,19 +405,21 @@ impl Checker<'_> {
             let ParamKind::Positional { pattern, .. } = &param.kind else {
                 return NodeKind::Other("a lambda with a labeled parameter");
             };
-            let name = match &pattern.kind {
-                PatternKind::Var(name) => name,
+            let (name, id) = match &pattern.kind {
+                PatternKind::Var(name) => match self.res.bindings.get(&name.span) {
+                    Some(id) => (name.text.clone(), *id),
+                    None => return NodeKind::Other("a lambda"),
+                },
+                // `_ => row`: a parameter nothing names.
+                PatternKind::Wildcard => ("_".to_string(), DefId(u32::MAX)),
                 _ => return NodeKind::Other("a lambda whose parameter is a pattern"),
-            };
-            let Some(id) = self.res.bindings.get(&name.span).copied() else {
-                return NodeKind::Other("a lambda");
             };
             ids.push(id);
             let ty = match types.get(i) {
                 Some(ty) => self.type_shape(ty),
                 None => TypeShape::Unknown,
             };
-            params.push((name.text.clone(), ty));
+            params.push((name, ty));
         }
         build.scopes.push(ids);
         let body = self.node(&function.body, build, reader);
@@ -428,16 +427,18 @@ impl Checker<'_> {
         NodeKind::Lambda(Box::new(Lambda { params, body }))
     }
 
+    /// A record literal, with its fields in the order its type declares
+    /// them: one left out is `None` when it is optional, or the field of
+    /// the record after `...` (`{...u, name: "Bo"}`, T182). An optional
+    /// field given an `option` (`name: ?nick`) is that `option`.
     fn record_node(
         &mut self,
         expr: &Expr,
+        spread: Option<&Expr>,
         fields: &[RecordField],
         build: &mut Build,
         reader: &QueryReader,
     ) -> NodeKind {
-        if fields.iter().any(|f| f.optional) {
-            return NodeKind::Other("a record with `?`");
-        }
         // The fields in the order the record's type declares them.
         let declared: Vec<(String, bool, Type)> = match self.out.expr_types.get(&expr.span).cloned()
         {
@@ -466,6 +467,7 @@ impl Checker<'_> {
             },
             None => Vec::new(),
         };
+        let base = spread.map(|s| self.node(s, build, reader));
         let mut out = Vec::new();
         for (name, optional, field_ty) in &declared {
             match fields.iter().find(|f| &f.name.text == name) {
@@ -487,6 +489,20 @@ impl Checker<'_> {
                     out.push((name.clone(), node));
                 }
                 None => {
+                    let full = if *optional {
+                        Type::Con(TyCon::Option, vec![field_ty.clone()])
+                    } else {
+                        field_ty.clone()
+                    };
+                    if let (Some(base), Some(spread)) = (&base, spread) {
+                        // The field of the record after `...`.
+                        let id = NodeId(build.places.len() as u32);
+                        build.places.push(spread.span);
+                        let ty = self.type_shape(&full);
+                        let kind = NodeKind::Field(Box::new(base.clone()), name.clone());
+                        out.push((name.clone(), Node { id, ty, kind }));
+                        continue;
+                    }
                     // An optional field left out is `None`.
                     let id = NodeId(build.places.len() as u32);
                     build.places.push(expr.span);

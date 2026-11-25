@@ -2232,7 +2232,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   - Postgres menolak id yang diberi ke kolom `generated always`, padahal
     tipe insert membolehkannya. Ini diputuskan untuk T182 (D181
     pertanyaan (a)).
-- [ ] **T182: `insert`, `update`, `delete` dan eksekusi** (D102):
+- [x] **T182: `insert`, `update`, `delete` dan eksekusi** (D102):
   `Query.all`, `first` dan `run` di atas `Sql.execute` (D95), dengan
   `returning`, di dalam `Sql.transaction`. Ketiganya menerima
   `Sql.t<'d>`, dan dialeknya dari tipe itu (D140 rincian 5); database
@@ -2244,6 +2244,47 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   yang sama di `hex/sqlite` dan `hex/postgres` (Docker), satu query yang
   dijalankan di keduanya dalam satu program, dan snapshot error untuk
   database tanpa dialek.
+
+  Catatan hasil (2026-11-25; rinciannya diusulkan di D182):
+  - `insert(table, row)`, `update(q, f)` dan `delete(q)` adalah pembuat
+    query, terakhir di rangkaian. Checker memberi baris `insert` tipe
+    insert tabelnya. `update` dan `delete` hanya sesudah `filter` pada
+    tabel.
+  - Baris insert adalah satu nilai, dan setiap field-nya parameter
+    (lapisan refleksi: `Taken`, nilai atau field menurut path). Kolom
+    yang diisi database ditulis `coalesce($n, default)`, jadi `None`
+    berarti default dan satu teks SQL cukup.
+  - Lambda `update` membaca `{...u, f: v}`, `_ => row` dan `f: ?opt`.
+    Kolom `@autoIncrement` tidak boleh berubah.
+  - Setiap tulisan memberi kembali barisnya (`returning`); `Query.run`
+    memberi banyak baris yang ditulis (0 untuk select), lewat teks tanpa
+    `returning`. `count` dan `exists` tetap pembuat query, dijalankan
+    dengan `Query.first` (D180 (c)).
+  - `Date.t` dikirim sebagai teks ISO, dan dibaca dari Postgres sebagai
+    milidetik (`extract(epoch ...)`) dan dari SQLite sebagai teks ISO.
+  - D181: field `@autoIncrement` keluar dari tipe insert, dan setiap
+    koneksi SQLite menyalakan `pragma foreign_keys = on`.
+  - **Test:** `query__writes_per_dialect` dan `query__write_errors`
+    (snapshot SQL dan error), `check__tables_fill_in_numbers_and_times`
+    (id tidak ada di tipe insert), `foreign_keys_hold` di runtime, e2e
+    `queries_write_rows` (CRUD di SQLite: isi otomatis, transaksi,
+    `Cascade`, `SetNull`, error unik dan foreign key, `Date.t`) dan
+    `a_query_needs_a_database_with_a_dialect` (snapshot, juga `run`,
+    tulisan dan fungsi generik), dan
+    `postgres_and_sqlite_write_the_same_rows` (satu program menjalankan
+    CRUD yang sama di PostgreSQL 17 dan SQLite, dengan baris yang sama,
+    lewat `scripts/postgres.sh`).
+  - **Cek** (2026-11-25, macOS):
+    - `cargo fmt`, `cargo clippy` dan `cargo test` penuh lolos (951
+      test), termasuk e2e yang diulang dengan `--release` (LLVM);
+    - `scripts/postgres.sh` lolos di PostgreSQL 17 (empat test, termasuk
+      CRUD di PostgreSQL dan SQLite dalam satu program);
+    - `bench/check.sh --stats-only`: tidak ada regresi. A/B benchmark
+      `db` tidak dijalankan: loop berwaktunya satu `select` lewat
+      `Sql.execute` atas tabel tanpa foreign key, dan `pragma` hanya
+      jalan sekali per koneksi;
+    - runtime tersentuh: `scripts/linux.sh --quick` di Linux arm64 lolos
+      (`CARGO_BUILD_JOBS=2`).
 - [ ] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
   - `Postgres.schema("nama", [tabel, ...])` dan `Sqlite.schema` memberi
     `Query.schema<'d>`. Skema harus `let` di tingkat modul, dengan nama

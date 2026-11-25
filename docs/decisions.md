@@ -88,8 +88,9 @@ Masih di sini (2026-11-14):
 | D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b) (T238 selesai) |
 | D178 | diputuskan | rincian T238 (atribut pendek; T238 selesai) |
 | D179 | diputuskan | rincian `Query.Table` (T179 selesai); T239: `@name` wajib untuk `type t`, `@autoIncrement`, `@defaultNow`, `@onDelete` |
-| D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` ditinjau di T182 |
-| D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 |
+| D180 | diputuskan | rincian `Query` dan lambda (T180 selesai); `count`/`exists` tetap pembuat query (T182, D182) |
+| D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 (selesai) |
+| D182 | diusulkan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); `Query.one` dan `delete` sesudah `take` terbuka |
 
 ---
 
@@ -5587,3 +5588,99 @@ Masih di sini (2026-11-14):
   `autoincrement`, dicatat di stdlib §6; (d) `Sqlite.connect`
   menyalakan `pragma foreign_keys = on` di T182. Stdlib §6 dan reference
   §8 sudah ditulis begitu.
+
+## [2026-11-25] D182. Rincian penulisan dan eksekusi `Query` (T182)
+- **Konteks:** T182 membuat `insert`, `update` dan `delete`, dan
+  menjalankan query dengan `Query.all`, `first` dan `run` di atas
+  `Sql.execute` (D95, D102, D140 rincian 5), juga di dalam
+  `Sql.transaction`. Dari D181 dikerjakan juga: field `@autoIncrement`
+  tidak ada di tipe insert, dan `Sqlite.connect` menyalakan `pragma
+  foreign_keys = on`. Stdlib §6 menyebut ketiga pembuat query dan ketiga
+  yang menjalankan, tetapi tidak tipe dan bentuknya. Rincian di bawah
+  tidak disebut spec, D102 atau D180, dan T182 mengerjakannya seperti
+  ini.
+- **1. Tipe.**
+  - `insert: (table<'a>, 'r) => query<'a>`. Parameter tidak bisa menyebut
+    "tipe insert dari `'a`", jadi checker memberi argumen kedua tipe
+    insert tabelnya (`userInsert`) sebagai petunjuk dan mengeceknya.
+    Dengan begitu `Query.insert(users, {email})` adalah literal tipe
+    insert, sesuai D179 poin 6, dan baris bertipe lain adalah error tipe
+    biasa. Di M7, tipe insert bisa menjadi associated type (D179 poin
+    3).
+  - `update: (query<'a>, 'a => 'a) => query<'a>` dan `delete: query<'a>
+    => query<'a>`.
+  - Ketiganya pembuat query, seperti tertulis di spec. Ketiganya harus
+    terakhir di rangkaian; yang menyambungnya adalah error yang menyuruh
+    menjalankannya lebih dulu. `update` dan `delete` hanya boleh sesudah
+    `Query.filter` pada tabel. `sortBy`, `take`, `skip` atau `map`
+    sebelumnya adalah error, karena SQLite dan Postgres tidak punya
+    `delete ... limit` yang sama.
+- **2. Baris yang di-insert** adalah satu nilai, yang dihitung program
+  sekali di tempat query dibuat. Setiap field tipe insert menjadi satu
+  parameter. Lapisan refleksi mendapat `Taken`: parameter adalah nilai
+  sebuah node `Outer`, atau field-nya menurut path (`row.email`).
+  - Kolom yang diisi database (`@uuid`, `@default`, `@defaultNow`)
+    ditulis `coalesce($n, <default>)`, jadi `None` berarti default-nya,
+    dan satu teks SQL cukup untuk semua baris. Opsi lain: satu teks per
+    kombinasi field yang diberi, atau kata kunci `default`, yang tidak
+    bisa dipakai di dalam ekspresi.
+  - Kolom `@autoIncrement` tidak ditulis sama sekali (D181 (a)).
+- **3. Lambda `update`** dibaca seperti lambda `filter`, dengan tambahan:
+  - `{...u, name: "Bo"}`: field yang tidak ditulis diambil dari record
+    sesudah `...`. Kalau record itu nilai dari luar, field-nya menjadi
+    parameter dengan path;
+  - `_ => row` mengganti semua kolom dengan field `row`;
+  - field opsional yang diberi `option` (`seenAt: ?None`).
+  
+  Kolom yang nilainya kolom itu sendiri tidak ditulis di `set`. Update
+  yang tidak mengubah kolom apa pun adalah error. Mengubah kolom
+  `@autoIncrement` juga error, karena Postgres menolaknya (`generated
+  always`); bantuannya menyarankan `r => {...row, id: r.id}`.
+- **4. `returning`.** Setiap tulisan memberi kembali baris yang ditulis,
+  sebagai baris tabelnya. Jadi `Query.all` memberi semua baris itu, dan
+  `Query.first` memberi baris pertama (insert: `Some(baris)`).
+  - `Query.sqlOf(db, nomor, mode)` sekarang punya tiga teks: untuk `all`
+    (0), `first` (1) dan `run` (2). Untuk select, `run` sama dengan
+    `all`; untuk tulisan, `run` tanpa `returning`.
+- **5. `Query.run(db, q): result<int, Sql.sqlError>`** memberi banyaknya
+  baris yang ditulis query (`rowsAffected`), dan 0 untuk query yang
+  hanya membaca. Kedua driver memang memberi 0 untuk select. Baris tidak
+  diberi kembali.
+- **6. `count` dan `exists` (D180 (c)).** Spec menyebutnya pembuat query,
+  jadi tetap begitu, dan dijalankan dengan `Query.first`:
+  `db->Query.first(q->Query.count)` memberi `Some(n)`. Stdlib §6 sekarang
+  menulisnya.
+- **7. `Date.t`.**
+  - Sebagai parameter: teks ISO 8601 UTC dengan milidetik
+    (`Date.toISOString`), sama dengan yang disimpan SQLite (D102).
+    Postgres membacanya sebagai `$n::timestamptz`.
+  - Saat dibaca: Postgres menulis kolom `Date.t` di select terluar dan
+    di `returning` sebagai `floor(extract(epoch from kolom) *
+    1000)::bigint`, yaitu milidetik sejak 1970. Hasilnya tidak bergantung
+    pada `TimeZone` dan `DateStyle` sesi, dan mikrodetik dari `now()`
+    dibulatkan ke bawah seperti `Date.t`. SQLite memberi teksnya, dibaca
+    dengan `Date.fromString`. Keduanya lewat `Query.dateAt` dan
+    `Query.ofDate`, dan antarmuka dialek mendapat `read_date`.
+  - Error "comes with T182" untuk parameter dan kolom `Date.t` hilang.
+- **8. Foreign key di SQLite.** `pragma foreign_keys = on` dijalankan di
+  setiap koneksi yang dibuka runtime, di samping `busy_timeout`.
+- **9. Database tanpa dialek.** `Query.run` juga error di pemanggilannya,
+  seperti `all` dan `first` (D180 poin 9). Di fungsi generik, error
+  menunjuk pemanggilan di fungsi itu, sekali, untuk instance dengan
+  database tanpa dialek.
+- **Pertanyaan:**
+  - **(a) Satu baris pasti.** `Query.first` atas `count`, `exists` dan
+    `insert` selalu `Some`, jadi program menulis `switch` atau `let ...
+    else` yang cabang `None`-nya tidak pernah jalan. Opsi:
+    - (i) biarkan (dikerjakan);
+    - (ii) tambah `Query.one(db, q): result<'a, Sql.sqlError>` untuk query
+      yang memberi tepat satu baris, dengan `Decode` kalau tidak ada; ini
+      menambah nama di luar spec;
+    - (iii) `count` dan `exists` menjadi yang menjalankan query, dan
+      kalimat spec diubah.
+  - **(b) `update` dan `delete` sesudah `take` atau `sortBy`** (misalnya
+    menghapus 100 baris tertua) bisa ditulis `where <key> in (select
+    ...)`. Opsi: sesudah T181, atau tidak.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T182; (a)
+  (i) sampai ada program yang membutuhkan (ii); (b) sesudah T181.
+- **Status:** diusulkan (T182, 2026-11-25).

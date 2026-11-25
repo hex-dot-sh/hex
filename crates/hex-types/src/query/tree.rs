@@ -13,14 +13,40 @@ pub enum Query {
     Count(Select),
     /// Whether the select has a row: one row, one `bool`.
     Exists(Select),
+    /// Rows written to a table (T182), and those rows given back.
+    Write(Write),
 }
 
-impl Query {
-    pub fn select(&self) -> &Select {
-        match self {
-            Query::Rows(s) | Query::Count(s) | Query::Exists(s) => s,
-        }
-    }
+/// `insert`, `update` or `delete` on one table (T182).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Write {
+    pub table: String,
+    pub action: Action,
+    /// The rows `update` and `delete` write: all must hold.
+    pub filters: Vec<Expr>,
+    /// The rows written, given back as the table's row (`returning`); none
+    /// for `Query.run`, which only counts them.
+    pub returning: Option<Row>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// One row, by column: a column whose value is [`Expr::Null`] is left
+    /// out, so the database fills it in.
+    Insert(Vec<Insert>),
+    /// The columns changed, with their new values, in order.
+    Update(Vec<(String, Expr)>),
+    Delete,
+}
+
+/// A column of an inserted row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Insert {
+    pub column: super::table::Column,
+    /// Its value: when the column has a default and the value may be
+    /// NULL (an optional field of the insert type), NULL means the
+    /// default.
+    pub value: Expr,
 }
 
 #[derive(Clone, Debug, PartialEq)]

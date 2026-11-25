@@ -13866,28 +13866,57 @@ fn queries_are_written_for_the_dialect_of_the_database() {
 
 #[test]
 fn a_query_needs_a_database_with_a_dialect() {
-    // T180 (D140 point 5): `Query` on a database whose driver the compiler
-    // knows no dialect for is an error where it runs.
+    // T180, T182 (D140 point 5): `Query.all`, `first` and `run` on a
+    // database whose driver the compiler knows no dialect for is an error
+    // where it runs, also through a function generic in the database and
+    // for a query that writes.
     let dir = workdir("querynodialect");
     let file = dir.join("app.hex");
     std::fs::write(
         &file,
         format!(
-            "@deriving(Query.Table)\ntype item = {{@primary id: int}}\n\
+            "@deriving(Query.Table)\ntype item = {{@primary id: int, name: string}}\n\
              type mine = Mine\n{PRINTING_DATABASE}\n\
+             let save = (db: Sql.t<'d>, name: string) =>\n  \
+               db->Query.run(Query.insert(item, {{id: 1, name}}))\n\
              pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {{\n  \
                let db: Sql.t<mine> = printing(\"mine\")\n  \
-               let _ = db->Query.all(item)?\n  Ok()\n}}\n"
+               let _ = db->Query.all(item)?\n  \
+               let _ = db->Query.first(item->Query.filter(i => i.id > 1)->Query.delete)?\n  \
+               let _ = save(db, \"a\")?\n  \
+               let lite: Sqlite.t = printing(\"sqlite\")\n  \
+               let _ = save(lite, \"b\")?\n  Ok()\n}}\n"
         ),
     )
     .unwrap();
     let built = hex_build(&dir, &file);
     let (_, stderr) = text(&built);
     assert!(!built.status.success());
-    assert!(
-        stderr.contains("error: `Query` cannot run on a `Sql.t<mine>`\n")
-            && stderr.contains("app.hex:17:11"),
-        "{stderr}"
+    insta::assert_snapshot!(stderr.replace(&dir.display().to_string(), "<dir>"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queries_write_rows() {
+    // T182 (D102, D181): the rows of `query_cases/crud.hex`, written and
+    // read on SQLite: what the database fills in, `insert`, `update` and
+    // `delete` with `Query.all`, `first` and `run`, in transactions, a
+    // `Date.t`, the errors a database gives, and foreign keys, which
+    // `Sqlite.connect` turns on (`Cascade` and `SetNull`).
+    // `scripts/postgres.sh` runs the same on PostgreSQL and SQLite in one
+    // program (`postgres_and_sqlite_write_the_same_rows` in `package.rs`).
+    let dir = workdir("querycrud");
+    std::fs::write(dir.join("crud.hex"), include_str!("query_cases/crud.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
+           for line in Crud.crud(db)? { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        include_str!("query_cases/crud.expected")
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

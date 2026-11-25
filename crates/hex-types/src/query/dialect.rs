@@ -3,7 +3,8 @@
 //! type of a column, what fills a column the database fills in, the checks
 //! a type needs, how a literal is written, the `returning` clause, and for
 //! the queries of `Query` (T180) parameters, `==` on NULL, sorting by
-//! bytes, `limit`, `exists` and the functions of strings. The rest is
+//! bytes, `limit`, `exists`, the functions of strings and how a `Date.t`
+//! is read (T182). The rest is
 //! written once: the DDL of a table here ([`create_table`]) for `hex db`
 //! (T183), and the queries in [`super::sql`]. A new dialect
 //! implements the trait and touches nothing else, as the test dialect
@@ -53,10 +54,17 @@ pub trait Dialect {
         }
     }
 
-    /// The clause that gives back `columns` of the rows a statement wrote.
-    fn returning(&self, columns: &[&str]) -> String {
-        let names: Vec<String> = columns.iter().map(|c| self.quote(c)).collect();
-        format!("returning {}", names.join(", "))
+    /// The clause that gives back `columns` (written already) of the rows
+    /// a statement wrote.
+    fn returning(&self, columns: &[String]) -> String {
+        format!("returning {}", columns.join(", "))
+    }
+
+    /// The column `expr` of type `Date.t` as the program reads it (T182):
+    /// as stored by default, ISO 8601 text in UTC with milliseconds
+    /// (D102).
+    fn read_date(&self, expr: &str) -> String {
+        expr.to_string()
     }
 
     // The queries of `Query` (T180, `super::sql`).
@@ -192,6 +200,12 @@ impl Dialect for Postgres {
         format!("{value}::text")
     }
 
+    fn read_date(&self, expr: &str) -> String {
+        // The milliseconds since 1970, whatever the session's time zone
+        // and date style; `now()` has microseconds, which `Date.t` drops.
+        format!("floor(extract(epoch from {expr}) * 1000)::bigint")
+    }
+
     fn func(&self, func: Func, args: &[String], literals: &[Option<&str>]) -> Option<String> {
         // A literal pattern is a `like`, which an index on the column (in
         // bytes, `collate "C"`) serves; a parameter is a function of it.
@@ -317,6 +331,15 @@ impl Dialect for Sqlite {
     }
 }
 
+/// What fills `column` when a row leaves it out: what the database
+/// generates, or its `@Query.Table.default`.
+pub fn default_of(dialect: &dyn Dialect, column: &Column) -> Option<String> {
+    match dialect.generated(column) {
+        Some(fill) => Some(fill),
+        None => column.default.as_ref().map(|value| dialect.literal(value)),
+    }
+}
+
 /// The definition of `column` in `create table`.
 pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
     let mut parts = vec![dialect.quote(&column.name), dialect.column_type(column)];
@@ -332,10 +355,8 @@ pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
     if column.unique {
         parts.push("unique".to_string());
     }
-    if let Some(fill) = dialect.generated(column) {
+    if let Some(fill) = default_of(dialect, column) {
         parts.push(format!("default {fill}"));
-    } else if let Some(value) = &column.default {
-        parts.push(format!("default {}", dialect.literal(value)));
     }
     let mut checks = dialect.checks(column);
     if let ColumnKind::Enum(constructors) = &column.kind {
@@ -478,7 +499,7 @@ mod tests {
              \"DONE\"]) not null default 'Open' check (`state` in ('Open', 'Done'))\n);\n"
         );
         assert_eq!(
-            Backtick.returning(&["id", "name"]),
+            Backtick.returning(&["`id`".to_string(), "`name`".to_string()]),
             "returning `id`, `name`"
         );
         assert_eq!(Postgres.quote("a\"b"), "\"a\"\"b\"");

@@ -5577,7 +5577,14 @@ impl Checker<'_> {
         for arg in args {
             let (slot, value) = match &arg.kind {
                 ArgKind::Positional(value) => {
-                    let hint = if hint_error {
+                    // The row of `Query.insert(users, {...})` is the table's
+                    // insert type, which its parameter cannot name (T182).
+                    let insert = (slots.len() == 1)
+                        .then(|| self.insert_row_type(callee, &slots[0]))
+                        .flatten();
+                    let hint = if let Some(insert) = &insert {
+                        Some(insert.clone())
+                    } else if hint_error {
                         Some(Type::Error)
                     } else {
                         positional_params.get(slots.len()).map(|p| {
@@ -5595,6 +5602,9 @@ impl Checker<'_> {
                         })
                     };
                     let ty = self.maybe_hinted(value, hint.as_ref());
+                    if let Some(insert) = &insert {
+                        self.expect(&ty, value.span, insert, None);
+                    }
                     (Slot::Given(value.span, ty), Some(value))
                 }
                 ArgKind::Placeholder => match piped.take() {
@@ -6094,6 +6104,28 @@ impl Checker<'_> {
             )),
         };
         self.report(diagnostic);
+    }
+
+    /// The type of the row `Query.insert` takes, when `callee` is it and
+    /// `table`, its first argument, is the table of a record with
+    /// `@deriving(Query.Table)`: the insert type the derive made
+    /// (`userInsert`, T182).
+    fn insert_row_type(&mut self, callee: &Expr, table: &Slot) -> Option<Type> {
+        if !self.is_stdlib(callee, "Query", "insert") {
+            return None;
+        }
+        let Slot::Given(_, ty) = table else {
+            return None;
+        };
+        let Type::Con(TyCon::Named(_), args) = self.subst.resolve(ty) else {
+            return None;
+        };
+        let Some(Type::Con(TyCon::Named(row), _)) = args.first().map(|a| self.subst.resolve(a))
+        else {
+            return None;
+        };
+        let insert = *self.out.derived_types.get(&(row, "insert".to_string()))?;
+        Some(Type::Con(TyCon::Named(insert), Vec::new()))
     }
 
     /// Whether `callee` names the stdlib function `module.name`: the one

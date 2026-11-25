@@ -36,6 +36,8 @@ enum Form {
     Bytes,
     Option(Type),
     Variant(Vec<DefId>),
+    /// `Date.t`, which only `Query` writes and reads (T182).
+    Date,
 }
 
 /// One function of the SQL form of a type.
@@ -60,6 +62,9 @@ impl Lowerer<'_> {
     }
 
     fn sql_form(&self, ty: &Type) -> Option<Form> {
+        if self.is_date(ty) {
+            return Some(Form::Date);
+        }
         Some(match ty {
             Type::Con(TyCon::Int, _) => Form::Int,
             Type::Con(TyCon::Float, _) => Form::Float,
@@ -174,6 +179,7 @@ impl Builder<'_, '_> {
             Form::Bool => self.sql_call("ofBool", &[value], at),
             Form::String => self.sql_call("ofText", &[value], at),
             Form::Bytes => self.sql_call("ofBlob", &[value], at),
+            Form::Date => self.query_call("ofDate", &[value], at),
             Form::Option(inner) => {
                 let writer = self.cx.sql_codec(Role::Write, &inner, at);
                 let param = self.cx.ty(&inner, at);
@@ -226,6 +232,7 @@ impl Builder<'_, '_> {
             Form::Bool => self.sql_call("boolAt", &[value, column], at),
             Form::String => self.sql_call("textAt", &[value, column], at),
             Form::Bytes => self.sql_call("blobAt", &[value, column], at),
+            Form::Date => self.query_call("dateAt", &[value, column], at),
             Form::Option(inner) => {
                 let reader = self.cx.sql_codec(Role::Read, &inner, at);
                 let f = self.closure_of(reader, &[Ty::Obj, Ty::Obj]);
@@ -330,6 +337,17 @@ impl Builder<'_, '_> {
             return None;
         };
         self.cx.checked.sql.get(id).cloned()
+    }
+
+    /// A call of the function `name` of `hex/Query.hex` without type
+    /// parameters.
+    fn query_call(&mut self, name: &str, args: &[VarId], at: Span) -> VarId {
+        let Some(func) = self.cx.stdlib_instance("Query", name, &Type::Error, at) else {
+            self.cx.unsupported(&format!("`Query.{name}`"), "T182", at);
+            return self.unit();
+        };
+        let ret = self.cx.program.functions[func.0 as usize].ret;
+        self.let_(ret, Value::Call(func, args.to_vec()))
     }
 
     /// A call of the function `name` of `hex/Sql.hex` without type

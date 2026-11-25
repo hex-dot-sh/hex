@@ -13,7 +13,8 @@ fn ddl(text: &str, dialect: &dyn Dialect) -> String {
     let parsed = parse(&file);
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
-    let errors: Vec<String> = (res.diagnostics.iter())
+    let errors: Vec<String> = (parsed.diagnostics.iter())
+        .chain(&res.diagnostics)
         .chain(&checked.diagnostics)
         .map(|d| d.render(&file))
         .collect();
@@ -129,7 +130,8 @@ fn queries(text: &str) -> String {
     let parsed = parse(&file);
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
-    let errors: Vec<String> = (res.diagnostics.iter())
+    let errors: Vec<String> = (parsed.diagnostics.iter())
+        .chain(&res.diagnostics)
         .chain(&checked.diagnostics)
         .map(|d| d.render(&file))
         .collect();
@@ -140,8 +142,15 @@ fn queries(text: &str) -> String {
     for (span, used) in uses {
         let info = &checked.queries[used.query];
         let source = &text[span.start as usize..span.end as usize];
-        let params: Vec<&str> = (used.params.iter())
-            .map(|p| &text[p.start as usize..p.end as usize])
+        // A field of a value is written after it: `row.email`.
+        let params: Vec<String> = (used.params.iter())
+            .map(|(p, path)| {
+                let mut written = text[p.start as usize..p.end as usize].to_string();
+                for name in path {
+                    written = format!("{written}.{name}");
+                }
+                written
+            })
             .collect();
         out.push_str(&format!("{source}\n"));
         if !params.is_empty() {
@@ -150,6 +159,11 @@ fn queries(text: &str) -> String {
         for dialect in [&Postgres as &dyn Dialect, &Sqlite] {
             let rows = write(dialect, &info.compiled.rows).expect("written");
             out.push_str(&format!("  {:9} {rows}\n", format!("{}:", dialect.name())));
+            // `Query.run` writes without giving the rows back (T182).
+            let run = write(dialect, &info.compiled.run).expect("written");
+            if run != rows {
+                out.push_str(&format!("  {:9} {run}\n", "run:"));
+            }
         }
         out.push('\n');
     }
@@ -162,7 +176,8 @@ fn errors(text: &str) -> String {
     let parsed = parse(&file);
     let res = resolve(&parsed.module);
     let checked = check(&parsed.module, &res);
-    (res.diagnostics.iter())
+    (parsed.diagnostics.iter())
+        .chain(&res.diagnostics)
         .chain(&checked.diagnostics)
         .map(|d| d.render(&file))
         .collect::<Vec<_>>()
@@ -323,4 +338,83 @@ fn an_error_of_one_dialect_names_it() {
     let wrong = write(&Plain, &info.compiled.rows).unwrap_err();
     let span = info.places[wrong.at.0 as usize];
     insta::assert_snapshot!(wrong.diagnostic(span).render(&file));
+}
+
+/// The tables of T182's writes: every way a column is filled in, and a
+/// date.
+const WRITES: &str = r#"type status = Active | Deleted
+
+@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary @uuid id: string,
+  @unique email: string,
+  @maxLength(12) name?: string,
+  @default(Active) status: status,
+  @defaultNow joined: Date.t,
+}
+
+@deriving(Query.Table)
+@name("posts")
+type post = {
+  @primary @autoIncrement id: int,
+  @references(user) @onDelete(Cascade) author: string,
+  title: string,
+  @default(0) likes: int,
+  seenAt?: Date.t,
+}
+"#;
+
+#[test]
+fn writes_per_dialect() {
+    // T182 (D102, D181): `insert` takes a row of the insert type, each
+    // field a parameter; a field the database fills in is `coalesce`d with
+    // its default, and one it always numbers is not written at all.
+    // `update` sets what its lambda changes (with `...`), `delete` the
+    // rows its filters choose; each gives the rows back (`returning`),
+    // with a `Date.t` read as milliseconds in Postgres, except for
+    // `Query.run` (`run:`). A `Date.t` from outside is a parameter.
+    let program = format!(
+        "{WRITES}{}",
+        r#"
+let add = (row: userInsert) => Query.insert(users, row)
+let literal = users->Query.insert({email: "ana@example.com", name: "Ana"})
+let post = (author: string) => Query.insert(posts, {author, title: "Hi"})
+let rename = (id: string, name: string) =>
+  users->Query.filter(u => u.id == id)->Query.update(u => {...u, name, status: Deleted})
+let like = posts->Query.filter(p => p.likes < 10)->Query.update(p => {...p, likes: p.likes + 1, seenAt: ?None})
+let move = (from: string, target: string, at: Date.t) =>
+  posts->Query.filter(p => p.author == from)->Query.update(p => {...p, author: target, seenAt: at})
+let replace = (fresh: user) => users->Query.filter(u => u.id == fresh.id)->Query.update(_ => fresh)
+let spread = (fresh: post) => posts->Query.update(p => {...fresh, id: p.id})
+let purge = (since: Date.t) => users->Query.filter(u => u.joined < since)->Query.delete
+let all = posts->Query.delete
+let recent = (since: Date.t) => users->Query.filter(u => u.joined >= since)->Query.sortBy(u => u.joined, Query.Desc)
+let dates = posts->Query.map(p => (p.seenAt, p.title))
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+#[test]
+fn write_errors() {
+    // T182: what `insert`, `update` and `delete` cannot write is an error
+    // at the expression; a row of another type is a type error.
+    let program = format!(
+        "{WRITES}{}",
+        r#"
+let a = (p: post) => Query.insert(posts, p)
+let b = (row: postInsert) => posts->Query.filter(p => p.likes > 1)->Query.insert(row)
+let c = posts->Query.take(3)->Query.delete
+let d = posts->Query.sortBy(p => p.likes, Query.Asc)->Query.update(p => {...p, likes: 0})
+let e = posts->Query.map(p => {...p, likes: 0})->Query.delete
+let f = posts->Query.update(p => p)
+let g = posts->Query.update(p => {...p, id: p.id + 1})
+let h = posts->Query.delete->Query.count
+let i = posts->Query.update(p => {...p, title: String.trim(p.title)})
+let j = (row: postInsert) => Query.insert(posts, row)->Query.filter(p => p.likes > 1)
+let k = (fresh: post) => posts->Query.update(_ => fresh)
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
 }

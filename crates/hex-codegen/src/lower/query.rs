@@ -6,13 +6,17 @@
 //! - a chain is built as its number and the values of its parameters,
 //!   which the program computes where the chain is written; its lambdas
 //!   are never lowered;
-//! - `Query.sqlOf(db, id, first)` is a function per dialect, chosen by the
+//! - `Query.sqlOf(db, id, mode)` is a function per dialect, chosen by the
 //!   type of `db` (`Sql.t<Postgres.dialect>`), which gives the text of
-//!   query `id`; its body is written once every function is lowered,
+//!   query `id` for `all`, `first` or `run` (T182); its body is written
+//!   once every function is lowered,
 //!   with the text of each query in that dialect, so a query the dialect
 //!   cannot write is an error that names the dialect;
 //! - `Query.rowsOf(rs)` reads each row by position into its type: the
-//!   columns of a query are the leaves of its row, in order.
+//!   columns of a query are the leaves of its row, in order;
+//! - a parameter may be a field of a value the program computes, as each
+//!   column of a row to insert is (T182), and a `Date.t` is written and
+//!   read by `Query.ofDate` and `Query.dateAt`.
 
 use std::collections::HashMap;
 
@@ -25,7 +29,7 @@ use hex_types::{TyCon, Type};
 
 use super::arrays::I64;
 use super::sql::Role;
-use super::{Builder, Lowerer};
+use super::{slots, Builder, Lowerer};
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 /// A dialect the compiler writes queries for.
@@ -77,7 +81,7 @@ impl Lowerer<'_> {
             conv: Conv::Hex,
             params: vec![VarId(0), VarId(1)],
             ret: Ty::Obj,
-            vars: vec![I64, Ty::Bool],
+            vars: vec![I64, I64],
             body: Vec::new(),
             entry_cleanup: Vec::new(),
             borrowed: Vec::new(),
@@ -87,19 +91,19 @@ impl Lowerer<'_> {
     }
 
     /// Writes the bodies of the functions of [`Lowerer::query_sql_function`]:
-    /// the text of every query in their dialect, found by a binary search
-    /// on its number.
+    /// the texts of every query in their dialect, for `all`, `first` and
+    /// `run`, found by a binary search on its number.
     pub(super) fn write_query_sql(&mut self) {
         let checked = self.checked;
         for (func, dialect) in self.query_sql.clone() {
             let d = dialect.dialect();
-            let mut texts: Vec<Option<(String, String)>> = Vec::new();
+            let mut texts: Vec<Option<[String; 3]>> = Vec::new();
             for info in &checked.queries {
-                let rows = hex_types::query::sql::write(d, &info.compiled.rows);
-                let first = hex_types::query::sql::write(d, &info.compiled.first);
-                match (rows, first) {
-                    (Ok(rows), Ok(first)) => texts.push(Some((rows, first))),
-                    (Err(e), _) | (_, Err(e)) => {
+                let c = &info.compiled;
+                let write = |q| hex_types::query::sql::write(d, q);
+                match (write(&c.rows), write(&c.first), write(&c.run)) {
+                    (Ok(rows), Ok(first), Ok(run)) => texts.push(Some([rows, first, run])),
+                    (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
                         let span = info
                             .places
                             .get(e.at.0 as usize)
@@ -112,7 +116,7 @@ impl Lowerer<'_> {
             }
             let name = self.program.functions[func.0 as usize].name.clone();
             let mut builder = Builder::new(self, name, HashMap::new());
-            builder.vars = vec![I64, Ty::Bool];
+            builder.vars = vec![I64, I64];
             builder.query_texts(&texts, 0, texts.len());
             let (vars, body) = (builder.vars, builder.body);
             let target = &mut self.program.functions[func.0 as usize];
@@ -124,27 +128,36 @@ impl Lowerer<'_> {
 
 impl Builder<'_, '_> {
     /// Returns the text of the query whose number, `VarId(0)`, is in
-    /// `from..to`: the one for `first` when `VarId(1)` is set.
-    fn query_texts(&mut self, texts: &[Option<(String, String)>], from: usize, to: usize) {
+    /// `from..to`, for the mode `VarId(1)`: 0 for `all`, 1 for `first`, 2
+    /// for `run`.
+    fn query_texts(&mut self, texts: &[Option<[String; 3]>], from: usize, to: usize) {
         if to <= from {
             self.leave(Stmt::Unreachable);
             return;
         }
         if to - from == 1 {
-            let Some((rows, first)) = &texts[from] else {
+            let Some(written) = &texts[from] else {
                 self.leave(Stmt::Unreachable);
                 return;
             };
-            let (rows, first) = (rows.clone(), first.clone());
-            let (then, _) = self.nested(|s| {
-                let text = s.text_const(&first);
-                s.leave(Stmt::Return(text));
-            });
-            self.push(Stmt::If {
-                cond: VarId(1),
-                then,
-                else_: Vec::new(),
-            });
+            let [rows, first, run] = written.clone();
+            for (mode, text) in [(1, first), (2, run)] {
+                // A select is run as `all` runs it.
+                if text == rows {
+                    continue;
+                }
+                let n = self.let_(I64, Value::Const(Const::Int(mode)));
+                let is = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, VarId(1), n));
+                let (then, _) = self.nested(|s| {
+                    let text = s.text_const(&text);
+                    s.leave(Stmt::Return(text));
+                });
+                self.push(Stmt::If {
+                    cond: is,
+                    then,
+                    else_: Vec::new(),
+                });
+            }
             let text = self.text_const(&rows);
             self.leave(Stmt::Return(text));
             return;
@@ -163,23 +176,40 @@ impl Builder<'_, '_> {
     }
 
     /// The chain of `Query.*` calls `expr`: its number and the values of
-    /// its parameters, each written as a `Sql.value`.
+    /// its parameters, each written as a `Sql.value`. An expression is
+    /// computed once, also when several of its fields are parameters.
     pub(super) fn built_query(&mut self, expr: &Expr, used: &QueryUse) -> VarId {
         let ret = self.type_at(expr.span);
         let mut values = Vec::new();
-        for span in &used.params {
-            let Some(param) = find(expr, *span) else {
-                self.cx.unsupported("this parameter", "T180", *span);
-                return self.unit();
+        let mut computed: HashMap<Span, (VarId, Type)> = HashMap::new();
+        for (span, path) in &used.params {
+            let (mut value, mut ty) = match computed.get(span) {
+                Some(done) => done.clone(),
+                None => {
+                    let Some(param) = find(expr, *span) else {
+                        self.cx.unsupported("this parameter", "T180", *span);
+                        return self.unit();
+                    };
+                    let ty = self.type_at(*span);
+                    let value = self.expr(&param);
+                    computed.insert(*span, (value, ty.clone()));
+                    (value, ty)
+                }
             };
-            let param = &param;
-            let ty = self.type_at(*span);
-            if self.cx.is_date(&ty) {
-                self.cx
-                    .unsupported("a `Date.t` parameter of a query", "T182", *span);
-                return self.unit();
+            for name in path {
+                let Some((_, fields)) = self.cx.record(&ty) else {
+                    self.cx.unsupported("this parameter", "T182", *span);
+                    return self.unit();
+                };
+                let Some(i) = fields.iter().position(|f| &f.name == name) else {
+                    self.cx.unsupported("this parameter", "T182", *span);
+                    return self.unit();
+                };
+                let stored: Vec<Ty> = fields.iter().map(|f| self.cx.ty(&f.ty, *span)).collect();
+                let places = slots(&stored);
+                value = self.field(value, places[i], stored[i]);
+                ty = fields[i].ty.clone();
             }
-            let value = self.expr(param);
             let writer = self.cx.sql_codec(Role::Write, &ty, *span);
             values.push(self.let_(Ty::Obj, Value::Call(writer, vec![value])));
         }
@@ -194,7 +224,7 @@ impl Builder<'_, '_> {
     /// compiler knows no dialect for, which is reported here, where the
     /// program runs it (D140 point 5).
     pub(super) fn query_without_dialect(&mut self, name: &str, values: &[&Expr], at: Span) -> bool {
-        if !matches!(name, "all" | "first") || values.is_empty() {
+        if !matches!(name, "all" | "first" | "run") || values.is_empty() {
             return false;
         }
         let db = self.type_at(values[0].span);
@@ -225,7 +255,7 @@ impl Builder<'_, '_> {
         );
     }
 
-    /// `Query.sqlOf(db, id, first)`, for the dialect of `db`'s type.
+    /// `Query.sqlOf(db, id, mode)`, for the dialect of `db`'s type.
     pub(super) fn query_sql(&mut self, db: &Type, args: &[VarId], at: Span) -> VarId {
         let Some(dialect) = self.cx.dialect_of(db) else {
             self.no_dialect(db, at);
@@ -270,6 +300,7 @@ impl Builder<'_, '_> {
     /// column `next` on, as its leaves.
     fn read_by_position(&mut self, ty: &Type, next: &mut usize, path: &str, at: Span) -> VarId {
         let ty = self.cx.unfold(ty);
+        // A `Date.t` is one column, read by `Query.dateAt`.
         if !self.cx.is_date(&ty) {
             if let Type::Tuple(items) = &ty {
                 let mut parts = Vec::new();
@@ -290,9 +321,6 @@ impl Builder<'_, '_> {
                 }
                 return self.construct_fields(tag, parts);
             }
-        } else {
-            self.cx
-                .unsupported("reading a `Date.t` from a query", "T182", at);
         }
         let index = self.let_(I64, Value::Const(Const::Int(*next as i128)));
         *next += 1;
@@ -346,7 +374,7 @@ impl Lowerer<'_> {
     }
 
     /// Whether `ty` is `Date.t` of the standard library.
-    fn is_date(&self, ty: &Type) -> bool {
+    pub(super) fn is_date(&self, ty: &Type) -> bool {
         match self.unfold(ty) {
             Type::Con(TyCon::Named(id), _) => {
                 self.res.def(id).name == "t" && self.in_stdlib_module(id, "Date")

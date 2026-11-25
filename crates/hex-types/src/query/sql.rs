@@ -3,7 +3,7 @@
 //! differs between databases is asked of the [`Dialect`]; the rest is
 //! written once here.
 
-use super::dialect::Dialect;
+use super::dialect::{default_of, Dialect};
 use super::tree::*;
 use crate::reflect::lambda::NodeId;
 
@@ -56,6 +56,7 @@ pub fn write(dialect: &dyn Dialect, query: &Query) -> Out {
             let inner = w.select_with(select, vec!["1".to_string()])?;
             Ok(dialect.exists(&inner))
         }
+        Query::Write(write) => w.write(write),
     }
 }
 
@@ -68,8 +69,14 @@ impl Writer<'_> {
     /// select inside another.
     fn select(&self, select: &Select, aliased: bool) -> Out {
         let mut columns = Vec::new();
-        for (path, expr, _) in select.row.leaves() {
-            columns.push(self.column(expr, &path, aliased)?);
+        for (path, expr, kind) in select.row.leaves() {
+            let column = self.column(expr, &path, aliased)?;
+            // The program reads what the outermost select gives.
+            columns.push(if aliased {
+                column
+            } else {
+                self.read(column, kind)
+            });
         }
         for (expr, alias) in &select.hidden {
             columns.push(self.column(expr, alias, true)?);
@@ -100,18 +107,7 @@ impl Writer<'_> {
             }
         };
         let mut sql = format!("select {columns} from {from}");
-        if !select.filters.is_empty() {
-            let mut parts = Vec::new();
-            for f in &select.filters {
-                parts.push(if select.filters.len() > 1 {
-                    self.operand(f)?
-                } else {
-                    self.expr(f)?
-                });
-            }
-            sql.push_str(" where ");
-            sql.push_str(&parts.join(" and "));
-        }
+        sql.push_str(&self.filters(&select.filters)?);
         if !rows {
             return Ok(sql);
         }
@@ -144,6 +140,80 @@ impl Writer<'_> {
         if !tail.is_empty() {
             sql.push(' ');
             sql.push_str(&tail);
+        }
+        Ok(sql)
+    }
+
+    /// ` where` and `filters`, all of which must hold, or nothing.
+    fn filters(&self, filters: &[Expr]) -> Out {
+        if filters.is_empty() {
+            return Ok(String::new());
+        }
+        let mut parts = Vec::new();
+        for f in filters {
+            parts.push(if filters.len() > 1 {
+                self.operand(f)?
+            } else {
+                self.expr(f)?
+            });
+        }
+        Ok(format!(" where {}", parts.join(" and ")))
+    }
+
+    /// A column the program reads, as the dialect gives a value of `kind`.
+    fn read(&self, column: String, kind: &Kind) -> String {
+        match kind.base {
+            Base::Date => self.d.read_date(&column),
+            _ => column,
+        }
+    }
+
+    /// `insert`, `update` or `delete`, with `returning` the rows written.
+    fn write(&self, write: &Write) -> Out {
+        let table = self.d.quote(&write.table);
+        let mut sql = match &write.action {
+            Action::Insert(columns) => {
+                let mut names = Vec::new();
+                let mut values = Vec::new();
+                for insert in columns {
+                    if insert.value == Expr::Null {
+                        continue;
+                    }
+                    let value = self.expr(&insert.value)?;
+                    names.push(self.d.quote(&insert.column.name));
+                    // `None` in a field the database fills in is its default.
+                    values.push(match (&insert.value, default_of(self.d, &insert.column)) {
+                        (Expr::Param(..), Some(default)) => format!("coalesce({value}, {default})"),
+                        _ => value,
+                    });
+                }
+                if names.is_empty() {
+                    format!("insert into {table} default values")
+                } else {
+                    format!(
+                        "insert into {table} ({}) values ({})",
+                        names.join(", "),
+                        values.join(", ")
+                    )
+                }
+            }
+            Action::Update(sets) => {
+                let mut parts = Vec::new();
+                for (column, value) in sets {
+                    parts.push(format!("{} = {}", self.d.quote(column), self.expr(value)?));
+                }
+                format!("update {table} set {}", parts.join(", "))
+            }
+            Action::Delete => format!("delete from {table}"),
+        };
+        sql.push_str(&self.filters(&write.filters)?);
+        if let Some(row) = &write.returning {
+            let mut columns = Vec::new();
+            for (_, expr, kind) in row.leaves() {
+                columns.push(self.read(self.expr(expr)?, kind));
+            }
+            sql.push(' ');
+            sql.push_str(&self.d.returning(&columns));
         }
         Ok(sql)
     }

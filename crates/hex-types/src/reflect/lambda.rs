@@ -160,13 +160,23 @@ impl Report {
     }
 }
 
-/// What a reader made of a call: its own result, and the [`NodeKind::Outer`]
-/// nodes whose values it takes, in the order it takes them. The program
-/// computes those, where the call is, and hands them over in that order.
+/// What a reader made of a call: its own result, and the values of
+/// [`NodeKind::Outer`] nodes it takes, in the order it takes them. The
+/// program computes those, where the call is, and hands them over in that
+/// order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Read<T> {
     pub value: T,
-    pub params: Vec<NodeId>,
+    pub params: Vec<Taken>,
+}
+
+/// A value a reader takes: that of an [`NodeKind::Outer`] node, or of a
+/// field of it, by the names of the fields from the outermost (`path`):
+/// each column of a row to insert is one (T182).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Taken {
+    pub node: NodeId,
+    pub path: Vec<String>,
 }
 
 /// A reader of lambdas: what tier 4 gives a module (`Query`).

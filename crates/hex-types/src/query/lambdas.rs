@@ -6,6 +6,10 @@
 //! - A chain starts at a table (`users`) and goes on with `filter`,
 //!   `sortBy`, `take`, `skip` and `map`, and may end with `count` or
 //!   `exists`.
+//! - Rows are written (T182) by `Query.insert(table, row)`, whose row is
+//!   one value whose fields are the parameters, and by `update` and
+//!   `delete` at the end of a chain of filters on a table. Each gives back
+//!   the rows it wrote (`returning`), except when run by `Query.run`.
 //! - Each lambda is translated with its parameter standing for the row so
 //!   far ([`Row`]): after `map`, the row is what the lambda built, so a
 //!   later `filter` reads the expressions `map` wrote.
@@ -18,24 +22,46 @@
 //!   `None` sorts and compares before any `Some`, strings by bytes, a
 //!   variant by the order of its constructors.
 
-use super::table::{ColumnKind, Table};
+use super::table::{ColumnKind, Generated, Table};
 use super::tree::*;
 use crate::reflect::lambda::{
-    self, Binary, Lambda, Node, NodeId, NodeKind, Read, Reader, Report, Unary,
+    self, Binary, Lambda, Node, NodeKind, Read, Reader, Report, Taken, Unary,
 };
 use crate::reflect::TypeShape;
 
 /// The functions of `Query` whose calls are read as trees.
 pub const FUNCTIONS: &[&str] = &[
-    "filter", "sortBy", "take", "skip", "map", "count", "exists", "find",
+    "filter", "sortBy", "take", "skip", "map", "count", "exists", "find", "insert", "update",
+    "delete",
 ];
 
-/// A chain of `Query.*` calls, ready for the dialects: its rows, and the
-/// same query for `Query.first` (at most one row).
+/// The functions that end a chain: what they give is not a query of rows
+/// another can go on from.
+const LAST: &[&str] = &["count", "exists", "insert", "update", "delete"];
+
+/// A chain of `Query.*` calls, ready for the dialects: its rows, the same
+/// query for `Query.first` (at most one row), and for `Query.run`, which
+/// needs no rows back (T182).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compiled {
     pub rows: Query,
     pub first: Query,
+    pub run: Query,
+}
+
+impl Compiled {
+    /// A chain's query, with `first`, the same at most one row; `run`
+    /// writes without giving the rows back.
+    pub fn of(rows: Query, first: Query) -> Compiled {
+        let run = match &rows {
+            Query::Write(write) => Query::Write(Write {
+                returning: None,
+                ..write.clone()
+            }),
+            other => other.clone(),
+        };
+        Compiled { rows, first, run }
+    }
 }
 
 pub struct QueryReader;
@@ -65,7 +91,7 @@ impl Reader for QueryReader {
             other => other.clone(),
         };
         Some(Read {
-            value: Compiled { rows, first },
+            value: Compiled::of(rows, first),
             params: cx.params,
         })
     }
@@ -73,8 +99,8 @@ impl Reader for QueryReader {
 
 struct Cx<'r> {
     reports: &'r mut Vec<Report>,
-    /// The nodes whose values are the parameters, in order.
-    params: Vec<NodeId>,
+    /// The values that are the parameters, in order.
+    params: Vec<Taken>,
     /// How many selects were put inside another, for their names.
     names: usize,
 }
@@ -101,6 +127,8 @@ impl Cx<'_> {
         let made = match *function {
             "count" => self.select(&args[0]).map(Query::Count),
             "exists" => self.select(&args[0]).map(Query::Exists),
+            "insert" => self.insert(args),
+            "update" | "delete" => self.change(node, function, args),
             _ => self.select(node).map(Query::Rows),
         };
         made.ok()
@@ -142,6 +170,19 @@ impl Cx<'_> {
                 )
                 .help(format!(
                     "run it with `Query.first`, or write `Query.{function}` last"
+                )),
+            ));
+        }
+        if LAST.contains(&function) {
+            return Err(self.report(
+                Report::new(
+                    node.id,
+                    format!("`Query.{function}` writes rows, and nothing can follow it"),
+                    "used as the start of another query",
+                )
+                .help(format!(
+                    "run it with `Query.all`, `Query.first` or `Query.run`, and work on the rows \
+                     it gives back after it has run; `Query.{function}` comes last"
                 )),
             ));
         }
@@ -324,9 +365,180 @@ impl Cx<'_> {
     }
 
     fn param(&mut self, node: &Node, base: Base) -> Expr {
+        self.param_at(node, Vec::new(), base)
+    }
+
+    /// The parameter of the field `path` of the value of `node`.
+    fn param_at(&mut self, node: &Node, path: Vec<String>, base: Base) -> Expr {
         let index = self.params.len();
-        self.params.push(node.id);
+        self.params.push(Taken {
+            node: node.id,
+            path,
+        });
         Expr::Param(index, base)
+    }
+
+    /// `Query.insert(table, row)`: one row, whose fields the program gives
+    /// as parameters, one a column (T182). A column the database always
+    /// numbers is not in the row's type (D181); one it fills in otherwise
+    /// takes its default when the field is `None`.
+    fn insert(&mut self, args: &[Node]) -> Out<Query> {
+        let NodeKind::Derived {
+            table: Some(table), ..
+        } = &args[0].kind
+        else {
+            return Err(self.report(
+                Report::new(args[0].id, "rows are inserted into a table", "not a table")
+                    .help("name the table's value, as in `Query.insert(users, row)`"),
+            ));
+        };
+        let row = &args[1];
+        if row.kind != NodeKind::Outer {
+            return Err(self.report(Report::new(
+                row.id,
+                "this row cannot be inserted",
+                "it holds a query",
+            )));
+        }
+        let mut columns = Vec::new();
+        for column in &table.columns {
+            if column.generated == Some(Generated::Identity) {
+                continue;
+            }
+            let base = base_of(&column.kind);
+            let value = self.param_at(row, vec![column.field.clone()], base);
+            columns.push(Insert {
+                column: column.clone(),
+                value,
+            });
+        }
+        Ok(Query::Write(Write {
+            table: table.name.clone(),
+            action: Action::Insert(columns),
+            filters: Vec::new(),
+            returning: Some(table_select(table).row),
+        }))
+    }
+
+    /// `update(q, f)` or `delete(q)`: the rows of a table that `q`
+    /// filters, changed by `f` or deleted (T182).
+    fn change(&mut self, node: &Node, function: &str, args: &[Node]) -> Out<Query> {
+        let source = self.select(&args[0])?;
+        let table = table_of(&args[0]);
+        let plain = match (&source.from, table) {
+            (From::Table(_), Some(table)) => {
+                source.order.is_empty()
+                    && source.limit.is_none()
+                    && source.offset.is_none()
+                    && source.row == table_select(table).row
+            }
+            _ => false,
+        };
+        let (Some(table), true) = (table, plain) else {
+            return Err(self.report(
+                Report::new(
+                    node.id,
+                    format!("`Query.{function}` writes the rows of a table that filters choose"),
+                    "the query before it is sorted, limited or mapped",
+                )
+                .help(format!(
+                    "start from the table and write only `Query.filter` before it, as in \
+                     `users->Query.filter(u => u.id == id)->Query.{function}`"
+                )),
+            ));
+        };
+        let action = if function == "delete" {
+            Action::Delete
+        } else {
+            Action::Update(self.sets(&args[1], table, &source.row)?)
+        };
+        Ok(Query::Write(Write {
+            table: table.name.clone(),
+            action,
+            filters: source.filters,
+            returning: Some(source.row),
+        }))
+    }
+
+    /// The columns the lambda of `update` changes, with their new values.
+    fn sets(&mut self, node: &Node, table: &Table, row: &Row) -> Out<Vec<(String, Expr)>> {
+        let lambda = self.lambda(node)?;
+        let built = if lambda.body.kind == NodeKind::Outer {
+            // A whole row from outside: each field a parameter.
+            self.outer_row(&lambda.body, row)
+        } else {
+            self.with_row(lambda, row, |cx, body| cx.row(body))?
+        };
+        let Row::Record(fields) = built else {
+            return Err(self.report(Report::new(
+                lambda.body.id,
+                "an update gives the whole row",
+                "not a row of the table",
+            )));
+        };
+        let mut sets = Vec::new();
+        for (column, (_, value)) in table.columns.iter().zip(fields) {
+            let Row::Leaf(expr, _) = value else {
+                return Err(self.unsupported(&lambda.body, "a record here"));
+            };
+            if expr == Expr::Column(column.name.clone()) {
+                continue;
+            }
+            if column.generated == Some(Generated::Identity) {
+                return Err(self.report(
+                    Report::new(
+                        lambda.body.id,
+                        format!("`{}` is numbered by the database", column.field),
+                        "changed here",
+                    )
+                    .help(format!(
+                        "keep `{0}` as it is, as in `r => {{...row, {0}: r.{0}}}`: \
+                         `@autoIncrement` gives each row its number once",
+                        column.field
+                    )),
+                ));
+            }
+            // A string from outside set to a UUID column is a UUID.
+            let expr = match (expr, &column.kind) {
+                (Expr::Param(i, Base::String), ColumnKind::Uuid) => Expr::Param(i, Base::Uuid),
+                (expr, _) => expr,
+            };
+            sets.push((column.name.clone(), expr));
+        }
+        if sets.is_empty() {
+            return Err(self.report(
+                Report::new(
+                    lambda.body.id,
+                    "this update changes no column",
+                    "the same row",
+                )
+                .help("give the row with the fields it changes, as in `u => {...u, name: \"Bo\"}`"),
+            ));
+        }
+        Ok(sets)
+    }
+
+    /// `row`, with each leaf the parameter of its field of the value of
+    /// `node`.
+    fn outer_row(&mut self, node: &Node, row: &Row) -> Row {
+        match row {
+            Row::Record(fields) => Row::Record(
+                fields
+                    .iter()
+                    .map(|(name, field)| {
+                        let value = match field {
+                            Row::Leaf(_, kind) => Row::Leaf(
+                                self.param_at(node, vec![name.clone()], kind.base.clone()),
+                                kind.clone(),
+                            ),
+                            other => other.clone(),
+                        };
+                        (name.clone(), value)
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
     }
 
     /// The condition of a filter.
@@ -365,6 +577,15 @@ impl Cx<'_> {
                     )));
                 }
                 Ok(scope.rows[scope.rows.len() - 1 - depth].clone())
+            }
+            // A field of a value from outside, as `...other` writes it.
+            NodeKind::Field(value, name) if value.kind == NodeKind::Outer => {
+                let kind = self.kind(node)?;
+                let base = kind.base.clone();
+                Ok(Row::Leaf(
+                    self.param_at(value, vec![name.clone()], base),
+                    kind,
+                ))
             }
             NodeKind::Field(value, name) => match self.value(scope, value)? {
                 Row::Record(fields) => match fields.into_iter().find(|(n, _)| n == name) {
@@ -684,24 +905,38 @@ fn bool_kind() -> Kind {
     }
 }
 
+/// The table a chain of calls starts from.
+fn table_of(node: &Node) -> Option<&Table> {
+    match &node.kind {
+        NodeKind::Derived {
+            table: Some(table), ..
+        } => Some(table),
+        NodeKind::Read { args, .. } => table_of(args.first()?),
+        _ => None,
+    }
+}
+
+fn base_of(kind: &ColumnKind) -> Base {
+    match kind {
+        ColumnKind::Int => Base::Int,
+        ColumnKind::Float => Base::Float,
+        ColumnKind::String => Base::String,
+        ColumnKind::Uuid => Base::Uuid,
+        ColumnKind::Bool => Base::Bool,
+        ColumnKind::Bytes => Base::Bytes,
+        ColumnKind::Date => Base::Date,
+        ColumnKind::Enum(ctors) => Base::Enum(ctors.clone()),
+    }
+}
+
 /// The select of all the rows of `table`.
 pub fn table_select(table: &Table) -> Select {
     let fields = table
         .columns
         .iter()
         .map(|c| {
-            let base = match &c.kind {
-                ColumnKind::Int => Base::Int,
-                ColumnKind::Float => Base::Float,
-                ColumnKind::String => Base::String,
-                ColumnKind::Uuid => Base::Uuid,
-                ColumnKind::Bool => Base::Bool,
-                ColumnKind::Bytes => Base::Bytes,
-                ColumnKind::Date => Base::Date,
-                ColumnKind::Enum(ctors) => Base::Enum(ctors.clone()),
-            };
             let kind = Kind {
-                base,
+                base: base_of(&c.kind),
                 nullable: c.nullable,
             };
             (

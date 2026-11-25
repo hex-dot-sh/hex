@@ -1,0 +1,89 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: errors(&program)
+---
+error: mismatched types
+  --> test.hex:23:42
+   |
+23 | let a = (p: post) => Query.insert(posts, p)
+   |                                          ^ expected `postInsert`, found `post`
+
+error: rows are inserted into a table
+  --> test.hex:24:30
+   |
+24 | let b = (row: postInsert) => posts->Query.filter(p => p.likes > 1)->Query.insert(row)
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a table
+   |
+   = help: name the table's value, as in `Query.insert(users, row)`
+
+error: `Query.delete` writes the rows of a table that filters choose
+  --> test.hex:25:9
+   |
+25 | let c = posts->Query.take(3)->Query.delete
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is sorted, limited or mapped
+   |
+   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
+
+error: `Query.update` writes the rows of a table that filters choose
+  --> test.hex:26:9
+   |
+26 | let d = posts->Query.sortBy(p => p.likes, Query.Asc)->Query.update(p => {...p, likes: 0})
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is sorted, limited or mapped
+   |
+   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.update`
+
+error: `Query.delete` writes the rows of a table that filters choose
+  --> test.hex:27:9
+   |
+27 | let e = posts->Query.map(p => {...p, likes: 0})->Query.delete
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is sorted, limited or mapped
+   |
+   = help: start from the table and write only `Query.filter` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
+
+error: this update changes no column
+  --> test.hex:28:34
+   |
+28 | let f = posts->Query.update(p => p)
+   |                                  ^ the same row
+   |
+   = help: give the row with the fields it changes, as in `u => {...u, name: "Bo"}`
+
+error: `id` is numbered by the database
+  --> test.hex:29:34
+   |
+29 | let g = posts->Query.update(p => {...p, id: p.id + 1})
+   |                                  ^^^^^^^^^^^^^^^^^^^^ changed here
+   |
+   = help: keep `id` as it is, as in `r => {...row, id: r.id}`: `@autoIncrement` gives each row its number once
+
+error: `Query.delete` writes rows, and nothing can follow it
+  --> test.hex:30:9
+   |
+30 | let h = posts->Query.delete->Query.count
+   |         ^^^^^^^^^^^^^^^^^^^ used as the start of another query
+   |
+   = help: run it with `Query.all`, `Query.first` or `Query.run`, and work on the rows it gives back after it has run; `Query.delete` comes last
+
+error: `String.trim` cannot run in the database
+  --> test.hex:31:48
+   |
+31 | let i = posts->Query.update(p => {...p, title: String.trim(p.title)})
+   |                                                ^^^^^^^^^^^^^^^^^^^^ a function SQL has no form for
+   |
+   = help: call it on the rows `Query.all` returns, after the query has run
+
+error: `Query.insert` writes rows, and nothing can follow it
+  --> test.hex:32:30
+   |
+32 | let j = (row: postInsert) => Query.insert(posts, row)->Query.filter(p => p.likes > 1)
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^ used as the start of another query
+   |
+   = help: run it with `Query.all`, `Query.first` or `Query.run`, and work on the rows it gives back after it has run; `Query.insert` comes last
+
+error: `id` is numbered by the database
+  --> test.hex:33:51
+   |
+33 | let k = (fresh: post) => posts->Query.update(_ => fresh)
+   |                                                   ^^^^^ changed here
+   |
+   = help: keep `id` as it is, as in `r => {...row, id: r.id}`: `@autoIncrement` gives each row its number once
