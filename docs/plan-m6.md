@@ -1989,6 +1989,12 @@ di mesin yang tenang, Linux penuh di arm64 dan x86-64).
 
 ### F6. SQL bertipe (D102)
 
+**Selesai; cek penuh akhir fase lolos (2026-11-26):** Linux penuh di
+arm64, Linux x86-64 (diemulasi) dengan sifat emulator yang sama dengan F1
+dan F2, dan `bench/check.sh` penuh di macOS tanpa regresi; baseline macOS
+mendapat baris `Query` dan `Iter` (lihat "Cek akhir fase F6" di
+`docs/bench/m6.md`). Selisih `Query` di SQLite diterima (T184).
+
 Dari review (D137): penerjemah `Query` ke SQL tetap di compiler dan
 SQL tetap dibuat saat build, tetapi sebagai modul sendiri
 (`hex-types/src/query`) yang hanya memakai lapisan refleksi D112. Tidak
