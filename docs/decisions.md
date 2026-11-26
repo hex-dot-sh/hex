@@ -95,8 +95,8 @@ Masih di sini (2026-11-14):
 | D183 | diputuskan | rincian T181 (join lewat `Query.find`, query dari nilai); `find` memberi `option<'a>`, key `@unique` opsional error |
 | D184 | diputuskan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`); urutan tidak tentu, key `@unique` di T241 |
 | D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
-| D186 | terbuka | referensi melingkar antartabel di `@references` (sebelum T183) |
-| D187 | diusulkan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); constraint atau `create unique index` untuk `@unique([...])` |
+| D186 | diputuskan | referensi melingkar antartabel di `@references`: boleh dalam satu file, dengan satu sisi opsional; di T183 |
+| D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` di T183 |
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 
 ---
@@ -6150,7 +6150,15 @@ Masih di sini (2026-11-14):
   - **(c)** seperti (b), juga antarfile.
 - **Usulan:** belum ada; diputuskan sebelum T183, karena urutan DDL dan
   migration diatur di sana.
-- **Status:** terbuka.
+- **Status:** diputuskan (Damaera, 2026-11-26): (b). Dua tabel dalam satu
+  file boleh saling mereferensi: `@references` melihat tipe tabel yang
+  dideklarasikan di bawahnya dalam file yang sama, dan setiap lingkaran
+  harus punya paling sedikit satu field opsional (error di lingkarannya
+  kalau tidak). Antarfile tetap tidak. Postgres menambahkan foreign key
+  yang melingkar dengan `alter table ... add foreign key` sesudah kedua
+  `create table`; SQLite menulisnya di `create table` biasa. Migration
+  membuang foreign key itu lebih dulu sebelum `drop table`. Dikerjakan
+  di T183.
 
 ## [2026-11-26] D187. Rincian index dan key gabungan di `Query.Table` (T241)
 - **Konteks:** D185 memutuskan `@index` di field, `@index([...])` dan
@@ -6238,7 +6246,11 @@ Masih di sini (2026-11-14):
       Yang berubah hanya `create_table`, dan snapshot DDL.
 - **Usulan:** semua seperti di atas, seperti yang dikerjakan di T241; (a)
   (ii), diputuskan sebelum T183 karena migration ditulis di sana.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-26): usulan disetujui; (a)
+  (ii), `@unique([...])` ditulis `create unique index` sesudah `create
+  table`, seperti `@index`, supaya migration SQLite tidak membangun ulang
+  tabel. Perubahan `create_table` dan snapshot DDL-nya dikerjakan di
+  T183.
 
 ## [2026-11-26] D188. Pustaka test tingkat halaman untuk web (cara Phoenix) dan untuk `Ui`
 - **Konteks:** muncul saat meninjau rencana M8 (D172). Yang ada sekarang

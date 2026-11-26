@@ -2463,8 +2463,14 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     cocok dengan dialek skemanya adalah error;
   - di workspace (sesudah T188): dari root untuk semua member, `-p
     <member>` untuk satu, dan nama yang ada di dua paket meminta `-p`.
-  - referensi melingkar antartabel diputuskan lebih dulu (D186), karena
-    urutan `create table` dan foreign key diatur di sini.
+  - referensi melingkar antartabel dalam satu file (D186): `@references`
+    melihat tabel di bawahnya dalam file yang sama, setiap lingkaran
+    punya field opsional, foreign key yang melingkar ditambahkan dengan
+    `alter table` sesudah `create table` di Postgres, dan dibuang lebih
+    dulu sebelum `drop table`;
+  - `@unique([...])` menjadi `create unique index` sesudah `create table`
+    (D187 (a)), supaya migration SQLite bisa menambah dan membuangnya
+    tanpa membangun ulang tabel.
 
   Test: snapshot migration untuk tambah, hapus dan ubah kolom, rename,
   index, dan `migrate` yang dijalankan dua kali; dua skema Postgres di
