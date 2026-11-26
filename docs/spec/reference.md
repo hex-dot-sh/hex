@@ -401,7 +401,7 @@ let row: userInsert = {email: "ana@example.com"}   // without id, name and joine
 let first: postInsert = {author: "…", title: "Hello"}
 ```
 
-`@deriving(Http.Route)` (D109, D143) works on a variant whose constructors are HTTP routes. Each has `@Http.Route.get`, `@Http.Route.post`, `@Http.Route.put`, `@Http.Route.patch` or `@Http.Route.delete` with a literal path, and carries one record of parameters, or nothing. On the type they are usually written short, as `@get`:
+`@deriving(Http.Route)` (D109, D143) works on a variant whose constructors are HTTP routes. Each has `@Http.Route.get`, `@Http.Route.post`, `@Http.Route.put`, `@Http.Route.patch`, `@Http.Route.delete` or `@Http.Route.query` with a literal path, and carries one record of parameters, or nothing. On the type they are usually written short, as `@get`:
 
 ```rescript
 @deriving(Http.Route)

@@ -1627,7 +1627,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     `html_pages_render_and_escape` lolos juga dengan `HEX_E2E_RELEASE=1`
     (LLVM). Runtime dan codegen tidak tersentuh (stdlib Hex, checker,
     `hex-cli`), jadi bench dan cek Linux tidak dijalankan.
-- [ ] **T243: `hx-query` dan `Htmx.script()`** (D191 (a), (b)), sesudah
+- [x] **T243: `hx-query` dan `Htmx.script()`** (D191 (a), (b)), sesudah
   T210:
   - `@Http.Route.query` untuk route bertipe, method `QUERY` di router
     (route bertipe dan string), dan `Htmx.request` serta `Htmx.method`
@@ -1645,6 +1645,40 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   menjawab `QUERY` (dan 405 untuk method lain pada path yang sama),
   error tipe untuk `Htmx.request` dengan nilai yang bukan route, dan
   `examples/m5/links` memakai `Htmx.script()`.
+
+  Catatan hasil (2026-11-26):
+  - **`QUERY`:** `@Http.Route.query` (atau `@query` di dalam tipenya)
+    jadi atribut keenam `Http.Route` (`route.rs`), `Http.query(r,
+    pattern, handler)` menambah route string, dan `Http.Request.query(target,
+    ~body=?, ~headers=?)` mengirim request `QUERY` ke `Http.test`.
+    Router mengurus `QUERY` seperti method lain: 405 dengan `allow` untuk
+    method lain di path yang sama (route bertipe maupun string), dan
+    `Htmx.request` menulis `hx-query`, `Htmx.method` menulis `query`.
+    Server asli (`curl -X QUERY`) menjawabnya tanpa perubahan runtime.
+  - **Nama pembuat request:** `Http.Request.query`, mengikuti `get`,
+    `post`, `patch` dan `delete` yang dinamai dari method-nya. Tidak
+    bentrok: `Http.Request` belum punya fungsi yang membaca query string
+    (itu lewat parameter route bertipe), jadi tidak perlu D193; doc-nya
+    menyebut bahwa ia bukan pembaca query string.
+  - **`Htmx.script()`:** `<script src="https://cdn.jsdelivr.net/npm/
+    htmx.org@4.0.2" integrity=... crossorigin="anonymous" defer>` dengan
+    hash yang sama dengan yang dipakai `examples/m5/links` (kini
+    memanggil `Htmx.script()`, dan test-nya memeriksa tag-nya ada di
+    halaman). Tidak ada salinan `htmx.js` di repo atau binary. `hex
+    html-to-hex` memasukkan `script` ke `HTMX_NOT_CONVERTED` (tag utuh,
+    bukan atribut).
+  - **Test:** `check__query_routes_are_routes` (atribut baru, route
+    ganda, ejaan salah, `Htmx.request` dengan string), e2e
+    `query_routes_and_htmx_script` (render `hx-query` dan `hx-method`,
+    route dibaca kembali, `QUERY` ke route string dan bertipe, 405 dan
+    `allow`, `Htmx.script()`), dan `examples/m5/links`. Spec stdlib §5 dan
+    reference §8 menyebut `QUERY` dan `Htmx.script()`.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` hijau (999 test, 2026-11-26, macOS), termasuk
+    contoh doc `Http.query`, `Http.Request.query` dan `Htmx.script` lewat
+    test contoh stdlib. Runtime dan codegen tidak tersentuh (stdlib Hex,
+    checker, `hex-cli`), jadi `bench/check.sh --stats-only` dan cek Linux
+    tidak dijalankan.
 - [ ] **T211: Ekstensi htmx 4** (D134): kosakata bertipe untuk ekstensi
   yang dipilih D134, tiap ekstensi satu modul kecil di bawah `Htmx`
   (misalnya `Htmx.Sse`, `Htmx.Multipart`, `Htmx.Preload`,

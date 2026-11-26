@@ -353,6 +353,7 @@ let adder = (method: string): string =>
   | "GET" => "Http.get"
   | "POST" => "Http.post"
   | "PATCH" => "Http.patch"
+  | "QUERY" => "Http.query"
   | _ => "Http.delete"
   }
 
@@ -450,6 +451,24 @@ pub let delete = (
 ): router<'e> => add(r, "DELETE", pattern, handler)
 
 /**
+`query(r, pattern, handler)` adds a route for `QUERY`: a method that, like `GET`, only reads, and carries its question in the body (the IETF's HTTP QUERY, which htmx 4 sends for `hx-query`). A `QUERY` request has a body, so the handler reads it with `Http.Request.text` or `Http.Request.formData`.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.query("/q", req => Ok(Http.text(Http.Request.text(req))))
+Http.test(app, Http.Request.query("/q", ~body="a=1"))->Http.Response.text == "a=1"
+Http.test(app, Http.Request.get("/q")).status == 405
+```
+*/
+@stores(2)
+pub let query = (
+  r: router<'e>,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => add(r, "QUERY", pattern, handler)
+
+/**
 A type whose values are the routes of a server (D109, D143). `@deriving(Http.Route)` implements it for a variant whose constructors each have a method and a path, as `@Http.Route.get("/users/:id") User({id: int})`; `Http.routes`, `Http.href` and `Htmx.request` use it.
 
 ## Examples
@@ -469,7 +488,7 @@ Http.Route.href(Search({q: Some("a b")})) == "/search?q=a+b"
 pub trait Route = {
   /** `parse(req)` returns the route `req` asks for, or `None`: a `HEAD` request asks for a `GET` route. */
   let parse: request => option<self>
-  /** `method(route)` returns the route's method: `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. */
+  /** `method(route)` returns the route's method: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `QUERY`. */
   let method: self => string
   /** `href(route)` returns the route's path with its parameters, and its query string when it has one. */
   let href: self => string
@@ -757,7 +776,7 @@ let route = (r: router<'e>, req: request): response where 'e: Show => {
       | None => ()
       }
     }
-    for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "QUERY"] {
       if method != wanted && allowed->Array.find(m => m == method) == None {
         if r.typed->Array.some(t => t.reads({...req, method})) {
           allowed->Array.push(method)
@@ -1497,6 +1516,21 @@ pub module Request = {
     target: string,
     ~headers: option<array<(string, string)>>=?,
   ): request => made("DELETE", target, "", headers)
+  /**
+  `query(target, ~body=?, ~headers=?)` returns a `QUERY` request for `Http.test`: a read whose question is in the body. It is named for its method, as `get` and `post` are; it does not read the query string of a request.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.query("/t", req => Ok(Http.text(Http.Request.text(req))))
+  Http.test(app, Http.Request.query("/t", ~body="hi"))->Http.Response.text == "hi"
+  ```
+  */
+  pub let query = (
+    target: string,
+    ~body: option<string>=?,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => made("QUERY", target, body->Option.getOr(""), headers)
 }
 
 /** Reading an answer: `ok`, `text`, `json` and `bytes`. */

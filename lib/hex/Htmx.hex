@@ -19,6 +19,33 @@ Htmx.version == "4.0.2"
 */
 pub let version = "4.0.2"
 
+// The hash of `htmx.org@4.0.2` on jsDelivr (sha384, as the browser checks
+// `integrity`), read with the file on 2026-11-26. It changes with
+// `version`, and so does the test that renders `script`.
+let scriptIntegrity = "sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy"
+
+/**
+`script()` returns the `script` tag that loads htmx `version` from jsDelivr, with its `integrity` hash and `crossorigin="anonymous"`, so a browser refuses a file that is not that one. Put it in the page's `head`. The compiler carries no copy of `htmx.js`: it comes from the CDN, or from a file of your own that you serve and name with `Html.script` and `Attr.src`.
+
+## Examples
+
+```hex
+let tag = Htmx.script()->Html.toString
+tag->String.startsWith("<script src=\"https://cdn.jsdelivr.net/npm/htmx.org@4.0.2\"") == true
+tag->String.includes("crossorigin=\"anonymous\"") == true
+```
+*/
+pub let script = (): Html.t =>
+  Html.script(
+    [
+      Attr.src(`https://cdn.jsdelivr.net/npm/htmx.org@${version}`),
+      Attr.integrity(scriptIntegrity),
+      Attr.crossorigin("anonymous"),
+      Attr.defer(true),
+    ],
+    [],
+  )
+
 /**
 How the answer goes in (`hx-swap`): inside the target (`InnerHTML`), in
 its place (`OuterHTML`), around or inside it (`BeforeBegin`,
@@ -183,7 +210,7 @@ let validStatus = (pattern: string): bool => {
 }
 
 /**
-`request(route)` returns the request to `route` when the element's event comes: `hx-get`, `hx-post`, `hx-put`, `hx-patch` or `hx-delete` with its path, as `Http.href` gives it. `route` is a value of a type with `@deriving(Http.Route)`. In htmx 4 a request that sends a body (all but `GET` and `DELETE`) sends its form; a `GET` from a button sends it only with `include_`.
+`request(route)` returns the request to `route` when the element's event comes: `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete` or `hx-query` with its path, as `Http.href` gives it. `route` is a value of a type with `@deriving(Http.Route)`. In htmx 4 a request that sends a body (all but `GET` and `DELETE`, and `QUERY` does) sends its form; a `GET` from a button sends it only with `include_`.
 
 ## Examples
 

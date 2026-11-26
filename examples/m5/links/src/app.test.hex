@@ -11,6 +11,11 @@ let testThePageAndItsForm = (): result<unit, Sql.sqlError> => {
     home->Http.Response.text->String.includes("<h1>0 links</h1>"),
     true,
   )
+  // htmx comes from the CDN, with its hash, through `Htmx.script()`.
+  Test.equal(
+    home->Http.Response.text->String.includes(Htmx.script()->Html.toString),
+    true,
+  )
 
   // Without the page's session the form is refused.
   Test.equal(

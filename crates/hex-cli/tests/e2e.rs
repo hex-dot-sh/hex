@@ -10808,6 +10808,67 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn query_routes_and_htmx_script() {
+    // T243 (D191): `QUERY` is a method like the others. A route written as
+    // a string (`Http.query`) and a typed one (`@Http.Route.query`) answer
+    // a `QUERY` request with its body and a 405 with `allow` for another
+    // method on the same path; `Htmx.request` writes `hx-query` and
+    // `Htmx.method` `query`; `Http.Route.parse` reads the route back; and
+    // `Htmx.script()` is the CDN tag of `Htmx.version`, with `integrity`
+    // and `crossorigin` (no copy of `htmx.js` comes with the compiler).
+    let run = run(
+        "queryroutes",
+        r##"open Html
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/people") People
+  | @Http.Route.query("/people/search") Search({limit?: int})
+
+let handle = (req: Http.request, route: route) =>
+  switch route {
+  | People => Ok(Http.text("people"))
+  | Search({limit}) => Ok(Http.text(`search ${limit} ${Http.Request.text(req)}`))
+  }
+
+let app =
+  Http.router()
+  ->Http.query("/raw", req => Ok(Http.text(`raw ${Http.Request.text(req)}`)))
+  ->Http.routes(handle)
+
+let show = (label: string, req: Http.request) => {
+  let res = Http.test(app, req)
+  let allow = res.headers->Http.Headers.get("allow")->Option.getOr("-")
+  Console.log(`${label}: ${res.status} ${Http.Response.text(res)} allow=${allow}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let search = Search({limit: 5})
+  Console.log(Http.href(search))
+  Console.log(Http.Route.method(search))
+  Console.log(div([Htmx.request(search)], [])->Html.toString)
+  Console.log(div([Htmx.method(search)], [])->Html.toString)
+  Console.log(Http.Route.parse(Http.Request.query("/people/search?limit=5")) == Some(search))
+  Console.log(Http.Route.parse(Http.Request.get("/people/search?limit=5")) == Some(search))
+  show("raw", Http.Request.query("/raw", ~body="name=ana"))
+  show("raw get", Http.Request.get("/raw"))
+  show("raw post", Http.Request.post("/raw"))
+  show("typed", Http.Request.query("/people/search?limit=5", ~body="q=a"))
+  show("typed no limit", Http.Request.query("/people/search"))
+  show("typed get", Http.Request.get("/people/search"))
+  show("people query", Http.Request.query("/people"))
+  show("nowhere", Http.Request.query("/nowhere"))
+  Console.log(Htmx.script()->Html.toString)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn typed_routes_answer_link_and_refuse() {
     // T172 (D109, D143): the routes of `@deriving(Http.Route)` are written
     // once: `Http.routes` answers each through one `switch`, and

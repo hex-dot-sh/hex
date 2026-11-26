@@ -1703,6 +1703,25 @@ let path = "/v"
 }
 
 #[test]
+fn query_routes_are_routes() {
+    // T243 (D191): `@Http.Route.query` is a route like the others, with a
+    // path and a record of parameters; the same path with the same method
+    // twice is an error, with another method it is not, and `Htmx.request`
+    // takes a value of that type but not a string.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Route)
+type route =
+  | @Http.Route.query("/people") Find({q: string})
+  | @Http.Route.query("/people") Again({q: string})
+  | @Http.Route.get("/people") People
+  | @Http.Route.quary("/oops") Typo
+let link = Htmx.request(Find({q: "a"}))
+let wrong = Htmx.request("/people")
+"#
+    ));
+}
+
+#[test]
 fn typed_routes_are_a_variant_with_routes() {
     // T172: the derive needs a variant, without type parameters; its
     // attributes go on constructors, and it is not also implemented by

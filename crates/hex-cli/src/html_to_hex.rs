@@ -790,10 +790,11 @@ const HTMX_STRINGS: &[(&str, &str)] = &[("select", "select"), ("confirm", "confi
 /// The functions of `Htmx` that the converter does not write, and why: a
 /// request names a route of the program, which a snippet does not name
 /// (T172), and the rest stay `Attr.custom`, as their values are written
-/// for people more than for a converter.
+/// for people more than for a converter. `script` (T243) is a whole tag,
+/// not an attribute: a `<script>` stays `script(...)`.
 #[cfg(test)]
 const HTMX_NOT_CONVERTED: &[&str] = &[
-    "request", "action", "method", "status", "config", "vals", "headers",
+    "request", "action", "method", "status", "config", "vals", "headers", "script",
 ];
 
 /// An extended selector as an `Htmx.target`, when it has one.

@@ -204,6 +204,7 @@ type t =
   | @Http.Route.get("/users/:id") User({id: int})
   | @Http.Route.get("/search") Search({q?: string})
   | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.query("/people/search") FindPeople({name: string})
 ```
 
 ```rescript
@@ -229,6 +230,7 @@ let add = Html.form([Htmx.request(Routes.AddTodo)], [])
 - **Written once.** The router, the links and the htmx attributes use the constructor, so a path is never a string in two places, and a link cannot name a route that does not exist.
 - **A route that has no branch does not compile,** because the dispatch is a `switch`.
 - **Parameters are typed.** A field named in the path (`:id`) is read from the path and the others from the query string; a request whose `:id` is not a number, or that leaves out a query field that is not optional, matches no route. `Http.href(Routes.Search({q: "a b"}))` is `/search?q=a+b`.
+- **`QUERY` is a method like the others** (D191): `@Http.Route.query` for a typed route, `Http.query(r, pattern, handler)` for one written as a string, and `Http.Request.query(target, ~body, ~headers)` to send one to `Http.test`. A `QUERY` request reads like a `GET` (it changes nothing, and the same request can be repeated) but carries its question in the body, which the handler reads with `Http.Request.text` or `Http.Request.formData`; `Htmx.request` writes `hx-query` for such a route, and htmx 4 sends the form in the body, as it does for `POST`. A path that has only a `GET` route answers a `QUERY` with 405 and `allow: GET`, and the other way round. `Http.Request.query` is the request's method, as `Http.Request.get` is; it does not read the query string.
 - **Beside routes written as strings:** a request goes to a typed route when no route written as a string takes it. It is a 404 when nothing takes it, and a 405 with `allow` when a route takes it with another method. A `HEAD` request is answered by the `GET` route.
 - **A handler answers as any handler does,** with `Http.html`, `Http.json` or another response, and reads a body with `Http.Request.formData` or `Http.Request.jsonAs`.
 - **How it works:** the derive makes the type an `Http.Route`, a trait: `Http.routes` reads a request into a route, `Http.href(route)` gives its path, and `Htmx.request(route)` its method and path.
@@ -248,7 +250,7 @@ let layout = (~title: string, children: array<Html.t>) =>
     head([], [
       Html.title([], [text(title)]),
       link([rel("stylesheet"), href("/app.css")]),
-      script([src("/htmx.js")], []),
+      Htmx.script(),
     ]),
     body([], children),
   ])
@@ -281,7 +283,7 @@ let app =
 - **One answer, several places:** `Htmx.partial(target, ~swap, children)` writes `<hx-partial>`, a part of the answer for another target; an answer of partials alone leaves the main target as it is.
 - **Headers:** `Htmx.Request` reads what htmx sends (`isHtmx`, `kind` for `HX-Request-Type`, `source` and `target` for `HX-Source` and `HX-Target` as tag and id, `boosted`, `currentUrl`, `historyRestore`), and `Htmx.Response` sets what htmx reads back (`trigger` for `HX-Trigger`, with an optional JSON detail, `retarget`, `reswap` and `reselect`). htmx 4 has no `HX-Trigger-After-Swap` or `HX-Trigger-After-Settle`, and reads no `HX-*` header of a 3xx answer.
 - **`hx-live`** holds JavaScript in a string, which Hex otherwise keeps out of attributes. `Htmx.Live` covers the usual cases with types (`class`, `text`, `hidden`, `toggle`, `take`), and `Htmx.Live.unchecked(expr)` writes any other expression, where a reviewer sees it.
-- **`htmx.js` is yours to choose.** Serve your own copy from a static folder, as above, or load it from a CDN: `Htmx.script()` writes the `script` tag for jsDelivr's copy of the htmx that `Htmx` is written for (`Htmx.version`), with its `integrity` hash. The compiler carries no copy of htmx (D191).
+- **`htmx.js` comes from a CDN or from you.** `Htmx.script()` is the `script` tag for jsDelivr's copy of the htmx that `Htmx` is written for (`Htmx.version`), with its `integrity` hash, `crossorigin="anonymous"` and `defer`, as `layout` above puts it in the `head`. To serve your own copy instead, put it in a folder that `Http.static` serves and name it with `script([src("/htmx.js")], [])`. The compiler carries no copy of htmx, and `hex build` adds none (D191).
 - **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)`, `Html(Html.t)` or `Stream(channel)` (D104, D135).
 - **Testable:** `Html.t` implements `Eq`, so tests compare rendered values directly with `Test.equal`.
 - **Tooling:** `hex html-to-hex` turns a pasted HTML snippet into Hex code, and `hex dev` reloads the browser after each change.

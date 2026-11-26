@@ -1,0 +1,19 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+/people/search?limit=5
+QUERY
+<div hx-query="/people/search?limit=5"></div>
+<div hx-method="query"></div>
+true
+false
+raw: 200 raw name=ana allow=-
+raw get: 405 method not allowed allow=QUERY
+raw post: 405 method not allowed allow=QUERY
+typed: 200 search Some(5) q=a allow=-
+typed no limit: 200 search None  allow=-
+typed get: 405 method not allowed allow=QUERY
+people query: 405 method not allowed allow=GET
+nowhere: 404 not found allow=-
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2" integrity="sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy" crossorigin="anonymous" defer></script>

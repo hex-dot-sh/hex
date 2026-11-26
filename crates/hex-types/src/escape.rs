@@ -33,6 +33,7 @@ const LATER_MODULES: &[(&str, &[(usize, ClosureMark)])] = &[
     ("Http.put", &[(2, ClosureMark::Stores)]),
     ("Http.patch", &[(2, ClosureMark::Stores)]),
     ("Http.delete", &[(2, ClosureMark::Stores)]),
+    ("Http.query", &[(2, ClosureMark::Stores)]),
     ("Http.use", &[(1, ClosureMark::Stores)]),
 ];
 

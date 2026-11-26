@@ -2,7 +2,7 @@
 //! D143, T172), on the reflection layer.
 //!
 //! Each constructor of the variant is a route: one of `@Http.Route.get`,
-//! `post`, `put`, `patch` or `delete` with a literal path, and one record
+//! `post`, `put`, `patch`, `delete` or `query` with a literal path, and one record
 //! of parameters or nothing. A field named in the path (`:id`) is read from
 //! the path, and the others from the query string.
 //!
@@ -21,12 +21,13 @@ use super::{
 use crate::resolve::Place;
 
 /// The methods, as the attributes name them.
-const METHODS: [(&str, &str); 5] = [
+const METHODS: [(&str, &str); 6] = [
     ("get", "GET"),
     ("post", "POST"),
     ("put", "PUT"),
     ("patch", "PATCH"),
     ("delete", "DELETE"),
+    ("query", "QUERY"),
 ];
 
 const PATH: &[ArgKind] = &[ArgKind::String];
@@ -50,6 +51,7 @@ pub const ATTRIBUTES: &[AttrSchema] = &[
     method("put"),
     method("patch"),
     method("delete"),
+    method("query"),
 ];
 
 const HELP_TYPES: &str =

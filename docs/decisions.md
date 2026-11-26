@@ -100,7 +100,7 @@ Masih di sini (2026-11-14):
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
-| D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan) di T243; `include_`; (d)–(f) sesuai usulan |
+| D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
 | D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
 
 ---
@@ -6653,8 +6653,7 @@ Masih di sini (2026-11-14):
     ditawarkan sampai htmx memperbaikinya; header respons lain ditambah
     dengan route bertipe kalau T218 atau T232 membutuhkannya; `target`
     tetap, `Selector(string)` ditambah kalau contoh membutuhkannya.
-- **Status:** diputuskan (Damaera, 2026-11-26); T210 selesai, sisanya di
-  T243
+- **Status:** diputuskan (Damaera, 2026-11-26); T210 dan T243 selesai
 
 ## [2026-11-26] D192. Modul `Markdown`
 - **Konteks:** Damaera (2026-11-26): Markdown sekarang dipakai di mana-mana
