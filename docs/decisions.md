@@ -92,8 +92,8 @@ Masih di sini (2026-11-14):
 | D181 | diputuskan | rincian T239 (atribut `Query.Table` dari D179); field `@autoIncrement` keluar dari tipe insert dan `pragma foreign_keys` di T182 (selesai) |
 | D182 | diputuskan | rincian T182 (`insert`, `update`, `delete`, `run`, `Date.t`); tanpa `Query.one` dulu, `update`/`delete` sesudah `take` di T240 |
 | D183 | diputuskan | rincian T181 (join lewat `Query.find`, query dari nilai); `find` memberi `option<'a>`, key `@unique` opsional error |
-| D184 | diusulkan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`) |
-| D185 | terbuka | index dan unique gabungan di `Query.Table` (sebelum T183) |
+| D184 | diputuskan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`); urutan tidak tentu, key `@unique` di T241 |
+| D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
 
 ---
 
@@ -5871,7 +5871,15 @@ Masih di sini (2026-11-14):
   T240, karena bantuannya cukup menyuruh menulis `@primary`; (iii)
   diputuskan di D185, dan T240 memakainya kalau unique atas beberapa kolom
   ada.
-- **Status:** diusulkan.
+- **Status:** diputuskan (Damaera, 2026-11-26): (a) seperti usulan:
+  urutan database, dan stdlib §6 menulis bahwa urutan baris yang diberi
+  kembali tidak tentu. (b) bukan (i) saja: kalau tabel tidak punya
+  `@primary`, `update` dan `delete` sesudah `take` atau `skip` memakai
+  satu kolom `@unique` yang tidak opsional, seperti `Query.find` (D183
+  poin 2), lalu unique atas beberapa kolom dari D185 yang semua kolomnya
+  tidak opsional (`where ("a", "b") in (select ...)`). Urutannya:
+  `@primary`, lalu `@unique` satu kolom, lalu unique gabungan; tabel
+  tanpa ketiganya tetap error. Dikerjakan di T241.
 
 ## [2026-11-26] D185. Index dan unique gabungan di `Query.Table` (sebelum T183)
 - **Konteks:** stdlib §6 menyebut atribut `@name`, `@primary`, `@uuid`,
@@ -5902,4 +5910,12 @@ Masih di sini (2026-11-14):
   peringatan.
 - **Pertanyaan untuk Damaera:** (a), (b) dan (c) disetujui seperti usulan?
   Nama index `<tabel>_<kolom>_idx`, atau ditulis program?
-- **Status:** terbuka.
+- **Status:** diputuskan (Damaera, 2026-11-26): (a) dan (b) seperti
+  usulan: `@index` di field, dan `@index([...])` serta `@unique([...])`
+  di tipe, dengan nama field Hex; semua kolom unique gabungan harus tidak
+  opsional. (c) tanpa index otomatis untuk `@references`; `hex db
+  generate` (T183) memberi peringatan untuk kolom `@references` tanpa
+  index. Nama index dibuat `<tabel>_<kolom>_idx` (kolom digabung dengan
+  `_`), dan program boleh menulis namanya sendiri; bentuk argumen nama itu
+  diusulkan di T241, karena atribut belum punya argumen bernama.
+  Dikerjakan di T241, sebelum T183.

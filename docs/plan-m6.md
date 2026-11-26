@@ -2375,6 +2375,29 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     PostgreSQL 17 lolos. Codegen dan runtime tidak tersentuh (hanya
     `hex-types`, test dan dokumentasi `lib/hex/Query.hex`), jadi
     `bench/check.sh --stats-only` dan cek Linux tidak perlu.
+- [ ] **T241: Index dan key gabungan di `Query.Table`** (D184 (b),
+  D185), sebelum T183:
+  - `@index` di field: `create index "<tabel>_<kolom>_idx" on "<tabel>"
+    ("<kolom>")`, sesudah `create table` di kedua dialek;
+  - di tipe, `@index(["userId", "createdAt"])` dan `@unique(["tenantId",
+    "email"])` dengan nama field Hex (dipetakan ke kolomnya); nama field
+    yang tidak ada, nama ganda, dan kolom opsional di unique gabungan
+    adalah error di argumennya;
+  - nama index bawaan `<tabel>_<kolom>_<kolom>_idx`, dan program boleh
+    menulis namanya sendiri (bentuknya diusulkan di sini, karena atribut
+    belum punya argumen bernama);
+  - `update` dan `delete` sesudah `take` atau `skip` memakai `@primary`,
+    lalu satu `@unique` yang tidak opsional, lalu unique gabungan (`where
+    ("a", "b") in (select "a", "b" ...)`); tabel tanpa ketiganya tetap
+    error, dan bantuannya menyebut ketiganya;
+  - stdlib §6 dan reference §8 menulis atribut baru, dan bahwa urutan
+    baris yang diberi kembali oleh tulisan tidak tentu (D184 (a)).
+
+  Atribut baru masuk skema `Query.Table` dalam bentuk pendek dan lengkap
+  (D177, D178). Test: snapshot DDL kedua dialek, snapshot error, dan baris
+  yang sama terhapus lewat key `@unique` dan key gabungan di SQLite dan
+  Postgres 17. Peringatan untuk kolom `@references` tanpa index masuk
+  `hex db generate` di T183 (D185 (c)).
 - [ ] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
   - `Postgres.schema("nama", [tabel, ...])` dan `Sqlite.schema` memberi
     `Query.schema<'d>`. Skema harus `let` di tingkat modul, dengan nama
