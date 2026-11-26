@@ -67,6 +67,18 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - Kontrak route (D143): tipe body dan jawaban per route, klien bertipe,
   dan generator OpenAPI dan TypeScript; route tetap terpisah dari
   kontrak, tetapi tetap aman
+- Pustaka test tingkat halaman untuk web, mirip test Phoenix (D188,
+  sementara di M7): buka halaman, klik, isi form dan periksa isinya di
+  dalam proses, tanpa browser; aksi htmx diikuti lewat `Http.test`
+
+## M8 — UI lintas-target (`docs/plan-m8.md`, draf; D172)
+- Pohon `Ui` dari primitif bergaya React Native (`View`, `Text`,
+  `TextInput`, `ScrollView`, ...), style bertipe cara React Native
+  dengan tema sebagai record, dan model `model`/`update`/`view`
+- Renderer: web (HTML dan CSS atomik; interaktif menurut D172), desktop
+  (macOS dan Linux, digambar sendiri tanpa WebView) dan mobile (boleh
+  berhenti di keputusannya)
+- Test tingkat pohon untuk `Ui` tanpa jendela (`App.test`, D188)
 
 ## Setelahnya
 - Coverage stdlib Hex dan Rust (`docs/plan-coverage.md`, draf): Rust 84%

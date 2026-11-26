@@ -84,6 +84,7 @@ Masih di sini (2026-11-14):
 | D169 | diputuskan | rincian `Channel.receive` dan `Channel.trySend` (T193 selesai) |
 | D170 | diputuskan | zona waktu bernama di `Date` (T165 selesai) |
 | D171 | diputuskan | rincian T236 (derive yang di-resolve; T236 selesai) |
+| D172 | sebagian diputuskan | UI lintas-target dengan primitif bergaya React Native (M8): elemen, renderer desktop (gambar sendiri), style (cara RN, tema sebagai record) dan transisi diputuskan; web interaktif, HTML semantik, D149 dan urutan target terbuka |
 | D176 | diputuskan | rincian T172 (T172 selesai); T237 menambah `Http.Request.put` dan `head` |
 | D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b) (T238 selesai) |
 | D178 | diputuskan | rincian T238 (atribut pendek; T238 selesai) |
@@ -95,6 +96,7 @@ Masih di sini (2026-11-14):
 | D184 | diputuskan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`); urutan tidak tentu, key `@unique` di T241 |
 | D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
 | D186 | terbuka | referensi melingkar antartabel di `@references` (sebelum T183) |
+| D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 
 ---
 
@@ -5023,6 +5025,203 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui apa
   adanya.
 
+## [2026-11-24] D172. UI lintas-target dengan primitif bergaya React Native (M8)
+- **Konteks:** Damaera ingin Hex punya UI yang bisa dikompilasi ke native
+  desktop, mobile dan web dari satu pohon, dengan style bergaya Tailwind
+  dan state bergaya Elm. Spec belum menyebut GUI, desktop atau mobile.
+  Yang sudah ada: `hex/html` dan `Attr` (pohon DOM bertipe, M5), komponen
+  bergaya Elm di server lewat htmx (D149, T232), dan `hex-ffi` untuk
+  jembatan Rust milik pengguna (D74). Yang membatasi: tidak ada FFI ke C,
+  island WASM dibatalkan (D133), Windows ditunda (D113), dan M7 sudah
+  dipakai untuk deriving buatan pengguna (D112). Karena itu ini M8,
+  sesudah M7, dan tidak menyentuh M6.
+- **Catatan 2026-11-24 (arah berubah):** usulan pertama meniru
+  react-strict-dom (RSD): subset DOM (`div`, `span`, `p`, `img`, `input`,
+  `button`, `a`, `h1`–`h6`) dan subset CSS, digambar sendiri. Sesudah
+  ditinjau, Damaera memilih mempersempit elemen menjadi primitif bergaya
+  React Native (RN). Alasannya:
+  - RSD tidak menggambar apa pun: di web ia DOM biasa, di native ia
+    memetakan elemen ke widget lewat RN. Usulan pertama memakai API RSD
+    dengan strategi Flutter.
+  - Nama DOM menjanjikan block dan inline, yang butuh mode layout di luar
+    flexbox. Primitif RN punya satu mode (flexbox, arah kolom), dan teks
+    hanya boleh di dalam `Text`.
+  - Primitifnya lebih sedikit dan sudah mencakup wadah scroll dan daftar
+    tervirtualisasi, yang tidak ada di daftar elemen pertama.
+  - Set ini terbukti portabel: react-native-web, react-native-windows dan
+    react-native-macos. Tiap target tetap proyek renderer sendiri, dan
+    Linux tidak punya yang resmi; ini bukti bentuk, bukan bukti murah.
+  - Tidak rancu dengan `Html`: `Html` untuk halaman di server, modul baru
+    untuk app.
+- **Bentuk umum:** satu pohon `Ui.t<'msg>` (nama sementara, menggantikan
+  `Strict`) yang terpisah dari renderer, dengan model
+  `model`/`update`/`view` di atas data immutable, dan style sebagai nilai
+  bertipe.
+- **Sudah diputuskan (Damaera, 2026-11-24):**
+  - **Elemen:** primitif bergaya RN, bukan subset DOM: `View`, `Text`,
+    `Image`, `TextInput`, `ScrollView`, `Pressable`, `Link`, dan satu
+    daftar tervirtualisasi. Elemen form lain (checkbox, pilihan, teks
+    banyak baris) dan nama persisnya dirinci di T302.
+  - **Modul terpisah dari `Html`** (dulu butir 3). Ini mengikuti pilihan
+    elemen: `Html` tidak bisa dipersempit menjadi `View` dan `Text`.
+  - **Bukan WebView** (butir 1(c) ditolak). Renderer desktop dan mobile
+    tidak membawa mesin browser.
+  - **Desktop digambar sendiri** (butir 1(a)): satu renderer untuk macOS
+    dan Linux. Tumpukannya (layout, gambar, mesin teks) dipilih lewat
+    benchmark dan dicatat di D174. Untuk mobile, pilihan antara (a) dan
+    (d) dibuat di D175.
+  - **Style cara RN, dan bisa diberi tema** (butir 2). Style adalah
+    daftar properti bertipe dengan nilai biasa (angka, warna), bukan
+    token yang dicari renderer; yang terakhir menang. Tema adalah record
+    biasa milik pengguna yang dioper ke `view` (cara (ii)), dan style
+    yang bergantung pada tema adalah fungsi dari record itu. Tidak ada
+    padanan `StyleSheet.create`: `let` di tingkat atas sudah nilai
+    immutable yang dibuat sekali, dan pemeriksaannya dilakukan compiler.
+  - **Transisi masuk M8, animasi lain tidak.** Transisi adalah properti
+    style: kalau nilai properti berubah di simpul yang sama, renderer
+    menghaluskannya selama durasi tertentu. Hanya untuk opacity,
+    transform (geser, skala, putar) dan warna; properti layout tidak,
+    supaya layout tidak dihitung ulang tiap frame. Karena itu `transform`
+    ikut masuk ke daftar properti style.
+    - Alasan: renderer sudah memegang state per simpul dan punya jam
+      frame sendiri (inersia scroll, kedip kursor), jadi `model` tidak
+      tersentuh. Di web ini `transition` CSS biasa, yang jalan tanpa JS
+      dan tetap jalan kalau `update` di server (butir 3(b)).
+    - Dijaga dari awal: tahap gambar terpisah dari tahap layout di
+      renderer, dan setelan "kurangi gerakan" dihormati (media query di
+      web, setelan sistem di native).
+    - Di luar M8: animasi masuk dan keluar (elemen yang dibuang harus
+      ditahan dulu), animasi layout, keyframe umum, pegas, dan animasi
+      yang digerakkan gestur.
+    - Ikut sebagai usulan, dirinci di T302: indikator loading sebagai
+      primitif (supaya spinner tidak butuh keyframe), dan `Sub` per frame
+      sebagai jalan keluar yang menjalankan `update` dan `view` tiap
+      frame.
+- **Yang masih terbuka:**
+- **1. Renderer desktop dan mobile.**
+  - (a) Gambar sendiri (seperti Flutter dan GPUI): konsisten
+    antar-target; teks, IME, seleksi, scroll dan aksesibilitas jadi
+    tanggungan kita di tiap platform. Ukuran biayanya: Blitz (Dioxus)
+    memakai taffy, parley, vello, accesskit dan winit, dan masih alpha
+    sesudah sekitar dua tahun.
+  - (b) Widget platform (seperti RN): tiap primitif punya padanan
+    (`TextInput`, `ScrollView`), dan terasa native. Butuh jembatan per
+    platform, ditulis di Rust di runtime, dan perilakunya berbeda
+    antar-platform.
+  - (c) **Ditolak (Damaera, 2026-11-24).** WebView sistem dulu (seperti
+    Dioxus dan Tauri): binary Hex menjalankan `update` dan `view` secara
+    native dan mengirim beda pohon ke WebView. Teks, IME dan
+    aksesibilitas datang dari platform, tetapi app membawa mesin JS.
+  - (d) Campuran: gambar sendiri di desktop, dan di mobile widget
+    platform hanya untuk `TextInput` dan `ScrollView`, tempat menggambar
+    sendiri paling mahal. Bagian mobile diputuskan di D175.
+  - Catatan untuk (a) di desktop: winit memberi event IME (teks
+    sementara dan teks jadi) di macOS dan Linux, dan parley punya editor
+    teks yang menerimanya. Linux tidak punya target widget bergaya RN,
+    jadi (b) di desktop berarti dua jembatan (AppKit dan GTK) dengan
+    perilaku berbeda, sedangkan (a) satu renderer untuk keduanya.
+- **2. Style.** **Diputuskan (Damaera, 2026-11-24):** (a) dengan nilai
+  biasa, dan tema cara (ii). Opsi dan alasannya tetap ditulis di bawah.
+  - Alasan: yang sulit dari tema cara (i) bukan build step. Build
+    Tailwind hanya memindai string kelas; di sini style adalah nilai,
+    renderer native membacanya langsung, dan `Ui.toHtml` menulis CSS
+    untuk style yang ada di pohonnya saat render. Yang sulit adalah
+    token bertipe buatan pengguna: tiap token butuh identitas saat
+    compile (nama variabel CSS, kunci di tema), dan tanpa macro itu
+    berarti set token bawaan yang tetap atau derive buatan pengguna
+    (M7). Dengan cara (ii) tema type-safe dengan sendirinya, dan record
+    yang kurang satu field ditolak compiler.
+  - Harga yang diterima: ganti tema membangun ulang seluruh pohon,
+    `lazy` harus ikut memegang tema, dan di web mode gelap tidak bisa
+    mengikuti setelan sistem tanpa server tahu lebih dulu (misalnya
+    lewat cookie).
+  - Yang ikut sebagai usulan dan dirinci di T302: varian `hover`,
+    `focus`, `pressed` dan `disabled` sebagai bagian dari style (model
+    Elm tidak punya state lokal, jadi renderer yang memegangnya); skala
+    bawaan (jarak, palet warna) sebagai konstanta biasa yang opsional;
+    nama pendek atau panjang (`p(4)` atau `padding(16)`); dan breakpoint,
+    yang di web butuh media query karena server tidak tahu lebar layar.
+  - (a) Daftar atom bertipe di atas skala token (jarak, warna,
+    tipografi), dengan aturan "yang terakhir menang", dan CSS atomik di
+    web. Properti awal mengikuti daftar style RN: flexbox, ukuran, jarak,
+    warna, tipografi dasar, border dan radius. Varian ada sejak awal:
+    `hover`, `focus`, `pressed`, `disabled` dan breakpoint. Tanpa varian,
+    hover tiap tombol harus masuk ke `model`.
+  - (b) Record `Style.t` dengan field opsional (draf pertama), tanpa
+    varian. Satu record per simpul besar, dan ini bukan gaya Tailwind.
+  - (c) String kelas Tailwind yang dibaca compiler. Bertentangan dengan
+    penolakan string bebas di atribut (D101).
+  - **Tema** (syarat dari Damaera). Dua cara:
+    - (i) Atom menyebut token, bukan nilai jadi (`bg(Surface)`, bukan
+      warna tertentu), dan nilainya dicari renderer dari tema yang
+      berlaku. Di web token menjadi variabel CSS dan tema menjadi satu
+      kelas yang mengisinya; di native renderer membacanya saat
+      menggambar. Ganti tema tidak membangun ulang pohon dan tidak
+      mematahkan `lazy`. Tema bisa dipasang pada sebagian pohon
+      (misalnya bilah samping gelap). Mode gelap menjadi tema, bukan
+      varian, dan di web bisa mengikuti `prefers-color-scheme` tanpa JS.
+    - (ii) Tema dioper sebagai argumen ke `view`, dan atom membawa nilai
+      jadi. Tanpa mekanisme baru, tetapi ganti tema membangun ulang
+      seluruh pohon, `lazy` harus ikut memegang tema, dan di web tiap
+      tema menghasilkan kelas atomik yang berbeda.
+    - Yang ikut dirinci di T302: token mana yang bawaan (warna menurut
+      peran, satuan jarak, radius, keluarga dan ukuran huruf), dan cara
+      pengguna menambah token sendiri dengan tetap bertipe (token
+      sebagai nilai, bukan nama berupa string).
+- **3. Web interaktif.** Harus dijawab bersama entri ini, bukan di tengah
+  M8: kalau jawabannya (c), web bukan target app. Rinciannya menjadi D173.
+  - (a) wasm di browser: menghidupkan backend yang dibatalkan D133,
+    dengan angka ukuran D101.
+  - (b) `update` jalan di server lewat mekanisme D149: tanpa wasm, satu
+    round trip per event, `model` dan `msg` harus `@deriving(Json)`, dan
+    `TextInput` tidak bisa mengirim tiap ketukan.
+  - (c) Web hanya statis: `Ui` di web sebatas ekspor HTML, dan app
+    interaktif di web tetap ditulis dengan `Html` dan `Htmx`.
+- **4. HTML semantik di web.** Keluaran cara react-native-web adalah
+  tumpukan `div`, padahal SSR adalah kekuatan Hex.
+  - (a) Atribut `role` bertipe menentukan tag di web (`Text` dengan peran
+    judul menjadi `h1`, `Pressable` menjadi `button`), dan `Link` menjadi
+    `a href` sungguhan.
+  - (b) Selalu `div` dan `span` dengan atribut ARIA.
+- **5. Hubungan dengan D149** (mendesak: T232 ada di M6). D149 memakai
+  `view(m, on)` yang mengembalikan `Html`, tanpa `Cmd`; M8 memakai
+  `Ui.t<'msg>` dengan `Cmd`. Tanpa penyelarasan, stdlib punya dua
+  arsitektur Elm dengan bentuk berbeda.
+  - (a) Samakan bentuk program sebelum T232 dikerjakan: handler sebagai
+    nilai pesan, dan `init`, `update`, `view` dengan tanda tangan yang
+    sama sejauh bisa.
+  - (b) Biarkan berbeda, dan catat alasannya di kedua tempat.
+- **6. Urutan target.**
+  - (a) Web, desktop, lalu mobile (mobile boleh ditunda seperti Windows,
+    D113).
+  - (b) Desktop dulu.
+- **Catatan desain dari tinjauan** (masuk ke T301–T302):
+  - Handler berupa nilai pesan, bukan closure, supaya pohon bisa
+    dibandingkan dan diserialkan.
+  - `view` selalu membuat pohon baru. Copy-on-write membuat `model` murah
+    dibandingkan, bukan pohonnya, jadi perlu `lazy` eksplisit.
+  - Renderer menyimpan state per simpul (posisi scroll, kursor, komposisi
+    IME, fokus) di luar `model`.
+  - `Sub` untuk waktu dan ukuran jendela, di samping `Cmd`.
+  - Di web, layout dihitung browser. Layout sendiri dites terhadap
+    browser, dan metrik font tetap berbeda. Nilai bawaan mengikuti
+    react-native-web supaya keduanya cocok.
+- **Toolkit desktop** bukan keputusan di sini. iced, egui dan Slint
+  membawa pohon, layout dan state sendiri, jadi bukan kandidat renderer
+  untuk pohon `Ui`. Untuk 1(a) kandidatnya tumpukan gambar (vello atau
+  skia, parley atau cosmic-text, taffy, winit, accesskit) atau Blitz
+  utuh. Pilihannya lewat benchmark di `bench/` pada fase desktop: daftar
+  10k sampai 100k baris dengan virtualisasi, dan satu field berubah di
+  model besar sampai frame berikutnya.
+- **Usulan untuk yang terbuka:** 3(b) dulu, dan (a) ditinjau kalau round
+  trip terbukti mengganggu (usulan paling lemah di sini, butuh jawaban
+  Damaera); 4(a); 5(a); 6(a). Draf rencana ada di `docs/plan-m8.md`
+  (belum disetujui).
+- **Status:** sebagian diputuskan (Damaera, 2026-11-24: elemen bergaya
+  RN, modul terpisah dari `Html`, bukan WebView, desktop digambar
+  sendiri, style cara RN dengan tema sebagai record, transisi masuk M8);
+  butir 3–6 terbuka, dan bagian mobile dari butir 1 pindah ke D175.
+
 ## [2026-11-24] D176. Rincian route bertipe dan lapisan refleksi (T172)
 - **Konteks:** T172 membuat `@deriving(Http.Route)` (D109, D143, ejaan
   D151) di atas lapisan refleksi internal (D112, D150). Spec menulis
@@ -5951,3 +6150,60 @@ Masih di sini (2026-11-14):
 - **Usulan:** belum ada; diputuskan sebelum T183, karena urutan DDL dan
   migration diatur di sana.
 - **Status:** terbuka.
+
+## [2026-11-26] D188. Pustaka test tingkat halaman untuk web (cara Phoenix) dan untuk `Ui`
+- **Konteks:** muncul saat meninjau rencana M8 (D172). Yang ada sekarang
+  untuk test web: `Http.test(app, request)` (request masuk, response
+  keluar, di dalam proses), `Http.withMock` dan `Test.golden`. Tidak ada
+  cara mencari elemen di HTML hasil selain membandingkan string, dan
+  tidak ada penyetir browser; test browser ada di tugas wasm (T166–T177)
+  yang dibatalkan D133. `Ui` (M8) butuh hal yang sama untuk pohonnya.
+- **Tiga tingkat yang ditimbang:**
+  - (1) Test tingkat halaman atau pohon, di dalam proses, tanpa browser
+    dan tanpa jendela: cari elemen, klik, isi, periksa.
+  - (2) Sama, ditambah layout dan gambar tanpa jendela (hanya `Ui`): hit
+    test sungguhan, dan tangkapan layar dari renderer CPU lewat
+    `Test.golden`.
+  - (3) Menyetir browser atau jendela sungguhan. Setara membuat
+    Playwright.
+- **Keputusan (Damaera, 2026-11-26):**
+  - **Web: tingkat (1), mirip test Phoenix** (`Phoenix.ConnTest`,
+    `LiveViewTest`, `PhoenixTest`). Satu nilai sesi dialirkan dengan
+    `->`: buka halaman, klik link atau tombol, isi form, kirim, ikuti
+    redirect, lalu periksa isinya. Aksi pada elemen htmx membaca
+    atributnya (route, target, swap), memanggil `Http.test`, dan menukar
+    potongan hasilnya ke halaman. Milestone: M7, masih sementara (M7
+    belum punya rencana).
+  - **`Ui`: tingkat (1) dan (2), di M8.** `App.test` menjalankan `init`,
+    `update` dan `view` tanpa jendela; test mencari elemen di pohon,
+    mengirim aksi, dan memeriksa hasilnya. Satu test berlaku untuk web,
+    desktop dan mobile, karena ia bekerja pada pohon, bukan pada
+    renderer. Tingkat (2) menyusul bersama renderer desktop.
+  - **Tingkat (3) tidak dibuat sekarang.** Kalau nanti perlu: klien
+    WebDriver tipis dalam Hex (`Http.fetch` dan `Json` sudah ada), dengan
+    `chromedriver` atau `safaridriver` sebagai program luar. Sampai itu
+    ada, alat luar seperti Playwright bisa dipakai pada server Hex mana
+    pun.
+- **Sketsa** (bukan bentuk akhir; nama diputuskan di tugasnya):
+  ```rescript
+  Http.Test.visit(app, "/todos")
+  ->Http.Test.fillIn(ByLabel("Judul"), "beli susu")
+  ->Http.Test.click(ByRole(Button, "Simpan"))
+  ->Http.Test.assertHas(ByText("beli susu"))
+  ```
+- **Yang tidak tertangkap di tingkat (1) untuk web:** perilaku JS htmx
+  yang sebenarnya, CSS, dan state `hx-live`.
+- **Usulan yang belum dijawab:**
+  - Satu kosakata pencarian dan aksi untuk keduanya (menurut `role`,
+    label dan teks; klik, isi, tekan), supaya stdlib tidak punya dua
+    pustaka test dengan bentuk berbeda. Web datang lebih dulu, jadi ia
+    yang menetapkan kosakata, dan test `Ui` mengikutinya.
+  - Phoenix mencari dengan selector CSS dan teks. Usulan: `role`, label
+    dan teks dulu; selector CSS (string bebas) hanya kalau terbukti
+    perlu.
+  - T232 (M6) tetap mengetes dirinya dengan `Http.test` seperti di
+    rencananya; pustaka ini tidak menahannya.
+- **Yang harus diubah:** roadmap (M7 dan M8) dan `docs/plan-m8.md` (T305a,
+  T317, T322), keduanya sudah; spec stdlib ditulis di tugasnya.
+- **Status:** arahnya diputuskan (Damaera, 2026-11-26); bentuk API di
+  tugasnya masing-masing.
