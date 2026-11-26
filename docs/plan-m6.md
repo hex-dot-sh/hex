@@ -145,7 +145,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D140 | Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.connect` dihapus; `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`, dan dialek `Query` dari tipe itu saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml` (menggantikan D87, D138 b, dan bagian dialek D102) | T219, T222, T223, T226, T179–T184, T228 |
 | D25 | `Fs.openFile`, bukan `Fs.open`: `open` tetap kata kunci | T154, T160 |
 | D114 | Contoh di `## Examples` dijalankan `hex test` (ekspresi `bool` harus `true`), juga untuk paket pengguna; hanya melihat item `pub`; pagar `hex ignore` dilewati | T192 |
-| D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (salinan bawaan yang tidak wajib, file sendiri di `public/`, atau CDN), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T216 |
+| D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (file sendiri di `public/` atau CDN; salinan bawaan dibatalkan D191), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T216 |
 | D144, D145 | Urutan nama modul: paket sendiri, `hex.toml`, bawaan, lalu inti, tanpa error. Nama modul adalah nama file dengan huruf pertama dibesarkan; folder tidak ikut (menggantikan D14), nama unik per paket, `testdata/` bukan modul | T222, T231 |
 | D153 | `@deriving(table)` berdiri sendiri: tidak menyertakan dan tidak mensyaratkan `@deriving(sql)` | T179 |
 | D149 | Komponen bergaya Elm di server lewat htmx, cara Livewire: `init`, `update`, `view`; `model` ikut di halaman bertanda tangan; state client lewat `Htmx.Live`, terpisah lewat tipe; tanpa state di server | T232 |
@@ -206,8 +206,6 @@ hex-codegen
   query     teks SQL per dialek saat generik dijadikan konkret, lewat
             antarmuka dialek; migration ditaruh di binary (D140)
 hex-cli
-  build     salinan bawaan htmx.js dan ekstensinya, masuk ke binary
-            kalau program memakainya (D134)
   dev       reload browser lewat SSE
   db        hex db generate, migrate, push; skema dibaca dari kode,
             migrations/<nama>/ per paket (D140)
@@ -1621,12 +1619,32 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     salinan `htmx.js` bawaan dan `Htmx.script()` (usulan: T216), nama
     `include_`, `push`/`replace` di `hx-status` (salah baca di 4.0.2),
     header respons lain, dan selector CSS biasa di `target`.
+    **Diputuskan (2026-11-26):** `hx-query` dan `Htmx.script()` (CDN,
+    tanpa salinan bawaan) di T243; `include_` tetap; sisanya ditunda.
   - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
     `cargo test --workspace` hijau (997 test, 2026-11-26, macOS);
     `m5_acceptance_links`, `htmx_4_attributes_and_headers` dan
     `html_pages_render_and_escape` lolos juga dengan `HEX_E2E_RELEASE=1`
     (LLVM). Runtime dan codegen tidak tersentuh (stdlib Hex, checker,
     `hex-cli`), jadi bench dan cek Linux tidak dijalankan.
+- [ ] **T243: `hx-query` dan `Htmx.script()`** (D191 (a), (b)), sesudah
+  T210:
+  - `@Http.Route.query` untuk route bertipe, method `QUERY` di router
+    (route bertipe dan string), dan `Htmx.request` serta `Htmx.method`
+    menulis `hx-query`/`QUERY` untuk route seperti itu; `Http.test` bisa
+    mengirim request `QUERY` (nama pembuat request-nya ditentukan di
+    tugas ini; kalau `Http.Request.query` bentrok dengan arti query
+    string, catat di `docs/decisions.md` dan tanya);
+  - `Htmx.script()`: `Html.t` berupa tag `script` ke jsDelivr untuk
+    `Htmx.version` (4.0.2), dengan `integrity` dan
+    `crossorigin="anonymous"`, hash-nya dari file yang dipakai
+    `examples/m5/links`; tidak ada salinan `htmx.js` di repo atau di
+    binary. Ekstensi T211 mendapat tag mereka sendiri di T211.
+
+  Test: snapshot render `hx-query` dan `Htmx.script()`, router yang
+  menjawab `QUERY` (dan 405 untuk method lain pada path yang sama),
+  error tipe untuk `Htmx.request` dengan nilai yang bukan route, dan
+  `examples/m5/links` memakai `Htmx.script()`.
 - [ ] **T211: Ekstensi htmx 4** (D134): kosakata bertipe untuk ekstensi
   yang dipilih D134, tiap ekstensi satu modul kecil di bawah `Htmx`
   (misalnya `Htmx.Sse`, `Htmx.Multipart`, `Htmx.Preload`,
@@ -1946,8 +1964,8 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   `Range` untuk satu rentang, `Content-Type` dari modul `Mime`
   (`Mime.fromPath` dan `Mime.extension`, tabel kecil bawaan), brotli
   atau gzip yang sudah dikompres lebih dulu (T159), dan penolakan
-  `..` serta symlink keluar. Melayani `htmx.js` dari D134 lewat jalur
-  yang sama. Test: snapshot header, rentang, 304, dan path berbahaya.
+  `..` serta symlink keluar. Tidak melayani salinan `htmx.js` bawaan
+  (dibatalkan D191). Test: snapshot header, rentang, 304, dan path berbahaya.
 - [ ] **T237: `Http.Request.put` dan `head`** (D176): pembuat request
   untuk `Http.test` seperti `Http.Request.get`, `post`, `patch` dan
   `delete`, supaya route `PUT` dan jawaban `HEAD` bisa dicoba. Test:

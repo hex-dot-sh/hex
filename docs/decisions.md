@@ -100,7 +100,7 @@ Masih di sini (2026-11-14):
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
-| D191 | terbuka | rincian `Htmx` untuk htmx 4 (T210, dikerjakan); pertanyaan (a)–(f): `hx-query`, salinan `htmx.js` bawaan dan `Htmx.script()`, nama `include_`, `push`/`replace` di `hx-status`, header respons lain, selector CSS biasa |
+| D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan) di T243; `include_`; (d)–(f) sesuai usulan |
 | D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
 
 ---
@@ -6638,8 +6638,23 @@ Masih di sini (2026-11-14):
     selector biasa (`[name='email']`, `.row`), `body`, `findAll`, dan
     `next`/`previous` tanpa selector. Usulan: tetap, dan `Selector(string)`
     ditambah kalau contoh membutuhkannya.
-- **Status:** terbuka (rincian dikerjakan di T210; (a)–(f) menunggu
-  Damaera)
+- **Keputusan (Damaera, 2026-11-26):**
+  - (a) `hx-query` **masuk M6**, bukan usulan: `@Http.Route.query`,
+    method `QUERY` di router, dan `Htmx.request` menulis `hx-query`, di
+    tugas baru T243.
+  - (b) **Tanpa salinan `htmx.js` bawaan** (mengganti bagian D134 tentang
+    salinan yang ikut compiler): `htmx.js` berasal dari CDN atau file
+    pengguna sendiri. `Htmx.script()` menulis tag `script` ke CDN untuk
+    `Htmx.version`, dengan `integrity` dan `crossorigin`, juga di T243.
+    T216 tidak melayani `htmx.js`, dan `hex build` tidak membawa
+    salinannya.
+  - (c) `include_`, sesuai usulan.
+  - (d)–(f) sesuai usulan: `push`/`replace` di `hx-status` tidak
+    ditawarkan sampai htmx memperbaikinya; header respons lain ditambah
+    dengan route bertipe kalau T218 atau T232 membutuhkannya; `target`
+    tetap, `Selector(string)` ditambah kalau contoh membutuhkannya.
+- **Status:** diputuskan (Damaera, 2026-11-26); T210 selesai, sisanya di
+  T243
 
 ## [2026-11-26] D192. Modul `Markdown`
 - **Konteks:** Damaera (2026-11-26): Markdown sekarang dipakai di mana-mana
