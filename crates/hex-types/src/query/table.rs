@@ -372,6 +372,7 @@ impl Deriver for TableDerive {
             }
         }
         same_columns(&columns, cx);
+        constraint_names(&name, fields, &columns, cx);
         let (indexes, unique_keys) = keys(shape, &name, fields, &columns, cx);
         // A field of a type already reported has no column, and no report.
         if cx.reports().len() > named || columns.iter().any(Option::is_none) {
@@ -979,6 +980,57 @@ fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
     Some((name, kind, field.ty.clone(), field.name.clone()))
 }
 
+/// The constraints Postgres names after the table and the column
+/// (`<table>_pkey`, `<table>_<column>_key`, `_fkey` and, for a variant's
+/// constructors, `_check`) when `create table` writes them inline: a name
+/// of more than 63 bytes is cut by Postgres its own way, and a migration
+/// that drops or renames the constraint would not find it (D189 (c)).
+/// Like an index's name, the limit holds for both dialects.
+fn constraint_names(table: &str, fields: &[Field], columns: &[Option<Column>], cx: &mut Cx) {
+    for (i, field) in fields.iter().enumerate() {
+        let Some(column) = &columns[i] else {
+            continue;
+        };
+        let mut made: Vec<(String, &str)> = Vec::new();
+        if column.primary {
+            made.push((format!("{table}_pkey"), "primary key"));
+        }
+        if column.unique {
+            made.push((format!("{table}_{}_key", column.name), "unique"));
+        }
+        if column.references.is_some() {
+            made.push((format!("{table}_{}_fkey", column.name), "foreign key"));
+        }
+        if matches!(column.kind, ColumnKind::Enum(_)) {
+            made.push((format!("{table}_{}_check", column.name), "check"));
+        }
+        for (name, what) in made {
+            if name.len() <= MAX_NAME {
+                continue;
+            }
+            let help = if what == "primary key" {
+                "name the table with a shorter `@name(\"...\")`".to_string()
+            } else {
+                "shorten the table's name with `@name(\"...\")` or the column's with \
+                 `@column(\"...\")`: the constraint's name is made of both"
+                    .to_string()
+            };
+            cx.report(
+                Report::new(
+                    At::Field(None, i),
+                    format!(
+                        "the name \"{name}\" of the {what} constraint of `{}` is longer than \
+                         {MAX_NAME} bytes",
+                        field.name
+                    ),
+                    format!("Postgres keeps {MAX_NAME} bytes of a name"),
+                )
+                .help(help),
+            );
+        }
+    }
+}
+
 /// The `@Query.Table.references` of field `i`, if it has one: the table
 /// it names must derive `Query.Table`, with one primary key of the field's
 /// type.
@@ -1065,6 +1117,27 @@ fn reference(
             [Value::Name(name)] => OnDelete::of(name),
             _ => None,
         });
+    // A table that references itself through a required field could never
+    // insert its first row, as two tables of a cycle could not (D186).
+    if matches!(target.target, Target::Itself) && !column.nullable {
+        cx.report(
+            Report::new(
+                At::Field(None, i),
+                format!(
+                    "the table `{table}` references itself through `{}`, which is not optional",
+                    field.name
+                ),
+                "required, so the first row has no row to reference",
+            )
+            .also(at, format!("references `{tname}`"))
+            .help(format!(
+                "make `{0}` optional, as `{0}?: {1}`: the first row of the table is inserted \
+                 before the row it references exists",
+                field.name,
+                field.ty.shown()
+            )),
+        );
+    }
     column.references = Some(Reference {
         table: other,
         column: key,

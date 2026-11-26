@@ -1,0 +1,53 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"categories\")\ntype category = {\n  @primary id: int,\n  @references(category) parentId: int,\n  @references(category) @onDelete(SetNull) otherId?: int,\n}\n@deriving(Query.Table)\n@name(\"nodes\")\ntype node = {\n  @primary id: int,\n  @references(node) next: option<int>,\n}\ntype level = Low | High\n@deriving(Query.Table)\n@name(\"a_table_whose_name_is_rather_long_for_the_constraints_made_of_it\")\ntype long = {\n  @primary id: int,\n  @unique email: string,\n  @references(category) categoryId?: int,\n  level: level,\n}\n@deriving(Query.Table)\n@name(\"tickets\")\ntype ticket = {\n  @primary id: int,\n  @unique aVeryLongColumnNameThatMakesTheGeneratedConstraintTooLongForPostgres: int,\n  @column(\"short\") @unique another: int,\n}\n\"#)"
+---
+
+error: the table `categories` references itself through `parentId`, which is not optional
+ --> test.hex:5:25
+  |
+5 |   @references(category) parentId: int,
+  |               -------- references `category`
+  |                         ^^^^^^^^ required, so the first row has no row to reference
+  |
+  = help: make `parentId` optional, as `parentId?: int`: the first row of the table is inserted before the row it references exists
+
+error: the name "a_table_whose_name_is_rather_long_for_the_constraints_made_of_it_pkey" of the primary key constraint of `id` is longer than 63 bytes
+  --> test.hex:18:12
+   |
+18 |   @primary id: int,
+   |            ^^ Postgres keeps 63 bytes of a name
+   |
+   = help: name the table with a shorter `@name("...")`
+
+error: the name "a_table_whose_name_is_rather_long_for_the_constraints_made_of_it_email_key" of the unique constraint of `email` is longer than 63 bytes
+  --> test.hex:19:11
+   |
+19 |   @unique email: string,
+   |           ^^^^^ Postgres keeps 63 bytes of a name
+   |
+   = help: shorten the table's name with `@name("...")` or the column's with `@column("...")`: the constraint's name is made of both
+
+error: the name "a_table_whose_name_is_rather_long_for_the_constraints_made_of_it_category_id_fkey" of the foreign key constraint of `categoryId` is longer than 63 bytes
+  --> test.hex:20:25
+   |
+20 |   @references(category) categoryId?: int,
+   |                         ^^^^^^^^^^ Postgres keeps 63 bytes of a name
+   |
+   = help: shorten the table's name with `@name("...")` or the column's with `@column("...")`: the constraint's name is made of both
+
+error: the name "a_table_whose_name_is_rather_long_for_the_constraints_made_of_it_level_check" of the check constraint of `level` is longer than 63 bytes
+  --> test.hex:21:3
+   |
+21 |   level: level,
+   |   ^^^^^ Postgres keeps 63 bytes of a name
+   |
+   = help: shorten the table's name with `@name("...")` or the column's with `@column("...")`: the constraint's name is made of both
+
+error: the name "tickets_a_very_long_column_name_that_makes_the_generated_constraint_too_long_for_postgres_key" of the unique constraint of `aVeryLongColumnNameThatMakesTheGeneratedConstraintTooLongForPostgres` is longer than 63 bytes
+  --> test.hex:27:11
+   |
+27 |   @unique aVeryLongColumnNameThatMakesTheGeneratedConstraintTooLongForPostgres: int,
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Postgres keeps 63 bytes of a name
+   |
+   = help: shorten the table's name with `@name("...")` or the column's with `@column("...")`: the constraint's name is made of both

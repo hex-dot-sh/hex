@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/db.rs
+expression: seen
+---
+$ hex db generate control
+wrote migrations/control/0001_init.sql
+  control: 0001_init.sql snapshot.json
+$ hex db generate --name first_tenant
+migrations/control: no changes
+wrote migrations/tenant/0001_first_tenant.sql
+  control: 0001_init.sql snapshot.json
+  tenant: 0001_first_tenant.sql snapshot.json
+$ hex db generate --name=add-extras_2
+wrote migrations/control/0002_add-extras_2.sql
+wrote migrations/tenant/0002_add-extras_2.sql
+  control: 0001_init.sql 0002_add-extras_2.sql snapshot.json
+  tenant: 0001_first_tenant.sql 0002_add-extras_2.sql snapshot.json
+$ hex db generate control
+wrote migrations/control/0003_add_accounts_age.sql
+  control: 0001_init.sql 0002_add-extras_2.sql 0003_add_accounts_age.sql snapshot.json
+  tenant: 0001_first_tenant.sql 0002_add-extras_2.sql snapshot.json

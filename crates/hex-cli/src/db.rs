@@ -13,6 +13,10 @@
 //!   change that loses data is asked too, or given with `--allow-loss`.
 //!   Without a terminal, neither is assumed (D189). `--check` writes
 //!   nothing and fails when a schema changed without a migration.
+//!   `--name <label>` gives the file its label (`0003_<label>.sql`)
+//!   instead of the one made from the first change; with several schemas
+//!   changed in one run each file takes it, in its own folder (D189 (d),
+//!   T242).
 //! - `migrate` runs the files a database has not run, each in a
 //!   transaction with the row that records it in `hex_migrations`, under
 //!   `<package>/<name>`.
@@ -42,8 +46,8 @@ use crate::build;
 use crate::cli::{self, FAILED};
 use crate::package;
 
-const USAGE: &str = "hex db generate [<schema>] [--check] [--rename <old>=<new>] \
-                     [--allow-loss <item>]\n       hex db migrate [<schema>] [--url <url>]\n       \
+const USAGE: &str = "hex db generate [<schema>] [--check] [--name <label>] \
+                     [--rename <old>=<new>] [--allow-loss <item>]\n       hex db migrate [<schema>] [--url <url>]\n       \
                      hex db push [<schema>] [--url <url>] [--rename <old>=<new>] \
                      [--allow-loss <item>]";
 
@@ -51,7 +55,8 @@ pub const HELP: &str = "\
 hex db - the migrations of the package's schemas
 
 Usage:
-  hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+  hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>]
+                  [--allow-loss <item>]
   hex db migrate [<schema>] [--url <url>]
   hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
 
@@ -73,6 +78,11 @@ generate  Compares each schema, or the one named, with its snapshot and
           references a table without an index.
           --check   Write nothing; fail when a schema changed and no
                     migration says so
+          --name    The label of the file, `0003_<label>.sql`, in lowercase
+                    letters, digits, `-` and `_`, as `--name add_bio`.
+                    Without it the label is made from the first change.
+                    When several schemas change in one run each file
+                    takes it, in its own folder.
 migrate   Runs the migrations a database has not run yet, in order, each in
           a transaction, and records them in its table `hex_migrations` as
           `<package>/<schema>`. Running it again does nothing.
@@ -143,6 +153,8 @@ struct Options {
     command: String,
     schema: Option<String>,
     check: bool,
+    /// `--name`: the label of the file `generate` writes.
+    name: Option<String>,
     url: Option<String>,
     renames: Vec<(String, String)>,
     allowed: Vec<String>,
@@ -163,6 +175,19 @@ impl Options {
             };
             match flag {
                 "--check" if inline.is_none() => options.check = true,
+                "--name" => {
+                    let v = match inline {
+                        Some(v) => v,
+                        None => value("--name", rest.next(), "add_bio")?,
+                    };
+                    if !label_ok(&v) {
+                        return Err(format!(
+                            "`--name {v}` is not a label: write lowercase letters, digits, `-` \
+                             and `_`, as `--name add_bio`"
+                        ));
+                    }
+                    options.name = Some(v);
+                }
                 "--url" => {
                     let v = match inline {
                         Some(v) => v,
@@ -199,6 +224,12 @@ impl Options {
         let command = options.command.as_str();
         if options.check && command != "generate" {
             return Err("`--check` is for `hex db generate`".to_string());
+        }
+        if options.name.is_some() && command != "generate" {
+            return Err("`--name` is for `hex db generate`, which writes the file".to_string());
+        }
+        if options.name.is_some() && options.check {
+            return Err("`--check` writes no file, so `--name` has nothing to label".to_string());
         }
         if options.url.is_some() && command == "generate" {
             return Err(
@@ -818,6 +849,15 @@ fn capitalized(text: &str) -> String {
     }
 }
 
+/// Whether `name` can label a migration file: lowercase letters, digits,
+/// `-` and `_`, as a schema's name, which is a folder's (D189 (d)).
+fn label_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
 /// A short name for a migration: `init`, or what it does first, as
 /// `add_users_bio`, with `_and_more` when it does more.
 fn label(diff: &Diff, first: bool) -> String {
@@ -899,7 +939,11 @@ fn generate(package: &Loaded, options: &Options) -> Result<(), Failure> {
             .last()
             .and_then(|(name, _)| name[..4].parse::<u32>().ok())
             .map_or(1, |n| n + 1);
-        let name = format!("{number:04}_{}", label(&diff, files.is_empty()));
+        let label = match &options.name {
+            Some(name) => name.clone(),
+            None => label(&diff, files.is_empty()),
+        };
+        let name = format!("{number:04}_{label}");
         let sql = migrate::write(Loaded::dialect(schema), &diff);
         let text = format!(
             "-- Migration {name} of the schema \"{}\" ({}), written by `hex db generate`.\n\
@@ -1574,6 +1618,27 @@ mod tests {
         assert!(Options::parse(&args("generate --url x")).is_err());
         assert!(Options::parse(&args("push --rename ab")).is_err());
         assert!(Options::parse(&args("migrate --url")).is_err());
+    }
+
+    #[test]
+    fn a_label_is_lowercase_letters_digits_dash_and_underscore() {
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        let o = Options::parse(&args("generate --name add_bio-2")).unwrap();
+        assert_eq!(o.name.as_deref(), Some("add_bio-2"));
+        let o = Options::parse(&args("generate main --name=init")).unwrap();
+        assert_eq!(o.name.as_deref(), Some("init"));
+        for bad in ["Add_Bio", "add bio", "add.bio", "añadir", "a/b", ""] {
+            let given = vec!["generate".to_string(), format!("--name={bad}")];
+            let message = Options::parse(&given).unwrap_err();
+            assert!(
+                message.contains("lowercase letters, digits, `-` and `_`"),
+                "{bad}: {message}"
+            );
+        }
+        assert!(Options::parse(&args("generate --name")).is_err());
+        assert!(Options::parse(&args("migrate --name x")).is_err());
+        assert!(Options::parse(&args("push --name x")).is_err());
+        assert!(Options::parse(&args("generate --check --name x")).is_err());
     }
 
     #[test]

@@ -2536,7 +2536,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     PostgreSQL 17 lolos, termasuk `tests/db.rs`. Codegen dan runtime tidak
     tersentuh (`hex-types`, `hex-cli`, `lib/hex`, test dan dokumentasi),
     jadi `bench/check.sh --stats-only` dan cek Linux tidak perlu.
-- [ ] **T242: Sisa D189** (sesudah T183, sebelum T228):
+- [x] **T242: Sisa D189** (sesudah T183, sebelum T228):
   - `@references` ke tabelnya sendiri dengan field wajib adalah error di
     field-nya, dengan bantuan menulisnya opsional (`parent?: int`), sama
     seperti lingkaran tanpa field opsional (D186);
@@ -2549,6 +2549,47 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   Test: snapshot error untuk kedua error baru, dan snapshot nama file
   dengan dan tanpa `--name`. Stdlib §6 menyebut `--name` dan aturan
   referensi ke diri sendiri.
+
+  Catatan hasil (2026-11-26, macOS):
+  - **Referensi ke diri sendiri** (`query/table.rs`, `reference`): field
+    wajib (bukan `?` dan bukan `option`) dengan `@references` ke tipenya
+    sendiri adalah error di field-nya, dengan label di `@references`
+    dan bantuan `parentId?: int`; kata-katanya mengikuti error lingkaran
+    D186. Ada di derive, bukan di `check/schema.rs`, karena derive sudah
+    tahu bahwa targetnya tabel itu sendiri dan tidak perlu dua tabel.
+  - **Nama constraint** (`constraint_names`): `<tabel>_pkey`,
+    `<tabel>_<kolom>_key`, `_fkey` dan `_check` (kolom variant) lebih dari
+    63 byte adalah error di field-nya, dengan bantuan `@name` atau
+    `@column` (cukup `@name` untuk primary key). Hanya constraint yang
+    benar-benar dibuat Postgres bernama: `@maxLength` di Postgres
+    adalah `varchar(n)`, bukan check, dan di SQLite constraint tidak
+    bernama, jadi tidak dihitung. Batasnya berlaku untuk kedua dialek,
+    seperti nama index.
+  - **`--name <label>`** (`hex-cli/src/db.rs`): huruf kecil, angka, `-` dan
+    `_` seperti nama skema; label lain, label kosong, `--name` untuk
+    `migrate`/`push`, dan `--name` bersama `--check` adalah kesalahan
+    baris perintah (status 2) yang menyebut huruf yang boleh. **Keputusan
+    kecil (tidak dibahas di D189):** kalau satu perintah menulis file
+    untuk beberapa skema, tiap file memakai label itu di foldernya
+    sendiri (nomornya terpisah per skema, jadi tidak ada tabrakan);
+    skema tanpa perubahan tidak menulis apa pun. Alternatif yang ditolak:
+    error kalau lebih dari satu skema berubah, yang memaksa
+    `hex db generate <skema> --name` satu per satu tanpa ada yang dicegah.
+    Label yang diberikan juga menggantikan `init` pada file pertama.
+  - **Test:** `check__self_references_and_long_constraint_names_of_d189`
+    (snapshot error: referensi wajib, `option` boleh, tiap jenis
+    constraint, dan `@column` yang memendekkan); `db__name_labels_the_
+    migration_file` (nama file tanpa dan dengan `--name`, dua skema dalam
+    satu proses, `--name=...` dan `--name ...`);
+    `db__a_label_that_is_not_one_is_an_error` (label salah, kosong,
+    tanpa nilai, dengan `--check`, untuk `migrate`) dan unit test `db`;
+    `mentor` di `reference_cycles_of_d186` jadi opsional. Snapshot usage
+    `db__urls_of_another_dialect_and_names` ikut berubah. Stdlib §6 dan
+    reference §8 menyebut aturan baru.
+  - **Cek:** `cargo fmt`, `cargo clippy --all-targets` bersih; `cargo test
+    --workspace` penuh lolos (989 test, 2 diabaikan seperti sebelumnya).
+    Codegen dan runtime tidak tersentuh, jadi `bench/check.sh
+    --stats-only` dan cek Linux tidak perlu.
 - [ ] **T228: `Query.migrate`** (D140 rincian 8–10), sesudah T183:
   - `Query.migrate(db, schema)` bertipe `(Sql.t<'d>, Query.schema<'d>)
     => result<unit, Sql.sqlError>`;

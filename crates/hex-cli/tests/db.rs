@@ -396,6 +396,87 @@ let make = () => Postgres.schema("made", [teams])
     insta::assert_snapshot!(stderr(&out));
 }
 
+/// Two schemas of one package, for `--name` (T242).
+const NAMED: &str = r#"@deriving(Query.Table)
+@name("accounts")
+type account = {@primary @autoIncrement id: int, name: string}
+
+@deriving(Query.Table)
+@name("projects")
+type project = {@primary @autoIncrement id: int, title: string}
+
+pub let control = Sqlite.schema("control", [accounts])
+pub let tenant = Sqlite.schema("tenant", [projects])
+"#;
+
+#[test]
+fn name_labels_the_migration_file() {
+    // T242 (D189 (d)): `--name` is the label of the file, `0003_<label>`,
+    // instead of the one made from the first change (`init`, `add_...`);
+    // with two schemas changed in one run each file takes it, in its own
+    // folder, numbered apart.
+    let dir = TempDir::new("named");
+    package(dir.path(), "named", &[("src/schemas.hex", NAMED)]);
+    let mut seen = String::new();
+    let step = |seen: &mut String, title: &str, out: String| {
+        seen.push_str(&format!("$ hex db {title}\n{out}"));
+        for schema in ["control", "tenant"] {
+            if dir.path().join("migrations").join(schema).exists() {
+                let names = files(dir.path(), schema);
+                seen.push_str(&format!("  {schema}: {}\n", names.join(" ")));
+            }
+        }
+    };
+    // Without it, the label is made.
+    let out = ok(dir.path(), &["generate", "control"]);
+    step(&mut seen, "generate control", out);
+    // With it, in each schema that has a migration to write.
+    let out = ok(dir.path(), &["generate", "--name", "first_tenant"]);
+    step(&mut seen, "generate --name first_tenant", out);
+    let more = NAMED
+        .replace("name: string}", "name: string, bio?: string}")
+        .replace("title: string}", "title: string, done: bool}");
+    write(dir.path(), &[("src/schemas.hex", &more)]);
+    let out = ok(dir.path(), &["generate", "--name=add-extras_2"]);
+    step(&mut seen, "generate --name=add-extras_2", out);
+    let again = NAMED
+        .replace("name: string}", "name: string, bio?: string, age?: int}")
+        .replace("title: string}", "title: string, done: bool}");
+    write(dir.path(), &[("src/schemas.hex", &again)]);
+    let out = ok(dir.path(), &["generate", "control"]);
+    step(&mut seen, "generate control", out);
+    insta::assert_snapshot!(seen);
+}
+
+#[test]
+fn a_label_that_is_not_one_is_an_error() {
+    // The letters a label may have are those of a schema's name; and it
+    // labels a file only `generate` writes.
+    let dir = TempDir::new("badlabel");
+    package(dir.path(), "named", &[("src/schemas.hex", NAMED)]);
+    let errors: Vec<String> = [
+        vec!["generate", "--name", "Add Bio"],
+        vec!["generate", "control", "--name=add.bio"],
+        vec!["generate", "--name="],
+        vec!["generate", "--name"],
+        vec!["generate", "--check", "--name", "add_bio"],
+        vec!["migrate", "control", "--name", "add_bio"],
+    ]
+    .iter()
+    .map(|args| {
+        let out = db(dir.path(), args);
+        format!(
+            "$ hex db {} ({})\n{}",
+            args.join(" "),
+            out.status.code().unwrap_or(-1),
+            stderr(&out)
+        )
+    })
+    .collect();
+    assert!(!dir.path().join("migrations").exists());
+    insta::assert_snapshot!(errors.join("\n"));
+}
+
 /// Two Postgres schemas of one package: a folder each.
 const TWO: &str = r#"@deriving(Query.Table)
 @name("t183_accounts")

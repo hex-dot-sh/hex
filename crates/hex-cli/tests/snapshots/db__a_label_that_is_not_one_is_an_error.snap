@@ -1,0 +1,45 @@
+---
+source: crates/hex-cli/tests/db.rs
+expression: "errors.join(\"\\n\")"
+---
+$ hex db generate --name Add Bio (2)
+hex db: `--name Add Bio` is not a label: write lowercase letters, digits, `-` and `_`, as `--name add_bio`
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db generate control --name=add.bio (2)
+hex db: `--name add.bio` is not a label: write lowercase letters, digits, `-` and `_`, as `--name add_bio`
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db generate --name= (2)
+hex db: `--name ` is not a label: write lowercase letters, digits, `-` and `_`, as `--name add_bio`
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db generate --name (2)
+hex db: `--name` needs a value, as in `--name add_bio`
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db generate --check --name add_bio (2)
+hex db: `--check` writes no file, so `--name` has nothing to label
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db migrate control --name add_bio (2)
+hex db: `--name` is for `hex db generate`, which writes the file
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more

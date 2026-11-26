@@ -13,14 +13,14 @@ hex db: `mysql:` is no URL of a database hex db knows: a Postgres URL starts wit
 
 $ hex db migrate --url sqlite:dev.db (2)
 hex db: the package has several schemas, so name one: `lite`, `pg`
-usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
        hex db migrate [<schema>] [--url <url>]
        hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
 run `hex db --help` for more
 
 $ hex db migrate lite (2)
 hex db: give the database's URL with `--url`, or in `DATABASE_URL`
-usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
        hex db migrate [<schema>] [--url <url>]
        hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
 run `hex db --help` for more
@@ -30,14 +30,14 @@ hex db: the package `app` has no schema `other`; its schemas are `lite`, `pg`
 
 $ hex db generate --url sqlite:dev.db (2)
 hex db: `hex db generate` reads no database; `--url` is for migrate and push
-usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
        hex db migrate [<schema>] [--url <url>]
        hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
 run `hex db --help` for more
 
 $ hex db generate lite --rename users (2)
 hex db: `--rename users` names no new name; write `--rename old=new`, as `--rename users=accounts` or `--rename users.email=users.mail`
-usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+usage: hex db generate [<schema>] [--check] [--name <label>] [--rename <old>=<new>] [--allow-loss <item>]
        hex db migrate [<schema>] [--url <url>]
        hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
 run `hex db --help` for more

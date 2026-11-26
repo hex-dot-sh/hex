@@ -1949,6 +1949,47 @@ type long = {aVeryLongFieldNameForTheIndex: int, anotherVeryLongFieldName: int}
 }
 
 #[test]
+fn self_references_and_long_constraint_names_of_d189() {
+    // T242 (D189 (b) and (c)): a table that references itself does so
+    // through an optional field, or its first row could never be
+    // inserted; and a constraint Hex names after the table and the column
+    // (`<table>_pkey`, `_key`, `_fkey`, `_check`) is at most 63 bytes,
+    // which Postgres keeps, as an index's name is.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("categories")
+type category = {
+  @primary id: int,
+  @references(category) parentId: int,
+  @references(category) @onDelete(SetNull) otherId?: int,
+}
+@deriving(Query.Table)
+@name("nodes")
+type node = {
+  @primary id: int,
+  @references(node) next: option<int>,
+}
+type level = Low | High
+@deriving(Query.Table)
+@name("a_table_whose_name_is_rather_long_for_the_constraints_made_of_it")
+type long = {
+  @primary id: int,
+  @unique email: string,
+  @references(category) categoryId?: int,
+  level: level,
+}
+@deriving(Query.Table)
+@name("tickets")
+type ticket = {
+  @primary id: int,
+  @unique aVeryLongColumnNameThatMakesTheGeneratedConstraintTooLongForPostgres: int,
+  @column("short") @unique another: int,
+}
+"#
+    ));
+}
+
+#[test]
 fn table_names_clash_and_old_spellings() {
     // T179: the names the derive adds clash like a derive's functions
     // (D152): a value above, or a type below; a short attribute that two
@@ -2573,15 +2614,16 @@ module Inner = {
 fn reference_cycles_of_d186() {
     // T183 (D186): `@references` names a table declared below it in the
     // same file, and each cycle of references between tables needs an
-    // optional field; a table that references itself is no such cycle. A
-    // variant declared between the two tables is read as usual.
+    // optional field; a table that references itself is no such cycle, and
+    // needs an optional field too (D189, T242). A variant declared between
+    // the two tables is read as usual.
     insta::assert_snapshot!(dump(
         r#"@deriving(Query.Table)
 @name("users")
 type user = {
   @primary id: int,
   @references(team) teamId: int,
-  @references(user) mentor: int,
+  @references(user) mentor?: int,
 }
 type state = Open | Closed
 @deriving(Query.Table)
