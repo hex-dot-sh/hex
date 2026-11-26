@@ -99,7 +99,7 @@ Masih di sini (2026-11-14):
 | D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` (T183 selesai) |
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
-| D190 | diusulkan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
+| D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 
 ---
 
@@ -6521,4 +6521,8 @@ Masih di sini (2026-11-14):
   - **(c)** Proses kedua di SQLite gagal dengan `SQLITE_BUSY` kalau
     migration pertama lebih dari 5 detik. Perlu `Query.migrate` mencoba
     lagi? Usulan: tidak sekarang.
-- **Status:** diusulkan (T228, 2026-11-26).
+- **Status:** diputuskan (Damaera, 2026-11-26): seperti yang dikerjakan
+  di T228; (a) kode `HEX_MIGRATION` di `Sql.Database`, tanpa varian baru;
+  (b) `beginMigration?` tetap publik dan didokumentasikan di stdlib §6
+  untuk penulis driver; (c) `Query.migrate` tidak mencoba lagi untuk
+  sekarang, dan stdlib §6 menulis error busy SQLite sesudah 5 detik.
