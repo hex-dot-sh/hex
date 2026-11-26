@@ -101,6 +101,7 @@ Masih di sini (2026-11-14):
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 | D191 | terbuka | rincian `Htmx` untuk htmx 4 (T210, dikerjakan); pertanyaan (a)–(f): `hx-query`, salinan `htmx.js` bawaan dan `Htmx.script()`, nama `include_`, `push`/`replace` di `hx-status`, header respons lain, selector CSS biasa |
+| D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
 
 ---
 
@@ -6639,3 +6640,36 @@ Masih di sini (2026-11-14):
     ditambah kalau contoh membutuhkannya.
 - **Status:** terbuka (rincian dikerjakan di T210; (a)–(f) menunggu
   Damaera)
+
+## [2026-11-26] D192. Modul `Markdown`
+- **Konteks:** Damaera (2026-11-26): Markdown sekarang dipakai di mana-mana
+  (dokumentasi, blog, keluaran model bahasa), jadi Hex perlu modul
+  `Markdown`. Sebelumnya Markdown di luar cakupan: D123 menyebut paket
+  `hex/markdown` kalau perlu, dan D135 (d) menaruhnya setelah M6 bersama
+  usulan stdlib lain (CSV, `Decimal`, sanitasi HTML, dan lainnya). Sejak
+  D136, `hex/...` adalah modul bawaan di `lib/hex`, jadi `Markdown` menjadi
+  modul bawaan seperti `Toml` dan `Regex`.
+- **Diputuskan (Damaera, 2026-11-26):**
+  1. **Kapan:** setelah M6, bukan tugas di M6 (D135 (d) tetap). Dicatat di
+     roadmap bagian "Setelahnya".
+  2. **Implementasi:** runtime Rust di belakang modul Hex, seperti `Regex`
+     dan `Toml`, di atas crate `pulldown-cmark` (MIT, lolos tes spec
+     CommonMark). Program yang tidak memanggilnya tidak membawanya.
+  3. **Dialek:** CommonMark ditambah ekstensi GFM: tabel, coretan, task
+     list, autolink dan footnote.
+  4. **Ada tipe `Markdown.t`:** teks di-parse sekali menjadi
+     `Markdown.t`, lalu dipakai untuk render, misalnya
+     `Markdown.parse(text): Markdown.t` (tidak gagal, karena setiap teks
+     adalah Markdown yang sah) dan `Markdown.toHtml(doc): Html.t`.
+- **Pertanyaan yang masih terbuka:**
+  - **(a) Bentuk `Markdown.t`.** Opaque seperti `Json.t` dan `Toml.t`
+    (dibaca lewat fungsi), atau variant terbuka (`Heading(int,
+    array<inline>)`, `Paragraph(...)`, `Code(lang, text)`, ...) yang bisa
+    di-`switch` untuk render sendiri. Usulan: variant terbuka, dibuat dari
+    event pulldown-cmark, supaya pengguna bisa mengganti render satu jenis
+    blok (misalnya kelas untuk blok kode) tanpa menulis parser.
+  - **(b) HTML mentah di dalam Markdown.** Usulan: di-escape secara bawaan,
+    dan lolos apa adanya hanya dengan `~allowHtml=true` untuk teks
+    tepercaya; sanitasi HTML tetap usulan terpisah (D135 (d)).
+- **Status:** terbuka ((a) dan (b) menunggu Damaera; tidak ada tugas
+  sebelum M6 selesai)

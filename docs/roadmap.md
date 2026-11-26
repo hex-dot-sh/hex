@@ -83,6 +83,9 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 ## Setelahnya
 - Coverage stdlib Hex dan Rust (`docs/plan-coverage.md`, draf): Rust 84%
   baris, stdlib Hex 57% statement (2026-11-24). Belum milestone.
+- Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
+  dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`. Belum
+  milestone.
 
 WebSocket, select, dyn dan associated types, stack yang disalin, mode
 embedded.
