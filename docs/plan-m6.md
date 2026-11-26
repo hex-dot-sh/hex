@@ -2695,6 +2695,9 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     `docs/bench/m6.md` (Cek T184). Baris baseline macOS belum ditambahkan
     karena mesin tidak tenang (browser, VM Docker lain); `bench/check.sh
     --update` di cek akhir F6 yang tenang mencatatnya.
+  - **Diterima (Damaera, 2026-11-26):** selisih SQLite 2,8–3,0% diterima
+    untuk M6; desain ulang lowering di atas tidak dijadwalkan. Kalau nanti
+    dikerjakan, ia jadi tugas tersendiri dengan A/B di mesin tenang.
   - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
     `cargo test --workspace --no-fail-fast`: 1200 lolos, 2 dilewati, dan 3
     gagal yang tidak menyentuh `Query` (`fetch_like_whatwg`,
