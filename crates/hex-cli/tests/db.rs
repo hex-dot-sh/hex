@@ -3,7 +3,7 @@
 //! a fresh server, as `scripts/postgres.sh` sets it.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::Once;
 
 struct TempDir(PathBuf);
@@ -551,4 +551,370 @@ fn postgres_migrations_run() {
     runtime();
     let dir = TempDir::new("postgres");
     three_versions(dir.path(), "Postgres", "t183_", &url);
+}
+
+/// The tables of a client's database in T228: the first version, and the
+/// second with a column added.
+const CLIENT_V1: &str = r#"@deriving(Query.Table)
+@name("PREFIXprojects")
+pub type project = {@primary @autoIncrement id: int, title: string}
+
+pub let schema = DB.schema("tenant", [PREFIXprojects])
+"#;
+
+const CLIENT_V2: &str = r#"@deriving(Query.Table)
+@name("PREFIXprojects")
+pub type project = {@primary @autoIncrement id: int, title: string, @default(0) score: int}
+
+pub let schema = DB.schema("tenant", [PREFIXprojects])
+"#;
+
+/// A program that makes a database per client (D140 point 8): it creates
+/// one, migrates it from code and seeds it. `created` is the driver's way
+/// to make a new database, which `CREATED_*` give.
+const CLIENTS: &str = r#"CREATED
+
+let report = (db: DB.t): result<unit, Sql.sqlError> => {
+  let projects = Tenant.PREFIXprojects->Query.sortBy(p => p.id, Query.Asc)
+  for p in db->Query.all(projects)? {
+    Console.log(`project ${p.title}`)
+  }
+  let history = `select "schema", "name" from "hex_migrations" order by "name"`
+  for row in Sql.execute(db, history, [])?.rows {
+    let texts = row->Array.map(v =>
+      switch v {
+      | Sql.Text(t) => t
+      | _ => "?"
+      }
+    )
+    Console.log(`ran ${texts->Array.join(" ")}`)
+  }
+  Ok()
+}
+
+let shown = (done: result<unit, Sql.sqlError>): string =>
+  switch done {
+  | Ok() => "migrated"
+  | Error(e) => `error: ${Sql.message(e)}`
+  }
+
+// A new client: its database, migrated twice from code, and its seed.
+let client = (base: string, name: string): result<unit, Sql.sqlError> => {
+  let db = DB.connect(created(base, name)?)?
+  db->Query.migrate(Tenant.schema)?
+  db->Query.migrate(Tenant.schema)?
+  let _ = db->Query.run(Query.insert(Tenant.PREFIXprojects, {title: name}))?
+  report(db)
+}
+
+// Six tasks that migrate one new database at once.
+let tasks = (base: string, name: string): result<unit, Sql.sqlError> => {
+  let db = DB.connect(created(base, name)?)?
+  let done = Task.map([1, 2, 3, 4, 5, 6], _ => db->Query.migrate(Tenant.schema))
+  Console.log(done->Array.map(shown)->Array.join(", "))
+  report(db)
+}
+
+let migrate = (url: string): result<unit, Sql.sqlError> => {
+  let db = DB.connect(url)?
+  let done = db->Query.migrate(Tenant.schema)
+  Console.log(shown(done))
+  if done->Result.isOk {
+    report(db)?
+  }
+  Ok()
+}
+
+// A migration recorded by a program newer than this one.
+let record = (url: string, name: string): result<unit, Sql.sqlError> => {
+  let db = DB.connect(url)?
+  let insert = `insert into "hex_migrations" ("schema", "name") values ('saas/tenant', '${name}')`
+  Sql.executeMultiple(db, insert)
+}
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let at = (i: int) => args->Array.at(i)->Option.getOr("")
+  switch at(0) {
+  | "client" => client(at(1), at(2))
+  | "tasks" => tasks(at(1), at(2))
+  | "migrate" => migrate(at(1))
+  | "record" => record(at(1), at(2))
+  | "empty" => created(at(1), at(2))->Result.map(_ => ())
+  | other => Error(Sql.Connection(`no mode ${other}`))
+  }
+}
+"#;
+
+/// A new Postgres database, `t228_<name>`, on the server of `base`,
+/// through its control database, as a program with a database per client
+/// does.
+const CREATED_POSTGRES: &str = r#"let created = (base: string, name: string): result<string, Sql.sqlError> => {
+  let control = Postgres.connect(base)?
+  Sql.executeMultiple(control, `drop database if exists t228_${name}`)?
+  Sql.executeMultiple(control, `create database t228_${name}`)?
+  Sql.close(control)
+  let parts = base->String.split("/")
+  let server = parts->Array.slice(0, Array.length(parts) - 1)
+  Ok(server->Array.concat([`t228_${name}`])->Array.join("/"))
+}"#;
+
+/// A new SQLite database: in memory, or a file in the folder `base`.
+const CREATED_SQLITE: &str = r#"let created = (base: string, name: string): result<string, Sql.sqlError> =>
+  if base == "memory" {
+    Ok("sqlite::memory:")
+  } else {
+    Ok(`sqlite:${base}/${name}.db`)
+  }"#;
+
+/// Runs the built `saas` in `dir` with `args`; gives its output.
+fn saas(dir: &Path, args: &[&str]) -> String {
+    let ran = Command::new(dir.join("saas"))
+        .args(args)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "saas {}:\n{}{}",
+        args.join(" "),
+        stdout(&ran),
+        stderr(&ran)
+    );
+    stdout(&ran)
+}
+
+fn build(dir: &Path) {
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", stderr(&built));
+}
+
+/// T228 on one driver: `base` is where `created` makes databases, `memory`
+/// a base whose databases live in the program only (or the same as
+/// `base`), and `url` the URL of the database named so.
+fn clients(
+    dir: &Path,
+    driver: &str,
+    prefix: &str,
+    base: &str,
+    memory: &str,
+    url: &dyn Fn(&str) -> String,
+) {
+    let created = match driver {
+        "Postgres" => CREATED_POSTGRES,
+        _ => CREATED_SQLITE,
+    };
+    let tables = |v: &str| version(v, driver, prefix);
+    let program = version(&CLIENTS.replace("CREATED", created), driver, prefix);
+    package(
+        dir,
+        "saas",
+        &[
+            ("src/tenant.hex", &tables(CLIENT_V1)),
+            ("src/main.hex", &program),
+        ],
+    );
+    ok(dir, &["generate"]);
+    // Rows every database needs go in a migration (D140 point 9).
+    append(
+        dir,
+        "tenant",
+        "0001_init.sql",
+        &format!("insert into \"{prefix}projects\" (\"title\") values ('template');\n"),
+    );
+    build(dir);
+    let first = "project template\nran saas/tenant 0001_init\n";
+
+    // A new client's database, migrated twice and seeded, in memory and
+    // in a database of its own.
+    let ana = "project template\nproject ana\nran saas/tenant 0001_init\n";
+    assert_eq!(saas(dir, &["client", memory, "ana"]), ana);
+    assert_eq!(saas(dir, &["client", base, "ana"]), ana);
+    let ana_url = url("ana");
+    assert_eq!(
+        saas(dir, &["migrate", &ana_url]),
+        format!("migrated\n{ana}")
+    );
+    // Six tasks at once, and two programs at once: each migration once.
+    let six = ["migrated"; 6].join(", ");
+    for at in [memory, base] {
+        assert_eq!(saas(dir, &["tasks", at, "bo"]), format!("{six}\n{first}"));
+    }
+    // Two programs at once on a new database.
+    saas(dir, &["empty", base, "cy"]);
+    let cy = url("cy");
+    let twice: Vec<_> = (0..2)
+        .map(|_| {
+            Command::new(dir.join("saas"))
+                .args(["migrate", &cy])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in twice {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), format!("migrated\n{first}"));
+    }
+    assert_eq!(saas(dir, &["migrate", &cy]), format!("migrated\n{first}"));
+    // The CLI and the program see one history, and either runs first.
+    saas(dir, &["empty", base, "dee"]);
+    let dee = url("dee");
+    assert_eq!(
+        ok(dir, &["migrate", "--url", &dee]),
+        "applied migrations/tenant/0001_init.sql\n"
+    );
+    assert_eq!(saas(dir, &["migrate", &dee]), format!("migrated\n{first}"));
+    assert_eq!(
+        ok(dir, &["migrate", "--url", &ana_url]),
+        "migrations/tenant: up to date\n"
+    );
+
+    // A rebuilt binary runs a new migration.
+    write(dir, &[("src/tenant.hex", &tables(CLIENT_V2))]);
+    let wrote = ok(dir, &["generate"]);
+    assert!(
+        wrote.starts_with("wrote migrations/tenant/0002_add_"),
+        "{wrote}"
+    );
+    build(dir);
+    let second = files(dir, "tenant")[1].trim_end_matches(".sql").to_string();
+    assert_eq!(
+        saas(dir, &["migrate", &ana_url]),
+        format!(
+            "migrated\nproject template\nproject ana\nran saas/tenant 0001_init\nran saas/tenant {second}\n"
+        )
+    );
+    assert_eq!(
+        ok(dir, &["migrate", "--url", &ana_url]),
+        "migrations/tenant: up to date\n"
+    );
+    // A database newer than the program: an error that names what it ran.
+    saas(dir, &["record", &ana_url, "0009_later"]);
+    assert_eq!(
+        saas(dir, &["migrate", &ana_url]),
+        "error: the database ran `0009_later` of `saas/tenant`, which this program does not \
+         have; it is newer than this program (HEX_MIGRATION)\n"
+    );
+}
+
+#[test]
+fn a_program_migrates_sqlite_databases() {
+    // T228 on SQLite: databases in memory and in files.
+    runtime();
+    let dir = TempDir::new("clients-sqlite");
+    let base = dir.path().join("data");
+    std::fs::create_dir_all(&base).unwrap();
+    let url = |name: &str| format!("sqlite:{}", base.join(format!("{name}.db")).display());
+    clients(
+        dir.path(),
+        "Sqlite",
+        "",
+        &base.display().to_string(),
+        "memory",
+        &url,
+    );
+}
+
+#[test]
+fn a_program_migrates_postgres_databases() {
+    // T228 on PostgreSQL 17: a database per client, made through the
+    // server's control database.
+    let Ok(server) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let dir = TempDir::new("clients-postgres");
+    let (root, _) = server.rsplit_once('/').unwrap();
+    let url = |name: &str| format!("{root}/t228_{name}");
+    clients(dir.path(), "Postgres", "t228_", &server, &server, &url);
+}
+
+#[test]
+fn a_dependency_brings_its_migrations() {
+    // T228 (D140 point 10): a schema of a dependency package runs the
+    // migrations of that package's folder, recorded under its name, beside
+    // a schema of the same name of the program's own; in `hex test` too.
+    runtime();
+    let dir = TempDir::new("dependency");
+    let auth = dir.path().join("auth");
+    let shop = dir.path().join("shop");
+    package(
+        &auth,
+        "auth",
+        &[(
+            "src/users.hex",
+            "@deriving(Query.Table)\n@name(\"accounts\")\n\
+             pub type account = {@primary @autoIncrement id: int, email: string}\n\n\
+             pub let schema = Sqlite.schema(\"main\", [accounts])\n",
+        )],
+    );
+    ok(&auth, &["generate"]);
+    package(
+        &shop,
+        "shop",
+        &[
+            (
+                "src/orders.hex",
+                "@deriving(Query.Table)\n@name(\"orders\")\n\
+                 pub type order = {@primary @autoIncrement id: int, total: int}\n\n\
+                 pub let schema = Sqlite.schema(\"main\", [orders])\n",
+            ),
+            (
+                "src/main.hex",
+                "pub let migrated = (): result<array<string>, Sql.sqlError> => {\n  \
+                 let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
+                 db->Query.migrate(Auth.Users.schema)?\n  \
+                 db->Query.migrate(Orders.schema)?\n  \
+                 let _ = db->Query.run(Query.insert(Auth.Users.accounts, {email: \"a@b.c\"}))?\n  \
+                 let _ = db->Query.run(Query.insert(Orders.orders, {total: 3}))?\n  \
+                 let ran = Sql.execute(db, \"select schema || ' ' || name from hex_migrations \
+                 order by schema\", [])?\n  \
+                 Ok(ran.rows->Array.map(row => `${row}`))\n}\n\n\
+                 pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+                 for line in migrated()? {\n    Console.log(line)\n  }\n  Ok()\n}\n",
+            ),
+            (
+                "src/main.test.hex",
+                "let testMigrated = (): result<unit, Error.t> => {\n  \
+                 let ran = Main.migrated()->Result.map(rows => Array.length(rows))\n  \
+                 Test.equal(ran, Ok(2))\n  \
+                 Ok()\n}\n",
+            ),
+        ],
+    );
+    let manifest = std::fs::read_to_string(shop.join("hex.toml")).unwrap();
+    std::fs::write(
+        shop.join("hex.toml"),
+        format!("{manifest}\n[dependencies]\nauth = {{ path = \"../auth\" }}\n"),
+    )
+    .unwrap();
+    ok(&shop, &["generate"]);
+    build(&shop);
+    let ran = Command::new(shop.join("shop"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", stderr(&ran));
+    assert_eq!(
+        stdout(&ran),
+        "[Text(\"auth/main 0001_init\")]\n[Text(\"shop/main 0001_init\")]\n"
+    );
+    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&shop)
+        .output()
+        .unwrap();
+    assert!(
+        tested.status.success(),
+        "{}{}",
+        stdout(&tested),
+        stderr(&tested)
+    );
 }

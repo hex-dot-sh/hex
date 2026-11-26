@@ -139,6 +139,10 @@ pub struct Transaction {
     shared: Arc<Shared>,
     /// The connection, and the slot it goes back to.
     connection: Mutex<Option<(usize, Connection)>>,
+    /// Whether foreign keys are off on the connection while it runs, for
+    /// a migration (`beginMigration`, T228): checked before it commits,
+    /// and on again once it ends.
+    migration: bool,
 }
 
 impl Drop for Transaction {
@@ -146,11 +150,18 @@ impl Drop for Transaction {
         let taken = self.connection.get_mut().map(Option::take);
         if let Ok(Some((slot, connection))) = taken {
             let _ = connection.execute_batch("ROLLBACK");
+            if self.migration {
+                let _ = connection.execute_batch(KEYS_ON);
+            }
             give_back(&self.shared, slot, connection);
             free_writer(&self.shared);
         }
     }
 }
+
+/// Foreign keys on again after a migration; `foreign_keys` cannot change
+/// inside a transaction, so it is set after the transaction ends.
+const KEYS_ON: &str = "PRAGMA foreign_keys = ON";
 
 fn closed() -> Failure {
     Failure {
@@ -686,12 +697,34 @@ pub fn sqlite_execute_multiple(db: &Database, sql: String) -> Result<i64, Failur
 /// A connection inside `BEGIN IMMEDIATE`, as Turso's write transaction.
 #[export(blocking)]
 pub fn sqlite_begin(db: &Database) -> Result<Transaction, Failure> {
+    begin(db, false)
+}
+
+/// [`sqlite_begin`] for a migration (T228): foreign keys off on its
+/// connection until it ends, so that a table built again keeps the rows
+/// that reference it, and checked before it commits, as SQLite's
+/// documentation for changing a table says. `BEGIN IMMEDIATE` holds the
+/// database's write lock, so no other connection or process writes, nor
+/// runs a migration, until it ends (D190).
+#[export(blocking)]
+pub fn sqlite_begin_migration(db: &Database) -> Result<Transaction, Failure> {
+    begin(db, true)
+}
+
+fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
     let (slot, connection) = lend(&db.shared)?;
     if let Err(f) = take_writer(&db.shared) {
         give_back(&db.shared, slot, connection);
         return Err(f);
     }
-    if let Err(e) = connection.execute_batch("BEGIN IMMEDIATE") {
+    let start = match migration {
+        true => "PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE",
+        false => "BEGIN IMMEDIATE",
+    };
+    if let Err(e) = connection.execute_batch(start) {
+        if migration {
+            let _ = connection.execute_batch(KEYS_ON);
+        }
         give_back(&db.shared, slot, connection);
         free_writer(&db.shared);
         return Err(failure(e));
@@ -699,7 +732,27 @@ pub fn sqlite_begin(db: &Database) -> Result<Transaction, Failure> {
     Ok(Transaction {
         shared: db.shared.clone(),
         connection: Mutex::new(Some((slot, connection))),
+        migration,
     })
+}
+
+/// The references of a migration that name no row, as `PRAGMA
+/// foreign_key_check` finds them: `<table> row <rowid> references
+/// <parent>`, each.
+fn broken_references(connection: &Connection) -> Result<Vec<String>, Failure> {
+    let mut statement = connection
+        .prepare("PRAGMA foreign_key_check")
+        .map_err(failure)?;
+    let rows = statement
+        .query_map([], |row| {
+            let table: String = row.get(0)?;
+            let rowid: Option<i64> = row.get(1)?;
+            let parent: String = row.get(2)?;
+            let at = rowid.map_or(String::new(), |id| format!(" row {id}"));
+            Ok(format!("{table}{at} references {parent}"))
+        })
+        .map_err(failure)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(failure)
 }
 
 fn within<T>(
@@ -752,10 +805,27 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
             message: "the transaction has ended".to_string(),
         });
     };
-    let sql = if commit == 1 { "COMMIT" } else { "ROLLBACK" };
-    let done = connection.execute_batch(sql).map_err(failure);
+    // A migration's references are checked before it commits (T228).
+    let broken = match (tx.migration, commit == 1) {
+        (true, true) => broken_references(&connection),
+        _ => Ok(Vec::new()),
+    };
+    let done = match broken {
+        Ok(broken) if broken.is_empty() => {
+            let sql = if commit == 1 { "COMMIT" } else { "ROLLBACK" };
+            connection.execute_batch(sql).map_err(failure)
+        }
+        Ok(broken) => Err(Failure {
+            code: "SQLITE_CONSTRAINT_FOREIGNKEY".to_string(),
+            message: format!("a reference names no row: {}", broken.join("; ")),
+        }),
+        Err(f) => Err(f),
+    };
     if done.is_err() && commit == 1 {
         let _ = connection.execute_batch("ROLLBACK");
+    }
+    if tx.migration {
+        let _ = connection.execute_batch(KEYS_ON);
     }
     give_back(&tx.shared, slot, connection);
     free_writer(&tx.shared);
@@ -831,6 +901,48 @@ mod tests {
         ok("delete from a where id = 1");
         let left = ran("select count(*) from b").unwrap_or_else(|f| panic!("{}", f.message));
         assert!(matches!(left.rows[0].as_slice(), [Value::Int(0)]));
+    }
+
+    #[test]
+    fn a_migration_builds_a_referenced_table_again() {
+        // T228: with foreign keys off, dropping a referenced table deletes
+        // nothing that references it; they are checked before commit, and
+        // on again afterwards.
+        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let ran = |sql: &str| sqlite_execute(&db, sql.into(), vec![], vec![], vec![]);
+        let ok = |sql: &str| {
+            ran(sql).unwrap_or_else(|f| panic!("{sql}: {}", f.message));
+        };
+        ok("create table a (id integer primary key)");
+        ok("create table b (id integer primary key, \
+            a integer references a (id) on delete cascade)");
+        ok("insert into a values (1)");
+        ok("insert into b values (1, 1)");
+        let rebuild = "create table __hex_new_a (id integer primary key, n integer); \
+                       insert into __hex_new_a (id) select id from a; drop table a; \
+                       alter table __hex_new_a rename to a";
+        let tx = sqlite_begin_migration(&db).unwrap_or_else(|f| panic!("{}", f.message));
+        sqlite_tx_execute_multiple(&tx, rebuild.into()).unwrap_or_else(|f| panic!("{}", f.message));
+        sqlite_finish(&tx, 1).unwrap_or_else(|f| panic!("{}", f.message));
+        let left = ran("select count(*) from b").unwrap_or_else(|f| panic!("{}", f.message));
+        assert!(matches!(left.rows[0].as_slice(), [Value::Int(1)]));
+        // A reference left without its row: nothing is kept.
+        let tx = sqlite_begin_migration(&db).unwrap_or_else(|f| panic!("{}", f.message));
+        sqlite_tx_execute_multiple(&tx, "delete from a".into())
+            .unwrap_or_else(|f| panic!("{}", f.message));
+        let refused = sqlite_finish(&tx, 1).err();
+        assert_eq!(
+            refused.map(|f| (f.code, f.message)),
+            Some((
+                "SQLITE_CONSTRAINT_FOREIGNKEY".to_string(),
+                "a reference names no row: b row 1 references a".to_string()
+            ))
+        );
+        let kept = ran("select count(*) from a").unwrap_or_else(|f| panic!("{}", f.message));
+        assert!(matches!(kept.rows[0].as_slice(), [Value::Int(1)]));
+        // On again for the next statement on that connection.
+        let missing = ran("insert into b values (2, 9)").err().map(|f| f.code);
+        assert_eq!(missing.as_deref(), Some("SQLITE_CONSTRAINT_FOREIGNKEY"));
     }
 
     #[test]

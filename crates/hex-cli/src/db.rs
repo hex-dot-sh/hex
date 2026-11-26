@@ -19,7 +19,10 @@
 //!   T242).
 //! - `migrate` runs the files a database has not run, each in a
 //!   transaction with the row that records it in `hex_migrations`, under
-//!   `<package>/<name>`.
+//!   `<package>/<name>`, as `Query.migrate` does in a program (T228): the
+//!   history is read again inside that transaction, under a lock (in
+//!   Postgres `pg_advisory_xact_lock`, in SQLite `begin immediate`), so a
+//!   file that another run recorded meanwhile is not run again (D190).
 //! - `push` makes a development database match the schema without files,
 //!   from the tables it pushed last (kept in `hex_push`), or from the
 //!   snapshot when the database ran every migration.
@@ -85,7 +88,9 @@ generate  Compares each schema, or the one named, with its snapshot and
                     takes it, in its own folder.
 migrate   Runs the migrations a database has not run yet, in order, each in
           a transaction, and records them in its table `hex_migrations` as
-          `<package>/<schema>`. Running it again does nothing.
+          `<package>/<schema>`. Running it again does nothing, and so does
+          a migration another run or a program's `Query.migrate` ran
+          meanwhile.
 push      Makes a development database match the schema without writing
           files, and records what it pushed in `hex_push`.
 
@@ -440,34 +445,10 @@ fn folder(schema: &SchemaInfo) -> PathBuf {
 }
 
 /// The migration files of `dir`, `0001_init.sql` and on, in order: their
-/// names without `.sql`, and their paths.
+/// names without `.sql`, and their paths; the files a build puts in the
+/// program too (T228).
 fn migration_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, Failure> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => {
-            return Err(failed(format!(
-                "cannot read `{}`: {}",
-                dir.display(),
-                cli::io_text(&e)
-            )))
-        }
-    };
-    let mut files = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name.strip_suffix(".sql") else {
-            continue;
-        };
-        if stem.len() > 5
-            && stem.as_bytes()[..4].iter().all(u8::is_ascii_digit)
-            && stem.as_bytes()[4] == b'_'
-        {
-            files.push((stem.to_string(), entry.path()));
-        }
-    }
-    files.sort();
-    Ok(files)
+    crate::migrations::files(dir).map_err(failed)
 }
 
 /// The snapshot in `dir`, or an empty one before the first migration.
@@ -1058,6 +1039,12 @@ fn history_table(dialect: SchemaDialect) -> &'static str {
     }
 }
 
+/// The lock that `hex db` and `Query.migrate` (`lib/hex/Query.hex`) take
+/// in Postgres in each transaction that changes tables (D190): one per
+/// database, numbered by the text "hex_migr", held until the transaction
+/// ends. SQLite's transactions hold the database's write lock already.
+const MIGRATION_LOCK: &str = "select pg_advisory_xact_lock(7522551103845132146)";
+
 const PUSH_TABLE: &str = "create table if not exists \"hex_push\" (\n  \"schema\" text not null \
                           primary key,\n  \"snapshot\" text not null\n);\n";
 
@@ -1153,8 +1140,10 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
                 cli::io_text(&e)
             ))
         })?;
+        // Run unless another run recorded it while this one waited for the
+        // lock (D190).
         sections.push((
-            "run",
+            format!("migrate\t{key}\t{name}"),
             format!(
                 "{sql}\ninsert into \"hex_migrations\" (\"schema\", \"name\") values ({}, {});\n",
                 dialect::string(&key),
@@ -1163,11 +1152,14 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
         ));
     }
     let done = runner.run_all(&sections);
-    for (name, _) in pending.iter().take(done.done) {
-        println!(
-            "applied {}",
-            Path::new(&dir).join(format!("{name}.sql")).display()
-        );
+    for (i, (name, _)) in pending.iter().take(done.done).enumerate() {
+        let file = Path::new(&dir).join(format!("{name}.sql"));
+        match done.rows.get(i).and_then(|rows| rows.first()) {
+            Some(skipped) if skipped == "skipped" => {
+                println!("{}: another run applied it", file.display())
+            }
+            _ => println!("applied {}", file.display()),
+        }
     }
     match done.error {
         Some(message) => Err(failed(format!(
@@ -1262,44 +1254,71 @@ let rows = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> => {
   Ok()
 }
 
-let foreignKeys = (db: Sql.t<'d>, on: bool): result<unit, Sql.sqlError> =>
-  if lite {
-    let value = if on { "on" } else { "off" }
-    Sql.execute(db, `pragma foreign_keys = ${value}`, [])->Result.map(_ => ())
-  } else {
-    Ok()
+// A transaction for statements that change tables (T228, D190): in
+// SQLite with foreign keys off on its connection and checked before it
+// commits (`beginMigration`), in Postgres under the lock that
+// `Query.migrate` takes too.
+let changing = (
+  db: Sql.t<'d>,
+  f: Sql.t<'d> => result<'a, Sql.sqlError>,
+): result<'a, Sql.sqlError> => {
+  let begin = switch db.beginMigration {
+  | Some(begin) => begin
+  | None => db.begin
   }
-
-// SQLite checks the references once the statements ran, with them off
-// while they run, so a table can be built again.
-let checked = (tx: Sql.t<'d>): result<unit, Sql.sqlError> =>
-  if lite {
-    let broken = Sql.execute(tx, "pragma foreign_key_check", [])?
-    if broken.rows->Array.length > 0 {
-      let rows = broken.rows->Array.map(row => row->Array.map(text)->Array.join(" "))
-      let message = `a reference names no row: ${rows->Array.join("; ")}`
-      Error(Sql.Database({code: "SQLITE_CONSTRAINT_FOREIGNKEY", message}))
-    } else {
-      Ok()
+  let (tx, finish) = begin()?
+  let done = if lite {
+    f(tx)
+  } else {
+    switch Sql.executeMultiple(tx, "LOCK") {
+    | Ok() => f(tx)
+    | Error(e) => Error(e)
     }
-  } else {
-    Ok()
   }
+  switch done {
+  | Ok(v) => {
+    finish(true)?
+    Ok(v)
+  }
+  | Error(e) => {
+    let _ = finish(false)
+    Error(e)
+  }
+  }
+}
 
-let run = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> => {
-  foreignKeys(db, false)?
-  let done = Sql.transaction(db, tx => {
-    Sql.executeMultiple(tx, sql)?
-    checked(tx)
+let run = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> =>
+  changing(db, tx => Sql.executeMultiple(tx, sql))
+
+// One migration, `migrate\t<schema>\t<name>` and its SQL with the row
+// that records it, unless `hex_migrations` has it: another run recorded it
+// while this one waited for the lock. Prints `row\tran` or `row\tskipped`.
+let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sqlError> => {
+  let parts = head->String.split("\t")
+  let key = parts->Array.at(1)->Option.getOr("")
+  let name = parts->Array.at(2)->Option.getOr("")
+  let (one, two) = if lite { ("?", "?") } else { ("$1", "$2") }
+  let find = `select "name" from "hex_migrations" where "schema" = ${one} and "name" = ${two}`
+  changing(db, tx => {
+    let found = Sql.execute(tx, find, [Sql.Text(key), Sql.Text(name)])?
+    if found.rows->Array.length > 0 {
+      Console.log("row\tskipped")
+    } else {
+      Sql.executeMultiple(tx, sql)?
+      Console.log("row\tran")
+    }
+    Ok()
   })
-  foreignKeys(db, true)?
-  done?
 }
 
 let section = (db: Sql.t<'d>, part: string): result<unit, Sql.sqlError> => {
   let lines = part->String.split("\n")
   let sql = lines->Array.slice(1, lines->Array.length)->Array.join("\n")
-  switch lines->Array.at(0)->Option.getOr("") {
+  let head = lines->Array.at(0)->Option.getOr("")
+  if head->String.startsWith("migrate\t") {
+    return migrateOne(db, head, sql)
+  }
+  switch head {
   | "run" => run(db, sql)
   | "rows" => rows(db, sql)
   | "rows?" => {
@@ -1361,7 +1380,10 @@ impl Runner {
             SchemaDialect::Postgres => ("false", "Postgres"),
             SchemaDialect::Sqlite => ("true", "Sqlite"),
         };
-        let source = RUNNER.replace("LITE", lite).replace("DRIVER", driver);
+        let source = RUNNER
+            .replace("LITE", lite)
+            .replace("DRIVER", driver)
+            .replace("LOCK", MIGRATION_LOCK);
         let dir = Path::new("target").join("db").join(dialect_key(dialect));
         let path = dir.join("hexdb.hex");
         let binary = dir.join("hexdb");
@@ -1414,7 +1436,7 @@ impl Runner {
 
     /// Runs `sections`, and gives the rows of each, or the error of the
     /// first that failed.
-    fn run(&self, sections: &[(&str, String)]) -> Result<Vec<Vec<String>>, Failure> {
+    fn run<K: AsRef<str>>(&self, sections: &[(K, String)]) -> Result<Vec<Vec<String>>, Failure> {
         let ran = self.run_all(sections);
         match ran.error {
             Some(message) => Err(failed(message)),
@@ -1422,9 +1444,9 @@ impl Runner {
         }
     }
 
-    fn run_all(&self, sections: &[(&str, String)]) -> Ran {
+    fn run_all<K: AsRef<str>>(&self, sections: &[(K, String)]) -> Ran {
         let job: Vec<String> = (sections.iter())
-            .map(|(kind, sql)| format!("{kind}\n{sql}"))
+            .map(|(kind, sql)| format!("{}\n{sql}", kind.as_ref()))
             .collect();
         let fail = |message: String| Ran {
             done: 0,

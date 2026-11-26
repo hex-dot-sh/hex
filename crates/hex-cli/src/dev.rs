@@ -64,11 +64,36 @@ fn snapshot_dev(roots: &[PathBuf], native_dirs: &[PathBuf], below: bool) -> Snap
     let mut files = Snapshot::new();
     for root in roots {
         walk(root, &mut files, false, below);
+        // The migrations a build puts in the program (T228), in
+        // `migrations/` beside a package's `src/`.
+        if below && root.ends_with("src") {
+            if let Some(package) = root.parent() {
+                walk_sql(&package.join("migrations"), &mut files);
+            }
+        }
     }
     for dir in native_dirs {
         walk(dir, &mut files, true, true);
     }
     files
+}
+
+/// The `.sql` files under `dir`.
+fn walk_sql(dir: &Path, files: &mut Snapshot) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            walk_sql(&path, files);
+        } else if path.extension().is_some_and(|e| e == "sql") {
+            files.insert(path, (meta.modified().ok(), meta.len()));
+        }
+    }
 }
 
 fn walk(dir: &Path, files: &mut Snapshot, code: bool, below: bool) {
@@ -309,6 +334,26 @@ mod tests {
         );
         std::fs::write(dir.join("net/http.hex"), "let b = 333\n").unwrap();
         assert_eq!(snapshot_dev(std::slice::from_ref(&dir), &[], false), beside);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrations_of_a_package_are_seen() {
+        // T228: a build puts them in the program.
+        let dir = std::env::temp_dir().join(format!("hex-dev-sql-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("migrations/main")).unwrap();
+        std::fs::write(dir.join("src/main.hex"), "let a = 1\n").unwrap();
+        std::fs::write(dir.join("migrations/main/snapshot.json"), "{}").unwrap();
+        let src = [dir.join("src")];
+        let first = snapshot_all(&src);
+        assert_eq!(first.len(), 1, "{first:?}");
+        std::fs::write(dir.join("migrations/main/0001_init.sql"), "x").unwrap();
+        let added = snapshot_all(&src);
+        assert_eq!(added.len(), 2, "{added:?}");
+        std::fs::write(dir.join("migrations/main/0001_init.sql"), "xy").unwrap();
+        assert_ne!(snapshot_all(&src), added);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

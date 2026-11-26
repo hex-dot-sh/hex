@@ -27,6 +27,7 @@ module Native = {
   pub type names = array<string>
   pub type found = result<answer, failure>
   pub let begin: database => result<transaction, failure>
+  pub let beginMigration: database => result<transaction, failure>
   pub let close: database => i64
   pub let openAt: string => result<database, failure>
   pub let execute: (database, string, values, names, values) => found
@@ -114,20 +115,28 @@ let inTransaction = (tx: Native.transaction): t => {
   close: () => (),
 }
 
+// A transaction `begin` or `beginMigration` started, and how to end it.
+let begun = (
+  started: result<Native.transaction, Native.failure>,
+): result<(t, bool => result<unit, Sql.sqlError>), Sql.sqlError> =>
+  switch started {
+  | Ok(tx) => {
+    let finish = (commit: bool): result<unit, Sql.sqlError> =>
+      done(Native.finish(tx, if commit { 1i64 } else { 0i64 }))
+    Ok((inTransaction(tx), finish))
+  }
+  | Error(f) => Error(failed(f))
+  }
+
 let database = (db: Native.database): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
     answered(Native.execute(db, sql, args(given), names(named), values(named))),
   executeMultiple: sql => done(Native.executeMultiple(db, sql)),
-  begin: () =>
-    switch Native.begin(db) {
-    | Ok(tx) => {
-      let finish = (commit: bool): result<unit, Sql.sqlError> =>
-        done(Native.finish(tx, if commit { 1i64 } else { 0i64 }))
-      Ok((inTransaction(tx), finish))
-    }
-    | Error(f) => Error(failed(f))
-    },
+  begin: () => begun(Native.begin(db)),
+  // Foreign keys off on the transaction's connection, and checked before
+  // it commits, for a migration that builds a table again (T228).
+  beginMigration: () => begun(Native.beginMigration(db)),
   close: () => {
     let _ = Native.close(db)
   },
@@ -149,7 +158,7 @@ pub let connect = (url: string): result<t, Sql.sqlError> =>
   }
 
 /**
-`schema(name, tables)` is the schema `name` of a SQLite database: its tables, which `hex db generate` writes migrations for in `migrations/<name>/` (D140). It is the value of a `let` at the top of a module, with the name and the tables written out, and its name is used once in a package.
+`schema(name, tables)` is the schema `name` of a SQLite database: its tables, which `hex db generate` writes migrations for in `migrations/<name>/` (D140), and which `Query.migrate` runs from the program, as `hex build` puts them in it. It is the value of a `let` at the top of a module, with the name and the tables written out, and its name is used once in a package.
 
 ## Examples
 

@@ -9,8 +9,9 @@
 // in its dialect (T182). `find` in the lambda of `map` is a join, and a
 // query built on a query value is put together when it runs from texts
 // written when building (T181). A schema is the list of the tables of one
-// database (T183), which `hex db` reads; running its migrations from the
-// program comes with T228.
+// database (T183), which `hex db` reads, and `hex build` puts the
+// migrations of `migrations/<name>/` in its value, which `migrate` runs
+// (T228).
 
 // A query a query value was built on (T181), from the one just inside to
 // the innermost: its number and its parameters. Its text goes where the
@@ -44,12 +45,23 @@ pub let schema: Query.schema<Postgres.dialect> =
   Postgres.schema("tenant", [projects, tasks])
 ```
 */
-pub opaque type schema<'d> = {schemaName: string}
+pub opaque type schema<'d> = {
+  schemaName: string,
+  schemaKey: string,
+  schemaMigrations: array<(string, string)>,
+}
 
 // The schema named `name`, which `Postgres.schema` and `Sqlite.schema`
 // give once the checker has read its tables (T183; see
-// `hex-types/src/check/schema.rs`).
-pub(package) let schemaOf = (name: string): schema<'d> => {schemaName: name}
+// `hex-types/src/check/schema.rs`). The compiler builds each schema of a
+// program without it, with its name in `hex_migrations`, `<package>/<name>`,
+// and the name and SQL of each of its migrations, in order (T228; see
+// `hex-codegen/src/lower/query.rs`).
+pub(package) let schemaOf = (name: string): schema<'d> => {
+  schemaName: name,
+  schemaKey: name,
+  schemaMigrations: [],
+}
 
 /**
 A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional, and one it always numbers is left out. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@autoIncrement`, `@unique`, `@default`, `@defaultNow`, `@maxLength`, `@column`, `@references`, `@onDelete` and `@index`, and on the type `@index([...])` and `@unique([...])` over several fields, each with a name as its last argument or one made from the table and its columns.
@@ -321,6 +333,139 @@ pub let run = (db: Sql.t<'d>, q: query<'a>): result<int, Sql.sqlError> => {
   let (text, args) = textOf(db, q, 2)?
   let done = Sql.execute(db, text, args)?
   Ok(done.rowsAffected)
+}
+
+// The lock that `migrate` and `hex db` take in Postgres for each
+// migration, and for the table `hex_migrations` (D190): one per database,
+// the number of the text "hex_migr", held until the transaction ends.
+// SQLite's `begin` is `begin immediate`, which no other writer passes.
+let migrationLock = "select pg_advisory_xact_lock(7522551103845132146)"
+
+// The table of the migrations a database ran, as `hex db` writes it
+// (D189 point 8): a schema is named `<package>/<name>`.
+let historyTable = (postgres: bool): string => {
+  let at = if postgres {
+    "timestamptz not null default now()"
+  } else {
+    "text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+  }
+  let columns = `"schema" text not null, "name" text not null, "applied_at" ${at}`
+  `create table if not exists "hex_migrations" (${columns}, primary key ("schema", "name"))`
+}
+
+let quoted = (text: string): string => ["`", text, "`"]->Array.join("")
+
+// Why `migrate` refuses a database, before it runs anything.
+let migrationError = (message: string): Sql.sqlError =>
+  Sql.Database({code: "HEX_MIGRATION", message})
+
+// The text of the first column of each row.
+let firstTexts = (found: Sql.resultSet): array<string> =>
+  found.rows->Array.filterMap(row =>
+    switch row->Array.at(0) {
+    | Some(Sql.Text(text)) => Some(text)
+    | _ => None
+    }
+  )
+
+// Runs the first migration of `schema` that `tx` has not run, with its
+// row in `hex_migrations`, and gives `true`; `false` when it ran them all.
+// The history is read inside the transaction, under the lock, so a
+// migration that another program ran while this one waited is not run.
+let nextMigration = (
+  tx: Sql.t<'d>,
+  schema: schema<'d>,
+): result<bool, Sql.sqlError> => {
+  let postgres = tx.dialect == "postgres"
+  let (one, two) = if postgres { ("$1", "$2") } else { ("?", "?") }
+  if postgres {
+    Sql.executeMultiple(tx, migrationLock)?
+  }
+  Sql.executeMultiple(tx, historyTable(postgres))?
+  let key = schema.schemaKey
+  let pushed = if postgres {
+    "select count(*) from pg_catalog.pg_tables where tablename = 'hex_push' and schemaname = current_schema()"
+  } else {
+    "select count(*) from sqlite_master where type = 'table' and name = 'hex_push'"
+  }
+  let push = Sql.execute(tx, pushed, [])?
+  if push.rows->Array.at(0)->Option.flatMap(row => row->Array.at(0)) != Some(Sql.Int(0)) {
+    let made = Sql.execute(tx, `select "schema" from "hex_push" where "schema" = ${one}`, [Sql.Text(key)])?
+    if Array.length(made.rows) > 0 {
+      let name = quoted(schema.schemaName)
+      let hint = "migrate a database that push never touched"
+      return Error(migrationError(`this database's tables of ${name} were made by ${quoted("hex db push")}, not by its migrations; ${hint}`))
+    }
+  }
+  let history = `select "name" from "hex_migrations" where "schema" = ${one} order by "name"`
+  let ran = firstTexts(Sql.execute(tx, history, [Sql.Text(key)])?)
+  let names = schema.schemaMigrations->Array.map(((name, _)) => name)
+  let unknown = ran->Array.filter(name => !(names->Array.includes(name)))
+  if Array.length(unknown) > 0 {
+    let listed = unknown->Array.map(quoted)->Array.join(", ")
+    let hint = "it is newer than this program"
+    return Error(migrationError(`the database ran ${listed} of ${quoted(key)}, which this program does not have; ${hint}`))
+  }
+  let pending = schema.schemaMigrations->Array.filter(((name, _)) => !(ran->Array.includes(name)))
+  let Some((name, sql)) = pending->Array.at(0) else {
+    return Ok(false)
+  }
+  switch ran->Array.at(-1) {
+  | Some(last) if name < last => {
+    let hint = `migrations run in order, so number the new file after ${quoted(last)}`
+    return Error(migrationError(`the database ran ${quoted(last)} but not ${quoted(name)}, which comes before it; ${hint}`))
+  }
+  | _ => ()
+  }
+  switch Sql.executeMultiple(tx, sql) {
+  | Ok() => ()
+  | Error(e) => {
+    let failed = `${quoted(name)} of ${quoted(key)} failed, and nothing of it was kept`
+    return Error(
+      switch e {
+      | Sql.Database({code, message}) => Sql.Database({code, message: `${failed}: ${message}`})
+      | Sql.Connection(message) => Sql.Connection(`${failed}: ${message}`)
+      | Sql.Decode(message) => Sql.Decode(`${failed}: ${message}`)
+      },
+    )
+  }
+  }
+  let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
+  let _ = Sql.execute(tx, record, [Sql.Text(key), Sql.Text(name)])?
+  Ok(true)
+}
+
+/**
+`migrate(db, schema)` runs the migrations of `schema` that `db` has not run, in order, each in a transaction with its row in the table `hex_migrations`, as `hex db migrate` does, so either may run first. `hex build` puts them in the program from `migrations/<name>/` of the package that writes the schema. Running it again runs nothing, and programs or tasks that run it at once run each migration once. It gives an `Error` for a database that ran a migration the program does not have, which is newer than the program, and for a migration that failed, of which nothing is kept.
+
+## Examples
+
+```hex ignore
+let onboard = (url: string): result<unit, Sql.sqlError> => {
+  let db = Postgres.connect(url)?
+  db->Query.migrate(Tenant.schema)?
+  db->Tenant.seed
+}
+```
+*/
+pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError> => {
+  if Array.length(schema.schemaMigrations) == 0 {
+    let name = schema.schemaName
+    let hint = `write the first with ${quoted(`hex db generate ${name}`)}, and build again`
+    return Error(migrationError(`the schema ${quoted(name)} has no migrations in this program; ${hint}`))
+  }
+  let begin = switch db.beginMigration {
+  | Some(begin) => begin
+  | None => db.begin
+  }
+  let mut more = true
+  while more {
+    more = switch Sql.transactionWith(begin, tx => nextMigration(tx, schema))? {
+    | Ok(ran) => ran
+    | Error(e) => return Error(e)
+    }
+  }
+  Ok()
 }
 
 // A `Date.t` as a column holds it (T182): ISO 8601 text in UTC with

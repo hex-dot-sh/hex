@@ -33,6 +33,11 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "hex_export_hex_runtime_sqliteExecuteMultiple",
     ),
     ("Sqlite", "begin", "hex_export_hex_runtime_sqliteBegin"),
+    (
+        "Sqlite",
+        "beginMigration",
+        "hex_export_hex_runtime_sqliteBeginMigration",
+    ),
     ("Sqlite", "finish", "hex_export_hex_runtime_sqliteFinish"),
     (
         "Sqlite",

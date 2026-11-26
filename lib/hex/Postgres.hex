@@ -1069,7 +1069,7 @@ pub let connect = (url: string): result<t, Sql.sqlError> => {
 }
 
 /**
-`schema(name, tables)` is the schema `name` of a PostgreSQL database: its tables, which `hex db generate` writes migrations for in `migrations/<name>/` (D140). It is the value of a `let` at the top of a module, with the name and the tables written out, and its name is used once in a package.
+`schema(name, tables)` is the schema `name` of a PostgreSQL database: its tables, which `hex db generate` writes migrations for in `migrations/<name>/` (D140), and which `Query.migrate` runs from the program, as `hex build` puts them in it. It is the value of a `let` at the top of a module, with the name and the tables written out, and its name is used once in a package.
 
 ## Examples
 

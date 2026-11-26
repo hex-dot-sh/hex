@@ -99,6 +99,7 @@ Masih di sini (2026-11-14):
 | D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` (T183 selesai) |
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
+| D190 | diusulkan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 
 ---
 
@@ -6433,3 +6434,91 @@ Masih di sini (2026-11-14):
   tabel atau kolom. (d) `hex db generate --name <label>` memberi label
   file sendiri, dengan huruf yang sama dengan nama skema; tanpa itu label
   dibuat otomatis. (b)–(d) dikerjakan di T242 (2026-11-26), sebelum T228.
+
+## [2026-11-26] D190. Rincian `Query.migrate` (T228)
+- **Konteks:** D140 rincian 8 dan 10 menetapkan `Query.migrate(db,
+  schema)` dengan migration di dalam binary, tabel riwayat yang sama
+  dengan `hex db migrate` (D189 poin 8), dan bahwa dua proses yang
+  menjalankannya bersamaan tidak menjalankan satu migration dua kali,
+  dengan cara per dialek yang diputuskan di T228 (D189 poin 12). Yang tidak
+  disebut: bagaimana file masuk ke nilai skema, kunci yang dipakai,
+  `foreign_keys` SQLite di koneksi yang dipinjam pool, dan bentuk error.
+- **Rincian (dikerjakan):**
+  1. **Migration di nilai skema.** `Query.schema<'d>` menjadi
+     `{schemaName, schemaKey, schemaMigrations: array<(string,
+     string)>}`. `hex build`, `hex test` (dan `hex dev` dan `hex prof` lewat
+     build yang sama) mengisi `SchemaInfo::key` dan `migrations` sesudah
+     cek tipe: file `migrations/<nama>/NNNN_*.sql` dari paket yang menulis
+     skemanya, milik program sendiri atau paket dependency (dicari lewat
+     nama modul mount-nya; nama paketnya dari `hex.toml` paket itu).
+     Codegen membangun nilai skema langsung di panggilan
+     `Postgres.schema(...)`/`Sqlite.schema(...)` (span-nya dicatat
+     checker), dengan teks tiap file sebagai konstanta string; daftar
+     tabelnya tidak dihitung saat jalan. File yang dibangun dengan namanya
+     di dalam `src/` sebuah paket memakai paket itu; file yang tidak di
+     paket mana pun tidak punya migration sendiri.
+  2. **Cache build (D69).** Kode fungsi di cache menyebut konstantanya
+     lewat simbol, dan isi konstanta ditulis ulang setiap build, jadi
+     file baru atau yang berubah masuk ke binary berikutnya tanpa
+     mengubah cache. `hex dev` kini juga mengawasi `.sql` di
+     `migrations/` paketnya dan dependency-nya.
+  3. **Satu langkah per migration.** `Query.migrate` membuka transaksi per
+     migration; di dalamnya: kunci (poin 4), `create table if not exists
+     "hex_migrations"`, cek `hex_push`, riwayat dibaca, lalu migration
+     pertama yang belum tercatat dijalankan bersama baris riwayatnya.
+     Riwayat dibaca di dalam transaksi dan di bawah kunci, jadi migration
+     yang dijalankan program lain selama menunggu tidak dijalankan lagi.
+     Aturan `hex db migrate` sama: riwayat yang memuat nama yang tidak ada
+     di binary, dan file belum tercatat yang bernomor sebelum yang
+     tercatat terakhir, adalah error.
+  4. **Kunci per dialek.**
+     - Postgres: `select pg_advisory_xact_lock(7522551103845132146)` (angka
+       dari teks `hex_migr`) di awal setiap transaksi itu: satu kunci per
+       database, dilepas saat commit atau rollback. Juga melindungi
+       `create table if not exists` yang bersamaan, yang di Postgres bisa
+       gagal dengan `pg_type_typname_nsp_index` (terlihat di test tanpa
+       kunci). Ditolak: `lock table "hex_migrations"`, karena tabelnya
+       belum tentu ada sebelum dikunci.
+     - SQLite: `begin` sudah `BEGIN IMMEDIATE` dan giliran menulis di
+       runtime, jadi tidak ada penulis lain, juga dari proses lain. Proses
+       kedua menunggu `busy_timeout` (5 detik); migration yang lebih lama
+       dari itu membuatnya gagal dengan `SQLITE_BUSY`, tidak pernah
+       menjalankan dua kali.
+  5. **`foreign_keys` di SQLite.** `pragma foreign_keys = off` tidak
+     berlaku di dalam transaksi, dan pool SQLite bisa meminjamkan koneksi
+     lain untuk `begin` daripada untuk pragma sebelumnya (pelari T183
+     punya celah ini). Jadi `Sql.t` mendapat field opsional
+     `beginMigration?` (driver pihak ketiga boleh tidak menulisnya); di
+     SQLite runtime `sqlite_begin_migration` mematikan foreign key di
+     koneksi transaksi sebelum `BEGIN IMMEDIATE`, menjalankan `pragma
+     foreign_key_check` sebelum commit (gagal: rollback,
+     `SQLITE_CONSTRAINT_FOREIGNKEY` dengan tabel dan baris), dan
+     menyalakannya lagi sesudahnya. Postgres tidak menulisnya dan memakai
+     `begin`. `Sql.transaction` sekarang `transactionWith(db.begin, f)`.
+  6. **`hex db migrate` ikut** (murah): pelari memakai `beginMigration`
+     dan kunci Postgres untuk setiap bagian yang mengubah tabel (juga
+     `push` dan pembuatan tabel riwayat), dan tiap file dikirim sebagai
+     bagian `migrate` yang membaca riwayat lagi di bawah kunci; file yang
+     sudah dijalankan pihak lain dilewati dengan pesan
+     `<file>: another run applied it`.
+  7. **Error.** Semua `Sql.Database` dengan kode `HEX_MIGRATION`: skema
+     tanpa migration di binary (menyarankan `hex db generate <nama>`),
+     database yang pernah di-push, riwayat lebih baru dari program
+     (``the database ran `0009_x` of `saas/tenant`, which this program does
+     not have; it is newer than this program``, kalimat `hex db migrate`),
+     dan urutan. Migration yang gagal memakai error database-nya, dengan
+     pesan yang diawali nama migration dan skemanya. Kegagalan commit
+     (foreign key SQLite) diteruskan apa adanya.
+  8. **Error tipe.** Skema Postgres dengan `Sqlite.t` adalah `mismatched
+     types` biasa, dengan bantuan yang menyebut `Postgres.connect` atau
+     `Sqlite.schema`.
+- **Pertanyaan:**
+  - **(a)** Kode `HEX_MIGRATION` di `Sql.Database` untuk error milik hex,
+    atau varian baru di `Sql.sqlError` (mengubah semua `switch` pengguna)?
+    Usulan: kode itu.
+  - **(b)** `beginMigration?` adalah field publik `Sql.t`. Usulan: biarkan,
+    didokumentasikan untuk penulis driver.
+  - **(c)** Proses kedua di SQLite gagal dengan `SQLITE_BUSY` kalau
+    migration pertama lebih dari 5 detik. Perlu `Query.migrate` mencoba
+    lagi? Usulan: tidak sekarang.
+- **Status:** diusulkan (T228, 2026-11-26).

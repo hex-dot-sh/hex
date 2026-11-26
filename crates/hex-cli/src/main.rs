@@ -18,6 +18,7 @@ mod fmt;
 mod html_to_hex;
 mod link;
 mod lsp;
+mod migrations;
 mod native;
 mod package;
 mod prof;

@@ -485,7 +485,7 @@ fn build_tests(
         let mut loader = PackageLoader::new(src.to_path_buf(), mounts);
         resolve_tests_with(&root, &mut loader, modules, library)
     };
-    let checked = check(&parsed.module, &res);
+    let mut checked = check(&parsed.module, &res);
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();
@@ -496,6 +496,13 @@ fn build_tests(
     if errors > 0 {
         return Err(build::failed(label, errors));
     }
+    // The migrations of each schema (T228); the package is the working
+    // directory.
+    let own = src.parent().map(|dir| (dir, name));
+    crate::migrations::embed(&mut checked, own, mounts).map_err(|message| {
+        eprintln!("hex: {message}");
+        FAILED
+    })?;
     // What `-cover` measures: the package's own files that the tests
     // load, not the test files, nor the standard library or dependencies
     // (D167).

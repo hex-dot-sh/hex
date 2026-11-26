@@ -2611,6 +2611,22 @@ module Inner = {
 }
 
 #[test]
+fn a_schema_migrates_a_database_of_its_dialect() {
+    // T228 (D140 point 8): `Query.migrate` takes a database and a schema
+    // of one dialect, so a Postgres schema with a `Sqlite.t` is an error.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("projects")
+type project = {@primary id: int, title: string}
+let schema = Postgres.schema("tenant", [projects])
+let lite = (db: Sqlite.t) => db->Query.migrate(schema)
+let pg = (db: Postgres.t) => db->Query.migrate(schema)
+let any = (db: Sql.t<'d>) => db->Query.migrate(schema)
+"#
+    ));
+}
+
+#[test]
 fn reference_cycles_of_d186() {
     // T183 (D186): `@references` names a table declared below it in the
     // same file, and each cycle of references between tables needs an

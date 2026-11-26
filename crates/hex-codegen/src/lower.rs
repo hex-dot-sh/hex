@@ -2307,6 +2307,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             // A chain of `Query.*` calls, which the checker read (T180).
             return self.built_query(expr, used);
         }
+        if let Some(schema) = (self.cx.checked.schemas.iter()).find(|s| s.call == expr.span) {
+            // `Postgres.schema(...)`, with the migrations of the build
+            // (T228).
+            return self.schema_value(expr, schema);
+        }
         if let Some(value) = self.call_with_labels(expr, callee, piped, args) {
             return value;
         }

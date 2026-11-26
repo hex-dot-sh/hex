@@ -648,7 +648,8 @@ impl Checker<'_> {
                     Mismatch::Rigid { var, other } => Some(self.rigid_help(var, &other)),
                     _ => self
                         .number_help(span, expected, found)
-                        .or_else(|| self.optional_help(expected, found)),
+                        .or_else(|| self.optional_help(expected, found))
+                        .or_else(|| self.schema_help(expected, found)),
                 };
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)

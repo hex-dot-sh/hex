@@ -2590,7 +2590,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     --workspace` penuh lolos (989 test, 2 diabaikan seperti sebelumnya).
     Codegen dan runtime tidak tersentuh, jadi `bench/check.sh
     --stats-only` dan cek Linux tidak perlu.
-- [ ] **T228: `Query.migrate`** (D140 rincian 8–10), sesudah T183:
+- [x] **T228: `Query.migrate`** (D140 rincian 8–10), sesudah T183:
   - `Query.migrate(db, schema)` bertipe `(Sql.t<'d>, Query.schema<'d>)
     => result<unit, Sql.sqlError>`;
   - `hex build` menaruh isi `migrations/<nama>/` di binary sebagai
@@ -2610,6 +2610,53 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   `Sqlite.t` adalah error tipe; binary yang dibangun ulang sesudah
   migration baru menjalankannya. Runtime tersentuh: `bench/check.sh
   --stats-only` dan Linux arm64 `--quick`.
+
+  Catatan hasil (2026-11-26, macOS; rinciannya diusulkan di D190):
+  - **Migration di binary** (`hex-cli/src/migrations.rs`): sesudah cek
+    tipe, `hex build`, `hex test`, `hex dev` dan `hex prof` mengisi tiap
+    `SchemaInfo` dengan `<paket>/<nama>` dan file `migrations/<nama>/`
+    dari paket yang menulis skemanya (milik sendiri, atau dependency lewat
+    nama modul mount-nya). Codegen (`lower/query.rs`, `schema_value`)
+    membangun nilai `Query.schema<'d>` langsung di panggilan
+    `Postgres.schema`/`Sqlite.schema` dengan teks file sebagai konstanta.
+    Cache D69 tidak perlu diubah: kode menyebut konstanta lewat simbol, dan
+    isinya ditulis ulang setiap build. `hex dev` mengawasi `.sql` di
+    `migrations/`. `hex db` memakai pembaca file yang sama.
+  - **`Query.migrate`** (`lib/hex/Query.hex`): satu transaksi per
+    migration, di dalamnya kunci, tabel riwayat, cek `hex_push`, riwayat
+    dibaca ulang, lalu migration pertama yang belum tercatat bersama
+    barisnya. Kunci: `pg_advisory_xact_lock` di Postgres, `BEGIN IMMEDIATE`
+    di SQLite. Error milik hex memakai kode `HEX_MIGRATION`.
+  - **SQLite tanpa foreign key selama migration:** field opsional
+    `Sql.t.beginMigration?`, di SQLite runtime `sqlite_begin_migration`
+    (foreign key mati di koneksi transaksi, `foreign_key_check` sebelum
+    commit, nyala lagi sesudahnya). Pelari `hex db` memakainya juga, jadi
+    celah pool T183 (pragma di koneksi lain) tertutup.
+  - **`hex db migrate` diubah:** setiap bagian yang mengubah tabel
+    memakai kunci yang sama; tiap file membaca riwayat lagi di bawah kunci
+    dan dilewati (`<file>: another run applied it`) kalau pihak lain sudah
+    menjalankannya.
+  - **Test:** `check__a_schema_migrates_a_database_of_its_dialect`
+    (snapshot: skema Postgres dengan `Sqlite.t`, dengan bantuan);
+    `a_program_migrates_sqlite_databases` dan
+    `a_program_migrates_postgres_databases` (`tests/db.rs`: database
+    baru per client dibuat, dimigrasi dua kali dan diisi seed dari kode,
+    di memori dan di file atau lewat database kontrol Postgres; enam task
+    sekaligus; dua proses sekaligus; `hex db migrate` lebih dulu lalu
+    program, dan sebaliknya; binary yang dibangun ulang sesudah migration
+    baru; riwayat lebih baru adalah error yang menyebut namanya; semua
+    dengan `HEX_LEAK_CHECK`); `a_dependency_brings_its_migrations`
+    (skema paket dependency dan skema bernama sama milik program, juga
+    lewat `hex test`); unit test runtime
+    `a_migration_builds_a_referenced_table_again` dan `dev`
+    `migrations_of_a_package_are_seen`. Tanpa kunci Postgres, test enam
+    task gagal (`pg_type_typname_nsp_index`).
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` penuh lolos (995 test, 2 diabaikan seperti
+    sebelumnya); `scripts/postgres.sh` dengan PostgreSQL 17 lolos,
+    termasuk semua `tests/db.rs`; `bench/check.sh --stats-only` tanpa
+    regresi; Linux arm64 `scripts/linux.sh --quick` (CARGO_BUILD_JOBS=2)
+    lolos.
 - [ ] **T184: Bench `Query`**: single dan multiple query dari T136 ditulis
   ulang dengan `Query`. Selisihnya dengan `Sql.execute` harus di bawah
   2%, karena SQL-nya konstanta. Hasilnya masuk suite dan penjaganya.

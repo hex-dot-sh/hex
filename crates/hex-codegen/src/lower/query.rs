@@ -315,6 +315,50 @@ impl Builder<'_, '_> {
         );
     }
 
+    /// The value of the schema of the call `expr` (T228, D140 point 8):
+    /// `Query.schema<'d>` with its name, its name in `hex_migrations`, and
+    /// the name and SQL of each of its migrations, which the build read
+    /// from `migrations/<name>/` (`SchemaInfo::migrations`). Its tables are
+    /// in the checker's record of it, and are not computed.
+    pub(super) fn schema_value(
+        &mut self,
+        expr: &Expr,
+        schema: &hex_types::check::SchemaInfo,
+    ) -> VarId {
+        let ty = self.type_at(expr.span);
+        let Some((tag, fields)) = self.cx.record(&ty) else {
+            self.cx.unsupported("this schema", "T228", expr.span);
+            return self.unit();
+        };
+        let key = match schema.key.as_str() {
+            "" => schema.name.as_str(),
+            key => key,
+        };
+        let mut parts = Vec::new();
+        for field in fields {
+            let part = match field.name.as_str() {
+                "schemaName" => self.text_const(&schema.name),
+                "schemaKey" => self.text_const(key),
+                "schemaMigrations" => {
+                    let migrations: Vec<VarId> = (schema.migrations.iter())
+                        .map(|(name, sql)| {
+                            let name = self.text_const(name);
+                            let sql = self.text_const(sql);
+                            self.construct_fields(0, vec![name, sql])
+                        })
+                        .collect();
+                    self.objects(migrations)
+                }
+                _ => {
+                    self.cx.unsupported("this schema", "T228", expr.span);
+                    return self.unit();
+                }
+            };
+            parts.push(part);
+        }
+        self.construct_fields(tag, parts)
+    }
+
     /// `Query.sqlOf(db, id, mode)`, for the dialect of `db`'s type.
     pub(super) fn query_sql(&mut self, db: &Type, args: &[VarId], at: Span) -> VarId {
         let Some(dialect) = self.cx.dialect_of(db) else {

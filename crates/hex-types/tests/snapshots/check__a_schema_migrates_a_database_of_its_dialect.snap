@@ -1,0 +1,26 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"projects\")\ntype project = {@primary id: int, title: string}\nlet schema = Postgres.schema(\"tenant\", [projects])\nlet lite = (db: Sqlite.t) => db->Query.migrate(schema)\nlet pg = (db: Postgres.t) => db->Query.migrate(schema)\nlet any = (db: Sql.t<'d>) => db->Query.migrate(schema)\n\"#)"
+---
+schema: Query.schema<Postgres.dialect>
+lite: Sql.t<Sqlite.dialect> => result<unit, Sql.sqlError>
+pg: Sql.t<Postgres.dialect> => result<unit, Sql.sqlError>
+any: Sql.t<'d> => result<unit, Sql.sqlError>
+
+error: mismatched types
+ --> test.hex:5:48
+  |
+5 | let lite = (db: Sqlite.t) => db->Query.migrate(schema)
+  |                                  ------------- the parameter's type comes from here
+  |                                                ^^^^^^ expected `Query.schema<Sqlite.dialect>`, found `Query.schema<Postgres.dialect>`
+  |
+  = help: a schema of `Postgres.schema` migrates a `Postgres.t`: run it on a database from `Postgres.connect`, or write the schema with `Sqlite.schema` for a `Sqlite.t`
+
+error: mismatched types
+ --> test.hex:7:48
+  |
+7 | let any = (db: Sql.t<'d>) => db->Query.migrate(schema)
+  |                                  ------------- the parameter's type comes from here
+  |                                                ^^^^^^ expected `Query.schema<'d>`, found `Query.schema<Postgres.dialect>`
+  |
+  = help: `'d` stands for any type the caller chooses, so the code cannot assume it is `Postgres.dialect`; write `Postgres.dialect` instead of `'d` if only `Postgres.dialect` is meant

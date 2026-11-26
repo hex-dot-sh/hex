@@ -310,7 +310,7 @@ fn compile(
         let mut loader = PackageLoader::new(root, mounts);
         resolve_program(&file, &parsed.module, &mut loader)
     };
-    let checked = check(&parsed.module, &res);
+    let mut checked = check(&parsed.module, &res);
     let main = check_main(&parsed.module, &res, &checked);
     let files: Vec<&SourceFile> = std::iter::once(&file)
         .chain(res.files.iter().map(|f| &f.file))
@@ -326,6 +326,20 @@ fn compile(
     if errors > 0 {
         return Err(failed(path, errors));
     }
+
+    // The migrations of each schema (T228): the package's own, from the
+    // package of a file given by name too, and its dependencies'.
+    let own = match name {
+        Some(name) => path
+            .parent()
+            .and_then(Path::parent)
+            .map(|dir| (dir.to_path_buf(), name.to_string())),
+        None => crate::migrations::package_of(path),
+    };
+    let own = own
+        .as_ref()
+        .map(|(dir, name)| (dir.as_path(), name.as_str()));
+    crate::migrations::embed(&mut checked, own, mounts).map_err(fail)?;
 
     let lower = match opt {
         Opt::None => hex_codegen::lower,

@@ -61,6 +61,23 @@ impl Builder<'_, '_> {
         array
     }
 
+    /// A new array holding the objects `values`, in order.
+    pub(super) fn objects(&mut self, values: Vec<VarId>) -> VarId {
+        let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
+        let size = element_size(Ty::Obj);
+        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
+        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(true)));
+        let array = self.let_(
+            Ty::Obj,
+            Value::Runtime("hex_array_new", vec![len, size, objects]),
+        );
+        for (i, value) in values.into_iter().enumerate() {
+            let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
+            self.push(Stmt::StoreElement(array, index, value));
+        }
+        array
+    }
+
     /// `value[index]`, which panics when the index is outside the array
     /// (§7, D7).
     pub(super) fn index(&mut self, expr: &Expr, value: &Expr, index: &Expr) -> VarId {

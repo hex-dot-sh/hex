@@ -51,6 +51,15 @@ pub struct SchemaInfo {
     pub package: String,
     /// The name, as written.
     pub span: Span,
+    /// The call of `Postgres.schema` or `Sqlite.schema`, which the code
+    /// generator builds as the schema's value with its migrations (T228).
+    pub call: Span,
+    /// How `hex_migrations` names it, `<package>/<name>` (D140 point 11),
+    /// and its migrations, `0001_init` and its SQL on, in order: what
+    /// `hex build` reads from `migrations/<name>/` of its package and puts
+    /// in the program (D140 point 8, T228). Empty until then.
+    pub key: String,
+    pub migrations: Vec<(String, String)>,
 }
 
 /// Whether `name` can name a schema: lowercase letters, digits, `-` and
@@ -395,6 +404,9 @@ impl Checker<'_> {
             file: self.file,
             package,
             span: name_arg.span,
+            call: span,
+            key: String::new(),
+            migrations: Vec::new(),
         });
     }
 
@@ -451,6 +463,26 @@ impl Checker<'_> {
             self.report(report);
         }
         ok
+    }
+
+    /// Why a schema of one dialect is not one of another, as `Query.migrate`
+    /// takes a database and a schema of one dialect (T228): the help names
+    /// the database the schema migrates.
+    pub(super) fn schema_help(&mut self, expected: &Type, found: &Type) -> Option<String> {
+        let [expected, found] = self.show(&[expected, found]).try_into().ok()?;
+        let driver = |shown: &str| {
+            let inner = shown
+                .strip_prefix("Query.schema<")?
+                .strip_suffix(".dialect>")?;
+            ["Postgres", "Sqlite"]
+                .contains(&inner)
+                .then(|| inner.to_string())
+        };
+        let (wanted, given) = (driver(&expected)?, driver(&found)?);
+        Some(format!(
+            "a schema of `{given}.schema` migrates a `{given}.t`: run it on a database from \
+             `{given}.connect`, or write the schema with `{wanted}.schema` for a `{wanted}.t`"
+        ))
     }
 
     /// The package of `file`: `""` for the program's own files, or the

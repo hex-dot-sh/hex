@@ -1,0 +1,106 @@
+//! The migrations a build puts in the program (T228, D140 points 8 and
+//! 10): for each schema, the files of `migrations/<name>/` in the package
+//! that writes it, the program's own or a dependency's, which
+//! `Query.migrate` runs. `hex db` reads the same files ([`files`]).
+//!
+//! They go in the schema's value as text constants, which every build
+//! writes again, so a new or changed file is in the next binary without
+//! touching the build cache (D69): a function's cached code names its
+//! constants, not their text.
+
+use std::path::{Path, PathBuf};
+
+use hex_types::loader::Mounts;
+use hex_types::Checked;
+
+use crate::cli;
+
+/// The migration files of `dir`, `0001_init.sql` and on, in order: their
+/// names without `.sql`, and their paths. A folder that is not there has
+/// none.
+pub(crate) fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(format!(
+                "cannot read `{}`: {}",
+                dir.display(),
+                cli::io_text(&e)
+            ))
+        }
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".sql") else {
+            continue;
+        };
+        if stem.len() > 5
+            && stem.as_bytes()[..4].iter().all(u8::is_ascii_digit)
+            && stem.as_bytes()[4] == b'_'
+        {
+            files.push((stem.to_string(), entry.path()));
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// The package of the file `path` given by name, when it is under the
+/// `src/` of one: its directory and `[package].name`.
+pub(crate) fn package_of(path: &Path) -> Option<(PathBuf, String)> {
+    let whole = path.canonicalize().ok()?;
+    let src = hex_types::loader::package_src(&whole)?;
+    let dir = src.parent()?.to_path_buf();
+    let name = package_name(&dir)?;
+    Some((dir, name))
+}
+
+/// `[package].name` in `dir/hex.toml`.
+fn package_name(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("hex.toml")).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    hex_types::manifest::parse(text)
+        .ok()
+        .map(|parsed| parsed.name)
+}
+
+/// Puts in each schema of `checked` its name in `hex_migrations`,
+/// `<package>/<name>`, and its migrations: the program's own from
+/// `own`, its package's directory and name, and a dependency's from the
+/// package mounted under its module name. A program in no package has no
+/// migrations of its own.
+pub(crate) fn embed(
+    checked: &mut Checked,
+    own: Option<(&Path, &str)>,
+    mounts: &Mounts,
+) -> Result<(), String> {
+    for schema in &mut checked.schemas {
+        let package = if schema.package.is_empty() {
+            own.map(|(dir, name)| (dir.to_path_buf(), name.to_string()))
+        } else {
+            (mounts.deps.iter())
+                .find(|dep| dep.module == schema.package)
+                .and_then(|dep| {
+                    let dir = dep.src.parent()?.to_path_buf();
+                    let name = package_name(&dir).unwrap_or_else(|| dep.key.clone());
+                    Some((dir, name))
+                })
+        };
+        let Some((dir, name)) = package else {
+            schema.key = schema.name.clone();
+            continue;
+        };
+        schema.key = format!("{name}/{}", schema.name);
+        let folder = dir.join("migrations").join(&schema.name);
+        let mut migrations = Vec::new();
+        for (name, path) in files(&folder)? {
+            let sql = std::fs::read_to_string(&path)
+                .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
+            migrations.push((name, sql));
+        }
+        schema.migrations = migrations;
+    }
+    Ok(())
+}

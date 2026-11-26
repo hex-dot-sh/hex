@@ -94,16 +94,25 @@ pub let statement = (
   named: named->Option.getOr([]),
 }
 
+// How a transaction of `beginMigration` ends: `true` commits.
+type ending = bool => result<unit, sqlError>
+
 /**
 A database, as a driver gives it: the dialect of its SQL (`"sqlite"`, `"postgres"`), and its
 functions. `begin` gives the same functions on one connection inside a
-transaction, and how to end it (`true` to commit).
+transaction, and how to end it (`true` to commit). `beginMigration`, which
+a driver may leave out, is `begin` for a migration that changes tables:
+SQLite's turns foreign keys off on its connection and checks them all
+before it commits, as SQLite's documentation for changing a table says.
+`Query.migrate` and `hex db` use it, and `begin` when it is left out
+(T228).
 */
 pub type rec t<'d> = {
   dialect: string,
   execute: (string, array<value>, named) => result<resultSet, sqlError>,
   executeMultiple: string => result<unit, sqlError>,
   begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
+  beginMigration?: () => result<(t<'d>, ending), sqlError>,
   close: () => unit,
 }
 
@@ -149,6 +158,29 @@ switch Sqlite.connect("sqlite::memory:") {
 pub let executeMultiple = (db: t<'d>, sql: string): result<unit, sqlError> =>
   db.executeMultiple(sql)
 
+// `transaction` begun by `begin`: `db.begin`, or `db.beginMigration` for
+// `Query.migrate` (T228).
+pub(package) let transactionWith = (
+  begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
+  f: t<'d> => result<'a, 'e>,
+): result<result<'a, 'e>, sqlError> => {
+  let (tx, finish) = begin()?
+  switch Task.isolate(() => f(tx)) {
+  | Ok(Ok(v)) => {
+    finish(true)?
+    Ok(Ok(v))
+  }
+  | Ok(Error(e)) => {
+    finish(false)?
+    Ok(Error(e))
+  }
+  | Error(failure) => {
+    let _ = finish(false)
+    panic(failure.message)
+  }
+  }
+}
+
 /**
 `transaction(db, f)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error` or panics (the panic goes on).
 
@@ -172,23 +204,7 @@ switch Sqlite.connect("sqlite::memory:") {
 pub let transaction = (
   db: t<'d>,
   f: t<'d> => result<'a, 'e>,
-): result<result<'a, 'e>, sqlError> => {
-  let (tx, finish) = db.begin()?
-  switch Task.isolate(() => f(tx)) {
-  | Ok(Ok(v)) => {
-    finish(true)?
-    Ok(Ok(v))
-  }
-  | Ok(Error(e)) => {
-    finish(false)?
-    Ok(Error(e))
-  }
-  | Error(failure) => {
-    let _ = finish(false)
-    panic(failure.message)
-  }
-  }
-}
+): result<result<'a, 'e>, sqlError> => transactionWith(db.begin, f)
 
 /**
 `batch(db, statements)` runs `statements` in order in one transaction, as Turso's `batch`: all of them, or none when one fails.
