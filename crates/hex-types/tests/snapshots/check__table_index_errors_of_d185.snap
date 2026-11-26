@@ -1,0 +1,171 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"members\")\n@index([\"tenantId\", \"emial\"])\n@unique([\"tenantId\", \"user_id\"])\n@unique([\"tenantId\", \"nick\"])\n@index([\"tenantId\", \"tenantId\"])\n@index([\"tenantId\"])\n@unique([])\n@index([\"tenantId\", \"nick\"], \"\")\n@Query.Table.index([\"nick\", \"tenantId\"], \"members_tenant_id_nick_idx_and_then_a_much_longer_tail_that_postgres_would_cut\")\n@index([\"tenantId\", \"userId\"], \"by_user\")\n@unique([\"tenantId\", \"userId\"], \"by_user\")\ntype member = {\n  @primary @uuid @index id: string,\n  @unique @index email: string,\n  tenantId: int,\n  userId: int,\n  nick?: string,\n  @index(\"\") a: int,\n  @index(\"by_user\") b: int,\n}\n@deriving(Query.Table)\n@name(\"others\")\n@index(\"tenantId\")\n@unique([\"a\", 1])\n@index([\"a\", \"b\"], \"x\", \"y\")\ntype other = {\n  @index([\"a\"]) a: int,\n  @Query.Table.index(1) b: int,\n  @unique(\"c\") c: int,\n}\n@deriving(Query.Table)\n@name(\"long_names\")\n@index([\"aVeryLongFieldNameForTheIndex\", \"anotherVeryLongFieldName\"])\ntype long = {aVeryLongFieldNameForTheIndex: int, anotherVeryLongFieldName: int}\n\"#)"
+---
+
+error: `id` is indexed already
+  --> test.hex:14:18
+   |
+14 |   @primary @uuid @index id: string,
+   |                  ^^^^^^ the primary key
+   |
+   = help: the database indexes the primary key itself: remove `@index`
+
+error: `email` is indexed already
+  --> test.hex:15:11
+   |
+15 |   @unique @index email: string,
+   |           ^^^^^^ a `@unique` column
+   |
+   = help: the database indexes a `@unique` column itself: remove `@index`
+
+error: an index needs a name
+  --> test.hex:19:10
+   |
+19 |   @index("") a: int,
+   |          ^^ an empty name
+   |
+   = help: write its name, or leave the argument out for the one Hex makes
+
+error: the table has no field `emial`
+ --> test.hex:3:21
+  |
+3 | @index(["tenantId", "emial"])
+  |                     ^^^^^^^ not a field of the record
+  |
+  = help: did you mean "email"?
+
+error: the table has no field `user_id`
+ --> test.hex:4:22
+  |
+4 | @unique(["tenantId", "user_id"])
+  |                      ^^^^^^^^^ not a field of the record
+  |
+  = help: write the field `userId`: "user_id" is its column, and `@unique` takes the names of fields
+
+error: `nick` is optional, and a unique key's fields are required
+ --> test.hex:5:22
+  |
+5 | @unique(["tenantId", "nick"])
+  |                      ^^^^^^ may be NULL
+  |
+  = help: the database never finds two NULLs equal, while in Hex `None == None`, so a key with NULL would not be unique as Hex reads it: make the field required, `nick: string`, or leave it out of the key
+
+error: `tenantId` is named twice
+ --> test.hex:6:21
+  |
+6 | @index(["tenantId", "tenantId"])
+  |         ---------- first here
+  |                     ^^^^^^^^^^ again
+  |
+  = help: name each field once
+
+error: `@index([...])` spans one field
+ --> test.hex:7:8
+  |
+7 | @index(["tenantId"])
+  |        ^^^^^^^^^^^^ one field
+  |
+  = help: write `@index` on the field `tenantId`; on the type, `@index` takes two fields or more
+
+error: `@unique([])` names no field
+ --> test.hex:8:9
+  |
+8 | @unique([])
+  |         ^^ no fields
+  |
+  = help: name two fields or more, as `@unique(["tenantId", "email"])`
+
+error: an index needs a name
+ --> test.hex:9:30
+  |
+9 | @index(["tenantId", "nick"], "")
+  |                              ^^ an empty name
+  |
+  = help: write its name, or leave the argument out for the one Hex makes
+
+error: the index name "members_tenant_id_nick_idx_and_then_a_much_longer_tail_that_postgres_would_cut" is longer than 63 bytes
+  --> test.hex:10:42
+   |
+10 | @Query.Table.index(["nick", "tenantId"], "members_tenant_id_nick_idx_and_then_a_much_longer_tail_that_postgres_would_cut")
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Postgres keeps 63 bytes of a name
+   |
+   = help: write a shorter name
+
+error: two indexes are named "by_user"
+  --> test.hex:11:32
+   |
+11 | @index(["tenantId", "userId"], "by_user")
+   |                                ^^^^^^^^^ the second
+...
+20 |   @index("by_user") b: int,
+   |          --------- the first
+   |
+   = help: remove one of them, or give it another name as its last argument
+
+error: two indexes are named "by_user"
+  --> test.hex:12:33
+   |
+12 | @unique(["tenantId", "userId"], "by_user")
+   |                                 ^^^^^^^^^ the second
+...
+20 |   @index("by_user") b: int,
+   |          --------- the first
+   |
+   = help: remove one of them, or give it another name as its last argument
+
+error: `@index` takes an array of strings, written as it is
+  --> test.hex:24:8
+   |
+24 | @index("tenantId")
+   |        ^^^^^^^^^^ not an array of strings
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@index(["userId", "createdAt"])`
+
+error: `@unique` takes an array of strings, written as it is
+  --> test.hex:25:9
+   |
+25 | @unique(["a", 1])
+   |         ^^^^^^^^ not an array of strings
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@unique(["tenantId", "email"])`
+
+error: `@index` takes 1 or 2 arguments
+  --> test.hex:26:1
+   |
+26 | @index(["a", "b"], "x", "y")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 3 given
+   |
+   = help: write `@index(["userId", "createdAt"])`
+
+error: `@index` takes a string, written as it is
+  --> test.hex:28:10
+   |
+28 |   @index(["a"]) a: int,
+   |          ^^^^^ not a string
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@index`
+
+error: `@Query.Table.index` takes a string, written as it is
+  --> test.hex:29:22
+   |
+29 |   @Query.Table.index(1) b: int,
+   |                      ^ not a string
+   |
+   = help: the attributes of a derive are read when compiling, so they take literals: write `@Query.Table.index`
+
+error: `@unique` takes no arguments
+  --> test.hex:30:3
+   |
+30 |   @unique("c") c: int,
+   |   ^^^^^^^^^^^^ 1 given
+   |
+   = help: write `@unique`
+
+error: the index name "long_names_a_very_long_field_name_for_the_index_another_very_long_field_name_idx" is longer than 63 bytes
+  --> test.hex:34:1
+   |
+34 | @index(["aVeryLongFieldNameForTheIndex", "anotherVeryLongFieldName"])
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Postgres keeps 63 bytes of a name
+   |
+   = help: name it yourself, as `@index([...], "...")`

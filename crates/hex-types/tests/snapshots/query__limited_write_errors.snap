@@ -2,34 +2,42 @@
 source: crates/hex-types/tests/query.rs
 expression: errors(&program)
 ---
-error: `Query.delete` after `Query.take` or `Query.skip` needs a primary key
-  --> test.hex:27:9
+error: `Query.delete` after `Query.take` or `Query.skip` needs a key
+  --> test.hex:31:9
    |
-27 | let a = logs->Query.sortBy(l => l.at, Query.Asc)->Query.take(10)->Query.delete
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the table `logs` has no `@primary` field
+31 | let f = tags->Query.take(1)->Query.delete
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the table `tags` has no `@primary` field, no required `@unique` field and no `@unique([...])`
    |
-   = help: mark the field that names a row `@primary`, so the rows are written by it (`where <key> in (select <key> ... limit ...)`), or choose them with `Query.filter` alone
+   = help: the rows are written by a key (`where <key> in (select <key> ... limit ...)`): mark the field that names a row `@primary`, a required field `@unique`, or several required fields `@unique([...])` on the type; or choose the rows with `Query.filter` alone
 
-error: `Query.update` after `Query.take` or `Query.skip` needs a primary key
-  --> test.hex:28:9
+error: `Query.delete` after `Query.take` or `Query.skip` needs a key
+  --> test.hex:32:9
    |
-28 | let b = logs->Query.skip(1)->Query.update(l => {...l, line: "x"})
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the table `logs` has no `@primary` field
+32 | let a = logs->Query.sortBy(l => l.at, Query.Asc)->Query.take(10)->Query.delete
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the table `logs` has no `@primary` field, no required `@unique` field and no `@unique([...])`
    |
-   = help: mark the field that names a row `@primary`, so the rows are written by it (`where <key> in (select <key> ... limit ...)`), or choose them with `Query.filter` alone
+   = help: the rows are written by a key (`where <key> in (select <key> ... limit ...)`): mark the field that names a row `@primary`, a required field `@unique`, or several required fields `@unique([...])` on the type; or choose the rows with `Query.filter` alone
+
+error: `Query.update` after `Query.take` or `Query.skip` needs a key
+  --> test.hex:33:9
+   |
+33 | let b = logs->Query.skip(1)->Query.update(l => {...l, line: "x"})
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the table `logs` has no `@primary` field, no required `@unique` field and no `@unique([...])`
+   |
+   = help: the rows are written by a key (`where <key> in (select <key> ... limit ...)`): mark the field that names a row `@primary`, a required field `@unique`, or several required fields `@unique([...])` on the type; or choose the rows with `Query.filter` alone
 
 error: `Query.delete` writes the rows of a table that a query chooses
-  --> test.hex:29:35
+  --> test.hex:34:35
    |
-29 | let c = (q: Query.query<user>) => q->Query.filter(u => u.name == None)->Query.take(1)->Query.delete
+34 | let c = (q: Query.query<user>) => q->Query.filter(u => u.name == None)->Query.take(1)->Query.delete
    |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is a value
    |
    = help: start from the table and write only `Query.filter`, `Query.sortBy`, `Query.take` or `Query.skip` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`
 
 error: `Query.delete` writes the rows of a table that a query chooses
-  --> test.hex:30:9
+  --> test.hex:35:9
    |
-30 | let d = posts->Query.map(p => {...p, likes: 0})->Query.take(1)->Query.delete
+35 | let d = posts->Query.map(p => {...p, likes: 0})->Query.take(1)->Query.delete
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the query before it is mapped
    |
    = help: start from the table and write only `Query.filter`, `Query.sortBy`, `Query.take` or `Query.skip` before it, as in `users->Query.filter(u => u.id == id)->Query.delete`

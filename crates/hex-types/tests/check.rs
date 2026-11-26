@@ -1901,6 +1901,54 @@ type thing = {
 }
 
 #[test]
+fn table_index_errors_of_d185() {
+    // T241 (D185): `@index([...])` and `@unique([...])` on the type name
+    // fields of the table, each once, two or more, required in a unique
+    // key; a column's name or a typo is not a field; `@index` on a key the
+    // database indexes itself; names that are empty, too long for
+    // Postgres, or the same twice; and arguments of the wrong kind or
+    // number, also in the full form.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("members")
+@index(["tenantId", "emial"])
+@unique(["tenantId", "user_id"])
+@unique(["tenantId", "nick"])
+@index(["tenantId", "tenantId"])
+@index(["tenantId"])
+@unique([])
+@index(["tenantId", "nick"], "")
+@Query.Table.index(["nick", "tenantId"], "members_tenant_id_nick_idx_and_then_a_much_longer_tail_that_postgres_would_cut")
+@index(["tenantId", "userId"], "by_user")
+@unique(["tenantId", "userId"], "by_user")
+type member = {
+  @primary @uuid @index id: string,
+  @unique @index email: string,
+  tenantId: int,
+  userId: int,
+  nick?: string,
+  @index("") a: int,
+  @index("by_user") b: int,
+}
+@deriving(Query.Table)
+@name("others")
+@index("tenantId")
+@unique(["a", 1])
+@index(["a", "b"], "x", "y")
+type other = {
+  @index(["a"]) a: int,
+  @Query.Table.index(1) b: int,
+  @unique("c") c: int,
+}
+@deriving(Query.Table)
+@name("long_names")
+@index(["aVeryLongFieldNameForTheIndex", "anotherVeryLongFieldName"])
+type long = {aVeryLongFieldNameForTheIndex: int, anotherVeryLongFieldName: int}
+"#
+    ));
+}
+
+#[test]
 fn table_names_clash_and_old_spellings() {
     // T179: the names the derive adds clash like a derive's functions
     // (D152): a value above, or a type below; a short attribute that two

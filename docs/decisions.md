@@ -96,6 +96,7 @@ Masih di sini (2026-11-14):
 | D184 | diputuskan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`); urutan tidak tentu, key `@unique` di T241 |
 | D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
 | D186 | terbuka | referensi melingkar antartabel di `@references` (sebelum T183) |
+| D187 | diusulkan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); constraint atau `create unique index` untuk `@unique([...])` |
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 
 ---
@@ -6150,6 +6151,94 @@ Masih di sini (2026-11-14):
 - **Usulan:** belum ada; diputuskan sebelum T183, karena urutan DDL dan
   migration diatur di sana.
 - **Status:** terbuka.
+
+## [2026-11-26] D187. Rincian index dan key gabungan di `Query.Table` (T241)
+- **Konteks:** D185 memutuskan `@index` di field, `@index([...])` dan
+  `@unique([...])` di tipe dengan nama field Hex, nama index
+  `<tabel>_<kolom>_idx` yang boleh ditulis program, dan tanpa index
+  otomatis untuk `@references`. D184 (b) memutuskan key `update` dan
+  `delete` sesudah `take` atau `skip`: `@primary`, lalu satu `@unique`
+  yang tidak opsional, lalu unique gabungan. Rincian di bawah tidak
+  disebut keduanya, dan T241 mengerjakannya seperti ini.
+- **1. Bentuk nama: argumen posisi terakhir,** karena atribut belum punya
+  argumen bernama: `@index("users_by_email")` di field, `@index(["userId",
+  "createdAt"], "recent")` dan `@unique(["tenantId", "email"], "...")` di
+  tipe. Tanpa argumen itu, namanya dibuat.
+  - Lapisan refleksi mendapat `AttrSchema::optional` (berapa argumen
+    terakhir yang boleh tidak ditulis), `ArgKind::Strings` (array literal
+    string, `Value::Strings`) dan `At::Item` (span tiap elemen array, jadi
+    error menunjuk nama field yang salah).
+  - Satu nama atribut boleh ada di dua tempat dengan argumennya sendiri:
+    `@unique` di field tanpa argumen, dan `@unique([...])` di tipe. Checker
+    mencari skema menurut nama dan tempat. Bentuk lengkap
+    (`@Query.Table.index`) dan pendek sama-sama sah (D177, D178).
+- **2. Nama yang dibuat:** `<tabel>_<kolom>_idx` dan
+  `<tabel>_<kolom>_<kolom>_idx`, dengan nama kolom (jadi `@column` ikut),
+  dan `<tabel>_<kolom>_<kolom>_key` untuk `@unique([...])`, seperti nama
+  yang Postgres beri sendiri untuk constraint unique.
+  - Nama lebih dari 63 byte adalah error, karena Postgres memotongnya
+    tanpa error (hanya NOTICE), sehingga dua nama bisa menjadi satu.
+    Bantuannya menyarankan menulis nama sendiri. Nama kosong juga error.
+  - Dua index atau unique gabungan bernama sama di satu tabel adalah error
+    di yang kedua. Di Postgres keduanya berbagi nama, karena unique
+    gabungan adalah index bernama itu.
+  - Nama index unik per skema, bukan per tabel, di kedua database. Derive
+    berjalan per tipe, jadi nama yang sama di dua tabel tidak terlihat di
+    sini. T183 mengeceknya di skema.
+- **3. DDL.**
+  - `@index` menjadi `create index "<nama>" on "<tabel>" ("a", "b");`
+    sesudah `create table`: index field menurut urutan field, lalu index
+    tipe menurut urutan ditulis.
+  - `@unique([...])` menjadi `constraint "<nama>" unique ("a", "b")` di
+    akhir `create table`, seperti usulan Damaera. Namanya ditulis supaya
+    T183 bisa membuangnya di Postgres. SQLite mengabaikan nama itu (index-
+    nya `sqlite_autoindex_<tabel>_N`).
+  - `dialect::create_table` memberi DDL tabel beserta index-nya, dan
+    `dialect::create_index` publik untuk migration T183. Sintaksnya sama di
+    kedua dialek, jadi trait `Dialect` tidak berubah.
+  - Dicoba di SQLite 3.51 dan Postgres 17.12: semua DDL snapshot jalan,
+    index-nya ada, dan baris kedua dengan key gabungan yang sama ditolak.
+- **4. Aturan atribut.**
+  - Bentuk tipe butuh dua field atau lebih. Satu field adalah error yang
+    menyarankan atribut di field itu, dan daftar kosong juga error. Jadi
+    setiap index punya satu cara ditulis.
+  - Nama field yang tidak ada adalah error di elemen itu, dengan nama
+    terdekat. Nama kolom (`"user_id"`) mendapat bantuan yang menyebut
+    field-nya (`userId`). Field yang disebut dua kali adalah error di yang
+    kedua.
+  - Field opsional di `@unique([...])` adalah error (D185). Di
+    `@index([...])` boleh.
+  - `@index` di field `@primary` atau `@unique` adalah error ("is indexed
+    already"), karena database sudah membuat index-nya. Index gabungan yang
+    dimulai dari kolom seperti itu tetap boleh.
+- **5. Key `update` dan `delete` sesudah `take` atau `skip`** (D184 (b)):
+  `@primary`; kalau tidak ada, field `@unique` pertama yang tidak opsional
+  menurut urutan field (yang opsional dilewati, D183 (b)); kalau tidak ada,
+  `@unique([...])` pertama menurut urutan ditulis.
+  - Key gabungan ditulis `("a", "b") in (select "a", "b" ... limit ...)`:
+    `Expr::In` sekarang punya beberapa nilai, dan baris subquery-nya tuple.
+    Ini jalan di Postgres dan SQLite (3.15 ke atas).
+  - Tabel tanpa ketiganya tetap error, sekarang "needs a key", dengan
+    label dan bantuan yang menyebut ketiganya.
+- **6. Yang tidak berubah:** tipe insert, dan peringatan untuk kolom
+  `@references` tanpa index, yang tetap di `hex db generate` (T183, D185
+  (c)).
+- **Pertanyaan:**
+  - **(a) `@unique([...])` sebagai constraint tabel atau `create unique
+    index`.** SQLite tidak bisa menambah atau membuang constraint tabel
+    tanpa membangun ulang tabelnya (`alter table` tidak punya `add
+    constraint`). Jadi kalau T183 menambah `@unique([...])` ke tabel yang
+    sudah ada, migration SQLite harus menyalin seluruh tabel. `create
+    unique index "<nama>" on ...` bisa ditambah dan dibuang dengan `drop
+    index` di kedua dialek, dan di Postgres menjaga hal yang sama
+    (termasuk sebagai tujuan foreign key dan `on conflict`). Opsi:
+    - (i) constraint di `create table`, seperti usulan Damaera
+      (dikerjakan);
+    - (ii) `create unique index` sesudah `create table`, seperti `@index`.
+      Yang berubah hanya `create_table`, dan snapshot DDL.
+- **Usulan:** semua seperti di atas, seperti yang dikerjakan di T241; (a)
+  (ii), diputuskan sebelum T183 karena migration ditulis di sana.
+- **Status:** diusulkan.
 
 ## [2026-11-26] D188. Pustaka test tingkat halaman untuk web (cara Phoenix) dan untuk `Ui`
 - **Konteks:** muncul saat meninjau rencana M8 (D172). Yang ada sekarang

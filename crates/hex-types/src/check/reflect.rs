@@ -41,21 +41,27 @@ impl Places {
             At::Type => Owner::Type,
             At::Constructor(i) => Owner::Constructor(i),
             At::Field(c, f) => Owner::Field(c, f),
-            At::Attr(owner, _) | At::Arg(owner, _, _) => owner,
+            At::Attr(owner, _) | At::Arg(owner, _, _) | At::Item(owner, _, _, _) => owner,
         };
         self.reported.contains(&owner)
     }
 
     fn span(&self, at: At) -> Span {
         let fallback = match at {
+            At::Item(owner, attr, arg, _) => At::Arg(owner, attr, arg),
             At::Arg(owner, attr, _) => At::Attr(owner, attr),
             At::Attr(Owner::Constructor(i), _) => At::Constructor(i),
             At::Attr(Owner::Field(c, f), _) => At::Field(c, f),
             _ => At::Type,
         };
+        let farther = match fallback {
+            At::Arg(owner, attr, _) => At::Attr(owner, attr),
+            other => other,
+        };
         self.spans
             .get(&at)
             .or_else(|| self.spans.get(&fallback))
+            .or_else(|| self.spans.get(&farther))
             .or_else(|| self.spans.get(&At::Type))
             .copied()
             .unwrap_or(Span::empty(0))
@@ -452,19 +458,24 @@ impl Checker<'_> {
             if of != derive {
                 continue;
             }
-            let Some(schema) = derive.attributes().iter().find(|s| s.name == name) else {
+            // A name may be in two places, each with its own arguments
+            // (`@unique` on a field and on the type, T241).
+            let Some(schema) =
+                (derive.attributes().iter()).find(|s| s.name == name && s.place == place_of(owner))
+            else {
                 // Unknown, or in the wrong place: the checker reported it.
                 places.reported.insert(owner);
                 continue;
             };
-            if schema.place != place_of(owner) {
-                places.reported.insert(owner);
-                continue;
-            }
             let index = out.len();
             places.spans.insert(At::Attr(owner, index), decorator.span);
             for (a, arg) in decorator.args.iter().flatten().enumerate() {
                 places.spans.insert(At::Arg(owner, index, a), arg.span);
+                if let ExprKind::Array(items) = &arg.kind {
+                    for (e, item) in items.iter().enumerate() {
+                        places.spans.insert(At::Item(owner, index, a, e), item.span);
+                    }
+                }
             }
             match self.attr_args(decorator, schema, derive, places) {
                 Some(args) => out.push(Attr {
@@ -493,13 +504,19 @@ impl Checker<'_> {
         let kinds = schema.args?;
         let args = decorator.args.as_deref().unwrap_or(&[]);
         let written = written(decorator);
-        let wanted = match kinds {
-            [] => "no arguments".to_string(),
-            [one] => format!("{}, {}", one.describe(), schema.meaning),
-            _ => format!("{} arguments", kinds.len()),
+        let required = kinds.len() - schema.optional.min(kinds.len());
+        let wanted = match (kinds, required) {
+            ([], _) => "no arguments".to_string(),
+            ([one], 1) => format!("{}, {}", one.describe(), schema.meaning),
+            ([one], _) => format!("no arguments, or {}, {}", one.describe(), schema.meaning),
+            (_, required) if required == kinds.len() => format!("{} arguments", kinds.len()),
+            (_, required) if required + 1 == kinds.len() => {
+                format!("{required} or {} arguments", kinds.len())
+            }
+            (_, required) => format!("{required} to {} arguments", kinds.len()),
         };
         let example = format!("{written}{}", schema.example);
-        if args.len() != kinds.len() {
+        if args.len() < required || args.len() > kinds.len() {
             self.report(
                 Diagnostic::error(format!("`{written}` takes {wanted}"), decorator.span)
                     .with_label(format!("{} given", args.len()))
@@ -516,6 +533,13 @@ impl Checker<'_> {
                 }
                 (ExprKind::Bool(b), ArgKind::Bool | ArgKind::Literal) => Some(Value::Bool(*b)),
                 (_, ArgKind::Literal) => literal(arg),
+                (ExprKind::Array(items), ArgKind::Strings) => (items.iter())
+                    .map(|item| match &item.kind {
+                        ExprKind::String(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<String>>>()
+                    .map(Value::Strings),
                 (ExprKind::Constructor(path), ArgKind::Constructor) if path.segments.len() == 1 => {
                     Some(Value::Name(path.last().text.clone()))
                 }

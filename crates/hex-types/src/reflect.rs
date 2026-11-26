@@ -60,6 +60,10 @@ pub enum ArgKind {
     /// A name written like a constructor, which the derive reads and
     /// nothing declares: `@Query.Table.onDelete(Cascade)`.
     Constructor,
+    /// An array of string literals: `@Query.Table.index(["userId",
+    /// "createdAt"])` (T241). The layer gives the span of each element
+    /// ([`At::Item`]).
+    Strings,
 }
 
 impl ArgKind {
@@ -71,6 +75,7 @@ impl ArgKind {
             ArgKind::Literal => "a literal",
             ArgKind::Type => "the name of a type",
             ArgKind::Constructor => "a name such as `Cascade`",
+            ArgKind::Strings => "an array of strings",
         }
     }
 }
@@ -78,12 +83,17 @@ impl ArgKind {
 /// One attribute of a derive: its name after the derive's (`get` in
 /// `@Http.Route.get`), where it goes, and its arguments. `args` is `None`
 /// for a derive that checks its arguments itself (those not yet on this
-/// layer).
+/// layer). A derive may have two attributes of one name in two places,
+/// each with its own arguments: `@Query.Table.unique` on a field and
+/// `@Query.Table.unique([...])` on the type (T241).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttrSchema {
     pub name: &'static str,
     pub place: Place,
     pub args: Option<&'static [ArgKind]>,
+    /// How many of the last `args` may be left out: 1 for the name of
+    /// `@Query.Table.index("name")` (T241).
+    pub optional: usize,
     /// What the arguments are, for messages: `"the path"`.
     pub meaning: &'static str,
     /// The arguments of an example, for messages: `("/users/:id")`.
@@ -96,6 +106,7 @@ impl AttrSchema {
             name,
             place,
             args: None,
+            optional: 0,
             meaning: "",
             example: "",
         }
@@ -321,6 +332,8 @@ pub enum Value {
     /// A constructor without payload, for [`ArgKind::Literal`]: `Active`;
     /// and the name of [`ArgKind::Constructor`].
     Name(String),
+    /// For [`ArgKind::Strings`].
+    Strings(Vec<String>),
     /// For [`ArgKind::Type`].
     Type(TypeRef),
 }
@@ -362,6 +375,8 @@ pub enum At {
     Attr(Owner, usize),
     /// An argument of such an attribute.
     Arg(Owner, usize, usize),
+    /// An element of such an argument, an array ([`ArgKind::Strings`]).
+    Item(Owner, usize, usize, usize),
 }
 
 /// What carries an attribute.

@@ -38,8 +38,23 @@ const fn attr(
         name,
         place,
         args: Some(args),
+        optional: 0,
         meaning,
         example,
+    }
+}
+
+/// [`attr`] whose last argument, a name, may be left out (T241).
+const fn named(
+    name: &'static str,
+    place: Place,
+    args: &'static [ArgKind],
+    meaning: &'static str,
+    example: &'static str,
+) -> AttrSchema {
+    AttrSchema {
+        optional: 1,
+        ..attr(name, place, args, meaning, example)
     }
 }
 
@@ -93,12 +108,39 @@ pub const ATTRIBUTES: &[AttrSchema] = &[
         "what deleting the referenced row does",
         "(Cascade)",
     ),
+    // D185 (T241): an index of a field, named or not, and an index or a
+    // unique key over several fields of the type.
+    named(
+        "index",
+        Place::Field,
+        &[ArgKind::String],
+        "the index's name",
+        "",
+    ),
+    named(
+        "index",
+        Place::Type,
+        &[ArgKind::Strings, ArgKind::String],
+        "the fields and the index's name",
+        "([\"userId\", \"createdAt\"])",
+    ),
+    named(
+        "unique",
+        Place::Type,
+        &[ArgKind::Strings, ArgKind::String],
+        "the fields and the key's name",
+        "([\"tenantId\", \"email\"])",
+    ),
 ];
 
 const _: () = assert!(crate::reflect::language_name_in(ATTRIBUTES).is_none());
 
 /// The longest `varchar` Postgres has.
 const MAX_LENGTH: i128 = 10_485_760;
+
+/// The longest name Postgres keeps, in bytes: it cuts a longer one, so two
+/// names that differ only after it would be one.
+const MAX_NAME: usize = 63;
 
 /// A table, as the derive describes it to the dialects: what `hex db`
 /// writes as DDL (T183) and what `Query` reads and writes (T180–T182).
@@ -108,6 +150,24 @@ pub struct Table {
     pub name: String,
     /// In the order of the record's fields.
     pub columns: Vec<Column>,
+    /// The indexes the program writes (`@Query.Table.index`, D185): those
+    /// of a field in the order of the fields, then those of the type in
+    /// the order written. Each is a `create index` after `create table`.
+    pub indexes: Vec<Index>,
+    /// The unique keys over several columns (`@Query.Table.unique([...])`
+    /// on the type, D185), in the order written: constraints of `create
+    /// table`. Their columns are never NULL.
+    pub unique_keys: Vec<Index>,
+}
+
+/// An index, or a unique key over several columns (T241).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Index {
+    /// Written by the program, or `<table>_<column>_<column>_idx` (`_key`
+    /// for a unique key).
+    pub name: String,
+    /// Their names in the database, in the order written.
+    pub columns: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -311,6 +371,7 @@ impl Deriver for TableDerive {
             }
         }
         same_columns(&columns, cx);
+        let (indexes, unique_keys) = keys(shape, &name, fields, &columns, cx);
         // A field of a type already reported has no column, and no report.
         if cx.reports().len() > named || columns.iter().any(Option::is_none) {
             return None;
@@ -341,7 +402,12 @@ impl Deriver for TableDerive {
             members: vec![("table", "tableOf")],
             computed: Some(("tableOf", computed)),
             types: vec![insert],
-            table: Some(Table { name, columns }),
+            table: Some(Table {
+                name,
+                columns,
+                indexes,
+                unique_keys,
+            }),
         })
     }
 }
@@ -1054,6 +1120,264 @@ fn on_delete(field: &Field, owner: Owner, k: usize, attr: &Attr, name: &str, cx:
         return false;
     }
     true
+}
+
+/// The indexes and the unique keys over several columns of a table named
+/// `table` (D185, T241): `@index` on a field, and `@index([...])` and
+/// `@unique([...])` on the type, which name fields, two or more.
+fn keys(
+    shape: &Shape,
+    table: &str,
+    fields: &[Field],
+    columns: &[Option<Column>],
+    cx: &mut Cx,
+) -> (Vec<Index>, Vec<Index>) {
+    let mut indexes = Vec::new();
+    let mut unique_keys = Vec::new();
+    // Each name, where it is written: indexes and unique keys share them in
+    // Postgres, whose unique key is an index of that name.
+    let mut names: Vec<(String, At)> = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        let owner = Owner::Field(None, i);
+        let Some((k, attr)) = (field.attrs.iter().enumerate()).find(|(_, a)| a.name == "index")
+        else {
+            continue;
+        };
+        let Some(column) = &columns[i] else {
+            continue;
+        };
+        if column.primary || column.unique {
+            let what = if column.primary {
+                "the primary key"
+            } else {
+                "a `@unique` column"
+            };
+            cx.report(
+                Report::new(
+                    At::Attr(owner, k),
+                    format!("`{}` is indexed already", field.name),
+                    what,
+                )
+                .help(format!(
+                    "the database indexes {what} itself: remove `{}`",
+                    attr.written
+                )),
+            );
+            continue;
+        }
+        let made = || format!("{table}_{}_idx", column.name);
+        if let Some(name) = index_name(attr, owner, k, 0, made, &mut names, cx) {
+            indexes.push(Index {
+                name,
+                columns: vec![column.name.clone()],
+            });
+        }
+    }
+    for (k, attr) in shape.attrs.iter().enumerate() {
+        let unique = match attr.name.as_str() {
+            "index" => false,
+            "unique" => true,
+            _ => continue,
+        };
+        let Some(Value::Strings(list)) = attr.args.first() else {
+            continue;
+        };
+        let Some(chosen) = key_columns(attr, k, list, unique, fields, columns, cx) else {
+            continue;
+        };
+        let suffix = if unique { "key" } else { "idx" };
+        let made = || format!("{table}_{}_{suffix}", chosen.join("_"));
+        if let Some(name) = index_name(attr, Owner::Type, k, 1, made, &mut names, cx) {
+            let index = Index {
+                name,
+                columns: chosen,
+            };
+            if unique {
+                unique_keys.push(index);
+            } else {
+                indexes.push(index);
+            }
+        }
+    }
+    (indexes, unique_keys)
+}
+
+/// The columns of the fields `list` names, argument 0 of attribute `k` of
+/// the type, `@index([...])` or (`unique`) `@unique([...])`: fields of the
+/// table, each once, two or more, and required in a unique key.
+fn key_columns(
+    attr: &Attr,
+    k: usize,
+    list: &[String],
+    unique: bool,
+    fields: &[Field],
+    columns: &[Option<Column>],
+    cx: &mut Cx,
+) -> Option<Vec<String>> {
+    let written = &attr.written;
+    let mut chosen = Vec::new();
+    let mut ok = true;
+    for (e, fname) in list.iter().enumerate() {
+        let at = At::Item(Owner::Type, k, 0, e);
+        let Some(i) = fields.iter().position(|f| &f.name == fname) else {
+            // The column's name, or a field misspelt.
+            let by_column = (columns.iter().flatten()).find(|c| &c.name == fname);
+            let help = match by_column {
+                Some(c) => format!(
+                    "write the field `{}`: \"{fname}\" is its column, and `{written}` takes \
+                     the names of fields",
+                    c.field
+                ),
+                None => {
+                    match crate::suggest::closest(fname, fields.iter().map(|f| f.name.as_str())) {
+                        Some(near) => format!("did you mean \"{near}\"?"),
+                        None => {
+                            let all: Vec<String> =
+                                fields.iter().map(|f| format!("\"{}\"", f.name)).collect();
+                            format!("its fields are {}", all.join(", "))
+                        }
+                    }
+                }
+            };
+            cx.report(
+                Report::new(
+                    at,
+                    format!("the table has no field `{fname}`"),
+                    "not a field of the record",
+                )
+                .help(help),
+            );
+            ok = false;
+            continue;
+        };
+        if let Some(first) = list[..e].iter().position(|f| f == fname) {
+            cx.report(
+                Report::new(at, format!("`{fname}` is named twice"), "again")
+                    .also(At::Item(Owner::Type, k, 0, first), "first here")
+                    .help("name each field once"),
+            );
+            ok = false;
+            continue;
+        }
+        let field = &fields[i];
+        if unique && field.optional {
+            cx.report(
+                Report::new(
+                    at,
+                    format!("`{fname}` is optional, and a unique key's fields are required"),
+                    "may be NULL",
+                )
+                .help(format!(
+                    "the database never finds two NULLs equal, while in Hex `None == None`, so \
+                     a key with NULL would not be unique as Hex reads it: make the field \
+                     required, `{fname}: {}`, or leave it out of the key",
+                    field.ty.shown()
+                )),
+            );
+            ok = false;
+            continue;
+        }
+        match &columns[i] {
+            Some(column) => chosen.push(column.name.clone()),
+            // Its type was reported.
+            None => ok = false,
+        }
+    }
+    if !ok {
+        return None;
+    }
+    if let [one] = list {
+        let short = if unique { "@unique" } else { "@index" };
+        cx.report(
+            Report::new(
+                At::Arg(Owner::Type, k, 0),
+                format!("`{written}([...])` spans one field"),
+                "one field",
+            )
+            .help(format!(
+                "write `{short}` on the field `{one}`; on the type, `{written}` takes two \
+                 fields or more"
+            )),
+        );
+        return None;
+    }
+    if list.is_empty() {
+        cx.report(
+            Report::new(
+                At::Arg(Owner::Type, k, 0),
+                format!("`{written}([])` names no field"),
+                "no fields",
+            )
+            .help(format!(
+                "name two fields or more, as `{written}{}`",
+                if unique {
+                    "([\"tenantId\", \"email\"])"
+                } else {
+                    "([\"userId\", \"createdAt\"])"
+                }
+            )),
+        );
+        return None;
+    }
+    Some(chosen)
+}
+
+/// The name of the index or unique key of attribute `k` of `owner`: its
+/// argument `arg` when written, or `made`; a name Postgres keeps whole,
+/// and not one of `names`, to which it is added.
+fn index_name(
+    attr: &Attr,
+    owner: Owner,
+    k: usize,
+    arg: usize,
+    made: impl FnOnce() -> String,
+    names: &mut Vec<(String, At)>,
+    cx: &mut Cx,
+) -> Option<String> {
+    let written = &attr.written;
+    let (name, at) = match attr.args.get(arg) {
+        Some(Value::String(name)) => (name.clone(), At::Arg(owner, k, arg)),
+        _ => (made(), At::Attr(owner, k)),
+    };
+    if name.is_empty() {
+        cx.report(
+            Report::new(at, "an index needs a name", "an empty name")
+                .help("write its name, or leave the argument out for the one Hex makes"),
+        );
+        return None;
+    }
+    if name.len() > MAX_NAME {
+        let help = if attr.args.get(arg).is_some() {
+            "write a shorter name".to_string()
+        } else if arg == 0 {
+            format!("name it yourself, as `{written}(\"...\")`")
+        } else {
+            format!("name it yourself, as `{written}([...], \"...\")`")
+        };
+        cx.report(
+            Report::new(
+                at,
+                format!("the index name \"{name}\" is longer than {MAX_NAME} bytes"),
+                format!("Postgres keeps {MAX_NAME} bytes of a name"),
+            )
+            .help(help),
+        );
+        return None;
+    }
+    if let Some((_, first)) = names.iter().find(|(n, _)| *n == name) {
+        cx.report(
+            Report::new(
+                at,
+                format!("two indexes are named \"{name}\""),
+                "the second",
+            )
+            .also(*first, "the first")
+            .help("remove one of them, or give it another name as its last argument"),
+        );
+        return None;
+    }
+    names.push((name.clone(), at));
+    Some(name)
 }
 
 /// Two fields with the same column.

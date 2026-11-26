@@ -14,6 +14,7 @@ create table "posts" (
   "author" uuid not null references "users" ("id") on delete cascade,
   "title" text collate "C" not null
 );
+create index "posts_author_idx" on "posts" ("author");
 -- SQLite
 create table "users" (
   "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
@@ -26,3 +27,4 @@ create table "posts" (
   "author" text not null references "users" ("id") on delete cascade,
   "title" text not null
 );
+create index "posts_author_idx" on "posts" ("author");

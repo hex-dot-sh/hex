@@ -5,12 +5,13 @@
 //! the queries of `Query` (T180) parameters, `==` on NULL, sorting by
 //! bytes, `limit`, `exists`, the functions of strings and how a `Date.t`
 //! is read (T182). The rest is
-//! written once: the DDL of a table here ([`create_table`]) for `hex db`
-//! (T183), and the queries in [`super::sql`]. A new dialect
+//! written once: the DDL of a table and its indexes here
+//! ([`create_table`], [`create_index`]) for `hex db` (T183), and the
+//! queries in [`super::sql`]. A new dialect
 //! implements the trait and touches nothing else, as the test dialect
 //! below shows.
 
-use super::table::{Column, ColumnKind, Generated, Literal, Table};
+use super::table::{Column, ColumnKind, Generated, Index, Literal, Table};
 use super::tree::{Base, Func};
 
 pub trait Dialect {
@@ -395,17 +396,47 @@ pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
     parts.join(" ")
 }
 
-/// `create table` for `table`, one column a line.
+/// `columns` quoted, between parentheses: `("tenant_id", "email")`.
+fn column_list(dialect: &dyn Dialect, columns: &[String]) -> String {
+    let quoted: Vec<String> = columns.iter().map(|c| dialect.quote(c)).collect();
+    format!("({})", quoted.join(", "))
+}
+
+/// `create table` for `table`, one column a line, then its unique keys
+/// over several columns as named constraints (T241), then a `create index`
+/// for each of its indexes.
 pub fn create_table(dialect: &dyn Dialect, table: &Table) -> String {
-    let columns: Vec<String> = table
+    let mut lines: Vec<String> = table
         .columns
         .iter()
         .map(|c| format!("  {}", column_definition(dialect, c)))
         .collect();
-    format!(
+    for key in &table.unique_keys {
+        lines.push(format!(
+            "  constraint {} unique {}",
+            dialect.quote(&key.name),
+            column_list(dialect, &key.columns)
+        ));
+    }
+    let mut out = format!(
         "create table {} (\n{}\n);\n",
         dialect.quote(&table.name),
-        columns.join(",\n")
+        lines.join(",\n")
+    );
+    for index in &table.indexes {
+        out.push_str(&create_index(dialect, &table.name, index));
+    }
+    out
+}
+
+/// `create index` for `index` of the table named `table` (T241), the same
+/// in Postgres and SQLite.
+pub fn create_index(dialect: &dyn Dialect, table: &str, index: &Index) -> String {
+    format!(
+        "create index {} on {} {};\n",
+        dialect.quote(&index.name),
+        dialect.quote(table),
+        column_list(dialect, &index.columns)
     )
 }
 
@@ -499,13 +530,23 @@ mod tests {
                     )
                 },
             ],
+            indexes: vec![Index {
+                name: "orders_state_n_idx".into(),
+                columns: vec!["state".into(), "n".into()],
+            }],
+            unique_keys: vec![Index {
+                name: "orders_user_id_n_key".into(),
+                columns: vec!["user_id".into(), "n".into()],
+            }],
         };
         assert_eq!(
             create_table(&Backtick, &table),
             "create table `orders` (\n  `id` UUID not null primary key default UUID(),\n  \
              `user_id` UUID not null references `users` (`id`) on delete cascade,\n  \
              `n` INT not null primary key AUTO_INCREMENT,\n  `state` ENUM([\"OPEN\", \
-             \"DONE\"]) not null default 'Open' check (`state` in ('Open', 'Done'))\n);\n"
+             \"DONE\"]) not null default 'Open' check (`state` in ('Open', 'Done')),\n  \
+             constraint `orders_user_id_n_key` unique (`user_id`, `n`)\n);\n\
+             create index `orders_state_n_idx` on `orders` (`state`, `n`);\n"
         );
         assert_eq!(
             Backtick.returning(&["`id`".to_string(), "`name`".to_string()]),

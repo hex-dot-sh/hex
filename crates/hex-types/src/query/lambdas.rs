@@ -29,7 +29,7 @@
 //!   `None` sorts and compares before any `Some`, strings by bytes, a
 //!   variant by the order of its constructors.
 
-use super::table::{ColumnKind, Generated, Table};
+use super::table::{Column, ColumnKind, Generated, Table};
 use super::tree::*;
 use crate::reflect::lambda::{
     self, Binary, Lambda, Layout, Node, NodeId, NodeKind, Read, Reader, Report, Taken, Unary,
@@ -644,8 +644,9 @@ impl Cx<'_> {
     /// `update(q, f)` or `delete(q)`: the rows of a table that `q`
     /// chooses, changed by `f` or deleted (T182). Before them come only
     /// `filter`, `sortBy`, `take` and `skip` on a table; with a limit or
-    /// an offset, the rows are those whose primary key is in the select
-    /// of `q` (T240), and a sort alone chooses no rows, so it is left out.
+    /// an offset, the rows are those whose key ([`key_of`]) is in the
+    /// select of `q` (T240, T241), and a sort alone chooses no rows, so it
+    /// is left out.
     fn change(&mut self, node: &Node, function: &str, args: &[Node]) -> Out<Query> {
         // What the chain itself cannot be is reported first.
         let source = self.select(&args[0])?;
@@ -671,39 +672,50 @@ impl Cx<'_> {
         let filters = if plain {
             source.filters
         } else {
-            let Some(key) = table.columns.iter().find(|c| c.primary) else {
+            let Some(key) = key_of(table) else {
                 return Err(self.report(
                     Report::new(
                         node.id,
                         format!(
-                            "`Query.{function}` after `Query.take` or `Query.skip` needs a \
-                             primary key"
+                            "`Query.{function}` after `Query.take` or `Query.skip` needs a key"
                         ),
-                        format!("the table `{}` has no `@primary` field", table.name),
+                        format!(
+                            "the table `{}` has no `@primary` field, no required `@unique` \
+                             field and no `@unique([...])`",
+                            table.name
+                        ),
                     )
                     .help(
-                        "mark the field that names a row `@primary`, so the rows are written by \
-                         it (`where <key> in (select <key> ... limit ...)`), or choose them with \
-                         `Query.filter` alone",
+                        "the rows are written by a key (`where <key> in (select <key> ... \
+                         limit ...)`): mark the field that names a row `@primary`, a required \
+                         field `@unique`, or several required fields `@unique([...])` on the \
+                         type; or choose the rows with `Query.filter` alone",
                     ),
                 ));
             };
-            // The key, as the select of `q` names it: its column, or its
-            // path when the select is inside another.
-            let leaf = source
-                .row
-                .leaves()
-                .into_iter()
-                .find(|(path, _, _)| *path == key.field)
-                .map(|(_, expr, kind)| Row::Leaf(expr.clone(), kind.clone()))
-                .expect("the row of a table has its key");
+            // The key, as the select of `q` names it: its columns, or their
+            // paths when the select is inside another.
+            let leaves = source.row.leaves();
+            let row: Vec<Row> = (key.iter())
+                .map(|column| {
+                    leaves
+                        .iter()
+                        .find(|(path, _, _)| *path == column.field)
+                        .map(|(_, expr, kind)| Row::Leaf((*expr).clone(), (*kind).clone()))
+                        .expect("the row of a table has its key")
+                })
+                .collect();
+            let row = match <[Row; 1]>::try_from(row) {
+                Ok([one]) => one,
+                Err(several) => Row::Tuple(several),
+            };
             let select = Select {
-                row: leaf,
+                row,
                 hidden: Vec::new(),
                 ..source
             };
             vec![Expr::In {
-                value: Box::new(Expr::Column(key.name.clone())),
+                values: key.iter().map(|c| Expr::Column(c.name.clone())).collect(),
                 select: Box::new(select),
             }]
         };
@@ -1241,7 +1253,7 @@ fn mentions(expr: &Expr, alias: &str) -> bool {
         Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => mentions(a, alias) || mentions(b, alias),
         Expr::Func { args, .. } => args.iter().any(|a| mentions(a, alias)),
         // A select of its own: its columns are not the join's.
-        Expr::In { value, .. } => mentions(value, alias),
+        Expr::In { values, .. } => values.iter().any(|v| mentions(v, alias)),
     }
 }
 
@@ -1285,6 +1297,24 @@ fn not_chosen_by_filters(node: &Node) -> Option<&'static str> {
         NodeKind::Built(_) => Some("the query before it is a value"),
         _ => Some("not rows of a table"),
     }
+}
+
+/// The columns that find the rows an `update` or a `delete` after `take`
+/// or `skip` writes (D184 (b), T241): the primary key; or else the first
+/// required `@unique` column, in the order of the fields; or else the
+/// first `@unique([...])` of the type, whose columns are all required.
+/// `None` for a table without any.
+fn key_of(table: &Table) -> Option<Vec<&Column>> {
+    if let Some(key) = table.columns.iter().find(|c| c.primary) {
+        return Some(vec![key]);
+    }
+    if let Some(key) = table.columns.iter().find(|c| c.unique && !c.nullable) {
+        return Some(vec![key]);
+    }
+    let key = table.unique_keys.first()?;
+    (key.columns.iter())
+        .map(|name| table.columns.iter().find(|c| &c.name == name))
+        .collect()
 }
 
 /// The table a chain of calls starts from.

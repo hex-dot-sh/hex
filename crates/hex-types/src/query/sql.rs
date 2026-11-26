@@ -465,8 +465,15 @@ impl<'d> Writer<'d> {
             Expr::AtLeastZero(value) => self.d.at_least_zero(&self.expr(value)?),
             Expr::UuidText(value) => self.d.uuid_text(&self.operand(value)?),
             Expr::AsUuid(value) => self.d.as_uuid(&self.operand(value)?),
-            Expr::In { value, select } => {
-                let value = self.operand(value)?;
+            Expr::In { values, select } => {
+                let written = (values.iter())
+                    .map(|v| self.operand(v))
+                    .collect::<Result<Vec<_>, _>>()?;
+                // Several columns are a row value: `("a", "b") in (...)`.
+                let value = match written.as_slice() {
+                    [one] => one.clone(),
+                    _ => format!("({})", written.join(", ")),
+                };
                 // The select's own columns, not those of the query around
                 // it: a write has no joins, so they are plain.
                 let before = self.source.replace(None);

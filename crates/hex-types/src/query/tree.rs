@@ -300,11 +300,12 @@ pub enum Expr {
     /// Text as a UUID: a string of a query value compared with a UUID key
     /// (T181).
     AsUuid(Box<Expr>),
-    /// `value in (select ...)`: the rows an `update` or a `delete` after
-    /// `sortBy`, `take` or `skip` writes, by their primary key (T240). The
-    /// select's row is one leaf, that key.
+    /// `value in (select ...)`, or `(a, b) in (select ...)`: the rows an
+    /// `update` or a `delete` after `sortBy`, `take` or `skip` writes, by
+    /// their key (T240, T241). The select's row is a leaf for each of
+    /// `values`, in the same order.
     In {
-        value: Box<Expr>,
+        values: Vec<Expr>,
         select: Box<Select>,
     },
 }

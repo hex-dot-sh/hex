@@ -13951,6 +13951,31 @@ fn queries_write_limited_rows() {
 }
 
 #[test]
+fn queries_write_rows_by_other_keys() {
+    // T241 (D184 (b), D185): the rows of `query_cases/keys.hex` on SQLite:
+    // tables without a primary key, created by the DDL `Query.Table`
+    // writes with indexes and a unique key over three columns, whose rows
+    // are updated and deleted after `sortBy`, `take` and `skip` by a
+    // required `@unique` field and by that key. `scripts/postgres.sh` runs
+    // the same on PostgreSQL and SQLite in one program
+    // (`postgres_and_sqlite_write_the_same_rows_by_other_keys`).
+    let dir = workdir("querykeys");
+    std::fs::write(dir.join("keys.hex"), include_str!("query_cases/keys.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
+           for line in Keys.keys(db)? { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        include_str!("query_cases/keys.expected")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn queries_join_and_are_built_while_running() {
     // T181 (D102): the rows of `query_cases/joins.hex` on SQLite:
     // `Query.find` in `Query.map` as `inner join` and `left join`, also on

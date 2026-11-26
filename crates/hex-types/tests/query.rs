@@ -91,6 +91,37 @@ fn sqlite_ddl() {
     insta::assert_snapshot!(ddl(TABLES, &Sqlite));
 }
 
+/// Indexes and unique keys over several columns (T241, D185): `@index` on
+/// a field, named or not, `@index([...])` and `@unique([...])` on the type
+/// with fields mapped to their columns, also with a name of their own and
+/// in the full form.
+const KEYS: &str = r#"@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary @uuid id: string,
+}
+
+@deriving(Query.Table)
+@name("members")
+@unique(["tenantId", "email"])
+@index(["userId", "createdAt"])
+@Query.Table.unique(["tenantId", "handle"], "members_handle")
+@index(["createdAt", "tenantId"], "recent")
+type member = {
+  @references(user) @index userId: string,
+  tenantId: int,
+  email: string,
+  @column("nick_name") handle: string,
+  @Query.Table.index("members_by_seen") seenAt?: Date.t,
+  createdAt: Date.t,
+}
+"#;
+
+#[test]
+fn index_ddl() {
+    insta::assert_snapshot!(format!("{}{}", ddl(KEYS, &Postgres), ddl(KEYS, &Sqlite)));
+}
+
 /// The block of `markdown` that derives `Query.Table`.
 fn table_block(markdown: &str) -> String {
     let mut block = None;
@@ -468,9 +499,10 @@ let sorted = posts->Query.filter(p => p.likes == 0)->Query.sortBy(p => p.title, 
 
 #[test]
 fn limited_write_errors() {
-    // T240: rows written after `take` or `skip` are found by the primary
-    // key, so a table without one is an error there (not with filters
-    // alone); `map` and a query value before a write stay errors (D183).
+    // T240: rows written after `take` or `skip` are found by a key, so a
+    // table without one is an error there (not with filters alone), also
+    // with an optional `@unique` field alone (T241); `map` and a query
+    // value before a write stay errors (D183).
     let program = format!(
         "{WRITES}{}",
         r#"
@@ -478,6 +510,11 @@ fn limited_write_errors() {
 @name("logs")
 type log = {line: string, at: Date.t}
 
+@deriving(Query.Table)
+@name("tags")
+type tag = {@unique label?: string, n: int}
+
+let f = tags->Query.take(1)->Query.delete
 let a = logs->Query.sortBy(l => l.at, Query.Asc)->Query.take(10)->Query.delete
 let b = logs->Query.skip(1)->Query.update(l => {...l, line: "x"})
 let c = (q: Query.query<user>) => q->Query.filter(u => u.name == None)->Query.take(1)->Query.delete
@@ -488,7 +525,50 @@ let e = logs->Query.filter(l => l.line == "x")->Query.sortBy(l => l.at, Query.As
     insta::assert_snapshot!(errors(&program));
 }
 
-/// The tables of T181's joins: a required reference, an optional one, a
+/// Tables without a primary key, whose rows are written by another key
+/// after `take` or `skip` (D184 (b), T241).
+const KEYED: &str = r#"@deriving(Query.Table)
+@name("handles")
+type handle = {
+  @unique nick?: string,
+  @unique @column("login") name: string,
+  @unique code: string,
+  rank: int,
+}
+
+@deriving(Query.Table)
+@name("seats")
+@unique(["hall", "row", "number"])
+@unique(["guest", "row"])
+type seat = {
+  @unique note?: string,
+  hall: string,
+  row: int,
+  number: int,
+  guest: string,
+}
+"#;
+
+#[test]
+fn writes_by_other_keys_per_dialect() {
+    // T241 (D184 (b)): without `@primary`, the first required `@unique`
+    // field (not an optional one before it), then the first
+    // `@unique([...])` of the type, as a row value, `("a", "b") in
+    // (select "a", "b" ...)`.
+    let program = format!(
+        "{KEYED}{}",
+        r#"
+let lowest = handles->Query.sortBy(h => h.rank, Query.Asc)->Query.take(2)->Query.delete
+let renamed = (n: int) => handles->Query.filter(h => h.nick == None)->Query.skip(n)->Query.update(h => {...h, rank: 0})
+let back = seats->Query.sortBy(s => s.row, Query.Desc)->Query.take(10)->Query.delete
+let moved = (guest: string) =>
+  seats->Query.filter(s => s.hall == "A")->Query.sortBy(s => s.number, Query.Asc)->Query.take(1)->Query.update(s => {...s, guest})
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+/// The tables of T181's joins: a required reference, an optional one, a/// The tables of T181's joins: a required reference, an optional one, a
 /// reference to the same table, and a unique column.
 const SHOP: &str = r#"type status = Active | Deleted
 

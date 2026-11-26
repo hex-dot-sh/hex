@@ -12,7 +12,9 @@
 # (`postgres_and_sqlite_write_the_same_rows`, T182), joins and queries
 # built while the program runs (`postgres_and_sqlite_join_the_same_rows`,
 # T181), rows updated and deleted after `sortBy`, `take` and `skip`
-# (`postgres_and_sqlite_write_the_same_limited_rows`, T240) and the
+# (`postgres_and_sqlite_write_the_same_limited_rows`, T240), rows written
+# by another key in tables without a primary key
+# (`postgres_and_sqlite_write_the_same_rows_by_other_keys`, T241) and the
 # acceptance of M5
 # (`m5_acceptance_links`, whose example has a test for PostgreSQL) with
 # HEX_TEST_POSTGRES set to it, and removes that container afterwards. Without HEX_TEST_POSTGRES, `cargo
@@ -61,8 +63,9 @@ export HEX_TEST_POSTGRES="postgres://postgres:secret@localhost:$port/postgres"
 cargo test -p hex-cli --test package postgres_driver -- --nocapture
 cargo test -p hex-cli --test package postgres_queries -- --nocapture
 # The same rows written on PostgreSQL and SQLite in one program (T182),
-# joined and built while the program runs (T181), and written after
-# `sortBy`, `take` and `skip` (T240).
+# joined and built while the program runs (T181), written after
+# `sortBy`, `take` and `skip` (T240), and by another key than the primary
+# one (T241).
 cargo test -p hex-cli --test package postgres_and_sqlite -- --nocapture
 # The M5 example's `testPostgres` runs its statements there too (T146).
 cargo test -p hex-cli --test e2e -- --exact m5_acceptance_links

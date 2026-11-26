@@ -34,7 +34,7 @@ pub type table<'a> = query<'a>
 pub type direction = Asc | Desc
 
 /**
-A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional, and one it always numbers is left out. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@autoIncrement`, `@unique`, `@default`, `@defaultNow`, `@maxLength`, `@column`, `@references` and `@onDelete`.
+A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional, and one it always numbers is left out. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@autoIncrement`, `@unique`, `@default`, `@defaultNow`, `@maxLength`, `@column`, `@references`, `@onDelete` and `@index`, and on the type `@index([...])` and `@unique([...])` over several fields, each with a name as its last argument or one made from the table and its columns.
 
 ## Examples
 
@@ -231,7 +231,7 @@ let ana = db->Query.first(Query.insert(users, {email: "ana@example.com"}))?
 pub let insert: (table<'a>, 'r) => query<'a>
 
 /**
-`update(q, f)` returns a query that changes each row of `q` to `f` of it, and gives back the rows changed. `q` is a table with `filter`, `sortBy`, `take` and `skip`, whose rows after `take` or `skip` are found by its primary key, and `f` is translated to SQL as `filter`'s lambda is, usually written with `...`.
+`update(q, f)` returns a query that changes each row of `q` to `f` of it, and gives back the rows changed, in no particular order. `q` is a table with `filter`, `sortBy`, `take` and `skip`, whose rows after `take` or `skip` are found by its primary key, or else a required `@unique` field, or else a `@unique([...])` of the type, and `f` is translated to SQL as `filter`'s lambda is, usually written with `...`.
 
 ## Examples
 
@@ -245,7 +245,7 @@ let renamed =
 pub let update: (query<'a>, 'a => 'a) => query<'a>
 
 /**
-`delete(q)` returns a query that deletes the rows of `q`, and gives them back. `q` is a table with `filter`, `sortBy`, `take` and `skip`; after `take` or `skip`, its rows are found by its primary key.
+`delete(q)` returns a query that deletes the rows of `q`, and gives them back. `q` is a table with `filter`, `sortBy`, `take` and `skip`; after `take` or `skip`, its rows are found by its primary key, or else a required `@unique` field, or else a `@unique([...])` of the type. The rows given back come in no particular order.
 
 ## Examples
 

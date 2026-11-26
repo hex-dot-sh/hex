@@ -1,0 +1,40 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "format!(\"{}{}\", ddl(KEYS, &Postgres), ddl(KEYS, &Sqlite))"
+---
+-- Postgres
+create table "users" (
+  "id" uuid not null primary key default gen_random_uuid()
+);
+create table "members" (
+  "user_id" uuid not null references "users" ("id"),
+  "tenant_id" bigint not null,
+  "email" text collate "C" not null,
+  "nick_name" text collate "C" not null,
+  "seen_at" timestamptz,
+  "created_at" timestamptz not null,
+  constraint "members_tenant_id_email_key" unique ("tenant_id", "email"),
+  constraint "members_handle" unique ("tenant_id", "nick_name")
+);
+create index "members_user_id_idx" on "members" ("user_id");
+create index "members_by_seen" on "members" ("seen_at");
+create index "members_user_id_created_at_idx" on "members" ("user_id", "created_at");
+create index "recent" on "members" ("created_at", "tenant_id");
+-- SQLite
+create table "users" (
+  "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))))
+);
+create table "members" (
+  "user_id" text not null references "users" ("id"),
+  "tenant_id" integer not null,
+  "email" text not null,
+  "nick_name" text not null,
+  "seen_at" text,
+  "created_at" text not null,
+  constraint "members_tenant_id_email_key" unique ("tenant_id", "email"),
+  constraint "members_handle" unique ("tenant_id", "nick_name")
+);
+create index "members_user_id_idx" on "members" ("user_id");
+create index "members_by_seen" on "members" ("seen_at");
+create index "members_user_id_created_at_idx" on "members" ("user_id", "created_at");
+create index "recent" on "members" ("created_at", "tenant_id");

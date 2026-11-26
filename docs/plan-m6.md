@@ -2375,7 +2375,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     PostgreSQL 17 lolos. Codegen dan runtime tidak tersentuh (hanya
     `hex-types`, test dan dokumentasi `lib/hex/Query.hex`), jadi
     `bench/check.sh --stats-only` dan cek Linux tidak perlu.
-- [ ] **T241: Index dan key gabungan di `Query.Table`** (D184 (b),
+- [x] **T241: Index dan key gabungan di `Query.Table`** (D184 (b),
   D185), sebelum T183:
   - `@index` di field: `create index "<tabel>_<kolom>_idx" on "<tabel>"
     ("<kolom>")`, sesudah `create table` di kedua dialek;
@@ -2398,6 +2398,53 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   yang sama terhapus lewat key `@unique` dan key gabungan di SQLite dan
   Postgres 17. Peringatan untuk kolom `@references` tanpa index masuk
   `hex db generate` di T183 (D185 (c)).
+
+  Catatan hasil (2026-11-26; rinciannya diusulkan di D187):
+  - Nama ditulis sebagai argumen terakhir: `@index("nama")` di field,
+    `@index([...], "nama")` dan `@unique([...], "nama")` di tipe. Tanpa
+    itu `<tabel>_<kolom>_idx`, atau `_key` untuk `@unique([...])`, dengan
+    nama kolom. Nama lebih dari 63 byte (batas Postgres), nama kosong, dan
+    dua nama sama di satu tabel adalah error.
+  - Lapisan refleksi mendapat argumen terakhir yang boleh tidak ditulis
+    (`AttrSchema::optional`), array string (`ArgKind::Strings`), span
+    tiap elemennya (`At::Item`), dan satu nama atribut di dua tempat
+    (`@unique` di field dan di tipe).
+  - DDL: `create index` sesudah `create table`, dan `@unique([...])`
+    sebagai `constraint "<nama>" unique (...)` di dalam `create table`, di
+    kedua dialek. `dialect::create_index` publik untuk T183.
+  - Bentuk tipe butuh dua field atau lebih; field yang tidak ada (dengan
+    nama terdekat, atau field dari nama kolomnya), field dua kali, dan
+    field opsional di `@unique([...])` adalah error di elemennya; `@index`
+    di field `@primary` atau `@unique` adalah error.
+  - `update` dan `delete` sesudah `take` atau `skip` memakai `@primary`,
+    lalu field `@unique` pertama yang tidak opsional, lalu `@unique([...])`
+    pertama, ditulis `("a", "b") in (select "a", "b" ...)`. Tabel tanpa
+    ketiganya: "needs a key", dengan bantuan yang menyebut ketiganya.
+  - Pertanyaan D187 (a): SQLite tidak bisa menambah constraint tabel tanpa
+    membangun ulang tabel, jadi `create unique index` mungkin lebih cocok
+    untuk migration T183.
+  - **Test:**
+    - `query__index_ddl` (DDL kedua dialek: index field bernama dan tidak,
+      index dan unique gabungan, nama sendiri, bentuk lengkap, `@column`),
+      `query__the_reference_example_checks` (contoh reference §8 memakai
+      `@index`), dan `a_new_dialect_is_the_trait_alone`;
+    - `check__table_index_errors_of_d185` (snapshot error);
+    - `query__writes_by_other_keys_per_dialect` (SQL key `@unique` dan key
+      gabungan) dan `query__limited_write_errors` (pesan baru, juga tabel
+      dengan `@unique` opsional saja);
+    - e2e `queries_write_rows_by_other_keys` (`query_cases/keys.hex` di
+      SQLite, dengan DDL dari derive: key `@unique`, key gabungan, `filter`
+      sebelum dan sesudah `take`, `skip`, `run`, dan baris dengan key sama
+      yang ditolak), dan `postgres_and_sqlite_write_the_same_rows_by_other_keys`
+      (program yang sama di PostgreSQL 17 dan SQLite, lewat
+      `scripts/postgres.sh`).
+  - **Cek** (2026-11-26, macOS): `cargo fmt`, `cargo clippy` bersih;
+    `cargo test` penuh lolos (966 test); `scripts/postgres.sh` dengan
+    PostgreSQL 17 lolos; DDL snapshot dijalankan di SQLite 3.51 dan
+    PostgreSQL 17.12. Codegen dan runtime tidak tersentuh (hanya
+    `hex-types`, test, dokumentasi `lib/hex/Query.hex` dan
+    `scripts/postgres.sh`), jadi `bench/check.sh --stats-only` dan cek
+    Linux tidak perlu.
 - [ ] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
   - `Postgres.schema("nama", [tabel, ...])` dan `Sqlite.schema` memberi
     `Query.schema<'d>`. Skema harus `let` di tingkat modul, dengan nama

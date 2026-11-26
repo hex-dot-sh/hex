@@ -2019,7 +2019,12 @@ impl Checker<'_> {
             Place::Constructor => "not on a constructor",
             Place::Field => "not on a field",
         };
-        match known.iter().find(|schema| schema.name == attribute) {
+        // A name may be in two places (`@unique` on a field and on the
+        // type, T241): the one here, or else the first.
+        let schema = (known.iter())
+            .find(|schema| schema.name == attribute && schema.place == place)
+            .or_else(|| known.iter().find(|schema| schema.name == attribute));
+        match schema {
             Some(schema) if schema.place == place => {}
             Some(schema) if schema.place == Place::Type => self.report(
                 Diagnostic::error(format!("`@{written}` goes on the type"), span)
@@ -2041,10 +2046,13 @@ impl Checker<'_> {
                     )),
             ),
             None => {
-                let names: Vec<String> = known
-                    .iter()
-                    .map(|schema| format!("`@{namespace}.{}`", schema.name))
-                    .collect();
+                let mut names: Vec<String> = Vec::new();
+                for schema in known {
+                    let name = format!("`@{namespace}.{}`", schema.name);
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
                 let help = match names.as_slice() {
                     [] => format!("`{namespace}` has no attributes"),
                     [one] => format!("its attribute is {one}"),

@@ -36,6 +36,7 @@ const fn method(name: &'static str) -> AttrSchema {
         name,
         place: Place::Constructor,
         args: Some(PATH),
+        optional: 0,
         meaning: "the path",
         example: "(\"/users/:id\")",
     }

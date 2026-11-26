@@ -1,0 +1,29 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+handles->Query.sortBy(h => h.rank, Query.Asc)->Query.take(2)->Query.delete
+  Postgres: delete from "handles" where "login" in (select "login" from "handles" order by "rank" limit 2) returning "nick", "login", "code", "rank"
+  run:      delete from "handles" where "login" in (select "login" from "handles" order by "rank" limit 2)
+  SQLite:   delete from "handles" where "login" in (select "login" from "handles" order by "rank" limit 2) returning "nick", "login", "code", "rank"
+  run:      delete from "handles" where "login" in (select "login" from "handles" order by "rank" limit 2)
+
+handles->Query.filter(h => h.nick == None)->Query.skip(n)->Query.update(h => {...h, rank: 0})
+  params:   n
+  Postgres: update "handles" set "rank" = 0 where "login" in (select "login" from "handles" where "nick" is null offset greatest($1::bigint, 0)) returning "nick", "login", "code", "rank"
+  run:      update "handles" set "rank" = 0 where "login" in (select "login" from "handles" where "nick" is null offset greatest($1::bigint, 0))
+  SQLite:   update "handles" set "rank" = 0 where "login" in (select "login" from "handles" where "nick" is null limit -1 offset max(?1, 0)) returning "nick", "login", "code", "rank"
+  run:      update "handles" set "rank" = 0 where "login" in (select "login" from "handles" where "nick" is null limit -1 offset max(?1, 0))
+
+seats->Query.sortBy(s => s.row, Query.Desc)->Query.take(10)->Query.delete
+  Postgres: delete from "seats" where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" order by "row" desc limit 10) returning "note", "hall", "row", "number", "guest"
+  run:      delete from "seats" where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" order by "row" desc limit 10)
+  SQLite:   delete from "seats" where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" order by "row" desc limit 10) returning "note", "hall", "row", "number", "guest"
+  run:      delete from "seats" where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" order by "row" desc limit 10)
+
+seats->Query.filter(s => s.hall == "A")->Query.sortBy(s => s.number, Query.Asc)->Query.take(1)->Query.update(s => {...s, guest})
+  params:   guest
+  Postgres: update "seats" set "guest" = $1::text where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" where "hall" = 'A' order by "number" limit 1) returning "note", "hall", "row", "number", "guest"
+  run:      update "seats" set "guest" = $1::text where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" where "hall" = 'A' order by "number" limit 1)
+  SQLite:   update "seats" set "guest" = ?1 where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" where "hall" = 'A' order by "number" limit 1) returning "note", "hall", "row", "number", "guest"
+  run:      update "seats" set "guest" = ?1 where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" where "hall" = 'A' order by "number" limit 1)

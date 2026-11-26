@@ -5,7 +5,8 @@
 //!
 //! T179 brings the tables: `@deriving(Query.Table)` ([`table`]) checks a
 //! record and describes its table ([`Table`]), which the dialects write as
-//! DDL ([`dialect::create_table`]).
+//! DDL ([`dialect::create_table`]), with its indexes and unique keys
+//! over several columns (T241).
 //!
 //! T180 brings the queries: the reflection layer reads a chain of
 //! `Query.*` calls as a tree (tier 4), [`lambdas`] translates it to a
@@ -19,5 +20,5 @@ pub mod sql;
 pub mod table;
 pub mod tree;
 
-pub use table::{Column, ColumnKind, Literal, Reference, Table};
+pub use table::{Column, ColumnKind, Index, Literal, Reference, Table};
 pub use tree::Query;
