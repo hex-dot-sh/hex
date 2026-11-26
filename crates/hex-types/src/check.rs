@@ -721,6 +721,18 @@ impl Checker<'_> {
                 {
                     // Nothing derives it for the type unasked (D152).
                     format!("add `@deriving({trait_name})` above `type {name}`")
+                } else if derive.is_some() && matches!(self.subst.shallow(&ty), Type::Fun(..)) {
+                    // A constructor named without its payload (T210).
+                    format!(
+                        "a function never implements `{trait_name}`; if this is a constructor, \
+                         give it its payload: `Name(...)`"
+                    )
+                } else if derive.is_some() {
+                    // A derive's trait is for a type of one's own (T210).
+                    format!(
+                        "`@deriving({trait_name})` goes above a type of your own; give a value \
+                         of one"
+                    )
                 } else if matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _)) {
                     format!(
                         "write `impl {trait_name} for {name} = {{ ... }}` next to `{trait_name}` \

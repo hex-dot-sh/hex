@@ -1,11 +1,32 @@
-// Htmx (stdlib §5, T128, D101): htmx's attributes, typed. A request names
-// a route of a type with `@deriving(Http.Route)`, the same value the
-// router serves (`Http.routes`, T172), and a target is a value of
-// `Htmx.target`, so neither is a free string that
-// could drift from the page or the router. Each function gives an
-// `Attr.t`.
+// Htmx (stdlib §5, T128, T210, D101, D133, D134, D191): htmx 4's
+// attributes, typed, and the headers its requests and answers carry. A
+// request names a route of a type with `@deriving(Http.Route)`, the same
+// value the router serves (`Http.routes`, T172), and a target is a value
+// of `Htmx.target`, so neither is a free string that could drift from the
+// page or the router. Each attribute function gives an `Attr.t`.
+//
+// Written for htmx 4.0.2 (`four.htmx.org`, read 2026-11-26). In htmx 4 an
+// attribute applies to its own element only; `inherited` passes it down.
 
-/** Where the answer goes (`hx-swap`): `InnerHTML`, `OuterHTML`, `BeforeBegin`, `AfterBegin`, `BeforeEnd`, `AfterEnd`, `Delete` or `NoSwap`. */
+/**
+`version` is the htmx that `Htmx` is written for.
+
+## Examples
+
+```hex
+Htmx.version == "4.0.2"
+```
+*/
+pub let version = "4.0.2"
+
+/**
+How the answer goes in (`hx-swap`): inside the target (`InnerHTML`), in
+its place (`OuterHTML`), around or inside it (`BeforeBegin`,
+`AfterBegin`, `BeforeEnd`, `AfterEnd`), as text (`TextContent`), merged
+into what is there (`InnerMorph`, `OuterMorph`, and `OuterSync`, which
+keeps the element and replaces its children), not at all (`NoSwap`), or
+removing the target (`Delete`).
+*/
 pub type swap =
   | InnerHTML
   | OuterHTML
@@ -13,13 +34,17 @@ pub type swap =
   | AfterBegin
   | BeforeEnd
   | AfterEnd
+  | TextContent
+  | InnerMorph
+  | OuterMorph
+  | OuterSync
   | Delete
   | NoSwap
 
 /**
-The element a request acts on (`hx-target`, `hx-indicator`): the
-element itself, the one with an id, or the nearest, first, next or
-previous one a CSS selector matches.
+The element a request acts on (`hx-target`, `hx-indicator`,
+`hx-include`, `hx-sync`): the element itself, the one with an id, or the
+nearest, first, next or previous one a CSS selector matches.
 */
 pub type target =
   | This
@@ -40,6 +65,26 @@ pub type trigger =
   | Intersect
   | Every(Duration.t)
   | Event(string)
+
+/**
+What a request does when another of the same element, or of the one
+`hx-sync` names, is running: it is dropped (`Drop`, htmx's default), it
+gives way to the other (`Abort`), it aborts the other (`Replace`), or it
+waits, keeping the first, the last or every request that waits.
+*/
+pub type sync = Drop | Abort | Replace | QueueFirst | QueueLast | QueueAll
+
+/** Whether a request sends cookies (`hx-config`), as `fetch`'s `credentials`. */
+pub type credentials = Omit | SameOrigin | Include
+
+/** How a request uses the browser's cache (`hx-config`), as `fetch`'s `cache`. */
+pub type cache =
+  | Default
+  | NoStore
+  | Reload
+  | NoCache
+  | ForceCache
+  | OnlyIfCached
 
 // Whether `id` can follow `#` in a selector as it is: a letter, then
 // letters, digits, `-` and `_`.
@@ -64,6 +109,8 @@ let validId = (id: string): bool => {
 // htmx's text of a length: whole milliseconds.
 let millis = (d: Duration.t): string => `${Duration.nanoseconds(d) / 1000000}ms`
 
+let flagText = (on: bool): string => if on { "true" } else { "false" }
+
 let targetText = (t: target, caller: string): string =>
   switch t {
   | This => "this"
@@ -79,8 +126,64 @@ let targetText = (t: target, caller: string): string =>
   | Previous(selector) => `previous ${selector}`
   }
 
+let swapText = (s: swap): string =>
+  switch s {
+  | InnerHTML => "innerHTML"
+  | OuterHTML => "outerHTML"
+  | BeforeBegin => "beforebegin"
+  | AfterBegin => "afterbegin"
+  | BeforeEnd => "beforeend"
+  | AfterEnd => "afterend"
+  | TextContent => "textContent"
+  | InnerMorph => "innerMorph"
+  | OuterMorph => "outerMorph"
+  | OuterSync => "outerSync"
+  | Delete => "delete"
+  | NoSwap => "none"
+  }
+
+// A value in htmx 4's `key:value` lists (HCON): as it is when nothing in
+// it ends or quotes it, else in quotes.
+let hconValue = (value: string, caller: string): string => {
+  let quoted =
+    value == ""
+      || value->String.startsWith("'")
+      || value->String.startsWith("\"")
+      || value->String.startsWith("<")
+      || value->String.includes(" ")
+      || value->String.includes(",")
+      || value->String.includes("\t")
+      || value->String.includes("\n")
+  if !quoted {
+    value
+  } else if !value->String.includes("'") {
+    `'${value}'`
+  } else if !value->String.includes("\"") {
+    `"${value}"`
+  } else {
+    panic(`${caller}: ${value} has both kinds of quotes`)
+  }
+}
+
+// `key:value` pairs as htmx 4 reads them.
+let hcon = (pairs: array<(string, string)>, caller: string): string =>
+  pairs
+  ->Array.map(((key, value)) => `${key}:${hconValue(value, caller)}`)
+  ->Array.join(" ")
+
+// Whether `pattern` is a status `hx-status` reads: `404`, `40x` or `4xx`.
+let validStatus = (pattern: string): bool => {
+  let c = pattern->String.split("")
+  let digit = (s: string) => s >= "0" && s <= "9"
+  Array.length(c) == 3
+    && c[0] >= "1"
+    && c[0] <= "5"
+    && (digit(c[1]) && (digit(c[2]) || c[2] == "x")
+      || c[1] == "x" && c[2] == "x")
+}
+
 /**
-`request(route)` returns the request to `route` when the element's event comes: `hx-get`, `hx-post`, `hx-put`, `hx-patch` or `hx-delete` with its path, as `Http.href` gives it. `route` is a value of a type with `@deriving(Http.Route)`.
+`request(route)` returns the request to `route` when the element's event comes: `hx-get`, `hx-post`, `hx-put`, `hx-patch` or `hx-delete` with its path, as `Http.href` gives it. `route` is a value of a type with `@deriving(Http.Route)`. In htmx 4 a request that sends a body (all but `GET` and `DELETE`) sends its form; a `GET` from a button sends it only with `include_`.
 
 ## Examples
 
@@ -95,6 +198,32 @@ pub let request = (route: 'r): Attr.t where 'r: Http.Route => {
   let method = Http.Route.method(route)->String.toLowerCase
   Attr.custom(`hx-${method}`, Http.Route.href(route))
 }
+
+/**
+`action(route)` returns the path of `route` alone (`hx-action`), for a form whose `action` and `method` also work without htmx. htmx takes the method from `method` beside it, else from the button or the form.
+
+## Examples
+
+```hex ignore
+// with `@Http.Route.post("/todos") AddTodo`
+Htmx.action(AddTodo) == Attr.custom("hx-action", "/todos")
+```
+*/
+pub let action = (route: 'r): Attr.t where 'r: Http.Route =>
+  Attr.custom("hx-action", Http.Route.href(route))
+
+/**
+`method(route)` returns the method of `route` alone (`hx-method`), to go with `action`.
+
+## Examples
+
+```hex ignore
+// with `@Http.Route.post("/todos") AddTodo`
+Htmx.method(AddTodo) == Attr.custom("hx-method", "post")
+```
+*/
+pub let method = (route: 'r): Attr.t where 'r: Http.Route =>
+  Attr.custom("hx-method", Http.Route.method(route)->String.toLowerCase)
 
 /**
 `target(t)` returns where the answer goes. Panics on an `Id` a selector cannot name.
@@ -117,19 +246,11 @@ pub let target = (t: target): Attr.t =>
 
 ```hex
 Htmx.swap(Htmx.OuterHTML) == Attr.custom("hx-swap", "outerHTML")
+Htmx.swap(Htmx.InnerMorph) == Attr.custom("hx-swap", "innerMorph")
 Htmx.swap(Htmx.NoSwap) == Attr.custom("hx-swap", "none")
 ```
 */
-pub let swap = (s: swap): Attr.t => Attr.custom("hx-swap", switch s {
-| InnerHTML => "innerHTML"
-| OuterHTML => "outerHTML"
-| BeforeBegin => "beforebegin"
-| AfterBegin => "afterbegin"
-| BeforeEnd => "beforeend"
-| AfterEnd => "afterend"
-| Delete => "delete"
-| NoSwap => "none"
-})
+pub let swap = (s: swap): Attr.t => Attr.custom("hx-swap", swapText(s))
 
 /**
 `trigger(t, ~delay=?)` returns what starts the request, after `delay` when given.
@@ -174,6 +295,18 @@ pub let indicator = (t: target): Attr.t =>
   Attr.custom("hx-indicator", targetText(t, "Htmx.indicator"))
 
 /**
+`include_(t)` returns more fields the request sends: those of the element, or inside it. In htmx 4 a `GET` from a button inside a form sends the form only with `include_(Closest("form"))`.
+
+## Examples
+
+```hex
+Htmx.include_(Htmx.Closest("form")) == Attr.custom("hx-include", "closest form")
+```
+*/
+pub let include_ = (t: target): Attr.t =>
+  Attr.custom("hx-include", targetText(t, "Htmx.include_"))
+
+/**
 `select(selector)` returns the part of the answer to swap in, by CSS selector.
 
 ## Examples
@@ -186,6 +319,144 @@ pub let select = (selector: string): Attr.t =>
   Attr.custom("hx-select", selector)
 
 /**
+`sync(t, s)` returns what the request does while a request of the element `t` runs.
+
+## Examples
+
+```hex
+Htmx.sync(Htmx.Closest("form"), Htmx.Abort) == Attr.custom("hx-sync", "closest form:abort")
+Htmx.sync(Htmx.This, Htmx.QueueLast) == Attr.custom("hx-sync", "this:queue last")
+```
+*/
+pub let sync = (t: target, s: sync): Attr.t => {
+  let strategy = switch s {
+  | Drop => "drop"
+  | Abort => "abort"
+  | Replace => "replace"
+  | QueueFirst => "queue first"
+  | QueueLast => "queue last"
+  | QueueAll => "queue all"
+  }
+  Attr.custom("hx-sync", `${targetText(t, "Htmx.sync")}:${strategy}`)
+}
+
+/**
+`validate(on)` returns whether an `input`, `select` or `textarea` is checked by the browser's form validation before its request; a form always is.
+
+## Examples
+
+```hex
+Htmx.validate(true) == Attr.custom("hx-validate", "true")
+```
+*/
+pub let validate = (on: bool): Attr.t =>
+  Attr.custom("hx-validate", flagText(on))
+
+/**
+`config(~timeout=?, ~credentials=?, ~cache=?, ~redirect=?, ~referrer=?, ~integrity=?, ~validate=?)` returns how the request is sent (`hx-config`), as `fetch`'s options; what is not given keeps htmx's default.
+
+## Examples
+
+```hex
+let slow = Htmx.config(~timeout=Duration.seconds(5), ~cache=Htmx.NoCache)
+slow == Attr.custom("hx-config", "timeout:5000 cache:no-cache")
+Htmx.config(~credentials=Htmx.Include) == Attr.custom("hx-config", "credentials:include")
+```
+*/
+pub let config = (
+  ~timeout: option<Duration.t>=?,
+  ~credentials: option<credentials>=?,
+  ~cache: option<cache>=?,
+  ~redirect: option<Http.Redirect.t>=?,
+  ~referrer: option<string>=?,
+  ~integrity: option<string>=?,
+  ~validate: option<bool>=?,
+): Attr.t => {
+  let mut pairs = []
+  switch timeout {
+  | Some(d) =>
+    pairs->Array.push(("timeout", `${Duration.nanoseconds(d) / 1000000}`))
+  | None => ()
+  }
+  switch credentials {
+  | Some(Omit) => pairs->Array.push(("credentials", "omit"))
+  | Some(SameOrigin) => pairs->Array.push(("credentials", "same-origin"))
+  | Some(Include) => pairs->Array.push(("credentials", "include"))
+  | None => ()
+  }
+  switch cache {
+  | Some(Default) => pairs->Array.push(("cache", "default"))
+  | Some(NoStore) => pairs->Array.push(("cache", "no-store"))
+  | Some(Reload) => pairs->Array.push(("cache", "reload"))
+  | Some(NoCache) => pairs->Array.push(("cache", "no-cache"))
+  | Some(ForceCache) => pairs->Array.push(("cache", "force-cache"))
+  | Some(OnlyIfCached) => pairs->Array.push(("cache", "only-if-cached"))
+  | None => ()
+  }
+  switch redirect {
+  | Some(Http.Redirect.Follow) => pairs->Array.push(("redirect", "follow"))
+  | Some(Http.Redirect.Manual) => pairs->Array.push(("redirect", "manual"))
+  | Some(Http.Redirect.Error) => pairs->Array.push(("redirect", "error"))
+  | None => ()
+  }
+  switch referrer {
+  | Some(r) => pairs->Array.push(("referrer", r))
+  | None => ()
+  }
+  switch integrity {
+  | Some(i) => pairs->Array.push(("integrity", i))
+  | None => ()
+  }
+  switch validate {
+  | Some(on) => pairs->Array.push(("validate", flagText(on)))
+  | None => ()
+  }
+  Attr.custom("hx-config", hcon(pairs, "Htmx.config"))
+}
+
+/**
+`status(pattern, ~swap=?, ~target=?, ~select=?, ~transition=?)` returns how an answer whose status matches `pattern` goes in (`hx-status:<pattern>`), instead of `swap`, `target` and `select`. `pattern` is a status (`422`), or one with its last digit or two left open (`50x`, `5xx`); the most exact pattern wins. htmx 4 swaps every answer but 204 and 304, errors too. Panics on another pattern.
+
+## Examples
+
+```hex
+let errors = Htmx.status("422", ~target=Htmx.Id("errors"))
+errors == Attr.custom("hx-status:422", "target:#errors")
+Htmx.status("5xx", ~swap=Htmx.NoSwap) == Attr.custom("hx-status:5xx", "swap:none")
+Htmx.status("4xx", ~target=Htmx.Closest("li"), ~select=".error") == Attr.custom("hx-status:4xx", "target:'closest li' select:.error")
+```
+*/
+pub let status = (
+  pattern: string,
+  ~swap: option<swap>=?,
+  ~target: option<target>=?,
+  ~select: option<string>=?,
+  ~transition: option<bool>=?,
+): Attr.t => {
+  if !validStatus(pattern) {
+    panic(`Htmx.status: "${pattern}" is not a status such as 404, 40x or 4xx`)
+  }
+  let mut pairs = []
+  switch swap {
+  | Some(s) => pairs->Array.push(("swap", swapText(s)))
+  | None => ()
+  }
+  switch target {
+  | Some(t) => pairs->Array.push(("target", targetText(t, "Htmx.status")))
+  | None => ()
+  }
+  switch select {
+  | Some(s) => pairs->Array.push(("select", s))
+  | None => ()
+  }
+  switch transition {
+  | Some(on) => pairs->Array.push(("transition", flagText(on)))
+  | None => ()
+  }
+  Attr.custom(`hx-status:${pattern}`, hcon(pairs, "Htmx.status"))
+}
+
+/**
 `pushUrl(on)` returns whether the request's URL goes in the browser's history.
 
 ## Examples
@@ -194,8 +465,7 @@ pub let select = (selector: string): Attr.t =>
 Htmx.pushUrl(true) == Attr.custom("hx-push-url", "true")
 ```
 */
-pub let pushUrl = (on: bool): Attr.t =>
-  Attr.custom("hx-push-url", if on { "true" } else { "false" })
+pub let pushUrl = (on: bool): Attr.t => Attr.custom("hx-push-url", flagText(on))
 
 /**
 `confirm(question)` returns a question the user confirms before the request is sent.
@@ -237,7 +507,7 @@ pub let headers = (pairs: array<(string, string)>): Attr.t =>
   )
 
 /**
-`boost(on)` returns whether links and forms inside load through htmx.
+`boost(on)` returns whether the element, a link or a form, loads through htmx. For the links and forms inside an element, write `inherited(boost(true))` on it.
 
 ## Examples
 
@@ -245,8 +515,7 @@ pub let headers = (pairs: array<(string, string)>): Attr.t =>
 Htmx.boost(true) == Attr.custom("hx-boost", "true")
 ```
 */
-pub let boost = (on: bool): Attr.t =>
-  Attr.custom("hx-boost", if on { "true" } else { "false" })
+pub let boost = (on: bool): Attr.t => Attr.custom("hx-boost", flagText(on))
 
 /**
 `swapOob(on)` marks an element of an answer that replaces the one with its id, wherever it is on the page.
@@ -257,5 +526,330 @@ pub let boost = (on: bool): Attr.t =>
 Htmx.swapOob(true) == Attr.custom("hx-swap-oob", "true")
 ```
 */
-pub let swapOob = (on: bool): Attr.t =>
-  Attr.custom("hx-swap-oob", if on { "true" } else { "false" })
+pub let swapOob = (on: bool): Attr.t => Attr.custom("hx-swap-oob", flagText(on))
+
+// The name of an htmx attribute, for `inherited` and `append`.
+let htmxName = (a: Attr.t, caller: string): (string, option<string>) =>
+  switch Attr.parts(a) {
+  | Some((name, value)) =>
+    if !name->String.startsWith("hx-") {
+      panic(`${caller}: ${name} is not an htmx attribute`)
+    } else if name->String.includes(":inherited") {
+      panic(`${caller}: ${name} is already inherited`)
+    } else {
+      (name, value)
+    }
+  | None => panic(`${caller}: the attribute is not there`)
+  }
+
+let renamed = (name: string, value: option<string>): Attr.t =>
+  switch value {
+  | Some(v) => Attr.custom(name, v)
+  | None => Attr.flag(name, true)
+  }
+
+/**
+`inherited(a)` returns the htmx attribute `a` for the elements inside too (`:inherited`): in htmx 4 an attribute applies to its own element only. An element's own attribute of the same name wins over it. Panics when `a` is not an htmx attribute, or already inherited.
+
+## Examples
+
+```hex
+Htmx.inherited(Htmx.confirm("Sure?")) == Attr.custom("hx-confirm:inherited", "Sure?")
+Htmx.inherited(Htmx.boost(true)) == Attr.custom("hx-boost:inherited", "true")
+```
+*/
+pub let inherited = (a: Attr.t): Attr.t => {
+  let (name, value) = htmxName(a, "Htmx.inherited")
+  if name->String.endsWith(":append") {
+    let base = name->String.slice(0, String.length(name) - 7)
+    renamed(`${base}:inherited:append`, value)
+  } else {
+    renamed(`${name}:inherited`, value)
+  }
+}
+
+/**
+`append(a)` returns the htmx attribute `a` added to the value an element around it passes down with `inherited`, instead of replacing it (`:append`): for `vals`, `include_`, `indicator`, `config` and the like. Panics when `a` is not an htmx attribute.
+
+## Examples
+
+```hex
+let more = Htmx.append(Htmx.include_(Htmx.Id("extra")))
+more == Attr.custom("hx-include:append", "#extra")
+```
+*/
+pub let append = (a: Attr.t): Attr.t => {
+  let (name, value) = htmxName(a, "Htmx.append")
+  if name->String.endsWith(":append") {
+    panic(`Htmx.append: ${name} is already appended`)
+  }
+  renamed(`${name}:append`, value)
+}
+
+/**
+`partial(t, ~swap=?, children)` returns `<hx-partial>`: a part of an answer that goes to the target `t`, with `swap` (`InnerHTML` without it), besides the main swap. An answer of partials alone leaves the main target as it is.
+
+## Examples
+
+```hex
+let count = Htmx.partial(Htmx.Id("count"), [Html.text("5")])
+count->Html.toString == "<hx-partial hx-target=\"#count\">5</hx-partial>"
+let row = Htmx.partial(Htmx.Id("rows"), ~swap=Htmx.BeforeEnd, [])
+row->Html.toString == "<hx-partial hx-target=\"#rows\" hx-swap=\"beforeend\"></hx-partial>"
+```
+*/
+pub let partial = (
+  t: target,
+  ~swap: option<swap>=?,
+  children: array<Html.t>,
+): Html.t => {
+  let into = Attr.custom("hx-target", targetText(t, "Htmx.partial"))
+  let attrs = switch swap {
+  | Some(s) => [into, Attr.custom("hx-swap", swapText(s))]
+  | None => [into]
+  }
+  Html.node("hx-partial", attrs, children)
+}
+
+/** What a request from htmx 4 says about itself, in its `HX-*` headers. */
+pub module Request = {
+  /**
+  Whether the answer goes to part of the page (`Partial`), or replaces the
+  body or is picked from with `select` (`Full`): `HX-Request-Type`.
+  */
+  pub type kind = Partial | Full
+
+  /** An element as htmx names it (`button#save`): its tag, and its id if it has one. */
+  pub type element = {tag: string, id: option<string>}
+
+  let header = (req: Http.request, name: string): option<string> =>
+    req->Http.Request.headers->Http.Headers.get(name)
+
+  let elementOf = (text: string): element =>
+    switch text->String.indexOf("#") {
+    | Some(at) => {
+      let raw = text->String.slice(at + 1, String.length(text))
+      let id = Url.decodeURI(raw)->Result.getOr(raw)
+      {tag: text->String.slice(0, at), id: Some(id)}
+    }
+    | None => {tag: text, id: None}
+    }
+
+  /**
+  `isHtmx(req)` returns whether htmx sent the request (`HX-Request: true`).
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/", req => Ok(Http.text(`${Htmx.Request.isHtmx(req)}`)))
+  Http.test(app, Http.Request.get("/", ~headers=[("HX-Request", "true")]))->Http.Response.text == "true"
+  Http.test(app, Http.Request.get("/"))->Http.Response.text == "false"
+  ```
+  */
+  pub let isHtmx = (req: Http.request): bool =>
+    header(req, "hx-request") == Some("true")
+
+  /**
+  `kind(req)` returns whether the answer goes to part of the page or to all of it (`HX-Request-Type`), `None` when htmx did not say.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/", req => {
+    let partial = Htmx.Request.kind(req) == Some(Htmx.Request.Partial)
+    Ok(Http.text(if partial { "fragment" } else { "page" }))
+  })
+  let req = Http.Request.get("/", ~headers=[("HX-Request-Type", "partial")])
+  Http.test(app, req)->Http.Response.text == "fragment"
+  Http.test(app, Http.Request.get("/"))->Http.Response.text == "page"
+  ```
+  */
+  pub let kind = (req: Http.request): option<kind> =>
+    switch header(req, "hx-request-type") {
+    | Some("partial") => Some(Partial)
+    | Some("full") => Some(Full)
+    | _ => None
+    }
+
+  /**
+  `source(req)` returns the element that sent the request (`HX-Source`).
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.post("/", req => {
+    let save = Htmx.Request.source(req) == Some({tag: "button", id: Some("save")})
+    Ok(Http.text(if save { "saved" } else { "?" }))
+  })
+  let req = Http.Request.post("/", ~headers=[("HX-Source", "button#save")])
+  Http.test(app, req)->Http.Response.text == "saved"
+  ```
+  */
+  pub let source = (req: Http.request): option<element> =>
+    header(req, "hx-source")->Option.map(elementOf)
+
+  /**
+  `target(req)` returns the element the answer goes to (`HX-Target`), `None` when the element has no target of its own.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/", req => {
+    let tag = Htmx.Request.target(req)->Option.map(e => e.tag)
+    Ok(Http.text(tag->Option.getOr("none")))
+  })
+  let req = Http.Request.get("/", ~headers=[("HX-Target", "ul#list")])
+  Http.test(app, req)->Http.Response.text == "ul"
+  ```
+  */
+  pub let target = (req: Http.request): option<element> =>
+    header(req, "hx-target")->Option.map(elementOf)
+
+  /**
+  `boosted(req)` returns whether the request comes from a link or form `Htmx.boost` loads (`HX-Boosted`).
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/", req => Ok(Http.text(`${Htmx.Request.boosted(req)}`)))
+  Http.test(app, Http.Request.get("/", ~headers=[("HX-Boosted", "true")]))->Http.Response.text == "true"
+  ```
+  */
+  pub let boosted = (req: Http.request): bool =>
+    header(req, "hx-boosted") == Some("true")
+
+  /**
+  `currentUrl(req)` returns the browser's URL when the request was sent (`HX-Current-URL`).
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/", req => Ok(Http.text(Htmx.Request.currentUrl(req)->Option.getOr("-"))))
+  let req = Http.Request.get("/", ~headers=[("HX-Current-URL", "https://a.example/x")])
+  Http.test(app, req)->Http.Response.text == "https://a.example/x"
+  ```
+  */
+  pub let currentUrl = (req: Http.request): option<string> =>
+    header(req, "hx-current-url")
+
+  /**
+  `historyRestore(req)` returns whether htmx asks for a page again because the user went back or forward (`HX-History-Restore-Request`).
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/", req => Ok(Http.text(`${Htmx.Request.historyRestore(req)}`)))
+  Http.test(app, Http.Request.get("/"))->Http.Response.text == "false"
+  ```
+  */
+  pub let historyRestore = (req: Http.request): bool =>
+    header(req, "hx-history-restore-request") == Some("true")
+}
+
+/**
+What an answer tells htmx 4, in its `HX-*` headers: events to fire, and
+another target, swap or part to swap in. htmx 4 has no
+`HX-Trigger-After-Swap` or `HX-Trigger-After-Settle`; it reads no `HX-*`
+header of a 3xx answer.
+*/
+pub module Response = {
+  let withHeader = (
+    res: Http.response,
+    name: string,
+    value: string,
+  ): Http.response => {
+    let mut headers = res.headers
+    headers->Http.Headers.set(name, value)
+    {...res, headers}
+  }
+
+  // The members of a JSON object, without its braces, for `HX-Trigger`
+  // as it is so far: a JSON object, or names joined by commas.
+  let triggerMembers = (text: string): string =>
+    if text->String.startsWith("{") {
+      text->String.slice(1, String.length(text) - 1)
+    } else {
+      text
+      ->String.split(",")
+      ->Array.map(name => `${Json.print(Json.string(String.trim(name)))}:{}`)
+      ->Array.join(",")
+    }
+
+  /**
+  `trigger(res, event, ~detail=?)` returns `res` with `event` fired on the element that sent the request once the answer is in (`HX-Trigger`), with `detail` as its detail. Events add up. Panics on an event name that is empty or has a comma or a space.
+
+  ## Examples
+
+  ```hex
+  let res = Http.text("ok")->Htmx.Response.trigger("saved")->Htmx.Response.trigger("closed")
+  res.headers->Http.Headers.get("hx-trigger") == Some("saved, closed")
+  let count = Json.object([("count", Json.int(3))])
+  let cart = Http.text("ok")->Htmx.Response.trigger("cart", ~detail=count)
+  cart.headers->Http.Headers.get("hx-trigger") == Some("{\"cart\":{\"count\":3}}")
+  ```
+  */
+  pub let trigger = (
+    res: Http.response,
+    event: string,
+    ~detail: option<Json.t>=?,
+  ): Http.response => {
+    if event == ""
+      || event->String.includes(",")
+      || event->String.includes(" ") {
+      panic(`Htmx.Response.trigger: "${event}" is not an event name`)
+    }
+    let before = res.headers->Http.Headers.get("hx-trigger")
+    let value = switch (before, detail) {
+    | (None, None) => event
+    | (Some(text), None) =>
+      if text->String.startsWith("{") {
+        `{${triggerMembers(text)},${Json.print(Json.string(event))}:{}}`
+      } else {
+        `${text}, ${event}`
+      }
+    | (None, Some(d)) => `{${Json.print(Json.string(event))}:${Json.print(d)}}`
+    | (Some(text), Some(d)) =>
+      `{${triggerMembers(text)},${Json.print(Json.string(event))}:${Json.print(d)}}`
+    }
+    withHeader(res, "hx-trigger", value)
+  }
+
+  /**
+  `retarget(res, t)` returns `res` swapped into `t` instead of the element's target (`HX-Retarget`).
+
+  ## Examples
+
+  ```hex
+  let res = Http.text("no")->Htmx.Response.retarget(Htmx.Id("errors"))
+  res.headers->Http.Headers.get("hx-retarget") == Some("#errors")
+  ```
+  */
+  pub let retarget = (res: Http.response, t: target): Http.response =>
+    withHeader(res, "hx-retarget", targetText(t, "Htmx.Response.retarget"))
+
+  /**
+  `reswap(res, s)` returns `res` swapped in with `s` instead of the element's swap (`HX-Reswap`).
+
+  ## Examples
+
+  ```hex
+  let res = Http.text("x")->Htmx.Response.reswap(Htmx.OuterMorph)
+  res.headers->Http.Headers.get("hx-reswap") == Some("outerMorph")
+  ```
+  */
+  pub let reswap = (res: Http.response, s: swap): Http.response =>
+    withHeader(res, "hx-reswap", swapText(s))
+
+  /**
+  `reselect(res, selector)` returns `res` with only the part `selector` matches swapped in, instead of the element's `select` (`HX-Reselect`).
+
+  ## Examples
+
+  ```hex
+  let res = Http.text("x")->Htmx.Response.reselect("#main")
+  res.headers->Http.Headers.get("hx-reselect") == Some("#main")
+  ```
+  */
+  pub let reselect = (res: Http.response, selector: string): Http.response =>
+    withHeader(res, "hx-reselect", selector)
+}

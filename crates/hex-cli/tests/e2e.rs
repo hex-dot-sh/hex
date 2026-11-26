@@ -10685,6 +10685,129 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn htmx_4_attributes_and_headers() {
+    // T210 (stdlib §5, D133, D134, D191): `Htmx` for htmx 4. Every
+    // attribute renders as htmx 4 reads it: requests from routes
+    // (`hx-get` and the others, or `hx-action` with `hx-method`), the new
+    // swaps, `hx-include`, `hx-sync`, `hx-validate`, `hx-config` and
+    // `hx-status:<code>` in HCON with quotes where a value needs them,
+    // `:inherited` and `:append`, and `<hx-partial>`. A handler reads
+    // `HX-Request`, `HX-Request-Type`, `HX-Source` and `HX-Target`, and
+    // answers with `HX-Trigger` (events add up, with details as JSON),
+    // `HX-Retarget`, `HX-Reswap` and `HX-Reselect`. Values htmx cannot
+    // read panic.
+    let run = run(
+        "htmx4",
+        r##"open Html
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/todos") Todos
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.patch("/todos/:id") SaveTodo({id: int})
+  | @Http.Route.delete("/todos/:id") DropTodo({id: int})
+
+let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
+
+let panics = (f: () => Attr.t) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+let handle = (req: Http.request, route: route) =>
+  switch route {
+  | Todos => {
+      let kind = switch Htmx.Request.kind(req) {
+      | Some(Htmx.Request.Partial) => "partial"
+      | Some(Htmx.Request.Full) => "full"
+      | None => "none"
+      }
+      let source = Htmx.Request.source(req)->Option.map(e => `${e.tag} ${e.id}`)->Option.getOr("-")
+      let target = Htmx.Request.target(req)->Option.map(e => `${e.tag} ${e.id}`)->Option.getOr("-")
+      Ok(Http.text(`htmx=${Htmx.Request.isHtmx(req)} kind=${kind} source=${source} target=${target} boosted=${Htmx.Request.boosted(req)}`))
+    }
+  | AddTodo =>
+    Ok(
+      Http.html(Htmx.partial(Htmx.Id("count"), [text("1")]), ~status=422)
+      ->Htmx.Response.retarget(Htmx.Id("errors"))
+      ->Htmx.Response.reswap(Htmx.InnerMorph)
+      ->Htmx.Response.reselect(".error")
+      ->Htmx.Response.trigger("invalid")
+      ->Htmx.Response.trigger("toast", ~detail=Json.object([("message", Json.string("No title"))]))
+      ->Htmx.Response.trigger("counted"),
+    )
+  | SaveTodo(_) => Ok(Http.text("saved")->Htmx.Response.trigger("saved")->Htmx.Response.trigger("closed"))
+  | DropTodo(_) => Ok(Http.noContent())
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Htmx.version)
+  show(Htmx.request(Todos))
+  show(Htmx.request(SaveTodo({id: 3})))
+  show(Htmx.request(AddTodo))
+  show(Htmx.request(DropTodo({id: 3})))
+  show(Htmx.action(AddTodo))
+  show(Htmx.method(AddTodo))
+  for s in [Htmx.InnerHTML, Htmx.OuterHTML, Htmx.BeforeBegin, Htmx.AfterBegin, Htmx.BeforeEnd, Htmx.AfterEnd, Htmx.TextContent, Htmx.InnerMorph, Htmx.OuterMorph, Htmx.OuterSync, Htmx.Delete, Htmx.NoSwap] {
+    show(Htmx.swap(s))
+  }
+  show(Htmx.include_(Htmx.Closest("form")))
+  show(Htmx.include_(Htmx.Find("input")))
+  for s in [Htmx.Drop, Htmx.Abort, Htmx.Replace, Htmx.QueueFirst, Htmx.QueueLast, Htmx.QueueAll] {
+    show(Htmx.sync(Htmx.Closest("form"), s))
+  }
+  show(Htmx.validate(true))
+  show(Htmx.config(~timeout=Duration.seconds(5), ~credentials=Htmx.SameOrigin, ~cache=Htmx.NoStore, ~redirect=Http.Redirect.Manual, ~referrer="no-referrer", ~integrity="sha384-abc", ~validate=false))
+  show(Htmx.config())
+  show(Htmx.status("422", ~swap=Htmx.InnerHTML, ~target=Htmx.Id("errors"), ~select="#validation-errors"))
+  show(Htmx.status("50x", ~target=Htmx.Closest("tr"), ~transition=true))
+  show(Htmx.status("5xx", ~swap=Htmx.NoSwap))
+  show(Htmx.status("4xx", ~select="[name='x']"))
+  show(Htmx.inherited(Htmx.confirm("Sure?")))
+  show(Htmx.inherited(Htmx.boost(true)))
+  show(Htmx.append(Htmx.vals(Json.object([("draft", Json.bool(true))]))))
+  show(Htmx.inherited(Htmx.append(Htmx.indicator(Htmx.Id("spinner")))))
+  show(Htmx.inherited(Htmx.swap(Htmx.OuterMorph)))
+  Console.log(Htmx.partial(Htmx.Id("messages"), ~swap=Htmx.BeforeEnd, [div([class("message")], [text("New <message>")])])->Html.toString)
+  Console.log(Htmx.partial(Htmx.Closest("li"), [])->Html.toString)
+  panics(() => Htmx.status("422 ", ~swap=Htmx.NoSwap))
+  panics(() => Htmx.status("6xx", ~swap=Htmx.NoSwap))
+  panics(() => Htmx.status("4x2", ~swap=Htmx.NoSwap))
+  panics(() => Htmx.status("4xx", ~select="a[title='\" x']"))
+  panics(() => Htmx.inherited(Attr.id("x")))
+  panics(() => Htmx.inherited(Htmx.inherited(Htmx.confirm("?"))))
+  panics(() => Htmx.append(Htmx.append(Htmx.confirm("?"))))
+  panics(() => Htmx.inherited(Attr.none))
+  panics(() => Htmx.sync(Htmx.Id("1st"), Htmx.Drop))
+
+  let app = Http.router()->Http.routes(handle)
+  let ask = (label: string, req: Http.request) => {
+    let res = Http.test(app, req)
+    let hx = res.headers->Http.Headers.entries->Array.filter(((n, _)) => n->String.startsWith("hx-"))
+    Console.log(`${label}: ${res.status} ${Http.Response.text(res)} ${hx}`)
+  }
+  ask("plain", Http.Request.get("/todos"))
+  ask("htmx", Http.Request.get("/todos", ~headers=[("HX-Request", "true"), ("HX-Request-Type", "partial"), ("HX-Source", "button#load%20more"), ("HX-Target", "ul"), ("HX-Boosted", "true")]))
+  ask("full", Http.Request.get("/todos", ~headers=[("HX-Request", "true"), ("HX-Request-Type", "full"), ("HX-Source", "a")]))
+  ask("add", Http.Request.post("/todos"))
+  ask("save", Http.Request.patch("/todos/3"))
+  ask("drop", Http.Request.delete("/todos/3"))
+  let saved = Http.text("x")->Htmx.Response.trigger("saved")
+  switch Task.isolate(() => saved->Htmx.Response.trigger("a,b")) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn typed_routes_answer_link_and_refuse() {
     // T172 (D109, D143): the routes of `@deriving(Http.Route)` are written
     // once: `Http.routes` answers each through one `switch`, and

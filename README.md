@@ -79,8 +79,9 @@ Yang ada sekarang:
   menempel ke item di bawahnya, tetap ada setelah `hex fmt`, dan tampil
   di hover.
 
-- **Web (M5):** halaman `Html` dengan `Attr` dan `Htmx` bertipe (`Alpine`
-  dihapus di M6, D133), `Http.html` yang streaming, form; klien
+- **Web (M5):** halaman `Html` dengan `Attr` dan `Htmx` bertipe (untuk
+  htmx 4 sejak T210; `Alpine` dihapus di M6, D133), `Http.html` yang
+  streaming, form; klien
   `Http.fetch` seperti
   `fetch` web, dengan `Http.withMock`; TLS (`Tls`) dan HTTP/2 untuk
   server dan klien; `Net`, `Dns`, `Dgram`, `Url`, `Bytes` seperti Node

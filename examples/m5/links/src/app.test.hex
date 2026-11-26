@@ -39,17 +39,25 @@ let testThePageAndItsForm = (): result<unit, Sql.sqlError> => {
     true,
   )
   Test.equal(sent->Array.map(s => s.url), ["https://hex.sh/docs"])
+  // htmx 4 swaps every answer: a save also empties the errors.
+  Test.equal(
+    saved
+    ->Http.Response.text
+    ->String.includes("<hx-partial hx-target=\"#error\"></hx-partial>"),
+    true,
+  )
 
   let again = Http.test(app, Http.Request.get("/"))->Http.Response.text
   Test.equal(again->String.includes("<h1>1 links</h1>"), true)
   Test.equal(again->String.includes("<h2>hex.sh</h2>"), true)
-  Test.equal(
-    Http.test(
-      app,
-      Http.Request.post("/links", ~body="url=nowhere", ~headers=signed),
-    ).status,
-    400,
+  // An error is HTML too, as htmx 4 swaps it into `#error`, so the
+  // visitor's text in it is escaped.
+  let bad = Http.test(
+    app,
+    Http.Request.post("/links", ~body="url=%3Cb%3E", ~headers=signed),
   )
+  Test.equal(bad.status, 400)
+  Test.equal(bad->Http.Response.text, "&lt;b&gt; is not a URL")
   db->Sql.close
   Ok()
 }

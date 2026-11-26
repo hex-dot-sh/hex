@@ -5,6 +5,9 @@ open Html
 /** Where a new link lands. */
 pub let list = Htmx.Id("new")
 
+/** Where the form's errors go. */
+pub let error = Htmx.Id("error")
+
 let layout = (~title: string, children: array<Html.t>) =>
   html(
     [lang("en")],
@@ -14,7 +17,17 @@ let layout = (~title: string, children: array<Html.t>) =>
         [
           meta([charset("utf-8")]),
           Html.title([], [text(title)]),
-          script([src("https://unpkg.com/htmx.org@2"), defer(true)], []),
+          script(
+            [
+              src("https://cdn.jsdelivr.net/npm/htmx.org@4.0.2"),
+              integrity(
+                "sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy",
+              ),
+              crossorigin("anonymous"),
+              defer(true),
+            ],
+            [],
+          ),
         ],
       ),
       body([], children),
@@ -31,11 +44,19 @@ pub let item = (link: Store.link) =>
     ],
   )
 
+/**
+The answer to a saved link: the link, which htmx puts in the list, and an
+`<hx-partial>` that empties the errors of an earlier try.
+*/
+pub let saved = (link: Store.link) =>
+  fragment([item(link), Htmx.partial(error, [])])
+
 let group = ((host, links): (string, array<Store.link>)) =>
   section([], [h2([], [text(host)]), ul([], links->Array.map(item))])
 
 // The form stays folded until asked for: a `details` element, which the
-// browser opens and closes by itself, with no script.
+// browser opens and closes by itself, with no script. htmx 4 swaps an
+// error answer too: a 4xx or 5xx one goes to `error`, not to the list.
 let addForm = () =>
   details(
     [],
@@ -46,6 +67,8 @@ let addForm = () =>
           Htmx.request(Routes.AddLink),
           Htmx.target(list),
           Htmx.swap(Htmx.AfterBegin),
+          Htmx.status("4xx", ~target=error, ~swap=Htmx.InnerHTML),
+          Htmx.status("5xx", ~target=error, ~swap=Htmx.InnerHTML),
         ],
         [
           label([for_("url")], [text("URL")]),
@@ -53,6 +76,7 @@ let addForm = () =>
           button([], [text("Save")]),
         ],
       ),
+      p([id("error"), role("alert")], []),
     ],
   )
 

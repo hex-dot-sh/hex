@@ -100,6 +100,7 @@ Masih di sini (2026-11-14):
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
+| D191 | terbuka | rincian `Htmx` untuk htmx 4 (T210, dikerjakan); pertanyaan (a)–(f): `hx-query`, salinan `htmx.js` bawaan dan `Htmx.script()`, nama `include_`, `push`/`replace` di `hx-status`, header respons lain, selector CSS biasa |
 
 ---
 
@@ -6526,3 +6527,115 @@ Masih di sini (2026-11-14):
   (b) `beginMigration?` tetap publik dan didokumentasikan di stdlib §6
   untuk penulis driver; (c) `Query.migrate` tidak mencoba lagi untuk
   sekarang, dan stdlib §6 menulis error busy SQLite sesudah 5 detik.
+
+## [2026-11-26] D191. Rincian `Htmx` untuk htmx 4 (T210)
+- **Konteks:** D133 dan D134 menetapkan `Htmx` bertipe untuk htmx 4, dan
+  T210 menyebut atribut inti, header dan swap error. Bentuk tiap fungsi
+  tidak disebut. Sumber yang dibaca (2026-11-26): `four.htmx.org` untuk
+  htmx 4.0.2 (halaman referensi dalam Markdown lewat `llms.txt`: atribut,
+  header, `<hx-partial>`, `implicitInheritance`, `noSwap`, dan `docs`), dan
+  `htmx.js` 4.0.2 dari jsDelivr untuk hal yang tidak ditulis dokumentasi:
+  pembacaan HCON, `hx-status`, `hx-sync`, `:inherited`/`:append` dan
+  `HX-Trigger`. Halaman `hcon-guide` yang dirujuk dokumentasi belum ada
+  (404).
+- **Yang ditemukan, dibandingkan dengan `Htmx` M5 (T128):** `request`,
+  `target`, `trigger`, `indicator`, `select`, `confirm`, `vals`,
+  `headers`, `pushUrl` dan `swapOob` tetap berlaku di htmx 4. Bedanya:
+  - pewarisan eksplisit, jadi `boost(true)` di `body` hanya berlaku untuk
+    `body` sendiri;
+  - swap baru (`textContent`, `innerMorph`, `outerMorph`, `outerSync`)
+    dan nama pendek (`before`, `prepend`, `append`, `after`);
+  - `HX-Target` di request kini `tag#id`, bukan id;
+  - jawaban 4xx dan 5xx ikut di-swap, jadi error `Http.text` yang memuat
+    teks pengunjung (seperti `examples/m5/links`) menjadi HTML yang
+    disisipkan ke halaman.
+- **Rincian (dikerjakan):**
+  1. **Atribut baru:** `version` (`"4.0.2"`); `action(route)` dan
+     `method(route)` (`hx-action`, `hx-method`), keduanya dari route,
+     supaya tidak ada path atau method sebagai string; `include_(target)`
+     (`include` adalah kata kunci, seperti `type_`); `sync(target,
+     strategy)` dengan `Drop`, `Abort`, `Replace`, `QueueFirst`,
+     `QueueLast`, `QueueAll`; `validate(bool)`; `config(~timeout,
+     ~credentials, ~cache, ~redirect, ~referrer, ~integrity, ~validate)`
+     dengan `Http.Redirect.t` yang sudah ada; `status(pattern, ~swap,
+     ~target, ~select, ~transition)` menjadi `hx-status:<pattern>`.
+  2. **`swap`** mendapat `TextContent`, `InnerMorph`, `OuterMorph` dan
+     `OuterSync`. `upsert` butuh ekstensi, jadi masuk T211.
+  3. **Pola `hx-status`** ditulis seperti htmx (`"422"`, `"50x"`,
+     `"5xx"`) dan dicek saat render (panic untuk pola lain, seperti `Id`
+     yang tidak sah), bukan varian.
+  4. **Nilai `hx-config` dan `hx-status`** ditulis dalam HCON seperti di
+     dokumentasi (`target:#errors swap:none`), dengan kutip tunggal
+     kalau nilainya berisi spasi atau koma (`target:'closest tr'`), kutip
+     ganda kalau ia memuat kutip tunggal, dan panic kalau memuat keduanya.
+     JSON juga dibaca htmx, tapi tidak dipakai karena sulit dibaca di
+     halaman.
+  5. **Pewarisan:** `inherited(a)` dan `append(a)` mengganti nama atribut
+     htmx (`hx-confirm:inherited`, `hx-vals:append`,
+     `hx-indicator:inherited:append`), lewat `Attr.parts`
+     (`pub(package)`). Panic untuk atribut yang bukan `hx-*`, yang sudah
+     diwariskan, atau `Attr.none`. Tidak dicek atribut mana yang dibaca
+     htmx lewat pewarisan (`hx-get`, `hx-trigger` dan `hx-validate`
+     tidak), karena daftarnya ada di kode htmx dan masih bisa bergeser.
+  6. **`partial(target, ~swap=?, children)`** memberi `Html.t`
+     `<hx-partial hx-target=... hx-swap=...>`.
+  7. **Header request** di `Htmx.Request`: `isHtmx`, `kind` (`Partial`,
+     `Full`), `source` dan `target` sebagai `{tag, id: option<string>}`
+     (id dibuka dengan `Url.decodeURI`, karena htmx menulisnya dengan
+     `encodeURI`), `boosted`, `currentUrl` dan `historyRestore`.
+  8. **Header respons** di `Htmx.Response`, tiap fungsi mengambil dan
+     memberi `Http.response`: `trigger(res, event, ~detail=?)` (event
+     dijumlahkan: `a, b` tanpa detail, objek JSON begitu salah satunya
+     punya detail, dengan `{}` untuk yang tidak), `retarget`, `reswap`
+     dan `reselect`.
+  9. **`hex html-to-hex`:** kosakata htmx-nya pindah ke tabel (`SWAPS`,
+     `TRIGGERS`, `TARGET_WORDS`, `SYNCS`, `HTMX_TARGETS`, `HTMX_FLAGS`,
+     `HTMX_STRINGS`, `HTMX_NOT_CONVERTED`), dan test
+     `tables_follow_the_library` membandingkan tabel itu, dan tabel
+     elemen dan atribut, dengan item `pub` di `Html.hex`, `Attr.hex` dan
+     `Htmx.hex` ke dua arah. Test itu menemukan empat celah lama:
+     `<area>` ditulis `area(...)` padahal `Html` tidak punya `area`
+     (sekarang `Html.node`), dan `draggable`, `contenteditable`,
+     `spellcheck` dan `Attr.span` tidak dikonversi.
+  10. **Error tipe:** nilai yang bukan route untuk `request`, `action`
+      atau `method` memakai error trait biasa. Bantuannya diperbaiki:
+      untuk tipe yang tidak bisa di-derive (`string`) "`@deriving(...)`
+      goes above a type of your own", dan untuk konstruktor tanpa
+      payload "if this is a constructor, give it its payload". Sebelumnya
+      ia menyarankan `impl Http.Route for string`.
+  11. **`examples/m5/links`:** htmx 4.0.2 dari jsDelivr dengan
+      `integrity`; error-nya `Http.html(Html.text(...))`, dikirim
+      `Htmx.status("4xx"/"5xx", ~target=error)` ke `#error`; link yang
+      tersimpan dijawab bersama `Htmx.partial(error, [])` yang
+      mengosongkan error sebelumnya.
+- **Pertanyaan:**
+  - **(a) `hx-query`.** Route bertipe hanya punya `get`, `post`, `put`,
+    `patch` dan `delete`, jadi `hx-query` tidak bisa dibuat dari route.
+    `Htmx.request` sudah menulis `hx-<method>`, jadi cukup menambah
+    `@Http.Route.query` (dan method `QUERY` di router). Usulan: tidak di
+    M6 kecuali ada contoh yang membutuhkannya.
+  - **(b) Salinan `htmx.js` bawaan dan `Htmx.script()`** (D134: "bentuk
+    persisnya di T210"). Ini butuh file htmx 4.0.2 (sekitar 104 KB tanpa
+    minify) di repo dan jalur di router yang ditulis T216
+    (`Http.static`). Usulan: dikerjakan di T216, dengan file
+    `htmx.min.js` 4.0.2 dari npm dan hash-nya dicatat; T210 hanya
+    menambah `Htmx.version`.
+  - **(c) Nama `include_`.** `include` adalah kata kunci. Opsi:
+    `include_` (seperti `type_`, `for_`), `includes`, atau `send`.
+    Usulan: `include_`.
+  - **(d) `push` dan `replace` di `hx-status`.** Di 4.0.2, HCON membaca
+    `push:true` sebagai boolean `true`, dan `#resolveHistoryAction` hanya
+    mengubah teks `"true"` menjadi path, jadi `push:true` dari
+    `hx-status` tidak bekerja seperti di dokumentasi. Usulan: tidak
+    ditawarkan sampai htmx memperbaikinya.
+  - **(e) Header respons lain** (`HX-Location`, `HX-Redirect`,
+    `HX-Refresh`, `HX-Push-Url`, `HX-Replace-Url`) tidak disebut T210.
+    Usulan: ditambah dengan route bertipe (`Http.href`) kalau T218 atau
+    T232 membutuhkannya.
+  - **(f) Selector CSS biasa.** `target` hanya punya `This`, `Id`,
+    `Closest`, `Find`, `Next` dan `Previous` (M5); htmx 4 juga menerima
+    selector biasa (`[name='email']`, `.row`), `body`, `findAll`, dan
+    `next`/`previous` tanpa selector. Usulan: tetap, dan `Selector(string)`
+    ditambah kalau contoh membutuhkannya.
+- **Status:** terbuka (rincian dikerjakan di T210; (a)–(f) menunggu
+  Damaera)

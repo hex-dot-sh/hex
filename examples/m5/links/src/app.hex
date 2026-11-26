@@ -5,13 +5,15 @@ pub type config = {db: Sqlite.t, secret: bytes}
 
 pub type appError = BadRequest(string) | Forbidden | Database(Sql.sqlError)
 
+// htmx 4 swaps an error into the page too (`Pages.addForm` sends it to
+// `#error`), so it is HTML, with the visitor's text escaped by `Html.text`.
 let toResponse = (e: appError): Http.response =>
   switch e {
-  | BadRequest(why) => Http.text(why, ~status=400)
-  | Forbidden => Http.text("open the page again", ~status=403)
+  | BadRequest(why) => Http.html(Html.text(why), ~status=400)
+  | Forbidden => Http.html(Html.text("open the page again"), ~status=403)
   | Database(e) => {
     Console.error(Sql.message(e))
-    Http.text("internal server error", ~status=500)
+    Http.html(Html.text("internal server error"), ~status=500)
   }
   }
 
@@ -70,7 +72,7 @@ let addLink = (
   let link =
     Store.add(config.db, url, Titles.fetch(url), Date.make())
     ->Result.mapError(e => Database(e))?
-  Ok(Http.html(Pages.item(link)))
+  Ok(Http.html(Pages.saved(link)))
 }
 
 pub let routes = (config: config): Http.router<appError> => {

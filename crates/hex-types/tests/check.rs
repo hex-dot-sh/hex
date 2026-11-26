@@ -2420,9 +2420,12 @@ let wrong = Tls.connect(~host="localhost", ~port=443, ~socket="x")
 fn html_and_htmx_are_typed() {
     // T128 (stdlib §5, D101, D104): elements take attributes and children,
     // or only attributes; `open Html` brings the attributes; routes and
-    // targets are values for `Htmx`, so a string is not a target.
+    // targets are values for `Htmx`, so a string is not a target. T210
+    // (htmx 4): nor is a string a route, nor a type without
+    // `@deriving(Http.Route)`, for `request`, `action` and `method`; and
+    // `partial`, `status`, `sync` and `Htmx.Response` take targets too.
     insta::assert_snapshot!(dump(
-        r#"open Html
+        r##"open Html
 let page = div([class("x"), id("y")], [text("hi"), br([]), raw("<b>")])
 let field = input([name("q"), type_("search"), required(true)])
 let heading = Html.title([Attr.title("t")], [])
@@ -2434,7 +2437,18 @@ let rendered = Html.toString(page)
 let same = page == div([], [])
 let wrongTarget = Htmx.target("list")
 let wrongChild = div([], [class("x")])
-"#
+type plain = | Plain
+let wrongRoute = Htmx.request("/todos")
+let notARoute = Htmx.action(Plain)
+let wrongMethod = Htmx.method(Todo)
+let wrongPartial = Htmx.partial("count", [])
+let wrongStatus = Htmx.status("422", ~target="#errors")
+let wrongSync = Htmx.sync(Htmx.Closest("form"), "abort")
+let wrongRetarget = Http.text("no")->Htmx.Response.retarget("#errors")
+let inheritedPage = Htmx.inherited(div([], []))
+let typed = div([Htmx.inherited(Htmx.boost(true)), Htmx.sync(Htmx.This, Htmx.Replace)], [Htmx.partial(Htmx.Id("count"), ~swap=Htmx.OuterMorph, [])])
+let kind = (req: Http.request) => Htmx.Request.kind(req) == Some(Htmx.Request.Partial)
+"##
     ));
 }
 

@@ -1554,7 +1554,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     lolos dengan Cranelift dan dengan `HEX_E2E_RELEASE=1` (LLVM).
     Runtime dan codegen tidak tersentuh, jadi bench dan cek Linux tidak
     dijalankan.
-- [ ] **T210: `Htmx` untuk htmx 4** (D133, D134):
+- [x] **T210: `Htmx` untuk htmx 4** (D133, D134; rincian D191):
   - periksa dulu apa yang `Htmx` M5 (T128) sudah punya, dibandingkan
     dengan `four.htmx.org`;
   - atribut inti: `hx-action`, `hx-method`, `hx-query`, `hx-status`,
@@ -1576,6 +1576,57 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   menambah satu test yang membandingkan tabel konverter dengan item
   `pub` di `lib/hex/attr.hex` dan `htmx.hex`, supaya keduanya tidak
   berpisah saat naik ke htmx 4.
+
+  Catatan hasil (2026-11-26):
+  - **Sumber:** htmx 4.0.2, `four.htmx.org` dibaca 2026-11-26 (halaman
+    referensi lewat `llms.txt`), dan `htmx.js` 4.0.2 untuk HCON,
+    `hx-status`, `hx-sync`, pewarisan dan `HX-Trigger`. Yang M5 punya
+    (`request`, `target`, `trigger`, `indicator`, `select`, `confirm`,
+    `vals`, `headers`, `pushUrl`, `boost`, `swapOob`) tetap berlaku.
+  - **`lib/hex/Htmx.hex`:** `version`, `action` dan `method` dari route,
+    swap `TextContent`, `InnerMorph`, `OuterMorph`, `OuterSync`,
+    `include_` (`include` kata kunci), `sync`, `validate`, `config`,
+    `status` (`hx-status:<pola>`, nilai HCON), `inherited` dan `append`
+    (`:inherited`, `:append`), `partial` (`<hx-partial>`),
+    `Htmx.Request` (`isHtmx`, `kind`, `source`, `target`, `boosted`,
+    `currentUrl`, `historyRestore`) dan `Htmx.Response` (`trigger`,
+    `retarget`, `reswap`, `reselect`). Semua dengan doc dan contoh yang
+    dijalankan `hex test -std`. Tidak ada `HX-Trigger-After-*`.
+  - **Error di-swap:** `examples/m5/links` menjawab error dengan
+    `Http.html(Html.text(...))` (sebelumnya `Http.text` dengan teks
+    pengunjung, yang di htmx 4 akan masuk ke halaman sebagai HTML),
+    mengirimnya ke `#error` lewat `Htmx.status("4xx"/"5xx", ...)`, dan
+    mengosongkannya lewat `Htmx.partial` saat berhasil; htmx 4.0.2 dari
+    jsDelivr dengan `integrity`. Stdlib §5 menulis aturannya.
+  - **`hex html-to-hex`:** kosakata htmx dalam tabel, htmx 4 dikenali
+    (`:inherited`, `:append`, `hx-sync`, `hx-include`, `hx-validate`,
+    swap baru dan nama pendeknya, `<hx-partial>`), dan test
+    `tables_follow_the_library` membandingkan tabelnya dengan item `pub`
+    `Html.hex`, `Attr.hex` dan `Htmx.hex` ke dua arah. Ia menemukan
+    `<area>` (ditulis `area(...)`, yang tidak ada; sekarang `Html.node`),
+    dan `draggable`, `contenteditable`, `spellcheck` dan `Attr.span` yang
+    belum dikonversi.
+  - **Error tipe:** bantuan untuk nilai yang bukan route tidak lagi
+    menyarankan `impl Http.Route for string`: "`@deriving(Http.Route)`
+    goes above a type of your own", dan untuk konstruktor tanpa payload
+    "give it its payload".
+  - **Test:** `check__html_and_htmx_are_typed` (string, tipe tanpa
+    derive dan konstruktor tanpa payload sebagai route; string sebagai
+    target untuk `partial`, `status`, `sync` dan `retarget`), e2e baru
+    `htmx_4_attributes_and_headers` (render tiap atribut, header request
+    dan respons, panic), snapshot `html_to_hex` dengan potongan htmx 4,
+    dan test `examples/m5/links` untuk error yang di-escape dan
+    `<hx-partial>`.
+  - **Belum, ditanyakan di D191:** `hx-query` (route tanpa `QUERY`),
+    salinan `htmx.js` bawaan dan `Htmx.script()` (usulan: T216), nama
+    `include_`, `push`/`replace` di `hx-status` (salah baca di 4.0.2),
+    header respons lain, dan selector CSS biasa di `target`.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` hijau (997 test, 2026-11-26, macOS);
+    `m5_acceptance_links`, `htmx_4_attributes_and_headers` dan
+    `html_pages_render_and_escape` lolos juga dengan `HEX_E2E_RELEASE=1`
+    (LLVM). Runtime dan codegen tidak tersentuh (stdlib Hex, checker,
+    `hex-cli`), jadi bench dan cek Linux tidak dijalankan.
 - [ ] **T211: Ekstensi htmx 4** (D134): kosakata bertipe untuk ekstensi
   yang dipilih D134, tiap ekstensi satu modul kecil di bawah `Htmx`
   (misalnya `Htmx.Sse`, `Htmx.Multipart`, `Htmx.Preload`,

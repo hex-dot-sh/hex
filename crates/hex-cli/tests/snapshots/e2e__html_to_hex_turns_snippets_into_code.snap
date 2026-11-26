@@ -75,5 +75,46 @@ let view = div(
       ],
       [text("Bye")],
     ),
+    section(
+      [
+        Htmx.inherited(Htmx.confirm("Sure?")),
+        Htmx.inherited(Htmx.boost(true)),
+        Htmx.append(Htmx.include_(Htmx.Id("extra"))),
+      ],
+      [
+        input(
+          [
+            name("q"),
+            Attr.custom("hx-get", "/search"),
+            Htmx.include_(Htmx.Closest("form")),
+            Htmx.sync(Htmx.Closest("form"), Htmx.Abort),
+            Htmx.validate(true),
+            Htmx.swap(Htmx.InnerMorph),
+          ],
+        ),
+        button(
+          [
+            Attr.custom("hx-delete", "/todos/1"),
+            Htmx.swap(Htmx.Delete),
+            Attr.custom("hx-status:5xx", "swap:none"),
+            draggable(true),
+          ],
+          [text("Drop")],
+        ),
+        table(
+          [],
+          [
+            col([Attr.span(2)]),
+            Html.node("area", [Attr.custom("shape", "rect")], []),
+          ],
+        ),
+      ],
+    ),
+    Htmx.partial(
+      Htmx.Id("count"),
+      ~swap=Htmx.BeforeEnd,
+      [span([], [text("5")])],
+    ),
+    Html.node("hx-partial", [id("other")], [text("kept as written")]),
   ],
 )

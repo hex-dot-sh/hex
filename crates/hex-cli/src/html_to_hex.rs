@@ -13,11 +13,15 @@
 //!   `type_` for `type`, `disabled(true)` for a boolean one, `tabindex(2)`
 //!   for a number. One named like an element is written `Attr.title`, and
 //!   any other is `Attr.custom`, or `Attr.flag` without a value.
-//! - **htmx:** `hx-target`, `hx-swap`, `hx-trigger` and the others become
-//!   their typed form when their value has one. `hx-get`, `hx-post` and
-//!   the other requests stay `Attr.custom`: their route is a constructor
-//!   of the program's `@deriving(Http.Route)` type, which a snippet does
-//!   not name (T172).
+//! - **htmx 4 (T210):** `hx-target`, `hx-swap`, `hx-trigger`, `hx-sync`,
+//!   `hx-include` and the others become their typed form when their value
+//!   has one, inside `Htmx.inherited` and `Htmx.append` for `:inherited`
+//!   and `:append`, and `<hx-partial>` becomes `Htmx.partial`. `hx-get`,
+//!   `hx-post`, `hx-action` and the other requests stay `Attr.custom`:
+//!   their route is a constructor of the program's `@deriving(Http.Route)`
+//!   type, which a snippet does not name (T172). So do `hx-status`,
+//!   `hx-config`, `hx-vals` and `hx-headers`. The tables of names are
+//!   checked against `lib/hex` by a test.
 //! - **Other libraries (D133):** `x-*`, `@event` and `:name` are not
 //!   special: like any attribute `Attr` has no function for, each is
 //!   `Attr.custom` with its value, or `Attr.flag` without one.
@@ -118,6 +122,12 @@ enum Node {
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
     "wbr",
+];
+
+/// The void elements `Html` has a function for: all but `area`, which is
+/// `Html.node`.
+const VOID_ELEMENTS: &[&str] = &[
+    "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
 ];
 
 /// The nodes of `html`, and the warnings for what was fixed.
@@ -604,6 +614,12 @@ const RENAMED_ATTRS: &[(&str, &str)] = &[
 const RENAMED_FLAGS: &[(&str, &str)] =
     &[("open", "open_"), ("async", "async_"), ("defer", "defer")];
 
+/// Those with an `int` value, named like an element.
+const RENAMED_INTS: &[(&str, &str)] = &[("span", "Attr.span")];
+
+/// Those whose value is `true` or `false`, written out.
+const BOOL_ATTRS: &[&str] = &["draggable", "contenteditable", "spellcheck"];
+
 struct Writer;
 
 impl Writer {
@@ -637,7 +653,12 @@ impl Writer {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let children = self.list(children);
-                if VOID.contains(&name.as_str()) {
+                if name == "hx-partial" {
+                    if let Some(partial) = htmx_partial(attributes, children.clone()) {
+                        return partial;
+                    }
+                }
+                if VOID_ELEMENTS.contains(&name.as_str()) {
                     format!("{name}([{attrs}])")
                 } else if ELEMENTS.contains(&name.as_str()) {
                     format!("{name}([{attrs}], [{children}])")
@@ -682,80 +703,184 @@ impl Writer {
                 return format!("{name}({n})");
             }
         }
+        if let Some((_, hex)) = RENAMED_INTS.iter().find(|(n, _)| *n == name) {
+            if let Ok(n) = value.trim().parse::<i64>() {
+                return format!("{hex}({n})");
+            }
+        }
+        if BOOL_ATTRS.contains(&name) && matches!(value, "true" | "false") {
+            return format!("{name}({value})");
+        }
         custom()
     }
 }
 
+/// `hx-swap` values and their constructor of `Htmx.swap`; htmx 4's short
+/// names (`before`, `prepend`, `append`, `after`) too.
+const SWAPS: &[(&str, &str)] = &[
+    ("innerhtml", "InnerHTML"),
+    ("outerhtml", "OuterHTML"),
+    ("beforebegin", "BeforeBegin"),
+    ("before", "BeforeBegin"),
+    ("afterbegin", "AfterBegin"),
+    ("prepend", "AfterBegin"),
+    ("beforeend", "BeforeEnd"),
+    ("append", "BeforeEnd"),
+    ("afterend", "AfterEnd"),
+    ("after", "AfterEnd"),
+    ("textcontent", "TextContent"),
+    ("innermorph", "InnerMorph"),
+    ("outermorph", "OuterMorph"),
+    ("outersync", "OuterSync"),
+    ("delete", "Delete"),
+    ("none", "NoSwap"),
+];
+
+/// `hx-trigger` events with a constructor of `Htmx.trigger`; `every` is
+/// `Every` and any other name `Event`.
+const TRIGGERS: &[(&str, &str)] = &[
+    ("click", "Click"),
+    ("submit", "Submit"),
+    ("change", "Change"),
+    ("input", "Input"),
+    ("load", "Load"),
+    ("revealed", "Revealed"),
+    ("intersect", "Intersect"),
+];
+
+/// The words of htmx's extended selectors with a constructor of
+/// `Htmx.target`; `this` is `This`, and `#id` is `Id`.
+const TARGET_WORDS: &[(&str, &str)] = &[
+    ("closest", "Closest"),
+    ("find", "Find"),
+    ("next", "Next"),
+    ("previous", "Previous"),
+];
+
+/// `hx-sync` strategies and their constructor of `Htmx.sync`.
+const SYNCS: &[(&str, &str)] = &[
+    ("drop", "Drop"),
+    ("abort", "Abort"),
+    ("replace", "Replace"),
+    ("queue", "QueueFirst"),
+    ("queue first", "QueueFirst"),
+    ("queue last", "QueueLast"),
+    ("queue all", "QueueAll"),
+];
+
+/// `hx-<name>` attributes whose value is an `Htmx.target`, and their
+/// function.
+const HTMX_TARGETS: &[(&str, &str)] = &[
+    ("target", "target"),
+    ("indicator", "indicator"),
+    ("include", "include_"),
+];
+
+/// `hx-<name>` attributes that are `true` or `false`, and their function.
+const HTMX_FLAGS: &[(&str, &str)] = &[
+    ("push-url", "pushUrl"),
+    ("boost", "boost"),
+    ("swap-oob", "swapOob"),
+    ("validate", "validate"),
+];
+
+/// `hx-<name>` attributes whose value is a string, and their function.
+const HTMX_STRINGS: &[(&str, &str)] = &[("select", "select"), ("confirm", "confirm")];
+
+/// The functions of `Htmx` that the converter does not write, and why: a
+/// request names a route of the program, which a snippet does not name
+/// (T172), and the rest stay `Attr.custom`, as their values are written
+/// for people more than for a converter.
+#[cfg(test)]
+const HTMX_NOT_CONVERTED: &[&str] = &[
+    "request", "action", "method", "status", "config", "vals", "headers",
+];
+
+/// An extended selector as an `Htmx.target`, when it has one.
+fn htmx_target(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text == "this" {
+        return Some("Htmx.This".to_string());
+    }
+    if let Some(id) = text.strip_prefix('#') {
+        let ok = id.starts_with(|c: char| c.is_ascii_alphabetic())
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        return ok.then(|| format!("Htmx.Id({})", string(id)));
+    }
+    TARGET_WORDS.iter().find_map(|(word, constructor)| {
+        let selector = text.strip_prefix(word)?.strip_prefix(' ')?.trim();
+        (!selector.is_empty()).then(|| format!("Htmx.{constructor}({})", string(selector)))
+    })
+}
+
+/// An `hx-swap` value as a constructor of `Htmx.swap`, without modifiers.
+fn htmx_swap(text: &str) -> Option<String> {
+    let lower = text.trim().to_ascii_lowercase();
+    SWAPS
+        .iter()
+        .find(|(value, _)| *value == lower)
+        .map(|(_, constructor)| format!("Htmx.{constructor}"))
+}
+
 /// The `Htmx` function for `hx-<name>`, when its value has a typed form.
+/// `:inherited` and `:append` after the name become `Htmx.inherited` and
+/// `Htmx.append` around it.
 fn htmx(name: &str, value: Option<&str>) -> Option<String> {
+    if let Some(base) = name.strip_suffix(":inherited:append") {
+        return htmx(base, value).map(|a| format!("Htmx.inherited(Htmx.append({a}))"));
+    }
+    if let Some(base) = name.strip_suffix(":inherited") {
+        return htmx(base, value).map(|a| format!("Htmx.inherited({a})"));
+    }
+    if let Some(base) = name.strip_suffix(":append") {
+        return htmx(base, value).map(|a| format!("Htmx.append({a})"));
+    }
     let value = value?;
     let trimmed = value.trim();
-    let target = |text: &str| -> Option<String> {
-        let text = text.trim();
-        if text == "this" {
-            return Some("Htmx.This".to_string());
-        }
-        if let Some(id) = text.strip_prefix('#') {
-            let ok = id.starts_with(|c: char| c.is_ascii_alphabetic())
-                && id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-            return ok.then(|| format!("Htmx.Id({})", string(id)));
-        }
-        for (word, constructor) in [
-            ("closest ", "Closest"),
-            ("find ", "Find"),
-            ("next ", "Next"),
-            ("previous ", "Previous"),
-        ] {
-            if let Some(selector) = text.strip_prefix(word) {
-                return Some(format!("Htmx.{constructor}({})", string(selector.trim())));
-            }
-        }
-        None
-    };
     let flag = |text: &str| match text {
         "true" => Some("true"),
         "false" => Some("false"),
         _ => None,
     };
+    if let Some((_, function)) = HTMX_TARGETS.iter().find(|(n, _)| *n == name) {
+        return Some(format!("Htmx.{function}({})", htmx_target(trimmed)?));
+    }
+    if let Some((_, function)) = HTMX_FLAGS.iter().find(|(n, _)| *n == name) {
+        return Some(format!("Htmx.{function}({})", flag(trimmed)?));
+    }
+    if let Some((_, function)) = HTMX_STRINGS.iter().find(|(n, _)| *n == name) {
+        let text = if name == "confirm" { value } else { trimmed };
+        return Some(format!("Htmx.{function}({})", string(text)));
+    }
     match name {
-        "target" => Some(format!("Htmx.target({})", target(trimmed)?)),
-        "indicator" => Some(format!("Htmx.indicator({})", target(trimmed)?)),
-        "swap" => {
-            let constructor = match trimmed.to_ascii_lowercase().as_str() {
-                "innerhtml" => "InnerHTML",
-                "outerhtml" => "OuterHTML",
-                "beforebegin" => "BeforeBegin",
-                "afterbegin" => "AfterBegin",
-                "beforeend" => "BeforeEnd",
-                "afterend" => "AfterEnd",
-                "delete" => "Delete",
-                "none" => "NoSwap",
-                _ => return None,
+        "swap" => Some(format!("Htmx.swap({})", htmx_swap(trimmed)?)),
+        "sync" => {
+            let (selector, strategy) = match trimmed.rsplit_once(':') {
+                Some((selector, strategy)) => (selector, strategy),
+                None => ("this", trimmed),
             };
-            Some(format!("Htmx.swap(Htmx.{constructor})"))
+            let strategy = strategy.trim();
+            let (_, constructor) = SYNCS.iter().find(|(s, _)| *s == strategy)?;
+            Some(format!(
+                "Htmx.sync({}, Htmx.{constructor})",
+                htmx_target(selector)?
+            ))
         }
         "trigger" => {
             let mut words = trimmed.split_whitespace();
             let event = words.next()?;
-            let constructor = match event {
-                "click" => "Htmx.Click".to_string(),
-                "submit" => "Htmx.Submit".to_string(),
-                "change" => "Htmx.Change".to_string(),
-                "input" => "Htmx.Input".to_string(),
-                "load" => "Htmx.Load".to_string(),
-                "revealed" => "Htmx.Revealed".to_string(),
-                "intersect" => "Htmx.Intersect".to_string(),
-                "every" => format!("Htmx.Every({})", duration(words.next()?)?),
-                other
-                    if other
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '-') =>
+            let constructor = match TRIGGERS.iter().find(|(e, _)| *e == event) {
+                Some((_, constructor)) => format!("Htmx.{constructor}"),
+                None if event == "every" => format!("Htmx.Every({})", duration(words.next()?)?),
+                None if event
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '-') =>
                 {
-                    format!("Htmx.Event({})", string(other))
+                    format!("Htmx.Event({})", string(event))
                 }
-                _ => return None,
+                None => return None,
             };
             match words.next() {
                 None => Some(format!("Htmx.trigger({constructor})")),
@@ -768,13 +893,28 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
                 }
             }
         }
-        "select" => Some(format!("Htmx.select({})", string(trimmed))),
-        "confirm" => Some(format!("Htmx.confirm({})", string(value))),
-        "push-url" => Some(format!("Htmx.pushUrl({})", flag(trimmed)?)),
-        "boost" => Some(format!("Htmx.boost({})", flag(trimmed)?)),
-        "swap-oob" => Some(format!("Htmx.swapOob({})", flag(trimmed)?)),
         _ => None,
     }
+}
+
+/// `<hx-partial>` as `Htmx.partial`, when its attributes are a target and
+/// at most a swap that have a typed form.
+fn htmx_partial(attributes: &[(String, Option<String>)], children: String) -> Option<String> {
+    let mut target = None;
+    let mut swap = None;
+    for (name, value) in attributes {
+        let value = value.as_deref()?;
+        match name.as_str() {
+            "hx-target" if target.is_none() => target = Some(htmx_target(value)?),
+            "hx-swap" if swap.is_none() => swap = Some(htmx_swap(value)?),
+            _ => return None,
+        }
+    }
+    let target = target?;
+    Some(match swap {
+        Some(swap) => format!("Htmx.partial({target}, ~swap={swap}, [{children}])"),
+        None => format!("Htmx.partial({target}, [{children}])"),
+    })
 }
 
 /// `300ms` or `2s` as a `Duration.t`.
@@ -794,6 +934,137 @@ fn duration(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hex_syntax::ast::{ItemKind, PatternKind, TypeBody, Visibility};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// The `pub` items of a file of `lib/hex`: values by their path in the
+    /// module (`Standard.id`), and the constructors of each variant type.
+    struct Items {
+        values: BTreeSet<String>,
+        constructors: BTreeMap<String, BTreeSet<String>>,
+    }
+
+    fn pub_items(module: &str) -> Items {
+        let path = format!("{}/../../lib/hex/{module}.hex", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).expect("the library file");
+        let parsed = hex_syntax::parse(&SourceFile::new(&path, text));
+        assert!(parsed.diagnostics.is_empty(), "{module}.hex does not parse");
+        let mut items = Items {
+            values: BTreeSet::new(),
+            constructors: BTreeMap::new(),
+        };
+        fn walk(prefix: &str, list: &[hex_syntax::ast::Item], into: &mut Items) {
+            for item in list {
+                if item.visibility != Visibility::Public {
+                    continue;
+                }
+                match &item.kind {
+                    ItemKind::Let(binding) => {
+                        if let PatternKind::Var(name) = &binding.pattern.kind {
+                            into.values.insert(format!("{prefix}{}", name.text));
+                        }
+                    }
+                    ItemKind::LetDecl { name, .. } => {
+                        into.values.insert(format!("{prefix}{}", name.text));
+                    }
+                    ItemKind::Type(types) => {
+                        for def in &types.defs {
+                            if let TypeBody::Variant(constructors) = &def.body {
+                                into.constructors.insert(
+                                    format!("{prefix}{}", def.name.text),
+                                    constructors.iter().map(|c| c.name.text.clone()).collect(),
+                                );
+                            }
+                        }
+                    }
+                    ItemKind::Module { name, items } => {
+                        walk(&format!("{prefix}{}.", name.text), items, into);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        walk("", &parsed.module.items, &mut items);
+        items
+    }
+
+    fn set(names: impl IntoIterator<Item = String>) -> BTreeSet<String> {
+        names.into_iter().collect()
+    }
+
+    #[test]
+    fn tables_follow_the_library() {
+        // T210: the converter keeps the vocabulary of `Html`, `Attr` and
+        // `Htmx` a second time, in Rust. Each name it writes must be a
+        // `pub` item of `lib/hex`, and each item must be written by it or
+        // listed as left out, so that the two do not drift apart.
+        let html = pub_items("Html");
+        let not_elements = [
+            "text", "raw", "fragment", "node", "toString", "render", "renderTo",
+        ];
+        let elements = set(html
+            .values
+            .iter()
+            .filter(|n| !n.contains('.') && !not_elements.contains(&n.as_str()))
+            .cloned());
+        let written = set(ELEMENTS.iter().chain(VOID_ELEMENTS).map(|e| e.to_string()));
+        assert_eq!(elements, written, "the elements of `Html.hex`");
+
+        let attr = pub_items("Attr");
+        let standard = set(attr
+            .values
+            .iter()
+            .filter_map(|n| n.strip_prefix("Standard."))
+            .map(str::to_string));
+        // `data` and `aria` take the rest of the name; `classList` has no
+        // HTML of its own.
+        let attrs_not_converted = ["classList"];
+        let written = set(STRING_ATTRS
+            .iter()
+            .chain(INT_ATTRS)
+            .chain(FLAG_ATTRS)
+            .copied()
+            .chain(RENAMED_ATTRS.iter().map(|(_, hex)| *hex))
+            .chain(RENAMED_FLAGS.iter().map(|(_, hex)| *hex))
+            .chain(RENAMED_INTS.iter().map(|(_, hex)| *hex))
+            .chain(BOOL_ATTRS.iter().copied())
+            .chain(["data", "aria"])
+            .chain(attrs_not_converted)
+            .map(|n| n.strip_prefix("Attr.").unwrap_or(n).to_string()));
+        assert_eq!(standard, written, "the attributes of `Attr.Standard`");
+
+        let htmx = pub_items("Htmx");
+        let functions = set(htmx
+            .values
+            .iter()
+            .filter(|n| !n.contains('.') && *n != "version")
+            .cloned());
+        let written = set(HTMX_TARGETS
+            .iter()
+            .chain(HTMX_FLAGS)
+            .chain(HTMX_STRINGS)
+            .map(|(_, f)| *f)
+            .chain(["swap", "sync", "trigger", "partial", "inherited", "append"])
+            .chain(HTMX_NOT_CONVERTED.iter().copied())
+            .map(str::to_string));
+        assert_eq!(functions, written, "the functions of `Htmx.hex`");
+        let constructors = |table: &[(&str, &str)], more: &[&str]| {
+            set(table
+                .iter()
+                .map(|(_, c)| c.to_string())
+                .chain(more.iter().map(|c| c.to_string())))
+        };
+        assert_eq!(htmx.constructors["swap"], constructors(SWAPS, &[]));
+        assert_eq!(
+            htmx.constructors["target"],
+            constructors(TARGET_WORDS, &["This", "Id"])
+        );
+        assert_eq!(
+            htmx.constructors["trigger"],
+            constructors(TRIGGERS, &["Every", "Event"])
+        );
+        assert_eq!(htmx.constructors["sync"], constructors(SYNCS, &[]));
+    }
 
     #[test]
     fn entities_and_strings() {

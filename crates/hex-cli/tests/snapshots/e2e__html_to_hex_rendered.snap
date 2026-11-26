@@ -25,4 +25,16 @@ expression: "run.stdout.replace(\"><\", \">\\n<\")"
 <my-widget size="big" hidden>custom</my-widget>
 <script>if (a < b) { go() }</script>
 <p x-on:keydown.escape="open = false" onclick="alert(1)">Bye</p>
+<section hx-confirm:inherited="Sure?" hx-boost:inherited="true" hx-include:append="#extra">
+<input name="q" hx-get="/search" hx-include="closest form" hx-sync="closest form:abort" hx-validate="true" hx-swap="innerMorph">
+<button hx-delete="/todos/1" hx-swap="delete" hx-status:5xx="swap:none" draggable="true">Drop</button>
+<table>
+<col span="2">
+<area shape="rect">
+</table>
+</section>
+<hx-partial hx-target="#count" hx-swap="beforeend">
+<span>5</span>
+</hx-partial>
+<hx-partial id="other">kept as written</hx-partial>
 </div>

@@ -3,10 +3,13 @@
 Aplikasi penerimaan M5 (T146): satu halaman berisi tautan yang disimpan,
 dengan form untuk menambah tautan. Ia memakai:
 
-- halaman `Html` dengan `Htmx` bertipe (route dan target ditulis sekali,
-  untuk halaman dan router), dengan form yang terlipat lewat `details`
-  HTML tanpa skrip, dirender lewat `Http.html`, dengan form yang dibaca
-  `Http.Request.formData`
+- halaman `Html` dengan `Htmx` bertipe untuk htmx 4 (route dan target
+  ditulis sekali, untuk halaman dan router), dengan form yang terlipat
+  lewat `details` HTML tanpa skrip, dirender lewat `Http.html`, dengan
+  form yang dibaca `Http.Request.formData`. htmx 4 juga men-swap jawaban
+  4xx dan 5xx, jadi error-nya HTML (`Html.text`, teks pengunjung
+  di-escape) yang dikirim `Htmx.status` ke `#error`, dan jawaban yang
+  berhasil mengosongkannya lewat `<hx-partial>` (`Htmx.partial`)
   (`src/pages.hex`, `src/app.hex`);
 - `Http.serve` lewat TLS dengan HTTP/2 (`src/main.hex`);
 - driver bawaan `Sqlite` dan `Postgres` (sejak T226, tanpa baris di
