@@ -2416,6 +2416,8 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     cocok dengan dialek skemanya adalah error;
   - di workspace (sesudah T188): dari root untuk semua member, `-p
     <member>` untuk satu, dan nama yang ada di dua paket meminta `-p`.
+  - referensi melingkar antartabel diputuskan lebih dulu (D186), karena
+    urutan `create table` dan foreign key diatur di sini.
 
   Test: snapshot migration untuk tambah, hapus dan ubah kolom, rename,
   index, dan `migrate` yang dijalankan dua kali; dua skema Postgres di

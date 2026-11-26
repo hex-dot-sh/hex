@@ -94,6 +94,7 @@ Masih di sini (2026-11-14):
 | D183 | diputuskan | rincian T181 (join lewat `Query.find`, query dari nilai); `find` memberi `option<'a>`, key `@unique` opsional error |
 | D184 | diputuskan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`); urutan tidak tentu, key `@unique` di T241 |
 | D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
+| D186 | terbuka | referensi melingkar antartabel di `@references` (sebelum T183) |
 
 ---
 
@@ -5919,3 +5920,34 @@ Masih di sini (2026-11-14):
   `_`), dan program boleh menulis namanya sendiri; bentuk argumen nama itu
   diusulkan di T241, karena atribut belum punya argumen bernama.
   Dikerjakan di T241, sebelum T183.
+
+## [2026-11-26] D186. Referensi melingkar antartabel (sebelum T183)
+- **Konteks:** D179 poin 8 mensyaratkan tipe di `@references(t)` sudah
+  dideklarasikan di atas, atau di file lain yang dipakai, karena resolver
+  belum mengenal tipe sebelum deklarasinya. Referensi ke tabelnya sendiri
+  boleh (`@references(comment) parent?: int`). Akibatnya dua tabel yang
+  saling mereferensi, misalnya `user.teamId` ke `team` dan `team.ownerId`
+  ke `user`, tidak bisa ditulis, dan `create table` cukup diurutkan
+  menurut deklarasi. Damaera menanyakannya (2026-11-26). Sekarang
+  jalannya: satu arah saja sebagai `@references`, atau tabel ketiga yang
+  mereferensi keduanya.
+- **Yang dibutuhkan kalau didukung:**
+  - resolver mengenal tipe tabel yang dideklarasikan di bawah dalam file
+    yang sama (dan antarmodul, kalau modul boleh saling memakai);
+  - DDL: Postgres membuat tabel lebih dulu, lalu menambahkan foreign key
+    yang melingkar dengan `alter table ... add foreign key`. SQLite tidak
+    punya perintah itu, tetapi tidak memeriksa tabel tujuan saat `create
+    table`, jadi urutan biasa cukup;
+  - migration (T183): urutan `create`/`drop` dan `alter` untuk lingkaran,
+    dan `drop table` yang melepas foreign key lebih dulu;
+  - satu sisi lingkaran harus opsional (atau `deferrable initially
+    deferred` di Postgres), supaya baris pertama bisa di-insert.
+- **Opsi:**
+  - **(a)** tetap seperti D179: tidak ada lingkaran, dan error untuk tipe
+    di bawah menyarankan arah satu saja atau tabel ketiga;
+  - **(b)** lingkaran dalam satu file, dengan syarat satu sisi opsional;
+    T183 menulis foreign key yang melingkar sesudah `create table`;
+  - **(c)** seperti (b), juga antarfile.
+- **Usulan:** belum ada; diputuskan sebelum T183, karena urutan DDL dan
+  migration diatur di sana.
+- **Status:** terbuka.
