@@ -1,0 +1,91 @@
+// The same benchmark as bench/db/hex, with `Query` in place of `Sql.execute`
+// (T184). Same table, same ids, same workers: only the way the SELECT is
+// written changes. The SQL of a `Query` is a constant made when the program
+// is built, so it should cost no more than the string written by hand.
+
+@deriving(Query.Table)
+@name("world")
+type world = {
+  @primary id: int,
+  randomnumber: int,
+}
+
+let next = (state: int): int => state * 48271 % 2147483647
+
+let one = (db: Sql.t<'d>, state: int): int => {
+  let state = next(state)
+  let id = 1 + state % 10000
+  switch db->Query.first(world->Query.filter(w => w.id == id)) {
+  | Error(e) => panic(Sql.message(e))
+  | Ok(None) => panic(`no world ${id}`)
+  | Ok(Some(w)) => {
+    let _ = w.id
+    let _ = w.randomnumber
+    state
+  }
+  }
+}
+
+let worker = (db: Sql.t<'d>, per: int, seconds: int, seed: int): int => {
+  let mut state = seed
+  for _ in 1 to 20 {
+    for _ in 1 to per { state = one(db, state) }
+  }
+  let mut n = 0
+  let start = Time.now()
+  let limit = Duration.seconds(seconds)
+  while Time.since(start) < limit {
+    for _ in 1 to per { state = one(db, state) }
+    n = n + per
+  }
+  n
+}
+
+let run = (db: Sql.t<'d>, per: int, seconds: int, workers: int): int => {
+  let total = Shared.make(0)
+  Task.scope(s => {
+    let start = (seed: int) => {
+      s->Task.spawn(() => {
+        let n = worker(db, per, seconds, seed)
+        let _ = total->Shared.update(t => t + n)
+      })
+    }
+    for w in 1 to workers { start(w * 997 + 1) }
+  })
+  total->Shared.get
+}
+
+let arg = (args: array<string>, i: int, name: string): string =>
+  switch args->Array.at(i) {
+  | Some(s) => s
+  | None =>
+    panic(
+      `usage: bench-db-hex-query <postgres|sqlite> <single|queries20> <seconds> <workers>; missing ${name}`,
+    )
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let engine = arg(args, 0, "engine")
+  let test = arg(args, 1, "test")
+  let seconds = switch arg(args, 2, "seconds")->Int.parse {
+  | Some(n) if n > 0 => n
+  | _ => panic("seconds must be a positive int")
+  }
+  let workers = switch arg(args, 3, "workers")->Int.parse {
+  | Some(n) if n > 0 => n
+  | _ => panic("workers must be a positive int")
+  }
+  let per = if test == "queries20" { 20 } else { 1 }
+  // The driver is chosen here, and `run` is compiled once for each.
+  if engine == "postgres" {
+    let base = Env.get("DATABASE_URL")->Option.getOr("")
+    let db =
+      Postgres.connect(`${base}?max=${workers}`)->Error.context("connecting")?
+    Console.log(run(db, per, seconds, workers))
+  } else {
+    let path = Env.get("SQLITE_PATH")->Option.getOr("")
+    let db = Sqlite.connect(`sqlite:${path}`)->Error.context("connecting")?
+    Console.log(run(db, per, seconds, workers))
+  }
+  Ok()
+}

@@ -14,8 +14,10 @@
 #                         answers (bench/update/run.sh, T194): Hex against
 #                         Rust (serde, clone) and Go
 #   database queries      Postgres and Sqlite against Go, no HTTP
-#                         (bench/db/run.sh, T136). SKIP_DB=1 leaves this
-#                         out, for a Linux container that has no Docker
+#                         (bench/db/run.sh, T136), and the same two written
+#                         with `Query` against `Sql.execute` (T184).
+#                         SKIP_DB=1 leaves this out, for a Linux container
+#                         that has no Docker
 #
 # Prints a Markdown table, and writes every number to $RESULTS (one
 # `name<TAB>value<TAB>unit` line each) for the regression guard (T81).
@@ -191,6 +193,8 @@ if [[ -z ${SKIP_DB:-} ]]; then
             h=$(value "db.$engine.$test.8.hex.rps")
             g=$(value "db.$engine.$test.8.go.rps")
             echo "| Database $engine, $test, 8 workers (queries/s) | $h | $g (Go) | $(ratio "$h" "$g") |"
+            q=$(value "db.$engine.$test.8.hexq.rps")
+            echo "| Database $engine, $test, 8 workers, Query (queries/s) | $q | $h (Hex Sql.execute) | $(ratio "$q" "$h") |"
         done
     done
 fi

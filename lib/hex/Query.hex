@@ -287,6 +287,21 @@ let gone = db->Query.all(
 */
 pub let delete: query<'a> => query<'a>
 
+// Runs `q` for `mode`. A query built on no other (the usual one) has its
+// text and parameters ready, so they go straight to `Sql.execute` with no
+// pair made for them (T184); the rest are put together by `textOf`.
+let execute = (
+  db: Sql.t<'d>,
+  q: query<'a>,
+  mode: int,
+): result<Sql.resultSet, Sql.sqlError> => {
+  if Array.length(q.queryInner) == 0 {
+    return Sql.execute(db, sqlOf(db, q.queryNumber, mode), q.queryArgs)
+  }
+  let (text, args) = textOf(db, q, mode)?
+  Sql.execute(db, text, args)
+}
+
 /**
 `all(db, q)` runs `q` on `db` and returns its rows.
 
@@ -297,8 +312,7 @@ let list = db->Query.all(users->Query.filter(u => u.age >= 18))?
 ```
 */
 pub let all = (db: Sql.t<'d>, q: query<'a>): result<array<'a>, Sql.sqlError> => {
-  let (text, args) = textOf(db, q, 0)?
-  let found = Sql.execute(db, text, args)?
+  let found = execute(db, q, 0)?
   rowsOf(found)
 }
 
@@ -312,8 +326,7 @@ let user = db->Query.first(users->Query.filter(u => u.id == id))?
 ```
 */
 pub let first = (db: Sql.t<'d>, q: query<'a>): result<option<'a>, Sql.sqlError> => {
-  let (text, args) = textOf(db, q, 1)?
-  let found = Sql.execute(db, text, args)?
+  let found = execute(db, q, 1)?
   let rows: array<'a> = rowsOf(found)?
   Ok(rows->Array.at(0))
 }
@@ -330,8 +343,7 @@ let removed = db->Query.run(
 ```
 */
 pub let run = (db: Sql.t<'d>, q: query<'a>): result<int, Sql.sqlError> => {
-  let (text, args) = textOf(db, q, 2)?
-  let done = Sql.execute(db, text, args)?
+  let done = execute(db, q, 2)?
   Ok(done.rowsAffected)
 }
 
@@ -498,13 +510,12 @@ let isNullAt = (row: array<Sql.value>, i: int): bool =>
   | _ => false
   }
 
-// The value of column `i` of a row, for the readers `rowsOf` writes.
-let cellAt = (
-  row: array<Sql.value>,
-  i: int,
-  column: string,
-): result<Sql.value, Sql.sqlError> =>
+// The value of column `i` of a row, for the readers `rowsOf` writes. The
+// select list is written by the compiler, so a row always has its columns
+// (T184): a missing one reads as NULL, which the column's reader reports,
+// and no `result` is made for each cell of every row.
+let cellAt = (row: array<Sql.value>, i: int): Sql.value =>
   switch row->Array.at(i) {
-  | Some(v) => Ok(v)
-  | None => Error(Sql.Decode(`the row has no value for ${column}`))
+  | Some(v) => v
+  | None => Sql.Null
   }

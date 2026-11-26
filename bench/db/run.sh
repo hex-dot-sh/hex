@@ -11,6 +11,12 @@
 # every call. The pool is the same size as the worker count. `Sqlite` will
 # not open more than 8, so 8 is the default.
 #
+# Hex runs twice: `bench/db/hex` writes the SELECT as a string for
+# `Sql.execute`, and `bench/db/hex-query` is the same program with `Query`
+# (T184). Their SQL is the same text, so they must run alike. The rounds of
+# all languages take turns, so a noisy moment reaches both. With RAW set,
+# every sample is written there as `lang<TAB>engine<TAB>test<TAB>queries/s`.
+#
 # The Postgres container accepts connections without a password
 # (POSTGRES_HOST_AUTH_METHOD=trust). caqti-driver-pgx does not implement
 # SCRAM, and the password check is not part of the timed query loop.
@@ -20,7 +26,7 @@
 # `opam install --deps-only ./bench/db/ocaml`. Node and Bun are included when
 # they are installed (JS=0 leaves them out).
 #
-# With RESULTS_DB set, Hex and Go queries per second are appended as
+# With RESULTS_DB set, Hex, Hex Query and Go queries per second are appended as
 # `name<TAB>value<TAB>unit` lines for bench/suite.sh. The load, the clients
 # and the database share this machine.
 set -euo pipefail
@@ -77,10 +83,14 @@ INSERT INTO world SELECT i, 1 + (abs(random()) % 10000) FROM s;
 PRAGMA wal_checkpoint(TRUNCATE);
 SQL
 
-mkdir -p "$work/hex"
-cp -R "$root/bench/db/hex/src" "$root/bench/db/hex/hex.toml" "$work/hex/"
-(cd "$work/hex" && "$hex" build --release >/dev/null)
-langs=(hex)
+# `hex` writes the SELECT as a string for `Sql.execute`; `hexq` is the same
+# program with `Query` (T184). Their SQL is the same, so they should run alike.
+for variant in hex hex-query; do
+    mkdir -p "$work/$variant"
+    cp -R "$root/bench/db/$variant/src" "$root/bench/db/$variant/hex.toml" "$work/$variant/"
+    (cd "$work/$variant" && "$hex" build --release >/dev/null)
+done
+langs=(hex hexq)
 
 (cd "$root/bench/db/go" && go build -o "$work/db-go" .)
 langs+=(go)
@@ -127,6 +137,7 @@ sample() {
     local runner=(/usr/bin/time -l)
     case $lang in
         hex) runner+=("$work/hex/bench-db-hex") ;;
+        hexq) runner+=("$work/hex-query/bench-db-hex-query") ;;
         go) runner+=("$work/db-go") ;;
         rust) runner+=("$root/bench/db/rust/target/release/db-rust") ;;
         ocaml) runner+=("$root/bench/db/ocaml/_build/default/main.exe") ;;
@@ -176,6 +187,7 @@ rustc_ver=$(rustc --version 2>/dev/null | awk '{print $2}')
 label() {
     case $1 in
         hex) echo "Hex" ;;
+        hexq) echo "Hex Query" ;;
         go) echo "$go_name" ;;
         rust) echo "Rust $rustc_ver" ;;
         ocaml) echo "OCaml $ocaml_ver" ;;
@@ -187,6 +199,8 @@ driver() {
     case $1,$2 in
         hex,postgres) echo "Postgres" ;;
         hex,sqlite) echo "Sqlite" ;;
+        hexq,postgres) echo "Postgres" ;;
+        hexq,sqlite) echo "Sqlite" ;;
         go,postgres) echo "pgx" ;;
         go,sqlite) echo "go-sqlite3" ;;
         rust,postgres) echo "tokio-postgres" ;;
@@ -201,26 +215,35 @@ driver() {
 }
 
 [[ -n ${RESULTS_DB:-} ]] && : >"$RESULTS_DB"
+[[ -n ${RAW:-} ]] && : >"$RAW"
 echo "| Language | Engine | Test | Workers | Queries/s | CPU cores | CPU/query (µs) | RSS (MB) |"
 echo "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"
 for engine in postgres sqlite; do
     for test in single queries20; do
-        for lang in "${langs[@]}"; do
-            : >"$work/samples"
-            for _ in $(seq 1 "$rounds"); do
+        # The rounds are the outer loop, so that a quiet moment or a busy one
+        # reaches every language alike; each language keeps its own samples.
+        for lang in "${langs[@]}"; do : >"$work/samples.$lang"; done
+        for _ in $(seq 1 "$rounds"); do
+            for lang in "${langs[@]}"; do
                 read -r queries user sys rss < <(sample "$lang" "$engine" "$test")
                 awk -v q="$queries" -v u="$user" -v s="$sys" -v r="$rss" -v t="$seconds" 'BEGIN {
                     qps = (t > 0 ? q / t : 0)
                     cpu = (t > 0 ? (u + s) / t : 0)
                     per = (q > 0 ? (u + s) * 1e6 / q : 0)
                     printf "%.0f %.2f %.0f %.0f\n", qps, cpu, per, r / 1048576
-                }' >>"$work/samples"
+                }' >>"$work/samples.$lang"
             done
-            read -r qps cpu per rss < <(sort -n "$work/samples" | sed -n "$(((rounds + 1) / 2))p")
+        done
+        for lang in "${langs[@]}"; do
+            read -r qps cpu per rss < <(sort -n "$work/samples.$lang" | sed -n "$(((rounds + 1) / 2))p")
             echo "| $(label "$lang"), $(driver "$lang" "$engine") | $engine | $test | $workers | $qps | $cpu | $per | $rss |"
-            if [[ -n ${RESULTS_DB:-} && ($lang == hex || $lang == go) ]]; then
+            if [[ -n ${RESULTS_DB:-} && ($lang == hex || $lang == hexq || $lang == go) ]]; then
                 printf 'db.%s.%s.%s.%s.rps\t%s\tqueries/s\n' \
                     "$engine" "$test" "$workers" "$lang" "$qps" >>"$RESULTS_DB"
+            fi
+            # With RAW set, every sample is kept for the A/B report.
+            if [[ -n ${RAW:-} ]]; then
+                awk -v l="$lang" -v e="$engine" -v t="$test" '{ print l "\t" e "\t" t "\t" $1 }' "$work/samples.$lang" >>"$RAW"
             fi
         done
     done

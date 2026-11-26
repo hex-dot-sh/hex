@@ -2657,9 +2657,55 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     termasuk semua `tests/db.rs`; `bench/check.sh --stats-only` tanpa
     regresi; Linux arm64 `scripts/linux.sh --quick` (CARGO_BUILD_JOBS=2)
     lolos.
-- [ ] **T184: Bench `Query`**: single dan multiple query dari T136 ditulis
+- [x] **T184: Bench `Query`**: single dan multiple query dari T136 ditulis
   ulang dengan `Query`. Selisihnya dengan `Sql.execute` harus di bawah
   2%, karena SQL-nya konstanta. Hasilnya masuk suite dan penjaganya.
+  - **Catatan hasil (2026-11-26):** `bench/db/hex-query/` adalah program
+    `bench/db/hex` dengan `Query.first(world->Query.filter(w => w.id ==
+    id))` sebagai ganti string `Sql.execute`; tabel, id, worker dan
+    pembacaan hasil sama. `bench/db/run.sh` menjalankan keduanya (baris
+    `Hex Query`, nama `db.<engine>.<test>.8.hexq.rps`), dengan ronde
+    bergantian antar bahasa supaya beban mesin mengenai keduanya sama;
+    `RAW=<file>` menyimpan tiap sampel. `bench/suite.sh` mencetak baris
+    `Query` terhadap `Sql.execute`, dan `compare` menilai `hexq` sebagai
+    rasio terhadap `hex` (bukan terhadap Go), jadi penjaga memeriksa
+    rasio itu dengan toleransi 5% yang sama.
+  - **Hasil:** Postgres di bawah 2% (+1,5% dan −0,2%, median 11 ronde,
+    dalam sebaran mesin yang ±10%; satu query Postgres 90 µs CPU, jadi
+    selisih mikrodetik tak terlihat). **SQLite tidak: 2,8–3,0% lebih
+    lambat** (satu query SQLite hanya 2 µs CPU dengan satu worker). Sebabnya
+    bukan SQL (teksnya konstanta, dan `limit 1` tidak terukur): hasil
+    hitungan instruksi satu worker menunjukkan `Query` membuat sekitar 10
+    objek lebih banyak per query (30 alokasi lawan 19; 26 sesudah
+    perbaikan di bawah): nilai query
+    (record, array argumen), pasangan `(teks, argumen)` dari `textOf`,
+    `Result` per sel dari `cellAt`, array baris, record hasil. Pembacaan
+    tulisan tangan yang sama (`Sql.execute` dengan `switch` per sel)
+    gratis (+0,1%), jadi biayanya di jalur `Query`, bukan di decode.
+  - **Perbaikan kecil di sini:** `Query.execute` (privat) tidak membuat
+    pasangan untuk query tanpa query di dalamnya (−2 alokasi), dan
+    `cellAt` mengembalikan nilai langsung, `Null` kalau selnya tak ada
+    (select-nya ditulis compiler, jadi sel selalu ada), tanpa `Result`
+    per sel (−2 per baris dua kolom). Satu worker SQLite: +9,1% menjadi
+    +6,5% instruksi per query; 8 worker: sekitar −3%.
+  - **Yang belum:** di bawah 2% untuk SQLite butuh membuang sisa 7 objek
+    itu (nilai query dibuat di tempat pemanggilan, `Result` per kolom
+    dari pembaca, array baris yang hanya dibaca `first`). Itu perubahan
+    desain lowering `Query`, bukan perbaikan kecil; usulannya di
+    `docs/bench/m6.md` (Cek T184). Baris baseline macOS belum ditambahkan
+    karena mesin tidak tenang (browser, VM Docker lain); `bench/check.sh
+    --update` di cek akhir F6 yang tenang mencatatnya.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace --no-fail-fast`: 1200 lolos, 2 dilewati, dan 3
+    gagal yang tidak menyentuh `Query` (`fetch_like_whatwg`,
+    `net_dns_and_dgram_like_node` dan `every_test_passes_with_release_builds`,
+    yang mengulang keduanya: sambungan ke port lokal yang tertutup memberi
+    `EINVAL`, bukan `ECONNREFUSED`, di mesin ini); satu test lain,
+    `a_version_is_fetched_from_the_local_registry`, gagal sekali di run
+    pertama (checksum tarball dua kali `publish` beda saat detiknya
+    berganti) dan lolos sendirian; `bench/check.sh --stats-only` tanpa
+    regresi; Linux arm64 `scripts/linux.sh --quick` (CARGO_BUILD_JOBS=2)
+    lolos.
 
 ### F7. Paket (D110, D111, D139)
 

@@ -444,8 +444,7 @@ impl Builder<'_, '_> {
             self.cx.unsupported("`Query.cellAt`", "T180", at);
             return self.unit();
         };
-        let cell = self.let_(Ty::Obj, Value::Call(cell_at, vec![VarId(1), index, name]));
-        let cell = self.ok_or_return(cell, Ty::Obj);
+        let cell = self.let_(Ty::Obj, Value::Call(cell_at, vec![VarId(1), index]));
         let reader = self.cx.sql_codec(Role::Read, &ty, at);
         let read = self.let_(Ty::Obj, Value::Call(reader, vec![cell, name]));
         let stored = self.cx.ty(&ty, at);

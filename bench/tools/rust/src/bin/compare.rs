@@ -16,6 +16,10 @@
 //!   regression. A mimalloc row is named `trees.rust.mimalloc.ms` (T194):
 //!   it is a reference, and it does not replace `trees.rust.ms` as the
 //!   number `trees.hex.ms` is judged against.
+//! - A `hexq` row is the database bench written with `Query` (T184). Its
+//!   reference is the same row written with `Sql.execute`, `db.….hex.rps`,
+//!   so it is judged as its ratio to that: the SQL of both is the same
+//!   text, and the ratio is what must hold.
 //!
 //! Prints a table, then the names that regressed, one per line after
 //! `regressed:`; exits with 1 when any did.
@@ -99,6 +103,12 @@ fn is_reference(name: &str) -> bool {
 /// The reference of a Hex number: `x.hex.u` has `x.rust.u`, or else `x.go.u`.
 /// `trees.rust.ms` wins over `trees.rust.mimalloc.ms`, which is a different name.
 fn reference_of(name: &str, table: &BTreeMap<String, Value>) -> Option<f64> {
+    if name.contains(".hexq.") {
+        return table
+            .get(&name.replace(".hexq.", ".hex."))
+            .map(|v| v.value)
+            .filter(|v| *v > 0.0);
+    }
     let (before, after) = name.split_once(".hex.")?;
     ["rust", "go"]
         .iter()
@@ -276,5 +286,37 @@ mod tests {
         table.insert("update.64.go.rps".into(), v(40_000.0, "req/s"));
         assert_eq!(reference_of("trees.hex.ms", &table), Some(100.0));
         assert_eq!(reference_of("update.64.hex.rps", &table), Some(50_000.0));
+    }
+
+    #[test]
+    fn a_query_row_is_judged_against_the_sql_row() {
+        let mut table = BTreeMap::new();
+        table.insert(
+            "db.sqlite.single.8.hex.rps".into(),
+            v(800_000.0, "queries/s"),
+        );
+        table.insert(
+            "db.sqlite.single.8.hexq.rps".into(),
+            v(790_000.0, "queries/s"),
+        );
+        table.insert(
+            "db.sqlite.single.8.go.rps".into(),
+            v(900_000.0, "queries/s"),
+        );
+        assert_eq!(
+            reference_of("db.sqlite.single.8.hexq.rps", &table),
+            Some(800_000.0)
+        );
+        assert_eq!(
+            reference_of("db.sqlite.single.8.hex.rps", &table),
+            Some(900_000.0)
+        );
+        assert!(!is_reference("db.sqlite.single.8.hexq.rps"));
+        let mut lone = BTreeMap::new();
+        lone.insert(
+            "db.sqlite.single.8.hexq.rps".into(),
+            v(790_000.0, "queries/s"),
+        );
+        assert_eq!(reference_of("db.sqlite.single.8.hexq.rps", &lone), None);
     }
 }
