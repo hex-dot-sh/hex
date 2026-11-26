@@ -98,7 +98,7 @@ Masih di sini (2026-11-14):
 | D186 | diputuskan | referensi melingkar antartabel di `@references`: boleh dalam satu file, dengan satu sisi opsional (T183 selesai) |
 | D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` (T183 selesai) |
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
-| D189 | diusulkan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; empat pertanyaan |
+| D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; sisa di T242 |
 
 ---
 
@@ -6423,4 +6423,13 @@ Masih di sini (2026-11-14):
     seperti nama index (D187 poin 2), atau nama constraint ditulis di
     snapshot.
   - **(d)** Label file dibuat otomatis. Perlu `--name` untuk label sendiri?
-- **Status:** diusulkan (dikerjakan di T183, 2026-11-26).
+- **Status:** diputuskan (Damaera, 2026-11-26): rincian 1–9 seperti
+  yang dikerjakan di T183. (a) hanya per item: `--allow-loss
+  <tabel>[.kolom]`, boleh diulang, tanpa flag untuk semuanya. (b)
+  referensi ke tabelnya sendiri harus opsional, seperti lingkaran (D186);
+  field wajib adalah error dengan bantuan `parent?: int`. (c) nama
+  constraint buatan yang lebih dari 63 byte adalah error di derive,
+  seperti nama index (D187 poin 2), dengan bantuan memendekkan nama
+  tabel atau kolom. (d) `hex db generate --name <label>` memberi label
+  file sendiri, dengan huruf yang sama dengan nama skema; tanpa itu label
+  dibuat otomatis. (b)–(d) dikerjakan di T242, sebelum T228.

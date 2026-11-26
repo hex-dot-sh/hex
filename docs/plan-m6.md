@@ -2536,6 +2536,19 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     PostgreSQL 17 lolos, termasuk `tests/db.rs`. Codegen dan runtime tidak
     tersentuh (`hex-types`, `hex-cli`, `lib/hex`, test dan dokumentasi),
     jadi `bench/check.sh --stats-only` dan cek Linux tidak perlu.
+- [ ] **T242: Sisa D189** (sesudah T183, sebelum T228):
+  - `@references` ke tabelnya sendiri dengan field wajib adalah error di
+    field-nya, dengan bantuan menulisnya opsional (`parent?: int`), sama
+    seperti lingkaran tanpa field opsional (D186);
+  - nama constraint buatan (unique, foreign key, check, primary key) yang
+    lebih dari 63 byte adalah error di derive, seperti nama index;
+  - `hex db generate --name <label>` memberi label file migration
+    (`0003_<label>.sql`); label yang tidak valid adalah error yang
+    menyebut huruf yang boleh.
+
+  Test: snapshot error untuk kedua error baru, dan snapshot nama file
+  dengan dan tanpa `--name`. Stdlib §6 menyebut `--name` dan aturan
+  referensi ke diri sendiri.
 - [ ] **T228: `Query.migrate`** (D140 rincian 8–10), sesudah T183:
   - `Query.migrate(db, schema)` bertipe `(Sql.t<'d>, Query.schema<'d>)
     => result<unit, Sql.sqlError>`;
