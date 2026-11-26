@@ -1,0 +1,43 @@
+---
+source: crates/hex-cli/tests/db.rs
+expression: errors
+---
+$ hex db migrate lite --url postgres://app@db/app (1)
+hex db: the schema `lite` is for SQLite, and the URL (`postgres:...`) is a Postgres one; give the URL of a SQLite database, as `sqlite:app.db` or `file:app.db`
+
+$ hex db migrate pg --url sqlite:dev.db (1)
+hex db: the schema `pg` is for Postgres, and the URL (`sqlite:...`) is a SQLite one; give the URL of a Postgres database, as `postgres://user:password@host/database`
+
+$ hex db push pg --url mysql://app@db/app (1)
+hex db: `mysql:` is no URL of a database hex db knows: a Postgres URL starts with `postgres://`, a SQLite one with `sqlite:` or `file:`
+
+$ hex db migrate --url sqlite:dev.db (2)
+hex db: the package has several schemas, so name one: `lite`, `pg`
+usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db migrate lite (2)
+hex db: give the database's URL with `--url`, or in `DATABASE_URL`
+usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db migrate other --url sqlite:dev.db (1)
+hex db: the package `app` has no schema `other`; its schemas are `lite`, `pg`
+
+$ hex db generate --url sqlite:dev.db (2)
+hex db: `hex db generate` reads no database; `--url` is for migrate and push
+usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more
+
+$ hex db generate lite --rename users (2)
+hex db: `--rename users` names no new name; write `--rename old=new`, as `--rename users=accounts` or `--rename users.email=users.mail`
+usage: hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+       hex db migrate [<schema>] [--url <url>]
+       hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+run `hex db --help` for more

@@ -35,6 +35,21 @@ pub(crate) struct Package {
 /// `Ok(None)` means there is no manifest. A manifest that cannot be read
 /// or that does not describe a program is printed and returned as `Err`.
 pub(crate) fn load(dir: &Path) -> Result<Option<Package>, u8> {
+    let Some((name, mounts)) = read(dir)? else {
+        return Ok(None);
+    };
+    let main = dir.join("src").join("main.hex");
+    if !main.is_file() {
+        eprintln!("hex: package `{name}` has no `src/main.hex`; add it, with `pub let main`");
+        return Err(FAILED);
+    }
+    Ok(Some(Package { name, main, mounts }))
+}
+
+/// The name and the mounts of the package in `dir`, if `dir/hex.toml`
+/// exists, whether or not it has `src/main.hex`: `hex db` reads the
+/// schemas of a package that is a library too (D140 point 10).
+pub(crate) fn read(dir: &Path) -> Result<Option<(String, Mounts)>, u8> {
     let path = dir.join("hex.toml");
     if !path.exists() {
         return Ok(None);
@@ -69,19 +84,7 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Package>, u8> {
         Ok(mounts) => mounts,
         Err(files) => return Err(show(&files)),
     };
-    let main = dir.join("src").join("main.hex");
-    if !main.is_file() {
-        eprintln!(
-            "hex: package `{}` has no `src/main.hex`; add it, with `pub let main`",
-            parsed.name
-        );
-        return Err(FAILED);
-    }
-    Ok(Some(Package {
-        name: parsed.name,
-        main,
-        mounts,
-    }))
+    Ok(Some((parsed.name, mounts)))
 }
 
 fn show(files: &[ManifestFile]) -> u8 {

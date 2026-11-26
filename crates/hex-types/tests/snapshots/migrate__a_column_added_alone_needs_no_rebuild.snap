@@ -1,0 +1,8 @@
+---
+source: crates/hex-types/tests/migrate.rs
+expression: "migration(BASE, &after, &Renames::default())"
+---
+-- Postgres
+alter table "users" add column "bio" text collate "C";
+-- SQLite
+alter table "users" add column "bio" text;

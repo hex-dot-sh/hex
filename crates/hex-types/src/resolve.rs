@@ -1020,6 +1020,11 @@ struct Resolver<'a> {
     /// A stdlib module is being read for the stdlib while the program has
     /// a module of the same name (`net.hex` and `Net`): it is kept apart.
     std_copy: bool,
+    /// For each list of items being resolved, the types the attributes of
+    /// its derives name (`@Query.Table.references(team)`), resolved after
+    /// the last item, so a table may name one declared below it in the
+    /// same file (D186).
+    deferred_types: Vec<Vec<Path>>,
 }
 
 /// What `self` names in a type.
@@ -1096,6 +1101,7 @@ impl<'a> Resolver<'a> {
             root_is_test: false,
             loading_prelude: false,
             std_copy: false,
+            deferred_types: Vec::new(),
         }
     }
 
@@ -2544,8 +2550,12 @@ impl<'a> Resolver<'a> {
         for item in items {
             self.collect_later(item);
         }
+        self.deferred_types.push(Vec::new());
         for item in items {
             self.item(item, top_level);
+        }
+        for path in self.deferred_types.pop().expect("pushed above") {
+            self.use_path(Ns::Type, &path);
         }
         self.scopes.pop().expect("pushed above").members()
     }
@@ -2838,7 +2848,8 @@ impl<'a> Resolver<'a> {
 
     /// The arguments of `decorator`, an attribute of the derive `derive`,
     /// that name a type (`ArgKind::Type`), as `user` in
-    /// `@Query.Table.references(user)`: resolved as types are.
+    /// `@Query.Table.references(user)`: resolved as types are, after the
+    /// last item of the list, so the type may be declared below (D186).
     fn type_args(&mut self, decorator: &Decorator, derive: DefId) {
         let Some(derive) = self.res.derive_of(derive) else {
             return;
@@ -2852,7 +2863,11 @@ impl<'a> Resolver<'a> {
         };
         for (arg, kind) in decorator.args.iter().flatten().zip(kinds) {
             if let (AttrArg::Type, ExprKind::Var(path)) = (kind, &arg.kind) {
-                self.use_path(Ns::Type, path);
+                // Named once the list of items is read (D186).
+                match self.deferred_types.last_mut() {
+                    Some(deferred) => deferred.push(path.clone()),
+                    None => self.use_path(Ns::Type, path),
+                }
             }
         }
     }

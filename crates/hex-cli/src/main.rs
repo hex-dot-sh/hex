@@ -1,5 +1,5 @@
-//! The `hex` command: build, dev, test, prof, fmt, `html-to-hex`, and `lsp` for
-//! editors. `build`
+//! The `hex` command: build, dev, test, prof, db, fmt, `html-to-hex`, and `lsp`
+//! for editors. `build`
 //! and `dev` also run in a package directory (D45), `test` only there.
 //!
 //! Every command exits with 0 when it worked, 1 when the program has errors
@@ -11,6 +11,7 @@ use std::process::ExitCode;
 mod add;
 mod build;
 mod cli;
+mod db;
 mod dev;
 mod doc;
 mod fmt;
@@ -32,6 +33,7 @@ Usage:
                                      Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-v] [-run <pattern>]     Run the package's tests
+  hex db generate|migrate|push       Write and run the migrations of schemas
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry
@@ -60,6 +62,7 @@ fn main() -> ExitCode {
         Some("test") => test::run(&args[1..]),
         Some("prof") => prof::run(&args[1..]),
         Some("doc") => doc::run(&args[1..]),
+        Some("db") => db::run(&args[1..]),
         Some("publish") => publish::run(&args[1..]),
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
@@ -70,6 +73,7 @@ fn main() -> ExitCode {
             Some("test") => cli::help(test::HELP),
             Some("prof") => cli::help(prof::HELP),
             Some("doc") => cli::help(doc::HELP),
+            Some("db") => cli::help(db::HELP),
             Some("publish") => cli::help(publish::HELP),
             Some("fmt") => cli::help(fmt::HELP),
             Some("html-to-hex") => cli::help(html_to_hex::HELP),

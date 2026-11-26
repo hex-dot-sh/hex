@@ -1,0 +1,1596 @@
+//! `hex db`: the migrations of a package's schemas (T183; D102, D140
+//! points 6, 7 and 11).
+//!
+//! A schema is `Postgres.schema("name", [tables])` or `Sqlite.schema` at
+//! the top of a module of the package. Its migrations are numbered SQL
+//! files in `migrations/<name>/`, beside `snapshot.json`, the tables they
+//! add up to.
+//!
+//! - `generate` compares each schema with its snapshot
+//!   (`hex_types::query::migrate`) and writes the next file and the new
+//!   snapshot. A table or column gone beside a new one may be a rename,
+//!   which is asked in a terminal or given with `--rename old=new`; a
+//!   change that loses data is asked too, or given with `--allow-loss`.
+//!   Without a terminal, neither is assumed (D189). `--check` writes
+//!   nothing and fails when a schema changed without a migration.
+//! - `migrate` runs the files a database has not run, each in a
+//!   transaction with the row that records it in `hex_migrations`, under
+//!   `<package>/<name>`.
+//! - `push` makes a development database match the schema without files,
+//!   from the tables it pushed last (kept in `hex_push`), or from the
+//!   snapshot when the database ran every migration.
+//!
+//! The database is reached through a small Hex program that `hex db`
+//! writes and builds once per dialect in `target/db/`, on the drivers of
+//! `hex/postgres` and `hex/sqlite` ([`RUNNER`]).
+
+use std::io::{BufRead, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use hex_codegen::backend::Opt;
+use hex_syntax::{Diagnostic, SourceFile};
+use hex_types::check::{SchemaDialect, SchemaInfo};
+use hex_types::query::dialect::{self, Dialect, Postgres, Sqlite};
+use hex_types::query::migrate::{
+    self, Diff, Renames, SnapColumn, SnapIndex, SnapReference, SnapTable, Snapshot,
+};
+use hex_types::{check, resolve_modules, Checked, DefId, Modules, PackageLoader, Resolution};
+use serde_json::{json, Value};
+
+use crate::build;
+use crate::cli::{self, FAILED};
+use crate::package;
+
+const USAGE: &str = "hex db generate [<schema>] [--check] [--rename <old>=<new>] \
+                     [--allow-loss <item>]\n       hex db migrate [<schema>] [--url <url>]\n       \
+                     hex db push [<schema>] [--url <url>] [--rename <old>=<new>] \
+                     [--allow-loss <item>]";
+
+pub const HELP: &str = "\
+hex db - the migrations of the package's schemas
+
+Usage:
+  hex db generate [<schema>] [--check] [--rename <old>=<new>] [--allow-loss <item>]
+  hex db migrate [<schema>] [--url <url>]
+  hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
+
+A schema is `Postgres.schema(\"name\", [tables])` or `Sqlite.schema` at the
+top of a module of the package. Its migrations are numbered SQL files in
+`migrations/<name>/`, beside `snapshot.json`, the tables they add up to;
+commit them all. A file may be edited by hand, for instance to fill a
+table.
+
+generate  Compares each schema, or the one named, with its snapshot and
+          writes the next migration. A table or column that is gone beside
+          a new one may be a rename: in a terminal you are asked, and
+          `--rename old=new` says so (`users=accounts`, or
+          `users.email=users.mail` for a column). A change that loses data
+          (a dropped table or column, a column of another type) is asked
+          too, or accepted with `--allow-loss users` or
+          `--allow-loss users.age`. Without a terminal neither is assumed.
+          It warns of a table in no schema, and of a column that
+          references a table without an index.
+          --check   Write nothing; fail when a schema changed and no
+                    migration says so
+migrate   Runs the migrations a database has not run yet, in order, each in
+          a transaction, and records them in its table `hex_migrations` as
+          `<package>/<schema>`. Running it again does nothing.
+push      Makes a development database match the schema without writing
+          files, and records what it pushed in `hex_push`.
+
+The URL is `--url`, or `DATABASE_URL`: `postgres://user:password@host/db`
+for a Postgres schema, `sqlite:app.db` or `file:app.db` for SQLite. It is
+never written in `hex.toml`. `<schema>` may be left out when the package
+has one. The database is reached through a program that `hex db` builds
+in `target/db/`.
+";
+
+pub fn run(args: &[String]) -> ExitCode {
+    if cli::wants_help(args) {
+        return cli::help(HELP);
+    }
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(message) => return cli::usage_error("db", &message, USAGE),
+    };
+    match options.command.as_str() {
+        "generate" | "migrate" | "push" => {}
+        "" => return cli::usage_error("db", "give a command: generate, migrate or push", USAGE),
+        other => {
+            return cli::usage_error(
+                "db",
+                &format!("unknown command `{other}`; the commands are generate, migrate and push"),
+                USAGE,
+            )
+        }
+    }
+    let package = match load(Path::new(".")) {
+        Ok(package) => package,
+        Err(status) => return ExitCode::from(status),
+    };
+    let done = match options.command.as_str() {
+        "generate" => generate(&package, &options),
+        "migrate" => migrate_command(&package, &options),
+        _ => push(&package, &options),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Failure::Usage(message)) => cli::usage_error("db", &message, USAGE),
+        Err(Failure::Failed(message)) => {
+            if !message.is_empty() {
+                eprintln!("hex db: {message}");
+            }
+            ExitCode::from(FAILED)
+        }
+    }
+}
+
+enum Failure {
+    /// A wrong command line.
+    Usage(String),
+    /// What could not be done; empty when it was printed already.
+    Failed(String),
+}
+
+fn failed(message: impl Into<String>) -> Failure {
+    Failure::Failed(message.into())
+}
+
+/// The command line of `hex db`.
+#[derive(Debug, Default)]
+struct Options {
+    command: String,
+    schema: Option<String>,
+    check: bool,
+    url: Option<String>,
+    renames: Vec<(String, String)>,
+    allowed: Vec<String>,
+}
+
+impl Options {
+    fn parse(args: &[String]) -> Result<Options, String> {
+        let mut options = Options::default();
+        let mut rest = args.iter();
+        let value = |name: &str, next: Option<&String>, example: &str| match next {
+            Some(v) if !v.starts_with("--") => Ok(v.clone()),
+            _ => Err(format!("`{name}` needs a value, as in `{name} {example}`")),
+        };
+        while let Some(arg) = rest.next() {
+            let (flag, inline) = match arg.split_once('=') {
+                Some((flag, v)) if flag.starts_with("--") => (flag, Some(v.to_string())),
+                _ => (arg.as_str(), None),
+            };
+            match flag {
+                "--check" if inline.is_none() => options.check = true,
+                "--url" => {
+                    let v = match inline {
+                        Some(v) => v,
+                        None => value("--url", rest.next(), "postgres://localhost/app")?,
+                    };
+                    options.url = Some(v);
+                }
+                "--rename" => {
+                    let v = match inline {
+                        Some(v) => v,
+                        None => value("--rename", rest.next(), "users=accounts")?,
+                    };
+                    let Some((old, new)) = v.split_once('=') else {
+                        return Err(format!(
+                            "`--rename {v}` names no new name; write `--rename old=new`, as \
+                             `--rename users=accounts` or `--rename users.email=users.mail`"
+                        ));
+                    };
+                    options.renames.push((old.to_string(), new.to_string()));
+                }
+                "--allow-loss" => {
+                    let v = match inline {
+                        Some(v) => v,
+                        None => value("--allow-loss", rest.next(), "users.age")?,
+                    };
+                    options.allowed.push(v);
+                }
+                _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`")),
+                _ if options.command.is_empty() => options.command = arg.clone(),
+                _ if options.schema.is_none() => options.schema = Some(arg.clone()),
+                _ => return Err(format!("unexpected argument `{arg}`")),
+            }
+        }
+        let command = options.command.as_str();
+        if options.check && command != "generate" {
+            return Err("`--check` is for `hex db generate`".to_string());
+        }
+        if options.url.is_some() && command == "generate" {
+            return Err(
+                "`hex db generate` reads no database; `--url` is for migrate and push".into(),
+            );
+        }
+        if command == "migrate" && (!options.renames.is_empty() || !options.allowed.is_empty()) {
+            return Err(
+                "`hex db migrate` runs the files as written; `--rename` and `--allow-loss` are \
+                 for generate and push"
+                    .to_string(),
+            );
+        }
+        Ok(options)
+    }
+}
+
+/// A package, checked, with its schemas.
+struct Loaded {
+    name: String,
+    res: Resolution,
+    checked: Checked,
+    files: Vec<SourceFile>,
+    /// The package's own schemas, in the order checked.
+    schemas: Vec<SchemaInfo>,
+}
+
+impl Loaded {
+    fn render(&self, diagnostic: &Diagnostic) -> String {
+        let files: Vec<&SourceFile> = self.files.iter().collect();
+        diagnostic.render_files(&files)
+    }
+
+    /// The schema the command line names, or the package's only one.
+    fn chosen(&self, options: &Options) -> Result<Vec<&SchemaInfo>, Failure> {
+        let names = || {
+            let names: Vec<String> = self
+                .schemas
+                .iter()
+                .map(|s| format!("`{}`", s.name))
+                .collect();
+            names.join(", ")
+        };
+        if self.schemas.is_empty() {
+            return Err(failed(format!(
+                "the package `{}` has no schema; write one at the top of a module, as \
+                 `pub let schema = Postgres.schema(\"main\", [users])`",
+                self.name
+            )));
+        }
+        match &options.schema {
+            Some(name) => match self.schemas.iter().find(|s| &s.name == name) {
+                Some(schema) => Ok(vec![schema]),
+                None => Err(failed(format!(
+                    "the package `{}` has no schema `{name}`; its schemas are {}",
+                    self.name,
+                    names()
+                ))),
+            },
+            None if options.command == "generate" || self.schemas.len() == 1 => {
+                Ok(self.schemas.iter().collect())
+            }
+            None => Err(Failure::Usage(format!(
+                "the package has several schemas, so name one: {}",
+                names()
+            ))),
+        }
+    }
+
+    fn dialect(schema: &SchemaInfo) -> &'static dyn Dialect {
+        match schema.dialect {
+            SchemaDialect::Postgres => &Postgres,
+            SchemaDialect::Sqlite => &Sqlite,
+        }
+    }
+
+    /// The tables of `schema` as a snapshot.
+    fn snapshot(&self, schema: &SchemaInfo) -> Snapshot {
+        let tables: Vec<_> = (schema.tables.iter())
+            .filter_map(|t| self.checked.tables.get(t))
+            .collect();
+        Snapshot::of(Self::dialect(schema), &tables)
+    }
+
+    /// Whether `def` is written in this package, not a dependency.
+    fn own(&self, def: DefId) -> bool {
+        let file = self.res.def(def).file;
+        (self.res.files.iter())
+            .find(|f| f.id == file)
+            .is_some_and(|f| f.path.len() == 1)
+            && !self.res.stdlib_files.contains(&file)
+    }
+
+    /// A warning at the type `def`.
+    fn warn_at(&self, def: DefId, message: String, help: String) {
+        match self.res.def(def).span {
+            Some(span) => {
+                let warning = Diagnostic::warning(message, span).with_help(help);
+                eprint!("{}", self.render(&warning));
+                eprintln!();
+            }
+            None => eprintln!("hex db: warning: {message}"),
+        }
+    }
+
+    /// The tables of the package that no schema lists (D140 point 6).
+    fn warn_unlisted(&self) {
+        let mut ids: Vec<DefId> = (self.checked.tables.keys())
+            .filter(|id| self.own(**id))
+            .filter(|id| !self.checked.schemas.iter().any(|s| s.tables.contains(id)))
+            .copied()
+            .collect();
+        ids.sort_by_key(|id| id.0);
+        for id in ids {
+            let table = &self.checked.tables[&id].name;
+            self.warn_at(
+                id,
+                format!("the table `{table}` is in no schema"),
+                "list it in the schema of its database, as `Postgres.schema(\"main\", [..., \
+                 table])`, so `hex db generate` writes its migrations"
+                    .to_string(),
+            );
+        }
+    }
+
+    /// The columns of `schema` that reference a table and have no index
+    /// (D185 (c)).
+    fn warn_unindexed(&self, schema: &SchemaInfo, snapshot: &Snapshot) {
+        for (table, column) in migrate::unindexed_references(snapshot) {
+            let Some(&id) = (schema.tables.iter())
+                .find(|id| self.checked.tables.get(id).is_some_and(|t| t.name == table))
+            else {
+                continue;
+            };
+            let field = (self.checked.tables[&id].columns.iter())
+                .find(|c| c.name == column)
+                .map_or(column.clone(), |c| c.field.clone());
+            self.warn_at(
+                id,
+                format!("the column `{table}.{column}` references a table and has no index"),
+                format!(
+                    "write `@index` on `{field}`: a join on it and a delete of the row it \
+                     references read the whole table without one"
+                ),
+            );
+        }
+    }
+}
+
+/// Reads and checks the package in `dir`: every module of its `src/`.
+fn load(dir: &Path) -> Result<Loaded, u8> {
+    let Some((name, mounts)) = package::read(dir)? else {
+        eprintln!("hex db: run it in a package, a directory with `hex.toml`");
+        return Err(cli::USAGE);
+    };
+    let src = dir.join("src");
+    let listed = Modules::read(&src);
+    let shown = src.strip_prefix(".").unwrap_or(&src);
+    let mut misnamed = listed.old_test_errors(shown);
+    misnamed.extend(listed.twice_errors(shown));
+    if !misnamed.is_empty() {
+        for error in &misnamed {
+            eprintln!("hex: {error}");
+        }
+        return Err(FAILED);
+    }
+    let modules: Vec<Vec<String>> = listed.names().map(|m| vec![m.to_string()]).collect();
+    let root = SourceFile::new("<db>", "");
+    let mut loader = PackageLoader::new(src.clone(), &mounts);
+    let res = resolve_modules(&root, &mut loader, &modules);
+    let checked = check(
+        &hex_syntax::ast::SourceModule {
+            doc: None,
+            items: Vec::new(),
+        },
+        &res,
+    );
+    let files: Vec<SourceFile> = std::iter::once(root)
+        .chain(res.files.iter().map(|f| f.file.clone()))
+        .collect();
+    {
+        let shown: Vec<&SourceFile> = files.iter().collect();
+        let diagnostics: Vec<&Diagnostic> =
+            res.diagnostics.iter().chain(&checked.diagnostics).collect();
+        let errors = build::report(&diagnostics, &shown);
+        if errors > 0 {
+            let plural = if errors == 1 { "error" } else { "errors" };
+            eprintln!("hex db: could not check the package `{name}` ({errors} {plural})");
+            return Err(FAILED);
+        }
+    }
+    let schemas = (checked.schemas.iter())
+        .filter(|s| s.package.is_empty())
+        .cloned()
+        .collect();
+    Ok(Loaded {
+        name,
+        res,
+        checked,
+        files,
+        schemas,
+    })
+}
+
+/// The folder of the migrations of `schema`.
+fn folder(schema: &SchemaInfo) -> PathBuf {
+    Path::new("migrations").join(&schema.name)
+}
+
+/// The migration files of `dir`, `0001_init.sql` and on, in order: their
+/// names without `.sql`, and their paths.
+fn migration_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, Failure> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(failed(format!(
+                "cannot read `{}`: {}",
+                dir.display(),
+                cli::io_text(&e)
+            )))
+        }
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".sql") else {
+            continue;
+        };
+        if stem.len() > 5
+            && stem.as_bytes()[..4].iter().all(u8::is_ascii_digit)
+            && stem.as_bytes()[4] == b'_'
+        {
+            files.push((stem.to_string(), entry.path()));
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// The snapshot in `dir`, or an empty one before the first migration.
+fn read_snapshot(dir: &Path, schema: &SchemaInfo) -> Result<Snapshot, Failure> {
+    let path = dir.join("snapshot.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if !migration_files(dir)?.is_empty() {
+                return Err(failed(format!(
+                    "`{}` has migrations and no `snapshot.json`; restore it from version \
+                     control, as `hex db generate` compares the schema with it",
+                    dir.display()
+                )));
+            }
+            return Ok(Snapshot::default());
+        }
+        Err(e) => {
+            return Err(failed(format!(
+                "cannot read `{}`: {}",
+                path.display(),
+                cli::io_text(&e)
+            )))
+        }
+    };
+    let value: Value = serde_json::from_str(&text).map_err(|e| {
+        failed(format!(
+            "`{}` is not JSON ({e}); restore it from version control",
+            path.display()
+        ))
+    })?;
+    snapshot_from_json(&value, schema).map_err(|why| {
+        failed(format!(
+            "`{}` is not a snapshot of hex db: {why}; restore it from version control",
+            path.display()
+        ))
+    })
+}
+
+fn dialect_key(dialect: SchemaDialect) -> &'static str {
+    match dialect {
+        SchemaDialect::Postgres => "postgres",
+        SchemaDialect::Sqlite => "sqlite",
+    }
+}
+
+/// `snapshot` as `snapshot.json` holds it (D189).
+fn snapshot_json(snapshot: &Snapshot, schema: &SchemaInfo) -> Value {
+    let tables: Vec<Value> = (snapshot.tables.iter())
+        .map(|t| {
+            let columns: Vec<Value> = (t.columns.iter())
+                .map(|c| {
+                    json!({
+                        "name": c.name,
+                        "type": c.ty,
+                        "nullable": c.nullable,
+                        "primary": c.primary,
+                        "identity": c.identity,
+                        "unique": c.unique,
+                        "default": c.default,
+                        "checks": c.checks,
+                        "references": c.references.as_ref().map(|r| json!({
+                            "table": r.table,
+                            "column": r.column,
+                            "onDelete": r.on_delete,
+                        })),
+                    })
+                })
+                .collect();
+            let indexes: Vec<Value> = (t.indexes.iter())
+                .map(|i| json!({"name": i.name, "columns": i.columns, "unique": i.unique}))
+                .collect();
+            json!({"name": t.name, "columns": columns, "indexes": indexes})
+        })
+        .collect();
+    json!({
+        "hexSnapshot": 1,
+        "schema": schema.name,
+        "dialect": dialect_key(schema.dialect),
+        "tables": tables,
+    })
+}
+
+fn snapshot_from_json(value: &Value, schema: &SchemaInfo) -> Result<Snapshot, String> {
+    let string = |v: &Value, key: &str| -> Result<String, String> {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or(format!("no string `{key}`"))
+    };
+    let flag = |v: &Value, key: &str| -> Result<bool, String> {
+        v.get(key)
+            .and_then(Value::as_bool)
+            .ok_or(format!("no `{key}`"))
+    };
+    let strings = |v: &Value, key: &str| -> Result<Vec<String>, String> {
+        (v.get(key)
+            .and_then(Value::as_array)
+            .ok_or(format!("no `{key}`"))?)
+        .iter()
+        .map(|s| {
+            s.as_str()
+                .map(str::to_string)
+                .ok_or(format!("`{key}` holds a non-string"))
+        })
+        .collect()
+    };
+    let list = |v: &Value, key: &str| -> Result<Vec<Value>, String> {
+        v.get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or(format!("no `{key}`"))
+    };
+    if value.get("hexSnapshot").and_then(Value::as_u64) != Some(1) {
+        return Err("no `hexSnapshot: 1`".to_string());
+    }
+    let dialect = string(value, "dialect")?;
+    if dialect != dialect_key(schema.dialect) {
+        return Err(format!(
+            "it is for {dialect} and the schema `{}` is for {}; a schema keeps its dialect, so \
+             write a schema of another name for the other database",
+            schema.name,
+            dialect_key(schema.dialect)
+        ));
+    }
+    let mut tables = Vec::new();
+    for t in list(value, "tables")? {
+        let mut columns = Vec::new();
+        for c in list(&t, "columns")? {
+            let references = match c.get("references") {
+                Some(Value::Null) | None => None,
+                Some(r) => Some(SnapReference {
+                    table: string(r, "table")?,
+                    column: string(r, "column")?,
+                    on_delete: r
+                        .get("onDelete")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                }),
+            };
+            columns.push(SnapColumn {
+                name: string(&c, "name")?,
+                ty: string(&c, "type")?,
+                nullable: flag(&c, "nullable")?,
+                primary: flag(&c, "primary")?,
+                identity: flag(&c, "identity")?,
+                unique: flag(&c, "unique")?,
+                default: c.get("default").and_then(Value::as_str).map(str::to_string),
+                checks: strings(&c, "checks")?,
+                references,
+            });
+        }
+        let mut indexes = Vec::new();
+        for i in list(&t, "indexes")? {
+            indexes.push(SnapIndex {
+                name: string(&i, "name")?,
+                columns: strings(&i, "columns")?,
+                unique: flag(&i, "unique")?,
+            });
+        }
+        tables.push(SnapTable {
+            name: string(&t, "name")?,
+            columns,
+            indexes,
+        });
+    }
+    Ok(Snapshot { tables })
+}
+
+/// Questions to the person at the terminal: a rename, or a change that
+/// loses data.
+trait Ask {
+    /// Whether there is someone to ask.
+    fn can(&self) -> bool;
+    fn yes(&mut self, question: &str) -> bool;
+}
+
+/// The terminal, when standard input is one.
+struct Terminal;
+
+impl Ask for Terminal {
+    fn can(&self) -> bool {
+        // SAFETY: `isatty` reads the descriptor's state and nothing else.
+        unsafe { libc::isatty(0) == 1 }
+    }
+
+    fn yes(&mut self, question: &str) -> bool {
+        eprint!("{question} [y/N] ");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        if std::io::stdin().lock().read_line(&mut line).is_err() {
+            return false;
+        }
+        matches!(line.trim(), "y" | "Y" | "yes" | "Yes")
+    }
+}
+
+/// The renames of the command line, as `migrate::Renames`, checked against
+/// the snapshot `old` and the schema `new`.
+fn given_renames(
+    given: &[(String, String)],
+    old: &Snapshot,
+    new: &Snapshot,
+) -> Result<Renames, Failure> {
+    let mut renames = Renames::default();
+    let mut columns = Vec::new();
+    for (from, to) in given {
+        match (from.split_once('.'), to.split_once('.')) {
+            (None, None) => {
+                if old.table(from).is_none() {
+                    // A rename of another schema is not this one's.
+                    continue;
+                }
+                if new.table(to).is_none() {
+                    return Err(Failure::Usage(format!(
+                        "`--rename {from}={to}`: the schema has no table `{to}`"
+                    )));
+                }
+                renames.tables.push((from.clone(), to.clone()));
+            }
+            (Some((table, column)), target) => {
+                let (to_table, to_column) = match target {
+                    Some((t, c)) => (Some(t), c),
+                    None => (None, to.as_str()),
+                };
+                columns.push((table.to_string(), column.to_string(), to_table, to_column));
+            }
+            (None, Some(_)) => {
+                return Err(Failure::Usage(format!(
+                    "`--rename {from}={to}` renames a table to a column; write \
+                     `--rename table.old=table.new` for a column"
+                )))
+            }
+        }
+    }
+    for (table, column, to_table, to_column) in columns {
+        // The table by its old or its new name.
+        let now = (renames.tables.iter())
+            .find(|(o, _)| *o == table)
+            .map_or(table.clone(), |(_, n)| n.clone());
+        let before = (renames.tables.iter())
+            .find(|(_, n)| *n == table)
+            .map_or(table.clone(), |(o, _)| o.clone());
+        let Some(old_table) = old.table(&before) else {
+            continue;
+        };
+        if to_table.is_some_and(|t| t != now && t != table) {
+            return Err(Failure::Usage(format!(
+                "`--rename {table}.{column}={}.{to_column}` moves a column to another table; a \
+                 rename keeps its table",
+                to_table.unwrap_or_default()
+            )));
+        }
+        if old_table.column(&column).is_none() {
+            return Err(Failure::Usage(format!(
+                "`--rename {table}.{column}=...`: the table `{before}` has no column `{column}`"
+            )));
+        }
+        if !new
+            .table(&now)
+            .is_some_and(|t| t.column(to_column).is_some())
+        {
+            return Err(Failure::Usage(format!(
+                "`--rename {table}.{column}=...`: the table `{now}` of the schema has no column \
+                 `{to_column}`"
+            )));
+        }
+        renames.columns.push((now, column, to_column.to_string()));
+    }
+    Ok(renames)
+}
+
+/// The renames and the changes from `old` to `new`, with each rename and
+/// each loss settled: by the command line, or by asking.
+fn settle(
+    old: &Snapshot,
+    new: &Snapshot,
+    options: &Options,
+    ask: &mut dyn Ask,
+) -> Result<Diff, Failure> {
+    let mut renames = given_renames(&options.renames, old, new)?;
+    let can_ask = ask.can();
+    let unmatched = migrate::unmatched(old, new, &renames);
+    let mut hidden = Vec::new();
+    if !unmatched.dropped_tables.is_empty() && !unmatched.created_tables.is_empty() {
+        let mut taken: Vec<String> = Vec::new();
+        for gone in &unmatched.dropped_tables {
+            for made in &unmatched.created_tables {
+                if taken.contains(made) {
+                    continue;
+                }
+                if can_ask && ask.yes(&format!("Is the table `{gone}` renamed to `{made}`?")) {
+                    renames.tables.push((gone.clone(), made.clone()));
+                    taken.push(made.clone());
+                    break;
+                }
+            }
+        }
+        if !can_ask {
+            hidden.push(format!(
+                "tables {} are gone and {} are new",
+                listed(&unmatched.dropped_tables),
+                listed(&unmatched.created_tables)
+            ));
+        }
+    }
+    let unmatched = migrate::unmatched(old, new, &renames);
+    for (table, gone, added) in &unmatched.columns {
+        if gone.is_empty() || added.is_empty() {
+            continue;
+        }
+        let mut taken: Vec<&String> = Vec::new();
+        for g in gone {
+            for a in added {
+                if taken.contains(&a) {
+                    continue;
+                }
+                if can_ask && ask.yes(&format!("Is the column `{table}.{g}` renamed to `{a}`?")) {
+                    renames.columns.push((table.clone(), g.clone(), a.clone()));
+                    taken.push(a);
+                    break;
+                }
+            }
+        }
+        if !can_ask {
+            hidden.push(format!(
+                "in `{table}`, columns {} are gone and {} are new",
+                listed(gone),
+                listed(added)
+            ));
+        }
+    }
+    let diff = migrate::diff(old, new, &renames);
+    let mut refused = Vec::new();
+    for loss in diff.losses() {
+        if options.allowed.contains(&loss.item) {
+            continue;
+        }
+        let what = capitalized(&loss.what);
+        if can_ask && ask.yes(&format!("{what}. Go on?")) {
+            continue;
+        }
+        refused.push(loss);
+    }
+    if !refused.is_empty() {
+        let mut message = String::from("a change loses data, and it was not accepted:\n");
+        for loss in &refused {
+            message.push_str(&format!("  - it {}\n", loss.what));
+        }
+        let items: Vec<String> = refused
+            .iter()
+            .map(|l| format!("--allow-loss {}", l.item))
+            .collect();
+        message.push_str(&format!("accept it with `{}`", items.join(" ")));
+        if !hidden.is_empty() {
+            message.push_str(&format!(
+                ", or if it is a rename, say so with `--rename old=new` ({})",
+                hidden.join("; ")
+            ));
+        }
+        if !can_ask {
+            message.push_str("; without a terminal, hex db asks nothing");
+        }
+        return Err(failed(message));
+    }
+    Ok(diff)
+}
+
+fn listed(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    quoted.join(", ")
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// A short name for a migration: `init`, or what it does first, as
+/// `add_users_bio`, with `_and_more` when it does more.
+fn label(diff: &Diff, first: bool) -> String {
+    if first {
+        return "init".to_string();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for t in &diff.created {
+        parts.push(format!("create_{}", t.name));
+    }
+    for t in &diff.dropped {
+        parts.push(format!("drop_{}", t.name));
+    }
+    for t in &diff.changed {
+        let name = &t.new.name;
+        if t.renamed_from.is_some() {
+            parts.push(format!("rename_{name}"));
+        }
+        for (_, to) in &t.renamed_columns {
+            parts.push(format!("rename_{name}_{to}"));
+        }
+        for c in &t.added {
+            parts.push(format!("add_{name}_{}", c.name));
+        }
+        for c in &t.dropped {
+            parts.push(format!("drop_{name}_{}", c.name));
+        }
+        for (_, c) in &t.altered {
+            parts.push(format!("change_{name}_{}", c.name));
+        }
+        if !t.created_indexes.is_empty()
+            || !t.dropped_indexes.is_empty()
+            || !t.renamed_indexes.is_empty()
+        {
+            parts.push(format!("index_{name}"));
+        }
+    }
+    let mut out: String = (parts.first().map_or("change", String::as_str).chars())
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    if parts.len() > 1 {
+        out.push_str("_and_more");
+    }
+    out
+}
+
+fn generate(package: &Loaded, options: &Options) -> Result<(), Failure> {
+    let schemas = package.chosen(options)?;
+    package.warn_unlisted();
+    let mut changed = Vec::new();
+    for schema in schemas {
+        let dir = folder(schema);
+        let old = read_snapshot(&dir, schema)?;
+        let new = package.snapshot(schema);
+        package.warn_unindexed(schema, &new);
+        if options.check {
+            if !migrate::diff(&old, &new, &Renames::default()).is_empty() {
+                changed.push(schema.name.clone());
+            }
+            continue;
+        }
+        let diff = settle(&old, &new, options, &mut Terminal)?;
+        if diff.is_empty() {
+            println!("{}: no changes", dir.display());
+            continue;
+        }
+        for warning in diff.warnings() {
+            eprintln!("hex db: warning: {warning}");
+        }
+        let files = migration_files(&dir)?;
+        let number = files
+            .last()
+            .and_then(|(name, _)| name[..4].parse::<u32>().ok())
+            .map_or(1, |n| n + 1);
+        let name = format!("{number:04}_{}", label(&diff, files.is_empty()));
+        let sql = migrate::write(Loaded::dialect(schema), &diff);
+        let text = format!(
+            "-- Migration {name} of the schema \"{}\" ({}), written by `hex db generate`.\n\
+             -- It may be edited, for instance to fill a table.\n\n{sql}",
+            schema.name,
+            schema.dialect.name()
+        );
+        let path = dir.join(format!("{name}.sql"));
+        let write = |path: &Path, text: &str| {
+            std::fs::write(path, text).map_err(|e| {
+                failed(format!(
+                    "cannot write `{}`: {}",
+                    path.display(),
+                    cli::io_text(&e)
+                ))
+            })
+        };
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            failed(format!(
+                "cannot create `{}`: {}",
+                dir.display(),
+                cli::io_text(&e)
+            ))
+        })?;
+        write(&path, &text)?;
+        let snapshot =
+            serde_json::to_string_pretty(&snapshot_json(&new, schema)).unwrap_or_default();
+        write(&dir.join("snapshot.json"), &format!("{snapshot}\n"))?;
+        println!("wrote {}", path.display());
+    }
+    if !changed.is_empty() {
+        let mut message = String::new();
+        for name in &changed {
+            message.push_str(&format!(
+                "the schema `{name}` changed, and no migration says so; run `hex db generate \
+                 {name}` and commit `migrations/{name}/`\n"
+            ));
+        }
+        return Err(failed(message.trim_end().to_string()));
+    }
+    if options.check {
+        println!("every schema matches its migrations");
+    }
+    Ok(())
+}
+
+/// The URL of the database: `--url`, or `DATABASE_URL`, whose scheme fits
+/// the dialect of `schema`.
+fn url_for(schema: &SchemaInfo, options: &Options) -> Result<String, Failure> {
+    let url = match (&options.url, std::env::var("DATABASE_URL")) {
+        (Some(url), _) => url.clone(),
+        (None, Ok(url)) if !url.is_empty() => url,
+        _ => {
+            return Err(Failure::Usage(
+                "give the database's URL with `--url`, or in `DATABASE_URL`".to_string(),
+            ))
+        }
+    };
+    let scheme = url.split(':').next().unwrap_or_default().to_string();
+    let found = match scheme.as_str() {
+        "postgres" | "postgresql" => SchemaDialect::Postgres,
+        "sqlite" | "file" => SchemaDialect::Sqlite,
+        _ => {
+            return Err(failed(format!(
+                "`{scheme}:` is no URL of a database hex db knows: a Postgres URL starts with \
+                 `postgres://`, a SQLite one with `sqlite:` or `file:`"
+            )))
+        }
+    };
+    if found != schema.dialect {
+        let want = match schema.dialect {
+            SchemaDialect::Postgres => "`postgres://user:password@host/database`",
+            SchemaDialect::Sqlite => "`sqlite:app.db` or `file:app.db`",
+        };
+        return Err(failed(format!(
+            "the schema `{}` is for {}, and the URL (`{scheme}:...`) is a {} one; give the URL \
+             of a {} database, as {want}",
+            schema.name,
+            schema.dialect.name(),
+            found.name(),
+            schema.dialect.name()
+        )));
+    }
+    Ok(url)
+}
+
+/// What a database holds for a schema: the migrations it ran, and the
+/// snapshot of its last push.
+struct History {
+    ran: Vec<String>,
+    pushed: Option<String>,
+}
+
+/// `<package>/<schema>`, as `hex_migrations` names a schema (D140 point
+/// 11).
+fn key(package: &Loaded, schema: &SchemaInfo) -> String {
+    format!("{}/{}", package.name, schema.name)
+}
+
+fn history_table(dialect: SchemaDialect) -> &'static str {
+    match dialect {
+        SchemaDialect::Postgres => {
+            "create table if not exists \"hex_migrations\" (\n  \"schema\" text not null,\n  \
+             \"name\" text not null,\n  \"applied_at\" timestamptz not null default now(),\n  \
+             primary key (\"schema\", \"name\")\n);\n"
+        }
+        SchemaDialect::Sqlite => {
+            "create table if not exists \"hex_migrations\" (\n  \"schema\" text not null,\n  \
+             \"name\" text not null,\n  \"applied_at\" text not null default \
+             (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  primary key (\"schema\", \"name\")\n);\n"
+        }
+    }
+}
+
+const PUSH_TABLE: &str = "create table if not exists \"hex_push\" (\n  \"schema\" text not null \
+                          primary key,\n  \"snapshot\" text not null\n);\n";
+
+fn read_history(runner: &Runner, key: &str) -> Result<History, Failure> {
+    let k = dialect::string(key);
+    let out = runner.run(&[
+        ("run", history_table(runner.dialect).to_string()),
+        (
+            "rows",
+            format!(
+                "select \"name\" from \"hex_migrations\" where \"schema\" = {k} order by \"name\""
+            ),
+        ),
+        (
+            "rows?",
+            format!("select \"snapshot\" from \"hex_push\" where \"schema\" = {k}"),
+        ),
+    ])?;
+    let ran = out.get(1).cloned().unwrap_or_default();
+    let pushed = out.get(2).and_then(|rows| rows.first().cloned());
+    Ok(History { ran, pushed })
+}
+
+fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
+    let [schema] = package.chosen(options)?[..] else {
+        unreachable!("one schema")
+    };
+    let url = url_for(schema, options)?;
+    let dir = folder(schema);
+    let files = migration_files(&dir)?;
+    if files.is_empty() {
+        return Err(failed(format!(
+            "the schema `{}` has no migrations in `{}`; write the first with `hex db generate {}`",
+            schema.name,
+            dir.display(),
+            schema.name
+        )));
+    }
+    let old = read_snapshot(&dir, schema)?;
+    if !migrate::diff(&old, &package.snapshot(schema), &Renames::default()).is_empty() {
+        eprintln!(
+            "hex db: warning: the schema `{}` changed since its last migration; run `hex db \
+             generate {}` for a migration of the change",
+            schema.name, schema.name
+        );
+    }
+    let runner = Runner::new(schema.dialect, url)?;
+    let key = key(package, schema);
+    let history = read_history(&runner, &key)?;
+    if history.pushed.is_some() {
+        return Err(failed(format!(
+            "this database's tables of `{}` were made by `hex db push`, not by its migrations; \
+             migrate a database that push never touched",
+            schema.name
+        )));
+    }
+    let names: Vec<&String> = files.iter().map(|(n, _)| n).collect();
+    let unknown: Vec<&String> = (history.ran.iter())
+        .filter(|n| !names.contains(n))
+        .collect();
+    if !unknown.is_empty() {
+        let unknown: Vec<String> = unknown.iter().map(|n| format!("`{n}`")).collect();
+        return Err(failed(format!(
+            "the database ran {} of `{}`, which `{}` does not have; it is newer than these \
+             files",
+            unknown.join(", "),
+            key,
+            dir.display()
+        )));
+    }
+    let pending: Vec<&(String, PathBuf)> = (files.iter())
+        .filter(|(n, _)| !history.ran.contains(n))
+        .collect();
+    if let (Some(first), Some(last)) = (pending.first(), history.ran.last()) {
+        if &first.0 < last {
+            return Err(failed(format!(
+                "the database ran `{last}` but not `{}`, which comes before it; migrations run \
+                 in order, so number the new file after `{last}`",
+                first.0
+            )));
+        }
+    }
+    if pending.is_empty() {
+        println!("{}: up to date", dir.display());
+        return Ok(());
+    }
+    let mut sections = Vec::new();
+    for (name, path) in &pending {
+        let sql = std::fs::read_to_string(path).map_err(|e| {
+            failed(format!(
+                "cannot read `{}`: {}",
+                path.display(),
+                cli::io_text(&e)
+            ))
+        })?;
+        sections.push((
+            "run",
+            format!(
+                "{sql}\ninsert into \"hex_migrations\" (\"schema\", \"name\") values ({}, {});\n",
+                dialect::string(&key),
+                dialect::string(name)
+            ),
+        ));
+    }
+    let done = runner.run_all(&sections);
+    for (name, _) in pending.iter().take(done.done) {
+        println!(
+            "applied {}",
+            Path::new(&dir).join(format!("{name}.sql")).display()
+        );
+    }
+    match done.error {
+        Some(message) => Err(failed(format!(
+            "`{}` failed, and nothing of it was kept: {message}",
+            pending[done.done].0
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn push(package: &Loaded, options: &Options) -> Result<(), Failure> {
+    let [schema] = package.chosen(options)?[..] else {
+        unreachable!("one schema")
+    };
+    let url = url_for(schema, options)?;
+    let dir = folder(schema);
+    let runner = Runner::new(schema.dialect, url)?;
+    let key = key(package, schema);
+    let history = read_history(&runner, &key)?;
+    let old = match &history.pushed {
+        Some(text) => {
+            let value: Value = serde_json::from_str(text)
+                .map_err(|e| failed(format!("the snapshot in `hex_push` is not JSON: {e}")))?;
+            snapshot_from_json(&value, schema)
+                .map_err(|why| failed(format!("the snapshot in `hex_push` is not one: {why}")))?
+        }
+        None if history.ran.is_empty() => Snapshot::default(),
+        None => {
+            let files = migration_files(&dir)?;
+            let all = files.iter().all(|(n, _)| history.ran.contains(n))
+                && history.ran.len() == files.len();
+            if !all {
+                return Err(failed(format!(
+                    "this database ran some of the migrations of `{key}` and not all; run `hex \
+                     db migrate {}` first",
+                    schema.name
+                )));
+            }
+            read_snapshot(&dir, schema)?
+        }
+    };
+    let new = package.snapshot(schema);
+    let diff = settle(&old, &new, options, &mut Terminal)?;
+    if diff.is_empty() {
+        println!("`{}` is up to date", schema.name);
+        return Ok(());
+    }
+    for warning in diff.warnings() {
+        eprintln!("hex db: warning: {warning}");
+    }
+    let snapshot = serde_json::to_string(&snapshot_json(&new, schema)).unwrap_or_default();
+    let k = dialect::string(&key);
+    let sql = format!(
+        "{}{PUSH_TABLE}delete from \"hex_push\" where \"schema\" = {k};\ninsert into \"hex_push\" \
+         (\"schema\", \"snapshot\") values ({k}, {});\n",
+        migrate::write(Loaded::dialect(schema), &diff),
+        dialect::string(&snapshot)
+    );
+    runner.run(&[("run", sql)])?;
+    println!("pushed `{}`", schema.name);
+    Ok(())
+}
+
+/// The program that runs SQL on a database for `hex db`: the drivers of
+/// `hex/postgres` and `hex/sqlite`, with no SQL client of hex's own. A job
+/// is sections split by a line `--hex:next`, each `run` (statements in
+/// one transaction), `rows` (a select whose rows it prints, a line `row`
+/// and the values split by tabs) or `rows?` (one that may fail). It prints
+/// `done` after each, and stops at the first `error`.
+const RUNNER: &str = r#"// The runner of `hex db` (T183), written and built by hex: it runs the
+// job in HEX_DB_JOB on the database at HEX_DB_URL.
+
+let lite = LITE
+
+let connect = (url: string): result<DRIVER.t, Sql.sqlError> => DRIVER.connect(url)
+
+let text = (v: Sql.value): string =>
+  switch v {
+  | Sql.Null => ""
+  | Sql.Int(n) => `${n}`
+  | Sql.Float(f) => `${f}`
+  | Sql.Text(s) => s
+  | Sql.Blob(_) => ""
+  | Sql.Bool(b) => if b { "1" } else { "0" }
+  }
+
+let rows = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> => {
+  let found = Sql.execute(db, sql, [])?
+  for row in found.rows {
+    Console.log(`row\t${row->Array.map(text)->Array.join("\t")}`)
+  }
+  Ok()
+}
+
+let foreignKeys = (db: Sql.t<'d>, on: bool): result<unit, Sql.sqlError> =>
+  if lite {
+    let value = if on { "on" } else { "off" }
+    Sql.execute(db, `pragma foreign_keys = ${value}`, [])->Result.map(_ => ())
+  } else {
+    Ok()
+  }
+
+// SQLite checks the references once the statements ran, with them off
+// while they run, so a table can be built again.
+let checked = (tx: Sql.t<'d>): result<unit, Sql.sqlError> =>
+  if lite {
+    let broken = Sql.execute(tx, "pragma foreign_key_check", [])?
+    if broken.rows->Array.length > 0 {
+      let rows = broken.rows->Array.map(row => row->Array.map(text)->Array.join(" "))
+      let message = `a reference names no row: ${rows->Array.join("; ")}`
+      Error(Sql.Database({code: "SQLITE_CONSTRAINT_FOREIGNKEY", message}))
+    } else {
+      Ok()
+    }
+  } else {
+    Ok()
+  }
+
+let run = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> => {
+  foreignKeys(db, false)?
+  let done = Sql.transaction(db, tx => {
+    Sql.executeMultiple(tx, sql)?
+    checked(tx)
+  })
+  foreignKeys(db, true)?
+  done?
+}
+
+let section = (db: Sql.t<'d>, part: string): result<unit, Sql.sqlError> => {
+  let lines = part->String.split("\n")
+  let sql = lines->Array.slice(1, lines->Array.length)->Array.join("\n")
+  switch lines->Array.at(0)->Option.getOr("") {
+  | "run" => run(db, sql)
+  | "rows" => rows(db, sql)
+  | "rows?" => {
+    let _ = rows(db, sql)
+    Ok()
+  }
+  | other => Error(Sql.Connection(`no job \"${other}\"`))
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  let url = Env.get("HEX_DB_URL")->Option.getOr("")
+  let path = Env.get("HEX_DB_JOB")->Option.getOr("")
+  let job = switch Fs.readText(path) {
+  | Ok(job) => job
+  | Error(_) => return Error("cannot read the job")
+  }
+  switch connect(url) {
+  | Error(e) => Console.log(`error\t${Sql.message(e)}`)
+  | Ok(db) => {
+    let mut failed = false
+    for part in job->String.split("\n--hex:next\n") {
+      if !failed {
+        switch section(db, part) {
+        | Ok() => Console.log("done")
+        | Error(e) => {
+          Console.log(`error\t${Sql.message(e)}`)
+          failed = true
+        }
+        }
+      }
+    }
+    Sql.close(db)
+  }
+  }
+  Ok()
+}
+"#;
+
+/// The runner, built for one dialect, and the URL it connects to.
+struct Runner {
+    dialect: SchemaDialect,
+    binary: PathBuf,
+    url: String,
+}
+
+/// How far a job went: the sections done, and the error that stopped it.
+struct Ran {
+    done: usize,
+    rows: Vec<Vec<String>>,
+    error: Option<String>,
+}
+
+impl Runner {
+    /// Builds the runner for `dialect` in `target/db/<dialect>/`, unless
+    /// the one there was built from the same source by the same `hex`.
+    fn new(dialect: SchemaDialect, url: String) -> Result<Runner, Failure> {
+        let (lite, driver) = match dialect {
+            SchemaDialect::Postgres => ("false", "Postgres"),
+            SchemaDialect::Sqlite => ("true", "Sqlite"),
+        };
+        let source = RUNNER.replace("LITE", lite).replace("DRIVER", driver);
+        let dir = Path::new("target").join("db").join(dialect_key(dialect));
+        let path = dir.join("hexdb.hex");
+        let binary = dir.join("hexdb");
+        let stamp_path = dir.join("hexdb.stamp");
+        let hex = std::env::current_exe()
+            .ok()
+            .and_then(|exe| std::fs::metadata(exe).ok())
+            .and_then(|m| m.modified().ok())
+            .map(|t| format!("{t:?}"))
+            .unwrap_or_default();
+        let stamp = format!(
+            "{}\n{hex}\n{}",
+            env!("CARGO_PKG_VERSION"),
+            stamp_of(&source)
+        );
+        let fresh = binary.is_file()
+            && std::fs::read_to_string(&stamp_path).is_ok_and(|s| s == stamp)
+            && std::fs::read_to_string(&path).is_ok_and(|s| s == source);
+        if !fresh {
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                failed(format!(
+                    "cannot create `{}`: {}",
+                    dir.display(),
+                    cli::io_text(&e)
+                ))
+            })?;
+            let written = std::fs::write(&path, &source)
+                .and_then(|()| std::fs::remove_file(&stamp_path).or(Ok(())));
+            if let Err(e) = written {
+                return Err(failed(format!(
+                    "cannot write `{}`: {}",
+                    path.display(),
+                    cli::io_text(&e)
+                )));
+            }
+            build::build_into(&path, Opt::None, &dir).map_err(|_| {
+                failed(format!(
+                    "could not build the program that reaches the database, `{}`",
+                    path.display()
+                ))
+            })?;
+            let _ = std::fs::write(&stamp_path, &stamp);
+        }
+        Ok(Runner {
+            dialect,
+            binary,
+            url,
+        })
+    }
+
+    /// Runs `sections`, and gives the rows of each, or the error of the
+    /// first that failed.
+    fn run(&self, sections: &[(&str, String)]) -> Result<Vec<Vec<String>>, Failure> {
+        let ran = self.run_all(sections);
+        match ran.error {
+            Some(message) => Err(failed(message)),
+            None => Ok(ran.rows),
+        }
+    }
+
+    fn run_all(&self, sections: &[(&str, String)]) -> Ran {
+        let job: Vec<String> = (sections.iter())
+            .map(|(kind, sql)| format!("{kind}\n{sql}"))
+            .collect();
+        let fail = |message: String| Ran {
+            done: 0,
+            rows: Vec::new(),
+            error: Some(message),
+        };
+        let temp = match cli::TempDir::new("hex-db") {
+            Ok(temp) => temp,
+            Err(e) => {
+                return fail(format!(
+                    "cannot create a temporary directory: {}",
+                    cli::io_text(&e)
+                ))
+            }
+        };
+        let job_path = temp.path().join("job.sql");
+        if let Err(e) = std::fs::write(&job_path, job.join("\n--hex:next\n")) {
+            return fail(format!("cannot write the job: {}", cli::io_text(&e)));
+        }
+        let binary = std::fs::canonicalize(&self.binary).unwrap_or(self.binary.clone());
+        // The URL goes in the environment, where `ps` does not show it.
+        let output = Command::new(&binary)
+            .env("HEX_DB_URL", &self.url)
+            .env("HEX_DB_JOB", &job_path)
+            .output();
+        let output = match output {
+            Ok(output) => output,
+            Err(e) => {
+                return fail(format!(
+                    "cannot run `{}`: {}",
+                    binary.display(),
+                    cli::io_text(&e)
+                ))
+            }
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut ran = Ran {
+            done: 0,
+            rows: vec![Vec::new()],
+            error: None,
+        };
+        let mut lines = stdout.split('\n');
+        while let Some(line) = lines.next() {
+            if let Some(row) = line.strip_prefix("row\t") {
+                let first = row.split('\t').next().unwrap_or_default().to_string();
+                if let Some(rows) = ran.rows.last_mut() {
+                    rows.push(first);
+                }
+            } else if line == "done" {
+                ran.done += 1;
+                ran.rows.push(Vec::new());
+            } else if let Some(message) = line.strip_prefix("error\t") {
+                let rest: Vec<&str> = lines.collect();
+                let mut message = message.to_string();
+                if !rest.is_empty() {
+                    message.push('\n');
+                    message.push_str(rest.join("\n").trim_end());
+                }
+                ran.error = Some(message);
+                break;
+            }
+        }
+        if ran.error.is_none() && (!output.status.success() || ran.done < sections.len()) {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            ran.error = Some(format!(
+                "the program that reaches the database stopped: {}",
+                stderr.trim()
+            ));
+        }
+        ran.rows.pop();
+        ran
+    }
+}
+
+/// A number that changes with `text`, to tell a runner built from it.
+fn stamp_of(text: &str) -> u64 {
+    // FNV-1a: the same in every run, unlike std's hasher.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Answers from a list, and records the questions.
+    struct Script {
+        answers: Vec<bool>,
+        asked: Vec<String>,
+    }
+
+    impl Ask for Script {
+        fn can(&self) -> bool {
+            true
+        }
+
+        fn yes(&mut self, question: &str) -> bool {
+            self.asked.push(question.to_string());
+            if self.answers.is_empty() {
+                false
+            } else {
+                self.answers.remove(0)
+            }
+        }
+    }
+
+    fn column(name: &str) -> SnapColumn {
+        SnapColumn {
+            name: name.into(),
+            ty: "text".into(),
+            nullable: true,
+            primary: false,
+            identity: false,
+            unique: false,
+            default: None,
+            checks: Vec::new(),
+            references: None,
+        }
+    }
+
+    fn table(name: &str, columns: &[&str]) -> SnapTable {
+        SnapTable {
+            name: name.into(),
+            columns: columns.iter().map(|c| column(c)).collect(),
+            indexes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_terminal_is_asked_about_renames_and_losses() {
+        let old = Snapshot {
+            tables: vec![
+                table("users", &["id", "email", "age"]),
+                table("posts", &["id"]),
+            ],
+        };
+        let new = Snapshot {
+            tables: vec![table("users", &["id", "mail"]), table("articles", &["id"])],
+        };
+        // `posts` is `articles`; `email` is `mail`; dropping `age` is fine.
+        let mut ask = Script {
+            answers: vec![true, true, true],
+            asked: Vec::new(),
+        };
+        let diff = settle(&old, &new, &Options::default(), &mut ask)
+            .ok()
+            .unwrap();
+        assert_eq!(
+            ask.asked,
+            [
+                "Is the table `posts` renamed to `articles`?",
+                "Is the column `users.email` renamed to `mail`?",
+                "Drops the column `users.age` and its values. Go on?",
+            ]
+        );
+        assert_eq!(diff.changed.len(), 2);
+        assert!(diff.dropped.is_empty() && diff.created.is_empty());
+        // No to each: the loss is refused, so nothing is written.
+        let mut ask = Script {
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        let Err(Failure::Failed(message)) = settle(&old, &new, &Options::default(), &mut ask)
+        else {
+            panic!("refused");
+        };
+        assert!(
+            message.contains("--allow-loss posts --allow-loss users.email"),
+            "{message}"
+        );
+        assert_eq!(ask.asked.len(), 6, "{:?}", ask.asked);
+    }
+
+    #[test]
+    fn options() {
+        let args = |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect() };
+        let o =
+            Options::parse(&args("generate main --rename a=b --allow-loss=t.c --check")).unwrap();
+        assert_eq!(
+            (o.command.as_str(), o.schema.as_deref()),
+            ("generate", Some("main"))
+        );
+        assert_eq!(o.renames, [("a".to_string(), "b".to_string())]);
+        assert_eq!(o.allowed, ["t.c"]);
+        assert!(o.check);
+        assert!(Options::parse(&args("migrate --check")).is_err());
+        assert!(Options::parse(&args("generate --url x")).is_err());
+        assert!(Options::parse(&args("push --rename ab")).is_err());
+        assert!(Options::parse(&args("migrate --url")).is_err());
+    }
+
+    #[test]
+    fn labels() {
+        let old = Snapshot {
+            tables: vec![table("users", &["id"])],
+        };
+        let new = Snapshot {
+            tables: vec![table("users", &["id", "bio"])],
+        };
+        let diff = migrate::diff(&old, &new, &Renames::default());
+        assert_eq!(label(&diff, false), "add_users_bio");
+        assert_eq!(label(&diff, true), "init");
+        let more = Snapshot {
+            tables: vec![table("users", &["id", "bio", "age"])],
+        };
+        let diff = migrate::diff(&old, &more, &Renames::default());
+        assert_eq!(label(&diff, false), "add_users_bio_and_more");
+    }
+}

@@ -1,0 +1,36 @@
+---
+source: crates/hex-cli/tests/db.rs
+expression: stderr(&out)
+---
+error: a schema is the value of a `let` at the top of a module
+  --> ./src/a.hex:10:18
+   |
+10 | let make = () => Postgres.schema("made", [teams])
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not the whole value of a module's `let`
+   |
+   = help: write `pub let schema = Postgres.schema("main", [users, orders])` at the top of a file: `hex db` and `hex build` read schemas without running the program
+
+error: the tables `user` and `team` reference each other, and no field of the cycle is optional
+ --> ./src/a.hex:3:48
+  |
+3 | pub type user = {@primary id: int, @references(team) teamId: int}
+  |                                                ^^^^ `teamId` of `user` references `team`
+...
+7 | pub type team = {@primary id: int, @references(user) ownerId: int}
+  |                                                ---- `ownerId` of `team` references `user`
+  |
+  = help: make `teamId` or `ownerId` optional, as `teamId?: ...`: the first row of one table is inserted before the row it references exists
+
+error: the schema "main" is named twice in this package
+ --> ./src/b.hex:1:33
+  |
+1 | pub let again = Postgres.schema("main", [A.teams])
+  |                                 ^^^^^^ a second schema of this name
+ ::: ./src/a.hex:9:32
+  |
+9 | pub let main = Postgres.schema("main", [users])
+  |                                ------ the first
+  |
+  = help: a schema's name is the folder of its migrations, `migrations/main/`: give each schema of a package its own
+
+hex db: could not check the package `app` (3 errors)

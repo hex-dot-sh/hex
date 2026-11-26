@@ -18,6 +18,9 @@ hex-lsp = { path = "../hex-lsp" }
 object = { version = "0.40", default-features = false, features = ["read_core", "elf", "macho", "std"] }
 # Lets `hex prof` outlive a Ctrl-C meant for the program it profiles.
 libc = "0.2.191"
+# `snapshot.json` of `hex db` (T183); already in the tree through
+# `hex-lsp`.
+serde_json = "1"
 
 [features]
 # `hex build --release` through LLVM 19 (D60, T92); `--no-default-features`

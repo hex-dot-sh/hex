@@ -4,10 +4,11 @@
 //! a type needs, how a literal is written, the `returning` clause, and for
 //! the queries of `Query` (T180) parameters, `==` on NULL, sorting by
 //! bytes, `limit`, `exists`, the functions of strings and how a `Date.t`
-//! is read (T182). The rest is
-//! written once: the DDL of a table and its indexes here
-//! ([`create_table`], [`create_index`]) for `hex db` (T183), and the
-//! queries in [`super::sql`]. A new dialect
+//! is read (T182), and for migrations whether a column can be changed in
+//! place and whether a reference needs its table already (T183). The rest
+//! is written once: the DDL of a table and its indexes here
+//! ([`create_table`], [`create_index`]), the migrations of `hex db` in
+//! [`super::migrate`], and the queries in [`super::sql`]. A new dialect
 //! implements the trait and touches nothing else, as the test dialect
 //! below shows.
 
@@ -116,6 +117,22 @@ pub trait Dialect {
     /// Whether the select `inner` has a row, as a select of one `bool`.
     fn exists(&self, inner: &str) -> String {
         format!("select exists ({inner})")
+    }
+
+    // Migrations (T183).
+
+    /// Whether `alter table` changes a column and its constraints in place;
+    /// without it, a migration that changes a column builds the table again
+    /// and copies its rows (SQLite).
+    fn alters_columns(&self) -> bool {
+        true
+    }
+
+    /// Whether a reference to a table not created yet is refused, so one of
+    /// a cycle of tables is added after both (D186); SQLite reads the
+    /// referenced table only when a row is written.
+    fn needs_referenced_table(&self) -> bool {
+        true
     }
 
     /// `func` of `args` (operands already written; `literals` has the
@@ -303,6 +320,14 @@ impl Dialect for Sqlite {
         format!("?{n}")
     }
 
+    fn alters_columns(&self) -> bool {
+        false
+    }
+
+    fn needs_referenced_table(&self) -> bool {
+        false
+    }
+
     fn same(&self, a: &str, b: &str, negated: bool) -> String {
         format!("{a} is {}{b}", if negated { "not " } else { "" })
     }
@@ -368,19 +393,7 @@ pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
     if let Some(fill) = default_of(dialect, column) {
         parts.push(format!("default {fill}"));
     }
-    let mut checks = dialect.checks(column);
-    if let ColumnKind::Enum(constructors) = &column.kind {
-        let names: Vec<String> = constructors
-            .iter()
-            .map(|c| dialect.literal(&Literal::Constructor(c.clone())))
-            .collect();
-        checks.push(format!(
-            "{} in ({})",
-            dialect.quote(&column.name),
-            names.join(", ")
-        ));
-    }
-    for check in checks {
+    for check in column_checks(dialect, column) {
         parts.push(format!("check ({check})"));
     }
     if let Some(reference) = &column.references {
@@ -396,35 +409,74 @@ pub fn column_definition(dialect: &dyn Dialect, column: &Column) -> String {
     parts.join(" ")
 }
 
+/// The checks of `column`, without `check`: its dialect's, then the
+/// constructors of a variant.
+pub fn column_checks(dialect: &dyn Dialect, column: &Column) -> Vec<String> {
+    let mut checks = dialect.checks(column);
+    if let ColumnKind::Enum(constructors) = &column.kind {
+        let names: Vec<String> = constructors
+            .iter()
+            .map(|c| dialect.literal(&Literal::Constructor(c.clone())))
+            .collect();
+        checks.push(format!(
+            "{} in ({})",
+            dialect.quote(&column.name),
+            names.join(", ")
+        ));
+    }
+    checks
+}
+
 /// `columns` quoted, between parentheses: `("tenant_id", "email")`.
 fn column_list(dialect: &dyn Dialect, columns: &[String]) -> String {
     let quoted: Vec<String> = columns.iter().map(|c| dialect.quote(c)).collect();
     format!("({})", quoted.join(", "))
 }
 
-/// `create table` for `table`, one column a line, then its unique keys
-/// over several columns as named constraints (T241), then a `create index`
-/// for each of its indexes.
+/// `create table` for `table`, one column a line, then a `create index`
+/// for each of its indexes (T241) and a `create unique index` for each of
+/// its unique keys over several columns (D187 (a)), which a migration can
+/// add and drop in SQLite without rebuilding the table.
 pub fn create_table(dialect: &dyn Dialect, table: &Table) -> String {
-    let mut lines: Vec<String> = table
+    let mut out = create_table_alone(dialect, table, &[]);
+    out.push_str(&table_indexes(dialect, table));
+    out
+}
+
+/// `create table` for `table` alone, without the references of the
+/// columns named in `deferred`: those a schema adds after its tables, as
+/// [`add_reference`] writes them (D186).
+pub fn create_table_alone(dialect: &dyn Dialect, table: &Table, deferred: &[String]) -> String {
+    let lines: Vec<String> = table
         .columns
         .iter()
-        .map(|c| format!("  {}", column_definition(dialect, c)))
+        .map(|c| {
+            if deferred.contains(&c.name) {
+                let alone = Column {
+                    references: None,
+                    ..c.clone()
+                };
+                format!("  {}", column_definition(dialect, &alone))
+            } else {
+                format!("  {}", column_definition(dialect, c))
+            }
+        })
         .collect();
-    for key in &table.unique_keys {
-        lines.push(format!(
-            "  constraint {} unique {}",
-            dialect.quote(&key.name),
-            column_list(dialect, &key.columns)
-        ));
-    }
-    let mut out = format!(
+    format!(
         "create table {} (\n{}\n);\n",
         dialect.quote(&table.name),
         lines.join(",\n")
-    );
+    )
+}
+
+/// The indexes and the unique keys of `table`, after its `create table`.
+pub fn table_indexes(dialect: &dyn Dialect, table: &Table) -> String {
+    let mut out = String::new();
     for index in &table.indexes {
         out.push_str(&create_index(dialect, &table.name, index));
+    }
+    for key in &table.unique_keys {
+        out.push_str(&create_unique_index(dialect, &table.name, key));
     }
     out
 }
@@ -438,6 +490,44 @@ pub fn create_index(dialect: &dyn Dialect, table: &str, index: &Index) -> String
         dialect.quote(table),
         column_list(dialect, &index.columns)
     )
+}
+
+/// `create unique index` for the unique key `key` of the table named
+/// `table` (D187 (a)), the same in Postgres and SQLite.
+pub fn create_unique_index(dialect: &dyn Dialect, table: &str, key: &Index) -> String {
+    format!(
+        "create unique index {} on {} {};\n",
+        dialect.quote(&key.name),
+        dialect.quote(table),
+        column_list(dialect, &key.columns)
+    )
+}
+
+/// The name a database gives the reference of `column` of `table` written
+/// in `create table`, which [`add_reference`] gives too, so a migration
+/// can drop it: `<table>_<column>_fkey`, as Postgres names it.
+pub fn reference_name(table: &str, column: &str) -> String {
+    format!("{table}_{column}_fkey")
+}
+
+/// `alter table ... add constraint ... foreign key` for the reference of
+/// `column` of the table `table`: in Postgres, a reference of a cycle of
+/// tables, added after both are created (D186).
+pub fn add_reference(dialect: &dyn Dialect, table: &str, column: &Column) -> Option<String> {
+    let reference = column.references.as_ref()?;
+    let mut out = format!(
+        "alter table {} add constraint {} foreign key ({}) references {} ({})",
+        dialect.quote(table),
+        dialect.quote(&reference_name(table, &column.name)),
+        dialect.quote(&column.name),
+        dialect.quote(&reference.table),
+        dialect.quote(&reference.column)
+    );
+    if let Some(action) = reference.on_delete {
+        out.push_str(&format!(" on delete {}", action.sql()));
+    }
+    out.push_str(";\n");
+    Some(out)
 }
 
 #[cfg(test)]
@@ -544,9 +634,9 @@ mod tests {
             "create table `orders` (\n  `id` UUID not null primary key default UUID(),\n  \
              `user_id` UUID not null references `users` (`id`) on delete cascade,\n  \
              `n` INT not null primary key AUTO_INCREMENT,\n  `state` ENUM([\"OPEN\", \
-             \"DONE\"]) not null default 'Open' check (`state` in ('Open', 'Done')),\n  \
-             constraint `orders_user_id_n_key` unique (`user_id`, `n`)\n);\n\
-             create index `orders_state_n_idx` on `orders` (`state`, `n`);\n"
+             \"DONE\"]) not null default 'Open' check (`state` in ('Open', 'Done'))\n);\n\
+             create index `orders_state_n_idx` on `orders` (`state`, `n`);\n\
+             create unique index `orders_user_id_n_key` on `orders` (`user_id`, `n`);\n"
         );
         assert_eq!(
             Backtick.returning(&["`id`".to_string(), "`name`".to_string()]),

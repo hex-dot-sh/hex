@@ -1,0 +1,39 @@
+---
+source: crates/hex-cli/tests/db.rs
+expression: snapshot
+---
+{
+  "dialect": "postgres",
+  "hexSnapshot": 1,
+  "schema": "control",
+  "tables": [
+    {
+      "columns": [
+        {
+          "checks": [],
+          "default": null,
+          "identity": true,
+          "name": "id",
+          "nullable": false,
+          "primary": true,
+          "references": null,
+          "type": "bigint",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "name",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text collate \"C\"",
+          "unique": false
+        }
+      ],
+      "indexes": [],
+      "name": "t183_accounts"
+    }
+  ]
+}

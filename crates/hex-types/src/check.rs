@@ -74,7 +74,10 @@ mod fuzz;
 mod json;
 pub mod lambdas;
 mod reflect;
+mod schema;
 mod sql;
+
+pub use schema::{SchemaDialect, SchemaInfo};
 
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
@@ -183,6 +186,9 @@ pub struct Checked {
     /// Where a chain of `Query.*` calls is built, by the span of its last
     /// call.
     pub query_uses: HashMap<Span, lambdas::QueryUse>,
+    /// The schemas of `Postgres.schema` and `Sqlite.schema` (D140 point 6,
+    /// T183), in the order checked, for `hex db`.
+    pub schemas: Vec<SchemaInfo>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -255,6 +261,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         lacks_seen: HashSet::new(),
         lacks_impls: 0,
         type_items: HashMap::new(),
+        later_types: HashMap::new(),
+        top_let: None,
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -457,6 +465,13 @@ struct Checker<'a> {
     /// The type items checked so far, with their decorators, by each of
     /// their types: what `@Query.Table.references(user)` reads of `user`.
     type_items: HashMap<DefId, (TypeDef, Vec<Decorator>)>,
+    /// The type items of the lists of items being checked, by each of
+    /// their types, so `@Query.Table.references(team)` reads a table
+    /// declared below it in the same file, declaring it early (D186).
+    later_types: HashMap<DefId, (TypeItem, Vec<Decorator>)>,
+    /// The value of the `let` at the top of a module being checked, where a
+    /// schema may be written (D140 point 6).
+    top_let: Option<Span>,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -1058,6 +1073,9 @@ impl Checker<'_> {
                 self.impl_head(trait_ref, for_type, bounds);
             }
         }
+        if !stdlib {
+            self.note_later_types(items);
+        }
         self.type_vars.clear();
         self.derived_impl_heads(items);
         if items
@@ -1073,7 +1091,13 @@ impl Checker<'_> {
                 self.decorators(&item.decorators, on_type);
             }
             match &item.kind {
-                ItemKind::Let(binding) => self.let_binding(binding),
+                ItemKind::Let(binding) => {
+                    if matches!(binding.pattern.kind, PatternKind::Var(_)) {
+                        self.top_let = Some(binding.value.span);
+                    }
+                    self.let_binding(binding);
+                    self.top_let = None;
+                }
                 ItemKind::LetRec(bindings) => self.let_rec(bindings),
                 ItemKind::LetDecl {
                     name,
@@ -1153,6 +1177,9 @@ impl Checker<'_> {
                 // The resolver handles `open` and `include`.
                 ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
+        }
+        if !stdlib {
+            self.reference_cycles(items);
         }
     }
 
@@ -5575,6 +5602,16 @@ impl Checker<'_> {
         let mut slots: Vec<Slot> = Vec::new();
         // The expression of each slot, for the inout check (D9).
         let mut slot_exprs: Vec<Option<&Expr>> = Vec::new();
+        // `Postgres.schema("name", [users, orders])` (D140 point 6).
+        let schema = self.schema_function(callee);
+        if let Some(dialect) = schema {
+            let mut given: Vec<&Expr> = first.as_ref().map(|(e, _)| *e).into_iter().collect();
+            given.extend(args.iter().filter_map(|a| match &a.kind {
+                ArgKind::Positional(value) => Some(value),
+                _ => None,
+            }));
+            self.schema_call(span, dialect, &given);
+        }
         let mut piped = first;
         if !piped_into_hole {
             if let Some((value, ty)) = piped.take() {
@@ -5609,7 +5646,14 @@ impl Checker<'_> {
                             }
                         })
                     };
-                    let ty = self.maybe_hinted(value, hint.as_ref());
+                    // The tables of a schema, each of its own row type.
+                    let tables = (schema.is_some() && slots.len() == 1)
+                        .then(|| self.schema_tables(value))
+                        .flatten();
+                    let ty = match tables {
+                        Some(ty) => ty,
+                        None => self.maybe_hinted(value, hint.as_ref()),
+                    };
                     if let Some(insert) = &insert {
                         self.expect(&ty, value.span, insert, None);
                     }

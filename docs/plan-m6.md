@@ -2445,7 +2445,7 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     `hex-types`, test, dokumentasi `lib/hex/Query.hex` dan
     `scripts/postgres.sh`), jadi `bench/check.sh --stats-only` dan cek
     Linux tidak perlu.
-- [ ] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
+- [x] **T183: Skema dan `hex db`** (D102, D140 rincian 6, 7 dan 11):
   - `Postgres.schema("nama", [tabel, ...])` dan `Sqlite.schema` memberi
     `Query.schema<'d>`. Skema harus `let` di tingkat modul, dengan nama
     literal dan daftar tabel yang ditulis langsung; nama unik per paket;
@@ -2463,6 +2463,8 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     cocok dengan dialek skemanya adalah error;
   - di workspace (sesudah T188): dari root untuk semua member, `-p
     <member>` untuk satu, dan nama yang ada di dua paket meminta `-p`.
+    **Belum dikerjakan:** T188 belum ada, jadi poin ini (dan test skema di
+    root dan di member) menyusul sesudah T188.
   - referensi melingkar antartabel dalam satu file (D186): `@references`
     melihat tabel di bawahnya dalam file yang sama, setiap lingkaran
     punya field opsional, foreign key yang melingkar ditambahkan dengan
@@ -2477,6 +2479,63 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   satu paket dengan dua folder; skema di root dan di member; snapshot
   error untuk skema yang bukan `let` tingkat modul, nama ganda, dan URL
   dengan dialek lain.
+
+  Catatan hasil (2026-11-26; rinciannya diusulkan di D189, dengan empat
+  pertanyaan):
+  - **Skema:** `Query.schema<'d>` (`opaque`), `Postgres.schema` dan
+    `Sqlite.schema`; panggilannya dicek di `check/schema.rs`: nilai utuh
+    `let` tingkat modul, nama literal (huruf kecil, angka, `-`, `_`) yang
+    sekali per paket, dan daftar tabel yang ditulis, tiap elemen dicek
+    sendiri. Tabel dua kali, dua tabel bernama sama, dan nama index ganda
+    di satu skema (D187 poin 2) adalah error. `Checked::schemas`.
+  - **D186:** resolver menamai tipe `@references` sesudah item terakhir
+    daftarnya; checker mendeklarasikan tabel di bawahnya lebih awal.
+    Lingkaran referensi wajib tanpa field opsional adalah error di
+    lingkarannya; referensi ke diri sendiri tetap boleh.
+  - **D187 (a):** `@unique([...])` sekarang `create unique index` sesudah
+    `create table`, di kedua dialek (`dialect::create_unique_index`).
+  - **Migration** (`query/migrate.rs`): `Snapshot` per dialek, `unmatched`
+    (tempat rename bisa bersembunyi), `diff` dengan `Renames`, `losses`,
+    `warnings`, dan `write`. Postgres mengubah kolom di tempat, me-rename
+    constraint bersama tabel atau kolomnya, dan menambah foreign key
+    lingkaran sesudah `create table`; SQLite membangun ulang tabel kalau
+    perlu, dengan foreign key dicek sebelum commit. Trait `Dialect` mendapat
+    `alters_columns` dan `needs_referenced_table`.
+  - **`hex db`** (`hex-cli/src/db.rs`): `generate` (dengan `--check`,
+    `--rename`, dan `--allow-loss` yang baru; tanpa terminal tidak ada yang
+    diandaikan), `migrate` (tabel `hex_migrations`, `<paket>/<nama>`, satu
+    transaksi per file) dan `push` (tabel `hex_push`). Database dicapai
+    lewat program Hex kecil yang ditulis dan dibangun di `target/db/`,
+    dengan driver `hex/postgres` dan `hex/sqlite`; tidak ada dependency
+    baru (`serde_json` sudah ada lewat `hex-lsp`). Peringatan untuk tabel
+    di luar skema dan kolom `@references` tanpa index (D185 (c)).
+  - **Test:**
+    - `migrate__*` di `hex-types` (snapshot migration kedua dialek: skema
+      pertama, tambah/hapus/ubah kolom, kolom yang tidak butuh bangun
+      ulang, rename tabel dan kolom dengan dan tanpa `Renames`, index, dan
+      lingkaran yang dibuat lalu dibuang), dan unit test `migrate`;
+    - `check__schema_errors_of_t183` dan `check__reference_cycles_of_d186`
+      (snapshot error: bukan `let` tingkat modul, nama ganda dan salah,
+      daftar yang tidak ditulis, tabel dan index ganda, lingkaran tanpa
+      field opsional, tabel di bawah dan variant di antaranya);
+    - `hex-cli/tests/db.rs`: tiga versi skema dengan lingkaran berisi
+      baris di SQLite (`migrate` dua kali, `--check`, penolakan tanpa
+      terminal, rename dan `--allow-loss`, program yang membaca hasilnya
+      lewat `Query`, lingkaran dibuang, lalu `push` dua kali), snapshot
+      error URL dengan dialek lain dan nama skema, snapshot error skema
+      lewat `hex db`, dua skema Postgres dengan dua folder dan
+      `snapshot.json`-nya, dan yang sama di PostgreSQL 17 lewat
+      `scripts/postgres.sh` (`postgres_migrations_run`, dan dua skema di
+      satu database dengan riwayat terpisah);
+    - unit test `db` (pertanyaan di terminal, opsi, label file).
+    - SQL snapshot `migrate__*` juga dijalankan di SQLite 3.51 dan
+      PostgreSQL 17 pada tabel berisi baris (kolom wajib tanpa default
+      gagal seperti diperingatkan).
+  - **Cek** (2026-11-26, macOS): `cargo fmt`, `cargo clippy` bersih;
+    `cargo test` penuh lolos (985 test); `scripts/postgres.sh` dengan
+    PostgreSQL 17 lolos, termasuk `tests/db.rs`. Codegen dan runtime tidak
+    tersentuh (`hex-types`, `hex-cli`, `lib/hex`, test dan dokumentasi),
+    jadi `bench/check.sh --stats-only` dan cek Linux tidak perlu.
 - [ ] **T228: `Query.migrate`** (D140 rincian 8–10), sesudah T183:
   - `Query.migrate(db, schema)` bertipe `(Sql.t<'d>, Query.schema<'d>)
     => result<unit, Sql.sqlError>`;

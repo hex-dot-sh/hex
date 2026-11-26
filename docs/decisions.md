@@ -95,9 +95,10 @@ Masih di sini (2026-11-14):
 | D183 | diputuskan | rincian T181 (join lewat `Query.find`, query dari nilai); `find` memberi `option<'a>`, key `@unique` opsional error |
 | D184 | diputuskan | rincian T240 (`update` dan `delete` sesudah `sortBy`, `take` dan `skip`); urutan tidak tentu, key `@unique` di T241 |
 | D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
-| D186 | diputuskan | referensi melingkar antartabel di `@references`: boleh dalam satu file, dengan satu sisi opsional; di T183 |
-| D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` di T183 |
+| D186 | diputuskan | referensi melingkar antartabel di `@references`: boleh dalam satu file, dengan satu sisi opsional (T183 selesai) |
+| D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` (T183 selesai) |
 | D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
+| D189 | diusulkan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; empat pertanyaan |
 
 ---
 
@@ -6308,3 +6309,118 @@ Masih di sini (2026-11-14):
   T317, T322), keduanya sudah; spec stdlib ditulis di tugasnya.
 - **Status:** arahnya diputuskan (Damaera, 2026-11-26); bentuk API di
   tugasnya masing-masing.
+
+## [2026-11-26] D189. Rincian skema dan `hex db` (T183)
+- **Konteks:** D140 rincian 6, 7 dan 11 serta D102 menetapkan skema di kode,
+  `migrations/<nama>/` dengan `snapshot.json`, `hex db generate`, `migrate`
+  dan `push`, rename yang ditanyakan atau `--rename`, dan perubahan yang
+  membuang data yang butuh konfirmasi. D186 dan D187 (a) masuk T183. Yang
+  tidak disebut: bentuk `snapshot.json`, apa yang terjadi tanpa terminal,
+  tabel riwayat, cara `push` tahu isi database, cara `hex db` mencapai
+  database, dan perubahan kolom di SQLite. T183 mengerjakannya seperti di
+  bawah.
+- **Rincian (dikerjakan):**
+  1. **Skema di checker.** `Query.schema<'d>` adalah `opaque` (`{schemaName}`),
+     dibuat lewat `Query.schemaOf` yang `pub(package)`; `Postgres.schema`
+     dan `Sqlite.schema` adalah fungsi Hex biasa. Panggilannya dicek
+     khusus: harus seluruh nilai `let` di tingkat modul (juga modul
+     bersarang), nama berupa literal dari huruf kecil, angka, `-` dan `_`,
+     dan daftar tabel berupa array literal yang tidak kosong. Tiap
+     elemennya dicek sendiri, karena tipe barisnya berbeda; array-nya
+     bertipe array dari tabel pertama, dan `query<'a>` tidak menyimpan
+     `'a`, jadi isinya sama di codegen (dijalankan di Cranelift dan LLVM).
+     Tabel yang disebut dua kali, dua tabel bernama sama, dan dua index
+     bernama sama di satu skema (D187 poin 2) adalah error, begitu juga
+     nama skema yang dipakai dua kali di satu paket. `Checked::schemas`
+     mencatat nama, dialek, tabel dan paketnya.
+  2. **D186.** Resolver menamai tipe di argumen `@references` sesudah item
+     terakhir daftar item-nya, jadi tabel di bawahnya terlihat; checker
+     mendeklarasikan tipe itu lebih awal saat derive membacanya (dan sekali
+     lagi di tempatnya, dengan laporannya). Lingkaran dicari di antara
+     referensi yang wajib saja: lingkaran tanpa field opsional adalah error
+     di lingkarannya, dengan bantuan yang menyebut field-nya. Tabel yang
+     mereferensi dirinya sendiri bukan lingkaran antartabel dan tetap boleh
+     (D179), juga kalau field-nya wajib.
+  3. **`snapshot.json`:** JSON dengan `hexSnapshot: 1`, `schema`,
+     `dialect` (`postgres` atau `sqlite`) dan `tables`; tiap kolom dengan
+     `type`, `default` dan `checks` sebagai teks SQL dialeknya, `nullable`,
+     `primary`, `identity`, `unique` dan `references`, dan tiap index dengan
+     `columns` dan `unique`. Jadi dua snapshot satu dialek dibandingkan
+     sebagai teks, dan migration ditulis dari snapshot saja. Snapshot dialek
+     lain dari skemanya adalah error (skema tidak berganti dialek; tulis
+     skema bernama lain).
+  4. **File migration:** `NNNN_<label>.sql`, nomor sesudah file terakhir;
+     label `init` untuk yang pertama, selain itu perubahan pertama
+     (`add_users_bio`, `rename_users`, `drop_teams`) dengan `_and_more`
+     kalau ada lebih. Baris pertama file adalah komentar yang menyebut
+     skema dan bahwa file boleh diubah tangan.
+  5. **Rename:** di terminal ditanyakan per pasangan (`Is the table
+     `posts` renamed to `articles`? [y/N]`), lalu per kolom. `--rename
+     users=accounts` untuk tabel dan `--rename users.email=users.mail` untuk
+     kolom, dengan nama di database. **Tanpa terminal tidak ada rename yang
+     diandaikan.**
+  6. **Yang membuang data:** tabel atau kolom yang dibuang, dan kolom yang
+     tipenya berubah, kecuali `varchar` yang lebih panjang atau menjadi
+     `text`. Di terminal ditanyakan; `--allow-loss users` atau `--allow-loss
+     users.age` (flag baru) menerimanya. **Tanpa terminal, yang tidak
+     diterima membuat perintah gagal tanpa menulis apa pun,** dengan pesan
+     yang menyebut `--allow-loss` untuk tiap item dan `--rename` kalau ada
+     tabel atau kolom yang mungkin di-rename. Kolom wajib baru tanpa default
+     hanya peringatan (gagal kalau tabelnya berisi baris).
+  7. **DDL migration.** Urutan: rename tabel, rename kolom, index, buang
+     kolom, buang tabel, buat tabel (yang direferensi lebih dulu), tambah
+     kolom, ubah kolom, lalu foreign key yang ditunda dan index baru.
+     - Postgres mengubah kolom di tempat (`alter column ... type ... using`,
+       `set/drop not null`, `set/drop default`, identity) dan memberi
+       constraint nama seperti nama inline-nya (`<tabel>_pkey`,
+       `<tabel>_<kolom>_key`, `_fkey`, `_check`); rename tabel atau kolom
+       ikut me-rename constraint-nya, dan index yang hanya berganti nama
+       di-rename dengan `alter index`. Foreign key lingkaran ditambahkan
+       sesudah semua `create table`, dan referensi di antara tabel yang
+       dibuang bersama dibuang lebih dulu (D186).
+     - SQLite menambah dan membuang kolom biasa di tempat; selain itu
+       tabelnya dibangun ulang (`__hex_new_<tabel>`, salin baris, buang,
+       rename, index lagi). Pelari migration mematikan `foreign_keys`
+       selama transaksi dan menjalankan `pragma foreign_key_check` sebelum
+       commit, seperti dokumentasi SQLite. Referensi lingkaran tetap di
+       `create table` (D186).
+  8. **Riwayat:** tabel `hex_migrations` (`schema`, `name`, `applied_at`,
+     primary key `(schema, name)`), dengan skema sebagai `<paket>/<nama>`.
+     Tiap file dijalankan dalam transaksinya sendiri bersama baris
+     riwayatnya, berurutan. File yang tercatat tetapi tidak ada di folder
+     adalah error yang menyebutnya; file belum tercatat yang bernomor
+     sebelum file tercatat terakhir juga error.
+  9. **`push`:** isi database dibaca dari tabel `hex_push` (`schema`,
+     `snapshot`) yang ditulis push terakhir; kalau tidak ada, dari
+     `snapshot.json` bila database sudah menjalankan semua migration, atau
+     kosong bila belum menjalankan apa pun. Database lain (sebagian
+     migration) adalah error. Rename dan data yang hilang ditanyakan seperti
+     di `generate`. `migrate` menolak database yang pernah di-push.
+  10. **Cara mencapai database:** `hex db` menulis program Hex kecil
+      (pelari) di `target/db/<dialek>/`, membangunnya sekali per dialek
+      (dibangun lagi kalau sumbernya atau `hex`-nya berubah), dan
+      menjalankannya dengan URL di environment, supaya tidak terlihat di
+      `ps`. Driver yang dipakai adalah `hex/postgres` dan `hex/sqlite`, jadi
+      tidak ada klien database di Rust dan tidak ada dependency baru.
+      `serde_json` pindah dari dev-dependency ke dependency `hex-cli`; ia
+      sudah ada di pohon lewat `hex-lsp`.
+  11. **URL:** `postgres://` dan `postgresql://` untuk Postgres, `sqlite:`
+      dan `file:` untuk SQLite. Skema lain atau dialek lain adalah error yang
+      hanya menyebut skema URL, tidak pernah URL utuh.
+  12. **Yang tidak dikerjakan:** dua proses `hex db migrate` bersamaan
+      tidak dicegah dengan kunci (itu T228); primary key riwayat membuat
+      yang kedua gagal dan di-rollback. Workspace (`-p <member>`) menunggu
+      T188.
+- **Pertanyaan:**
+  - **(a)** Tanpa terminal, perubahan yang membuang data gagal kecuali
+    diterima per item dengan `--allow-loss`. Nama flag itu, dan apakah perlu
+    satu flag untuk semuanya (`--yes`)?
+  - **(b)** Referensi wajib ke tabelnya sendiri tetap boleh (baris pertama
+    hanya bisa mereferensi dirinya). Jadikan error seperti lingkaran?
+  - **(c)** Nama constraint Postgres yang lebih dari 63 byte dipotong
+    Postgres dengan caranya sendiri, jadi migration yang membuang atau
+    me-rename constraint itu tidak menemukannya. Usulan: error di derive,
+    seperti nama index (D187 poin 2), atau nama constraint ditulis di
+    snapshot.
+  - **(d)** Label file dibuat otomatis. Perlu `--name` untuk label sendiri?
+- **Status:** diusulkan (dikerjakan di T183, 2026-11-26).

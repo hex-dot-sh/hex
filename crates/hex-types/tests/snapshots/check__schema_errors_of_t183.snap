@@ -1,0 +1,111 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"users\")\n@index([\"name\", \"age\"], \"by_name\")\ntype user = {@primary id: int, name: string, age: int}\nmodule People = {\n  @deriving(Query.Table)\n  @name(\"users\")\n  type person = {@primary id: int}\n}\n@deriving(Query.Table)\n@name(\"posts\")\n@index([\"title\", \"id\"], \"by_name\")\ntype post = {@primary id: int, title: string}\npub let main = Postgres.schema(\"main\", [users])\nlet again = Sqlite.schema(\"main\", [posts])\nlet named = \"x\"\nlet byName = Postgres.schema(named, [users])\nlet badName = Postgres.schema(\"Main Db\", [users])\nlet empty = Postgres.schema(\"empty\", [])\nlet listed = [users]\nlet notWritten = Postgres.schema(\"listed\", listed)\nlet twice = Postgres.schema(\"twice\", [users, users])\nlet sameName = Postgres.schema(\"same\", [users, People.users])\nlet sameIndex = Postgres.schema(\"indexes\", [users, posts])\nlet notTable = Postgres.schema(\"other\", [users->Query.take(1)])\nlet inside = () => Postgres.schema(\"inside\", [users])\nlet part = (Postgres.schema(\"part\", [users]), 1)\nmodule Inner = {\n  let schema = Sqlite.schema(\"inner\", [posts])\n}\n\"#)"
+---
+main: Query.schema<Postgres.dialect>
+again: Query.schema<Sqlite.dialect>
+named: string
+byName: Query.schema<Postgres.dialect>
+badName: Query.schema<Postgres.dialect>
+empty: Query.schema<Postgres.dialect>
+listed: array<Query.query<user>>
+notWritten: Query.schema<Postgres.dialect>
+twice: Query.schema<Postgres.dialect>
+sameName: Query.schema<Postgres.dialect>
+sameIndex: Query.schema<Postgres.dialect>
+notTable: Query.schema<Postgres.dialect>
+inside: () => Query.schema<Postgres.dialect>
+part: (Query.schema<Postgres.dialect>, int)
+
+error: the schema "main" is named twice in this package
+  --> test.hex:15:27
+   |
+14 | pub let main = Postgres.schema("main", [users])
+   |                                ------ the first
+15 | let again = Sqlite.schema("main", [posts])
+   |                           ^^^^^^ a second schema of this name
+   |
+   = help: a schema's name is the folder of its migrations, `migrations/main/`: give each schema of a package its own
+
+error: a schema's name is written as a string
+  --> test.hex:17:30
+   |
+17 | let byName = Postgres.schema(named, [users])
+   |                              ^^^^^ not a string literal
+   |
+   = help: write the name itself, as in `pub let schema = Postgres.schema("main", [users, orders])`: `hex db` reads it without running the program
+
+error: "Main Db" cannot name a schema
+  --> test.hex:18:31
+   |
+18 | let badName = Postgres.schema("Main Db", [users])
+   |                               ^^^^^^^^^ not a name of lowercase letters, digits, `-` and `_`
+   |
+   = help: a schema's name is the folder of its migrations, `migrations/<name>/`: write one such as "main" or "tenant"
+
+error: the schema "empty" has no tables
+  --> test.hex:19:38
+   |
+19 | let empty = Postgres.schema("empty", [])
+   |                                      ^^ an empty list
+   |
+   = help: list its tables, as in `pub let schema = Postgres.schema("main", [users, orders])`
+
+error: a schema's tables are written out
+  --> test.hex:21:44
+   |
+21 | let notWritten = Postgres.schema("listed", listed)
+   |                                            ^^^^^^ not an array of tables
+   |
+   = help: list the tables themselves, as in `pub let schema = Postgres.schema("main", [users, orders])`: `hex db` reads them without running the program
+
+error: the schema "twice" lists a table twice
+  --> test.hex:22:46
+   |
+22 | let twice = Postgres.schema("twice", [users, users])
+   |                                       ----- first here
+   |                                              ^^^^^ again
+   |
+   = help: remove one of them
+
+error: the schema "same" has two tables named "users"
+  --> test.hex:23:48
+   |
+23 | let sameName = Postgres.schema("same", [users, People.users])
+   |                                         ----- the first
+   |                                                ^^^^^^^^^^^^ a second table of that name
+   |
+   = help: give one of them another name with `@name("...")`
+
+error: the index "by_name" of "posts" has the name of one of "users"
+  --> test.hex:24:52
+   |
+24 | let sameIndex = Postgres.schema("indexes", [users, posts])
+   |                                             ----- the table with the first
+   |                                                    ^^^^^ an index of this table
+   |
+   = help: an index's name is used once in a database: write another as the last argument of `@index` or `@unique`
+
+error: a schema lists tables
+  --> test.hex:25:42
+   |
+25 | let notTable = Postgres.schema("other", [users->Query.take(1)])
+   |                                          ^^^^^^^^^^^^^^^^^^^^ not the table of a type with `@deriving(Query.Table)`
+   |
+   = help: write the value the derive names after the table, as `users` for `@name("users") type user`
+
+error: a schema is the value of a `let` at the top of a module
+  --> test.hex:26:20
+   |
+26 | let inside = () => Postgres.schema("inside", [users])
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not the whole value of a module's `let`
+   |
+   = help: write `pub let schema = Postgres.schema("main", [users, orders])` at the top of a file: `hex db` and `hex build` read schemas without running the program
+
+error: a schema is the value of a `let` at the top of a module
+  --> test.hex:27:13
+   |
+27 | let part = (Postgres.schema("part", [users]), 1)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not the whole value of a module's `let`
+   |
+   = help: write `pub let schema = Postgres.schema("main", [users, orders])` at the top of a file: `hex db` and `hex build` read schemas without running the program

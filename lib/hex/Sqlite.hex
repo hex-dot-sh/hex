@@ -147,3 +147,21 @@ pub let connect = (url: string): result<t, Sql.sqlError> =>
   | Ok(db) => Ok(database(db))
   | Error(f) => Error(failed(f))
   }
+
+/**
+`schema(name, tables)` is the schema `name` of a SQLite database: its tables, which `hex db generate` writes migrations for in `migrations/<name>/` (D140). It is the value of a `let` at the top of a module, with the name and the tables written out, and its name is used once in a package.
+
+## Examples
+
+```hex ignore
+@deriving(Query.Table)
+@name("projects")
+type project = {@primary @autoIncrement id: int, title: string}
+
+pub let schema = Sqlite.schema("tenant", [projects])
+```
+*/
+pub let schema = (
+  name: string,
+  _tables: array<Query.table<'a>>,
+): Query.schema<dialect> => Query.schemaOf(name)

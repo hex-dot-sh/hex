@@ -2526,3 +2526,87 @@ fn iter_is_lazy_and_opaque() {
          let called = (it: Iter.t<int>) => it(x => x > 0)\n"
     ));
 }
+
+#[test]
+fn schema_errors_of_t183() {
+    // T183 (D140 point 6): a schema is the whole value of a `let` at the
+    // top of a module, with a literal name of lowercase letters, digits,
+    // `-` and `_`, used once in a package, and its tables written out,
+    // each once, with names of their own and indexes of names of their
+    // own. A nested module's `let` is at the top of a module too.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+@index(["name", "age"], "by_name")
+type user = {@primary id: int, name: string, age: int}
+module People = {
+  @deriving(Query.Table)
+  @name("users")
+  type person = {@primary id: int}
+}
+@deriving(Query.Table)
+@name("posts")
+@index(["title", "id"], "by_name")
+type post = {@primary id: int, title: string}
+pub let main = Postgres.schema("main", [users])
+let again = Sqlite.schema("main", [posts])
+let named = "x"
+let byName = Postgres.schema(named, [users])
+let badName = Postgres.schema("Main Db", [users])
+let empty = Postgres.schema("empty", [])
+let listed = [users]
+let notWritten = Postgres.schema("listed", listed)
+let twice = Postgres.schema("twice", [users, users])
+let sameName = Postgres.schema("same", [users, People.users])
+let sameIndex = Postgres.schema("indexes", [users, posts])
+let notTable = Postgres.schema("other", [users->Query.take(1)])
+let inside = () => Postgres.schema("inside", [users])
+let part = (Postgres.schema("part", [users]), 1)
+module Inner = {
+  let schema = Sqlite.schema("inner", [posts])
+}
+"#
+    ));
+}
+
+#[test]
+fn reference_cycles_of_d186() {
+    // T183 (D186): `@references` names a table declared below it in the
+    // same file, and each cycle of references between tables needs an
+    // optional field; a table that references itself is no such cycle. A
+    // variant declared between the two tables is read as usual.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+type user = {
+  @primary id: int,
+  @references(team) teamId: int,
+  @references(user) mentor: int,
+}
+type state = Open | Closed
+@deriving(Query.Table)
+@name("teams")
+type team = {
+  @primary id: int,
+  @references(user) ownerId: int,
+  state: state,
+}
+@deriving(Query.Table)
+@name("a")
+type a = {@primary id: int, @references(b) bId?: int}
+@deriving(Query.Table)
+@name("b")
+type b = {@primary id: string, @references(c) cId: int}
+@deriving(Query.Table)
+@name("c")
+type c = {@primary id: int, @references(a) aId: int, @references(d) dId: int}
+@deriving(Query.Table)
+@name("d")
+type d = {@primary id: int, @references(c) cId: int}
+@deriving(Query.Table)
+@name("later")
+type later = {@primary id: int, @references(plain) p: int, @references(missing) m: int}
+type plain = {id: int}
+"#
+    ));
+}

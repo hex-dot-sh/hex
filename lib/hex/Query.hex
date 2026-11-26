@@ -8,8 +8,9 @@
 // (`returning`), and `all`, `first` and `run` run a query on a database
 // in its dialect (T182). `find` in the lambda of `map` is a join, and a
 // query built on a query value is put together when it runs from texts
-// written when building (T181). Schemas and migrations come with T183
-// and T228.
+// written when building (T181). A schema is the list of the tables of one
+// database (T183), which `hex db` reads; running its migrations from the
+// program comes with T228.
 
 // A query a query value was built on (T181), from the one just inside to
 // the innermost: its number and its parameters. Its text goes where the
@@ -32,6 +33,23 @@ pub type table<'a> = query<'a>
 
 /** The order of `Query.sortBy`: smallest first, or largest first. */
 pub type direction = Asc | Desc
+
+/**
+The tables of one database, for the driver whose dialect is `'d`: `Postgres.schema` and `Sqlite.schema` make one. A schema is the value of a `let` at the top of a module, with its name and its tables written out, because `hex db` reads it without running the program; its migrations are in `migrations/<name>/` of the package that writes it (D140).
+
+## Examples
+
+```hex ignore
+pub let schema: Query.schema<Postgres.dialect> =
+  Postgres.schema("tenant", [projects, tasks])
+```
+*/
+pub opaque type schema<'d> = {schemaName: string}
+
+// The schema named `name`, which `Postgres.schema` and `Sqlite.schema`
+// give once the checker has read its tables (T183; see
+// `hex-types/src/check/schema.rs`).
+pub(package) let schemaOf = (name: string): schema<'d> => {schemaName: name}
 
 /**
 A record that is a table of a database (D102). `@deriving(Query.Table)` implements it, and adds two names beside the type: the value of its table, named by `@name` or like the type, and the type of a row to insert (`userInsert`, or `insert` for a type `t`), in which a field the database can fill in is optional, and one it always numbers is left out. Each field is a column, named like it in snake case or by `@column`; the attributes are `@name`, `@primary`, `@uuid`, `@autoIncrement`, `@unique`, `@default`, `@defaultNow`, `@maxLength`, `@column`, `@references`, `@onDelete` and `@index`, and on the type `@index([...])` and `@unique([...])` over several fields, each with a name as its last argument or one made from the table and its columns.

@@ -1,0 +1,49 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"users\")\ntype user = {\n  @primary id: int,\n  @references(team) teamId: int,\n  @references(user) mentor: int,\n}\ntype state = Open | Closed\n@deriving(Query.Table)\n@name(\"teams\")\ntype team = {\n  @primary id: int,\n  @references(user) ownerId: int,\n  state: state,\n}\n@deriving(Query.Table)\n@name(\"a\")\ntype a = {@primary id: int, @references(b) bId?: int}\n@deriving(Query.Table)\n@name(\"b\")\ntype b = {@primary id: string, @references(c) cId: int}\n@deriving(Query.Table)\n@name(\"c\")\ntype c = {@primary id: int, @references(a) aId: int, @references(d) dId: int}\n@deriving(Query.Table)\n@name(\"d\")\ntype d = {@primary id: int, @references(c) cId: int}\n@deriving(Query.Table)\n@name(\"later\")\ntype later = {@primary id: int, @references(plain) p: int, @references(missing) m: int}\ntype plain = {id: int}\n\"#)"
+---
+
+error: cannot find type `missing`
+  --> test.hex:30:72
+   |
+30 | type later = {@primary id: int, @references(plain) p: int, @references(missing) m: int}
+   |                                                                        ^^^^^^^ not found in this scope
+
+error: `bId` is an `int`, and the key `id` of `b` is a `string`
+  --> test.hex:18:44
+   |
+18 | type a = {@primary id: int, @references(b) bId?: int}
+   |                                         - references `b`
+   |                                            ^^^ not the key's type
+   |
+   = help: write `bId: string`
+
+error: `plain` is not a table
+  --> test.hex:30:45
+   |
+30 | type later = {@primary id: int, @references(plain) p: int, @references(missing) m: int}
+   |                                             ^^^^^ no `@deriving(Query.Table)`
+   |
+   = help: add `@deriving(Query.Table)` above `type plain`, or remove `@references`
+
+error: the tables `user` and `team` reference each other, and no field of the cycle is optional
+  --> test.hex:5:15
+   |
+ 5 |   @references(team) teamId: int,
+   |               ^^^^ `teamId` of `user` references `team`
+...
+13 |   @references(user) ownerId: int,
+   |               ---- `ownerId` of `team` references `user`
+   |
+   = help: make `teamId` or `ownerId` optional, as `teamId?: ...`: the first row of one table is inserted before the row it references exists
+
+error: the tables `c` and `d` reference each other, and no field of the cycle is optional
+  --> test.hex:24:66
+   |
+24 | type c = {@primary id: int, @references(a) aId: int, @references(d) dId: int}
+   |                                                                  ^ `dId` of `c` references `d`
+...
+27 | type d = {@primary id: int, @references(c) cId: int}
+   |                                         - `cId` of `d` references `c`
+   |
+   = help: make `dId` or `cId` optional, as `dId?: ...`: the first row of one table is inserted before the row it references exists

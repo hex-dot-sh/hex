@@ -16,6 +16,7 @@
 
 pub mod dialect;
 pub mod lambdas;
+pub mod migrate;
 pub mod sql;
 pub mod table;
 pub mod tree;

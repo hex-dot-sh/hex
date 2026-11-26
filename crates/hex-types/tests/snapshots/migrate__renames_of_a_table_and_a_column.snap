@@ -1,0 +1,64 @@
+---
+source: crates/hex-types/tests/migrate.rs
+expression: "format!(\"{}\\n-- with the renames\\n{}\",\nmigration(BASE, &after, &Renames::default()),\nmigration(BASE, &after, &renames))"
+---
+-- Postgres
+-- a rename? tables gone ["posts"], new ["articles"]
+-- a rename? in users, columns gone ["email"], new ["mail"]
+-- loses posts: drops the table `posts` and its rows
+-- loses users.email: drops the column `users.email` and its values
+-- warning: the new column `users.mail` is required and has no default, so adding it fails if the table has rows; give it `@default(...)`, make it optional, or fill it in the migration
+drop index "users_tenant_email_key";
+alter table "users" drop column "email";
+drop table "posts";
+create table "articles" (
+  "id" bigint not null primary key generated always as identity,
+  "author" uuid not null references "users" ("id") on delete cascade,
+  "title" text collate "C" not null,
+  "at" timestamptz not null default now()
+);
+create index "articles_author_idx" on "articles" ("author");
+alter table "users" add column "mail" text collate "C" not null;
+create unique index "users_tenant_mail_key" on "users" ("tenant", "mail");
+-- SQLite
+-- a rename? tables gone ["posts"], new ["articles"]
+-- a rename? in users, columns gone ["email"], new ["mail"]
+-- loses posts: drops the table `posts` and its rows
+-- loses users.email: drops the column `users.email` and its values
+-- warning: the new column `users.mail` is required and has no default, so adding it fails if the table has rows; give it `@default(...)`, make it optional, or fill it in the migration
+drop table "posts";
+create table "articles" (
+  "id" integer not null primary key,
+  "author" text not null references "users" ("id") on delete cascade,
+  "title" text not null,
+  "at" text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+create index "articles_author_idx" on "articles" ("author");
+create table "__hex_new_users" (
+  "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
+  "tenant" integer not null,
+  "mail" text not null,
+  "name" text check (length("name") <= 40),
+  "role" text not null default 'Member' check ("role" in ('Admin', 'Member')),
+  "age" integer not null
+);
+insert into "__hex_new_users" ("id", "tenant", "name", "role", "age") select "id", "tenant", "name", "role", "age" from "users";
+drop table "users";
+alter table "__hex_new_users" rename to "users";
+create unique index "users_tenant_mail_key" on "users" ("tenant", "mail");
+
+-- with the renames
+-- Postgres
+alter table "posts" rename to "articles";
+alter table "articles" rename constraint "posts_pkey" to "articles_pkey";
+alter table "articles" rename constraint "posts_author_fkey" to "articles_author_fkey";
+alter table "users" rename column "email" to "mail";
+alter index "users_tenant_email_key" rename to "users_tenant_mail_key";
+alter index "posts_author_idx" rename to "articles_author_idx";
+-- SQLite
+alter table "posts" rename to "articles";
+alter table "users" rename column "email" to "mail";
+drop index "users_tenant_email_key";
+drop index "posts_author_idx";
+create unique index "users_tenant_mail_key" on "users" ("tenant", "mail");
+create index "articles_author_idx" on "articles" ("author");

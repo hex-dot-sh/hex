@@ -14,8 +14,8 @@
 # T181), rows updated and deleted after `sortBy`, `take` and `skip`
 # (`postgres_and_sqlite_write_the_same_limited_rows`, T240), rows written
 # by another key in tables without a primary key
-# (`postgres_and_sqlite_write_the_same_rows_by_other_keys`, T241) and the
-# acceptance of M5
+# (`postgres_and_sqlite_write_the_same_rows_by_other_keys`, T241), the
+# migrations of `hex db` (`tests/db.rs`, T183) and the acceptance of M5
 # (`m5_acceptance_links`, whose example has a test for PostgreSQL) with
 # HEX_TEST_POSTGRES set to it, and removes that container afterwards. Without HEX_TEST_POSTGRES, `cargo
 # test` skips that test.
@@ -67,5 +67,8 @@ cargo test -p hex-cli --test package postgres_queries -- --nocapture
 # `sortBy`, `take` and `skip` (T240), and by another key than the primary
 # one (T241).
 cargo test -p hex-cli --test package postgres_and_sqlite -- --nocapture
+# The migrations of `hex db` (T183): written, run twice, changed and
+# dropped with a cycle of references, and two schemas on one database.
+cargo test -p hex-cli --test db -- --nocapture
 # The M5 example's `testPostgres` runs its statements there too (T146).
 cargo test -p hex-cli --test e2e -- --exact m5_acceptance_links

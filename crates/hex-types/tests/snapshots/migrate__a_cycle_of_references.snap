@@ -1,0 +1,51 @@
+---
+source: crates/hex-types/tests/migrate.rs
+expression: "format!(\"{}\\n-- dropped\\n{}\", migration(\"\", CYCLE, &Renames::default()),\nmigration(CYCLE, kept, &Renames::default()))"
+---
+-- Postgres
+create table "users" (
+  "id" bigint not null primary key generated always as identity,
+  "name" text collate "C" not null,
+  "team_id" bigint
+);
+create index "users_team_id_idx" on "users" ("team_id");
+create table "teams" (
+  "id" bigint not null primary key generated always as identity,
+  "owner_id" bigint not null references "users" ("id")
+);
+create index "teams_owner_id_idx" on "teams" ("owner_id");
+alter table "users" add constraint "users_team_id_fkey" foreign key ("team_id") references "teams" ("id") on delete set null;
+-- SQLite
+create table "users" (
+  "id" integer not null primary key,
+  "name" text not null,
+  "team_id" integer references "teams" ("id") on delete set null
+);
+create index "users_team_id_idx" on "users" ("team_id");
+create table "teams" (
+  "id" integer not null primary key,
+  "owner_id" integer not null references "users" ("id")
+);
+create index "teams_owner_id_idx" on "teams" ("owner_id");
+
+-- dropped
+-- Postgres
+-- a rename? tables gone ["users", "teams"], new ["rest"]
+-- loses users: drops the table `users` and its rows
+-- loses teams: drops the table `teams` and its rows
+alter table "users" drop constraint "users_team_id_fkey";
+alter table "teams" drop constraint "teams_owner_id_fkey";
+drop table "users";
+drop table "teams";
+create table "rest" (
+  "id" bigint not null primary key
+);
+-- SQLite
+-- a rename? tables gone ["users", "teams"], new ["rest"]
+-- loses users: drops the table `users` and its rows
+-- loses teams: drops the table `teams` and its rows
+drop table "users";
+drop table "teams";
+create table "rest" (
+  "id" integer not null primary key
+);

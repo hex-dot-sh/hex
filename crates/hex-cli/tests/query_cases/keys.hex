@@ -41,10 +41,10 @@ let postgresTables = [
   "  \"hall\" text collate \"C\" not null,\n",
   "  \"row\" bigint not null,\n",
   "  \"number\" bigint not null,\n",
-  "  \"guest\" text collate \"C\" not null,\n",
-  "  constraint \"seats_hall_row_number_key\" unique (\"hall\", \"row\", \"number\")\n",
+  "  \"guest\" text collate \"C\" not null\n",
   ");\n",
-  "create index \"seats_guest_row_idx\" on \"seats\" (\"guest\", \"row\");",
+  "create index \"seats_guest_row_idx\" on \"seats\" (\"guest\", \"row\");\n",
+  "create unique index \"seats_hall_row_number_key\" on \"seats\" (\"hall\", \"row\", \"number\");",
 ]->Array.join("")
 
 let sqliteTables = [
@@ -60,10 +60,10 @@ let sqliteTables = [
   "  \"hall\" text not null,\n",
   "  \"row\" integer not null,\n",
   "  \"number\" integer not null,\n",
-  "  \"guest\" text not null,\n",
-  "  constraint \"seats_hall_row_number_key\" unique (\"hall\", \"row\", \"number\")\n",
+  "  \"guest\" text not null\n",
   ");\n",
-  "create index \"seats_guest_row_idx\" on \"seats\" (\"guest\", \"row\");",
+  "create index \"seats_guest_row_idx\" on \"seats\" (\"guest\", \"row\");\n",
+  "create unique index \"seats_hall_row_number_key\" on \"seats\" (\"hall\", \"row\", \"number\");",
 ]->Array.join("")
 
 let refused = (r: result<'a, Sql.sqlError>): bool =>

@@ -1,0 +1,473 @@
+//! `hex db` (T183): migrations written from the schemas of a package, and
+//! run on SQLite, and on PostgreSQL when `HEX_TEST_POSTGRES` is the URL of
+//! a fresh server, as `scripts/postgres.sh` sets it.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Once;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let path = std::env::temp_dir().join(format!("hex-db-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn runtime() {
+    static BUILD: Once = Once::new();
+    BUILD.call_once(|| {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "hex-runtime"])
+            .status()
+            .expect("cargo runs");
+        assert!(status.success(), "building the runtime failed");
+    });
+}
+
+fn write(dir: &Path, files: &[(&str, &str)]) {
+    for (file, text) in files {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+fn package(dir: &Path, name: &str, files: &[(&str, &str)]) {
+    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n");
+    write(dir, &[("hex.toml", &manifest)]);
+    write(dir, files);
+}
+
+/// `hex db <args>` in `dir`, without `DATABASE_URL`.
+fn db(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("db")
+        .args(args)
+        .current_dir(dir)
+        .env_remove("DATABASE_URL")
+        .output()
+        .expect("hex runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// `hex db <args>` that works; gives its output.
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let out = db(dir, args);
+    assert!(
+        out.status.success(),
+        "hex db {}:\n{}{}",
+        args.join(" "),
+        stdout(&out),
+        stderr(&out)
+    );
+    stdout(&out)
+}
+
+/// Builds the package in `dir` and runs it with `url` in `TEST_DB`.
+fn run_app(dir: &Path, name: &str, url: &str) -> String {
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", stderr(&built));
+    let ran = Command::new(dir.join(name))
+        .env("TEST_DB", url)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}{}", stdout(&ran), stderr(&ran));
+    stdout(&ran)
+}
+
+/// The files of `migrations/<schema>/`.
+fn files(dir: &Path, schema: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("migrations").join(schema))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Appends `sql` to the migration `file` of `schema`, as a person fills a
+/// table by hand.
+fn append(dir: &Path, schema: &str, file: &str, sql: &str) {
+    let path = dir.join("migrations").join(schema).join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, format!("{text}{sql}")).unwrap();
+}
+
+/// The tables of the first version: two that reference each other (D186),
+/// an index, and a unique key over two columns (D187).
+const V1: &str = r#"@deriving(Query.Table)
+@name("PREFIXusers")
+@unique(["tenant", "name"])
+pub type user = {
+  @primary @autoIncrement id: int,
+  tenant: int,
+  name: string,
+  @references(team) @onDelete(SetNull) @index teamId?: int,
+}
+
+@deriving(Query.Table)
+@name("PREFIXteams")
+pub type team = {
+  @primary @autoIncrement id: int,
+  @references(user) @index ownerId: int,
+  title: string,
+}
+
+pub let schema = DB.schema("main", [PREFIXusers, PREFIXteams])
+"#;
+
+/// The second: `name` renamed and limited (which SQLite rebuilds the table
+/// for), `score` added with an index, `title` dropped.
+const V2: &str = r#"@deriving(Query.Table)
+@name("PREFIXusers")
+@unique(["tenant", "fullName"])
+pub type user = {
+  @primary @autoIncrement id: int,
+  tenant: int,
+  @maxLength(40) fullName: string,
+  @references(team) @onDelete(SetNull) @index teamId?: int,
+  @default(0) @index score: int,
+}
+
+@deriving(Query.Table)
+@name("PREFIXteams")
+pub type team = {
+  @primary @autoIncrement id: int,
+  @references(user) @index ownerId: int,
+}
+
+pub let schema = DB.schema("main", [PREFIXusers, PREFIXteams])
+"#;
+
+/// The third: the cycle is gone, both tables with it.
+const V3: &str = r#"@deriving(Query.Table)
+@name("PREFIXnotes")
+type note = {@primary @autoIncrement id: int, text: string}
+
+pub let schema = DB.schema("main", [PREFIXnotes])
+"#;
+
+const APP: &str = r#"pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let db = DB.connect(Env.get("TEST_DB")->Option.getOr(""))?
+  for u in db->Query.all(Tables.PREFIXusers->Query.sortBy(u => u.id, Query.Asc))? {
+    Console.log(`${u.id} ${u.fullName} ${u.teamId} ${u.score}`)
+  }
+  for t in db->Query.all(Tables.PREFIXteams)? {
+    Console.log(`team ${t.id} of ${t.ownerId}`)
+  }
+  Sql.close(db)
+  Ok()
+}
+"#;
+
+fn version(text: &str, driver: &str, prefix: &str) -> String {
+    text.replace("DB.", &format!("{driver}."))
+        .replace("PREFIX", prefix)
+}
+
+/// The three versions in `dir` on the database at `url`: written, run
+/// twice, changed with a rename and a loss, and read by the program.
+fn three_versions(dir: &Path, driver: &str, prefix: &str, url: &str) {
+    let tables = |v: &str| version(v, driver, prefix);
+    let app = version(APP, driver, prefix);
+    package(dir, "app", &[("src/tables.hex", &tables(V1))]);
+    let wrote = ok(dir, &["generate"]);
+    assert_eq!(wrote, "wrote migrations/main/0001_init.sql\n");
+    assert_eq!(files(dir, "main"), ["0001_init.sql", "snapshot.json"]);
+    assert_eq!(ok(dir, &["generate"]), "migrations/main: no changes\n");
+    // Rows filled by hand in the first migration: a cycle with rows.
+    append(
+        dir,
+        "main",
+        "0001_init.sql",
+        &format!(
+            "insert into \"{prefix}users\" (\"tenant\", \"name\") values (1, 'ana'), (1, 'bo');\n\
+             insert into \"{prefix}teams\" (\"owner_id\", \"title\") values (1, 'core');\n\
+             update \"{prefix}users\" set \"team_id\" = 1 where \"id\" = 1;\n"
+        ),
+    );
+    assert_eq!(
+        ok(dir, &["migrate", "--url", url]),
+        "applied migrations/main/0001_init.sql\n"
+    );
+    assert_eq!(
+        ok(dir, &["migrate", "main", "--url", url]),
+        "migrations/main: up to date\n"
+    );
+
+    // The second version: `--check` fails until a migration says so, and
+    // without a terminal a rename or a loss is never assumed.
+    write(
+        dir,
+        &[("src/tables.hex", &tables(V2)), ("src/main.hex", &app)],
+    );
+    let check = db(dir, &["generate", "--check"]);
+    assert!(!check.status.success());
+    assert!(
+        stderr(&check).contains("the schema `main` changed, and no migration says so"),
+        "{}",
+        stderr(&check)
+    );
+    let refused = db(dir, &["generate"]);
+    assert!(!refused.status.success());
+    let message = stderr(&refused);
+    assert!(
+        message.contains(&format!(
+            "accept it with `--allow-loss {prefix}users.name --allow-loss {prefix}teams.title`"
+        )),
+        "{message}"
+    );
+    assert!(message.contains("--rename old=new"), "{message}");
+    assert_eq!(files(dir, "main"), ["0001_init.sql", "snapshot.json"]);
+    let rename = format!("{prefix}users.name={prefix}users.full_name");
+    let loss = format!("{prefix}teams.title");
+    // Postgres narrows `text` to `varchar(40)`, which may refuse values;
+    // SQLite keeps `text` with a check.
+    let narrowed = format!("{prefix}users.full_name");
+    let wrote = ok(
+        dir,
+        &[
+            "generate",
+            "--rename",
+            &rename,
+            "--allow-loss",
+            &loss,
+            "--allow-loss",
+            &narrowed,
+        ],
+    );
+    assert!(wrote.starts_with("wrote migrations/main/0002_"), "{wrote}");
+    ok(dir, &["generate", "--check"]);
+    let applied = ok(dir, &["migrate", "--url", url]);
+    assert!(
+        applied.starts_with("applied migrations/main/0002_"),
+        "{applied}"
+    );
+    assert_eq!(
+        run_app(dir, "app", url),
+        "1 ana Some(1) 0\n2 bo None 0\nteam 1 of 1\n"
+    );
+
+    // The third: both tables of the cycle dropped.
+    std::fs::remove_file(dir.join("src/main.hex")).unwrap();
+    write(dir, &[("src/tables.hex", &tables(V3))]);
+    let users = format!("{prefix}users");
+    let teams = format!("{prefix}teams");
+    let wrote = ok(
+        dir,
+        &["generate", "--allow-loss", &users, "--allow-loss", &teams],
+    );
+    assert!(wrote.starts_with("wrote migrations/main/0003_"), "{wrote}");
+    let applied = ok(dir, &["migrate", "--url", url]);
+    assert!(
+        applied.starts_with("applied migrations/main/0003_"),
+        "{applied}"
+    );
+    assert_eq!(
+        ok(dir, &["migrate", "--url", url]),
+        "migrations/main: up to date\n"
+    );
+}
+
+#[test]
+fn migrations_run_on_sqlite() {
+    runtime();
+    let dir = TempDir::new("sqlite");
+    let url = format!("sqlite:{}", dir.path().join("dev.db").display());
+    three_versions(dir.path(), "Sqlite", "", &url);
+    // `push` makes another database match without files, from what it
+    // pushed last; `migrate` refuses that database.
+    let pushed = format!("sqlite:{}", dir.path().join("pushed.db").display());
+    assert_eq!(
+        ok(dir.path(), &["push", "--url", &pushed]),
+        "pushed `main`\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["push", "--url", &pushed]),
+        "`main` is up to date\n"
+    );
+    let refused = db(dir.path(), &["migrate", "--url", &pushed]);
+    assert!(stderr(&refused).contains("made by `hex db push`"));
+}
+
+#[test]
+fn urls_of_another_dialect_and_names() {
+    // The URL's scheme is checked against the schema's dialect, and never
+    // shown whole; a package with two schemas names one to migrate.
+    let dir = TempDir::new("urls");
+    package(
+        dir.path(),
+        "app",
+        &[(
+            "src/tables.hex",
+            r#"@deriving(Query.Table)
+@name("users")
+pub type user = {@primary id: int}
+
+pub let lite = Sqlite.schema("lite", [users])
+pub let pg = Postgres.schema("pg", [users])
+"#,
+        )],
+    );
+    let errors: Vec<String> = [
+        vec!["migrate", "lite", "--url", "postgres://app@db/app"],
+        vec!["migrate", "pg", "--url", "sqlite:dev.db"],
+        vec!["push", "pg", "--url", "mysql://app@db/app"],
+        vec!["migrate", "--url", "sqlite:dev.db"],
+        vec!["migrate", "lite"],
+        vec!["migrate", "other", "--url", "sqlite:dev.db"],
+        vec!["generate", "--url", "sqlite:dev.db"],
+        vec!["generate", "lite", "--rename", "users"],
+    ]
+    .iter()
+    .map(|args| {
+        let out = db(dir.path(), args);
+        assert!(!stderr(&out).contains("secret"), "{}", stderr(&out));
+        format!(
+            "$ hex db {} ({})\n{}",
+            args.join(" "),
+            out.status.code().unwrap_or(-1),
+            stderr(&out)
+        )
+    })
+    .collect();
+    let errors = errors.join("\n");
+    insta::assert_snapshot!(errors);
+}
+
+#[test]
+fn schema_errors_stop_hex_db() {
+    // The checker's errors for schemas (T183), as `hex db` prints them: a
+    // schema that is not a module's `let`, a name used twice, and a cycle
+    // of references without an optional field (D186).
+    let dir = TempDir::new("errors");
+    package(
+        dir.path(),
+        "app",
+        &[
+            (
+                "src/a.hex",
+                r#"@deriving(Query.Table)
+@name("users")
+pub type user = {@primary id: int, @references(team) teamId: int}
+
+@deriving(Query.Table)
+@name("teams")
+pub type team = {@primary id: int, @references(user) ownerId: int}
+
+pub let main = Postgres.schema("main", [users])
+let make = () => Postgres.schema("made", [teams])
+"#,
+            ),
+            (
+                "src/b.hex",
+                r#"pub let again = Postgres.schema("main", [A.teams])
+"#,
+            ),
+        ],
+    );
+    let out = db(dir.path(), &["generate"]);
+    assert_eq!(out.status.code(), Some(1));
+    insta::assert_snapshot!(stderr(&out));
+}
+
+/// Two Postgres schemas of one package: a folder each.
+const TWO: &str = r#"@deriving(Query.Table)
+@name("t183_accounts")
+type account = {@primary @autoIncrement id: int, name: string}
+
+@deriving(Query.Table)
+@name("t183_projects")
+type project = {@primary @autoIncrement id: int, @index title: string}
+
+pub let control = Postgres.schema("control", [t183_accounts])
+pub let tenant = Postgres.schema("tenant", [t183_projects])
+"#;
+
+#[test]
+fn two_postgres_schemas_have_two_folders() {
+    let dir = TempDir::new("two");
+    package(dir.path(), "saas", &[("src/schemas.hex", TWO)]);
+    let wrote = ok(dir.path(), &["generate"]);
+    assert_eq!(
+        wrote,
+        "wrote migrations/control/0001_init.sql\nwrote migrations/tenant/0001_init.sql\n"
+    );
+    assert_eq!(
+        files(dir.path(), "control"),
+        ["0001_init.sql", "snapshot.json"]
+    );
+    assert_eq!(
+        files(dir.path(), "tenant"),
+        ["0001_init.sql", "snapshot.json"]
+    );
+    let tenant =
+        std::fs::read_to_string(dir.path().join("migrations/tenant/0001_init.sql")).unwrap();
+    assert!(
+        tenant.contains("create index \"t183_projects_title_idx\""),
+        "{tenant}"
+    );
+    assert!(!tenant.contains("t183_accounts"), "{tenant}");
+    let snapshot =
+        std::fs::read_to_string(dir.path().join("migrations/control/snapshot.json")).unwrap();
+    insta::assert_snapshot!(snapshot);
+    // Both on one database, recorded apart, when there is a server.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped running them: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    for schema in ["control", "tenant"] {
+        assert_eq!(
+            ok(dir.path(), &["migrate", schema, "--url", &url]),
+            format!("applied migrations/{schema}/0001_init.sql\n")
+        );
+    }
+    let again = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["db", "migrate", "tenant"])
+        .current_dir(dir.path())
+        .env("DATABASE_URL", &url)
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&again), "migrations/tenant: up to date\n");
+}
+
+#[test]
+fn postgres_migrations_run() {
+    // The three versions of `migrations_run_on_sqlite` on PostgreSQL 17:
+    // the cycle's reference added after both tables, the rename keeping
+    // its rows and its constraints' names, and the cycle dropped with
+    // its references first.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let dir = TempDir::new("postgres");
+    three_versions(dir.path(), "Postgres", "t183_", &url);
+}

@@ -1,0 +1,44 @@
+---
+source: crates/hex-types/tests/migrate.rs
+expression: "migration(BASE, &after, &Renames::default())"
+---
+-- Postgres
+-- a rename? in users, columns gone ["age"], new ["bio", "score", "nick"]
+-- loses users.age: drops the column `users.age` and its values
+-- warning: the new column `users.nick` is required and has no default, so adding it fails if the table has rows; give it `@default(...)`, make it optional, or fill it in the migration
+alter table "users" drop column "age";
+alter table "users" add column "bio" text collate "C";
+alter table "users" add column "score" bigint not null default 0;
+alter table "users" add column "nick" text collate "C" not null;
+alter table "users" alter column "name" type varchar(80) collate "C" using "name"::varchar(80);
+alter table "users" alter column "role" drop default;
+alter table "posts" alter column "title" drop not null;
+alter table "posts" add constraint "posts_title_key" unique ("title");
+-- SQLite
+-- a rename? in users, columns gone ["age"], new ["bio", "score", "nick"]
+-- loses users.age: drops the column `users.age` and its values
+-- warning: the new column `users.nick` is required and has no default, so adding it fails if the table has rows; give it `@default(...)`, make it optional, or fill it in the migration
+create table "__hex_new_users" (
+  "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
+  "tenant" integer not null,
+  "email" text not null,
+  "name" text check (length("name") <= 80),
+  "role" text not null check ("role" in ('Admin', 'Member')),
+  "bio" text,
+  "score" integer not null default 0,
+  "nick" text not null
+);
+insert into "__hex_new_users" ("id", "tenant", "email", "name", "role") select "id", "tenant", "email", "name", "role" from "users";
+drop table "users";
+alter table "__hex_new_users" rename to "users";
+create unique index "users_tenant_email_key" on "users" ("tenant", "email");
+create table "__hex_new_posts" (
+  "id" integer not null primary key,
+  "author" text not null references "users" ("id") on delete cascade,
+  "title" text unique,
+  "at" text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+insert into "__hex_new_posts" ("id", "author", "title", "at") select "id", "author", "title", "at" from "posts";
+drop table "posts";
+alter table "__hex_new_posts" rename to "posts";
+create index "posts_author_idx" on "posts" ("author");

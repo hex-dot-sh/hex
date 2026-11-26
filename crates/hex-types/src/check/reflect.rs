@@ -585,7 +585,12 @@ impl Checker<'_> {
         if places.itself == Some(target) {
             return Target::Itself;
         }
-        let Some((def, decorators)) = self.type_items.get(&target).cloned() else {
+        // A table declared below, in the same file (D186).
+        let found = match self.type_items.get(&target).cloned() {
+            Some(found) => Some(found),
+            None => self.declare_later(target),
+        };
+        let Some((def, decorators)) = found else {
             return Target::Other;
         };
         if !self

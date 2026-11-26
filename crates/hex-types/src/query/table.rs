@@ -155,8 +155,9 @@ pub struct Table {
     /// the order written. Each is a `create index` after `create table`.
     pub indexes: Vec<Index>,
     /// The unique keys over several columns (`@Query.Table.unique([...])`
-    /// on the type, D185), in the order written: constraints of `create
-    /// table`. Their columns are never NULL.
+    /// on the type, D185), in the order written: each a `create unique
+    /// index` after `create table` (D187 (a)). Their columns are never
+    /// NULL.
     pub unique_keys: Vec<Index>,
 }
 
