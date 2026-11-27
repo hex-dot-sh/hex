@@ -1511,6 +1511,13 @@ dicatat di F1, dan `bench/check.sh` penuh di macOS tanpa regresi (lihat
 
 ### F3. Web: htmx 4 tanpa Alpine (D133, D134)
 
+**Selesai; cek penuh akhir fase lolos (2026-11-27):** Linux penuh di
+arm64, Linux x86-64 (diemulasi) dengan sifat emulator yang sama dengan F1,
+F2 dan F6, dan `bench/check.sh` penuh di macOS tanpa regresi setelah A/B
+langsung; baseline tidak diubah (lihat "Cek akhir fase F3" di
+`docs/bench/m6.md`). Helper `reloads` di test `hex dev` (T178) kini
+mencoba lagi read yang kembali tanpa data sampai batas waktunya.
+
 T166–T177 (backend wasm, island, build wasm, ukuran dan test browser)
 dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
 

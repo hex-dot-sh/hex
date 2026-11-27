@@ -201,26 +201,43 @@ fn listen(address: &str) -> std::net::TcpStream {
     stream
 }
 
-/// Whether `stream` gives `data: reload` within `wait`.
+/// Whether `stream` gives `data: reload` within `wait`. A read that comes
+/// back early without data (a timeout or a signal, as under an emulator
+/// with a busy machine) is tried again until `wait` is over; a closed
+/// stream or another error says why on standard error.
 fn reloads(stream: &mut std::net::TcpStream, wait: Duration) -> bool {
-    use std::io::Read;
-    stream.set_read_timeout(Some(wait)).unwrap();
+    use std::io::{ErrorKind, Read};
     let mut got = String::new();
     let mut buffer = [0u8; 64];
     let deadline = Instant::now() + wait;
-    while Instant::now() < deadline {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        stream.set_read_timeout(Some(left)).unwrap();
         match stream.read(&mut buffer) {
-            Ok(0) => return false,
+            Ok(0) => {
+                eprintln!("reloads: the stream closed; got {got:?}");
+                return false;
+            }
             Ok(n) => {
                 got.push_str(&String::from_utf8_lossy(&buffer[..n]));
                 if got.contains("data: reload\n\n") {
                     return true;
                 }
             }
-            Err(_) => return false,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(e) => {
+                eprintln!("reloads: {e}; got {got:?}");
+                return false;
+            }
         }
     }
-    false
 }
 
 #[test]
