@@ -10649,7 +10649,7 @@ let todoPage = (todos: array<todo>) =>
       input([id("title"), name("title"), Attr.custom("data-x", "a\"b")]),
       button([], [text("Add")]),
     ]),
-    a([Htmx.request(ShowTodo({id: "7 / 8"})), Htmx.target(Htmx.Closest("li")), Attr.title("O'Brien")], [text("Seven")]),
+    a([Htmx.request(ShowTodo({id: "7 / 8"})), Htmx.target(Htmx.Closest(Htmx.Css.Li)), Attr.title("O'Brien")], [text("Seven")]),
     menu(),
     script([], [text("if (a < b) { x = '</script><b>' }")]),
     p([], [raw("<b>trusted</b>"), text("<b>untrusted</b>"), fragment([br([]), text("after")])]),
@@ -10732,7 +10732,7 @@ let handle = (req: Http.request, route: route) =>
       Http.html(Htmx.partial(Htmx.Id("count"), [text("1")]), ~status=422)
       ->Htmx.Response.retarget(Htmx.Id("errors"))
       ->Htmx.Response.reswap(Htmx.InnerMorph)
-      ->Htmx.Response.reselect(".error")
+      ->Htmx.Response.reselect(Htmx.Css.Class("error"))
       ->Htmx.Response.trigger("invalid")
       ->Htmx.Response.trigger("toast", ~detail=Json.object([("message", Json.string("No title"))]))
       ->Htmx.Response.trigger("counted"),
@@ -10752,29 +10752,29 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   for s in [Htmx.InnerHTML, Htmx.OuterHTML, Htmx.BeforeBegin, Htmx.AfterBegin, Htmx.BeforeEnd, Htmx.AfterEnd, Htmx.TextContent, Htmx.InnerMorph, Htmx.OuterMorph, Htmx.OuterSync, Htmx.Delete, Htmx.NoSwap] {
     show(Htmx.swap(s))
   }
-  show(Htmx.include_(Htmx.Closest("form")))
-  show(Htmx.include_(Htmx.Find("input")))
+  show(Htmx.include_(Htmx.Closest(Htmx.Css.Form)))
+  show(Htmx.include_(Htmx.Find(Htmx.Css.Input)))
   for s in [Htmx.Drop, Htmx.Abort, Htmx.Replace, Htmx.QueueFirst, Htmx.QueueLast, Htmx.QueueAll] {
-    show(Htmx.sync(Htmx.Closest("form"), s))
+    show(Htmx.sync(Htmx.Closest(Htmx.Css.Form), s))
   }
   show(Htmx.validate(true))
   show(Htmx.config(~timeout=Duration.seconds(5), ~credentials=Htmx.SameOrigin, ~cache=Htmx.NoStore, ~redirect=Http.Redirect.Manual, ~referrer="no-referrer", ~integrity="sha384-abc", ~validate=false))
   show(Htmx.config())
-  show(Htmx.status("422", ~swap=Htmx.InnerHTML, ~target=Htmx.Id("errors"), ~select="#validation-errors"))
-  show(Htmx.status("50x", ~target=Htmx.Closest("tr"), ~transition=true))
+  show(Htmx.status("422", ~swap=Htmx.InnerHTML, ~target=Htmx.Id("errors"), ~select=Htmx.Css.Id("validation-errors")))
+  show(Htmx.status("50x", ~target=Htmx.Closest(Htmx.Css.Tr), ~transition=true))
   show(Htmx.status("5xx", ~swap=Htmx.NoSwap))
-  show(Htmx.status("4xx", ~select="[name='x']"))
+  show(Htmx.status("4xx", ~select=Htmx.Css.AttributeIs("name", "x")))
+  show(Htmx.status("4xx", ~select=Htmx.Css.AttributeIs("title", "' \" x")))
   show(Htmx.inherited(Htmx.confirm("Sure?")))
   show(Htmx.inherited(Htmx.boost(true)))
   show(Htmx.append(Htmx.vals(Json.object([("draft", Json.bool(true))]))))
   show(Htmx.inherited(Htmx.append(Htmx.indicator(Htmx.Id("spinner")))))
   show(Htmx.inherited(Htmx.swap(Htmx.OuterMorph)))
   Console.log(Htmx.partial(Htmx.Id("messages"), ~swap=Htmx.BeforeEnd, [div([class("message")], [text("New <message>")])])->Html.toString)
-  Console.log(Htmx.partial(Htmx.Closest("li"), [])->Html.toString)
+  Console.log(Htmx.partial(Htmx.Closest(Htmx.Css.Li), [])->Html.toString)
   panics(() => Htmx.status("422 ", ~swap=Htmx.NoSwap))
   panics(() => Htmx.status("6xx", ~swap=Htmx.NoSwap))
   panics(() => Htmx.status("4x2", ~swap=Htmx.NoSwap))
-  panics(() => Htmx.status("4xx", ~select="a[title='\" x']"))
   panics(() => Htmx.inherited(Attr.id("x")))
   panics(() => Htmx.inherited(Htmx.inherited(Htmx.confirm("?"))))
   panics(() => Htmx.append(Htmx.append(Htmx.confirm("?"))))
@@ -10943,8 +10943,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   show(Htmx.Head.merge())
   show(Htmx.Head.append())
   show(Htmx.Head.reEval())
-  show(Htmx.Targets.all(Htmx.Find(".status")))
-  show(Htmx.inherited(Htmx.Targets.all(Htmx.Closest("section"))))
+  show(Htmx.Targets.all(Htmx.Find(Htmx.Css.Class("status"))))
+  show(Htmx.inherited(Htmx.Targets.all(Htmx.Closest(Htmx.Css.Section))))
   show(Htmx.Pending.show("sending"))
   show(Htmx.Live.unchecked("this.textContent = `${data.count} left`"))
   show(Htmx.swap(Htmx.Upsert))
@@ -10979,9 +10979,9 @@ fn htmx_live_and_selectors() {
     // `cond` (`Is`, `Not`, `Equals`), and the actions `toggle` and `take`
     // as `hx-on:<event>`. Every text in an expression is a JavaScript
     // string written by `Json.print`, so a quote, a backslash or
-    // `</script>` stays inside it. `Htmx.Selector` is a plain CSS selector
-    // wherever a target is taken. What hx-live cannot read, a name HTML
-    // would change, and a selector htmx reads itself panic when rendered.
+    // `</script>` stays inside it. A target of `at` is any `Htmx.target`,
+    // `Find` as `q("... in this")` (T245, D194). What hx-live cannot read
+    // and a name HTML would change panic when rendered.
     let run = run(
         "htmxlive",
         r##"open Html
@@ -11017,10 +11017,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log("-- at")
   show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("cart"), count)))
   show(Htmx.Live.text(Htmx.Live.at(Htmx.This, count)))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Closest("li"), Htmx.Live.Class("done")))))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Next(".panel"), Htmx.Live.Data("open")))))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Previous("h2"), Htmx.Live.Aria("expanded")))))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Selector("[data-cart]"), count)))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Closest(Htmx.Css.Li), Htmx.Live.Class("done")))))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Next(Htmx.Css.Class("panel")), Htmx.Live.Data("open")))))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Previous(Htmx.Css.H2), Htmx.Live.Aria("expanded")))))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.Attribute("data-cart")), count)))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(Htmx.Css.Class("count")), count)))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(Htmx.Css.Any([Htmx.Css.Output, Htmx.Css.Class("n")])), count)))
   show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.At(Htmx.Id("menu"), Htmx.Live.Aria("expanded"))))))
   Console.log("-- actions")
   show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class("open")))
@@ -11034,38 +11036,38 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   show(Htmx.Live.toggle(~on=Htmx.Load, Htmx.Live.Class("loaded")))
   show(Htmx.Live.toggle(~on=Htmx.Revealed, Htmx.Live.Class("seen")))
   show(Htmx.Live.toggle(~on=Htmx.Submit, Htmx.Live.Class("sent")))
-  show(Htmx.Live.toggle(~on=Htmx.Input, Htmx.Live.at(Htmx.Closest("form"), Htmx.Live.Data("dirty"))))
+  show(Htmx.Live.toggle(~on=Htmx.Input, Htmx.Live.at(Htmx.Closest(Htmx.Css.Form), Htmx.Live.Data("dirty"))))
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.at(Htmx.Find(Htmx.Css.Details), Htmx.Live.Data("open"))))
   show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active")))
   show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Aria("selected")))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Data("current"), ~among="nav a"))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=".tab"))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.at(Htmx.Id("first"), Htmx.Live.Class("active")), ~among=".tab"))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Data("current"), ~among=Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.A)))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=Htmx.Css.Class("tab")))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.at(Htmx.Id("first"), Htmx.Live.Class("active")), ~among=Htmx.Css.Class("tab")))
   show(Htmx.Live.unchecked("this.textContent = `${data.count} left`"))
   Console.log("-- text stays in its string")
   let hostile = "a\"b\\c'd</script><b>`${x}"
   show(Htmx.Live.hidden(Htmx.Live.Equals(Htmx.Live.Data("name"), Json.string(hostile))))
   show(Htmx.Live.hidden(Htmx.Live.Equals(Htmx.Live.Data("name"), Json.array([hostile, "ok"], Json.string))))
   show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.Class(hostile))))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Selector(hostile), count)))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Selector("a[title=\"x\"] > b"), count)))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.Class(hostile)), count)))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.AttributeIs("title", hostile)), count)))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.Child(Htmx.Css.And([Htmx.Css.A, Htmx.Css.AttributeIs("title", "x")]), Htmx.Css.B)), count)))
   show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class(hostile)))
   show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=[hostile, "list"]))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=hostile))
-  Console.log("-- selector")
-  let s = Htmx.Selector(".alert > p")
-  show(Htmx.target(s))
-  show(Htmx.indicator(Htmx.Selector(".spinner")))
-  show(Htmx.include_(Htmx.Selector("[name=csrf], #token")))
-  show(Htmx.sync(Htmx.Selector("form.search"), Htmx.Abort))
-  show(Htmx.status("4xx", ~target=Htmx.Selector(".errors"), ~select=".msg"))
-  show(Htmx.status("5xx", ~target=Htmx.Selector("ul li")))
-  show(Htmx.Targets.all(Htmx.Selector(".alert-box")))
-  show(Htmx.Targets.all(Htmx.Selector("body")))
-  Console.log(Htmx.partial(Htmx.Selector(".counter"), [text("5")])->Html.toString)
-  let res = Http.html(text("x"))->Htmx.Response.retarget(Htmx.Selector(".alert"))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=Htmx.Css.Class(hostile)))
+  Console.log("-- matches")
+  show(Htmx.target(Htmx.Matches(Htmx.Css.Child(Htmx.Css.Class("alert"), Htmx.Css.P))))
+  show(Htmx.indicator(Htmx.Matches(Htmx.Css.Class("spinner"))))
+  show(Htmx.include_(Htmx.Matches(Htmx.Css.Any([Htmx.Css.AttributeIs("name", "csrf"), Htmx.Css.Id("token")]))))
+  show(Htmx.sync(Htmx.Matches(Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")])), Htmx.Abort))
+  show(Htmx.status("4xx", ~target=Htmx.Matches(Htmx.Css.Class("errors")), ~select=Htmx.Css.Class("msg")))
+  show(Htmx.status("5xx", ~target=Htmx.Matches(Htmx.Css.Descendant(Htmx.Css.Ul, Htmx.Css.Li))))
+  show(Htmx.Targets.all(Htmx.Matches(Htmx.Css.Class("alert-box"))))
+  show(Htmx.Targets.all(Htmx.Matches(Htmx.Css.Body)))
+  Console.log(Htmx.partial(Htmx.Matches(Htmx.Css.Class("counter")), [text("5")])->Html.toString)
+  let res = Http.html(text("x"))->Htmx.Response.retarget(Htmx.Matches(Htmx.Css.Class("alert")))
   Console.log(res.headers->Http.Headers.get("hx-retarget"))
   Console.log("-- panics")
-  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(".x"), count))))
   panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("a"), Htmx.Live.At(Htmx.Id("b"), count)))))
   panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("no id"), count))))
   panics(() => show(Htmx.Live.text(Htmx.Live.Class(""))))
@@ -11082,15 +11084,119 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class(".a"))))
   panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=["a"])))
   panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=[])))
-  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among="")))
-  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among="next .tab")))
-  panics(() => show(Htmx.target(Htmx.Selector(""))))
-  panics(() => show(Htmx.target(Htmx.Selector("  "))))
-  panics(() => show(Htmx.target(Htmx.Selector("a\nb"))))
-  panics(() => show(Htmx.target(Htmx.Selector("next .x"))))
-  panics(() => show(Htmx.target(Htmx.Selector("window"))))
-  panics(() => show(Htmx.target(Htmx.Selector("closest li"))))
-  panics(() => Htmx.Response.retarget(Http.text("x"), Htmx.Selector("")))
+  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among=Htmx.Css.Class(""))))
+  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among=Htmx.Css.Any([]))))
+  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(Htmx.Css.And([])), count))))
+  panics(() => show(Htmx.target(Htmx.Matches(Htmx.Css.Class("a b")))))
+  panics(() => show(Htmx.target(Htmx.Closest(Htmx.Css.Id("a\nb")))))
+  panics(() => Htmx.Response.retarget(Http.text("x"), Htmx.Matches(Htmx.Css.Any([]))))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn htmx_css_selectors() {
+    // T245 (stdlib §5, D194, D195): `Htmx` takes no CSS selector as a
+    // string. `Htmx.Css` is the typed selector: elements as constructors,
+    // classes, ids and attributes as checked names, and `And`,
+    // `Descendant`, `Child` and `Any`. Names are escaped with hex escapes,
+    // so no comma, colon, quote or " in " that htmx or hx-live's `q()`
+    // would cut at comes from a name; a list is `:is(...)` where htmx
+    // would cut it.
+    let run = run(
+        "htmxcss",
+        r##"open Html
+
+let css = (s: Htmx.Css.t) => {
+  let res = Http.text("")->Htmx.Response.reselect(s)
+  Console.log(res.headers->Http.Headers.get("hx-reselect")->Option.getOr("-"))
+}
+
+let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log("-- elements")
+  css(Htmx.Css.Form)
+  css(Htmx.Css.Li)
+  css(Htmx.Css.H1)
+  css(Htmx.Css.Option)
+  css(Htmx.Css.Html)
+  css(Htmx.Css.Custom("my-card"))
+  css(Htmx.Css.Custom("x-2"))
+  Console.log("-- names")
+  css(Htmx.Css.Class("alert"))
+  css(Htmx.Css.Id("main"))
+  css(Htmx.Css.Attribute("disabled"))
+  css(Htmx.Css.AttributeIs("name", "csrf"))
+  css(Htmx.Css.AttributeIs("data-open", ""))
+  Console.log("-- escapes")
+  css(Htmx.Css.Class("md:flex"))
+  css(Htmx.Css.Class("w-1/2"))
+  css(Htmx.Css.Class("2xl"))
+  css(Htmx.Css.Class("-2x"))
+  css(Htmx.Css.Class("-"))
+  css(Htmx.Css.Class("--x"))
+  css(Htmx.Css.Class("a,b"))
+  css(Htmx.Css.Class("a:"))
+  css(Htmx.Css.Class("élan-ü"))
+  css(Htmx.Css.Class("a\"b'c"))
+  css(Htmx.Css.Class("a\\b"))
+  css(Htmx.Css.Id("x.y"))
+  css(Htmx.Css.Attribute("hx-on:click"))
+  css(Htmx.Css.AttributeIs("title", "a in b, c:d"))
+  css(Htmx.Css.AttributeIs("href", "/a?b=\"c\""))
+  css(Htmx.Css.AttributeIs("x", "\\"))
+  css(Htmx.Css.AttributeIs("x", "1a"))
+  Console.log("-- combinations")
+  css(Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")]))
+  css(Htmx.Css.And([Htmx.Css.Class("a"), Htmx.Css.Li]))
+  css(Htmx.Css.And([Htmx.Css.And([Htmx.Css.Li, Htmx.Css.Class("a")]), Htmx.Css.Id("x")]))
+  css(Htmx.Css.And([Htmx.Css.Li, Htmx.Css.Div]))
+  css(Htmx.Css.And([Htmx.Css.Class("a"), Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.A)]))
+  css(Htmx.Css.And([Htmx.Css.Class("a"), Htmx.Css.Any([Htmx.Css.Li, Htmx.Css.Dt])]))
+  css(Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.A))
+  css(Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Li))
+  css(Htmx.Css.Child(Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.Ul), Htmx.Css.Li))
+  css(Htmx.Css.Descendant(Htmx.Css.Any([Htmx.Css.Nav, Htmx.Css.Aside]), Htmx.Css.A))
+  css(Htmx.Css.Any([Htmx.Css.Class("a"), Htmx.Css.Id("b")]))
+  css(Htmx.Css.Any([Htmx.Css.Any([Htmx.Css.P]), Htmx.Css.Descendant(Htmx.Css.Ul, Htmx.Css.Li)]))
+  Console.log("-- in htmx")
+  let list = Htmx.Css.Any([Htmx.Css.Form, Htmx.Css.Dialog])
+  show(Htmx.target(Htmx.Closest(list)))
+  show(Htmx.target(Htmx.Find(list)))
+  show(Htmx.target(Htmx.Next(list)))
+  show(Htmx.target(Htmx.Previous(list)))
+  show(Htmx.target(Htmx.Matches(list)))
+  show(Htmx.select(list))
+  show(Htmx.sync(Htmx.Closest(Htmx.Css.Class("md:x")), Htmx.Abort))
+  show(Htmx.status("4xx", ~select=Htmx.Css.AttributeIs("title", "a b")))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("on"), ~among=list))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.AttributeIs("title", "a in b")), Htmx.Live.Data("n"))))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Closest(Htmx.Css.Class("w-1/2")), Htmx.Live.Data("n"))))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(list), Htmx.Live.Data("n"))))
+  Console.log("-- panics")
+  panics(() => css(Htmx.Css.Class("")))
+  panics(() => css(Htmx.Css.Class("a b")))
+  panics(() => css(Htmx.Css.Id("a\tb")))
+  panics(() => css(Htmx.Css.Attribute("")))
+  panics(() => css(Htmx.Css.AttributeIs("a b", "x")))
+  panics(() => css(Htmx.Css.Custom("card")))
+  panics(() => css(Htmx.Css.Custom("My-card")))
+  panics(() => css(Htmx.Css.Custom("1-x")))
+  panics(() => css(Htmx.Css.And([])))
+  panics(() => css(Htmx.Css.Any([])))
+  panics(() => show(Htmx.target(Htmx.Closest(Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Any([]))))))
   Ok()
 }
 "##,

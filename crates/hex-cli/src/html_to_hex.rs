@@ -32,8 +32,12 @@
 //!   `take(...)`) written the way `Htmx.Live` writes it become `Htmx.Live`
 //!   (`text`, `hidden`, `class`, `toggle`, `take`, with `Class`, `Aria`,
 //!   `Data` and `at`); any other expression stays `Attr.custom`, and
-//!   `hx-live` itself is `Htmx.Live.unchecked`. A selector that is not one
-//!   of htmx's words in a target attribute is `Htmx.Selector`.
+//!   `hx-live` itself is `Htmx.Live.unchecked`.
+//! - **Selectors (T245, D195):** a CSS selector in a target attribute, in
+//!   `hx-select` and in `q(...)` and `take` of hx-live becomes `Htmx.Css`
+//!   (`Htmx.Matches(Htmx.Css.Class("alert"))` for `.alert`), read by
+//!   `hex_types::css`, as the checker reads it; one `Htmx.Css` cannot say
+//!   (a pseudo-class, `*`, `+`, `~`) leaves the attribute `Attr.custom`.
 //! - **Other libraries (D133):** `x-*`, `@event` and `:name` are not
 //!   special: like any attribute `Attr` has no function for, each is
 //!   `Attr.custom` with its value, or `Attr.flag` without one.
@@ -44,6 +48,7 @@ use std::process::ExitCode;
 
 use hex_syntax::format::format;
 use hex_syntax::SourceFile;
+use hex_types::css;
 
 use crate::cli::{self, FAILED};
 
@@ -767,15 +772,6 @@ const TRIGGERS: &[(&str, &str)] = &[
     ("intersect", "Intersect"),
 ];
 
-/// The words of htmx's extended selectors with a constructor of
-/// `Htmx.target`; `this` is `This`, and `#id` is `Id`.
-const TARGET_WORDS: &[(&str, &str)] = &[
-    ("closest", "Closest"),
-    ("find", "Find"),
-    ("next", "Next"),
-    ("previous", "Previous"),
-];
-
 /// `hx-sync` strategies and their constructor of `Htmx.sync`.
 const SYNCS: &[(&str, &str)] = &[
     ("drop", "Drop"),
@@ -805,12 +801,8 @@ const HTMX_FLAGS: &[(&str, &str)] = &[
 ];
 
 /// `hx-<name>` attributes whose value is a string, and their function;
-/// `confirm` and `live` keep their spaces.
-const HTMX_STRINGS: &[(&str, &str)] = &[
-    ("select", "select"),
-    ("confirm", "confirm"),
-    ("live", "Live.unchecked"),
-];
+/// they keep their spaces.
+const HTMX_STRINGS: &[(&str, &str)] = &[("confirm", "confirm"), ("live", "Live.unchecked")];
 
 /// `hx-<name>` attributes of the extensions whose value is an event name,
 /// and their function.
@@ -868,50 +860,6 @@ const HTMX_NOT_CONVERTED: &[&str] = &[
     "Live.script",
 ];
 
-/// The words at the start of a selector that htmx reads as its own, and
-/// that `Htmx.Selector` refuses (`selectorWords` of `Htmx.hex`, which a
-/// test compares).
-const SELECTOR_WORDS: &[&str] = &[
-    "this", "closest", "find", "findAll", "next", "previous", "window", "document", "host",
-];
-
-/// Whether `text` is a plain CSS selector as `Htmx.Selector` takes it: not
-/// empty, on one line, and not starting with a word htmx reads itself.
-fn plain_selector(text: &str) -> bool {
-    let text = text.trim();
-    !text.is_empty()
-        && !text.contains(['\n', '\r'])
-        && !SELECTOR_WORDS.contains(&text.split(' ').next().unwrap_or(""))
-}
-
-/// Whether `#id` is an id that `Htmx.Id` takes: a letter, then letters,
-/// digits, `-` and `_`.
-fn valid_id(id: &str) -> bool {
-    id.starts_with(|c: char| c.is_ascii_alphabetic())
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// An extended selector as an `Htmx.target`: htmx's words, an id, or any
-/// other plain CSS selector, which is `Htmx.Selector` (T244).
-fn htmx_target(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text == "this" {
-        return Some("Htmx.This".to_string());
-    }
-    if let Some(id) = text.strip_prefix('#') {
-        if valid_id(id) {
-            return Some(format!("Htmx.Id({})", string(id)));
-        }
-    }
-    let words = TARGET_WORDS.iter().find_map(|(word, constructor)| {
-        let selector = text.strip_prefix(word)?.strip_prefix(' ')?.trim();
-        (!selector.is_empty()).then(|| format!("Htmx.{constructor}({})", string(selector)))
-    });
-    words.or_else(|| plain_selector(text).then(|| format!("Htmx.Selector({})", string(text))))
-}
-
 /// The `hx-live` bindings (`:text`, `:hidden`, `:.class`, also
 /// `hx-live:...`) and the actions `hx-on:<event>="toggle(...)"` and `take`
 /// that `Htmx.Live` writes (T244).
@@ -958,18 +906,13 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
         _ => None,
     };
     if let Some((_, function)) = HTMX_TARGETS.iter().find(|(n, _)| *n == name) {
-        return Some(format!("Htmx.{function}({})", htmx_target(trimmed)?));
+        return Some(format!("Htmx.{function}({})", css::target(trimmed)?));
     }
     if let Some((_, function)) = HTMX_FLAGS.iter().find(|(n, _)| *n == name) {
         return Some(format!("Htmx.{function}({})", flag(trimmed)?));
     }
     if let Some((_, function)) = HTMX_STRINGS.iter().find(|(n, _)| *n == name) {
-        let text = if matches!(name, "confirm" | "live") {
-            value
-        } else {
-            trimmed
-        };
-        return Some(format!("Htmx.{function}({})", string(text)));
+        return Some(format!("Htmx.{function}({})", string(value)));
     }
     if let Some((_, function)) = HTMX_EVENTS.iter().find(|(n, _)| *n == name) {
         return event_name(trimmed).then(|| format!("Htmx.{function}({})", string(trimmed)));
@@ -982,8 +925,9 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
     }
     match name {
         "swap" => Some(format!("Htmx.swap({})", htmx_swap(trimmed)?)),
+        "select" => Some(format!("Htmx.select({})", css::selector(trimmed)?)),
         "pending" => {
-            let target = htmx_target(trimmed)?;
+            let target = css::target(trimmed)?;
             let id = target.strip_prefix("Htmx.Id(")?.strip_suffix(')')?;
             Some(format!("Htmx.Pending.show({id})"))
         }
@@ -996,7 +940,7 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
             let (_, constructor) = SYNCS.iter().find(|(s, _)| *s == strategy)?;
             Some(format!(
                 "Htmx.sync({}, Htmx.{constructor})",
-                htmx_target(selector)?
+                css::target(selector)?
             ))
         }
         "trigger" => {
@@ -1068,7 +1012,7 @@ fn htmx_partial(attributes: &[(String, Option<String>)], children: String) -> Op
     for (name, value) in attributes {
         let value = value.as_deref()?;
         match name.as_str() {
-            "hx-target" if target.is_none() => target = Some(htmx_target(value)?),
+            "hx-target" if target.is_none() => target = Some(css::target(value)?),
             "hx-swap" if swap.is_none() => swap = Some(htmx_swap(value)?),
             _ => return None,
         }
@@ -1172,6 +1116,9 @@ mod tests {
             .cloned());
         let written = set(ELEMENTS.iter().chain(VOID_ELEMENTS).map(|e| e.to_string()));
         assert_eq!(elements, written, "the elements of `Html.hex`");
+        // T245: `Htmx.Css` has a constructor for each of them (D195).
+        let selector_elements = set(css::ELEMENTS.iter().map(|e| e.to_string()));
+        assert_eq!(elements, selector_elements, "the elements of `Htmx.Css`");
 
         let attr = pub_items("Attr");
         let standard = set(attr
@@ -1214,7 +1161,15 @@ mod tests {
             .chain(HTMX_EVENTS)
             .map(|(_, f)| *f)
             .chain(HTMX_FIXED.iter().map(|(_, _, f)| *f))
-            .chain(["swap", "sync", "trigger", "partial", "inherited", "append"])
+            .chain([
+                "swap",
+                "sync",
+                "trigger",
+                "partial",
+                "inherited",
+                "append",
+                "select",
+            ])
             .chain(["Preload.on", "Pending.show"])
             .chain([
                 "Live.at",
@@ -1236,7 +1191,14 @@ mod tests {
         assert_eq!(htmx.constructors["swap"], constructors(SWAPS, &[]));
         assert_eq!(
             htmx.constructors["target"],
-            constructors(TARGET_WORDS, &["This", "Id", "Selector"])
+            constructors(css::TARGET_WORDS, &["This", "Id", "Matches"])
+        );
+        assert_eq!(
+            htmx.constructors["Css.t"],
+            set(css::ELEMENTS
+                .iter()
+                .map(|e| css::element_constructor(e))
+                .chain(css::SELECTOR_CONSTRUCTORS.iter().map(|c| c.to_string())))
         );
         assert_eq!(
             htmx.constructors["Live.state"],
@@ -1246,24 +1208,6 @@ mod tests {
             htmx.constructors["Live.cond"],
             live::CONDS.iter().map(|c| c.to_string()).collect()
         );
-        // The words `Htmx.Selector` refuses are the same in both.
-        let source = std::fs::read_to_string(format!(
-            "{}/../../lib/hex/Htmx.hex",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap();
-        let list = source
-            .split("let selectorWords = [")
-            .nth(1)
-            .and_then(|rest| rest.split(']').next())
-            .unwrap();
-        let words: BTreeSet<String> = list
-            .split('"')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_string)
-            .collect();
-        assert_eq!(words, set(SELECTOR_WORDS.iter().map(|w| w.to_string())));
         assert_eq!(
             htmx.constructors["trigger"],
             constructors(TRIGGERS, &["Every", "Event"])
@@ -1320,7 +1264,17 @@ mod tests {
         live(
             ":text",
             "q('[data-cart]').data.count",
-            "Htmx.Live.text(Htmx.Live.at(Htmx.Selector(\"[data-cart]\"), Htmx.Live.Data(\"count\")))",
+            "Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.Attribute(\"data-cart\")), Htmx.Live.Data(\"count\")))",
+        );
+        live(
+            ":text",
+            "q(\".count in this\").data.n",
+            "Htmx.Live.text(Htmx.Live.at(Htmx.Find(Htmx.Css.Class(\"count\")), Htmx.Live.Data(\"n\")))",
+        );
+        live(
+            ":text",
+            "q(\"closest .w-1\\\\2f 2\").data.n",
+            "Htmx.Live.text(Htmx.Live.at(Htmx.Closest(Htmx.Css.Class(\"w-1/2\")), Htmx.Live.Data(\"n\")))",
         );
         live(
             ":hidden",
@@ -1350,7 +1304,7 @@ mod tests {
         live(
             ":hidden",
             "q(\"closest li\").class.contains(\"done\")",
-            "Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Closest(\"li\"), Htmx.Live.Class(\"done\"))))",
+            "Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Closest(Htmx.Css.Li), Htmx.Live.Class(\"done\"))))",
         );
         live(
             ":.is-busy",
@@ -1405,12 +1359,12 @@ mod tests {
         live(
             "hx-on:revealed",
             "take(\"data-current\", \"nav a\")",
-            "Htmx.Live.take(~on=Htmx.Revealed, Htmx.Live.Data(\"current\"), ~among=\"nav a\")",
+            "Htmx.Live.take(~on=Htmx.Revealed, Htmx.Live.Data(\"current\"), ~among=Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.A))",
         );
         live(
             "hx-on:click",
             "q(\"#first\").take(\".active\", \".tab\")",
-            "Htmx.Live.take(~on=Htmx.Click, Htmx.Live.at(Htmx.Id(\"first\"), Htmx.Live.Class(\"active\")), ~among=\".tab\")",
+            "Htmx.Live.take(~on=Htmx.Click, Htmx.Live.at(Htmx.Id(\"first\"), Htmx.Live.Class(\"active\")), ~among=Htmx.Css.Class(\"tab\"))",
         );
         // Text with quotes and backslashes is read as the string it is.
         live(
@@ -1445,7 +1399,8 @@ mod tests {
         custom(":text", "data.myKey");
         custom(":text", "q(\"first .x\").data.count");
         custom(":text", "q(\"next\").data.count");
-        custom(":text", "q(\".a in this\").data.count");
+        custom(":text", "q(\".a in .b\").data.count");
+        custom(":text", "q(\"input:checked in this\").data.count");
         custom(":text", "q(\"window\").data.count");
         custom(":text", "class.active");
         custom(":.Active", "aria.expanded");
@@ -1465,6 +1420,7 @@ mod tests {
         custom("hx-on:click", "toggle(name)");
         custom("hx-on:click", "take('.a', 'next .tab')");
         custom("hx-on:click", "take('.a', '')");
+        custom("hx-on:click", "take('.a', 'a:hover')");
         custom("hx-on:click", "take('.a', document.body)");
         custom("hx-on:Click", "toggle('.a')");
         // `hx-live` itself, the effect, is `unchecked`.
@@ -1477,36 +1433,67 @@ mod tests {
     }
 
     #[test]
-    fn plain_selectors_in_targets_are_selectors() {
+    fn selectors_in_htmx_attributes_are_htmx_css() {
+        // T245 (D195): a CSS selector in a target attribute and in
+        // `hx-select` is `Htmx.Css`; one it cannot say stays as written.
         let hex = |name: &str, value: &str| attribute(name, Some(value));
         assert_eq!(
             hex("hx-target", ".alert > p"),
-            "Htmx.target(Htmx.Selector(\".alert > p\"))"
+            "Htmx.target(Htmx.Matches(Htmx.Css.Child(Htmx.Css.Class(\"alert\"), Htmx.Css.P)))"
         );
         assert_eq!(
             hex("hx-indicator", ".spinner"),
-            "Htmx.indicator(Htmx.Selector(\".spinner\"))"
+            "Htmx.indicator(Htmx.Matches(Htmx.Css.Class(\"spinner\")))"
         );
         assert_eq!(
             hex("hx-include", "[name=csrf], #token"),
-            "Htmx.include_(Htmx.Selector(\"[name=csrf], #token\"))"
+            "Htmx.include_(Htmx.Matches(Htmx.Css.Any([Htmx.Css.AttributeIs(\"name\", \"csrf\"), Htmx.Css.Id(\"token\")])))"
         );
         assert_eq!(
             hex("hx-targets", " .alert-box "),
-            "Htmx.Targets.all(Htmx.Selector(\".alert-box\"))"
+            "Htmx.Targets.all(Htmx.Matches(Htmx.Css.Class(\"alert-box\")))"
         );
         assert_eq!(
             hex("hx-sync", "form.search:abort"),
-            "Htmx.sync(Htmx.Selector(\"form.search\"), Htmx.Abort)"
+            "Htmx.sync(Htmx.Matches(Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class(\"search\")])), Htmx.Abort)"
+        );
+        assert_eq!(
+            hex("hx-sync", "closest .md\\3ax:abort"),
+            "Htmx.sync(Htmx.Closest(Htmx.Css.Class(\"md:x\")), Htmx.Abort)"
         );
         assert_eq!(
             hex("hx-target", "#a b"),
-            "Htmx.target(Htmx.Selector(\"#a b\"))"
+            "Htmx.target(Htmx.Matches(Htmx.Css.Descendant(Htmx.Css.Id(\"a\"), Htmx.Css.B)))"
         );
         assert_eq!(
             hex("hx-target", "body"),
-            "Htmx.target(Htmx.Selector(\"body\"))"
+            "Htmx.target(Htmx.Matches(Htmx.Css.Body))"
         );
+        assert_eq!(
+            hex("hx-target", "closest :is(form, dialog)"),
+            "Attr.custom(\"hx-target\", \"closest :is(form, dialog)\")"
+        );
+        assert_eq!(
+            hex("hx-select", "#main"),
+            "Htmx.select(Htmx.Css.Id(\"main\"))"
+        );
+        assert_eq!(
+            hex("hx-select", "tbody > tr"),
+            "Htmx.select(Htmx.Css.Child(Htmx.Css.Tbody, Htmx.Css.Tr))"
+        );
+        for (name, value) in [
+            ("hx-target", "input:checked"),
+            ("hx-target", "closest *"),
+            ("hx-target", "closest a, b"),
+            ("hx-select", "li + li"),
+            ("hx-include", "[name^=x]"),
+        ] {
+            assert_eq!(
+                hex(name, value),
+                format!("Attr.custom({}, {})", string(name), string(value)),
+                "{name}={value}"
+            );
+        }
         // Words of htmx without a constructor stay as written, and so does
         // a value that is not a selector.
         for word in [

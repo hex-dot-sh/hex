@@ -1,0 +1,103 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r##\"let closest = Htmx.target(Htmx.Closest(\"form\"))\nlet select = Htmx.select(\".row\")\nlet status = Htmx.status(\"4xx\", ~select=\"#errors\")\nlet reselect = Http.text(\"x\")->Htmx.Response.reselect(\"form.search\")\nlet all = Htmx.Targets.all(\".alert\")\nlet among = Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class(\"on\"), ~among=\"nav > a, .tab\")\nlet pseudo = Htmx.include_(Htmx.Find(\"input:checked\"))\nlet words = Htmx.target(\"closest li\")\nlet unread = Htmx.target(\"window\")\nlet gone = Htmx.target(Htmx.Selector(\".alert\"))\nlet typed = Htmx.select(Htmx.Css.Any([Htmx.Css.Class(\"a\"), Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Li)]))\nlet found = Htmx.Live.at(Htmx.Find(Htmx.Css.Class(\"count\")), Htmx.Live.Data(\"n\"))\n\"##)"
+---
+closest: Attr.t
+select: Attr.t
+status: Attr.t
+reselect: Http.response
+all: Attr.t
+among: Attr.t
+pseudo: Attr.t
+words: Attr.t
+unread: Attr.t
+gone: Attr.t
+typed: Attr.t
+found: Htmx.Live.state
+
+error: `Htmx` has no constructor `Selector`
+  --> test.hex:10:29
+   |
+10 | let gone = Htmx.target(Htmx.Selector(".alert"))
+   |                             ^^^^^^^^ not found in `Htmx`
+
+error: mismatched types
+ --> test.hex:1:40
+  |
+1 | let closest = Htmx.target(Htmx.Closest("form"))
+  |                           ------------ the parameter's type comes from here
+  |                                        ^^^^^^ expected `Htmx.Css.t`, found `string`
+  |
+  = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Form`
+
+error: mismatched types
+ --> test.hex:2:26
+  |
+2 | let select = Htmx.select(".row")
+  |              ----------- the parameter's type comes from here
+  |                          ^^^^^^ expected `Htmx.Css.t`, found `string`
+  |
+  = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Class("row")`
+
+error: mismatched types
+ --> test.hex:3:41
+  |
+3 | let status = Htmx.status("4xx", ~select="#errors")
+  |              ----------- the parameter's type comes from here
+  |                                         ^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |
+  = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Id("errors")`
+
+error: mismatched types
+ --> test.hex:4:55
+  |
+4 | let reselect = Http.text("x")->Htmx.Response.reselect("form.search")
+  |                                ---------------------- the parameter's type comes from here
+  |                                                       ^^^^^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |
+  = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")])`
+
+error: mismatched types
+ --> test.hex:5:28
+  |
+5 | let all = Htmx.Targets.all(".alert")
+  |           ---------------- the parameter's type comes from here
+  |                            ^^^^^^^^ expected `Htmx.target`, found `string`
+  |
+  = help: a target is a value of `Htmx.target`: write `Htmx.Matches(Htmx.Css.Class("alert"))`
+
+error: mismatched types
+ --> test.hex:6:74
+  |
+6 | let among = Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("on"), ~among="nav > a, .tab")
+  |             -------------- the parameter's type comes from here
+  |                                                                          ^^^^^^^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |
+  = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Any([Htmx.Css.Child(Htmx.Css.Nav, Htmx.Css.A), Htmx.Css.Class("tab")])`
+
+error: mismatched types
+ --> test.hex:7:38
+  |
+7 | let pseudo = Htmx.include_(Htmx.Find("input:checked"))
+  |                            --------- the parameter's type comes from here
+  |                                      ^^^^^^^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |
+  = help: `Htmx` takes no CSS selector as a string: build it with `Htmx.Css`, as `Htmx.Css.Class("alert")` for `.alert` or `Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")])` for `form.search`; a selector `Htmx.Css` cannot say goes in `Attr.custom`
+
+error: mismatched types
+ --> test.hex:8:25
+  |
+8 | let words = Htmx.target("closest li")
+  |             ----------- the parameter's type comes from here
+  |                         ^^^^^^^^^^^^ expected `Htmx.target`, found `string`
+  |
+  = help: a target is a value of `Htmx.target`: write `Htmx.Closest(Htmx.Css.Li)`
+
+error: mismatched types
+ --> test.hex:9:26
+  |
+9 | let unread = Htmx.target("window")
+  |              ----------- the parameter's type comes from here
+  |                          ^^^^^^^^ expected `Htmx.target`, found `string`
+  |
+  = help: a target is a value of `Htmx.target`, not a string: `Htmx.Id("list")`, `Htmx.Closest(Htmx.Css.Li)` or `Htmx.Matches(Htmx.Css.Class("alert"))`

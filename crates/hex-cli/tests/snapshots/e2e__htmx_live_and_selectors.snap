@@ -25,6 +25,8 @@ expression: run.stdout
 <div :hidden="(q(&quot;next .panel&quot;).data.open ?? false) !== false"></div>
 <div :hidden="q(&quot;previous h2&quot;).aria.expanded"></div>
 <div :text="q(&quot;[data-cart]&quot;).data.count"></div>
+<div :text="q(&quot;.count in this&quot;).data.count"></div>
+<div :text="q(&quot;output, .n in this&quot;).data.count"></div>
 <div :hidden="!q(&quot;#menu&quot;).aria.expanded"></div>
 -- actions
 <div hx-on:click="toggle(&quot;.open&quot;)"></div>
@@ -39,6 +41,7 @@ expression: run.stdout
 <div hx-on:revealed="toggle(&quot;.seen&quot;)"></div>
 <div hx-on:submit="toggle(&quot;.sent&quot;)"></div>
 <div hx-on:input="q(&quot;closest form&quot;).toggle(&quot;data-dirty&quot;)"></div>
+<div hx-on:click="q(&quot;details in this&quot;).toggle(&quot;data-open&quot;)"></div>
 <div hx-on:click="take(&quot;.active&quot;)"></div>
 <div hx-on:click="take(&quot;aria-selected&quot;)"></div>
 <div hx-on:click="take(&quot;data-current&quot;, &quot;nav a&quot;)"></div>
@@ -49,15 +52,16 @@ expression: run.stdout
 <div :hidden="data.name === &quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;"></div>
 <div :hidden="data.name === [&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;,&quot;ok&quot;]"></div>
 <div :hidden="class.contains(&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;)"></div>
-<div :text="q(&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;).data.count"></div>
+<div :text="q(&quot;.a\\22 b\\5c c\\27 d\\3c\\2fscript\\3e\\3c b\\3e\\60\\24\\7bx\\7d &quot;).data.count"></div>
+<div :text="q(&quot;[title=\&quot;a\\22 b\\5c c\\27 d\\3c\\2fscript\\3e\\3c b\\3e\\60\\24\\7bx\\7d\&quot;]&quot;).data.count"></div>
 <div :text="q(&quot;a[title=\&quot;x\&quot;] &gt; b&quot;).data.count"></div>
 <div hx-on:click="toggle(&quot;.a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;)"></div>
 <div hx-on:click="toggle(&quot;data-view&quot;, [&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;,&quot;list&quot;])"></div>
-<div hx-on:click="take(&quot;.active&quot;, &quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;)"></div>
--- selector
+<div hx-on:click="take(&quot;.active&quot;, &quot;.a\\22 b\\5c c\\27 d\\3c\\2fscript\\3e\\3c b\\3e\\60\\24\\7bx\\7d &quot;)"></div>
+-- matches
 <div hx-target=".alert &gt; p"></div>
 <div hx-indicator=".spinner"></div>
-<div hx-include="[name=csrf], #token"></div>
+<div hx-include="[name=&quot;csrf&quot;], #token"></div>
 <div hx-sync="form.search:abort"></div>
 <div hx-status:4xx="target:.errors select:.msg"></div>
 <div hx-status:5xx="target:&#39;ul li&#39;"></div>
@@ -66,7 +70,6 @@ expression: run.stdout
 <hx-partial hx-target=".counter">5</hx-partial>
 Some(".alert")
 -- panics
-Htmx.Live.text: hx-live cannot find ".x" inside the element (q() has no find); use Closest, Next, Previous, Id or Selector
 Htmx.Live.text: a state is at one element, not at one inside another
 Htmx.Live.text: "no id" is not an id a selector can name
 Htmx.Live.text: "" is not the name of a class
@@ -83,12 +86,10 @@ Htmx.Live.toggle: hx-on reads every only in its extended form, which Htmx.Live d
 Htmx.Live.toggle: ".a" is not the name of a class
 Htmx.Live.toggle: values needs two or more to go through
 Htmx.Live.toggle: values needs two or more to go through
-Htmx.Live.take: a selector must not be empty or have a line break
-Htmx.Live.take: "next .tab" starts with "next", which htmx reads as its own word; use the constructor of that name instead of Selector
-Htmx.target: a selector must not be empty or have a line break
-Htmx.target: a selector must not be empty or have a line break
-Htmx.target: a selector must not be empty or have a line break
-Htmx.target: "next .x" starts with "next", which htmx reads as its own word; use the constructor of that name instead of Selector
-Htmx.target: "window" starts with "window", which htmx reads as its own word; use the constructor of that name instead of Selector
-Htmx.target: "closest li" starts with "closest", which htmx reads as its own word; use the constructor of that name instead of Selector
-Htmx.Response.retarget: a selector must not be empty or have a line break
+Htmx.Live.take: the name of a class is empty
+Htmx.Live.take: Any([]) matches no element
+Htmx.Live.text: And([]) has nothing to match
+Htmx.target: "a b" is not the name of a class, which has no space; for an element with two classes, write And([Class("a"), Class("b")])
+Htmx.target: "a
+b" is not the name of an id, which has no space
+Htmx.Response.retarget: Any([]) matches no element

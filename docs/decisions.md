@@ -104,6 +104,7 @@ Masih di sini (2026-11-14):
 | D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
 | D193 | diputuskan | rincian ekstensi htmx 4 (T211 selesai): sisi server SSE/multipart di T213; `Htmx.Live` bertipe dan `Selector(string)` di T244; (c)–(e) sesuai usulan |
 | D194 | diputuskan | rincian `Htmx.Live` (T244 selesai): pilihan T244 diterima; selector CSS bertipe menggantikan semua string selector di `Htmx` (`Selector(string)` dari D193 (f) dibatalkan), dan `Find` di `at` lewat `q("... in this")`, di T245 |
+| D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
 
 ---
 
@@ -6913,3 +6914,177 @@ Masih di sini (2026-11-14):
   - Dikerjakan di tugas baru T245, sebelum T232.
 - **Status:** diputuskan (Damaera, 2026-11-27); T244 selesai, selector
   bertipe dan `Find` di `at` di T245
+
+## [2026-11-27] D195. Bentuk selector CSS bertipe di `Htmx` (T245)
+- **Konteks:** D194 memutuskan bahwa `Htmx` tidak menerima selector CSS
+  sebagai string: satu tipe selector bertipe menggantikan string di
+  `Closest`, `Find`, `Next`, `Previous`, `select`, `~select` di `status`,
+  `Response.reselect`, `Targets.all` dan `Live.take(~among)`, dan
+  `Selector(string)` dibatalkan. Bentuk persisnya diusulkan T245. (`partial`
+  tidak punya `~select`; ia hanya menerima `target`, jadi ikut berubah
+  lewat `target`.)
+- **Yang dibaca (2026-11-27):** `dist/htmx.js`, `dist/ext/hx-live.js` dan
+  `dist/ext/hx-targets.js` 4.0.2 dari jsDelivr.
+  - Nilai target (`hx-target`, `hx-include`, `hx-indicator`, `hx-targets`
+    lewat `htmx.findAll`, `HX-Retarget`) dibaca `#findAllExt`: dipotong di
+    koma tingkat atas (`HCON.split`, yang tidak membaca escape CSS, jadi
+    `.a\,b` ikut terpotong), lalu tiap bagian dicek apakah diawali
+    `closest `, `find `, `findAll `, `next `, `previous `, atau sama
+    dengan `this`, `body`, `document`, `window`, `host`; sisanya digabung
+    lagi dengan koma untuk `querySelectorAll`. Jadi `closest a, b` berarti
+    `closest a` ditambah semua `b` di halaman.
+  - `hx-sync` memotong selector-nya di titik dua terakhir.
+  - `hx-select`, `HX-Reselect`, `select` di `hx-status` dan `take(name,
+    scope)` di hx-live memakai `querySelectorAll` langsung: selector CSS
+    biasa, tanpa kata htmx.
+  - `q()` hx-live mencocokkan `^(.+)\s+in\s+(.+)$` lebih dulu (rakus, jadi
+    `" in "` terakhir yang dipakai), lalu `^(next|previous|closest|first|
+    last)\s+(.+)$`; `" in "` di dalam selector setelah `closest` akan
+    salah baca.
+- **Pertanyaan dan opsi:**
+  - **(a) Tempat dan bentuk tipe.**
+    - (A) Modul `Htmx.Css` dengan variant `Htmx.Css.t` (konstruktor publik,
+      bisa di-`switch`, punya Eq, seperti `Htmx.target` dan
+      `Htmx.Live.state`).
+    - (B) Modul bawaan baru `Css` (`lib/hex/Css.hex`), dengan variant yang
+      sama: lebih pendek (`Htmx.Closest(Css.Tag("li"))`) dan bisa dipakai
+      di luar htmx (misalnya test halaman D188), tetapi menambah modul di
+      spec stdlib §2, dan modul `Css` milik pengguna menutupnya (D144).
+    - (C) Tipe `opaque` dengan fungsi pembangun (`Css.tag("li")`,
+      `Css.inside(a, b)`): nama dicek saat dibangun, tetapi tidak bisa di-
+      `switch`, dan `hex html-to-hex` serta pesan error menulis panggilan
+      fungsi, bukan nilai.
+  - **(b) Konstruktor** (berlaku untuk (A) dan (B)):
+    ```hex
+    pub type rec t =
+      | Tag(string)                  // li, my-card
+      | Class(string)                // .alert
+      | Id(string)                   // #main
+      | Attribute(string)            // [disabled]
+      | AttributeIs(string, string)  // [name="csrf"]
+      | And(array<t>)                // form.search: semuanya sekaligus
+      | Descendant(t, t)             // nav a: urutan seperti CSS
+      | Child(t, t)                  // ul > li
+      | Any(array<t>)                // .a, #b: salah satunya
+    ```
+    `Attr` tidak dipakai sebagai nama konstruktor karena bertabrakan
+    dengan modul `Attr`.
+  - **(c) Elemen.** (A) Nama yang dicek, `Tag(string)`: huruf, lalu huruf,
+    angka dan `-`, seperti `Html.node`; yang lain panic saat render. (B)
+    Variant tag HTML (`Css.Li`, `Css.Form`, ... dan `Custom(string)`):
+    sekitar 110 konstruktor yang terpisah dari daftar fungsi di
+    `Html.hex` (di sana elemen adalah fungsi, bukan tipe), dan tetap perlu
+    `Custom` untuk custom element. D194 menyebut nama tetap teks yang
+    dicek.
+  - **(d) Pseudo-class** (`:checked`, `:not(...)`, `:first-child`). (A)
+    Tidak sekarang: D194 tidak menyebutnya, plan T245 membiarkannya
+    `Attr.custom` di `hex html-to-hex`, dan bisa ditambah lewat keputusan
+    baru kalau T232 memerlukannya. (B) Sebagian kecil sekarang (`Not(t)`,
+    `Checked`, `Disabled`, `FirstChild`, `LastChild`).
+  - **(e) Pengganti `Selector(string)` di `Htmx.target`.** (A)
+    `Matches(Css.t)`: semua elemen yang cocok di halaman (htmx memakai yang
+    pertama untuk `hx-target`, semua untuk `hx-targets`). (B) `All(Css.t)`.
+    (C) `Query(Css.t)`. Nama `Css` tidak bisa karena sama dengan modulnya.
+    `Id(string)` tetap ada sebagai jalan pendek untuk `Matches(Css.Id(_))`.
+- **Usulan:** (a) A, (b) seperti di atas, (c) A, (d) A, (e) A. Lalu:
+  - **Render dan escape.** Kelas, id, nama atribut dan nilai atribut tidak
+    boleh kosong (nilai atribut boleh), dan kelas serta id tanpa spasi
+    (HTML memisah kelas dengan spasi); selain itu semua karakter boleh dan
+    di-escape: huruf ASCII, angka, `-`, `_` dan karakter non-ASCII ditulis
+    apa adanya, karakter lain menjadi escape heksadesimal CSS (`:` menjadi
+    `\3a`, spasi di nilai atribut `\20`), dengan spasi penutup hanya bila
+    karakter berikutnya digit heksadesimal atau escape-nya di akhir nama;
+    angka di awal nama (atau `-` lalu angka) juga di-escape, seperti
+    `CSS.escape`. Escape heksadesimal dipilih, bukan `\:`, karena htmx
+    memotong target di koma dan `hx-sync` di titik dua tanpa membaca
+    escape: hasilnya tidak pernah berisi koma, titik dua, kutip, kurung
+    atau `" in "` di luar yang ditulis struktur selector sendiri. Nilai
+    atribut ditulis dalam kutip ganda (`[name="csrf"]`). Jadi kelas
+    Tailwind bisa: `md:flex` menjadi `.md\3a flex` dan `w-1/2` menjadi
+    `.w-1\2f 2`.
+  - **Gabungan.** `And` menulis `Tag`-nya lebih dulu (`form.search`), dan
+    `Any` di tingkat atas `a, b`. Di dalam `And`, `Descendant`, `Child`,
+    dan setelah `closest`, `find`, `next`, `previous`, sebuah `Any` (dan
+    di `And` sebuah `Descendant` atau `Child`) ditulis `:is(...)`, karena
+    htmx memotong target di koma tingkat atas dan CSS tidak punya
+    gabungan lain; `HCON.split` tidak memotong di dalam kurung. `And([])`
+    dan `Any([])` panic saat render.
+  - **Di `q()` hx-live** semua bentuk masuk lewat `Json.print`, jadi `\`
+    escape tertulis `\\` di string JS. `at(Find(s), st)` ditulis
+    `q("s in this")` (D194), `Matches(s)` ditulis `q("s")`, `Closest`,
+    `Next` dan `Previous` dengan kata htmx-nya; karena escape tidak
+    menghasilkan `" in "`, bacaan `q()` tetap benar. Satu-satunya jalan
+    `" in "` adalah elemen bernama `in` di dalam `Descendant`, yang
+    ditulis `\69n` (bukan elemen HTML, tapi tetap benar).
+  - **Error tipe.** Checker memberi bantuan saat sebuah `string` diberikan
+    di tempat `Htmx.Css.t` atau `Htmx.target`: "Htmx takes no CSS selector
+    as a string (D194)", dengan bentuk bertipe dari string itu kalau ia
+    literal yang bisa dibaca (misalnya `Htmx.Css.Tag("form")` untuk
+    `"form"`). Pembaca selector kecil itu ada di `hex-types` dan dipakai
+    juga oleh `hex html-to-hex`, jadi keduanya membaca selector dengan cara
+    yang sama.
+  - **`hex html-to-hex`** menulis selector CSS di `hx-target`,
+    `hx-indicator`, `hx-include`, `hx-targets`, `hx-sync`, `hx-select` dan
+    `take(..., among)` sebagai `Htmx.Css`; selector yang tidak bisa dibaca
+    (pseudo-class, `*`, `~`, `+`, `[a^=b]`, escape) tetap `Attr.custom`.
+- **Contoh sebelum dan sesudah:**
+  ```hex
+  // sebelum (T244)
+  Htmx.include_(Htmx.Closest("form"))
+  Htmx.Targets.all(Htmx.Selector(".alert"))
+  Htmx.select(".row")
+  Htmx.status("4xx", ~target=Htmx.Closest("li"), ~select=".error")
+  Htmx.sync(Htmx.Selector("form.search"), Htmx.Abort)
+  Htmx.Response.reselect(res, "#main")
+  Htmx.Live.take(~on=Htmx.Click, active, ~among=".tab")
+  Htmx.Live.at(Htmx.Find(".count"), Htmx.Live.Data("n"))  // panic
+
+  // sesudah (usulan)
+  Htmx.include_(Htmx.Closest(Htmx.Css.Tag("form")))        // closest form
+  Htmx.Targets.all(Htmx.Matches(Htmx.Css.Class("alert")))   // .alert
+  Htmx.select(Htmx.Css.Class("row"))                        // .row
+  Htmx.status(
+    "4xx",
+    ~target=Htmx.Closest(Htmx.Css.Tag("li")),
+    ~select=Htmx.Css.Class("error"),
+  )
+  let search = Htmx.Css.And([Htmx.Css.Tag("form"), Htmx.Css.Class("search")])
+  Htmx.sync(Htmx.Matches(search), Htmx.Abort)               // form.search:abort
+  Htmx.Response.reselect(res, Htmx.Css.Id("main"))          // #main
+  Htmx.Live.take(~on=Htmx.Click, active, ~among=Htmx.Css.Class("tab"))
+  Htmx.Live.at(Htmx.Find(Htmx.Css.Class("count")), Htmx.Live.Data("n"))
+  // :text="q(\".count in this\").data.n"
+
+  // dengan `open Htmx`
+  include_(Closest(Css.Tag("form")))
+  let csrf = Css.Any([Css.AttributeIs("name", "csrf"), Css.Id("token")])
+  include_(Matches(csrf))                                   // [name="csrf"], #token
+  target(Matches(Css.Child(Css.Class("alert"), Css.Tag("p"))))  // .alert > p
+  Targets.all(Find(Css.Descendant(Css.Tag("nav"), Css.Tag("a"))))  // find nav a
+  ```
+- **Keputusan (Damaera, 2026-11-27):**
+  - Selector bertipe, bukan string bebas, di modul `Htmx.Css` (opsi (a) A).
+    Damaera bertanya mana yang lebih baik; jawabannya bertipe: salah ketik
+    di string baru ketahuan di browser, dan escape (koma, titik dua,
+    `" in "`) harus diingat pengguna. Jalan keluar untuk selector yang
+    tidak tercakup tetap `Attr.custom`.
+  - Elemen sebagai variant tag HTML (opsi (c) B), **datar** di `Css.t`:
+    `Htmx.Css.Form`, `Htmx.Css.Li`, bukan `Tag(string)` atau
+    `Tag(Css.Form)`. Daftarnya adalah elemen yang punya fungsi di
+    `Html.hex`, ditambah `Custom(name)` untuk custom element (namanya wajib
+    berisi `-`, seperti aturan HTML); sebuah test mencocokkan daftar itu
+    dengan `Html.hex` ke dua arah. Konstruktor bernama sama dengan modul
+    (`Form`, `Option`, `Map`, `Html`) sudah dicoba dan tidak bentrok.
+    Karena tidak ada tag bernama `in`, catatan `\69n` di usulan gugur.
+  - Pseudo-class bertipe, tetapi tidak di T245 (opsi (d) A): ditambah
+    lewat keputusan baru kalau T232 membutuhkannya.
+  - `Matches(Css.t)` menggantikan `Selector(string)` (opsi (e) A).
+  - Sisanya sesuai usulan: konstruktor (b) tanpa `Tag(string)`, escape
+    heksadesimal, `:is(...)` untuk gabungan, `q("s in this")`, bantuan di
+    error tipe, dan `hex html-to-hex`.
+- **Dikerjakan di T245 (2026-11-27):** sesuai keputusan di atas. Satu
+  tambahan kecil dari usulan: `hex html-to-hex` (lewat `hex_types::css`)
+  juga membaca escape CSS, jadi selector yang ditulis `Htmx.Css` sendiri
+  (`.md\3a flex`) terbaca balik; pseudo-class, `*`, `+`, `~` dan operator
+  atribut lain tetap `Attr.custom`.
+- **Status:** diputuskan (Damaera, 2026-11-27); T245 selesai

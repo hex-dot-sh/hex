@@ -1816,7 +1816,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     `cargo test --workspace` hijau (1004 test, 2026-11-27, macOS).
     Runtime dan codegen tidak tersentuh (stdlib Hex dan `hex-cli`), jadi
     `bench/check.sh --stats-only` dan cek Linux tidak dijalankan.
-- [ ] **T245: Selector CSS bertipe di `Htmx`** (D194), sesudah T244:
+- [x] **T245: Selector CSS bertipe di `Htmx`** (D194, D195), sesudah T244:
   - satu tipe selector bertipe (elemen, kelas, id, atribut dengan atau
     tanpa nilai, gabungan, keturunan, anak langsung, daftar dengan
     koma) yang dirender dengan escape CSS yang benar; bentuk persisnya
@@ -1839,6 +1839,57 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   Test: snapshot render tiap bentuk selector dan escape-nya, error tipe
   untuk string di tempat selector, `at(Find(...))`, snapshot
   `html_to_hex`, `tables_follow_the_library`, dan contoh doc.
+
+  Catatan hasil (2026-11-27):
+  - **Sumber:** D194, dan D195 yang ditanyakan lalu diputuskan Damaera
+    (2026-11-27): selector bertipe di `Htmx.Css`, elemen sebagai variant
+    tag HTML yang datar (`Htmx.Css.Form`), pseudo-class nanti, `Matches`
+    menggantikan `Selector`. Dibaca 2026-11-27: `dist/htmx.js`,
+    `dist/ext/hx-live.js` dan `dist/ext/hx-targets.js` 4.0.2 dari jsDelivr
+    (`#findAllExt` memotong target di koma lewat `HCON.split`, `hx-sync`
+    di titik dua terakhir, `q()` di `" in "` terakhir), yang menentukan
+    escape-nya.
+  - **`Htmx.Css`:** `type rec t` dengan `Class`, `Id`, `Attribute`,
+    `AttributeIs`, `And`, `Descendant`, `Child`, `Any`, `Custom` (custom
+    element, wajib berisi `-`) dan satu konstruktor untuk tiap elemen yang
+    punya fungsi di `Html.hex` (99). Nama ditulis dengan escape
+    heksadesimal CSS (`md:flex` menjadi `.md\3a flex`), jadi tidak ada
+    koma, titik dua, kutip atau `" in "` dari sebuah nama; `Any` di dalam
+    gabungan, kombinator, atau sesudah kata htmx ditulis `:is(...)`.
+    Kelas atau id berspasi (pesannya menyarankan `And`), nama kosong,
+    custom element yang salah, dan `And([])`/`Any([])` panic saat render.
+  - **Pemakai:** `Htmx.target` kini `Closest`, `Find`, `Next`, `Previous`
+    dan `Matches` atas `Css.t`; `select`, `status(~select)`,
+    `Response.reselect` dan `Live.take(~among)` menerima `Css.t`.
+    `Selector(string)`, `selectorWords` dan `plainSelector` dihapus.
+    `at(Find(s), state)` ditulis `q("s in this")`, dan panic-nya hilang.
+    Contoh doc, spec stdlib §5 (bagian baru "Typed selectors") dan test
+    dipindah; `examples/m5/links` hanya memakai `Id`, jadi tidak berubah.
+  - **Error tipe:** checker mencatat literal string, dan string di tempat
+    `Htmx.Css.t` atau `Htmx.target` mendapat bantuan dengan bentuk
+    bertipe dari literal itu (`write Htmx.Css.Form` untuk `"form"`,
+    `Htmx.Closest(Htmx.Css.Li)` untuk `"closest li"`), atau cara
+    membangunnya kalau tidak terbaca. Pembaca selector-nya
+    `hex_types::css`, dipakai juga oleh `hex html-to-hex`.
+  - **`hex html-to-hex`:** selector di atribut target, `hx-select`,
+    `q(...)` (juga `"... in this"` sebagai `Find`) dan `take(..., among)`
+    menjadi `Htmx.Css`, termasuk escape CSS yang ditulis `Htmx.Css`
+    sendiri; pseudo-class, `*`, `+`, `~` dan operator atribut lain tetap
+    `Attr.custom`. `tables_follow_the_library` kini juga mencocokkan
+    konstruktor `Css.t` dengan daftar elemen `Html.hex` dan
+    `hex_types::css`.
+  - **Test:** e2e baru `htmx_css_selectors` (tiap bentuk, escape, di tiap
+    tempat htmx dan hx-live, dan panic), `htmx_live_and_selectors` dan
+    `htmx_4_*` dipindah (dengan `at(Find(...))`), snapshot check baru
+    `htmx_selectors_are_typed`, tiga test unit `hex_types::css`, test unit
+    `html_to_hex` untuk selector, baris baru di snapshot `html_to_hex`,
+    dan contoh doc lewat `hex test -std` (58 contoh `Htmx`).
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` hijau (1009 test, 2026-11-27, macOS);
+    `examples/m5/links` jalan seperti README dengan `hex build` dan
+    `hex build --release`. Runtime dan codegen tidak tersentuh (stdlib Hex,
+    checker dan `hex-cli`), jadi `bench/check.sh --stats-only` dan cek
+    Linux tidak dijalankan.
 - [x] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
   sebelum T172 dan T179:
   - `@deriving` menerima nama yang di-resolve seperti nama lain (paket

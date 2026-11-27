@@ -231,6 +231,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         type_vars: HashMap::new(),
         generic: HashSet::new(),
         literals: HashMap::new(),
+        strings: HashMap::new(),
         negated: None,
         fields: HashMap::new(),
         inline_records: HashSet::new(),
@@ -397,6 +398,9 @@ struct Checker<'a> {
     generic: HashSet<TyVar>,
     /// Number literals by span, for suggesting a suffix in a mismatch.
     literals: HashMap<Span, NumberLiteral>,
+    /// String literals by span, for suggesting the typed form of a CSS
+    /// selector given as a string (D194).
+    strings: HashMap<Span, String>,
     /// The operand of the `-` being checked, with the span of the whole
     /// `-literal` (D21.11).
     negated: Option<(Span, Span)>,
@@ -649,7 +653,8 @@ impl Checker<'_> {
                     _ => self
                         .number_help(span, expected, found)
                         .or_else(|| self.optional_help(expected, found))
-                        .or_else(|| self.schema_help(expected, found)),
+                        .or_else(|| self.schema_help(expected, found))
+                        .or_else(|| self.selector_help(span, expected, found)),
                 };
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
@@ -4999,6 +5004,9 @@ impl Checker<'_> {
                 })
             }
             ExprKind::String(_) | ExprKind::Template(_) => {
+                if let ExprKind::String(text) = &expr.kind {
+                    self.strings.insert(expr.span, text.clone());
+                }
                 if let ExprKind::Template(parts) = &expr.kind {
                     for part in parts {
                         if let TemplatePart::Expr(e) = part {
@@ -5174,6 +5182,34 @@ impl Checker<'_> {
             if optional.len() == 1 { "is" } else { "are" },
             if optional.len() == 1 { "it" } else { "them" },
         ))
+    }
+
+    /// How to write a CSS selector given as a string where `Htmx` takes a
+    /// typed one (D194): the typed form of the literal when it can be read,
+    /// else how such a value is built.
+    fn selector_help(&mut self, span: Span, expected: &Type, found: &Type) -> Option<String> {
+        let [expected, found] = self.show(&[expected, found]).try_into().ok()?;
+        if found != "string" {
+            return None;
+        }
+        let literal = self.strings.get(&span);
+        match expected.as_str() {
+            "Htmx.Css.t" => Some(match literal.and_then(|t| crate::css::selector(t)) {
+                Some(hex) => format!("`Htmx` takes no CSS selector as a string: write `{hex}`"),
+                None => "`Htmx` takes no CSS selector as a string: build it with `Htmx.Css`, \
+                         as `Htmx.Css.Class(\"alert\")` for `.alert` or \
+                         `Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class(\"search\")])` for \
+                         `form.search`; a selector `Htmx.Css` cannot say goes in `Attr.custom`"
+                    .to_string(),
+            }),
+            "Htmx.target" => Some(match literal.and_then(|t| crate::css::target(t)) {
+                Some(hex) => format!("a target is a value of `Htmx.target`: write `{hex}`"),
+                None => "a target is a value of `Htmx.target`, not a string: `Htmx.Id(\"list\")`, \
+                         `Htmx.Closest(Htmx.Css.Li)` or `Htmx.Matches(Htmx.Css.Class(\"alert\"))`"
+                    .to_string(),
+            }),
+            _ => None,
+        }
     }
 
     fn number_help(&mut self, span: Span, expected: &Type, found: &Type) -> Option<String> {

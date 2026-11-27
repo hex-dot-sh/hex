@@ -35,6 +35,7 @@
     <button class="tab" hx-on:click="take('.active', '.tab')" :.active="aria.selected">One</button>
     <button hx-on:click="toggle('data-view', 'grid', 'list')" hx-target=".alert-box" hx-indicator="#a b" :text="q('#cart').data.count">Two</button>
     <button :class="{ 'active': open }" hx-on:click="count++" :hidden="data.open">Three</button>
+    <button hx-get="/rows" hx-select="tbody > tr" hx-target="input:checked" :text="q('.count in this').data.n">Four</button>
   </nav>
   <head hx-head="merge"><script hx-head="re-eval">go()</script></head>
 </div>

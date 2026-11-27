@@ -11,7 +11,9 @@
 //! that is read as it is, `:class`, a multiple statement, stays as the
 //! converter found it: `Attr.custom`.
 
-use super::{plain_selector, string, valid_id};
+use hex_types::css;
+
+use super::string;
 
 /// The constructors of `Htmx.Live.state` that the converter writes by
 /// their kind; `At` is written as `Htmx.Live.at`.
@@ -193,33 +195,39 @@ fn parenthesized(text: &str) -> Option<&str> {
 }
 
 /// A selector of `q(...)` as an `Htmx.target`. `q` reads `closest`,
-/// `next` and `previous`, and a CSS selector; the other words of hx-live
-/// (`first`, `last`, `... in ...`) and of htmx have no constructor.
+/// `next` and `previous`, `... in this` (a `Find`, T245) and a CSS
+/// selector; the other words of hx-live (`first`, `last`, `... in` another
+/// element) and of htmx have no constructor.
 fn q_target(selector: &str) -> Option<String> {
     let selector = selector.trim();
+    // `q` cuts at the last " in ", as its pattern is greedy.
+    if let Some((inner, root)) = selector.rsplit_once(" in ") {
+        return (root.trim() == "this")
+            .then(|| css::selector(inner))
+            .flatten()
+            .map(|s| format!("Htmx.Find({s})"));
+    }
     for (word, constructor) in [
         ("closest", "Closest"),
         ("next", "Next"),
         ("previous", "Previous"),
     ] {
         if let Some(rest) = selector.strip_prefix(word) {
-            if let Some(rest) = rest.strip_prefix(' ') {
-                let rest = rest.trim();
-                return (!rest.is_empty() && !rest.contains('\n'))
-                    .then(|| format!("Htmx.{constructor}({})", string(rest)));
+            if rest.starts_with(char::is_whitespace) {
+                return Some(format!("Htmx.{constructor}({})", css::selector(rest)?));
             }
         }
     }
     if let Some(id) = selector.strip_prefix('#') {
-        if valid_id(id) {
+        if css::valid_id(id) {
             return Some(format!("Htmx.Id({})", string(id)));
         }
     }
     let first = selector.split(' ').next().unwrap_or("");
-    if matches!(first, "first" | "last") || selector.contains(" in ") {
+    if matches!(first, "first" | "last") {
         return None;
     }
-    plain_selector(selector).then(|| format!("Htmx.Selector({})", string(selector)))
+    css::selector(selector).map(|s| format!("Htmx.Matches({s})"))
 }
 
 /// `q("...").` at the start of `text`, as a target, and the rest.
@@ -464,9 +472,7 @@ pub fn action(event_name: &str, expression: &str) -> Option<String> {
     } else {
         match rest {
             [] => String::new(),
-            [one] if one.len() == 1 && plain_selector(&one[0]) => {
-                format!(", ~among={}", string(&one[0]))
-            }
+            [one] if one.len() == 1 => format!(", ~among={}", css::selector(&one[0])?),
             _ => return None,
         }
     };

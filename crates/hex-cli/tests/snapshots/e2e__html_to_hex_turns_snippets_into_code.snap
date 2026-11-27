@@ -56,7 +56,7 @@ let view = div(
       [
         href("/todos/1"),
         Attr.custom("hx-get", "/todos/1"),
-        Htmx.target(Htmx.Closest("li")),
+        Htmx.target(Htmx.Closest(Htmx.Css.Li)),
         Htmx.swap(Htmx.OuterHTML),
       ],
       [text("Edit")],
@@ -86,8 +86,8 @@ let view = div(
           [
             name("q"),
             Attr.custom("hx-get", "/search"),
-            Htmx.include_(Htmx.Closest("form")),
-            Htmx.sync(Htmx.Closest("form"), Htmx.Abort),
+            Htmx.include_(Htmx.Closest(Htmx.Css.Form)),
+            Htmx.sync(Htmx.Closest(Htmx.Css.Form), Htmx.Abort),
             Htmx.validate(true),
             Htmx.swap(Htmx.InnerMorph),
           ],
@@ -136,7 +136,7 @@ let view = div(
               ~event=Htmx.Preload.Mouseover,
               ~timeout=Duration.seconds(2),
             ),
-            Htmx.Targets.all(Htmx.Find(".status")),
+            Htmx.Targets.all(Htmx.Find(Htmx.Css.Class("status"))),
           ],
           [text("B")],
         ),
@@ -171,7 +171,7 @@ let view = div(
             Htmx.Live.take(
               ~on=Htmx.Click,
               Htmx.Live.Class("active"),
-              ~among=".tab",
+              ~among=Htmx.Css.Class("tab"),
             ),
             Htmx.Live.class("active", Htmx.Live.Is(Htmx.Live.Aria("selected"))),
           ],
@@ -184,8 +184,10 @@ let view = div(
               Htmx.Live.Data("view"),
               ~values=["grid", "list"],
             ),
-            Htmx.target(Htmx.Selector(".alert-box")),
-            Htmx.indicator(Htmx.Selector("#a b")),
+            Htmx.target(Htmx.Matches(Htmx.Css.Class("alert-box"))),
+            Htmx.indicator(
+              Htmx.Matches(Htmx.Css.Descendant(Htmx.Css.Id("a"), Htmx.Css.B)),
+            ),
             Htmx.Live.text(
               Htmx.Live.at(Htmx.Id("cart"), Htmx.Live.Data("count")),
             ),
@@ -199,6 +201,20 @@ let view = div(
             Attr.custom(":hidden", "data.open"),
           ],
           [text("Three")],
+        ),
+        button(
+          [
+            Attr.custom("hx-get", "/rows"),
+            Htmx.select(Htmx.Css.Child(Htmx.Css.Tbody, Htmx.Css.Tr)),
+            Attr.custom("hx-target", "input:checked"),
+            Htmx.Live.text(
+              Htmx.Live.at(
+                Htmx.Find(Htmx.Css.Class("count")),
+                Htmx.Live.Data("n"),
+              ),
+            ),
+          ],
+          [text("Four")],
         ),
       ],
     ),

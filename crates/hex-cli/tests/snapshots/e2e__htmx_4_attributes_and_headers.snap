@@ -35,7 +35,8 @@ expression: run.stdout
 <div hx-status:422="swap:innerHTML target:#errors select:#validation-errors"></div>
 <div hx-status:50x="target:&#39;closest tr&#39; transition:true"></div>
 <div hx-status:5xx="swap:none"></div>
-<div hx-status:4xx="select:[name=&#39;x&#39;]"></div>
+<div hx-status:4xx="select:[name=&quot;x&quot;]"></div>
+<div hx-status:4xx="select:[title=&quot;\27\20\22\20x&quot;]"></div>
 <div hx-confirm:inherited="Sure?"></div>
 <div hx-boost:inherited="true"></div>
 <div hx-vals:append="{&quot;draft&quot;:true}"></div>
@@ -46,7 +47,6 @@ expression: run.stdout
 Htmx.status: "422 " is not a status such as 404, 40x or 4xx
 Htmx.status: "6xx" is not a status such as 404, 40x or 4xx
 Htmx.status: "4x2" is not a status such as 404, 40x or 4xx
-Htmx.status: a[title='" x'] has both kinds of quotes
 Htmx.inherited: id is not an htmx attribute
 Htmx.inherited: hx-confirm:inherited is already inherited
 Htmx.append: hx-confirm:append is already appended

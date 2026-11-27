@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r##\"open Html\nlet page = div([class(\"x\"), id(\"y\")], [text(\"hi\"), br([]), raw(\"<b>\")])\nlet field = input([name(\"q\"), type_(\"search\"), required(true)])\nlet heading = Html.title([Attr.title(\"t\")], [])\n@deriving(Http.Route)\ntype route = | @Http.Route.get(\"/todos/:id\") Todo({id: int})\nlet link = a([Htmx.request(Todo({id: 1})), Htmx.target(Htmx.Id(\"list\"))], [])\nlet menu = div([Attr.custom(\"x-data\", \"{ open: false }\"), Attr.flag(\"x-cloak\", true)], [])\nlet rendered = Html.toString(page)\nlet same = page == div([], [])\nlet wrongTarget = Htmx.target(\"list\")\nlet wrongChild = div([], [class(\"x\")])\ntype plain = | Plain\nlet wrongRoute = Htmx.request(\"/todos\")\nlet notARoute = Htmx.action(Plain)\nlet wrongMethod = Htmx.method(Todo)\nlet wrongPartial = Htmx.partial(\"count\", [])\nlet wrongStatus = Htmx.status(\"422\", ~target=\"#errors\")\nlet wrongSync = Htmx.sync(Htmx.Closest(\"form\"), \"abort\")\nlet wrongRetarget = Http.text(\"no\")->Htmx.Response.retarget(\"#errors\")\nlet inheritedPage = Htmx.inherited(div([], []))\nlet typed = div([Htmx.inherited(Htmx.boost(true)), Htmx.sync(Htmx.This, Htmx.Replace)], [Htmx.partial(Htmx.Id(\"count\"), ~swap=Htmx.OuterMorph, [])])\nlet kind = (req: Http.request) => Htmx.Request.kind(req) == Some(Htmx.Request.Partial)\n\"##)"
+expression: "dump(r##\"open Html\nlet page = div([class(\"x\"), id(\"y\")], [text(\"hi\"), br([]), raw(\"<b>\")])\nlet field = input([name(\"q\"), type_(\"search\"), required(true)])\nlet heading = Html.title([Attr.title(\"t\")], [])\n@deriving(Http.Route)\ntype route = | @Http.Route.get(\"/todos/:id\") Todo({id: int})\nlet link = a([Htmx.request(Todo({id: 1})), Htmx.target(Htmx.Id(\"list\"))], [])\nlet menu = div([Attr.custom(\"x-data\", \"{ open: false }\"), Attr.flag(\"x-cloak\", true)], [])\nlet rendered = Html.toString(page)\nlet same = page == div([], [])\nlet wrongTarget = Htmx.target(\"list\")\nlet wrongChild = div([], [class(\"x\")])\ntype plain = | Plain\nlet wrongRoute = Htmx.request(\"/todos\")\nlet notARoute = Htmx.action(Plain)\nlet wrongMethod = Htmx.method(Todo)\nlet wrongPartial = Htmx.partial(\"count\", [])\nlet wrongStatus = Htmx.status(\"422\", ~target=\"#errors\")\nlet wrongSync = Htmx.sync(Htmx.Closest(Htmx.Css.Form), \"abort\")\nlet wrongRetarget = Http.text(\"no\")->Htmx.Response.retarget(\"#errors\")\nlet inheritedPage = Htmx.inherited(div([], []))\nlet typed = div([Htmx.inherited(Htmx.boost(true)), Htmx.sync(Htmx.This, Htmx.Replace)], [Htmx.partial(Htmx.Id(\"count\"), ~swap=Htmx.OuterMorph, [])])\nlet kind = (req: Http.request) => Htmx.Request.kind(req) == Some(Htmx.Request.Partial)\n\"##)"
 ---
 page: Html.t
 field: Html.t
@@ -28,6 +28,8 @@ error: mismatched types
 11 | let wrongTarget = Htmx.target("list")
    |                   ----------- the parameter's type comes from here
    |                               ^^^^^^ expected `Htmx.target`, found `string`
+   |
+   = help: a target is a value of `Htmx.target`, not a string: `Htmx.Id("list")`, `Htmx.Closest(Htmx.Css.Li)` or `Htmx.Matches(Htmx.Css.Class("alert"))`
 
 error: mismatched types
   --> test.hex:12:26
@@ -69,6 +71,8 @@ error: mismatched types
 17 | let wrongPartial = Htmx.partial("count", [])
    |                    ------------ the parameter's type comes from here
    |                                 ^^^^^^^ expected `Htmx.target`, found `string`
+   |
+   = help: a target is a value of `Htmx.target`, not a string: `Htmx.Id("list")`, `Htmx.Closest(Htmx.Css.Li)` or `Htmx.Matches(Htmx.Css.Class("alert"))`
 
 error: mismatched types
   --> test.hex:18:46
@@ -76,13 +80,15 @@ error: mismatched types
 18 | let wrongStatus = Htmx.status("422", ~target="#errors")
    |                   ----------- the parameter's type comes from here
    |                                              ^^^^^^^^^ expected `Htmx.target`, found `string`
+   |
+   = help: a target is a value of `Htmx.target`: write `Htmx.Id("errors")`
 
 error: mismatched types
-  --> test.hex:19:49
+  --> test.hex:19:56
    |
-19 | let wrongSync = Htmx.sync(Htmx.Closest("form"), "abort")
+19 | let wrongSync = Htmx.sync(Htmx.Closest(Htmx.Css.Form), "abort")
    |                 --------- the parameter's type comes from here
-   |                                                 ^^^^^^^ expected `Htmx.sync`, found `string`
+   |                                                        ^^^^^^^ expected `Htmx.sync`, found `string`
 
 error: mismatched types
   --> test.hex:20:61
@@ -90,6 +96,8 @@ error: mismatched types
 20 | let wrongRetarget = Http.text("no")->Htmx.Response.retarget("#errors")
    |                                      ---------------------- the parameter's type comes from here
    |                                                             ^^^^^^^^^ expected `Htmx.target`, found `string`
+   |
+   = help: a target is a value of `Htmx.target`: write `Htmx.Id("errors")`
 
 error: mismatched types
   --> test.hex:21:36

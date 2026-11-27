@@ -2462,11 +2462,35 @@ let notARoute = Htmx.action(Plain)
 let wrongMethod = Htmx.method(Todo)
 let wrongPartial = Htmx.partial("count", [])
 let wrongStatus = Htmx.status("422", ~target="#errors")
-let wrongSync = Htmx.sync(Htmx.Closest("form"), "abort")
+let wrongSync = Htmx.sync(Htmx.Closest(Htmx.Css.Form), "abort")
 let wrongRetarget = Http.text("no")->Htmx.Response.retarget("#errors")
 let inheritedPage = Htmx.inherited(div([], []))
 let typed = div([Htmx.inherited(Htmx.boost(true)), Htmx.sync(Htmx.This, Htmx.Replace)], [Htmx.partial(Htmx.Id("count"), ~swap=Htmx.OuterMorph, [])])
 let kind = (req: Http.request) => Htmx.Request.kind(req) == Some(Htmx.Request.Partial)
+"##
+    ));
+}
+
+#[test]
+fn htmx_selectors_are_typed() {
+    // T245 (stdlib §5, D194, D195): `Htmx` takes no CSS selector as a
+    // string. A string where `Htmx.Css.t` or `Htmx.target` is expected is
+    // an error whose help writes the typed form of the literal when it can
+    // read it, and says how to build one when it cannot; `Selector` is
+    // gone.
+    insta::assert_snapshot!(dump(
+        r##"let closest = Htmx.target(Htmx.Closest("form"))
+let select = Htmx.select(".row")
+let status = Htmx.status("4xx", ~select="#errors")
+let reselect = Http.text("x")->Htmx.Response.reselect("form.search")
+let all = Htmx.Targets.all(".alert")
+let among = Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("on"), ~among="nav > a, .tab")
+let pseudo = Htmx.include_(Htmx.Find("input:checked"))
+let words = Htmx.target("closest li")
+let unread = Htmx.target("window")
+let gone = Htmx.target(Htmx.Selector(".alert"))
+let typed = Htmx.select(Htmx.Css.Any([Htmx.Css.Class("a"), Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Li)]))
+let found = Htmx.Live.at(Htmx.Find(Htmx.Css.Class("count")), Htmx.Live.Data("n"))
 "##
     ));
 }
