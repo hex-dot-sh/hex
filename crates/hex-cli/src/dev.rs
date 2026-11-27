@@ -8,11 +8,21 @@
 //! it again; when the build fails, its errors are printed and `hex dev`
 //! waits for the next change. Arguments after `--` go to the program. The
 //! binary is built into a temporary directory, not the working directory.
+//!
+//! **Reload** (T178, D196): `hex dev` itself serves a small event stream on
+//! a port of its own on `127.0.0.1` (see [`Reload`]) and gives the program
+//! its address in `HEX_DEV_RELOAD`, which makes `Http.serve` put a script
+//! in the pages `Http.html` sends. Each time a program is started, every
+//! page connected to the stream is told to reload, and the page waits
+//! until its own address answers again. No other program has the endpoint.
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use hex_codegen::backend::Opt;
 
@@ -36,6 +46,11 @@ With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex`, and `src/` is watched with the folders in it. A `[native]`
 crate is watched too, so a change to its Rust sources rebuilds the
 program.
+
+The pages a program sends with `Http.html` reload by themselves after each
+rebuild: `hex dev` gives the program the address of a small event stream
+of its own in `HEX_DEV_RELOAD`, and `Http.serve` adds a script that
+listens to it. A program started any other way has neither.
 ";
 
 /// How often the files are looked at.
@@ -122,6 +137,119 @@ fn walk(dir: &Path, files: &mut Snapshot, code: bool, below: bool) {
     }
 }
 
+/// The event stream that tells pages to reload (T178, D196): a server on a
+/// port of its own on `127.0.0.1`, kept for as long as `hex dev` runs, so
+/// a page stays connected while the program is rebuilt and restarted.
+///
+/// A page connects to `/events?build=N`, with the number of the program
+/// that sent it. When `N` is not the number of the program running now,
+/// the page is told to `reload` at once (it connected late); otherwise it
+/// is kept, and told so when the next program is started.
+pub struct Reload {
+    port: u16,
+    state: Arc<Mutex<ReloadState>>,
+}
+
+#[derive(Default)]
+struct ReloadState {
+    /// The number of the program started last, 0 before the first.
+    build: u64,
+    /// The pages waiting for the next program.
+    pages: Vec<TcpStream>,
+}
+
+/// What a connection to the event stream is answered with.
+const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+cache-control: no-store\r\naccess-control-allow-origin: *\r\n\
+connection: keep-alive\r\n\r\nretry: 150\n\n";
+
+impl Reload {
+    /// Starts serving on a free port of `127.0.0.1`.
+    pub fn start() -> std::io::Result<Reload> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        let state = Arc::new(Mutex::new(ReloadState::default()));
+        let accepting = Arc::clone(&state);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let state = Arc::clone(&accepting);
+                std::thread::spawn(move || page_connected(stream, &state));
+            }
+        });
+        Ok(Reload { port, state })
+    }
+
+    /// The number the next program gets.
+    pub fn next_build(&self) -> u64 {
+        lock(&self.state).build + 1
+    }
+
+    /// The address the program with number `build` is given.
+    pub fn address(&self, build: u64) -> String {
+        format!("http://127.0.0.1:{}/events?build={build}", self.port)
+    }
+
+    /// The program with number `build` was started: tells the pages
+    /// waiting to reload.
+    pub fn started(&self, build: u64) {
+        let mut state = lock(&self.state);
+        state.build = build;
+        state
+            .pages
+            .retain_mut(|page| page.write_all(b"data: reload\n\n").is_ok());
+    }
+}
+
+fn lock(state: &Mutex<ReloadState>) -> std::sync::MutexGuard<'_, ReloadState> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reads a page's request, and answers it as [`Reload`] says.
+fn page_connected(mut stream: TcpStream, state: &Mutex<ReloadState>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        if head.len() > 8192 || Instant::now() > deadline {
+            return;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => head.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let text = String::from_utf8_lossy(&head);
+    let target = text
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("GET "))
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or("");
+    let Some(query) = target.strip_prefix("/events?") else {
+        let _ = stream.write_all(
+            b"HTTP/1.1 404 Not Found\r\naccess-control-allow-origin: *\r\n\
+              content-length: 0\r\nconnection: close\r\n\r\n",
+        );
+        return;
+    };
+    let build = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("build="))
+        .and_then(|n| n.parse::<u64>().ok());
+    // Lock around the answer, so a program started meanwhile finds this
+    // page in the list or the page finds the new number.
+    let mut state = lock(state);
+    if stream.write_all(EVENTS_HEAD.as_bytes()).is_err() {
+        return;
+    }
+    if build != Some(state.build) {
+        let _ = stream.write_all(b"data: reload\n\n");
+    }
+    let _ = stream.set_read_timeout(None);
+    state.pages.push(stream);
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     if cli::wants_help(args) {
         return cli::help(HELP);
@@ -184,6 +312,17 @@ pub fn run(args: &[String]) -> ExitCode {
     } else {
         Vec::new()
     };
+    // Without it the pages just do not reload, as the files still do.
+    let reload = match Reload::start() {
+        Ok(reload) => Some(reload),
+        Err(e) => {
+            eprintln!(
+                "hex dev: pages will not reload: cannot listen: {}",
+                cli::io_text(&e)
+            );
+            None
+        }
+    };
     let mut dev = Dev {
         path,
         name,
@@ -191,6 +330,7 @@ pub fn run(args: &[String]) -> ExitCode {
         out,
         args: program_args.to_vec(),
         child: None,
+        reload,
     };
     dev.restart();
     // After the first build, so a generated `src/native.hex` is already
@@ -233,12 +373,14 @@ struct Dev {
     out: PathBuf,
     args: Vec<String>,
     child: Option<Child>,
+    reload: Option<Reload>,
 }
 
 impl Dev {
     /// Stops the program if it runs, rebuilds it, and starts it again.
     fn restart(&mut self) {
         self.stop();
+        let started = Instant::now();
         let binary = match &self.name {
             Some(name) => {
                 crate::build::build_named(&self.path, Opt::None, &self.out, name, &self.mounts)
@@ -252,8 +394,21 @@ impl Dev {
                 return;
             }
         };
-        match Command::new(&binary).args(&self.args).spawn() {
-            Ok(child) => self.child = Some(child),
+        eprintln!("hex dev: built in {} ms", started.elapsed().as_millis());
+        let mut command = Command::new(&binary);
+        command.args(&self.args);
+        let build = self.reload.as_ref().map(|reload| {
+            let build = reload.next_build();
+            command.env("HEX_DEV_RELOAD", reload.address(build));
+            build
+        });
+        match command.spawn() {
+            Ok(child) => {
+                self.child = Some(child);
+                if let (Some(reload), Some(build)) = (&self.reload, build) {
+                    reload.started(build);
+                }
+            }
             Err(e) => eprintln!(
                 "hex dev: cannot start `{}`: {}",
                 binary.display(),

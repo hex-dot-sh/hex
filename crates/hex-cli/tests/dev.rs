@@ -125,3 +125,262 @@ fn rebuilds_and_restarts_on_save() {
     assert!(!dir.join("app").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A server with a page and a fragment, on `port`, that says `message`.
+fn web(message: &str, port: u16) -> String {
+    format!(
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+         let page = Html.html([], [\n    \
+         Html.head([], [Html.title([], [Html.text(\"t\")])]),\n    \
+         Html.body([], [Html.p([], [Html.text(\"{message}\")])]),\n  ])\n  \
+         let app = Http.router()\n    \
+         ->Http.get(\"/\", _ => Ok(Http.html(page)))\n    \
+         ->Http.get(\"/part\", _ => Ok(Http.html(Html.p([], [Html.text(\"{message}\")]))))\n  \
+         Console.error(\"serving\")\n  \
+         Http.serve(app, ~port={port})->Error.context(\"serve\")?\n  Ok()\n}}\n"
+    )
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// What `GET path` on `port` answers, head and body, once the server is
+/// up (it is tried for up to a minute).
+fn get(port: u16, path: &str) -> String {
+    use std::io::{Read, Write};
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+            let request = format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut answer = Vec::new();
+                if stream.read_to_end(&mut answer).is_ok() && !answer.is_empty() {
+                    return String::from_utf8_lossy(&answer).into_owned();
+                }
+            }
+        }
+        assert!(Instant::now() < deadline, "nothing answers on port {port}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The address of the event stream, from the page: `"http://...",`.
+fn events_address(page: &str) -> String {
+    let start = page
+        .find("new EventSource(\"")
+        .expect("the script is there")
+        + 17;
+    let end = page[start..].find('"').unwrap() + start;
+    page[start..end].to_string()
+}
+
+/// A connection to the event stream: its answer's head has been read.
+fn listen(address: &str) -> std::net::TcpStream {
+    use std::io::{Read, Write};
+    let rest = address.strip_prefix("http://").unwrap();
+    let (host, path) = rest.split_once('/').unwrap();
+    let mut stream = std::net::TcpStream::connect(host).unwrap();
+    write!(stream, "GET /{path} HTTP/1.1\r\nhost: {host}\r\n\r\n").unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut head = String::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with("retry: 150\n\n") {
+        stream.read_exact(&mut byte).expect("the head arrives");
+        head.push(byte[0] as char);
+    }
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+    assert!(head.contains("content-type: text/event-stream"), "{head}");
+    assert!(head.contains("access-control-allow-origin: *"), "{head}");
+    stream
+}
+
+/// Whether `stream` gives `data: reload` within `wait`.
+fn reloads(stream: &mut std::net::TcpStream, wait: Duration) -> bool {
+    use std::io::Read;
+    stream.set_read_timeout(Some(wait)).unwrap();
+    let mut got = String::new();
+    let mut buffer = [0u8; 64];
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        match stream.read(&mut buffer) {
+            Ok(0) => return false,
+            Ok(n) => {
+                got.push_str(&String::from_utf8_lossy(&buffer[..n]));
+                if got.contains("data: reload\n\n") {
+                    return true;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+#[test]
+fn pages_reload_after_a_rebuild() {
+    // T178 (D196): the program is given the stream's address, its pages
+    // carry the script, and a save makes the stream say `reload`.
+    runtime();
+    let dir = std::env::temp_dir().join(format!("hex-dev-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("app.hex");
+    let port = free_port();
+    save(&file, &web("first text", port));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["dev", "app.hex"])
+        .current_dir(&dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("hex runs");
+    let stderr = lines(child.stderr.take().unwrap());
+    let _stdout = lines(child.stdout.take().unwrap());
+    let _running = Running(child);
+    let built = wait_for(&stderr, "serving");
+    let first_build = built
+        .iter()
+        .find(|l| l.contains("hex dev: built in"))
+        .expect("the build time is said");
+    eprintln!("first build: {first_build}");
+
+    // The page has the script, as the last thing in `body`.
+    let page = get(port, "/");
+    assert!(page.contains("first text"), "{page}");
+    let script = page.find("<script>").expect("the script is in the page");
+    assert!(
+        page.find("first text").unwrap() < script && script < page.find("</body>").unwrap(),
+        "{page}"
+    );
+    assert!(page.contains("</script></body></html>"), "{page}");
+    let address = events_address(&page);
+    assert!(
+        address.starts_with("http://127.0.0.1:") && address.ends_with("/events?build=1"),
+        "{address}"
+    );
+    // A fragment is not a page: no script.
+    let part = get(port, "/part");
+    assert!(
+        part.contains("first text") && !part.contains("EventSource"),
+        "{part}"
+    );
+
+    // This page is current: nothing is said until the next program runs.
+    let mut current = listen(&address);
+    assert!(!reloads(&mut current, Duration::from_millis(500)));
+
+    let saved = Instant::now();
+    save(&file, &web("second text", port));
+    assert!(reloads(&mut current, Duration::from_secs(60)), "no reload");
+    let told = saved.elapsed();
+    let rebuilt = wait_for(&stderr, "serving");
+    let line = rebuilt.iter().find(|l| l.contains("hex dev: built in"));
+    eprintln!("rebuild: {line:?}, save to reload: {told:?}");
+
+    // The page that comes next is the new program's, with the next number.
+    let page = get(port, "/");
+    assert!(page.contains("second text"), "{page}");
+    assert!(events_address(&page).ends_with("/events?build=2"), "{page}");
+    // A page of the first program that connects late is told at once.
+    let mut late = listen(&address);
+    assert!(reloads(&mut late, Duration::from_secs(10)));
+    // The new page's stream is quiet, and the endpoint is only for events.
+    let mut next = listen(&events_address(&page));
+    assert!(!reloads(&mut next, Duration::from_millis(300)));
+    let other = {
+        use std::io::{Read, Write};
+        let host = address
+            .strip_prefix("http://")
+            .and_then(|r| r.split('/').next())
+            .unwrap();
+        let mut stream = std::net::TcpStream::connect(host).unwrap();
+        stream
+            .write_all(b"GET /other HTTP/1.1\r\nhost: x\r\n\r\n")
+            .unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    };
+    assert!(other.starts_with("HTTP/1.1 404"), "{other}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn programs_not_run_by_hex_dev_have_no_script() {
+    // T178: `hex build` and `--release` put nothing in a page, and have no
+    // endpoint; the variable `hex dev` sets is what asks for the script.
+    runtime();
+    let dir = std::env::temp_dir().join(format!("hex-dev-plain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut flags: Vec<(&str, &[&str])> = vec![("debug", &[])];
+    if cfg!(feature = "llvm") {
+        flags.push(("release", &["--release"]));
+    }
+    for (name, flags) in flags {
+        let port = free_port();
+        let file = dir.join(format!("{name}.hex"));
+        save(&file, &web("plain text", port));
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .args(flags)
+            .arg(&file)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let mut child = Command::new(dir.join(name))
+            .env_remove("HEX_DEV_RELOAD")
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let page = get(port, "/");
+        assert!(page.contains("plain text"), "{name}: {page}");
+        assert!(
+            !page.contains("<script") && !page.contains("EventSource"),
+            "{name}: {page}"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        // With the variable set by hand, a build that was run by hand
+        // adds the script: it is the variable that asks, not the build.
+        if name == "debug" {
+            let port = free_port();
+            save(&file, &web("asked text", port));
+            let again = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .arg("build")
+                .arg(&file)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(again.status.success());
+            let mut child = Command::new(dir.join(name))
+                .env(
+                    "HEX_DEV_RELOAD",
+                    "http://127.0.0.1:1/events?build=\"</script>",
+                )
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let page = get(port, "/");
+            let _ = child.kill();
+            let _ = child.wait();
+            // The text of the address cannot end the script.
+            assert!(page.contains("EventSource"), "{page}");
+            assert_eq!(page.matches("</script>").count(), 1, "{page}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

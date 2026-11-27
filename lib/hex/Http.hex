@@ -934,7 +934,35 @@ let compressorFor = (encoding: encoding): Compress.Compressor.t =>
   | Gzip => Compress.createGzip(~level=6)
   }
 
+// The reload script of `hex dev` (T178, D196): it listens to the server
+// `hex dev` runs at `url`, and on `reload` waits until this page's address
+// answers again, since the program may not listen yet, then reloads. The
+// address is written as a JavaScript string by `Json.print`, so nothing
+// in it can end the script.
+let devScript = (url: string): Html.t => {
+  let address = Json.print(Json.string(url))
+  let code = `(()=>{const go=()=>fetch(location.href,{method:"HEAD",cache:"no-store"}).then(()=>location.reload(),()=>setTimeout(go,150));new EventSource(${address}).onmessage=e=>{if(e.data==="reload")go()}})()`
+  Html.script([], [Html.text(code)])
+}
+
+// What `hex dev` gave this program (T178, D196), read once at the start.
+let devReload: option<string> = Env.get("HEX_DEV_RELOAD")
+
+// `res` as `hex dev` wants it sent: a page, whose root is an `html`
+// element with a `body`, gets the reload script as the last child of its
+// `body`, when the program was started by `hex dev`, which gives the
+// address in `HEX_DEV_RELOAD`. Any other answer is left as it is, and so
+// is every answer of a program started without that variable: `hex
+// build`, `--release` and `Http.test` never add a thing.
+let devPage = (res: response): response =>
+  switch (res.body, devReload) {
+  | (Body.Html(page), Some(url)) if url != "" =>
+    {...res, body: Body.Html(Html.inBody(page, devScript(url)))}
+  | _ => res
+  }
+
 let reply = (raw: raw, res: response, encoding: option<encoding>): unit => {
+  let res = devPage(res)
   let res = switch encoding {
   | Some(e) => encoded(res, e)
   | None => res

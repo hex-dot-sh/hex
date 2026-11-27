@@ -2135,11 +2135,69 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     `todo-api`, `m4` dan `m5`) yang diulang dengan `--release` (LLVM).
     Codegen dan runtime tidak tersentuh, jadi bench dan cek Linux tidak
     dijalankan.
-- [ ] **T178: `hex dev` me-reload browser** (overview):
-  - endpoint SSE di build debug, disuntikkan ke halaman `Http.html`;
+- [x] **T178: `hex dev` me-reload browser** (overview, D196):
+  - endpoint SSE, disuntikkan ke halaman `Http.html`;
   - setelah rebuild, browser reload;
 
   Test: e2e perubahan teks, dan waktu rebuild dicatat.
+
+  Catatan hasil (2026-11-27):
+  - **Sumber:** overview (tabel perintah), reference ("Development reload":
+    tanpa hot code swapping), stdlib §5 (Tooling), dan D196, yang
+    ditanyakan lalu diputuskan Damaera (2026-11-27) sesuai usulan.
+  - **Endpoint:** `hex dev` sendiri melayani event stream (`Reload` di
+    `crates/hex-cli/src/dev.rs`, `std`, satu thread per koneksi) di port
+    acak `127.0.0.1`, hidup selama `hex dev` jalan, jadi koneksi halaman
+    bertahan selama program di-rebuild dan di-restart. Program tidak punya
+    endpoint apa pun: build biasa, `--release` dan `hex test` tidak berubah,
+    dan runtime Rust tidak disentuh (tidak ada SSE atau API publik yang
+    mendahului T213).
+  - **Penanda:** `hex dev` menaruh `HEX_DEV_RELOAD=http://127.0.0.1:PORT/
+    events?build=N` di lingkungan program yang ia jalankan (`N` naik tiap
+    program dijalankan). `Http.reply`, jalan `Http.serve` dan bukan
+    `Http.test`, membacanya lewat `Env.get`; tanpa variabel itu tidak ada
+    yang disuntikkan.
+  - **Skrip:** satu `<script>` inline kecil, tanpa htmx dan tanpa
+    dependency, yang ditulis `Http.devScript`: `EventSource` ke alamat itu
+    (ditulis sebagai string JavaScript oleh `Json.print`, jadi tidak bisa
+    menutup skrip); pada `reload` ia menunggu sampai alamat halamannya
+    menjawab lagi (`fetch` HEAD tiap 150 ms; jawaban apa pun berarti
+    server hidup), lalu `location.reload()`. Disuntikkan di pohon: `Html.
+    inBody` (baru, `pub(package)`) menaruhnya sebagai anak terakhir `body`
+    bila isi respons elemen `html` yang punya `body`, jadi persis sebelum
+    `</body>`, aman untuk streaming dan kompresi. Fragmen (balasan htmx)
+    tidak disentuh.
+  - **Protokol:** koneksi ke `/events?build=N` yang `N`-nya bukan nomor
+    program sekarang (halaman program lama yang menyambung terlambat)
+    langsung dikirimi `reload`; yang lain ditahan dan dikirimi `reload`
+    tiap program baru dijalankan. Build yang gagal tidak mengirim apa pun.
+    Jalan lain selain `/events` dijawab 404. `hex dev` mencetak `hex dev:
+    built in N ms` tiap build berhasil.
+  - **Waktu (macOS arm64, Cranelift, program server kecil):** build
+    pertama 1,2–1,3 s; rebuild sesudah save ±0,7 s (674–686 ms, tiga kali
+    ukur); dari save sampai `reload` terkirim ±1,0 s (996 ms), termasuk
+    satu putaran polling yang tenang (200 ms) dan jalannya program.
+  - **Batas:** browser harus di mesin yang sama dengan `hex dev` (port
+    hanya di `127.0.0.1`); HTTP/2 dan TLS tidak berubah, karena skripnya
+    ada di halaman, tetapi `http://127.0.0.1` dari halaman `https` boleh
+    di browser. `Http.test` dan program tanpa `Http.serve` tidak terkena.
+
+  Test (hex-cli `tests/dev.rs`): `pages_reload_after_a_rebuild` (skrip ada
+  sebelum `</body>` dan alamatnya `build=1`; fragmen tanpa skrip; stream
+  diam sampai save, lalu `reload`; halaman baru berisi teks baru dan
+  `build=2`; halaman lama yang menyambung terlambat langsung `reload`;
+  `/other` 404; waktu build dicatat) dan
+  `programs_not_run_by_hex_dev_have_no_script` (`hex build` dan `--release`
+  tanpa skrip; dengan variabel diset tangan skripnya ada dan `</script>`
+  di alamat tidak menutupnya).
+
+  **Cek** (2026-11-27, macOS): `cargo fmt`, `cargo clippy --workspace
+  --all-targets` dan `cargo test --workspace` penuh lolos (1011 test,
+  termasuk e2e yang diulang dengan `--release`), dan halaman diuji di
+  browser sungguhan (teks diubah di file, halaman reload sendiri).
+  Runtime Rust dan codegen tidak tersentuh (hanya `lib/hex` dan
+  `hex-cli`), jadi `bench/check.sh --stats-only` dan `scripts/linux.sh
+  --quick` tidak dijalankan.
 
 
 ### F4. Server web untuk htmx (D135)

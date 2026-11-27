@@ -105,6 +105,7 @@ Masih di sini (2026-11-14):
 | D193 | diputuskan | rincian ekstensi htmx 4 (T211 selesai): sisi server SSE/multipart di T213; `Htmx.Live` bertipe dan `Selector(string)` di T244; (c)–(e) sesuai usulan |
 | D194 | diputuskan | rincian `Htmx.Live` (T244 selesai): pilihan T244 diterima; selector CSS bertipe menggantikan semua string selector di `Htmx` (`Selector(string)` dari D193 (f) dibatalkan), dan `Find` di `at` lewat `q("... in this")`, di T245 |
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
+| D196 | diputuskan | rincian `hex dev` me-reload browser (T178 selesai): `hex dev` melayani SSE di port acak 127.0.0.1 dan memberi alamatnya lewat `HEX_DEV_RELOAD`; skrip disuntikkan di pohon `Html.t` sebagai anak terakhir `body` oleh `Http.reply`; runtime Rust tidak disentuh |
 
 ---
 
@@ -7088,3 +7089,109 @@ Masih di sini (2026-11-14):
   (`.md\3a flex`) terbaca balik; pseudo-class, `*`, `+`, `~` dan operator
   atribut lain tetap `Attr.custom`.
 - **Status:** diputuskan (Damaera, 2026-11-27); T245 selesai
+
+## [2026-11-27] D196. Rincian `hex dev` me-reload browser (T178)
+- **Konteks:** overview.md: `hex dev` membangun ulang dengan Cranelift dan
+  me-restart program di setiap save, state di memori mulai baru, dan
+  "browser pages served by the program reload automatically"; reference.md:
+  tanpa hot code swapping. Plan T178: endpoint SSE di build debug,
+  disuntikkan ke halaman `Http.html`, browser reload setelah rebuild.
+  Spec tidak menyebut cara program tahu ia dijalankan `hex dev`, di mana
+  endpoint hidup, atau bentuk skripnya. Yang ada sekarang (dibaca
+  2026-11-27):
+  - `hex dev` (`crates/hex-cli/src/dev.rs`) memantau file, lalu
+    `restart()`: membunuh anak proses, membangun dengan `Opt::None`
+    (Cranelift) dan menjalankan binary-nya. Ia sendiri tidak pernah
+    berhenti di antara rebuild.
+  - `Http.html(page)` hanya menaruh `Body.Html(page)` (`Html.t`, sebuah
+    pohon) di respons; `Http.reply` (satu-satunya jalan `Http.serve`;
+    `Http.test` tidak lewat sini) merendernya ke koneksi bagian demi
+    bagian (±16 KB, dipotong di mana saja, jadi `</body>` bisa terbelah
+    antarbagian) dan dikompres kalau `~compress`.
+  - Runtime sudah membaca beberapa variabel lingkungan di semua build
+    (`HEX_STATS`, `HEX_PROF`, `HEX_LEAK_CHECK`); build `--release`
+    memakai runtime yang sama dan tidak punya penanda sendiri.
+  - Server HTTP runtime menahan satu task hijau per koneksi; tidak ada
+    jalan bagi program untuk menahan koneksi tanpa akhir selain
+    `Body.Stream`, yang menunggu T213.
+- **Pertanyaan dan opsi:**
+  - **(a) Bagaimana program tahu.**
+    - (A) Variabel lingkungan yang diset `hex dev` pada program yang ia
+      jalankan (`HEX_DEV_RELOAD=<url>`), dibaca `Http.hex` lewat `Env.get`.
+      Tanpa variabel itu (build biasa, `--release`, `hex test`, dijalankan
+      dengan tangan) tidak ada yang disuntikkan. Sesuai kebiasaan
+      `HEX_STATS` dan `HEX_PROF`.
+    - (B) Penanda saat build: `hex dev` memberi flag ke compiler yang
+      menaruh konstanta di binary. Binary `hex dev` berbeda dari `hex
+      build`, flag harus lewat build cache dan kedua backend, dan binary
+      itu tidak bisa dijalankan dengan tangan tanpa skrip.
+  - **(b) Di mana endpoint SSE hidup.**
+    - (A) Di `hex dev` sendiri, server kecil dengan `std` (thread per
+      koneksi) di port acak pada `127.0.0.1`, yang diberikan ke program
+      lewat variabel (a). Koneksi SSE bertahan selama rebuild karena `hex
+      dev` tidak berhenti. Program tidak punya endpoint sama sekali, jadi
+      tidak ada yang bisa bocor ke build lain, dan runtime tidak disentuh
+      (tidak ada SSE yang mendahului T213). Kirim `Access-Control-Allow-
+      Origin: *` karena port-nya lain dari halaman. Kekurangannya: `hex
+      dev` mengirim "reload" saat program baru **dijalankan**, bukan saat
+      program sudah mendengarkan; skrip menutupnya dengan menunggu
+      sampai halaman yang sama menjawab (`fetch` HEAD dengan jeda 150 ms;
+      jawaban apa pun, termasuk 404 atau 405, berarti server hidup)
+      sebelum `location.reload()`. Tidak jalan bila browser ada di mesin
+      lain dari `hex dev` (container, VM): port loopback tidak terlihat;
+      bisa ditambah nanti.
+    - (B) Di program, di jalur runtime server (mis. `/__hex/dev`), yang
+      menahan koneksi dan mengirim id build. Program di-restart tiap
+      rebuild, jadi koneksi putus dan `EventSource` menyambung lagi; skrip
+      reload kalau id-nya lain. Tepat waktunya (hanya tersambung bila
+      program sudah mendengarkan) dan sama port-nya dengan halaman, tetapi
+      butuh tulisan baru di server runtime (menahan koneksi tanpa akhir
+      lewat task hijau, keepalive, menutupnya saat shutdown agar tidak
+      menunda 10 detik, tidak ada di HTTP/2), memakai Cranelift dan LLVM
+      sama-sama, dan mendahului T213; endpoint ada di semua binary yang
+      dikirim, hanya dimatikan oleh variabel.
+  - **(c) Bentuk skrip dan jalur.** Skrip inline kecil, tanpa htmx dan tanpa
+    dependency. Dengan (b) A:
+    ```html
+    <script>(()=>{const u="http://127.0.0.1:PORT/events?build=ID";
+    const go=()=>fetch(location.href,{method:"HEAD",cache:"no-store"})
+    .then(()=>location.reload(),()=>setTimeout(go,150));
+    new EventSource(u).onmessage=e=>{if(e.data==="reload")go()}})()</script>
+    ```
+    `hex dev` memberi tiap build nomor (`ID`, naik tiap program dijalankan)
+    lewat variabel; saat satu koneksi datang dengan `build` yang bukan
+    nomor sekarang (halaman dari program lama yang tersambung lambat),
+    `hex dev` langsung mengirim `reload`; kalau sama, koneksi ditahan dan
+    `reload` dikirim ke semuanya tiap program baru dijalankan. Tidak ada
+    `reload` saat build gagal; yang berikutnya yang berhasil mengirimnya.
+  - **(d) Tempat penyuntikan.**
+    - (A) Di pohon `Html.t` dalam `Http.reply`: kalau isi respons adalah
+      elemen `html` yang punya anak `body`, skrip menjadi anak terakhir
+      `body`. Persis sebelum `</body>`, aman untuk streaming dan
+      kompresi (tidak ada pencarian teks), dan fragmen (balasan htmx,
+      `Http.html(Html.div(...))`) tidak disentuh, sebagaimana mestinya.
+      Halaman `html` tanpa `body` tidak mendapat skrip. `Http.test` tidak
+      pernah menyuntikkan.
+    - (B) Di aliran teks, mencari `</body>` di bagian, atau menambahkan
+      skrip setelah akhir halaman: bisa salah di fragmen dan bagian yang
+      memotong tag.
+- **Usulan:** (a) A, (b) A, (c) seperti di atas, (d) A. Tanpa API publik
+  baru dan tanpa perubahan runtime Rust; `--release` tidak punya endpoint
+  karena tidak ada endpoint di program mana pun, dan tidak menyuntikkan
+  karena variabelnya tidak ada kecuali `hex dev` yang menaruhnya (binary
+  `--release` yang dijalankan dengan variabel itu diset dengan tangan
+  akan menyuntikkan; ini pilihan sengaja, bukan jalan masuk dari luar).
+  Test: e2e `hex dev` pada contoh `Http.serve` kecil (skrip ada, ubah teks,
+  `events` memberi `reload`, halaman baru berisi teks baru), build biasa
+  dan `--release` tanpa variabel tanpa skrip, `Http.test` tanpa skrip,
+  fragmen tanpa skrip; waktu rebuild dicatat di plan.
+- **Keputusan (Damaera, 2026-11-27):** sesuai usulan: (a) A, (b) A,
+  (c) seperti di atas, (d) A. Endpoint di `hex dev` lewat
+  `HEX_DEV_RELOAD`, skrip di pohon `Html.t`.
+- **Dikerjakan di T178 (2026-11-27):** sesuai keputusan di atas.
+  Tambahan kecil dari usulan: `hex dev` mencetak `hex dev: built in N ms`
+  tiap build berhasil (dipakai test untuk mencatat waktu rebuild), dan
+  tanpa port bebas ia tetap berjalan tanpa reload, dengan satu baris
+  peringatan. Pemeriksaan di browser sungguhan (panel browser Claude,
+  `localhost` ke `127.0.0.1` lintas origin) lolos.
+- **Status:** diputuskan (Damaera, 2026-11-27); T178 selesai

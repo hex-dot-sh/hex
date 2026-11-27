@@ -1271,6 +1271,29 @@ pub(package) let stream = (node: t, flush: string => unit): unit => {
   flush(parts->Array.join(""))
 }
 
+let isBody = (node: t): bool =>
+  switch node {
+  | Element("body", _, _) => true
+  | _ => false
+  }
+
+// `page` with `node` as the last child of its `body`, when `page` is an
+// `html` element that has one; any other page, a fragment of one, comes
+// back as it is. `hex dev` puts its reload script this way (T178, D196):
+// in the tree, so before `</body>` however the page is cut in parts.
+pub(package) let inBody = (page: t, node: t): t =>
+  switch page {
+  | Element("html", attrs, children) if children->Array.some(isBody) => {
+    let put = (child: t): t =>
+      switch child {
+      | Element("body", a, c) => Element("body", a, Array.concat(c, [node]))
+      | other => other
+      }
+    Element("html", attrs, children->Array.map(put))
+  }
+  | other => other
+  }
+
 impl Show for t = {
   let show = node => toString(node)
 }
