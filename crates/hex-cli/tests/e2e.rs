@@ -10972,6 +10972,135 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn htmx_live_and_selectors() {
+    // T244 (stdlib §5, D134, D193): `Htmx.Live` writes the expressions of
+    // hx-live from types: bindings (`class`, `hidden`, `text`) over a
+    // `state` (`Class`, `Aria`, `Data`, and `at` another element) and a
+    // `cond` (`Is`, `Not`, `Equals`), and the actions `toggle` and `take`
+    // as `hx-on:<event>`. Every text in an expression is a JavaScript
+    // string written by `Json.print`, so a quote, a backslash or
+    // `</script>` stays inside it. `Htmx.Selector` is a plain CSS selector
+    // wherever a target is taken. What hx-live cannot read, a name HTML
+    // would change, and a selector htmx reads itself panic when rendered.
+    let run = run(
+        "htmxlive",
+        r##"open Html
+
+let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let count = Htmx.Live.Data("count")
+  let on = Htmx.Live.Is(Htmx.Live.Data("open"))
+  let busy = Htmx.Live.Equals(Htmx.Live.Data("state"), Json.string("busy"))
+  Console.log("-- bindings")
+  show(Htmx.Live.text(count))
+  show(Htmx.Live.text(Htmx.Live.Data("first-name")))
+  show(Htmx.Live.text(Htmx.Live.Aria("valuenow")))
+  show(Htmx.Live.text(Htmx.Live.Class("done")))
+  show(Htmx.Live.hidden(Htmx.Live.Not(on)))
+  show(Htmx.Live.hidden(on))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.Aria("expanded"))))
+  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Aria("expanded")))))
+  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Class("loaded")))))
+  show(Htmx.Live.hidden(Htmx.Live.Equals(count, Json.int(0))))
+  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Equals(count, Json.int(0)))))
+  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Class("a"))))))
+  show(Htmx.Live.class("active", Htmx.Live.Is(Htmx.Live.Aria("selected"))))
+  show(Htmx.Live.class("is-busy", busy))
+  show(Htmx.Live.class("empty", Htmx.Live.Equals(count, Json.null)))
+  Console.log("-- at")
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("cart"), count)))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.This, count)))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Closest("li"), Htmx.Live.Class("done")))))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Next(".panel"), Htmx.Live.Data("open")))))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Previous("h2"), Htmx.Live.Aria("expanded")))))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Selector("[data-cart]"), count)))
+  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.At(Htmx.Id("menu"), Htmx.Live.Aria("expanded"))))))
+  Console.log("-- actions")
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class("open")))
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Aria("expanded")))
+  show(Htmx.Live.toggle(~on=Htmx.Change, Htmx.Live.Data("open")))
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=["grid", "list", "table"]))
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("open"), ~values=["on", ""]))
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class("size"), ~values=["sm", "md", "lg"]))
+  show(Htmx.Live.toggle(~on=Htmx.Event("toolbar:open"), Htmx.Live.at(Htmx.Id("menu"), Htmx.Live.Aria("expanded"))))
+  show(Htmx.Live.toggle(~on=Htmx.Event("htmx:after:swap"), Htmx.Live.Class("fresh")))
+  show(Htmx.Live.toggle(~on=Htmx.Load, Htmx.Live.Class("loaded")))
+  show(Htmx.Live.toggle(~on=Htmx.Revealed, Htmx.Live.Class("seen")))
+  show(Htmx.Live.toggle(~on=Htmx.Submit, Htmx.Live.Class("sent")))
+  show(Htmx.Live.toggle(~on=Htmx.Input, Htmx.Live.at(Htmx.Closest("form"), Htmx.Live.Data("dirty"))))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active")))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Aria("selected")))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Data("current"), ~among="nav a"))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=".tab"))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.at(Htmx.Id("first"), Htmx.Live.Class("active")), ~among=".tab"))
+  show(Htmx.Live.unchecked("this.textContent = `${data.count} left`"))
+  Console.log("-- text stays in its string")
+  let hostile = "a\"b\\c'd</script><b>`${x}"
+  show(Htmx.Live.hidden(Htmx.Live.Equals(Htmx.Live.Data("name"), Json.string(hostile))))
+  show(Htmx.Live.hidden(Htmx.Live.Equals(Htmx.Live.Data("name"), Json.array([hostile, "ok"], Json.string))))
+  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.Class(hostile))))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Selector(hostile), count)))
+  show(Htmx.Live.text(Htmx.Live.at(Htmx.Selector("a[title=\"x\"] > b"), count)))
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class(hostile)))
+  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=[hostile, "list"]))
+  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=hostile))
+  Console.log("-- selector")
+  let s = Htmx.Selector(".alert > p")
+  show(Htmx.target(s))
+  show(Htmx.indicator(Htmx.Selector(".spinner")))
+  show(Htmx.include_(Htmx.Selector("[name=csrf], #token")))
+  show(Htmx.sync(Htmx.Selector("form.search"), Htmx.Abort))
+  show(Htmx.status("4xx", ~target=Htmx.Selector(".errors"), ~select=".msg"))
+  show(Htmx.status("5xx", ~target=Htmx.Selector("ul li")))
+  show(Htmx.Targets.all(Htmx.Selector(".alert-box")))
+  show(Htmx.Targets.all(Htmx.Selector("body")))
+  Console.log(Htmx.partial(Htmx.Selector(".counter"), [text("5")])->Html.toString)
+  let res = Http.html(text("x"))->Htmx.Response.retarget(Htmx.Selector(".alert"))
+  Console.log(res.headers->Http.Headers.get("hx-retarget"))
+  Console.log("-- panics")
+  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(".x"), count))))
+  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("a"), Htmx.Live.At(Htmx.Id("b"), count)))))
+  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("no id"), count))))
+  panics(() => show(Htmx.Live.text(Htmx.Live.Class(""))))
+  panics(() => show(Htmx.Live.text(Htmx.Live.Data("Count"))))
+  panics(() => show(Htmx.Live.text(Htmx.Live.Aria("a b"))))
+  panics(() => show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.Class("a b")))))
+  panics(() => show(Htmx.Live.class("Active", on)))
+  panics(() => show(Htmx.Live.class("a b", on)))
+  panics(() => show(Htmx.Live.class("", on)))
+  panics(() => show(Htmx.Live.toggle(~on=Htmx.Event("Click"), Htmx.Live.Class("a"))))
+  panics(() => show(Htmx.Live.toggle(~on=Htmx.Event("a b"), Htmx.Live.Class("a"))))
+  panics(() => show(Htmx.Live.toggle(~on=Htmx.Event(""), Htmx.Live.Class("a"))))
+  panics(() => show(Htmx.Live.toggle(~on=Htmx.Every(Duration.seconds(1)), Htmx.Live.Class("a"))))
+  panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class(".a"))))
+  panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=["a"])))
+  panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=[])))
+  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among="")))
+  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among="next .tab")))
+  panics(() => show(Htmx.target(Htmx.Selector(""))))
+  panics(() => show(Htmx.target(Htmx.Selector("  "))))
+  panics(() => show(Htmx.target(Htmx.Selector("a\nb"))))
+  panics(() => show(Htmx.target(Htmx.Selector("next .x"))))
+  panics(() => show(Htmx.target(Htmx.Selector("window"))))
+  panics(() => show(Htmx.target(Htmx.Selector("closest li"))))
+  panics(() => Htmx.Response.retarget(Http.text("x"), Htmx.Selector("")))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn typed_routes_answer_link_and_refuse() {
     // T172 (D109, D143): the routes of `@deriving(Http.Route)` are written
     // once: `Http.routes` answers each through one `switch`, and

@@ -1,0 +1,94 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+-- bindings
+<div :text="data.count"></div>
+<div :text="data[&quot;first-name&quot;]"></div>
+<div :text="aria.valuenow"></div>
+<div :text="class.contains(&quot;done&quot;)"></div>
+<div :hidden="(data.open ?? false) === false"></div>
+<div :hidden="(data.open ?? false) !== false"></div>
+<div :hidden="aria.expanded"></div>
+<div :hidden="!aria.expanded"></div>
+<div :hidden="!class.contains(&quot;loaded&quot;)"></div>
+<div :hidden="data.count === 0"></div>
+<div :hidden="!(data.count === 0)"></div>
+<div :hidden="!!class.contains(&quot;a&quot;)"></div>
+<div :.active="aria.selected"></div>
+<div :.is-busy="data.state === &quot;busy&quot;"></div>
+<div :.empty="data.count === null"></div>
+-- at
+<div :text="q(&quot;#cart&quot;).data.count"></div>
+<div :text="data.count"></div>
+<div :hidden="q(&quot;closest li&quot;).class.contains(&quot;done&quot;)"></div>
+<div :hidden="(q(&quot;next .panel&quot;).data.open ?? false) !== false"></div>
+<div :hidden="q(&quot;previous h2&quot;).aria.expanded"></div>
+<div :text="q(&quot;[data-cart]&quot;).data.count"></div>
+<div :hidden="!q(&quot;#menu&quot;).aria.expanded"></div>
+-- actions
+<div hx-on:click="toggle(&quot;.open&quot;)"></div>
+<div hx-on:click="toggle(&quot;aria-expanded&quot;)"></div>
+<div hx-on:change="toggle(&quot;data-open&quot;)"></div>
+<div hx-on:click="toggle(&quot;data-view&quot;, [&quot;grid&quot;,&quot;list&quot;,&quot;table&quot;])"></div>
+<div hx-on:click="toggle(&quot;data-open&quot;, [&quot;on&quot;,&quot;&quot;])"></div>
+<div hx-on:click="toggle(&quot;.size&quot;, [&quot;sm&quot;,&quot;md&quot;,&quot;lg&quot;])"></div>
+<div hx-on:toolbar:open="q(&quot;#menu&quot;).toggle(&quot;aria-expanded&quot;)"></div>
+<div hx-on:htmx:after:swap="toggle(&quot;.fresh&quot;)"></div>
+<div hx-on:load="toggle(&quot;.loaded&quot;)"></div>
+<div hx-on:revealed="toggle(&quot;.seen&quot;)"></div>
+<div hx-on:submit="toggle(&quot;.sent&quot;)"></div>
+<div hx-on:input="q(&quot;closest form&quot;).toggle(&quot;data-dirty&quot;)"></div>
+<div hx-on:click="take(&quot;.active&quot;)"></div>
+<div hx-on:click="take(&quot;aria-selected&quot;)"></div>
+<div hx-on:click="take(&quot;data-current&quot;, &quot;nav a&quot;)"></div>
+<div hx-on:click="take(&quot;.active&quot;, &quot;.tab&quot;)"></div>
+<div hx-on:click="q(&quot;#first&quot;).take(&quot;.active&quot;, &quot;.tab&quot;)"></div>
+<div hx-live="this.textContent = `${data.count} left`"></div>
+-- text stays in its string
+<div :hidden="data.name === &quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;"></div>
+<div :hidden="data.name === [&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;,&quot;ok&quot;]"></div>
+<div :hidden="class.contains(&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;)"></div>
+<div :text="q(&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;).data.count"></div>
+<div :text="q(&quot;a[title=\&quot;x\&quot;] &gt; b&quot;).data.count"></div>
+<div hx-on:click="toggle(&quot;.a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;)"></div>
+<div hx-on:click="toggle(&quot;data-view&quot;, [&quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;,&quot;list&quot;])"></div>
+<div hx-on:click="take(&quot;.active&quot;, &quot;a\&quot;b\\c&#39;d&lt;/script&gt;&lt;b&gt;`${x}&quot;)"></div>
+-- selector
+<div hx-target=".alert &gt; p"></div>
+<div hx-indicator=".spinner"></div>
+<div hx-include="[name=csrf], #token"></div>
+<div hx-sync="form.search:abort"></div>
+<div hx-status:4xx="target:.errors select:.msg"></div>
+<div hx-status:5xx="target:&#39;ul li&#39;"></div>
+<div hx-targets=".alert-box"></div>
+<div hx-targets="body"></div>
+<hx-partial hx-target=".counter">5</hx-partial>
+Some(".alert")
+-- panics
+Htmx.Live.text: hx-live cannot find ".x" inside the element (q() has no find); use Closest, Next, Previous, Id or Selector
+Htmx.Live.text: a state is at one element, not at one inside another
+Htmx.Live.text: "no id" is not an id a selector can name
+Htmx.Live.text: "" is not the name of a class
+Htmx.Live.text: "Count" is not the name of an aria or data attribute: lowercase letters, digits, "-" and "_"
+Htmx.Live.text: "a b" is not the name of an aria or data attribute: lowercase letters, digits, "-" and "_"
+Htmx.Live.hidden: "a b" is not the name of a class
+Htmx.Live.class: "Active" cannot be bound as ":.Active": lowercase letters, digits, "-" and "_" only, as HTML lowercases attribute names
+Htmx.Live.class: "a b" cannot be bound as ":.a b": lowercase letters, digits, "-" and "_" only, as HTML lowercases attribute names
+Htmx.Live.class: "" cannot be bound as ":.": lowercase letters, digits, "-" and "_" only, as HTML lowercases attribute names
+Htmx.Live.toggle: "Click" cannot be in the name of an hx-on attribute: lowercase letters, digits, ":", "-", "_" and "." only, as HTML lowercases attribute names
+Htmx.Live.toggle: "a b" cannot be in the name of an hx-on attribute: lowercase letters, digits, ":", "-", "_" and "." only, as HTML lowercases attribute names
+Htmx.Live.toggle: "" cannot be in the name of an hx-on attribute: lowercase letters, digits, ":", "-", "_" and "." only, as HTML lowercases attribute names
+Htmx.Live.toggle: hx-on reads every only in its extended form, which Htmx.Live does not write
+Htmx.Live.toggle: ".a" is not the name of a class
+Htmx.Live.toggle: values needs two or more to go through
+Htmx.Live.toggle: values needs two or more to go through
+Htmx.Live.take: a selector must not be empty or have a line break
+Htmx.Live.take: "next .tab" starts with "next", which htmx reads as its own word; use the constructor of that name instead of Selector
+Htmx.target: a selector must not be empty or have a line break
+Htmx.target: a selector must not be empty or have a line break
+Htmx.target: a selector must not be empty or have a line break
+Htmx.target: "next .x" starts with "next", which htmx reads as its own word; use the constructor of that name instead of Selector
+Htmx.target: "window" starts with "window", which htmx reads as its own word; use the constructor of that name instead of Selector
+Htmx.target: "closest li" starts with "closest", which htmx reads as its own word; use the constructor of that name instead of Selector
+Htmx.Response.retarget: a selector must not be empty or have a line break

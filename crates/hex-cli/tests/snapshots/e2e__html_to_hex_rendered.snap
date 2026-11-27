@@ -44,6 +44,11 @@ expression: "run.stdout.replace(\"><\", \">\\n<\")"
 <output hx-live="this.textContent = data.count" hx-multipart:close="end">
 </output>
 </aside>
+<nav :hidden="(data.open ?? false) === false" data-open="">
+<button class="tab" hx-on:click="take(&quot;.active&quot;, &quot;.tab&quot;)" :.active="aria.selected">One</button>
+<button hx-on:click="toggle(&quot;data-view&quot;, [&quot;grid&quot;,&quot;list&quot;])" hx-target=".alert-box" hx-indicator="#a b" :text="q(&quot;#cart&quot;).data.count">Two</button>
+<button :class="{ &#39;active&#39;: open }" hx-on:click="count++" :hidden="data.open">Three</button>
+</nav>
 <head hx-head="merge">
 <script hx-head="re-eval">go()</script>
 </head>

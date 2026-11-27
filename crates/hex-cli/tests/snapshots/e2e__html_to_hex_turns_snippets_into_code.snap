@@ -159,6 +159,49 @@ let view = div(
         ),
       ],
     ),
+    nav(
+      [
+        Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Data("open")))),
+        data("open", ""),
+      ],
+      [
+        button(
+          [
+            class("tab"),
+            Htmx.Live.take(
+              ~on=Htmx.Click,
+              Htmx.Live.Class("active"),
+              ~among=".tab",
+            ),
+            Htmx.Live.class("active", Htmx.Live.Is(Htmx.Live.Aria("selected"))),
+          ],
+          [text("One")],
+        ),
+        button(
+          [
+            Htmx.Live.toggle(
+              ~on=Htmx.Click,
+              Htmx.Live.Data("view"),
+              ~values=["grid", "list"],
+            ),
+            Htmx.target(Htmx.Selector(".alert-box")),
+            Htmx.indicator(Htmx.Selector("#a b")),
+            Htmx.Live.text(
+              Htmx.Live.at(Htmx.Id("cart"), Htmx.Live.Data("count")),
+            ),
+          ],
+          [text("Two")],
+        ),
+        button(
+          [
+            Attr.custom(":class", "{ 'active': open }"),
+            Attr.custom("hx-on:click", "count++"),
+            Attr.custom(":hidden", "data.open"),
+          ],
+          [text("Three")],
+        ),
+      ],
+    ),
     head([Htmx.Head.merge()], [script([Htmx.Head.reEval()], [text("go()")])]),
   ],
 )

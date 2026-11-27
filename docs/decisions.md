@@ -103,6 +103,7 @@ Masih di sini (2026-11-14):
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
 | D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
 | D193 | diputuskan | rincian ekstensi htmx 4 (T211 selesai): sisi server SSE/multipart di T213; `Htmx.Live` bertipe dan `Selector(string)` di T244; (c)–(e) sesuai usulan |
+| D194 | terbuka | rincian `Htmx.Live` (T244 selesai): `Find` memang bisa lewat `q("... in this")`, tidak seperti tertulis di D193; apa yang dipilih T244 selain itu |
 
 ---
 
@@ -6830,3 +6831,67 @@ Masih di sini (2026-11-14):
     ditunggu D191 (f). Dikerjakan di T244.
 - **Status:** diputuskan (Damaera, 2026-11-27); T211 selesai, (a) di T213,
   (b) dan (f) di T244
+
+## [2026-11-27] D194. Rincian `Htmx.Live` bertipe dan `Selector` (T244)
+- **Konteks:** D193 (b) memberi bentuk `Htmx.Live` dan (f) `Selector(string)`;
+  T244 mengerjakannya. Sumber yang dibaca (2026-11-27): halaman ekstensi
+  hx-live htmx 4.0.2 (`four.htmx.org/extensions/hx-live.md`), `hx-on.md`,
+  dan `dist/ext/hx-live.js` 4.0.2 dari jsDelivr.
+- **Yang ditemukan:**
+  - D193 (b) menulis bahwa `Find` tidak ada di `q()`. Yang tidak ada
+    memang `find <selector>`, tetapi `q('.foo in this')` (dokumentasi:
+    "restrict to the current element", dan di `hx-live.js` konteksnya
+    `this`) mencari keturunan elemen sendiri, yaitu yang dilakukan `Find`.
+    Bentuk lain di `q()` (`closest`, `next`, `previous`, selector CSS)
+    cocok dengan `Closest`, `Next`, `Previous` dan `Selector`.
+  - `data.x` dibaca dari atribut dan JSON-nya, jadi atribut yang ada tapi
+    kosong (`data-open=""`, yang ditulis `toggle` dan `take` tanpa nilai)
+    terbaca `""`, yang falsy. `Is(Data(n))` yang ditulis `data.n` akan
+    salah untuk atribut seperti itu.
+  - Nama atribut diubah HTML menjadi huruf kecil, jadi `:.Active` mengikat
+    kelas `active`, `hx-on:toolbarOpen` mendengar `toolbaropen`, dan
+    `data.myKey` membaca `data-my-key` sedangkan `toggle('data-myKey')`
+    menulis `data-mykey`.
+  - `hx-on:load`, `revealed` dan `intersect` jalan di bentuk sederhana
+    (`hx-on:<event>`), `every` hanya di bentuk panjang (`hx-on="every 1s
+    -> ..."`).
+  - `take(name, scope)` memakai `scope` string sebagai selector CSS untuk
+    `document.querySelectorAll`; `q('...')` sebagai `scope` tidak berfungsi
+    (proxy, bukan elemen).
+- **Dikerjakan di T244 (D193 tidak menyebutnya):**
+  1. `state` punya konstruktor keempat `At(target, state)`, dan `at(t, s)`
+     membangunnya; `At(This, s)` sama dengan `s`, `At` di dalam `At` dan
+     `At(Find(_), _)` panic saat render.
+  2. `Is(Class(n))` menjadi `class.contains("n")` (bukan `class.n`, yang
+     bertabrakan dengan `toggle`, `length` dan anggota `DOMTokenList`
+     lain), `Is(Aria(n))` menjadi `aria.n`, dan `Is(Data(n))` menjadi
+     `(data.n ?? false) !== false`: atribut ada dan bukan `false`. `Not`
+     dan `Equals` (`===`) dari situ.
+  3. Nama `Aria` dan `Data`, dan kelas di `class(name, cond)`, huruf kecil,
+     angka, `-` dan `_`; yang lain panic saat render. Nama kelas untuk
+     `Class(n)` boleh huruf besar tetapi tanpa spasi dan tanpa titik awal.
+  4. `~on` memakai `Htmx.trigger`: `Click`, `Submit`, `Change`, `Input`,
+     `Load`, `Revealed`, `Intersect` dan `Event(nama)` (huruf kecil, angka,
+     `:`, `-`, `_`, `.`); `Every` panic.
+  5. `toggle(~values)` perlu dua nilai atau lebih (teks, ditulis sebagai
+     satu array JS, jadi `|` di dalam nilai aman); `take(~among)` adalah
+     string selector CSS (`plainSelector`, tidak kosong dan tanpa kata
+     htmx), bukan `Htmx.target`.
+  6. `Selector(string)` panic kalau kosong, ada baris baru, atau diawali
+     kata yang dibaca htmx sendiri (`this`, `closest`, `find`, `findAll`,
+     `next`, `previous`, `window`, `document`, `host`), yang punya
+     konstruktor sendiri; `body` boleh (selector CSS yang juga kata htmx).
+  7. `hex html-to-hex` mengubah `:text`, `:hidden`, `:.kelas` (juga
+     `hx-live:`) dan `hx-on:<event>="toggle(...)"`/`take(...)` hanya kalau
+     ekspresinya bentuk yang ditulis `Htmx.Live`; yang lain tetap
+     `Attr.custom`. Selector CSS biasa di atribut target menjadi
+     `Htmx.Selector`.
+- **Pertanyaan:**
+  - **(a) `Find` lewat `q("... in this")`.** Sekarang `Find` panic saat
+    render, sesuai D193. Opsi: (A) tetap panic; (B) `at(Find(s), state)`
+    ditulis `q("s in this")`, sehingga semua konstruktor `Htmx.target`
+    berlaku di `at`. Usulan: (B), karena maknanya sama dengan `Find` di
+    atribut htmx dan tidak menambah API; pengecualiannya selector yang
+    berisi " in " (regex `^(.+)\s+in\s+(.+)$` memotongnya), yang tetap
+    panic.
+- **Status:** terbuka; T244 selesai dengan (A) sampai diputuskan

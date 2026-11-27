@@ -1,10 +1,11 @@
-// Htmx (stdlib §5, T128, T210, T211, D101, D133, D134, D191, D193): htmx
-// 4's attributes, typed, and the headers its requests and answers carry. A
-// request names a route of a type with `@deriving(Http.Route)`, the same
-// value the router serves (`Http.routes`, T172), and a target is a value
-// of `Htmx.target`, so neither is a free string that could drift from the
-// page or the router. Each attribute function gives an `Attr.t`, and each
-// extension of htmx is a module of its own at the end of this file.
+// Htmx (stdlib §5, T128, T210, T211, T244, D101, D133, D134, D191, D193,
+// D194): htmx 4's attributes, typed, and the headers its requests and
+// answers carry. A request names a route of a type with
+// `@deriving(Http.Route)`, the same value the router serves (`Http.routes`,
+// T172), and a target is a value of `Htmx.target`, so neither is a free
+// string that could drift from the page or the router. Each attribute
+// function gives an `Attr.t`, and each extension of htmx is a module of its
+// own at the end of this file.
 //
 // Written for htmx 4.0.2 (`four.htmx.org`, read 2026-11-26, and its
 // extensions on 2026-11-27). In htmx 4 an attribute applies to its own
@@ -77,8 +78,12 @@ pub type swap =
 
 /**
 The element a request acts on (`hx-target`, `hx-indicator`,
-`hx-include`, `hx-sync`): the element itself, the one with an id, or the
-nearest, first, next or previous one a CSS selector matches.
+`hx-include`, `hx-sync`): the element itself, the one with an id, the
+nearest, first, next or previous one a CSS selector matches, or every
+element a plain CSS selector matches (`Selector`, as in
+`Selector(".alert")`; htmx's own words `this`, `closest`, `find`, `next`,
+`previous`, `window`, `document` and `host` are the other constructors and
+panic here).
 */
 pub type target =
   | This
@@ -87,6 +92,7 @@ pub type target =
   | Find(string)
   | Next(string)
   | Previous(string)
+  | Selector(string)
 
 /** What starts a request (`hx-trigger`); `Event` names any other event. */
 pub type trigger =
@@ -145,6 +151,36 @@ let millis = (d: Duration.t): string => `${Duration.nanoseconds(d) / 1000000}ms`
 
 let flagText = (on: bool): string => if on { "true" } else { "false" }
 
+// The words htmx reads as its own at the start of a selector.
+let selectorWords = [
+  "this",
+  "closest",
+  "find",
+  "findAll",
+  "next",
+  "previous",
+  "window",
+  "document",
+  "host",
+]
+
+// A plain CSS selector, as it is: not empty, on one line, and not starting
+// with a word htmx reads itself.
+let plainSelector = (selector: string, caller: string): string => {
+  let word = selector->String.trim->String.split(" ")[0]
+  if selector->String.trim == ""
+    || selector->String.includes("\n")
+    || selector->String.includes("\u{d}") {
+    panic(`${caller}: a selector must not be empty or have a line break`)
+  } else if selectorWords->Array.includes(word) {
+    panic(
+      `${caller}: "${selector}" starts with "${word}", which htmx reads as its own word; use the constructor of that name instead of Selector`,
+    )
+  } else {
+    selector
+  }
+}
+
 let targetText = (t: target, caller: string): string =>
   switch t {
   | This => "this"
@@ -158,6 +194,7 @@ let targetText = (t: target, caller: string): string =>
   | Find(selector) => `find ${selector}`
   | Next(selector) => `next ${selector}`
   | Previous(selector) => `previous ${selector}`
+  | Selector(selector) => plainSelector(selector, caller)
   }
 
 let swapText = (s: swap): string =>
@@ -262,7 +299,7 @@ pub let method = (route: 'r): Attr.t where 'r: Http.Route =>
   Attr.custom("hx-method", Http.Route.method(route)->String.toLowerCase)
 
 /**
-`target(t)` returns where the answer goes. Panics on an `Id` a selector cannot name.
+`target(t)` returns where the answer goes. Panics on an `Id` a selector cannot name, and on a `Selector` that is empty, has a line break or starts with a word htmx reads itself.
 
 ## Examples
 
@@ -270,6 +307,7 @@ pub let method = (route: 'r): Attr.t where 'r: Http.Route =>
 Htmx.target(Htmx.Id("list")) == Attr.custom("hx-target", "#list")
 Htmx.target(Htmx.Closest("li")) == Attr.custom("hx-target", "closest li")
 Htmx.target(Htmx.This) == Attr.custom("hx-target", "this")
+Htmx.target(Htmx.Selector(".alert")) == Attr.custom("hx-target", ".alert")
 ```
 */
 pub let target = (t: target): Attr.t =>
@@ -325,6 +363,7 @@ pub let trigger = (t: trigger, ~delay: option<Duration.t>=?): Attr.t => {
 
 ```hex
 Htmx.indicator(Htmx.Id("spinner")) == Attr.custom("hx-indicator", "#spinner")
+Htmx.indicator(Htmx.Selector(".spinner")) == Attr.custom("hx-indicator", ".spinner")
 ```
 */
 pub let indicator = (t: target): Attr.t =>
@@ -337,6 +376,7 @@ pub let indicator = (t: target): Attr.t =>
 
 ```hex
 Htmx.include_(Htmx.Closest("form")) == Attr.custom("hx-include", "closest form")
+Htmx.include_(Htmx.Selector("[name=csrf]")) == Attr.custom("hx-include", "[name=csrf]")
 ```
 */
 pub let include_ = (t: target): Attr.t =>
@@ -1190,12 +1230,13 @@ pub module Targets = {
     )
 
   /**
-  `all(t)` returns that the answer goes into every element `t` matches (`hx-targets`). Panics on an `Id` a selector cannot name.
+  `all(t)` returns that the answer goes into every element `t` matches (`hx-targets`); a `Selector` is the usual `t`, as it matches a class. Panics on an `Id` a selector cannot name.
 
   ## Examples
 
   ```hex
   Htmx.Targets.all(Htmx.Find(".status")) == Attr.custom("hx-targets", "find .status")
+  Htmx.Targets.all(Htmx.Selector(".alert")) == Attr.custom("hx-targets", ".alert")
   ```
   */
   pub let all = (t: target): Attr.t =>
@@ -1300,9 +1341,167 @@ pub module Upsert = {
 }
 
 /**
-State in the page (`hx-live`): attributes whose JavaScript expressions keep classes, text and attributes in step with `data-*`, `aria-*` and class state. Hex keeps JavaScript out of attributes, so `unchecked` writes such an expression where a reviewer sees it; typed words for the usual cases come later.
+State in the page (`hx-live`): attributes whose JavaScript expressions keep classes, text and attributes in step with `data-*`, `aria-*` and class state. Hex keeps JavaScript out of attributes, so the usual cases are typed (D193): a `state` of the element or of another one, a `cond` over states, the bindings `class`, `hidden` and `text`, and the actions `toggle` and `take`. Each writes the expression for you, with every text in it as a JavaScript string (`Json.print`), so a name or a value that came from a visitor cannot leave the string. `unchecked` writes any other expression, where a reviewer sees it. All of them need `Htmx.Live.script()`, and hx-live runs its expressions with `new Function`, which a strict content security policy forbids.
 */
 pub module Live = {
+  /**
+  Something in the page that changes: a class (`Class("open")`), an ARIA state (`Aria("expanded")`, as `aria-expanded`) or a `data-*` attribute (`Data("count")`, as `data-count`) of the element itself, or `At(target, state)` of another one (`at` writes it). A class is any name without a space; an ARIA state or a data attribute is lowercase letters, digits, `-` and `_`, because HTML lowercases the names of attributes.
+
+  A `Data` is read as hx-live reads it: the nearest `data-*` of that name, starting at the element and going up, as JSON when it is (`data-count="3"` is the number 3). An `Aria` of the element is `true` or `false` for the booleans of WAI-ARIA, a number for a count, and the text for the rest.
+  */
+  pub type rec state =
+    | Class(string)
+    | Aria(string)
+    | Data(string)
+    | At(target, state)
+
+  /**
+  A question about a state, as a `Htmx.Live` binding asks it: is it on (`Is`), is it not (`Not`), is it equal to a JSON value (`Equals`). A `Class` is on when the element has it, an `Aria` when its value is true (or any text but `false`), and a `Data` when the attribute is there and is not `false`, which is how `toggle` and `take` leave it (`data-open=""`).
+  */
+  pub type rec cond =
+    | Is(state)
+    | Not(cond)
+    | Equals(state, Json.t)
+
+  // The text as a JavaScript string, in double quotes, as `Json.print`
+  // writes it: a quote, a backslash or a line break in it is escaped, so
+  // nothing in it can end the string.
+  let js = (text: string): string => Json.print(Json.string(text))
+
+  // Whether `name` is lowercase letters, digits, `-` and `_`.
+  let lowerName = (name: string): bool => {
+    let chars = name->String.split("")
+    if Array.length(chars) == 0 { return false }
+    let mut ok = true
+    for c in chars {
+      if !(c >= "a" && c <= "z" || c >= "0" && c <= "9" || c == "-" || c == "_") {
+        ok = false
+      }
+    }
+    ok
+  }
+
+  // Whether `name` can follow `.` in JavaScript as it is: a letter, then
+  // letters, digits and `_`.
+  let plain = (name: string): bool => {
+    let chars = name->String.split("")
+    if Array.length(chars) == 0 { return false }
+    let mut ok = true
+    let mut first = true
+    for c in chars {
+      let letter = c >= "a" && c <= "z" || c >= "A" && c <= "Z"
+      let digit = c >= "0" && c <= "9"
+      if first {
+        if !letter { ok = false }
+      } else if !(letter || digit || c == "_") {
+        ok = false
+      }
+      first = false
+    }
+    ok
+  }
+
+  // `base.name`, or `base["name"]` when `name` is not a JavaScript name.
+  let member = (base: string, name: string): string =>
+    if plain(name) { `${base}.${name}` } else { `${base}[${js(name)}]` }
+
+  // The name of a state, checked: a class has no space (and no `.` to
+  // start with, as `toggle` writes it), an ARIA state or a data attribute
+  // is lowercase.
+  let stateName = (own: state, caller: string): string =>
+    switch own {
+    | Class(name) =>
+      if name == ""
+        || name->String.includes(" ")
+        || name->String.includes("\t")
+        || name->String.includes("\n")
+        || name->String.startsWith(".") {
+        panic(`${caller}: "${name}" is not the name of a class`)
+      } else {
+        name
+      }
+    | Aria(name) | Data(name) =>
+      if lowerName(name) {
+        name
+      } else {
+        panic(
+          `${caller}: "${name}" is not the name of an aria or data attribute: lowercase letters, digits, "-" and "_"`,
+        )
+      }
+    | At(_, _) => panic(`${caller}: a state is at one element, not at one inside another`)
+    }
+
+  // Where a state is: the code that reaches its element (nothing for this
+  // one, `q("#id").` for another; `q` has `closest`, `next` and
+  // `previous` but no `find`), and the state there.
+  let rec split = (s: state, caller: string): (string, state) =>
+    switch s {
+    | At(This, inner) => split(inner, caller)
+    | At(Find(selector), _) =>
+      panic(
+        `${caller}: hx-live cannot find "${selector}" inside the element (q() has no find); use Closest, Next, Previous, Id or Selector`,
+      )
+    | At(_, At(_, _)) =>
+      panic(`${caller}: a state is at one element, not at one inside another`)
+    | At(t, inner) => (`q(${js(targetText(t, caller))}).`, inner)
+    | own => ("", own)
+    }
+
+  // The value of a state, as an expression.
+  let value = (s: state, caller: string): string => {
+    let (base, own) = split(s, caller)
+    let name = stateName(own, caller)
+    switch own {
+    | Class(_) => `${base}class.contains(${js(name)})`
+    | Aria(_) => member(`${base}aria`, name)
+    | _ => member(`${base}data`, name)
+    }
+  }
+
+  // A question as an expression, and whether it can follow `!` as it is.
+  let rec condParts = (c: cond, caller: string): (string, bool) =>
+    switch c {
+    | Is(s) => {
+        let (_, own) = split(s, caller)
+        switch own {
+        | Data(_) => (`(${value(s, caller)} ?? false) !== false`, false)
+        | _ => (value(s, caller), true)
+        }
+      }
+    | Equals(s, json) =>
+      (`${value(s, caller)} === ${Json.print(json)}`, false)
+    | Not(Is(s)) => {
+        let (_, own) = split(s, caller)
+        switch own {
+        | Data(_) => (`(${value(s, caller)} ?? false) === false`, false)
+        | _ => (`!${value(s, caller)}`, true)
+        }
+      }
+    | Not(inner) => {
+        let (text, atomic) = condParts(inner, caller)
+        if atomic { (`!${text}`, true) } else { (`!(${text})`, true) }
+      }
+    }
+
+  let condText = (c: cond, caller: string): string => {
+    let (text, _) = condParts(c, caller)
+    text
+  }
+
+  /**
+  `at(t, s)` returns the state `s` of the element `t` names, not of the element that has the attribute (`At(t, s)`): `q("#id")` for an `Id`, `Selector` and the other words, `q("closest li")` for a `Closest`, and likewise `Next` and `Previous`. `This` is the element itself. A `Find` panics when the page is rendered, as hx-live's `q` does not look inside an element, and so does a state that is `at` another.
+
+  ## Examples
+
+  ```hex
+  let cart = Htmx.Live.at(Htmx.Id("cart"), Htmx.Live.Data("count"))
+  Htmx.Live.text(cart) == Attr.custom(":text", "q(\"#cart\").data.count")
+  let row = Htmx.Live.at(Htmx.Closest("li"), Htmx.Live.Class("done"))
+  Htmx.Live.hidden(Htmx.Live.Is(row)) == Attr.custom(":hidden", "q(\"closest li\").class.contains(\"done\")")
+  ```
+  */
+  pub let at = (t: target, s: state): state => At(t, s)
+
   /**
   `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`. hx-live runs its expressions with `new Function`, which a strict content security policy forbids.
 
@@ -1320,7 +1519,165 @@ pub module Live = {
     )
 
   /**
-  `unchecked(expr)` returns the JavaScript `expr` as it is, run whenever what it reads changes (`hx-live`). Nothing checks it: never put text a visitor wrote in it, which can end its strings; put such text in a `data-*` attribute and read it from there.
+  `class(name, c)` returns that the element has the class `name` while `c` is true (`:.name`). `name` is lowercase letters, digits, `-` and `_`, as it is an attribute's name and HTML lowercases those; write another class with `Attr.custom(":class", ...)`. Panics on another `name`.
+
+  ## Examples
+
+  ```hex
+  let expanded = Htmx.Live.Is(Htmx.Live.Aria("expanded"))
+  Htmx.Live.class("open", expanded) == Attr.custom(":.open", "aria.expanded")
+  let busy = Htmx.Live.Equals(Htmx.Live.Data("state"), Json.string("busy"))
+  Htmx.Live.class("busy", busy) == Attr.custom(":.busy", "data.state === \"busy\"")
+  ```
+  */
+  pub let class = (name: string, c: cond): Attr.t => {
+    if !lowerName(name) {
+      panic(
+        `Htmx.Live.class: "${name}" cannot be bound as ":.${name}": lowercase letters, digits, "-" and "_" only, as HTML lowercases attribute names`,
+      )
+    }
+    Attr.custom(`:.${name}`, condText(c, "Htmx.Live.class"))
+  }
+
+  /**
+  `hidden(c)` returns that the element is hidden while `c` is true (`:hidden`).
+
+  ## Examples
+
+  ```hex
+  let closed = Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Data("open")))
+  Htmx.Live.hidden(closed) == Attr.custom(":hidden", "(data.open ?? false) === false")
+  let empty = Htmx.Live.Equals(Htmx.Live.Data("count"), Json.int(0))
+  Htmx.Live.hidden(empty) == Attr.custom(":hidden", "data.count === 0")
+  Htmx.Live.hidden(Htmx.Live.Not(empty)) == Attr.custom(":hidden", "!(data.count === 0)")
+  ```
+  */
+  pub let hidden = (c: cond): Attr.t =>
+    Attr.custom(":hidden", condText(c, "Htmx.Live.hidden"))
+
+  /**
+  `text(s)` returns that the element's text is the value of `s` (`:text`), as text: a number is written as its digits, a missing value as nothing.
+
+  ## Examples
+
+  ```hex
+  Htmx.Live.text(Htmx.Live.Data("count")) == Attr.custom(":text", "data.count")
+  Htmx.Live.text(Htmx.Live.Data("first-name")) == Attr.custom(":text", "data[\"first-name\"]")
+  ```
+  */
+  pub let text = (s: state): Attr.t =>
+    Attr.custom(":text", value(s, "Htmx.Live.text"))
+
+  // The name of the event of `hx-on:<event>`: htmx's own words, or a name
+  // in lowercase, as HTML lowercases the names of attributes.
+  let eventAttr = (on: trigger, caller: string): string => {
+    let name = switch on {
+    | Click => "click"
+    | Submit => "submit"
+    | Change => "change"
+    | Input => "input"
+    | Load => "load"
+    | Revealed => "revealed"
+    | Intersect => "intersect"
+    | Every(_) =>
+      panic(`${caller}: hx-on reads every only in its extended form, which Htmx.Live does not write`)
+    | Event(name) => {
+        let mut ok = name != ""
+        for c in name->String.split("") {
+          if !(c >= "a" && c <= "z" || c >= "0" && c <= "9" || c == ":" || c == "-" || c == "_" || c == ".") {
+            ok = false
+          }
+        }
+        if !ok {
+          panic(
+            `${caller}: "${name}" cannot be in the name of an hx-on attribute: lowercase letters, digits, ":", "-", "_" and "." only, as HTML lowercases attribute names`,
+          )
+        }
+        name
+      }
+    }
+    `hx-on:${name}`
+  }
+
+  // The name `toggle` and `take` are given: `.class`, `aria-name` or
+  // `data-name`.
+  let actionName = (own: state, caller: string): string => {
+    let name = stateName(own, caller)
+    switch own {
+    | Class(_) => `.${name}`
+    | Aria(_) => `aria-${name}`
+    | _ => `data-${name}`
+    }
+  }
+
+  /**
+  `toggle(~on, s, ~values=?)` returns that `s` changes when the event `on` comes (`hx-on:<event>`). Without `values` it flips: a class is added or taken away, an ARIA state goes between `true` and `false`, a data attribute is there or not. With `values` (two or more) it goes to the next one of them and round: for a class, one of them is on at a time; for an ARIA state or a data attribute it is that value, and `""` is the attribute not being there. `on` is a `Click`, `Submit`, `Change`, `Input`, `Load`, `Revealed`, `Intersect` or an `Event` in lowercase; `Every` panics, and so does a name of state `s` cannot have.
+
+  ## Examples
+
+  ```hex
+  let flip = Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class("open"))
+  flip == Attr.custom("hx-on:click", "toggle(\".open\")")
+  let view = Htmx.Live.Data("view")
+  let grid = Htmx.Live.toggle(~on=Htmx.Click, view, ~values=["grid", "list"])
+  grid == Attr.custom("hx-on:click", "toggle(\"data-view\", [\"grid\",\"list\"])")
+  let menu = Htmx.Live.at(Htmx.Id("menu"), Htmx.Live.Aria("expanded"))
+  let on = Htmx.Event("toolbar:open")
+  Htmx.Live.toggle(~on, menu) == Attr.custom("hx-on:toolbar:open", "q(\"#menu\").toggle(\"aria-expanded\")")
+  ```
+  */
+  pub let toggle = (
+    ~on: trigger,
+    s: state,
+    ~values: option<array<string>>=?,
+  ): Attr.t => {
+    let caller = "Htmx.Live.toggle"
+    let attr = eventAttr(on, caller)
+    let (base, own) = split(s, caller)
+    let name = js(actionName(own, caller))
+    let args = switch values {
+    | None => name
+    | Some(list) => {
+        if Array.length(list) < 2 {
+          panic(`${caller}: values needs two or more to go through`)
+        }
+        `${name}, ${Json.print(Json.array(list, Json.string))}`
+      }
+    }
+    Attr.custom(attr, `${base}toggle(${args})`)
+  }
+
+  /**
+  `take(~on, s, ~among=?)` returns that the element takes `s` from the others when the event `on` comes (`hx-on:<event>`): a tab becomes the current one. A class or a data attribute is taken away from the others and put on this one (`data-name=""`), and an ARIA state is `false` on the others and `true` on this one. The others are the elements inside this one's parent that have it, or, with `among`, those the CSS selector `among` matches in the page. `on` as in `toggle`. Panics on a name of state `s` cannot have, and on an `among` that is empty or has a line break.
+
+  ## Examples
+
+  ```hex
+  let tab = Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Aria("selected"))
+  tab == Attr.custom("hx-on:click", "take(\"aria-selected\")")
+  let active = Htmx.Live.Class("active")
+  let among = Htmx.Live.take(~on=Htmx.Click, active, ~among=".tab")
+  among == Attr.custom("hx-on:click", "take(\".active\", \".tab\")")
+  ```
+  */
+  pub let take = (
+    ~on: trigger,
+    s: state,
+    ~among: option<string>=?,
+  ): Attr.t => {
+    let caller = "Htmx.Live.take"
+    let attr = eventAttr(on, caller)
+    let (base, own) = split(s, caller)
+    let name = js(actionName(own, caller))
+    let args = switch among {
+    | None => name
+    | Some(selector) => `${name}, ${js(plainSelector(selector, caller))}`
+    }
+    Attr.custom(attr, `${base}take(${args})`)
+  }
+
+  /**
+  `unchecked(expr)` returns the JavaScript `expr` as it is, run whenever what it reads changes (`hx-live`). Nothing checks it: never put text a visitor wrote in it, which can end its strings; put such text in a `data-*` attribute and read it from there. The typed words above are for the usual cases.
 
   ## Examples
 

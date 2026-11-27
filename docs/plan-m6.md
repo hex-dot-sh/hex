@@ -1742,7 +1742,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     contoh doc modul ekstensi lewat `hex test -std`. Runtime dan codegen
     tidak tersentuh (stdlib Hex dan `hex-cli`), jadi `bench/check.sh
     --stats-only` dan cek Linux tidak dijalankan.
-- [ ] **T244: `Htmx.Live` bertipe dan `Selector(string)`** (D193 (b),
+- [x] **T244: `Htmx.Live` bertipe dan `Selector(string)`** (D193 (b),
   (f)), sesudah T211:
   - `Htmx.Live`: `type state = Class(string) | Aria(string) |
     Data(string)` untuk elemen itu sendiri dan `at(target, state)` untuk
@@ -1764,6 +1764,56 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   Test: snapshot render tiap binding, aksi dan `at`, string dengan kutip
   dan `</script>` yang tetap di dalam string JS, `Selector` di tiap
   atribut, `tables_follow_the_library` ke dua arah, dan contoh doc.
+
+  Catatan hasil (2026-11-27):
+  - **Sumber:** htmx 4.0.2, dibaca 2026-11-27: halaman ekstensi hx-live
+    (`four.htmx.org/extensions/hx-live.md`), `hx-on.md`, dan
+    `dist/ext/hx-live.js` dari jsDelivr (nama `data.*`, `aria.*`,
+    `class.*`, `q()`, `toggle` dan `take`, dan cara bindingnya ditulis).
+    Satu hal tidak cocok dengan D193 (b): `q()` memang tidak punya `find
+    <selector>`, tetapi `q('.x in this')` mencari keturunan elemen sendiri;
+    dicatat sebagai D194 (a), terbuka, dan `At(Find(_), _)` panic sampai
+    diputuskan.
+  - **`Htmx.Live`:** `type rec state = Class | Aria | Data | At(target,
+    state)` (`at(t, s)` membangun `At`), `type rec cond = Is | Not |
+    Equals(state, Json.t)`; binding `class(name, cond)` (`:.name`),
+    `hidden(cond)` (`:hidden`) dan `text(state)` (`:text`); aksi
+    `toggle(~on, state, ~values=?)` dan `take(~on, state, ~among=?)` sebagai
+    `hx-on:<event>` (`~on` adalah `Htmx.trigger`; `Every` panic, `Event`
+    huruf kecil), juga di elemen lain lewat `q("...").`. Semua teks di
+    ekspresi lewat `Json.print`; kutip, backslash, `</script>`, backtick
+    dan `${` tetap di dalam string. Pilihan yang D193 tidak sebut ada di
+    D194: `class.contains("n")` untuk kelas, `Is(Data)` berarti atribut ada
+    dan bukan `false` (`data.n` polos salah untuk `data-n=""`, yang ditulis
+    `toggle` dan `take`), nama `Aria`/`Data`/kelas binding huruf kecil
+    (HTML mengecilkan nama atribut), `~values` dua atau lebih sebagai satu
+    array, `~among` selector CSS (hx-live tidak menerima `q(...)` di
+    situ). `unchecked` dan `script` tetap.
+  - **`Htmx.Selector(string)`:** selector CSS biasa di `Htmx.target`, jadi
+    di `target`, `indicator`, `include_`, `sync`, `status`, `partial`,
+    `Response.retarget` dan `Targets.all`. Panic kalau kosong, ada baris
+    baru, atau diawali kata yang dibaca htmx sendiri (`this`, `closest`,
+    `find`, `findAll`, `next`, `previous`, `window`, `document`, `host`).
+  - **`hex html-to-hex`:** `:text`, `:hidden`, `:.kelas` (juga `hx-live:`)
+    dan `hx-on:<event>="toggle(...)"`/`take(...)` yang berbentuk seperti
+    tulisan `Htmx.Live` menjadi `Htmx.Live` (parser kecil di
+    `html_to_hex/live.rs`); `data.n` polos, `:class`, beberapa statement
+    dan `hx-on` lain tetap `Attr.custom`, `hx-live` tetap `unchecked`.
+    Selector CSS biasa di atribut target menjadi `Htmx.Selector`; kata htmx
+    tanpa konstruktor (`next` sendirian, `window`) tetap `Attr.custom`.
+    `tables_follow_the_library` kini juga membandingkan konstruktor
+    `Live.state`, `Live.cond` dan `target` (dengan `Selector`), fungsi
+    `Live`, dan daftar kata selector dengan `selectorWords` di `Htmx.hex`.
+  - **Test:** e2e baru `htmx_live_and_selectors` (tiap binding, aksi dan
+    `at`, string berbahaya, `Selector` di tiap atribut dan header, dan 26
+    panic), tiga test unit `html_to_hex` (`Htmx.Live` dibaca balik,
+    ekspresi lain tetap, selector), potongan `<nav>` di snapshot
+    `html_to_hex`, dan contoh doc tiap fungsi `Htmx.Live` lewat
+    `hex test -std`. Spec stdlib §5 dan keputusan D194 diperbarui.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` hijau (1004 test, 2026-11-27, macOS).
+    Runtime dan codegen tidak tersentuh (stdlib Hex dan `hex-cli`), jadi
+    `bench/check.sh --stats-only` dan cek Linux tidak dijalankan.
 - [x] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
   sebelum T172 dan T179:
   - `@deriving` menerima nama yang di-resolve seperti nama lain (paket
