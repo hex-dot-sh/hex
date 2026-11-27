@@ -145,7 +145,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D140 | Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.connect` dihapus; `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`, dan dialek `Query` dari tipe itu saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml` (menggantikan D87, D138 b, dan bagian dialek D102) | T219, T222, T223, T226, T179–T184, T228 |
 | D25 | `Fs.openFile`, bukan `Fs.open`: `open` tetap kata kunci | T154, T160 |
 | D114 | Contoh di `## Examples` dijalankan `hex test` (ekspresi `bool` harus `true`), juga untuk paket pengguna; hanya melihat item `pub`; pagar `hex ignore` dilewati | T192 |
-| D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (file sendiri di `public/` atau CDN; salinan bawaan dibatalkan D191), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T244, T216 |
+| D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (file sendiri di `public/` atau CDN; salinan bawaan dibatalkan D191), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T244, T245, T216 |
 | D144, D145 | Urutan nama modul: paket sendiri, `hex.toml`, bawaan, lalu inti, tanpa error. Nama modul adalah nama file dengan huruf pertama dibesarkan; folder tidak ikut (menggantikan D14), nama unik per paket, `testdata/` bukan modul | T222, T231 |
 | D153 | `@deriving(table)` berdiri sendiri: tidak menyertakan dan tidak mensyaratkan `@deriving(sql)` | T179 |
 | D149 | Komponen bergaya Elm di server lewat htmx, cara Livewire: `init`, `update`, `view`; `model` ikut di halaman bertanda tangan; state client lewat `Htmx.Live`, terpisah lewat tipe; tanpa state di server | T232 |
@@ -1773,7 +1773,9 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     Satu hal tidak cocok dengan D193 (b): `q()` memang tidak punya `find
     <selector>`, tetapi `q('.x in this')` mencari keturunan elemen sendiri;
     dicatat sebagai D194 (a), terbuka, dan `At(Find(_), _)` panic sampai
-    diputuskan.
+    diputuskan. **Diputuskan (2026-11-27):** pilihan T244 diterima, tetapi
+    semua string selector CSS diganti selector bertipe, `Selector(string)`
+    dibatalkan, dan `Find` di `at` ditulis `q("... in this")`, di T245.
   - **`Htmx.Live`:** `type rec state = Class | Aria | Data | At(target,
     state)` (`at(t, s)` membangun `At`), `type rec cond = Is | Not |
     Equals(state, Json.t)`; binding `class(name, cond)` (`:.name`),
@@ -1814,6 +1816,29 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     `cargo test --workspace` hijau (1004 test, 2026-11-27, macOS).
     Runtime dan codegen tidak tersentuh (stdlib Hex dan `hex-cli`), jadi
     `bench/check.sh --stats-only` dan cek Linux tidak dijalankan.
+- [ ] **T245: Selector CSS bertipe di `Htmx`** (D194), sesudah T244:
+  - satu tipe selector bertipe (elemen, kelas, id, atribut dengan atau
+    tanpa nilai, gabungan, keturunan, anak langsung, daftar dengan
+    koma) yang dirender dengan escape CSS yang benar; bentuk persisnya
+    (nama modul, elemen sebagai tipe bertipe atau nama yang dicek)
+    dicatat di `docs/decisions.md` dan ditanyakan sebelum dikerjakan
+    kalau tidak jelas dari D194;
+  - tipe itu menggantikan string di `Closest`, `Find`, `Next`, `Previous`,
+    `select`, `~select` di `partial` dan `status`, `Response.reselect`,
+    `Targets.all` dan `Live.take(~among)`; `Selector(string)` dihapus, dan
+    menunjuk elemen dengan selector lewat tipe baru;
+  - `at(Find(s), state)` ditulis `q("s in this")`, jadi semua
+    konstruktor `Htmx.target` berlaku di `at`; panic `At(Find(_), _)`
+    dihapus;
+  - pemakai di `lib/`, `examples/` (`examples/m5/links`), test, contoh
+    doc dan spec §5 dipindah ke bentuk baru;
+  - `hex html-to-hex` membaca selector CSS di atribut htmx menjadi tipe
+    itu, dan yang tidak bisa (pseudo-class, selector rumit) tetap
+    `Attr.custom`.
+
+  Test: snapshot render tiap bentuk selector dan escape-nya, error tipe
+  untuk string di tempat selector, `at(Find(...))`, snapshot
+  `html_to_hex`, `tables_follow_the_library`, dan contoh doc.
 - [x] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
   sebelum T172 dan T179:
   - `@deriving` menerima nama yang di-resolve seperti nama lain (paket
@@ -2167,7 +2192,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   SSE dan WebSocket.
 
 - [ ] **T232: Komponen bergaya Elm lewat htmx** (D149), sesudah T172,
-  T210, T211, T244 dan T212:
+  T210, T211, T244, T245 dan T212:
   - **Dua percobaan dulu,** sebelum kode lain: state `hx-live` bertahan
     saat elemennya di-morph oleh jawaban server; dan bentuk fungsi
     generik komponen dengan `toJson` dan `fromJson` milik `model` dan
@@ -2177,7 +2202,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   - `model` ikut di halaman, bertanda tangan HMAC dengan kunci T212;
     nilai yang diubah ditolak dengan 400.
   - Interaksi diantre per komponen (`hx-sync`).
-  - State client lewat `Htmx.Live` (T211, T244), terpisah lewat tipe.
+  - State client lewat `Htmx.Live` (T211, T244, T245), terpisah lewat tipe.
   - Spec stdlib §5 ditulis di tugas ini, sesudah percobaannya lolos.
 
   Test: `Http.test` untuk satu putaran `msg`, `model` yang dirusak,
@@ -3078,8 +3103,8 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
   `lib/std` dan modul runtime masing-masing.
 - **F3:** T209 (hapus `Alpine`) boleh langsung sesudah T154. T211
-  menunggu T129 (streaming `Http.html`, M5) dan T210, dan T244 menunggu
-  T211. T210 memakai route
+  menunggu T129 (streaming `Http.html`, M5) dan T210, T244 menunggu
+  T211, dan T245 menunggu T244. T210 memakai route
   dari T172, karena `Http.Route` dihapus (D109). T178 (`hex dev`)
   tidak bergantung pada yang lain di F3.
 - **F4:** T212 dulu, karena T217 (CSRF) memakai cookie. T213 menunggu

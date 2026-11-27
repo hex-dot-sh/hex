@@ -103,7 +103,7 @@ Masih di sini (2026-11-14):
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
 | D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
 | D193 | diputuskan | rincian ekstensi htmx 4 (T211 selesai): sisi server SSE/multipart di T213; `Htmx.Live` bertipe dan `Selector(string)` di T244; (c)–(e) sesuai usulan |
-| D194 | terbuka | rincian `Htmx.Live` (T244 selesai): `Find` memang bisa lewat `q("... in this")`, tidak seperti tertulis di D193; apa yang dipilih T244 selain itu |
+| D194 | diputuskan | rincian `Htmx.Live` (T244 selesai): pilihan T244 diterima; selector CSS bertipe menggantikan semua string selector di `Htmx` (`Selector(string)` dari D193 (f) dibatalkan), dan `Find` di `at` lewat `q("... in this")`, di T245 |
 
 ---
 
@@ -6894,4 +6894,22 @@ Masih di sini (2026-11-14):
     atribut htmx dan tidak menambah API; pengecualiannya selector yang
     berisi " in " (regex `^(.+)\s+in\s+(.+)$` memotongnya), yang tetap
     panic.
-- **Status:** terbuka; T244 selesai dengan (A) sampai diputuskan
+- **Keputusan (Damaera, 2026-11-27):**
+  - Pilihan 1–7 yang diambil T244 diterima, kecuali bagian yang memakai
+    string selector (5 dan 6), yang diganti poin berikut.
+  - (a) **Sistem tipenya harus ketat: tidak ada string selector CSS.**
+    Bukan (A) atau (B), tetapi lebih jauh: semua string selector CSS di
+    `Htmx` diganti satu tipe selector bertipe (elemen, kelas, id, atribut,
+    gabungan, keturunan, daftar; bentuk persisnya diusulkan T245). Ini
+    berlaku untuk `Closest`, `Find`, `Next`, `Previous`, `select`,
+    `~select` di `partial` dan `status`, `Response.reselect`,
+    `Targets.all` dan `Live.take(~among)`. `Selector(string)` dari D193
+    (f) dibatalkan; menunjuk elemen dengan selector tetap bisa, tapi
+    lewat tipe itu. Nama (id, kelas, `Aria`, `Data`) tetap teks yang
+    dicek, karena ia nama, bukan selector.
+  - Karena selector bertipe tidak bisa berisi " in ", `at(Find(s), state)`
+    ditulis `q("s in this")` tanpa pengecualian (usulan (B)), dan semua
+    konstruktor `Htmx.target` berlaku di `at`.
+  - Dikerjakan di tugas baru T245, sebelum T232.
+- **Status:** diputuskan (Damaera, 2026-11-27); T244 selesai, selector
+  bertipe dan `Find` di `at` di T245
