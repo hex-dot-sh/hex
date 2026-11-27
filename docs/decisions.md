@@ -102,7 +102,7 @@ Masih di sini (2026-11-14):
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
 | D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
-| D193 | terbuka | rincian ekstensi htmx 4 (T211): sisi server SSE/multipart (T211 atau T213), bentuk `Htmx.Live`, ekstensi di luar D134, konfigurasi, modifier `upsert`, selector biasa untuk `hx-targets` |
+| D193 | diputuskan | rincian ekstensi htmx 4 (T211 selesai): sisi server SSE/multipart di T213; `Htmx.Live` bertipe dan `Selector(string)` di T244; (c)–(e) sesuai usulan |
 
 ---
 
@@ -6806,5 +6806,27 @@ Masih di sini (2026-11-14):
     string seperti `Htmx.select`. Usulan: `Selector(string)` di
     `Htmx.target`, karena `hx-targets` adalah kasus yang ditunggu D191 (f).
     Sampai diputuskan, `Targets.all` menerima `Htmx.target`.
-- **Status:** terbuka ((a)–(f) menunggu Damaera; rincian 1–9 dikerjakan
-  di T211)
+- **Keputusan (Damaera, 2026-11-27):** semua sesuai usulan.
+  - (a) **(A):** sisi server SSE dan multipart pindah ke T213: `Http.sse(ch)`
+    dan `multipart/mixed` di atas `Body.Stream`, membaca `Last-Event-ID`
+    dan `HX-Last-Part-ID`, `HX-Part-ID` per part, dan contoh `Http.test`
+    untuk keduanya. T211 hanya kosakata halaman. Tidak ada bentuk
+    terbatas lebih dulu.
+  - (b) Bentuk `Htmx.Live` seperti usulan: `state` (`Class`, `Aria`,
+    `Data`) dan `at(target, state)`, `cond` (`Is`, `Not`, `Equals`),
+    binding `class`, `hidden` dan `text`, aksi `toggle` dan `take` lewat
+    `hx-on:<event>`, dan teks di dalam ekspresi lewat `Json.print`.
+    Dikerjakan di tugas baru T244, sebelum T232 yang memakainya.
+  - (c) Ekstensi di luar D134 tidak di T211: `hx-ptag` dan `hx-prompt`
+    ditambah kalau T218 membutuhkannya; `hx-csp` ditinjau di T217 bersama
+    header CSP, karena `hx-live` butuh `unsafe-eval` tanpanya.
+    `hx-browser-indicator`, `htmx-2-compat` dan `hx-alpine-compat` tidak.
+  - (d) Konfigurasi ekstensi ditunda; kalau dibutuhkan, `Htmx.config`
+    mendapat `~sse` dan `~multipart`, dan satu `Htmx.meta(...)` bertipe
+    untuk `<meta name="htmx-config">`.
+  - (e) Modifier `upsert` ditambah kalau contoh membutuhkannya.
+  - (f) `Selector(string)` ditambah ke `Htmx.target` (berlaku juga untuk
+    `target`, `indicator`, `include_` dan `Targets.all`); ini kasus yang
+    ditunggu D191 (f). Dikerjakan di T244.
+- **Status:** diputuskan (Damaera, 2026-11-27); T211 selesai, (a) di T213,
+  (b) dan (f) di T244

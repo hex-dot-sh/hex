@@ -145,7 +145,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D140 | Database dipilih di kode: `Postgres.connect` dan `Sqlite.connect`, `Sql.connect` dihapus; `Sql.t<'d>` dengan `Postgres.t` dan `Sqlite.t`, dan dialek `Query` dari tipe itu saat build; skema di kode (`Postgres.schema("nama", [...])`), `migrations/<nama>/` per paket, `Query.migrate` dengan migration di dalam binary, seed sebagai kode biasa; `[sql]` dan `[db]` hilang dari `hex.toml` (menggantikan D87, D138 b, dan bagian dialek D102) | T219, T222, T223, T226, T179–T184, T228 |
 | D25 | `Fs.openFile`, bukan `Fs.open`: `open` tetap kata kunci | T154, T160 |
 | D114 | Contoh di `## Examples` dijalankan `hex test` (ekspresi `bool` harus `true`), juga untuk paket pengguna; hanya melihat item `pub`; pagar `hex ignore` dilewati | T192 |
-| D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (file sendiri di `public/` atau CDN; salinan bawaan dibatalkan D191), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T216 |
+| D134 | `Htmx` untuk htmx 4: `Htmx.Live` dengan kosakata kecil bertipe dan `unchecked`; semua ekstensi inti termasuk `hx-ws`; `htmx.js` terserah pengguna (file sendiri di `public/` atau CDN; salinan bawaan dibatalkan D191), tanpa kunci di `hex.toml`; `public/` lewat `Http.static`, layout fungsi biasa | T210, T211, T244, T216 |
 | D144, D145 | Urutan nama modul: paket sendiri, `hex.toml`, bawaan, lalu inti, tanpa error. Nama modul adalah nama file dengan huruf pertama dibesarkan; folder tidak ikut (menggantikan D14), nama unik per paket, `testdata/` bukan modul | T222, T231 |
 | D153 | `@deriving(table)` berdiri sendiri: tidak menyertakan dan tidak mensyaratkan `@deriving(sql)` | T179 |
 | D149 | Komponen bergaya Elm di server lewat htmx, cara Livewire: `init`, `update`, `view`; `model` ikut di halaman bertanda tangan; state client lewat `Htmx.Live`, terpisah lewat tipe; tanpa state di server | T232 |
@@ -1729,6 +1729,9 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     (f) selector biasa untuk `hx-targets`. Karena (a), `examples/m6`
     belum dibuat: contoh SSE dan multipart menunggu sisi servernya, dan
     contoh htmx penuh adalah T218.
+    **Diputuskan (2026-11-27), semua sesuai usulan:** (a) sisi server ke
+    T213; (b) dan (f) di T244; (c) `hx-csp` ditinjau di T217, `hx-ptag`
+    dan `hx-prompt` kalau T218 membutuhkannya; (d) dan (e) ditunda.
   - **Test:** e2e baru `htmx_4_extensions` (tag tiap ekstensi, render tiap
     atribut, `Upsert`/`Download` di `swap`, `status`, `partial` dan
     `reswap`, `HX-Download` lewat `Http.test`, dan panic), snapshot
@@ -1739,6 +1742,28 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     contoh doc modul ekstensi lewat `hex test -std`. Runtime dan codegen
     tidak tersentuh (stdlib Hex dan `hex-cli`), jadi `bench/check.sh
     --stats-only` dan cek Linux tidak dijalankan.
+- [ ] **T244: `Htmx.Live` bertipe dan `Selector(string)`** (D193 (b),
+  (f)), sesudah T211:
+  - `Htmx.Live`: `type state = Class(string) | Aria(string) |
+    Data(string)` untuk elemen itu sendiri dan `at(target, state)` untuk
+    elemen lain (`q('#id')`, `q('closest li')`; `Find` tidak ada di
+    `q()`); `type cond = Is(state) | Not(cond) | Equals(state, Json.t)`;
+    binding `class(name, cond)` (`:.name`), `hidden(cond)` (`:hidden`) dan
+    `text(state)` (`:text`); aksi `toggle(~on, state, ~values=?)` dan
+    `take(~on, state, ~among=?)` sebagai `hx-on:<event>`. Teks di dalam
+    ekspresi ditulis sebagai string JS lewat `Json.print`, jadi isi dari
+    pengguna tidak bisa keluar dari string. `unchecked` tetap.
+  - `Htmx.target` mendapat `Selector(string)` (selector CSS biasa,
+    misalnya `.alert-box`), yang berlaku di semua tempat `Htmx.target`
+    dipakai (`target`, `indicator`, `include_`, `sync`, `partial`,
+    `status`, `retarget`, `Targets.all`).
+  - `hex html-to-hex` mengonversi ekspresi `hx-live` yang cocok dengan
+    kosakata ini, dan selector biasa di atribut target; yang lain tetap
+    `unchecked` atau `Attr.custom`. Spec stdlib §5 menyebut bentuknya.
+
+  Test: snapshot render tiap binding, aksi dan `at`, string dengan kutip
+  dan `</script>` yang tetap di dalam string JS, `Selector` di tiap
+  atribut, `tables_follow_the_library` ke dua arah, dan contoh doc.
 - [x] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
   sebelum T172 dan T179:
   - `@deriving` menerima nama yang di-resolve seperti nama lain (paket
@@ -2011,13 +2036,18 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   - `Http.sse(ch: Channel<Http.Sse.event>)` dengan `event`, `data`
     (beberapa baris), `id`, `retry`, dan komentar sebagai keepalive;
   - `Last-Event-ID` dibaca dari request, supaya reconnect `hx-sse`
-    bisa melanjutkan;
+    bisa melanjutkan; untuk `hx-multipart`, `HX-Part-ID` per part dan
+    `HX-Last-Part-ID` saat menyambung lagi (D193 (a));
   - klien yang putus menutup channel, dan task pengirimnya berhenti
     lewat `Task.timeout` atau `Channel.trySend` yang memberi `Closed`;
   - `multipart/mixed` untuk `hx-multipart` memakai mekanisme yang sama.
 
-  Test: `Http.test` membaca potongan SSE, klien yang putus di tengah,
-  keepalive, dan 1000 koneksi SSE bersamaan dengan memori yang tidak
+  Sisi server SSE dan multipart untuk `Htmx.Sse` dan `Htmx.Multipart`
+  (T211) ada di sini, bukan di T211 (D193 (a)).
+
+  Test: `Http.test` membaca potongan SSE dan part multipart (dengan
+  halaman `Htmx.Sse.connect` dan `Htmx.Multipart.connect`), klien yang
+  putus di tengah, keepalive, dan 1000 koneksi SSE bersamaan dengan memori yang tidak
   tumbuh. Karena menyentuh runtime (`conns`, `http/hex`), `bench/check.sh`
   dijalankan.
 - [ ] **T214: Server WebSocket** (D135): `Http.WebSocket.upgrade(req,
@@ -2061,6 +2091,8 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   handler menjadi 500 tanpa mematikan server, dan tercatat di `Log`),
   `requestId`, `cors`, `csrf` (token dalam cookie dari T212, dicek di
   `POST`, `PUT`, `PATCH` dan `DELETE`, dan `Origin` harus cocok), dan `rateLimit` (per kunci, di memori).
+  Kalau header CSP ditambah di sini, ekstensi `hx-csp` (nonce, dan
+  `hx-live` tanpa `unsafe-eval`) ditinjau bersamanya (D193 (c)).
   Test: `Http.test` per middleware, urutan beberapa middleware, dan
   CSRF yang menolak form tanpa token.
 - [ ] **T233: Server tanpa encoder kalau `~compress` bawaan** (D160
@@ -2085,7 +2117,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   SSE dan WebSocket.
 
 - [ ] **T232: Komponen bergaya Elm lewat htmx** (D149), sesudah T172,
-  T210, T211 dan T212:
+  T210, T211, T244 dan T212:
   - **Dua percobaan dulu,** sebelum kode lain: state `hx-live` bertahan
     saat elemennya di-morph oleh jawaban server; dan bentuk fungsi
     generik komponen dengan `toJson` dan `fromJson` milik `model` dan
@@ -2095,7 +2127,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   - `model` ikut di halaman, bertanda tangan HMAC dengan kunci T212;
     nilai yang diubah ditolak dengan 400.
   - Interaksi diantre per komponen (`hx-sync`).
-  - State client lewat `Htmx.Live` (T211), terpisah lewat tipe.
+  - State client lewat `Htmx.Live` (T211, T244), terpisah lewat tipe.
   - Spec stdlib §5 ditulis di tugas ini, sesudah percobaannya lolos.
 
   Test: `Http.test` untuk satu putaran `msg`, `model` yang dirusak,
@@ -2996,7 +3028,8 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
 - **F1, F2 dan F3 bisa jalan sejajar.** F1 dan F2 hanya menyentuh
   `lib/std` dan modul runtime masing-masing.
 - **F3:** T209 (hapus `Alpine`) boleh langsung sesudah T154. T211
-  menunggu T129 (streaming `Http.html`, M5) dan T210. T210 memakai route
+  menunggu T129 (streaming `Http.html`, M5) dan T210, dan T244 menunggu
+  T211. T210 memakai route
   dari T172, karena `Http.Route` dihapus (D109). T178 (`hex dev`)
   tidak bergantung pada yang lain di F3.
 - **F4:** T212 dulu, karena T217 (CSRF) memakai cookie. T213 menunggu
