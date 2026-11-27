@@ -10869,6 +10869,109 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn htmx_4_extensions() {
+    // T211 (stdlib §5, D134, D191, D193): each extension of htmx 4 is a
+    // module of `Htmx` with the `script` tag of its file on jsDelivr
+    // (`integrity`, `crossorigin`, `defer`), and its attributes render as
+    // the extension reads them: `hx-sse:connect` and `hx-multipart:connect`
+    // from a `GET` route, `hx-preload` with htmx's own events or one with a
+    // timeout, `hx-history`, `hx-head`, `hx-targets`, `hx-pending` and
+    // `hx-live`. `Upsert` and `Download` are swaps like the others, also in
+    // `<hx-partial>`, `hx-status` and `HX-Reswap`, and `HX-Download` names
+    // a route. A route that is not a `GET`, an id or an event name htmx
+    // cannot read panic.
+    let run = run(
+        "htmxext",
+        r##"open Html
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/events") Events
+  | @Http.Route.get("/feed") Feed
+  | @Http.Route.post("/save") Save
+  | @Http.Route.get("/reports/:id") Report({id: int})
+
+let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+let handle = (_req: Http.request, route: route) =>
+  switch route {
+  | Save =>
+    Ok(
+      Http.html(text("Your report is coming"))
+      ->Htmx.Download.file(Report({id: 7}))
+      ->Htmx.Response.reswap(Htmx.Upsert),
+    )
+  | _ => Ok(Http.html(text("other")))
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let page = head(
+    [],
+    [
+      Htmx.script(),
+      Htmx.Sse.script(),
+      Htmx.Multipart.script(),
+      Htmx.Preload.script(),
+      Htmx.HistoryCache.script(),
+      Htmx.Head.script(),
+      Htmx.Targets.script(),
+      Htmx.Download.script(),
+      Htmx.Pending.script(),
+      Htmx.Upsert.script(),
+      Htmx.Live.script(),
+    ],
+  )
+  Console.log(page->Html.toString->String.replaceAll("><", ">\n<"))
+  show(Htmx.Sse.connect(Events))
+  show(Htmx.Sse.close("done"))
+  show(Htmx.Multipart.connect(Feed))
+  show(Htmx.Multipart.close("done"))
+  show(Htmx.Preload.on())
+  show(Htmx.Preload.on(~event=Htmx.Preload.Mousedown))
+  show(Htmx.Preload.on(~event=Htmx.Preload.Mouseover, ~timeout=Duration.seconds(2)))
+  show(Htmx.Preload.on(~event=Htmx.Preload.Focus))
+  show(Htmx.Preload.on(~event=Htmx.Preload.Event("touchend")))
+  show(Htmx.Preload.on(~timeout=Duration.milliseconds(1500)))
+  show(Htmx.inherited(Htmx.Preload.on()))
+  show(Htmx.HistoryCache.exclude())
+  show(Htmx.Head.merge())
+  show(Htmx.Head.append())
+  show(Htmx.Head.reEval())
+  show(Htmx.Targets.all(Htmx.Find(".status")))
+  show(Htmx.inherited(Htmx.Targets.all(Htmx.Closest("section"))))
+  show(Htmx.Pending.show("sending"))
+  show(Htmx.Live.unchecked("this.textContent = `${data.count} left`"))
+  show(Htmx.swap(Htmx.Upsert))
+  show(Htmx.swap(Htmx.Download))
+  show(Htmx.status("2xx", ~swap=Htmx.Download))
+  Console.log(Htmx.partial(Htmx.Id("items"), ~swap=Htmx.Upsert, [li([Attr.id("item-2")], [text("2")])])->Html.toString)
+  let res = Http.test(Http.router()->Http.routes(handle), Http.Request.post("/save"))
+  let hx = res.headers->Http.Headers.entries->Array.filter(((n, _)) => n->String.startsWith("hx-"))
+  Console.log(`save: ${res.status} ${Http.Response.text(res)} ${hx}`)
+  panics(() => Htmx.Sse.connect(Save))
+  panics(() => Htmx.Multipart.connect(Save))
+  panics(() => Http.text("x")->Htmx.Download.file(Save))
+  panics(() => Htmx.Sse.close("a b"))
+  panics(() => Htmx.Multipart.close(""))
+  panics(() => Htmx.Preload.on(~event=Htmx.Preload.Event("a,b")))
+  panics(() => Htmx.Pending.show("1st"))
+  panics(() => Htmx.Targets.all(Htmx.Id("no id")))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn typed_routes_answer_link_and_refuse() {
     // T172 (D109, D143): the routes of `@deriving(Http.Route)` are written
     // once: `Http.routes` answers each through one `switch`, and

@@ -1,12 +1,14 @@
-// Htmx (stdlib §5, T128, T210, D101, D133, D134, D191): htmx 4's
-// attributes, typed, and the headers its requests and answers carry. A
+// Htmx (stdlib §5, T128, T210, T211, D101, D133, D134, D191, D193): htmx
+// 4's attributes, typed, and the headers its requests and answers carry. A
 // request names a route of a type with `@deriving(Http.Route)`, the same
 // value the router serves (`Http.routes`, T172), and a target is a value
 // of `Htmx.target`, so neither is a free string that could drift from the
-// page or the router. Each attribute function gives an `Attr.t`.
+// page or the router. Each attribute function gives an `Attr.t`, and each
+// extension of htmx is a module of its own at the end of this file.
 //
-// Written for htmx 4.0.2 (`four.htmx.org`, read 2026-11-26). In htmx 4 an
-// attribute applies to its own element only; `inherited` passes it down.
+// Written for htmx 4.0.2 (`four.htmx.org`, read 2026-11-26, and its
+// extensions on 2026-11-27). In htmx 4 an attribute applies to its own
+// element only; `inherited` passes it down.
 
 /**
 `version` is the htmx that `Htmx` is written for.
@@ -52,7 +54,10 @@ its place (`OuterHTML`), around or inside it (`BeforeBegin`,
 `AfterBegin`, `BeforeEnd`, `AfterEnd`), as text (`TextContent`), merged
 into what is there (`InnerMorph`, `OuterMorph`, and `OuterSync`, which
 keeps the element and replaces its children), not at all (`NoSwap`), or
-removing the target (`Delete`).
+removing the target (`Delete`). `Upsert` (update the elements of the
+target with the ids of the answer, and add the others) and `Download`
+(save the answer as a file) need their extension: `Htmx.Upsert.script()`
+and `Htmx.Download.script()`.
 */
 pub type swap =
   | InnerHTML
@@ -67,6 +72,8 @@ pub type swap =
   | OuterSync
   | Delete
   | NoSwap
+  | Upsert
+  | Download
 
 /**
 The element a request acts on (`hx-target`, `hx-indicator`,
@@ -167,6 +174,8 @@ let swapText = (s: swap): string =>
   | OuterSync => "outerSync"
   | Delete => "delete"
   | NoSwap => "none"
+  | Upsert => "upsert"
+  | Download => "download"
   }
 
 // A value in htmx 4's `key:value` lists (HCON): as it is when nothing in
@@ -879,4 +888,446 @@ pub module Response = {
   */
   pub let reselect = (res: Http.response, selector: string): Http.response =>
     withHeader(res, "hx-reselect", selector)
+}
+
+// The extensions of htmx 4 (T211, D134, D193). Each one is a file of its
+// own next to `htmx.js`, loaded with the `script()` of its module after
+// `Htmx.script()`: `defer` scripts run in the order of the page, so the
+// extension finds htmx there. The hashes are those of the 4.0.2 files on
+// jsDelivr (sha384), read on 2026-11-27; they change with `version`.
+
+// The `script` tag of the extension `name`, minified, from jsDelivr.
+let extensionScript = (name: string, integrity: string): Html.t =>
+  Html.script(
+    [
+      Attr.src(
+        `https://cdn.jsdelivr.net/npm/htmx.org@${version}/dist/ext/${name}.min.js`,
+      ),
+      Attr.integrity(integrity),
+      Attr.crossorigin("anonymous"),
+      Attr.defer(true),
+    ],
+    [],
+  )
+
+// The path of `route`, which must be a `GET` route: what an extension
+// opens or fetches is always a `GET`.
+let getPath = (route: 'r, caller: string): string where 'r: Http.Route => {
+  let method = Http.Route.method(route)
+  let path = Http.Route.href(route)
+  if method != "GET" {
+    panic(`${caller}: ${path} is a ${method} route; htmx asks for it with GET`)
+  }
+  path
+}
+
+// An event name as htmx reads it in a list: not empty, without spaces or
+// commas.
+let eventName = (event: string, caller: string): string => {
+  if event == "" || event->String.includes(",") || event->String.includes(" ") {
+    panic(`${caller}: "${event}" is not an event name`)
+  }
+  event
+}
+
+/**
+Server-sent events (`hx-sse`). In htmx 4 any request can be answered with `text/event-stream`: each event without a name is swapped into the target as it comes, and a named one is fired as a DOM event on the element instead. `connect` keeps such a request open, and opens it again when it ends, with `Last-Event-ID`.
+*/
+pub module Sse = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Sse.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-sse.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-sse",
+      "sha384-5zdqOOgEI+w1bvDhFjUeS1VYpPKkc1DFc4+WnvUe849JkM4u0s7JSeGpLon7/sRU",
+    )
+
+  /**
+  `connect(route)` returns a connection to `route` that stays open (`hx-sse:connect`), opened on load unless `Htmx.trigger` says when. `route` is a `GET` route; panics on another.
+
+  ## Examples
+
+  ```hex ignore
+  // with `@Http.Route.get("/events") Events`
+  Htmx.Sse.connect(Events) == Attr.custom("hx-sse:connect", "/events")
+  ```
+  */
+  pub let connect = (route: 'r): Attr.t where 'r: Http.Route =>
+    Attr.custom("hx-sse:connect", getPath(route, "Htmx.Sse.connect"))
+
+  /**
+  `close(event)` returns the event that closes the connection when the server sends it (`hx-sse:close`). Panics on a name that is empty or has a space or a comma.
+
+  ## Examples
+
+  ```hex
+  Htmx.Sse.close("done") == Attr.custom("hx-sse:close", "done")
+  ```
+  */
+  pub let close = (event: string): Attr.t =>
+    Attr.custom("hx-sse:close", eventName(event, "Htmx.Sse.close"))
+}
+
+/**
+Answers in parts (`hx-multipart`). In htmx 4 any request can be answered with `multipart/mixed`: each part is swapped in as it comes, with the `HX-*` headers of the part. `connect` keeps such a request open, and opens it again when it ends, with `HX-Last-Part-ID`.
+*/
+pub module Multipart = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Multipart.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-multipart.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-multipart",
+      "sha384-YnfszwuPFAjS7QF03ufZCzvyXzWiffAzovR02jqd2fnoPmjz5VTpExdmhOHoLbTB",
+    )
+
+  /**
+  `connect(route)` returns a connection to `route` that stays open (`hx-multipart:connect`), opened on load unless `Htmx.trigger` says when. `route` is a `GET` route; panics on another.
+
+  ## Examples
+
+  ```hex ignore
+  // with `@Http.Route.get("/feed") Feed`
+  Htmx.Multipart.connect(Feed) == Attr.custom("hx-multipart:connect", "/feed")
+  ```
+  */
+  pub let connect = (route: 'r): Attr.t where 'r: Http.Route =>
+    Attr.custom(
+      "hx-multipart:connect",
+      getPath(route, "Htmx.Multipart.connect"),
+    )
+
+  /**
+  `close(event)` returns the event that closes the connection when a part fires it with `HX-Trigger` (`hx-multipart:close`). Panics on a name that is empty or has a space or a comma.
+
+  ## Examples
+
+  ```hex
+  Htmx.Multipart.close("done") == Attr.custom("hx-multipart:close", "done")
+  ```
+  */
+  pub let close = (event: string): Attr.t =>
+    Attr.custom("hx-multipart:close", eventName(event, "Htmx.Multipart.close"))
+}
+
+/**
+Loading ahead (`hx-preload`): a `GET` request is sent when the pointer comes near, and its answer is used if the request itself comes within the timeout (5 s unless told). Only `GET` requests are loaded ahead. With the extension, links that `Htmx.boost` loads are loaded ahead on their own.
+*/
+pub module Preload = {
+  /** The event that sends the request ahead; `Event` names any other. */
+  pub type event = Mousedown | Mouseover | Focus | Event(string)
+
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Preload.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-preload.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-preload",
+      "sha384-7gaXKgQyxJfh9ekNnYPYQ27fsBHx1Qgya7sMCEFLlsW57R8l6rEnCWO8ucRcmYrP",
+    )
+
+  /**
+  `on(~event=?, ~timeout=?)` returns that the element's request is sent ahead on `event` (`hx-preload`), and its answer kept for `timeout`. Without `event`, htmx's own choice: on `mousedown`, and on `touchstart` for a touch screen. Panics on an `Event` name that is empty or has a space or a comma.
+
+  ## Examples
+
+  ```hex
+  Htmx.Preload.on() == Attr.flag("hx-preload", true)
+  let hover = Htmx.Preload.on(~event=Htmx.Preload.Mouseover)
+  hover == Attr.custom("hx-preload", "mouseover")
+  let soon = Htmx.Preload.on(~timeout=Duration.seconds(2))
+  soon == Attr.custom("hx-preload", "mousedown, touchstart timeout:2000ms")
+  ```
+  */
+  pub let on = (
+    ~event: option<event>=?,
+    ~timeout: option<Duration.t>=?,
+  ): Attr.t => {
+    let name = switch event {
+    | Some(Mousedown) => Some("mousedown")
+    | Some(Mouseover) => Some("mouseover")
+    | Some(Focus) => Some("focus")
+    | Some(Event(name)) => Some(eventName(name, "Htmx.Preload.on"))
+    | None => None
+    }
+    switch (name, timeout) {
+    | (None, None) => Attr.flag("hx-preload", true)
+    | (Some(name), None) => Attr.custom("hx-preload", name)
+    | (Some(name), Some(d)) =>
+      Attr.custom("hx-preload", `${name} timeout:${millis(d)}`)
+    | (None, Some(d)) =>
+      Attr.custom("hx-preload", `mousedown, touchstart timeout:${millis(d)}`)
+    }
+  }
+}
+
+/**
+Back and forward from a cache (`hx-history-cache`): in htmx 4 going back asks the server for the page again; with this extension the pages htmx visited are kept in the tab's `sessionStorage` (ten of them) and come back from there.
+*/
+pub module HistoryCache = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.HistoryCache.script()->Html.toString
+  tag->String.includes("dist/ext/hx-history-cache.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-history-cache",
+      "sha384-p8DjzOk10RWhSb/WkkvSOsVIO9BuAjbL4cHw1m/tpy12o++BlLtUO4UuQGmpfVSK",
+    )
+
+  /**
+  `exclude()` returns that the page it is on is not kept in the cache (`hx-history="false"`), for a page that should not be seen again without asking the server, as one with private data.
+
+  ## Examples
+
+  ```hex
+  Htmx.HistoryCache.exclude() == Attr.custom("hx-history", "false")
+  ```
+  */
+  pub let exclude = (): Attr.t => Attr.custom("hx-history", "false")
+}
+
+/**
+The `head` of an answer (`hx-head`): its title, styles and scripts update the page's `head`. Without an attribute, an answer for `body` makes the page's `head` match its own (`merge`), and one for another target adds to it (`append`).
+*/
+pub module Head = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Head.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-head.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-head",
+      "sha384-mvnUtszG0CziW1z/k9JYg2OpRWyy4FOsdzv9SINg91JArmMOAfzy0+xvC0wnFEBy",
+    )
+
+  /**
+  `merge()`, on the `head` of an answer, returns that the page's `head` becomes this one: what both have stays, the rest is added or removed (`hx-head="merge"`). `Attr.custom("hx-preserve", "true")` keeps an element of the page's `head` that the answer leaves out.
+
+  ## Examples
+
+  ```hex
+  Htmx.Head.merge() == Attr.custom("hx-head", "merge")
+  ```
+  */
+  pub let merge = (): Attr.t => Attr.custom("hx-head", "merge")
+
+  /**
+  `append()`, on the `head` of an answer, returns that what it has is added to the page's `head`, and nothing is removed (`hx-head="append"`).
+
+  ## Examples
+
+  ```hex
+  Htmx.Head.append() == Attr.custom("hx-head", "append")
+  ```
+  */
+  pub let append = (): Attr.t => Attr.custom("hx-head", "append")
+
+  /**
+  `reEval()`, on a `script` inside the `head` of an answer, returns that it runs again even when the page's `head` already has it (`hx-head="re-eval"`).
+
+  ## Examples
+
+  ```hex
+  Htmx.Head.reEval() == Attr.custom("hx-head", "re-eval")
+  ```
+  */
+  pub let reEval = (): Attr.t => Attr.custom("hx-head", "re-eval")
+}
+
+/**
+One answer in many places (`hx-targets`): the answer is swapped into every element the target matches, each with its own copy, instead of `Htmx.target`. Different parts for different places are `Htmx.partial`.
+*/
+pub module Targets = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Targets.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-targets.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-targets",
+      "sha384-hDJbX5w3sRceUvlOr0b67k1riRLvyQkA9HlP+bJT48p81yQB/AXn6R8U4L/9ntpi",
+    )
+
+  /**
+  `all(t)` returns that the answer goes into every element `t` matches (`hx-targets`). Panics on an `Id` a selector cannot name.
+
+  ## Examples
+
+  ```hex
+  Htmx.Targets.all(Htmx.Find(".status")) == Attr.custom("hx-targets", "find .status")
+  ```
+  */
+  pub let all = (t: target): Attr.t =>
+    Attr.custom("hx-targets", targetText(t, "Htmx.Targets.all"))
+}
+
+/**
+Saving an answer as a file (`hx-download`): with the swap `Htmx.Download`, or when the answer has `content-disposition: attachment`, the browser saves the answer instead of swapping it in, firing `htmx:download:progress` as it comes.
+*/
+pub module Download = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Download.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-download.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-download",
+      "sha384-UpipIZrQ7kGV7Xj7Ta8rHPR0abKRYFTjYwr1oOtQwrVEnvrgRcVQoFmhWCtJGtHA",
+    )
+
+  /**
+  `file(res, route)` returns `res`, swapped in as usual, while the browser saves what `route` answers as a file (`HX-Download`): for a file the handler cannot send itself. `route` is a `GET` route; panics on another.
+
+  ## Examples
+
+  ```hex ignore
+  // with `@Http.Route.get("/reports/:id") Report({id: int})`
+  let res = Http.html(Html.text("Your report is coming"))
+  let res = res->Htmx.Download.file(Report({id: 7}))
+  res.headers->Http.Headers.get("hx-download") == Some("/reports/7")
+  ```
+  */
+  pub let file = (
+    res: Http.response,
+    route: 'r,
+  ): Http.response where 'r: Http.Route => {
+    let mut headers = res.headers
+    headers
+    ->Http.Headers.set("hx-download", getPath(route, "Htmx.Download.file"))
+    {...res, headers}
+  }
+}
+
+/**
+Something to show while a request runs (`hx-pending`): the content of a `template` goes where the answer will go, with the class `hx-pending`, and the answer replaces it; on an error it is taken away. The fields the request sends are on it as `data-*` attributes.
+*/
+pub module Pending = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Pending.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-pending.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-pending",
+      "sha384-i5XPsN5LsJVtXQlcIPrveZ+y7LcsW08bnJnVdUbThpj22dA2q5JYQdvx1AyZQYr3",
+    )
+
+  /**
+  `show(id)` returns that the `template` with the id `id` is shown while the request runs (`hx-pending`). Panics on an id a selector cannot name.
+
+  ## Examples
+
+  ```hex
+  Htmx.Pending.show("sending") == Attr.custom("hx-pending", "#sending")
+  ```
+  */
+  pub let show = (id: string): Attr.t =>
+    Attr.custom("hx-pending", targetText(Id(id), "Htmx.Pending.show"))
+}
+
+/**
+The swap `Htmx.Upsert` (`hx-upsert`): the elements of the answer replace those of the target with the same id, the others are added at the end, and the elements of the target that the answer does not have stay.
+*/
+pub module Upsert = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Upsert.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-upsert.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-upsert",
+      "sha384-RokoL54Uf58UQMawJe+4j+PvdsTh8FIhlRexOKFKzNSMfDVoMj1ibUt8t9cGkKYd",
+    )
+}
+
+/**
+State in the page (`hx-live`): attributes whose JavaScript expressions keep classes, text and attributes in step with `data-*`, `aria-*` and class state. Hex keeps JavaScript out of attributes, so `unchecked` writes such an expression where a reviewer sees it; typed words for the usual cases come later.
+*/
+pub module Live = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`. hx-live runs its expressions with `new Function`, which a strict content security policy forbids.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Live.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-live.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-live",
+      "sha384-fdTKj2jPRchc9GMQ7jTDh2hP1iVwK9Lw+zYqovXmMFk7C3HSsvC88Mxp/0PlPB69",
+    )
+
+  /**
+  `unchecked(expr)` returns the JavaScript `expr` as it is, run whenever what it reads changes (`hx-live`). Nothing checks it: never put text a visitor wrote in it, which can end its strings; put such text in a `data-*` attribute and read it from there.
+
+  ## Examples
+
+  ```hex
+  let live = Htmx.Live.unchecked("this.textContent = data.count")
+  live == Attr.custom("hx-live", "this.textContent = data.count")
+  ```
+  */
+  pub let unchecked = (expr: string): Attr.t => Attr.custom("hx-live", expr)
 }

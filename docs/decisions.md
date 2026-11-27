@@ -102,6 +102,7 @@ Masih di sini (2026-11-14):
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
 | D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
+| D193 | terbuka | rincian ekstensi htmx 4 (T211): sisi server SSE/multipart (T211 atau T213), bentuk `Htmx.Live`, ekstensi di luar D134, konfigurasi, modifier `upsert`, selector biasa untuk `hx-targets` |
 
 ---
 
@@ -6687,3 +6688,123 @@ Masih di sini (2026-11-14):
     tepercaya; sanitasi HTML tetap usulan terpisah (D135 (d)).
 - **Status:** terbuka ((a) dan (b) menunggu Damaera; tidak ada tugas
   sebelum M6 selesai)
+
+## [2026-11-27] D193. Rincian ekstensi htmx 4 (T211)
+- **Konteks:** D134 memilih ekstensi inti untuk `Htmx` (`hx-sse`, `hx-ws`,
+  `hx-multipart`, `hx-preload`, `hx-history-cache`, `hx-head`,
+  `hx-targets`, `hx-download`, `hx-pending`) dan `hx-live` dengan
+  kosakata kecil bertipe, dan D191 poin 2 menaruh swap `upsert` di T211.
+  Bentuk tiap fungsi tidak disebut. Sumber yang dibaca (2026-11-27):
+  `four.htmx.org` untuk htmx 4.0.2 (`llms.txt`, `docs.md` bagian
+  "Streaming HTML" dan "Extensions", dan halaman tiap ekstensi dalam
+  Markdown), dan file `dist/ext/*.js` 4.0.2 dari jsDelivr untuk hal yang
+  tidak ditulis dokumentasi: cara `hx-preload` membaca nilainya, selector
+  `hx-pending`, `hx-history="false"`, `HX-Download`, dan modifier
+  `upsert`.
+- **Yang ditemukan:**
+  - Daftar ekstensi htmx 4.0.2 kini 17: yang dipilih D134, ditambah
+    `hx-upsert`, `hx-browser-indicator`, `hx-prompt`, `hx-ptag`, `hx-csp`,
+    `htmx-2-compat` dan `hx-alpine-compat`.
+  - Di htmx 4, SSE dan multipart bukan lagi koneksi terpisah: jawaban
+    `text/event-stream` atau `multipart/mixed` untuk request htmx biasa
+    di-swap per event/part, dan `hx-sse:connect`/`hx-multipart:connect`
+    membuka GET yang tetap terbuka. Event tanpa nama di-swap; event bernama
+    menjadi event DOM. `Last-Event-ID` dan `HX-Last-Part-ID` dikirim saat
+    menyambung lagi.
+  - Dokumentasi `hx-preload` menyebut header `HX-Preloaded: true`, tapi
+    `hx-preload.js` 4.0.2 tidak mengirimnya; jadi tidak ada
+    `Htmx.Preload` untuk membacanya. `hx-preload` tanpa nilai (mousedown
+    dan touchstart) berbeda dari `hx-preload="mousedown"` (tanpa
+    touchstart).
+  - `hx-pending` dibaca dengan `document.querySelector`, jadi hanya selector
+    CSS biasa (`#id`), bukan selector htmx (`closest ...`).
+  - Halaman `hx-multipart` memasang file dari GitHub (`gh/...@four`), tapi
+    paket npm 4.0.2 punya `dist/ext/hx-multipart.min.js` seperti ekstensi
+    lain; yang dipakai yang npm.
+- **Rincian (dikerjakan di T211):**
+  1. **Tag script:** tiap modul ekstensi punya `script()`, tag `script`
+     ke `https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/ext/<nama>.min.js`
+     dengan `integrity` (sha384 dari file yang dibaca), `crossorigin` dan
+     `defer`, diletakkan sesudah `Htmx.script()` (skrip `defer` jalan
+     berurutan), seperti T243. Tidak ada salinan di repo atau binary.
+  2. **`Htmx.Sse` dan `Htmx.Multipart`:** `connect(route)`
+     (`hx-sse:connect`, `hx-multipart:connect`; panic untuk route yang bukan
+     `GET`, karena koneksinya selalu GET) dan `close(event)`.
+  3. **`Htmx.Preload.on(~event=?, ~timeout=?)`** dengan `Mousedown`,
+     `Mouseover`, `Focus` dan `Event(string)`; tanpa `~event` ia menulis
+     `hx-preload` tanpa nilai (pilihan htmx: mousedown dan touchstart).
+  4. **`Htmx.HistoryCache.exclude()`** (`hx-history="false"`).
+  5. **`Htmx.Head.merge()`, `append()`, `reEval()`** (`hx-head`).
+  6. **`Htmx.Targets.all(t)`** (`hx-targets`) dengan `Htmx.target`.
+  7. **`Htmx.Pending.show(id)`** (`hx-pending="#id"`), dengan id yang
+     dicek seperti `Htmx.Id`.
+  8. **Swap ekstensi masuk `Htmx.swap`:** `Upsert` (D191 poin 2) dan
+     `Download`, supaya keduanya juga jalan di `partial`, `status` dan
+     `Response.reswap`; tag script-nya di `Htmx.Upsert.script()` dan
+     `Htmx.Download.script()`. `Htmx.Download.file(res, route)` menulis
+     `HX-Download` (route `GET`).
+  9. **`Htmx.Live.script()` dan `Htmx.Live.unchecked(expr)`** (`hx-live`).
+- **Pertanyaan:**
+  - **(a) Sisi server SSE dan multipart.** Plan T211 menulis "di atas
+    streaming `Http.html` (T129)", tapi T129 hanya merender `Html.t` yang
+    sudah jadi per potongan 16 KB; event yang datang dari waktu ke waktu
+    butuh `Body.Stream` dan `Http.sse(ch)` milik T213 (spec §5 sudah
+    menulis `Http.sse(ch)` dengan `event`, `data`, `id`, `retry`), dan T213
+    juga menyebut `multipart/mixed` untuk `hx-multipart`. Opsi:
+    - (A) sisi server dan contoh `Http.test` untuk SSE dan multipart pindah
+      ke T213 (termasuk membaca `Last-Event-ID` dan `HX-Last-Part-ID`, dan
+      `HX-Part-ID` per part); T211 hanya kosakata halaman;
+    - (B) T211 mengerjakan bagian streaming T213 sekarang (menyentuh
+      runtime `http`);
+    - (C) T211 menambah bentuk terbatas (semua event diketahui di awal,
+      body `text/event-stream` atau `multipart/mixed` biasa), dan T213
+      menambah versi `Channel`-nya.
+    Usulan: (A), karena bentuk server sudah ditulis di spec dan T213, dan
+    (C) akan memberi dua API untuk satu hal.
+  - **(b) Bentuk kosakata bertipe `Htmx.Live`** (D134: `class`, `text`,
+    `hidden`, `toggle`, `take`). hx-live membaca ekspresi JS: binding
+    `:<attr>` dan `:.<class>`, state `data.*` (JSON, dicari ke atas),
+    `aria.*` (bertipe menurut WAI-ARIA), `class.*`, elemen lain lewat
+    `q('closest .x')`, dan aksi `toggle(name, values...)` dan
+    `take(name, scope)` yang dijalankan dari `hx-on:<event>`. Usulan:
+    - `type state = Class(string) | Aria(string) | Data(string)` untuk
+      elemen itu sendiri, dan `at(target, state)` untuk elemen lain
+      (`q('#id')`, `q('closest li')`; `Find` tidak ada di `q()`);
+    - `type cond = Is(state) | Not(cond) | Equals(state, Json.t)`;
+    - binding: `class(name, cond)` menjadi `:.name="..."`, `hidden(cond)`
+      menjadi `:hidden="..."`, `text(state)` menjadi `:text="..."`;
+    - aksi: `toggle(~on: Htmx.trigger, state, ~values=?)` dan `take(~on,
+      state, ~among=?)` menjadi `hx-on:<event>="toggle('.active')"`;
+    - teks di dalam ekspresi ditulis sebagai string JS lewat `Json.print`,
+      jadi isi yang datang dari pengguna tidak bisa keluar dari string.
+    Pertanyaannya: setuju dengan bentuk ini (T232 memakainya), atau ada
+    yang kurang/lebih?
+  - **(c) Ekstensi yang tidak disebut D134:** `hx-ptag` (tag versi per
+    elemen untuk polling, header `HX-PTag`, jawaban 304), `hx-prompt`
+    (`hx-prompt`, header `HX-Prompt`), `hx-browser-indicator` dan `hx-csp`
+    (`hx-nonce`, Trusted Types, safe eval untuk `hx-live` di bawah CSP
+    ketat). Usulan: tidak di T211; `hx-ptag` dan `hx-prompt` ditambah
+    kalau T218 membutuhkannya, dan `hx-csp` ditinjau bersama `hx-live`
+    dan header CSP (T217) karena hx-live butuh `unsafe-eval` tanpanya.
+    `htmx-2-compat` dan `hx-alpine-compat` tidak.
+  - **(d) Konfigurasi ekstensi.** `sse.*` dan `multipart.*` dibaca dari
+    `hx-config`, yang sudah ditulis `Htmx.config` (satu atribut per
+    elemen, jadi dua fungsi akan bertabrakan); `preload`, `historyCache`
+    dan `live` hanya dari `<meta name="htmx-config">` (JSON). Usulan:
+    tidak di T211; kalau dibutuhkan, `Htmx.config` mendapat `~sse` dan
+    `~multipart`, dan satu `Htmx.meta(...)` bertipe untuk konfigurasi
+    halaman.
+  - **(e) Modifier `upsert`** (`sort`, `sort:desc`, `key:<attr>`,
+    `prepend`). `Upsert` sekarang tanpa modifier, seperti swap lain
+    (modifier swap umum juga belum ada). Usulan: ditambah kalau contoh
+    membutuhkannya.
+  - **(f) Selector biasa untuk `hx-targets`.** Kegunaan utamanya selector
+    kelas (`hx-targets=".alert-box"`), yang tidak bisa ditulis dengan
+    `Htmx.target` (D191 (f): `Selector(string)` ditambah kalau contoh
+    membutuhkannya). Opsi: `Selector(string)` di `Htmx.target` (berlaku juga
+    untuk `target`, `indicator`, `include_`), atau `Targets.all` menerima
+    string seperti `Htmx.select`. Usulan: `Selector(string)` di
+    `Htmx.target`, karena `hx-targets` adalah kasus yang ditunggu D191 (f).
+    Sampai diputuskan, `Targets.all` menerima `Htmx.target`.
+- **Status:** terbuka ((a)–(f) menunggu Damaera; rincian 1–9 dikerjakan
+  di T211)

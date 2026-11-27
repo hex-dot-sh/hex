@@ -37,4 +37,14 @@ expression: "run.stdout.replace(\"><\", \">\\n<\")"
 <span>5</span>
 </hx-partial>
 <hx-partial id="other">kept as written</hx-partial>
+<aside hx-sse:connect="/events" hx-sse:close="done" hx-swap="upsert" hx-history="false">
+<a href="/a" hx-get="/a" hx-preload>A</a>
+<a href="/b" hx-get="/b" hx-preload="mouseover timeout:2000ms" hx-targets="find .status">B</a>
+<a href="/c" hx-get="/c" hx-preload="touchend" hx-swap="download" hx-pending="#sending">C</a>
+<output hx-live="this.textContent = data.count" hx-multipart:close="end">
+</output>
+</aside>
+<head hx-head="merge">
+<script hx-head="re-eval">go()</script>
+</head>
 </div>

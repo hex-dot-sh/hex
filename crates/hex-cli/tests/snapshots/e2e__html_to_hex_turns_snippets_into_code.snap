@@ -116,5 +116,49 @@ let view = div(
       [span([], [text("5")])],
     ),
     Html.node("hx-partial", [id("other")], [text("kept as written")]),
+    aside(
+      [
+        Attr.custom("hx-sse:connect", "/events"),
+        Htmx.Sse.close("done"),
+        Htmx.swap(Htmx.Upsert),
+        Htmx.HistoryCache.exclude(),
+      ],
+      [
+        a(
+          [href("/a"), Attr.custom("hx-get", "/a"), Htmx.Preload.on()],
+          [text("A")],
+        ),
+        a(
+          [
+            href("/b"),
+            Attr.custom("hx-get", "/b"),
+            Htmx.Preload.on(
+              ~event=Htmx.Preload.Mouseover,
+              ~timeout=Duration.seconds(2),
+            ),
+            Htmx.Targets.all(Htmx.Find(".status")),
+          ],
+          [text("B")],
+        ),
+        a(
+          [
+            href("/c"),
+            Attr.custom("hx-get", "/c"),
+            Htmx.Preload.on(~event=Htmx.Preload.Event("touchend")),
+            Htmx.swap(Htmx.Download),
+            Htmx.Pending.show("sending"),
+          ],
+          [text("C")],
+        ),
+        output(
+          [
+            Htmx.Live.unchecked("this.textContent = data.count"),
+            Htmx.Multipart.close("end"),
+          ],
+          [],
+        ),
+      ],
+    ),
+    head([Htmx.Head.merge()], [script([Htmx.Head.reEval()], [text("go()")])]),
   ],
 )

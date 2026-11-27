@@ -1679,7 +1679,7 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
     test contoh stdlib. Runtime dan codegen tidak tersentuh (stdlib Hex,
     checker, `hex-cli`), jadi `bench/check.sh --stats-only` dan cek Linux
     tidak dijalankan.
-- [ ] **T211: Ekstensi htmx 4** (D134): kosakata bertipe untuk ekstensi
+- [x] **T211: Ekstensi htmx 4** (D134; rincian D193): kosakata bertipe untuk ekstensi
   yang dipilih D134, tiap ekstensi satu modul kecil di bawah `Htmx`
   (misalnya `Htmx.Sse`, `Htmx.Multipart`, `Htmx.Preload`,
   `Htmx.HistoryCache`, `Htmx.Head`, `Htmx.Targets`, `Htmx.Download`,
@@ -1687,6 +1687,58 @@ dibatalkan oleh D133 dan nomornya tidak dipakai lagi.
   di atas streaming `Http.html` (T129) untuk SSE dan multipart. `hx-ws`
   menunggu T214. Test: snapshot render,
   contoh SSE dan multipart dengan `Http.test`, dan `examples/m6`.
+
+  Catatan hasil (2026-11-27):
+  - **Sumber:** htmx 4.0.2, `four.htmx.org` dibaca 2026-11-27 (`llms.txt`,
+    `docs.md`, dan halaman tiap ekstensi dalam Markdown), dan file
+    `dist/ext/*.js` 4.0.2 dari jsDelivr untuk cara `hx-preload` membaca
+    nilainya, selector `hx-pending`, `hx-history`, `HX-Download` dan
+    modifier `upsert`. Dua hal di dokumentasi tidak cocok dengan kode:
+    header `HX-Preloaded` tidak dikirim `hx-preload.js` 4.0.2 (jadi tidak
+    ada pembacanya), dan halaman `hx-multipart` memasang file dari GitHub
+    padahal paket npm punya `dist/ext/hx-multipart.min.js`.
+  - **Modul di `lib/hex/Htmx.hex`:** tiap ekstensi punya `script()`, tag
+    `script` ke `dist/ext/<nama>.min.js` di jsDelivr dengan `integrity`
+    (sha384 dari file 4.0.2), `crossorigin` dan `defer`, sesudah
+    `Htmx.script()`; tanpa salinan di repo atau binary (D191 (b)).
+    `Htmx.Sse` dan `Htmx.Multipart` (`connect(route)` untuk route `GET`,
+    `close(event)`), `Htmx.Preload.on(~event, ~timeout)` (tanpa `~event`
+    pilihan htmx: mousedown dan touchstart), `Htmx.HistoryCache.exclude`,
+    `Htmx.Head.merge`, `append` dan `reEval`, `Htmx.Targets.all(target)`,
+    `Htmx.Pending.show(id)`, dan swap `Upsert` (D191 poin 2) dan `Download`
+    di `Htmx.swap`, dengan `Htmx.Upsert.script()`,
+    `Htmx.Download.script()` dan `Htmx.Download.file(res, route)`
+    (`HX-Download`). `Htmx.Live` baru `script()` dan `unchecked(expr)`
+    (`hx-live`). Route yang bukan `GET`, id yang tidak bisa jadi selector
+    dan nama event dengan spasi atau koma panic saat render.
+  - **`hex html-to-hex`:** `hx-sse:close`, `hx-multipart:close`,
+    `hx-preload`, `hx-targets`, `hx-pending`, `hx-history`, `hx-head`,
+    `hx-live` dan swap `upsert`/`download` dikonversi; `connect` (route)
+    tetap `Attr.custom`. Test `tables_follow_the_library` kini juga
+    membandingkan fungsi modul ekstensi dan konstruktor
+    `Htmx.Preload.event` ke dua arah.
+  - **Belum, ditanyakan di D193:** (a) sisi server SSE dan multipart: T129
+    hanya merender `Html.t` yang sudah jadi, jadi event dari waktu ke
+    waktu butuh `Body.Stream` dan `Http.sse(ch)` milik T213 (usulan:
+    sisi server, `Last-Event-ID`/`HX-Last-Part-ID` dan contoh `Http.test`
+    SSE dan multipart pindah ke T213); (b) bentuk kosakata bertipe
+    `Htmx.Live` (`class`, `text`, `hidden`, `toggle`, `take`), dengan
+    usulan konkret; (c) ekstensi di luar D134 (`hx-ptag`, `hx-prompt`,
+    `hx-browser-indicator`, `hx-csp`); (d) konfigurasi `sse.*`,
+    `multipart.*` dan `<meta name="htmx-config">`; (e) modifier `upsert`;
+    (f) selector biasa untuk `hx-targets`. Karena (a), `examples/m6`
+    belum dibuat: contoh SSE dan multipart menunggu sisi servernya, dan
+    contoh htmx penuh adalah T218.
+  - **Test:** e2e baru `htmx_4_extensions` (tag tiap ekstensi, render tiap
+    atribut, `Upsert`/`Download` di `swap`, `status`, `partial` dan
+    `reswap`, `HX-Download` lewat `Http.test`, dan panic), snapshot
+    `html_to_hex` dengan potongan ekstensi, dan contoh doc tiap fungsi
+    lewat `hex test -std`.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` hijau (1000 test, 2026-11-27, macOS), termasuk
+    contoh doc modul ekstensi lewat `hex test -std`. Runtime dan codegen
+    tidak tersentuh (stdlib Hex dan `hex-cli`), jadi `bench/check.sh
+    --stats-only` dan cek Linux tidak dijalankan.
 - [x] **T236: Ejaan derive dan atribut yang di-resolve** (D151, D152),
   sebelum T172 dan T179:
   - `@deriving` menerima nama yang di-resolve seperti nama lain (paket

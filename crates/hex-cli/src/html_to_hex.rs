@@ -22,6 +22,11 @@
 //!   type, which a snippet does not name (T172). So do `hx-status`,
 //!   `hx-config`, `hx-vals` and `hx-headers`. The tables of names are
 //!   checked against `lib/hex` by a test.
+//! - **Extensions (T211):** `hx-sse:close`, `hx-multipart:close`,
+//!   `hx-preload`, `hx-targets`, `hx-pending`, `hx-history`, `hx-head`,
+//!   `hx-live` and the swaps `upsert` and `download` become the functions
+//!   of `Htmx.Sse` and the other modules; `hx-sse:connect` and
+//!   `hx-multipart:connect` name a route, and stay `Attr.custom`.
 //! - **Other libraries (D133):** `x-*`, `@event` and `:name` are not
 //!   special: like any attribute `Attr` has no function for, each is
 //!   `Attr.custom` with its value, or `Attr.flag` without one.
@@ -734,6 +739,8 @@ const SWAPS: &[(&str, &str)] = &[
     ("outersync", "OuterSync"),
     ("delete", "Delete"),
     ("none", "NoSwap"),
+    ("upsert", "Upsert"),
+    ("download", "Download"),
 ];
 
 /// `hx-trigger` events with a constructor of `Htmx.trigger`; `every` is
@@ -774,6 +781,7 @@ const HTMX_TARGETS: &[(&str, &str)] = &[
     ("target", "target"),
     ("indicator", "indicator"),
     ("include", "include_"),
+    ("targets", "Targets.all"),
 ];
 
 /// `hx-<name>` attributes that are `true` or `false`, and their function.
@@ -784,8 +792,37 @@ const HTMX_FLAGS: &[(&str, &str)] = &[
     ("validate", "validate"),
 ];
 
-/// `hx-<name>` attributes whose value is a string, and their function.
-const HTMX_STRINGS: &[(&str, &str)] = &[("select", "select"), ("confirm", "confirm")];
+/// `hx-<name>` attributes whose value is a string, and their function;
+/// `confirm` and `live` keep their spaces.
+const HTMX_STRINGS: &[(&str, &str)] = &[
+    ("select", "select"),
+    ("confirm", "confirm"),
+    ("live", "Live.unchecked"),
+];
+
+/// `hx-<name>` attributes of the extensions whose value is an event name,
+/// and their function.
+const HTMX_EVENTS: &[(&str, &str)] = &[
+    ("sse:close", "Sse.close"),
+    ("multipart:close", "Multipart.close"),
+];
+
+/// `hx-<name>` attributes of the extensions with one value, and the
+/// function that writes it.
+const HTMX_FIXED: &[(&str, &str, &str)] = &[
+    ("history", "false", "HistoryCache.exclude"),
+    ("head", "merge", "Head.merge"),
+    ("head", "append", "Head.append"),
+    ("head", "re-eval", "Head.reEval"),
+];
+
+/// `hx-preload` events with a constructor of `Htmx.Preload.event`; any
+/// other name is `Event`.
+const PRELOAD_EVENTS: &[(&str, &str)] = &[
+    ("mousedown", "Mousedown"),
+    ("mouseover", "Mouseover"),
+    ("focus", "Focus"),
+];
 
 /// The functions of `Htmx` that the converter does not write, and why: a
 /// request names a route of the program, which a snippet does not name
@@ -794,7 +831,29 @@ const HTMX_STRINGS: &[(&str, &str)] = &[("select", "select"), ("confirm", "confi
 /// not an attribute: a `<script>` stays `script(...)`.
 #[cfg(test)]
 const HTMX_NOT_CONVERTED: &[&str] = &[
-    "request", "action", "method", "status", "config", "vals", "headers", "script",
+    "request",
+    "action",
+    "method",
+    "status",
+    "config",
+    "vals",
+    "headers",
+    "script",
+    // T211: the tag of each extension, the connections, which name a
+    // route, and `HX-Download`, a header of an answer.
+    "Sse.script",
+    "Sse.connect",
+    "Multipart.script",
+    "Multipart.connect",
+    "Preload.script",
+    "HistoryCache.script",
+    "Head.script",
+    "Targets.script",
+    "Download.script",
+    "Download.file",
+    "Pending.script",
+    "Upsert.script",
+    "Live.script",
 ];
 
 /// An extended selector as an `Htmx.target`, when it has one.
@@ -838,6 +897,9 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
     if let Some(base) = name.strip_suffix(":append") {
         return htmx(base, value).map(|a| format!("Htmx.append({a})"));
     }
+    if name == "preload" {
+        return preload(value.unwrap_or("").trim());
+    }
     let value = value?;
     let trimmed = value.trim();
     let flag = |text: &str| match text {
@@ -852,11 +914,29 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
         return Some(format!("Htmx.{function}({})", flag(trimmed)?));
     }
     if let Some((_, function)) = HTMX_STRINGS.iter().find(|(n, _)| *n == name) {
-        let text = if name == "confirm" { value } else { trimmed };
+        let text = if matches!(name, "confirm" | "live") {
+            value
+        } else {
+            trimmed
+        };
         return Some(format!("Htmx.{function}({})", string(text)));
+    }
+    if let Some((_, function)) = HTMX_EVENTS.iter().find(|(n, _)| *n == name) {
+        return event_name(trimmed).then(|| format!("Htmx.{function}({})", string(trimmed)));
+    }
+    if let Some((_, _, function)) = HTMX_FIXED
+        .iter()
+        .find(|(n, v, _)| *n == name && *v == trimmed)
+    {
+        return Some(format!("Htmx.{function}()"));
     }
     match name {
         "swap" => Some(format!("Htmx.swap({})", htmx_swap(trimmed)?)),
+        "pending" => {
+            let target = htmx_target(trimmed)?;
+            let id = target.strip_prefix("Htmx.Id(")?.strip_suffix(')')?;
+            Some(format!("Htmx.Pending.show({id})"))
+        }
         "sync" => {
             let (selector, strategy) = match trimmed.rsplit_once(':') {
                 Some((selector, strategy)) => (selector, strategy),
@@ -896,6 +976,38 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Whether `text` is an event name as `Htmx.Sse.close` and the others take
+/// it: not empty, without spaces or commas.
+fn event_name(text: &str) -> bool {
+    !text.is_empty() && !text.contains([' ', ',', '\t', '\n'])
+}
+
+/// `hx-preload` as `Htmx.Preload.on`: htmx's own events (no value), or
+/// one event, each with or without a `timeout`.
+fn preload(text: &str) -> Option<String> {
+    let (events, timeout) = match text.rsplit_once(" timeout:") {
+        Some((events, timeout)) => (events.trim(), Some(duration(timeout.trim())?)),
+        None => (text, None),
+    };
+    let event = match events {
+        "" | "mousedown, touchstart" => None,
+        e => Some(match PRELOAD_EVENTS.iter().find(|(name, _)| *name == e) {
+            Some((_, constructor)) => format!("Htmx.Preload.{constructor}"),
+            None if event_name(e) => format!("Htmx.Preload.Event({})", string(e)),
+            None => return None,
+        }),
+    };
+    if events.is_empty() && timeout.is_some() {
+        return None;
+    }
+    let args: Vec<String> = event
+        .map(|e| format!("~event={e}"))
+        .into_iter()
+        .chain(timeout.map(|d| format!("~timeout={d}")))
+        .collect();
+    Some(format!("Htmx.Preload.on({})", args.join(", ")))
 }
 
 /// `<hx-partial>` as `Htmx.partial`, when its attributes are a target and
@@ -1034,18 +1146,26 @@ mod tests {
             .map(|n| n.strip_prefix("Attr.").unwrap_or(n).to_string()));
         assert_eq!(standard, written, "the attributes of `Attr.Standard`");
 
+        // The functions of `Htmx` and of its extensions (T211); those of
+        // `Htmx.Request` and `Htmx.Response` read and write headers, which
+        // a snippet of HTML does not have.
         let htmx = pub_items("Htmx");
         let functions = set(htmx
             .values
             .iter()
-            .filter(|n| !n.contains('.') && *n != "version")
+            .filter(|n| {
+                *n != "version" && !n.starts_with("Request.") && !n.starts_with("Response.")
+            })
             .cloned());
         let written = set(HTMX_TARGETS
             .iter()
             .chain(HTMX_FLAGS)
             .chain(HTMX_STRINGS)
+            .chain(HTMX_EVENTS)
             .map(|(_, f)| *f)
+            .chain(HTMX_FIXED.iter().map(|(_, _, f)| *f))
             .chain(["swap", "sync", "trigger", "partial", "inherited", "append"])
+            .chain(["Preload.on", "Pending.show"])
             .chain(HTMX_NOT_CONVERTED.iter().copied())
             .map(str::to_string));
         assert_eq!(functions, written, "the functions of `Htmx.hex`");
@@ -1065,6 +1185,10 @@ mod tests {
             constructors(TRIGGERS, &["Every", "Event"])
         );
         assert_eq!(htmx.constructors["sync"], constructors(SYNCS, &[]));
+        assert_eq!(
+            htmx.constructors["Preload.event"],
+            constructors(PRELOAD_EVENTS, &["Event"])
+        );
     }
 
     #[test]
